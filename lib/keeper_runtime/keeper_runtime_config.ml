@@ -220,6 +220,8 @@ let keys_other_readers_own =
 let what_a_retired_key_says =
   let gone = "no longer used; the line can be deleted" in
   function
+  | "bootstrap.keeper_stagger_sec"
+  | "bootstrap.keeper_warmup_sec"
   | "bootstrap.listener_retry_interval_sec"
   | "dashboard.execution_timeout_sec"
   | "dashboard.execution_trust_timeout_sec"

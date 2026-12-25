@@ -210,9 +210,11 @@ let test_removed_keeper_key_is_unknown () =
       (issue.severity = Keeper_runtime_config.Error)
   | issues -> failf "expected one issue, got %d" (List.length issues)
 
-(* What a file for v0.89.0 can hold and nothing reads any more. *)
+(* What a file for v0.91.0 or older can hold and nothing reads any more. *)
 let retired_lines =
   {|[bootstrap]
+keeper_warmup_sec = 60
+keeper_stagger_sec = 15
 listener_retry_interval_sec = 0.25
 [operator]
 refresh_interval_sec = 60.0
@@ -241,7 +243,9 @@ let test_retired_keys_warn_and_the_file_loads () =
        report.issues);
   let gone = "no longer used; the line can be deleted" in
   check (list string) "each key has its own warning"
-    [ "bootstrap.listener_retry_interval_sec: " ^ gone
+    [ "bootstrap.keeper_stagger_sec: " ^ gone
+    ; "bootstrap.keeper_warmup_sec: " ^ gone
+    ; "bootstrap.listener_retry_interval_sec: " ^ gone
     ; "dashboard.execution_timeout_sec: " ^ gone
     ; "dashboard.execution_trust_timeout_sec: " ^ gone
     ; "dashboard.shell_light_timeout_sec: " ^ gone

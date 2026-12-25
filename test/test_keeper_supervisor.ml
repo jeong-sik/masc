@@ -798,7 +798,7 @@ let test_reconcile_materializes_configured_keeper_without_meta () =
   let materialized = ref [] in
   let supervised = ref [] in
   let publish_lifecycle ~event:_ _name _detail () = () in
-  let supervise_keepalive ~proactive_warmup_sec:_ _ctx
+  let supervise_keepalive _ctx
       (meta : Keeper_meta_contract.keeper_meta) =
     supervised := meta.name :: !supervised
   in
@@ -834,7 +834,7 @@ let test_reconcile_does_not_double_start_materialized_keeper () =
   let materialized = ref [] in
   let supervised = ref [] in
   let publish_lifecycle ~event:_ _name _detail () = () in
-  let supervise_keepalive ~proactive_warmup_sec:_ _ctx
+  let supervise_keepalive _ctx
       (meta : Keeper_meta_contract.keeper_meta) =
     supervised := meta.name :: !supervised
   in
@@ -881,7 +881,7 @@ let test_reconcile_supervises_boot_judged_activation_mode () =
    | Error err -> fail err);
   let supervised_modes = ref [] in
   let publish_lifecycle ~event:_ _name _detail () = () in
-  let supervise_keepalive ~proactive_warmup_sec:_ _ctx
+  let supervise_keepalive _ctx
       (meta : Keeper_meta_contract.keeper_meta) =
     supervised_modes :=
       Masc.Keeper_activation_mode.to_string meta.activation_mode
@@ -936,7 +936,7 @@ let test_reconcile_supervises_boot_judged_activation_mode () =
    | Ok () -> ()
    | Error err -> fail err);
   let publish_lifecycle ~event:_ _name _detail () = () in
-  let supervise_keepalive ~proactive_warmup_sec:_ _ctx _meta = () in
+  let supervise_keepalive _ctx _meta = () in
   KSR.reconcile_keepalive_keepers
     ~publish_lifecycle
     ~supervise_keepalive
@@ -980,7 +980,7 @@ let test_reconcile_materialize_failure_continues_with_metric () =
   let metric = Keeper_metrics.(to_string KeeperMaterializationFailures) in
   let before = Masc.Otel_metric_store.metric_total metric in
   let publish_lifecycle ~event:_ _name _detail () = () in
-  let supervise_keepalive ~proactive_warmup_sec:_ _ctx
+  let supervise_keepalive _ctx
       (meta : Keeper_meta_contract.keeper_meta) =
     supervised := meta.name :: !supervised
   in
@@ -1020,7 +1020,7 @@ let test_reconcile_supervise_exception_continues () =
   let metric = Keeper_metrics.(to_string ReconcileFailures) in
   let before = Masc.Otel_metric_store.metric_total metric in
   let publish_lifecycle ~event:_ _name _detail () = () in
-  let supervise_keepalive ~proactive_warmup_sec:_ _ctx
+  let supervise_keepalive _ctx
       (meta : Keeper_meta_contract.keeper_meta) =
     if String.equal meta.name failing
     then raise (Failure "fixture supervise failure")
@@ -1087,7 +1087,7 @@ let test_reconcile_reads_its_candidates_on_the_pool () =
     let judged = ref [] and supervised = ref [] in
     KSR.reconcile_keepalive_keepers
       ~publish_lifecycle:(fun ~event:_ _name _detail () -> ())
-      ~supervise_keepalive:(fun ~proactive_warmup_sec:_ _ctx meta ->
+      ~supervise_keepalive:(fun _ctx meta ->
         supervised := meta.Keeper_meta_contract.name :: !supervised)
       ~load_or_materialize_keeper_meta:(fun _ctx requested ->
         judged := requested :: !judged;
@@ -1132,7 +1132,6 @@ let test_supervise_keepalive_retains_sweep_owned_entries () =
   let launch_supervised_fiber
         ~intake_token:_
         ~lifecycle_token:_
-        ~proactive_warmup_sec:_
         _ctx
         _meta
         (entry : Reg.registry_entry)
@@ -1161,7 +1160,6 @@ let test_supervise_keepalive_retains_sweep_owned_entries () =
   KSS.supervise_keepalive
     ~publish_lifecycle
     ~launch_supervised_fiber
-    ~proactive_warmup_sec:0
     ctx
     stopped_meta;
   let crashed_name = "recoverable-crashed-owner" in
@@ -1186,7 +1184,6 @@ let test_supervise_keepalive_retains_sweep_owned_entries () =
   KSS.supervise_keepalive
     ~publish_lifecycle
     ~launch_supervised_fiber
-    ~proactive_warmup_sec:0
     ctx
     crashed_meta;
   check
@@ -1312,7 +1309,6 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
        let launch_supervised_fiber
              ~intake_token:_
              ~lifecycle_token:_
-             ~proactive_warmup_sec:_
              _ctx
              _meta
              (_entry : Reg.registry_entry)
@@ -1323,12 +1319,11 @@ let test_supervise_keepalive_wakes_ready_operation_drain () =
        KSS.supervise_keepalive
          ~publish_lifecycle
          ~launch_supervised_fiber
-         ~proactive_warmup_sec:0
          ctx
          meta;
        check bool "manual mode does not spontaneously launch" false (Atomic.get runner_ready);
        KSS.supervise_keepalive
-         ~publish_lifecycle ~launch_supervised_fiber ~proactive_warmup_sec:0 ctx
+         ~publish_lifecycle ~launch_supervised_fiber ctx
          { meta with activation_mode = Masc.Keeper_activation_mode.On_demand };
        check bool "on_demand mode restores the owner" true (Atomic.get runner_ready);
        let executor_started_in_time =
@@ -1952,7 +1947,6 @@ let test_supervised_launch_without_server_root_is_refused () =
            match
              Masc.Keeper_supervisor_launch.launch_supervised_fiber
                ~lifecycle_token
-               ~proactive_warmup_sec:0
                ctx
                meta
                reg
@@ -2009,7 +2003,6 @@ let test_supervised_stop_joins_board_attention_worker () =
            match
              Masc.Keeper_supervisor_launch.launch_supervised_fiber
                ~lifecycle_token
-               ~proactive_warmup_sec:0
                ctx
                meta
                reg
@@ -2079,7 +2072,6 @@ let test_supervised_stop_does_not_wait_for_librarian () =
            match
              Masc.Keeper_supervisor_launch.launch_supervised_fiber
                ~lifecycle_token
-               ~proactive_warmup_sec:0
                ctx
                meta
                reg
@@ -2204,7 +2196,6 @@ let assert_launch_bootstrap_policy ~mode ~expected_bootstrap () =
            match
              Masc.Keeper_supervisor_launch.launch_supervised_fiber
                ~lifecycle_token
-               ~proactive_warmup_sec:0
                ctx
                meta
                reg
@@ -2284,7 +2275,6 @@ let test_fork_rejection_preserves_replacement_lane () =
            match
              Masc.Keeper_supervisor_launch.launch_supervised_fiber_body
                ~lifecycle_token
-               ~proactive_warmup_sec:0
                ctx
                meta
                rejected

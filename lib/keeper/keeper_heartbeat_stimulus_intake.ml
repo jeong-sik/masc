@@ -1072,30 +1072,8 @@ let extended_source_scope ~keeper_name admitted selection =
       scope
 ;;
 
-let immediate_patchbay stimulus =
-  Option.is_some (Keeper_event_queue.patchbay_event stimulus)
-  && Keeper_arrived_stimuli.follows_up_at_once stimulus
-;;
-
-let immediate_patchbay_pending ~(ctx : _ context) ~keeper_name =
-  let opens_a_turn = Keeper_person_wake.opens_a_turn ~keeper_name in
-  match
-    Keeper_registry_event_queue.peek_when_result
-      ~base_path:ctx.config.base_path
-      keeper_name
-      ~now:(Time_compat.now ())
-      ~ready:(fun row -> opens_a_turn row && immediate_patchbay row)
-  with
-  | Ok (Some _) -> true
-  | Ok None -> false
-  | Error detail ->
-    Log.Keeper.warn ~keeper_name "startup queue read failed: %s" detail;
-    false
-;;
-
-let intake
+let intake_for_wake
       ~wake
-      ~eligible
       ~ctx
       ~meta_after_triage
   =
@@ -1139,8 +1117,6 @@ let intake
            (* In the batch, a row that opens no turn would have the turn of
               every other row refused. *)
            let joins_a_turn = opens_a_turn selection.source in
-           eligible selection.source
-           &&
            match row_owner_or_hold ~base_path selection.source with
            | Decision_line.Not_yet -> false
            (* Retired when the queue reaches it, as is a decision that somebody
@@ -1652,14 +1628,6 @@ let intake
   }
 ;;
 
-let intake_for_wake ~wake ~ctx ~meta_after_triage =
-  intake ~wake ~eligible:(fun _ -> true) ~ctx ~meta_after_triage
-;;
-
 let heartbeat_event_intake ~ctx ~meta_after_triage =
   intake_for_wake ~wake:Periodic_tick ~ctx ~meta_after_triage
-;;
-
-let warmup_intake ~ctx ~meta_after_triage =
-  intake ~wake:Attention_wake ~eligible:immediate_patchbay ~ctx ~meta_after_triage
 ;;

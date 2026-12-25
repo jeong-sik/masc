@@ -32,7 +32,7 @@
     4. Backlog non-preemption turn-count bound ([turns_started <= 2 + 2 * addressed])
        and three premature-yield refutations.
     5. Keeper reaction-queue conservation, wake routability, and age upper
-       bounds ([Now], [At_tick], [Carry]) across unbounded batches and seven
+       bounds ([Now], [At_tick], [Carry]) across unbounded batches, and
        planted-bug refutations. *)
 
 From Stdlib Require Import Bool List Arith Lia.
@@ -2525,6 +2525,123 @@ Proof.
       * split.
         -- intros e Hin _; exact (proj1 (proj2 (proj2 (Hwait e Hin)))).
         -- intro Hr; exact (proj1 (proj2 (proj2 (Hrun Hr)))).
+Qed.
+
+(** *** A server start
+
+    The rows that were saved before a start wait from its first moment: those
+    that wake at once have set the wake, and the periodic timer begins. The
+    same state is reached when the rows arrive at that moment one by one, so
+    every bound above holds from the start on, for any rows and for any first
+    interval up to [period]. The wait of the first turn for the Add-ons that
+    the Keeper reads is outside this model. *)
+
+Definition krq_wakes_at_once_b (knd : krq_kind) : bool :=
+  match knd with
+  | Krq_now => true
+  | Krq_at_tick | Krq_carry => false
+  end.
+
+Fixpoint krq_rows_at_start (rows : list (krq_kind * nat)) : list krq_entry :=
+  match rows with
+  | [] => []
+  | (knd, src) :: older =>
+    mk_krq_entry (S (length older)) knd src 0 (krq_wakes_at_once_b knd)
+      :: krq_rows_at_start older
+  end.
+
+Definition krq_started (rows : list (krq_kind * nat)) (first_interval : nat) : krq_state :=
+  mk_krq_state 0 (krq_rows_at_start rows) (length rows) 0
+    (existsb (fun row => krq_wakes_at_once_b (fst row)) rows)
+    Krq_sleeping 0 false Kcause_idle 0 first_interval.
+
+Lemma krq_a_start_is_reached :
+  forall period turn_bound first_interval rows,
+    krq_reachable period turn_bound (init_krq_state first_interval)
+      (krq_started rows first_interval).
+Proof.
+  intros period turn_bound first_interval rows.
+  induction rows as [|[knd src] older IH]; [apply Krq_refl |].
+  eapply Krq_trans; [exact IH |].
+  unfold krq_started; cbn [krq_rows_at_start length existsb fst].
+  rewrite orb_comm.
+  destruct knd; exact (Krq_enqueue period turn_bound (krq_started older first_interval) _ src).
+Qed.
+
+Lemma krq_reachable_after :
+  forall period turn_bound s1 s2 s3,
+    krq_reachable period turn_bound s1 s2 ->
+    krq_reachable period turn_bound s2 s3 ->
+    krq_reachable period turn_bound s1 s3.
+Proof.
+  intros period turn_bound s1 s2 s3 H12 H23.
+  induction H23 as [|s2 s3 s4 _ IH Hstep]; [exact H12 |].
+  eapply Krq_trans; [exact (IH H12) | exact Hstep].
+Qed.
+
+Theorem krq_a_start_keeps_every_bound :
+  forall period turn_bound first_interval rows s,
+    period >= 1 -> turn_bound >= 1 ->
+    1 <= first_interval -> first_interval <= period ->
+    krq_reachable period turn_bound (krq_started rows first_interval) s ->
+    krq_safety period turn_bound s.
+Proof.
+  intros period turn_bound first_interval rows s Hper Htb H1 H2 Hreach.
+  apply (krq_safety_invariant_unbounded period turn_bound first_interval s Hper Htb H1 H2).
+  exact (krq_reachable_after _ _ _ _ _ (krq_a_start_is_reached _ _ _ _) Hreach).
+Qed.
+
+(** The planted bug: a Keeper that opens no turn before moment [delay] of a
+    start, whatever waits. *)
+Inductive krq_bug_start_delay (delay period turn_bound : nat) : krq_state -> krq_state -> Prop :=
+| Krq_bsd_clean : forall s s',
+    delay <= krq_now s ->
+    krq_step period turn_bound s s' ->
+    krq_bug_start_delay delay period turn_bound s s'
+| Krq_bsd_held : forall s,
+    krq_now s < delay ->
+    krq_cur_cycle s = Krq_sleeping ->
+    krq_bug_start_delay delay period turn_bound s
+      (mk_krq_state (S (krq_now s))
+         (krq_raise_at_tick_entries (krq_waiting s))
+         (krq_enqueued_total s) (krq_claimed_total s)
+         (orb (krq_wake s) (krq_any_unraised_at_tick_b (krq_waiting s)))
+         (krq_cur_cycle s) (krq_turn_started s) (krq_turn_periodic s)
+         (krq_turn_cause s) (krq_last_periodic s) (krq_interval s)).
+
+Inductive krq_bsd_reachable (delay period turn_bound : nat) : krq_state -> krq_state -> Prop :=
+| Krq_bsd_refl : forall s, krq_bsd_reachable delay period turn_bound s s
+| Krq_bsd_trans : forall s1 s2 s3,
+    krq_bsd_reachable delay period turn_bound s1 s2 ->
+    krq_bug_start_delay delay period turn_bound s2 s3 ->
+    krq_bsd_reachable delay period turn_bound s1 s3.
+
+(** A row that wakes at once and was saved before the start is held for the
+    whole delay. Under any delay longer than one running turn it grows older
+    than the bound of such a row. *)
+Theorem bug_krq_a_start_delay_holds_waiting_rows :
+  forall delay period turn_bound first_interval src,
+    turn_bound < delay ->
+    exists s e,
+      krq_bsd_reachable delay period turn_bound (krq_started [(Krq_now, src)] first_interval) s /\
+      In e (krq_waiting s) /\ ke_kind e = Krq_now /\
+      turn_bound < krq_now s - ke_arrived e.
+Proof.
+  intros delay period turn_bound first_interval src Hlong.
+  set (held := fun moment =>
+    mk_krq_state moment [mk_krq_entry 1 Krq_now src 0 true] 1 0 true
+      Krq_sleeping 0 false Kcause_idle 0 first_interval).
+  assert (Hheld : forall moment, moment <= delay ->
+    krq_bsd_reachable delay period turn_bound (held 0) (held moment)).
+  { induction moment as [|moment IH]; intro Hle; [apply Krq_bsd_refl |].
+    eapply Krq_bsd_trans; [apply IH; lia |].
+    refine (Krq_bsd_held delay period turn_bound (held moment) _ eq_refl).
+    simpl; lia. }
+  exists (held (S turn_bound)), (mk_krq_entry 1 Krq_now src 0 true).
+  split; [apply Hheld; lia |].
+  split; [left; reflexivity |].
+  split; [reflexivity |].
+  simpl; lia.
 Qed.
 
 Inductive krq_bug_missed_wake (p tb : nat) : krq_state -> krq_state -> Prop :=

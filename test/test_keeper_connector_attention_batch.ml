@@ -614,7 +614,7 @@ let test_fork_delivery_protects_one_source () =
           (Option.equal Keeper_continuation_channel.same_route original actual);
         if Option.is_some (Q.fork_completion expected) then (
           let resolutions = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-              ~proactive_warmup_elapsed:true ~base_path ~keeper_name
+              ~base_path ~keeper_name
               ~turn_input:(Batch.for_turn ~channel:Keeper_world_observation.Reactive batch)
               ~peek:(fun () -> fail "a fork cannot take another turn's approval")
             |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require in
@@ -862,71 +862,6 @@ let test_scheduled_continuation_withdrawal_and_reinsertion () =
       [2; 3])
 ;;
 
-let test_patchbay_during_proactive_warmup () =
-  let module Intake = Keeper_heartbeat_stimulus_intake in
-  let module Queue = Keeper_registry_event_queue in
-  let module Batch = Keeper_heartbeat_source_batch in
-  let require = function Ok x -> x | Error detail -> fail detail in
-  let cable id urgency pe_cue : Q.stimulus =
-    let event : Q.patchbay_event =
-      { pe_event_id = "webhook:" ^ String.make 64 id
-      ; pe_sentence = "The add-on live committed an output."
-      ; pe_operator_summary = None
-      ; pe_outcome = None
-      ; pe_receiver_admitted = false
-      ; pe_cue
-      }
-    in
-    { post_id = Q.patchbay_event_post_id event
-    ; urgency
-    ; arrived_at = 2.
-    ; payload = Q.Patchbay_event event
-    }
-  in
-  let test keeper_name cue =
-    with_ctx keeper_name (fun ~base_path ~keeper_name ~meta ~ctx ->
-      let waiting () = Intake.immediate_patchbay_pending ~ctx ~keeper_name in
-      let warmup () = (Intake.warmup_intake ~ctx ~meta_after_triage:meta).source_batch in
-      let pending () = Queue.pending_selections_result ~base_path keeper_name |> require in
-      let later =
-        [ scheduled_wake_stimulus ~occurrence:1 ~arrived_at:1.
-        ; cable 'b' Q.Normal None
-        ; cable 'c' Q.Low None
-        ]
-      in
-      List.iter (enqueue_exn ~base_path keeper_name) later;
-      check bool "schedule, at_tick and carry stay staggered" false (waiting ());
-      check int "no startup intake for those rows" 0 (Batch.count (warmup ()));
-      let before = pending () in
-      let immediate = cable 'd' Q.Immediate cue in
-      enqueue_exn ~base_path keeper_name immediate;
-      Keeper_event_queue_persistence.For_testing.reset_snapshot_cache_for_testing ();
-      check bool "the queued delivery can wake a fresh fiber" true (waiting ());
-      let early = warmup () in
-      check bool "only the immediate delivery was observed" true (Batch.stimuli early = [immediate]);
-      let resolutions =
-        Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-          ~proactive_warmup_elapsed:false ~base_path ~keeper_name
-          ~turn_input:(Batch.for_turn ~channel:Keeper_world_observation.Reactive early)
-          ~peek:(fun () -> fail "an early cable cannot take a pending approval")
-        |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require
-      in
-      check bool "no approval accompanies the cable" true
-        (Keeper_hitl_resolution_batch.resolutions resolutions = []);
-      let selection = match Batch.selections early with
-        | [one] -> one
-        | _ -> fail "only this delivery owns early admission"
-      in
-      ignore (require (Queue.terminalize_pending_turn_completed_result
-                         ~base_path keeper_name ~selection ~applied_at:4.));
-      check bool "the wake hint no longer grants a turn" false (waiting ());
-      check int "a delayed Owner sees no old work" 0 (Batch.count (warmup ()));
-      check bool "the other admissions have not been settled or rewritten" true (pending () = before))
-  in
-  test "fresh-patchbay-now" None;
-  test "fresh-patchbay-steer" (Some { Q.cue_installation_id = "live"; cue_output_id = "return" })
-;;
-
 let test_clock_after_settlement () =
   let module Loop = Keeper_heartbeat_loop.For_testing in
   let module Queue = Keeper_registry_event_queue in
@@ -989,11 +924,9 @@ let test_a_row_that_opens_no_turn_asks_for_no_cycle () =
         (decisions ())))
 ;;
 
-(* The same rule during the startup delay, where an immediate cable is the only
-   row that starts a cycle. A patch without authority over a person's Keeper
-   leaves its row queued, and the row would start one empty cycle after
-   another until the delay is over. *)
-let test_a_cable_that_opens_no_turn_ends_no_startup_delay () =
+(* The same rule for a cable. A patch without authority over a person's Keeper
+   leaves its row queued, and the row asks for nothing. *)
+let test_a_cable_without_authority_asks_for_no_cycle () =
   let cable id ~admitted : Q.stimulus =
     let event : Q.patchbay_event =
       { pe_event_id = "webhook:" ^ String.make 64 id
@@ -1012,7 +945,8 @@ let test_a_cable_that_opens_no_turn_ends_no_startup_delay () =
   in
   with_ctx "cable-at-a-persons" (fun ~base_path ~keeper_name ~meta:_ ~ctx ->
     let waiting () =
-      Keeper_heartbeat_stimulus_intake.immediate_patchbay_pending ~ctx ~keeper_name
+      Keeper_heartbeat_loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name
+        ~waiting_for_slack:false
     in
     enqueue_exn ~base_path keeper_name (cable 'e' ~admitted:false);
     check bool "an operator's Keeper starts for it" true (waiting ());
@@ -1302,7 +1236,7 @@ let test_slack_replies_keep_their_thread () =
         (Option.equal Keeper_continuation_channel.same_route channel actual);
       let peek () = Some Q.{approval_id="foreign";decision=Hitl_approved;channel=second} in
       let grants = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-          ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~turn_input ~peek
+          ~base_path ~keeper_name ~turn_input ~peek
         |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require in
       check bool "a Slack approval waits for its own cohort" true
         (List.is_empty (Keeper_hitl_resolution_batch.resolutions grants));
@@ -1381,7 +1315,7 @@ let test_discord_answers_keep_their_channel () =
         (Option.equal Keeper_continuation_channel.same_route channel actual);
       let peek () = Some Q.{approval_id="foreign";decision=Hitl_approved;channel=second} in
       let grants = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-          ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~turn_input ~peek
+          ~base_path ~keeper_name ~turn_input ~peek
         |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require in
       check bool "a Discord approval waits for its own cohort" true
         (List.is_empty (Keeper_hitl_resolution_batch.resolutions grants));
@@ -2083,7 +2017,7 @@ let test_fresh_hitl_cohort_settles_and_acks_each_input () =
       check (list string) "one turn admits both fresh exact inputs in queue order"
         [ first_id; second_id ] (List.map hitl_id stimuli);
       let batch = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-        ~proactive_warmup_elapsed:true ~base_path ~keeper_name
+        ~base_path ~keeper_name
         ~turn_input:(Keeper_heartbeat_source_batch.for_turn
           ~channel:Keeper_world_observation.Reactive intake.source_batch)
         ~peek:(fun () -> fail "a peek must never add to an admitted HITL vector")
@@ -2184,7 +2118,7 @@ let test_changed_admitted_hitl_vector_is_not_replaced_by_a_peek () =
       (Keeper_heartbeat_source_batch.count intake.source_batch);
     consume_host_replay_fixture ~base_path ~keeper_name first;
     (match Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-       ~proactive_warmup_elapsed:true ~base_path ~keeper_name
+       ~base_path ~keeper_name
       ~turn_input:(Keeper_heartbeat_source_batch.for_turn
         ~channel:Keeper_world_observation.Reactive intake.source_batch)
       ~peek:(fun () -> fail "a peek must not repair an incompatible actual vector") with
@@ -2313,7 +2247,7 @@ let test_a_reviewed_call_is_approved_in_its_own_thread () =
       (List.map (fun (s : Q.stimulus) -> s.post_id) (Batch.stimuli elsewhere));
     let lent approval_id channel =
       Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-        ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~turn_input:(input elsewhere)
+        ~base_path ~keeper_name ~turn_input:(input elsewhere)
         ~peek:(fun () -> Some Q.{ approval_id; decision = Hitl_approved; channel })
       |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> hitl_ok
       |> Keeper_hitl_resolution_batch.resolutions
@@ -2801,10 +2735,10 @@ let test_checkpoint_preserves_results_and_services_successors () =
           (Keeper_heartbeat_loop.For_testing.checkpoint_source_may_ack selection.source.payload))) retained;
     let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
       ~ctx ~meta_after_triage:meta in
-    (match Keeper_heartbeat_source_batch.first intake.source_batch with
-     | Some first -> check string "actual next intake services independent successor"
+    (match Keeper_heartbeat_source_batch.selections intake.source_batch with
+     | first :: _ -> check string "actual next intake services independent successor"
          successor.post_id first.source.post_id
-     | None -> fail "checkpoint retention blocked the independent successor");
+     | [] -> fail "checkpoint retention blocked the independent successor");
     let final = List.find
       (fun (s : Keeper_event_queue_state.pending_selection) -> s.source.post_id=(List.hd originals).post_id)
       (selections ()) in
@@ -3083,14 +3017,12 @@ let () =
             test_scheduled_continuation_withdrawal_and_reinsertion
         ; test_case "checkpoint survives schedule supersession and preserves live sources" `Quick
             test_checkpoint_after_schedule_supersession_preserves_live_sources
-        ; test_case "immediate Patchbay deliveries during proactive warmup" `Quick
-            test_patchbay_during_proactive_warmup
         ; test_case "retained invalid clocks cannot request another cycle" `Quick
             test_clock_after_settlement
         ; test_case "a row that opens no turn asks a person's Keeper for no cycle" `Quick
             test_a_row_that_opens_no_turn_asks_for_no_cycle
-        ; test_case "a cable that opens no turn ends no startup delay" `Quick
-            test_a_cable_that_opens_no_turn_ends_no_startup_delay
+        ; test_case "a cable without authority asks for no cycle" `Quick
+            test_a_cable_without_authority_asks_for_no_cycle
         ; test_case "withdrawal during a checkpoint releases the immediate follow-up" `Quick
             test_checkpoint_releases_a_withdrawn_schedule
         ; test_case "checkpoint yields preserve requests until exact settlement" `Quick

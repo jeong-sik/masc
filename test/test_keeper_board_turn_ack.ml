@@ -120,7 +120,7 @@ let enqueue_schedule ~base_path schedule_id =
 let observe_deadline (outcome : Keeper_heartbeat_loop.keepalive_turn_outcome) =
   let module Signal = Keeper_keepalive_signal in
   let module Loop = Keeper_heartbeat_loop.For_testing in
-  let initial = Signal.adaptive_idle_init ~now:0. ~warmup_sec:220. in
+  let initial = Signal.adaptive_idle_init ~first_due:220. in
   let after = Loop.adaptive_idle_after_cycle ~rollover:outcome.rollover ~wake:outcome.wake
       ~cycle_status:outcome.cycle_status ~decided_channel:outcome.decided_channel
       ~due_schedule:outcome.due_schedule ~now:203. initial in
@@ -280,6 +280,11 @@ data: [DONE]
     ~post_kind:Board.Human_post ~visibility:Board.Internal () |> get Board.Post_publication_failure.to_string in
   let post_id = Board.Post_id.to_string post.id in
   require (queue_count config keeper_name = 0) "disabled live hook unexpectedly delivered";
+  (* Collection moves the Keeper's cursor. A paused Keeper collects nothing, so
+     the mention below is still in front of it. *)
+  Keeper_heartbeat_loop_board_events.collect_keepalive_board_events ~ctx
+    ~meta_current:{ meta with Keeper_meta_contract.paused = true };
+  require (queue_count config keeper_name = 0) "a paused Keeper queued a Board event";
   ignore (Keeper_world_observation.collect_board_events ~base_path ~meta);
   require (queue_count config keeper_name = 1) "missed live mention was not durably caught up";
   Board_dispatch.set_board_signal_hook
@@ -293,7 +298,7 @@ data: [DONE]
   let cycle meta = Keeper_heartbeat_loop.run_keepalive_unified_turn
     ~periodic_due:(fun () -> false) ~ctx ~registry_entry
     ~meta_after_triage:meta
-    ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
+    ~stop:(Atomic.make false)
     ~shared_context ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
     ~on_deferred_runtime_consumed:(fun _ -> ())
     ~settle_deferred_runtime_lane:(function
@@ -479,7 +484,7 @@ data: [DONE]
     Eio.Promise.resolve signal_kept_done
       (Keeper_heartbeat_loop.run_keepalive_unified_turn
         ~periodic_due:(fun () -> false) ~ctx ~registry_entry ~meta_after_triage:second.meta
-        ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
+        ~stop:(Atomic.make false)
         ~shared_context
         ~deferred_runtime_lane:(fun ~assignment_id:_ ->
           incr suffix_reads;
@@ -575,7 +580,8 @@ data: [DONE]
   let cadence_sleeping = Atomic.make false in
   let loop_done, signal_loop_done = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
-    Keeper_heartbeat_loop.run_heartbeat_loop ~proactive_warmup_sec:0 ~registry_entry ctx third.meta stop
+    Keeper_heartbeat_loop.run_heartbeat_loop
+      ~first_self_wake:Keeper_keepalive_signal.At_launch ~registry_entry ctx third.meta stop
       ~wakeup:(Keeper_wake_flag.create ~base_path:"/sleep-test" ~keeper:"sleep-test") ~cadence_sleeping;
     Eio.Promise.resolve signal_loop_done ());
   (* The loop's first cycle asks for its turn at once. A loop whose request
@@ -604,7 +610,7 @@ data: [DONE]
     let turn = within (fun () ->
       Keeper_heartbeat_loop.run_keepalive_unified_turn
         ~periodic_due:(fun () -> periodic_due) ~ctx ~registry_entry ~meta_after_triage:meta
-        ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
+        ~stop:(Atomic.make false)
         ~shared_context ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
         ~on_deferred_runtime_consumed:(fun _ -> ())
         ~settle_deferred_runtime_lane:(fun _ -> ())) in

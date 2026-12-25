@@ -334,7 +334,6 @@ let sweep_and_recover ~load_or_materialize_keeper_meta (ctx : _ context)
                 launch_supervised_fiber
                   ~intake_token
                   ~lifecycle_token:token
-                  ~proactive_warmup_sec:0
                   ctx
                   meta
                   reg)

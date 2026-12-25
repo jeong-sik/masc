@@ -543,10 +543,19 @@ let wake_expired_exact_waits m ~now =
               e.Lane_addon_instance.host_status.Lane_addon_instance.exact_waiting
       then Lane_addon_instance.wake_host e))
 
-let configuration_services : (string, unit -> unit) Hashtbl.t = Hashtbl.create 4
+(* [Expected]: the server has announced the service and not started it yet. *)
+type configuration_service = Expected | Running of { stop : unit -> unit }
+let configuration_services : (string, configuration_service) Hashtbl.t = Hashtbl.create 4
+let expect_configuration_service ~config =
+  let key = Workspace.masc_dir config in
+  if not (Hashtbl.mem configuration_services key)
+  then Hashtbl.add configuration_services key Expected
+
 let start_configuration_service ~config ~sw ~clock =
   let key = Workspace.masc_dir config in
-  if not (Hashtbl.mem configuration_services key) then (
+  match Hashtbl.find_opt configuration_services key with
+  | Some (Running _) -> ()
+  | Some Expected | None ->
     let directory = Lane_addon_declaration_files.configuration_directory config in
     let active = ref true in
     let consumer : (module Pulse.Consumer) = (module struct
@@ -563,13 +572,13 @@ let start_configuration_service ~config ~sw ~clock =
       ~rhythm:{Pulse.base_s=interval; min_s=interval; max_s=interval; quiet=(0,0)}
       ~consumers:[consumer] in
     let stop () = active := false; Pulse.shutdown pulse in
-    Hashtbl.add configuration_services key stop;
+    Hashtbl.replace configuration_services key (Running { stop });
     let m = Lane_addon_instance.manager config in
     m.Lane_addon_instance.configuration_nudge <- (fun () -> Pulse.nudge pulse ~reason:"configuration reconciliation requested");
     Eio.Switch.on_release sw (fun () ->
       stop (); Hashtbl.remove configuration_services key;
       m.Lane_addon_instance.configuration_nudge <- (fun () -> ()));
-    Pulse.run ~sw pulse)
+    Pulse.run ~sw pulse
 
 (* A pass attaches a declaration only when no earlier instance of it is left. It
    first cleans that instance up, and a later pass attaches the next worker, so
@@ -586,13 +595,14 @@ let between_workers m (reading : Lane_addon_instance.configuration_reading) (d :
        issue.id = Some d.id || String.equal issue.source_path d.source_path) reading.Lane_addon_instance.issues)
 
 let still_starting ~config ~access = Eio_context.run_on_owner_domain (fun () ->
+  let first_pass_is_coming () = Hashtbl.mem configuration_services (Workspace.masc_dir config) in
   match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config) with
-  | None -> false
+  | None -> first_pass_is_coming ()
   | Some m ->
       let exports (package : Lane_addon_types.package) =
         Lane_addon_exports.serves_public_tools package.worker_service && package.exported_tools <> [] in
       (match m.Lane_addon_instance.configuration_status with
-       | None -> Hashtbl.mem configuration_services (Workspace.masc_dir config)
+       | None -> first_pass_is_coming ()
        | Some reading ->
            List.exists (fun (d : Lane_addon_config.declaration) ->
              exports d.package && Lane_addon_binding_visibility.reads_declaration m ~access d.id && between_workers m reading d)
@@ -625,8 +635,9 @@ module Shutdown_detach = struct
   }
 end
 let detach_native_for_shutdown ~config = Eio_context.run_on_owner_domain (fun () ->
-  Option.iter (fun stop -> stop ())
-    (Hashtbl.find_opt configuration_services (Workspace.masc_dir config));
+  (match Hashtbl.find_opt configuration_services (Workspace.masc_dir config) with
+   | Some (Running { stop }) -> stop ()
+   | Some Expected | None -> ());
   let m = Lane_addon_instance.manager config in
   m.Lane_addon_instance.configuration_nudge <- (fun () -> ());
   match Eio_context.get_root_switch_opt () with

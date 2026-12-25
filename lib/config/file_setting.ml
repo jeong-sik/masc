@@ -39,8 +39,6 @@ let judge_thinking_blocks =
 ;;
 
 let judge_stderr_bytes = int "MASC_APPROVAL_JUDGE_STDERR_BYTES" Approval "judge_stderr_bytes"
-let keeper_warmup_sec = int "MASC_KEEPER_WARMUP_SEC" Bootstrap "keeper_warmup_sec"
-let keeper_stagger_sec = int "MASC_KEEPER_STAGGER_SEC" Bootstrap "keeper_stagger_sec"
 let keeper_retry_sec = int "MASC_KEEPER_RETRY_SEC" Bootstrap "keeper_retry_sec"
 
 let task_archive_retention_days =

@@ -1740,18 +1740,6 @@ let all =
       ~consumers:[ "Server_runtime_bootstrap.start_startup_watchdog"; "Server_startup_state" ]
       ~category:Transport
       "Seconds without boot progress before the startup watchdog ends the process"
-  ; file_setting File_setting.keeper_warmup_sec (Integer Number_unit.Seconds) display_int
-      ~range:(int_range ~min:0 ~max:(2 * Masc_time_constants.day_int) ())
-      ~applies:After_restart
-      ~consumers:[ "Server_bootstrap_loops" ]
-      ~category:Bootstrap
-      "Seconds a Keeper started with the server waits before its first turn of its own"
-  ; file_setting File_setting.keeper_stagger_sec (Integer Number_unit.Seconds) display_int
-      ~range:(int_range ~min:0 ~max:120 ())
-      ~applies:After_restart
-      ~consumers:[ "Server_bootstrap_loops" ]
-      ~category:Bootstrap
-      "Seconds between the first turns of two Keepers started with the server; 0 starts them together"
   ; file_setting File_setting.keeper_retry_sec (Integer Number_unit.Seconds) display_int
       ~range:(int_range ~min:5 ~max:300 ())
       ~applies:After_restart

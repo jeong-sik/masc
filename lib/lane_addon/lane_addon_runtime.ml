@@ -497,7 +497,9 @@ module For_testing = struct
   let with_observation_writer write f = Eio.Fiber.with_binding Lane_addon_instance_record.observation_writer_key write f
   let with_binding_writer write f = Eio.Fiber.with_binding Lane_addon_instance_record.binding_writer_key write f
   let reset () =
-    Hashtbl.iter (fun _ stop -> stop ()) Lane_addon_configuration_pass.configuration_services;
+    Hashtbl.iter (fun _ -> function
+      | Lane_addon_configuration_pass.Running { stop } -> stop ()
+      | Lane_addon_configuration_pass.Expected -> ()) Lane_addon_configuration_pass.configuration_services;
     Hashtbl.clear Lane_addon_configuration_pass.configuration_services; Hashtbl.clear Lane_addon_instance.managers;
     Hashtbl.iter (fun _ stop -> stop ()) Lane_addon_fleet_broadcast.fleet_services; Hashtbl.clear Lane_addon_fleet_broadcast.fleet_services;
     Lane_addon_fleet_broadcast.fleet_backend := None; delivery_handler := None; Lane_addon_worker_backend.sampling_factory := None; Lane_addon_exports.skill_export_handler := None;

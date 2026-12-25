@@ -17,7 +17,6 @@ val sync_keeper_presence :
 val collect_keepalive_board_events :
   ctx:'a context ->
   meta_current:keeper_meta ->
-  proactive_warmup_elapsed:bool ->
   unit
 
 type heartbeat_event_intake = {
@@ -75,9 +74,8 @@ type keepalive_cycle_status =
       (** The turn ran and completed, checkpointed, or asked for input. *)
   | Turn_cycle_turn_failed  (** The turn ran and failed. *)
   | Turn_cycle_without_turn
-      (** The cycle ran and no turn did: warmup not elapsed, nothing
-          scheduled, the phase gate skipped or cancelled the turn, or the
-          Owner is shutting down. *)
+      (** The cycle ran and no turn did: nothing scheduled, the phase gate
+          skipped or cancelled the turn, or the Owner is shutting down. *)
   | Turn_cycle_lifecycle_blocked
       (** Lifecycle admission denied intake before the cycle body. *)
   | Turn_cycle_owner_rejected
@@ -203,19 +201,12 @@ type turn_rollover =
           serving stays as it was for the turn that takes the work up. *)
   | No_rollover
 
-(** What held work back in a cycle. *)
-type awaited =
-  | Slack_verification
-      (** A conversation, until the app it came through is verified. *)
-  | Addon_start
-      (** A Patchbay delivery during the startup delay, until the Add-ons this
-          Keeper reads have started ({!Keeper_lane_addon_runtime.still_starting}). *)
-
 type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
-  awaiting : awaited option;
-      (** The sleep after the cycle ends when this settles. *)
+  awaiting_slack : bool;
+      (** The cycle held a conversation back until the app it came through is
+          verified. The sleep after it ends when that settles. *)
   stimuli_acked : bool;
       (** The nonempty batch settled. This historical field also counts
           entries withdrawn while the turn ran. It controls the next queue
@@ -391,7 +382,6 @@ val run_keepalive_unified_turn :
   registry_entry:Keeper_registry.registry_entry ->
   meta_after_triage:keeper_meta ->
   stop:bool Atomic.t ->
-  proactive_warmup_elapsed:bool ->
   shared_context:Agent_core.Context.t ->
   deferred_runtime_lane:
     (assignment_id:string -> Keeper_walk_order.deferred_runtime_lane option) ->
@@ -403,31 +393,36 @@ val run_keepalive_unified_turn :
 val refresh_work_as_heartbeat :
   ctx:'a context ->
   meta_after_proactive:keeper_meta ->
-  proactive_warmup_elapsed:bool ->
   work_as_hb:(unit -> bool) ->
   consecutive_failures:int ref ->
   unit
 
 (** The heartbeat loop body, extracted for reuse by the supervisor. Runs
     until [stop] becomes true: the event line requester on the calling fiber
-    and the chores clock ({!Keeper_heartbeat_chores_clock}) beside it. *)
+    and the chores clock ({!Keeper_heartbeat_chores_clock}) beside it.
+
+    [first_self_wake] says how the lane begins. With [At_launch] it runs a
+    cycle at once. With [At_next_tick], a server start, it begins as if a cycle
+    had just ended: it hands resolved approvals to the requests that wait for
+    them, waits for the Add-ons this Keeper reads
+    ({!Keeper_lane_addon_runtime.still_starting}) at most until its second
+    tick, and rests until its queue or its first self-wake starts a cycle. *)
 val run_heartbeat_loop :
-  proactive_warmup_sec:int -> registry_entry:Keeper_registry.registry_entry ->
+  first_self_wake:Keeper_keepalive_signal.first_self_wake ->
+  registry_entry:Keeper_registry.registry_entry ->
   'a context -> keeper_meta -> bool Atomic.t ->
   wakeup:Keeper_wake_flag.t -> cadence_sleeping:bool Atomic.t -> unit
 
 module For_testing : sig
   val select_hitl_resolutions :
-    proactive_warmup_elapsed:bool ->
     base_path:string -> keeper_name:string ->
     turn_input:Keeper_heartbeat_source_batch.turn_input ->
     peek:(unit -> Keeper_event_queue.hitl_resolution option) ->
     (Keeper_hitl_resolution_batch.t, Keeper_hitl_resolution_batch.join_error) result
   (** Revalidate the actual admitted HITL vector before effects. A contextual
-      peek supplies at most one input only when that vector is empty and
-      the ordinary startup delay has elapsed. Slack and Discord approvals, and
-      those of a reviewed call that was asked on another route, enter only
-      through their actual selected cohort. *)
+      peek supplies at most one input only when that vector is empty. Slack and
+      Discord approvals, and those of a reviewed call that was asked on another
+      route, enter only through their actual selected cohort. *)
 
   val cycle_report :
     queue_failed:bool -> Keeper_heartbeat_loop_cycle.cycle_outcome option ->
@@ -566,7 +561,6 @@ module For_testing : sig
       interval after that turn. *)
 
   val adaptive_idle_after_cycle :
-    ?proactive_warmup_elapsed:bool ->
     ?rollover:turn_rollover ->
     ?stall_retry_pending:bool ->
     wake:Keeper_world_observation.cycle_wake ->
@@ -576,8 +570,7 @@ module For_testing : sig
     now:float ->
     Keeper_keepalive_signal.adaptive_idle_state ->
     Keeper_keepalive_signal.adaptive_idle_state
-  (** An early delivery keeps the initial boundary. After warmup, this is
-      the one transition of the next self-wake (RFC keeper-reaction-and-queue
+  (** The one transition of the next self-wake (RFC keeper-reaction-and-queue
       §4.4). A reaction turn is a turn opened on the reactive channel, whether
       it finished, failed, crashed or was interrupted. A self-wake at the due
       boundary backs off unless a reaction turn ran since the previous one; a

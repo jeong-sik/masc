@@ -1746,6 +1746,10 @@ let claim_and_start_keeper_persistence
         reason
   in
   if runs_memory_lanes access then start_memory_writers ();
+  (* These Keepers come up before the Add-ons they read, which
+     [start_post_ready_owner_lanes] starts. *)
+  Lane_addon_configuration_pass.expect_configuration_service
+    ~config:(Mcp_server.workspace_config state);
   try
     Server_bootstrap_loops.start_keeper_loops
       ~claimed_persistence

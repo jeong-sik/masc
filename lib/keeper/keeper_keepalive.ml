@@ -861,7 +861,7 @@ let record_lifecycle_start_denial
 ;;
 
 let rec start_keepalive
-      ?(proactive_warmup_sec = 0)
+      ?(first_self_wake = Keeper_keepalive_signal.At_launch)
       ?lifecycle_token
       ?intake_token
       (ctx : _ context)
@@ -872,7 +872,7 @@ let rec start_keepalive
      && Option.is_some (Eio_context.get_root_switch_opt ())
   then
     Eio_context.run_on_owner_domain (fun () ->
-      start_keepalive ~proactive_warmup_sec ?lifecycle_token ?intake_token ctx m)
+      start_keepalive ~first_self_wake ?lifecycle_token ?intake_token ctx m)
   else
   let account_admission =
     match Runtime_account_access.engine_keeper_admission m.name with
@@ -1352,7 +1352,7 @@ let rec start_keepalive
         Eio_guard.protect
           (fun () ->
              run_heartbeat_loop
-               ~proactive_warmup_sec
+               ~first_self_wake
                ~registry_entry:reg
                ctx
                live_meta

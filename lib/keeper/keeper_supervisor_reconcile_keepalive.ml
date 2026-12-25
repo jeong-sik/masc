@@ -9,8 +9,6 @@ open Keeper_meta_contract
 open Keeper_meta_store
 open Keeper_types_profile
 
-let immediate_warmup_sec = 0
-
 (* The last boot refusal logged at warn per keeper, so an unchanged refusal
    is not warned again on every sweep. The sweep can run from more than one
    domain, hence the mutex. *)
@@ -98,7 +96,7 @@ let reconcile_keepalive_keepers
   let reconcile_meta meta =
     if not (dominated_by_sweep meta)
     then (
-      (try supervise_keepalive ~proactive_warmup_sec:immediate_warmup_sec ctx meta with
+      (try supervise_keepalive ctx meta with
        | Eio.Cancel.Cancelled _ as exn -> raise exn
        | exn ->
          inc_reconcile_failure ~name:meta.name ~operation:"supervise_keepalive";

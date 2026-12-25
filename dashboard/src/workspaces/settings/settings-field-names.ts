@@ -192,8 +192,6 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'transport.max_body_bytes': ['요청 하나의 최대 크기'],
   'transport.channel_gate_max_content_bytes': ['메신저에서 받는 글 하나의 최대 크기'],
   'bootstrap.startup_stall_sec': ['켜지다 멈춘 서버를 기다리는 시간', '이 시간 동안 나아가지 않으면 서버를 끝냅니다.'],
-  'bootstrap.keeper_warmup_sec': ['켜진 뒤 Keeper가 스스로 일하기 전 대기', '서버와 함께 켜진 Keeper에 적용됩니다.'],
-  'bootstrap.keeper_stagger_sec': ['Keeper들이 첫 턴을 시작하는 간격', '한꺼번에 시작하지 않게 나눕니다. 0이면 같이 시작합니다.'],
   'bootstrap.keeper_retry_sec': ['켜지지 못한 Keeper를 다시 켜는 간격'],
   'shutdown.notify_delay_sec': ['서버를 끈다고 알린 뒤 기다리는 시간'],
   'shutdown.cleanup_timeout_sec': ['서버를 끄기 전에 정리하는 시간'],

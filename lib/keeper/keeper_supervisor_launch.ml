@@ -59,7 +59,6 @@ let with_restart_launch_noop_for_test = Keeper_supervisor_restart_noop.with_noop
 let launch_supervised_fiber_body
       ?intake_token
       ~lifecycle_token
-      ~proactive_warmup_sec
       ctx
       (meta : keeper_meta)
       (reg : Keeper_registry.registry_entry)
@@ -78,7 +77,7 @@ let launch_supervised_fiber_body
       result
     in
     (* Owner restoration does not itself request a model turn. Only an
-       autonomous Keeper gets an unsolicited warm-up; on-demand/manual owners
+       autonomous Keeper gets an unsolicited first turn; on-demand/manual owners
        retain their existing explicitly queued work without a synthetic wake. *)
     if Keeper_lifecycle_gate_env.enabled Keeper_lifecycle_gate.Proactive meta then (
       let bootstrap_signal : Keeper_event_queue.stimulus =
@@ -261,7 +260,7 @@ let launch_supervised_fiber_body
              Eio_guard.protect
                (fun () ->
                   Keeper_keepalive.run_heartbeat_loop
-                    ~proactive_warmup_sec
+                    ~first_self_wake:Keeper_keepalive_signal.At_launch
                     ~registry_entry:reg
                     ctx
                     meta
@@ -595,7 +594,6 @@ let launch_supervised_fiber_body
 let launch_supervised_fiber
       ?intake_token
       ~lifecycle_token
-      ~proactive_warmup_sec
   ctx
   (meta : keeper_meta)
   (reg : Keeper_registry.registry_entry)
@@ -670,18 +668,16 @@ let launch_supervised_fiber
     launch_supervised_fiber_body
       ?intake_token
       ~lifecycle_token
-      ~proactive_warmup_sec
       ctx
       meta
       reg
 ;;
 
-let supervise_keepalive ~proactive_warmup_sec (ctx : _ context) (meta : keeper_meta) =
+let supervise_keepalive (ctx : _ context) (meta : keeper_meta) =
   Keeper_supervisor_supervise_keepalive.supervise_keepalive
     ~publish_lifecycle
     ~launch_supervised_fiber:(fun ~intake_token ->
       launch_supervised_fiber ~intake_token)
-    ~proactive_warmup_sec
     ctx
     meta
 ;;
@@ -700,8 +696,7 @@ let reconcile_keepalive_keepers ~load_or_materialize_keeper_meta (ctx : _ contex
   =
   Keeper_supervisor_reconcile_keepalive.reconcile_keepalive_keepers
     ~publish_lifecycle
-    ~supervise_keepalive:(fun ~proactive_warmup_sec ctx meta ->
-      supervise_keepalive ~proactive_warmup_sec ctx meta)
+    ~supervise_keepalive
     ~load_or_materialize_keeper_meta
     ctx
 ;;

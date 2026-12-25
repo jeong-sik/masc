@@ -181,8 +181,6 @@ let file_owned_keys =
   ; "transport.ws_max_inbound_frame_bytes"
   ; "transport.ws_max_inbound_message_bytes"
   ; "bootstrap.startup_stall_sec"
-  ; "bootstrap.keeper_warmup_sec"
-  ; "bootstrap.keeper_stagger_sec"
   ; "bootstrap.keeper_retry_sec"
   ; "session.max_age_sec"
   ; "session.sse_grace_period_sec"

@@ -2018,7 +2018,7 @@ let test_staggered_tick_and_adaptive_pull_in_backoff () =
   check bool "beta next tick strictly after now" true (tick_b > 1000.0);
   check bool "distinct keepers stagger phases" true (not (Float.equal tick_a tick_b));
   (* Adaptive idle ladder: 30m -> 1h -> 2h (cap) while no reaction runs *)
-  let s0 = KKS.adaptive_idle_init ~now:0.0 ~warmup_sec:0.0 in
+  let s0 = KKS.adaptive_idle_init ~first_due:0.0 in
   check bool "starts at Idle_30m" true (KKS.adaptive_idle_stage s0 = KKS.Idle_30m);
   let s1 = KKS.adaptive_idle_after_self_wake ~now:100.0 s0 in
   check bool "1st quiet self-wake advances to Idle_1h" true (KKS.adaptive_idle_stage s1 = KKS.Idle_1h);
@@ -2037,7 +2037,7 @@ let test_staggered_tick_and_adaptive_pull_in_backoff () =
   let kept = KKS.adaptive_idle_pull_in_on_reactive ~now:12500.0 pulled in
   check (float 0.01) "reactive pull-in never pushes out earlier deadline"
     12800.0 (adaptive_due_at kept);
-  let crossed = KKS.adaptive_idle_init ~now:0.0 ~warmup_sec:1000.0 in
+  let crossed = KKS.adaptive_idle_init ~first_due:1000.0 in
   let after_crossing = KKS.adaptive_idle_pull_in_on_reactive ~now:1500.0 crossed in
   check (float 0.01) "a deadline that came due during the reaction stays due"
     1000.0 (adaptive_due_at after_crossing);
@@ -2050,7 +2050,7 @@ let test_staggered_tick_and_adaptive_pull_in_backoff () =
                (KKS.adaptive_idle_pull_in_on_reactive ~now:11090.0 s3));
   check (float 0.01) "later reactions cannot extend the earlier reaction deadline"
     11060.0 (KKS.adaptive_idle_due_at ~base_interval_sec:60.0 kept);
-  check (float 0.01) "startup keeps its own warmup deadline on a cadence change" 1000.0
+  check (float 0.01) "a start keeps its first boundary on a cadence change" 1000.0
     (KKS.adaptive_idle_due_at ~base_interval_sec:60.0 crossed);
   (* Continuous scaling with custom base_interval_sec (no 60s discontinuity) *)
   check (float 0.01) "base=60s Idle_30m" 60.0
@@ -2077,17 +2077,19 @@ let test_adaptive_idle_backs_off_quiet_self_wakes_and_resets_on_reactions () =
     step ~wake:WO.Periodic_tick
       ~decided_channel:(Some WO.Scheduled_autonomous) ~now state
   in
-  let s0 = KKS.adaptive_idle_init ~now:0.0 ~warmup_sec:1800.0 in
+  let s0 = KKS.adaptive_idle_init ~first_due:1800.0 in
   let early =
-    L.For_testing.adaptive_idle_after_cycle ~proactive_warmup_elapsed:false
-      ~wake:WO.Attention_wake ~cycle_status:L.Turn_cycle_turn_succeeded
-      ~decided_channel:(Some WO.Reactive) ~due_schedule:L.No_due_schedule_served ~now:1. s0
+    step ~wake:WO.Attention_wake ~decided_channel:(Some WO.Reactive) ~now:1. s0
   in
-  check (float 0.01) "a shorter interval cannot spin on an unserved startup boundary"
+  check (float 0.01) "a shorter interval cannot spin on an unserved first boundary"
     (KKS.adaptive_idle_remaining ~now:61. ~base_interval_sec:60. s0)
     (KKS.adaptive_idle_remaining ~now:61. ~base_interval_sec:60. early);
+  check (float 0.01) "a schedule served before the first self-wake moves it one interval" 1801.0
+    (adaptive_due_at
+       (step ~wake:WO.Attention_wake ~decided_channel:(Some WO.Scheduled_autonomous)
+          ~due_schedule:L.Due_schedule_served ~now:1. s0));
   let first = self_wake ~now:1800.0 early in
-  check (float 0.01) "the first self-wake remembers a reaction during startup"
+  check (float 0.01) "the first self-wake remembers a reaction before it"
     3600.0 (adaptive_due_at first);
   check (float 0.01) "the reaction is counted only once"
     7200.0 (adaptive_due_at (self_wake ~now:3600.0 first));
@@ -2171,7 +2173,7 @@ let test_adaptive_idle_backs_off_quiet_self_wakes_and_resets_on_reactions () =
   check bool "a non-reaction off the boundary leaves the state alone" true
     (unrelated = quiet_again);
   let idle_2h_state =
-    KKS.adaptive_idle_init ~now:0.0 ~warmup_sec:0.0
+    KKS.adaptive_idle_init ~first_due:0.0
     |> KKS.adaptive_idle_after_self_wake ~now:0.0
     |> KKS.adaptive_idle_after_self_wake ~now:3600.0
   in

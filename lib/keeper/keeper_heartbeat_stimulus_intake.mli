@@ -336,14 +336,3 @@ val intake_for_wake :
 (** Use the actual authority of the current cycle. At a periodic boundary
     a carried row keeps its place relative to scheduled deliveries.
     [heartbeat_event_intake] above reads at the periodic boundary. *)
-
-(** A [now] or [steer] cable may already have delivered before the Keeper's
-    fiber started. This read is a wake hint only and admits no sources. A row
-    that opens no turn of this Keeper ({!Keeper_person_wake}) is no hint. *)
-val immediate_patchbay_pending : ctx:'a context -> keeper_name:string -> bool
-
-(** During the proactive startup delay, take only currently ready immediate
-    Patchbay deliveries. Re-read the durable queue on the Owner lane. Other
-    rows retain their normal cadence and the Board cursor does not advance. *)
-val warmup_intake : ctx:'a context -> meta_after_triage:keeper_meta -> heartbeat_event_intake
-

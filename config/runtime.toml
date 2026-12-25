@@ -14,13 +14,6 @@ enabled = true
 # Seconds the server's startup watchdog waits without boot progress before it
 # ends the process, from 30 to 600.
 startup_stall_sec = 240.0
-# Seconds a Keeper started with the server waits before its first turn of its
-# own, from 0 to 172800.
-keeper_warmup_sec = 60
-# Seconds between the first turns of two Keepers started with the server, from
-# 0 to 120; 0 starts them together. The whole spread is at most
-# heartbeat.interval_sec.
-keeper_stagger_sec = 15
 # Seconds before a Keeper that did not start with the server is tried again,
 # from 5 to 300.
 keeper_retry_sec = 30

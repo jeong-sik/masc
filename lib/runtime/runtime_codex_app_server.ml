@@ -342,9 +342,11 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     invoke_state_callback ~stage:"turn starting callback" (fun () ->
       on_turn_starting ~thread_id)
   in
+  let writing = ref false in
   let* () =
     try
       Runtime_codex_wire.send_context_request io Runtime_codex_wire.Start_turn ~id:turn_request_id
+        ~on_write_start:(fun () -> writing := true)
         ~params:
           (`Assoc
              ([ "threadId", `String thread_id
@@ -368,6 +370,10 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     with
     | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
     | Eio.Cancel.Cancelled _ as exn -> raise exn
+    (* The admission bound ran out in the wait for a worker, before any byte
+       was written: the client has no turn. After the write starts its
+       delivery is unknown, so the same bound ending it is a failed write. *)
+    | Idle_timeout _ as exn when not !writing -> raise exn
     | Eio.Time.Timeout as exn -> raise exn
     | exn ->
       Llm_provider.Reserved_exn.reraise_if_reserved exn;

@@ -46,7 +46,15 @@ type outbound_frame =
   | Context of context_submission_method
 
 type io =
-  { send : ?on_response_sent:(unit -> unit) -> outbound_frame -> Yojson.Safe.t -> unit
+  { send :
+      ?on_write_start:(unit -> unit)
+      -> ?on_response_sent:(unit -> unit)
+      -> outbound_frame
+      -> Yojson.Safe.t
+      -> unit
+      (** Encodes the frame, then writes it. [on_write_start] runs between the
+          two: a failure before it wrote nothing, and after it the delivery is
+          unknown. *)
   ; receive : unit -> (wire_message, Runtime_codex_error.error) result
   ; set_receive_phase : Runtime_codex_config.receive_phase -> unit
   }
@@ -57,7 +65,8 @@ val context_request_method : context_request -> context_submission_method
 
 val send_control_request : io -> id:int -> method_:string -> params:Yojson.Safe.t -> unit
 
-val send_context_request : io -> context_request -> id:int -> params:Yojson.Safe.t -> unit
+val send_context_request :
+  ?on_write_start:(unit -> unit) -> io -> context_request -> id:int -> params:Yojson.Safe.t -> unit
 
 val send_notification : io -> string -> unit
 

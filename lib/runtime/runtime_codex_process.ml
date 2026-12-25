@@ -273,7 +273,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
       `Stop_daemon);
     let reader = Eio.Buf_read.of_flow ~max_size:max_wire_line_bytes stdout_r in
     let receive_phase = ref Runtime_codex_config.Awaiting_admission in
-    let send ?on_response_sent frame json =
+    let send ?on_write_start ?on_response_sent frame json =
       with_idle_timeout clock
         config.Runtime_codex_config.admission_timeout_s
         (fun () ->
@@ -296,6 +296,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
                       | None -> "<unknown>"));
               payload)
           in
+          Option.iter (fun report -> report ()) on_write_start;
           Process_eio.write_line stdin_w payload);
       Runtime_official_client_tool.notify_response_sent on_response_sent;
       (* Outside the write deadline: a completed frame must not become an

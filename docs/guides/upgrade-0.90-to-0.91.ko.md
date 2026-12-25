@@ -85,6 +85,7 @@ grep -rnE \
   -e 'masc_keeper_telemetry_events_consumed_total' \
   -e '(keepers/oauth/disconnect|scheduledAutomation|ScheduleHold)' \
   -e '(runtimeParams|RuntimeParam([^a-zA-Z]|Meta|Value|(Bool|Float|Int|Structured|Text)Value)|runtime/params([^a-zA-Z]|$))' \
+  -e '(providerUsageHistory|ProviderUsageHistoryPoint|ModelUsageWindow|usedFraction)' \
   "$WATCHERS"
 ```
 
@@ -120,6 +121,32 @@ grep -rnE \
 쿼리는 거절됩니다. 값은 `masc config set`으로 바꾸고, 새 키는 [「다시 시작하지 않고 바꾸는 값」에 저장한
 설정](#다시-시작하지-않고-바꾸는-값에-저장한-설정)의 표에서 찾습니다. `slack.trigger_policy`와
 `discord.trigger_policy`는 `masc config set`이 받지 않습니다. 커넥터 설정 화면이나 `runtime.toml`에서 바꿉니다.
+
+**GraphQL `providerUsageHistory`의 `points`에서 `kind`는 이제 글자가 아닙니다** (#62803). 계정의 한도와 같은 타입
+`UsageWindowKind`입니다. 전처럼 하위 칸 없이 `kind`만 물으면 쿼리 전체가 거절됩니다. 이렇게 묻습니다.
+
+```graphql
+kind {
+  __typename
+  ... on UsageWindowKindNamed { name }
+  ... on UsageWindowKindMinutes { minutes }
+  ... on UsageWindowKindLabel { label limit }
+}
+```
+
+| 전의 글자 | 이제 읽을 것 |
+|---|---|
+| `five_hour`, `seven_day` | `name`의 `FIVE_HOUR`, `SEVEN_DAY` |
+| `duration_240m` | `minutes`의 `240` |
+| `provider:` 뒤의 이름 | `label`의 그 이름. masc가 아는 한도이면 `limit`에 종류도 나옵니다 |
+
+**Kimi 요금제의 한도는 이름도 바뀝니다** (#62812). `usage (provider resetTime)`이 `usage (provider reset time)`이 됩니다.
+전에 저장한 기록과 계정의 한도에도 새 이름으로 나옵니다. 이 이름을 글자로 비교하는 앱은 새 이름으로 고치거나,
+`limit`이 `WHOLE_PLAN`인지 봅니다.
+
+**모델 화면의 한도 종류 `ModelUsageWindow`에 값 14개가 더해집니다** (#62711, #62785). 전에는 `OTHER`로 나오던 한도가
+`MONTH`, `BALANCE`, `KEY_SPEND` 같은 이름으로 나옵니다. `OTHER`는 masc가 모르는 한도에만 남습니다. `OTHER`를 찾거나
+값을 모두 나열한 앱은 고칩니다.
 
 ## 메모리와 주소 공간
 
@@ -228,7 +255,8 @@ fi
 ## 켠 뒤
 
 - **TUI를 서버와 함께 0.91.0으로 설치하고, 열려 있던 TUI는 다시 켭니다.** 옛 TUI는 새 한도의 종류를 읽지
-  못해 모델 화면이 열리지 않습니다 (#62711, #62785). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 서버보다 먼저
+  못해 모델 화면이 열리지 않습니다 (#62711, #62785). 질문이 거절되어 실패로 끝난 정산이 장부에 있으면 Candle
+  화면도 보이지 않습니다 (#62672). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 서버보다 먼저
   설치하지는 않습니다. 새 TUI는 0.90.0 서버에 없는 칸을 물어 계정의 사용량을 읽지 못합니다 (#62774).
 - **열려 있던 대시보드 탭은 모두 새로 고칩니다.** 옛 탭은 결제가 막힌 계정의 알림이 있으면 알림 목록을
   읽지 못합니다 (#62720).

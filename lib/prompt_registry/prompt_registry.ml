@@ -1045,15 +1045,15 @@ let read_override_file ~base_path =
 (* What the operator has saved, applied or not: an entry this process refuses
    is still the operator's. Every save writes the whole file from this list
    and a preset captures it, so a file that does not read is an error here,
-   never an empty list. An operator can move such a file aside while the
-   server runs. What it held is then left only in this process, and the next
-   save writes it again. *)
+   never an empty list. An operator can move the file aside while the server
+   runs. The next save then writes again what this process read at boot or
+   saved since; a file that already did not read at boot left nothing here. *)
+let entries_to_keep = function
+  | Some entries -> entries
+  | None -> override_entries () @ quarantined_entries ()
+
 let persisted_entries ~base_path =
-  Result.map
-    (function
-      | Some entries -> entries
-      | None -> override_entries () @ quarantined_entries ())
-    (read_override_file ~base_path)
+  Result.map entries_to_keep (read_override_file ~base_path)
 
 let replace_override_entries entries =
   with_mutex (fun () ->
@@ -1094,16 +1094,18 @@ let set_override_persisted ~base_path key value =
       | Ok _, Error message -> Error (Persistence_error message)
       | Ok entry, Ok persisted -> commit_persisted_entry ~base_path ~persisted entry)
 
+(* An import read [expected] from the file, so it is compared with the file
+   alone: without one nothing is saved, whatever this process still holds. *)
 let set_override_persisted_if_current ~base_path ~expected key value =
   with_override_mutation_lock (fun () ->
-      match persisted_entries ~base_path with
+      match read_override_file ~base_path with
       | Error message -> Error (Persistence_error message)
-      | Ok persisted ->
+      | Ok on_disk ->
           let current =
             List.find_map
               (fun (entry : Prompt_override_persistence.entry) ->
                 if String.equal entry.key key then Some entry.value else None)
-              persisted
+              (Option.value on_disk ~default:[])
           in
           if current <> expected then Ok false
           else
@@ -1111,7 +1113,8 @@ let set_override_persisted_if_current ~base_path ~expected key value =
             | Error message -> Error (Validation_error message)
             | Ok entry ->
                 Result.map (fun () -> true)
-                  (commit_persisted_entry ~base_path ~persisted entry)))
+                  (commit_persisted_entry ~base_path
+                     ~persisted:(entries_to_keep on_disk) entry)))
 
 let restore_persisted_entry ~base_path entry =
   with_override_mutation_lock (fun () ->

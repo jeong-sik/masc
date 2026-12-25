@@ -208,7 +208,21 @@ let test_an_unreadable_file_is_not_written_over () =
   Sys.remove path;
   set_persisted base_path "fourth override";
   check_saved "without the file, a save writes all that is in force"
-    [ key, "fourth override"; other_key, "second override" ]
+    [ key, "fourth override"; other_key, "second override" ];
+  (* An import reads the file, so without one it expects no saved text. *)
+  Sys.remove path;
+  let import expected =
+    match
+      Prompt_registry.set_override_persisted_if_current ~base_path ~expected key "imported"
+    with
+    | Ok written -> written
+    | Error (Validation_error detail | Persistence_error detail) -> Alcotest.fail detail
+  in
+  Alcotest.(check bool) "without the file, text only this process holds is no match" false
+    (import (Some "fourth override"));
+  Alcotest.(check bool) "without the file, the import is saved" true (import None);
+  check_saved "the import keeps the other prompt in force"
+    [ key, "imported"; other_key, "second override" ]
 
 let () =
   Printexc.record_backtrace true;

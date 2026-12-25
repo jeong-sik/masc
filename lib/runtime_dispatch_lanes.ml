@@ -3,14 +3,14 @@ type assignment_source =
   | Default
 
 (* Mirrors [Keeper_meta_contract.runtime_id_of_meta]: a keeper with no
-   [\[runtime.assignments\]] entry (or a blank one) runs on [\[runtime\].default].
+   [\[runtime.assignments\]] entry runs on [\[runtime\].default].
    Duplicating that exact fallback here (rather than only reporting explicit
    assignments) is bug #14's fix — the resolved document must match what a
    turn actually dispatches to. *)
 let target ~assignments ~default keeper_name =
   match List.assoc_opt keeper_name assignments with
-  | Some id when String.trim id <> "" -> Explicit, Some (String.trim id)
-  | Some _ | None -> Default, default
+  | Some _ as assigned -> Explicit, assigned
+  | None -> Default, default
 ;;
 
 let assignment_target (snapshot : Runtime.dashboard_runtime_resolved_snapshot) =

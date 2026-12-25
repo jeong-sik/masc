@@ -424,13 +424,6 @@ let entity_graph : entity_graph_types =
                              (Graphql_node_ref.answer_one
                                 (self.eg_goal_verification_review_run.Graphql_nodes.load live
                                    v.verification_run_id))))
-            ; Schema.field "authorityKind"
-                ~typ:(Schema.non_null Graphql_goal_fields.completion_authority_kind_typ)
-                ~args:Arg.[]
-                ~resolve:(fun _ (v : Goal_verification.verdict) ->
-                  match v.authority with
-                  | Masc_domain.System_llm_agent _ -> Graphql_goal_fields.Ak_system_llm_agent
-                  | Masc_domain.Human_operator _ -> Graphql_goal_fields.Ak_human_operator)
             ; Schema.field "actor"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
@@ -611,20 +604,11 @@ let entity_graph : entity_graph_types =
       let goal_verification_record_typ =
         Schema.obj "GoalVerificationRecord"
           ~fields:
-            [ Schema.field "updatedAt"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (v : Graphql_goal_ledgers.verification_record_view) -> v.Graphql_goal_ledgers.record.updated_at)
-            ; Schema.field "completion"
+            [ Schema.field "completion"
                 ~typ:(Schema.non_null Graphql_goal_fields.goal_completion_state_typ)
                 ~args:Arg.[]
                 ~resolve:(fun _ (v : Graphql_goal_ledgers.verification_record_view) ->
                   wrap_completion_state ~goal:v.Graphql_goal_ledgers.goal v.Graphql_goal_ledgers.record)
-            ; Schema.field "submittedEvidenceCount"
-                ~typ:(Schema.non_null Schema.int)
-                ~args:Arg.[]
-                ~resolve:(fun _ (v : Graphql_goal_ledgers.verification_record_view) ->
-                  List.length v.Graphql_goal_ledgers.record.submitted_evidence)
             ]
       in
       let verif_as_record =

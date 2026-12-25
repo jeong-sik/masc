@@ -17,8 +17,6 @@ type goal_activity_observed_view = {
   source : goal_activity_source;
   last_activity_at : string;
   stagnation_seconds : int;
-  latest_keeper_ref : string option;
-  latest_turn_ref : int option;
 }
 
 type goal_activity_view =
@@ -28,7 +26,6 @@ type goal_activity_view =
 type keeper_event =
   { at : float
   ; raw : string option
-  ; reference : (string * int option) option
   }
 
 (* Only the maximum and disagreements at that time matter. A later
@@ -42,27 +39,16 @@ let activity best at (raw, source) =
   | Some _ -> best
 ;;
 
-let include_keeper best event =
-  match best with
-  | None -> Some event
-  | Some prior when event.at > prior.at -> Some event
-  | Some prior when Float.equal event.at prior.at && prior.reference <> event.reference ->
-    Some { prior with reference = None }
-  | Some _ -> best
-;;
-
-let keeper_event ~keeper_name ~receipt ~decision =
+let keeper_event ~receipt ~decision =
   let receipt =
-    Option.bind receipt (fun row ->
-      Option.map
-        (fun (at, raw) ->
-          let turn = Keeper_row_facts.turn_number "turn_count" row in
-          { at; raw = Some raw; reference = Some (keeper_name, turn) })
-        (Keeper_row_facts.receipt_end row))
+    Option.bind receipt Keeper_row_facts.receipt_end
+    |> Option.map (fun (at, raw) -> { at; raw = Some raw })
   in
   match decision with
-  | Some (at, turn) when Keeper_memory_time.displayable at ->
-    include_keeper receipt { at; raw = None; reference = Some (keeper_name, turn) }
+  | Some at when Keeper_memory_time.displayable at ->
+    (match receipt with
+     | Some ended when ended.at >= at -> receipt
+     | Some _ | None -> Some { at; raw = None })
   | Some _ | None -> receipt
 ;;
 
@@ -81,27 +67,16 @@ let project_activity ~now_ts ~updated_at ~tasks ~approvals ~runtime =
         | Some at -> activity best at (None, Gas_approval))
       latest approvals
   in
-  let last_keeper = List.fold_left include_keeper None runtime in
   let latest =
-    match last_keeper with
-    | Some event -> activity latest event.at (event.raw, Gas_runtime)
-    | None -> latest
+    List.fold_left
+      (fun best event -> activity best event.at (event.raw, Gas_runtime))
+      latest runtime
   in
   match timestamped Gas_goal_metadata latest updated_at with
   | None -> Activity_unavailable "No timestamp candidate parsed for this goal"
   | Some (at, raw, source) ->
     let timestamp =
       match raw with Some _ -> raw | None -> Time_codec.rfc3339_of_unix_exact at
-    in
-    let latest_keeper_ref, latest_turn_ref =
-      match Option.bind last_keeper (fun event -> event.reference) with
-      | Some (name, turn) ->
-        let turn = match turn with
-          | Some n when n >= 0 && n <= Int32.to_int Int32.max_int -> Some n
-          | Some _ | None -> None
-        in
-        Some name, turn
-      | None -> None, None
     in
     let elapsed = Float.floor (max 0. (now_ts -. at)) in
     match timestamp with
@@ -110,6 +85,5 @@ let project_activity ~now_ts ~updated_at ~tasks ~approvals ~runtime =
       Activity_unavailable "Goal stagnation is outside the GraphQL Int range"
     | Some last_activity_at ->
       Activity_observed
-        { source; last_activity_at; stagnation_seconds = int_of_float elapsed
-        ; latest_keeper_ref; latest_turn_ref }
+        { source; last_activity_at; stagnation_seconds = int_of_float elapsed }
 ;;

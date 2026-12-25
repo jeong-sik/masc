@@ -190,7 +190,6 @@ let identity_matching predicate identity =
   Option.bind identity (fun identity -> if predicate identity then Some identity else None)
 
 let record_verdict
-    ?producer_execution
     ~(base_path : string)
     ~(task_id : string)
     ~(req : Task.Anti_rationalization.review_request)
@@ -210,8 +209,7 @@ let record_verdict
       ; gate = result.gate
       ; evaluator_runtime = result.evaluator_runtime
       ; generator_runtime = result.generator_runtime
-      ; producer_execution = identity_matching
-          (fun identity -> String.equal identity.Runtime_response_identity.actor req.agent_name) producer_execution
+      ; producer_execution = None
       ; evaluator_execution = identity_matching
           (fun identity -> String.equal identity.Runtime_response_identity.runtime_id result.evaluator_runtime) result.evaluator_execution
       ; fallback_reason = result.fallback_reason

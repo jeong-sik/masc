@@ -1,17 +1,17 @@
 ---
 status: partial
-updated: 2026-10-30
+updated: 2026-12-25
 ---
 
 # Verification model identity observation
 
 Runtime configuration keys do not establish which models emitted the
-submitting tool call and accepted verdict call. Calibration therefore keeps runtime diversity separate from
-captured provider/model identity diversity. Missing observations are excluded
-from the model-pair denominator and remain visible in coverage and cause
-counts. A submitting-response identity does not identify all models or
-collaborators that authored an artifact across earlier turns. A provider/model
-identity does not prove different model weights or statistical independence.
+submitting tool call and accepted verdict call. The submitted request and the
+calibration ledger therefore keep the provider/model identity captured from
+the response beside the runtime key. A submitting-response identity does not
+identify all models or collaborators that authored an artifact across earlier
+turns. A provider/model identity does not prove different model weights or
+statistical independence.
 
 ## Native capture and immutable binding
 
@@ -24,17 +24,16 @@ original ToolUse ordinal before name admission.
 or globally unique response ID. For example, the Ollama JSON parser uses the
 wire model name (or its `ollama` fallback) as this label. It can repeat across
 responses. Exact occurrence binding comes from the host execution, provider
-turn and original ToolUse ordinal; pair measurement compares only the captured
-provider and reported-model identities.
+turn and original ToolUse ordinal.
 
 Capture coverage also depends on the SDK retaining response metadata. Native
 Ollama streaming currently emits no `MessageStart` metadata into the response
 accumulator, leaving its response ID and reported model empty. The Gemini JSON
 parser also supplies an empty response ID. These paths remain unobserved under
 the current capture contract, even when other output or wire metadata exists.
-They are not same-model observations, and neither configured labels nor invented
-provider IDs fill the gaps. Broader capture needs an explicit producer-owned
-metadata contract; it is outside this change.
+Neither configured labels nor invented provider IDs fill the gaps. Broader
+capture needs an explicit producer-owned metadata contract; it is outside this
+change.
 
 `Runtime_agent.config.execution_actor` is supplied by the named-runtime
 driver from the host-owned Keeper name. It is independent of the synthetic
@@ -99,32 +98,19 @@ person-confirmation policies are unchanged.
 
 ## Measurements
 
-`distinctRuntimeCount` and nullable `distinctRuntimeRate` remain diagnostic
-comparisons of recorded runtime keys. They make no model-independence claim.
+`distinctRuntimeCount` and nullable `distinctRuntimeRate` are diagnostic
+comparisons of recorded runtime keys. They make no model-independence claim,
+and the runtime-name comparison is not a substitute for model identity. No
+count or rate is computed from the captured identities.
 
-`modelIdentityObservation` reports:
-
-- `observedVerdictCount` and `unobservedVerdictCount`;
-- `sameModelIdentityCount` and `distinctModelIdentityCount`, comparing
-  the captured submitting-response/verdict-response provider/model pair;
-- `distinctModelIdentityRate`, `null` when no complete pair was observed;
-- `unobservedCauses`, separating absent producer, evaluator, and both.
-
-The ledger checks producer actor and evaluator runtime consistency before a
-pair can count. Missing or malformed identity data never becomes a measured
-zero. The dashboard projects the ledger observation directly and exports no
-raw provider/model identity in its overview.
-
-A new Task row is counted as producer-unobserved when a valid, matching
-evaluator identity is present, or both-unobserved when that identity is absent
-or invalid. It is excluded from the complete-pair denominator; the retained
-runtime-name comparison is not a substitute for model identity. Earlier rows
-are not rewritten and can still contribute their recorded pairs; this change
-does not retrospectively verify their producer identities.
+The ledger records an evaluator identity only when its runtime is the
+evaluator runtime of the same row; otherwise the row holds `null`. Earlier
+rows are not rewritten and can still hold a producer identity. The dashboard
+exports no raw provider/model identity in its overview.
 
 The ledger is not a census of attempts or judgments: a result without a verdict
 writes no row, and already-Judged or commit recovery does not backfill a row
-missed before recovery. Coverage counts describe the rows actually present.
+missed before recovery. Counts describe the rows actually present.
 
 ## Remaining boundaries
 
@@ -133,8 +119,8 @@ through this native capture. Their submissions and verdicts remain unknown;
 this implementation does not infer an identity from an assigned runtime, a
 CLI configuration, a final turn summary, or mutable Keeper metadata. A later
 implementation must extend each official-client's own pre-tool response
-boundary with actual provider/model and invocation evidence before increasing
-its observed coverage.
+boundary with actual provider/model and invocation evidence before it records
+an identity.
 
 Raw parsers retain explicit missing/blank model evidence separately from
 uncaptured evidence. `patch_telemetry` preserves this fact even when it fills
@@ -142,10 +128,10 @@ uncaptured evidence. `patch_telemetry` preserves this fact even when it fills
 readback cannot promote that fallback into a reported model.
 
 Provider model names can alias the same underlying weights across providers.
-The present metric measures the reported identities, not weight independence,
-model-family independence, or reviewer correctness. No new approval gate is
-introduced: note-only Task judgment and Goal proof/person confirmation remain
-as configured.
+A captured identity is what the provider reported, not evidence of weight
+independence, model-family independence, or reviewer correctness. No new
+approval gate is introduced: note-only Task judgment and Goal proof/person
+confirmation remain as configured.
 
 ## Build source consumption
 
@@ -165,12 +151,9 @@ they are not a claim that the changed candidate has built or run.
 
 ## Validation scope
 
-Eighteen standalone checks compile and execute the actual pure identity module
-against its interface: validation, strict JSON roundtrip, duplicate/negative
-input rejection, same-model runtime aliases, a changed model under one alias,
-all missing-pair cases, observed/unknown coverage and its nullable rate, and
-immutable identity retention, including original-ordinal validation and
-readback. This is actual-source
+Standalone checks compile and execute the actual pure identity module against
+its interface: validation, strict JSON roundtrip, duplicate/negative input
+rejection, and original-ordinal validation and readback. This is actual-source
 pure behavior evidence; it does not link the MASC runtime.
 
 Authored native tests exercise the real provider/tool loop on fresh,
@@ -180,6 +163,7 @@ through presentation fallback; nested identity masking; a real pipeline with
 registered and rejected ToolUse siblings sharing one ID and retained original
 source ordinal;
 immutable submit/reload; duplicate metadata without a review gate; actual
-winning reviewer reply; and calibration observed/unknown coverage. OCaml
-syntax and whitespace checks are local source evidence. Native linked tests,
-CI, installed binaries, and live producer/judge readback remain unproved here.
+winning reviewer reply; and the evaluator identity a calibration row reads
+back. OCaml syntax and whitespace checks are local source evidence. Native
+linked tests, CI, installed binaries, and live producer/judge readback remain
+unproved here.

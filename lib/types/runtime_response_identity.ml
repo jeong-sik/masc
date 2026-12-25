@@ -51,39 +51,3 @@ let of_yojson = function
     let* source_tool_use_ordinal = integer_field "source_tool_use_ordinal" in
     make ~execution_id ~actor ~runtime_id ~response_id ~provider_id ~model_id ~tool_use_id ~provider_turn ~source_tool_use_ordinal
   | _ -> Error "runtime response identity must be an object"
-
-let same_model_identity left right =
-  String.equal left.provider_id right.provider_id && String.equal left.model_id right.model_id
-
-type pair_observation =
-  | Same_model_identity
-  | Distinct_model_identity
-  | Producer_unobserved
-  | Evaluator_unobserved
-  | Both_unobserved
-
-let observe_pair ~producer ~evaluator = match producer, evaluator with
-  | Some producer, Some evaluator ->
-    if same_model_identity producer evaluator then Same_model_identity else Distinct_model_identity
-  | None, Some _ -> Producer_unobserved
-  | Some _, None -> Evaluator_unobserved
-  | None, None -> Both_unobserved
-
-type pair_summary =
-  { same_model_identity_count : int
-  ; distinct_model_identity_count : int
-  ; producer_unobserved_count : int
-  ; evaluator_unobserved_count : int
-  ; both_unobserved_count : int
-  }
-
-let summarize_pairs pairs =
-  List.fold_left (fun summary (producer, evaluator) ->
-    match observe_pair ~producer ~evaluator with
-    | Same_model_identity -> { summary with same_model_identity_count = summary.same_model_identity_count + 1 }
-    | Distinct_model_identity -> { summary with distinct_model_identity_count = summary.distinct_model_identity_count + 1 }
-    | Producer_unobserved -> { summary with producer_unobserved_count = summary.producer_unobserved_count + 1 }
-    | Evaluator_unobserved -> { summary with evaluator_unobserved_count = summary.evaluator_unobserved_count + 1 }
-    | Both_unobserved -> { summary with both_unobserved_count = summary.both_unobserved_count + 1 })
-    { same_model_identity_count = 0; distinct_model_identity_count = 0
-    ; producer_unobserved_count = 0; evaluator_unobserved_count = 0; both_unobserved_count = 0 } pairs

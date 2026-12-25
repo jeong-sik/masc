@@ -106,7 +106,6 @@ val install_written_observer : (base_path:string -> unit) -> unit
     An append that raises calls nothing. The observer must not raise. *)
 
 val record_verdict :
-  ?producer_execution:Runtime_response_identity.t ->
   base_path:string ->
   task_id:string ->
   req:Task.Anti_rationalization.review_request ->
@@ -114,9 +113,10 @@ val record_verdict :
   unit ->
   unit
 (** Append a verdict record to the JSONL store. A result without a verdict is
-    a no-op: nobody judged, so there is nothing to remember.
-    [producer_execution] identifies the submitting tool response only, not
-    every earlier model or collaborator that authored the artifact. *)
+    a no-op: nobody judged, so there is nothing to remember. The row's
+    [producer_execution] is [null]: a retained review original freezes the
+    generator runtime, not the identity of the submitting response, so the
+    review cannot name one even when both have the same runtime. *)
 
 val record_human_label :
   base_path:string ->

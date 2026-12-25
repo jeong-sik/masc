@@ -77,31 +77,10 @@ let harness_scope_note =
    rails, so these signals are not a direct keep/discard judge for generator \
    iterations."
 
-type harness_model_identity_unobserved_causes = {
-  hmi_producer : int;
-  hmi_evaluator : int;
-  hmi_both : int;
-}
-
-type harness_model_identity_observation = {
-  hmio_observed_verdict_count : int;
-  hmio_unobserved_verdict_count : int;
-  hmio_same_model_identity_count : int;
-  hmio_distinct_model_identity_count : int;
-  hmio_distinct_model_identity_rate : float option;
-  hmio_unobserved_causes : harness_model_identity_unobserved_causes;
-}
-
-type harness_gate_count = {
-  hgc_gate : harness_evaluation_gate;
-  hgc_count : int;
-}
-
 type harness_calibration_stats = {
   hcs_total_verdicts : int;
   hcs_approve_count : int;
   hcs_reject_count : int;
-  hcs_gate_distribution : harness_gate_count list;
   hcs_labeled_count : int;
   hcs_false_positive_count : int;
   hcs_false_negative_count : int;
@@ -110,7 +89,6 @@ type harness_calibration_stats = {
   hcs_verdicts_with_generator_runtime : int;
   hcs_distinct_runtime_count : int;
   hcs_distinct_runtime_rate : float option;
-  hcs_model_identity_observation : harness_model_identity_observation;
   hcs_recent_fallback_reasons : string list;
   hcs_unreadable_record_count : int;
 }
@@ -118,7 +96,6 @@ type harness_calibration_stats = {
 type harness_health_overview = {
   hho_evaluator_status : harness_rail_status;
   hho_last_signal_at : float option;
-  hho_stale_at : float option;
   hho_fallback_ratio : float option;
 }
 
@@ -285,9 +262,6 @@ let effective_harness_health_window ~since ~until =
       (Some s, Some "9999-12-31")
   | None, None | None, Some _ | Some _, None | Some _, Some _ -> (since, until)
 
-let identity_matching predicate identity =
-  Option.bind identity (fun id -> if predicate id then Some id else None)
-
 let newest_by_hash hash_of records =
   List.fold_left
     (fun newest record -> StringMap.add (hash_of record) record newest)
@@ -301,29 +275,23 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
   in
   let ( approve_count,
         reject_count,
-        structured_count,
-        invalid_count,
-        unavailable_count,
         fallback_count,
         recent_fallback_reasons,
         verdicts_with_generator,
         distinct_runtime_count ) =
     List.fold_left
-      (fun (ac, rc, sc, ic, uc, fc, fbr, vwg, drc)
+      (fun (ac, rc, fc, fbr, vwg, drc)
            (record : Eval_calibration.verdict_record) ->
         let ac', rc' =
           match record.verdict with
           | Task.Anti_rationalization.Approve _ -> (ac + 1, rc)
           | Task.Anti_rationalization.Reject _ -> (ac, rc + 1)
         in
-        let sc', ic', uc', evaluator_failed =
+        let evaluator_failed =
           match record.gate with
-          | Task.Anti_rationalization.Structured_tool ->
-              (sc + 1, ic, uc, false)
-          | Task.Anti_rationalization.Invalid_verdict ->
-              (sc, ic + 1, uc, true)
-          | Task.Anti_rationalization.Evaluator_unavailable ->
-              (sc, ic, uc + 1, true)
+          | Task.Anti_rationalization.Structured_tool -> false
+          | Task.Anti_rationalization.Invalid_verdict
+          | Task.Anti_rationalization.Evaluator_unavailable -> true
         in
         let vwg', drc' =
           match record.generator_runtime with
@@ -345,22 +313,11 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
             | Some _ | None -> fbr
           else fbr
         in
-        (ac', rc', sc', ic', uc', fc', fbr', vwg', drc'))
-      (0, 0, 0, 0, 0, 0, [], 0, 0)
+        (ac', rc', fc', fbr', vwg', drc'))
+      (0, 0, 0, [], 0, 0)
       window.verdicts
   in
   let total_verdicts = List.length window.verdicts in
-  (* Matches StringMap.bindings order on Task.Anti_rationalization.gate_to_string:
-     evaluator_unavailable < invalid_verdict < structured_tool. *)
-  let gate_distribution =
-    [ (Heg_evaluator_unavailable, unavailable_count)
-    ; (Heg_invalid_verdict, invalid_count)
-    ; (Heg_structured_tool, structured_count)
-    ]
-    |> List.filter_map (fun (gate, count) ->
-           if count > 0 then Some { hgc_gate = gate; hgc_count = count }
-           else None)
-  in
   let verdict_hashes =
     newest_by_hash
       (fun (record : Eval_calibration.verdict_record) -> record.notes_hash)
@@ -402,60 +359,10 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
         (float_of_int distinct_runtime_count
         /. float_of_int verdicts_with_generator)
   in
-  let pair_summary =
-    List.map
-      (fun (record : Eval_calibration.verdict_record) ->
-        let producer_identity =
-          identity_matching
-            (fun (identity : Runtime_response_identity.t) ->
-              String.equal identity.actor record.agent_name)
-            record.producer_execution
-        in
-        let evaluator_identity =
-          identity_matching
-            (fun (identity : Runtime_response_identity.t) ->
-              String.equal identity.runtime_id record.evaluator_runtime)
-            record.evaluator_execution
-        in
-        (producer_identity, evaluator_identity))
-      window.verdicts
-    |> Runtime_response_identity.summarize_pairs
-  in
-  let observed =
-    pair_summary.same_model_identity_count
-    + pair_summary.distinct_model_identity_count
-  in
-  let unobserved =
-    pair_summary.producer_unobserved_count
-    + pair_summary.evaluator_unobserved_count
-    + pair_summary.both_unobserved_count
-  in
-  let model_identity_observation =
-    {
-      hmio_observed_verdict_count = observed;
-      hmio_unobserved_verdict_count = unobserved;
-      hmio_same_model_identity_count = pair_summary.same_model_identity_count;
-      hmio_distinct_model_identity_count =
-        pair_summary.distinct_model_identity_count;
-      hmio_distinct_model_identity_rate =
-        (if observed = 0 then None
-         else
-           Some
-             (float_of_int pair_summary.distinct_model_identity_count
-             /. float_of_int observed));
-      hmio_unobserved_causes =
-        {
-          hmi_producer = pair_summary.producer_unobserved_count;
-          hmi_evaluator = pair_summary.evaluator_unobserved_count;
-          hmi_both = pair_summary.both_unobserved_count;
-        };
-    }
-  in
   {
     hcs_total_verdicts = total_verdicts;
     hcs_approve_count = approve_count;
     hcs_reject_count = reject_count;
-    hcs_gate_distribution = gate_distribution;
     hcs_labeled_count = labeled_total;
     hcs_false_positive_count = false_pos;
     hcs_false_negative_count = false_neg;
@@ -464,7 +371,6 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
     hcs_verdicts_with_generator_runtime = verdicts_with_generator;
     hcs_distinct_runtime_count = distinct_runtime_count;
     hcs_distinct_runtime_rate = distinct_runtime_rate;
-    hcs_model_identity_observation = model_identity_observation;
     hcs_recent_fallback_reasons = List.rev recent_fallback_reasons;
     hcs_unreadable_record_count = window.unreadable_rows;
   }
@@ -546,10 +452,6 @@ let load_harness_health_snapshot ?since ?until ~base_path () :
     {
       hho_evaluator_status = evaluator_status;
       hho_last_signal_at = verdict_last;
-      hho_stale_at =
-        Option.map
-          (fun ts -> ts +. harness_evaluator_stale_after_s)
-          verdict_last;
       hho_fallback_ratio =
         (if calibration.hcs_total_verdicts = 0 then None else Some fallback_ratio);
     }
@@ -597,74 +499,6 @@ let harness_verdict_decision_typ =
          (fun v -> Schema.enum_value (harness_verdict_decision_name v) ~value:v)
          all_of_harness_verdict_decision)
 
-let harness_model_identity_unobserved_causes_typ =
-  Schema.obj "HarnessModelIdentityUnobservedCauses"
-    ~fields:
-      [ Schema.field "producer"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_model_identity_unobserved_causes) ->
-            c.hmi_producer)
-      ; Schema.field "evaluator"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_model_identity_unobserved_causes) ->
-            c.hmi_evaluator)
-      ; Schema.field "both"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_model_identity_unobserved_causes) ->
-            c.hmi_both)
-      ]
-
-let harness_model_identity_observation_typ =
-  Schema.obj "HarnessModelIdentityObservation"
-    ~fields:
-      [ Schema.field "observedVerdictCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_observed_verdict_count)
-      ; Schema.field "unobservedVerdictCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_unobserved_verdict_count)
-      ; Schema.field "sameModelIdentityCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_same_model_identity_count)
-      ; Schema.field "distinctModelIdentityCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_distinct_model_identity_count)
-      ; Schema.field "distinctModelIdentityRate"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_distinct_model_identity_rate)
-      ; Schema.field "unobservedCauses"
-          ~typ:(Schema.non_null harness_model_identity_unobserved_causes_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_model_identity_observation) ->
-            o.hmio_unobserved_causes)
-      ]
-
-let harness_gate_count_typ =
-  Schema.obj "HarnessGateCount"
-    ~fields:
-      [ Schema.field "gate"
-          ~typ:(Schema.non_null harness_evaluation_gate_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : harness_gate_count) -> g.hgc_gate)
-      ; Schema.field "count"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : harness_gate_count) -> g.hgc_count)
-      ]
-
 let harness_calibration_stats_typ =
   Schema.obj "HarnessCalibrationStats"
     ~fields:
@@ -682,13 +516,6 @@ let harness_calibration_stats_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (c : harness_calibration_stats) -> c.hcs_reject_count)
-      ; Schema.field "gateDistribution"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null harness_gate_count_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_calibration_stats) ->
-            c.hcs_gate_distribution)
       ; Schema.field "labeledCount"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
@@ -729,11 +556,6 @@ let harness_calibration_stats_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (c : harness_calibration_stats) ->
             c.hcs_distinct_runtime_rate)
-      ; Schema.field "modelIdentityObservation"
-          ~typ:(Schema.non_null harness_model_identity_observation_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : harness_calibration_stats) ->
-            c.hcs_model_identity_observation)
       ; Schema.field "recentFallbackReasons"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
@@ -758,10 +580,6 @@ let harness_health_overview_typ =
           ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (o : harness_health_overview) -> o.hho_last_signal_at)
-      ; Schema.field "staleAt"
-          ~typ:Schema.float
-          ~args:Arg.[]
-          ~resolve:(fun _ (o : harness_health_overview) -> o.hho_stale_at)
       ; Schema.field "fallbackRatio"
           ~typ:Schema.float
           ~args:Arg.[]

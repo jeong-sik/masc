@@ -31,7 +31,6 @@ type t =
   ; pages_readable : int
   ; pages_unreadable : int
   ; pages : page_row list  (** After the filter, in the requested order. *)
-  ; unreadable_pages : Wiki_pages.unreadable_page list
   ; tags : (string * int) list  (** Most used first; counts every readable page. *)
   ; sources : (string * int) list  (** One row per source, zero included. *)
   ; lint : Wiki_lint_page.t

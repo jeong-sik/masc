@@ -9358,7 +9358,6 @@ type WikiIndex {
   pages(after: String, before: String, first: Int, last: Int, sort: WikiPageSort, source: WikiSource, tag: String): WikiPageConnection!
   tags: [WikiTagCount!]!
   sources: [WikiSourceCount!]!
-  unreadablePages: [WikiUnreadablePage!]!
   lint: WikiLint!
 }
 
@@ -9535,11 +9534,6 @@ type WikiSourceCount {
 type WikiTagCount {
   tag: String!
   count: Int!
-}
-
-type WikiUnreadablePage {
-  file: String!
-  reason: String!
 }
 
 type WorkspaceMemoryContext {

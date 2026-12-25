@@ -83,33 +83,53 @@ let test_cancel_request_marks_cancelled () =
   | None -> fail "schedule missing"
 ;;
 
-(* The ledger writer turns a control character into a space, so a reason made
-   of nothing else would be blank to the reader, and one such row would stop
-   every schedule. *)
-let test_a_cancellation_the_reader_would_refuse_is_not_written () =
+(* The ledger writer turns a control character into a space, so this timezone
+   would be blank to the reader, and one such row would stop every schedule.
+   The record is built by hand: [create_request] refuses the timezone. *)
+let test_a_request_the_reader_would_refuse_is_not_written () =
+  with_workspace
+  @@ fun config ->
+  let readable = insert_ok config (make_request ~schedule_id:"readable" ()) in
+  let before = Workspace_core.read_text config (schedules_path config) in
+  let unreadable =
+    { (make_request ~schedule_id:"unreadable" ()) with
+      recurrence = Daily { hour = 9; minute = 0; second = 0; timezone = "\001" }
+    }
+  in
+  (match insert_request config ~runner_tick_sec unreadable with
+   | Error (Persistence_failed _) -> ()
+   | Error err -> fail (store_error_to_string err)
+   | Ok _ -> fail "a request the ledger cannot give back was accepted");
+  check string "ledger is unchanged" before
+    (Workspace_core.read_text config (schedules_path config));
+  check_status "the other schedule still loads" Scheduled
+    (current_candidate config ~schedule_id:readable.schedule_id).status
+;;
+
+(* A withdrawn wake does not come back, so a reason that the ledger would keep
+   as blank is refused before the queued wakes are touched. *)
+let test_a_reason_blank_in_the_ledger_withdraws_no_wake () =
   with_workspace
   @@ fun config ->
   let req = insert_ok config (make_request ~schedule_id:"cancel-unreadable" ()) in
-  let before = Workspace_core.read_text config (schedules_path config) in
-  (match make_cancellation ~cancelled_by:(human "operator") ~reason:"\001" with
-   | Error msg -> fail ("cancellation fixture rejected: " ^ msg)
-   | Ok cancellation ->
-     (match
-        Schedule_store.cancel_request
-          config
-          ~authority:Operator_authority
-          ~schedule_id:req.schedule_id
-          ~cancellation
-          ~withdraw_queued_wakes:(fun _request _cancellation -> Ok ())
-      with
-      | Error (Persistence_failed _) -> ()
-      | Error err -> fail (store_error_to_string err)
-      | Ok _ -> fail "a cancellation the ledger cannot give back was accepted"));
-  check string "ledger is unchanged" before
-    (Workspace_core.read_text config (schedules_path config));
-  match get_schedule config ~schedule_id:req.schedule_id with
-  | Some stored -> check_status "still scheduled" Scheduled stored.status
-  | None -> fail "schedule missing"
+  let withdrawals = ref 0 in
+  (match
+     Schedule_service.cancel
+       config
+       ~authority:Operator_authority
+       ~schedule_id:req.schedule_id
+       ~cancelled_by:(human "operator")
+       ~reason:"\001"
+       ~withdraw_queued_wakes:(fun _request _cancellation ->
+         incr withdrawals;
+         Ok ())
+   with
+   | Error (Schedule_service.Invalid_request _) -> ()
+   | Error err -> fail (Schedule_service.service_error_to_string err)
+   | Ok _ -> fail "a cancellation without a readable reason was accepted");
+  check int "no queued wake was withdrawn" 0 !withdrawals;
+  check_status "still scheduled" Scheduled
+    (current_candidate config ~schedule_id:req.schedule_id).status
 ;;
 
 (* task-370 follow-up: the durable store previously treated [Wake_running]
@@ -1566,6 +1586,10 @@ let suites =
             test_store_rejects_non_scheduled_initial_status
       ; test_case "cancel request marks cancelled" `Quick
             test_cancel_request_marks_cancelled
+      ; test_case "a request the reader would refuse is not written" `Quick
+            test_a_request_the_reader_would_refuse_is_not_written
+      ; test_case "a reason blank in the ledger withdraws no wake" `Quick
+            test_a_reason_blank_in_the_ledger_withdraws_no_wake
       ; test_case "cancel_matching withdraws queued wakes atomically under lock" `Quick
             test_cancel_matching_withdrawal_respects_running_and_failure
       ; test_case "running wake stays live across refused cancel" `Quick

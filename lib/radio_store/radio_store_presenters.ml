@@ -31,10 +31,20 @@ let named (station : Config.t) id =
 let timetable (station : Config.t) id at =
   Option.map (fun channel -> slot channel (Schedule.at station.zone channel at)) (named station id)
 
+let programme (station : Config.t) id at =
+  Option.bind (named station id) (fun channel ->
+    let on_air = Schedule.at station.zone channel at in
+    Option.map (fun (_ : Config.programme Radio_schedule_laws.show) -> slot channel on_air) on_air.show)
+
+let place { channel; on_air; _ } = slot channel on_air
+
 let roster (station : Config.t) =
   let of_channel (channel : Config.channel) =
     channel.air.ch_default :: List.map (fun (show : _ Radio_schedule_laws.show) -> show.sh_host) channel.air.ch_shows in
   station.hosts @ List.filter_map Fun.id (station.default_host :: List.concat_map of_channel station.channels)
+
+let is_host (station : Config.t) =
+  Laws.regular station.allow_open_hosting (roster station)
 
 let may (station : Config.t) =
   Laws.may_cover station.allow_open_hosting (roster station) station.standby_hosts

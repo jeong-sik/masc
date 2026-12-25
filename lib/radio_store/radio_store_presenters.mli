@@ -12,6 +12,18 @@ type t = {
           status and note are those that the next {!tidy} would write. *)
 }
 
+val place : t -> Radio_shifts_laws.slot
+(** What the timetable has there, as the laws ask for it. *)
+
+val programme : Radio_station.Config.t -> string -> int -> Radio_shifts_laws.slot option
+(** The programme of a channel at an instant. *)
+
+val is_host : Radio_station.Config.t -> string -> bool
+(** Whether the station has them among its presenters. *)
+
+val may : Radio_station.Config.t -> string -> bool
+(** {!is_host}, or on the standby roster: whoever may hold a shift. *)
+
 val now :
   Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel -> at:float -> (t, string) result
 

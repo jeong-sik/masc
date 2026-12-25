@@ -1344,3 +1344,493 @@ Proof.
                eq_refl Hm).
     reflexivity.
 Qed.
+
+(** ---- The shift desk ---- *)
+
+(** Why a request about a shift is turned down. *)
+Inductive refusal :=
+| Is_over
+| Was_let_go                     (* they let this programme go before *)
+| Is_held (who : string)         (* somebody else confirmed it *)
+| Is_confirmed                   (* an invitation takes no yes back *)
+| Is_under_way                   (* only the operator changes it now *)
+| Is_on_duty
+| Is_elsewhere (channel : string)
+| Is_planned_for (who : string)
+| Is_of (who : string)
+| Has_no_programme
+| Has_changed
+| Is_settled (was : status).
+
+(** What comes of a request to book a programme for somebody. *)
+Inductive reply :=
+| Turned_down (why : refusal)
+| Has_it (s : shift)
+| Booked_as (st : status) (continues : bool).
+
+Definition running (from til now : nat) : bool :=
+  (from <=? now) && (now <? til).
+
+Definition is_who (o : option string) (who : string) : bool :=
+  match o with
+  | Some p => String.eqb p who
+  | None => false
+  end.
+
+(** The operator decides. Of the others each speaks only for themselves. *)
+Definition needs_a_yes (by_whom : option string) (p : string) : bool :=
+  match by_whom with
+  | Some who => negb (String.eqb who p)
+  | None => false
+  end.
+
+Definition confirmed_as (from til now : nat) : status :=
+  if running from til now then On_air else Committed.
+
+Definition booked_status (by_whom : option string) (p : string) (t : slot)
+  (now : nat) : status :=
+  if needs_a_yes by_whom p then Invited
+  else confirmed_as (sl_start t) (sl_end t) now.
+
+(** What [who] is told of a confirmed shift when they ask for [p]. *)
+Definition finds (who p : string) (s : shift) : reply :=
+  if String.eqb (sh_host s) p
+  then if String.eqb who p then Has_it s else Turned_down Is_confirmed
+  else Turned_down (Is_held (sh_host s)).
+
+(** [on_air] presents the channel now. *)
+Definition late (who p : string) (t : slot) (now : nat)
+  (on_air : option string) : option reply :=
+  if (sl_start t <=? now) && negb (String.eqb who p && is_who on_air who)
+  then Some (Turned_down Is_under_way) else None.
+
+Definition was_let_go (who : string) (found : option shift)
+  (before : list shift) : bool :=
+  match found with
+  | Some s => released who s before
+  | None => false
+  end.
+
+Definition stopped (who p : string) (t : slot) (now : nat)
+  (found : option shift) (before : list shift) (on_air : option string)
+  : option reply :=
+  if String.eqb who p && was_let_go who found before
+  then Some (Turned_down Was_let_go)
+  else match found with
+       | Some s =>
+           if holds (sh_status s) then Some (finds who p s)
+           else late who p t now on_air
+       | None => late who p t now on_air
+       end.
+
+(** What the operator may do, and nobody else. *)
+Definition objection (by_whom : option string) (p : string) (t : slot)
+  (now : nat) (found : option shift) (before : list shift)
+  (on_air : option string) : option reply :=
+  match by_whom with
+  | Some who => stopped who p t now found before on_air
+  | None => None
+  end.
+
+Definition planned_for (by_whom host : option string) : option string :=
+  match by_whom with
+  | Some who =>
+      match host with
+      | Some p => if String.eqb p who then None else Some p
+      | None => None
+      end
+  | None => None
+  end.
+
+(** Whoever presents already by the timetable goes on in the same programme. *)
+Definition goes_on (st : status) (p : string) (found : microphone) : bool :=
+  match mc_shift found with
+  | Some _ => false
+  | None => same_status st On_air && is_who (mc_host found) p
+  end.
+
+Definition if_free (by_whom : option string) (p : string) (st : status)
+  (found : microphone) (busy : option string) : reply :=
+  match busy with
+  | Some channel => Turned_down (Is_elsewhere channel)
+  | None =>
+      match planned_for by_whom (mc_host found) with
+      | Some q => Turned_down (Is_planned_for q)
+      | None => Booked_as st (goes_on st p found)
+      end
+  end.
+
+Definition made (by_whom : option string) (p : string) (st : status)
+  (found : microphone) (busy : option string) : reply :=
+  if holds st then if_free by_whom p st found busy else Booked_as st false.
+
+(** [by_whom] asks for [p] in the programme [t]: nobody when the operator does.
+    [found] presents at its start, [before] lists what the place was, the
+    latest first, and [busy] is another channel that has [p] in these hours. *)
+Definition to_book (by_whom : option string) (p : string) (t : slot)
+  (now : nat) (found : microphone) (before : list shift)
+  (on_air busy : option string) : reply :=
+  if sl_end t <=? now then Turned_down Is_over
+  else match objection by_whom p t now (mc_shift found) before on_air with
+       | Some no => no
+       | None => made by_whom p (booked_status by_whom p t now) found busy
+       end.
+
+Inductive verdict :=
+| Cannot (why : refusal)
+| Becomes (st : status).
+
+Definition without_a_programme (s : shift) : option refusal :=
+  if same_status (sh_status s) Superseded then Some Has_no_programme
+  else None.
+
+(** Everybody changes only their own shift. *)
+Definition no_right (by_whom : option string) (s : shift) : option refusal :=
+  match by_whom with
+  | Some who =>
+      if String.eqb who (sh_host s) then without_a_programme s
+      else Some (Is_of (sh_host s))
+  | None => without_a_programme s
+  end.
+
+Definition may_say_yes (by_whom : option string) (st : status) : bool :=
+  match by_whom with
+  | Some _ =>
+      match st with
+      | Invited | Committed => true
+      | On_air | Completed | Declined | Released | Superseded => false
+      end
+  | None => true
+  end.
+
+Definition on_offer (t : option slot) (s : shift) : bool :=
+  match t with
+  | Some there => hosted there && of_slot there s
+  | None => false
+  end.
+
+Definition if_theirs (busy : option string) (st : status) : verdict :=
+  match busy with
+  | Some channel => Cannot (Is_elsewhere channel)
+  | None => Becomes st
+  end.
+
+(** [t] is what the timetable has there now, and [able] says whether the
+    station still lets the presenter of [s] present. *)
+Definition to_accept (by_whom : option string) (t : option slot) (able : bool)
+  (now : nat) (busy : option string) (s : shift) : verdict :=
+  match no_right by_whom s with
+  | Some why => Cannot why
+  | None =>
+      if sh_end s <=? now then Cannot Is_over
+      else if may_say_yes by_whom (sh_status s)
+      then if on_offer t s && able
+           then if_theirs busy (confirmed_as (sh_start s) (sh_end s) now)
+           else Cannot Has_changed
+      else Cannot (Is_settled (sh_status s))
+  end.
+
+Definition by_themselves (by_whom : option string) : bool :=
+  match by_whom with
+  | Some _ => true
+  | None => false
+  end.
+
+Definition to_decline (by_whom : option string) (s : shift) : verdict :=
+  match no_right by_whom s with
+  | Some why => Cannot why
+  | None =>
+      if by_themselves by_whom && negb (same_status (sh_status s) Invited)
+      then Cannot (Is_settled (sh_status s))
+      else Becomes Declined
+  end.
+
+Definition on_the_air (now : nat) (s : shift) : bool :=
+  same_status (sh_status s) On_air || running (sh_start s) (sh_end s) now.
+
+Definition to_release (by_whom : option string) (now : nat) (s : shift)
+  : verdict :=
+  match no_right by_whom s with
+  | Some why => Cannot why
+  | None =>
+      if expected (sh_status s)
+      then if by_themselves by_whom && on_the_air now s
+           then Cannot Is_on_duty else Becomes Released
+      else Cannot (Is_settled (sh_status s))
+  end.
+
+(** Who is listed with a programme: once it is over, whoever held it. *)
+Definition listed (til now : nat) (m : microphone) : option string :=
+  match mc_shift m with
+  | Some s =>
+      if same_status (sh_status s) Completed && (til <=? now)
+      then Some (sh_host s) else mc_host m
+  | None => mc_host m
+  end.
+
+Lemma who_is_late_is_turned_down :
+  forall who p t now on_air no,
+    late who p t now on_air = Some no -> no = Turned_down Is_under_way.
+Proof.
+  intros who p t now on_air no Hn. unfold late in Hn.
+  destruct ((sl_start t <=? now)
+            && negb (String.eqb who p && is_who on_air who));
+    [| discriminate Hn].
+  injection Hn as Hn. symmetry. exact Hn.
+Qed.
+
+Lemma who_is_stopped_books_nothing :
+  forall who p t now found before on_air st c,
+    stopped who p t now found before on_air <> Some (Booked_as st c).
+Proof.
+  intros who p t now found bygone on_air st c Hn. unfold stopped in Hn.
+  destruct (String.eqb who p && was_let_go who found bygone);
+    [discriminate Hn |].
+  destruct found as [s |].
+  - destruct (holds (sh_status s)).
+    + unfold finds in Hn. destruct (String.eqb (sh_host s) p);
+        [destruct (String.eqb who p) |]; discriminate Hn.
+    + apply who_is_late_is_turned_down in Hn. discriminate Hn.
+  - apply who_is_late_is_turned_down in Hn. discriminate Hn.
+Qed.
+
+Lemma what_is_booked :
+  forall by_whom p t now found before on_air busy st c,
+    to_book by_whom p t now found before on_air busy = Booked_as st c ->
+    now < sl_end t
+    /\ objection by_whom p t now (mc_shift found) before on_air = None
+    /\ st = booked_status by_whom p t now
+    /\ (holds st = true ->
+        busy = None /\ planned_for by_whom (mc_host found) = None).
+Proof.
+  intros by_whom p t now found bygone on_air busy st c Hb.
+  unfold to_book in Hb.
+  destruct (sl_end t <=? now) eqn:El; [discriminate Hb |].
+  apply Nat.leb_gt in El. split; [exact El |].
+  destruct (objection by_whom p t now (mc_shift found) bygone on_air)
+    as [no |] eqn:Eo.
+  - exfalso. rewrite Hb in Eo. unfold objection in Eo.
+    destruct by_whom as [who |]; [| discriminate Eo].
+    exact (who_is_stopped_books_nothing _ _ _ _ _ _ _ _ _ Eo).
+  - split; [reflexivity |]. unfold made in Hb.
+    destruct (holds (booked_status by_whom p t now)) eqn:Eh.
+    + unfold if_free in Hb. destruct busy as [other |]; [discriminate Hb |].
+      destruct (planned_for by_whom (mc_host found)) as [q |];
+        [discriminate Hb |].
+      injection Hb as Hs _. split; [symmetry; exact Hs |].
+      intros _. split; reflexivity.
+    + injection Hb as Hs _. split; [symmetry; exact Hs |].
+      intros Hh. rewrite <- Hs, Eh in Hh. discriminate Hh.
+Qed.
+
+(** Nobody has a shift before they said yes to it, unless the operator puts
+    them there. *)
+Theorem nobody_is_booked_without_a_yes :
+  forall who p t now found before on_air busy st c,
+    to_book (Some who) p t now found before on_air busy = Booked_as st c ->
+    who <> p -> st = Invited.
+Proof.
+  intros who p t now found bygone on_air busy st c Hb Hne.
+  destruct (what_is_booked _ _ _ _ _ _ _ _ _ _ Hb) as [_ [_ [Hs _]]].
+  assert (String.eqb who p = false) as Hn
+    by (apply String.eqb_neq; exact Hne).
+  rewrite Hs. unfold booked_status, needs_a_yes. rewrite Hn. reflexivity.
+Qed.
+
+(** A participant takes only what nobody has: not a confirmed shift, not a
+    programme that the timetable gives to somebody else, and not one that they
+    let go themselves. *)
+Theorem who_books_themselves_takes_nothing_away :
+  forall who p t now found before on_air busy st c,
+    to_book (Some who) p t now found before on_air busy = Booked_as st c ->
+    holds st = true ->
+    who = p /\ busy = None
+    /\ (mc_host found = None \/ mc_host found = Some who)
+    /\ (forall s, mc_shift found = Some s ->
+        holds (sh_status s) = false /\ released who s before = false).
+Proof.
+  intros who p t now found bygone on_air busy st c Hb Hh.
+  destruct (what_is_booked _ _ _ _ _ _ _ _ _ _ Hb) as [_ [Ho [Hs Hf]]].
+  destruct (Hf Hh) as [Hbusy Hp]. clear Hf Hb.
+  assert (who = p) as Hw.
+  { rewrite Hs in Hh. unfold booked_status, needs_a_yes in Hh.
+    destruct (String.eqb who p) eqn:E; [apply String.eqb_eq; exact E |].
+    cbn in Hh. discriminate Hh. }
+  split; [exact Hw |]. split; [exact Hbusy |]. split.
+  - unfold planned_for in Hp.
+    destruct (mc_host found) as [q |]; [| left; reflexivity].
+    destruct (String.eqb q who) eqn:E; [| discriminate Hp].
+    apply String.eqb_eq in E. right. rewrite E. reflexivity.
+  - intros s Hfound. subst p. unfold objection, stopped in Ho.
+    rewrite Hfound, String.eqb_refl in Ho. cbn [andb was_let_go] in Ho.
+    destruct (released who s bygone); [discriminate Ho |].
+    destruct (holds (sh_status s)); [discriminate Ho |].
+    split; reflexivity.
+Qed.
+
+(** A booking is on the air exactly from its start, and none is made after its
+    end. *)
+Theorem a_booking_is_on_the_air_from_its_start :
+  forall by_whom p t now found before on_air busy st c,
+    to_book by_whom p t now found before on_air busy = Booked_as st c ->
+    now < sl_end t /\ (st = On_air -> sl_start t <= now)
+    /\ (st = Committed -> now < sl_start t).
+Proof.
+  intros by_whom p t now found bygone on_air busy st c Hb.
+  destruct (what_is_booked _ _ _ _ _ _ _ _ _ _ Hb) as [Hl [_ [Hs _]]].
+  split; [exact Hl |]. rewrite Hs. unfold booked_status, confirmed_as, running.
+  destruct (needs_a_yes by_whom p); [split; intros Hx; discriminate Hx |].
+  destruct ((sl_start t <=? now) && (now <? sl_end t)) eqn:E.
+  - apply andb_true_iff in E. destruct E as [E _]. apply Nat.leb_le in E.
+    split; [intros _; exact E | intros Hx; discriminate Hx].
+  - split; [intros Hx; discriminate Hx | intros _].
+    apply andb_false_iff in E. destruct E as [E | E].
+    + apply Nat.leb_gt in E. exact E.
+    + apply Nat.ltb_ge in E. lia.
+Qed.
+
+Lemma who_holds_did_not_let_go :
+  forall who s before,
+    holds (sh_status s) = true -> released who s before = false.
+Proof.
+  intros who s bygone Hh. unfold released.
+  destruct (sh_status s); cbn in Hh; try discriminate Hh; reflexivity.
+Qed.
+
+(** Who asks twice has one shift. *)
+Theorem asking_again_changes_nothing :
+  forall p t now found before on_air busy s,
+    now < sl_end t -> mc_shift found = Some s ->
+    holds (sh_status s) = true -> sh_host s = p ->
+    to_book (Some p) p t now found before on_air busy = Has_it s.
+Proof.
+  intros p t now found bygone on_air busy s Hl Hfound Hh Hp.
+  assert ((sl_end t <=? now) = false) as El by (apply Nat.leb_gt; exact Hl).
+  unfold to_book, objection, stopped. rewrite El, Hfound.
+  cbn [was_let_go].
+  rewrite (who_holds_did_not_let_go p s bygone Hh), andb_false_r, Hh.
+  unfold finds. rewrite Hp, String.eqb_refl. reflexivity.
+Qed.
+
+Lemma whose_shift_it_is :
+  forall who s, no_right (Some who) s = None -> who = sh_host s.
+Proof.
+  intros who s Hn. unfold no_right in Hn.
+  destruct (String.eqb who (sh_host s)) eqn:E; [| discriminate Hn].
+  apply String.eqb_eq. exact E.
+Qed.
+
+Lemma what_is_accepted :
+  forall by_whom t able now busy s st,
+    to_accept by_whom t able now busy s = Becomes st ->
+    no_right by_whom s = None /\ now < sh_end s
+    /\ may_say_yes by_whom (sh_status s) = true
+    /\ on_offer t s = true /\ able = true /\ busy = None
+    /\ st = confirmed_as (sh_start s) (sh_end s) now.
+Proof.
+  intros by_whom t able now busy s st Ha. unfold to_accept in Ha.
+  destruct (no_right by_whom s) as [why |]; [discriminate Ha |].
+  destruct (sh_end s <=? now) eqn:El; [discriminate Ha |].
+  apply Nat.leb_gt in El.
+  destruct (may_say_yes by_whom (sh_status s)); [| discriminate Ha].
+  destruct (on_offer t s); [| discriminate Ha].
+  destruct able; [| discriminate Ha]. cbn [andb] in Ha.
+  unfold if_theirs in Ha. destruct busy as [other |]; [discriminate Ha |].
+  injection Ha as Ha. split; [reflexivity |]. split; [exact El |].
+  repeat (split; [reflexivity |]). symmetry. exact Ha.
+Qed.
+
+(** Only who was asked can say yes, and only while no other channel has them. *)
+Theorem who_accepts_was_asked_and_is_free :
+  forall who t able now busy s st,
+    to_accept (Some who) t able now busy s = Becomes st ->
+    who = sh_host s /\ (sh_status s = Invited \/ sh_status s = Committed)
+    /\ busy = None /\ now < sh_end s /\ holds st = true.
+Proof.
+  intros who t able now busy s st Ha.
+  destruct (what_is_accepted _ _ _ _ _ _ _ Ha)
+    as [Hn [Hl [Hy [_ [_ [Hb Hs]]]]]].
+  split; [exact (whose_shift_it_is who s Hn) |]. split.
+  { unfold may_say_yes in Hy. destruct (sh_status s); try discriminate Hy;
+      [left | right]; reflexivity. }
+  split; [exact Hb |]. split; [exact Hl |].
+  rewrite Hs. unfold confirmed_as.
+  destruct (running (sh_start s) (sh_end s) now); reflexivity.
+Qed.
+
+(** Whoever says yes presents. *)
+Theorem who_accepts_presents :
+  forall plan may book before channel by_whom t now busy s st note,
+    sh_roster s = false ->
+    to_accept by_whom (Some t) (may (sh_host s)) now busy s = Becomes st ->
+    mc_host (presents plan may book before channel t
+               (Some (with_status st note s))) = Some (sh_host s).
+Proof.
+  intros plan may book bygone channel by_whom t now busy s st note Hr Ha.
+  destruct (what_is_accepted _ _ _ _ _ _ _ Ha)
+    as [_ [_ [_ [Ho [Hm [_ Hs]]]]]].
+  unfold on_offer in Ho. apply andb_true_iff in Ho. destruct Ho as [Ht Hof].
+  assert (holds st = true) as Hh.
+  { rewrite Hs. unfold confirmed_as.
+    destruct (running (sh_start s) (sh_end s) now); reflexivity. }
+  assert (counts t (with_status st note s) = true) as Hc.
+  { unfold counts.
+    change (of_slot t s
+            && match st with
+               | Superseded => false
+               | On_air => if sh_roster s then names t (sh_host s) else true
+               | Invited | Committed | Completed | Declined | Released => true
+               end = true).
+    rewrite Hof, Hr.
+    destruct st; cbn in Hh; try discriminate Hh; reflexivity. }
+  rewrite (who_took_the_shift_presents plan may book bygone channel t
+             (with_status st note s) Ht Hc Hh Hm).
+  reflexivity.
+Qed.
+
+Theorem only_an_invitation_is_declined :
+  forall who s st,
+    to_decline (Some who) s = Becomes st ->
+    who = sh_host s /\ sh_status s = Invited /\ st = Declined.
+Proof.
+  intros who s st Hd. unfold to_decline in Hd.
+  destruct (no_right (Some who) s) as [why |] eqn:En; [discriminate Hd |].
+  split; [exact (whose_shift_it_is who s En) |].
+  cbn [by_themselves andb] in Hd.
+  destruct (sh_status s); cbn in Hd; try discriminate Hd.
+  injection Hd as Hd. split; [reflexivity | symmetry; exact Hd].
+Qed.
+
+(** Once a programme runs, only the operator takes its presenter off. *)
+Theorem a_presenter_stays_until_the_end :
+  forall who now s st,
+    to_release (Some who) now s = Becomes st ->
+    who = sh_host s /\ st = Released /\ sh_status s <> On_air
+    /\ ~ (sh_start s <= now < sh_end s).
+Proof.
+  intros who now s st Hr. unfold to_release in Hr.
+  destruct (no_right (Some who) s) as [why |] eqn:En; [discriminate Hr |].
+  split; [exact (whose_shift_it_is who s En) |].
+  destruct (expected (sh_status s)); [| discriminate Hr].
+  cbn [by_themselves andb] in Hr.
+  destruct (on_the_air now s) eqn:Ea; [discriminate Hr |].
+  injection Hr as Hr. split; [symmetry; exact Hr |].
+  unfold on_the_air, running in Ea. apply orb_false_iff in Ea.
+  destruct Ea as [Eo Er]. split.
+  - intros Hs. rewrite Hs in Eo. discriminate Eo.
+  - intros [H1 H2]. apply Nat.leb_le in H1. apply Nat.ltb_lt in H2.
+    rewrite H1, H2 in Er. discriminate Er.
+Qed.
+
+(** Another presenter in the timetable does not change who is listed with the
+    programmes of the past. *)
+Theorem the_past_keeps_its_presenters :
+  forall til now s host_then host_now,
+    sh_status s = Completed -> til <= now ->
+    listed til now {| mc_host := host_then; mc_shift := Some s |}
+    = listed til now {| mc_host := host_now; mc_shift := Some s |}.
+Proof.
+  intros til now s host_then host_now Hs Hl.
+  assert ((til <=? now) = true) as El by (apply Nat.leb_le; exact Hl).
+  unfold listed. cbn [mc_shift]. rewrite Hs, El. reflexivity.
+Qed.

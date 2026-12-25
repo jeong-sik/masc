@@ -1,0 +1,28 @@
+(** The tool [radio_shifts]: who presents which programme of a day, and how a
+    presenter books a shift, invites another one, answers, or lets it go.
+    [Radio_shifts_laws] decides what may be done. The reports of past shifts are
+    not here. *)
+
+type trouble =
+  | Refused of { code : string; reason : string }  (** Nothing was changed. *)
+  | Failed of string  (** The records could not be read or written. *)
+
+type request
+
+val request : Yojson.Safe.t -> (request, trouble) result
+(** An [action] with its fields:
+    - [list]: the programmes of a [date] ([2026-12-25], today when left out), of
+      one [channel] and with one [host] if they are given;
+    - [book]: the [slot_index] of a programme of the [channel] on that [date],
+      for a [host], and a [note];
+    - [accept], [decline] and [release]: a [shift_id] and a [note]. *)
+
+val reads_only : request -> bool
+
+val answer :
+  Radio_store_database.t -> Radio_station.Config.t -> by:string option -> mic:(string -> string) ->
+  returns:(string -> string option) -> now:float -> request -> (Yojson.Safe.t, trouble) result
+(** [by] is the presenter who asks, or [None] for the operator. Without a channel
+    or a host a booking is for their own. Somebody whom another presenter books
+    is invited over their output [mic]: they have the shift when they accept it.
+    [returns] gives the return line of an output. *)

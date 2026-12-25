@@ -29,3 +29,12 @@ Print Assumptions nobody_has_two_microphones.
 Print Assumptions the_timetables_presenter_is_enough.
 Print Assumptions tidying_one_shift_preserves_the_presenter.
 Print Assumptions a_presenter_enters_once.
+Print Assumptions nobody_is_booked_without_a_yes.
+Print Assumptions who_books_themselves_takes_nothing_away.
+Print Assumptions a_booking_is_on_the_air_from_its_start.
+Print Assumptions asking_again_changes_nothing.
+Print Assumptions who_accepts_was_asked_and_is_free.
+Print Assumptions who_accepts_presents.
+Print Assumptions only_an_invitation_is_declined.
+Print Assumptions a_presenter_stays_until_the_end.
+Print Assumptions the_past_keeps_its_presenters.

@@ -195,3 +195,88 @@ type entrance =
 val entering : microphone -> entrance
 
 val opened : string -> slot -> string -> shift
+
+type refusal =
+| Is_over
+| Was_let_go
+| Is_held of string
+| Is_confirmed
+| Is_under_way
+| Is_on_duty
+| Is_elsewhere of string
+| Is_planned_for of string
+| Is_of of string
+| Has_no_programme
+| Has_changed
+| Is_settled of status
+
+type reply =
+| Turned_down of refusal
+| Has_it of shift
+| Booked_as of status * bool
+
+val running : int -> int -> int -> bool
+
+val is_who : string option -> string -> bool
+
+val needs_a_yes : string option -> string -> bool
+
+val confirmed_as : int -> int -> int -> status
+
+val booked_status : string option -> string -> slot -> int -> status
+
+val finds : string -> string -> shift -> reply
+
+val late : string -> string -> slot -> int -> string option -> reply option
+
+val was_let_go : string -> shift option -> shift list -> bool
+
+val stopped :
+  string -> string -> slot -> int -> shift option -> shift list -> string
+  option -> reply option
+
+val objection :
+  string option -> string -> slot -> int -> shift option -> shift list ->
+  string option -> reply option
+
+val planned_for : string option -> string option -> string option
+
+val goes_on : status -> string -> microphone -> bool
+
+val if_free :
+  string option -> string -> status -> microphone -> string option -> reply
+
+val made :
+  string option -> string -> status -> microphone -> string option -> reply
+
+val to_book :
+  string option -> string -> slot -> int -> microphone -> shift list ->
+  string option -> string option -> reply
+
+type verdict =
+| Cannot of refusal
+| Becomes of status
+
+val without_a_programme : shift -> refusal option
+
+val no_right : string option -> shift -> refusal option
+
+val may_say_yes : string option -> status -> bool
+
+val on_offer : slot option -> shift -> bool
+
+val if_theirs : string option -> status -> verdict
+
+val to_accept :
+  string option -> slot option -> bool -> int -> string option -> shift ->
+  verdict
+
+val by_themselves : string option -> bool
+
+val to_decline : string option -> shift -> verdict
+
+val on_the_air : int -> shift -> bool
+
+val to_release : string option -> int -> shift -> verdict
+
+val listed : int -> int -> microphone -> string option

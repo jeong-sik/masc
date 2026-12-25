@@ -13,6 +13,9 @@ val to_string : t -> string
 val month_to_string : int -> int -> string
 (** [2026-12] of a year and a month. *)
 
+val day : t -> int
+(** Days since 1970-01-01, as {!Iana_zone.local_day} counts them. *)
+
 val year : t -> int
 val month : t -> int
 val compare : t -> t -> int

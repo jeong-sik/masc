@@ -723,36 +723,38 @@ let refuse_past_the_range (row : R.setting) key literal =
         (Config_boot_overrides.get_opt row.env_name))
 ;;
 
-(* Number rows that take every number: zero or less turns the limit off, so
-   no value is past their range. *)
-let keys_that_take_any_number =
-  [ "transport.sse_connect_max_in_window"
-  ; "transport.sse_reconnect_min_interval_s"
-  ; "transport.sse_connect_window_s"
-  ]
+(* A number row that says it has no end takes a negative number, and the server
+   uses the number as the file has it. *)
+let use_a_negative_number (row : R.setting) key literal =
+  Config_boot_overrides.reset_for_tests ();
+  with_runtime_toml (runtime_toml_setting key literal) (fun base_path ->
+    (match Keeper_runtime_config.load_and_apply ~base_path with
+     | Ok count -> check int (key ^ " = " ^ literal ^ " is applied") 1 count
+     | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
+    check string (key ^ ": the server uses the file's number") literal
+      (R.effective_value row))
 ;;
 
 (* Every written key, one step past its row's range, read from the registry.
-   A number row with nothing past its range would skip the case unseen, so it
-   fails unless it is named above, and a named row that has a range fails too.
-   A boolean or string row has no range, and what its value has to mean is
-   judged by the text check above. *)
+   A number row that declares no range at all fails: it would skip the case
+   unseen. A boolean or string row has no range, and what its value has to mean
+   is judged by the text check above. *)
 let test_the_load_refuses_a_file_owned_value_past_its_range () =
   List.iter
     (fun key ->
        match R.find_by_toml_key key with
        | None -> failf "the registry has no row for %s" key
        | Some row ->
-         let takes_any_number = List.mem key keys_that_take_any_number in
-         (match row.value_kind, past_the_range row with
-          | (R.Boolean | R.String), [] -> ()
-          | (R.Integer _ | R.Float _), [] ->
-            if not takes_any_number
-            then failf "%s is a number with nothing past its declared range" key
-          | (R.Boolean | R.Integer _ | R.Float _ | R.String), (_ :: _ as literals) ->
-            if takes_any_number
-            then failf "%s has a declared range; take it off the list" key;
-            List.iter (refuse_past_the_range row key) literals))
+         (match row.value_kind, row.value_range, past_the_range row with
+          | (R.Integer _ | R.Float _), R.Unbounded, _ ->
+            failf "%s is a number that declares no range" key
+          | (R.Boolean | R.Integer _ | R.Float _ | R.String), _, (_ :: _ as literals) ->
+            List.iter (refuse_past_the_range row key) literals
+          | (R.Boolean | R.String), _, [] -> ()
+          | R.Integer _, (R.Integer_range _ | R.Float_range _), [] ->
+            use_a_negative_number row key "-1"
+          | R.Float _, (R.Integer_range _ | R.Float_range _), [] ->
+            use_a_negative_number row key "-1.5"))
     file_owned_keys;
   Config_boot_overrides.reset_for_tests ()
 ;;

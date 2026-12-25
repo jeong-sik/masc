@@ -1616,6 +1616,7 @@ let all =
       ~category:Transport
       "Items one MCP list page holds: tools, resources, resource templates, prompts"
   ; shipped_file_setting
+      ~range:(int_range ())
       ~effective:
         (Reader
            (fun () ->
@@ -2469,6 +2470,7 @@ let value_kind_label = function
 
 let value_range_label = function
   | Unbounded -> "unbounded"
+  | Integer_range { min_inclusive = None; max_inclusive = None } -> "whole numbers"
   | Integer_range { min_inclusive; max_inclusive } ->
     Printf.sprintf
       "[%s, %s]"

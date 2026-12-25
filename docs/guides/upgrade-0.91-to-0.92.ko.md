@@ -9,6 +9,10 @@
 **`MASC_TLS_CERT_FILE`과 `MASC_TLS_KEY_FILE`을 썼으면 꼭 먼저 옮깁니다.** 옮기지 않으면 HTTPS 포트가
 masc가 만든 인증서로 켜져서, 접속하던 프로그램이 인증서 오류를 냅니다.
 
+**`MASC_RATE_LIMIT`, `MASC_RATE_BURST`, `MASC_AGENT_RATE_LIMIT`, `MASC_AGENT_RATE_BURST`로 속도 제한을 낮춰 두었어도
+먼저 옮깁니다.** 옮기지 않으면 배포본의 값(주소마다 1초에 100번, Agent마다 1초에 20번)이 됩니다. 접속은 그대로
+되어서 느슨해진 것을 알아채기 어렵습니다.
+
 | 환경 변수 | `runtime.toml` |
 |---|---|
 | `MASC_KEEPER_HEARTBEAT_INTERVAL_SEC` | `[heartbeat]` `interval_sec` |

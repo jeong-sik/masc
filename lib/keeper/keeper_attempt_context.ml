@@ -4,11 +4,7 @@ type try_provider_ctx =
   ; request_runtime_id : unit -> string
   ; input_runtime : Runtime_instance.t option
   ; error_runtime_id : string
-  ; (* Where the carried range starts when the process holds no ledger for
-       this (keeper, runtime) pair: the range the newest completed Agent Core
-       turn record on the trace measured, whichever runtime ran it. Read once
-       per attempt, on that path only. *)
-    carried_front_seed : Keeper_carried_front.seed_reader
+  ; front : Keeper_turn_front.t
   ; request_input : Keeper_turn_continuity.request_input
   ; turn_boundary : Keeper_carried_front.turn_start
   ; this_turn_start : int option
@@ -16,13 +12,6 @@ type try_provider_ctx =
       (* Where [messages] starts in the stored history: its message number
          names the atoms the ledger, the seed and the forecast count, and a
          compaction producer reads what comes before it from here. *)
-  ; carried_front_after_refusal : unit -> Keeper_carried_front.seed option
-  ; (* Where a front moved after a refusal is kept for the rest of the
-       turn. The position is a fact about the history, not about the
-       candidate that was refused, so the lane's next candidate composes
-       from it instead of starting over from the turn start. *)
-    hold_carried_front : Keeper_carried_front.seed -> unit
-  ; restore_carried_front : Keeper_carried_front.seed option -> unit
   ; base_path : string
   ; outbox_viewer : Keeper_client_tool_outbox.viewer
       (** Which retained receipts this attempt's run may carry. *)
@@ -154,54 +143,12 @@ type try_provider_ctx =
            [state.last_composed_bytes] holds (RFC-0521 §4.3). *)
   ; (* Event bus *)
     event_bus : Agent_core.Event_bus.t option
-  ; runtime_manifest_context : Keeper_runtime_manifest.turn_context option
-  ; runtime_manifest_append : (Keeper_runtime_manifest.t -> unit) option
-  ; turn_start : Mtime.t
-  ; seq_ref : int ref
+  ; manifest : Keeper_dispatch_manifest.t
   }
 
-let emit_runtime_manifest
-      (ctx : try_provider_ctx)
-      ?status
-      ?decision
-      event
-  =
-  match ctx.runtime_manifest_context, ctx.runtime_manifest_append with
-  | Some manifest_ctx, Some append ->
-    let decision =
-      (* RFC-0206: the runtime-engine manifest base fields are gone; the
-         decision payload carries only its own fields now. *)
-      match decision with
-      | None -> Some (`Assoc [])
-      | Some (`Assoc _) as d -> d
-      | Some other -> Some (`Assoc [ ("decision", other) ])
-    in
-    ctx.seq_ref := !(ctx.seq_ref) + 1;
-    let elapsed_ms =
-      let ns =
-        Mtime.Span.to_uint64_ns
-          (Mtime.span ctx.turn_start (Mtime_clock.now ()))
-      in
-      Some (Int64.to_int (Int64.div ns 1_000_000L))
-    in
-    let decision =
-      let decision =
-        match decision with
-        | Some value -> value
-        | None -> `Assoc []
-      in
-      Some
-        (Keeper_runtime_manifest.with_clock_refs
-           ~clock_refs:
-             (Keeper_runtime_manifest.clock_refs_for_context manifest_ctx ~event
-                ?elapsed_ms ~logical_seq:!(ctx.seq_ref) ())
-           decision)
-    in
-    Keeper_runtime_manifest.make_for_context manifest_ctx ~event
-      ~runtime_id:ctx.runtime_id ?logical_seq:(Some !(ctx.seq_ref))
-      ?status ?decision ()
-    |> append
-  | _ -> ()
+let emit_runtime_manifest (ctx : try_provider_ctx) =
+  Keeper_dispatch_manifest.emit ctx.manifest ~runtime_id:ctx.runtime_id
+;;
 
 (* Records a same-runtime retry after a refusal moved the carried front, on
    the existing per-attempt manifest channel (the same [Provider_lane_resolved]

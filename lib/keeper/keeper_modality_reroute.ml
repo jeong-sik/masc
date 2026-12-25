@@ -28,27 +28,21 @@ let dedupe_runtimes_preserve_order runtimes =
    behind the serving ones, so a walk whose serving candidates all fail still
    reaches it, and at its release it leads image turns again. A quota
    observation rests until the fallback cap after it was noted, the same way.
-   A deferred lane offers no candidates: it dispatches the resumed walk
-   ordered before pre-dispatch ([lane_candidate_ids] in [run_agent_turn]), so a
-   decision that moved the head would be recorded as a reroute the walk never
-   performs. *)
-let modality_reroute_candidates ~now ~walk ~deferred_runtime_lane ~first_candidate
-    ~remaining_runtimes =
-  match deferred_runtime_lane with
-  | Some _ -> []
-  | None ->
-    dedupe_runtimes_preserve_order (first_candidate :: remaining_runtimes)
-    |> Runtime_candidate_standing.order
-         ~now
-         ~policy:(Keeper_walk_order.keeper_walk walk)
-         ~quota_scope_of:(fun (runtime : Runtime_instance.t) ->
-           Some (Runtime_instance.quota_scope_of_runtime runtime))
-         ~candidate_backpressure_of:(fun (runtime : Runtime_instance.t) ->
-           Some runtime.Runtime_instance.candidate_backpressure)
-    |> List.filter (fun runtime ->
-      match Keeper_walk_rest.runtime_path_rest ~now runtime with
-      | Keeper_walk_rest.Path_serving -> true
-      | Keeper_walk_rest.Path_resting _ -> false)
+   A resumed walk keeps its order, so it asks for no reroute
+   ([Keeper_walk_candidates.choose]). *)
+let modality_reroute_candidates ~now ~walk ~first_candidate ~remaining_runtimes =
+  dedupe_runtimes_preserve_order (first_candidate :: remaining_runtimes)
+  |> Runtime_candidate_standing.order
+       ~now
+       ~policy:(Keeper_walk_order.keeper_walk walk)
+       ~quota_scope_of:(fun (runtime : Runtime_instance.t) ->
+         Some (Runtime_instance.quota_scope_of_runtime runtime))
+       ~candidate_backpressure_of:(fun (runtime : Runtime_instance.t) ->
+         Some runtime.Runtime_instance.candidate_backpressure)
+  |> List.filter (fun runtime ->
+    match Keeper_walk_rest.runtime_path_rest ~now runtime with
+    | Keeper_walk_rest.Path_serving -> true
+    | Keeper_walk_rest.Path_resting _ -> false)
 
 (* The media walk (every serving lane candidate that takes the media, live ones
    first), then the rest of the lane in its given order as the degrade tail,

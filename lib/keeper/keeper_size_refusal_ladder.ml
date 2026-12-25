@@ -373,7 +373,7 @@ let settle_in_run_answer (ctx : Keeper_attempt_context.try_provider_ctx) ~(state
     state.Keeper_attempt_state.in_run_answer := None;
     let answer = held_front_answer result in
     (match answer, moved with
-     | Keeper_refusal_compaction.Front_given_back, Keeper_attempt_state.In_run_front_held { before } -> ctx.Keeper_attempt_context.restore_carried_front before
+     | Keeper_refusal_compaction.Front_given_back, Keeper_attempt_state.In_run_front_held { before } -> Keeper_turn_front.restore ctx.Keeper_attempt_context.front before
      | Keeper_refusal_compaction.Front_given_back, Keeper_attempt_state.In_run_rounds_dropped
      | Keeper_refusal_compaction.Front_stays, (Keeper_attempt_state.In_run_front_held _ | Keeper_attempt_state.In_run_rounds_dropped) -> ());
     Keeper_refusal_compaction.settle_refusal_anchor ~history_front:ctx.Keeper_attempt_context.history_front ~keeper_name:ctx.Keeper_attempt_context.keeper_name

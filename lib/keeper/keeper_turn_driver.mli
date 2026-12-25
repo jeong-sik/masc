@@ -358,15 +358,6 @@ module For_testing : sig
   val model_retry_same_endpoint :
     current:Llm_provider.Provider_config.t -> Llm_provider.Provider_config.t -> bool
 
-  val official_client_turn_start :
-    session_id:string option ->
-    read_boundary:(unit -> Keeper_carried_front.turn_start) ->
-    Keeper_carried_front.turn_start
-  (** Where an official client's carried range begins when nothing later
-      names a front: the boundary read from the session trace, and
-      [Turn_boundary_unknown] (the newest atom alone) for a turn with no
-      session trace, never the whole history. *)
-
   val provider_attempt_dispatch :
     request_serialized:bool ->
     (Runtime_agent.run_result, Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
@@ -414,20 +405,9 @@ module For_testing : sig
     Runtime_agent.run_result ->
     (Runtime_agent.run_result, Agent_core.Error.t) result
 
-  val log_modality_reroute :
-    keeper_name:string ->
-    assignment_id:string ->
-    first_candidate_id:string ->
-    Runtime_instance.t Runtime_agent.reroute_decision ->
-    unit
-  (** On [Reroute], logs a WARN naming the lane head, the lane candidate the
-      image turn starts from, and [assignment_id]. Logs nothing otherwise (the
-      caller reports the degrade). *)
-
   val modality_reroute_candidates :
     now:float ->
     walk:Keeper_walk_owner.walk_start ->
-    deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane option ->
     first_candidate:Runtime_instance.t ->
     remaining_runtimes:Runtime_instance.t list ->
     Runtime_instance.t list

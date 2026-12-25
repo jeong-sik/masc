@@ -3874,7 +3874,6 @@ let test_lane_media_reroute_prefers_lane_candidate () =
           ~candidates:
             (Keeper_turn_driver.For_testing.modality_reroute_candidates ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
                ~now:(Unix.gettimeofday ())
-               ~deferred_runtime_lane:None
                ~first_candidate
                ~remaining_runtimes)
       with
@@ -3890,9 +3889,7 @@ let test_lane_media_reroute_prefers_lane_candidate () =
 
 (* An image turn reroutes over its lane only. A lane with no candidate that
    takes the image gets [No_capable_runtime] and walks its own runtime, even
-   though [runtime.media] names an image-capable model; a deferred
-   lane offers no candidates, because its walk dispatches the frozen suffix
-   and would never perform the move. *)
+   though [runtime.media] names an image-capable model. *)
 let test_lane_media_reroute_stays_in_lane () =
   with_runtime_config runtime_toml_media_lane_with_global_outside (fun () ->
     let runtime id =
@@ -3911,7 +3908,6 @@ let test_lane_media_reroute_stays_in_lane () =
     let candidates remaining_runtimes =
       Keeper_turn_driver.For_testing.modality_reroute_candidates ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
         ~now:(Unix.gettimeofday ())
-        ~deferred_runtime_lane:None
         ~first_candidate:head
         ~remaining_runtimes
     in
@@ -3944,24 +3940,7 @@ let test_lane_media_reroute_stays_in_lane () =
          (Keeper_turn_driver.For_testing.attempt_runtimes_for_turn
             ~media_walk:
               (Runtime_agent.media_walk ~candidates:text_only_lane [ image_block ])
-            ~lane:[ head ]));
-    let deferred =
-      Keeper_turn_driver.For_testing.make_deferred_runtime_lane
-        ~assignment_id:"resilient"
-        ~failed_runtime_id:"primary.text_model"
-        ~next_runtime_id:"lanevision.vision_model"
-        ~later_runtime_ids:[]
-        ~failure:(retryable_network_error "previous cycle failed")
-    in
-    Alcotest.(check (list string))
-      "a deferred lane offers no reroute candidates"
-      []
-      (ids
-         (Keeper_turn_driver.For_testing.modality_reroute_candidates ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
-            ~now:(Unix.gettimeofday ())
-            ~deferred_runtime_lane:(Some deferred)
-            ~first_candidate:head
-            ~remaining_runtimes:[ runtime "lanevision.vision_model" ])))
+            ~lane:[ head ])))
 
 (* A lane candidate whose account answered a hard quota rejection with no
    stated reset rests until the fallback cap. Until then the reroute picks the
@@ -3987,7 +3966,6 @@ let test_lane_media_reroute_walks_past_exhausted_candidate () =
       let candidates_at now =
         Keeper_turn_driver.For_testing.modality_reroute_candidates ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
           ~now
-          ~deferred_runtime_lane:None
           ~first_candidate:head
           ~remaining_runtimes:[ lanevision; backupvision ]
       in
@@ -4103,7 +4081,6 @@ let test_media_turn_starts_from_the_live_walk_head () =
       let candidates =
         Keeper_turn_driver.For_testing.modality_reroute_candidates ~walk:(Keeper_walk_owner.Fresh_walk_by test_recorder)
           ~now:(Unix.gettimeofday ())
-          ~deferred_runtime_lane:None
           ~first_candidate:assigned
           ~remaining_runtimes:[ text_only; backupvision ]
       in
@@ -4209,7 +4186,6 @@ let test_image_turn_degrades_while_its_capable_candidate_rests () =
                  Keeper_turn_driver.For_testing.modality_reroute_candidates
                    ~walk
                    ~now
-                   ~deferred_runtime_lane:None
                    ~first_candidate
                    ~remaining_runtimes
                in

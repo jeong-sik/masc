@@ -10,12 +10,12 @@ type try_provider_ctx =
             unchanged to Runtime_agent preflight. [None] retains runtime-ID
             lookup for callers without a materialized selection. *)
   ; error_runtime_id : string
-  ; carried_front_seed : Keeper_carried_front.seed_reader
-        (** The durable seed: with no Librarian point, read only when
-            neither the pair's ledger nor a refusal in this turn supplies the
-            front; with one, the accepted start {!choose_range_start} weighs
-            against the point, read unless a refusal in this turn supplies
-            it. *)
+  ; front : Keeper_turn_front.t
+        (** Where this turn's requests start once a refusal moved them. A moved
+            start goes before this pair's ledger, which can be older. The
+            stored one is read when neither gives a start, and as the accepted
+            start that {!Keeper_carried_range.choose_range_start} weighs
+            against a Librarian point. *)
   ; request_input : Keeper_turn_continuity.request_input
   ; turn_boundary : Keeper_carried_front.turn_start
   ; this_turn_start : int option
@@ -30,16 +30,6 @@ type try_provider_ctx =
             only grows at its end during a turn. A compaction producer reads
             the messages before it and commits over the whole history's list
             ({!Keeper_turn_history.whole_for_eviction}). *)
-  ; carried_front_after_refusal : unit -> Keeper_carried_front.seed option
-        (** The latest refusal's front, shared by every Agent Core candidate
-            of this turn. A valid later front takes precedence over the
-            candidate's ledger, including when that ledger predates it. *)
-  ; hold_carried_front : Keeper_carried_front.seed -> unit
-        (** Keeps a front moved by either halving or block eviction after a
-            refusal. It names an atom of the shared checkpoint history. *)
-  ; restore_carried_front : Keeper_carried_front.seed option -> unit
-        (** Puts back the front held before a boundary resend that the
-            provider refused for a reason other than size. *)
   ; base_path : string
   ; outbox_viewer : Keeper_client_tool_outbox.viewer
       (** Which retained receipts this attempt's run may carry. *)
@@ -197,10 +187,7 @@ type try_provider_ctx =
             A sessionless input composes no Keeper request and never calls
             it. *)
   ; event_bus : Agent_core.Event_bus.t option
-  ; runtime_manifest_context : Keeper_runtime_manifest.turn_context option
-  ; runtime_manifest_append : (Keeper_runtime_manifest.t -> unit) option
-  ; turn_start : Mtime.t
-  ; seq_ref : int ref
+  ; manifest : Keeper_dispatch_manifest.t
   }
 
 val emit_runtime_manifest : try_provider_ctx -> ?status:string -> ?decision:Yojson.Safe.t -> Keeper_runtime_manifest.event_kind -> unit

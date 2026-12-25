@@ -32,14 +32,8 @@ type turn =
   ; transforms_provider_config : bool
   ; accept : Agent_core.Types.api_response -> bool
   ; terminal_effect_state : unit -> Keeper_tools_agent_core.terminal_effect_state
-  ; carried_front_seed : Keeper_carried_front.seed_reader
-  ; librarian_front : unit -> Keeper_turn_continuity.continuity
-  ; turn_start : unit -> Keeper_carried_front.turn_start
-  ; record_start :
-      Keeper_official_client_host.carried_start_front ->
-      transmitted_bytes:int ->
-      sends_from:Keeper_request_start.start ->
-      unit
+  ; front : Keeper_turn_front.t
+  ; reads : Keeper_turn_reads.t
   ; emit_runtime_manifest :
       ?status:string -> ?decision:Yojson.Safe.t -> Keeper_runtime_manifest.event_kind -> unit
   ; consume_deferred_lane : unit -> unit
@@ -329,9 +323,31 @@ let native_action turn candidate ~official_turn ~identity ~tool_name =
     turn.on_native_action
 ;;
 
+(* These clients cut their start from the history the Agent Core requests are
+   built from, so a start measured or moved there names the same place here. An
+   ACP host's own ledger can move it further. The others keep no ledger, so this
+   is all they have. *)
+let carried_front_seed turn = Keeper_turn_front.read turn.front
+
+(* The Memory screen shows what every request started from (RFC
+   librarian-call-only-proposes §11.3). An Agent Core request is recorded where
+   its body is built. This is called for a range that was sent: a resumed Claude
+   Code session sends none. *)
+let record_start turn front ~transmitted_bytes:_ ~sends_from =
+  let keeper_name = turn.keeper_name in
+  Host.warn_if_sent_on_unknown_start ~keeper_name front;
+  Option.iter
+    (fun trace_id ->
+       let config = Workspace.default_config turn.base_path in
+       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+         Keeper_request_start.of_request ~config ~keeper_name ~trace_id ~sends_from)
+       |> Keeper_request_start.record ~config ~keeper_name)
+    (Keeper_request_source.trace_id turn.input_source)
+;;
+
 (* Codex and Claude Code cut every start from the history. *)
 let record_history_start turn front ~transmitted_bytes ~place =
-  turn.record_start front ~transmitted_bytes ~sends_from:(Keeper_request_start.From_message place)
+  record_start turn front ~transmitted_bytes ~sends_from:(Keeper_request_start.From_message place)
 ;;
 
 let account_request turn candidate =
@@ -426,10 +442,10 @@ let run_codex (config : Runtime_execution.codex_app_server) turn candidate =
              ~context:turn.context
              ~terminal_effect_state:turn.terminal_effect_state
              ?on_model_input_window_observation:(Window.handed_over window)
-             ~carried_front_seed:turn.carried_front_seed
-             ~librarian_front:(turn.librarian_front ())
+             ~carried_front_seed:(carried_front_seed turn)
+             ~librarian_front:(Keeper_turn_reads.official_client_continuity turn.reads)
              ~on_carried_front:(record_history_start turn)
-             ~turn_start:(turn.turn_start ())
+             ~turn_start:(Keeper_turn_reads.official_client_boundary turn.reads)
              ~history_front:turn.history_front
              ?on_official_client_tool_boundary:turn.on_tool_boundary
              ?on_tool_execution:turn.on_tool_execution
@@ -535,10 +551,10 @@ let run_acp (config : Runtime_execution.acp_client) turn candidate =
         ~context:turn.context
         ~terminal_effect_state:turn.terminal_effect_state
         ?on_model_input_window_observation:(Window.handed_over window)
-        ~carried_front_seed:turn.carried_front_seed
-        ~librarian_front:(turn.librarian_front ())
-        ~on_carried_front:turn.record_start
-        ~turn_start:(turn.turn_start ())
+        ~carried_front_seed:(carried_front_seed turn)
+        ~librarian_front:(Keeper_turn_reads.official_client_continuity turn.reads)
+        ~on_carried_front:(record_start turn)
+        ~turn_start:(Keeper_turn_reads.official_client_boundary turn.reads)
         ~history_front:turn.history_front
         ?on_official_client_tool_boundary:turn.on_tool_boundary
         ~on_official_client_result_handoff:(hand_off_result turn candidate)
@@ -627,10 +643,10 @@ let run_claude_code (config : Runtime_execution.claude_code) turn candidate =
                 ~context:turn.context
                 ~terminal_effect_state:turn.terminal_effect_state
                 ?on_model_input_window_observation:(Window.handed_over window)
-                ~carried_front_seed:turn.carried_front_seed
-                ~librarian_front:(turn.librarian_front ())
+                ~carried_front_seed:(carried_front_seed turn)
+                ~librarian_front:(Keeper_turn_reads.official_client_continuity turn.reads)
                 ~on_carried_front:(record_history_start turn)
-                ~turn_start:(turn.turn_start ())
+                ~turn_start:(Keeper_turn_reads.official_client_boundary turn.reads)
                 ~history_front:turn.history_front
                 ?on_official_client_tool_boundary:turn.on_tool_boundary
                 ~on_official_client_result_handoff:(hand_off_result turn candidate)

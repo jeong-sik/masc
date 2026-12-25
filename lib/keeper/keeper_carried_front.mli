@@ -80,7 +80,7 @@ type seed =
   }
 
 (** Where a request with no absorbed point and no seed starts (RFC
-    keeper-context-window-in-tokens §13.4), as {!Keeper_attempt_context.turn_start}
+    keeper-context-window-in-tokens §13.4), as {!Keeper_turn_reads.boundary}
     reads it from the keeper's turn log and checks it against the history in
     hand. *)
 type turn_start =

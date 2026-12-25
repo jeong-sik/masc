@@ -55,6 +55,11 @@ type agent =
   }
 [@@deriving show]
 
+(** The agent's stored record while it holds the given Task, or none: a Task
+    makes it [Busy] and no Task makes it [Active]. Every write of
+    [current_task] goes through here, so the two fields agree. *)
+val agent_with_task : agent -> string option -> agent
+
 val agent_to_yojson : agent -> Yojson.Safe.t
 val agent_of_yojson : Yojson.Safe.t -> (agent, string) result
 val iso8601_of_unix_seconds : float -> string
@@ -375,8 +380,6 @@ type message_mention_delivery =
 type message_kind =
   | Msg_broadcast
   | Msg_session_bound
-  | Msg_session_rebound
-  | Msg_session_ended
   | Msg_cache_invalidated
 
 val message_kind_to_string : message_kind -> string

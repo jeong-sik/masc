@@ -40,70 +40,36 @@ let ring_has_entry entries ~details =
     entries
 ;;
 
-let test_join_leave_emit_observability () =
+let test_binding_a_session_is_observable () =
   with_test_env (fun config ->
     let before_seq = latest_ring_seq () in
     ignore
       (Workspace.bind_session config ~agent_name:"gemini" ~capabilities:[ "review" ] ());
     let gemini = find_agent_name_by_prefix config "gemini" in
-    ignore (Workspace.end_session config ~agent_name:gemini);
-    let audit_entries = Masc_test_deps.Audit_rows.read config in
+    let details = [ "event_family", "agent_lifecycle"; "event_kind", "session_bound" ] in
     Alcotest.(check bool)
-      "audit join recorded"
+      "audit"
       true
       (audit_has_entry
-         audit_entries
+         (Masc_test_deps.Audit_rows.read config)
          ~agent_id:gemini
          ~action:(Audit_log.Custom "agent_session_bound")
-         ~details:[ "event_family", "agent_lifecycle"; "event_kind", "session_bound" ]);
+         ~details);
     Alcotest.(check bool)
-      "audit leave recorded"
+      "telemetry"
       true
-      (audit_has_entry
-         audit_entries
-         ~agent_id:gemini
-         ~action:(Audit_log.Custom "agent_session_ended")
-         ~details:[ "event_family", "agent_lifecycle"; "event_kind", "session_ended" ]);
-    let telemetry_events = Telemetry_eio.read_all_events config in
-    let has_bound =
-      List.exists
-        (fun (entry : Telemetry_eio.event_record) ->
-           match entry.event with
-           | Telemetry_eio.Agent_session_bound { agent_id; _ } -> String.equal agent_id gemini
-           | _ -> false)
-        telemetry_events
-    in
-    let has_left =
-      List.exists
-        (fun (entry : Telemetry_eio.event_record) ->
-           match entry.event with
-           | Telemetry_eio.Agent_unbound { agent_id; reason } ->
-             String.equal agent_id gemini && String.equal reason "session_ended"
-           | _ -> false)
-        telemetry_events
-    in
-    Alcotest.(check bool) "telemetry session bound recorded" true has_bound;
-    Alcotest.(check bool) "telemetry leave recorded" true has_left;
-    let ring_entries =
-      Log.Ring.recent ~limit:50 ~module_filter:"Workspace" ~since_seq:before_seq ()
-    in
+      (List.exists
+         (fun (entry : Telemetry_eio.event_record) ->
+            match entry.event with
+            | Telemetry_eio.Agent_session_bound { agent_id; _ } -> String.equal agent_id gemini
+            | _ -> false)
+         (Telemetry_eio.read_all_events config));
     Alcotest.(check bool)
-      "ring join recorded"
+      "log ring"
       true
       (ring_has_entry
-         ring_entries
-         ~details:
-           [ "event_family", "agent_lifecycle"; "event_kind", "session_bound"; "agent_id", gemini ]);
-    Alcotest.(check bool)
-      "ring leave recorded"
-      true
-      (ring_has_entry
-         ring_entries
-         ~details:
-           [ "event_family", "agent_lifecycle"
-           ; "event_kind", "session_ended"
-           ; "agent_id", gemini
-           ]))
+         (Log.Ring.recent ~limit:50 ~module_filter:"Workspace" ~since_seq:before_seq ())
+         ~details:(("agent_id", gemini) :: details)))
 ;;
 
 let test_terminal_telemetry_preserves_duration_coverage () =
@@ -326,9 +292,9 @@ let test_task_activity_uses_explicit_actor_kind () =
 let suites =
   [ ( "what a move reports"
     , [ Alcotest.test_case
-            "join leave fan-out"
+            "binding a session is audited, counted and logged"
             `Quick
-            test_join_leave_emit_observability
+            test_binding_a_session_is_observable
       ; Alcotest.test_case
             "task transitions fan-out"
             `Quick

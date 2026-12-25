@@ -82,7 +82,7 @@ let test_write_reports_what_the_roster_draws () =
           Workspace_agent_record.write config path
             ~previous:(Some (agent "gemini-1" ~current_task:(Some "task-845")))
             (agent "gemini-1" ~status:Masc_domain.Inactive);
-          check int "the end of a session reports" 3 (call_count ());
+          check int "a row leaving the roster reports" 3 (call_count ());
           (* A record that starts Inactive is never drawn, so its first
              write reports nothing. *)
           Workspace_agent_record.write config path ~previous:None

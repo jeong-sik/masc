@@ -20,7 +20,6 @@ let metric_tasks = Otel_metric_store_core.declare_counter "masc_tasks_total"
 let metric_errors = Otel_metric_store_core.declare_counter "masc_errors_total"
 let metric_error_events = Otel_metric_store_core.declare_counter "masc_error_events_total"
 let metric_workspace_route_failures = Otel_metric_store_core.declare_counter "masc_workspace_route_failures_total"
-let metric_active_agents = "masc_active_agents"
 (* Gauge of orphaned tasks (claimed/in_progress/awaiting_verification
    whose assignee is no longer active), labeled by status_class. A gauge (current
    count), not a counter — no [_total] suffix, matching masc_pending_tasks. *)

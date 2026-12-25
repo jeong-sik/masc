@@ -48,9 +48,7 @@ let status config =
            in
            let display_status =
              if stale_current_task then
-               match agent.status with
-               | Inactive -> Inactive
-               | Active | Busy | Listening -> Active
+               (Masc_domain.agent_with_task agent None).status
              else
                agent.status
            in

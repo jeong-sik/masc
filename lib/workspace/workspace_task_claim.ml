@@ -123,7 +123,7 @@ let commit_claim
      (PR #6634). *)
   run "agent_state" (fun () ->
     Workspace_task_classify.update_local_agent_state config ~agent_name (fun agent ->
-      { agent with status = Busy; current_task = Some task_id }));
+      Masc_domain.agent_with_task agent (Some task_id)));
   run "broadcast" (fun () ->
     let _ =
       broadcast
@@ -243,7 +243,7 @@ let claim_task_with_details_r
            record observation;
            run_claim_post_commit "agent_state" (fun () ->
              Workspace_task_classify.update_local_agent_state config ~agent_name (fun agent ->
-               { agent with status = Busy; current_task = Some task_id }));
+               Masc_domain.agent_with_task agent (Some task_id)));
            emit_auto_start_side_effects config ~agent_name ~task_id ~from_status ~to_status;
            let msg =
              Printf.sprintf

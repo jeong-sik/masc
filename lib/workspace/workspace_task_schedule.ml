@@ -46,16 +46,9 @@ let reconcile_agent_current_task_with_prepared_backlog
                    with
                    | Some assignee -> String.equal assignee agent.name
                    | None -> false) ->
-           let updated_status =
-             match agent.status with
-             | Inactive -> Inactive
-             | Active | Busy | Listening -> Active
-           in
            let updated =
-             { agent with
-               status = updated_status
-             ; current_task = None
-             ; last_seen = (if touch_last_seen then now_iso () else agent.last_seen)
+             { (agent_with_task agent None) with
+               last_seen = (if touch_last_seen then now_iso () else agent.last_seen)
              }
            in
            Workspace_agent_record.write config agent_file ~previous:(Some agent) updated;

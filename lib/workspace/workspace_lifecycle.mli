@@ -15,8 +15,3 @@ val bind_session :
   ?keeper_id:string option ->
   unit ->
   string
-
-val end_session :
-  Workspace_utils_backend_setup.config ->
-  agent_name:string ->
-  string

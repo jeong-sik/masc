@@ -109,14 +109,12 @@ type task_terminal_actor =
 (** Shared observability hook for agent session binding events.
     Upper layers can mirror state transitions to audit, telemetry, and logs
     without introducing circular dependencies into workspace sub-modules. *)
-let observe_agent_lifecycle_fn
+let observe_agent_session_bound_fn
   : (Workspace_utils_backend_setup.config ->
      agent_id:string ->
-     event:Agent_session_event.t ->
      details:Yojson.Safe.t ->
      unit) Atomic.t
-  = Atomic.make
-      (fun _config ~agent_id:_ ~event:_ ~details:_ -> ())
+  = Atomic.make (fun _config ~agent_id:_ ~details:_ -> ())
 
 type task_observation =
   | Task_moved of
@@ -281,10 +279,6 @@ let cache_desync_cleared_fn
   : (Workspace_utils_backend_setup.config ->
      module_name:string -> task_id:string -> status:string -> unit) Atomic.t
   = Atomic.make (fun _config ~module_name:_ ~task_id:_ ~status:_ -> ())
-
-let active_agents_change_fn
-  : ([ `Inc | `Dec ] -> unit) Atomic.t
-  = Atomic.make (fun _ -> ())
 
 (* The completion-authority evaluator's runtime comes only from the published
    [verifier_exact] exact-output lane: admitted slot ids in

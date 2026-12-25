@@ -78,9 +78,8 @@ val hebbian_on_task_done_fn : (Workspace_utils_backend_setup.config ->
 val hebbian_on_task_cancelled_fn : (Workspace_utils_backend_setup.config ->
             agent_name:string -> active_agents:string list -> unit)
            Atomic.t
-val observe_agent_lifecycle_fn : (Workspace_utils_backend_setup.config ->
-            agent_id:string ->
-            event:Agent_session_event.t -> details:Yojson.Safe.t -> unit)
+val observe_agent_session_bound_fn : (Workspace_utils_backend_setup.config ->
+            agent_id:string -> details:Yojson.Safe.t -> unit)
            Atomic.t
 (** A Task change one backlog commit made. The commit returns it as a value;
     {!Workspace_task_observation.with_backlog_lock} hands it to
@@ -206,7 +205,6 @@ val workspace_broadcast_observed_fn :
 val cache_desync_cleared_fn :
   (Workspace_utils_backend_setup.config ->
    module_name:string -> task_id:string -> status:string -> unit) Atomic.t
-val active_agents_change_fn : ([ `Inc | `Dec ] -> unit) Atomic.t
 
 (** Admitted [\[runtime.exact_output_lanes.verifier_exact\]] slot ids and kinds in frozen
     declaration order for the completion-authority evaluator.

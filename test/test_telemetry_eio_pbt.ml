@@ -32,31 +32,27 @@ let opt_int =
     avoids control characters to keep counterexamples readable. *)
 let gen_event : Telemetry_eio.event QCheck.Gen.t =
   let open QCheck.Gen in
-  let* tag = int_range 0 6 in
+  let* tag = int_range 0 5 in
   match tag with
   | 0 ->
       let* agent_id = string_small in
       let* capabilities = list_size (int_range 0 3) string_small in
       return (Telemetry_eio.Agent_session_bound { agent_id; capabilities })
   | 1 ->
-      let* agent_id = string_small in
-      let* reason = string_small in
-      return (Telemetry_eio.Agent_unbound { agent_id; reason })
-  | 2 ->
       let* task_id = string_small in
       let* agent_id = string_small in
       return (Telemetry_eio.Task_started { task_id; agent_id })
-  | 3 ->
+  | 2 ->
       let* task_id = string_small in
       let* duration_ms = opt_int in
       let* success = bool in
       return (Telemetry_eio.Task_completed { task_id; duration_ms; success })
-  | 4 ->
+  | 3 ->
       let* code = string_small in
       let* message = string_small in
       let* context = string_small in
       return (Telemetry_eio.Error_occurred { code; message; context })
-  | 5 ->
+  | 4 ->
       let* tool_name = string_small in
       let* success = bool in
       let* duration_ms = nat_small in

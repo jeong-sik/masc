@@ -3,21 +3,21 @@
 
    See [.mli] for the public contract. The wire strings are chosen to be
    explicit names owned by the typed call sites in
-   [lib/workspace.ml] (lifecycle: "agent_lifecycle/{session_bound,session_rebound,session_ended}",
+   [lib/workspace.ml] (session binding: "agent_lifecycle/session_bound",
    task transition: "task_transition/<task_action>") so the Grafana / alerting rules
    filtering on the existing label values keep matching. *)
 
 type t =
-  | Agent_lifecycle of Agent_session_event.t
+  | Agent_session_bound
   | Task_transition of Masc_domain.task_action
 
 let family_to_wire = function
-  | Agent_lifecycle _ -> "agent_lifecycle"
+  | Agent_session_bound -> "agent_lifecycle"
   | Task_transition _ -> "task_transition"
 ;;
 
 let kind_to_wire = function
-  | Agent_lifecycle k -> Agent_session_event.to_string k
+  | Agent_session_bound -> "session_bound"
   | Task_transition action -> Masc_domain.task_action_to_string action
 ;;
 

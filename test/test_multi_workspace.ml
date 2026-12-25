@@ -61,21 +61,21 @@ let find_latest_event_log config =
 
 let test_join_uses_default_namespace () =
   with_config (fun config ->
-      let captured_event_kind = ref None in
-      let previous_hook = (Atomic.get Workspace_hooks.observe_agent_lifecycle_fn) in
+      let bound = ref [] in
+      let previous_hook = Atomic.get Workspace_hooks.observe_agent_session_bound_fn in
       Fun.protect
-        ~finally:(fun () -> Atomic.set Workspace_hooks.observe_agent_lifecycle_fn previous_hook)
+        ~finally:(fun () -> Atomic.set Workspace_hooks.observe_agent_session_bound_fn previous_hook)
         (fun () ->
-          Atomic.set Workspace_hooks.observe_agent_lifecycle_fn (fun _config ~agent_id:_ ~event ~details:_ ->
-              captured_event_kind := Some (Agent_session_event.to_string event));
+          Atomic.set Workspace_hooks.observe_agent_session_bound_fn
+            (fun _config ~agent_id ~details:_ -> bound := agent_id :: !bound);
           let result =
             Workspace.bind_session config ~agent_name:"claude"
               ~capabilities:[ "debug" ] ()
           in
           check bool "join succeeds" true
             (String.length result > 0);
-          check (option string) "hook sees session_bound event" (Some "session_bound")
-            !captured_event_kind;
+          check (list string) "the hook sees the bound agent once"
+            (Workspace.read_state config).active_agents !bound;
           let event_log =
             match find_latest_event_log config with
             | Some path -> path

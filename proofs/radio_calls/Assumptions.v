@@ -1,0 +1,11 @@
+From MascRadioCalls Require Import RadioCallsLaws.
+
+Print Assumptions nothing_private_is_said.
+Print Assumptions a_guest_hears_only_the_channel.
+Print Assumptions news_of_a_script_only_names_it.
+Print Assumptions a_reason_is_said_where_it_belongs.
+Print Assumptions only_a_call_with_time_asks_to_prepare.
+Print Assumptions nothing_is_said_twice.
+Print Assumptions arrived_only_with_its_own_receipt.
+Print Assumptions refused_only_when_told_so.
+Print Assumptions only_a_call_that_nobody_has_is_free.

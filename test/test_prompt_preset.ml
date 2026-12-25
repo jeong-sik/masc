@@ -289,7 +289,7 @@ let test_saved_settings_read_durable_overrides_without_reloading () =
   with_base (fun ~base_path ~keepers:_ ~config ->
     set_override ~base_path "Live original.";
     let snapshot = or_fail (Preset.capture ~base_path ~name:"morning" ~description:"") in
-    let live = Prompt_registry.persisted_entries () in
+    let live = Prompt_registry.override_entries () in
     let path = Filename.concat (Filename.dirname config) "prompt_overrides.json" in
     let changed = List.map (fun (entry : Override.entry) ->
         { entry with value = "Changed directly on disk." }) live in
@@ -298,14 +298,18 @@ let test_saved_settings_read_durable_overrides_without_reloading () =
     Alcotest.(check bool) "disk drift is visible even while the live registry matches" false
       (or_fail (Preset.matches_saved_settings ~base_path snapshot));
     Alcotest.(check bool) "comparison does not reload the live registry" true
-      (Prompt_registry.persisted_entries () = live);
+      (Prompt_registry.override_entries () = live);
     write_file path "{invalid json";
     (match Preset.matches_saved_settings ~base_path snapshot with
      | Ok _ -> Alcotest.fail "corrupt durable overrides cannot produce a settings verdict"
      | Error detail -> Alcotest.(check bool) "comparison names the corrupt override file" true
          (contains_substring detail path));
+    (match Preset.capture ~base_path ~name:"evening" ~description:"" with
+     | Ok _ -> Alcotest.fail "corrupt durable overrides were captured as none"
+     | Error detail -> Alcotest.(check bool) "capture names the corrupt override file" true
+         (contains_substring detail path));
     Alcotest.(check bool) "corruption does not clear the live registry" true
-      (Prompt_registry.persisted_entries () = live))
+      (Prompt_registry.override_entries () = live))
 ;;
 
 let test_invalid_name_is_refused () =

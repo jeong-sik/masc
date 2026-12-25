@@ -123,10 +123,13 @@ let reload_registry prompts_dir =
   Prompt_registry.set_markdown_dir prompts_dir;
   Lib.Prompt_defaults.init ()
 
+(* The overrides in force, as the file a later boot restores. *)
 let persist_overrides_or_fail dir =
-  match Prompt_registry.persist_overrides dir with
+  let path = prompt_overrides_path dir in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  match Prompt_override_persistence.save ~path (Prompt_registry.override_entries ()) with
   | Ok () -> ()
-  | Error message -> failwith message
+  | Error error -> failwith (Prompt_override_persistence.error_to_string error)
 
 let override_restore_failure_count () =
   Lib.Otel_metric_store.metric_value_or_zero

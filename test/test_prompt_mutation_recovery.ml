@@ -2,6 +2,7 @@ exception Observer_failed
 exception Cancel_waiter
 
 let key = "test.recovery"
+let other_key = "test.recovery_other"
 
 let write_file path contents =
   let channel = open_out path in
@@ -18,8 +19,11 @@ let with_registry f =
   Unix.mkdir prompts 0o700;
   let masc_dir = Filename.concat base_path ".masc" in
   Unix.mkdir masc_dir 0o700;
-  write_file (Filename.concat prompts (key ^ ".md"))
-    "---\ndescription: recovery fixture\ncategory: test\n---\nfile body";
+  List.iter
+    (fun key ->
+      write_file (Filename.concat prompts (key ^ ".md"))
+        "---\ndescription: recovery fixture\ncategory: test\n---\nfile body")
+    [ key; other_key ];
   Fun.protect
     ~finally:(fun () ->
       Prompt_registry.set_restore_failure_observer (fun () -> ());
@@ -31,7 +35,7 @@ let with_registry f =
       Prompt_registry.set_markdown_dir prompts;
       f ~base_path ~path:(Filename.concat masc_dir "prompt_overrides.json"))
 
-let set_persisted base_path text =
+let set_persisted ?(key = key) base_path text =
   match Prompt_registry.set_override_persisted ~base_path key text with
   | Ok () -> ()
   | Error (Validation_error detail | Persistence_error detail) ->
@@ -50,6 +54,7 @@ let test_observer_failure_keeps_committed_restore_and_allows_next_write () =
   Alcotest.(check string) "rejected restore already committed fallback"
     "file body" (Prompt_registry.get_prompt key);
   Prompt_registry.set_restore_failure_observer (fun () -> ());
+  Sys.remove path;
   set_persisted base_path "repaired override";
   Prompt_registry.clear_prompt_override key;
   Prompt_registry.restore_overrides base_path;
@@ -68,6 +73,7 @@ let test_observer_can_persist_a_followup () =
   let observed_fallback = ref false in
   Prompt_registry.set_restore_failure_observer (fun () ->
     observed_fallback := String.equal "file body" (Prompt_registry.get_prompt key);
+    Sys.remove path;
     set_persisted base_path "observer repair");
   Prompt_registry.restore_overrides base_path;
   Alcotest.(check bool) "observer sees committed fallback" true !observed_fallback;
@@ -156,12 +162,76 @@ let test_import_does_not_overwrite_a_later_edit () =
     (Prompt_registry.get_prompt key);
   Alcotest.(check bool) "matching import commits" true (apply (Some "edited by another operator"))
 
+(* The boot meets a file it cannot read and runs on the prompt files. What is
+   in that file is still the operator's, so nothing may be saved over it; once
+   it reads again, a save keeps the prompts this process never loaded. *)
+let test_an_unreadable_file_is_not_written_over () =
+  with_registry @@ fun ~base_path ~path ->
+  let on_disk () = In_channel.with_open_bin path In_channel.input_all in
+  set_persisted base_path "first override";
+  let preset_entry = List.hd (Prompt_registry.override_entries ()) in
+  set_persisted ~key:other_key base_path "second override";
+  let readable = on_disk () in
+  let unreadable = "{" ^ readable in
+  write_file path unreadable;
+  Prompt_registry.restore_overrides base_path;
+  let refused label = function
+    | Ok () -> Alcotest.failf "%s: saved over an unreadable file" label
+    | Error (Prompt_registry.Validation_error detail) -> Alcotest.failf "%s: %s" label detail
+    | Error (Prompt_registry.Persistence_error _) ->
+        Alcotest.(check string) (label ^ ": the file is as it was") unreadable (on_disk ())
+  in
+  refused "set" (Prompt_registry.set_override_persisted ~base_path key "third override");
+  refused "set if current"
+    (Prompt_registry.set_override_persisted_if_current ~base_path ~expected:None key
+       "third override"
+     |> Result.map (fun (_ : bool) -> ()));
+  refused "preset entry" (Prompt_registry.restore_persisted_entry ~base_path preset_entry);
+  refused "clear"
+    (Prompt_registry.clear_prompt_override_persisted ~base_path key
+     |> Result.map_error (fun detail -> Prompt_registry.Persistence_error detail));
+  let check_saved label expected =
+    match Prompt_override_persistence.load ~path with
+    | Error error -> Alcotest.fail (Prompt_override_persistence.error_to_string error)
+    | Ok entries ->
+        Alcotest.(check (list (pair string string))) label expected
+          (List.map
+             (fun (entry : Prompt_override_persistence.entry) -> entry.key, entry.value)
+             entries)
+  in
+  write_file path readable;
+  set_persisted base_path "third override";
+  check_saved "the other saved prompt is kept"
+    [ key, "third override"; other_key, "second override" ];
+  (* A damaged file can also be moved aside while the server runs. *)
+  Prompt_registry.restore_overrides base_path;
+  Sys.remove path;
+  set_persisted base_path "fourth override";
+  check_saved "without the file, a save writes all that is in force"
+    [ key, "fourth override"; other_key, "second override" ];
+  (* An import reads the file, so without one it expects no saved text. *)
+  Sys.remove path;
+  let import expected =
+    match
+      Prompt_registry.set_override_persisted_if_current ~base_path ~expected key "imported"
+    with
+    | Ok written -> written
+    | Error (Validation_error detail | Persistence_error detail) -> Alcotest.fail detail
+  in
+  Alcotest.(check bool) "without the file, text only this process holds is no match" false
+    (import (Some "fourth override"));
+  Alcotest.(check bool) "without the file, the import is saved" true (import None);
+  check_saved "the import keeps the other prompt in force"
+    [ key, "imported"; other_key, "second override" ]
+
 let () =
   Printexc.record_backtrace true;
   Alcotest.run "prompt-mutation-recovery"
     [ "recovery",
       [ Alcotest.test_case "import compares the saved text" `Quick
           test_import_does_not_overwrite_a_later_edit
+      ; Alcotest.test_case "an unreadable file is not written over" `Quick
+          test_an_unreadable_file_is_not_written_over
       ; Alcotest.test_case "raising observer preserves commit and future writes"
           `Quick test_observer_failure_keeps_committed_restore_and_allows_next_write
       ; Alcotest.test_case "observer can persist a followup" `Quick

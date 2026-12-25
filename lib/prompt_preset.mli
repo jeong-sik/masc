@@ -88,7 +88,8 @@ val capture :
   base_path:string -> name:string -> description:string -> (snapshot, string) result
 (** The live state as a snapshot. Fails when the name is invalid, the
     runtime.toml under [base_path] does not parse or names the runtimes of a
-    job, or the authorization records cannot say whose Keepers these are. A
+    job, the saved prompt overrides do not read, or the authorization records
+    cannot say whose Keepers these are. A
     keeper TOML that does not load, or declares no instructions, contributes
     no entry. Neither does one of a Keeper the log does not name the
     operator's: everyone who reads the workspace state reads a preset, and a

@@ -32,7 +32,7 @@ type error =
   | Duplicate_override_key of string
 
 (* One envelope version is readable: the one this module writes. Any other
-   is refused whole, and the operator saves each override once more. *)
+   is refused whole, and nothing is saved over it until it is moved aside. *)
 let schema_version = 2
 let filename = "prompt_overrides.json"
 

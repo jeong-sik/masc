@@ -92,10 +92,10 @@ let static_if proven =
 
 (* ── Command tables ──────────────────────────────────────────────────── *)
 
-(* Observation-only under argv-only execution: the array is exec'd directly
-   with no shell, so each command's only outputs are stdout/stderr and its
-   exit status. Commands that acquire a write or exec mode through a flag
-   are not listed here; they are guarded case by case in [classify_argv].
+(* Observation-only: the only outputs of each command are stdout, stderr and
+   its exit status, whether these words are executed as they stand or a shell
+   runs them. Commands that acquire a write or exec mode through a flag are not
+   listed here; they are guarded case by case in [classify_argv].
    A bare name is required: an argv[0] carrying a path (e.g. "/bin/rm")
    matches no entry and falls through. *)
 let observation_commands =
@@ -162,6 +162,18 @@ let gh_flag_leaves_the_guest flag =
       && String.contains flag 'w')
 ;;
 
+(* gh sends its request to the host that an address, [HOST/OWNER/REPO] or
+   [git@HOST:OWNER/REPO] names, also when the word is attached to an option.
+   What a read of another host reaches is for the judge. gh takes no host with
+   a blank in it, which leaves out a jq program such as [.name // "none"]. *)
+let may_name_another_host word =
+  match String.split_on_char '/' word with
+  | in_front :: _ :: _ :: _ ->
+    (not (String.contains in_front ' '))
+    && not (String.starts_with ~prefix:"https://github.com/" word)
+  | [] | [ _ ] | [ _; _ ] -> String_util.contains_substring word "git@"
+;;
+
 (* [gh api] is a GET only while nothing on the line makes it anything else.
    A field flag alone flips the method to POST, which is why they are refused
    here rather than only the explicit method flags.
@@ -175,16 +187,16 @@ let gh_flag_leaves_the_guest flag =
    open language and exactly what this table refuses to become. A field flag
    therefore stays a write-shaped request and keeps its judge turn, whatever
    the query says. *)
-(* Parse only the API options whose semantics are known to be reads. Short
-   options may cluster ([-ifquery=...] means [-i -f query=...]); a value-taking
-   option consumes the rest of its token, not more option letters. *)
+(* Parse only the API options whose semantics are known to be reads.
+   [--hostname] is none of them: it chooses the host. Short options may cluster
+   ([-ifquery=...] means [-i -f query=...]); a value-taking option consumes the
+   rest of its token, not more option letters. *)
 type gh_api_option = Api_switch | Api_value | Api_unclassified
 
 let gh_api_long_option = function
   | "--include" | "--paginate" | "--silent" | "--slurp" | "--verbose"
   | "--help" -> Api_switch
-  | "--cache" | "--hostname" | "--header" | "--jq" | "--preview"
-  | "--template" -> Api_value
+  | "--cache" | "--header" | "--jq" | "--preview" | "--template" -> Api_value
   | _ -> Api_unclassified
 ;;
 
@@ -194,10 +206,13 @@ let gh_api_short_option = function
   | _ -> Api_unclassified
 ;;
 
+(* A path is asked of GitHub. A whole address is asked as it stands. *)
+let gh_api_endpoint_is_a_path word = not (String_util.contains_substring word "://")
+
 let gh_api_argv_is_read argv =
   let rec parse ~endpoint = function
     | [] -> endpoint
-    | "--" :: [ _ ] -> not endpoint
+    | "--" :: [ word ] -> (not endpoint) && gh_api_endpoint_is_a_path word
     | "--" :: _ -> false
     | token :: rest when String.starts_with ~prefix:"--" token ->
       let name, attached =
@@ -212,7 +227,8 @@ let gh_api_argv_is_read argv =
        | Api_unclassified -> false)
     | token :: rest when String.length token > 1 && token.[0] = '-' ->
       short ~endpoint token 1 rest
-    | _ :: rest -> not endpoint && parse ~endpoint:true rest
+    | word :: rest ->
+      (not endpoint) && gh_api_endpoint_is_a_path word && parse ~endpoint:true rest
   and consume_value ~endpoint = function
     | [] -> false
     | _ :: rest -> parse ~endpoint rest
@@ -239,7 +255,10 @@ let gh_argv_is_read argv =
     | None -> false
     | Some verbs ->
       List.mem verb verbs
-      && not (List.exists gh_flag_leaves_the_guest rest))
+      && (not (List.exists gh_flag_leaves_the_guest rest))
+      (* The words of a search are its query. It asks the host gh is signed
+         in to. *)
+      && (String.equal family "search" || not (List.exists may_name_another_host rest)))
   | [ _ ] -> false
 ;;
 
@@ -485,8 +504,6 @@ let classify_argv argv =
        | "gh" -> gh_argv_is_read rest
        | command -> List.mem command observation_commands)
 ;;
-
-(* ── Gate request decoding ───────────────────────────────────────────── *)
 
 (* ── Script classification through the shell IR ────────────────────── *)
 

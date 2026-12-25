@@ -122,6 +122,14 @@ let test_observation_table_is_fully_read () =
   passes "git remote -v" [ "git"; "remote"; "-v" ];
   requires_observation "git ls-tree recursive" [ "git"; "ls-tree"; "-r"; "origin/main"; "--name-only" ];
   requires_observation "git ls-tree through -C" [ "git"; "-C"; "masc"; "ls-tree"; "HEAD" ];
+  passes "git rev-parse of the commit in use" [ "git"; "rev-parse"; "--short"; "HEAD" ];
+  passes "git rev-parse through -C" [ "git"; "-C"; "masc"; "rev-parse"; "--show-toplevel" ];
+  passes "git rev-parse of a branch" [ "git"; "rev-parse"; "--short"; "origin/main"; "main" ];
+  List.iter
+    (fun name ->
+      requires_observation ("git rev-parse may open an object: " ^ name)
+        [ "git"; "rev-parse"; name ])
+    [ "HEAD~1"; "origin/main^{tree}"; "origin/main:notes"; "main..origin/main"; "@{u}"; "abcdef1"; "" ];
   requires_observation "rg plain" [ "rg"; "-n"; "pattern"; "." ];
   requires_observation "rg --pretty executes under observation" [ "rg"; "--pretty"; "x" ];
   passes "grep" [ "grep"; "-r"; "x"; "." ];
@@ -169,8 +177,31 @@ let test_gh_read_verbs_pass () =
   passes "run list" [ "gh"; "run"; "list"; "--limit"; "5" ];
   passes "search prs" [ "gh"; "search"; "prs"; "--state"; "open" ];
   passes "auth status" [ "gh"; "auth"; "status" ];
+  passes "pr view by its address" [ "gh"; "pr"; "view"; "https://github.com/o/r/pull/1" ];
+  passes "search for a path" [ "gh"; "search"; "code"; "path:lib/a/b" ];
+  passes "a jq program with an alternative"
+    [ "gh"; "pr"; "view"; "1"; "--json"; "title"; "--jq"; {|.title // "none"|} ];
   passes "api get" [ "gh"; "api"; "repos/jeong-sik/masc" ];
   passes "api with an explicit jq" [ "gh"; "api"; "user"; "--jq"; ".login" ]
+
+(* Each of these makes gh send its request to that host. *)
+let test_gh_reads_of_another_host_require_observation () =
+  List.iter
+    (fun arguments ->
+      requires_observation (String.concat " " ("gh" :: arguments)) ("gh" :: arguments))
+    [ [ "api"; "http://ghe.example/x" ]
+    ; [ "api"; "--"; "https://ghe.example/x" ]
+    ; [ "api"; "--hostname"; "ghe.example"; "user" ]
+    ; [ "api"; "--hostname=ghe.example"; "user" ]
+    ; [ "pr"; "list"; "-R"; "ghe.example/o/r" ]
+    ; [ "pr"; "list"; "--repo=ghe.example/o/r" ]
+    ; [ "issue"; "view"; "1"; "-cRghe.example/o/r" ]
+    ; [ "pr"; "list"; "-R"; "git@ghe.example:o/r" ]
+    ; [ "pr"; "view"; "https://ghe.example/o/r/pull/1" ]
+    ; [ "pr"; "view"; "https://github.com@ghe.example/o/r/pull/1" ]
+    ; [ "repo"; "view"; "ghe.example/o/r" ]
+    ]
+;;
 
 let test_gh_write_shapes_require_observation () =
   requires_observation "pr merge" [ "gh"; "pr"; "merge"; "32891"; "--squash" ];
@@ -637,6 +668,14 @@ let test_script_classification_unit () =
   script_requires_observation "an option behind a backslash" {|find . \-delete|};
   script_requires_observation "an option that a bracket may name" "find . [-]delete";
   script_requires_observation "a file name behind >&" "cat a >&2026-12-25.md";
+  (* dash takes the number for a word in the first line, and every shell takes
+     it for the redirect's in the second. [-XDELETE] is an option in both, and
+     no option's value. *)
+  script_requires_observation "two digits in front of a redirect"
+    "gh api -q 12>/dev/null -XDELETE repos/o/r";
+  script_requires_observation "a digit and a redirect on the next line"
+    "gh api -p 1\\\n>/dev/null -q -XDELETE repos/o/r";
+  script_requires_observation "a subscript that some shells assign" "a[0]=1 touch x";
   script_requires_observation "a quoted assignment names a program" "'TERM=x/run' ls";
   script_requires_observation "printf of a number" "printf '%d' 'x[$(touch y)]'";
   script_requires_observation "brace expansion" "cat {a,b}";
@@ -1423,6 +1462,8 @@ let () =
       , [ test_case "observation table is fully read" `Quick test_observation_table_is_fully_read
         ; test_case "write shapes require observation" `Quick test_write_shapes_require_observation
         ; test_case "gh read verbs pass" `Quick test_gh_read_verbs_pass
+        ; test_case "gh reads of another host require observation" `Quick
+            test_gh_reads_of_another_host_require_observation
         ; test_case "gh write shapes require observation" `Quick test_gh_write_shapes_require_observation
         ; test_case "Git effects need execution evidence" `Quick test_git_effects_require_execution_evidence
         ; test_case "Git global configuration follows exact syntax" `Quick test_git_global_configuration_uses_exact_syntax

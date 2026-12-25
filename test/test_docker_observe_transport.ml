@@ -34,17 +34,20 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
   check string "Docker identity" "docker_observe" (Remote.lane_prefix (Remote.transport endpoint));
   let rows = ref [] in
   let target_of_runner runner = Masc_exec.Sandbox_target.docker ~image:"fixture" ~runner () in
+  let command ?sandbox argv =
+    match argv with
+    | [] -> fail "argv"
+    | program :: args ->
+      (match Masc_exec.Exec_program.of_string program with
+       | Ok bin -> Keeper_tooling.Execute_shell_ir.simple_bin ~cwd_raw:workdir ?sandbox bin args
+       | Error _ -> fail "invalid scenario program")
+  in
   let execute label argv =
     let receipts = ref [] in
     let dispatches = ref 0 in
     let dispatch sandbox =
       incr dispatches;
-      let program, args = match argv with program :: args -> program, args | [] -> fail "argv" in
-      let bin = match Masc_exec.Exec_program.of_string program with
-        | Ok bin -> bin | Error _ -> fail "invalid scenario program" in
-      let ir = Keeper_tooling.Execute_shell_ir.simple_bin
-        ~cwd_raw:workdir ~sandbox bin args in
-      Keeper_tooling.Execute_shell_ir.dispatch ~workdir ~sandbox ir
+      Keeper_tooling.Execute_shell_ir.dispatch ~workdir ~sandbox (command ~sandbox argv)
     in
     let stage = Stage.create ~execution_evidence:(fun () -> List.rev !receipts)
       ~route:(fun () -> Target.observe_route_for_endpoint
@@ -60,7 +63,8 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
       ; continuation_channel = None
       ; sandbox_profile = Some Keeper_types_profile_sandbox.Docker }
     in
-    let decision = Gate.decide ~keeper_always_allow:false ~observe:(Stage.observe stage) request in
+    let decision = Gate.decide ~shell_ir:(command argv) ~keeper_always_allow:false
+      ~observe:(Stage.observe stage) request in
     let source = match decision with
       | Gate.Allow { source = (Gate.Observed_in_box _ as source); _ } -> source
       | Gate.Allow _ -> fail (label ^ ": static classification replaced execution evidence")
@@ -127,7 +131,8 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
     ; input = `Assoc ["input", `Assoc ["argv", `List [`String "/bin/ls"]]]
     ; call_summary = None; base_path; causal_context = None; task_id = None
     ; continuation_channel = None; sandbox_profile = Some Keeper_types_profile_sandbox.Docker } in
-  (match Gate.decide ~keeper_always_allow:false ~observe:(Stage.observe stage) request with
+  (match Gate.decide ~shell_ir:(command ["/bin/ls"]) ~keeper_always_allow:false
+      ~observe:(Stage.observe stage) request with
    | Gate.Deferred _ -> ()
    | Gate.Allow _ | Gate.Refused _ | Gate.Unavailable _ -> fail "missing shim did not retain ordinary permission handling");
   check bool "no invented receipt for missing shim" true (!unsupported_receipts = []);

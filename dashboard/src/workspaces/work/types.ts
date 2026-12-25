@@ -13,8 +13,6 @@ import { isRecord, isStringArray } from '../../lib/type-guards'
  * - Strict closed-sum `TaskStatus` with accurate mutually-consistent filter counts
  *   (`active = Claimed + InProgress`, eliminating contradictory active vs in_progress metrics).
  * - Goalless tasks may link to a Goal once; already-linked tasks are refused (`Already_assigned`).
- * - Candle `supply.*_milli` & `decayed_milli` arrive as decimal strings while `balance_milli` is numeric;
- *   all milli parsers distinguish absent (`"없음"`) from zero (`"0.000"`).
  */
 
 import type { KeeperAskReturnsTo } from '../../__generated__/KeeperAsksOpenQuery.graphql'
@@ -1047,20 +1045,10 @@ export type InboxEntry =
   | { readonly kind: 'goal_confirmation'; readonly key: string; readonly waitingSinceMs: number | null; readonly goal: GoalItem }
   | { readonly kind: 'schedule_failure'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: ScheduleFailureItem }
 
-// ── 4. Candle Ledger & Decimal-String Milli Parsers (`#36`) ───────────────
-
-export function parseCandleMilli(raw: unknown): number | null {
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) ? raw : null
-  }
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    if (!trimmed || !/^-?\d+(?:\.\d+)?$/.test(trimmed)) return null
-    const parsed = Number(trimmed)
-    return Number.isFinite(parsed) ? parsed : null
-  }
-  return null
-}
+// ── 4. Candle Ledger (`#36`) ──────────────────────────────────────────────
+//
+// Every `…Milli` below is the ledger's own text for thousandths of a Candle:
+// digits only. `api/candle-relay.ts` checks it once.
 
 export function formatMilliCandles(raw: unknown): string {
   const input = typeof raw === 'string' || typeof raw === 'number' ? raw : null
@@ -1070,10 +1058,8 @@ export function formatMilliCandles(raw: unknown): string {
 
 export interface CandleBalanceRow {
   readonly keeper: string
-  readonly balanceMilli: number
-  readonly balanceMilliRaw: string
-  readonly decayedMilli: number | null
-  readonly decayedMilliRaw: string
+  readonly balanceMilli: string
+  readonly decayedMilli: string
   readonly lastEventUnix: number | null
   readonly ownedItems: readonly string[]
   readonly equipped: Readonly<Record<PortraitSlot, string | null>>
@@ -1097,7 +1083,8 @@ export interface CandleEventRow {
   readonly atUnix: number
   readonly atRfc3339: string
   readonly kind: string
-  readonly raw: Record<string, unknown>
+  /** What the event paid, granted, gave or took; '0' when it moved nothing. */
+  readonly movedMilli: string
 }
 
 export interface CandleLedgerData {
@@ -1113,14 +1100,9 @@ export interface CandleLedgerData {
     readonly halfLifeSec: number | null
   }
   readonly supply: {
-    readonly issuedMilli: number | null
-    readonly issuedMilliRaw: string
-    readonly burnedMilli: number | null
-    readonly burnedMilliRaw: string
-    readonly circulatingMilli: number | null
-    readonly circulatingMilliRaw: string
-    readonly totalSupplyMilli: number | null
-    readonly totalSupplyMilliRaw: string
+    readonly issuedMilli: string
+    readonly burnedMilli: string
+    readonly circulatingMilli: string
     readonly activeKeepers: number
   }
   readonly balances: readonly CandleBalanceRow[]
@@ -1161,22 +1143,12 @@ export function buildCandleTrendSeries(ledger: CandleLedgerData): CandleTrendSer
     }
     prevUnix = ev.atUnix
 
-    const kind = ev.kind.toLowerCase()
-    const totalMilli =
-      parseCandleMilli(ev.raw.total_milli)
-      ?? parseCandleMilli(ev.raw.amount_milli)
-      ?? (Array.isArray(ev.raw.allocations)
-        ? ev.raw.allocations.reduce<number>((sum, item) => {
-            if (!isRecord(item)) return sum
-            return sum + (parseCandleMilli(item.amount_milli) ?? 0)
-          }, 0)
-        : 0)
-
-    if (kind === 'paid' || kind === 'candle_paid' || kind === 'granted' || kind === 'candle_granted') {
-      cumIssuedMilli += totalMilli
-      decayedMilli += totalMilli
-    } else if (kind === 'purchased' || kind === 'candle_purchased' || kind === 'burned') {
-      decayedMilli = Math.max(0, decayedMilli - totalMilli)
+    const milli = Number(ev.movedMilli)
+    if (ev.kind === 'paid' || ev.kind === 'granted') {
+      cumIssuedMilli += milli
+      decayedMilli += milli
+    } else if (ev.kind === 'purchased') {
+      decayedMilli = Math.max(0, decayedMilli - milli)
     }
 
     const lastIdx = timestamps.length - 1

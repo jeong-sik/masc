@@ -44,12 +44,11 @@ import type {
   KeeperCandleLedgerData,
 } from '../workspaces/keepers/types'
 import type { PulseCandleDigest } from '../workspaces/pulse/types'
-import {
-  parseCandleMilli,
-  type CandleBalanceRow as WorkCandleBalanceRow,
-  type CandleDiagnosticItem,
-  type CandleEventRow,
-  type CandleLedgerData,
+import type {
+  CandleBalanceRow as WorkCandleBalanceRow,
+  CandleDiagnosticItem,
+  CandleEventRow,
+  CandleLedgerData,
 } from '../workspaces/work/types'
 import { formatMilliCandleObserved } from './keeper-diagnostics'
 import { isRecord } from '../lib/type-guards'
@@ -262,16 +261,10 @@ function ledgerUnavailableError(reason: string): ApiError {
   }
 }
 
-function validateDecimalMilliString(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (!trimmed || !/^-?\d+(?:\.\d+)?$/.test(trimmed)) return null
-  return trimmed
-}
-
-function exactUnsignedLedgerMilli(raw: string | null | undefined): string | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  return /^\d+$/.test(trimmed) ? trimmed : null
+/** An amount in thousandths as the ledger writes it: digits and nothing else.
+ *  It stays text, because a number would round a large one. */
+function ledgerMilli(raw: string | null | undefined): string | null {
+  return raw != null && /^\d+$/.test(raw) ? raw : null
 }
 
 function mapLedgerState(state: CandleLedgerState): 'missing' | 'present' | null {
@@ -538,11 +531,10 @@ export function mapRelayCandleTabLedger(
         return err(decodeFailed(`알 수 없는 policy.halfLife.mode: ${String(result.policy.halfLife.mode)}`, 'candle_decode_error'))
       }
 
-      const issuedMilliRaw = validateDecimalMilliString(result.supply.issuedMilli)
-      const burnedMilliRaw = validateDecimalMilliString(result.supply.burnedMilli)
-      const circulatingMilliRaw = validateDecimalMilliString(result.supply.circulatingMilli)
-      const totalSupplyMilliRaw = validateDecimalMilliString(result.supply.totalSupplyMilli)
-      if (!issuedMilliRaw || !burnedMilliRaw || !circulatingMilliRaw || !totalSupplyMilliRaw) {
+      const issuedMilli = ledgerMilli(result.supply.issuedMilli)
+      const burnedMilli = ledgerMilli(result.supply.burnedMilli)
+      const circulatingMilli = ledgerMilli(result.supply.circulatingMilli)
+      if (!issuedMilli || !burnedMilli || !circulatingMilli) {
         return err(decodeFailed('Candle supply milli 값이 올바른 10진 문자열이 아닙니다.', 'candle_decode_error'))
       }
 
@@ -550,17 +542,15 @@ export function mapRelayCandleTabLedger(
       for (const row of result.balances) {
         const keeper = asNonEmptyString(row.keeper)
         if (!keeper) continue
-        const balanceMilliRaw = validateDecimalMilliString(row.balanceMilli)
-        const decayedMilliRaw = validateDecimalMilliString(row.decayedMilli)
-        if (!balanceMilliRaw || !decayedMilliRaw) {
+        const balanceMilli = ledgerMilli(row.balanceMilli)
+        const decayedMilli = ledgerMilli(row.decayedMilli)
+        if (!balanceMilli || !decayedMilli) {
           return err(decodeFailed(`Keeper ${keeper}의 Candle 잔액 형식이 잘못되었습니다.`, 'candle_decode_error'))
         }
         balances.push({
           keeper,
-          balanceMilli: parseCandleMilli(balanceMilliRaw) ?? 0,
-          balanceMilliRaw,
-          decayedMilli: parseCandleMilli(decayedMilliRaw),
-          decayedMilliRaw,
+          balanceMilli,
+          decayedMilli,
           lastEventUnix: row.lastEventUnix ?? null,
           ownedItems: [...row.ownedItems],
           equipped: {
@@ -609,16 +599,16 @@ export function mapRelayCandleTabLedger(
         if (!kind) {
           return err(decodeFailed(`알 수 없는 Candle event kind: ${String(ev.kind)}`, 'candle_decode_error'))
         }
+        const movedMilli = ledgerMilli(ev.totalMilli ?? ev.amountMilli ?? '0')
+        if (!movedMilli) {
+          return err(decodeFailed(`Candle 이벤트 ${ev.seq}의 금액 형식이 잘못되었습니다.`, 'candle_decode_error'))
+        }
         recentEvents.push({
           seq: ev.seq,
           atUnix: ev.atUnix,
           atRfc3339: ev.atRfc3339,
           kind,
-          raw: {
-            total_milli: ev.totalMilli ?? undefined,
-            amount_milli: ev.amountMilli ?? undefined,
-            allocations: ev.allocations.map((a) => ({ amount_milli: a.amountMilli })),
-          },
+          movedMilli,
         })
       }
 
@@ -635,14 +625,9 @@ export function mapRelayCandleTabLedger(
           halfLifeSec: result.policy.halfLife.halfLifeSec ?? null,
         },
         supply: {
-          issuedMilli: parseCandleMilli(issuedMilliRaw),
-          issuedMilliRaw,
-          burnedMilli: parseCandleMilli(burnedMilliRaw),
-          burnedMilliRaw,
-          circulatingMilli: parseCandleMilli(circulatingMilliRaw),
-          circulatingMilliRaw,
-          totalSupplyMilli: parseCandleMilli(totalSupplyMilliRaw),
-          totalSupplyMilliRaw,
+          issuedMilli,
+          burnedMilli,
+          circulatingMilli,
           activeKeepers: result.supply.activeKeepers,
         },
         balances,
@@ -841,9 +826,9 @@ export function mapRelayPulseCandleDigest(
       if (!halfLifeMode) {
         return err(decodeFailed(`알 수 없는 policy.halfLife.mode: ${String(result.policy.halfLife.mode)}`, 'candle_decode_error'))
       }
-      const issuedMilli = validateDecimalMilliString(result.supply.issuedMilli)
-      const burnedMilli = validateDecimalMilliString(result.supply.burnedMilli)
-      const circulatingMilli = validateDecimalMilliString(result.supply.circulatingMilli)
+      const issuedMilli = ledgerMilli(result.supply.issuedMilli)
+      const burnedMilli = ledgerMilli(result.supply.burnedMilli)
+      const circulatingMilli = ledgerMilli(result.supply.circulatingMilli)
       if (!issuedMilli || !burnedMilli || !circulatingMilli) {
         return err(decodeFailed('Candle supply milli 값이 올바른 10진 문자열이 아닙니다.', 'candle_decode_error'))
       }
@@ -886,7 +871,7 @@ type KeeperRelayEvent = Extract<
 >['recentEvents'][number]
 
 function describeKeeperRelayEvent(ev: KeeperRelayEvent, mappedKind: string): string {
-  const amount = exactUnsignedLedgerMilli(ev.amountMilli)
+  const amount = ledgerMilli(ev.amountMilli)
   switch (mappedKind) {
     case 'purchased':
       return [
@@ -931,9 +916,9 @@ export function mapRelayKeeperCandleLedger(
       }
 
       const balanceError = asNonEmptyString(result.balanceError)
-      const issuedMilli = validateDecimalMilliString(result.supply.issuedMilli)
-      const burnedMilli = validateDecimalMilliString(result.supply.burnedMilli)
-      const circulatingMilli = validateDecimalMilliString(result.supply.circulatingMilli)
+      const issuedMilli = ledgerMilli(result.supply.issuedMilli)
+      const burnedMilli = ledgerMilli(result.supply.burnedMilli)
+      const circulatingMilli = ledgerMilli(result.supply.circulatingMilli)
       if (!issuedMilli || !burnedMilli || !circulatingMilli) {
         return err(decodeFailed('Candle supply milli 값이 올바른 10진 문자열이 아닙니다.', 'candle_decode_error'))
       }
@@ -941,13 +926,14 @@ export function mapRelayKeeperCandleLedger(
       const balRaw = result.balances.find((b) => b.keeper === keeper) ?? null
       let balance: KeeperCandleBalanceRow | null = null
       if (balRaw && !balanceError) {
-        const decayedMilli = validateDecimalMilliString(balRaw.decayedMilli)
-        if (!decayedMilli) {
-          return err(decodeFailed(`Keeper ${keeper}의 decayedMilli 형식이 잘못되었습니다.`, 'candle_decode_error'))
+        const balanceMilli = ledgerMilli(balRaw.balanceMilli)
+        const decayedMilli = ledgerMilli(balRaw.decayedMilli)
+        if (!balanceMilli || !decayedMilli) {
+          return err(decodeFailed(`Keeper ${keeper}의 Candle 잔액 형식이 잘못되었습니다.`, 'candle_decode_error'))
         }
         balance = {
           keeper: balRaw.keeper,
-          balance_milli: exactUnsignedLedgerMilli(balRaw.balanceMilli),
+          balance_milli: balanceMilli,
           decayed_milli: decayedMilli,
           last_event_unix: balRaw.lastEventUnix ?? null,
           owned_items: [...balRaw.ownedItems],

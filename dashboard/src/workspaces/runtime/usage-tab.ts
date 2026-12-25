@@ -332,23 +332,16 @@ export function UsageTab(props: WorkspaceViewProps) {
   const cacheHitPct = useMemo(() => pairedCacheCoverage(effectiveModels?.models ?? []).hitPct, [effectiveModels])
   const cacheBucketCoverage = useMemo(() => cacheBucketCoverageLabel(buckets), [buckets])
 
+  const cacheReported = buckets.some((b) => b.cacheHitPct !== null)
+
   const readAtSec = modelsObs.kind === 'value' ? modelsObs.updatedAt / 1000 : null
   const charts = useMemo(() => {
     const hours = readAtSec === null ? [] : wholeWindow(buckets, windowToModelsParams(win), readAtSec)
     const at = hours.map((b) => b.ts)
-    const drawn = (value: (b: UsageChartPoint) => number | null, reported: boolean): uPlot.AlignedData =>
-      reported ? [at, hours.map(value)] : [[], []]
-    return {
-      cost: drawn((b) => b.costUsd, cost.usd !== null),
-      requests: drawn((b) => b.entries, buckets.length > 0),
-      cache: drawn((b) => b.cacheHitPct, buckets.some((b) => b.cacheHitPct !== null)),
-    }
-  }, [buckets, cost, win, readAtSec])
+    const drawn = (value: (b: UsageChartPoint) => number | null): uPlot.AlignedData => [at, hours.map(value)]
+    return { cost: drawn((b) => b.costUsd), requests: drawn((b) => b.entries), cache: drawn((b) => b.cacheHitPct) }
+  }, [buckets, win, readAtSec])
   const nothing = effectiveModels !== null && buckets.length === 0
-
-  const emptyChart = (unreported: string): string => snapshotError ? `읽지 못했습니다: ${snapshotError}`
-    : modelsObs.kind === 'loading' ? '불러오는 중…'
-    : unreported
 
   return html`
     <div ref=${rootRef} className="ov" data-testid="runtime-usage-tab">
@@ -375,52 +368,60 @@ export function UsageTab(props: WorkspaceViewProps) {
         <h2>추이</h2>
         <${PeriodSwitch} choices=${PERIODS} of="추이" />
       </div>
-      ${nothing ? html`<div className="wka-card dtable-absent">이 기간에 모델을 부르지 않았습니다.</div>` : html`
+      ${snapshotError !== null ? html`<div className="ap-error" role="alert">추이를 읽지 못했습니다: ${snapshotError}</div>`
+      : !effectiveModels ? html`<div className="wka-card dtable-absent us-reading">불러오는 중…</div>`
+      : nothing ? html`<div className="wka-card dtable-absent">이 기간에 모델을 부르지 않았습니다.</div>`
+      : html`
         <section className="us-charts" aria-label="추이">
-          <${UPlotChart}
-            heading="h3"
-            id="usage-spend-chart"
-            title="비용"
-            subtitle=${html`<${ChartTotal}
-              value=${cost.usd !== null ? formatUsd(cost.usd) : null}
-              note=${cost.usd !== null && cost.shortBuckets > 0 ? '일부 모델은 비용 미보고' : null}
-            />`}
-            data=${charts.cost}
-            series=${SPEND_SERIES}
-            valueFormatter=${usdText}
-            height=${190}
-            syncCrosshair=${true}
-            emptyLabel=${emptyChart('비용을 알려 준 모델이 없습니다. 구독 계정은 비용을 알려 주지 않습니다.')}
-          />
+          ${cost.usd !== null && html`
+            <${UPlotChart}
+              heading="h3"
+              id="usage-spend-chart"
+              title="비용"
+              subtitle=${html`<${ChartTotal}
+                value=${formatUsd(cost.usd)}
+                note=${cost.shortBuckets > 0 ? '일부 모델은 비용 미보고' : null}
+              />`}
+              data=${charts.cost}
+              series=${SPEND_SERIES}
+              valueFormatter=${usdText}
+              height=${190}
+              syncCrosshair=${true}
+            />
+          `}
 
           <${UPlotChart}
             heading="h3"
             id="usage-requests-chart"
             title="모델 요청"
-            subtitle=${html`<${ChartTotal} value=${effectiveModels ? formatCompactNumber(effectiveModels.total_entries) : null} />`}
+            subtitle=${html`<${ChartTotal} value=${formatCompactNumber(effectiveModels.total_entries)} />`}
             data=${charts.requests}
             series=${REQUEST_SERIES}
             height=${190}
             syncCrosshair=${true}
-            emptyLabel=${emptyChart('기록이 없습니다.')}
           />
 
-          <${UPlotChart}
-            heading="h3"
-            id="usage-cache-chart"
-            title="프롬프트 캐시 적중률"
-            subtitle=${html`<${ChartTotal}
-              value=${cacheHitPct !== null ? formatPercent(cacheHitPct) : null}
-              note=${buckets.length > 0 ? cacheBucketCoverage : null}
-            />`}
-            data=${charts.cache}
-            series=${CACHE_SERIES}
-            height=${190}
-            syncCrosshair=${true}
-            emptyLabel=${emptyChart('캐시 적중을 알려 준 모델이 없습니다.')}
-          />
+          ${cacheReported && html`
+            <${UPlotChart}
+              heading="h3"
+              id="usage-cache-chart"
+              title="프롬프트 캐시 적중률"
+              subtitle=${html`<${ChartTotal}
+                value=${cacheHitPct !== null ? formatPercent(cacheHitPct) : null}
+                note=${cacheBucketCoverage}
+              />`}
+              data=${charts.cache}
+              series=${CACHE_SERIES}
+              height=${190}
+              syncCrosshair=${true}
+            />
+          `}
         </section>
       `}
+      ${buckets.length > 0 && cost.usd === null && html`
+        <p className="us-unreported">비용을 알려 준 모델이 없습니다. 구독 계정은 비용을 알려 주지 않습니다.</p>
+      `}
+      ${buckets.length > 0 && !cacheReported && html`<p className="us-unreported">캐시 적중을 알려 준 모델이 없습니다.</p>`}
 
       ${!nothing && canReadOperatorAccounts(session) && html`<${UsageTokens} />`}
       <${UsageKeepers} costs=${costsObs} onNavigate=${props.onNavigate} />

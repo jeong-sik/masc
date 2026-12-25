@@ -396,6 +396,8 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
     'quotas-limits': showGatewaySpend ? [accountsObs, resolvedObs, gatewaySpendObs] : [accountsObs, resolvedObs],
   }
   const freshness = tabFreshness(screenReads[screen])
+  // An account's drawer says by itself that its past usage could not be read; the button to read it again is the head's.
+  const pressReads = screen === 'quotas-limits' ? [...screenReads[screen], readProviderUsageHistory()] : screenReads[screen]
   // The open runs are drawn on 지금 실행 alone, which reads them on mount
   // and on the stream; the button reads them with the rest of that screen.
   const refresh = () => Promise.all([loadAll('manual'), screen === 'quotas' ? loadRunningLaneRuns('manual') : null])
@@ -416,7 +418,7 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
             ${freshnessText(freshness, nowUnix)}
           </p>
         </div>
-        <${ReadAgain} reads=${screenReads[screen]} onReread=${refresh} />
+        <${ReadAgain} reads=${pressReads} onReread=${refresh} />
       </header>
 
       ${resolvedObs.kind === 'failed' && html`

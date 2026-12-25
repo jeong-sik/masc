@@ -4341,7 +4341,7 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="usage" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(container.querySelector('.us-charts')?.textContent).toContain('models')
+      expect([...container.querySelectorAll('[role="alert"]')].some((alert) => alert.textContent?.includes('models'))).toBe(true)
       expect(container.querySelector('[data-testid="usage-keepers"] [role="alert"]')).not.toBeNull()
     })
     expect(container.querySelector('[data-testid="usage-keepers"] .dtable-absent')).toBeNull()
@@ -4914,6 +4914,7 @@ describe('workspaces/runtime', () => {
   )
 
   it('flags a failed refresh of retained gateway spend only while Limits shows it', async () => {
+    let historyDown = false
     let reportsGo = true
     let spendDown = false
     let spendReads = 0
@@ -4946,7 +4947,10 @@ describe('workspaces/runtime', () => {
           rows: [{ keeperName: 'studio-one', billingSource: 'go-plus', requests: 3, requestsWithAllowance: 2, allowanceUsd: 0.25 }],
         } } })
       }
-      if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
+      if (isProviderUsageHistoryGqlUrl(url)) {
+        if (historyDown) return jsonResponse({ error: 'usage history restarting' }, 503)
+        return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
+      }
       if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
       if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
       return jsonResponse({})
@@ -4984,6 +4988,12 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(table()).toBeNull())
     expect(head()?.textContent).not.toContain('gateway ledger restarting')
     expect(spendReads).toBe(2)
+    // The past usage in an account's drawer has no other button.
+    act(() => button()?.blur())
+    await vi.waitFor(() => expect(button()).toBeNull())
+    historyDown = true
+    resync()
+    await vi.waitFor(() => expect(button()).not.toBeNull())
   })
 
   it('keeps the last accounts read on Quotas through a passing error and says in each tab head that the refresh failed', async () => {

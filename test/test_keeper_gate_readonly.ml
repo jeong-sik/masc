@@ -193,6 +193,7 @@ let test_gh_read_verbs_pass () =
     [ "gh"; "pr"; "view"; "1"; "--json"; "title"; "--jq"; {|.title // "none"|} ];
   passes "api get" [ "gh"; "api"; "repos/jeong-sik/masc" ];
   passes "api of the repository in use" [ "gh"; "api"; "repos/{owner}/{repo}/pulls" ];
+  passes "api with a time in the query" [ "gh"; "api"; "notifications?since=2026-12-25T00:00:00Z" ];
   passes "api with an explicit jq" [ "gh"; "api"; "user"; "--jq"; ".login" ]
 
 (* Each of these makes gh send its request to that host. *)

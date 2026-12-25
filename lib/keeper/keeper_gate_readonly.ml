@@ -213,11 +213,19 @@ let gh_api_short_option = function
 
 (* A path is asked of GitHub, and a whole address as it stands. gh decides that
    after it has filled in [{owner}] and [:repo] from the remote of the checkout,
-   so what stands in front of the first slash must be plain text. *)
+   so what stands in front of the first slash or question mark must be plain
+   text. Behind one of the two no host can begin: gh sends no request for
+   [x?y=http://ghe.example/x]. *)
 let gh_api_endpoint_is_a_path word =
-  match String.split_on_char '/' word with
-  | [] -> false
-  | in_front :: _ -> not (String.exists (function ':' | '{' -> true | _ -> false) in_front)
+  let rec plain_from index =
+    index = String.length word
+    ||
+    match word.[index] with
+    | '/' | '?' -> true
+    | ':' | '{' -> false
+    | _ -> plain_from (index + 1)
+  in
+  plain_from 0
 ;;
 
 let gh_api_argv_is_read argv =

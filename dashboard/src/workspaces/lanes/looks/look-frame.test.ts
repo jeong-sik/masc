@@ -1,0 +1,433 @@
+// @vitest-environment happy-dom
+import { signal } from '@preact/signals-react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { h } from '../../../lib/html'
+import { asksOnStage, hitlSourceStatus, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
+import type { Candle } from './candle'
+import type { LookEntry } from './catalogue'
+import type { MoveQuestion, MoveWords } from './lane-moves'
+import { NoGpu, type Drawing, type LookModule, type LookStage, type Thing } from './look'
+// The frame loads this one late. Loaded here, its time is not taken from a test.
+import './look-card-ask'
+import { LookFrame } from './look-frame'
+import type { LookFailure } from './look-stage'
+import type { LanesScene, SceneFlow, SceneKeeper } from './scene'
+
+const NOW = 1_800_000_000
+const day = Array.from({ length: 48 }, () => 0)
+
+const keeper = (name: string, more: Partial<SceneKeeper> = {}): SceneKeeper => ({
+  name, group: null, activity: 'idle', turnStartedAt: null, doing: null, tool: null, task: null, tail: null,
+  backlog: 0, queued: [], scheduled: 0, contextPct: null, turns: day, ...more,
+})
+const flow = (id: string): SceneFlow => {
+  const passage = { day, delivered: 3, lastAt: NOW - 60, waiting: { count: 0, oldestAt: null, takenBy: [] }, lost: null }
+  const from = { key: 'domain:board', kind: 'domain' as const, title: '게시판', keepers: [] }
+  const to = { key: 'keeper:ada', kind: 'keeper' as const, title: 'ada', keepers: ['ada'] }
+  return {
+    id, name: `${id} 흐름`, description: '', on: true, owner: 'shared', canChange: true, holdsRules: false, tint: 0, ...passage,
+    lines: [{ id: `${id}|1`, from, to, carries: ['새 글'], silent: [], wakes: ['NOW'], ...passage }],
+    receivers: [{ end: to, ...passage }],
+  }
+}
+const ask = (askId: string): PendingAskItem => ({
+  askId, keeper: 'ada', askedAt: NOW - 300, context: null, prompt: '어느 쪽으로 갈까요?', questionCount: 1,
+  questions: [{
+    questionId: 'q', header: '길', prompt: '어느 쪽으로 갈까요?', mode: 'single', freeTextHint: null,
+    choices: [{ choiceId: 'l', label: '왼쪽', description: null }, { choiceId: 'r', label: '오른쪽', description: null }],
+  }],
+  revision: '1', returnsTo: 'KEEPER', pushedToOperator: null, viewerCanAnswer: true, workspaceId: 'w',
+})
+const sceneOf = (more: Partial<LanesScene> = {}): LanesScene => ({
+  dayStartsAt: NOW - 86_400, keepers: [keeper('ada', { activity: 'turning', turnStartedAt: NOW - 125 }), keeper('bo')],
+  groups: [], flows: [flow('news')], diskPct: null, laying: [],
+  asks: [{ id: 'ask-1', keeper: 'ada', askedAt: NOW - 300, text: '어느 쪽으로 갈까요?', questionCount: 1, canAnswer: true }],
+  ...more,
+})
+
+let wordsSaid = 0
+const say = (more: Partial<MoveWords>): MoveWords => {
+  wordsSaid += 1
+  return { id: wordsSaid, at: BO, flow: null, text: '이었습니다.', tone: 'done', why: null, undo: null, ...more }
+}
+
+const ADA: Thing = { kind: 'keeper', id: 'ada' }
+const BO: Thing = { kind: 'keeper', id: 'bo' }
+const NEWS: Thing = { kind: 'flow', id: 'news' }
+
+/** A look that draws nothing and tells the test what it was given. */
+function fakeLook(name: string, over: Partial<Drawing> = {}) {
+  const stages: LookStage[] = []
+  const module: LookModule = {
+    css: '', fonts: [],
+    mount: (stage) => {
+      stages.push(stage)
+      return { draw: () => false, box: () => ({ x: 10, y: 10, width: 20, height: 20 }), ...over }
+    },
+  }
+  const entry: LookEntry = { name, ground: 'black', ink: 'white', accent: 'gold', small: '', load: async () => module }
+  return { entry, stages, stage: () => { const last = stages.at(-1); if (last === undefined) throw new Error('not mounted'); return last } }
+}
+
+function setUp(first: LookEntry) {
+  const scene = signal(sceneOf())
+  const clock = signal(NOW)
+  const candles = signal<ReadonlyMap<string, Candle>>(new Map())
+  const question = signal<MoveQuestion | null>(null)
+  const words = signal<readonly MoveWords[]>([])
+  const moves = {
+    laying: signal<LanesScene['laying']>([]), question, words,
+    dismissWords: (id: number) => { words.value = words.value.filter((one) => one.id !== id) },
+    switching: signal<ReadonlyMap<string, boolean>>(new Map()),
+    refusal: vi.fn((_from: unknown, name: string) => (name === 'ada' ? '이미 연결됨' : null)),
+    connect: vi.fn(), move: vi.fn(), unplug: vi.fn(), switchFlow: vi.fn(),
+  }
+  const onFail = vi.fn<(why: LookFailure) => void>()
+  const element = (look: LookEntry) => h(LookFrame, { look, scene, clock, candles, moves, canWrite: true, until: { keepers: null, flows: null }, onFail })
+  const view = render(element(first))
+  return { scene, clock, question, words, moves, onFail, wear: (look: LookEntry) => view.rerender(element(look)) }
+}
+
+async function opened(over: Partial<Drawing> = {}) {
+  const look = fakeLook('시험', over)
+  const at = setUp(look.entry)
+  await waitFor(() => expect(look.stages).toHaveLength(1))
+  return { ...at, ...look, press: (thing: Thing) => act(() => { look.stage().hand.open(thing) }) }
+}
+
+const key = (name: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key: name })
+const list = () => screen.getByRole('listbox')
+
+describe('LookFrame', () => {
+  beforeEach(() => {
+    pendingAsks.value = [ask('ask-1')]
+    hitlSourceStatus.value = { ...hitlSourceStatus.peek(), asks: { kind: 'ok' } }
+  })
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it('lights the open card first, then what the keyboard reached, then what the pointer is on', async () => {
+    const { stage, press } = await opened()
+    act(() => { stage().hand.point(BO) })
+    await waitFor(() => expect(stage().lit.value).toEqual(BO))
+    act(() => { list().focus() })
+    expect(stage().lit.value).toEqual({ kind: 'ask', id: 'ask-1' })
+    press(NEWS)
+    expect(stage().lit.value).toEqual(NEWS)
+    key('Escape')
+    expect(stage().lit.value).toEqual({ kind: 'ask', id: 'ask-1' })
+    act(() => { list().blur() })
+    expect(stage().lit.value).toEqual(BO)
+  })
+
+  it('closes a card on a second press of its thing, on a press elsewhere and when its thing is gone', async () => {
+    const { press, scene } = await opened()
+    press(ADA)
+    expect(screen.getByRole('dialog', { name: 'ada' })).toBeTruthy()
+    press(ADA)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    press(ADA)
+    fireEvent.pointerDown(document.body)
+    fireEvent.click(document.body)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    press(ADA)
+    act(() => { scene.value = sceneOf({ keepers: [keeper('bo')] }) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('keeps the card on a press inside it, and changes it on a press on another thing', async () => {
+    const { press } = await opened()
+    press(ADA)
+    const card = screen.getByRole('dialog')
+    fireEvent.pointerDown(card)
+    fireEvent.click(card)
+    expect(screen.getByRole('dialog', { name: 'ada' })).toBeTruthy()
+    fireEvent.pointerDown(document.body)
+    press(BO)
+    fireEvent.click(document.body)
+    expect(screen.getByRole('dialog', { name: 'bo' })).toBeTruthy()
+  })
+
+  it('walks through questions, flows and Keepers, shows each, opens one and comes back to it', async () => {
+    const reveal = vi.fn()
+    const { stage } = await opened({ reveal })
+    act(() => { list().focus() })
+    key('ArrowDown')
+    expect(stage().lit.value).toEqual(NEWS)
+    key('End')
+    expect(stage().lit.value).toEqual(BO)
+    expect(reveal.mock.calls.map(([thing]) => thing)).toEqual([{ kind: 'ask', id: 'ask-1' }, NEWS, BO])
+    key('Enter')
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'bo' }))
+    key('Escape')
+    expect(document.activeElement).toBe(list())
+    expect(stage().lit.value).toEqual(BO)
+  })
+
+  it('goes to a name that is typed, and from group to group', async () => {
+    const { stage, scene } = await opened()
+    act(() => { scene.value = sceneOf({ keepers: [keeper('ada'), keeper('bo'), keeper('brim')] }) })
+    act(() => { list().focus() })
+    key('b')
+    expect(stage().lit.value).toEqual(BO)
+    key('r')
+    expect(stage().lit.value).toEqual({ kind: 'keeper', id: 'brim' })
+    key('PageUp')
+    expect(stage().lit.value).toEqual(ADA)
+    key('PageUp')
+    expect(stage().lit.value).toEqual(NEWS)
+    key('PageDown')
+    expect(stage().lit.value).toEqual(ADA)
+  })
+
+  it('stays where the keyboard was when things before it come and go', async () => {
+    const { stage, scene } = await opened()
+    act(() => { list().focus() })
+    key('End')
+    act(() => { scene.value = sceneOf({ asks: [], keepers: [keeper('aa'), keeper('ab'), keeper('bo'), keeper('cy')] }) })
+    expect(stage().lit.value).toEqual(BO)
+    key('ArrowDown')
+    expect(stage().lit.value).toEqual({ kind: 'keeper', id: 'cy' })
+  })
+
+  it('goes to a neighbour when its thing is gone, and back when the thing is back', async () => {
+    const { stage, scene } = await opened()
+    act(() => { list().focus() })
+    key('ArrowDown')
+    act(() => { scene.value = sceneOf({ asks: null, flows: null }) })
+    expect(stage().lit.value).toEqual(ADA)
+    act(() => { scene.value = sceneOf() })
+    expect(stage().lit.value).toEqual(NEWS)
+  })
+
+  it('keeps Tab in the card, and gives the ring back to a key but not to a hand', async () => {
+    const { press } = await opened()
+    act(() => { list().focus() })
+    key('End')
+    key('Enter')
+    const link = within(screen.getByRole('dialog')).getByRole('link')
+    act(() => { link.focus() })
+    key('Tab')
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+    fireEvent.pointerDown(document.body)
+    fireEvent.click(document.body)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByTestId('lanes-look'))
+    act(() => { list().focus() })
+    fireEvent.pointerDown(document.body)
+    press(ADA)
+    key('Escape')
+    expect(document.activeElement).toBe(list())
+  })
+
+  it('leaves the questions to the look only while it stands there and shows them', async () => {
+    const { scene } = await opened()
+    await waitFor(() => expect(asksOnStage.value).not.toBeNull())
+    act(() => { scene.value = sceneOf({ asks: null }) })
+    expect(asksOnStage.value).toBeNull()
+    act(() => { scene.value = sceneOf() })
+    expect(asksOnStage.value).not.toBeNull()
+    cleanup()
+    expect(asksOnStage.value).toBeNull()
+  })
+
+  it('lays a line without a drag, to a Keeper that can take it', async () => {
+    const { press, moves } = await opened()
+    press(NEWS)
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 잇기' }))
+    const choices = screen.getByRole('group', { name: '이을 Keeper' })
+    expect(within(choices).getByRole<HTMLButtonElement>('button', { name: /ada/ }).disabled).toBe(true)
+    fireEvent.click(within(choices).getByRole('button', { name: /bo/ }))
+    expect(moves.connect).toHaveBeenCalledWith(NEWS, 'bo')
+  })
+
+  it('leaves the chooser on Escape before the card', async () => {
+    const { press } = await opened()
+    press(NEWS)
+    fireEvent.click(screen.getByRole('button', { name: 'Keeper 잇기' }))
+    key('Escape')
+    expect(screen.queryByRole('group', { name: '이을 Keeper' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keeper 잇기' }))
+    key('Escape')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('leaves a switch where the hand put it until the server has answered', async () => {
+    const { press, moves } = await opened()
+    press(NEWS)
+    const at = () => screen.getByRole('switch').getAttribute('aria-checked')
+    fireEvent.click(screen.getByRole('switch'))
+    expect(moves.switchFlow).toHaveBeenCalledWith('news', false)
+    act(() => { moves.switching.value = new Map([['news', false]]) })
+    expect(at()).toBe('false')
+    act(() => { moves.switching.value = new Map() })
+    expect(at()).toBe('true')
+  })
+
+  it('takes a second press on the switch of a look for the other way', async () => {
+    const { stage, moves } = await opened()
+    act(() => { stage().hand.switchFlow('news', false) })
+    moves.switching.value = new Map([['news', false]])
+    act(() => { stage().hand.switchFlow('news', false) })
+    expect(moves.switchFlow.mock.calls).toEqual([['news', false], ['news', true]])
+  })
+
+  it('asks the question of a move in place of the card, and cancels it on Escape', async () => {
+    const { press, question, stage } = await opened()
+    const answer = vi.fn()
+    const cancel = vi.fn(() => { question.value = null })
+    const put = (confirm: string | null) => act(() => {
+      question.value = {
+        at: BO, text: '무엇을 받을까요?', confirm, answer, cancel,
+        options: [{ id: 'a', label: '새 글', detail: null }, { id: 'b', label: '댓글', detail: null }],
+      }
+    })
+    press(NEWS)
+    put(null)
+    expect(screen.getByRole('dialog', { name: '무엇을 받을까요?' })).toBeTruthy()
+    expect(stage().lit.value).toEqual(BO)
+    fireEvent.click(screen.getByRole('button', { name: '댓글' }))
+    expect(answer).toHaveBeenLastCalledWith(['b'])
+    put('떼기')
+    // What was not touched is not taken along.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '떼기' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: '새 글' }))
+    fireEvent.click(screen.getByRole('button', { name: '떼기' }))
+    expect(answer).toHaveBeenLastCalledWith(['a'])
+    key('Escape')
+    expect(cancel).toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('keeps the question that the release of a drag brought up', async () => {
+    const { stage, question, moves } = await opened()
+    moves.connect.mockImplementation(() => {
+      question.value = { at: BO, text: '무엇을 받을까요?', confirm: null, answer: vi.fn(), cancel: () => { question.value = null }, options: [{ id: 'a', label: '새 글', detail: null }] }
+    })
+    fireEvent.pointerDown(document.body)
+    act(() => { stage().hand.connect(NEWS, 'bo') })
+    fireEvent.click(document.body)
+    expect(screen.getByRole('dialog', { name: '무엇을 받을까요?' })).toBeTruthy()
+    fireEvent.pointerDown(document.body)
+    fireEvent.click(document.body)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('puts the question of a move away for what is pressed next', async () => {
+    const { press, question } = await opened()
+    const cancel = vi.fn(() => { question.value = null })
+    act(() => {
+      question.value = { at: BO, text: '무엇을 받을까요?', confirm: null, answer: vi.fn(), cancel, options: [{ id: 'a', label: '새 글', detail: null }] }
+    })
+    fireEvent.pointerDown(document.body)
+    press(ADA)
+    fireEvent.click(document.body)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByRole('dialog').map((card) => card.getAttribute('aria-label'))).toEqual(['ada'])
+  })
+
+  it('says the words of a move once, however often the flows are read, and longer while something is on them', async () => {
+    const { press, words } = await opened()
+    vi.useFakeTimers()
+    try {
+      const first = say({ undo: vi.fn() })
+      act(() => { words.value = [first] })
+      act(() => { vi.advanceTimersByTime(5_000) })
+      for (let read = 0; read < 3; read += 1) {
+        act(() => { words.value = [{ ...first, undo: null }] })
+        act(() => { vi.advanceTimersByTime(2_000) })
+      }
+      press(ADA)
+      act(() => { vi.advanceTimersByTime(2_000) })
+      expect(words.value).toEqual([])
+
+      const refused = say({ tone: 'refused' })
+      act(() => { words.value = [refused] })
+      act(() => { vi.advanceTimersByTime(4_000) })
+      const back = say({ undo: vi.fn() })
+      act(() => { words.value = [refused, back] })
+      act(() => { vi.advanceTimersByTime(3_000) })
+      expect(words.value).toEqual([back])
+      act(() => { screen.getByRole('button', { name: '되돌리기' }).focus() })
+      act(() => { vi.advanceTimersByTime(60_000) })
+      expect(words.value).toEqual([back])
+      act(() => { screen.getByRole('dialog').focus() })
+      act(() => { vi.advanceTimersByTime(13_000) })
+      expect(words.value).toEqual([])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('offers the way back beside what was done', async () => {
+    const { words } = await opened()
+    const undo = vi.fn(() => { words.value = [] })
+    act(() => { words.value = [say({ undo })] })
+    fireEvent.click(screen.getByRole('button', { name: '되돌리기' }))
+    expect(undo).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes the way back along into the card that is opened next', async () => {
+    const { press, words } = await opened()
+    act(() => { words.value = [say({ undo: vi.fn() })] })
+    press({ kind: 'keeper', id: 'ada' })
+    const back = screen.getByRole('button', { name: '되돌리기' })
+    act(() => { back.focus() })
+    key('Tab')
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+    fireEvent.pointerDown(back)
+    fireEvent.click(back)
+    expect(screen.getByRole('dialog', { name: 'ada' })).toBeTruthy()
+  })
+
+  it('sends the answer put down for a question, and keeps what was put down while its card is closed', async () => {
+    const sent = vi.fn(async (_input: unknown, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', sent)
+    const { press } = await opened()
+    const question: Thing = { kind: 'ask', id: 'ask-1' }
+    press(question)
+    const send = () => screen.getByRole<HTMLButtonElement>('button', { name: '보내기' })
+    expect(send().disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '오른쪽' }))
+    press(question)
+    press(question)
+    expect(send().disabled).toBe(false)
+    await act(async () => { fireEvent.click(send()) })
+    const call = sent.mock.calls.find(([url]) => String(url).includes('/keepers/ask-answer'))
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      name: 'ada', ask_id: 'ask-1', answers: [{ question_id: 'q', response: { kind: 'chose', choice_ids: ['r'] } }],
+    })
+  })
+
+  it('ends the look before the next one draws, and keeps it when the next one cannot be read', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const one = fakeLook('하나')
+    const two = fakeLook('둘')
+    const { wear, onFail } = setUp(one.entry)
+    await waitFor(() => expect(one.stages).toHaveLength(1))
+    wear({ ...two.entry, load: () => Promise.reject(new Error('gone')) })
+    expect(await screen.findByRole('button', { name: '새로고침' })).toBeTruthy()
+    expect(one.stage().signal.aborted).toBe(false)
+    expect(onFail).not.toHaveBeenCalled()
+
+    let endedBefore: boolean | null = null
+    const load = async (): Promise<LookModule> => {
+      const module = await two.entry.load()
+      return { ...module, mount: (stage) => { endedBefore = one.stage().signal.aborted; return module.mount(stage) } }
+    }
+    wear({ ...two.entry, load })
+    await waitFor(() => expect(two.stages).toHaveLength(1))
+    expect(endedBefore).toBe(true)
+    expect(screen.queryByRole('button', { name: '새로고침' })).toBeNull()
+  })
+
+  it.each([
+    ['files', () => Promise.reject(new Error('gone'))],
+    ['gpu', async () => ({ css: '', fonts: [], mount: () => { throw new NoGpu('webgl2') } })],
+    ['drawing', async () => ({ css: '', fonts: [], mount: () => { throw new Error('broken') } })],
+  ] as const)('says why no look is on the stage: %s', async (why, load) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { onFail } = setUp({ ...fakeLook('고장').entry, load })
+    await waitFor(() => expect(onFail).toHaveBeenCalledWith(why))
+  })
+})

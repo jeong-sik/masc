@@ -56,7 +56,8 @@ interface ActivityFields {
  *   resting    — its runtime path rests until a release time that the provider states or MASC bounds.
  *   down       — not taking turns: offline, paused, or waiting for an operator to start it. The detail pill says which.
  *   unobserved — its turns are not seen: no roster row (the roster is not read yet, or a patch names a Keeper
- *                the roster does not list), or the turns are not read now (`TurnView` `unseen`).
+ *                the roster does not list), the turns are not read now (`TurnView` `unseen`), or the server left
+ *                this Keeper out of them because the reader may not see it (`turn_unread`).
  */
 export type LaneActivity = 'turning' | 'idle' | 'resting' | 'down' | 'unobserved'
 
@@ -64,7 +65,7 @@ export function keeperActivity(k: ActivityFields, turns: TurnView): LaneActivity
   if (k.roster === null) return 'unobserved'
   // Without a turns read a row has no turn, and `running` and `offline` (which reads the turn) say nothing. What the
   // listing says by itself still holds: a paused Keeper, or one that waits for an operator, takes no turn.
-  if (turns === 'unseen') return k.paused || k.needsOperatorStart ? 'down' : 'unobserved'
+  if (turns === 'unseen' || k.roster.turn_unread === true) return k.paused || k.needsOperatorStart ? 'down' : 'unobserved'
   if (k.running) return 'turning'
   if (k.needsOperatorStart || k.offline || k.paused) return 'down'
   if (k.resting) return 'resting'
@@ -110,6 +111,8 @@ export interface SpotlightActor {
 
 export interface LanesListSummary {
   readonly runningKeeperCount: number
+  /** Keepers whose turn the server did not say: the count above may leave some of them out. */
+  readonly unreadTurnCount: number
   readonly keeperCount: number
   /** Goals that are being verified, wait for a confirmation, or are blocked. */
   readonly attentionGoalCount: number
@@ -135,7 +138,7 @@ export interface BuildLanesListInput {
 }
 
 /** What one roster row says about its Keeper, read once. */
-interface KeeperFacts extends ActivityFields {
+export interface KeeperFacts extends ActivityFields {
   readonly name: string
   readonly group: string | null
   readonly activeTurnDoing: TurnDoing | null
@@ -234,7 +237,7 @@ function compareBoolDesc(a: boolean, b: boolean): number {
   return a === b ? 0 : a ? -1 : 1
 }
 
-function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem[]): KeeperFacts {
+export function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem[]): KeeperFacts {
   const active = roster.active_turn
   const running = active !== null
   const preview = active?.preview ?? null
@@ -292,6 +295,18 @@ function readKeeper(roster: KeeperRosterItem, ownTasks: readonly TaskItem[]): Ke
   }
 }
 
+/** The Task of the running turn, else the first one the Keeper holds and how many more. */
+export function keeperTaskText(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>): string | null {
+  if (k.turnTaskId !== null) {
+    const task = taskById.get(k.turnTaskId)
+    return task === undefined ? k.turnTaskId : `${task.id} · ${task.title}`
+  }
+  const first = k.assignedTasks[0]
+  if (first === undefined) return null
+  const rest = k.assignedTasks.length > 1 ? ` 외 ${k.assignedTasks.length - 1}건` : ''
+  return `${first.id} · ${first.title}${rest}`
+}
+
 /** The status of a Keeper that runs no turn and is not blocked, in the order the cards rank it. */
 function restingStatus(k: KeeperFacts): 'awaiting_verification' | 'queued' | 'working' | null {
   if (k.awaitingVerificationCount > 0) return 'awaiting_verification'
@@ -342,7 +357,6 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
 
   const firstAwaiting = k.assignedTasks.find((t) => t.status === 'AwaitingVerification') ?? null
   const firstAssigned = k.assignedTasks[0] ?? null
-  const focusTask = k.turnTaskId ? (taskById.get(k.turnTaskId) ?? null) : null
 
   let whatText: string
   switch (statusKind) {
@@ -370,17 +384,11 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
       break
   }
 
-  let taskSummaryText: string | null = null
-  if (focusTask !== null) {
-    taskSummaryText = `${focusTask.id} · ${focusTask.title}`
-  } else if (k.turnTaskId !== null) {
-    taskSummaryText = k.turnTaskId
-  } else if (firstAssigned !== null && statusKind !== 'working' && statusKind !== 'awaiting_verification') {
-    const rest = k.assignedTasks.length > 1 ? ` 외 ${k.assignedTasks.length - 1}건` : ''
-    taskSummaryText = `${firstAssigned.id} · ${firstAssigned.title}${rest}`
-  } else if (k.assignedTasks.length > 1) {
-    taskSummaryText = `총 담당 ${k.assignedTasks.length}건`
-  }
+  // These two cards already name a Task as what the Keeper does.
+  const namesTask = k.turnTaskId === null && (statusKind === 'working' || statusKind === 'awaiting_verification')
+  const taskSummaryText = !namesTask
+    ? keeperTaskText(k, taskById)
+    : k.assignedTasks.length > 1 ? `총 담당 ${k.assignedTasks.length}건` : null
 
   const lastWordsText = k.running ? k.turnTextTail : null
   let noteText: string | null = null
@@ -420,18 +428,26 @@ function cardOf(k: KeeperFacts, taskById: ReadonlyMap<string, TaskItem>, turns: 
   }
 }
 
-export function buildLanesList(input: BuildLanesListInput): LanesListSnapshot {
-  const turns = input.turns ?? 'live'
-  const liveTasks = input.tasks.filter((task) => task.status !== 'Cancelled')
-  const taskById = new Map(liveTasks.map((t) => [t.id, t]))
-  const tasksByAssignee = new Map<string, TaskItem[]>()
+/** The Tasks that are not cancelled, by their id and by the Keeper that holds them. */
+export function indexTasks(tasks: readonly TaskItem[]): {
+  readonly byId: ReadonlyMap<string, TaskItem>
+  readonly byAssignee: ReadonlyMap<string, readonly TaskItem[]>
+} {
+  const liveTasks = tasks.filter((task) => task.status !== 'Cancelled')
+  const byAssignee = new Map<string, TaskItem[]>()
   for (const task of liveTasks) {
     const assignee = task.assignee?.trim() ?? ''
     if (assignee === '') continue
-    const own = tasksByAssignee.get(assignee)
-    if (own === undefined) tasksByAssignee.set(assignee, [task])
+    const own = byAssignee.get(assignee)
+    if (own === undefined) byAssignee.set(assignee, [task])
     else own.push(task)
   }
+  return { byId: new Map(liveTasks.map((t) => [t.id, t])), byAssignee }
+}
+
+export function buildLanesList(input: BuildLanesListInput): LanesListSnapshot {
+  const turns = input.turns ?? 'live'
+  const { byId: taskById, byAssignee: tasksByAssignee } = indexTasks(input.tasks)
 
   const cards: SpotlightActor[] = []
   const activityByKeeper = new Map<string, LaneActivity>()
@@ -457,6 +473,7 @@ export function buildLanesList(input: BuildLanesListInput): LanesListSnapshot {
     activityByKeeper,
     summary: {
       runningKeeperCount: input.keepers.filter((k) => k.active_turn !== null).length,
+      unreadTurnCount: input.keepers.filter((k) => k.turn_unread === true).length,
       keeperCount: input.keepers.length,
       attentionGoalCount: input.goals.filter(isGoalNeedsAttention).length,
       troubleAddonTitles: addonModules.filter((mod) => mod.lamp === 'trouble').map((mod) => mod.title),

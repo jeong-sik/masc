@@ -156,6 +156,14 @@
 - **Single Appearance Owner**: `src/lib/user-prefs.ts` (`localStorage` key `masc:user-prefs:v1`)가 테마·대비·강조색·언어(`ko`/`en`)·글꼴·배율·밀도·모션 감소 설정의 단일 소유자다 (`?theme=`, `?contrast=`, `?lang=` 쿼리 지원).
 - 새 테마 추가 시 모든 필수 raw 카테고리(Surface, Text, Border, Accent, Status)를 빠짐없이 override해야 한다.
 
+### 4.3 Lanes 모습
+
+- `목록` 대신 다른 모습을 고를 수 있다. 사실과 동작은 모두 같고 그림만 다르다. 아무것도 고르지 않았으면 `유리`다. 휴대폰과 작은 창에는 `목록`을 보인다. 작은 창은 Lanes 화면의 폭이 1040px보다 좁거나 창 높이가 600px보다 낮은 것이다(`looks/look-size.ts`).
+- 고른 모습은 `userPrefs.lanesLook`에 저장한다. 모르는 값은 고르지 않은 것으로 읽는다.
+- 모습 하나는 `src/workspaces/lanes/looks/<id>/` 안의 코드로, 자기 shadow root 안에만 그린다. 이 폴더는 raw hex를 쓸 수 있고 §6.2의 간격 눈금을 따르지 않아도 되며, 자기 글꼴을 쓸 수 있다. `<id>/<id>.css`는 shadow root 안에만 들어가 디자인 규칙 시험이 읽지 않는다. 카드에 닿는 `<id>/cards.css`와 `looks/*.css`는 다른 화면처럼 읽는다. 다른 화면은 이 폴더의 색과 글꼴을 가져다 쓰지 않는다.
+- 카드, 질문, 되돌리기는 화면이 한 번만 만들고 모든 모습에 같이 쓴다. 색은 모습이 정한 셋(바탕, 글자, 강조)만 입는다. 셋은 `looks/catalogue.ts`에 있다.
+- 나머지 규칙은 그대로 따른다. 글자는 11px 이상이다. 모션을 줄인 사람에게는 멈춘 그림을 보이고, 전달이 지나가는 표시는 만들지 않는다. 자리가 모자라 접힌 질문도 하나씩 가리키고 열 수 있다. 누르는 것은 키보드로도 닿는다.
+
 ---
 
 ## 5. ARIA & UI Pattern Atlas catalog
@@ -212,7 +220,7 @@ Home과 End는 처음과 끝으로 이동한다. Enter 또는 Space를 누를 �
 
 ### 6.2 Hardcoded color / off-grid spacing 금지
 
-`dashboard/src/styles/*.css`와 `tokens/source.ts`에서 raw hex(`#...`)와 오프그리드 spacing px 리터럴(`1,2,3,5,6,10px`)을 금지한다. Canvas/Mermaid/SVG처럼 CSS var를 해석할 수 없는 JS 컨텍스트의 예외 규약은 `dashboard/CSS-ARCHITECTURE.md`를 따른다.
+`dashboard/src/styles/*.css`와 `tokens/source.ts`에서 raw hex(`#...`)와 오프그리드 spacing px 리터럴(`1,2,3,5,6,10px`)을 금지한다. Lanes 모습 폴더는 §4.3을 따른다.
 
 ---
 

@@ -237,6 +237,17 @@ export interface PatchbayCable {
    * line. Null when the server could not read the record. Absent on a cable not saved yet.
    */
   readonly undelivered?: readonly PatchbayUndelivered[] | null
+  /**
+   * The half hours of the last day in which the cable delivered, oldest first. Empty when it delivered nothing,
+   * null when the server could not read the record. Absent on a cable not saved yet.
+   */
+  readonly recentDeliveries?: readonly PatchbayDeliverySlot[] | null
+}
+
+export interface PatchbayDeliverySlot {
+  /** Unix seconds: the start of a half hour, as in a Keeper's `recent_turns`. */
+  readonly startsAt: number
+  readonly deliveredCount: number
 }
 
 // A routing edit invalidates both a saved observation and a preview.
@@ -360,6 +371,10 @@ export interface PatchbayPatch {
   readonly operatorAuthority: boolean
   /** The stored patch belongs to one person. Absent on a draft that was never saved: the server settles its owner. */
   readonly owned?: boolean
+  /** That person, and whether it is the reader. The server never says `mine` to a reader who may not save. */
+  readonly owner?: { readonly accountId: string; readonly mine: boolean }
+  /** The server takes a change of the stored patch from this reader. Absent on a draft that was never saved. */
+  readonly editable?: boolean
   readonly archetype?: LaneArchetype | null
   readonly cover?: string | null
   /** `[patch].mounted`: module addresses kept on the rack. Absent means none. */
@@ -2023,6 +2038,14 @@ export function humanModuleTitle(
   }
 }
 
+/** The event an 내보냄 jack sends, without the module's name. */
+export function outEventLabel(out: ParsedOutJack): string {
+  if (out.port.kind !== 'goal_event') return portLabelOn(out.owner.kind, out.portName)
+  const event = out.port.event
+  return event === 'criterion_reviewed' ? '성공조건 심사'
+    : event === 'phase_changed' ? '단계 변경' : GOAL_PHASE_LABELS[event]
+}
+
 export function shortJackLabel(
   jack: string,
   groupNameById?: ReadonlyMap<string, string>,
@@ -2031,14 +2054,8 @@ export function shortJackLabel(
   const out = parseOutJack(jack)
   if (out !== null) {
     const mod = humanModuleTitle(out.owner, groupNameById, utilById)
-    if (out.port.kind === 'goal_event') {
-      const event = out.port.event
-      const label = event === 'criterion_reviewed' ? '성공조건 심사'
-        : event === 'phase_changed' ? '단계 변경' : GOAL_PHASE_LABELS[event]
-      return `${mod} · ${label}`
-    }
-    const port = portLabelOn(out.owner.kind, out.portName)
-    if (out.owner.kind === 'domain') {
+    const port = outEventLabel(out)
+    if (out.owner.kind === 'domain' && out.port.kind !== 'goal_event') {
       if (out.port.kind === 'all') return `${mod} 전체`
       return out.owner.source === 'board' ? `${mod} · ${port}` : port
     }

@@ -293,6 +293,11 @@ const patchbayRelayPatchFragment = graphql`
     enabled
     authority {
       __typename
+      editable
+      ... on PatchbayOwnedPatch {
+        owner
+        mine
+      }
     }
     archetype
     cover
@@ -370,6 +375,10 @@ const patchbayRelayPatchFragment = graphql`
         undelivered {
           reason
           lastAt
+        }
+        recentDeliveries {
+          startsAt
+          deliveredCount
         }
         waiting {
           rowCount
@@ -1092,6 +1101,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     waiting: mapCableWaiting(c.passage),
     turns: c.passage?.waiting?.turns.map(({ keeperName, startedAt }) => ({ keeperName, startedAt })) ?? null,
     undelivered: mapCableUndelivered(c.passage),
+    recentDeliveries: c.passage?.recentDeliveries.map(({ startsAt, deliveredCount }) => ({ startsAt, deliveredCount })) ?? null,
   }))
   return {
     id: p.id,
@@ -1101,6 +1111,8 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     enabled: p.enabled,
     operatorAuthority: p.authority.__typename === 'PatchbayOperatorPatch',
     owned: p.authority.__typename === 'PatchbayOwnedPatch',
+    ...(p.authority.owner === undefined ? {} : { owner: { accountId: p.authority.owner, mine: p.authority.mine === true } }),
+    editable: p.authority.editable,
     archetype: mapLaneArchetype(p.archetype),
     cover: p.cover ?? null,
     mounted: [...p.mounted],

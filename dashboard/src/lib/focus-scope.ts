@@ -31,6 +31,13 @@ const TABBABLE_SELECTOR = [
   '[contenteditable="true"]',
 ].join(', ')
 
+/** The element that has the focus. `document.activeElement` names only the host when the focus is in a shadow root. */
+export function deepestActiveElement(doc: Document = document): Element | null {
+  let active = doc.activeElement
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement
+  return active
+}
+
 export type InitialFocus =
   | 'first'
   | 'container'
@@ -141,7 +148,7 @@ export function createFocusScope(opts: FocusScopeOptions): FocusScope {
       const container = getContainer()
       if (!container) return
       const doc = container.ownerDocument ?? document
-      priorFocus = (doc.activeElement as HTMLElement | null) ?? null
+      priorFocus = deepestActiveElement(doc) as HTMLElement | null
       keydownHandler = handleKeydown
       container.addEventListener('keydown', keydownHandler)
       attachedTo = container

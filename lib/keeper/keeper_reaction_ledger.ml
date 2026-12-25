@@ -782,9 +782,10 @@ let unique_stimulus_ids stimulus_ids =
    file identities and surfaces strict directory/open/read failures.
 
    What is kept per Keeper: the cursors, and one accumulator per stimulus the
-   ledger holds. Not the ledger: an accumulator keeps six timestamps, two
-   counts, a reason and the event ids seen for that one stimulus. Each observed
-   kind is determined by its recorded timestamp.
+   ledger holds. Not the ledger: an accumulator keeps whether the stimulus was
+   recorded, five timestamps, a turn disposition, two counts, a reason and the
+   event ids seen for that one stimulus. A reaction was observed when its
+   timestamp is set.
 
    Keeping only the stimuli somebody asked about cost a whole ledger read for
    each new wake, since a stimulus asked about for the first time cannot be

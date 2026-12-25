@@ -590,50 +590,70 @@ let test_expired_k3_stated_wait_stays_zero_duration_rest () =
    too. Before, that ending dropped the error and the failed turn left health
    unchanged. *)
 let test_gate_ending_keeps_the_run_error_when_the_session_is_unreadable () =
+  let module End = Keeper_direct_turn_end in
   let run_error = tls_handshake_internal_error () in
   let failed : (unit, Agent_core.Error.t) result = Error run_error in
   let cause = (Keeper_request_failure.of_core_error run_error).cause in
   let calls = ref 0 in
-  let failed_run_end answer ~run_error:seen () =
-    incr calls;
-    Alcotest.(check bool) "the Gate layer reads the run's own error" true
-      (seen == run_error);
-    answer
+  let ending answer ~decided ~result =
+    End.For_testing.decision_ending ~keeper_name:"gate-ending"
+      ~turn_ref:(Ids.Turn_ref.make ~trace_id:"gate-ending" ~absolute_turn:1)
+      ~failed_run_end:(fun ~run_error:seen () ->
+        incr calls;
+        Alcotest.(check bool) "the Gate layer reads the run's own error" true (seen == run_error);
+        answer)
+      ~decided ~result
   in
-  let ending answer ~gate_resume ~run_result =
-    Keeper_turn.For_testing.gate_ending ~failed_run_end:(failed_run_end answer)
-      ~gate_resume ~run_result
+  let ended name = function
+    | Ok () -> Alcotest.failf "%s did not end the request" name
+    | Error { End.outcome; failed_with } -> outcome, failed_with
   in
-  (match ending (Error "session store unreadable") ~gate_resume:(Some ()) ~run_result:failed with
-   | Keeper_turn.Gate_ended { run_error = kept; ending = Error "session store unreadable" } ->
-     Alcotest.(check bool) "an unreadable session keeps the run's error" true (kept == run_error)
-   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_handed_over _ | Keeper_turn.Gate_continues ->
-     Alcotest.fail "an unreadable session record lost the ended Gate or its detail");
-  (match ending (Ok (Keeper_direct_gate_continuation.Ends_with cause)) ~gate_resume:(Some ()) ~run_result:failed with
-   | Keeper_turn.Gate_ended { run_error = kept; ending = Ok named } ->
-     Alcotest.(check bool) "a named cause keeps the run's error" true (kept == run_error);
-     Alcotest.(check bool) "the operation ends with the named cause" true (named == cause)
-   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_handed_over _ | Keeper_turn.Gate_continues ->
-     Alcotest.fail "a named Gate cause did not end the operation");
-  (match ending (Ok Keeper_direct_gate_continuation.Stays_open) ~gate_resume:(Some ())
-           ~run_result:failed with
-   | Keeper_turn.Gate_continues -> ()
-   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_handed_over _ ->
-     Alcotest.fail "an Agent Core Gate ended instead of suspending");
-  (match ending (Ok (Keeper_direct_gate_continuation.Goes_to_next_turn "the session moved on"))
-           ~gate_resume:(Some ()) ~run_result:failed with
-   | Keeper_turn.Gate_handed_over "the session moved on" -> ()
-   | Keeper_turn.Gate_handed_over _ | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_continues ->
-     Alcotest.fail "a decision left to the next turn did not hand the request over");
+  let goes_on name ending =
+    Alcotest.(check bool) name true (Result.is_ok ending)
+  in
+  let cause_of name = function
+    | Keeper_request_outcome.Turn_failed { failure; _ } -> failure.cause
+    | Keeper_request_outcome.Turn_answered _ -> Alcotest.failf "%s ended as an answer" name
+  in
+  let keeps_error name failed_with =
+    Alcotest.(check bool) (name ^ " keeps the run's error") true
+      (match failed_with with Some kept -> kept == run_error | None -> false)
+  in
+  let outcome, failed_with =
+    ending (Error "session store unreadable") ~decided:(Some ()) ~result:failed
+    |> ended "an unreadable session"
+  in
+  keeps_error "an unreadable session" failed_with;
+  Alcotest.(check bool) "an unreadable session says what could not be read" true
+    (cause_of "an unreadable session" outcome
+     = Keeper_request_failure.Turn_continuation_unpersisted
+         { stage = Gate_suspend; detail = "session store unreadable" });
+  let outcome, failed_with =
+    ending (Ok (Keeper_direct_gate_continuation.Ends_with cause)) ~decided:(Some ()) ~result:failed
+    |> ended "a named cause"
+  in
+  keeps_error "a named cause" failed_with;
+  Alcotest.(check bool) "the request ends with the named cause" true
+    (cause_of "a named cause" outcome == cause);
+  let outcome, failed_with =
+    ending (Ok (Keeper_direct_gate_continuation.Goes_to_next_turn "the session moved on"))
+      ~decided:(Some ()) ~result:failed
+    |> ended "a decision left to the next turn"
+  in
+  Alcotest.(check bool) "a request handed over is not a failed turn" true
+    (Option.is_none failed_with);
+  (match outcome with
+   | Keeper_request_outcome.Turn_answered { turn_outcome; _ } ->
+     Alcotest.(check bool) "a decision left to the next turn hands the request over" true
+       (Keeper_turn_outcome.equal turn_outcome Keeper_turn_outcome.Handed_to_next_turn)
+   | Keeper_request_outcome.Turn_failed _ ->
+     Alcotest.fail "a decision left to the next turn ended as a failure");
+  goes_on "an Agent Core Gate goes on to wait"
+    (ending (Ok Keeper_direct_gate_continuation.Stays_open) ~decided:(Some ()) ~result:failed);
   Alcotest.(check int) "each failed resumed run asks the Gate layer once" 4 !calls;
-  (match ending (Error "unused") ~gate_resume:None ~run_result:failed with
-   | Keeper_turn.Gate_continues -> ()
-   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_handed_over _ ->
-     Alcotest.fail "a turn without a Gate ended as a Gate");
-  (match ending (Error "unused") ~gate_resume:(Some ()) ~run_result:(Ok ()) with
-   | Keeper_turn.Gate_continues -> ()
-   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_handed_over _ ->
-     Alcotest.fail "a successful resumed run ended as failed");
+  goes_on "a turn without a Gate goes on" (ending (Error "unused") ~decided:None ~result:failed);
+  goes_on "a successful resumed run goes on"
+    (ending (Error "unused") ~decided:(Some ()) ~result:(Ok ()));
   Alcotest.(check int) "a turn without a failed resumed run does not ask the Gate layer" 4
     !calls
 
@@ -848,7 +868,7 @@ let test_settlement_span () =
 let test_direct_dispatch_span () =
   let module Audit = Keeper_transition_audit in
   let answered turn_outcome =
-    Keeper_turn.Turn_answered
+    Keeper_request_outcome.Turn_answered
       { text = ""
       ; turn_outcome
       ; turn_ref = Ids.Turn_ref.make ~trace_id:"dispatch-span" ~absolute_turn:1
@@ -870,7 +890,7 @@ let test_direct_dispatch_span () =
   check None Audit.Turn_deferred (answered Keeper_turn_outcome.Continuation_checkpoint);
   let failure = Keeper_request_failure.of_core_error (Agent_core.Error.Internal "not a label") in
   let failed =
-    Keeper_turn.Turn_failed
+    Keeper_request_outcome.Turn_failed
       { failure_class = Tool_result.Runtime_failure; failure; turn_ref = None } in
   let label = Keeper_request_failure.Failure_kind.to_wire
     (Keeper_request_failure.failure_kind failure) in

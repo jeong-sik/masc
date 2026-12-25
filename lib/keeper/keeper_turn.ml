@@ -1,104 +1,19 @@
 (** Keeper_turn -- keeper lifecycle and message-turn handlers.
 
-    Orchestrates keeper turns by building domain-specific system prompt
-    configuration and delegating to {!Keeper_agent_run.run_turn} which
-    owns the full AGENT_CORE-backed context lifecycle (checkpoint, prompt state,
-    Agent.run).
+    A chat request's turn runs in four steps: {!Keeper_direct_turn_start} reads
+    what it starts from, {!Keeper_direct_turn_prompt} what its model reads
+    beside the message, {!Keeper_agent_run.run_turn} asks the runtimes, and
+    {!Keeper_direct_turn_end} settles what they left behind. *)
 
-    Sub-modules:
-    - Keeper_turn_up: start/reconfigure
-    - Keeper_turn_setup: ensure_keeper_exists
-    - Keeper_turn_lifecycle: shutdown *)
-
-open Tool_args
-open Keeper_types
 open Keeper_meta_contract
-open Keeper_meta_store
-open Keeper_types_profile
-open Keeper_memory_recall
-open Keeper_keepalive
-open Keeper_turn_setup
-open Otel_spans
+module Start = Keeper_direct_turn_start
+module Outcome = Keeper_request_outcome
+module Gate = Keeper_direct_gate_continuation
 
 type tool_result = Keeper_types_profile.tool_result
 
-type answer =
-  { text : string
-  ; turn_outcome : Keeper_turn_outcome.t
-  ; turn_ref : Ids.Turn_ref.t
-  ; delivered_to : Keeper_surface_post.delivery_target option
-  ; reply_capture : Keeper_reply_capture.t option
-  }
-
-type dispatch =
-  | Turn_answered of answer
-  | Turn_failed of
-      { failure_class : Tool_result.tool_failure_class
-      ; failure : Keeper_request_failure.t
-      ; turn_ref : Ids.Turn_ref.t option
-      }
-
-let answered ?(text = "") ?delivered_to ?reply_capture ~turn_ref turn_outcome =
-  Turn_answered { text; turn_outcome; turn_ref; delivered_to; reply_capture }
-;;
-
-let dispatch_failed ~class_ ?(turn_ref = None) cause =
-  Turn_failed
-    { failure_class = class_; failure = { Keeper_request_failure.cause }; turn_ref }
-;;
-
-(* The request ends here and the Keeper's next turn answers it. The person does
-   not have to act on that and is told nothing. The operator reads the reason
-   in the log: a warning when something could not be read or saved. *)
-let dispatch_handed_over ~keeper_name ~turn_ref
-    (left : Keeper_direct_gate_continuation.left_to_next_turn) =
-  (match left with
-   | Keeper_direct_gate_continuation.Conversation_elsewhere why ->
-     Log.Keeper.info ~keeper_name "request left to the Keeper's next turn: %s" why
-   | Keeper_direct_gate_continuation.Could_not_go_on why ->
-     Log.Keeper.warn ~keeper_name
-       "request could not go on and is left to the Keeper's next turn: %s" why);
-  answered ~turn_ref Keeper_turn_outcome.Handed_to_next_turn
-;;
-
 let handle_keeper_up = Keeper_turn_up.handle_keeper_up
 let handle_keeper_down = Keeper_turn_lifecycle.handle_keeper_down
-
-let restart_keepalive_after_message_turn ctx meta =
-  match start_keepalive ctx meta with
-  | Keepalive_started _ | Keepalive_already_registered _ -> ()
-  | (Keepalive_lane_ownership_lost | Keepalive_lifecycle_denied _ | Keepalive_registration_rejected _ | Keepalive_fiber_start_rejected _ | Keepalive_launch_callback_failed _ | Keepalive_fork_rejected _ | Keepalive_account_refused _) as outcome -> Log.Keeper.error
-      "keeper message turn did not restore keepalive name=%s outcome=%s"
-      meta.name
-      (start_keepalive_outcome_to_string outcome)
-;;
-
-let direct_turn_observation ~(config : Workspace.config) ~active_goals (meta : keeper_meta) :
-    Keeper_world_observation.world_observation =
-  Keeper_world_observation.observe_direct_keeper_msg
-    ~config
-    ~meta
-    ~active_goals
-
-let direct_owner_conversation
-      ~(config : Workspace.config)
-      ~(meta : keeper_meta)
-      ~direct_message
-      ~(operation_start : Keeper_lane_walk.operation_start)
-  : Keeper_world_observation_message_scope.recent_direct_line list
-  =
-  let direct_reply = Keeper_invocation_contract.direct_message_direct_reply direct_message in
-  let channel = Keeper_invocation_contract.direct_message_channel direct_message in
-  if (not direct_reply) || String.trim channel <> ""
-  then []
-  else
-    let current_input =
-      match operation_start with
-      | From_admitted_input _ -> Some direct_message
-      | From_runtime_retry | From_other_continuation -> None
-    in
-    Keeper_world_observation_message_scope.collect_recent_direct_conversation
-      ?current_input ~config ~meta ()
 
 (* Flatten newlines/tabs to spaces and trim, so a co-view value never breaks
    the line-oriented instruction block. *)
@@ -197,44 +112,10 @@ let resolve_turn_runtime_id (meta : keeper_meta) =
   else
     Ok runtime_id
 
-let resolve_direct_turn_runtime_id ~meta ~resume_lane ~gate_resume =
-  match Option.bind gate_resume Keeper_direct_gate_continuation.official_client with
-  | Some checkpoint -> Ok checkpoint.runtime_id
-  | None -> match resume_lane with
-    | None -> resolve_turn_runtime_id meta
-    | Some lane -> Ok (Keeper_walk_order.resumed_head lane)
-
-(* A failed official-client Gate continuation cannot be suspended again: its
-   lane returns no checkpoint and its session is no longer settled. Nor can a
-   run that left the decision to the Keeper's next turn. It ends
-   the operation with the cause the Gate layer names, or with the detail of
-   the record the Gate layer could not read. Both endings carry the
-   run's own error: the run failed either way, so its turn failure is
-   recorded either way. A client that refused to go on did no work that could
-   fail: the request ends with nothing but the reason. *)
-type gate_ending =
-  | Gate_continues
-  | Gate_handed_over of string
-  | Gate_ended of
-      { run_error : Agent_core.Error.t
-      ; ending : (Keeper_request_failure.cause, string) result
-      }
-
-let gate_ending ~failed_run_end ~gate_resume ~run_result =
-  match gate_resume, run_result with
-  | Some admission, Error run_error ->
-    (match failed_run_end ~run_error admission with
-     | Ok Keeper_direct_gate_continuation.Stays_open -> Gate_continues
-     | Ok (Keeper_direct_gate_continuation.Goes_to_next_turn why) -> Gate_handed_over why
-     | Ok (Keeper_direct_gate_continuation.Ends_with cause) ->
-       Gate_ended { run_error; ending = Ok cause }
-     | Error detail -> Gate_ended { run_error; ending = Error detail })
-  | Some _, Ok _ | None, (Ok _ | Error _) -> Gate_continues
-
 (* The Owner's acknowledged continuation wins even when a later projection
    fails. Decide once, before leaving the span, and carry that same outcome
    to registry cleanup. *)
-let observe_dispatch ~continuation_committed dispatch =
+let observe_dispatch ~continuation_committed (dispatch : Outcome.t) =
   let fail error_type =
     Otel_spans.mark_error ~error_type;
     Keeper_transition_audit.Turn_failed
@@ -253,7 +134,7 @@ let observe_dispatch ~continuation_committed dispatch =
 
 let run_observed_dispatch ~name ~continuation_committed ~finish invoke =
   Keeper_turn_span.finish ~continuation_committed ~record:(Option.iter finish) (fun () ->
-    with_span
+    Otel_spans.with_span
       ~name:"keeper_turn"
       ~attrs:[ "keeper.name", `String name; "masc.turn_type", `String "direct" ]
       (fun _trace_id ->
@@ -265,26 +146,7 @@ let run_observed_dispatch ~name ~continuation_committed ~finish invoke =
 
 module For_testing = struct
   let run_observed_dispatch = run_observed_dispatch
-  let gate_ending = gate_ending
-  let resolve_direct_turn_runtime_id = resolve_direct_turn_runtime_id
-  let direct_owner_conversation = direct_owner_conversation
-  let surface_context_to_instructions = surface_context_to_instructions
 end
-
-let turn_resources_error failure =
-  let detail =
-    Keeper_publication_recovery_scope.failure_to_string failure
-  in
-  let resource =
-    match failure with
-    | Keeper_publication_recovery_scope.Registry_entry_not_found _ ->
-      Keeper_request_failure.Registry_entry_missing
-    | Keeper_publication_recovery_scope.Registry_entry_unhealthy _ ->
-      Keeper_request_failure.Registry_entry_unhealthy
-  in
-  dispatch_failed ~class_:Tool_result.Dependency_unavailable
-    (Keeper_request_failure.Turn_resources_unavailable { resource; detail })
-;;
 
 let require_registered_keeper ~base_path ~name ~action =
   if Keeper_registry.is_registered ~base_path name
@@ -297,9 +159,9 @@ let require_registered_keeper ~base_path ~name ~action =
          action)
 ;;
 
-let preflight_keeper_invocation ctx request =
+let preflight_keeper_invocation (ctx : _ Keeper_types_profile.context) request =
   let name = Keeper_invocation_contract.target_name request in
-  match ensure_keeper_exists ~ctx ~name with
+  match Keeper_turn_setup.ensure_keeper_exists ~ctx ~name with
   | Error e -> Error e
   | Ok meta ->
     Result.bind
@@ -404,945 +266,149 @@ let run_direct_turn_with_fsm ~base_path ~(keeper_name : string) ~(turn_id : int)
                 { exn = Printexc.to_string exn; backtrace = None })));
     Printexc.raise_with_backtrace exn bt
 
-(* -- handle_keeper_msg: orchestrator ---------------------------------------- *)
+(* -- A chat request's turn --------------------------------------------------- *)
 
-(* Body of [handle_keeper_msg], runnable only while holding the keeper's
-   Keeper Owner child. Covers [Keeper_agent_run.run_turn]
-   AND the post-turn meta/lifecycle writes — both must stay inside the child
-   or a concurrent turn can clobber the checkpoint and regress
-   [total_turns] (2026-06-10 RCA).
+(* Runs [body] as the Keeper's live turn: under its span, observed in the
+   registry from here to its end, and closed for Patchbay. Without
+   [mark_turn_started] a Keeper that answers a chat message reads as idle. *)
+let as_live_turn ~(config : Workspace.config) ~name ~keeper_turn_id body =
+  let base_path = config.base_path in
+  let observation_token = Keeper_turn_observation_token.fresh () in
+  Keeper_registry.mark_turn_started ~observation_token ~base_path
+    ~wake:Keeper_registry.Chat_request ~turn_id:keeper_turn_id name;
+  (* Set once the Owner saved the request to go on later. A projection or a
+     cleanup that raises after that does not take it back. *)
+  let continuation_committed = ref false in
+  (* The turn's ref once its first request was built: the id its [Turn_closed]
+     patchbay event takes. *)
+  let first_request_turn = ref None in
+  (* [mark_turn_finished] writes a file, and an Eio call under a cancelled
+     context raises before it writes: the Keeper would read as mid-turn after
+     its turn ended. The write raises [Flock_timeout] instead of waiting
+     forever, so [protect] cannot park the caller. A failure is logged, also a
+     cancellation (#30590), and does not replace the turn's outcome. *)
+  let finish outcome =
+    (try
+       Eio.Cancel.protect (fun () ->
+         Keeper_registry.mark_turn_finished ~outcome ~observation_token ~base_path name)
+     with
+     | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
+       Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn);
+    Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:name ~turn:!first_request_turn
+  in
+  run_observed_dispatch ~name
+    ~continuation_committed:(fun () -> !continuation_committed)
+    ~finish
+    (fun () ->
+       body ~observation_token
+         ~on_continuation_committed:(fun () -> continuation_committed := true)
+         ~on_first_request_built:(fun turn_ref -> first_request_turn := Some turn_ref))
+;;
 
-   Precondition: the caller runs in the Keeper Owner child. The public
-   direct-message entrypoint constructs a valid invocation request before
-   reaching this function. *)
-let run_keeper_invocation_turn_admitted_inner
-      ~on_continuation_committed
-      ~on_first_request_built
-      ~observation_token
+(* A turn that can ask its runtimes. *)
+type ready =
+  { start : Start.t
+  ; model_choice : Keeper_model_choice.t option
+  ; execution : Keeper_turn_runtime_budget.runtime_execution
+  ; recent_conversation : Keeper_world_observation_message_scope.recent_direct_line list
+  ; progress : Progress.Tracker.t
+  }
+
+let progress_of_turn name =
+  Progress.Tracker.create
+    ~task_id:(Printf.sprintf "keeper_turn_%s_%d" name (int_of_float (Time_compat.now () *. 1000.0)))
+    ~about:(Keeper_event_topic.of_keeper_name name) ~total_steps:5
+;;
+
+let make_ready
+      ~(ctx : _ Keeper_types_profile.context)
       ~keeper_turn_id
       ~operation_id
-      ~(input_speaker : Keeper_input_speaker.t)
-      ~(input_writers : Outside_text_writer.identity list)
-      ~(input_marker : Keeper_input_marker.t)
-      ?on_event
-      ?on_tool_stream_observation
-      ?on_tool_result_ready
-      ?approval_gate
-      ?event_bus
-      ?continuation_channel
-      ~chat_writer
-      ~direct_message
-      ctx
-  : dispatch
+      ~input_speaker
+      ~input_writers
+      direct_message
   =
-  let request = Keeper_invocation_contract.direct_message_request direct_message in
-  let name = Keeper_invocation_contract.target_name request in
-  let message = Keeper_invocation_contract.prompt request in
-  (* One admitted operation owns the observation state across all provider
-     attempts, including official clients that return no AGENT_CORE checkpoint. *)
-  let repetition_execution =
-    Keeper_repetition_scope.Execution.direct_operation operation_id
+  let open Result.Syntax in
+  let config = ctx.config in
+  let name = Keeper_invocation_contract.direct_message_target_name direct_message in
+  let* start = Start.admit ~ctx ~keeper_turn_id ~operation_id name in
+  let { Start.meta; turn_ref; source; resume; _ } = start in
+  let goes_on = Keeper_turn_resume.goes_on resume in
+  let failed error = Outcome.of_core_error ~turn_ref error in
+  let progress = progress_of_turn name in
+  Progress.Tracker.step progress ~message:"Preparing keeper turn configuration" ();
+  let* runtime_id =
+    (match Keeper_turn_resume.runtime_id resume with
+     | Some runtime_id -> Ok runtime_id
+     | None -> resolve_turn_runtime_id meta)
+    |> Result.map_error (fun detail ->
+      Outcome.failed ~turn_ref (Keeper_request_failure.Runtime_selection_failed { detail }))
   in
-  let turn_instructions =
-    match
-      Keeper_invocation_contract.direct_message_turn_instructions direct_message
-    with
-    | Some _ as instructions -> instructions
-    | None ->
-      Option.bind
-        (Keeper_invocation_contract.direct_message_surface_context direct_message)
-        surface_context_to_instructions
+  let recent_conversation =
+    Keeper_direct_turn_prompt.recent_conversation ~config ~meta ~goes_on direct_message
   in
-  let user_blocks =
-    Keeper_invocation_contract.direct_message_user_agent_core_blocks direct_message
+  (* The writers of the rendered input and of the recent conversation go on the
+     session record before any runtime reads them (RFC
+     a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
+  let record_writers =
+    if goes_on
+    then Keeper_tool_entry.record_continuation_writers
+    else Keeper_tool_entry.record_turn_writers ~keeper_turn_id
   in
-    match ensure_keeper_exists
-      ~ctx ~name
-    with
-    (* The named keeper does not exist. That is the caller naming something
-       absent, not this turn falling over. *)
-    | Error detail ->
-      dispatch_failed
-        ~class_:Tool_result.Workflow_rejection
-        (Keeper_request_failure.Keeper_meta_unresolved { keeper = name; detail })
-    | Ok meta0 ->
-      (match
-         Keeper_publication_recovery_scope.resolve_turn_resources
-           ~provider:ctx.publication_recovery_provider
-           ~base_path:ctx.config.base_path
-           ~keeper_name:meta0.name
-       with
-       | Error failure -> turn_resources_error failure
-       | Ok { entry; publication_recovery } ->
-      (match
-         Keeper_unified_turn_pre_dispatch.turn_profile_and_meta
-           ~base_path:ctx.config.base_path
-           ~entry_meta:entry.meta
-       with
-       | Error err ->
-         let { Keeper_request_failure.cause } =
-           Keeper_request_failure.of_core_error err
-         in
-         dispatch_failed ~class_:Tool_result.Runtime_failure cause
-       | Ok (profile_defaults, meta) ->
-            (* RFC-0233 §7: mint the turn's join key ONCE — the admitted trace and
-               the number the Owner allocated before this body ran, the same pair
-               the Turn_record writer stamps ([Keeper_agent_run.run_turn] receives
-               this very number below). Minting before [native_admission] ensures
-               pre-dispatch admission failures retain [turn_ref] too. *)
-            let turn_ref =
-              Ids.Turn_ref.make
-                ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-                ~absolute_turn:keeper_turn_id
-            in
-            Keeper_turn_preview_owner.note_turn_ref turn_ref;
-            let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name:meta.name in
-            let base_dir = session_base_dir ctx.config in
-      let session_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-      let session_dir = Filename.concat base_dir session_id in
-      let native_admission =
-        let open Result.Syntax in
-        let unloadable result =
-          Result.map_error (fun detail -> Keeper_turn_resume.Unloadable detail) result in
-        let* operation = Keeper_owner_registry.exact_operation
-            ~base_path:ctx.config.base_path ~keeper_name:meta.name operation_id
-          |> Result.map_error Keeper_owner_registry.command_error_to_string
-          |> unloadable in
-        let* operation = match operation with
-          | Some operation -> Ok operation
-          | None ->
-            Error (Keeper_turn_resume.Unloadable "direct native admission has no owning operation") in
-        let* source =
-          Keeper_chat_operation_payload.source_of_json operation.source |> unloadable in
-        let binding : Keeper_direct_native_continuation.binding =
-          { base_path = ctx.config.base_path
-          ; keeper_name = meta.name
-          ; operation_id
-          ; execution_digest = operation.execution_digest
-          ; session_dir
-          ; session_id
-          } in
-        let+ resume, gate_resume = Keeper_turn_resume.load ~config:ctx.config ~meta ~binding in
-        binding, resume, gate_resume, source, operation
-      in
-      (match native_admission with
-       | Error (Keeper_turn_resume.Handed_to_next_turn left) ->
-         dispatch_handed_over ~keeper_name:meta.name ~turn_ref left
-       | Error (Keeper_turn_resume.Unloadable detail) ->
-         dispatch_failed
-           ~class_:Tool_result.Runtime_failure
-           ~turn_ref:(Some turn_ref)
-           (Keeper_request_failure.Turn_continuation_unpersisted
-              { stage = Keeper_request_failure.Continuation_load; detail })
-       | Ok (native_binding, resume, gate_resume, source, operation) ->
-      (* An operation that stalled with nothing saved waits in the queue as an
-         input restart. Claiming it takes the restart up, and this turn then
-         starts from the admitted input like any other. An operation that
-         resumes a checkpoint or a native call owns its own state, so it never
-         carries one. *)
-      let input_restarts_used = match (resume : Keeper_turn_resume.t) with
-        | Admitted_input ->
-          Keeper_direct_input_restart.begin_ ~base_path:ctx.config.base_path
-            ~keeper_name:meta.name ~operation_id
-        | Native_call _ | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> Ok 0 in
-      match input_restarts_used with
-       | Error detail ->
-         dispatch_failed
-           ~class_:Tool_result.Runtime_failure
-           ~turn_ref:(Some turn_ref)
-           (Keeper_request_failure.Turn_continuation_unpersisted
-              { stage = Keeper_request_failure.Continuation_load; detail })
-       | Ok input_restarts_used ->
-      let input_restart_requested = ref false in
-      (* Where this turn starts, which says what the operation goes back to
-         when the turn fails before it saves anything. A runtime retry's
-         checkpoint was checked and saved by its [load] above; a native,
-         Gate or official checkpoint continuation has no way back. *)
-      let operation_start : Keeper_lane_walk.operation_start =
-        match resume with
-        | Admitted_input ->
-          Keeper_lane_walk.From_admitted_input
-            { on_input_restart =
-                (fun () ->
-                  let admitted =
-                    Keeper_direct_input_restart.admits ~restarts_so_far:input_restarts_used in
-                  if admitted then input_restart_requested := true;
-                  admitted)
-            }
-        | Runtime_retry _ -> Keeper_lane_walk.From_runtime_retry
-        | Native_call _ | Checkpoint _ | Gate_decision _ ->
-          Keeper_lane_walk.From_other_continuation in
-      let person_caller = source.person_caller in
-      (* A continuation's history already holds what was recalled for it. *)
-      let recall_route = match resume with
-        | Admitted_input -> continuation_channel
-        | Native_call _ | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> None in
-      let connector_recall () =
-        match recall_route,
-              operation.batch_membership, source.external_message_id, operation.input with
-        | Some route, None, Some _, Some input ->
-          Domain_pool_ref.submit_io_or_inline ~name:"direct_connector_memory_recall" (fun () ->
-            Cancel_safe.protect
-              ~on_exn:(fun _ -> Error "recent connector evidence unavailable")
-              (fun () ->
-                let open Result.Syntax in
-                let* input = Keeper_chat_operation_payload.input_of_json input in
-                let* scoped = Keeper_connector_memory_recall.select_direct_operation
-                    ~base_path:ctx.config.base_path ~keeper_id:meta.name
-                    ~route ~source ~message:input.message in
-                match scoped with
-                | None -> Ok None
-                | Some request ->
-                  Keeper_connector_memory_recall.render_for_workspace
-                    ~base_path:ctx.config.base_path ~keeper_id:meta.name request))
-        | _ -> Ok None
-      in
-      let deferred_lane = ref None in
-      let failure_release_at = ref None in
-      let produced_checkpoint = ref None in
-      let gate_ids = ref [] in
-      let resume_lane = match resume with
-        | Runtime_retry admission -> Some (Keeper_direct_runtime_continuation.lane admission)
-        | Admitted_input | Native_call _ | Checkpoint _ | Gate_decision _ ->
-          Option.bind gate_resume Keeper_direct_gate_continuation.runtime_lane in
-      (* RFC vision-delegation §2.3 site 1 (fresh input). For a keeper whose
-         runtime cannot take an image on its own,
-         evict each image to the artifact store + an eager analyze_image reading
-         BEFORE it enters the turn, so inline pixels never reach the main
-         history and RFC-0265 never recomputes required=['image'] from them.
-         A Url/File_id reference passes through (#33682): the degrade floor
-         strips it from a text-only runtime's dispatch view while the
-         reference itself stays requestable. A runtime that
-         takes the image itself keeps it — seeing the pixels beats a reading. *)
-      let official_checkpoint_resume = match resume with
-        | Checkpoint admission -> Keeper_direct_checkpoint_continuation.official_client admission
-        | Admitted_input | Native_call _ | Runtime_retry _ | Gate_decision _ -> None in
-      (* The source belongs to the admitted operation, before an official
-         continuation replaces its User input with a host-authored resume cue. *)
-      let direct_input_source =
-        Some
-          (Keeper_direct_input_source.of_admitted_input ~operation_id ~speaker:input_speaker
-             ~input_marker)
-      in
-      let official_original_turn = match resume with
-        | Checkpoint admission ->
-          Keeper_direct_checkpoint_continuation.official_client_original_turn admission
-        | Gate_decision admission -> Keeper_direct_gate_continuation.official_client admission
-        | Admitted_input | Native_call _ | Runtime_retry _ -> None in
-      let official_task_reference =
-        Option.map (fun original_turn ->
-            Keeper_official_task_reference.create ~operation_id ~message ~original_turn)
-          official_original_turn in
-      let user_blocks =
-        if Option.is_some official_checkpoint_resume then None
-        else user_blocks
-      in
-      let turn_task_id = Printf.sprintf "keeper_turn_%s_%d"
-        name (int_of_float (Time_compat.now () *. 1000.0)) in
-      let turn_tracker =
-        Progress.Tracker.create ~task_id:turn_task_id
-          ~about:(Keeper_event_topic.of_keeper_name name) ~total_steps:5
-      in
-      Progress.Tracker.step turn_tracker ~message:"Preparing keeper turn configuration" ();
-      let selected_runtime = match resume, official_checkpoint_resume with
-        | Native_call resumed, _ -> Ok (Keeper_direct_native_continuation.runtime_id resumed)
-        | (Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _), Some checkpoint ->
-          Ok checkpoint.Keeper_semantic_execution.runtime_id
-        | (Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _), None ->
-          resolve_direct_turn_runtime_id ~meta ~resume_lane ~gate_resume in
-      match selected_runtime with
-      | Error detail ->
-        dispatch_failed
-          ~class_:Tool_result.Runtime_failure
-          ~turn_ref:(Some turn_ref)
-          (Keeper_request_failure.Runtime_selection_failed { detail })
-      | Ok turn_runtime_id ->
-      (* The preference is scoped to this original direct input. A saved
-         operation's continuation always owns the path it resumes on. *)
-      let model_choice = match resume with
-        | Admitted_input -> Option.bind source.model_choice (fun choice -> choice.preferred)
-        | Native_call _ | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> None
-      in
-      (* The recent conversation is read once here, so the lines the prompt
-         shows are the lines whose writers go on the record. *)
-      let recent_direct_lines =
-        direct_owner_conversation ~config:ctx.config ~meta ~direct_message ~operation_start
-      in
-      (* The writers of the rendered input and of the recent conversation go
-         on the session record before any runtime reads them (RFC
-         a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
-      let record_writers =
-        match operation_start with
-        | Keeper_lane_walk.From_admitted_input _ ->
-          Keeper_tool_entry.record_turn_writers ~keeper_turn_id
-        | From_runtime_retry | From_other_continuation ->
-          Keeper_tool_entry.record_continuation_writers
-      in
-      match
-        (* A clear is refused while a chat request waits for its approval or
-           its receipt. One that has not started waits through it, and what the
-           Keeper sent to itself was written in the conversation that ended. *)
-        record_writers ~config:ctx.config ~meta
-          ~made_in:(Keeper_earlier_turns.of_speaker ~keeper_name:meta.name input_speaker)
-          (input_writers @ Keeper_world_observation_message_scope.writers recent_direct_lines)
-      with
-      | Error error ->
-        let { Keeper_request_failure.cause } = Keeper_request_failure.of_core_error error in
-        dispatch_failed ~class_:Tool_result.Runtime_failure ~turn_ref:(Some turn_ref) cause
-      | Ok () ->
-      (* start_keepalive is deferred AFTER run_turn completes.
-         Starting it here causes the heartbeat fiber to immediately grab LLM
-         slots, starving the synchronous run_turn call (Issue #2610). *)
-      Progress.Tracker.step turn_tracker ~message:"Building turn prompt" ();
-      (match
-         Keeper_unified_turn_pre_dispatch.build_direct_runtime_execution
-           ~model_choice
-           ~meta
-           ~runtime_id:turn_runtime_id
-           ~deferred_runtime_lane:resume_lane
-       with
-	         | Error error ->
-	           let { Keeper_request_failure.cause } =
-	             Keeper_request_failure.of_core_error error
-	           in
-	           dispatch_failed
-	             ~class_:Tool_result.Runtime_failure
-	             ~turn_ref:(Some turn_ref)
-	             cause
-	         | Ok initial_execution ->
-            let live_worktree_change = None in
-            (* The direct-message lane used to construct its prompt before it
-               read the held task. It still observed the task state later for
-               receipt classification, but the model that answered the owner
-               could not see its own in-progress work or handoff. Keep this
-               as fresh per-turn context, exactly like the unified wake lane;
-               it is deliberately not written to conversation history. *)
-            let preview = Keeper_turn_preview.reset ~base_path:ctx.config.base_path ~keeper_name:meta.name
-              ~execution_scope:(Some (Keeper_repetition_scope.Execution.scope repetition_execution))
-              ~turn_ref:(Some turn_ref)
-              ~now:(Time_compat.now ())
-              ~redaction:(Keeper_secret_redaction.snapshot ~base_path:ctx.config.base_path
-                ~keeper_name:meta.name) in
-            Keeper_turn_preview.note_work_context ~writer:preview
-              { task_id = Keeper_runtime_contract.current_task_id_opt meta; start_reasons = [] };
-            Keeper_preparation_runtime_observation.with_turn ~config:ctx.config
-              ~keeper_name:meta.name ~preview @@ fun () ->
-            let current_task,skill_snapshot =
-              Keeper_turn_preview.with_preparation ~writer:(Some preview) ~turn_ref:(Some turn_ref)
-                ~phase:Keeper_turn_preview.Task_preparation (fun () ->
-            let current_task =
-              Keeper_world_observation_inputs.read_current_task
-                ~config:ctx.config
-                ~meta
-            in
-            let skill_snapshot =
-              Keeper_agent_run.capture_skill_snapshot
-                ~base_path:ctx.config.base_path
-            in
-            current_task,skill_snapshot)
-            in
-            let tool_authority =
-              Keeper_skill_preparation_runtime_observation.with_turn
-                ~preview
-                ~config:ctx.config ~keeper_name:meta.name ~turn_ref
-                ~phase:Keeper_skill_preparation_runtime_observation.Direct_turn_capture @@ fun () ->
-              Keeper_turn_tool_authority.capture
-                ~config:ctx.config ~keeper_name:meta.name ~snapshot:skill_snapshot
-            in
-            (* Direct owner turns need the same fresh Gate authority as
-               autonomous turns. Build it before the prompt callback so the
-               model-facing projection and the receipt classifier share one
-               observation snapshot. *)
-            let active_goal_summaries =
-              Keeper_unified_prompt.active_goal_summaries
-                ~config:ctx.config ~keeper_name:meta.name
-            in
-            let active_goals =
-              Result.map Keeper_unified_prompt.active_work_goal_ids active_goal_summaries
-            in
-            let world_observation =
-              direct_turn_observation ~config:ctx.config ~active_goals meta
-            in
-            let {Keeper_turn_shared_inputs.lane_updates;workspace_memory;wiki_contents;shared_storage} =
-              Keeper_turn_shared_inputs.observe ~preview ~config:ctx.config
-                ~keeper_name:meta.name ?keeper_uid:meta.keeper_id () in
-            let build_turn_prompt ~base_system_prompt:_ ~messages:_
-                : Keeper_agent_run.turn_prompt =
-              (* === SOFT CONTEXT (injected via extra_system_context) === *)
-              (* Durable memory arrives from Memory OS facts recall
-                 (keeper_run_tools_hooks.render_if_enabled, default-ON); the
-                 legacy memory-bank "Long-term memory:" block is gone. *)
-              let recent_direct_conversation_text =
-                Keeper_world_observation_message_scope.render_recent_direct_conversation_context
-                  recent_direct_lines
-              in
-              (* 2. Worktree changes *)
-              let worktree_text =
-                match live_worktree_change with
-                | Some summary when String.trim summary <> "" -> summary
-                | _ -> ""
-              in
-              (* 3. Turn instructions *)
-              let turn_instructions_text =
-                match turn_instructions with
-                | None -> ""
-                | Some ti ->
-                  "--- Turn-specific instructions ---\n" ^ ti
-              in
-              let telemetry_feedback_text =
-                match meta.telemetry_feedback_enabled with
-                | Some true ->
-                  let window_hours =
-                    match meta.telemetry_feedback_window_hours with
-                    | Some n when n > 0 ->
-                      min n Keeper_types_profile.max_telemetry_feedback_window_hours
-                    | Some _ | None ->
-                      Keeper_types_profile.default_telemetry_feedback_window_hours
-                  in
-                  let window_minutes = window_hours * 60 in
-                  (* compute reads JSONL via Eio (Fs_compat.fold_jsonl_lines),
-                     a cancellation point, so a bare catch-all here would
-                     swallow [Eio.Cancel.Cancelled] and let a cancelled turn
-                     keep building its prompt. Route through the RFC-0106 SSOT
-                     combinator, which re-raises Cancelled and recovers others. *)
-                  Cancel_safe.protect
-                    ~on_exn:(fun exn ->
-                      Log.Keeper.warn
-                        "%s: telemetry feedback render failed: %s"
-                        meta.name (Printexc.to_string exn);
-                      "")
-                    (fun () ->
-                      Model_inference_metrics.compute
-                        ~base_path:ctx.config.base_path
-                        ~window_minutes
-                      |> Result.fold
-                        ~ok:Model_inference_metrics.render_keeper_prompt_feedback
-                        ~error:(fun error ->
-                          Log.Keeper.warn "%s: telemetry feedback unavailable: %s"
-                            meta.name (Model_inference_metrics.read_error_to_string error);
-                          ""))
-                | Some false | None -> ""
-              in
-              on_first_request_built turn_ref;
-              let prepared_context =
-                Keeper_direct_turn_context.prepare
-                  ~direct_input_source
-                  ~active_goal_summaries
-                  ~current_task
-                  ~workspace_memory
-                  ~wiki_contents
-                  ~shared_storage
-                  ~lane_updates
-                  ~approval_authority_text:
-                    (Keeper_unified_prompt.format_approval_authority_observation
-                       world_observation.approval_authority)
-                  ~recent_direct_conversation_text
-                  ~worktree_text
-                  ~telemetry_feedback_text
-                  ~turn_instructions_text
-                  ()
-              in
-              (* The system prompt is the base prompt [Keeper_run_context]
-                 built, shared with autonomous turns. Channel-specific input
-                 stays in [dynamic_context] and the persisted user message. *)
-              { dynamic_context = Keeper_direct_turn_context.project prepared_context
-                    ~workspace_memory_access:None;
-                dynamic_context_for_tools = Some (fun access ->
-                  let context = Keeper_direct_turn_context.project_partition prepared_context
-                      ~workspace_memory_access:(Some access) in
-                  if Keeper_request_tool_access.supports_request_only_context access
-                     && Env_config_keeper.KeeperMemoryOs.recall_enabled ()
-                  then
-                    match connector_recall () with
-                    | Ok (Some text) ->
-                      Keeper_context_layers.append_unattributed context Connector_personal_memory text
-                    | Ok None -> context
-                    | Error _ ->
-                      Log.Keeper.warn ~keeper_name:meta.name "Scoped connector memory read was unavailable";
-                      context
-                  else context) }
-            in
-            Progress.Tracker.step turn_tracker
-              ~message:(Printf.sprintf "Executing Agent.run for %s" name) ();
-            (* per-run carrier for the chat lane. *)
-	            let turn_ctx_cell = Keeper_tool_call_log.create_turn_ctx_cell () in
-	            let settlement, latency_ms =
-	              Keeper_direct_native_continuation.reconcile_after_dispatch native_binding @@ fun () ->
-	              Inference_utils.timed (fun () ->
-                      let dispatch_input =
-                        let open Result.Syntax in
-                        (* Official consume retains a not-entered preparation
-                           checkpoint. A Core checkpoint stays suspended until the
-                           runtime has prepared guidance and is ready to enter. *)
-                        let* () =
-                          (match resume with
-                           | Admitted_input | Native_call _ | Gate_decision _ -> Ok ()
-                           | Checkpoint admission ->
-                             (match Keeper_direct_checkpoint_continuation.official_client admission with
-                              | Some _ -> Keeper_direct_checkpoint_continuation.consume
-                                  ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id admission
-                              | None -> Ok ())
-                           | Runtime_retry admission ->
-                             Keeper_direct_runtime_continuation.consume
-                               ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id admission)
-                          |> Result.map_error (fun detail -> Agent_core.Error.Internal detail)
-                        in
-                        let* user_message =
-                          (match official_checkpoint_resume with
-                           | Some _ ->
-                             Keeper_direct_checkpoint_continuation.official_resume_message ~operation_id
-                           | None -> Ok message)
-                          |> Result.map_error
-                               (Keeper_internal_error.guidance_preparation_unavailable
-                                  ~field:Prompt_names.keeper_official_client_resume)
-                        in
-                        Ok user_message
-                      in
-                      match dispatch_input with
-                      | Error error -> Keeper_agent_run.not_dispatched error
-                      | Ok user_message ->
-                  run_direct_turn_with_fsm
-                    ~base_path:ctx.config.base_path
-                    ~keeper_name:meta.name
-                    ~turn_id:keeper_turn_id
-                    (fun () ->
-                      Keeper_agent_run.run_turn
-                                      ~on_runtime_lane_terminal_error:(fun terminal ->
-                                        failure_release_at := terminal.failure_release_at)
-                                      ~keeper_turn_id
-                                      ~approval_admission:(Keeper_approval_origin.Direct_request operation_id)
-                                      ~preview
-                                      ~observation_token
-                                      ~resume
-                                      ~native_binding
-                                      ?official_task_reference
-                                      ?hitl_resolutions:(Option.map
-                                        (fun admission -> Keeper_hitl_resolution_batch.singleton
-                                          (Keeper_direct_gate_continuation.resolution admission))
-                                        gate_resume)
-                                      ~on_gate_deferred:(fun approval_id -> gate_ids := approval_id :: !gate_ids)
-                                      ?on_gate_evidence_admitted:(Option.map (fun admission checkpoint ->
-                                        Keeper_direct_gate_continuation.discharge ~config:ctx.config
-                                          ~keeper_name:meta.name ~operation_id ~user_message:message
-                                          ~checkpoint admission)
-                                        (Option.bind gate_resume (fun admission ->
-                                          Option.map (fun _ -> admission) (Keeper_direct_gate_continuation.checkpoint admission))))
-                                      ?model_choice
-                                      ?deferred_runtime_lane:resume_lane
-                                      ~runtime_retry_deferral:
-                                        { Keeper_lane_walk.continuation =
-                                            Keeper_lane_walk.Resume_operation_checkpoint
-                                              { operation_id
-                                              ; start = operation_start
-                                              }
-                                        ; on_deferred = (fun lane -> deferred_lane := Some lane)
-                                        }
-                                      ~on_produced_checkpoint:(fun ~runtime_id ~attempt history ->
-                                        let captured =
-                                          Keeper_turn_history.exact_snapshot
-                                            ~expected_session_id:meta.runtime.trace_id history
-                                          |> Result.map_error (fun _ -> "producer checkpoint capture failed") in
-                                        produced_checkpoint := Some (runtime_id,attempt,captured))
-			                                ~config:ctx.config
-			                                ~meta
-			                                ~publication_recovery
-			                                ~profile_defaults
-			                                ~turn_ctx_cell
-		                                ~base_dir
-		                                ~max_context:initial_execution.max_context
-		                                ~build_turn_prompt
-		                                ~user_message
-                                      ~speaker:
-                                        (match official_checkpoint_resume with
-                                         | Some _ -> Keeper_turn_principal.Resumes input_speaker
-                                         | None -> Keeper_turn_principal.Spoke input_speaker)
-                                      ~opening:
-                                        (Keeper_turn_opening.Message
-                                           { person_caller
-                                           ; dashboard_sender = source.dashboard_sender
-                                           })
-                                ~repetition_execution
-		                                ~skill_snapshot
-			                                ~tool_authority
-			                                ?user_blocks
-			                                ~runtime_id:initial_execution.runtime_id
-			                                ~world_observation
-		                                ?on_event
-		                                ?on_tool_stream_observation
-		                                ?on_tool_result_ready
-		                                ?approval_gate
-                                ?event_bus
-                                ?continuation_channel
-                                ~chat_writer:(Lazy.from_val chat_writer)
-                                ~release_post:
-                                  (Keeper_connector_answer.release_post
-                                     ~ground:(fun () ->
-                                       Patchbay_walk_host.live_ground ~config:ctx.config)
-                                     ~config:ctx.config
-                                     ~keeper_name:meta.name
-                                     ~operation_id:
-                                       (Keeper_chat_operation.Operation_id.to_string operation_id)
-                                     ~message)
-                                ()))
-		            in
-                let run_result = settlement.Keeper_agent_run.result in
-                let run_result, decided = match gate_resume with
-                  | None -> run_result, None
-                  | Some admission ->
-                    (* Each answered request of an Agent Core run leaves one
-                       reading, so an answer counts even when a later request
-                       of the same run failed. *)
-                    let model_answered =
-                      List.exists
-                        (fun (attempt : Keeper_turn_spend.attempt) -> attempt.readings <> [])
-                        settlement.Keeper_agent_run.spend
-                      || (match run_result with
-                          | Ok _ -> true
-                          | Error error ->
-                            Keeper_runtime_failure_route.response_observed
-                              (Keeper_unified_turn_failure.failure_route error)) in
-                    (* The exits below that keep the request: on another
-                       runtime, from a preparation that has to be repaired, and
-                       from the checkpoint of a turn that stopped for newer
-                       work. A new approval holds the request instead, and so
-                       does a person's input. *)
-                    let goes_on =
-                      List.is_empty !gate_ids
-                      && (match run_result with
-                          | Error error ->
-                            Option.is_some !deferred_lane
-                            || (match resume with
-                                | Checkpoint _ ->
-                                  Option.is_some (Keeper_internal_error.guidance_preparation_failure error)
-                                | Admitted_input | Native_call _ | Runtime_retry _ | Gate_decision _ -> false)
-                          | Ok {Keeper_agent_run.stop_reason=Runtime_agent.InputRequired _; _} -> false
-                          | Ok {Keeper_agent_run.stop_reason=(Runtime_agent.Completed _
-                                | Runtime_agent.Yielded_to_durable_stimulus _ | Runtime_agent.Rolled_over _);
-                                turn_outcome; _} ->
-                            Keeper_turn_outcome.equal turn_outcome
-                              Keeper_turn_outcome.Continuation_checkpoint) in
-                    let run_result, run_end =
-                      Keeper_direct_gate_continuation.finish_run ~config:ctx.config
-                        ~keeper_name:meta.name ~operation_id ~model_answered ~goes_on
-                        admission run_result in
-                    run_result, Some (admission, run_end) in
-                (* Every exit below except the success path ran under
-                   [keeper_turn_id] and spent what its attempts read. It
-                   counts the turn and commits that spend before the
-                   keepalive can start another turn. A failed commit is
-                   logged and the exit keeps its own outcome: the next turn
-                   then resolves from the same cursor and reuses the id, as
-                   before this commit existed. *)
-                let commit_ended_turn () =
-                  match
-                    Keeper_turn_spend_commit.commit
-                      ~config:ctx.config
-                      ~keeper_turn_id
-                      ~before:meta
-                      ~attempt_spend:settlement.Keeper_agent_run.spend
-                      ~settled_start:settlement.Keeper_agent_run.settled_start
-                      (Keeper_turn_spend_commit.count_turn meta)
-                  with
-                  | Ok (_ : Keeper_meta_contract.keeper_meta) -> ()
-                  | Error error ->
-                    Log.Keeper.warn ~keeper_name:meta.name
-                      "direct turn %d ended without committing its spend: %s"
-                      keeper_turn_id
-                      (Keeper_turn_spend_commit.error_to_string error)
-                in
-                (* The cause a failed run names when nothing else ends it. *)
-                let run_failure_cause err =
-                  (Keeper_request_failure.of_core_error
-                     (Keeper_internal_error.without_guidance_preparation_authority err)).cause in
-                (* A failed chat turn is a turn failure like an autonomous one:
-                   it advances the same streak and replaces the same typed
-                   cause, so health reads one record whichever lane ran. A
-                   provider rest is neither failure nor success in either
-                   lane. Called after the turn's own commit, as the autonomous
-                   lane does. *)
-                let record_turn_failure err =
-                  Keeper_unified_turn_failure.record_chat_turn_failure
-                    ?failure_release_at:!failure_release_at
-                    ~config:ctx.config ~meta ~deferred_runtime_lane:!deferred_lane err in
-                (* An ended Gate continuation records its run's failure once,
-                   after the turn's own commit, whichever way it ends. The
-                   session record lets the next ordinary turn start fresh. *)
-                let gate_ending =
-                  gate_ending
-                    ~failed_run_end:(Keeper_direct_gate_continuation.failed_run_end
-                      ~config:ctx.config ~keeper_name:meta.name)
-                    ~gate_resume:decided ~run_result in
-                match gate_ending with
-                | Gate_handed_over why ->
-                  commit_ended_turn ();
-                  restart_keepalive_after_message_turn ctx meta;
-                  dispatch_handed_over ~keeper_name:meta.name ~turn_ref
-                    (Keeper_direct_gate_continuation.Conversation_elsewhere why)
-                | Gate_ended { run_error; ending } ->
-                  (match ending with
-                   | Ok cause ->
-                     Log.Keeper.warn "direct Gate continuation ended: %s"
-                       (Keeper_request_failure.summary { Keeper_request_failure.cause })
-                   | Error (_ : string) -> ());
-                  commit_ended_turn ();
-                  record_turn_failure run_error;
-                  (match ending with
-                   | Ok cause ->
-                     restart_keepalive_after_message_turn ctx meta;
-                     dispatch_failed
-                       ~class_:Tool_result.Runtime_failure
-                       ~turn_ref:(Some turn_ref)
-                       cause
-                   | Error detail ->
-                     dispatch_failed
-                       ~class_:Tool_result.Runtime_failure
-                       ~turn_ref:(Some turn_ref)
-                       (Keeper_request_failure.Turn_continuation_unpersisted
-                          { stage = Keeper_request_failure.Gate_suspend; detail }))
-                | Gate_continues ->
-                let source = match run_result with
-                  | Ok {Keeper_agent_run.history=Some history; _} ->
-                    Ok (Keeper_direct_gate_continuation.Returned_agent_core history)
-                  | Ok {Keeper_agent_run.history=None; official_client_settlement=Some settled_session; _} ->
-                    (match Keeper_repetition_scope.Execution.snapshot repetition_execution with
-                     | Ok frame -> Ok (Keeper_direct_gate_continuation.Returned_official_client {settled_session;frame})
-                     | Error error -> Error (Keeper_repetition_snapshot.error_to_string error))
-                  | Ok {Keeper_agent_run.history=None; official_client_settlement=None; _} ->
-                    Error "official-client producer omitted its settled continuation receipt"
-                  | Error run_error ->
-                    (match !produced_checkpoint with
-                     | Some (_runtime_id,_attempt,Ok snapshot) -> Ok (Keeper_direct_gate_continuation.Captured_agent_core snapshot)
-                     | Some (_runtime_id,_attempt,Error detail) -> Error detail
-                     | None ->
-                       Error ("the run failed before it kept a checkpoint to wait at: "
-                         ^ Keeper_request_failure.summary
-                             { Keeper_request_failure.cause = run_failure_cause run_error })) in
-                let gate_wait = match decided with
-                  | Some (_, Keeper_direct_gate_continuation.Taken_along) ->
-                    (* The approval that goes along is decided already. A wait
-                       for it would be over at once. *)
-                    Ok false
-                  | Some (_, Keeper_direct_gate_continuation.(Received | Left)) | None ->
-                    Keeper_direct_gate_continuation.suspend
-                      ~source
-                      ?runtime_lane:!deferred_lane
-                      ~config:ctx.config ~keeper_name:meta.name ~operation_id
-                      ~session_dir ~session_id ~approval_ids:!gate_ids () in
-                match gate_wait with
-                | Error detail ->
-                  commit_ended_turn ();
-                  dispatch_failed
-                    ~class_:Tool_result.Runtime_failure
-                    ~turn_ref:(Some turn_ref)
-                    (Keeper_request_failure.Turn_continuation_unpersisted
-                       { stage = Keeper_request_failure.Gate_suspend; detail })
-                | Ok true ->
-                  (* The run stops here for an approval. What the Keeper wrote
-                     to the person before it stopped is theirs to read now;
-                     the run that resumes writes its own answer. A run that
-                     delivered through a tool has no words of its own left. *)
-                  let words_before_waiting =
-                    match run_result with
-                    | Ok { Keeper_agent_run.response_text
-                         ; turn_outcome = Keeper_turn_outcome.Visible_reply; _ } -> response_text
-                    | Ok { Keeper_agent_run.turn_outcome =
-                             ( Keeper_turn_outcome.Continuation_checkpoint
-                             | Keeper_turn_outcome.Input_restart
-                             | Keeper_turn_outcome.Terminal_effect_settled
-                             | Keeper_turn_outcome.Awaiting_gate_approval
-                             | Keeper_turn_outcome.Handed_to_next_turn
-                             | Keeper_turn_outcome.No_visible_reply ); _ }
-                    | Error (_ : Agent_core.Error.t) -> "" in
-                  on_continuation_committed ();
-                  let () = match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta with
-                    | Ok () -> ()
-                    | Error detail -> Log.Keeper.warn "direct Gate reconciliation: %s" detail in
-                  commit_ended_turn ();
-                  restart_keepalive_after_message_turn ctx meta;
-                  answered ~text:words_before_waiting ~turn_ref
-                    Keeper_turn_outcome.Awaiting_gate_approval
-                | Ok false ->
-		            match run_result with
-            | Error _ when Option.is_some !deferred_lane ->
-              let deferred = match !deferred_lane with
-                | None -> Error "direct runtime continuation was not captured"
-                | Some lane -> Keeper_direct_runtime_continuation.defer
-                    ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
-                    ~session_dir ~session_id ~dispatch_snapshot lane
-                    |> Result.map on_continuation_committed in
-              commit_ended_turn ();
-              (match deferred with
-               | Error detail ->
-                 dispatch_failed
-                   ~class_:Tool_result.Runtime_failure
-                   ~turn_ref:(Some turn_ref)
-                   (Keeper_request_failure.Turn_continuation_unpersisted
-                      { stage = Keeper_request_failure.Runtime_continuation_defer; detail })
-               | Ok () ->
-                 answered ~turn_ref Keeper_turn_outcome.Continuation_checkpoint)
-            | Error _
-              when !input_restart_requested ->
-              let deferred =
-                Keeper_direct_input_restart.defer
-                  ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
-                  ~restarts_so_far:input_restarts_used ~now:(Time_compat.now ())
-                |> Result.map on_continuation_committed in
-              commit_ended_turn ();
-              (match deferred with
-               | Error detail ->
-                 dispatch_failed
-                   ~class_:Tool_result.Runtime_failure
-                   ~turn_ref:(Some turn_ref)
-                   (Keeper_request_failure.Turn_continuation_unpersisted
-                      { stage = Keeper_request_failure.Runtime_continuation_defer; detail })
-               | Ok () ->
-                 answered ~turn_ref Keeper_turn_outcome.Input_restart)
-            | Error err ->
-              let preparation_retained =
-                match Keeper_internal_error.guidance_preparation_failure err, resume with
-                | Some _, Checkpoint admission ->
-                  Keeper_direct_checkpoint_continuation.wait_preparation
-                    ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
-                    ~execution_digest:native_binding.execution_digest ~failure:err admission
-                  |> Result.map on_continuation_committed
-                | Some _, (Admitted_input | Native_call _ | Runtime_retry _ | Gate_decision _)
-                | None, _ -> Ok () in
-              let cause = match preparation_retained with
-                | Ok () -> run_failure_cause err
-                | Error detail -> Keeper_request_failure.Turn_continuation_unpersisted
-                    {stage=Keeper_request_failure.Checkpoint_retain;detail} in
-              commit_ended_turn ();
-              record_turn_failure err;
-              restart_keepalive_after_message_turn ctx meta;
-              dispatch_failed
-                ~class_:Tool_result.Runtime_failure
-                ~turn_ref:(Some turn_ref)
-                cause
-            | Ok result ->
-              let execution_outcome =
-                Keeper_execution_outcome.create
-                  ~lane:Keeper_execution_outcome.Direct
-                  result
-              in
-              let updated_meta =
-                match
-                  Keeper_unified_turn_success.handle
-                    ~config:ctx.config
-                    ~meta
-                    ~turn_ctx_cell
-                    ~observation:world_observation
-                    ~latency_ms
-                    (* The turn's own verdict, as the receipt recorded it. This
-                       used to be [result.runtime_id <> initial_execution.runtime_id]
-                       -- the lane walk moving, which [runtime_fallback_applied]
-                       already reports -- and it read true on 16 of 33 measured
-                       turns that ran one candidate and failed over to none
-                       (#37376). *)
-                    ~degraded_retry_applied:settlement.Keeper_agent_run.degraded_retry_applied
-                    ~degraded_retry_deferred:settlement.Keeper_agent_run.degraded_retry_deferred
-                    ~keeper_turn_id
-                    ~spend:settlement.Keeper_agent_run.spend
-                    ~settled_start:settlement.Keeper_agent_run.settled_start
-                    execution_outcome
-                with
-                | Keeper_unified_turn_success.Completed updated_meta -> updated_meta
-              in
-              (* The success handler counted this turn in the pulse; row readers redraw. *)
-              Keeper_row_broadcast.changed ~keeper_name:meta.name;
-              let checkpoint_yield = Keeper_turn_outcome.equal result.turn_outcome
-                  Keeper_turn_outcome.Continuation_checkpoint in
-              (* The waits the [keeper_receipt_wait] calls of this turn asked
-                 for, one entry per request. They are recorded in the
-                 transaction that retains the checkpoint, so a turn that asked
-                 for them and does not end on a checkpoint cannot keep them:
-                 that is an error, not a dropped wait. *)
-              let receipt_waits =
-                Keeper_receipt_wait_resolution.obligations_of_terminal_effect
-                  result.terminal_effect_receipt in
-              let retained = match receipt_waits with
-                | Error detail -> Error detail
-                | Ok receipt_waits ->
-                match result.stop_reason with
-                | Runtime_agent.InputRequired {request;_} ->
-                  let open Result.Syntax in
-                  let owner result = Result.map_error Keeper_owner_registry.command_error_to_string result in
-                  let* () = match receipt_waits with
-                    | [] -> Ok ()
-                    | _ :: _ -> Error "a turn cannot wait for a receipt and for input at once" in
-                  let* _ = Keeper_owner_registry.defer_direct_input_wait
-                      ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id ~request |> owner in
-                  Ok (on_continuation_committed ())
-                | Runtime_agent.Completed _ | Yielded_to_durable_stimulus _ | Rolled_over _ ->
-                if checkpoint_yield then
-                  let continuation = match result.history with
-                  | Some history -> Keeper_direct_checkpoint_continuation.defer
-                      ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
-                      ~session_dir ~session_id ~history ~receipt_waits
-                  | None ->
-                    (match result.official_client_settlement with
-                     | None -> Error "cooperative turn omitted its producer-owned continuation authority"
-                     | Some settled_session ->
-                       (match Keeper_repetition_scope.Execution.snapshot repetition_execution with
-                        | Error error -> Error (Keeper_repetition_snapshot.error_to_string error)
-                        | Ok frame -> Keeper_direct_checkpoint_continuation.defer_official
-                            ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
-                            ~settled_session ~frame ~receipt_waits))
-                  in
-                  Result.map on_continuation_committed continuation
-                else (match receipt_waits with
-                  | [] -> Ok ()
-                  | _ :: _ -> Error "the turn asked to wait for a receipt but did not end on a checkpoint") in
-              (match retained with
-               | Error detail ->
-                 dispatch_failed
-                   ~class_:Tool_result.Runtime_failure
-                   ~turn_ref:(Some turn_ref)
-                   (Keeper_request_failure.Turn_continuation_unpersisted
-                      { stage = Keeper_request_failure.Checkpoint_retain; detail })
-               | Ok () ->
-              (* The receipt may have arrived while the turn was ending. A
-                 failure here leaves the wait to the next maintenance pass. *)
-              (match receipt_waits with
-               | Ok (_ :: _) ->
-                 (match Keeper_receipt_wait_sweep.after_wait
-                          ~base_path:ctx.config.base_path ~keeper_name:meta.name with
-                  | Ok () -> ()
-                  | Error detail ->
-                    Log.Keeper.warn ~keeper_name:meta.name
-                      "receipt wait not resolved after the turn: %s" detail)
-               | Ok [] | Error _ -> ());
-              restart_keepalive_after_message_turn ctx updated_meta;
-              Progress.Tracker.complete turn_tracker
-                ~message:(Printf.sprintf "Turn completed: %d tool calls" (Keeper_agent_result.tool_call_count result)) ();
-              let delivered_to =
-                match result.terminal_effect_receipt with
-                | Some (Keeper_tool_execution.Surface_post_completed target) ->
-                  Some (Keeper_surface_post.delivery_target_of_post_target target)
-                | Some (Keeper_tool_execution.Receipt_wait_requested _) | None -> None
-              in
-              answered ~text:result.response_text ?delivered_to
-                ?reply_capture:settlement.reply_capture ~turn_ref result.turn_outcome)
+  let* () =
+    (* A clear is refused while a chat request waits for its approval or its
+       receipt. One that has not started waits through it, and what the Keeper
+       sent to itself was written in the conversation that ended. *)
+    record_writers ~config ~meta
+      ~made_in:(Keeper_earlier_turns.of_speaker ~keeper_name:meta.name input_speaker)
+      (input_writers @ Keeper_world_observation_message_scope.writers recent_conversation)
+    |> Result.map_error failed
+  in
+  Progress.Tracker.step progress ~message:"Building turn prompt" ();
+  (* The sender's preference holds for the first run of their input. A request
+     that goes on keeps the path it was on. *)
+  let model_choice =
+    if goes_on then None else Option.bind source.model_choice (fun (choice : Keeper_chat_operation_payload.discord_selection) ->
+        choice.preferred)
+  in
+  let+ execution =
+    Keeper_unified_turn_pre_dispatch.build_direct_runtime_execution ~model_choice ~meta ~runtime_id
+      ~deferred_runtime_lane:(Keeper_turn_resume.runtime_lane resume)
+    |> Result.map_error failed
+  in
+  { start; model_choice; execution; recent_conversation; progress }
+;;
 
-))))
+let turn_instructions direct_message =
+  match Keeper_invocation_contract.direct_message_turn_instructions direct_message with
+  | Some _ as instructions -> instructions
+  | None ->
+    Option.bind
+      (Keeper_invocation_contract.direct_message_surface_context direct_message)
+      surface_context_to_instructions
+;;
 
-(* Turn-observation boundary for the chat lane.
+(* What the runtime gets as the person's words. A client that goes on in its
+   own session has them there and gets a cue instead. *)
+let user_message (start : Start.t) ~message =
+  let open Result.Syntax in
+  let* () =
+    Keeper_turn_resume.consume start.resume start.binding
+    |> Result.map_error (fun detail -> Agent_core.Error.Internal detail)
+  in
+  if Keeper_turn_resume.goes_on_in_client start.resume
+  then
+    Keeper_direct_checkpoint_continuation.official_resume_message
+      ~operation_id:start.binding.operation_id
+    |> Result.map_error
+         (Keeper_internal_error.guidance_preparation_unavailable
+            ~field:Prompt_names.keeper_official_client_resume)
+  else Ok message
+;;
 
-   [mark_turn_started] is the only installer of [current_turn_observation],
-   and the composite observer's live-turn projection reads [None] without it.
-   Before this wrapper a keeper answering an operator message therefore
-   reported no live turn for its whole duration, and the operator queue panel
-   rendered "live turn 상세 투영은 아직 없습니다" while the turn was running
-   tools. The autonomous lane has carried the same pair since #7122
-   ([Keeper_unified_turn.run_keeper_cycle]); this gives the chat lane that
-   lifecycle instead of adding a second projection beside it.
-
-   Placed on the admitted body, which is reached only by the Owner operation
-   child after its durable Queued-to-Running claim.
-
-   [mark_turn_finished] is idempotent and runs on both the normal and the
-   exceptional exit. Its own failure must not replace the turn's result or
-   mask an in-flight cancellation, so it is swallowed and logged the way the
-   autonomous lane's turn cleanup does. *)
+(* Runs only in the Keeper Owner's child, after it claimed the operation: the
+   run and the writes after it both stay inside the child, or a concurrent turn
+   could overwrite the checkpoint and take [total_turns] back. *)
 let handle_keeper_msg_admitted
       ~operation_id
       ~admission_token:_
@@ -1356,86 +422,183 @@ let handle_keeper_msg_admitted
       ?event_bus
       ?continuation_channel
       ~chat_writer
-      ctx
+      (ctx : _ Keeper_types_profile.context)
       direct_message
-  : dispatch
   =
-  let base_path = ctx.config.base_path in
+  let config = ctx.config in
   let name = Keeper_invocation_contract.direct_message_target_name direct_message in
-  (* The turn's number is spent with the Owner before the observation names
-     it and before the body writes under it (#52839). *)
-  match Keeper_turn_allocation.allocate ~config:ctx.config ~keeper_name:name with
-  (* A name with no Keeper behind it is refused the way [ensure_keeper_exists]
-     refuses it in the body: the caller named something absent. *)
+  (* The turn's number is spent with the Owner before the observation names it
+     and before the turn writes under it (#52839). *)
+  match Keeper_turn_allocation.allocate ~config ~keeper_name:name with
   | Error (Keeper_turn_allocation.Keeper_absent _) ->
-    dispatch_failed
-      ~class_:Tool_result.Workflow_rejection
-      (Keeper_request_failure.Keeper_meta_unresolved
-         { keeper = name; detail = keeper_absent_detail ~config:ctx.config name })
+    Outcome.unknown_keeper ~keeper_name:name (Keeper_turn_setup.keeper_absent_detail ~config name)
   | Error (Keeper_turn_allocation.Owner_refused _ as error) ->
-    let { Keeper_request_failure.cause } =
-      Keeper_request_failure.of_core_error
-        (Keeper_turn_allocation.to_core_error ~config:ctx.config ~keeper_name:name error)
-    in
-    dispatch_failed ~class_:Tool_result.Runtime_failure cause
+    Outcome.of_core_error (Keeper_turn_allocation.to_core_error ~config ~keeper_name:name error)
   | Ok keeper_turn_id ->
-  let observation_token = Keeper_turn_observation_token.fresh () in
-  Keeper_registry.mark_turn_started
-    ~observation_token
-    ~base_path
-    ~wake:Keeper_registry.Chat_request
-    ~turn_id:keeper_turn_id
-    name;
-  (* [mark_turn_started] above has no counterpart unless this runs. Since
-     #15932 put the turn body inside [turn_sw], a cancelled turn cancels this
-     too, and [mark_turn_finished] is a registry file write: an Eio call made
-     under a cancelled context raises before writing. Skipping it leaves
-     [current_turn_observation] set, so the keeper reads as mid-turn after its
-     turn ended, and [last_completed_turn] never freezes.
-
-     The write takes the keeper key lock, which raises [Flock_timeout] rather
-     than waiting forever, so [protect] cannot park the caller.
-
-     [Cancelled] is logged like any other failure. Swallowing it silently is
-     what let the same shape lose sandbox containers unnoticed (#30590). *)
-  (* Keep the acknowledged Owner write even if later projection or cleanup
-     raises. The tool result may carry a visible question for the same wait. *)
-  let continuation_committed = ref false in
-  let on_continuation_committed () = continuation_committed := true in
-  (* The turn's ref once its first request was built: the id its [Turn_closed]
-     patchbay event takes. The prompt builder sets it. *)
-  let first_request_turn = ref None in
-  let on_first_request_built turn_ref = first_request_turn := Some turn_ref in
-  let finish outcome =
-    (try
-       Eio.Cancel.protect (fun () ->
-         Keeper_registry.mark_turn_finished ~outcome ~observation_token ~base_path name)
+    as_live_turn ~config ~name ~keeper_turn_id
+    @@ fun ~observation_token ~on_continuation_committed ~on_first_request_built ->
+    (match
+       make_ready ~ctx ~keeper_turn_id ~operation_id ~input_speaker ~input_writers direct_message
      with
-     | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
-       Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn);
-    Patchbay_runtime.on_keeper_turn_finished ~config:ctx.config ~keeper_name:name
-      ~turn:!first_request_turn
-  in
-  let invoke () =
-    run_keeper_invocation_turn_admitted_inner
-      ~on_continuation_committed
-      ~on_first_request_built
-      ~observation_token
-      ~keeper_turn_id
-      ~operation_id
-      ~input_speaker
-      ~input_writers
-      ~input_marker
-      ?on_event
-      ?on_tool_stream_observation
-      ?on_tool_result_ready
-      ?approval_gate
-      ?event_bus
-      ?continuation_channel
-      ~chat_writer
-      ~direct_message
-      ctx
-  in
-  run_observed_dispatch ~name
-    ~continuation_committed:(fun () -> !continuation_committed) ~finish invoke
+     | Error outcome -> outcome
+     | Ok { start; model_choice; execution; recent_conversation; progress } ->
+       let { Start.meta; turn_ref; binding; source; resume; approval; _ } = start in
+       let message =
+         Keeper_invocation_contract.prompt
+           (Keeper_invocation_contract.direct_message_request direct_message)
+       in
+       (* One operation owns the repetition state across all provider attempts,
+          including official clients that return no Agent Core checkpoint. *)
+       let repetition = Keeper_repetition_scope.Execution.direct_operation operation_id in
+       let preview =
+         Keeper_turn_preview.reset ~base_path:config.base_path ~keeper_name:meta.name
+           ~execution_scope:(Some (Keeper_repetition_scope.Execution.scope repetition))
+           ~turn_ref:(Some turn_ref) ~now:(Time_compat.now ())
+           ~redaction:
+             (Keeper_secret_redaction.snapshot ~base_path:config.base_path ~keeper_name:meta.name)
+       in
+       Keeper_turn_preview.note_work_context ~writer:preview
+         { task_id = Keeper_runtime_contract.current_task_id_opt meta; start_reasons = [] };
+       Keeper_preparation_runtime_observation.with_turn ~config ~keeper_name:meta.name ~preview
+       @@ fun () ->
+       let prompt =
+         Keeper_direct_turn_prompt.observe ~config ~preview
+           ~input_source:
+             (Keeper_direct_input_source.of_admitted_input ~operation_id ~speaker:input_speaker
+                ~input_marker)
+           ~turn_instructions:(turn_instructions direct_message) ~recent_conversation
+           ~reply_route:continuation_channel start
+       in
+       Progress.Tracker.step progress
+         ~message:(Printf.sprintf "Executing Agent.run for %s" name) ();
+       let in_client = Keeper_turn_resume.goes_on_in_client resume in
+       let asked_approvals = ref [] in
+       let deferred_lane = ref None in
+       let failure_release_at = ref None in
+       let last_checkpoint = ref None in
+       let asked_to_start_over = ref false in
+       let operation_start : Keeper_lane_walk.operation_start =
+         match resume with
+         | Admitted_input ->
+           From_admitted_input
+             { on_input_restart =
+                 (fun () ->
+                   let admitted =
+                     Keeper_direct_input_restart.admits ~restarts_so_far:start.input_restarts_used
+                   in
+                   if admitted then asked_to_start_over := true;
+                   admitted)
+             }
+         | Runtime_retry _ -> From_runtime_retry
+         | Native_call _ | Checkpoint _ | Gate_decision _ -> From_other_continuation
+       in
+       let turn_ctx_cell = Keeper_tool_call_log.create_turn_ctx_cell () in
+       let settlement, latency_ms =
+         Keeper_direct_native_continuation.reconcile_after_dispatch binding @@ fun () ->
+         Inference_utils.timed @@ fun () ->
+         match user_message start ~message with
+         | Error error -> Keeper_agent_run.not_dispatched error
+         | Ok user_message ->
+           run_direct_turn_with_fsm ~base_path:config.base_path ~keeper_name:meta.name
+             ~turn_id:keeper_turn_id
+           @@ fun () ->
+           Keeper_agent_run.run_turn
+             ~config
+             ~meta
+             ~profile_defaults:start.profile_defaults
+             ~publication_recovery:start.publication_recovery
+             ~base_dir:start.base_dir
+             ~keeper_turn_id
+             ~turn_ctx_cell
+             ~preview
+             ~observation_token
+             ~repetition_execution:repetition
+             ~resume
+             ~native_binding:binding
+             ?official_task_reference:
+               (Option.map
+                  (fun original_turn ->
+                     Keeper_official_task_reference.create ~operation_id ~message ~original_turn)
+                  (Keeper_turn_resume.official_original_turn resume))
+             ~opening:
+               (Keeper_turn_opening.Message
+                  { person_caller = source.person_caller
+                  ; dashboard_sender = source.dashboard_sender
+                  })
+             ~speaker:
+               (if in_client
+                then Keeper_turn_principal.Resumes input_speaker
+                else Keeper_turn_principal.Spoke input_speaker)
+             ~user_message
+             ?user_blocks:
+               (if in_client
+                then None
+                else Keeper_invocation_contract.direct_message_user_agent_core_blocks direct_message)
+             ~build_turn_prompt:(fun ~base_system_prompt:_ ~messages:_ ->
+               let written = prompt.write () in
+               on_first_request_built turn_ref;
+               written)
+             ~skill_snapshot:prompt.skill_snapshot
+             ~tool_authority:prompt.tool_authority
+             ~world_observation:prompt.world_observation
+             ~approval_admission:(Keeper_approval_origin.Direct_request operation_id)
+             ?approval_gate
+             ?hitl_resolutions:
+               (Option.map
+                  (fun admission ->
+                     Keeper_hitl_resolution_batch.singleton (Gate.resolution admission))
+                  approval)
+             ~on_gate_deferred:(fun approval_id ->
+               asked_approvals := approval_id :: !asked_approvals)
+             ?on_gate_evidence_admitted:
+               (Option.bind approval (fun admission ->
+                  Option.map
+                    (fun (_ : Agent_core.Checkpoint.t) checkpoint ->
+                       Gate.discharge ~config ~keeper_name:meta.name ~operation_id
+                         ~user_message:message ~checkpoint admission)
+                    (Gate.checkpoint admission)))
+             ~runtime_id:execution.runtime_id
+             ~max_context:execution.max_context
+             ?model_choice
+             ?deferred_runtime_lane:(Keeper_turn_resume.runtime_lane resume)
+             ~runtime_retry_deferral:
+               { Keeper_lane_walk.continuation =
+                   Keeper_lane_walk.Resume_operation_checkpoint
+                     { operation_id; start = operation_start }
+               ; on_deferred = (fun lane -> deferred_lane := Some lane)
+               }
+             ~on_runtime_lane_terminal_error:(fun terminal ->
+               failure_release_at := terminal.failure_release_at)
+             ~on_produced_checkpoint:(fun ~runtime_id:_ ~attempt:_ history ->
+               last_checkpoint
+               := Some
+                    (Keeper_turn_history.exact_snapshot ~expected_session_id:meta.runtime.trace_id
+                       history
+                     |> Result.map_error (fun _ -> "producer checkpoint capture failed")))
+             ?on_event
+             ?on_tool_stream_observation
+             ?on_tool_result_ready
+             ?event_bus
+             ?continuation_channel
+             ~chat_writer:(Lazy.from_val chat_writer)
+             ~release_post:
+               (Keeper_connector_answer.release_post
+                  ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+                  ~config ~keeper_name:meta.name
+                  ~operation_id:(Keeper_chat_operation.Operation_id.to_string operation_id)
+                  ~message)
+             ()
+       in
+       Keeper_direct_turn_end.settle ~ctx ~on_continuation_committed ~progress start
+         { settlement
+         ; latency_ms
+         ; turn_ctx_cell
+         ; world_observation = prompt.world_observation
+         ; repetition
+         ; asked_approvals = !asked_approvals
+         ; deferred_lane = !deferred_lane
+         ; failure_release_at = !failure_release_at
+         ; last_checkpoint = !last_checkpoint
+         ; asked_to_start_over = !asked_to_start_over
+         })
 ;;

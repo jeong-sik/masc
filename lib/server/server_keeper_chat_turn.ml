@@ -354,7 +354,7 @@ let keep_reply turn ~blocks ~reply_capture (reply : Reply.public_reply) =
   | Tool_calls_only -> write turn ~turn_ref ~tool_calls Transcript.Runtime_deferred
 ;;
 
-let deliver turn (answer : Keeper_turn.answer) =
+let deliver turn (answer : Keeper_request_outcome.answer) =
   let reply = Reply.public_reply ~redact_text:(redact_text turn) answer in
   let { turn_ref; turn_outcome; visible_reply; _ } : Reply.public_reply = reply in
   turn.answered_by <- Some turn_ref;
@@ -379,12 +379,12 @@ let deliver turn (answer : Keeper_turn.answer) =
         })
 ;;
 
-let settle turn (dispatched : (Keeper_turn.dispatch, Keeper_request_failure.t) result) =
+let settle turn (dispatched : (Keeper_request_outcome.t, Keeper_request_failure.t) result) =
   match dispatched with
   | Error failure -> refuse turn ~kind:Turn_failed ~turn_ref:None failure
-  | Ok (Keeper_turn.Turn_failed { failure_class; failure; turn_ref }) ->
+  | Ok (Keeper_request_outcome.Turn_failed { failure_class; failure; turn_ref }) ->
     refuse turn ~kind:(kind_of_failed_turn failure_class) ~turn_ref failure
-  | Ok (Keeper_turn.Turn_answered answer) -> deliver turn answer
+  | Ok (Keeper_request_outcome.Turn_answered answer) -> deliver turn answer
 ;;
 
 (* A turn that an operator's interrupt or a crash ended. The Owner writes its

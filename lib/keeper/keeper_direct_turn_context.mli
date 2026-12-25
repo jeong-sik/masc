@@ -14,14 +14,13 @@ val prepare :
   lane_updates:(Yojson.Safe.t, string) result ->
   approval_authority_text:string ->
   recent_direct_conversation_text:string ->
-  worktree_text:string ->
   telemetry_feedback_text:string ->
   turn_instructions_text:string ->
   unit ->
   t
 (** Eagerly render the admitted operation source and common Goal, Task, Skills
     and Lane context once. The original
-    conversation, approval observation, worktree, telemetry and instructions
+    conversation, approval observation, telemetry and instructions
     are retained with it. Memory and wiki observations are captured, while their
     retrieval routes remain request-specific. A new turn, changed observation or
     changed common prompt fragment needs a new preparation. No global cache or

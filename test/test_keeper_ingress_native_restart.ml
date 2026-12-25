@@ -505,8 +505,8 @@ streaming = false
            | Error error -> fail (Keeper_input_marker.error_to_string error))
         ~approval_gate ~on_tool_result_ready ctx message) in
     (match dispatched with
-     | Keeper_turn.Turn_failed {failure; _} -> fail (Keeper_request_failure.summary failure)
-     | Keeper_turn.Turn_answered answer ->
+     | Keeper_request_outcome.Turn_failed {failure; _} -> fail (Keeper_request_failure.summary failure)
+     | Keeper_request_outcome.Turn_answered answer ->
        check bool "this turn answers the request" false
          (Keeper_turn_outcome.answer_comes_later answer.turn_outcome);
        if approved then (

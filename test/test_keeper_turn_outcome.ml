@@ -10,7 +10,7 @@ let outcome : TO.t testable =
     (fun fmt t -> Format.pp_print_string fmt (TO.to_label t))
     TO.equal
 
-let answer ?(text = "") ?delivered_to turn_outcome : Masc.Keeper_turn.answer =
+let answer ?(text = "") ?delivered_to turn_outcome : Masc.Keeper_request_outcome.answer =
   { text
   ; turn_outcome
   ; turn_ref = Ids.Turn_ref.make ~trace_id:"an-answer" ~absolute_turn:3

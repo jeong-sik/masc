@@ -8,7 +8,7 @@ type t =
       (** The Lane references and the approval authority, after the memory and
           wiki routes the request renders. *)
   ; conversation : string option
-  ; host_notes : string list  (** The worktree summary and the telemetry feedback. *)
+  ; host_notes : string option  (** The telemetry feedback. *)
   ; turn_instructions : string option
   ; workspace_memory : Workspace_memory_ledger.observation
   ; wiki_contents : Keeper_wiki_contents.t
@@ -33,7 +33,7 @@ let direct_turn_task_context
 
 let prepare ~direct_input_source ~active_goal_summaries ~current_task
     ~workspace_memory ~wiki_contents ?(shared_storage = Ok []) ~lane_updates ~approval_authority_text
-    ~recent_direct_conversation_text ~worktree_text ~telemetry_feedback_text
+    ~recent_direct_conversation_text ~telemetry_feedback_text
     ~turn_instructions_text () =
   let direct_input_source = Option.map
       (fun source -> Keeper_direct_input_source.render source ^ "\n\n") direct_input_source in
@@ -47,7 +47,7 @@ let prepare ~direct_input_source ~active_goal_summaries ~current_task
   let host_observations =
     nonempty (Option.to_list (Lane_addon_subscription.render lane_updates) @ [approval_authority_text]) in
   let conversation = prepare_common [recent_direct_conversation_text] in
-  let host_notes = nonempty [worktree_text; telemetry_feedback_text] in
+  let host_notes = prepare_common [telemetry_feedback_text] in
   let turn_instructions = prepare_common [turn_instructions_text] in
   { direct_input_source; goal_context; goal_observations; goals_awaiting_proof; task_context
   ; host_observations; conversation; host_notes; turn_instructions
@@ -63,7 +63,7 @@ let project_partition prepared ~workspace_memory_access =
   (* Common fragments have already been filtered. Do not scan their text
      again for each request. Every fragment after the observations is one
      "\n\n" and its text, in the order Task, memory, wiki, Lanes and
-     approvals, conversation, worktree and telemetry, turn instructions. Each
+     approvals, conversation, telemetry, turn instructions. Each
      piece is its own span so its writers can be named (RFC
      a-turn-that-read-others-text-asks-before-acting-outward §3.5); the
      [Direct_turn] span is always there, as it was when it held them all. *)
@@ -91,7 +91,7 @@ let project_partition prepared ~workspace_memory_access =
   Keeper_context_layers.append_unattributed with_task Direct_turn
     (piece (dynamic @ prepared.host_observations))
   |> append Direct_conversation (Option.to_list prepared.conversation)
-  |> append Direct_host_notes prepared.host_notes
+  |> append Direct_host_notes (Option.to_list prepared.host_notes)
   |> append Direct_turn_instructions (Option.to_list prepared.turn_instructions)
 
 let project prepared ~workspace_memory_access =

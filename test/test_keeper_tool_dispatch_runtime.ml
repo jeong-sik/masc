@@ -8617,9 +8617,9 @@ tools-support = false
          let check_runtime_selection () =
            check string "fixture primary differs from the runtime that actually yielded" "main"
              (Masc.Keeper_meta_contract.runtime_id_of_meta meta);
-           check string "production direct-turn selection resumes actual fallback runtime" "official.gate-fixture"
-             (Masc.Keeper_turn.For_testing.resolve_direct_turn_runtime_id ~meta ~resume_lane:None
-                ~gate_resume:(Some admission) |> require "native resume runtime selection") in
+           check (option string) "production direct-turn selection resumes actual fallback runtime"
+             (Some "official.gate-fixture")
+             (Masc.Keeper_turn_resume.runtime_id (Gate_decision admission)) in
          let continuation = Gate.official_client admission |> Option.get in
          let execution = Masc.Keeper_repetition_scope.Execution.direct_operation operation_id in
          Masc.Keeper_repetition_scope.Execution.resume execution continuation.frame |> require "restore original native scope";

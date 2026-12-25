@@ -57,6 +57,11 @@ let load ~config ~meta ~(binding : Native.binding) =
            | None -> Ok (Admitted_input, None))))
 ;;
 
+let goes_on = function
+  | Admitted_input -> false
+  | Native_call _ | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> true
+;;
+
 let checkpoint = function
   | Admitted_input -> None
   | Native_call resumed -> Some (Native.checkpoint resumed)
@@ -85,6 +90,41 @@ let official_client = function
   | Checkpoint admission -> Saved.official_client admission
   | Gate_decision admission -> Gate.official_client admission
   | Admitted_input | Native_call _ | Runtime_retry _ -> None
+;;
+
+let official_original_turn = function
+  | Checkpoint admission -> Saved.official_client_original_turn admission
+  | Gate_decision admission -> Gate.official_client admission
+  | Admitted_input | Native_call _ | Runtime_retry _ -> None
+;;
+
+let goes_on_in_client = function
+  | Checkpoint admission -> Option.is_some (Saved.official_client admission)
+  | Admitted_input | Native_call _ | Runtime_retry _ | Gate_decision _ -> false
+;;
+
+let runtime_lane = function
+  | Runtime_retry admission -> Some (Retry.lane admission)
+  | Gate_decision admission -> Gate.runtime_lane admission
+  | Admitted_input | Native_call _ | Checkpoint _ -> None
+;;
+
+let runtime_id resume =
+  match resume with
+  | Native_call resumed -> Some (Native.runtime_id resumed)
+  | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ ->
+    (match official_client resume with
+     | Some client -> Some client.runtime_id
+     | None -> Option.map Keeper_walk_order.resumed_head (runtime_lane resume))
+;;
+
+let consume resume (binding : Native.binding) =
+  let { Native.base_path; keeper_name; operation_id; _ } = binding in
+  match resume with
+  | Checkpoint admission when Option.is_some (Saved.official_client admission) ->
+    Saved.consume ~base_path ~keeper_name ~operation_id admission
+  | Runtime_retry admission -> Retry.consume ~base_path ~keeper_name ~operation_id admission
+  | Admitted_input | Native_call _ | Checkpoint _ | Gate_decision _ -> Ok ()
 ;;
 
 let resume_scope resume execution =

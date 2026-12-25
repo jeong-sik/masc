@@ -209,7 +209,7 @@ type delivery_target =
   | Delivered_to_slack of { channel_id : string; thread_ts : string option }
 (** Where a completed surface post actually landed — the destination
     coordinates of a [post_target] without its payload ([blocks]). Carried on
-    the turn's answer ({!Keeper_turn.answer}) and the
+    the turn's answer ({!Keeper_request_outcome.answer}) and the
     [External_effect_completed] chat event, so the dashboard names the real
     destination instead of assuming an external connector (issue #28374). *)
 

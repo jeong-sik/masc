@@ -4360,7 +4360,7 @@ let test_surface_context_mcp_path_renders_list_fields () =
     Yojson.Safe.from_string
       {|{"label":"Overview","route":"/overview","scene":"fleet view","fields":[{"k":"run","v":"2/5"},{"k":"alert","v":"1"}]}|}
   in
-  match KT.For_testing.surface_context_to_instructions ctx with
+  match KT.surface_context_to_instructions ctx with
   | Some instructions ->
       check bool "renders list-shaped field key" true
         (String_util.string_contains_substring ~needle:"run: 2/5" instructions);

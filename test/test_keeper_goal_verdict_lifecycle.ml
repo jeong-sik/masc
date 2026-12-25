@@ -84,7 +84,7 @@ let with_fixture run =
         ~active_goal_summaries:summaries ~current_task:Keeper_world_observation_inputs.No_current_task
         ~workspace_memory:Workspace_memory_ledger.Missing ~wiki_contents:Keeper_wiki_contents.Off
         ~lane_updates:(Ok (`List [])) ~approval_authority_text:"" ~recent_direct_conversation_text:""
-        ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:"" () in
+        ~telemetry_feedback_text:"" ~turn_instructions_text:"" () in
     let direct_partition = Keeper_direct_turn_context.project_partition direct ~workspace_memory_access:None in
     let layer id partition =
       Keeper_context_layers.partition_layer id partition |> fst |> Keeper_context_layers.text in

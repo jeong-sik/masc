@@ -27,8 +27,8 @@
     turn that carries one, whatever its System was rendered
     with.
     [Dynamic_context] is the remaining composite soft-context string built by
-    keeper_turn.ml/keeper_run_prompt.ml (continuity snapshot, skill
-    route, worktree, telemetry feedback, turn instructions, recent
+    keeper_direct_turn_prompt.ml/keeper_run_prompt.ml (continuity snapshot,
+    skill route, telemetry feedback, turn instructions, recent
     failure memory). This is a closed current contract:
     constructors without a producer and forward-compatible catch-alls
     are intentionally excluded.

@@ -17,8 +17,10 @@ type source =
 
 type t = private
   { root : string
-        (** Absolute. The realpath when the directory exists; a named root that
-            does not exist yet keeps its normalized absolute spelling. *)
+        (** Absolute, and the same for every way to name one directory: its
+            realpath, without the [/System/Volumes/Data] that macOS can put
+            before it, and never ending in [.masc]. A named root that does not
+            exist yet has the path it will get when it is made. *)
   ; requested : string  (** What the flag, cwd or record said. *)
   ; source : source
   }

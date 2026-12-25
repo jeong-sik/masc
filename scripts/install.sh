@@ -436,9 +436,15 @@ done
 # reads; bash's own `pwd -P` keeps the letter case that was typed. Fails rather
 # than print anything but a whole digest, so no name is built from a part.
 workspace_digest() {
-  local canonical digest
+  local canonical short digest
   [ -d "$1" ] || return 1
   canonical=$(realpath "$1" 2>/dev/null) || return 1
+  # macOS shows a folder of its data volume under a second, longer name. masc
+  # goes by the short one (lib/config/workspace_root.ml).
+  short="${canonical#/System/Volumes/Data}"
+  if [ "$short" != "$canonical" ] && [ "$short" -ef "$canonical" ] && [ "$(realpath "$short")" = "$short" ]; then
+    canonical="$short"
+  fi
   if command -v sha256sum >/dev/null 2>&1; then
     digest=$(printf '%s' "$canonical" | sha256sum) || return 1
   else

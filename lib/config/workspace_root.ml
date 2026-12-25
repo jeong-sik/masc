@@ -38,17 +38,28 @@ let expand_tilde raw =
   then Env_config_core.normalize_masc_base_path_input raw
   else raw
 
+(* A reader further in normalizes the root once more, and has to get the same
+   folder. So no root ends in [.masc], also when a link led to one. *)
+let rec outside_masc path =
+  let normalized = Env_config_core.normalize_masc_base_path_input path in
+  if String.equal normalized path then path else outside_masc normalized
+
+(* A folder that is not there yet is named by where it will be, below the
+   nearest folder that is. Making it does not change its name then. *)
+let rec canonical realpath path =
+  match realpath path with
+  | Some canonical -> canonical
+  | None ->
+    let parent = Filename.dirname path in
+    if String.equal parent path then path
+    else Filename.concat (canonical realpath parent) (Filename.basename path)
+
 let chosen observation source raw =
   let expanded = expand_tilde raw in
   match absolute ~cwd:observation.cwd expanded with
   | None -> Error (Unanchored { source; requested = raw })
   | Some path ->
-    let normalized = Env_config_core.normalize_masc_base_path_input path in
-    let root =
-      match observation.realpath normalized with
-      | Some canonical -> canonical
-      | None -> normalized
-    in
+    let root = outside_masc (canonical observation.realpath (outside_masc path)) in
     Ok { root; requested = raw; source }
 
 let inferred_recorded observation =
@@ -81,9 +92,31 @@ let holds_config dir =
   directory_exists
     (Filename.concat (Filename.concat dir Common.masc_dirname) "config")
 
+(* macOS shows a folder of its data volume under two names, [/Users/x] and
+   [/System/Volumes/Data/Users/x], and [Unix.realpath] answers either one as it
+   was asked. The short one is what a link to the folder resolves to and what a
+   process inside it gets as its current directory. [/home] is no such pair: it
+   is a link into the volume, so its realpath is already the long name. *)
+let data_volume = "/System/Volumes/Data"
+
+let without_data_volume path =
+  if not (String.starts_with ~prefix:(data_volume ^ "/") path)
+  then path
+  else (
+    let prefix = String.length data_volume in
+    let short = String.sub path prefix (String.length path - prefix) in
+    match Unix.realpath short, Unix.stat short, Unix.stat path with
+    | canonical, short_stat, long_stat
+      when String.equal canonical short
+           && Int.equal short_stat.Unix.st_dev long_stat.Unix.st_dev
+           && Int.equal short_stat.Unix.st_ino long_stat.Unix.st_ino -> short
+    | (_ : string), (_ : Unix.stats), (_ : Unix.stats) -> path
+    | exception Unix.Unix_error _ -> path)
+
 let realpath path =
-  try Some (Unix.realpath path) with
-  | Unix.Unix_error _ -> None
+  match Unix.realpath path with
+  | canonical -> Some (without_data_volume canonical)
+  | exception Unix.Unix_error _ -> None
 
 let recorded_now () =
   match Env_config_core.persisted_default_base_path () with

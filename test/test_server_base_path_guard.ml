@@ -80,6 +80,15 @@ let named_roots_are_absolute_and_canonical () =
   resolves "linked flag" ~source:"explicit_cli" ~root:"/private/tmp/ws"
     (observation ~flag:"/tmp/ws" ~links:[ "/tmp/ws", "/private/tmp/ws" ] ())
 
+(* Commands work beside [.masc], and the name of the install record is taken
+   from the root, so one folder must not have two roots. *)
+let one_folder_has_one_root () =
+  resolves "a link to the .masc folder" ~source:"explicit_cli" ~root:"/ws"
+    (observation ~flag:"/state" ~links:[ "/state", "/ws/.masc" ] ());
+  resolves "a folder still to be made below a link" ~source:"explicit_cli"
+    ~root:"/private/tmp/new/ws"
+    (observation ~flag:"/tmp/new/ws" ~links:[ "/tmp", "/private/tmp" ] ())
+
 (* Reported by review of #36447: with an unreadable cwd a relative flag used to
    come back as a relative root, although the interface promises an absolute one. *)
 let a_relative_named_value_without_a_cwd_is_unanchored () =
@@ -116,6 +125,19 @@ let observe_requires_masc_config () =
   Unix.mkdir (Filename.concat masc "config") 0o755;
   check bool ".masc/config is a workspace" true
     (observed.Workspace_root.is_workspace dir)
+
+(* macOS shows its data volume under two names, and [realpath] keeps the one it
+   is asked. This case runs where the volume is. *)
+let the_macos_data_volume_adds_no_second_root () =
+  let volume = "/System/Volumes/Data" in
+  if not (Sys.file_exists volume) then skip ();
+  with_temp_dir "masc-workspace-root-" @@ fun dir ->
+  let dir = Unix.realpath dir in
+  if not (Sys.file_exists (volume ^ dir)) then skip ();
+  let named flag = root_of (Workspace_root.resolve_current ~flag:(Some flag)) in
+  check string "the folder" dir (named (volume ^ dir));
+  check string "a folder still to be made in it" (Filename.concat dir "new")
+    (named (Filename.concat (volume ^ dir) "new"))
 
 let test_canonicalize_existing_freezes_symlink_target () =
   with_temp_dir "masc-canonical-path-" @@ fun dir ->
@@ -188,10 +210,13 @@ let () =
         ; test_case "a relative record is stale" `Quick a_relative_record_is_stale
         ; test_case "named roots are absolute and canonical" `Quick
             named_roots_are_absolute_and_canonical
+        ; test_case "one folder has one root" `Quick one_folder_has_one_root
         ; test_case "a relative named value without a cwd is unanchored" `Quick
             a_relative_named_value_without_a_cwd_is_unanchored
         ; test_case "observe requires .masc/config" `Quick
             observe_requires_masc_config
+        ; test_case "the macOS data volume adds no second root" `Quick
+            the_macos_data_volume_adds_no_second_root
         ] )
     ; ( "canonicalization"
       , [ test_case "existing symlink target is frozen" `Quick

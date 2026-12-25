@@ -15,8 +15,8 @@
       steers only when a [steer] cable delivered it (the [pe_cue] of
       {!Keeper_event_queue.patchbay_event}). A row an operator transfers to
       another Keeper keeps its cue.
-    - [FollowUp]: own-async completion or due work queued to run immediately
-      after the active turn finishes.
+    - [FollowUp]: own-async completion, due work or a channel message that is
+      not urgent, queued to run immediately after the active turn finishes.
     - [Coalesce]: ambient/low-urgency stimulus batched into the next staggered
       tick or periodic boundary without interrupting the active turn. *)
 type inbound_queue_mode =

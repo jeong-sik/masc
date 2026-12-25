@@ -415,6 +415,41 @@ let test_failed_connector_batch_skips_shared_store_without_starving_other_work (
        |> Result.map Q.length |> Result.value ~default:(-1)))
 ;;
 
+(* Two conversations write while the Keeper works, and their two wakes are one.
+   A turn answers one conversation. The turn that ends opens the next one for the
+   message it left, however ordinary that message is. *)
+let test_a_message_of_another_conversation_opens_the_next_turn () =
+  let module Loop = Keeper_heartbeat_loop in
+  with_ctx "connector-two-conversations" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    let write channel_id arrived_at =
+      let message =
+        connector_attention_stimulus ~base_path ~keeper_name ~channel_id ~message_id:"1"
+          ~arrived_at ~content:("written in " ^ channel_id)
+      in
+      enqueue_exn ~base_path keeper_name message;
+      message.post_id
+    in
+    let first = write "first-channel" 1. in
+    let second = write "second-channel" 2. in
+    let turn ~answers ~another =
+      let taken =
+        (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake ~ctx ~meta_after_triage:meta)
+          .source_batch
+      in
+      check (list string) "one conversation is answered" answers
+        (List.map (fun (source : Q.stimulus) -> source.post_id)
+           (Keeper_heartbeat_source_batch.stimuli taken));
+      complete_batch ~base_path ~keeper_name ~meta taken;
+      check bool "the next turn opens at once" another
+        (Loop.For_testing.next_cycle_starts_now ~after_failure:None ~rollover:Loop.No_rollover
+           ~stimuli_acked:true
+           ~pending_stimulus:(fun () ->
+             Loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false))
+    in
+    turn ~answers:[ first ] ~another:true;
+    turn ~answers:[ second ] ~another:false)
+;;
+
 let suites =
   [ ( "rows that cannot be read"
     , [ test_case "missing connector file survives other completion and restoration" `Quick
@@ -427,6 +462,8 @@ let suites =
             (test_missing_prefix_does_not_starve_readable_connector ~cross_conversation:true)
       ; test_case "shared connector read failure skips backlog and admits independent work" `Quick
             test_failed_connector_batch_skips_shared_store_without_starving_other_work
+      ; test_case "a message of another conversation opens the next turn" `Quick
+            test_a_message_of_another_conversation_opens_the_next_turn
       ; test_case "torn connector store survives other completed work and restoration" `Quick
             (test_unread_connector_sources_survive_other_completed_work ~failure:`Torn_tail)
       ; test_case "unreadable connector store survives other completed work and restoration" `Quick

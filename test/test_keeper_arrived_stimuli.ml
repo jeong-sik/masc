@@ -450,9 +450,8 @@ let test_a_steer_row_admitted_during_a_turn_is_shown () =
 
 (* [Arrived.inbound_mode_of_stimulus] alone decides whether a queued row
    steers the running turn, follows it up, or is coalesced. It reads the row's
-   urgency and payload. Each of its four branches is checked here on payloads
-   that branch names. Which urgency a connector message or an answered
-   question should arrive with is open (#55742); no row here fixes it. *)
+   urgency and payload. Each of its branches is checked here on payloads that
+   branch names. *)
 let test_urgency_and_payload_decide_the_mode_of_a_row () =
   let check name expected urgency payload =
     let row = { Queue.post_id = "mode"; urgency; arrived_at = run_started_at; payload } in
@@ -481,6 +480,8 @@ let test_urgency_and_payload_decide_the_mode_of_a_row () =
   in
   check "an immediate message steers" Arrived.Steer Queue.Immediate message;
   check "an immediate connector message steers" Arrived.Steer Queue.Immediate connector;
+  check "a connector message that is not immediate follows up" Arrived.FollowUp Queue.Low
+    connector;
   check "a tool result follows up at low urgency" Arrived.FollowUp Queue.Low
     (Queue.Tool_result_ready { tr_receipt_id = "receipt"; tr_channel = (Keeper_continuation_channel.unrouted "test receipt") });
   check "the bootstrap row follows up" Arrived.FollowUp Queue.Normal Queue.Bootstrap;

@@ -55,9 +55,14 @@ let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus)
          schedule does. [Steer] would tell a conversation turn to conclude;
          only a [steer] cable's row asks for that (above). *)
       | Keeper_event_queue.Patchbay_event _ ) ) -> FollowUp
+  (* Every channel message wakes the Keeper when it is queued, urgent or not.
+     Two that arrive during one turn leave one wake, and a turn answers one
+     conversation, so the turn that ends has to open the next one for the
+     message it left. *)
+  | (Keeper_event_queue.Normal | Keeper_event_queue.Low), Keeper_event_queue.Connector_attention _
+    -> FollowUp
   | ( (Keeper_event_queue.Normal | Keeper_event_queue.Low)
     , ( Keeper_event_queue.Workspace_message _
-      | Keeper_event_queue.Connector_attention _
       | Keeper_event_queue.Hitl_resolved _
       | Keeper_event_queue.Ask_answered _
       | Keeper_event_queue.Board_signal _

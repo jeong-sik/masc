@@ -4412,9 +4412,9 @@ esac
     let retry_runs = List.filter (String.starts_with ~prefix:"run ") retry_calls in
     (* The retry observes the guest absent, which forgets the earlier
        verification, so the Boot arm reads the rewritten shim before it
-       claims a volume (#52968): only the first attempt's helper ran. *)
-    Alcotest.(check int) "the rejected shim is refused before the claims helper" 1
-      (List.length retry_runs);
+       claims a volume (#52968): the log has only the first attempt's helpers. *)
+    Alcotest.(check int) "the rejected shim is refused before the claims helper"
+      (List.length runs) (List.length retry_runs);
     Alcotest.(check bool) "the rejected shim starts no guest or other helper" true
       (List.for_all (String.starts_with ~prefix:claim_prefix) retry_runs))
     [ true; false ]

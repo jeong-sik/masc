@@ -7,6 +7,7 @@ import { persistentSignal } from '../../lib/persisted-ui-signal'
 import type { DashboardShellGroup } from '../../types/keeper-group'
 import { defaultPatchbayTransport, type PatchbayTransport } from '../lanes/patchbay-relay'
 import { canAdminOperatorKeeper } from './keeper-access'
+import { SettingsLink } from '../settings/settings-link'
 import { KeeperGroupSettings, type GroupSettingsTransport } from './keeper-group-settings'
 import type { KeeperRosterItem } from './types'
 import { needsRosterAttention } from './keeper-roster-view'
@@ -285,6 +286,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
         </div>
 
         <div className="kgb-head-actions">
+          <${SettingsLink} page="keepers" className="btn-ghost btn-compact" />
           ${groupsLoadError && html`
             <span
               className="kp-pill"

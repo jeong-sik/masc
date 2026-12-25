@@ -62,7 +62,8 @@ import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordTe
 import { normalizeFilterQuery, useSlashSearchFocus } from './sandboxes-keyboard'
 import { formatUnixTs, type WorkspaceInspectPayload, type WorkspaceViewProps } from './types'
 import './sandboxes.css'
-import { HOST_STORAGE_PATH, ROUTE, RUNTIME_TOML_PATH, keeperPath } from '../../routes/paths'
+import { HOST_STORAGE_PATH, RUNTIME_TOML_PATH, keeperPath } from '../../routes/paths'
+import { SettingsLink } from '../settings/settings-link'
 
 const SANDBOXES_KEY = 'infra:sandboxes'
 const SANDBOXES_TTL_MS = 15_000
@@ -461,14 +462,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
         <div className="sbx-head-actions">
           ${fleet && html`<${WordPill} word=${probeWord(fleet.probe)} testId="sandbox-probe-state" />`}
           ${canTriggerProbe && html`
-            <button
-              type="button"
-              className="btn-ghost"
-              data-testid="sandbox-settings-btn"
-              onClick=${() => props.onNavigate(`${ROUTE.settings}?section=sandbox`)}
-            >
-              샌드박스 설정 →
-            </button>
+            <${SettingsLink} page="sandbox" className="btn-ghost" />
             <button type="button" className="btn-primary v2-probe-btn" disabled=${probing} onClick=${handleTriggerProbe}>
               ${probing ? '프로브 실행 중…' : '지금 프로브 실행'}
             </button>

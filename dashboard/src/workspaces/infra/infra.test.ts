@@ -758,8 +758,7 @@ describe('workspaces/infra', () => {
     expect(unboundSec).not.toBeNull()
     expect(unboundSec?.textContent).toContain('orphan-ssh')
 
-    const settingsBtn = container.querySelector<HTMLButtonElement>('[data-testid="sandbox-settings-btn"]')!
-    settingsBtn.click()
+    expect(container.querySelector('a[href="#/settings?section=sandbox"]')).not.toBeNull()
     const unboundCfgBtn = [...unboundSec!.querySelectorAll<HTMLButtonElement>('button')]
       .find((b) => b.textContent?.includes('키퍼 설정'))!
     unboundCfgBtn.click()
@@ -767,7 +766,6 @@ describe('workspaces/infra', () => {
     poolChip.click()
 
     expect(navCalls).toEqual([
-      '/settings?section=sandbox',
       '/keepers/orphan-ssh/config?section=sandbox',
       '/keepers/wkbl-front/config?section=sandbox',
     ])

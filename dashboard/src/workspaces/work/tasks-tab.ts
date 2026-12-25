@@ -73,6 +73,7 @@ import { TaskHistorySection } from './task-history-section'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
+import { SettingsLink } from '../settings/settings-link'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { TASK_STATUS_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
@@ -1152,7 +1153,7 @@ export function TasksTab(props: TasksTabProps) {
               ${selectedTaskArchived && html`
                 <div className="wk-notice wk-notice--info" role="note" data-testid="task-archived-notice">
                   목록에 두는 기간이 지나 보관된 Task입니다. 읽기만 됩니다.
-                  ${canAdminTask && html` <a href=${`#${ROUTE.settings}?section=records`}>기간 바꾸기 →</a>`}
+                  ${' '}<${SettingsLink} page="records" />
                 </div>
               `}
               ${unlistedTaskId !== null && !selectedTaskArchived && html`

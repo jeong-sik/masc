@@ -1,4 +1,5 @@
 import type { BilingualCopy } from '../../lib/copy'
+import { ROUTE } from '../../routes/paths'
 import type { ResolvedRoute } from '../../routes/router'
 
 /** Values a settings page lists under one heading. */
@@ -201,6 +202,16 @@ export const SETTINGS_PAGES = [
 ] as const satisfies readonly SettingsPageSpec[]
 
 export type SettingsPageId = (typeof SETTINGS_PAGES)[number]['id']
+
+/** What the settings menu calls the page. */
+export function settingsPageTitle(id: SettingsPageId): BilingualCopy {
+  return SETTINGS_PAGES.find((page) => page.id === id)!.title
+}
+
+/** The address of the page. */
+export function settingsPagePath(id: SettingsPageId): string {
+  return `${ROUTE.settings}?section=${id}`
+}
 
 /** The page a settings address opens; undefined is the home. */
 export function settingsPageOf(route: Pick<ResolvedRoute, 'subroute' | 'query'>): (typeof SETTINGS_PAGES)[number] | undefined {

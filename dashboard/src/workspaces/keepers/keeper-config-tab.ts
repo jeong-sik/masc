@@ -22,7 +22,7 @@ import { emptyOAuthClientFields, OAuthClientForm, OAuthConnectButton, useOAuthFo
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { authSession, canAccessAdmin, canAccessMemberWorkspace, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   disconnectKeeperOAuth,
   refreshKeeperIdentityTools,
@@ -44,10 +44,11 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { isConnectionsSection, type ResolvedRoute } from '../../routes/router'
-import { ROUTE, connectorTimelinePath } from '../../routes/paths'
+import { connectorTimelinePath } from '../../routes/paths'
+import { SettingsLink } from '../settings/settings-link'
 import { reloadScopeNotice } from '../settings/types'
 import { useConfigActionFocus } from '../settings/use-config-action-focus'
-import { pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperPrivateContent, canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import { keeperSettingsCategories } from './keeper-config-copy'
 import { KeeperConfigSections } from './keeper-config-sections'
@@ -537,7 +538,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               ${editedCount > 0 && html`<span className="kp-pill" data-tone="brass">저장하지 않은 변경 ${editedCount}개</span>`}
               <button type="button" className="btn-ghost btn-compact" data-testid="keeper-config-show-keys" aria-pressed=${showKeys ? 'true' : 'false'}
                 title="각 설정이 이 Keeper의 설정 파일에 적히는 이름을 함께 보여 줍니다." onClick=${() => setShowKeys((on) => !on)}>설정 파일의 키 이름 보기</button>
-              ${canAccessAdmin(session) && html`<a className="btn-ghost btn-compact" href=${`#${ROUTE.settings}?section=keepers`}>모든 Keeper의 설정 →</a>`}
+              ${isMobileViewport.value && html`<${SettingsLink} page="keepers" className="btn-ghost btn-compact" />`}
               <${KeeperSchemaRefresh}
                 hasEdits=${editedCount > 0 || allFields.some(field => hasHiddenListEdit(field, drafts[field.full_key]))}
                 reading=${reading}

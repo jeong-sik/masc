@@ -115,8 +115,8 @@ let read_page ~current_path ~trace_id ~turn_id ~limit ~max_lines ?cursor () =
     let* pending, before, stamp =
       match cursor with
       | None -> Ok (List.rev files, None, Option.map Keeper_log_cursor.stamp active)
-      | Some (c : cursor) when c.scope <> scope -> Error Invalid_cursor
-      | Some c when c.inventory <> inventory -> Error Source_changed
+      | Some (c : cursor) when not (Agent_core_sha256.equal c.scope scope) -> Error Invalid_cursor
+      | Some c when not (Agent_core_sha256.equal c.inventory inventory) -> Error Source_changed
       | Some c ->
         let* reached = cursor_reaches ~current_path c.active active in
         if not reached then Error Source_changed else

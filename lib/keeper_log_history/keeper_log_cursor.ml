@@ -1,15 +1,14 @@
 type stamp = { size : int; modified : float; changed : float }
 
 type t =
-  { scope : string
-  ; inventory : string
+  { scope : Agent_core_sha256.t
+  ; inventory : Agent_core_sha256.t
   ; active : stamp option
   ; generation : int option
   ; before : int
   }
 
-let hash json =
-  Agent_core_sha256.(digest_string (Yojson.Safe.to_string json) |> to_hex)
+let hash json = Agent_core_sha256.digest_string (Yojson.Safe.to_string json)
 
 let scope ~current_path ~trace_id ~turn_id ~limit =
   hash (`List [`String current_path; `String trace_id;
@@ -36,19 +35,21 @@ let still_current previous current =
 let make ~scope ~inventory ~active ~generation ~before = { scope; inventory; active; generation; before }
 
 let encode c =
-  let fields = `List [`String "runtime-trace/v1"; `String c.scope; `String c.inventory;
+  let digest value = `String (Agent_core_sha256.to_hex value) in
+  let fields = `List [`String "runtime-trace/v1"; digest c.scope; digest c.inventory;
                       (match c.active with None -> `Null | Some st -> stamp_json st);
                       (match c.generation with None -> `Null | Some n -> `Int n); `Int c.before] in
   Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet (Yojson.Safe.to_string fields)
 
 let decode encoded =
   let ( let* ) = Option.bind in
-  let digest s = String.length s = 64
-                 && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) s in
+  let digest hex = Result.to_option (Agent_core_sha256.of_hex hex) in
   let* raw = Result.to_option (Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet encoded) in
   match Yojson.Safe.from_string raw with
   | `List [`String "runtime-trace/v1"; `String scope; `String inventory; active; generation; `Int before]
-    when digest scope && digest inventory && before >= 0 ->
+    when before >= 0 ->
+    let* scope = digest scope in
+    let* inventory = digest inventory in
     let* active = match active with
       | `Null -> Some None
       | `List [`Int size; `Float modified; `Float changed]

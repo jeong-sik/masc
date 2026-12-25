@@ -27,7 +27,9 @@ val decision_of_string : string -> (decision, string) result
 
 type owner
 (** The verified workspace, endpoint profile, caller and client credential
-    of a request. The credential itself is never stored on the pending row. *)
+    of a request. [credential] is the id of the session, PAT or service
+    credential the gate admitted, not the bearer itself; the pending row keeps
+    only its digest. *)
 
 val owner :
   workspace:string -> profile:string -> agent_name:string -> credential:string -> owner

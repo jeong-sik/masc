@@ -3,34 +3,12 @@ type active =
   ; mutable invocation : Agent_core.Tool_contract.Invocation.t option
   }
 
-type delivery =
-  | Immediate
-  | Held_until_released
-
-type receipt =
-  { block_index : int
-  ; tool_call_id : string
-  ; execution_id : Ids.Execution_id.t
-  }
-
-type state =
-  | Holding of receipt list  (** newest first *)
-  | Delivering
-
 type t =
   { active : (string, active) Hashtbl.t
-  ; mutable state : state
-  ; notify : block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit
+  ; notify : Keeper_client_event.t -> unit
   }
 
-let create ~delivery ~notify =
-  { active = Hashtbl.create 8
-  ; state =
-      (match delivery with
-       | Immediate -> Delivering
-       | Held_until_released -> Holding [])
-  ; notify
-  }
+let create ~notify = { active = Hashtbl.create 8; notify }
 
 let start t ~call_id ~block_index =
   if Hashtbl.mem t.active call_id
@@ -41,16 +19,6 @@ let finish t ~call_id =
   if Hashtbl.mem t.active call_id
   then Hashtbl.remove t.active call_id
   else failwith "official-client dynamic tool ended outside its producer block"
-
-let deliver t { block_index; tool_call_id; execution_id } =
-  t.notify ~block_index ~tool_call_id ~execution_id
-
-let release t =
-  match t.state with
-  | Delivering -> ()
-  | Holding held ->
-    t.state <- Delivering;
-    List.iter (deliver t) (List.rev held)
 
 let bind t invocation =
   match
@@ -66,18 +34,15 @@ let bind t invocation =
 let committed t invocation =
   let tool_call_id = Agent_core.Tool_contract.Invocation.tool_use_id invocation in
   match Hashtbl.find_opt t.active tool_call_id with
-  | Some ({ block_index; invocation = Some recorded } : active) when recorded == invocation ->
+  | Some { block_index; invocation = Some recorded } when recorded == invocation ->
     (match Keeper_execution_join.peek ~invocation with
      | Some execution_id ->
-       let receipt =
-         { block_index
-         ; tool_call_id
-         ; execution_id = Ids.Execution_id.of_string execution_id
-         }
-       in
-       (match t.state with
-        | Delivering -> deliver t receipt
-        | Holding held -> t.state <- Holding (receipt :: held))
+       t.notify
+         (Keeper_client_event.Tool_result
+            { block_index
+            ; tool_call_id
+            ; execution_id = Ids.Execution_id.of_string execution_id
+            })
      | None -> ())
   | Some _ | None -> failwith "official-client receipt has no exact producer invocation"
 

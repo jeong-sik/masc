@@ -9,18 +9,9 @@
 
 type t
 
-type delivery =
-  | Immediate
-      (** Every block reaches the stream as soon as the producer opens it. *)
-  | Held_until_released
-      (** The producer holds blocks opened before its message starts.
-          Receipts committed before {!release} wait for it, so none names a
-          block the stream has not seen. *)
-
-val create :
-  delivery:delivery ->
-  notify:(block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit) ->
-  t
+val create : notify:(Keeper_client_event.t -> unit) -> t
+(** [notify] gets one {!Keeper_client_event.Tool_result} for each call, when
+    its log row commits. *)
 
 val start : t -> call_id:string -> block_index:int -> unit
 (** The producer opened [block_index] for [call_id]. A second open of a call
@@ -29,12 +20,6 @@ val start : t -> call_id:string -> block_index:int -> unit
 val finish : t -> call_id:string -> unit
 (** The producer closed the block of [call_id]. Raises when that call id has
     no open block. *)
-
-val release : t -> unit
-(** The held blocks reached the stream. Delivers the receipts that waited
-    for them, in commit order; later receipts are delivered at commit. A
-    second call does nothing. A turn that ends before its message starts
-    never streams its held blocks, and their receipts are never delivered. *)
 
 val hooks : t -> Agent_core.Hooks.hooks -> Agent_core.Hooks.hooks
 (** The pre-hook binds the invocation before execution. The post-hook reports

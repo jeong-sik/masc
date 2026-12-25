@@ -284,10 +284,9 @@ let reported_cache_usage_of_turn_usage (usage : Runtime_claude_turn.turn_usage)
   }
 ;;
 
-(* Always installed so usage-window and turn usage reports are recorded. A
-   turn nobody streams, traces or observes gets only those; its other events
-   are ignored as before. *)
-let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_native_task_observation ?on_native_tool_progress ?on_native_tool_completion ?receipts ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
+(* [client_events] pairs the listener with the binding that ties a child or a
+   task to the input behind it. *)
+let claude_stream_callback ?client_events ?receipts ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
     ~on_usage_report ~position ~on_compacted on_event =
   (* The result frame's uuid is the response identity the completion hook
      also writes for a Claude Code turn; the session is the conversation. *)
@@ -310,189 +309,189 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
            })
       on_usage_report
   in
-  (* No observer of any kind: a stub that only feeds the usage windows.
-     Eight optional callbacks are not a closed set to pattern-match over —
-     structural [None] comparison says the same thing in one condition. *)
-  if on_event = None
-     && raw_trace_run = None
-     && receipts = None
-     && on_native_tool_completion = None
-     && on_native_tool_progress = None
-     && on_native_task_observation = None
-     && on_child_content_observation = None
-     && on_provider_retry = None
-  then
-    Some
-      (function
-        | Runtime_claude_stream_event.Usage_windows_reported report ->
-          record_usage_windows ~quota_scope report
-        | Runtime_claude_stream_event.Conversation_compacted -> on_compacted ()
-        | Runtime_claude_stream_event.Provider_retry_observed _ -> ()
-        | Runtime_claude_stream_event.Usage_reported { session_id; turn_id; model; usage } ->
-          report_usage ~session_id ~turn_id ~model usage
-        | Turn_started _ | Text_delta _ | Thinking_delta _ | Child_content_observed _ | Content_block_stopped _ | Dynamic_tool_started _ | Dynamic_tool_finished _
-        | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Native_task_observed _ | Turn_finished _ -> ())
-  else
-    let emit event = Option.iter (fun callback -> callback event) on_event in
-    let next_tool_index = ref 1 in
-    let content_indexes = Hashtbl.create 8 in
-    let closed_content = Hashtbl.create 8 in
-    let first_text = ref true in
-    let last_text_index = ref None in
-    let fresh_text_index () =
-      if !first_text then (first_text := false; 0)
-      else let index = !next_tool_index in incr next_tool_index; index
-    in
-    let content_index block channel =
-      match Hashtbl.find_opt content_indexes (block, channel) with
-      | Some index -> index
-      | None ->
-          let index = match channel with
-            | Runtime_claude_stream_event.Text_content -> fresh_text_index ()
-            | Thinking_content ->
-                let index = !next_tool_index in incr next_tool_index; index in
-          Hashtbl.add content_indexes (block, channel) index;
-          index
-    in
-    let stop_content index =
-      if not (Hashtbl.mem closed_content index) then begin
-        Hashtbl.add closed_content index ();
-        emit (Agent_core.Types.ContentBlockStop {index})
-      end
-    in
-    let tool_indexes = Hashtbl.create 8 in
-    let native_tool_indexes = Hashtbl.create 8 in
-    (* Each [message.id] is one model response; the text blocks it carries are
-       one assistant message, and the next response's text is the next. *)
-    let text_stream = Keeper_official_client_text_stream.create ~equal:String.equal () in
-    let emit_text ~index text =
+  let emit event = Option.iter (fun callback -> callback event) on_event in
+  let tell event = Option.iter (fun (_, report) -> report event) client_events in
+  let next_tool_index = ref 1 in
+  let content_indexes = Hashtbl.create 8 in
+  let closed_content = Hashtbl.create 8 in
+  let first_text = ref true in
+  let last_text_index = ref None in
+  let fresh_text_index () =
+    if !first_text then (first_text := false; 0)
+    else let index = !next_tool_index in incr next_tool_index; index
+  in
+  let content_index block channel =
+    match Hashtbl.find_opt content_indexes (block, channel) with
+    | Some index -> index
+    | None ->
+        let index = match channel with
+          | Runtime_claude_stream_event.Text_content -> fresh_text_index ()
+          | Thinking_content ->
+              let index = !next_tool_index in incr next_tool_index; index in
+        Hashtbl.add content_indexes (block, channel) index;
+        index
+  in
+  let stop_content index =
+    if not (Hashtbl.mem closed_content index) then begin
+      Hashtbl.add closed_content index ();
+      emit (Agent_core.Types.ContentBlockStop {index})
+    end
+  in
+  let tool_indexes = Hashtbl.create 8 in
+  let native_tool_indexes = Hashtbl.create 8 in
+  (* Each [message.id] is one model response; the text blocks it carries are
+     one assistant message, and the next response's text is the next. *)
+  let text_stream = Keeper_official_client_text_stream.create ~equal:String.equal () in
+  let emit_text ~index text =
+    emit (Agent_core.Types.ContentBlockDelta
+      { index; delta = Agent_core.Types.TextDelta text })
+  in
+  function
+    | Runtime_claude_stream_event.Turn_started { turn_id; model } ->
+      emit (Agent_core.Types.MessageStart { id = turn_id; model; usage = None })
+    | Runtime_claude_stream_event.Text_delta { message_id; block; text } ->
+      let index = content_index block Runtime_claude_stream_event.Text_content in
+      last_text_index := Some index;
+      emit_text ~index
+        (Keeper_official_client_text_stream.forward text_stream ~message:message_id text)
+    | Runtime_claude_stream_event.Thinking_delta { block; text; _ } ->
+      let index = content_index block Runtime_claude_stream_event.Thinking_content in
       emit (Agent_core.Types.ContentBlockDelta
-        { index; delta = Agent_core.Types.TextDelta text })
-    in
-    Some
-      (function
-        | Runtime_claude_stream_event.Turn_started { turn_id; model } ->
-          emit (Agent_core.Types.MessageStart { id = turn_id; model; usage = None })
-        | Runtime_claude_stream_event.Text_delta { message_id; block; text } ->
-          let index = content_index block Runtime_claude_stream_event.Text_content in
-          last_text_index := Some index;
-          emit_text ~index
-            (Keeper_official_client_text_stream.forward text_stream ~message:message_id text)
-        | Runtime_claude_stream_event.Thinking_delta { block; text; _ } ->
-          let index = content_index block Runtime_claude_stream_event.Thinking_content in
-          emit (Agent_core.Types.ContentBlockDelta
-            { index; delta = Agent_core.Types.ThinkingDelta text })
-        | Runtime_claude_stream_event.Child_content_observed content ->
-          (* Child content never enters root SSE, content indexes or usage. *)
-          Option.iter (fun observe -> observe content) on_child_content_observation
-        | Runtime_claude_stream_event.Content_block_stopped {block; channel} ->
-          Option.iter stop_content (Hashtbl.find_opt content_indexes (block, channel))
-        | Runtime_claude_stream_event.Dynamic_tool_started
-            { call_id; tool_name; arguments } ->
-          Keeper_official_client_text_stream.tool_row text_stream;
-          let index = !next_tool_index in
-          incr next_tool_index;
-          Option.iter
-            (fun receipts ->
-               Keeper_official_client_tool_receipts.start receipts ~call_id ~block_index:index)
-            receipts;
-          Hashtbl.replace tool_indexes call_id index;
-          emit
-            (Agent_core.Types.ContentBlockStart
-               { index
-               ; content_type = "tool_use"
-               ; tool_id = Some call_id
-               ; tool_name = Some tool_name
-               });
-          emit
-            (Agent_core.Types.ContentBlockDelta
-               { index
-               ; delta =
-                   Agent_core.Types.InputJsonSnapshot
-                     (Yojson.Safe.to_string arguments)
-               })
-        | Runtime_claude_stream_event.Dynamic_tool_finished { call_id } ->
-          Option.iter
-            (fun receipts -> Keeper_official_client_tool_receipts.finish receipts ~call_id)
-            receipts;
-          Option.iter
-            (fun index ->
-               Hashtbl.remove tool_indexes call_id;
-               emit (Agent_core.Types.ContentBlockStop { index }))
-            (Hashtbl.find_opt tool_indexes call_id)
-        | Runtime_claude_stream_event.Native_tool_started observation ->
-          Host.record_raw_native_tool
-            ~keeper_name
-            ~raw_trace_run
-            ~phase:`Started
-            observation;
-          (* A MASC tool call already has its tool_use block from
-             [Dynamic_tool_started]. Its [mcp__masc__*] step registers no
-             index, so its progress and end below find no block (#39360). *)
-          if Runtime_native_tools.opens_native_block observation then begin
-            let index =
-              match Option.bind observation.identity (Hashtbl.find_opt native_tool_indexes) with
-              | Some index -> index
-              | None ->
-                  let index = !next_tool_index in
-                  incr next_tool_index;
-                  Option.iter
-                    (fun identity -> Hashtbl.add native_tool_indexes identity index)
-                    observation.identity;
-                  index
-            in
-            emit
-              (Agent_core.Types.ContentBlockStart
-                 { index
-                 ; content_type = Runtime_native_tools.stream_content_type
-                 ; tool_id = Runtime_native_tools.call_id observation
-                 ; tool_name = observation.tool_name
-                 })
-          end
-        | Runtime_claude_stream_event.Native_task_observed observation ->
-          Option.iter (fun observe -> observe observation) on_native_task_observation
-        | Runtime_claude_stream_event.Native_tool_progress {identity; progress} ->
-          Option.iter (fun index ->
-            Option.iter (fun observe -> observe ~block_index:index
-              ~tool_call_id:(match identity with Runtime_native_tools.Call_id id -> Some id
-                | Provider_step _ -> None) progress) on_native_tool_progress)
-            (Hashtbl.find_opt native_tool_indexes identity)
-        | Runtime_claude_stream_event.Native_tool_finished {observation; completion} ->
-          Host.record_raw_native_tool
-            ~keeper_name
-            ~raw_trace_run
-            ~phase:`Finished
-            observation;
-          Option.iter
-            (fun identity ->
-               Option.iter
-                 (fun index ->
-                    Option.iter (fun finish -> finish ~block_index:index
-                      ~tool_call_id:(Runtime_native_tools.call_id observation) completion)
-                      on_native_tool_completion;
-                    Hashtbl.remove native_tool_indexes identity;
-                    emit (Agent_core.Types.ContentBlockStop { index }))
-                 (Hashtbl.find_opt native_tool_indexes identity))
-            observation.identity
-        | Runtime_claude_stream_event.Usage_windows_reported report ->
-          record_usage_windows ~quota_scope report
-        | Runtime_claude_stream_event.Conversation_compacted -> on_compacted ()
-        | Runtime_claude_stream_event.Provider_retry_observed retry ->
-          Option.iter (fun observe -> observe retry) on_provider_retry
-        | Runtime_claude_stream_event.Usage_reported { session_id; turn_id; model; usage } ->
-          report_usage ~session_id ~turn_id ~model usage
-        | Runtime_claude_stream_event.Turn_finished { text } ->
-          Option.iter (fun remainder ->
-            let index = match !last_text_index with
-              | Some index when not (Hashtbl.mem closed_content index) -> index
-              | Some _ | None -> fresh_text_index () in
-            emit_text ~index remainder;
-            stop_content index)
-            (Keeper_official_client_text_stream.remainder text_stream ~final_text:text);
-          emit
-            (Agent_core.Types.MessageDelta
-               { stop_reason = Some Agent_core.Types.EndTurn; usage = None });
-          emit Agent_core.Types.MessageStop)
+        { index; delta = Agent_core.Types.ThinkingDelta text })
+    | Runtime_claude_stream_event.Child_content_observed content ->
+      (* Child content never enters root SSE, content indexes or usage. *)
+      Option.iter
+        (fun (binding, report) ->
+           report
+             (Keeper_client_event.Child_content
+                (Keeper_claude_task_binding.observe_child binding content)))
+        client_events
+    | Runtime_claude_stream_event.Content_block_stopped {block; channel} ->
+      Option.iter stop_content (Hashtbl.find_opt content_indexes (block, channel))
+    | Runtime_claude_stream_event.Dynamic_tool_started
+        { call_id; tool_name; arguments } ->
+      Keeper_official_client_text_stream.tool_row text_stream;
+      let index = !next_tool_index in
+      incr next_tool_index;
+      Option.iter
+        (fun receipts ->
+           Keeper_official_client_tool_receipts.start receipts ~call_id ~block_index:index)
+        receipts;
+      Hashtbl.replace tool_indexes call_id index;
+      emit
+        (Agent_core.Types.ContentBlockStart
+           { index
+           ; content_type = "tool_use"
+           ; tool_id = Some call_id
+           ; tool_name = Some tool_name
+           });
+      emit
+        (Agent_core.Types.ContentBlockDelta
+           { index
+           ; delta =
+               Agent_core.Types.InputJsonSnapshot
+                 (Yojson.Safe.to_string arguments)
+           })
+    | Runtime_claude_stream_event.Dynamic_tool_finished { call_id } ->
+      Option.iter
+        (fun receipts -> Keeper_official_client_tool_receipts.finish receipts ~call_id)
+        receipts;
+      Option.iter
+        (fun index ->
+           Hashtbl.remove tool_indexes call_id;
+           emit (Agent_core.Types.ContentBlockStop { index }))
+        (Hashtbl.find_opt tool_indexes call_id)
+    | Runtime_claude_stream_event.Native_tool_started observation ->
+      Host.record_raw_native_tool
+        ~keeper_name
+        ~raw_trace_run
+        ~phase:`Started
+        observation;
+      (* A MASC tool call already has its tool_use block from
+         [Dynamic_tool_started]. Its [mcp__masc__*] step registers no
+         index, so its progress and end below find no block (#39360). *)
+      if Runtime_native_tools.opens_native_block observation then begin
+        let index =
+          match Option.bind observation.identity (Hashtbl.find_opt native_tool_indexes) with
+          | Some index -> index
+          | None ->
+              let index = !next_tool_index in
+              incr next_tool_index;
+              Option.iter
+                (fun identity -> Hashtbl.add native_tool_indexes identity index)
+                observation.identity;
+              index
+        in
+        emit
+          (Agent_core.Types.ContentBlockStart
+             { index
+             ; content_type = Runtime_native_tools.stream_content_type
+             ; tool_id = Runtime_native_tools.call_id observation
+             ; tool_name = observation.tool_name
+             })
+      end
+    | Runtime_claude_stream_event.Native_task_observed observation ->
+      Option.iter
+        (fun (binding, report) ->
+           match Keeper_claude_task_binding.bind_task binding observation with
+           | Ok bound -> report (Keeper_client_event.Native_task bound)
+           | Error reason ->
+             Log.Runtime_agent.debug
+               "Claude native task input binding unavailable: %s"
+               (Keeper_claude_task_binding.rejection_to_string reason))
+        client_events
+    | Runtime_claude_stream_event.Native_tool_progress {identity; progress} ->
+      Option.iter
+        (fun block_index ->
+           tell
+             (Keeper_client_event.Native_tool_progress
+                { block_index
+                ; tool_call_id =
+                    (match identity with
+                     | Runtime_native_tools.Call_id id -> Some id
+                     | Provider_step _ -> None)
+                ; progress
+                }))
+        (Hashtbl.find_opt native_tool_indexes identity)
+    | Runtime_claude_stream_event.Native_tool_finished {observation; completion} ->
+      Host.record_raw_native_tool
+        ~keeper_name
+        ~raw_trace_run
+        ~phase:`Finished
+        observation;
+      Option.iter
+        (fun identity ->
+           Option.iter
+             (fun index ->
+                tell
+                  (Keeper_client_event.Native_tool_completion
+                     { block_index = index
+                     ; tool_call_id = Runtime_native_tools.call_id observation
+                     ; completion
+                     });
+                Hashtbl.remove native_tool_indexes identity;
+                emit (Agent_core.Types.ContentBlockStop { index }))
+             (Hashtbl.find_opt native_tool_indexes identity))
+        observation.identity
+    | Runtime_claude_stream_event.Usage_windows_reported report ->
+      record_usage_windows ~quota_scope report
+    | Runtime_claude_stream_event.Conversation_compacted -> on_compacted ()
+    | Runtime_claude_stream_event.Provider_retry_observed retry ->
+      tell (Keeper_client_event.Provider_retry retry)
+    | Runtime_claude_stream_event.Usage_reported { session_id; turn_id; model; usage } ->
+      report_usage ~session_id ~turn_id ~model usage
+    | Runtime_claude_stream_event.Turn_finished { text } ->
+      Option.iter (fun remainder ->
+        let index = match !last_text_index with
+          | Some index when not (Hashtbl.mem closed_content index) -> index
+          | Some _ | None -> fresh_text_index () in
+        emit_text ~index remainder;
+        stop_content index)
+        (Keeper_official_client_text_stream.remainder text_stream ~final_text:text);
+      emit
+        (Agent_core.Types.MessageDelta
+           { stop_reason = Some Agent_core.Types.EndTurn; usage = None });
+      emit Agent_core.Types.MessageStop
 ;;
 
 (* [Runtime_claude_code] has already told a spent window from a throttle.
@@ -1051,8 +1050,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
     ~on_transmitted_model_input ~hooks ~context_injector
     ~context ~terminal_effect_state ~event_bus ~raw_trace ~on_event ~effect_cell
-    ~on_official_client_tool_boundary ~on_native_tool_progress ~on_native_tool_completion ~on_native_task_observation ~on_child_content_observation
-    ~on_provider_retry ~on_usage_report ~on_tool_execution ~on_failed_execution
+    ~on_official_client_tool_boundary ~on_client_event ~on_usage_report ~on_failed_execution
     ~(account : Runtime_claude_account.authorized_account) ~(config : Runtime_execution.claude_code) =
   on_results_ready None;
   match Eio_context.get_env_opt (), Eio_context.get_clock_opt () with
@@ -1078,12 +1076,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       | None -> Agent_core.Hooks.empty
     in
     let receipts =
-      Option.map
-        (fun notify ->
-           Keeper_official_client_tool_receipts.create
-             ~delivery:Keeper_official_client_tool_receipts.Immediate
-             ~notify)
-        on_tool_execution
+      Option.map (fun notify -> Keeper_official_client_tool_receipts.create ~notify) on_client_event
     in
     let hooks =
       match receipts with
@@ -1634,9 +1627,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Claim.run claim (fun () ->
         (* This scope owns one actual CLI invocation, not the routed candidate or
            its capacity retries. Input observations precede native registration. *)
-        let task_binding = match on_native_task_observation, on_child_content_observation with
-          | None, None -> None
-          | Some _, _ | _, Some _ -> Some (Keeper_claude_task_binding.create ()) in
+        let client_events =
+          Option.map (fun report -> Keeper_claude_task_binding.create (), report) on_client_event
+        in
         let built_ins =
           Runtime_native_tools.claude_code_built_ins
             ~mcp_resources:(process_config.mcp_servers <> [])
@@ -1662,25 +1655,11 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              input_write_started := true
            | Runtime_claude_input_attribution.Prepared -> ());
           Option.iter
-            (fun binding -> Keeper_claude_task_binding.observe_input binding observation)
-            task_binding
+            (fun (binding, _) -> Keeper_claude_task_binding.observe_input binding observation)
+            client_events
         in
-        let on_bound_task = match task_binding, on_native_task_observation with
-          | Some binding, Some observe -> Some (fun observation ->
-              match Keeper_claude_task_binding.bind_task binding observation with
-              | Ok bound -> observe bound
-              | Error reason -> Log.Runtime_agent.debug
-                  "Claude native task input binding unavailable: %s"
-                  (Keeper_claude_task_binding.rejection_to_string reason))
-          | None, _ | _, None -> None in
-        let on_bound_child = match task_binding, on_child_content_observation with
-          | Some binding, Some observe -> Some (fun content ->
-              observe (Keeper_claude_task_binding.observe_child binding content))
-          | None, _ | _, None -> None in
-        let on_stream_event =
-          claude_stream_callback ?receipts ?on_native_tool_progress ?on_native_tool_completion ?on_provider_retry
-            ?on_native_task_observation:on_bound_task
-            ?on_child_content_observation:on_bound_child
+        let observe_stream =
+          claude_stream_callback ?client_events ?receipts
             ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
             ~on_usage_report
             ~position:
@@ -1695,7 +1674,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           Some
             (fun event ->
               observe_stream_effect ~built_ins ~effect_cell event;
-              Option.iter (fun forward -> forward event) on_stream_event)
+              observe_stream event)
         in
         let prompt_sent_at = ref None in
         let terminal_received_at = ref None in
@@ -1941,9 +1920,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     ~turn_start
     ~history_front
     ?on_official_client_tool_boundary
-    ?on_native_tool_progress ?on_provider_retry ?on_native_tool_completion ?on_child_content_observation ?on_native_task_observation
+    ?on_client_event
     ?on_usage_report
-    ?on_tool_execution
     ~event_bus ~raw_trace ~on_event ~effect_cell ~(account : Runtime_claude_account.authorized_account)
     ~(config : Runtime_execution.claude_code) () =
   let first_message = Keeper_turn_history.front_first_message history_front in
@@ -2118,10 +2096,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
             ~raw_trace
             ~on_event
             ~effect_cell
-        ~on_official_client_tool_boundary ~on_native_tool_progress ~on_native_tool_completion ~on_native_task_observation ~on_child_content_observation
+        ~on_official_client_tool_boundary ~on_client_event
             ~on_usage_report
-            ~on_provider_retry
-            ~on_tool_execution
             ~account
             ~config)
         ())

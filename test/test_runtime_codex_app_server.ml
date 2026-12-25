@@ -5456,7 +5456,7 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
     ?runtime_manifest_context ?official_client_composed_context
     ?on_memory_capacity_refusal
     ?(initial_messages = []) ?base_path ?raw_trace_path ?session_id
-    ?on_native_tool_progress ?on_native_tool_completion ?on_event ?on_request_attribution ?(keeper_name = "codex-fixture")
+    ?on_client_event ?on_event ?on_request_attribution ?(keeper_name = "codex-fixture")
     ?(system_prompt = "pre-dispatch fixture system prompt")
     ?(goal = "Reply with exactly MASC_SUBSCRIPTION_OK and do not use tools.") ~cli_path
     ~model ?accept () =
@@ -5526,7 +5526,7 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
                       ?context_injector
                       ?context
                       ~raw_trace
-                      ?on_native_tool_progress ?on_native_tool_completion ?on_event
+                      ?on_client_event ?on_event
                       ?on_request_attribution
                       ~sw
                       ~net:(Eio.Stdenv.net env)
@@ -6559,7 +6559,7 @@ let test_native_completion_reaches_tui () =
       (fun cli_path ->
         match run_keeper_turn ~cli_path ~model:"gpt-fixture"
           ~on_event:(Native_tool_outcome_fixture.on_event fixture)
-          ~on_native_tool_completion:(Native_tool_outcome_fixture.on_completion fixture) () with
+          ~on_client_event:(fun ~attempt:_ -> Native_tool_outcome_fixture.on_client_event fixture) () with
         | Error error -> fail (Agent_core.Error.to_string error)
         | Ok _ -> Native_tool_outcome_fixture.check fixture ~expected:[completion]))
     [Some "completed", None, Completion_reported;
@@ -6591,7 +6591,7 @@ let test_unclassified_native_item_keeps_its_reported_status () =
         (fun cli_path ->
           match run_keeper_turn ~cli_path ~model:"gpt-fixture"
             ~on_event:(Native_tool_outcome_fixture.on_event fixture)
-            ~on_native_tool_completion:(Native_tool_outcome_fixture.on_completion fixture) () with
+            ~on_client_event:(fun ~attempt:_ -> Native_tool_outcome_fixture.on_client_event fixture) () with
           | Error error -> fail (Agent_core.Error.to_string error)
           | Ok _ ->
             Native_tool_outcome_fixture.check fixture ~expected:[{outcome; exit_code = None}]))
@@ -6647,7 +6647,7 @@ let test_content_completion_activity_reaches_tui () =
     commentary_delta;commentary_completed;native_command_started;native_command_completed;
     item_completed;turn_completed]
     (fun cli_path -> match run_keeper_turn ~cli_path ~model:"gpt-fixture"
-      ~on_event ~on_native_tool_completion:(F.on_completion fixture) () with
+      ~on_event ~on_client_event:(fun ~attempt:_ -> F.on_client_event fixture) () with
       | Error error -> fail (Agent_core.Error.to_string error)
       | Ok _ ->
           List.iter raise (List.rev !failures);
@@ -6676,17 +6676,19 @@ let test_native_progress_reaches_tui () =
       ~method_:"item/mcpToolCall/progress" ~item_id:id ~field:"message" (`String message) in
     let snapshots = ref 0 in
     let callback_failures = ref [] in
-    let on_progress ~block_index ~tool_call_id progress =
-      F.on_progress fixture ~block_index ~tool_call_id progress;
-      match progress with
-      | Runtime_native_tools.Message_reported {message=received} when received=message ->
+    let on_client_event ~attempt:_ event =
+      F.on_client_event fixture event;
+      match event with
+      | Masc.Keeper_client_event.Native_tool_progress
+          {progress=Message_reported {message=received}; _} when received=message ->
           incr snapshots;
           (try F.check_progress fixture ~running:true ~expected_text:"MASC_"
              ~expected:["native-command-1",Some 9,None; "native-mcp-1",None,Some safe_message]
            with
            | Eio.Cancel.Cancelled _ as exn -> raise exn
            | exn -> callback_failures := exn :: !callback_failures)
-      | Output_observed _ | Message_reported _ | Heartbeat_reported _ | Retry_observed _ -> () in
+      | Native_tool_progress _ | Native_tool_completion _ | Provider_retry _
+      | Child_content _ | Native_task _ | Tool_result _ -> () in
     with_fixture
       [init_result; account_chatgpt; thread_result; turn_result;
        output "before-start"; mcp "before-start";
@@ -6701,8 +6703,7 @@ let test_native_progress_reaches_tui () =
        native_mcp_call_completed; mcp "after-end";
        item_completed; turn_completed]
       (fun cli_path -> match run_keeper_turn ~base_path ~cli_path ~model:"gpt-fixture"
-        ~on_event:(F.on_event fixture) ~on_native_tool_progress:on_progress
-        ~on_native_tool_completion:(F.on_completion fixture) () with
+        ~on_event:(F.on_event fixture) ~on_client_event () with
         | Error error -> fail (Agent_core.Error.to_string error)
         | Ok _ ->
             (* Runtime callbacks isolate observer failures; do not let a failed

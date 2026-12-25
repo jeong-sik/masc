@@ -1788,13 +1788,16 @@ let test_autonomous_turn_journal_is_live_and_replayable () =
       Stream.on_tool_stream_observation stream
         (Masc.Keeper_hooks_agent_core.Runtime_attempt_started
            {runtime_id="codex:late"; lane_attempt_index=2; checkpoint_owner=Runtime_execution.Official_client});
+      let late_report event = Masc.Keeper_hooks_agent_core.Client_reported
+        {attempt={Runtime_native_tasks.routing_run_id="late-run"; runtime_id="codex:late"; lane_attempt_index=2};
+         event} in
       Stream.on_tool_stream_observation stream
-        (Masc.Keeper_hooks_agent_core.Native_tool_progress
+        (late_report (Native_tool_progress
            {block_index=2; tool_call_id=Some "late-call";
-            progress=Runtime_native_tools.Heartbeat_reported {elapsed_seconds=30}});
+            progress=Runtime_native_tools.Heartbeat_reported {elapsed_seconds=30}}));
       Stream.on_tool_stream_observation stream
-        (Masc.Keeper_hooks_agent_core.Native_tool_completion
-           {block_index=2; tool_call_id=Some "late-call"; completion=Runtime_native_tools.end_observed});
+        (late_report (Native_tool_completion
+           {block_index=2; tool_call_id=Some "late-call"; completion=Runtime_native_tools.end_observed}));
       let execution_id = Ids.Execution_id.of_string "late-execution" in
       Stream.on_tool_result_ready stream ~tool_call_id:"late-call" ~turn:9 ~planned_index:0 ~execution_id ~is_error:None;
       let delivery_key = match Keeper_chat_delivery_identity.Request_id.of_string "late-approval" with

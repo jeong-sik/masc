@@ -451,7 +451,7 @@ let fixture_trace_with_no_completed_turn = "fixture-trace-no-completed-turn"
 let run_keeper_turn ?(tools = []) ?(initial_messages = []) ?event_bus
     ?(reasoning_effort = None) ?hooks
     ?required_native_posture
-    ?event_capture ?on_child_content_observation ?on_native_task_observation ?on_native_tool_progress ?on_native_tool_completion ?on_event ?agent_core_checkpoint ?runtime_manifest_context
+    ?event_capture ?on_client_event ?on_event ?agent_core_checkpoint ?runtime_manifest_context
     ?runtime_manifest_append ?raw_trace
     ?on_official_client_usage_report ?on_runtime_attempt ?on_runtime_observation
     ?on_refused_model_input
@@ -513,7 +513,7 @@ let run_keeper_turn ?(tools = []) ?(initial_messages = []) ?event_bus
                            ~initial_messages
                            ?context
                            ?event_bus
-                           ?on_child_content_observation ?on_native_task_observation ?on_native_tool_progress ?on_native_tool_completion ?on_event
+                           ?on_client_event ?on_event
                            ?agent_core_checkpoint
                            ?runtime_manifest_context
                            ?runtime_manifest_append
@@ -1512,7 +1512,7 @@ let test_keeper_masc_call_opens_no_native_block () =
                ~on_event:(fun event ->
                  events := event :: !events;
                  Native_tool_outcome_fixture.on_event chat event)
-               ~on_native_tool_completion:(Native_tool_outcome_fixture.on_completion chat)
+               ~on_client_event:(fun ~attempt:_ -> Native_tool_outcome_fixture.on_client_event chat)
                ()
            with
            | Error error -> fail (Agent_core.Error.to_string error)
@@ -1785,7 +1785,7 @@ let test_native_completion_reaches_tui () =
         (fun cli_path ->
           match run_keeper_turn ~base_path ~cli_path ~goal:"OBSERVE_NATIVE"
             ~on_event:(Native_tool_outcome_fixture.on_event fixture)
-            ~on_native_tool_completion:(Native_tool_outcome_fixture.on_completion fixture) () with
+            ~on_client_event:(fun ~attempt:_ -> Native_tool_outcome_fixture.on_client_event fixture) () with
           | Error error -> fail (Agent_core.Error.to_string error)
           | Ok _ -> Native_tool_outcome_fixture.check fixture
               ~expected:[{Runtime_native_tools.outcome=Result_received {is_error}; exit_code=None}])))
@@ -1836,19 +1836,18 @@ let test_root_heartbeat_reaches_scoped_journal_and_tui ?(retry = false) () =
         | Agent_core.Types.MessageStop -> Stream.finish (stream ())
             (Stream.Completed {reply="Answer";turn_outcome=Keeper_turn_outcome.Visible_reply})
         | _ -> () in
-      let on_progress ~block_index ~tool_call_id progress =
-        incr reports;
-        F.on_progress direct ~block_index ~tool_call_id progress;
+      let on_client_event ~attempt event =
+        F.on_client_event direct event;
         Stream.on_tool_stream_observation (stream ())
-          (Keeper_hooks_agent_core.Native_tool_progress {block_index;tool_call_id;progress});
-        verify (fun () ->
-          List.iter (fun events -> check (list string)
-            "actual heartbeat never flushes a retained model secret prefix" [] (fragments events))
-            [F.events direct; List.map (fun (line:J.journaled_event) -> line.event) (read_journal ())]) in
-      let on_completion ~block_index ~tool_call_id completion =
-        F.on_completion direct ~block_index ~tool_call_id completion;
-        Stream.on_tool_stream_observation (stream ())
-          (Keeper_hooks_agent_core.Native_tool_completion {block_index;tool_call_id;completion}) in
+          (Keeper_hooks_agent_core.Client_reported {attempt;event});
+        match event with
+        | Keeper_client_event.Native_tool_progress _ ->
+            incr reports;
+            verify (fun () ->
+              List.iter (fun events -> check (list string)
+                "actual heartbeat never flushes a retained model secret prefix" [] (fragments events))
+                [F.events direct; List.map (fun (line:J.journaled_event) -> line.event) (read_journal ())])
+        | Provider_retry _ | Child_content _ | Native_task _ | Native_tool_completion _ | Tool_result _ -> () in
       let frame event = Yojson.Safe.to_string (`Assoc ["type",`String "stream_event";
         "session_id",`String "__SESSION__";"parent_tool_use_id",`Null;"event",event]) in
       let kind = if thinking then "thinking" else "text" in
@@ -1885,7 +1884,7 @@ let test_root_heartbeat_reaches_scoped_journal_and_tui ?(retry = false) () =
         (fun cli_path ->
          let run () = run_keeper_turn ~base_path ~cli_path ~goal:"HEARTBEAT"
            ?required_native_posture:(if retry then Some Runtime_native_tools.Native_full else None)
-           ~on_event ~on_native_tool_progress:on_progress ~on_native_tool_completion:on_completion () in
+           ~on_event ~on_client_event () in
          let result =
            if not retry then run ()
            else
@@ -4115,7 +4114,7 @@ let run_direct_attempt
       ?admission_timeout_s
       ?goal_blocks
       ?on_memory_capacity_refusal
-      ?required_native_posture ?on_native_task_observation ?on_child_content_observation ?on_event
+      ?required_native_posture ?on_client_event ?on_event
       ?hooks
       ?terminal_effect_state
       ?composed_context
@@ -4168,7 +4167,7 @@ let run_direct_attempt
                     ?composed_context
                     ?argument_source ?librarian_front
                     ?on_memory_capacity_refusal
-                    ?required_native_posture ?on_native_task_observation ?on_child_content_observation
+                    ?required_native_posture ?on_client_event
                     ~turn_start ~history_front:Keeper_turn_history.starts_whole
                     ~accepts_image_input:(Runtime_agent.runtime_accepts_image_input
                       ~runtime)
@@ -4284,7 +4283,7 @@ let test_task_callback_keeps_closed_native_owner_and_model_content () =
       let projection = F.create ~redaction () in
       let events = ref [] and snapshots = ref [] in
       let on_event event = events := event :: !events; F.on_event projection event in
-      let on_native_task_observation (bound : Keeper_claude_task_binding.bound) =
+      let on_task (bound : Keeper_claude_task_binding.bound) =
         let observation = bound.observation in
         check string "input session is the native owner's actual session"
           observation.owner.invocation.session_id bound.ticket.session_id;
@@ -4334,7 +4333,11 @@ let test_task_callback_keeps_closed_native_owner_and_model_content () =
                    ~keeper_name Keeper_tool_approval_mode.Yolo);
               run_direct_attempt ~base_path ~cli_path ~goal:"TASK_METADATA" ~tools:[]
                 ~required_native_posture:Runtime_native_tools.Native_full
-                ~on_event ~on_native_task_observation ()) in
+                ~on_event
+                ~on_client_event:(function
+                  | Keeper_client_event.Native_task bound -> on_task bound
+                  | Provider_retry _ | Child_content _ | Native_tool_progress _
+                  | Native_tool_completion _ | Tool_result _ -> ()) ()) in
           (match attempt.result with
            | Error error -> fail (Agent_core.Error.to_string error)
            | Ok _ -> ());
@@ -4430,10 +4433,11 @@ let test_child_callback_binds_original_input_without_root_events () =
       let projection=F.create ~redaction () in
       let events=ref [] and children=ref [] and tasks=ref [] in
       let on_event event=events:=event :: !events; F.on_event projection event in
-      let on_child_content_observation observation=
-        children:=(observation,List.rev !events,F.events projection) :: !children in
-      let on_native_task_observation=if task_subscribed then
-        Some (fun bound -> tasks:=bound :: !tasks) else None in
+      let on_client_event = function
+        | Keeper_client_event.Child_content observation ->
+            children:=(observation,List.rev !events,F.events projection) :: !children
+        | Native_task bound -> tasks:=bound :: !tasks
+        | Provider_retry _ | Native_tool_progress _ | Native_tool_completion _ | Tool_result _ -> () in
       let frame event=Yojson.Safe.to_string (`Assoc ["type",`String "stream_event";
         "session_id",`String "__SESSION__";"parent_tool_use_id",`Null;"event",event]) in
       let delta text=frame (`Assoc ["type",`String "content_block_delta";"index",`Int 0;
@@ -4462,7 +4466,7 @@ let test_child_callback_binds_original_input_without_root_events () =
           let attempt=with_fixture_yolo ~base_path ~keeper_name (fun () ->
             run_direct_attempt ~base_path ~cli_path ~goal:"CHILD_INPUT" ~tools:[]
               ~required_native_posture:Runtime_native_tools.Native_full
-              ?on_native_task_observation ~on_child_content_observation
+              ~on_client_event
               ?on_event:(if task_subscribed then Some on_event else None) ()) in
           (match attempt.result with Error error -> fail (Agent_core.Error.to_string error) | Ok _ -> ());
           let observations=List.rev !children in
@@ -4544,8 +4548,11 @@ let test_child_and_task_callbacks_share_failed_original_evidence () =
           let attempt=with_fixture_yolo ~base_path ~keeper_name:"claude-pre-dispatch" (fun () ->
             run_direct_attempt ~base_path ~cli_path ~goal:"CHILD_FAILURE" ~tools:[]
               ~required_native_posture:Runtime_native_tools.Native_full
-              ~on_child_content_observation:(fun observation -> children:=observation :: !children)
-              ~on_native_task_observation:(fun bound -> tasks:=bound :: !tasks) ()) in
+              ~on_client_event:(function
+                | Keeper_client_event.Child_content observation -> children:=observation :: !children
+                | Native_task bound -> tasks:=bound :: !tasks
+                | Provider_retry _ | Native_tool_progress _ | Native_tool_completion _
+                | Tool_result _ -> ()) ()) in
           (match attempt.result with Error error -> fail (Agent_core.Error.to_string error) | Ok _ -> ());
           let rejected=List.filter_map (function
             | Binding.Child_rejected {content;reason} -> Some (content,reason)
@@ -4600,10 +4607,13 @@ let test_task_binding_freezes_exact_envelope_and_dispatch () =
               ~required_native_posture:Runtime_native_tools.Native_full
               ~on_runtime_attempt:(fun attempt -> admitted := Some attempt)
               ~on_event:(fun event -> streams := event :: !streams)
-              ~on_native_task_observation:(fun ~attempt bound ->
-                let response_stopped = List.exists
-                    (function Agent_core.Types.MessageStop -> true | _ -> false) !streams in
-                seen := (attempt,bound,response_stopped) :: !seen) ()) in
+              ~on_client_event:(fun ~attempt -> function
+                | Keeper_client_event.Native_task bound ->
+                    let response_stopped = List.exists
+                        (function Agent_core.Types.MessageStop -> true | _ -> false) !streams in
+                    seen := (attempt,bound,response_stopped) :: !seen
+                | Provider_retry _ | Child_content _ | Native_tool_progress _
+                | Native_tool_completion _ | Tool_result _ -> ()) ()) in
           (match result with Error error -> fail (Agent_core.Error.to_string error)
            | Ok result -> check string "authored final response survives task binding" "Answer" (keeper_response_text result));
           let observed = List.rev !seen in
@@ -4691,9 +4701,12 @@ let with_task_journal_bindings ?on_bound f =
         let result = with_fixture_yolo ~base_path ~keeper_name:"claude-fixture" (fun () ->
           run_keeper_turn ~base_path ~cli_path ~goal:"TASK_JOURNAL"
             ~required_native_posture:Runtime_native_tools.Native_full
-            ~on_native_task_observation:(fun ~attempt bound ->
-              observed := (attempt,bound) :: !observed;
-              Option.iter (fun observe -> observe ~base_path ~attempt bound) on_bound) ()) in
+            ~on_client_event:(fun ~attempt -> function
+              | Keeper_client_event.Native_task bound ->
+                  observed := (attempt,bound) :: !observed;
+                  Option.iter (fun observe -> observe ~base_path ~attempt bound) on_bound
+              | Provider_retry _ | Child_content _ | Native_tool_progress _
+              | Native_tool_completion _ | Tool_result _ -> ()) ()) in
         (match result with Error error -> fail (Agent_core.Error.to_string error)
          | Ok result -> check string "root answer is unchanged" "Unchanged answer" (keeper_response_text result));
         let observations = List.rev !observed in
@@ -4732,9 +4745,12 @@ let with_child_journal_observations ?on_observed f =
         run_keeper_turn ~base_path ~cli_path ~goal:"CHILD_JOURNAL" ~tools:[]
           ~required_native_posture:Runtime_native_tools.Native_full
           ~on_runtime_attempt:(fun attempt -> admitted:=Some attempt)
-          ~on_child_content_observation:(fun ~attempt observation ->
-            observed:=(attempt,observation)::!observed;
-            Option.iter (fun observe -> observe ~base_path ~attempt observation) on_observed) ()) in
+          ~on_client_event:(fun ~attempt -> function
+            | Keeper_client_event.Child_content observation ->
+                observed:=(attempt,observation)::!observed;
+                Option.iter (fun observe -> observe ~base_path ~attempt observation) on_observed
+            | Provider_retry _ | Native_task _ | Native_tool_progress _
+            | Native_tool_completion _ | Tool_result _ -> ()) ()) in
       (match result with Error error -> fail (Agent_core.Error.to_string error)
        | Ok result -> check string "root reply unaffected by child persistence"
            "Unchanged child sink answer" (keeper_response_text result));
@@ -4907,7 +4923,7 @@ let test_child_journal_received_after_closed_root () =
       let root_path=Keeper_chat_event_log.turn_journal_path ~base_dir:base_path ~keeper_name ~turn_ref in
       let before=In_channel.with_open_bin root_path In_channel.input_all in
       List.iter (fun (attempt,observation) -> Keeper_autonomous_stream.on_tool_stream_observation stream
-        (Keeper_hooks_agent_core.Child_content_observed {attempt;observation})) observations;
+        (Keeper_hooks_agent_core.Client_reported {attempt;event=Child_content observation})) observations;
       check string "real sink commits received child after closure without root events"
         before (In_channel.with_open_bin root_path In_channel.input_all);
       check int "closed root does not reject durable child callback" 0
@@ -5592,7 +5608,7 @@ let test_native_task_journal_autonomous_closed_root () =
       let root_before = In_channel.with_open_bin root_path In_channel.input_all in
       List.iter (fun (attempt,bound) ->
         Keeper_autonomous_stream.on_tool_stream_observation stream
-          (Keeper_hooks_agent_core.Native_task_observed {attempt;bound})) observations;
+          (Keeper_hooks_agent_core.Client_reported {attempt;event=Native_task bound})) observations;
       check string "late tasks append no root events or fabricated lifecycle"
         root_before (In_channel.with_open_bin root_path In_channel.input_all);
       check int "task writes remain healthy after root journal closure" 0
@@ -5642,7 +5658,7 @@ let test_native_task_journal_wait_does_not_hold_root_stream () =
                mutex on the regression path. *)
             Eio.Promise.resolve signal_callback ();
             Keeper_autonomous_stream.on_tool_stream_observation stream
-              (Keeper_hooks_agent_core.Native_task_observed {attempt;bound});
+              (Keeper_hooks_agent_core.Client_reported {attempt;event=Native_task bound});
             Eio.Promise.resolve signal_done ());
           Eio.Promise.await callback_entered;
           Eio.Fiber.fork ~sw (fun () ->
@@ -6008,7 +6024,10 @@ let test_task_binding_does_not_adopt_an_earlier_unattributed_call () =
         let result = with_fixture_yolo ~base_path ~keeper_name:"claude-pre-dispatch" (fun () ->
           run_direct_attempt ~base_path ~cli_path ~goal:"COMMAND_BINDING" ~tools:[]
             ~required_native_posture:Runtime_native_tools.Native_full
-            ~on_native_task_observation:(fun bound -> seen := bound :: !seen) ()) in
+            ~on_client_event:(function
+              | Keeper_client_event.Native_task bound -> seen := bound :: !seen
+              | Provider_retry _ | Child_content _ | Native_tool_progress _
+              | Native_tool_completion _ | Tool_result _ -> ()) ()) in
         (match result.result with Error error -> fail (Agent_core.Error.to_string error)
          | Ok _ -> ());
         match List.rev !seen with

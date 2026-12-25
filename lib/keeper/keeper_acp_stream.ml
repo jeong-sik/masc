@@ -98,7 +98,7 @@ let make_stream_projection
       ~observe_session_work
       ~observe_activity
       ~on_session_meta_updated
-      ~on_native_tool_completion
+      ~on_client_event
       ~on_usage_report
       ~on_event
   : stream_projection
@@ -311,12 +311,14 @@ let make_stream_projection
            ~phase:`Finished
            observation;
          Option.iter
-           (fun notify ->
-              notify
-                ~block_index:idx
-                ~tool_call_id:(Runtime_native_tools.call_id observation)
-                completion)
-           on_native_tool_completion)
+           (fun report ->
+              report
+                (Keeper_client_event.Native_tool_completion
+                   { block_index = idx
+                   ; tool_call_id = Runtime_native_tools.call_id observation
+                   ; completion
+                   }))
+           on_client_event)
       runs
   in
   let rec take_anonymous_block target_idx acc = function
@@ -777,12 +779,14 @@ let make_stream_projection
            ~phase:`Finished
            observation;
          Option.iter
-           (fun notify ->
-              notify
-                ~block_index:idx
-                ~tool_call_id:(Runtime_native_tools.call_id observation)
-                Runtime_native_tools.end_observed)
-           on_native_tool_completion)
+           (fun report ->
+              report
+                (Keeper_client_event.Native_tool_completion
+                   { block_index = idx
+                   ; tool_call_id = Runtime_native_tools.call_id observation
+                   ; completion = Runtime_native_tools.end_observed
+                   }))
+           on_client_event)
       pending_native;
     drain_events_if_owner should_drain;
     drain_all_remaining ()

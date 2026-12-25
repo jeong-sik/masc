@@ -23,6 +23,13 @@ let with_temp_base_path f =
   Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
 ;;
 
+let on_tool_result f = function
+  | Masc.Keeper_client_event.Tool_result { block_index; tool_call_id; execution_id } ->
+    f ~block_index ~tool_call_id ~execution_id
+  | Provider_retry _ | Child_content _ | Native_task _ | Native_tool_progress _
+  | Native_tool_completion _ -> fail "receipts report only tool results"
+;;
+
 let sample_repo =
   { id = "masc"
   ; name = "masc"
@@ -987,19 +994,17 @@ let test_failed_tool_observer_releases_next_completion () =
 
 
 (* Claude Code, Antigravity and Muse answer MASC tools through an MCP server
-   that can run calls concurrently, so receipts are keyed by call id. A
-   held producer's receipts wait for [release] and keep commit order. *)
-let test_official_receipts_hold_and_key_by_call_id () =
+   that can run calls concurrently, so receipts are keyed by call id. *)
+let test_official_receipts_key_by_call_id () =
   let module Receipts = Masc.Keeper_official_client_tool_receipts in
   let module Join = Masc.Keeper_execution_join in
   Fun.protect ~finally:Join.For_testing.clear @@ fun () ->
   Eio_main.run @@ fun _env ->
   let received = ref [] in
-  let receipts = Receipts.create ~delivery:Receipts.Held_until_released
-      ~notify:(fun ~block_index ~tool_call_id ~execution_id ->
+  let receipts = Receipts.create ~notify:(on_tool_result (fun ~block_index ~tool_call_id ~execution_id ->
         received :=
           Printf.sprintf "%d %s %s" block_index tool_call_id
-            (Ids.Execution_id.to_string execution_id) :: !received) in
+            (Ids.Execution_id.to_string execution_id) :: !received)) in
   let hooks = Receipts.hooks receipts Agent_core.Hooks.empty in
   let invoke hook event = match hook with
     | Some hook -> ignore (hook event) | None -> fail "receipt hook missing" in
@@ -1023,14 +1028,9 @@ let test_official_receipts_hold_and_key_by_call_id () =
   pre a;
   pre b;
   commit b "exec-b";
-  check (list string) "a held receipt waits for release" [] (delivered ());
-  Receipts.release receipts;
-  check (list string) "release delivers the waiting receipt" ["2 call-b exec-b"] (delivered ());
   commit a "exec-a";
-  check (list string) "after release a receipt is delivered at commit"
+  check (list string) "each receipt names the block of its own call, in commit order"
     ["2 call-b exec-b"; "1 call-a exec-a"] (delivered ());
-  Receipts.release receipts;
-  check int "a second release delivers nothing again" 2 (List.length (delivered ()));
   check bool "an open call id cannot open a second block" true
     (match Receipts.start receipts ~call_id:"call-a" ~block_index:3 with
      | () -> false
@@ -1081,7 +1081,7 @@ let test_codex_receipts_reach_live_and_cancelled_history () =
       in
       feed (Agent_core.Types.MessageStart { id="codex-turn"; model="fixture"; usage=None });
       let received = ref [] in
-      let receipts = Receipts.create ~delivery:Receipts.Immediate ~notify:(fun ~block_index ~tool_call_id ~execution_id ->
+      let receipts = Receipts.create ~notify:(on_tool_result (fun ~block_index ~tool_call_id ~execution_id ->
         let rows = match Log.read_recent ~keeper_name:"codex-receipts" () with
           | Ok rows -> rows | Error (Log.Index_unavailable detail) -> fail detail in
         check bool "receipt only after readable log commit" true
@@ -1092,7 +1092,7 @@ let test_codex_receipts_reach_live_and_cancelled_history () =
             ~block_index ~tool_call_id ~execution_id with
           | Ok occurrence -> occurrence | Error detail -> fail detail in
         bridge := Bridge.record_tool_result !bridge occurrence;
-        received := execution_id :: !received) in
+        received := execution_id :: !received)) in
       let original = Masc.Keeper_hooks_agent_core.make_hooks
           ~config:(Masc.Workspace.default_config base_path)
           ~meta_ref:(ref (make_meta "codex-receipts"))
@@ -1384,13 +1384,8 @@ let test_a_restored_turn_seals_a_fresh_collector () =
        | Error detail -> failwith ("tool stream occurrence mapping rejected: " ^ detail))
     | Masc.Keeper_hooks_agent_core.Turn_collected _
     | Masc.Keeper_hooks_agent_core.Turn_closed_without_sources _
-    | Masc.Keeper_hooks_agent_core.Provider_retry_observed _
     | Masc.Keeper_hooks_agent_core.Runtime_attempt_started _
-    | Masc.Keeper_hooks_agent_core.Child_content_observed _
-    | Masc.Keeper_hooks_agent_core.Native_task_observed _
-    | Masc.Keeper_hooks_agent_core.Native_tool_progress _
-    | Masc.Keeper_hooks_agent_core.Native_tool_completion _
-    | Masc.Keeper_hooks_agent_core.Official_tool_result _ ->
+    | Masc.Keeper_hooks_agent_core.Client_reported _ ->
       fail "a restored turn reports only its journaled admission"
   in
   let hooks = Masc.Keeper_hooks_agent_core.make_hooks
@@ -2189,10 +2184,10 @@ let test_codex_cancelled_hooks_only_report_committed_rows () =
       List.iter (fun validation ->
         List.iter (fun commit ->
           let received = ref [] in
-          let receipts = Receipts.create ~delivery:Receipts.Immediate
-              ~notify:(fun ~block_index:_ ~tool_call_id:_ ~execution_id ->
+          let receipts = Receipts.create
+              ~notify:(on_tool_result (fun ~block_index:_ ~tool_call_id:_ ~execution_id ->
                 Eio.Fiber.check ();
-                received := execution_id :: !received) in
+                received := execution_id :: !received)) in
           let original = Masc.Keeper_hooks_agent_core.make_hooks
               ~config:(Masc.Workspace.default_config base_path)
               ~meta_ref:(ref (make_meta "cancelled-receipt"))
@@ -2285,11 +2280,10 @@ let test_production_post_tool_hook_cancellation_releases_next_completion () =
        in
        let received = ref [] in
        let receipts = Masc.Keeper_official_client_tool_receipts.create
-           ~delivery:Masc.Keeper_official_client_tool_receipts.Immediate
-           ~notify:(fun ~block_index:_ ~tool_call_id:_ ~execution_id ->
+           ~notify:(on_tool_result (fun ~block_index:_ ~tool_call_id:_ ~execution_id ->
              (* Delivery must survive an already-cancelled hook context. *)
              Eio.Fiber.check ();
-             received := execution_id :: !received) in
+             received := execution_id :: !received)) in
        let hooks = Masc.Keeper_official_client_tool_receipts.hooks receipts
            { hooks with pre_tool_use = None } in
        let post_tool_use =
@@ -2852,8 +2846,8 @@ let () =
     ; ( "Codex result delivery"
       , [ test_case "committed tools reach live and cancelled history" `Quick
             test_codex_receipts_reach_live_and_cancelled_history
-        ; test_case "official receipts hold and key by call id" `Quick
-            test_official_receipts_hold_and_key_by_call_id
+        ; test_case "official receipts key by call id" `Quick
+            test_official_receipts_key_by_call_id
         ; test_case "records of a call mask the secrets of its command" `Quick
             test_records_of_a_call_mask_the_secrets_of_its_command
         ; test_case "interrupted hooks report only committed rows" `Quick

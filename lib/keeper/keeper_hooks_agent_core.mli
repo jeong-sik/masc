@@ -195,10 +195,6 @@ val broadcast_resolved_turn_complete :
 (** {1 Hook factory} *)
 
 type tool_stream_observation =
-  | Provider_retry_observed of
-      { attempt : Runtime_native_tasks.attempt; retry : Runtime_claude_api_retry.t }
-      (** Exact dispatched attempt and session-owned API retry; neither a
-          native tool occurrence nor model content. *)
   | Runtime_attempt_started of
       { runtime_id : string
       ; lane_attempt_index : int
@@ -221,32 +217,12 @@ type tool_stream_observation =
           before its tools run. [response] and [tool_source_map] are the
           journaled admitted response and admission; no streamed block backs
           them. *)
-  | Child_content_observed of
+  | Client_reported of
       { attempt : Runtime_native_tasks.attempt
-      ; observation : Keeper_claude_task_binding.child_observation }
-      (** Actual private body/binding fact and original dispatch. Durable sinks
-          handle this without root content/lifecycle or network-cutoff authority. *)
-  | Native_task_observed of
-      { attempt : Runtime_native_tasks.attempt
-      ; bound : Keeper_claude_task_binding.bound }
-      (** Original invocation/input/native owner, with its frozen dispatch.
-          Task metadata is not a native block progress event or tool receipt. *)
-  | Native_tool_progress of
-      { block_index : int; tool_call_id : string option; progress : Runtime_native_tools.progress }
-  | Native_tool_completion of
-      { block_index : int
-      ; tool_call_id : string option
-      ; completion : Runtime_native_tools.completion
+      ; event : Keeper_client_event.t
       }
-      (** Native provider report at its original stream block. Does not name
-          a MASC execution; consumers stamp the current scope on receipt. *)
-  | Official_tool_result of
-      { block_index : int
-      ; tool_call_id : string
-      ; execution_id : Ids.Execution_id.t
-      }
-      (** The producer bound this active block to its host invocation before
-          execution; its tool log is committed. Independent of whole-turn sealing. *)
+      (** An official client's report, with the exact dispatch that made it.
+          Consumers stamp the current stream scope on receipt. *)
   | Turn_closed_without_sources of { turn : int }
       (** A producer without a pre-admission sidecar completed the turn. Its
           calls without an explicit producer receipt stay delivery-only;

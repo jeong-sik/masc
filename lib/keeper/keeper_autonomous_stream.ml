@@ -144,15 +144,15 @@ let on_event t event = with_open_stream t (fun stream ->
 let on_tool_stream_observation t = function
   (* Bound observations remain independently durable after the root stream
      closes; do not hold the unrelated publication mutex around them. *)
-  | Keeper_hooks_agent_core.Child_content_observed {attempt; observation} ->
+  | Keeper_hooks_agent_core.Client_reported {attempt; event = Child_content observation} ->
       Eio.Cancel.protect (fun () ->
         Keeper_child_content_journal.observe t.child_journal ~attempt observation
         |> Keeper_child_content_journal.report ~keeper_name:t.keeper_name)
-  | Keeper_hooks_agent_core.Native_task_observed {attempt; bound} ->
+  | Keeper_hooks_agent_core.Client_reported {attempt; event = Native_task bound} ->
       Eio.Cancel.protect (fun () ->
         Keeper_native_task_journal.observe t.task_journal ~attempt bound
         |> Keeper_native_task_journal.report ~keeper_name:t.keeper_name)
-  | Keeper_hooks_agent_core.Provider_retry_observed {attempt; retry} ->
+  | Keeper_hooks_agent_core.Client_reported {attempt; event = Provider_retry retry} ->
       with_open_stream t (fun _ -> publish t (Events.Provider_retry_observed {attempt; retry}))
   | Keeper_hooks_agent_core.Runtime_attempt_started {runtime_id; lane_attempt_index; _} ->
       with_open_stream t (fun stream ->
@@ -172,17 +172,20 @@ let on_tool_stream_observation t = function
       with_open_stream t (fun _ ->
       (match Accum.close_turn_without_sources t.accum ~turn with
        | Ok () -> () | Error detail -> mapping_failed t detail))
-  | Keeper_hooks_agent_core.Native_tool_progress {block_index; tool_call_id; progress} ->
+  | Keeper_hooks_agent_core.Client_reported
+          {event = Native_tool_progress {block_index; tool_call_id; progress}; attempt = _} ->
       (* This observation updates an existing native row. It is not a model
          content boundary: keep any partial secret held across later deltas. *)
       with_open_stream t (fun stream ->
         apply t stream (Bridge.progress_native_tool ~redact_text:t.redact_text
           ~stream_scope:(Accum.current_stream_scope t.accum) ~block_index ~tool_call_id progress stream.bridge))
-  | Keeper_hooks_agent_core.Native_tool_completion {block_index; tool_call_id; completion} ->
+  | Keeper_hooks_agent_core.Client_reported
+          {event = Native_tool_completion {block_index; tool_call_id; completion}; attempt = _} ->
       with_open_stream t (fun stream ->
         apply t stream (Bridge.finish_native_tool ~redact_text:t.redact_text
           ~stream_scope:(Accum.current_stream_scope t.accum) ~block_index ~tool_call_id completion stream.bridge))
-  | Keeper_hooks_agent_core.Official_tool_result {block_index; tool_call_id; execution_id} ->
+  | Keeper_hooks_agent_core.Client_reported
+          {event = Tool_result {block_index; tool_call_id; execution_id}; attempt = _} ->
       with_open_stream t (fun stream ->
         result_ready t stream ~tool_call_id:(Some tool_call_id) ~execution_id ~is_error:None
           (Accum.record_official_execution_id t.accum ~block_index ~tool_call_id ~execution_id))

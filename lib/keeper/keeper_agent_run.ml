@@ -829,7 +829,10 @@ let run_turn
             the round-trip through its own history. *)
          let pre_tool_rejects = ref [] in
          let hooks = Keeper_turn_checkpoint.observe_stop_reason checkpoints hooks in
-         let call_run_named ~initial_messages () =
+         let on_checkpoint_prepared =
+           Keeper_turn_resume.on_checkpoint_prepared resume native_binding
+         in
+         let dispatch () =
                 let admitted = match resume with
                   | Native_call resumed ->
                     (* Core's journal owns completion of an interrupted tool
@@ -838,7 +841,7 @@ let run_turn
                     let checkpoint = Keeper_direct_native_continuation.checkpoint resumed in
                     Ok (Some checkpoint, checkpoint.messages)
                   | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ ->
-                    Keeper_transcript_admission.admit ~checkpoint:input.checkpoint initial_messages in
+                    Keeper_transcript_admission.admit ~checkpoint:input.checkpoint history_messages in
                 (* Keeper does not impose a cumulative turn, time, token, or cost
                    budget. Explicit cancellation and provider/tool progress
                    boundaries settle the lane, while usage remains observational. *)
@@ -925,8 +928,7 @@ let run_turn
                       ?enable_thinking:(Keeper_config.keeper_enable_thinking ())
                       ?cooperative_yield_probe
                       ?official_client_continuation:(Keeper_turn_resume.official_client resume)
-                      ?on_checkpoint_prepared:
-                        (Keeper_turn_resume.on_checkpoint_prepared resume native_binding)
+                      ?on_checkpoint_prepared
                       ?official_task_reference
                       ~on_official_client_tool_boundary
                       ?agent_core_checkpoint:checkpoint
@@ -994,51 +996,18 @@ let run_turn
                            Requests.note_handed_to_client requests ~runtime_id ~tools ~transmitted)
                       ~on_reply_request:(Requests.note_reply requests)
                       ~on_request_wire_observation:(Requests.note_sent requests)
-                      ?on_child_content_observation:
+                      ?on_client_event:
                         (Option.map
-                           (fun observe ~attempt observation ->
-                              observe (Keeper_hooks_agent_core.Child_content_observed
-                                {attempt; observation}))
-                           on_tool_stream_observation)
-                      ?on_native_task_observation:
-                        (Option.map
-                           (fun observe ~attempt bound ->
-                              observe (Keeper_hooks_agent_core.Native_task_observed
-                                {attempt; bound}))
-                           on_tool_stream_observation)
-                      ?on_provider_retry:
-                        (Option.map
-                           (fun observe ~attempt retry ->
-                              observe (Keeper_hooks_agent_core.Provider_retry_observed
-                                {attempt; retry}))
-                           on_tool_stream_observation)
-                      ?on_native_tool_progress:
-                        (Option.map
-                           (fun observe ~block_index ~tool_call_id progress ->
-                              observe (Keeper_hooks_agent_core.Native_tool_progress
-                                {block_index; tool_call_id; progress}))
-                           on_tool_stream_observation)
-                      ?on_native_tool_completion:
-                        (Option.map
-                           (fun observe ~block_index ~tool_call_id completion ->
-                              observe (Keeper_hooks_agent_core.Native_tool_completion
-                                {block_index; tool_call_id; completion}))
-                           on_tool_stream_observation)
-                      ?on_tool_execution:
-                        (Option.map
-                           (fun observe ~block_index ~tool_call_id ~execution_id ->
-                              observe (Keeper_hooks_agent_core.Official_tool_result
-                                { block_index; tool_call_id; execution_id }))
+                           (fun observe ~attempt event ->
+                              observe
+                                (Keeper_hooks_agent_core.Client_reported { attempt; event }))
                            on_tool_stream_observation)
                       ~on_official_client_usage_report:
                         s.Keeper_run_tools_hooks.observe_official_client_usage_report
                       ())
          in
          (match
-              let run =
-                Keeper_turn_checkpoint.with_dispatch checkpoints (fun () ->
-                  call_run_named ~initial_messages:history_messages ())
-              in
+              let run = Keeper_turn_checkpoint.with_dispatch checkpoints dispatch in
               (* The run of this turn has returned, so nothing it began is
                  still open. A stream block whose end never came, such as a
                  native run with no result frame, would otherwise stay open

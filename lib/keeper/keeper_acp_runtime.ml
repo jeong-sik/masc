@@ -217,9 +217,8 @@ let run_without_lifecycle
       ~context
       ~terminal_effect_state
       ~on_official_client_tool_boundary
-      ~on_native_tool_completion
+      ~on_client_event
       ~on_usage_report
-      ~on_tool_execution
       ~event_bus
       ~raw_trace
       ~on_event
@@ -241,12 +240,7 @@ let run_without_lifecycle
   let profile = Runtime_acp_profile.profile_of_driver config.driver in
   let hooks = Option.value hooks ~default:Agent_core.Hooks.empty in
   let receipts =
-    Option.map
-      (fun notify ->
-         Keeper_official_client_tool_receipts.create
-           ~delivery:Keeper_official_client_tool_receipts.Immediate
-           ~notify)
-      on_tool_execution
+    Option.map (fun notify -> Keeper_official_client_tool_receipts.create ~notify) on_client_event
   in
   let tool_hooks =
     match receipts with
@@ -1084,7 +1078,7 @@ let run_without_lifecycle
           ~observe_session_work:(Effect_cell.session_work effect_cell)
           ~observe_activity:(fun () -> Atomic.set response_or_tool_activity true)
           ~on_session_meta_updated:(Session.observe_metadata ~driver:config.driver session)
-          ~on_native_tool_completion
+          ~on_client_event
           ~on_usage_report
           ~on_event
       in
@@ -1813,9 +1807,8 @@ let run
       ~turn_start
       ~history_front
       ?on_official_client_tool_boundary
-      ?on_native_tool_completion
+      ?on_client_event
       ?on_usage_report
-      ?on_tool_execution
       ~event_bus
       ~raw_trace
       ~on_event
@@ -1951,9 +1944,8 @@ let run
              ~context
              ~terminal_effect_state
              ~on_official_client_tool_boundary
-             ~on_native_tool_completion
+             ~on_client_event
              ~on_usage_report
-             ~on_tool_execution
              ~event_bus
              ~raw_trace
              ~on_event
@@ -2043,9 +2035,8 @@ module For_testing = struct
         ?official_turn
         ?(position = Keeper_usage_resolution.Fresh)
         ?on_effect_attempted
-        ?on_native_tool_completion
+        ?on_client_event
         ?on_usage_report
-        ?on_tool_execution
         ?on_event
         ~driver
         ~mcp_server_name
@@ -2057,12 +2048,7 @@ module For_testing = struct
         ()
     =
     let receipts =
-      Option.map
-        (fun notify ->
-           Keeper_official_client_tool_receipts.create
-             ~delivery:Keeper_official_client_tool_receipts.Immediate
-             ~notify)
-        on_tool_execution
+      Option.map (fun notify -> Keeper_official_client_tool_receipts.create ~notify) on_client_event
     in
     let stream =
       Keeper_acp_stream.make_stream_projection
@@ -2083,7 +2069,7 @@ module For_testing = struct
         ~observe_session_work:(fun ~call_id:_ -> ())
         ~observe_activity:ignore
         ~on_session_meta_updated:ignore
-        ~on_native_tool_completion
+        ~on_client_event
         ~on_usage_report
         ~on_event
     in

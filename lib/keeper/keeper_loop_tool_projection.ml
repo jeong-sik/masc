@@ -58,12 +58,17 @@ let on_tool_stream_observation t
      with
      | Ok () -> ()
      | Error detail -> record_rejection t detail)
-  | Keeper_hooks_agent_core.Child_content_observed _
-  | Keeper_hooks_agent_core.Provider_retry_observed _
-  | Keeper_hooks_agent_core.Native_task_observed _
-  | Keeper_hooks_agent_core.Native_tool_progress _
-  | Keeper_hooks_agent_core.Native_tool_completion _ -> ()
-  | Keeper_hooks_agent_core.Official_tool_result { block_index; tool_call_id; execution_id } ->
+  | Keeper_hooks_agent_core.Client_reported
+      { event =
+          ( Child_content _
+          | Provider_retry _
+          | Native_task _
+          | Native_tool_progress _
+          | Native_tool_completion _ )
+      ; attempt = _
+      } -> ()
+  | Keeper_hooks_agent_core.Client_reported
+      { event = Tool_result { block_index; tool_call_id; execution_id }; attempt = _ } ->
     (match Keeper_stream_tool_accum.record_official_execution_id t.accum
              ~block_index ~tool_call_id ~execution_id with
      | Ok _ -> ()

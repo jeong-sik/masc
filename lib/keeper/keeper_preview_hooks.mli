@@ -1,5 +1,6 @@
-(** Shows in a turn's preview the calls that never reach an after-tool hook:
-    the ones a [pre_tool_use] hook blocks and the ones an approval settles. *)
+(** Shows in a turn's preview what the tool hooks leave out: that a call a
+    [pre_tool_use] hook blocks is over, and that a call an approval settled
+    runs or was refused. *)
 
 val pre_tool_use :
   writer:Keeper_turn_preview.writer option -> Agent_core.Hooks.hook -> Agent_core.Hooks.hook

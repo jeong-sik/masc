@@ -68,32 +68,9 @@ type turn =
       (tool_name:string ->
        (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result)
         option
-  ; on_tool_execution :
-      (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit)
-        option
-  ; on_native_tool_progress :
-      (block_index:int ->
-       tool_call_id:string option ->
-       Runtime_native_tools.progress ->
-       unit)
-        option
-  ; on_native_tool_completion :
-      (block_index:int ->
-       tool_call_id:string option ->
-       Runtime_native_tools.completion ->
-       unit)
-        option
+  ; on_client_event :
+      (attempt:Runtime_native_tasks.attempt -> Keeper_client_event.t -> unit) option
   ; on_usage_report : (Keeper_client_usage_report.t -> unit) option
-  ; on_provider_retry :
-      (attempt:Runtime_native_tasks.attempt -> Runtime_claude_api_retry.t -> unit) option
-  ; on_child_content_observation :
-      (attempt:Runtime_native_tasks.attempt ->
-       Keeper_claude_task_binding.child_observation ->
-       unit)
-        option
-  ; on_native_task_observation :
-      (attempt:Runtime_native_tasks.attempt -> Keeper_claude_task_binding.bound -> unit)
-        option
   }
 
 (** The candidate, with the input and the tools shaped for its runtime. *)

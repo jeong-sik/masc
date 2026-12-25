@@ -9,7 +9,18 @@
 ; leaving the owner semantics under test untouched.
 (test
  (name test_keeper_owner)
- (modules test_keeper_owner)
+ (modules
+   test_keeper_owner
+   test_keeper_owner_commands
+   test_keeper_owner_fixture
+   test_keeper_owner_inventory
+   test_keeper_owner_recovery
+   test_keeper_owner_restarts
+   test_keeper_owner_retries
+   test_keeper_owner_slot
+   test_keeper_owner_stops
+   test_keeper_owner_submissions
+   test_keeper_owner_waits)
  (deps (source_tree %{workspace_root}/config/prompts))
  (action
   (setenv MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED false (run %{test})))

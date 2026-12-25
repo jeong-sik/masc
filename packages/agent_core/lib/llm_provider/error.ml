@@ -42,6 +42,7 @@ type provider_error =
       }
   | HardQuota of
       { provider : string
+      ; refusal : Retry.account_refusal
       ; retry_after : float option
       ; detail : string
       }
@@ -168,12 +169,13 @@ let to_string = function
       r.provider
       r.detail
       (retry_after_suffix r.retry_after)
-  | HardQuota r ->
-    Printf.sprintf
-      "Provider '%s' hard quota exhausted: %s%s"
-      r.provider
-      r.detail
-      (retry_after_suffix r.retry_after)
+  | HardQuota { provider; refusal; retry_after; detail } ->
+    let what =
+      match refusal with
+      | Retry.Limit_spent -> "hard quota exhausted"
+      | Retry.Unpaid -> "refused the account until it is paid for"
+    in
+    Printf.sprintf "Provider '%s' %s: %s%s" provider what detail (retry_after_suffix retry_after)
   | CapacityExhausted r ->
     Printf.sprintf
       "Provider capacity exhausted (%s): %s%s%s"
@@ -244,7 +246,12 @@ let of_retry_api_error ?provider err =
   | Retry.AuthError r -> AuthError { provider; detail = r.message }
   | Retry.AuthorizationError r -> AuthorizationError { provider; detail = r.message }
   | Retry.PaymentRequired r ->
-    HardQuota { provider; retry_after = r.retry_after; detail = r.message }
+    HardQuota
+      { provider
+      ; refusal = Retry.account_refusal_of_status r.status
+      ; retry_after = r.retry_after
+      ; detail = r.message
+      }
   | Retry.InvalidRequest r -> InvalidRequest { provider; reason = r.message }
   | Retry.NotFound r -> NotFound { provider; detail = r.message }
   | Retry.ContextOverflow r ->
@@ -277,7 +284,7 @@ let of_provider_failure ?provider kind message =
     CapacityExhausted
       { scope; affected; retry_after; detail = message }
   | Http_error.Hard_quota { retry_after } ->
-    HardQuota { provider; retry_after; detail = message }
+    HardQuota { provider; refusal = Retry.Limit_spent; retry_after; detail = message }
   | Http_error.Capability_mismatch { capability } ->
     let reason =
       match capability with

@@ -374,7 +374,12 @@ let corpus : (string * Tr.t) list =
            { provider = "glm"; code = 500; transient = true; detail = "" }) )
   ; ( "provider_error_hard_quota"
     , provider
-        (Llm_provider.Error.HardQuota { provider = "glm"; retry_after = None; detail = "" }) )
+        (Llm_provider.Error.HardQuota
+           { provider = "glm"
+           ; refusal = Llm_provider.Retry.Limit_spent
+           ; retry_after = None
+           ; detail = ""
+           }) )
     (* The provider's own error type is copied into the spelling as data. *)
   ; ( "provider_error_reported:overloaded_error"
     , provider

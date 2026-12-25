@@ -5,8 +5,9 @@ The server keeps one list of runtime blocks that wait for a person
 The list holds four kinds of alert.
 
 - `account_needs_person`: the service refused the account's credential,
-  refused to serve the account until it is paid for (HTTP 402) without a time
-  it will serve it again, refused even the smallest request, there is no key for the account (the
+  refused to serve the account until it is paid for (HTTP 402, or an official
+  client that says the plan ended or a payment is due) without a time it will
+  serve it again, refused even the smallest request, there is no key for the account (the
   settings declare none, or the one they declare cannot be read), or MASC cannot
   use the `config.toml` of its Codex home. It clears when the key and the home
   are repaired and no refusal holds, or when nothing calls the account any

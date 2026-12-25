@@ -211,6 +211,17 @@ val classify_structured_refusal
   -> body:string
   -> structured_refusal option
 
+(** What a refusal of the account is about. *)
+type account_refusal =
+  | Unpaid
+      (** the account has to be paid for first: an HTTP 402, or an official
+          client that says so *)
+  | Limit_spent  (** a usage window, a budget or another limit is used up *)
+
+val account_refusal_of_status : int -> account_refusal
+(** For a refusal already classified as one of the account. Only HTTP 402
+    says that it has to be paid for. *)
+
 (** Status-optional structured refusal classification shared across HTTP
     backends and non-HTTP official clients (ACP JSON-RPC).
     Derived strictly from optional HTTP status evidence and machine-readable
@@ -225,6 +236,7 @@ type signal_refusal =
   | Signal_request_body_too_large of { message : string }
   | Signal_hard_quota of
       { message : string
+      ; refusal : account_refusal
       ; retry_after : float option
       ; resets_at : float option
       }

@@ -745,7 +745,9 @@ let turn_failure_to_provider_error error ~detail codex_error_info =
       { provider; kind; timeout_phase = None; detail }
   in
   if Runtime_codex_error.refused_for_spent_usage error
-  then Llm_provider.Error.HardQuota { provider; retry_after = None; detail }
+  then
+    Llm_provider.Error.HardQuota
+      { provider; refusal = Llm_provider.Retry.Limit_spent; retry_after = None; detail }
   else
   match codex_error_info with
   | Some Runtime_codex_error.Codex_error_info.Rate_limit_exceeded ->

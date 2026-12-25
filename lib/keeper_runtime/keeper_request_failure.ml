@@ -268,7 +268,7 @@ let cause_of_core_error (error : Agent_core.Error.t) =
       (Llm_provider.Error.RateLimit { provider; retry_after; detail }) ->
     Provider_rate_limited { provider = Some provider; retry_after; detail }
   | Agent_core.Error.Provider
-      (Llm_provider.Error.HardQuota { provider; retry_after; detail }) ->
+      (Llm_provider.Error.HardQuota { provider; refusal = _; retry_after; detail }) ->
     Provider_quota_exhausted { provider = Some provider; retry_after; detail }
   | Agent_core.Error.Provider (Llm_provider.Error.AuthError { provider; detail })
   | Agent_core.Error.Provider (Llm_provider.Error.AuthorizationError { provider; detail }) ->

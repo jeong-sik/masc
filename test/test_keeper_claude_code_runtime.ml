@@ -6815,16 +6815,18 @@ let test_claude_error_cause_priority_to_core_error () =
       ; response_emitted = false
       }
   in
-  let check_hard_quota label ~api_error_status ~api_error_cause =
+  let check_unpaid label ~api_error_status ~api_error_cause =
     match to_core (obs ~api_error_status ~api_error_cause) with
-    | Agent_core.Error.Provider (Llm_provider.Error.HardQuota { provider = "claude_code"; _ }) -> ()
-    | other -> failf "%s: expected HardQuota, got %s" label (Agent_core.Error.to_string other)
+    | Agent_core.Error.Provider
+        (Llm_provider.Error.HardQuota
+          { provider = "claude_code"; refusal = Llm_provider.Retry.Unpaid; _ }) -> ()
+    | other -> failf "%s: expected an unpaid account, got %s" label (Agent_core.Error.to_string other)
   in
-  check_hard_quota "Billing_error 400"
+  check_unpaid "Billing_error 400"
     ~api_error_status:(Some 400) ~api_error_cause:Runtime_claude_turn.Billing_error;
-  check_hard_quota "Billing_error 429"
+  check_unpaid "Billing_error 429"
     ~api_error_status:(Some 429) ~api_error_cause:Runtime_claude_turn.Billing_error;
-  check_hard_quota "Oauth_org_not_allowed 403"
+  check_unpaid "Oauth_org_not_allowed 403"
     ~api_error_status:(Some 403) ~api_error_cause:Runtime_claude_turn.Oauth_org_not_allowed;
   match
     to_core
@@ -8913,7 +8915,7 @@ let () =
             `Quick
             test_a_closed_client_connection_is_typed
         ; test_case
-            "claude error cause priority maps billing/oauth_org to HardQuota and 401 to AuthError"
+            "claude error cause priority maps billing/oauth_org to an unpaid account and 401 to AuthError"
             `Quick
             test_claude_error_cause_priority_to_core_error
         ; test_case "incomplete user write timeout is fenced only when built-ins can act" `Quick

@@ -65,7 +65,11 @@ let test_hard_quota () =
     "Provider 'zai' hard quota exhausted: no remaining balance"
     (Error.to_string
        (Error.HardQuota
-          { provider = "zai"; retry_after = None; detail = "no remaining balance" }))
+          { provider = "zai"
+          ; refusal = Retry.Limit_spent
+          ; retry_after = None
+          ; detail = "no remaining balance"
+          }))
 ;;
 
 let test_capacity_exhausted () =
@@ -228,8 +232,9 @@ let test_retry_payment_required_mapping () =
           { status = 402; retry_after = Some 23.; message = "Insufficient Balance" })
   in
   match err with
-  | Error.HardQuota { provider; retry_after; detail } ->
+  | Error.HardQuota { provider; refusal; retry_after; detail } ->
     check string "provider" "deepseek" provider;
+    check bool "it has to be paid for" true (refusal = Retry.Unpaid);
     check (option (float 0.001)) "retry_after" (Some 23.) retry_after;
     check string "detail" "Insufficient Balance" detail
   | _ -> fail "expected HardQuota"
@@ -465,8 +470,9 @@ let test_provider_failure_remaining_variants_mapping () =
       "billing"
   in
   (match hard_quota with
-   | Error.HardQuota { provider; retry_after; detail } ->
+   | Error.HardQuota { provider; refusal; retry_after; detail } ->
      check string "hard quota provider" "gemini" provider;
+     check bool "hard quota is a spent limit" true (refusal = Retry.Limit_spent);
      check (option (float 0.001)) "hard quota retry after" (Some 4.0) retry_after;
      check string "hard quota detail" "billing" detail
    | _ -> fail "expected HardQuota");
@@ -664,7 +670,8 @@ let test_is_retryable_matrix () =
     (Error.Connect_failed { provider = "p"; kind = Http_error.Tls_error; detail = "tls" });
   retryable (Error.Timeout { provider = "p"; timeout_phase = None; detail = "slow" });
   not_retryable
-    (Error.HardQuota { provider = "p"; retry_after = None; detail = "billing" });
+    (Error.HardQuota
+       { provider = "p"; refusal = Retry.Unpaid; retry_after = None; detail = "billing" });
   not_retryable (Error.ProviderUnavailable { provider = "p"; detail = "missing" });
   not_retryable (Error.AuthError { provider = "p"; detail = "bad key" });
   not_retryable (Error.AuthorizationError { provider = "p"; detail = "forbidden" });
@@ -689,7 +696,8 @@ let classification_samples : Error.provider_error list =
   ; Error.EmptyCompletion
       { provider = "p"; stop_reason = Types.EndTurn; detail = "d" }
   ; Error.RateLimit { provider = "p"; retry_after = None; detail = "d" }
-  ; Error.HardQuota { provider = "p"; retry_after = None; detail = "d" }
+  ; Error.HardQuota
+      { provider = "p"; refusal = Retry.Limit_spent; retry_after = None; detail = "d" }
   ; Error.CapacityExhausted
       { scope = Http_error.Failure_scope_model; affected = []; retry_after = None; detail = "d" }
   ; Error.AuthError { provider = "p"; detail = "d" }

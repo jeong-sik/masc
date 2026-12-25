@@ -71,14 +71,20 @@ type route =
       ; waiting_on : string
       }
 
+let quota_source : Llm_provider.Retry.account_refusal -> hard_quota_source = function
+  | Unpaid -> Payment_refused
+  | Limit_spent -> Provider_quota_refused
+;;
+
 let http_quota_source ~status =
-  if status = 402 then Payment_refused else Provider_quota_refused
+  quota_source (Llm_provider.Retry.account_refusal_of_status status)
 
 let hard_quota_source (err : Agent_core.Error.t) =
   match err with
   | Agent_core.Error.Api (Llm_provider.Retry.PaymentRequired { status; _ }) ->
     Some (http_quota_source ~status)
-  | Agent_core.Error.Provider (Llm_provider.Error.HardQuota _) -> Some Provider_quota_refused
+  | Agent_core.Error.Provider (Llm_provider.Error.HardQuota { refusal; _ }) ->
+    Some (quota_source refusal)
   | Agent_core.Error.Api (Llm_provider.Retry.RateLimited _)
   | Agent_core.Error.Api (Llm_provider.Retry.Overloaded _)
   | Agent_core.Error.Api (Llm_provider.Retry.ServerError _)
@@ -353,7 +359,8 @@ let route_of_api_error (api : Llm_provider.Retry.api_error) =
 let route_of_provider_error (p : Llm_provider.Error.provider_error) =
   match p with
   | Llm_provider.Error.RateLimit { retry_after; _ } -> observe_retry ?retry_after Rate_limited
-  | Llm_provider.Error.HardQuota { retry_after; _ } -> observe_retry ?retry_after (Hard_quota Provider_quota_refused)
+  | Llm_provider.Error.HardQuota { refusal; retry_after; _ } ->
+    observe_retry ?retry_after (Hard_quota (quota_source refusal))
   | Llm_provider.Error.CapacityExhausted { retry_after; _ } ->
     observe_retry ?retry_after Provider_capacity
   | Llm_provider.Error.ProviderUnavailable _ -> observe_retry Server_error

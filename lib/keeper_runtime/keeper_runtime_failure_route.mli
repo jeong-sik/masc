@@ -30,9 +30,13 @@
 
 (** Which account fact the typed refusal reports. *)
 type hard_quota_source =
-  | Payment_refused  (** an HTTP 402 payment refusal *)
+  | Payment_refused
+      (** the account has to be paid for: an HTTP 402, or an official client
+          that says so *)
   | Provider_quota_refused
       (** a structured account quota, e.g. a spent usage window *)
+
+val quota_source : Llm_provider.Retry.account_refusal -> hard_quota_source
 
 val http_quota_source : status:int -> hard_quota_source
 (** For a refusal already classified as a hard quota, only status 402
@@ -47,9 +51,8 @@ type retry_class =
           [Authorization_refused], and a spent window rests the scope until
           its stated reset. *)
   | Hard_quota of hard_quota_source
-      (** account-level quota or balance exhaustion: an HTTP 402 payment
-          refusal, or a provider's typed hard-quota failure. The payload says
-          which of the two refused. *)
+      (** account-level quota or balance exhaustion. The payload says whether
+          the account has to be paid for or a limit is used up. *)
   | Provider_capacity
       (** the provider refused for its own capacity: an HTTP 529 overload,
           a provider [CapacityExhausted] pool, or the MASC envelope that

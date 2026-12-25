@@ -120,7 +120,9 @@ let of_provider_error : Agent_core.Error.provider_error -> t = function
   | Llm_provider.Error.CapacityExhausted _
   | Llm_provider.Error.ServerError _ -> Provider_unavailable
   | Llm_provider.Error.RateLimit _ -> Rate_limited
-  | Llm_provider.Error.HardQuota _ -> Quota_exhausted
+  | Llm_provider.Error.HardQuota { refusal = Llm_provider.Retry.Unpaid; _ } -> Payment_required
+  | Llm_provider.Error.HardQuota { refusal = Llm_provider.Retry.Limit_spent; _ } ->
+    Quota_exhausted
   | Llm_provider.Error.AuthError _ | Llm_provider.Error.AuthorizationError _ ->
     Authorization_refused
   | Llm_provider.Error.NetworkError { timeout_phase = Some phase; _ } ->

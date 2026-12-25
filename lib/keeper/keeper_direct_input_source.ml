@@ -2,6 +2,7 @@ type host_cue = Autonomous_wake | Official_client_resume
 type source =
   | Keeper of Keeper_identity.Keeper_id.t
   | Local_request
+  | Owner_account of Keeper_input_speaker.external_speaker
   | External of Keeper_input_speaker.external_speaker
   | Guest of Keeper_input_speaker.external_speaker
   | Agent_session of string
@@ -16,6 +17,8 @@ let of_admitted_input ~operation_id ~speaker ~input_marker =
   let source = match speaker with
     | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id) -> Keeper keeper_id
     | Keeper_input_speaker.Person Keeper_input_speaker.Owner -> Local_request
+    | Keeper_input_speaker.Person (Keeper_input_speaker.Owner_account speaker) ->
+      Owner_account speaker
     | Keeper_input_speaker.Person (Keeper_input_speaker.External speaker) -> External speaker
     | Keeper_input_speaker.Person (Keeper_input_speaker.Guest speaker) -> Guest speaker
     | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session name) -> Agent_session name
@@ -28,6 +31,9 @@ let source_json = function
   | Keeper keeper_id ->
     Keeper_input_speaker.to_json (Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id))
   | Local_request -> `Assoc [ "kind", `String "local_request" ]
+  | Owner_account speaker ->
+    Keeper_input_speaker.to_json
+      (Keeper_input_speaker.Person (Keeper_input_speaker.Owner_account speaker))
   | External speaker ->
     Keeper_input_speaker.to_json (Keeper_input_speaker.Person (Keeper_input_speaker.External speaker))
   | Guest speaker ->

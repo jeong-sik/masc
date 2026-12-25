@@ -12,11 +12,18 @@ val judge_board : string
 (** Relevance of one Board signal to one Keeper. *)
 
 val judge_effect : string
-(** Approve, deny, or escalate one exact Keeper external effect. *)
+(** Approve, deny, or escalate one exact Keeper external effect. Variable:
+    [input_speaker], the text of {!judge_input_speaker}. *)
+
+val judge_input_speaker : string
+(** What the host's mark on a user message says about who sent it. The judges
+    of {!judge_effect} and {!judge_tool_call} read the same marks, so both are
+    told by this one text. *)
 
 val judge_tool_call : string
-(** What a patch's judge is told before it judges one tool call. Variable:
-    [instructions], the judge's own. *)
+(** What a patch's judge is told before it judges one tool call. Variables:
+    [instructions], the judge's own, and [input_speaker], the text of
+    {!judge_input_speaker}. *)
 
 val judge_tool_call_message : string
 (** The call that a patch's judge is asked about. Variables: [turn], [call]. *)

@@ -7,6 +7,7 @@
 let keeper = "keeper"
 let judge_board = "judge.board"
 let judge_effect = "judge.effect"
+let judge_input_speaker = "judge.input_speaker"
 let judge_tool_call = "judge.tool_call"
 let judge_tool_call_message = "judge.tool_call.message"
 let verification_system = "verification.system"

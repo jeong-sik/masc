@@ -82,18 +82,26 @@ type question =
 
 let question ~(judge : Patchbay_judges.judge) ~turn ~call =
   let open Result.Syntax in
-  let render key variables =
+  let render ~required key variables =
     Prompt_registry.resolve_and_render_prompt_template
-      ~required_variables:(List.map fst variables)
+      ~required_variables:required
       key
       variables
     |> Result.map snd
   in
+  let* input_speaker = render ~required:[] Prompt_names.judge_input_speaker [] in
+  (* An operator who rewrites the prompt may leave out what the marks mean. A
+     judge without its instructions, the turn or the call has nothing to
+     judge. *)
   let* system =
-    render Prompt_names.judge_tool_call [ "instructions", judge.instructions ]
+    render
+      ~required:[ "instructions" ]
+      Prompt_names.judge_tool_call
+      [ "instructions", judge.instructions; "input_speaker", input_speaker ]
   in
   let+ message =
     render
+      ~required:[ "turn"; "call" ]
       Prompt_names.judge_tool_call_message
       [ "turn", String_util.escape_xml_text turn; "call", String_util.escape_xml_text call ]
   in

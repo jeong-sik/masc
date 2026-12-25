@@ -39,7 +39,7 @@ let live_stream_consumer_for_turn ~(turn_kind : Turn_record.turn_kind) ~on_event
 (* A person reads the reply as it comes. A message another Keeper or an agent
    session sent is Keeper work like any other. *)
 let caller_lane_of_speaker : Keeper_input_speaker.t -> Standalone_lane.caller_lane = function
-  | Person (Owner | External _ | Guest _) -> Interactive_chat
+  | Person (Owner | Owner_account _ | External _ | Guest _) -> Interactive_chat
   | Person (Keeper _ | Agent_session _)
   | Host_prompt (Autonomous_wake _ | Official_client_resume) -> Keeper_work
 ;;

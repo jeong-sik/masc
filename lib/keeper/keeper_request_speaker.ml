@@ -45,6 +45,7 @@ let person_of_parts ~chat_writer ~sender ~channel ~channel_user_id ~channel_user
   | Laws.By_keeper keeper_id -> Keeper_input_speaker.Keeper keeper_id
   | Laws.By_session name -> Keeper_input_speaker.Agent_session name
   | Laws.By_guest account -> Keeper_input_speaker.Guest account
+  | Laws.By_owner_account account -> Keeper_input_speaker.Owner_account account
   | Laws.By_account account -> Keeper_input_speaker.External account
   | Laws.By_owner -> Keeper_input_speaker.Owner
 ;;

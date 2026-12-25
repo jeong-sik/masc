@@ -6,6 +6,7 @@ type external_speaker =
 
 type person =
   | Owner
+  | Owner_account of external_speaker
   | Keeper of Keeper_identity.Keeper_id.t
   | External of external_speaker
   | Guest of external_speaker
@@ -34,15 +35,17 @@ let equal_external_speaker left right =
 let equal_person left right =
   match left, right with
   | Owner, Owner -> true
+  | Owner_account left, Owner_account right -> equal_external_speaker left right
   | Keeper left, Keeper right -> Keeper_identity.Keeper_id.equal left right
   | External left, External right -> equal_external_speaker left right
   | Guest left, Guest right -> equal_external_speaker left right
   | Agent_session left, Agent_session right -> String.equal left right
-  | Owner, (Keeper _ | External _ | Guest _ | Agent_session _)
-  | Keeper _, (Owner | External _ | Guest _ | Agent_session _)
-  | External _, (Owner | Keeper _ | Guest _ | Agent_session _)
-  | Guest _, (Owner | Keeper _ | External _ | Agent_session _)
-  | Agent_session _, (Owner | Keeper _ | External _ | Guest _) -> false
+  | Owner, (Owner_account _ | Keeper _ | External _ | Guest _ | Agent_session _)
+  | Owner_account _, (Owner | Keeper _ | External _ | Guest _ | Agent_session _)
+  | Keeper _, (Owner | Owner_account _ | External _ | Guest _ | Agent_session _)
+  | External _, (Owner | Owner_account _ | Keeper _ | Guest _ | Agent_session _)
+  | Guest _, (Owner | Owner_account _ | Keeper _ | External _ | Agent_session _)
+  | Agent_session _, (Owner | Owner_account _ | Keeper _ | External _ | Guest _) -> false
 ;;
 
 let equal left right =
@@ -68,6 +71,7 @@ let external_speaker_to_json ~kind { channel; user_id; user_name } =
 
 let person_to_json = function
   | Owner -> `Assoc [ "kind", `String "owner" ]
+  | Owner_account speaker -> external_speaker_to_json ~kind:"owner_account" speaker
   | Keeper keeper_id ->
     `Assoc
       [ "kind", `String "keeper"
@@ -168,6 +172,9 @@ let person_of_fields kind fields =
   | "owner" ->
     let* () = check_fields [ "kind" ] fields in
     Ok Owner
+  | "owner_account" ->
+    let* speaker = external_speaker_of_fields fields in
+    Ok (Owner_account speaker)
   | "keeper" ->
     let* () = check_fields [ "kind"; "keeper_id" ] fields in
     let* raw = string_field "keeper_id" fields in
@@ -241,19 +248,23 @@ let classify metadata =
 ;;
 
 let of_ask_responder (responder : Keeper_ask.responder) =
+  let account surface =
+    { channel = Surface_ref.lane_label surface
+    ; user_id = responder.Keeper_ask.actor_id
+    ; user_name = responder.Keeper_ask.display_name
+    }
+  in
   match responder.Keeper_ask.surface with
   | Surface_ref.Dashboard _ -> Owner
+  (* [record_exact] in proofs/connector: a press on Slack is recorded only for
+     the Keeper's owner. On Discord it is whoever opened the turn. *)
+  | Surface_ref.Slack _ as surface -> Owner_account (account surface)
   | ( Surface_ref.Discord _
-    | Surface_ref.Slack _
     | Surface_ref.Webhook _
     | Surface_ref.Agent
     | Surface_ref.Broadcast
     | Surface_ref.Gate _ ) as surface ->
-    External
-      { channel = Surface_ref.lane_label surface
-      ; user_id = responder.Keeper_ask.actor_id
-      ; user_name = responder.Keeper_ask.display_name
-      }
+    External (account surface)
 ;;
 
 let external_speaker_header_value ~kind { channel; user_id; user_name } =
@@ -272,6 +283,7 @@ let external_speaker_header_value ~kind { channel; user_id; user_name } =
 
 let person_header_value = function
   | Owner -> "owner"
+  | Owner_account speaker -> external_speaker_header_value ~kind:"owner_account" speaker
   | Keeper keeper_id ->
     Printf.sprintf "keeper:%S" (Keeper_identity.Keeper_id.to_string keeper_id)
   | External speaker -> external_speaker_header_value ~kind:"external" speaker

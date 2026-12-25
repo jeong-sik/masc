@@ -26,12 +26,17 @@ type external_speaker =
     call on the agent channel that is not a Keeper's own turn (an MCP client,
     an HTTP tool route); it carries the name the caller gave, which nothing
     verified. [Owner] is what a request without a connector speaker, a sender
-    Keeper or an agent session is, not an authentication fact. [Guest] is a
-    chat account the Keeper's owner granted guest access, judged so when the
-    turn opened (RFC connector-requests-and-human-approval §3.2);
-    every other chat speaker is [External]. *)
+    Keeper or an agent session is, not an authentication fact.
+    [Owner_account] is one: the chat account that the Keeper's owner registered
+    with it, judged so when the turn opened. [Guest] is a
+    chat account the Keeper's owner granted guest access, judged at the same
+    moment (RFC connector-requests-and-human-approval §3.2);
+    every other chat speaker is [External]: nobody checked whose account it is.
+    A message from before [Owner_account] existed has the owner's account as
+    [External] too. *)
 type person =
   | Owner
+  | Owner_account of external_speaker
   | Keeper of Keeper_identity.Keeper_id.t
   | External of external_speaker
   | Guest of external_speaker
@@ -79,12 +84,14 @@ val metadata : t -> Agent_core.Types.metadata
 val classify : Agent_core.Types.metadata -> classification
 
 (** The person who answered an Ask, from the surface the answer arrived on.
-    Only the dashboard is the operator. Every other surface is external,
-    including [Agent]: an Ask answer carries no sender Keeper. *)
+    Only the dashboard is the operator. An answer from Slack is recorded for the
+    Keeper's owner only, so it is the owner's account. Every other surface is
+    external, including [Agent]: an Ask answer carries no sender Keeper. *)
 val of_ask_responder : Keeper_ask.responder -> person
 
 (** The value of a Librarian conversation header's [speaker=] field, e.g.
     [host:autonomous_wake], [owner], [keeper:"beta"],
+    [owner_account{channel="slack",user_id="U1"}],
     [guest{channel="slack",user_id="U1"}], [agent_session:"codex"]. Free text is quoted with OCaml string syntax so
     the header stays one line of space-separated fields. [Absent] renders [unknown]. [Invalid] renders [invalid("<reason>")]
     and [Duplicate] renders [duplicate]: the entry is shown as broken rather

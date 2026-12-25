@@ -704,6 +704,7 @@ let test_the_opening_message_says_who_sent_it_as_the_history_does () =
         Yojson.Safe.Util.(member "user_message_metadata" opening))
     Masc.Keeper_input_speaker.
       [ Person Owner
+      ; Person (Owner_account person)
       ; Person (Guest person)
       ; Person (External person)
       ; Person (Agent_session "client")

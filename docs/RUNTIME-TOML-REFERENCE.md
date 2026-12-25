@@ -170,8 +170,9 @@ operator's. An Antigravity Keeper's hosts all start with the same
 1.6.3 finds a conversation only in the folder it was started with. When a host
 ends, MASC leaves only the conversations there and removes the settings, the
 MCP address and the copy of the login it wrote; what a killed server left is
-removed when the next one starts. Deleting the Keeper removes the folder. When that config directory is inside the base
-path (a base path of `$HOME`), these Keepers, and every Codex and Antigravity
+removed when the next one starts. Deleting a Keeper removes every folder it has
+in `official-clients`, its `HOME` folders among them. When that config directory
+is inside the base path (a base path of `$HOME`), these Keepers, and every Codex and Antigravity
 Keeper, do not start; set
 `XDG_CONFIG_HOME` to a folder outside the base path. At `read` and
 `full` the host also gets the `skills-dirs` folders, and no other: Kimi as

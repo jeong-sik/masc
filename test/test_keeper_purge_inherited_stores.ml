@@ -18,6 +18,7 @@ module Identity_tools = Masc.Keeper_identity_tools
 module Switch = Masc.Keeper_identity_switch
 module Client_store = Keeper_oauth_client_store
 module OAuth_pending = Keeper_oauth_pending
+module Native_cwd = Masc.Keeper_native_cwd
 
 (* Neither name is part of a path another store uses. *)
 let purged = "zq-purged"
@@ -119,27 +120,73 @@ let test_purge_removes_the_stores_a_successor_would_read () =
   purge_exn config purged
 ;;
 
-(* The Antigravity conversations are in the user's config directory. *)
-let test_purge_removes_the_antigravity_conversations () =
+let made what = function
+  | Ok folder -> folder
+  | Error detail -> failf "%s: %s" what detail
+;;
+
+(* The folders of the official clients are in the user's config directory,
+   outside every folder the other cases look in. *)
+let test_purge_removes_the_private_client_folders () =
   with_base_path @@ fun config base_path ->
   Masc_test_deps.with_user_config_dir @@ fun config_dir ->
-  let conversation_of keeper_name =
-    match
-      Masc.Keeper_native_cwd.antigravity_dir ~config_dir:(Some config_dir) ~base_path
-        ~keeper_name
-    with
-    | Error detail -> failf "the Antigravity folder of %s: %s" keeper_name detail
-    | Ok folder ->
-      let conversation = Filename.concat folder "antigravity-cli/conversations/c.db" in
-      write conversation "words";
-      conversation
+  let folders_of keeper_name =
+    let config_dir = Some config_dir in
+    let workspace client =
+      Native_cwd.resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile:None client
+    in
+    List.map
+      (fun (label, folder) ->
+         let folder = made (label ^ " of " ^ keeper_name) folder in
+         write (Filename.concat folder "left/behind") "words";
+         label, [ folder ])
+      [ "Codex workspace", workspace Native_cwd.Codex_app_server
+      ; "Claude Code workspace", workspace Native_cwd.Claude_code
+      ; "ACP workspace", workspace Native_cwd.Acp
+      ; "Codex home", Native_cwd.codex_home ~config_dir ~base_path ~keeper_name
+      ; "Muse home", Native_cwd.muse_home ~config_dir ~base_path ~keeper_name
+      ; "Antigravity folder", Native_cwd.antigravity_dir ~config_dir ~base_path ~keeper_name
+      ]
   in
-  let purged_conversation = conversation_of purged in
-  let kept_conversation = conversation_of kept in
+  let purged_folders = folders_of purged in
+  let kept_folders = folders_of kept in
   purge_exn config purged;
-  check bool "the purged Keeper's conversation is gone" false
-    (Sys.file_exists purged_conversation);
-  check bool "another Keeper's stays" true (Sys.file_exists kept_conversation)
+  check (list string) "no folder of the purged Keeper is left" [] (present purged_folders);
+  check (list string) "another Keeper's folders stay" [] (missing kept_folders)
+;;
+
+(* Go makes the folders of its module cache read-only, and the commands a
+   Codex Keeper runs find that cache through the Keeper's own HOME. *)
+let test_purge_removes_a_folder_without_the_write_bit () =
+  with_base_path @@ fun config base_path ->
+  Masc_test_deps.with_user_config_dir @@ fun config_dir ->
+  let home =
+    Native_cwd.codex_home ~config_dir:(Some config_dir) ~base_path ~keeper_name:purged
+    |> made "Codex home"
+  in
+  let cached = Filename.concat home "go/pkg/mod/example.org@v1.0.0" in
+  write (Filename.concat cached "go.mod") "module example.org\n";
+  Unix.chmod cached 0o555;
+  purge_exn config purged;
+  check bool "the home is gone" false (Sys.file_exists home)
+;;
+
+(* The Muse home holds links to the operator's sign-in. *)
+let test_purge_leaves_what_a_link_in_a_folder_leads_to () =
+  with_base_path @@ fun config base_path ->
+  Masc_test_deps.with_user_config_dir @@ fun config_dir ->
+  let home =
+    Native_cwd.muse_home ~config_dir:(Some config_dir) ~base_path ~keeper_name:purged
+    |> made "Muse home"
+  in
+  let sign_in = Filename.concat config_dir "operator" in
+  let account = Filename.concat sign_in "auth.json" in
+  write account "account";
+  Unix.symlink sign_in (Filename.concat home "folder");
+  Unix.symlink account (Filename.concat home "file");
+  purge_exn config purged;
+  check bool "the home is gone" false (Sys.file_exists home);
+  check bool "the operator's file stays" true (Sys.file_exists account)
 ;;
 
 let approval_mode =
@@ -858,9 +905,17 @@ let () =
             `Quick
             test_purge_stops_on_an_unreadable_identity_switch_store
         ; test_case
-            "removes the Antigravity conversations"
+            "removes the private client folders"
             `Quick
-            test_purge_removes_the_antigravity_conversations
+            test_purge_removes_the_private_client_folders
+        ; test_case
+            "removes a folder without the write bit"
+            `Quick
+            test_purge_removes_a_folder_without_the_write_bit
+        ; test_case
+            "leaves what a link in a folder leads to"
+            `Quick
+            test_purge_leaves_what_a_link_in_a_folder_leads_to
         ; test_case
             "preserves shared base secrets"
             `Quick

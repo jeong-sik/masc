@@ -69,14 +69,6 @@ val antigravity_dir
     it was started with, so the Keeper's hosts share one
     ({!Runtime_antigravity_kept_dir}). *)
 
-val antigravity_dir_path
-  :  config_dir:string option
-  -> canonical_base:string
-  -> keeper_name:string
-  -> (string option, string) result
-(** Where {!antigravity_dir} makes that folder, with nothing created or
-    checked. [Ok None] and [Error] as for {!base_folder}. *)
-
 val muse_empty_workspace
   :  temp_dir:string
   -> base_path:string
@@ -103,6 +95,16 @@ val base_folder
     existing base path. [Ok None] when those folders are never made in
     [config_dir]: it is [None] or lies inside the base path. [Error] names a
     relative [config_dir]. Creates, checks and removes nothing. *)
+
+val private_folders
+  :  config_dir:string option
+  -> canonical_base:string
+  -> keeper_name:string
+  -> (string list, string) result
+(** Every folder of that Keeper in {!base_folder}, made or not: the private
+    cwd {!resolve} gives each client, {!codex_home}, {!muse_home} and
+    {!antigravity_dir}. [Ok []] when {!base_folder} gives [None], and [Error]
+    as it does. Creates, checks and removes nothing. *)
 
 val antigravity_dirs_made
   :  config_dir:string option

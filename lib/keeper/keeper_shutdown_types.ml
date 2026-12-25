@@ -82,7 +82,7 @@ type dashboard_purge_artifact =
   | Keeper_board_attention_candidates_artifact
   | Keeper_board_attention_partitions_artifact
   | Keeper_path_store_artifact of keeper_path_store
-  | Keeper_antigravity_dir_artifact
+  | Keeper_private_client_folders_artifact
   | Keeper_tool_approval_artifact
   | Keeper_approval_rules_artifact
   | Keeper_identity_and_secrets_artifact
@@ -675,24 +675,17 @@ let dashboard_purge_artifact_plan ~keeper_name context =
        both lets a same-name successor inherit the external services; leaving
        only one leaves offered tools that fail to authenticate. *)
   ; Keeper_identity_and_secrets_artifact
-    (* The Antigravity conversations are in the user config directory, by the
-       Keeper's name. Left behind, they are the old Keeper's words in the
-       folder a same-name successor's host starts with. After the approvals and
-       the secrets: a host that has not ended yet can still write here, and the
-       purge stops at a folder it cannot empty. *)
-  ; Keeper_antigravity_dir_artifact
+    (* The official clients' folders are in the user config directory, by the
+       Keeper's name. Left behind, a same-name successor works among the old
+       Keeper's files, and its hosts start on the old conversations. After the
+       approvals and the secrets: a host that has not ended yet can still write
+       here, and the purge stops at a folder it cannot empty. *)
+  ; Keeper_private_client_folders_artifact
   ; Agent_artifact_bundle agent_aliases
     (* The runtime directory holds the record of who wrote the conversation
        ({!Keeper_session_record}). It goes last: a purge that stops part way
        leaves no turns or summaries without it. *)
   ; Keeper_runtime_directory_artifact
-    (* The official-client owner homes (Antigravity keeper HOME plus its
-       prepare lock) are
-       not listed here: their paths hash the Keeper name with an OAuth
-       source that lives in runtime.toml, which the
-       quiesced purge itself removes the keeper assignment from. The
-       consumer derives and appends them before the removal loop, and
-       omits an entry it can no longer derive. *)
   ]
 ;;
 

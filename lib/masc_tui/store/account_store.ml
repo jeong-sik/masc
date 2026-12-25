@@ -71,19 +71,8 @@ let sanitize_token_chunk raw =
   done;
   Buffer.contents buf
 
-let utf8_char_count s =
-  let len = String.length s in
-  let rec loop i acc =
-    if i >= len then acc
-    else
-      let d = String.get_utf_8_uchar s i in
-      let step = Int.max 1 (Uchar.utf_decode_length d) in
-      loop (i + step) (acc + 1)
-  in
-  loop 0 0
-
 let masked_draft_display (ed : token_editor) =
-  let n = utf8_char_count ed.draft in
+  let n = String_util.utf8_length ed.draft in
   if n = 0 then ""
   else
     let dots = Int.min 24 n in

@@ -56,7 +56,7 @@ val make_fields :
     schema.
     - [Query.keepers] exposes the Gate roster ([/api/v1/gate/keepers]) to
       authorized [CanBroadcast] callers, tagging each row with its ownership
-      from [authz_state] and restricting Candle wallet, supply, and decay
+      from [authz_state] and restricting Candle wallet and supply
       observations strictly to active Admin browser sessions
       ({!Keeper_access.is_admin_session}). If the roster tool reports a
       runtime failure, [extensions.code] is [KEEPER_ROSTER_UNAVAILABLE].

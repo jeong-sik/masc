@@ -1767,12 +1767,10 @@ let waiting_heads rows =
 ;;
 
 type keeper_turn_waiting =
-  { keeper_name : string
-  ; state : keeper_state
+  { state : keeper_state
   ; waiting_count : int
   ; state_holding_count : int
   ; sources : (string * int) list
-  ; since : float option
   ; due_at : float option
   ; waiting_heads : waiting_row list
   }
@@ -1784,13 +1782,11 @@ type turns_waiting =
       ; errors : waiting_row list
       }
 
-let keeper_turn_waiting_of_rows keeper_name ~busy (rows : waiting_row list) =
-  { keeper_name
-  ; state = keeper_state ~busy rows
+let keeper_turn_waiting_of_rows ~busy (rows : waiting_row list) =
+  { state = keeper_state ~busy rows
   ; waiting_count = List.length rows
   ; state_holding_count = List.length (List.filter holds_state rows)
   ; sources = source_count_pairs rows
-  ; since = earliest (fun (row : waiting_row) -> row.since) rows
   ; due_at = earliest (fun (row : waiting_row) -> row.due_at) rows
   ; waiting_heads = waiting_heads rows
   }
@@ -1819,7 +1815,7 @@ let turns_waiting_of_snapshot snapshot =
     Waiting_by_name
       (List.map
          (fun (keeper_name, busy, _queue_residence, rows) ->
-           keeper_name, keeper_turn_waiting_of_rows keeper_name ~busy rows)
+           keeper_name, keeper_turn_waiting_of_rows ~busy rows)
          snapshot.per_keeper)
   | errors ->
     Waiting_unavailable { keeper_names = snapshot.keeper_names; errors }

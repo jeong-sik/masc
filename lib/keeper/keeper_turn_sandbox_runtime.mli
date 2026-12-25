@@ -515,6 +515,15 @@ val remove_apple_keeper_volumes_for_workspace_with :
   unit ->
   (unit, string) result
 
+val finish_apple_volume_removal_with :
+  run:(timeout_sec:float -> string list -> Unix.process_status * string * string) ->
+  timeout_sec:float ->
+  base_path:string ->
+  keeper_name:string ->
+  created_at:string ->
+  sandbox_image:string ->
+  (unit, string) result
+
 val sweep_abandoned_microvm_guests :
   base_path:string ->
   command_available:(string -> bool) ->

@@ -184,7 +184,12 @@ let test_local_teardown_skips_container_runtimes () =
 let test_failed_teardown_preserves_volumes () =
   let remove_calls = ref 0 in
   let remove () = incr remove_calls; Ok () in
-  let cleanup = Masc.Keeper_shutdown_finalize.For_testing.remove_volumes_after_teardown in
+  let base_path = Filename.temp_dir "failed_teardown_" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let cleanup =
+    Masc.Keeper_shutdown_finalize.For_testing.remove_volumes_after_teardown
+      ~base_path ~keeper_name:"failed-teardown"
+  in
   (match cleanup ~teardown:(Error "guest state unknown") ~remove with
    | Ok () -> Alcotest.fail "unknown teardown state permitted volume removal"
    | Error detail ->

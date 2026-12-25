@@ -800,7 +800,15 @@ let deliver_finalized_completion ~config ?successor_operation_id operation =
   | Superseded _ -> Error Unsupported_phase
 ;;
 
-let remove_volumes_after_teardown ~teardown ~remove =
+(* The record is marked first, on every sandbox and whatever the teardown
+   said: a Keeper that moved off Apple left its volumes there, a guest that is
+   still up keeps them, and a new Keeper of this name must not start on them. *)
+let remove_volumes_after_teardown ~base_path ~keeper_name ~teardown ~remove =
+  (match Keeper_microvm_volume_record.note_keeper_removed ~base_path ~keeper_name with
+   | Ok () -> ()
+   | Error detail ->
+     Log.Keeper.warn ~keeper_name
+       "keeper removed; its volume record was not marked: %s" detail);
   match teardown with
   | Ok () -> remove ()
   | Error detail -> Error ("sandbox teardown was not confirmed: " ^ detail)
@@ -977,7 +985,9 @@ let complete_cleanup
                 comes back to its work volume. This one is not coming back.
                 Logged rather than blocking, like the teardown: a skipped or
                 unconfirmed cleanup is reported for ownership reconciliation. *)
-             (match remove_volumes_after_teardown ~teardown ~remove:(fun () ->
+             (match
+                remove_volumes_after_teardown ~base_path:config.base_path
+                  ~keeper_name:operation.keeper_name ~teardown ~remove:(fun () ->
                 match sandbox_backend with
                 | Error detail -> Error detail
                 | Ok (backend, microvm_backend) ->

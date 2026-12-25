@@ -29,15 +29,6 @@ val sweep_abandoned_apple_policy_networks :
   timeout_sec:float ->
   Keeper_sandbox_microvm.sweep_outcome option
 
-val remove_apple_keeper_volumes_for_workspace_with :
-  run:(timeout_sec:float -> string list -> Unix.process_status * string * string) ->
-  timeout_sec:float ->
-  base_path:string ->
-  keeper_name:string ->
-  ?sandbox_image:string ->
-  unit ->
-  (unit, string) result
-
 val sweep_abandoned_microvm_guests :
   base_path:string ->
   command_available:(string -> bool) ->

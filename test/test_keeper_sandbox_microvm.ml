@@ -6108,7 +6108,7 @@ let test_admitted_borrow_is_cancellation_protected () =
 ;;
 
 let test_workspace_scoped_volume_removal_and_protection () =
-  let base_path = "/tmp/ws-alpha" in
+  let base_path = temp_dir "ws-alpha-" in
   let keeper_name = "retired-agent" in
   let scoped_work =
     match M.scoped_work_volume_name ~base_path ~keeper_name with
@@ -6241,7 +6241,9 @@ let test_workspace_scoped_volume_removal_and_protection () =
   Alcotest.(check (list string)) "foreign legacy volume untouched" [ foreign_legacy ] !mixed_remaining;
   (* A Keeper on the legacy work volume has a workspace-scoped build volume
      beside it. Removal deletes that one and still releases the claim, or the
-     removed Keeper's workspace would stay on the marker. *)
+     removed Keeper's workspace would stay on the marker. No Keeper of this
+     name was removed here before this one. *)
+  Sys.remove (Masc.Keeper_microvm_volume_record.path ~base_path ~keeper_name);
   let shared_remaining = ref [ scoped_build; foreign_legacy ] in
   let shared_deleted = ref [] in
   let releases = ref 0 in
@@ -6277,7 +6279,222 @@ let test_workspace_scoped_volume_removal_and_protection () =
    | Error detail -> Alcotest.fail detail);
   Alcotest.(check int) "the legacy work volume's claim is released once" 1 !releases;
   Alcotest.(check (list string)) "only the workspace's build volume is deleted"
-    [ scoped_build ] !shared_deleted
+    [ scoped_build ] !shared_deleted;
+  match
+    M.resolve_apple_volume_names_with
+      ~probe:(fun ~volume_name ->
+        if String.equal volume_name foreign_legacy then M.Volume_present else M.Volume_absent)
+      ~base_path
+      ~keeper_name
+  with
+  | Ok (`Workspace_scoped (work, _)) ->
+    Alcotest.(check string) "a new Keeper of the name starts on its own volume" scoped_work work
+  | Ok (`Legacy _) -> Alcotest.fail "a new Keeper starts on the removed Keeper's files"
+  | Error detail -> Alcotest.fail detail
+;;
+
+module Volume_record = Masc.Keeper_microvm_volume_record
+
+let volume_record ~base_path ~keeper_name =
+  match Volume_record.load ~base_path ~keeper_name with
+  | Ok record -> record
+  | Error detail -> Alcotest.fail detail
+;;
+
+let written = function
+  | Ok () -> ()
+  | Error detail -> Alcotest.fail detail
+;;
+
+let test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished () =
+  let module Runtime = Masc.Keeper_turn_sandbox_runtime in
+  let base_path = temp_dir "ws-unfinished-" in
+  let keeper_name = "alice" in
+  let work = Result.get_ok (M.scoped_work_volume_name ~base_path ~keeper_name) in
+  let deletable = ref false in
+  let listed = ref [ work ] in
+  let run ~timeout_sec:_ = function
+    | [ "container"; "volume"; "list"; "--format"; "json" ] ->
+      ( Unix.WEXITED 0
+      , Yojson.Safe.to_string (`List (List.map (fun id -> `Assoc [ "id", `String id ]) !listed))
+      , "" )
+    | [ "container"; "list"; "--all"; "--format"; "json" ] -> Unix.WEXITED 0, "[]", ""
+    | [ "container"; "volume"; "delete"; name ] when !deletable ->
+      listed := List.filter (fun id -> not (String.equal id name)) !listed;
+      Unix.WEXITED 0, "", ""
+    | [ "container"; "volume"; "delete"; _ ] -> Unix.WEXITED 1, "", "volume is in use"
+    | argv -> Alcotest.failf "unexpected argv: %s" (String.concat " " argv)
+  in
+  let first = "2026-12-01T00:00:00Z" and second = "2026-12-02T00:00:00Z" in
+  let finish ?(created_at = second) () =
+    Runtime.finish_apple_volume_removal_with
+      ~run ~timeout_sec:5.0 ~base_path ~keeper_name ~created_at ~sandbox_image:"base"
+  in
+  written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at:first ~volume:work);
+  written (finish ~created_at:first ());
+  Alcotest.(check (list string)) "a Keeper that was not removed keeps its volume" [ work ] !listed;
+  Alcotest.(check bool) "the failed removal is reported" true
+    (Result.is_error
+       (Runtime.remove_apple_keeper_volumes_for_workspace_with
+          ~run ~timeout_sec:5.0 ~base_path ~keeper_name ()));
+  Alcotest.(check bool) "the record still asks for the removal" true
+    (Volume_record.previous_keeper ~base_path ~created_at:second
+       (volume_record ~base_path ~keeper_name)
+     = Volume_record.Removal_unfinished);
+  (* It could be deleted now, but a Keeper created under a version that does
+     not read the record may have worked on it since. *)
+  deletable := true;
+  (match finish () with
+   | Ok () -> Alcotest.fail "a new Keeper may start on the removed Keeper's files"
+   | Error detail ->
+     List.iter
+       (fun affix ->
+          Alcotest.(check bool) ("the refusal names " ^ affix) true
+            (Astring.String.is_infix ~affix detail))
+       [ work; Volume_record.path ~base_path ~keeper_name ]);
+  Alcotest.(check (list string)) "the boot does not delete the volume" [ work ] !listed;
+  (* The operator deletes it by hand. *)
+  listed := [];
+  written (finish ());
+  Alcotest.(check bool) "nothing is left to record" true
+    (volume_record ~base_path ~keeper_name = None)
+;;
+
+(* Each case removes a Keeper the way finalization does, with the older volume
+   on disk, and asks which volume the next Keeper of that name starts on. *)
+let test_a_removal_that_could_not_be_recorded_in_full_hands_over_no_files () =
+  let module Runtime = Masc.Keeper_turn_sandbox_runtime in
+  let keeper_name = "alice" in
+  let first = "2026-12-01T00:00:00Z" and second = "2026-12-02T00:00:00Z" in
+  let legacy = Result.get_ok (M.work_volume_name ~keeper_name) in
+  let run ~listing ~timeout_sec:_ = function
+    | [ "container"; "volume"; "list"; "--format"; "json" ] -> listing
+    | [ "container"; "list"; "--all"; "--format"; "json" ] -> Unix.WEXITED 0, "[]", ""
+    | "container" :: "run" :: _ -> Unix.WEXITED 0, "kept\n[\n\"/ws/other\"\n]\n", ""
+    | argv -> Alcotest.failf "unexpected argv: %s" (String.concat " " argv)
+  in
+  let volumes names =
+    ( Unix.WEXITED 0
+    , Yojson.Safe.to_string (`List (List.map (fun id -> `Assoc [ "id", `String id ]) names))
+    , "" )
+  in
+  let remove ~base_path ~listing () =
+    Runtime.remove_apple_keeper_volumes_for_workspace_with
+      ~run:(run ~listing) ~timeout_sec:5.0 ~base_path ~keeper_name ~sandbox_image:"base" ()
+  in
+  let finalize ~base_path ~teardown ~remove =
+    ignore
+      (Masc.Keeper_shutdown_finalize.For_testing.remove_volumes_after_teardown
+         ~base_path ~keeper_name ~teardown ~remove
+       : (unit, string) result)
+  in
+  let finish ~base_path ~created_at ~present =
+    Runtime.finish_apple_volume_removal_with
+      ~run:(run ~listing:(volumes present)) ~timeout_sec:5.0 ~base_path ~keeper_name ~created_at
+      ~sandbox_image:"base"
+  in
+  let starts_on ~base_path =
+    match
+      M.resolve_apple_volume_names_with ~base_path ~keeper_name ~probe:(fun ~volume_name ->
+        if String.equal volume_name legacy then M.Volume_present else M.Volume_absent)
+    with
+    | Ok (`Legacy _) -> "the older volume"
+    | Ok (`Workspace_scoped _) -> "its own volume"
+    | Error detail -> Alcotest.fail detail
+  in
+  let check label expected ~created_at prepare =
+    let base_path = temp_dir "ws-unrecorded-" in
+    prepare ~base_path;
+    written (finish ~base_path ~created_at ~present:[ legacy ]);
+    Alcotest.(check string) label expected (starts_on ~base_path)
+  in
+  let booted ~base_path =
+    written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at:first ~volume:legacy)
+  in
+  check "no Keeper was removed" "the older volume" ~created_at:first (fun ~base_path:_ -> ());
+  check "the same Keeper boots again" "the older volume" ~created_at:first booted;
+  check "removed with its guest unconfirmed" "its own volume" ~created_at:second
+    (fun ~base_path ->
+       finalize ~base_path ~teardown:(Error "guest state unknown")
+         ~remove:(remove ~base_path ~listing:(volumes [ legacy ])));
+  check "removed while the volumes could not be listed" "its own volume" ~created_at:second
+    (fun ~base_path ->
+       finalize ~base_path ~teardown:(Ok ())
+         ~remove:(remove ~base_path ~listing:(Unix.WEXITED 1, "", "no daemon")));
+  check "removed after it moved to another sandbox" "its own volume" ~created_at:second
+    (fun ~base_path -> finalize ~base_path ~teardown:(Ok ()) ~remove:(fun () -> Ok ()));
+  check "removed without a mark on its record" "its own volume" ~created_at:second booted;
+  (* A volume of the newer name that no record gives to the removed Keeper is
+     neither used nor deleted: [run] fails the test on a delete. *)
+  let base_path = temp_dir "ws-unrecorded-" in
+  let work = Result.get_ok (M.scoped_work_volume_name ~base_path ~keeper_name) in
+  let refused label =
+    match finish ~base_path ~created_at:second ~present:[ work ] with
+    | Ok () -> Alcotest.fail (label ^ ": a new Keeper may start on the volume")
+    | Error detail ->
+      List.iter
+        (fun affix ->
+           Alcotest.(check bool) (label ^ ": the refusal names " ^ affix) true
+             (Astring.String.is_infix ~affix detail))
+        [ work; Volume_record.path ~base_path ~keeper_name ]
+  in
+  finalize ~base_path ~teardown:(Error "guest state unknown")
+    ~remove:(remove ~base_path ~listing:(volumes [ work ]));
+  refused "no record of the volume";
+  Sys.remove (Volume_record.path ~base_path ~keeper_name);
+  written (finish ~base_path ~created_at:second ~present:[ work ]);
+  written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at:first ~volume:work);
+  refused "another Keeper's record";
+  written (finish ~base_path ~created_at:second ~present:[])
+;;
+
+let test_a_moved_folder_keeps_its_volume_record_and_a_copy_does_not () =
+  let root = temp_dir "ws-moved-" in
+  let keeper_name = "alice" in
+  let folder name = Filename.concat root name in
+  let note ~base_path =
+    let volume = Result.get_ok (M.scoped_work_volume_name ~base_path ~keeper_name) in
+    written
+      (Volume_record.note_in_use ~base_path ~keeper_name ~created_at:"2026-12-01T00:00:00Z"
+         ~volume);
+    volume
+  in
+  let left ~base_path =
+    match volume_record ~base_path ~keeper_name with
+    | None -> Alcotest.fail "the record is missing"
+    | Some record ->
+      List.map (fun { Volume_record.left_volume; _ } -> left_volume) record.leftovers
+  in
+  Unix.mkdir (folder "old") 0o755;
+  let first = note ~base_path:(folder "old") in
+  Unix.rename (folder "old") (folder "new");
+  ignore (note ~base_path:(folder "new") : string);
+  Alcotest.(check (list string)) "the volume used before the move is remembered" [ first ]
+    (left ~base_path:(folder "new"));
+  Unix.mkdir (folder "copy") 0o755;
+  let copied = Volume_record.path ~base_path:(folder "copy") ~keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname copied);
+  Fs_compat.save_file copied
+    (Fs_compat.load_file (Volume_record.path ~base_path:(folder "new") ~keeper_name));
+  ignore (note ~base_path:(folder "copy") : string);
+  Alcotest.(check (list string)) "a copy starts its own record" []
+    (left ~base_path:(folder "copy"))
+;;
+
+let test_an_unreadable_volume_record_names_no_volume () =
+  let base_path = temp_dir "ws-unreadable-" in
+  let keeper_name = "alice" in
+  let path = Volume_record.path ~base_path ~keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Fs_compat.save_file path {|{"workspace":"/ws","used":null,"removal":"later","leftovers":[]}|};
+  match
+    M.resolve_apple_volume_names_with
+      ~probe:(fun ~volume_name:_ -> M.Volume_present) ~base_path ~keeper_name
+  with
+  | Ok _ -> Alcotest.fail "a volume was chosen without its record"
+  | Error detail ->
+    Alcotest.(check bool) "the error names the file" true
+      (Astring.String.is_infix ~affix:path detail)
 ;;
 
 let test_a_running_guests_volumes_are_read_from_its_mounts () =
@@ -6933,6 +7150,14 @@ let () =
             test_build_target_mkdir_argv_runs_as_root_for_every_target
         ; Alcotest.test_case "workspace-scoped volume removal deletes owned and protects active" `Quick
             test_workspace_scoped_volume_removal_and_protection
+        ; Alcotest.test_case "a boot neither deletes nor uses a volume left by a removal" `Quick
+            test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished
+        ; Alcotest.test_case "a removal not recorded in full hands over no files" `Quick
+            test_a_removal_that_could_not_be_recorded_in_full_hands_over_no_files
+        ; Alcotest.test_case "a moved folder keeps its volume record, a copy does not" `Quick
+            test_a_moved_folder_keeps_its_volume_record_and_a_copy_does_not
+        ; Alcotest.test_case "an unreadable volume record names no volume" `Quick
+            test_an_unreadable_volume_record_names_no_volume
         ; Alcotest.test_case "a running guest's volumes are read from its mounts" `Quick
             test_a_running_guests_volumes_are_read_from_its_mounts
         ; Alcotest.test_case "resolve_apple_volume_names prefers existing scoped over legacy" `Quick

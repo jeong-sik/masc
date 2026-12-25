@@ -444,7 +444,9 @@ type apple_volume_names =
     guest mounts. Boot, the damage watch and the status reads all ask it, so
     none of them names a volume the guest does not use. The build volume is
     always this workspace's own: boot deletes and recreates it, and one named
-    without a workspace may be another workspace's. *)
+    without a workspace may be another workspace's. The record names the older
+    volume a removed Keeper left, which a new Keeper of that name must not
+    start on. *)
 let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name : (apple_volume_names, string) result =
   let open Result.Syntax in
   let* scoped_work =
@@ -455,6 +457,7 @@ let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name : (apple_volu
     scoped_build_volume_name ~base_path ~keeper_name
     |> Result.map_error (fun message -> "microvm_build_volume_unnamed: " ^ message)
   in
+  let* record = Keeper_microvm_volume_record.load ~base_path ~keeper_name in
   match probe ~volume_name:scoped_work with
   | Volume_present ->
     Ok (`Workspace_scoped (scoped_work, scoped_build))
@@ -465,13 +468,16 @@ let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name : (apple_volu
       work_volume_name ~keeper_name
       |> Result.map_error (fun message -> "microvm_work_volume_unnamed: " ^ message)
     in
-    (match probe ~volume_name:legacy_work with
-     | Volume_present ->
-       Ok (`Legacy (legacy_work, scoped_build))
-     | Volume_probe_failed message ->
-       Error ("microvm_work_volume_probe_failed: " ^ message)
-     | Volume_absent ->
-       Ok (`Workspace_scoped (scoped_work, scoped_build)))
+    if Keeper_microvm_volume_record.withheld record ~volume:legacy_work
+    then Ok (`Workspace_scoped (scoped_work, scoped_build))
+    else
+      (match probe ~volume_name:legacy_work with
+       | Volume_present ->
+         Ok (`Legacy (legacy_work, scoped_build))
+       | Volume_probe_failed message ->
+         Error ("microvm_work_volume_probe_failed: " ^ message)
+       | Volume_absent ->
+         Ok (`Workspace_scoped (scoped_work, scoped_build)))
 ;;
 
 let resolve_apple_volume_names ~base_path ~keeper_name ~timeout_sec =

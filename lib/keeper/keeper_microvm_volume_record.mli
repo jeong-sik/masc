@@ -152,7 +152,7 @@ val copying :
 (** [copy] is to be made from [source], which stays the volume last used.
     [given_up]: the unfinished copy the record names is kept on the list of
     leftovers, not replaced. [Error] when the record names another volume than
-    [source], or a removal is not finished. *)
+    [source], or the removal of another Keeper is not finished. *)
 
 val copied :
   base_path:string -> created_at:string -> copy:string -> legacy_work:string -> at:string ->

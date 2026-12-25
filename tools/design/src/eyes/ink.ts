@@ -4,7 +4,7 @@
 // anything that lies across, where styles tell nothing.
 import { distance, fromHex, fromRgb, type Rgb, toHex, toRgb } from '../colour.ts'
 import { ratio } from './checks.ts'
-import type { Line } from './page.ts'
+import type { Line, Meeting, Point } from './page.ts'
 import { patchesOf, tally } from './palette.ts'
 import type { Pixels } from './png.ts'
 
@@ -32,6 +32,20 @@ const FEWEST = 3        // Pixels that a letter changes, at half size.
 const PART = 0.15       // A colour behind less of the letters is an edge or a speck.
 const ALMOST = 0.03     // In OKLab, the same colour to the eye.
 
+const differs = (shot: Pixels, bare: Pixels, column: number, row: number): boolean => {
+  const a = (row * shot.width + column) * shot.channels, b = (row * bare.width + column) * bare.channels
+  return Math.abs(shot.data[a]! - bare.data[b]!) + Math.abs(shot.data[a + 1]! - bare.data[b + 1]!) + Math.abs(shot.data[a + 2]! - bare.data[b + 2]!) > CHANGED
+}
+
+/** Whether both of two lines that meet can be seen there. One can lie behind a box of the other. */
+export function bothShow({ ofUpper, ofLower }: Meeting, shot: Pixels, bare: Pixels, scale: number): boolean {
+  const show = (points: readonly Point[]) => {
+    const inside = points.map(([x, y]) => [Math.floor(x * scale), Math.floor(y * scale)] as const).filter(([x, y]) => x >= 0 && y >= 0 && x < shot.width && y < shot.height)
+    return inside.filter(([x, y]) => differs(shot, bare, x, y)).length * 2 > inside.length
+  }
+  return show(ofUpper) && show(ofLower)
+}
+
 const blend = (ink: Rgb, under: Rgb, share: number): Rgb => [0, 1, 2].map(i => ink[i]! * share + under[i]! * (1 - share)) as unknown as Rgb
 
 export function letters(line: Line, shot: Pixels, bare: Pixels, scale: number): Lettered {
@@ -40,10 +54,9 @@ export function letters(line: Line, shot: Pixels, bare: Pixels, scale: number): 
   const y0 = Math.max(0, Math.floor(y * scale)), y1 = Math.min(shot.height, Math.ceil((y + h) * scale))
   const all: number[] = [], behind: number[] = []
   for (let row = y0; row < y1; row++) for (let column = x0; column < x1; column++) {
-    const a = (row * shot.width + column) * shot.channels, b = (row * bare.width + column) * bare.channels
-    const r = bare.data[b]!, g = bare.data[b + 1]!, blue = bare.data[b + 2]!
+    const b = (row * bare.width + column) * bare.channels, r = bare.data[b]!, g = bare.data[b + 1]!, blue = bare.data[b + 2]!
     all.push(r, g, blue)
-    if (Math.abs(shot.data[a]! - r) + Math.abs(shot.data[a + 1]! - g) + Math.abs(shot.data[a + 2]! - blue) > CHANGED) behind.push(r, g, blue)
+    if (differs(shot, bare, column, row)) behind.push(r, g, blue)
   }
   const enough = behind.length / 3 >= FEWEST, from = enough ? behind : all
   if (!from.length) return { ...line, under: line.colour, shows: line.colour, seen: false }

@@ -3,11 +3,10 @@
 // the weight of the page lies, and how the words are set. It says nothing of
 // which is better.
 import { fromHex, toOklab, toRgb } from './colour.ts'
+import { type Category, families } from './faces.ts'
 import { type Counts, isFrame } from './eyes/counts.ts'
 import type { Facts, Line } from './eyes/page.ts'
 import type { Patch } from './eyes/palette.ts'
-
-export type Letterform = 'serif' | 'sans' | 'mono' | 'hand' | 'display'
 
 export interface Shape {
   /** [lightness, a, b, share] of each colour, the widest first. */
@@ -16,7 +15,8 @@ export interface Shape {
   readonly map: readonly number[]
   readonly title: number
   readonly heavy: number
-  readonly form: Letterform
+  /** The kind of face that the largest words are set in, where it is known. */
+  readonly form: Category | undefined
   readonly centred: number
   readonly boxed: number
   readonly round: number
@@ -25,12 +25,9 @@ export interface Shape {
 
 const COLUMNS = 12, ROWS = 8
 
-const SERIF = /serif(?! ?sans)|myeongjo|myungjo|batang|hahmlet|diphylleia|song myung|grandiflora|georgia|times|playfair|garamond|lora|fraunces|cormorant|caslon|baskerville|didot|bodoni|명조|바탕/i
-const MONO = /mono|courier|menlo|consolas|coding/i
-const HAND = /script|hand|pen|brush|melody|gaegu|gamja|dokdo|kirang/i
-const DISPLAY = /gasoek|black han|do hyeon|jua|bagel|gugi|moirai|dongle|yeon sung|single day|stylish|cute|poor story|display/i
-export const formOf = (family: string): Letterform =>
-  MONO.test(family) ? 'mono' : HAND.test(family) ? 'hand' : DISPLAY.test(family) ? 'display' : SERIF.test(family) && !/sans/i.test(family) ? 'serif' : 'sans'
+/** The names that every browser has a font of its own for. */
+const GENERIC: Readonly<Record<string, Category>> = { serif: 'serif', 'sans-serif': 'sans serif', monospace: 'monospace', cursive: 'handwriting', 'system-ui': 'sans serif' }
+const categoryOf = (family: string): Category | undefined => families.get(family.toLowerCase())?.category ?? GENERIC[family.toLowerCase()]
 
 const darkness = (hex: string | null, page: readonly number[]) => (hex ? Math.min(1, Math.hypot(...toOklab(toRgb(fromHex(hex)!)).map((v, i) => v - page[i]!)) * 1.6) : 0.5)
 
@@ -57,7 +54,7 @@ export function shapeOf(facts: Facts, counts: Counts, palette: readonly Patch[],
     map: map.map(v => Math.round(v * 1000) / 1000),
     title: counts.body ? counts.title / counts.body : 1,
     heavy: largest ? largest.weight / 900 : 0,
-    form: formOf(largest?.family ?? ''),
+    form: categoryOf(largest?.family ?? ''),
     centred: blocks.length ? blocks.filter(b => b.align === 'center').length / blocks.length : 0,
     boxed: Math.min(1, frames.length / 12),
     round: Math.min(1, counts.radius / 24),
@@ -80,14 +77,14 @@ function moved(one: Shape['palette'], other: Shape['palette']): number {
   return done ? Math.min(1, work / done / FAR) : 1
 }
 
-export interface Unlike { readonly all: number; readonly colour: number; readonly layout: number; readonly type: number; readonly dress: number }
+/** Each from 0, the same at a glance, to 1. They are not added up: two drafts of one layout in other colours are not half alike. */
+export interface Unlike { readonly colour: number; readonly layout: number; readonly type: number; readonly dress: number }
 
-/** From 0, the same at a glance, to 1. */
 export function unlike(a: Shape, b: Shape): Unlike {
   const near = (x: number, y: number) => Math.abs(x - y)
   const colour = moved(a.palette, b.palette)
   const layout = Math.min(1, (a.map.reduce((n, v, i) => n + near(v, b.map[i]!), 0) / a.map.length) * 3)
-  const type = Math.min(1, Math.abs(Math.log2(a.title / b.title)) * 0.35 + near(a.heavy, b.heavy) * 0.5 + (a.form === b.form ? 0 : 0.35))
+  const type = Math.min(1, Math.abs(Math.log2(a.title / b.title)) * 0.35 + near(a.heavy, b.heavy) * 0.5 + (a.form && b.form && a.form !== b.form ? 0.35 : 0))
   const dress = Math.min(1, (near(a.centred, b.centred) + near(a.boxed, b.boxed) + near(a.round, b.round) + near(a.dense, b.dense)) / 2)
-  return { all: 0.35 * colour + 0.3 * layout + 0.2 * type + 0.15 * dress, colour, layout, type, dress }
+  return { colour, layout, type, dress }
 }

@@ -59,7 +59,8 @@ const same = (asked: string, drew: string) => {
 }
 
 const whole = (fonts: string) => {
-  for (const e of document.querySelectorAll('[data-eyes]')) e.removeAttribute('data-eyes')
+  // They serve whoever looks at this drawing, and nobody elsewhere.
+  for (const mark of ['data-eyes', 'data-n']) for (const e of document.querySelectorAll(`[${mark}]`)) e.removeAttribute(mark)
   document.querySelector('style[data-from="fonts"]')!.textContent = fonts
   return `<!doctype html>\n${document.documentElement.outerHTML}\n`
 }

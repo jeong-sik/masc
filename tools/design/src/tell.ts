@@ -16,6 +16,7 @@ export function sayFault(f: Fault): string {
     case 'clipped': return `its box hides part of "${f.text}" at ${f.at}`
     case 'covered': return `something lies over "${f.text}" at ${f.at}, so that it cannot be read`
     case 'overlap': return `"${f.text}" lies on "${f.other}" at ${f.at}`
+    case 'tight': return `the lines of ${f.at} run into each other${f.places > 1 ? `, ${f.places}x` : ''}: "${f.other}" and "${f.text}"; ${f.lead === null ? 'they need' : `line height ${f.lead} is too small, they need`} ${f.needs}`
     case 'contrast': return `contrast ${f.ratio}, needs ${f.least}: "${f.text}" ${f.ink} on ${f.under} at ${f.at}`
     case 'cut': return `a line ends inside a word, ${f.places}x: "${f.text}|" at ${f.at}; set word-break: keep-all`
     case 'tiny': return `${f.size}px is too small to read: "${f.text}" at ${f.at}, ${f.chars} characters in all`
@@ -61,6 +62,7 @@ export function tell(made: Made): string {
     at.frames.push(nameOf(seen.frame)); faults.set(said, at)
   }
   const kinds = Map.groupBy(faults, ([, { kind }]) => kind)
+  const meant = [...new Set(shown.flatMap(({ seen }) => seen.meant.map(({ fault, why }) => `${sayFault(fault)} (${why})`)))]
   const told = [...kinds.values()].flatMap(all => some(all.map(([said, { frames }]) => (frames.length === shown.length ? said : `${frames.join(', ')}: ${said}`)), MOST_OF_A_KIND))
   const outside = (sort: Stray['sort']) => stray.filter(s => s.sort === sort)
   return [
@@ -74,6 +76,7 @@ export function tell(made: Made): string {
       ...parts.circular.map(name => `the part ${name} contains itself`),
       ...some(refused.map(address => `nothing outside the sheet is loaded: ${address.slice(0, 100)}`), MOST_OF_A_KIND),
     ]),
+    ...group('meant by its author', some(meant, MOST_OF_A_KIND)),
     ...group('fonts', [
       ...fonts.filter(swapped).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
       ...fonts.filter(local).filter(f => !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),

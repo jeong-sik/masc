@@ -27,6 +27,22 @@ export interface Line {
   readonly clipped: boolean
 }
 
+/** Letters of two lines that run into each other. */
+export interface Meeting {
+  /** Places in the list of lines. The upper one begins higher. */
+  readonly upper: number
+  readonly lower: number
+  /** How far the lower one would have to go down to clear the upper one, in px. */
+  readonly deep: number
+  /** Points that belong to the letters of one alone, to see whether both show. */
+  readonly ofUpper: readonly Point[]
+  readonly ofLower: readonly Point[]
+}
+export type Point = readonly [number, number]
+
+/** What an author did against a rule, knowing it, and why. */
+export interface Meant { readonly kinds: readonly string[]; readonly why: string }
+
 export interface Block {
   readonly at: string
   readonly tag: string
@@ -67,6 +83,9 @@ export interface Facts {
   readonly spilling: readonly string[]
   readonly page: string
   readonly lines: readonly Line[]
+  readonly meetings: readonly Meeting[]
+  /** By the place that a fault names. */
+  readonly meant: Readonly<Record<string, Meant>>
   readonly blocks: readonly Block[]
   readonly boxes: readonly Box[]
   readonly rows: readonly { readonly at: string; readonly n: number; readonly framed: number; readonly w: number }[]
@@ -139,7 +158,13 @@ export function readPage(): Facts {
     return stack.reverse().reduce<Paint>((below, c) => over(c, below), ground)
   }
 
+  const meant: Record<string, Meant> = {}
   const placeOf = (e: Element): string => {
+    const at = nameOf(e), said = e.closest('[data-meant]')?.getAttribute('data-meant')?.match(/^([\w\s,]+):\s*(\S[^]*)$/)
+    if (said) meant[at] = { kinds: said[1]!.split(/[\s,]+/).filter(Boolean), why: said[2]!.trim() }
+    return at
+  }
+  const nameOf = (e: Element): string => {
     // A marked element is named by its mark, which reading and editing take.
     const marked = e.closest('[data-n]')
     if (marked) return `${marked.getAttribute('data-n')!}${marked === e ? '' : ` > ${e.localName}`}`
@@ -161,15 +186,23 @@ export function readPage(): Facts {
     if (is === undefined) { is = Number(style(e).opacity) * opacity(e.parentElement); faint.set(e, is) }
     return is
   }
+  /** How a line was set, so that it can be set again on a canvas. Undefined where its box was turned or stretched. */
+  interface Setting { readonly words: string; readonly font: string; readonly spacing: string; readonly x: number; readonly baseline: number }
+  const set: (Setting | undefined)[] = []
   // Where the letters of a line lie, asked of the font that draws them.
-  const inkOf = (s: CSSStyleDeclaration, words: string, q: { left: number; right: number; top: number; bottom: number }) => {
+  const inkOf = (s: CSSStyleDeclaration, text: string, q: { left: number; right: number; top: number; bottom: number }): { ink: Line['ink']; setting: Setting | undefined } => {
     const whole = { x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(q.bottom - q.top) }
-    if (s.writingMode !== 'horizontal-tb') return whole
-    cell.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`
-    cell.letterSpacing = s.letterSpacing === 'normal' ? '0px' : s.letterSpacing
-    const m = cell.measureText(s.textTransform === 'uppercase' ? words.toUpperCase() : words), baseline = q.top + m.fontBoundingBoxAscent
-    const left = q.left - m.actualBoundingBoxLeft, right = q.left + m.actualBoundingBoxRight
-    return { x: tenth(left + scrollX), y: tenth(baseline - m.actualBoundingBoxAscent + scrollY), w: tenth(right - left), h: tenth(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) }
+    if (s.writingMode !== 'horizontal-tb') return { ink: whole, setting: undefined }
+    const words = s.textTransform === 'uppercase' ? text.toUpperCase() : text
+    const font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, spacing = s.letterSpacing === 'normal' ? '0px' : s.letterSpacing
+    cell.font = font; cell.letterSpacing = spacing
+    const m = cell.measureText(words), tall = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent, TURNED = 0.1
+    if (Math.abs(q.bottom - q.top - tall) > tall * TURNED) return { ink: whole, setting: undefined }
+    const baseline = q.top + m.fontBoundingBoxAscent, left = q.left - m.actualBoundingBoxLeft, right = q.left + m.actualBoundingBoxRight
+    return {
+      ink: { x: tenth(left + scrollX), y: tenth(baseline - m.actualBoundingBoxAscent + scrollY), w: tenth(right - left), h: tenth(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) },
+      setting: { words, font, spacing, x: q.left + scrollX, baseline: baseline + scrollY },
+    }
   }
 
   // -- Text, line by line as it was set. --
@@ -213,8 +246,9 @@ export function readPage(): Facts {
     const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]')
     runs.forEach((q, k) => {
       const after = runs[k + 1], words = text.slice(q.from, q.to)
-      const h = q.bottom - q.top, letters = inkOf(s, words, q)
+      const h = q.bottom - q.top, { ink: letters, setting } = inkOf(s, words, q)
       const right = letters.x + letters.w - scrollX, left = letters.x - scrollX, top = letters.y - scrollY, bottom = top + letters.h
+      set.push(setting)
       lines.push({
         x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index,
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
@@ -233,6 +267,52 @@ export function readPage(): Facts {
       block.chars += words.length
     })
   }
+  // -- Letters that run into others. Boxes say little here: a line of small
+  // letters can stand inside the box of a tall one. So both are set again. --
+  const sheet = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
+  const LARGEST = 480, INKED = 128, CLEAR = 0.03, MOST_POINTS = 24
+  const setAgain = ({ words, font, spacing, x, baseline }: Setting, area: Line['ink'], scale: number): Uint8Array => {
+    sheet.canvas.width = Math.ceil(area.w * scale); sheet.canvas.height = Math.ceil(area.h * scale)
+    sheet.scale(scale, scale)
+    sheet.font = font; sheet.letterSpacing = spacing
+    sheet.fillText(words, x - area.x, baseline - area.y)
+    const { data } = sheet.getImageData(0, 0, sheet.canvas.width, sheet.canvas.height)
+    return Uint8Array.from({ length: data.length / 4 }, (_, i) => (data[i * 4 + 3]! > INKED ? 1 : 0))
+  }
+  const meetings: Meeting[] = []
+  const meet = (upper: number, lower: number) => {
+    const a = lines[upper]!, b = lines[lower]!, one = set[upper], other = set[lower]
+    const x = Math.max(a.ink.x, b.ink.x), right = Math.min(a.ink.x + a.ink.w, b.ink.x + b.ink.w)
+    const y = Math.min(a.ink.y, b.ink.y), bottom = Math.max(a.ink.y + a.ink.h, b.ink.y + b.ink.h)
+    if (!one || !other || right - x < 1) return
+    const area = { x, y, w: right - x, h: bottom - y }, scale = Math.min(1, LARGEST / Math.max(area.w, area.h))
+    const first = setAgain(one, area, scale), second = setAgain(other, area, scale)
+    const w = Math.ceil(area.w * scale), h = Math.ceil(area.h * scale), clear = Math.min(a.size, b.size) * CLEAR * scale
+    let deep = 0, shared = 0
+    for (let c = 0; c < w; c++) {
+      let low = -1, high = -1
+      for (let r = 0; r < h; r++) { const i = r * w + c; if (first[i]) low = r; if (second[i] && high < 0) high = r; if (first[i] && second[i]) shared++ }
+      if (low >= 0 && high >= 0) deep = Math.max(deep, low - high + 1 + clear)
+    }
+    if (!shared) return
+    const alone = (mine: Uint8Array, others: Uint8Array): Point[] => {
+      const all: Point[] = []
+      mine.forEach((is, i) => { if (is && !others[i]) all.push([Math.round(x + ((i % w) + 0.5) / scale), Math.round(y + (Math.floor(i / w) + 0.5) / scale)]) })
+      const step = Math.max(1, Math.floor(all.length / MOST_POINTS))
+      return all.filter((_, i) => i % step === 0)
+    }
+    meetings.push({ upper, lower, deep: tenth(deep / scale), ofUpper: alone(first, second), ofLower: alone(second, first) })
+  }
+  const down = lines.map((_, i) => i).sort((p, q) => lines[p]!.ink.y - lines[q]!.ink.y)
+  down.forEach((upper, i) => {
+    const a = lines[upper]!.ink
+    for (let k = i + 1; k < down.length; k++) {
+      const b = lines[down[k]!]!.ink
+      if (b.y >= a.y + a.h) break
+      if (b.x < a.x + a.w && a.x < b.x + b.w) meet(upper, down[k]!)
+    }
+  })
+
   // The space between two words, where every line is stretched to one width.
   const stretched = (e: Element, size: number): number => {
     let widest = 0
@@ -312,6 +392,6 @@ export function readPage(): Facts {
   const marked = [...families].map(([family, e], i) => { const mark = `f${i}`; e.setAttribute('data-eyes', mark); return { family, mark } })
   return {
     width, height: Math.ceil(root.scrollHeight), spill: Math.max(0, root.scrollWidth - width), spilling, page: hex(ground),
-    lines, blocks, boxes, rows, gaps, controls, pictures, sideways, moves: [...moves], families: marked,
+    lines, meetings, meant, blocks, boxes, rows, gaps, controls, pictures, sideways, moves: [...moves], families: marked,
   }
 }

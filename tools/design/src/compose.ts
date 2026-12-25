@@ -1,6 +1,7 @@
 // Puts a sheet together: the values of its foundation, the fonts and pictures
 // it carries, the parts it is built from, and the markup its author wrote.
 import { type Level, type Levelled, levelled } from './level.ts'
+import { marked } from './nodes.ts'
 
 export interface Part { readonly name: string; readonly html: string }
 export interface Asset { readonly name: string; readonly type: string; readonly data: Buffer }
@@ -39,7 +40,7 @@ export function face({ family, weight, italic, stretch, level, data }: Cut, pack
 /** The names of the assets that a text asks for. */
 export const assetsIn = (text: string): string[] => [...new Set([...text.matchAll(ASSET)].map(m => m[1]!))]
 
-/** A whole page. What the engine adds comes first, so the author's styles win. */
+/** A whole page to draw. What the engine adds comes first, so the author's styles win. */
 export function compose({ html, lang, css, parts, assets }: Sheet): string {
   const filled = (text: string) => text.replace(ASSET, (whole, name: string) => { const a = assets.get(name); return a ? dataUrl(a.type, a.data) : whole })
   const head = [
@@ -48,9 +49,9 @@ export function compose({ html, lang, css, parts, assets }: Sheet): string {
     `<style data-from="foundation">\n${css}</style>`,
     // Filled when it is known which fonts the words are set in.
     '<style data-from="fonts"></style>',
-    ...parts.map(p => `<template data-part="${p.name}">${filled(p.html)}</template>`),
+    ...parts.map(p => `<template data-part="${p.name}">${filled(marked(p.html))}</template>`),
   ].join('\n')
-  const body = filled(html).replace(FONT_LINK, ''), opened = /<head(?:\s[^>]*)?>/i.exec(body)
+  const body = filled(marked(html)).replace(FONT_LINK, ''), opened = /<head(?:\s[^>]*)?>/i.exec(body)
   if (opened) return body.slice(0, opened.index + opened[0].length) + head + body.slice(opened.index + opened[0].length)
   const root = /<html(?:\s[^>]*)?>/i.exec(body)
   if (root) return `${body.slice(0, root.index + root[0].length)}<head>${head}</head>${body.slice(root.index + root[0].length)}`

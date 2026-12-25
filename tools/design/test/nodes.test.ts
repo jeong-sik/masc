@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { edit, type Edit, elements, read, stamp } from '../src/nodes.ts'
+import { edit, type Edit, elements, marked, read } from '../src/nodes.ts'
 
 const page = `<style>
 h1{color:var(--ink)}
@@ -13,55 +13,58 @@ h1{color:var(--ink)}
   <svg viewBox="0 0 2 2"><path d="M0 0h1"/></svg>
 </main>
 `
-const unstamp = (text: string) => text.replace(/ data-n="[^"]*"/g, '')
-const { source, highest } = stamp(page)
-const markOf = (text: string, tag: string) => elements(text).find(e => e.tag === tag)!.mark!
-const done = (edits: Edit[], from = source) => { const r = edit(from, edits, highest); assert.ok(r.ok, JSON.stringify(r)); return r.value.source }
-const refused = (edits: Edit[]) => { const r = edit(source, edits, highest); assert.ok(!r.ok); return r }
+const markOf = (tag: string, source = page) => elements(source).find(e => e.tag === tag)!.mark
+const done = (...edits: Edit[]) => { const r = edit(page, edits); assert.ok(r.ok, JSON.stringify(r)); return r.source }
+const refused = (...edits: Edit[]) => { const r = edit(page, edits); assert.ok(!r.ok); return r }
 
-test('marks are the only letters that stamping adds, and stamping again adds none', () => {
-  assert.equal(unstamp(source), page)
-  assert.deepEqual(stamp(source, highest), { source, highest })
-  assert.deepEqual(elements(source).map(e => e.tag), ['main', 'h1', 'ul', 'li', 'li', 'li', 'p', 'b', 'img', 'svg'])
+test('elements are counted in the order they are written, and only the drawn copy says so', () => {
+  assert.deepEqual(elements(page).map(e => e.tag), ['main', 'h1', 'ul', 'li', 'li', 'li', 'p', 'b', 'img', 'svg'])
+  assert.equal(marked(page).replace(/ data-n="[^"]*"/g, ''), page)
+  assert.match(marked(page), /<li data-n="e5">금/)
 })
 
 test('a change leaves every other letter as it was', () => {
-  const p = markOf(source, 'p')
-  const swapped = done([{ kind: 'swap', in: p, old: '60', new: '48' }])
-  assert.equal(unstamp(swapped), page.replace('60', '48'))
-  const moved = done([{ kind: 'move', mark: markOf(source, 'img'), where: 'before', of: markOf(source, 'h1') }])
-  assert.equal(unstamp(moved), page.replace('\n  <img src="asset:loaf.png" alt="빵">', '\n  ').replace('  <h1>', '  <img src="asset:loaf.png" alt="빵"><h1>'))
-  assert.equal(unstamp(done([{ kind: 'swap', in: undefined, old: 'h1{color:var(--ink)}', new: 'h1{color:var(--accent)}' }])), page.replace('--ink', '--accent'))
+  assert.equal(done({ kind: 'swap', in: markOf('p'), old: '60', new: '48' }), page.replace('60', '48'))
+  assert.equal(done({ kind: 'move', mark: markOf('img'), where: 'before', of: markOf('h1') }),
+    page.replace('\n  <img src="asset:loaf.png" alt="빵">', '\n  ').replace('  <h1>', '  <img src="asset:loaf.png" alt="빵"><h1>'))
+  assert.equal(done({ kind: 'swap', in: undefined, old: 'h1{color:var(--ink)}', new: 'h1{color:var(--accent)}' }), page.replace('--ink', '--accent'))
 })
 
-test('a mark that was removed is not given to something else', () => {
-  const gone = markOf(source, 'svg')
-  const after = done([{ kind: 'remove', mark: gone }, { kind: 'put', html: '<hr>', where: 'last', of: markOf(source, 'main') }])
-  assert.equal(read(after, gone), undefined)
-  assert.equal(markOf(after, 'hr'), `e${highest + 1}`)
-})
-
-test('a copy gets marks of its own and the original keeps its marks', () => {
-  const h1 = markOf(source, 'h1'), copy = read(source, h1)!
-  const after = done([{ kind: 'put', html: copy.replace('느린빵', '둘째'), where: 'before', of: h1 }])
-  assert.match(read(after, h1)!, /느린빵/)
-  assert.equal(new Set(elements(after).map(e => e.mark)).size, elements(after).length)
+test('later changes still name elements by the marks of the text they started from', () => {
+  const [, , , first, second, third] = elements(page).map(e => e.mark) as string[]
+  const after = done(
+    { kind: 'remove', mark: first! },
+    { kind: 'put', html: '<li>일', where: 'after', of: third! },
+    { kind: 'swap', in: second, old: '금', new: '금요일' },
+    { kind: 'move', mark: markOf('svg'), where: 'first', of: markOf('main') },
+    { kind: 'swap', in: markOf('svg'), old: 'M0 0h1', new: 'M0 0h2' },
+  )
+  assert.match(after, /<ul class="days"><li>금요일<li>토<li>일<\/ul>/)
+  assert.match(after, /<main><svg viewBox="0 0 2 2"><path d="M0 0h2"\/><\/svg>/)
+  assert.match(refused({ kind: 'remove', mark: first! }, { kind: 'swap', in: first, old: '목', new: '월' }).why, /no element/)
 })
 
 test('nothing is changed when one of the changes cannot be made', () => {
-  const p = markOf(source, 'p')
-  assert.equal(refused([{ kind: 'swap', in: p, old: '60', new: '48' }, { kind: 'remove', mark: 'e999' }]).edit, 1)
-  assert.match(refused([{ kind: 'swap', in: undefined, old: '<li', new: '<li class="x"' }]).why, /more than once/)
-  assert.match(refused([{ kind: 'move', mark: markOf(source, 'main'), where: 'first', of: p }]).why, /inside itself/)
-  assert.match(refused([{ kind: 'put', html: 'x', where: 'last', of: markOf(source, 'img') }]).why, /nothing goes inside/)
+  assert.equal(refused({ kind: 'swap', in: markOf('p'), old: '60', new: '48' }, { kind: 'remove', mark: 'e999' }).edit, 1)
+  assert.match(refused({ kind: 'swap', in: undefined, old: '<li', new: '<li class="x"' }).why, /more than once/)
+  assert.match(refused({ kind: 'move', mark: markOf('main'), where: 'first', of: markOf('p') }).why, /inside itself/)
+  assert.match(refused({ kind: 'put', html: 'x', where: 'last', of: markOf('img') }).why, /nothing goes inside/)
+})
+
+test('an opening tag can be written anew around what it holds', () => {
+  const after = done({ kind: 'swap', in: undefined, old: '<ul class="days"><li>목', new: '<ul class="week"><li>월<li class="open">목요일' }, { kind: 'swap', in: markOf('ul'), old: '토', new: '토요일' })
+  assert.match(after, /<ul class="week"><li>월<li class="open">목요일<li>금<li>토요일<\/ul>/)
+  assert.match(refused({ kind: 'swap', in: undefined, old: '<ul class="days">', new: '<ol class="days">' }).why, /does not close/)
+  assert.match(refused({ kind: 'swap', in: undefined, old: '<ul class="days">', new: '<div><ul class="days">' }).why, /would hold what follows/)
 })
 
 test('markup that would carry its neighbours along is refused', () => {
-  const h1 = markOf(source, 'h1'), main = markOf(source, 'main')
-  assert.match(refused([{ kind: 'put', html: '<div>', where: 'after', of: h1 }]).why, /does not close/)
-  assert.match(refused([{ kind: 'swap', in: main, old: '연남동</p>', new: '연남동</p></main>' }]).why, /does not close/)
-  assert.match(refused([{ kind: 'swap', in: undefined, old: '}\n</style>', new: '}\n' }]).why, /would be gone/)
+  const h1 = markOf('h1')
+  assert.match(refused({ kind: 'put', html: '<div>', where: 'after', of: h1 }).why, /does not close/)
+  assert.match(refused({ kind: 'swap', in: markOf('main'), old: '연남동</p>', new: '연남동</p></main>' }).why, /does not close/)
+  assert.match(refused({ kind: 'swap', in: undefined, old: '}\n</style>', new: '}\n' }).why, /would be gone/)
   // Wrapping what it names is a change like any other.
-  const wrapped = done([{ kind: 'swap', in: undefined, old: read(source, h1)!, new: `<header>${read(source, h1)!}</header>` }])
-  assert.equal(elements(wrapped).find(e => e.mark === h1)!.parent!.tag, 'header')
+  const wrapped = done({ kind: 'swap', in: undefined, old: read(page, h1)!, new: `<header>${read(page, h1)!}</header>` })
+  const all = elements(wrapped), h1In = all.find(e => e.tag === 'h1')!.holder
+  assert.equal(all.find(e => e.mark === h1In)!.tag, 'header')
 })

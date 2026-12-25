@@ -2,9 +2,9 @@
 // picture, and the facts read from the page and from its pixels.
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
-import { type Fault, faultsOf } from './checks.ts'
+import { check, type Fault, type Meant } from './checks.ts'
 import { readCuts, type Used } from './cuts.ts'
-import { hideLetters, type Lettered, letters, showLetters } from './ink.ts'
+import { bothShow, hideLetters, type Lettered, letters, showLetters } from './ink.ts'
 import { type Placed, readNodes } from './nodes.ts'
 import { type Facts, readPage } from './page.ts'
 import { type Patch, patches, type Tally, tally } from './palette.ts'
@@ -35,6 +35,8 @@ export interface Seen {
   readonly palette: readonly Patch[]
   readonly counts: Counts
   readonly faults: readonly Fault[]
+  /** Rules that the author broke on purpose, and why. */
+  readonly meant: readonly Meant[]
 }
 
 export interface Region { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
@@ -126,8 +128,8 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
-      const lines = facts.lines.map(l => letters(l, shot, bare, HALF))
-      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, whole.height / frame.height), faults: faultsOf(facts, lines, frame) }
+      const lines = facts.lines.map(l => letters(l, shot, bare, HALF)), meetings = facts.meetings.filter(m => bothShow(m, shot, bare, HALF))
+      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, whole.height / frame.height), ...check(facts, lines, meetings, frame) }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

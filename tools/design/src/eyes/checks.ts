@@ -3,12 +3,14 @@
 import { fromHex, type Rgb, toRgb } from '../colour.ts'
 import type { Frame } from './look.ts'
 import type { Lettered } from './ink.ts'
-import type { Facts, Line } from './page.ts'
+import type { Facts, Line, Meeting } from './page.ts'
 
 export type Fault =
   | { readonly kind: 'spill'; readonly side: 'right' | 'bottom'; readonly by: number; readonly at: readonly string[] }
   | { readonly kind: 'clipped'; readonly at: string; readonly text: string }
   | { readonly kind: 'overlap'; readonly at: string; readonly text: string; readonly other: string }
+  /** Two lines of one element. `needs` is the line height that would clear them, in em. */
+  | { readonly kind: 'tight'; readonly at: string; readonly text: string; readonly other: string; readonly lead: number | null; readonly needs: number; readonly places: number }
   | { readonly kind: 'covered'; readonly at: string; readonly text: string }
   | { readonly kind: 'contrast'; readonly at: string; readonly text: string; readonly ratio: number; readonly least: number; readonly ink: string; readonly under: string }
   | { readonly kind: 'cut'; readonly at: string; readonly text: string; readonly places: number }
@@ -71,8 +73,26 @@ function touched(l: Line, boxes: readonly Boxed[]): Boxed | undefined {
   })
 }
 
+/** A pale figure behind the words is part of the ground, not something to read. */
+const PALE = 1.7
+const behind = (l: Lettered) => l.drawn && ratio(l.shows, l.under) < PALE
+
+export interface Meant { readonly fault: Fault; readonly why: string }
+export interface Checked { readonly faults: readonly Fault[]; /** What its author did knowingly, with the reason. */ readonly meant: readonly Meant[] }
+
+/** What is wrong, and what would be if its author had not said why. */
+export function check(facts: Facts, lines: readonly Lettered[], meetings: readonly Meeting[], frame: Pick<Frame, 'height' | 'fixed'>): Checked {
+  const faults: Fault[] = [], meant: Meant[] = []
+  for (const fault of faultsOf(facts, lines, meetings, frame)) {
+    const said = typeof fault.at === 'string' ? facts.meant[fault.at] : undefined
+    if (said?.kinds.includes(fault.kind)) meant.push({ fault, why: said.why })
+    else faults.push(fault)
+  }
+  return { faults, meant }
+}
+
 /** Faults, each kind once per place, the worst first within a kind. */
-export function faultsOf(facts: Facts, lines: readonly Lettered[], frame: Pick<Frame, 'height' | 'fixed'>): Fault[] {
+function faultsOf(facts: Facts, lines: readonly Lettered[], meetings: readonly Meeting[], frame: Pick<Frame, 'height' | 'fixed'>): Fault[] {
   const { blocks } = facts
   const at = (l: Line) => blocks[l.block]!.at
   const found: Fault[] = []
@@ -85,20 +105,16 @@ export function faultsOf(facts: Facts, lines: readonly Lettered[], frame: Pick<F
 
   for (const l of lines) if (!l.seen && !l.clipped && !l.drawn && l.strength > FAINTEST && first('covered', at(l))) found.push({ kind: 'covered', at: at(l), text: l.text })
 
-  // Lines are compared with the ones that begin before they end.
-  const tall = lines.filter(l => l.chars > 1 && l.ink.w > 4).toSorted((a, b) => a.ink.y - b.ink.y)
-  const OVER = 0.3
-  tall.forEach((a, i) => {
-    for (let k = i + 1; k < tall.length; k++) {
-      const b = tall[k]!, p = a.ink, q = b.ink
-      if (q.y >= p.y + p.h) break
-      if (a.block === b.block) continue
-      const wide = Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x), high = Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y)
-      if (wide <= 0 || high <= 0) continue
-      const small = Math.min(p.w * p.h, q.w * q.h)
-      if ((wide * high) / small > OVER && first('overlap', at(b))) found.push({ kind: 'overlap', at: at(b), text: b.text, other: a.text })
-    }
-  })
+  const tight = new Map<number, Fault & { kind: 'tight' }>()
+  for (const { upper, lower, deep } of meetings) {
+    const a = lines[upper]!, b = lines[lower]!
+    if (behind(a) || behind(b)) continue
+    if (a.block !== b.block) { if (first('overlap', at(b))) found.push({ kind: 'overlap', at: at(b), text: b.text, other: a.text }); continue }
+    const { lead } = blocks[b.block]!, before = tight.get(b.block)
+    const needs = Math.ceil(((b.y - a.y + deep) / b.size) * 100) / 100, places = (before?.places ?? 0) + 1
+    tight.set(b.block, before && before.needs >= needs ? { ...before, places } : { kind: 'tight', at: at(b), text: b.text, other: a.text, lead, needs, places })
+  }
+  found.push(...tight.values())
 
   const weak = new Map<string, Fault & { kind: 'contrast' }>()
   for (const l of lines) {

@@ -261,7 +261,7 @@ let copying_with ?(source = legacy) ?(run = run) ~run_helper machine =
       Ok machine.free)
     ~timeout_sec:5.0 ~base_path:machine.base_path ~keeper_name ~created_at
     ~now:(fun () -> copied_at)
-    ~source ~image:"image"
+    ~source ~image:"image" ~while_working:false
 ;;
 
 let copying ?source machine = copying_with ?source ~run_helper:(run_helper machine) machine

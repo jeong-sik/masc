@@ -8,6 +8,11 @@ type t =
   | Switch_to of string
   | Start_empty
 
+type answer =
+  | Chosen of t
+  | Not_offered_now
+  | Nothing_chosen
+
 let question_id = "other_volume"
 
 let id = function
@@ -60,7 +65,7 @@ let words ~copying = function
          일합니다."
       else
         "여러 작업 공간이 함께 쓸 수 있는 옛 이름의 볼륨입니다. 다른 작업 공간이 적혀 있으면 복사할지 \
-         한 번 더 묻습니다." )
+         한 번 더 묻고, 그 질문에 답할 때까지 샌드박스는 켜지지 않습니다." )
   | Start_empty -> "새로 시작한다", "빈 새 볼륨을 씁니다. 작업 폴더가 비어 있게 됩니다."
 ;;
 
@@ -88,15 +93,23 @@ let question ~current ~copying offered =
   |> Result.map_error Ask.invalid_question_to_string
 ;;
 
-let chosen ~offered answers =
+let given answers =
   List.find_map
     (fun (answer : Ask.answer) ->
        if String.equal answer.question_id question_id
        then (
          match answer.response with
-         | Ask.Chose { choice_ids = [ given ] } ->
-           List.find_opt (fun choice -> String.equal (id choice) given) offered
+         | Ask.Chose { choice_ids = [ given ] } -> Some given
          | Ask.Chose { choice_ids = [] | _ :: _ :: _ } | Ask.Wrote _ | Ask.Skipped -> None)
        else None)
     answers
+;;
+
+let chosen ~offered answers =
+  match given answers with
+  | None -> Nothing_chosen
+  | Some given ->
+    (match List.find_opt (fun choice -> String.equal (id choice) given) offered with
+     | Some choice -> Chosen choice
+     | None -> Not_offered_now)
 ;;

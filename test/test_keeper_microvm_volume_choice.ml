@@ -49,6 +49,7 @@ let record ?used ?copying_to ?(shared_with = []) ?(removal = Record.Settled) ?(l
   { Record.workspace = Record.workspace_of ~base_path:workspace
   ; used
   ; copying_to
+  ; copy_while_working = false
   ; chosen = None
   ; shared_with
   ; leaving = None
@@ -258,7 +259,9 @@ let test_the_record_file () =
     let full =
       { (record ?used:(used ~state:Record.Making "v") ~copying_to:"c" ~shared_with:[ "/other" ]
            ~leftovers:[ { Record.left_volume = "p"; kind = Record.Partial_copy } ] here)
-        with Record.chosen = Some { Record.answer = Record.Keep; at = created_at }
+        with
+        Record.chosen = Some { Record.answer = Record.Keep; at = created_at }
+      ; copy_while_working = true
       }
     in
     ok (Record.update ~base_path:here ~keeper_name (fun _ -> Some full));

@@ -22,6 +22,7 @@ val copy :
   now:(unit -> string) ->
   source:string ->
   image:string ->
+  while_working:bool ->
   (string, string) result
 (** Copies [source] and returns the name of the copy, which is then the
     Keeper's volume. [source] is the volume the record names as last used, or
@@ -35,6 +36,9 @@ val copy :
     the disk has less room than [source] takes, or when one of these cannot be
     read. An unfinished copy of an earlier try is deleted first; no Keeper
     started on it.
+
+    [while_working]: the Keeper can go on with [source] when the copy stops, which
+    {!go_on_without_copy} makes so.
 
     The caller has stopped the Keeper's own guest, and does not call this twice
     at once for one Keeper. *)
@@ -53,6 +57,17 @@ val delete_unfinished :
   run:run -> timeout_sec:float -> base_path:string -> keeper_name:string -> (unit, string) result
 (** Deletes the copies of this workspace that did not finish and are on the list
     of leftovers. Nothing while a copy is being made. *)
+
+val go_on_without_copy :
+  run:run ->
+  timeout_sec:float ->
+  base_path:string ->
+  keeper_name:string ->
+  created_at:string ->
+  (bool, string) result
+(** Whether a copy made [while_working] had stopped. The record does not name it
+    as being made any more, and it is deleted; one that cannot be deleted stays on
+    the list of leftovers. The caller knows that no copy is running. *)
 
 val tell_the_original :
   run:run -> timeout_sec:float -> base_path:string -> keeper_name:string -> image:string ->

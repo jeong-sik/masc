@@ -205,8 +205,14 @@ let id_family ~prefix parts =
   prefix ^ String.sub Digestif.SHA256.(to_hex (digest_string text)) 0 16 ^ "-"
 ;;
 
+(* The time of a choice has no parts of a second, so what was chosen counts too. *)
 let other_family ~created_at ~record ~current =
-  id_family ~prefix:other_id_prefix [ created_at; last_choice_at record; current ]
+  let answer =
+    match record with
+    | Some { Record.chosen = Some { Record.answer; at = _ }; _ } -> Record.answer_to_string answer
+    | Some { Record.chosen = None; _ } | None -> ""
+  in
+  id_family ~prefix:other_id_prefix [ created_at; answer; last_choice_at record; current ]
 ;;
 
 (* Answers count only for the question they were given to: the same volumes and
@@ -320,24 +326,52 @@ let ask t ~record ~ask_id ~failure question =
 ;;
 
 (* {!Keeper_microvm_volume_other_choice}: nothing waits for this answer. *)
-let ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~ask_id ~failure
-      ~current offered
+let ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~record
+      ~rows ~listed ~failure ~current
   =
   let open Result.Syntax in
+  let family = other_family ~created_at ~record ~current in
+  let last = last_asked ~family rows in
+  let number =
+    match last with
+    | None -> 1
+    | Some { number; ask_id = _; resolution = _ } -> number + 1
+  in
+  let ask_id = family ^ string_of_int number in
+  (* An answer that was carried out changed the family. *)
+  let not_applied =
+    match last, failure with
+    | Some { resolution = Ask.Answered_by { answers; _ }; _ }, None ->
+      (match Other.chosen ~offered:[] answers with
+       | Other.Chosen _ | Other.Not_offered_now -> true
+       | Other.Nothing_chosen -> false)
+    | Some { resolution = Ask.Answered_by _; _ }, Some _
+    | Some { resolution = Ask.Open | Ask.Withdrawn_because _; _ }, (Some _ | None)
+    | None, (Some _ | None) -> false
+  in
+  let* offered = Other.offered ~base_path ~keeper_name ~current ~listed record in
   let copying =
     if List.mem Other.Copy_it offered
     then
-      copying_says ~others:true
-        ~room:(Copying.room ~run ~available_bytes ~timeout_sec ~source:current)
+      "복사는 샌드박스가 다음에 켜질 때 시작하고, 끝날 때까지 이 Keeper의 샌드박스 명령은 실행되지 \
+       않습니다. 복사가 실패하면 지금 볼륨으로 계속 일합니다. "
+      ^ copying_says ~others:true
+          ~room:(Copying.room ~run ~available_bytes ~timeout_sec ~source:current)
     else ""
   in
   let* question = Other.question ~current ~copying offered in
-  write_ask ~base_path ~keeper_name ~ask_id ~failure [ question ]
-    ~context:
-      (Printf.sprintf
-         "MASC가 보낸 질문입니다. %s는 답을 기다리지 않고 지금 볼륨으로 계속 일합니다. 답은 이 Keeper의 \
-          샌드박스가 다음에 켜질 때 적용됩니다."
-         keeper_name)
+  let+ () =
+    write_ask ~base_path ~keeper_name ~ask_id ~failure [ question ]
+      ~context:
+        (Printf.sprintf
+           "MASC가 보낸 질문입니다. %s는 답을 기다리지 않고 지금 볼륨으로 계속 일합니다. 답은 이 \
+            Keeper의 샌드박스가 다음에 켜질 때 적용됩니다.%s"
+           keeper_name
+           (if not_applied
+            then "\n\n앞 질문의 답은 아직 적용되지 않았고, 이 질문이 올라와 쓰이지 않습니다."
+            else ""))
+  in
+  ask_id
 ;;
 
 (* As a new question of its family, whatever was asked in it before. *)
@@ -428,6 +462,31 @@ let ask_if_nothing_is_asked t ~failure question =
   | Error detail -> Log.Keeper.info ~keeper_name "%s" detail
 ;;
 
+(* The same for a copy the Keeper can go on without. The volume it works on was
+   there; the others are not known. *)
+let ask_other_if_nothing_is_asked t ~failure ~current =
+  let open Result.Syntax in
+  let { run; available_bytes; timeout_sec; base_path; keeper_name; created_at; _ } = t in
+  let asked =
+    let* rows = asked_so_far ~base_path ~keeper_name in
+    if
+      List.exists
+        (fun (ask_id, (_, resolution)) -> is_about_volumes ask_id && is_open resolution)
+        rows
+    then Ok ()
+    else
+      let* record = Record.load ~base_path ~keeper_name in
+      let+ (_ : string) =
+        ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~record
+          ~rows ~listed:[ current ] ~failure ~current
+      in
+      ()
+  in
+  match asked with
+  | Ok () -> ()
+  | Error detail -> Log.Keeper.warn ~keeper_name "%s" (asking_failed detail)
+;;
+
 (* The copy stopped because the record changed under it, or the Keeper was
    removed since: there is nobody to ask for. *)
 let removed_since ~before after =
@@ -445,11 +504,29 @@ let removed_since ~before after =
   | Error _ -> true
 ;;
 
+let interrupted = "복사하던 중에 서버가 꺼졌습니다."
+
+(* No copy is running here. One the Keeper can go on without holds it up no
+   longer, and [failure] says that it stopped. *)
+let without_stopped_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~failure =
+  let open Result.Syntax in
+  let+ stopped =
+    Copying.go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at
+  in
+  match failure with
+  | Some _ -> failure
+  | None -> if stopped then Some interrupted else None
+;;
+
 (* [spent] names an answer that was tried and did not work out. *)
 let rec settle t ~spent ~failure =
   let open Result.Syntax in
   let { run; timeout_sec; base_path; keeper_name; created_at; image; _ } = t in
-  let loaded = Record.load ~base_path ~keeper_name in
+  let loaded, failure =
+    match without_stopped_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~failure with
+    | Ok failure -> Record.load ~base_path ~keeper_name, failure
+    | Error detail -> Error detail, failure
+  in
   let listed = Probe.list_apple_volumes ~run ~timeout_sec in
   let decision =
     Choice.decide ~base_path ~keeper_name ~created_at ~record:loaded ~listed
@@ -502,38 +579,39 @@ and use_or_change t ~spent ~failure ~record ~listed ~rows ~current =
     withdraw_others ~keep rows;
     Ok current
   in
-  let family = other_family ~created_at ~record ~current in
-  match last_asked ~family rows with
-  | None | Some { resolution = Ask.Withdrawn_because _; _ } -> stay ~keep:None
+  let stay_and_say = function
+    | None -> stay ~keep:None
+    | Some _ as failure ->
+      (match
+         ask_other ~run:t.run ~available_bytes:t.available_bytes ~timeout_sec:t.timeout_sec
+           ~base_path ~keeper_name ~created_at ~record ~rows ~listed ~failure ~current
+       with
+       | Ok ask_id -> stay ~keep:(Some ask_id)
+       | Error detail ->
+         Log.Keeper.warn ~keeper_name "%s" (asking_failed detail);
+         stay ~keep:None)
+  in
+  match last_asked ~family:(other_family ~created_at ~record ~current) rows with
+  | None | Some { resolution = Ask.Withdrawn_because _; _ } -> stay_and_say failure
   | Some { ask_id; resolution = Ask.Open; _ } -> stay ~keep:(Some ask_id)
-  | Some { number; ask_id; resolution = Ask.Answered_by { answers; _ } } ->
-    let* offered = Other.offered ~base_path ~keeper_name ~current ~listed record in
+  | Some { ask_id; resolution = Ask.Answered_by { answers; _ }; _ } ->
     if Option.equal String.equal spent (Some ask_id)
-    then (
-      match failure with
-      | None -> stay ~keep:None
-      | Some _ ->
-        let ask_id = family ^ string_of_int (number + 1) in
-        (match
-           ask_other ~run:t.run ~available_bytes:t.available_bytes ~timeout_sec:t.timeout_sec
-             ~base_path ~keeper_name ~ask_id ~failure ~current offered
-         with
-         | Ok () -> stay ~keep:(Some ask_id)
-         | Error detail ->
-           Log.Keeper.warn ~keeper_name "%s" (asking_failed detail);
-           stay ~keep:None))
+    then stay_and_say failure
     else (
+      let* offered = Other.offered ~base_path ~keeper_name ~current ~listed record in
       let source = current in
       match Other.chosen ~offered answers with
-      | None -> stay ~keep:None
-      | Some Other.Copy_it -> copy_in_background t ~ask_id ~source ~question:None
-      | Some Other.Stay ->
+      | Other.Nothing_chosen -> stay ~keep:None
+      | Other.Not_offered_now ->
+        stay_and_say (Some "고른 볼륨이 이제 없습니다. 지금 볼륨을 계속 씁니다.")
+      | Other.Chosen Other.Copy_it -> copy_in_background t ~ask_id ~source ~question:None
+      | Other.Chosen Other.Stay ->
         change_record t ~ask_id ~after:ignore
           (Record.staying ~base_path ~created_at ~volume:current ~shared_with:[])
-      | Some (Other.Switch_to volume) ->
+      | Other.Chosen (Other.Switch_to volume) ->
         change_record t ~ask_id ~after:ignore
           (Record.switching ~base_path ~created_at ~source ~volume)
-      | Some Other.Start_empty ->
+      | Other.Chosen Other.Start_empty ->
         let* volume = Choice.new_volume ~base_path ~keeper_name ~listed in
         change_record t ~ask_id ~after:ignore
           (Record.starting_empty ~base_path ~created_at ~source:(Some source) ~volume))
@@ -578,7 +656,8 @@ and carry_out t ~ask_id ~listed ~answers question answer =
     change_record t ~ask_id ~after
       (Record.staying ~base_path ~created_at ~volume:source ~shared_with)
 
-(* How long a copy takes depends on the files, so no turn waits for it. *)
+(* How long a copy takes depends on the files, so no turn waits for it. Without
+   a [question] that holds the Keeper up, it goes on when the copy stops. *)
 and copy_in_background t ~ask_id ~source ~question =
   let { base_path; keeper_name; created_at; image; _ } = t in
   let key = key ~base_path ~keeper_name in
@@ -593,13 +672,16 @@ and copy_in_background t ~ask_id ~source ~question =
       | Ok (_ : string) -> ()
       | Error detail ->
         Log.Keeper.info ~keeper_name "%s" detail;
-        Option.iter (ask_if_nothing_is_asked t ~failure) question)
+        (match question with
+         | Some question -> ask_if_nothing_is_asked t ~failure question
+         | None -> ask_other_if_nothing_is_asked t ~failure ~current:source))
   in
   let copy () =
     match
       Copying.copy ~run:t.run ~run_helper:t.run_helper ~available_bytes:t.available_bytes
         ~timeout_sec:t.timeout_sec ~base_path ~keeper_name ~created_at
         ~now:Keeper_meta_contract.now_iso ~source ~image
+        ~while_working:(Option.is_none question)
     with
     | Ok copy ->
       Log.Keeper.info ~keeper_name "work volume %s was copied; the next boot uses %s" source
@@ -650,6 +732,9 @@ let choose_again ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~cre
   match waiting ~base_path ~keeper_name with
   | Some reason -> Error reason
   | None ->
+    let* failure =
+      without_stopped_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~failure:None
+    in
     let* record = Record.load ~base_path ~keeper_name in
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
     let in_use =
@@ -678,23 +763,16 @@ let choose_again ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~cre
     (match in_use with
      | Some current ->
        let* rows = asked_so_far ~base_path ~keeper_name in
-       let family = other_family ~created_at ~record ~current in
-       let ask ~number =
-         let ask_id = family ^ string_of_int number in
-         let* offered = Other.offered ~base_path ~keeper_name ~current ~listed record in
-         let+ () =
-           ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~ask_id
-             ~failure:None ~current offered
-           |> Result.map_error asking_failed
-         in
-         withdraw_others ~base_path ~keeper_name ~keep:(Some ask_id) rows;
-         ask_id
-       in
-       (match last_asked ~family rows with
-        | None -> ask ~number:1
+       (match last_asked ~family:(other_family ~created_at ~record ~current) rows with
         | Some { ask_id; resolution = Ask.Open; _ } -> Ok ask_id
-        | Some { number; resolution = Ask.Answered_by _ | Ask.Withdrawn_because _; _ } ->
-          ask ~number:(number + 1))
+        | None | Some { resolution = Ask.Answered_by _ | Ask.Withdrawn_because _; _ } ->
+          let+ ask_id =
+            ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at
+              ~record ~rows ~listed ~failure ~current
+            |> Result.map_error asking_failed
+          in
+          withdraw_others ~base_path ~keeper_name ~keep:(Some ask_id) rows;
+          ask_id)
      | None ->
        nothing_to_choose
          "this Keeper has not started on a work volume that is recorded and still there; when a \

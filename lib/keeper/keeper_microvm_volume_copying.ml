@@ -76,7 +76,7 @@ let free_copy_name ~base_path ~keeper_name ~listed =
 
 let check condition detail = if condition then Ok () else Error (detail ())
 
-let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name =
+let delete_copies ~run ~timeout_sec ~base_path ~keeper_name ~which =
   let open Result.Syntax in
   let* record = Record.load ~base_path ~keeper_name in
   match Record.of_this_folder ~base_path record with
@@ -85,7 +85,8 @@ let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name =
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
     let unfinished =
       List.filter
-        (Names.is_copy_work_volume_name ~base_path ~keeper_name)
+        (fun volume ->
+           which volume && Names.is_copy_work_volume_name ~base_path ~keeper_name volume)
         (Record.partial_copies record)
     in
     let (_ : Unix.process_status * string * string) =
@@ -100,6 +101,29 @@ let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name =
     in
     Record.update ~base_path ~keeper_name (fun record ->
       List.fold_left (fun record volume -> Record.deleted ~volume record) record unfinished)
+;;
+
+let delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name =
+  delete_copies ~run ~timeout_sec ~base_path ~keeper_name ~which:(fun _ -> true)
+;;
+
+(* A helper of a server that stopped may still write to the copy. It goes with
+   the copy, and only reads the volume the Keeper goes on with. *)
+let go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at =
+  let open Result.Syntax in
+  let* record = Record.load ~base_path ~keeper_name in
+  match Record.stopped_while_working ~base_path ~created_at record with
+  | None -> Ok false
+  | Some copy ->
+    let+ () = Record.update ~base_path ~keeper_name Record.copy_given_up in
+    (match
+       delete_copies ~run ~timeout_sec ~base_path ~keeper_name ~which:(String.equal copy)
+     with
+     | Ok () -> ()
+     | Error detail ->
+       Log.Keeper.warn ~keeper_name "unfinished copy %s, which no Keeper uses, was not deleted: %s"
+         copy detail);
+    true
 ;;
 
 (* The Keeper was removed while its copy was made, and the removal did not see
@@ -126,7 +150,7 @@ let forget_unrecorded ~run ~timeout_sec ~base_path ~keeper_name ~copy =
 ;;
 
 let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~now
-      ~source ~image =
+      ~source ~image ~while_working =
   let open Result.Syntax in
   let list () = Probe.list_apple_volumes ~run ~timeout_sec in
   let done_ =
@@ -152,6 +176,7 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
         ~listed:(List.filter (fun volume -> not (is_unfinished volume)) listed)
     in
     let* recorded = Record.copying ~base_path ~created_at ~source ~copy ~given_up ~at:(now ()) record in
+    let recorded = if while_working then Record.copying_while_working recorded else recorded in
     (* A helper of an earlier try outlives the server that started it, and
        writes only to the unfinished copy. That it is gone is read from the
        listing below. *)

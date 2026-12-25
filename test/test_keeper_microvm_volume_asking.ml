@@ -24,6 +24,7 @@ let copy ~base_path number = ok (Microvm.copy_work_volume_name ~base_path ~keepe
 (* The container service, which every command needs. *)
 type service =
   | Up
+  | Refuses_the_copy
   | Stops_during_the_copy
   | Stopped
 
@@ -103,6 +104,7 @@ let run_helper machine argv =
   in
   match machine.service with
   | Up -> Unix.WEXITED 0, Printf.sprintf "copied %s\n" target, ""
+  | Refuses_the_copy -> Unix.WEXITED 1, "", "no space"
   | Stops_during_the_copy | Stopped ->
     machine.service <- Stopped;
     Unix.WEXITED 1, "", "not running"
@@ -488,6 +490,91 @@ let test_a_shared_volume_can_be_copied_later () =
       (Store.open_ask_count ~base_path:machine.base_path ~keeper_name))
 ;;
 
+(* The Keeper works on a volume it shares, and the operator chooses a copy of it. *)
+let with_copy_chosen_later check =
+  with_machine (fun machine ->
+    waits "shared" machine;
+    answer machine "keep";
+    starts_on "the volume it had" legacy machine;
+    ignore (ok (choose_again machine) : string);
+    choose_other machine "copy";
+    refused "the copy starts" ~prefix:"microvm_volume_copying" (boot machine);
+    check machine ~copy:(copy ~base_path:machine.base_path 1))
+;;
+
+let goes_on machine =
+  starts_on "the Keeper goes on" legacy machine;
+  Alcotest.(check int) "no copy starts by itself" 0 (List.length machine.jobs);
+  Alcotest.(check (option string)) "nothing waits" None
+    (Asking.waiting ~base_path:machine.base_path ~keeper_name)
+;;
+
+let says machine affix =
+  Alcotest.(check bool) ("the question says: " ^ affix) true
+    (Astring.String.is_infix ~affix (context machine))
+;;
+
+let test_a_copy_chosen_later_that_fails () =
+  with_copy_chosen_later (fun machine ~copy ->
+    machine.service <- Refuses_the_copy;
+    run_jobs machine;
+    says machine "microvm_volume_copy_failed";
+    Alcotest.(check bool) "the half copy is gone" false (List.mem copy machine.volumes);
+    Alcotest.(check bool) "also from the list" false
+      (Record.names (Some (record machine)) ~volume:copy);
+    machine.service <- Up;
+    goes_on machine;
+    choose_other machine "copy";
+    refused "it is tried again" ~prefix:"microvm_volume_copying" (boot machine);
+    run_jobs machine;
+    starts_on "the copy" copy machine);
+  with_copy_chosen_later (fun machine ~copy ->
+    machine.service <- Stops_during_the_copy;
+    run_jobs machine;
+    says machine "microvm_volume_copy_failed";
+    let asked = (open_ask machine).Ask.ask_id in
+    machine.service <- Up;
+    goes_on machine;
+    Alcotest.(check string) "it is asked once" asked (open_ask machine).Ask.ask_id;
+    Alcotest.(check bool) "what could not be deleted is on the list" true
+      (Record.left_behind (Some (record machine)) ~volume:copy))
+;;
+
+let test_a_copy_chosen_later_when_the_server_stops () =
+  let stopped check =
+    with_copy_chosen_later (fun machine ~copy ->
+      machine.stops <- true;
+      (match run_jobs machine with
+       | exception Eio.Cancel.Cancelled _ -> ()
+       | () -> Alcotest.fail "the server did not stop");
+      check machine;
+      says machine "서버가 꺼졌습니다";
+      Alcotest.(check bool) "the half copy is gone" false (List.mem copy machine.volumes))
+  in
+  stopped goes_on;
+  stopped (fun machine -> ignore (ok (choose_again machine) : string))
+;;
+
+let test_an_answer_that_does_not_apply () =
+  with_machine (fun machine ->
+    let own = own ~base_path:machine.base_path in
+    waits "shared" machine;
+    answer machine "start_empty";
+    starts_on "an empty volume" own machine;
+    machine.volumes <- own :: machine.volumes;
+    ok (Record.note_in_use ~base_path:machine.base_path ~keeper_name ~created_at ~volume:own);
+    ignore (ok (choose_again machine) : string);
+    choose_other machine "start_empty";
+    ignore (ok (choose_again machine) : string);
+    says machine "아직 적용되지 않았고";
+    starts_on "the answer before it is not used" own machine;
+    choose_other machine ("use:" ^ legacy);
+    machine.volumes <- [ own ];
+    starts_on "the chosen volume is gone" own machine;
+    says machine "이제 없습니다";
+    Alcotest.(check (list string)) "and not offered" [ "stay"; "start_empty" ] (choices machine))
+;;
+
 let test_staying_and_having_nothing_to_choose () =
   with_machine ~volumes:[] (fun machine ->
     let base_path = machine.base_path in
@@ -535,6 +622,11 @@ let () =
             test_an_answer_can_be_changed_to_another_volume
         ; Alcotest.test_case "a copy of a shared volume" `Quick
             test_a_shared_volume_can_be_copied_later
+        ; Alcotest.test_case "a copy that fails" `Quick test_a_copy_chosen_later_that_fails
+        ; Alcotest.test_case "a copy when the server stops" `Quick
+            test_a_copy_chosen_later_when_the_server_stops
+        ; Alcotest.test_case "an answer that does not apply" `Quick
+            test_an_answer_that_does_not_apply
         ; Alcotest.test_case "staying, and nothing to choose" `Quick
             test_staying_and_having_nothing_to_choose
         ] )

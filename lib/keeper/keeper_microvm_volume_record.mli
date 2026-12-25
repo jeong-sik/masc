@@ -62,6 +62,9 @@ type t =
       (** The copy being made of [used]. [used] stays the volume copied from
           until the copy is checked, so a version that does not read this field
           starts on the original and not on half a copy. *)
+  ; copy_while_working : bool
+      (** The Keeper worked on [used] when the operator chose the copy, so it goes
+          on there when the copy stops. Otherwise it waits for an answer. *)
   ; chosen : chosen option  (** [None] when nothing was asked about [used]. *)
   ; shared_with : string list
       (** The workspaces the operator was warned about when they answered
@@ -156,6 +159,16 @@ val copying :
     [given_up]: the unfinished copy the record names is kept on the list of
     leftovers, not replaced. [Error] when the record names another volume than
     [source], or the removal of another Keeper is not finished. *)
+
+val copying_while_working : t -> t
+(** What {!copying} returned, for a Keeper that could work without the copy. *)
+
+val stopped_while_working : base_path:string -> created_at:string -> t option -> string option
+(** The copy that is named as being made although the Keeper can go on without
+    it. When no copy is running, it stopped. *)
+
+val copy_given_up : t option -> t option
+(** The copy the record names did not finish. It goes on the list of leftovers. *)
 
 val copied :
   base_path:string -> created_at:string -> copy:string -> legacy_work:string -> at:string ->

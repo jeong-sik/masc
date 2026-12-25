@@ -3405,7 +3405,7 @@ let test_a_stopped_post_leaves_its_trace () =
 let test_a_question_post_is_masc_s_own () =
   let module R = Masc.Keeper_connector_post_replay in
   let ask_id = "ask0123456789abcdef" and channel_id = "123456789012345678" in
-  let reply = "400000000000000001" and heading = "질문이 있어요. 대시보드에서 답해 주세요." in
+  let reply = "400000000000000001" and heading = "질문이 있습니다. 대시보드에서 답변해 주세요." in
   let context = "```chart\n{\"title\":\"추이\",\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```" in
   let content =
     String.concat "\n\n"

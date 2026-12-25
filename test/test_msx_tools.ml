@@ -657,24 +657,24 @@ let has_sub ~needle haystack =
 
 let announced ~name ~kind = name ^ " (" ^ kind ^ ")"
 
-(* Identify each arcade post by the announced medium name and kind rather than
-   pinning exact Korean prose spacing. *)
+(* The medium an announcement names, by name and kind rather than by its
+   exact Korean prose. A text that names none of them stays as it is. *)
+let announced_medium text =
+  [ ("hero.rom", "카트리지"); ("big", "카트리지"); ("war.dsk", "디스크") ]
+  |> List.find_opt (fun (name, kind) -> has_sub ~needle:name text && has_sub ~needle:kind text)
+  |> function
+  | Some (name, kind) -> announced ~name ~kind
+  | None -> text
+;;
+
+(* What this test agent's arcade posts announce, sorted: the board's own order
+   (Hot) is not what is under test. *)
 let arcade_posts () =
-  let known =
-    [ ("hero.rom", "카트리지"); ("big", "카트리지"); ("war.dsk", "디스크") ]
-  in
   Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ~limit:200 ()
   |> List.filter_map (fun (post : Board.post) ->
     if String.equal post.title "MSX 아케이드"
        && String.equal (Board.Agent_id.to_string post.author) "msx-test"
-    then
-      match
-        List.find_opt
-          (fun (name, kind) -> has_sub ~needle:name post.body && has_sub ~needle:kind post.body)
-          known
-      with
-      | Some (name, kind) -> Some (announced ~name ~kind)
-      | None -> Some post.body
+    then Some (announced_medium post.body)
     else None)
   |> List.sort String.compare
 ;;
@@ -869,7 +869,8 @@ let test_concurrent_loads_announce_the_medium_once () =
     [ announced ~name:"hero.rom" ~kind:"카트리지" ]
     (List.filter_map
        (Msx_machine_tools.arcade_announcement ~agent_name:"msx-test")
-       transitions)
+       transitions
+     |> List.map announced_medium)
 ;;
 
 (* A .dsk image resolves in the same inventory and lands in the drive: the

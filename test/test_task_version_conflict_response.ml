@@ -14,22 +14,12 @@ let temp_dir () =
   path
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun entry -> rm_rf (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_workspace f =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> rm_rf dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir)
   @@ fun () ->
   let config = Workspace.default_config dir in
   ignore (Workspace.init config ~agent_name:(Some agent));

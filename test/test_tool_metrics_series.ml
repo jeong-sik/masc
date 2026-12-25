@@ -857,22 +857,12 @@ let test_json_carries_result_sizes_and_null_for_unsized_buckets () =
 
 (* The store: rows written by [insert] come back through [read_series]. *)
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_masc_root f =
   let base = Filename.temp_dir "tool-metrics-series-" "" in
   Fun.protect
     ~finally:(fun () ->
       Tool_metrics_store.reset_for_testing ();
-      rm_rf base)
+      Fs_compat.remove_tree base)
     (fun () ->
        Tool_metrics_store.reset_for_testing ();
        Eio_main.run (fun env ->

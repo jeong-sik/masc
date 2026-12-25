@@ -10,18 +10,7 @@ let temp_dir () =
   try Unix.realpath dir with Unix.Unix_error _ -> dir
 
 let cleanup_dir dir =
-  let rec rm path =
-    match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR ->
-        Array.iter
-          (fun name -> rm (Filename.concat path name))
-          (Sys.readdir path);
-        Unix.rmdir path
-    | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO
-    | Unix.S_SOCK ->
-        Unix.unlink path
-  in
-  try rm dir with Unix.Unix_error _ | Sys_error _ -> ()
+  try Fs_compat.remove_tree dir with Unix.Unix_error _ | Sys_error _ -> ()
 
 let with_workspace f =
   let base_path = temp_dir () in

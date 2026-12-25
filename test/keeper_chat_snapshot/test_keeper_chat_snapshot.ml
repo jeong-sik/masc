@@ -7,20 +7,12 @@ module Snapshot = Server_keeper_chat_snapshot
 
 let schema_path = "../../apps/fixtures/agui-1.0/schema.json"
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-;;
-
 let with_base_dir f =
   let base_dir =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "keeper-chat-snapshot-%d-%d" (Unix.getpid ()) (Random.bits ()))
   in
-  Fun.protect ~finally:(fun () -> if Sys.file_exists base_dir then remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> if Sys.file_exists base_dir then Fs_compat.remove_tree base_dir) (fun () ->
     f base_dir)
 ;;
 

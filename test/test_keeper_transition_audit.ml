@@ -17,15 +17,7 @@ let temp_dir () =
   dir
 
 let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then (
-        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path)
-      else
-        Unix.unlink path
-  in
-  try rm dir with _ -> ()
+  try Fs_compat.remove_tree dir with _ -> ()
 
 let with_env key value f =
   let old_value = Sys.getenv_opt key in

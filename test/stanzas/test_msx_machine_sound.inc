@@ -7,4 +7,5 @@
  (name test_msx_machine_sound)
  (modules test_msx_machine_sound)
  (libraries masc.machine_checkpoint alcotest unix masc.msx_lane masc.machine_configuration masc.agent_core.digest
-  ocaml-msx.msx))
+  ocaml-msx.msx
+  masc.fs_compat))

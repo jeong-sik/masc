@@ -7,16 +7,6 @@ module Mcp_eio = Masc.Mcp_server_eio
 
 let () = Mirage_crypto_rng_unix.use_default ()
 
-let remove_tree path =
-  let rec go path =
-    if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then begin
-      Array.iter (fun name -> go (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end
-    else Unix.unlink path
-  in
-  go path
-
 let member name = function
   | `Assoc fields -> List.assoc_opt name fields
   | _ -> None
@@ -49,7 +39,7 @@ let with_worker f =
       eject ();
       Dos_lane.install_activity_observer None;
       Fs_compat.clear_fs ();
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () -> Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let clock = Eio.Stdenv.clock env in

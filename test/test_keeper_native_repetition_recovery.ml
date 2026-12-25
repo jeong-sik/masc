@@ -116,12 +116,7 @@ let test_stored_answer_recovery_requires_original_evidence () =
   let base_path = Filename.temp_file "native-answer-recovery" "" in
   Sys.remove base_path;
   Unix.mkdir base_path 0o700;
-  let rec remove path =
-    if Sys.is_directory path then begin
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end else Unix.unlink path in
-  Fun.protect ~finally:(fun () -> remove base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let module Memory = Keeper_memory_os_types in
   let claim = String.make (Tool_output.inline_ceiling_bytes Tool_output.default_model_projection + 1) 'x' in
   let fact = Memory.observed ~claim ~category:Memory.Fact ~now:100.

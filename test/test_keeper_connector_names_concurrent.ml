@@ -11,21 +11,12 @@
 open Alcotest
 module Names = Masc.Keeper_connector_names
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-
 (* The store never forgets a file it has read, so every case gets a base
    directory of its own and starts cold. *)
 let with_base f =
   let base_dir = Filename.temp_dir "connector-names-concurrent-" "" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
       Eio_main.run (fun env ->
         Fs_compat.set_fs (Eio.Stdenv.fs env);

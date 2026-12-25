@@ -36,16 +36,6 @@ let with_temp_toml content f =
        f path)
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-;;
-
 let with_temp_dir f =
   let dir =
     Filename.concat
@@ -56,7 +46,7 @@ let with_temp_dir f =
          (Random.bits ()))
   in
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 ;;
 
 let write_file path content =
@@ -199,7 +189,7 @@ let with_slack_owner_config ?operation_runner f =
   Eio.Switch.run @@ fun sw ->
   let requested = Env_config_core.base_path () in
   Fs_compat.mkdir_p requested;
-  Eio.Switch.on_release sw (fun () -> rm_rf requested);
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree requested);
   (* [default_config] moves the base-path variable to the resolved path, so
      the channel names are written after it, where the gateway reads them. *)
   let config = Workspace_core.default_config requested in

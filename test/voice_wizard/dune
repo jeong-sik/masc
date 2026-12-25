@@ -3,4 +3,4 @@
 
 (test
  (name test_voice_wizard)
- (libraries alcotest masc.voice_wizard masc.voice_setup masc.voice_config masc.runtime unix))
+ (libraries alcotest masc.voice_wizard masc.voice_setup masc.voice_config masc.runtime unix masc.fs_compat))

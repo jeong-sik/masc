@@ -294,15 +294,10 @@ let with_persistence_clock f =
      | Ok _ -> () | Error error -> fail error);
     ignore (Keeper_registry.register_offline ~base_path keeper_name meta);
     owners := keeper_name :: !owners in
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path in
   Fun.protect ~finally:(fun () ->
       List.iter (Keeper_registry.For_testing.unregister ~base_path) !owners;
       Fs_compat.clear_fs ();
-      remove base_path)
+      Fs_compat.remove_tree base_path)
     (fun () -> f (Eio.Stdenv.clock env) config ensure_keeper)
 ;;
 

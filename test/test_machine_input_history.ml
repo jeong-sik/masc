@@ -6,11 +6,6 @@ module Store = Lane_addon_store
 module T = Lane_addon_types
 module S = Mcp_protocol.Mcp_types
 let unwrap = function Ok value -> value | Error detail -> fail detail
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Unix.unlink path
 let record n = `Assoc ["number",`Int n;"input",`String (String.make 512 'x')]
 let captured descriptor : T.output = {
   rows=[{id="screen";lane_id="machine/screen";kind=T.Value;title="machine";
@@ -26,7 +21,7 @@ let ledger output =
 let jsonl entries = String.concat "" (List.map (fun json -> Yojson.Safe.to_string json ^ "\n") entries)
 let test_transfer () =
   let directory = Filename.temp_dir "machine-history-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree directory) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree directory) (fun () ->
   Eio_main.run (fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let store = Store.create ~root:(Filename.concat directory "artifacts") in

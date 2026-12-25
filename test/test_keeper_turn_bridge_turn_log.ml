@@ -26,21 +26,11 @@ let session_b =
   }
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_workspace_env f () =
   let base_path = Filename.temp_file "turn-bridge-turn-log" "" in
   Sys.remove base_path;
   Unix.mkdir base_path 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path)
   @@ fun () ->
   Eio_main.run
   @@ fun env ->

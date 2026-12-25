@@ -11,9 +11,6 @@ let dispatch config operation fields =
     ~caller:"native-runtime-tester" ~access:Lane_addon_sources.Operator_configuration
     ~config ~operation (`Assoc fields) |> Result.map_error Lane_addon_operation.error_to_string |> require
 let write path value = Out_channel.with_open_bin path (fun out -> output_string out value)
-let rec remove path = match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
 let wait clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.005; loop ()) in loop ()
 let server = {|import json,os,sys
@@ -53,7 +50,7 @@ let with_fixture run =
   Unix.putenv "PATH" (bin ^ ":" ^ Option.value ~default:"" previous);
   Fun.protect ~finally:(fun () ->
     (match previous with Some value -> Unix.putenv "PATH" value | None -> Unix.unsetenv "PATH");
-    remove root) (fun () ->
+    Fs_compat.remove_tree root) (fun () ->
     Masc_test_deps.with_private_home ~root @@ fun () ->
     Eio_main.run (fun env ->
     Masc_test_deps.with_server_eio_ready @@ fun () ->
@@ -326,7 +323,7 @@ let operator_retain () = with_fixture (fun clock root config ->
       ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
       ~operation:Lane_addon_operation.Detach (`Assoc ["instance_id",`String id])) in
   let first, _, _, allocation, left = browser_instance ~path:unknown in
-  Fun.protect ~finally:(fun () -> remove allocation) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree allocation) (fun () ->
     check bool "recovery cannot release an allocation that holds an unknown resource" true (cleanup_refused first && still_failed first);
     ignore (dispatch config Lane_addon_operation.Retain ["instance_id",`String first]);
     check string "the operator's retention is recorded" "native_retained" (release_kind first);
@@ -335,7 +332,7 @@ let operator_retain () = with_fixture (fun clock root config ->
      the binding write of a retain did not land: recovery reports the
      retention, never a release. *)
   let second, admission, slot, allocation, left = browser_instance ~path:unknown in
-  Fun.protect ~finally:(fun () -> remove allocation) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree allocation) (fun () ->
     check bool "the allocation is retained" true
       (match Browser_addon_socket.retain ~admission ~directory:slot with
        | Ok settlement -> settlement = Browser_addon_socket.Allocation_retained
@@ -348,7 +345,7 @@ let operator_retain () = with_fixture (fun clock root config ->
   let third, _, _, allocation, _ = browser_instance ~path:unknown in
   let moved = allocation ^ ".original" in
   Unix.rename allocation moved; Unix.mkdir allocation 0o700;
-  Fun.protect ~finally:(fun () -> remove allocation; remove moved) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree allocation; Fs_compat.remove_tree moved) (fun () ->
     check bool "a replaced allocation directory refuses the retain" true
       (match retain third with
        | Error (Lane_addon_operation.Request_rejected _) -> true
@@ -366,8 +363,8 @@ let operator_retain () = with_fixture (fun clock root config ->
   let fourth, _, _, allocation, _ = browser_instance ~path:"downloads/unread-download" in
   let kept = Filename.concat (Filename.concat (Lane_addon_store.root store) "kept-files") fourth in
   Fun.protect ~finally:(fun () ->
-      if Sys.file_exists allocation then remove allocation;
-      if Sys.file_exists kept then remove kept) (fun () ->
+      if Sys.file_exists allocation then Fs_compat.remove_tree allocation;
+      if Sys.file_exists kept then Fs_compat.remove_tree kept) (fun () ->
     ignore (dispatch config Lane_addon_operation.Detach ["instance_id",`String fourth]);
     check string "recovery releases the allocation of a Keeper's file" "native_released" (release_kind fourth);
     check bool "the allocation is gone" false (Sys.file_exists allocation);
@@ -435,7 +432,7 @@ sources = []
   check bool "its binding is detached before the server leaves" true (detached first);
   check bool "its foreground group is gone" false (Posix_spawn_detached.group_id_has_members first_pid);
   let store = Lane_addon_store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
-  remove (Filename.concat (Filename.concat (Lane_addon_store.root store) "native-claims")
+  Fs_compat.remove_tree (Filename.concat (Filename.concat (Lane_addon_store.root store) "native-claims")
     (Agent_core_sha256.hex "configured-native"));
   Lane_addon_runtime.For_testing.reset ();
   reconcile ();

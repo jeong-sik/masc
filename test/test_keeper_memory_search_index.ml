@@ -301,13 +301,6 @@ let test_short_terms_looked_up_together_rank_the_same () =
     "the same rows, scores and order" alone (ok together);
   Alcotest.(check bool) "every query finds a claim" true (List.for_all (fun rows -> rows <> []) alone)
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-
 (* Both indexes judge short terms with the same contains_query_term_ci (RFC
    curator-ranks-each-short-term-once): the persistent per-Keeper index over
    its rows on each query, the transient one from its per-index memo. Both
@@ -316,7 +309,7 @@ let rec remove_tree path =
    SQLite expression could hold answers on both, since neither runs LIKE. *)
 let test_transient_ranks_like_the_persistent_like_path () =
   let dir = Filename.temp_dir "keeper-memory-search-index-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) @@ fun () ->
   let fact claim =
     Masc.Keeper_memory_os_types.observed ~claim ~category:Masc.Keeper_memory_os_types.Fact ~now:1.0
       ~origin:{ kind = Masc.Keeper_memory_os_types.Authored; trace_id = "" }
@@ -384,7 +377,7 @@ let first_int_ro path sql =
 
 let test_persistent_db_private_mode_and_incremental_auto_vacuum () =
   let dir = Filename.temp_dir "keeper-memory-search-priv-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) @@ fun () ->
   let make_fact claim =
     Masc.Keeper_memory_os_types.observed ~claim ~category:Masc.Keeper_memory_os_types.Fact ~now:1.0
       ~origin:{ kind = Masc.Keeper_memory_os_types.Authored; trace_id = "" }

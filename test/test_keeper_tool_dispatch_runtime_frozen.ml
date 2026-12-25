@@ -9,44 +9,6 @@ module KTD = Masc.Keeper_tool_descriptor
 
 module Workspace = Masc.Workspace
 
-(* #26648: [cleanup_dir] must unlink symlinks instead of following them. The
-   fixture leaves a live directory link ([escape-link], created by the visible
-   cwd projection case) under the swept root. A following cleanup enumerated
-   the link target, deleted its entries, then failed its rmdir with ENOTDIR,
-   and [try rm path with _ -> ()] hid that — so the cleanup stopped halfway and
-   the case still ended green, leaking a temp tree on every run.
-
-   Two shapes pin the behaviour, and the target's contents pin the blast
-   radius: following the link empties [outside], unlinking it leaves the target
-   alone. [dangling] covers the second half of the old guard —
-   [Sys.file_exists] reads false for a dangling link, so the old code skipped
-   it and the parent rmdir tripped over the leftover entry. *)
-let test_cleanup_dir_unlinks_symlinks_without_following () =
-  let outside = Filename.temp_file "cleanup-dir-outside-" "" in
-  Sys.remove outside;
-  Unix.mkdir outside 0o755;
-  let keep = Filename.concat outside "keep.txt" in
-  let oc = open_out keep in
-  output_string oc "x";
-  close_out oc;
-  let root = Filename.temp_file "cleanup-dir-root-" "" in
-  Sys.remove root;
-  Unix.mkdir root 0o755;
-  let nested = Filename.concat root "nested" in
-  Unix.mkdir nested 0o755;
-  Unix.symlink outside (Filename.concat root "dir_link");
-  Unix.symlink (Filename.concat nested "missing") (Filename.concat root "dangling");
-  Fun.protect
-    ~finally:(fun () -> try cleanup_dir outside with _ -> ())
-    (fun () ->
-      cleanup_dir root;
-      check bool "a tree holding a directory link is fully removed" false
-        (Sys.file_exists root);
-      check bool "the link target still exists" true (Sys.file_exists outside);
-      check bool "the link target's entries are untouched" true
-        (Sys.file_exists keep))
-;;
-
 let json_list_contains name = function
   | `List values ->
       List.exists
@@ -1344,9 +1306,7 @@ let suites =
         test_surface_post_bundle_names_reader_and_repeat_cost
       ] )
   ; ( "fixture_cleanup"
-    , [ test_case "#26648 cleanup unlinks symlinks without following them" `Quick
-        test_cleanup_dir_unlinks_symlinks_without_following
-      ; test_case "a sandbox removal that failed is tried again" `Quick
+    , [ test_case "a sandbox removal that failed is tried again" `Quick
         test_fixture_sandbox_removal_is_tried_again
       ; test_case "a sandbox removal that keeps failing is the case's own" `Quick
         test_fixture_sandbox_removal_keeps_its_last_failure

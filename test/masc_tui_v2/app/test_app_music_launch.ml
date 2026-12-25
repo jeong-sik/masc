@@ -63,7 +63,7 @@ let test_music_lane_admission () =
   let revision = "test-revision" in
   let bundle = Filename.concat base_path revision in
   let executable = Filename.concat bundle "viewer.mjs" in
-  Fun.protect ~finally:(fun () -> rm_rf base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       Unix.mkdir masc_root 0o700; Unix.mkdir bundle 0o700;
       Out_channel.with_open_bin executable (fun _ -> ());

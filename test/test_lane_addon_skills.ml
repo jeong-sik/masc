@@ -17,14 +17,6 @@ let read path = In_channel.with_open_bin path In_channel.input_all
 let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let ordinary_body = "Continue the ordinary task using the existing tools."
 let document name body =
   Printf.sprintf "---\nname: %s\ndescription: Read task evidence\n---\n%s" name body
@@ -205,7 +197,7 @@ let with_fixture ?(runtime_text=base_config) ?(package_folder="test/fixtures/lan
     ?(package_files=bundled_files)
     ?(sources="[{source_id = \"machine\", kind = \"msx_capture\"}]") f =
   let root = Filename.temp_dir "lane-skill-workflow-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config_root = Filename.concat root ".masc/config" in
     let declarations = Filename.concat config_root "lane-addons" in
     Fs_compat.mkdir_p declarations;

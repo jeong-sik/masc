@@ -5,14 +5,6 @@ open Yojson.Safe.Util
 
 let () = Server_startup_state.mark_state_ready () |> Result.get_ok
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-
 (* The chat-history route separates an unknown name (404) from an unreadable
    one (503). "editor" owns tool-call rows here, so give it retained metadata
    like a Keeper that exists but is offline. *)
@@ -45,7 +37,7 @@ let with_workspace f =
       Eio.Switch.on_release sw (fun () ->
         Dated_jsonl.close store;
         Keeper_tool_call_index.forget_for_ledger ~ledger_dir:ledger;
-        remove_tree base);
+        Fs_compat.remove_tree base);
       f env sw state config store))
 
 (* Content fixtures exercise the GET subroute; authorization cases pass the

@@ -8,15 +8,6 @@
    instead of waiting. These cases put fibers on a store that is not open yet. *)
 open Alcotest
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-
 let row ~record_id : Tool_metrics_store.row =
   { record_id
   ; ts = 1000.0
@@ -42,7 +33,7 @@ let with_cold_store f =
   Fun.protect
     ~finally:(fun () ->
       Tool_metrics_store.reset_for_testing ();
-      rm_rf base)
+      Fs_compat.remove_tree base)
     (fun () ->
       Tool_metrics_store.reset_for_testing ();
       Eio_main.run (fun env ->
@@ -115,7 +106,7 @@ let test_store_works_outside_eio () =
   Fun.protect
     ~finally:(fun () ->
       Tool_metrics_store.reset_for_testing ();
-      rm_rf base)
+      Fs_compat.remove_tree base)
     (fun () ->
       Tool_metrics_store.reset_for_testing ();
       let masc_root = Filename.concat base ".masc" in

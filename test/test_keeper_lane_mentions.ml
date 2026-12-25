@@ -99,15 +99,6 @@ let test_effective_targets_share_the_routing_fallback () =
        (Lane.mention_ids_of_content "@beta please inspect"))
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-
 let temp_base_path prefix =
   Filename.concat
     (Filename.get_temp_dir_name ())
@@ -115,7 +106,7 @@ let temp_base_path prefix =
 
 let with_base prefix f =
   let base = temp_base_path prefix in
-  Fun.protect ~finally:(fun () -> remove_tree base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 
 let message_mentions (m : Store.chat_message) =
   List.map Kid.to_string m.mentions

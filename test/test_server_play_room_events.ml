@@ -4,15 +4,9 @@ module Room = Masc.Play_room
 
 let ok = function Ok value -> value | Error error -> fail (Room.error_message error)
 
-let rec remove_tree path =
-  if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then begin
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  end else Unix.unlink path
-
 let workspace fn =
   let base_path = Filename.temp_dir "play-room-events-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     Eio_main.run (fun _ -> fn base_path))
 
 let with_events fn =

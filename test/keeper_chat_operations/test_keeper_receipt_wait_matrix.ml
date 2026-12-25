@@ -16,15 +16,6 @@ let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_ope
 let semantic_ok = function Ok value -> value | Error error -> fail (Keeper_chat_execution_record.semantic_error_to_string error)
 let string_ok = function Ok value -> value | Error detail -> fail detail
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let with_store f =
   let directory = Filename.temp_dir "keeper-receipt-wait-" "" in
   let store =
@@ -33,7 +24,7 @@ let with_store f =
   Fun.protect
     ~finally:(fun () ->
       Keeper_chat_operation_store.close store |> store_ok;
-      remove_tree directory)
+      Fs_compat.remove_tree directory)
     (fun () -> f store)
 ;;
 

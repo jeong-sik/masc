@@ -55,12 +55,6 @@ let create store slug = Board.create_sub_board store ~slug ~name:slug
 
 let get store slug = require (Board.get_sub_board store ~sub_board_id:slug)
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 let with_fixture f () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -68,7 +62,7 @@ let with_fixture f () =
   Fun.protect ~finally:(fun () ->
     Board.reset_global_for_test ();
     Board_dispatch.reset_for_test ();
-    remove_tree base_path)
+    Fs_compat.remove_tree base_path)
     (fun () -> Masc_test_deps.with_workspace base_path (fun () -> f base_path))
 
 let test_stale_update_preserves_foreign_policy base_path =

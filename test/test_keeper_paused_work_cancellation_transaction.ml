@@ -18,21 +18,12 @@ let require_some label = function
   | None -> Alcotest.failf "%s: expected Some" label
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_seeded_owner ?(registered = true) ?latched_reason ?(arrived_at = 1.) ~paused f =
   let base_path = Filename.temp_dir "keeper-paused-cancel-transaction" "" in
   Fun.protect
     ~finally:(fun () ->
       Keeper_registry.For_testing.clear ();
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
        Eio_main.run @@ fun env ->
        if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);

@@ -8,16 +8,7 @@ let unique_temp_dir prefix =
   dir
 
 let cleanup_dir dir =
-  let rec rm_rf path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then begin
-        Sys.readdir path
-        |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-        Unix.rmdir path
-      end else
-        Sys.remove path
-  in
-  try rm_rf dir with
+  try Fs_compat.remove_tree dir with
   | _ -> ()
 
 let read_lines path =

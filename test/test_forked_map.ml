@@ -9,18 +9,9 @@ let outcomes testable = list (result testable string)
 let read path = In_channel.with_open_bin path In_channel.input_all
 let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
-    Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let with_temp_dir f =
   let directory = Filename.temp_dir "forked-map-test-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree directory) (fun () -> f directory)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree directory) (fun () -> f directory)
 
 let contains text part =
   let length = String.length part in

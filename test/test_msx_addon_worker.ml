@@ -65,13 +65,6 @@ let screen_png result =
     (Int32.to_int (String.get_int32_be png 16), Int32.to_int (String.get_int32_be png 20))
     (screen |> member "width" |> to_int, screen |> member "height" |> to_int)
 
-let rec remove_owned_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-      Array.iter (fun child -> remove_owned_tree (Filename.concat path child)) (Sys.readdir path);
-      Unix.rmdir path
-  | _ -> Unix.unlink path
-
 (* The worker over an in-process stdio pipe, with an initialized client. *)
 let with_stdio_worker ~base_path f =
   Eio_main.run (fun env ->
@@ -139,7 +132,7 @@ let test_stdio_machine_lifecycle () =
     Unix.putenv "MSX_ROMS" (Option.value host_roms ~default:"");
     ignore (Msx_lane.eject ());
     Msx_lane.install_activity_observer None;
-    remove_owned_tree base_path) (fun () ->
+    Fs_compat.remove_tree base_path) (fun () ->
     with_stdio_worker ~base_path (fun client ->
               let tools = unwrap (Client.list_tools_all client) in
               check int "machine tools and private control ports" 18 (List.length tools);
@@ -342,7 +335,7 @@ let test_frame_pixels_follow_the_guest () =
   Fun.protect ~finally:(fun () ->
     ignore (Msx_lane.eject ());
     Msx_lane.install_activity_observer None;
-    remove_owned_tree base_path) (fun () ->
+    Fs_compat.remove_tree base_path) (fun () ->
     let roms_dir, cart_path = write_toggle_guest base_path in
     (match Result.bind (Msx_lane.read_bios ~dir:roms_dir) (fun triple ->
        Msx_lane.load ~ledger_dir:(Filename.concat base_path "ledger")

@@ -15,15 +15,7 @@ let with_workspace f =
   Fun.protect
     ~finally:(fun () ->
       (try
-        let rec rm path =
-          if Sys.is_directory path then begin
-            Sys.readdir path |> Array.iter (fun f ->
-              rm (Filename.concat path f));
-            Unix.rmdir path
-          end else
-            Sys.remove path
-        in
-        rm dir
+        Fs_compat.remove_tree dir
       with _ -> ()))
     (fun () ->
       let config = Workspace.default_config dir in
@@ -91,13 +83,6 @@ let test_task_author_uses_keeper_name () =
       failf "expected one fallback-created task, got %d" (List.length tasks))
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path |> Array.iter (fun f -> remove_tree (Filename.concat path f));
-      Unix.rmdir path
-    end else Sys.remove path
-
 (* The wiki follows the keeper's workspace config, not the adopted workspace.
    [Workspace.default_config] adopts [config.base_path] in a test
    executable, so the decoy is adopted after [with_workspace] built the
@@ -112,7 +97,7 @@ let test_wiki_follows_config_not_the_adopted_workspace () =
     Unix.mkdir decoy 0o755;
     Masc_test_deps.with_workspace decoy @@ fun () ->
     Fun.protect
-      ~finally:(fun () -> remove_tree decoy)
+      ~finally:(fun () -> Fs_compat.remove_tree decoy)
       (fun () ->
         let dispatch_wiki name args =
           Keeper_tag_dispatch.dispatch

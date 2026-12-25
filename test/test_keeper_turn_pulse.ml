@@ -165,16 +165,6 @@ let test_pulses_are_kept_per_workspace_and_keeper () =
   Alcotest.(check int) "p1 k2" (base + (2 * Pulse.slot_seconds)) (newest ~base_path:"/tmp/p1" ~keeper_name:"k2")
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path)
-    else Sys.remove path
-;;
-
 let turn_line at =
   Printf.sprintf
     {|{"event":"turn","ts_unix":%.1f,"outcome":"success","execution_path":"autonomous_cycle"}|}
@@ -199,7 +189,7 @@ let with_workspace f =
   Pulse.reset_for_tests ();
   let base_dir = Filename.temp_dir "keeper-turn-pulse-seed" "" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let log_path keeper_name =

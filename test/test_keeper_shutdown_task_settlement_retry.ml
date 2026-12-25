@@ -11,17 +11,9 @@ let task result = require Masc_domain.masc_error_to_string result
 let read config = require Fun.id (Workspace_backlog.read_backlog_r config)
 let load config operation = store (Store.load ~config ~keeper_name:operation.keeper_name operation.operation_id)
 
-let rec remove_tree path = match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-  | { Unix.st_kind = (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK); _ } -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let with_fixture ?(claimed = 1) ?(owner_trace = "retry-original-trace") f =
   let base_path = Filename.temp_dir "shutdown-task-settlement-retry" "" in
-  Fun.protect ~finally:(fun () -> Keeper_shutdown_intake_fence.For_testing.reset (); remove_tree base_path)
+  Fun.protect ~finally:(fun () -> Keeper_shutdown_intake_fence.For_testing.reset (); Fs_compat.remove_tree base_path)
     (fun () -> Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Fun.protect ~finally:Fs_compat.clear_fs (fun () -> Eio.Switch.run @@ fun sw ->

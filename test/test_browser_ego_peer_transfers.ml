@@ -599,10 +599,7 @@ let test_saved_fetch_survives_snapshot_failure_and_reaches_download_broker () =
   let module Broker=Masc.Browser_addon_downloads in
   let ok=function Ok value->value|Error detail->fail detail in
   let root=Unix.realpath (Filename.temp_dir ~perms:0o700 "masc-fetch-peer-" "") in
-  let rec remove path = match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR -> Array.iter (fun name->remove (Filename.concat path name)) (Sys.readdir path);Unix.rmdir path
-    | Unix.S_REG|S_LNK|S_CHR|S_BLK|S_FIFO|S_SOCK -> Unix.unlink path in
-  Fun.protect ~finally:(fun ()->remove root) (fun ()->
+  Fun.protect ~finally:(fun ()->Fs_compat.remove_tree root) (fun ()->
     let broker=ok (Broker.create ~directory:root) in
     let preserved=ref [] and original=ref None in
     let has_original_pin path =

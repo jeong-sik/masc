@@ -116,13 +116,7 @@ let with_directory f =
   let path = Filename.temp_file "approval-admission" "" in
   Sys.remove path;
   Unix.mkdir path 0o700;
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun entry -> remove (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> remove path) (fun () -> f path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f path)
 
 let durable_restart () = with_directory (fun root ->
   let session_dir = Filename.concat root "session" in

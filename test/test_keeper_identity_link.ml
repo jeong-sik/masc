@@ -7,14 +7,6 @@ open Masc
 let keeper = "vin"
 let public_base screen = Some ("https://masc.test" ^ Dashboard_link.path screen)
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let rec mkdir_p path =
   if not (Sys.file_exists path) then begin
     mkdir_p (Filename.dirname path);
@@ -23,7 +15,7 @@ let rec mkdir_p path =
 
 let with_workspace f =
   let base_path = Filename.temp_dir "masc-identity-link-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     f (Workspace.default_config base_path))
 
 let call ?(dashboard_url = public_base) config args =
@@ -144,7 +136,7 @@ renew_before_sec = 600
       (match previous with
        | Some dirs -> Keeper_oauth_declarations.set_runtime_dirs dirs
        | None -> Keeper_oauth_declarations.clear_runtime_dirs ());
-      remove_tree root)
+      Fs_compat.remove_tree root)
     (fun () ->
       Keeper_oauth_declarations.set_runtime_dirs
         { Keeper_oauth_declarations.identity_dir = None; overrides_dir; client_setup_dir = None };

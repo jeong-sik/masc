@@ -44,15 +44,10 @@ let with_loaded ?(roms = roms) ?music ?fmpac ?sound_cartridge ?(cartridge = cart
   Option.iter (write "fmpac.rom") fmpac;
   write "blank.rom" cartridge;
   Msx_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path in
   Fun.protect ~finally:(fun () ->
     ignore (Msx_lane.eject ());
     Msx_lane.install_activity_observer None;
-    remove directory) (fun () ->
+    Fs_compat.remove_tree directory) (fun () ->
     let bios = require (Msx_lane.read_bios ~dir:directory) in
     ignore (require (Msx_lane.load ~ledger_dir:(Filename.concat directory "ledger")
       ~bios:(Msx_lane.Present bios) ~image:(Msx_lane.Cartridge_file (Filename.concat directory "blank.rom"))

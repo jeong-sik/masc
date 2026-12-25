@@ -27,20 +27,9 @@ let run_eio f =
     ~clock:(Eio.Stdenv.clock env)
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_temp_base prefix f =
   let base_path = Filename.temp_dir prefix "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     Masc_test_deps.Board_attention_parent_fixture.with_source ~base_path
       (fun () -> f base_path))
 ;;

@@ -15,22 +15,13 @@
 open Alcotest
 module Audit = Masc.Keeper_decision_audit
 
-let rec rm_rf path =
-  match Sys.is_directory path with
-  | true ->
-    Array.iter (fun entry -> rm_rf (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path
-  | false -> Sys.remove path
-  | exception Sys_error _ -> ()
-;;
-
 (* [Dated_jsonl] guards each base_dir with an [Eio.Mutex], so these run inside
    an Eio context — the same one the heartbeat flush call site provides. *)
 let with_base prefix body =
   Eio_main.run
   @@ fun _env ->
   let base_path = Filename.temp_dir prefix "" in
-  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () -> body base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> body base_path)
 ;;
 
 let record ~keeper_name ~wall_clock =

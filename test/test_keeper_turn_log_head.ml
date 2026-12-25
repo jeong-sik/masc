@@ -23,20 +23,12 @@ let temp_session_dir () =
   root, session_dir
 ;;
 
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK -> Unix.unlink path
-;;
-
 let in_session test () =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let root, session_dir = temp_session_dir () in
-  Fun.protect ~finally:(fun () -> remove root) (fun () -> test ~session_dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> test ~session_dir)
 ;;
 
 let message role text : Agent_core.Types.message =

@@ -13,20 +13,9 @@ end
 module J = Masc.Keeper_board_attention_judgment
 module Wake = Masc.Keeper_board_attention_worker_wake
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_temp_base name f =
   let base_path = Filename.temp_dir name "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () -> f base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)
 ;;
 
 let ok label = function

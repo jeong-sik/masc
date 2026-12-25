@@ -171,19 +171,9 @@ let with_shutdown_runtime_toml toml f =
       mkdir_p (Filename.dirname dir);
       Unix.mkdir dir 0o755)
   in
-  let rec remove_tree path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then (
-        Array.iter
-          (fun name -> remove_tree (Filename.concat path name))
-          (Sys.readdir path);
-        Unix.rmdir path)
-      else
-        Sys.remove path
-  in
   let toml_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       mkdir_p (Filename.dirname toml_path);
       Out_channel.with_open_bin toml_path (fun oc -> output_string oc toml);

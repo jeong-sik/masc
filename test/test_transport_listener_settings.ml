@@ -13,16 +13,6 @@ open Alcotest
 
 let host_env = Env_config_core.host_env_key
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 (* A workspace whose runtime.toml holds [text], or none when [text] is
    [None]. *)
 let with_workspace text f =
@@ -38,7 +28,7 @@ let with_workspace text f =
         (Filename.concat config_dir Config_dir_resolver.runtime_toml_filename)
         (fun channel -> Out_channel.output_string channel text))
     text;
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 ;;
 
 let with_env name value f =

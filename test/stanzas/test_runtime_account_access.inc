@@ -12,4 +12,4 @@
 (test
  (name test_runtime_account_access)
  (modules test_runtime_account_access)
- (libraries alcotest eio_main masc.auth masc.runtime unix))
+ (libraries alcotest eio_main masc.auth masc.fs_compat masc.runtime unix))

@@ -31,15 +31,6 @@ let require_some label = function
   | None -> Alcotest.failf "%s: expected Some" label
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let int64_json value = `Intlit (Int64.to_string value)
 
 let int64_of_json label = function
@@ -102,7 +93,7 @@ let select_ready ~now ~ready state =
 let with_source_terminal_lane ?channel f =
   let base_path = Filename.temp_dir "keeper-paused-work-operator-terminal" "" in
   Fun.protect
-    ~finally:(fun () -> Keeper_registry.For_testing.clear (); remove_tree base_path)
+    ~finally:(fun () -> Keeper_registry.For_testing.clear (); Fs_compat.remove_tree base_path)
     (fun () ->
        let config = Workspace.default_config base_path in
        ignore (Workspace.init config ~agent_name:(Some "operator"));
@@ -337,7 +328,7 @@ let test_source_terminal_outcome_is_ack_boundary () =
 let test_inventory_exposes_exact_durable_fences () =
   let base_path = Filename.temp_dir "keeper-paused-work-operator" "" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let config = Workspace.default_config base_path in
       ignore (Workspace.init config ~agent_name:(Some "operator"));

@@ -21,15 +21,7 @@ open Alcotest
 
 let with_directory f =
   let directory = Unix.realpath (Filename.temp_dir "file_system_named_" "") in
-  let rec remove path =
-    match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR ->
-      Array.iter (fun entry -> remove (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path
-    | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-      Unix.unlink path
-  in
-  Fun.protect ~finally:(fun () -> remove directory) (fun () -> f directory)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree directory) (fun () -> f directory)
 ;;
 
 let registry () = File_system_named.create (fun () -> ref ())

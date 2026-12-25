@@ -31,14 +31,6 @@ let temp_dir () =
   Unix.mkdir dir 0o755;
   dir
 
-let rec remove path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end
-    else Unix.unlink path
-
 let with_record ?(pooled = false) f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -47,7 +39,7 @@ let with_record ?(pooled = false) f =
   Fun.protect
     ~finally:(fun () ->
       Time_compat.clear_clock ();
-      remove base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);

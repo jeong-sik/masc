@@ -27,18 +27,11 @@ module Types = Masc.Lane_addon_types
 
 let require = function Ok value -> value | Error error -> fail error
 
-(* A symbolic link is removed itself, not followed. *)
-let rec remove_tree path =
-  if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 let with_root f =
   let dir = Filename.temp_file "lane-exact-" ".fixture" in
   Sys.remove dir;
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     Eio_main.run (fun _env -> f (Filename.concat dir "retained")))
 
 let schema =
@@ -1366,7 +1359,7 @@ let with_workspace f =
   let base = Filename.temp_file "lane-exact-preflight-" ".fixture" in
   Sys.remove base;
   Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     Eio_main.run (fun _env ->
       (* The store creates its own root, not the workspace's .masc directory
          above it. *)

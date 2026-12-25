@@ -15,16 +15,7 @@ let temp_dir () =
 ;;
 
 let rm_rf dir =
-  let rec rm path =
-    if Sys.file_exists path
-    then
-      if Sys.is_directory path
-      then (
-        Sys.readdir path |> Array.iter (fun entry -> rm (Filename.concat path entry));
-        Unix.rmdir path)
-      else Sys.remove path
-  in
-  try rm dir with
+  try Fs_compat.remove_tree dir with
   | _ -> ()
 ;;
 

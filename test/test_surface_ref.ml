@@ -65,22 +65,13 @@ let test_lane_label_goldens () =
 
 (* ── Lane roundtrip ── *)
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-
 let with_base prefix f =
   let base =
     Filename.concat
       (Filename.get_temp_dir_name ())
       (Printf.sprintf "%s-%d-%d" prefix (Unix.getpid ()) (Random.bits ()))
   in
-  Fun.protect ~finally:(fun () -> remove_tree base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 
 let lane_path base =
   Filename.concat

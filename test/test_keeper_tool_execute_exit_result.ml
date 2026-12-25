@@ -45,17 +45,6 @@ let temp_dir prefix =
   Unix.mkdir dir 0o755;
   dir
 
-let cleanup_dir path =
-  let rec rm p =
-    match Unix.lstat p with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> rm (Filename.concat p name)) (Sys.readdir p);
-      Unix.rmdir p
-    | _ -> Unix.unlink p
-    | exception Unix.Unix_error _ -> ()
-  in
-  rm path
-
 (* Remote_ssh stood here after Local was removed, and a Remote_ssh keeper with
    no declared remote_endpoint is refused before its command runs:
 
@@ -143,7 +132,7 @@ let test_escaped_shell_advice_is_in_what_the_model_reads () =
   Masc_test_deps.write_sandbox_image_catalog ~base_path:base
     [ "base", Masc_test_deps.live_sandbox_image_tag ];
   let meta = make_meta ~name:"costume-advice" in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   Masc_test_deps.with_fixture_sandbox ~config ~meta (fun () ->
       (match Keeper_approval_queue.install_persistence ~base_path:base with
        | Ok _ -> ()
@@ -230,7 +219,7 @@ let test_a_backgrounded_child_still_holds_the_call () =
   Masc_test_deps.write_sandbox_image_catalog ~base_path:base
     [ "base", Masc_test_deps.live_sandbox_image_tag ];
   let meta = make_meta ~name:"background-holds" in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   Masc_test_deps.with_fixture_sandbox ~config ~meta (fun () ->
       (match Keeper_approval_queue.install_persistence ~base_path:base with
        | Ok _ -> ()

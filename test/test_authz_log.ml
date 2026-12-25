@@ -107,22 +107,12 @@ let rewrite_lines path ~f =
   write_file path (String.concat "" (List.map (fun line -> line ^ "\n") (f (lines_of_file path))))
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ }
-    -> Sys.remove path
-;;
-
 (* A fresh base path, inside an Eio event loop because the zone is an
    [Eio.Mutex]. *)
 let with_base f =
   Eio_main.run (fun _env ->
     let base = Filename.temp_dir "authz-log-" "" in
-    Fun.protect ~finally:(fun () -> remove_tree base) (fun () -> f (L.path_of_base_path ~base_path:base)))
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f (L.path_of_base_path ~base_path:base)))
 ;;
 
 (* ---- opening and writing, as the cases use them ---- *)
@@ -328,7 +318,7 @@ let parent_that_is_a_file () =
   Eio_main.run (fun _env ->
     let base = Filename.temp_dir "authz-log-" "" in
     Fun.protect
-      ~finally:(fun () -> remove_tree base)
+      ~finally:(fun () -> Fs_compat.remove_tree base)
       (fun () ->
         write_file (Filename.concat base ".masc") "not a directory";
         let path = L.path_of_base_path ~base_path:base in

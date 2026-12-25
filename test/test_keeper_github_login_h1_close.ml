@@ -27,15 +27,6 @@ let poll_s = 0.05
 let unnoticed_window_s = 1.0
 let one_time_code = "FAKE-CODE"
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-;;
-
 let write_file path content =
   Out_channel.with_open_bin path (fun out -> output_string out content)
 ;;
@@ -93,7 +84,7 @@ let with_docker_keeper run =
       (match previous_fs with
        | Some fs -> Fs_compat.set_fs fs
        | None -> Fs_compat.clear_fs ());
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
        let fake_bin = Filename.concat base_path "fake-bin" in
        Unix.mkdir fake_bin 0o700;

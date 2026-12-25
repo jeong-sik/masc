@@ -9,16 +9,6 @@
 
 module K = Masc.Keeper_chat_store
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then begin
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-
 let temp_base_path prefix =
   Filename.concat
     (Filename.get_temp_dir_name ())
@@ -26,7 +16,7 @@ let temp_base_path prefix =
 
 let with_base prefix f =
   let base_dir = temp_base_path prefix in
-  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () -> f base_dir)
+  Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ()) (fun () -> f base_dir)
 
 let keeper_name = "keeper-chat-approval-summary"
 

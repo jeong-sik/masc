@@ -17,17 +17,6 @@ module J = Masc.Keeper_board_attention_judgment
 module P = Masc.Keeper_board_attention_partition
 module W = Masc.Keeper_board_attention_worker
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 (* Completing a partition projects it onto the keeper's registry entry
    (keeper_board_attention_worker.ml:637); without one the projection fails
    with "exact completion lost its registered owner" before any assertion in
@@ -54,7 +43,7 @@ let register_owner ~base_path keeper_name =
 let with_temp_base name f =
   let base_path = Filename.temp_dir name "" in
   register_owner ~base_path "alpha";
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     Masc_test_deps.Board_attention_parent_fixture.with_source ~base_path
       (fun () -> f base_path))
 ;;

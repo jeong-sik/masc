@@ -33,19 +33,10 @@ let provider () =
   | None -> Alcotest.failf "no provider is declared as %s" provider_id
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let with_base_path f =
   let base_path = Filename.temp_dir "masc-shared-login-" "" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       Eio_main.run
       @@ fun env ->
@@ -254,7 +245,7 @@ let test_its_values_are_masked_for_every_keeper () =
 
 (* A path that cannot be looked at, whoever runs the test. *)
 let make_unreadable path =
-  remove_tree path;
+  Fs_compat.remove_tree path;
   Unix.symlink path path
 ;;
 

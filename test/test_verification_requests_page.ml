@@ -73,14 +73,6 @@ module FD = Keeper_fd_pressure
 
 (* ── Fixture helpers ────────────────────────────────── *)
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-
 let snapshot_config_input name =
   Sys.getenv_opt name, Config_boot_overrides.get_opt name
 
@@ -102,7 +94,7 @@ let restore_config_input name (prior_env, prior_boot) =
     see the workspace they had. *)
 let with_temp_base_path f =
   let dir = Filename.temp_dir "masc_dashboard_verify_test" "" in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     Adopted_workspace.with_adopted (Some dir) (fun () -> f dir))
 
 let test_config_input_override_restores_boot_override () =
@@ -268,8 +260,8 @@ let test_page_uses_explicit_base_path_not_the_adopted_workspace () =
   let env_base = Filename.temp_dir "masc_dashboard_verify_env" "" in
   Fun.protect
     ~finally:(fun () ->
-      rm_rf workspace_base;
-      rm_rf env_base)
+      Fs_compat.remove_tree workspace_base;
+      Fs_compat.remove_tree env_base)
     (fun () ->
       Adopted_workspace.with_adopted (Some env_base) @@ fun () ->
       let _ =

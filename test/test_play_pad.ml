@@ -4,19 +4,9 @@
 open Alcotest
 module Pad = Dos_pad
 
-let remove_tree path =
-  let rec go path =
-    if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then begin
-      Array.iter (fun name -> go (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end
-    else Unix.unlink path
-  in
-  go path
-
 let with_workspace f =
   let dir = Filename.temp_dir "play-pad-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 let rec mkdir_p path =
   if not (Sys.file_exists path) then begin

@@ -698,13 +698,8 @@ let test_original_preparation_is_durable_after_successor () =
   let module Preview = Keeper_turn_preview in
   let module Observation = Keeper_preparation_runtime_observation in
   let module Manifest = Keeper_runtime_manifest in
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path)
-    else Sys.remove path in
   let base = Filename.temp_dir "preparation-report-" "" in
-  Fun.protect ~finally:(fun () -> remove base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     Eio_main.run (fun _ ->
       let config = Workspace.default_config base in
       let keeper_name = "durable-preparation" in

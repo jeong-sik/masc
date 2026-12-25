@@ -17,16 +17,9 @@ let contains text sub = Addon_records.Json.contains text ~sub
 let json = Yojson.Safe.from_string
 let fields_of value = match value with `Assoc fields -> fields | _ -> Alcotest.fail "not an object"
 
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path
-  end
-  else Sys.remove path
-
 let with_dir test () =
   let dir = Filename.temp_dir "operator-quiz" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> test dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> test dir)
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 let write_file path text = Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel text)

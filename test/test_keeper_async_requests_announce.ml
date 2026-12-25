@@ -10,20 +10,11 @@ let () = Mirage_crypto_rng_unix.use_default ()
 let caller = "async-announce-test"
 let keeper = "announcing-async-keeper"
 
-let rec rm_rf path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let with_temp_base f =
   let path = Filename.temp_file "keeper-async-announce-" "" in
   Sys.remove path;
   Unix.mkdir path 0o755;
-  Fun.protect ~finally:(fun () -> rm_rf path) (fun () -> f path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f path)
 ;;
 
 let named_event frame =

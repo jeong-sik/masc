@@ -26,16 +26,6 @@ let temp_dir () =
   path
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun entry -> rm_rf (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let rec mkdir_p dir =
   if not (Sys.file_exists dir)
   then (
@@ -48,7 +38,7 @@ let with_base_path f =
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () -> f base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)
 ;;
 
 let enable base_path =

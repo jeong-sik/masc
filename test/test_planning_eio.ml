@@ -6,15 +6,6 @@ module Planning_eio = Masc.Task.Planning_eio
 
 let temp_dir = ref ""
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Unix.unlink path
-
 let setup () =
   let dir = Filename.concat (Filename.get_temp_dir_name ())
     (Printf.sprintf "planning_eio_test_%d" (int_of_float (Unix.gettimeofday () *. 1000.))) in
@@ -24,7 +15,7 @@ let setup () =
 let teardown () =
   (* Clean up temp directory *)
   if !temp_dir <> "" then begin
-    (try rm_rf !temp_dir with _ -> ())
+    (try Fs_compat.remove_tree !temp_dir with _ -> ())
   end
 
 let make_config () : Workspace.config =
@@ -74,7 +65,7 @@ let test_current_task_dir_read_is_cleared () =
     (Planning_eio.get_current_task config ~agent_name);
   check bool "directory remains for write-path quarantine" true
     (Sys.file_exists path && Sys.is_directory path);
-  rm_rf path
+  Fs_compat.remove_tree path
 
 let test_set_current_task_quarantines_dir () =
   Eio_main.run @@ fun env ->
@@ -96,7 +87,7 @@ let test_set_current_task_stops_when_quarantine_fails () =
   let config = make_config () in
   let path = current_task_path config in
   let trash = trash_dir config in
-  if Sys.file_exists trash then rm_rf trash;
+  if Sys.file_exists trash then Fs_compat.remove_tree trash;
   Fs_compat.mkdir_p path;
   Fs_compat.save_file (Filename.concat path "forensics.txt") "kept";
   if not (Sys.file_exists trash) then Unix.mkdir trash 0o755;
@@ -105,8 +96,8 @@ let test_set_current_task_stops_when_quarantine_fails () =
     ~finally:(fun () ->
       if Sys.file_exists trash && Sys.is_directory trash then
         Unix.chmod trash 0o755;
-      if Sys.file_exists path then rm_rf path;
-      if Sys.file_exists trash then rm_rf trash)
+      if Sys.file_exists path then Fs_compat.remove_tree path;
+      if Sys.file_exists trash then Fs_compat.remove_tree trash)
     (fun () ->
       (match Planning_eio.set_current_task config ~agent_name ~task_id:"blocked-task" with
        | Ok () -> fail "expected set_current_task to fail"
@@ -151,7 +142,7 @@ let test_set_current_task_reports_masc_dir_that_is_a_file () =
   (* [Workspace.default_config] may already have created the masc directory;
      replace it with a regular file so the store has nowhere to write. *)
   let masc_dir = Workspace_utils.masc_dir config in
-  if Sys.file_exists masc_dir then rm_rf masc_dir;
+  if Sys.file_exists masc_dir then Fs_compat.remove_tree masc_dir;
   Fs_compat.save_file masc_dir "not a directory";
   expect_store_failure config ~task_id:"blocked-task";
   check (option string) "nothing was written" None

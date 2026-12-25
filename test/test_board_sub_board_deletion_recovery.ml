@@ -40,16 +40,11 @@ let pending store progress = match store.Board.deletion_state with
   | Board.Deletion_refused _ | Board.Deletion_projection_failed _ -> Alcotest.fail "deletion owner lost"
 let same_inode left right = left.Unix.st_dev = right.Unix.st_dev && left.Unix.st_ino = right.Unix.st_ino
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
 let with_fixture run () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base = Filename.temp_dir "masc-sub-board-delete-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base) (fun () -> run base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> run base)
 
 let test_durable_unlink_and_unselected_work base =
   let store = fresh base in

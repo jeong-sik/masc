@@ -8,14 +8,6 @@ let require label = function
   | Error _ -> fail label
 ;;
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-;;
-
 let write_file path text =
   let channel = open_out_bin path in
   Fun.protect ~finally:(fun () -> close_out_noerr channel)
@@ -119,7 +111,7 @@ let with_fixture ?(tool_deny = []) ?(damage_exports = false) f =
   let base_path = Filename.temp_dir "keeper-skill-validate-" "" in
   let workspace = Service.workspace_of_base_path ~base_path |> require "workspace" in
   Fun.protect
-    ~finally:(fun () -> Service.retire ~workspace; remove_tree base_path)
+    ~finally:(fun () -> Service.retire ~workspace; Fs_compat.remove_tree base_path)
     (fun () ->
       let root = Filename.concat base_path "skills" in
       Unix.mkdir root 0o700;

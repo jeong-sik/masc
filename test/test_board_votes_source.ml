@@ -64,12 +64,6 @@ let require_io_error = function
   | Error error -> Alcotest.fail (Board.show_board_error error)
   | Ok _ -> Alcotest.fail "unavailable vote source was accepted"
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 let with_fixture f () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -82,7 +76,7 @@ let with_fixture f () =
     List.iter (fun kind -> Fs_compat.invalidate_cached_writer
       (Paths.file_path ~workspace_masc_dir kind))
       [Paths.Posts; Comments; Votes; Reactions; Sub_boards];
-    remove_tree base_path)
+    Fs_compat.remove_tree base_path)
     (fun () -> Masc_test_deps.with_workspace base_path (fun () -> f base_path))
 
 let test_stale_rewrite_preserves_accepted_vote base_path =

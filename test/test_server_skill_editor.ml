@@ -10,22 +10,11 @@ let is_instruction (profile : Masc.Keeper_skill_observability.profile) =
   | Masc.Keeper_skill_observability.Instruction_skill -> true
 ;;
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Sys.readdir path
-    |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO
-  | Unix.S_SOCK ->
-    Unix.unlink path
-;;
-
 let with_workspace f =
   let base_path = Filename.temp_file "server-skill-editor-" "" in
   Sys.remove base_path;
   Unix.mkdir base_path 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () -> f base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)
 ;;
 
 let write_file path content =

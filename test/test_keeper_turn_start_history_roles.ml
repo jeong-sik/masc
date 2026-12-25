@@ -26,16 +26,6 @@ let temp_dir () =
   root
 ;;
 
-let rec remove path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-;;
-
 let message ?(origin = Llm_provider.Types.Conversation) role content : Agent_core.Types.message =
   { origin; role; content; name = None; tool_call_id = None; metadata = [] }
 ;;
@@ -112,7 +102,7 @@ let prepared_history () =
     ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
   @@ fun () ->
   let base_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove base_dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) @@ fun () ->
   let meta =
     match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "turn-start-roles" ]) with
     | Ok meta -> meta

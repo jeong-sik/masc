@@ -33,17 +33,6 @@ let value = function
   | Error detail -> Alcotest.fail detail
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
-    ; _
-    } -> Sys.remove path
-;;
-
 let rec ensure_dir path =
   if not (Sys.file_exists path)
   then (
@@ -83,7 +72,7 @@ let bob_credential ~accounts = List.fold_left Filename.concat accounts (bob_home
 let with_base f =
   let base_path = Unix.realpath (Filename.temp_dir "keeper-account-home-reach-" "") in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let accounts =
         Filename.concat

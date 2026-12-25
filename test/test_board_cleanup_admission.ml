@@ -273,12 +273,6 @@ let test_direct_reader base =
   durable (delete store ~reader:(Access.named "private-target") (conditions ()) post);
   Alcotest.(check bool) "stored recipient retains original cleanup readership" false (present (fresh base) post)
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 let with_fixture run () = Eio_main.run @@ fun env ->
   let base = Filename.temp_dir "masc-board-cleanup-admission-" "" in
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -286,7 +280,7 @@ let with_fixture run () = Eio_main.run @@ fun env ->
     Board_dispatch.set_board_sse_hook (fun _ -> ());
     Board_dispatch.reset_for_test (); Board.reset_global_for_test ();
     Fs_compat.clear_fs ();
-    remove_tree base)
+    Fs_compat.remove_tree base)
     (fun () ->
       Masc_test_deps.with_workspace base @@ fun () ->
       Board.reset_global_for_test (); Board_dispatch.reset_for_test ();

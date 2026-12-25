@@ -4,11 +4,7 @@ let with_workspace f =
   let path = Filename.temp_file "masc-onboarding-" "" in
   Sys.remove path;
   Unix.mkdir path 0o700;
-  let rec remove path =
-    match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
-    | _ -> Sys.remove path in
-  Fun.protect ~finally:(fun () -> remove path) (fun () -> f path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f path)
 
 let write path bytes = Out_channel.with_open_bin path (fun ch -> output_string ch bytes)
 let read path = In_channel.with_open_bin path In_channel.input_all

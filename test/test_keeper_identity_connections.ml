@@ -19,17 +19,10 @@ let provider_id = "atlassian"
 
 let temp_bases = ref []
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-
 (* Every base path is removed when the run ends. *)
 let () =
   at_exit (fun () ->
-    List.iter (fun path -> try remove_tree path with Sys_error _ -> ()) !temp_bases)
+    List.iter (fun path -> try Fs_compat.remove_tree path with Sys_error _ | Unix.Unix_error _ -> ()) !temp_bases)
 
 let temp_base () =
   let path = Filename.temp_dir "masc-identity-connections-" "" in

@@ -14,23 +14,13 @@ module Question_id = Masc.Librarian_question_id
 module Turn_store = Masc.Keeper_turn_log_store
 module Turn_log = Masc.Keeper_turn_log
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun entry -> rm_rf (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-;;
-
 let with_temp_dir f =
   let base =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-living-librarian-%d-%d" (Unix.getpid ()) (Random.int 1_000_000))
   in
   Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 ;;
 
 let asked =

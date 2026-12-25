@@ -23,13 +23,6 @@ let number key value = member key value |> Yojson.Safe.Util.to_int
 let values key value = member key value |> Yojson.Safe.Util.to_list
 let write path bytes =
   Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-  | _ -> Sys.remove path
-
 type worker_event = Started of string | Startup_failed of string
   | Stop_requested of string | Stopped of string
   | Recovery_requested of string * string option
@@ -315,7 +308,7 @@ let await_failed_start clock config id =
 
 let with_fixture f =
   let root = Filename.temp_dir "lane-reconcile-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let masc = Filename.concat root ".masc" in
     Unix.mkdir masc 0o700;
     let config_root = Filename.concat masc "config" in

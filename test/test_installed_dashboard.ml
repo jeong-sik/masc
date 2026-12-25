@@ -6,14 +6,10 @@ let sha body = Agent_core_sha256.hex body
 let write path body =
   let ch = open_out_bin path in
   Fun.protect ~finally:(fun () -> close_out ch) (fun () -> output_string ch body)
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
-  | _ -> Unix.unlink path
 let with_fixture ?(change_receipt = Fun.id) ?(companions = []) ?(runtime_files = []) f =
   let temp = Filename.temp_file "installed dashboard spaces " "" in
   Unix.unlink temp; Unix.mkdir temp 0o700;
-  Fun.protect ~finally:(fun () -> remove temp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree temp) (fun () ->
     let temp = Unix.realpath temp in
     let releases = Filename.concat temp ".masc-releases" in
     Unix.mkdir releases 0o700;

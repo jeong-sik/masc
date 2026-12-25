@@ -27,16 +27,6 @@ let temp_dir () =
   path
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun entry -> rm_rf (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let rec mkdir_p dir =
   if not (Sys.file_exists dir)
   then (
@@ -79,12 +69,12 @@ let with_workspace f =
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = make_workspace () in
-  Fun.protect ~finally:(fun () -> rm_rf config.base_path) (fun () -> f config)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree config.base_path) (fun () -> f config)
 ;;
 
 let with_second_workspace f =
   let config = make_workspace () in
-  Fun.protect ~finally:(fun () -> rm_rf config.base_path) (fun () -> f config)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree config.base_path) (fun () -> f config)
 ;;
 
 let make_task ~id status : Masc_domain.task =

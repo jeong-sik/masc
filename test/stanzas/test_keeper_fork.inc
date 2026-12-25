@@ -6,7 +6,7 @@
 (test
  (name test_keeper_fork_intake)
  (modules test_keeper_fork_intake)
- (libraries alcotest masc.keeper_runtime masc.keeper_registry unix yojson))
+ (libraries alcotest masc.keeper_runtime masc.keeper_registry unix yojson masc.fs_compat))
 
 (test
  (name test_keeper_fork_routing)

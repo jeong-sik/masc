@@ -4,15 +4,9 @@ module Config = Lane_addon_config
 
 let unwrap = function Ok value -> value | Error message -> fail message
 let write path bytes = Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-      Sys.readdir path |> Array.iter (fun name -> remove (Filename.concat path name));
-      Unix.rmdir path
-  | _ -> Sys.remove path
 let with_directory f =
   let root = Filename.temp_dir "lane-declaration-" "" in
-  Fun.protect ~finally:(fun () -> remove root) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let packages = Filename.concat root "packages" in
     let declarations = Filename.concat root "declarations" in
     Unix.mkdir packages 0o700;

@@ -23,12 +23,9 @@ let pending : Agent_core.Agent_input_request.pending =
     timeout_s=Some 0.1;created_at=1.}}
 let waiting = Semantic.input_wait ~checkpoint:owned ~pending |> value
 let locator = Agent.execution_locator_of_yojson (`Assoc ["version",`Int 1;"run_id",`String pending.run_id]) |> value
-let rec remove path = match Unix.lstat path with
-  | {Unix.st_kind=Unix.S_DIR;_} -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);Unix.rmdir path
-  | _ -> Unix.unlink path
 let with_path f =
   let root=Filename.temp_dir "direct-input-wait-" "" in
-  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.For_testing.clear_commit_fault ();remove root)
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.For_testing.clear_commit_fault ();Fs_compat.remove_tree root)
     (fun () -> f (Filename.concat root Keeper_chat_operation_store.database_file))
 let with_store path f =
   let store=Keeper_chat_operation_store.open_or_create ~path |> ok in

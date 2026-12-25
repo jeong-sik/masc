@@ -6,16 +6,6 @@ module Types = Masc_domain
 open Alcotest
 open Masc
 module KK = Masc.Keeper_keepalive
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-
 (* These tests check how the Board routes a text, not who is declared: every
    name with the shape of a Keeper name stands for itself. *)
 let every_name_declared =
@@ -32,7 +22,7 @@ let with_temp_workspace f =
     ~finally:(fun () ->
       Board_dispatch.reset_for_test ();
       Board.reset_global_for_test ();
-      rm_rf base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
       ignore (Workspace.init config ~agent_name:None : string);
       Board_dispatch.reset_for_test ();

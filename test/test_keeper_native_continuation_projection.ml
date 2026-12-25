@@ -12,14 +12,8 @@ let with_workspace run =
   let base_path = Filename.temp_file "native_continuation_projection" "" in
   Sys.remove base_path;
   Unix.mkdir base_path 0o755;
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-  in
   Fun.protect
-    ~finally:(fun () -> AQ.For_testing.reset_runtime_state (); remove base_path)
+    ~finally:(fun () -> AQ.For_testing.reset_runtime_state (); Fs_compat.remove_tree base_path)
     (fun () ->
       ignore (AQ.install_persistence ~base_path |> unwrap Result_types.install_error_to_string);
       run base_path)

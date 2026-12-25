@@ -22,16 +22,6 @@ let temp_dir () =
   dir
 ;;
 
-let rec cleanup_dir path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun name -> cleanup_dir (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let rec mkdir_p path =
   if not (Sys.file_exists path)
   then (
@@ -138,7 +128,7 @@ let agrees_with_scan ~base_path step =
 
 let test_index_answers_as_the_backward_scan () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let path month day = day_path ~base_path ~month ~day in
   let sep30 = path "2026-09" "30.jsonl" in
   let oct01 = path "2026-10" "01.jsonl" in
@@ -184,7 +174,7 @@ let append_raw path text =
    ends. *)
 let test_row_without_a_final_newline () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let file = day_path ~base_path ~month:"2026-10" ~day:"01.jsonl" in
   append_lines file (rows "alpha" 3 @ rows "beta" 1);
   agrees_with_scan ~base_path "complete rows";
@@ -204,7 +194,7 @@ let test_row_without_a_final_newline () =
    to a cursor. The index must not keep rows the rewrite removed. *)
 let test_file_rewritten_in_place_and_grown () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let file = day_path ~base_path ~month:"2026-10" ~day:"01.jsonl" in
   append_lines file (rows "alpha" 3 @ rows "beta" 2);
   agrees_with_scan ~base_path "before the rewrite";
@@ -226,7 +216,7 @@ let test_file_rewritten_in_place_and_grown () =
    must start over. *)
 let test_removed_day_files () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let path day = day_path ~base_path ~month:"2026-10" ~day in
   let oct01 = path "01.jsonl" and oct02 = path "02.jsonl" in
   let oct03 = path "03.jsonl" and oct04 = path "04.jsonl" in
@@ -258,7 +248,7 @@ let test_unreadable_month () =
   Fun.protect
     ~finally:(fun () ->
       if Sys.file_exists september then Unix.chmod september 0o755;
-      cleanup_dir base_path)
+      Fs_compat.remove_tree base_path)
   @@ fun () ->
   append_lines (day_path ~base_path ~month:"2026-09" ~day:"30.jsonl") (rows "gamma" 1);
   append_lines (day_path ~base_path ~month:"2026-10" ~day:"01.jsonl") (rows "alpha" 1);
@@ -324,7 +314,7 @@ let test_rewrite_that_keeps_the_bytes_before_the_boundary () =
   List.iter
     (fun (label, changed_line) ->
        let base_path = temp_dir () in
-       Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+       Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
        let file = day_path ~base_path ~month:"2026-10" ~day:"01.jsonl" in
        let lines = List.init row_count (fun _ -> padded_row "alpha") in
        append_lines file lines;
@@ -359,7 +349,7 @@ let test_concurrent_reads_agree_with_the_scan () =
   let domains = 4 in
   let fibers_per_domain = 10 in
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let oct01 = day_path ~base_path ~month:"2026-10" ~day:"01.jsonl" in
   let oct02 = day_path ~base_path ~month:"2026-10" ~day:"02.jsonl" in
   append_lines oct01 (rows "alpha" 40 @ rows "gamma" 3 @ rows "beta" 30);
@@ -415,7 +405,7 @@ let test_a_read_sees_rows_appended_before_it () =
   let appends = 300 in
   let reader_domains = 3 in
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let file = day_path ~base_path ~month:"2026-10" ~day:"01.jsonl" in
   append_lines file (rows "beta" 50);
   let serial_of = function
@@ -478,7 +468,7 @@ let test_a_read_sees_rows_appended_before_it () =
    The test fails rather than proves nothing if the build is already over. *)
 let test_a_read_during_a_build_sees_a_row_appended_before_it () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let file = day_path ~base_path ~month:"2026-10" ~day:"01.jsonl" in
   append_lines file (List.init 30_000 (fun _ -> padded_row "beta"));
   let build_done = Atomic.make false in
@@ -511,7 +501,7 @@ let test_a_read_during_a_build_sees_a_row_appended_before_it () =
    waits for that advance. *)
 let test_reads_inside_and_outside_a_one_worker_pool () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   append_lines (day_path ~base_path ~month:"2026-10" ~day:"01.jsonl")
     (rows "alpha" 5 @ rows "beta" 2);
   let expected = scan ~base_path ~keeper_name:"alpha" ~n:3 () in
@@ -565,7 +555,7 @@ let test_reads_inside_and_outside_a_one_worker_pool () =
    worker while worker 1 is still inside [Audit.read_recent]. *)
 let test_outside_waiters_do_not_occupy_other_pool_workers () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let file = day_path ~base_path ~month:"2026-10" ~day:"01.jsonl" in
   append_lines file (List.init 30_000 (fun _ -> padded_row "beta") @ [ row "alpha" ]);
   let expected = scan ~base_path ~keeper_name:"alpha" ~n:1 () in
@@ -629,7 +619,7 @@ let test_outside_waiters_do_not_occupy_other_pool_workers () =
    the pool queue. *)
 let test_takeover_wakes_outside_caller_while_worker_held () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   append_lines (day_path ~base_path ~month:"2026-10" ~day:"01.jsonl")
     (rows "alpha" 3 @ rows "beta" 2);
   let expected = scan ~base_path ~keeper_name:"alpha" ~n:2 () in
@@ -699,7 +689,7 @@ let test_takeover_wakes_outside_caller_while_worker_held () =
    while the outside fiber tries to submit [queued] to that same worker. *)
 let test_worker_arrival_with_running_and_queued_does_not_deadlock () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let file = day_path ~base_path ~month:"2026-10" ~day:"01.jsonl" in
   append_lines file (List.init 30_000 (fun _ -> padded_row "beta") @ [ row "alpha" ]);
   let expected = scan ~base_path ~keeper_name:"alpha" ~n:1 () in
@@ -756,7 +746,7 @@ let test_worker_arrival_with_running_and_queued_does_not_deadlock () =
    wake parked waiters so they re-arrive and succeed once the pool is free. *)
 let test_cancelled_run_and_run_after_wake_waiters () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   append_lines (day_path ~base_path ~month:"2026-10" ~day:"01.jsonl")
     (rows "alpha" 3 @ rows "beta" 1);
   let expected = scan ~base_path ~keeper_name:"alpha" ~n:2 () in
@@ -822,7 +812,7 @@ let test_cancelled_run_and_run_after_wake_waiters () =
 
 let test_fleet_read_shares_one_store_observation () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let path = day_path ~base_path ~month:"2026-10" ~day:"01.jsonl" in
   let alpha = row "alpha" and beta = row "beta" in
   append_lines path [alpha; "{"; beta];
@@ -841,7 +831,7 @@ let test_fleet_read_shares_one_store_observation () =
 
 let test_bounds () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   append_lines (day_path ~base_path ~month:"2026-10" ~day:"01.jsonl") (rows "alpha" 2);
   check bool "n <= 0 reads nothing" true
     (Audit.read_recent ~base_path ~keeper_name:"alpha" ~n:0 () = Ok []);

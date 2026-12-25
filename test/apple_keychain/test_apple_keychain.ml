@@ -18,13 +18,6 @@ let credential = "dummy-antigravity-credential"
 
 let require label condition = if not condition then failwith label
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Sys.readdir path |> Array.iter (fun entry -> remove_tree (Filename.concat path entry));
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-
 let security ~home args =
   let env = Unix.environment () |> Array.to_list |> List.filter (fun entry ->
     not (String.starts_with ~prefix:"HOME=" entry)) in
@@ -118,4 +111,4 @@ let () =
   let home = Filename.temp_file "masc-keychain-fixture-" "" in
   Unix.unlink home;
   Unix.mkdir home 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree home) (fun () -> run home)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree home) (fun () -> run home)

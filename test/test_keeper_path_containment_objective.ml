@@ -14,23 +14,13 @@ let temp_dir prefix =
   path
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Sys.readdir path
-    |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let with_roots f =
   let base = temp_dir "masc-path-base" in
   let outside = temp_dir "masc-path-external" in
   Fun.protect
     ~finally:(fun () ->
-      remove_tree base;
-      remove_tree outside)
+      Fs_compat.remove_tree base;
+      Fs_compat.remove_tree outside)
     (fun () -> f ~base ~outside)
 ;;
 
@@ -355,7 +345,7 @@ let test_external_root_swap_fails_capability_identity () =
     Eio.Cancel.protect @@ fun () ->
     Fun.protect
       ~finally:(fun () ->
-        remove_tree allowed;
+        Fs_compat.remove_tree allowed;
         Unix.rename original allowed)
       (fun () ->
         match Fs_compat.get_fs_opt () with

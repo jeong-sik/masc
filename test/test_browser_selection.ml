@@ -155,12 +155,7 @@ let test_goal_space_default () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let dir=Filename.temp_dir "browser-goal-space-" "" in
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path in
-  Fun.protect ~finally:(fun () -> remove dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let config=Masc.Workspace.default_config dir in
     ignore (Masc.Workspace.init config ~agent_name:(Some "fixture"));
     let goal title=match Goal_store.upsert_goal_with_events ~actor:(Goal_event_row.Person "test") config ~title ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"verified" () with

@@ -100,22 +100,12 @@ let write_file path text =
   Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel text)
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ }
-    -> Sys.remove path
-;;
-
 (* A fresh path, inside an Eio event loop because the zone is an [Eio.Mutex]. *)
 let with_path f =
   Eio_main.run (fun _env ->
     let dir = Filename.temp_dir "authz-jsonl-file-" "" in
     Fun.protect
-      ~finally:(fun () -> remove_tree dir)
+      ~finally:(fun () -> Fs_compat.remove_tree dir)
       (fun () -> f (Filename.concat (Filename.concat dir "numbers") "counter.jsonl")))
 ;;
 

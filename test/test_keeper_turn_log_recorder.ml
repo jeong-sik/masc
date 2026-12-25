@@ -14,14 +14,6 @@ module Objects = Agent_core.Checkpoint_objects
 let session_id = "trace-1"
 let keeper_name = "recorder-keeper"
 
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK -> Unix.unlink path
-;;
-
 let in_workspace test () =
   Eio_main.run
   @@ fun env ->
@@ -38,7 +30,7 @@ let in_workspace test () =
     }
   in
   Unix.mkdir place.session_dir 0o755;
-  Fun.protect ~finally:(fun () -> remove base_path) (fun () -> test place)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> test place)
 ;;
 
 let message role text : Agent_core.Types.message =
@@ -113,7 +105,7 @@ let save_turns ?who place ~first ~last messages =
 (* The whole session is taken away, as when a history is replaced behind the
    log's back. *)
 let wipe_session (place : Recorder.place) =
-  remove place.session_dir;
+  Fs_compat.remove_tree place.session_dir;
   Unix.mkdir place.session_dir 0o755
 ;;
 

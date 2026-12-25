@@ -64,19 +64,10 @@ let reject_mismatch () =
     [malformed; changed]
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | {Unix.st_kind=Unix.S_DIR; _} ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let admission () =
   let base_path = Filename.temp_dir "fork-intake" "" in
   let keeper_name = "author" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let enqueue ?(seen=Ok false) claim source =
       Queue.enqueue_or_claim_once_result ~base_path ~keeper_name ~claim
         ~already_delivered:(fun () -> seen) ~after_commit:ignore source
@@ -142,7 +133,7 @@ let served_in_turn () =
 
 let with_queue f () =
   let base_path = Filename.temp_dir "fork-handoff" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () -> f ~base_path ~keeper_name:"author")
 ;;
 

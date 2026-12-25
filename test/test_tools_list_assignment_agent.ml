@@ -8,22 +8,12 @@ module Telemetry = Masc.Tool_assignment_telemetry
 
 let () = Mirage_crypto_rng_unix.use_default ()
 
-let remove_tree path =
-  let rec go path =
-    if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then begin
-      Array.iter (fun name -> go (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end
-    else Unix.unlink path
-  in
-  go path
-
 (* The telemetry store follows the workspace this process has chosen, so the
    workspace and the store share one temporary directory. *)
 let with_workspace f =
   let base_path = Filename.temp_dir "tools-list-agent-" "" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       Masc_test_deps.with_workspace base_path @@ fun () ->
       Eio_main.run (fun env ->

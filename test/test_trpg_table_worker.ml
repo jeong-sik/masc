@@ -20,15 +20,9 @@ let ok = function Ok value -> value | Error why -> Alcotest.fail why
 let manifest = ok (W.Manifest.load ())
 let site = ok (W.Site.load ())
 
-let rec remove path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path
-  end else Sys.remove path
-
 let with_folder run () =
   let folder = Filename.temp_dir "trpg-worker" "" in
-  Fun.protect ~finally:(fun () -> remove folder) (fun () -> run folder)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree folder) (fun () -> run folder)
 
 let start ?fsync ?(max_reply_bytes = manifest.max_reply_bytes) ?(seed = Ok 7) folder =
   W.State.create ?fsync ~state:folder { manifest with max_reply_bytes } ~now:(fun () -> 1_800_000_000.) ~seed:(fun () -> seed)

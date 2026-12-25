@@ -74,14 +74,7 @@ let with_session labels f =
     let root = Filename.temp_dir "keeper-canonical-source" "" in
     let session_dir = Filename.concat root session_id in
     Unix.mkdir session_dir 0o700;
-    let rec remove path =
-      match Unix.lstat path with
-      | { Unix.st_kind = Unix.S_DIR; _ } ->
-        Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path
-      | (_ : Unix.stats) -> Unix.unlink path
-    in
-    Fun.protect ~finally:(fun () -> remove root) (fun () ->
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
       save_turns ~session_dir labels;
       f session_dir))
 

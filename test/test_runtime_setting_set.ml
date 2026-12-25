@@ -38,14 +38,6 @@ snapshot_sec = 60
 # unrelated to heartbeat
 |}
 
-let rec cleanup target =
-  match Unix.lstat target with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> cleanup (Filename.concat target name)) (Sys.readdir target);
-    Unix.rmdir target
-  | _ -> Unix.unlink target
-;;
-
 let fresh_directory () =
   let directory = Filename.temp_file "runtime-setting-set" "" in
   Unix.unlink directory;
@@ -63,7 +55,7 @@ let with_config contents f =
   let directory = fresh_directory () in
   let path = Filename.concat directory "runtime.toml" in
   write path contents;
-  Fun.protect ~finally:(fun () -> cleanup directory) (fun () -> f path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree directory) (fun () -> f path)
 ;;
 
 (* The layout the loader reads for a base path: <base>/.masc/config/runtime.toml. *)
@@ -76,7 +68,7 @@ let with_workspace contents f =
   let path = Filename.concat config_directory Config_dir_resolver.runtime_toml_filename in
   write path contents;
   Fun.protect
-    ~finally:(fun () -> cleanup base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () -> f ~base_path ~path)
 ;;
 

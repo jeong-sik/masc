@@ -33,15 +33,6 @@ let presence : Surface.surface_presence testable = testable presence_pp ( = )
 (* connected_surfaces_for_keeper                                    *)
 (* ---------------------------------------------------------------- *)
 
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter
-      (fun name -> remove_tree (Filename.concat path name))
-      (Sys.readdir path);
-    Sys.rmdir path
-  end
-  else Sys.remove path
-
 (* Runs [f] in a fresh workspace whose Discord bindings file holds [json]. *)
 let with_discord_bindings_json json f =
   let dir = Filename.temp_dir "gate-surface-bindings" "" in
@@ -50,7 +41,7 @@ let with_discord_bindings_json json f =
   in
   Adopted_workspace.with_adopted (Some dir) @@ fun () ->
   Fun.protect
-    ~finally:(fun () -> remove_tree dir)
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () ->
       Fs_compat.mkdir_p connector_dir;
       Yojson.Safe.to_file
@@ -189,7 +180,7 @@ let test_own_slack_app_listed_with_own_liveness () =
   Fun.protect
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
-      remove_tree dir)
+      Fs_compat.remove_tree dir)
     (fun () ->
       (* While verifying, no Slack surface is exposed yet. *)
       let verifying = Surface.connected_surfaces_for_keeper ~keeper_name:"own-keeper" in

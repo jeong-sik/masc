@@ -221,21 +221,14 @@ let test_key_round_trip () =
     (String.equal (Web_push_vapid.key_id key) (Web_push_vapid.key_id (Web_push_vapid.generate ())))
 ;;
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-;;
-
 let with_temp_dir run =
   let dir = Filename.temp_dir "masc-web-push" "" in
   Fun.protect
     ~finally:(fun () ->
       (* Fun.protect would hide the test's own failure behind this one. *)
-      try remove_tree dir with
-      | Sys_error detail -> prerr_endline ("test_web_push: temp dir left behind: " ^ detail))
+      try Fs_compat.remove_tree dir with
+      | (Sys_error _ | Unix.Unix_error _) as error ->
+        prerr_endline ("test_web_push: temp dir left behind: " ^ Printexc.to_string error))
     (fun () -> run dir)
 ;;
 

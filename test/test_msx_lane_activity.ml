@@ -18,10 +18,7 @@ let with_machine run =
   let directory = Filename.temp_dir "masc-msx-activity-" "" in
   current := Machine_configuration.default;
   Msx_lane.install_activity_observer (Some observe);
-  let rec remove path =
-    if Sys.is_directory path then (Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path)
-    else Sys.remove path in
-  Fun.protect ~finally:(fun () -> ignore (Msx_lane.eject ()); Msx_lane.install_activity_observer None; remove directory)
+  Fun.protect ~finally:(fun () -> ignore (Msx_lane.eject ()); Msx_lane.install_activity_observer None; Fs_compat.remove_tree directory)
     (fun () ->
       ignore (require (Msx_lane.For_testing.load_bare_machine ~ledger_dir:directory));
       run directory)

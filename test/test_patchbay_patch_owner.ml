@@ -227,17 +227,9 @@ let test_a_delete_follows_the_owner () =
       ("the operator deletes an operator's patch", T.Operator root, T.Operator_authority, "deleted");
     ]
 
-let rec rm_rf path =
-  match Sys.is_directory path with
-  | true ->
-      Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path
-  | false -> Sys.remove path
-  | exception Sys_error (_ : string) -> ()
-
 let with_temp_dir fn =
   let dir = Filename.temp_dir "masc_patch_owner_test_" "" in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> fn dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> fn dir)
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 

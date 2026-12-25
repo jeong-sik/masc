@@ -9,16 +9,6 @@ module Checks = Schedule_checks_watch
 
 let runner_tick_sec = 1.0
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun entry -> rm_rf (Filename.concat path entry));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let wake_keeper = "schedule-keeper"
 
 (* The wake-target check reads the keeper through its effective meta, which
@@ -52,7 +42,7 @@ let with_config_on f =
   let path = Filename.temp_dir "schedule_tool_run_watch_test" "" in
   Eio.Switch.run
   @@ fun sw ->
-  Eio.Switch.on_release sw (fun () -> rm_rf path);
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree path);
   let config = Workspace.default_config path in
   ignore (Workspace.init config ~agent_name:(Some "run-watch-tool-test"));
   Workspace_metric_hooks.install ();

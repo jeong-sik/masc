@@ -1266,14 +1266,7 @@ let test_status_message_count_reads_the_head () =
        ~path:(Masc.Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:trace_id)
        checkpoint
      : string);
-  let rec remove_tree path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then (
-        Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-        Unix.rmdir path)
-      else Unix.unlink path
-  in
-  remove_tree (Filename.concat session_dir Masc.Keeper_checkpoint_object_store.dirname);
+  Fs_compat.remove_tree (Filename.concat session_dir Masc.Keeper_checkpoint_object_store.dirname);
   let status =
     status_json_with_args config (`Assoc
       [ "name", `String name; "fast", `Bool true; "include_context", `Bool true ])

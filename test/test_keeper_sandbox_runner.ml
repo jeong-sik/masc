@@ -7,19 +7,6 @@ let temp_dir prefix =
   Unix.mkdir dir 0o755;
   dir
 
-let cleanup_dir path =
-  let rec rm p =
-    match Unix.lstat p with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter
-        (fun name -> rm (Filename.concat p name))
-        (Sys.readdir p);
-      Unix.rmdir p
-    | _ -> Unix.unlink p
-    | exception Unix.Unix_error _ -> ()
-  in
-  rm path
-
 let string_starts_with ~prefix value =
   let prefix_len = String.length prefix in
   String.length value >= prefix_len
@@ -42,8 +29,8 @@ let test_playground_root_uses_config_base_path () =
   let env_base = temp_dir "keeper_sandbox_env_base_" in
   Fun.protect
     ~finally:(fun () ->
-      cleanup_dir config_base;
-      cleanup_dir env_base)
+      Fs_compat.remove_tree config_base;
+      Fs_compat.remove_tree env_base)
     (fun () ->
        Masc_test_deps.with_workspace env_base @@ fun () ->
        let config = Workspace.default_config config_base in

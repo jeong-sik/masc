@@ -10,16 +10,6 @@ open Masc
 
 let counter = ref 0
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Unix.unlink path
-;;
-
 let with_config f =
   Eio_main.run
   @@ fun env ->
@@ -35,7 +25,7 @@ let with_config f =
   in
   Unix.mkdir dir 0o755;
   Fun.protect
-    ~finally:(fun () -> rm_rf dir)
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () ->
        let config = Workspace.default_config dir in
        ignore (Workspace.init config ~agent_name:(Some "worker"));

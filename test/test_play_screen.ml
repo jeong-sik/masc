@@ -4,19 +4,9 @@
 open Alcotest
 module Screen = Server_routes_http_routes_play_screen
 
-let remove_tree path =
-  let rec go path =
-    if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then begin
-      Array.iter (fun name -> go (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end
-    else Unix.unlink path
-  in
-  go path
-
 let with_dir prefix f =
   let dir = Filename.temp_dir prefix "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 (* Only process/container creation is replaced; HTTP effects use the attached
    worker's SDK transport and host controller admission. *)
@@ -151,7 +141,7 @@ let test_the_screen_png () =
         ~finally:(fun () ->
           Dos_lane.install_activity_observer None;
           (match Dos_lane.eject ~who:"operator" ~announce:ignore () with Ok () | Error _ -> ());
-          remove_tree dir)
+          Fs_compat.remove_tree dir)
         (fun () ->
           Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
           (match

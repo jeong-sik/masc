@@ -117,17 +117,7 @@ let with_temp_base f =
   Masc_test_deps.with_workspace path @@ fun () ->
   Fun.protect
     ~finally:(fun () ->
-      let rec rm p =
-        match Unix.lstat p with
-        | { Unix.st_kind = Unix.S_DIR; _ } ->
-          Array.iter
-            (fun name -> rm (Filename.concat p name))
-            (Sys.readdir p);
-          Unix.rmdir p
-        | _ -> Unix.unlink p
-        | exception Unix.Unix_error _ -> ()
-      in
-      rm path)
+      Fs_compat.remove_tree path)
     (fun () -> f path)
 
 let store_image meta bytes =

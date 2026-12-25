@@ -7,14 +7,6 @@ module Ends = Masc.Keeper_turn_log_ends
 
 let keeper_name = "ends-keeper"
 
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK -> Unix.unlink path
-;;
-
 let in_workspace test () =
   Eio_main.run
   @@ fun env ->
@@ -24,7 +16,7 @@ let in_workspace test () =
   Unix.mkdir base_path 0o755;
   let session_dir = Filename.concat base_path "session" in
   Unix.mkdir session_dir 0o755;
-  Fun.protect ~finally:(fun () -> remove base_path) (fun () -> test ~base_path ~session_dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> test ~base_path ~session_dir)
 ;;
 
 let write path text =

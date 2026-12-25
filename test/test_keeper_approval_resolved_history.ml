@@ -28,16 +28,6 @@ let temp_dir () =
   dir
 ;;
 
-let rec cleanup_dir path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun name -> cleanup_dir (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let rec mkdir_p path =
   if not (Sys.file_exists path)
   then (
@@ -131,7 +121,7 @@ let with_store f () =
   Fun.protect
     ~finally:(fun () ->
       AQ.For_testing.reset_store ();
-      cleanup_dir base_path)
+      Fs_compat.remove_tree base_path)
     (fun () -> f base_path)
 ;;
 

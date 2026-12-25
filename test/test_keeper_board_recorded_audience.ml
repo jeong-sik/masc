@@ -15,17 +15,6 @@ let get_created = function
   | Error failure ->
     Alcotest.fail (Masc.Board.Post_publication_failure.to_string failure)
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 (* The Board store lives under the adopted workspace; adopting the temp one
    keeps its JSONL file inside the directory this test removes. *)
 let with_workspace f =
@@ -41,7 +30,7 @@ let with_workspace f =
       Board_dispatch.reset_for_test ();
       Board.reset_global_for_test ();
       (* A removal that fails must not hide the failure of the test. *)
-      try remove_tree base_path with Sys_error _ | Unix.Unix_error _ -> ())
+      try Fs_compat.remove_tree base_path with Sys_error _ | Unix.Unix_error _ -> ())
     (fun () ->
        ignore (Workspace.init config ~agent_name:None : string);
        Board_dispatch.reset_for_test ();

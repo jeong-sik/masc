@@ -24,16 +24,6 @@ let get_ok = function
   | Error _ -> Alcotest.fail "fixture value rejected"
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
-    Sys.remove path
-;;
-
 let fresh = ref 0
 
 let draw () =
@@ -306,7 +296,7 @@ let with_installation f =
         (match previous with
          | Some value -> Unix.putenv config_home value
          | None -> Unix.unsetenv config_home);
-        remove_tree root)
+        Fs_compat.remove_tree root)
       (fun () ->
         with_unbound_board
         @@ fun () ->

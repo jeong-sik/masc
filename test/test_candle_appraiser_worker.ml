@@ -14,15 +14,9 @@ let items = function `List items -> items | _ -> Alcotest.fail "not a list"
 let check = Alcotest.(check string)
 let texts = Alcotest.(check (list string))
 
-let rec remove path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path
-  end else Sys.remove path
-
 let with_folder run () =
   let folder = Filename.temp_dir "candle-worker" "" in
-  Fun.protect ~finally:(fun () -> remove folder) (fun () -> run folder)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree folder) (fun () -> run folder)
 
 let start ?fsync ?(max_reply_bytes = 65536) folder =
   State.create ?fsync ~state:folder ~max_reply_bytes ~now:(fun () -> 1_800_000_000.) ()

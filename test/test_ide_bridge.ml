@@ -3,15 +3,11 @@ open Alcotest
 module Calls = Masc.Keeper_tool_call_log
 module Index = Keeper_tool_call_index
 let get = function Ok value -> value | Error _ -> fail "canonical read failed"
-let rec remove path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then (Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path)
-    else Sys.remove path
 let with_store f =
   let base = Filename.temp_file "canonical-ide-" "" in
   Sys.remove base; Unix.mkdir base 0o700;
   Calls.reset_for_testing ();
-  Fun.protect ~finally:(fun () -> Calls.reset_for_testing (); remove base)
+  Fun.protect ~finally:(fun () -> Calls.reset_for_testing (); Fs_compat.remove_tree base)
     (fun () -> Calls.init ~base_path:base (); f base)
 let observation ?(codebase = "github.com_owner_repo") () =
   let address = Agent_observation.Code_address.v ~codebase ~path:"lib/actual.ml" |> get in

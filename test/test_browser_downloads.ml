@@ -3,12 +3,7 @@ let ok = function Ok value -> value | Error detail -> fail detail
 let with_dir f =
   let root = Filename.temp_file "masc-download-test" "" in
   Sys.remove root; Unix.mkdir root 0o700;
-  let rec remove path =
-    if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path in
-  Fun.protect ~finally:(fun () -> remove root) (fun () -> f root)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root)
 let test_download_artifact_reader () =
   with_dir (fun root ->
     let staging = Filename.concat root "session-owned" in Unix.mkdir staging 0o700;

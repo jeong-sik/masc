@@ -154,20 +154,13 @@ let startup_probe ~base_path ~run_dir ~token ~missing_executable =
     ; "ring", (match Runtime_events.path () with None -> `Null | Some path -> `String path) ];
   Server_startup_takeover.release_base_path_lease lease
 
-let rec remove_startup_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_startup_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
-
 let with_startup_workspace f =
   let root = Unix.realpath (Filename.temp_dir "masc-event-startup-" "") in
   let base_path = Filename.concat root "workspace" in
   let run_dir = Filename.concat root "host-run" in
   Unix.mkdir base_path 0o700;
   Unix.mkdir run_dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_startup_tree root) (fun () -> f root base_path run_dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root base_path run_dir)
 
 let run_startup_probe ~root ~base_path ~run_dir ?(enabled="1") ?directory ?(missing_executable=false) () =
   let excluded =

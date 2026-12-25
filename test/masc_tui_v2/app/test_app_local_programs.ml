@@ -8,7 +8,7 @@ let test_remote_editor_escape_hatch_blocked () =
   (* 1. Remote --url refuses a local Keeper file edit before terminal handoff. *)
   let tmp = make_temp_dir () in
   Fun.protect
-    ~finally:(fun () -> rm_rf tmp)
+    ~finally:(fun () -> Fs_compat.remove_tree tmp)
     (fun () ->
       let remote_cli =
         match
@@ -222,7 +222,7 @@ let test_feature_wave1_osc52_and_artifact_export_safety () =
   (* 2. Dynamic export directory resolution (ZERO hardcoded /Users) *)
   let tmp = make_temp_dir () in
   Fun.protect
-    ~finally:(fun () -> rm_rf tmp)
+    ~finally:(fun () -> Fs_compat.remove_tree tmp)
     (fun () ->
       let fake_home = Filename.concat tmp "home" in
       let fake_base = Filename.concat tmp "ws" in

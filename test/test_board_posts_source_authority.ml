@@ -8,20 +8,12 @@ module Rows = Masc_board_handlers.Board_votes_json
 module Paths = Masc_board_handlers.Board_paths
 let () = Mirage_crypto_rng_unix.use_default ()
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-
 let with_workspace test () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base = Filename.temp_dir "board-posts-source-" "" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base)
+    ~finally:(fun () -> Fs_compat.remove_tree base)
     (fun () ->
       Masc_test_deps.with_workspace base @@ fun () ->
       test base (Common.masc_dir_from_base_path ~base_path:base))
@@ -182,7 +174,7 @@ let test_directory_replacement_stays_refused ~replace_root base_path workspace =
   Unix.rename original backup;
   Unix.mkdir original 0o700;
   Fun.protect
-    ~finally:(fun () -> remove_tree original; Unix.rename backup original)
+    ~finally:(fun () -> Fs_compat.remove_tree original; Unix.rename backup original)
     (fun () ->
       refuse_load store;
       require_pre_effect (create store "replacement directory cannot replace authority");
@@ -218,7 +210,7 @@ let test_sub_board_only_retains_the_state_directory base_path workspace =
   Unix.rename workspace backup;
   Unix.mkdir workspace 0o700;
   Fun.protect
-    ~finally:(fun () -> remove_tree workspace; Unix.rename backup workspace)
+    ~finally:(fun () -> Fs_compat.remove_tree workspace; Unix.rename backup workspace)
     (fun () ->
       require_io_refusal (create_topic "second");
       Alcotest.(check int) "replacement remains empty without posts loading" 0
@@ -968,7 +960,7 @@ let test_unknown_stops_posts_source base_path workspace =
 let test_non_eio_source_inspection () =
   let base = Filename.temp_dir "board-posts-inspection-" "" in
   let workspace = Common.masc_dir_from_base_path ~base_path:base in
-  Fun.protect ~finally:(fun () -> remove_tree base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Fun.protect ~finally:Fs_compat.clear_fs (fun () ->

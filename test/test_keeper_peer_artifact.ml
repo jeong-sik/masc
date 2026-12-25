@@ -16,15 +16,6 @@ let temp_dir () =
   path
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error _ -> ()
-;;
-
 let rec ensure_dir path =
   if not (Sys.file_exists path)
   then (
@@ -74,7 +65,7 @@ let with_fake_docker_emitting ~bytes f =
     | Some prior when String.trim prior <> "" -> dir ^ ":" ^ prior
     | Some _ | None -> dir
   in
-  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) @@ fun () ->
   with_env "MASC_TEST_FAKE_DOCKER_PATH" docker @@ fun () -> with_env "PATH" path f
 ;;
 
@@ -117,7 +108,7 @@ let run_export ~base ~emitting =
    receive a truncated artifact as a whole one. *)
 let test_an_oversize_export_is_refused_rather_than_shortened () =
   let base = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   with_env "MASC_KEEPER_PEER_ARTIFACT_MAX_BYTES" "64" @@ fun () ->
   let execution = run_export ~base ~emitting:65 in
   (match execution.Keeper_tool_execution.disposition with
@@ -143,7 +134,7 @@ let test_an_oversize_export_is_refused_rather_than_shortened () =
    alive: the row records the result's retained artifacts. *)
 let test_an_export_retains_the_blob_it_names () =
   let base = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   let execution = run_export ~base ~emitting:8 in
   (match execution.Keeper_tool_execution.disposition with
    | Tool_result.Completed () -> ()
@@ -165,7 +156,7 @@ let test_an_export_retains_the_blob_it_names () =
    chose, and pinned to that Keeper until a post promotes it. *)
 let test_an_attached_file_is_a_capture_only_its_keeper_holds () =
   let base = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   let execution =
     run_transfer ~base ~emitting:8
       ~args:
@@ -217,7 +208,7 @@ let test_an_attached_file_is_a_capture_only_its_keeper_holds () =
    consumer directly: parent validation may reject the path before mkdir. *)
 let test_an_unwritable_store_root_fails_the_export_not_the_dispatch () =
   let base = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   let masc_dir = Filename.concat base ".masc" in
   ensure_dir masc_dir;
   let blocked_root = Filename.concat masc_dir "tool_blobs" in
@@ -254,7 +245,7 @@ let test_an_unwritable_store_root_fails_the_export_not_the_dispatch () =
 
 let with_materialization f =
   let base = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   let expected = "binary\000\255payload" in
   let blob = Tool_blob_store.put_durable
       (Tool_blob_store.create ~base_path:base) ~bytes:expected ~mime:"application/octet-stream" in
@@ -436,7 +427,7 @@ let materialize_without_recipient ~base_path artifact =
 
 let test_materialize_of_an_absent_blob_is_a_workflow_rejection () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let absent = match Masc.Keeper_peer_artifact_ref.of_json (`String (String.make 64 '0')) with
     | Ok artifact -> artifact
     | Error detail -> Alcotest.fail detail in
@@ -452,7 +443,7 @@ let test_materialize_of_an_absent_blob_is_a_workflow_rejection () =
 
 let test_materialize_of_a_corrupt_blob_is_a_runtime_failure () =
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let store = Tool_blob_store.create ~base_path in
   let blob : Tool_output.artifact_ref =
     Tool_blob_store.put_durable store ~bytes:"exported" ~mime:"application/octet-stream" in

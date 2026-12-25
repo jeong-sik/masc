@@ -8,19 +8,11 @@ let require = function
   | Ok v -> v
   | Error msg -> Alcotest.fail msg
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end
-    else Unix.unlink path
-
 let with_temp_dir f =
   let base = Filename.temp_file "artifact_drafts_v3_" "" in
   Sys.remove base;
   Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf base) (fun () -> f (Unix.realpath base))
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f (Unix.realpath base))
 
 let publish_doc ~base_path ~format ~content =
   let req =

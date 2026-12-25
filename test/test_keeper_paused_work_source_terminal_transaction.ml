@@ -24,15 +24,6 @@ let require_some label = function
   | None -> Alcotest.failf "%s: expected Some" label
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let rec mkdir_p path =
   if path = "" || path = "." || path = "/"
   then ()
@@ -81,7 +72,7 @@ let with_source_terminal_lane f =
   Fun.protect
     ~finally:(fun () ->
       Keeper_registry.For_testing.clear ();
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
        let config = Workspace.default_config base_path in
        ignore (Workspace.init config ~agent_name:(Some "operator"));

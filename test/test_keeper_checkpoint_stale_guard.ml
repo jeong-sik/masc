@@ -39,15 +39,7 @@ let temp_dir () =
 let ensure_fs env = Fs_compat.set_fs (Eio.Stdenv.fs env)
 
 let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then (
-        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path)
-      else
-        Unix.unlink path
-  in
-  try rm (Filename.dirname dir) with _ -> ()
+  try Fs_compat.remove_tree (Filename.dirname dir) with _ -> ()
 
 let make_checkpoint ~session_id ~turn_count ~marker =
   let messages = [
@@ -2537,13 +2529,6 @@ let test_summary_answers_watermark_and_count_without_reading () =
   | Error e -> fail ("watermark read the unreadable file: " ^ e)
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-
 (* Without a summary the message count is the head's: no object is read. *)
 let test_a_message_count_without_a_summary_reads_no_object () =
   Eio_main.run @@ fun env ->
@@ -2556,7 +2541,7 @@ let test_a_message_count_without_a_summary_reads_no_object () =
        ~path:(Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:sid)
        (make_checkpoint ~session_id:sid ~turn_count:1 ~marker:"one")
      : string);
-  remove_tree (Filename.concat session_dir Keeper_checkpoint_object_store.dirname);
+  Fs_compat.remove_tree (Filename.concat session_dir Keeper_checkpoint_object_store.dirname);
   match Keeper_checkpoint_store.canonical_message_count ~session_dir ~session_id:sid with
   | Ok (Some count) -> check int "the head's message count" 2 count
   | Ok None -> fail "the head was not found"

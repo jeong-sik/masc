@@ -1154,7 +1154,7 @@ let keeper_turn posture = Runtime_grok_home.Keeper_turn (Some posture)
 (* The two files MASC writes into the host's empty HOME. *)
 let test_grok_home_files () =
   let tmp = Filename.temp_dir "acp-grok-home-" "" in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     let profile_path =
       match
         Runtime_grok_home.prepare ~home:tmp ~use:(keeper_turn Runtime_native_tools.Native_none)

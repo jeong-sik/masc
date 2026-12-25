@@ -9,4 +9,4 @@
 (test
  (name test_forked_map)
  (modules test_forked_map)
- (libraries alcotest masc.masc_process unix))
+ (libraries alcotest masc.fs_compat masc.masc_process unix))

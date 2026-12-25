@@ -7,16 +7,9 @@ let require_ok label = function
   | Ok value -> value
   | Error detail -> Alcotest.failf "%s: %s" label detail
 
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Sys.readdir path
-    |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  end else Unix.unlink path
-
 let with_temp_dir f =
   let base_path = Filename.temp_dir "keeper-codec-pool-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () -> f base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)
 
 (* Owner transactions mask fiber cancellation. A scheduler timeout cannot
    unwind the pool/owner cycle under test, so run it in a child with a fatal

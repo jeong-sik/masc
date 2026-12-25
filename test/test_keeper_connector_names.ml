@@ -13,17 +13,7 @@ let with_temp_base f =
   Unix.mkdir base_path 0o755;
   Fun.protect
     ~finally:(fun () ->
-      let rec remove path =
-        match Sys.is_directory path with
-        | true ->
-          Array.iter
-            (fun entry -> remove (Filename.concat path entry))
-            (Sys.readdir path);
-          Unix.rmdir path
-        | false -> Sys.remove path
-        | exception Sys_error _ -> ()
-      in
-      try remove base_path with _ -> ())
+      try Fs_compat.remove_tree base_path with _ -> ())
     (fun () -> f base_path)
 
 let test_a_name_comes_back () =

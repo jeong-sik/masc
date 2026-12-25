@@ -11,17 +11,6 @@ let temp_dir () =
   Unix.mkdir dir 0o755;
   dir
 
-let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then (
-        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path)
-      else
-        Unix.unlink path
-  in
-  rm dir
-
 let response_tools response =
   let open Yojson.Safe.Util in
   response |> member "result" |> member "tools" |> to_list
@@ -96,7 +85,7 @@ let test_public_tools_expose_only_truthful_statuses () =
   let clock = Eio.Stdenv.clock env in
   Eio.Switch.run @@ fun sw ->
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
       let state = Mcp_eio.For_testing.create_state ~base_path () in
       let tools = tools_list_response ~clock ~sw state |> response_tools in
       List.iter
@@ -112,7 +101,7 @@ let test_keeper_lifecycle_front_door_is_public () =
   let clock = Eio.Stdenv.clock env in
   Eio.Switch.run @@ fun sw ->
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
       let state = Mcp_eio.For_testing.create_state ~base_path () in
       let tools = tools_list_response ~clock ~sw state |> response_tools in
       let names = tool_names tools in
@@ -135,7 +124,7 @@ let test_selected_tools_report_contract_status () =
   let clock = Eio.Stdenv.clock env in
   Eio.Switch.run @@ fun sw ->
   let base_path = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
       let state = Mcp_eio.For_testing.create_state ~base_path () in
       let tools =
         tools_list_response ~clock ~sw ~include_hidden:true

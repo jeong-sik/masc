@@ -122,18 +122,9 @@ module Gc = struct
       (fun chosen -> delete ?domains ?go_on chosen)
 end
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
-      Unix.unlink path
-
 let with_temp_root prefix f =
   let root = Filename.temp_dir prefix "" in
-  Fun.protect ~finally:(fun () -> remove_tree root) (fun () -> f root)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root)
 
 let write_text ~root relative contents =
   let path = Filename.concat root relative in

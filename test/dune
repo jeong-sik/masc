@@ -1313,7 +1313,8 @@
  (name test_repo_store)
  (modules test_repo_store)
  (libraries alcotest eio eio_main masc.masc_core repo_manager unix masc.string_util
-  yojson))
+  yojson
+  masc.fs_compat))
 
 (test
  (name test_owned_read_cwd)
@@ -1357,7 +1358,7 @@
 (test
  (name test_keeper_event_queue_codec_pool)
  (modules test_keeper_event_queue_codec_pool)
- (libraries alcotest masc.keeper_runtime masc.masc_core eio eio_main yojson unix))
+ (libraries alcotest masc.keeper_runtime masc.masc_core eio eio_main yojson unix masc.fs_compat))
 
 (test
  (name test_subsystem_health_state)
@@ -2169,7 +2170,7 @@
 (test
  (name test_voice_config)
  (modules test_voice_config)
- (libraries alcotest yojson masc.config masc.voice_config masc.string_util unix))
+ (libraries alcotest yojson masc.config masc.voice_config masc.string_util unix masc.fs_compat))
 
 ; MCP HTTP session persistence: save/forget/load round-trip through the
 ; fd-safe write path (close_out_noerr finally guard).
@@ -2177,7 +2178,7 @@
 (test
  (name test_session_restore)
  (modules test_session_restore)
- (libraries alcotest masc eio eio_main unix yojson))
+ (libraries alcotest masc eio eio_main unix yojson masc.fs_compat))
 
 (test
  (name test_server_mcp_session_persist)
@@ -2340,7 +2341,7 @@
  (modules test_server_auth_dashboard_actor_resolution)
  (libraries alcotest masc masc.auth masc.masc_types masc_server
   masc.http_client
-  eio eio_main httpun unix uri yojson))
+  eio eio_main httpun unix uri yojson masc.fs_compat))
 
 ; RFC-0301 item 6: the turn-local generated-media accumulator turns stream media
 ; into reload chat blocks (image / voice / attach) via the content-addressed store.
@@ -2351,7 +2352,7 @@
 (test
  (name test_keeper_stream_tool_accum)
  (modules test_keeper_stream_tool_accum)
- (libraries alcotest masc masc.masc_types masc.agent_core unix yojson))
+ (libraries alcotest masc masc.masc_types masc.agent_core unix yojson masc.fs_compat))
 
 ; The stream phase rules the SSE bridge and the tool accumulator share.
 
@@ -2375,7 +2376,8 @@
   masc.keeper_runtime
   masc.runtime
   yojson
-  unix))
+  unix
+  masc.fs_compat))
 
 (test
  (name test_keeper_stream_media_accum)
@@ -3742,7 +3744,8 @@
   yojson
   eio
   eio_main
-  unix))
+  unix
+  masc.fs_compat))
 
 (test
  (name test_keeper_outside_text)
@@ -3808,7 +3811,7 @@
 (test
  (name test_egress_lane_config_pinning)
  (modules test_egress_lane_config_pinning)
- (libraries alcotest masc masc.config_dir_resolver masc.egress_host unix))
+ (libraries alcotest masc masc.config_dir_resolver masc.egress_host masc.fs_compat unix))
 
 (test
  (name test_egress_allowlist_toml)
@@ -3933,7 +3936,7 @@
  (name test_keeper_turn_preview)
  (modules test_keeper_turn_preview)
  (libraries alcotest astring agent_core masc masc.runtime masc.server masc.masc_types
-  masc.keeper_operation_identity masc.keeper_execution_scope eio eio_main yojson mcp_protocol))
+  masc.keeper_operation_identity masc.keeper_execution_scope eio eio_main yojson mcp_protocol masc.fs_compat))
 
 (test
  (name test_operator_attention_summary)
@@ -4039,7 +4042,7 @@
 (test
  (name test_skill_source_runtime_integration)
  (modules test_skill_source_runtime_integration)
- (libraries alcotest masc masc.skill_snapshot_service masc.server masc_runtime masc.string_util masc.masc_core masc.masc_log unix))
+ (libraries alcotest masc masc.skill_snapshot_service masc.server masc_runtime masc.string_util masc.masc_core masc.masc_log unix masc.fs_compat))
 
 (test
  (name test_skill_catalog_snapshot)
@@ -4088,7 +4091,8 @@
   masc.skill_snapshot_service
   masc.skill_snapshot
   masc.skill_config
-  unix))
+  unix
+  masc.fs_compat))
 
 (include stanzas/test_graphql_keeper_tool_approvals.inc)
 (include stanzas/test_graphql_dashboard_shell.inc)
@@ -4223,7 +4227,7 @@
  (foreign_stubs
   (language c)
   (names shim_socketpair_fault_stubs))
- (libraries alcotest exec_ssh_protocol exec_shim unix)
+ (libraries alcotest exec_ssh_protocol exec_shim unix masc.fs_compat)
  (deps ../bin/masc_exec_shim.exe)
  (action (run %{test} %{dep:../bin/masc_exec_shim.exe})))
 
@@ -4288,7 +4292,7 @@
  (name test_shim_agent)
  (modules test_shim_agent)
  (enabled_if (= %{system} linux))
- (libraries alcotest shim_agent exec_shim exec_ssh_protocol unix)
+ (libraries alcotest shim_agent exec_shim exec_ssh_protocol unix masc.fs_compat)
  (deps ../bin/masc_exec_shim.exe)
  (action (run %{test} %{dep:../bin/masc_exec_shim.exe})))
 
@@ -4785,7 +4789,7 @@
 (test
  (name test_keeper_memory_search_index)
  (modules test_keeper_memory_search_index)
- (libraries alcotest masc masc_core eio eio_main sqlite3 unix))
+ (libraries alcotest masc masc_core eio eio_main sqlite3 unix masc.fs_compat))
 
 (test
  (name test_workspace_memory_briefing)
@@ -4805,7 +4809,7 @@
 (test
  (name test_workspace_memory_capture)
  (modules test_workspace_memory_capture)
- (libraries alcotest  masc.agent_core.digest yojson masc unix))
+ (libraries alcotest  masc.agent_core.digest yojson masc unix masc.fs_compat))
 
 (test
  (name test_lane_addon_request_discovery)
@@ -4823,7 +4827,7 @@
 (test
  (name test_lane_addon_superseded)
  (modules test_lane_addon_superseded)
- (libraries alcotest masc unix))
+ (libraries alcotest masc masc.fs_compat unix))
 
 (test
  (name test_workspace_memory_log)
@@ -4924,14 +4928,14 @@
 (test
  (name test_native_addon_lease)
  (modules test_native_addon_lease)
- (libraries alcotest unix yojson  masc.agent_core.digest masc.native_addon_lease masc_process)
+ (libraries alcotest unix yojson  masc.agent_core.digest masc.native_addon_lease masc_process masc.fs_compat)
  (deps ../bin/masc_native_addon_launcher.exe)
  (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe})))
 
 (test
  (name test_lane_addon_native_worker)
  (modules test_lane_addon_native_worker)
- (libraries masc masc.masc_log masc.lane_addon_call_context masc_process masc.native_addon_lease alcotest eio eio.unix eio_main yojson unix)
+ (libraries masc masc.masc_log masc.lane_addon_call_context masc_process masc.native_addon_lease alcotest eio eio.unix eio_main yojson unix masc.fs_compat)
  (deps ../bin/masc_native_addon_launcher.exe)
  (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe})))
 
@@ -4996,7 +5000,7 @@
 (test
  (name test_lane_addon_store_query)
  (modules test_lane_addon_store_query)
- (libraries alcotest yojson unix masc masc.masc_compression masc.masc_tool_blob_store masc.agent_core.digest))
+ (libraries alcotest yojson unix masc masc.masc_compression masc.masc_tool_blob_store masc.agent_core.digest masc.fs_compat))
 
 (test
  (name test_lane_addon_resource_events)
@@ -5199,7 +5203,7 @@
 (test
  (name test_lane_addon_catalog)
  (modules test_lane_addon_catalog)
- (libraries alcotest unix masc yojson))
+ (libraries alcotest unix masc yojson masc.fs_compat))
 
 (test
  (name test_verification_pdf_inspection_budgets)
@@ -5358,12 +5362,12 @@
  (name test_msx_lane_activity)
  (modules test_msx_lane_activity)
  (libraries masc.machine_checkpoint alcotest unix otoml ocaml-msx.msx masc.msx_lane
-  masc.machine_configuration masc.runtime_toml_namespace))
+  masc.machine_configuration masc.runtime_toml_namespace masc.fs_compat))
 
 (test
  (name test_dos_lane_activity)
  (modules test_dos_lane_activity)
- (libraries alcotest unix masc.dos_lane masc.machine_checkpoint masc.machine_configuration))
+ (libraries alcotest unix masc.dos_lane masc.machine_checkpoint masc.machine_configuration masc.fs_compat))
 
 (include stanzas/test_goal_drop_delivery.inc)
 
@@ -5383,7 +5387,7 @@
 (test
  (name test_redaction_source_spans)
  (modules test_redaction_source_spans)
- (libraries alcotest masc masc.secret_patterns re unix))
+ (libraries alcotest masc masc.fs_compat masc.secret_patterns re unix))
 
 (test
  (name test_h5_media_failover_continuity)
@@ -5399,7 +5403,7 @@
  (name test_msx_addon_worker)
  (modules test_msx_addon_worker)
  (libraries masc.machine_checkpoint masc.lane_addon_call_context masc.lane_addon_tool_result masc.tool_types masc.msx_worker masc.msx_tool masc.msx_lane masc.masc_core masc.masc_log masc.machine_configuration
-  mcp_protocol mcp_protocol.eio eio eio_main eio.unix alcotest yojson base64  masc.agent_core.digest unix))
+  mcp_protocol mcp_protocol.eio eio eio_main eio.unix alcotest yojson base64  masc.agent_core.digest unix masc.fs_compat))
 
 (test
  (name test_dos_addon_worker)
@@ -5407,7 +5411,7 @@
  (libraries masc.tool_types masc.lane_addon_tool_result masc.lane_addon_call_context masc.machine_controller_contract
   masc.dos_worker masc.dos_lane masc.machine_pad_layout masc.masc_core masc.machine_configuration
   masc.machine_checkpoint masc.machine_action_feed
-  mcp_protocol mcp_protocol.eio eio eio_main eio.unix alcotest yojson base64  masc.agent_core.digest unix))
+  mcp_protocol mcp_protocol.eio eio eio_main eio.unix alcotest yojson base64  masc.agent_core.digest unix masc.fs_compat))
 
 (test
  (name test_machine_input_history)

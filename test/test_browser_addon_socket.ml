@@ -3,9 +3,6 @@ module Socket = Masc.Browser_addon_socket
 let ok = function Ok value -> value | Error detail -> Alcotest.fail detail
 let lease result = result |> Result.map_error Lease.error_to_string |> ok
 let check = Alcotest.check Alcotest.bool
-let rec remove path = match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);Unix.rmdir path
-  | Unix.S_REG|Unix.S_LNK|Unix.S_CHR|Unix.S_BLK|Unix.S_FIFO|Unix.S_SOCK -> Unix.unlink path
 (* Where a slot's tests have files left for the Keeper moved: beside the
    slot, so the slot holds only its claim. *)
 let kept_root directory = directory ^ "-kept"
@@ -22,9 +19,9 @@ let with_claim ?(source=fun _ -> Socket.Ego) ?(context=Fun.id) work =
     | _ -> Alcotest.fail "invalid allocation intent" in
   check "new allocation is absent" false (Sys.file_exists root);
   Fun.protect ~finally:(fun () ->
-    if Sys.file_exists root then remove root;
-    if Sys.file_exists (kept_root directory) then remove (kept_root directory);
-    remove directory) (fun () ->
+    if Sys.file_exists root then Fs_compat.remove_tree root;
+    if Sys.file_exists (kept_root directory) then Fs_compat.remove_tree (kept_root directory);
+    Fs_compat.remove_tree directory) (fun () ->
     let admission=lease (Lease.prepare ~directories:[directory] ~instance_id ~cleanup_context:(Some context)) in
     work admission directory root)
 let released result = check "the allocation is released" true (ok result = Socket.Cleanup_released)

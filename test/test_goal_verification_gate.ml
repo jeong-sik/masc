@@ -44,16 +44,7 @@ let temp_dir () =
    [Sys.file_exists] and stays behind (#26648). Classify with [Unix.lstat] so a
    link always loses only itself. *)
 let rm_rf dir =
-  let rec rm path =
-    match Unix.lstat path with
-    | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> ()
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Sys.readdir path
-      |> Array.iter (fun entry -> rm (Filename.concat path entry));
-      Unix.rmdir path
-    | _ -> Sys.remove path
-  in
-  try rm dir with
+  try Fs_compat.remove_tree dir with
   | _ -> ()
 ;;
 
@@ -2568,22 +2559,6 @@ let test_proof_request_follows_the_phase_machine () =
   check string "a completed goal gets no new proof request" ledger_before (ledger_bytes config)
 ;;
 
-(* The fixture links [.masc] at a directory inside the tree it later removes, so
-   the cleanup alone has to finish that link; a dangling one must not be skipped
-   either (#26648). *)
-let test_rm_rf_unlinks_symlinks () =
-  let dir = temp_dir () in
-  let root = Filename.concat dir "base" in
-  Unix.mkdir root 0o755;
-  let first = Filename.concat root "first" in
-  Unix.mkdir first 0o755;
-  Unix.symlink first (Filename.concat root ".masc");
-  Unix.symlink (Filename.concat root "gone") (Filename.concat root "dangling");
-  rm_rf root;
-  check bool "the tree is gone" false (Sys.file_exists root);
-  rm_rf dir
-;;
-
 let busy_worker_polls = 50
 let busy_worker_poll_interval_s = 0.01
 
@@ -2733,10 +2708,7 @@ let () =
     proof_primary_fifo_scenario ()
   else run
     "goal_verification_gate"
-    [ ( "temp directory cleanup"
-      , [ test_case "rm_rf unlinks live and dangling links" `Quick
-            test_rm_rf_unlinks_symlinks ] )
-    ; ( "ledger encoding and decoding"
+    [ ( "ledger encoding and decoding"
       , [ test_case "a ledger write encodes on the pool" `Quick
             test_a_ledger_write_encodes_on_the_pool
         ; test_case "a read after the store's own write decodes nothing" `Quick

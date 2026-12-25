@@ -133,14 +133,7 @@ let with_source files f =
        Out_channel.with_open_bin full (fun oc -> output_string oc contents))
     files;
   (* A target may be removed before its in-checkout symlink in readdir order. *)
-  let rec remove path =
-    match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR ->
-      Array.iter (fun e -> remove (Filename.concat path e)) (Sys.readdir path);
-      Sys.rmdir path
-    | _ -> Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> remove root) (fun () -> f root)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root)
 
 let load_error = testable (fun fmt e -> Format.pp_print_string fmt (V.load_error_to_string e)) ( = )
 

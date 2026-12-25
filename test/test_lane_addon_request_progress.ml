@@ -16,10 +16,7 @@ let after = `Assoc ["ledger",`List [`String "original source";`String "original 
 let judgment = `Assoc ["output",`String "Original domain-validated answer";"usage",`Int 7]
 let with_store f =
   let parent = Filename.temp_dir "addon-progress" "" in
-  let rec remove path = match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
-    | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Sys.remove path in
-  Fun.protect ~finally:(fun () -> remove parent) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree parent) (fun () ->
     let root = Filename.concat parent "store" in f root (Store.create ~root))
 let retain store = Owner.retain ~store ~scope ~request_id ~installation_id:"original-installation"
   ~package_id:"curator" ~tool:"classify" ~summary:`Null ~request

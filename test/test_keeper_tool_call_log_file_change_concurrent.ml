@@ -6,15 +6,6 @@ module Change = Keeper_tool_call_file_change
 
 let window_hours = 1.0
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-
 let log_rows ~keeper_name tool_names =
   List.iter
     (fun tool_name ->
@@ -32,7 +23,7 @@ let with_store f =
   Fun.protect
     ~finally:(fun () ->
       Keeper_tool_call_log.reset_for_testing ();
-      rm_rf base)
+      Fs_compat.remove_tree base)
     (fun () ->
       Keeper_tool_call_log.reset_for_testing ();
       Eio_main.run (fun env ->

@@ -17,17 +17,6 @@ let test_dir () =
   tmp
 ;;
 
-let rec rm_rf path =
-  match Unix.lstat path with
-  | st ->
-    if st.Unix.st_kind = Unix.S_DIR
-    then (
-      Sys.readdir path |> Array.iter (fun e -> rm_rf (Filename.concat path e));
-      Unix.rmdir path)
-    else Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let write path content =
   let oc = open_out path in
   Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content)
@@ -56,7 +45,7 @@ let served_text json =
 let with_wiki ?(documents = []) f =
   let dir = test_dir () in
   Fun.protect
-    ~finally:(fun () -> rm_rf dir)
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () ->
        let wiki_dir = Lib.Tool_wiki.wiki_root ~base_path:dir in
        Unix.mkdir (Filename.dirname wiki_dir) 0o755;
@@ -153,7 +142,7 @@ let test_unreadable_page_answers_an_error_envelope () =
 
 let test_missing_wiki_has_empty_json_index () =
   let dir = test_dir () in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let state = Lib.Mcp_server_eio.For_testing.create_state ~base_path:dir () in
@@ -428,7 +417,7 @@ let test_own_index_file_is_not_a_listed_page () =
 
 let test_missing_wiki_lists_nothing () =
   let dir = test_dir () in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     check int "no wiki directory lists no resources" 0
@@ -441,7 +430,7 @@ let test_missing_wiki_lists_nothing () =
    resources/list. *)
 let with_file_as_wiki_root f =
   let dir = test_dir () in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let wiki_dir = Lib.Tool_wiki.wiki_root ~base_path:dir in
     Unix.mkdir (Filename.dirname wiki_dir) 0o755;
     write wiki_dir "not a directory\n";
@@ -575,8 +564,8 @@ let test_symlinked_wiki_root_and_log_append_are_rejected () =
   let outside_dir = test_dir () in
   Fun.protect
     ~finally:(fun () ->
-      rm_rf dir;
-      rm_rf outside_dir)
+      Fs_compat.remove_tree dir;
+      Fs_compat.remove_tree outside_dir)
     (fun () ->
        let outside_page = Filename.concat outside_dir "victim.md" in
        let victim_original =
@@ -653,8 +642,8 @@ let test_symlinked_wiki_root_and_log_append_are_rejected () =
   let outside_dir2 = test_dir () in
   Fun.protect
     ~finally:(fun () ->
-      rm_rf dir2;
-      rm_rf outside_dir2)
+      Fs_compat.remove_tree dir2;
+      Fs_compat.remove_tree outside_dir2)
     (fun () ->
        let masc_dir = Filename.concat dir2 ".masc" in
        let wiki_dir = Filename.concat masc_dir "wiki" in
@@ -716,7 +705,7 @@ let test_a_page_a_tool_wrote_is_announced () =
   Fun.protect
     ~finally:(fun () ->
       Lib.Sse.unsubscribe_external id;
-      rm_rf dir)
+      Fs_compat.remove_tree dir)
     (fun () ->
        Eio_main.run @@ fun env ->
        Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -761,7 +750,7 @@ let test_a_page_a_tool_wrote_is_announced () =
 let test_embed_tool_feedback_and_lint () =
   let dir = test_dir () in
   Fun.protect
-    ~finally:(fun () -> rm_rf dir)
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () ->
        Eio_main.run @@ fun env ->
        Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -853,7 +842,7 @@ let make_large_markdown ~marker =
 let test_wiki_body_artifact_roundtrip_and_rejections () =
   let dir = test_dir () in
   Fun.protect
-    ~finally:(fun () -> rm_rf dir)
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () ->
        Eio_main.run @@ fun env ->
        Fs_compat.set_fs (Eio.Stdenv.fs env);

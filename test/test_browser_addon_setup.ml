@@ -48,13 +48,6 @@ let write path contents =
   mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun out -> output_string out contents)
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Sys.remove path
-
 let manifest_name = "lane.toml"
 let lane_directory base = Filename.concat base ".masc/config/lane-addons"
 let packages_directory base = Filename.concat base ".masc/packages"
@@ -331,7 +324,7 @@ let test_a_declaration_whose_package_was_removed_is_kept () =
     let first = installed_one base B.Ego in
     let path = created first in
     let declared = read path in
-    remove_tree first.package_directory;
+    Fs_compat.remove_tree first.package_directory;
     (match (installed_one base B.Ego).declaration with
      | S.Present { path = present; this_build; enabled; _ } ->
        check string "the same declaration" path present;

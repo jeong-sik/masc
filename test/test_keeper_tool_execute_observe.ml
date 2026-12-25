@@ -278,17 +278,10 @@ let with_execution_workspace f =
   let base_path = Filename.temp_file "guest-local-settlement-" "" in
   Unix.unlink base_path;
   Unix.mkdir base_path 0o700;
-  let rec remove path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | _ -> Unix.unlink path
-  in
   Eio.Switch.on_release sw (fun () ->
     Process_eio.reset_for_testing ();
     Masc.Keeper_approval_queue.For_testing.reset_runtime_state ();
-    remove base_path);
+    Fs_compat.remove_tree base_path);
   (match Masc.Keeper_approval_queue.install_persistence ~base_path with
    | Ok _ -> ()
    | Error error -> fail (Masc.Keeper_approval_queue_result.install_error_to_string error));

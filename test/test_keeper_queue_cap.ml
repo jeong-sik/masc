@@ -20,14 +20,6 @@ let write path content =
     (fun () -> output_string channel content)
 ;;
 
-let rec remove path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-;;
-
 (* The shortest deadline the setting admits; paid once. *)
 let declared_deadline_s = Env_config_keeper.KeeperKeepalive.provider_call_deadline_min_sec
 
@@ -65,7 +57,7 @@ let test_a_turn_queued_behind_a_held_permit_ends_as_queue () =
       Runtime_config_commit.For_testing.restore runtime_snapshot;
       Config_boot_overrides.reset_for_tests ();
       Keeper_runtime_resolved.reset_for_tests ();
-      remove base_path);
+      Fs_compat.remove_tree base_path);
     (* A provider that would answer, and must never be asked. *)
     let server =
       Exact_output_fixture.start_server

@@ -3,12 +3,6 @@ open Masc
 module Chat = Masc.Keeper_chat_store
 module Projection = Server_bootstrap_loops.For_testing
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path)
-  else Sys.remove path
-
 (* The server enables the guard before any delivery runs. With the guard off,
    [Eio_guard.with_mutex] runs its body without a lock, so a store call made
    from a system thread passes here and raises [Non_eio_mutex_context] there. *)
@@ -17,7 +11,7 @@ let with_workspace run = Eio_main.run @@ fun env ->
   Eio_guard.enable ();
   let base_dir = Filename.temp_file "workspace-message-projection-" "" in
   Sys.remove base_dir; Unix.mkdir base_dir 0o700;
-  Fun.protect ~finally:(fun () -> Eio_guard.disable (); remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Eio_guard.disable (); Fs_compat.remove_tree base_dir) (fun () ->
     let config = Workspace_utils.default_config_uncached base_dir in
     Fs_compat.mkdir_p (Workspace_utils.masc_dir config);
     run config)

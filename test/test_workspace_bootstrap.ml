@@ -33,17 +33,6 @@ module Workspace = Masc.Workspace
 
 (* ── Fixture helpers ───────────────────────────────────────── *)
 
-let rec rm_rf path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | stat ->
-      (match stat.Unix.st_kind with
-       | Unix.S_DIR ->
-           Array.iter (fun n -> rm_rf (Filename.concat path n)) (Sys.readdir path);
-           Unix.rmdir path
-       | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-           Unix.unlink path)
-
 let make_tmp_dir () =
   let unique =
     Printf.sprintf "masc_workspace_bootstrap_test_%d_%.0f"
@@ -61,7 +50,7 @@ let make_tmp_dir () =
 let with_tmp_env f =
   let dir = make_tmp_dir () in
   Fun.protect
-    ~finally:(fun () -> try rm_rf dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree dir with _ -> ())
     (fun () ->
       Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);

@@ -2,12 +2,6 @@ open Alcotest
 module Goals = Masc.Workspace_goals
 module GP = Goal_phase
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path)
-  else Sys.remove path
-
 let with_workspace run =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -20,7 +14,7 @@ let with_workspace run =
     (fun _ ~goal_id:_ -> incr wakes) in
   Fun.protect ~finally:(fun () ->
       Atomic.set Workspace_hooks.goal_verification_pending_fn old;
-      remove_tree path)
+      Fs_compat.remove_tree path)
     (fun () -> run config wakes)
 
 let success result =

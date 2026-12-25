@@ -76,23 +76,13 @@ let temp_dir () =
   path
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun entry -> rm_rf (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_base_path_and_clock f =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () -> f (Eio.Stdenv.clock env) base_path)
 ;;
 

@@ -30,14 +30,6 @@ type fixture =
   ; checkpoints : string
   }
 
-let rec remove path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-;;
-
 let with_fixture run =
   let directory = Filename.temp_dir "masc-dos-autosave-" "" in
   let fixture =
@@ -56,7 +48,7 @@ let with_fixture run =
       in
       ignore (Dos_lane.eject ~who:holder ~announce:ignore () : (unit, Dos_lane.error) result);
       Dos_lane.install_activity_observer None;
-      remove directory)
+      Fs_compat.remove_tree directory)
     (fun () -> run fixture)
 ;;
 

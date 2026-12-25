@@ -10,14 +10,6 @@ let checkpoint bytes =
   match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.hex bytes) with
   | Ok reference -> reference | Error _ -> fail "checkpoint fixture rejected"
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK); _ } ->
-    Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 let rec mkdir_p path =
   if not (Sys.file_exists path) then (mkdir_p (Filename.dirname path); Unix.mkdir path 0o755)
 let write path contents =
@@ -25,7 +17,7 @@ let write path contents =
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc contents)
 let with_root f =
   let root = Filename.temp_dir "retained-checkpoint-sweep-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree root) (fun () -> f root)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root)
 let keeper_store root keeper_name =
   let keepers_runtime_dir = Filename.concat root Common.keepers_runtime_dirname in
   let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir ~keeper_name in

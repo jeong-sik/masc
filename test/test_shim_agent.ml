@@ -41,17 +41,9 @@ let backpressure_bytes_limit = 64 * 1024 * 1024
 let report_wait_sec = 60.0
 let pressure_timeout_sec = 3.0 *. report_wait_sec
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let with_temp_dir f =
   let dir = Filename.temp_dir "masc-shim-agent-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 let write_file ~perm path contents =
   Out_channel.with_open_gen

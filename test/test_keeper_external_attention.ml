@@ -4,15 +4,6 @@ let record ~base_path item =
   A.For_testing.record_with_clock ~now:(fun () -> item.A.received_at) ~base_path item
 
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-
 let temp_base_path prefix =
   Filename.concat (Filename.get_temp_dir_name ())
     (Printf.sprintf "%s-%d-%d" prefix (Unix.getpid ()) (Random.bits ()))
@@ -122,7 +113,7 @@ let test_attachments_roundtrip () =
 let with_temp_base name f =
   let base_path = temp_base_path name in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_path with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_path with _ -> ())
     (fun () -> f base_path)
 
 let test_mentions_are_admitted_once () =

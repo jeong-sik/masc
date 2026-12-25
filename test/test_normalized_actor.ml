@@ -10,14 +10,7 @@ let temp_dir () =
   Filename.temp_dir "test_operator_pending_confirm_" ""
 
 let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then (
-        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path)
-      else Unix.unlink path
-  in
-  try rm dir with _ -> ()
+  try Fs_compat.remove_tree dir with _ -> ()
 
 let test_explicit_raw () =
   check string "explicit raw" "alice" (na ~context_actor:"" (Some "alice"))

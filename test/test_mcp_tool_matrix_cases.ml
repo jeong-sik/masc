@@ -202,16 +202,7 @@ let extract_id text ~fields ~prefixes =
       | None -> extract_prefixed_token text prefixes)
   | None -> extract_prefixed_token text prefixes
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-
-let cleanup_dir = rm_rf
+let cleanup_dir = Fs_compat.remove_tree
 
 let rec mkdir_p path =
   if path = "" || path = Filename.dir_sep || Sys.file_exists path then

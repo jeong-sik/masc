@@ -5,17 +5,9 @@
 open Alcotest
 module Fs = Fs_compat
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let with_root operation () =
   let root = Unix.realpath (Filename.temp_dir "fs-missing-binding-" "") in
-  Fun.protect ~finally:(fun () -> remove_tree root) (fun () -> operation root)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> operation root)
 
 let absent path =
   match Unix.lstat path with

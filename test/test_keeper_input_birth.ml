@@ -8,13 +8,10 @@ let born result = ok Birth.error_to_string result
 let stored result = ok Keeper_chat_operation_store.error_to_string result
 let registered result = ok Registry.command_error_to_string result
 let contents path = In_channel.with_open_bin path In_channel.input_all
-let rec remove path = match Unix.lstat path with
-  | {Unix.st_kind=Unix.S_DIR;_} -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
-  | {Unix.st_kind=(S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK);_} -> Unix.unlink path
 let with_workspace f = Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "input-birth-" "" |> Unix.realpath in
-  Fun.protect ~finally:(fun () -> remove base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let config = Workspace.default_config base_path in
     ignore (Workspace.init config ~agent_name:(Some "input-birth-test"));
     let path = Keeper_chat_operation_store.path_for_keeper ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name:"imp" in

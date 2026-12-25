@@ -83,15 +83,6 @@ let make_meta name =
   | Ok meta -> meta
   | Error err -> Alcotest.fail ("make_meta failed: " ^ err)
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Unix.unlink path
-
 let discord_surface =
   A.Discord
     {
@@ -251,7 +242,7 @@ let test_distinct_connector_events_are_not_collapsed () =
   let first = connector_stimulus ~event_id:"event-1" ~arrived_at:1.0 in
   let second = connector_stimulus ~event_id:"event-2" ~arrived_at:2.0 in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let enqueue expected stimulus =
         match

@@ -19,7 +19,7 @@ let make_test_cookie_raw ~id ~fill =
 let test_cmd_executor_auth_and_headers () =
   let tmp = make_temp_dir () in
   Fun.protect
-    ~finally:(fun () -> rm_rf tmp)
+    ~finally:(fun () -> Fs_compat.remove_tree tmp)
     (fun () ->
       let session_path = Local_operator_login.local_operator_session_path ~base_path:tmp in
       let pat_path = Local_operator_login.local_operator_pat_path ~base_path:tmp in
@@ -424,7 +424,7 @@ let test_a_second_start_joins_the_first () =
       (match path with
        | Some path -> Unix.putenv "PATH" path
        | None -> Unix.unsetenv "PATH");
-      rm_rf dir)
+      Fs_compat.remove_tree dir)
   @@ fun () ->
   Out_channel.with_open_bin masc (fun oc ->
       Printf.fprintf oc
@@ -629,7 +629,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
      - Reset_bearer_token_to_default reloads local-operator.session and sends Cookie (no Authorization) *)
   let tmp = make_temp_dir () in
   Fun.protect
-    ~finally:(fun () -> rm_rf tmp)
+    ~finally:(fun () -> Fs_compat.remove_tree tmp)
     (fun () ->
       let disk_raw_cookie = make_test_cookie_raw ~id:"sess-disk-99" ~fill:'e' in
       let disk_cred =
@@ -810,7 +810,7 @@ let test_account_credentials () =
   let module Machine = Masc_tui_protocol.Wire_machine_stream in
   let tmp = make_temp_dir () in
   Fun.protect
-    ~finally:(fun () -> rm_rf tmp)
+    ~finally:(fun () -> Fs_compat.remove_tree tmp)
     (fun () ->
       let rec mkdir_p p =
         if not (Sys.file_exists p) then (
@@ -1278,7 +1278,7 @@ let test_ma_personal_keepers_loopback_http () =
      | Cmd.Within _ -> false);
   let tmp = make_temp_dir () in
   Fun.protect
-    ~finally:(fun () -> rm_rf tmp)
+    ~finally:(fun () -> Fs_compat.remove_tree tmp)
     (fun () ->
       Eio_main.run @@ fun env ->
       Eio.Time.with_timeout_exn env#clock 5. @@ fun () ->

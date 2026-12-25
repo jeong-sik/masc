@@ -17,17 +17,11 @@ let read_post store id = match Board.read_post_for_evidence store ~post_id:id wi
   | Ok post -> post | Error error -> Alcotest.fail (Board.show_board_read_error error)
 let marker store = Paths.store_file_path store Paths.Deletion
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 let with_fixture run () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "masc-board-deletion-recovery-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () -> run base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> run base_path)
 
 let fresh base_path =
   let store = Board.create_store ~base_path () in

@@ -17,14 +17,6 @@ module Objects = Agent_core.Checkpoint_objects
 let session_id = "trace-1"
 let keeper_name = "turn-keeper"
 
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK -> Unix.unlink path
-;;
-
 let in_workspace test () =
   Eio_main.run
   @@ fun env ->
@@ -41,7 +33,7 @@ let in_workspace test () =
     }
   in
   Unix.mkdir place.session_dir 0o755;
-  Fun.protect ~finally:(fun () -> remove base_path) (fun () -> test place)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> test place)
 ;;
 
 let message role text : Agent_core.Types.message =
@@ -1054,7 +1046,7 @@ let test_a_keeper_directory_that_was_removed =
   in_workspace
   @@ fun place ->
   let (_ : (unit, string) result) = turn place 1 (fun (_ : Turn.t) -> Ok ()) in
-  remove place.keepers_dir;
+  Fs_compat.remove_tree place.keepers_dir;
   let at_admission = failures "admission" in
   let (_ : (unit, string) result) = turn place 2 (fun (_ : Turn.t) -> Ok ()) in
   check (float 0.0) "the admission is written" at_admission (failures "admission");
@@ -1066,7 +1058,7 @@ let test_a_keeper_directory_that_was_removed =
   let at_end = failures "end" in
   let (_ : (unit, string) result) =
     turn place 3 (fun (_ : Turn.t) ->
-      remove place.keepers_dir;
+      Fs_compat.remove_tree place.keepers_dir;
       Ok ())
   in
   check (float 0.0) "an end with no open turn to close is counted" (at_end +. 1.0)

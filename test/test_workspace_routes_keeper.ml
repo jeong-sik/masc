@@ -273,24 +273,15 @@ let test_rel_under_equal () =
 
 (* ─── host_level (one level of a host directory) ─────────────────── *)
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Unix.unlink path
-
 let with_temp_dir name f =
   let dir =
     Filename.concat
       (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-workspace-routes-%d-%s" (Unix.getpid ()) name)
   in
-  remove_tree dir;
+  Fs_compat.remove_tree dir;
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 let touch path =
   let oc = open_out path in
@@ -700,7 +691,6 @@ let with_listing_fixture f =
     with_temp_dir "sandbox-outside" (fun outside ->
       let root = Unix.realpath root in
       let outside = Unix.realpath outside in
-      let links = List.map (Filename.concat root) [ "escape"; "linkdir"; "keys"; "gitconf" ] in
       List.iter (fun dir -> Unix.mkdir (Filename.concat root dir) 0o700) [ "sub"; ".ssh"; ".git" ];
       List.iter (fun file -> touch (Filename.concat root file))
         [ "a.txt"; ".hidden"; "new\nline"; "sub/x.ml"; ".ssh/id"; ".git/config" ];
@@ -708,10 +698,7 @@ let with_listing_fixture f =
       Unix.symlink "sub" (Filename.concat root "linkdir");
       Unix.symlink ".ssh" (Filename.concat root "keys");
       Unix.symlink ".git/config" (Filename.concat root "gitconf");
-      (* [remove_tree] follows links: they go first. *)
-      Fun.protect
-        ~finally:(fun () -> List.iter Unix.unlink links)
-        (fun () -> f ~root)))
+      f ~root))
 
 let listing_of ~root output =
   match D.parse_listing ~root ~max_bytes:4096 output with
@@ -968,21 +955,14 @@ let with_git_fixture f =
         save ".gitignore" "*.log\n";
         Out_channel.with_open_bin (Filename.concat outside "secret") (fun oc ->
           output_string oc "alpha outside\n");
-        let links =
-          [ Filename.concat repo "link_out", Filename.concat outside "secret"
-          ; Filename.concat repo "link_secret", ".git/config"
-          ; Filename.concat repo "dir_link", "sub" ]
-        in
         git_in repo [ "init"; "-q" ];
-        List.iter (fun (link, target) -> Unix.symlink target link) links;
+        Unix.symlink (Filename.concat outside "secret") (Filename.concat repo "link_out");
+        Unix.symlink ".git/config" (Filename.concat repo "link_secret");
+        Unix.symlink "sub" (Filename.concat repo "dir_link");
         git_in repo [ "add"; "-A" ];
         save "untracked.txt" "alpha untracked\n";
         save "ignored.log" "alpha ignored\n";
-        (* [remove_tree] follows links: they go first. *)
-        Fun.protect
-          ~finally:(fun () ->
-            List.iter (fun (link, _) -> try Unix.unlink link with Unix.Unix_error _ -> ()) links)
-          (fun () -> f ~root ~repo ~outside)))
+        f ~root ~repo ~outside))
 
 let catalog_paths ~root dir =
   match S.For_testing.files_with ~run:local_run ~root ~dir ~max_bytes:65536 with
@@ -1114,18 +1094,11 @@ let test_a_worktree_gitfile_is_read () =
     git_in repo [ "commit"; "-q"; "--no-verify"; "-m"; "init" ];
     let worktree = Filename.concat root "wt-1" in
     git_in repo [ "worktree"; "add"; "-q"; "--detach"; worktree ];
-    (* The checkout carries the fixture's links; [remove_tree] follows them. *)
-    Fun.protect
-      ~finally:(fun () ->
-        List.iter
-          (fun link -> try Unix.unlink (Filename.concat worktree link) with Unix.Unix_error _ -> ())
-          [ "link_out"; "link_secret"; "dir_link" ])
-      (fun () ->
-        let catalog, shown = catalog_paths ~root (Filename.concat worktree "sub") in
-        Alcotest.(check (list string)) "the worktree is the checkout" [ "wt-1" ] catalog.checkout;
-        Alcotest.(check bool) "its files are listed" true (List.mem "wt-1/a.ml" shown);
-        Alcotest.(check (list string)) "and searched" [ "wt-1/sub/b.ml" ]
-          (List.map fst (search_rows ~root (Filename.concat worktree "sub") "alpha"))))
+    let catalog, shown = catalog_paths ~root (Filename.concat worktree "sub") in
+    Alcotest.(check (list string)) "the worktree is the checkout" [ "wt-1" ] catalog.checkout;
+    Alcotest.(check bool) "its files are listed" true (List.mem "wt-1/a.ml" shown);
+    Alcotest.(check (list string)) "and searched" [ "wt-1/sub/b.ml" ]
+      (List.map fst (search_rows ~root (Filename.concat worktree "sub") "alpha")))
 
 (* --- Git views in a sandbox checkout --- *)
 
@@ -1267,38 +1240,32 @@ let test_a_partial_clone_lacks_earlier_contents () =
     git_in repo [ "commit"; "-q"; "--no-verify"; "-am"; "second" ];
     git_in repo [ "config"; "uploadpack.allowFilter"; "true" ];
     let part = Filename.concat root "part" in
-    (* The clone checks out the fixture's links; [remove_tree] follows them. *)
-    let part_links = List.map (Filename.concat part) [ "link_out"; "link_secret"; "dir_link" ] in
-    Fun.protect
-      ~finally:(fun () ->
-        List.iter (fun link -> try Unix.unlink link with Unix.Unix_error _ -> ()) part_links)
-      (fun () ->
-        git_in root [ "clone"; "-q"; "--filter=blob:none"; "file://" ^ repo; "part" ];
-        let file = S.File { name = "a.ml"; must_exist = true } in
-        let commit_of args = String.trim (viewed "a commit" (git_view ~root ~dir:repo args)).git_output in
-        let second = commit_of [ "rev-parse"; "HEAD" ] in
-        let first = commit_of [ "rev-list"; "--max-parents=0"; "HEAD" ] in
-        let lacks what dir args =
-          G.history_missing
-            (G.git_output_lines (viewed what (git_view ~root ~dir ~pathspec:file args)).git_output)
-        in
-        let diff_args ?base_ref ?commit () =
-          match G.diff_history_args ~base_ref ~commit with
-          | Ok args -> args
-          | Error detail -> Alcotest.fail detail
-        in
-        Alcotest.(check bool) "the clone lacks the version blame reads" true
-          (lacks "partial blame" part G.blame_history_args);
-        Alcotest.(check bool) "and still lacks it: nothing was fetched" true
-          (lacks "partial blame again" part G.blame_history_args);
-        Alcotest.(check bool) "the clone lacks the parent's version a commit's diff reads" true
-          (lacks "partial commit diff" part (diff_args ~commit:second ()));
-        Alcotest.(check bool) "the clone holds what a diff against HEAD reads" false
-          (lacks "partial HEAD diff" part (diff_args ()));
-        Alcotest.(check bool) "the full checkout holds every version" false
-          (lacks "full blame" repo G.blame_history_args);
-        Alcotest.(check bool) "a root commit's diff passes without a parent" false
-          (lacks "full root commit diff" repo (diff_args ~commit:first ()))))
+    git_in root [ "clone"; "-q"; "--filter=blob:none"; "file://" ^ repo; "part" ];
+    let file = S.File { name = "a.ml"; must_exist = true } in
+    let commit_of args = String.trim (viewed "a commit" (git_view ~root ~dir:repo args)).git_output in
+    let second = commit_of [ "rev-parse"; "HEAD" ] in
+    let first = commit_of [ "rev-list"; "--max-parents=0"; "HEAD" ] in
+    let lacks what dir args =
+      G.history_missing
+        (G.git_output_lines (viewed what (git_view ~root ~dir ~pathspec:file args)).git_output)
+    in
+    let diff_args ?base_ref ?commit () =
+      match G.diff_history_args ~base_ref ~commit with
+      | Ok args -> args
+      | Error detail -> Alcotest.fail detail
+    in
+    Alcotest.(check bool) "the clone lacks the version blame reads" true
+      (lacks "partial blame" part G.blame_history_args);
+    Alcotest.(check bool) "and still lacks it: nothing was fetched" true
+      (lacks "partial blame again" part G.blame_history_args);
+    Alcotest.(check bool) "the clone lacks the parent's version a commit's diff reads" true
+      (lacks "partial commit diff" part (diff_args ~commit:second ()));
+    Alcotest.(check bool) "the clone holds what a diff against HEAD reads" false
+      (lacks "partial HEAD diff" part (diff_args ()));
+    Alcotest.(check bool) "the full checkout holds every version" false
+      (lacks "full blame" repo G.blame_history_args);
+    Alcotest.(check bool) "a root commit's diff passes without a parent" false
+      (lacks "full root commit diff" repo (diff_args ~commit:first ())))
 
 (* A directory reached through a link names where it led, for the routes
    to refuse a secret as they refuse its spelling. *)

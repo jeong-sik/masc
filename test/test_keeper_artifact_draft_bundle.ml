@@ -3,10 +3,7 @@ let require = function Ok value -> value | Error message -> Alcotest.fail messag
 let member = Yojson.Safe.Util.member
 let with_base f =
   let path = Filename.temp_file "keeper_draft_bundle" "" in Sys.remove path; Unix.mkdir path 0o700;
-  let rec remove path = match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
-    | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path in
-  Fun.protect ~finally:(fun () -> remove path) (fun () -> f (Unix.realpath path))
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f (Unix.realpath path))
 let run_tool_raw (tool : Agent_core.Tool.t) input =
   let invocation = Agent_core.Tool_contract.Invocation.create ~tool_use_id:(Random_id.uuid_v7 ()) ~turn:0
       ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1; execution_mode = Agent_core.Tool_contract.Serial }

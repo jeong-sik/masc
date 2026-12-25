@@ -133,15 +133,6 @@ let read_file path =
     ~finally:(fun () -> close_in_noerr ic)
     (fun () -> really_input_string ic (in_channel_length ic))
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | exception Unix.Unix_error _ -> ()
-  | Unix.S_DIR ->
-    Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-
 let with_runtime_dirs f =
   let root = Filename.temp_dir "masc-identity-runtime-" "" in
   let identity_dir = Filename.concat root "identity" in
@@ -159,7 +150,7 @@ let with_runtime_dirs f =
   Fun.protect
     ~finally:(fun () ->
       Declarations.clear_runtime_dirs ();
-      remove_tree root)
+      Fs_compat.remove_tree root)
     (fun () ->
       Declarations.set_runtime_dirs dirs;
       f ~root ~identity_dir ~overrides_dir ~client_setup_dir)

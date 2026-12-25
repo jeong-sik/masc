@@ -16,17 +16,6 @@
 open Alcotest
 open Masc
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let rec mkdir_p path =
   if not (Sys.file_exists path)
   then (
@@ -46,7 +35,7 @@ let with_temp_workspace f =
   let base_path = Filename.temp_dir "keeper-meta-invalid-recovery" "" in
   let config = Workspace.default_config base_path in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       ignore (Workspace.init config ~agent_name:None);
       f config)

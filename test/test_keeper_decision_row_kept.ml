@@ -426,15 +426,7 @@ let test_rows_appended_side_by_side () =
 
 let with_directory f =
   let directory = Filename.temp_dir "keeper_decision_paths_" "" in
-  let rec remove path =
-    match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-      Unix.unlink path
-  in
-  Fun.protect ~finally:(fun () -> remove directory) (fun () -> f directory)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree directory) (fun () -> f directory)
 ;;
 
 let write_line path text =

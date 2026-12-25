@@ -13,15 +13,10 @@ let stored_source ~media_type raw =
   | Error error -> failwith (Agent_core.Error.to_string (Agent_core.Error.Media error))
 
 let require = function Ok value -> value | Error detail -> fail detail
-let rec remove path = match Unix.lstat path with
-  | {Unix.st_kind=Unix.S_DIR;_} ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
 let with_path ?(blocked=false) body =
   let base = Filename.temp_file "official-argument-window-" "" in
   if not blocked then (Unix.unlink base; Unix.mkdir base 0o700);
-  Fun.protect ~finally:(fun () -> remove base) (fun () -> body base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> body base)
 let with_base body =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;

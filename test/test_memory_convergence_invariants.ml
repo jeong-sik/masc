@@ -195,21 +195,11 @@ let test_evaluate_is_silent () =
 
 (* ===== 3. Per-id counters across compaction ===== *)
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_temp_dir f =
   let dir = Filename.temp_file "memory-convergence-" ".tmp" in
   Sys.remove dir;
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 ;;
 
 let source : Masc.Keeper_memory_os_current_types.source = { kind = Librarian; trace_id = "t" }

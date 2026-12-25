@@ -10,21 +10,11 @@ module Log = Masc.Librarian_log
 module Log_store = Masc.Librarian_log_store
 module Effects = Masc.Librarian_effects
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_temp_dir f =
   let dir = Filename.temp_file "keeper-memory-supersedes-" ".tmp" in
   Sys.remove dir;
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 ;;
 
 let make_meta name =

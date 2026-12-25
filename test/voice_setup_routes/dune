@@ -11,4 +11,5 @@
   masc.voice_setup
   masc.voice_config
   masc.voice_runtime_overlay
-  unix))
+  unix
+  masc.fs_compat))

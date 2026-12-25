@@ -54,25 +54,11 @@ let repo_runtime_toml = "# repo runtime seed\n"
 let canonical_path path =
   try Unix.realpath path with Unix.Unix_error _ -> path
 
-(* [Sys.is_directory] stats through a link, so a directory alias is walked into
-   and then refused by [Unix.rmdir] (ENOTDIR); a dangling link reads false from
-   [Sys.file_exists] and is skipped, leaving the parent non-empty (#26648). The
-   credential fixture below builds loop links exactly this way, so the cleanup
-   must read each entry with [Unix.lstat] and remove only the link. *)
-let rec rm_rf path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Sys.readdir path
-    |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-    Unix.rmdir path
-  | _ -> Sys.remove path
-
 let with_temp_dir prefix f =
   let dir = Filename.temp_file prefix "" in
   Sys.remove dir;
   Unix.mkdir dir 0o755;
-  Fun.protect ~finally:(fun () -> rm_rf dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () -> with_clean_base_path_env (fun () -> f dir))
 
 let with_cwd path f =

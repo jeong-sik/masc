@@ -25,15 +25,9 @@ let masks pieces = List.filter_map (function
 
 let mask_testable = list (triple int int string)
 
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  end else Sys.remove path
-
 let with_secrets secrets f =
   let base = Filename.temp_dir "redaction-source-spans-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let files = List.mapi (fun index secret ->
       let path = Filename.concat base (string_of_int index) in
       Out_channel.with_open_bin path (fun channel -> output_string channel secret);

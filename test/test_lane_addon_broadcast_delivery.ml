@@ -6,13 +6,10 @@ let recovery_failure = function
   | Ok (recovery : D.recovery) -> (match recovery.rejected with
       | [(_,error)] -> Error error | _ -> Ok recovery)
   | Error error -> Error error
-let rec remove path = if Sys.is_directory path then (
-  Array.iter (fun child -> remove (Filename.concat path child)) (Sys.readdir path);
-  Unix.rmdir path) else Sys.remove path
 let fixture f =
   let root=Filename.temp_file "fleet-ledger" ".fixture" in
   Sys.remove root; Unix.mkdir root 0o700;
-  Fun.protect ~finally:(fun () -> remove root) (fun () -> f root (D.create ~root))
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root (D.create ~root))
 let operation = require (D.Request_id.of_string "evidence-request-1")
 let payload : D.payload = {sender_authority=D.External_sender;caller="operator";operation_id=operation;
   artifact_sha256=String.make 64 'a';content="Original immutable evidence pointer";

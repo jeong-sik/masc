@@ -33,12 +33,6 @@ let check_code label expected reply = check string label expected (field_string 
 let check_json label expected actual =
   check string label (Yojson.Safe.to_string expected) (Yojson.Safe.to_string actual)
 
-let rec remove_tree path = match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
-
 let with_gateway ?resources run =
   let base_path = Filename.temp_dir "h2-artifacts-" "" |> Unix.realpath in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -48,7 +42,7 @@ let with_gateway ?resources run =
     Server_auth.For_testing.restore_server_state previous_state;
     Masc.Server_startup_state.For_testing.restore previous_startup;
     (match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ());
-    remove_tree base_path) (fun () ->
+    Fs_compat.remove_tree base_path) (fun () ->
     Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 40.0 (fun () ->

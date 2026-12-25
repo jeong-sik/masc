@@ -218,21 +218,14 @@ let test_encode_reads_back () =
     (parsed "place = [{ name = \"office\", latitude = 10, longitude = 20.0, radius_m = 150 }]\n")
 ;;
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-;;
-
 let with_places_path run =
   let dir = Filename.temp_dir "masc-operator-places" "" in
   Fun.protect
     ~finally:(fun () ->
       (* Fun.protect would hide the test's own failure behind this one. *)
-      try remove_tree dir with
-      | Sys_error detail -> prerr_endline ("test_operator_context_places: temp dir left: " ^ detail))
+      try Fs_compat.remove_tree dir with
+      | (Sys_error _ | Unix.Unix_error _) as error ->
+        prerr_endline ("test_operator_context_places: temp dir left: " ^ Printexc.to_string error))
     (fun () -> run (Filename.concat dir "places.toml"))
 ;;
 

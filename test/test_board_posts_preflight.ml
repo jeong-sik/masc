@@ -10,19 +10,11 @@ module Paths = Masc_board_handlers.Board_paths
 
 let () = Mirage_crypto_rng_unix.use_default ()
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let with_fixture test () =
   let base = Unix.realpath (Filename.temp_dir "board-preflight-" "") in
   Fs_compat.clear_fs ();
   Fun.protect
-    ~finally:(fun () -> Fs_compat.clear_fs (); remove_tree base)
+    ~finally:(fun () -> Fs_compat.clear_fs (); Fs_compat.remove_tree base)
     (fun () -> test base)
 
 let in_eio operation =

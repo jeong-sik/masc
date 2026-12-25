@@ -491,18 +491,6 @@ let test_wrappers_gate_the_handler () =
           dispatch_kinds))
 ;;
 
-let remove_tree path =
-  let rec go path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> go (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | _ -> Unix.unlink path
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  in
-  go path
-;;
-
 let with_http_environment f =
   Masc_test_deps.with_http_base_url (Some "http://127.0.0.1:8935") @@ fun () ->
   let bindings = [ "MASC_HOST", "127.0.0.1" ] in
@@ -534,7 +522,7 @@ let with_authentication f =
     ~finally:(fun () ->
       Server_startup_state.For_testing.restore previous_startup;
       Server_auth.For_testing.restore_server_state previous_state;
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
        Eio_main.run
        @@ fun env ->

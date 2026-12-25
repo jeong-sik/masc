@@ -23,15 +23,6 @@ let accepted_request_id = function
     fail (Keeper_msg_async.submit_error_to_json error |> Yojson.Safe.to_string)
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun e -> rm_rf (Filename.concat path e));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_temp_base f =
   let base =
     Filename.concat
@@ -46,7 +37,7 @@ let with_temp_base f =
      alone. Resolve once here, where the directory is created, rather than at
      each comparison. *)
   let base = try Unix.realpath base with Unix.Unix_error _ -> base in
-  Fun.protect ~finally:(fun () -> rm_rf base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 ;;
 
 let deadline_seconds = 10.

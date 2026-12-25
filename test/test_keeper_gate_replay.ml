@@ -25,16 +25,7 @@ let temp_dir () =
 ;;
 
 let cleanup_dir dir =
-  let rec remove path =
-    if Sys.is_directory path
-    then (
-      Array.iter
-        (fun name -> remove (Filename.concat path name))
-        (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-  in
-  try remove dir with
+  try Fs_compat.remove_tree dir with
   | Sys_error _ -> ()
 ;;
 

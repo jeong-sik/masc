@@ -126,17 +126,6 @@ let test_no_tools_route_drift () =
       expected
       registered)
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter
-      (fun name -> remove_tree (Filename.concat path name))
-      (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let loopback_request_authority () =
   match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
   | Ok authority -> authority
@@ -247,7 +236,7 @@ let with_authenticated_activity_router ~prefix f =
   Fun.protect
     ~finally:(fun () ->
       Server_auth.For_testing.restore_server_state previous_state;
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
        Eio_main.run
        @@ fun env ->

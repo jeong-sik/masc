@@ -150,7 +150,7 @@ for line in sys.stdin:
       log_file
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     let iso_path_ref = ref "" in
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
@@ -1129,7 +1129,7 @@ for line in sys.stdin:
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
   let updates_rev = ref [] in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =
@@ -1638,7 +1638,7 @@ for line in sys.stdin:
           check string (label ^ " unqualified keeper_skill kind=mcp") expect_2001 (option_of "2001");
           check string (label ^ " mcp_masc.masc_probe_ping") expect_2002 (option_of "2002"))))
   in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     run_case
       ~driver:Mistral_vibe
       ~expected_iso:Runtime_acp_driver.Shared_or_multi_server

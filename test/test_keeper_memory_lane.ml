@@ -21,16 +21,6 @@ let temp_dir prefix =
   path
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let make_meta name : Masc.Keeper_meta_contract.keeper_meta =
   match
     Masc_test_deps.meta_of_json_fixture
@@ -70,7 +60,7 @@ let test_either_checkpoint_owner_signals_the_working_context_pass () =
       Signal.install (fun ~base_path:_ ~keeper_name:_ -> ());
       Config_dir_resolver.reset ();
       Lane.For_testing.reset ();
-      remove_tree root)
+      Fs_compat.remove_tree root)
     (fun () ->
        Eio_main.run @@ fun env ->
        Fs_compat.set_fs (Eio.Stdenv.fs env);

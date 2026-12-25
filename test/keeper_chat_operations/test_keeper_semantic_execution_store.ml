@@ -32,20 +32,13 @@ let checkpoint () =
   let trace_id = Keeper_id.Trace_id.of_string "semantic-test-trace" |> string_ok in
   match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.hex "checkpoint bytes") with
   | Ok reference -> reference | Error _ -> fail "checkpoint fixture rejected"
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 let with_path f =
   let directory = Filename.temp_dir "keeper-semantic-store-" "" in
   Fun.protect
     ~finally:(fun () ->
       Keeper_chat_operation_store.For_testing.clear_commit_fault ();
       Keeper_chat_operation_store.For_testing.clear_preparation_retry_read_fault ();
-      remove_tree directory)
+      Fs_compat.remove_tree directory)
     (fun () -> f (Filename.concat directory Keeper_chat_operation_store.database_file))
 let with_open path f =
   let store = Keeper_chat_operation_store.open_or_create ~path |> store_ok in

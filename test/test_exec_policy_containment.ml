@@ -8,25 +8,12 @@
 
 let check = Alcotest.check Alcotest.bool
 
-(* [Unix.lstat], not [Sys.is_directory]: the walk has to see a symlink as a
-   symlink. Following it would ask about the target, and a link whose target
-   this test already removed answers with an error rather than a kind --
-   which left the link in place and the directory un-removable. *)
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-      Array.iter (fun e -> remove_tree (Filename.concat path e)) (Sys.readdir path);
-      Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let with_workspace f =
   let base = Filename.temp_file "masc-containment-" "" in
   Sys.remove base;
   Unix.mkdir base 0o700;
   Fun.protect
-    ~finally:(fun () -> remove_tree base)
+    ~finally:(fun () -> Fs_compat.remove_tree base)
     (fun () -> f base)
 ;;
 

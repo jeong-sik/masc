@@ -1222,7 +1222,7 @@ let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
           (match previous with
            | Some value -> Unix.putenv config_home value
            | None -> Unix.unsetenv config_home);
-          remove_tree root)
+          Fs_compat.remove_tree root)
         (fun () ->
           Unix.putenv config_home (Filename.concat root "xdg");
           let base = Filename.concat root "base" in

@@ -70,15 +70,6 @@ let test_an_exception_reaches_the_caller () =
       Alcotest.check_raises "the work's exception" Raised_in_the_work (fun () ->
         Index.blocking (fun () -> raise Raised_in_the_work))))
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = (Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK); _ } ->
-    Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let with_temp_ledger f =
   let root = Unix.realpath (Filename.temp_dir "tool-call-index-sqlite-" "") in
   let location = Dated_jsonl.Store.(at (root_of_masc_dir root) Root.Tool_calls) in
@@ -87,7 +78,7 @@ let with_temp_ledger f =
   Fun.protect
     ~finally:(fun () ->
       Keeper_tool_call_index.forget_for_ledger ~ledger_dir;
-      remove_tree root)
+      Fs_compat.remove_tree root)
     (fun () -> f ~ledger_dir ~store:(Dated_jsonl.open_store location))
 
 let write_day_file ~ledger_dir ~rel lines =

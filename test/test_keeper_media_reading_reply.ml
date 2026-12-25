@@ -30,14 +30,6 @@ let read path = In_channel.with_open_bin path In_channel.input_all
 let json label a b = check bool label true (Yojson.Safe.equal a b)
 let rejects label = function Ok _ -> fail (label ^ " unexpectedly succeeded") | Error _ -> ()
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let server = {|import json, os, signal, sys
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
 calls = 0
@@ -70,7 +62,7 @@ type fixture = {
 
 let with_fixture f =
   let dir = Unix.realpath (Filename.temp_dir "media-reply-" "") in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let base = Filename.concat dir "workspace" in
     let remote = Filename.concat dir "remote" in
     Unix.mkdir base 0o700; Unix.mkdir remote 0o700;

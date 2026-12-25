@@ -89,17 +89,9 @@ let lines_with_edits ~first ~last edits =
 
 (* ── A sessions directory in a temporary data home ───────────────────────── *)
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-;;
-
 let with_data_home f =
   let data_home = Filename.temp_dir "muse-session-log-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree data_home) (fun () -> f data_home)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree data_home) (fun () -> f data_home)
 ;;
 
 let rec make_directories path =

@@ -17,14 +17,6 @@ type decline = Declined
 let save path text = Out_channel.with_open_bin path (fun out -> output_string out text)
 let load path = In_channel.with_open_bin path In_channel.input_all
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let running pid =
   match Unix.openfile (Printf.sprintf "/proc/%d/stat" pid) [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 with
   | fd ->
@@ -88,7 +80,7 @@ let with_fixture ?(mode = "real") f =
     if Sys.file_exists pid_file then (
       let pid = int_of_string (load pid_file) in
       try Unix.kill (-pid) Sys.sigkill with Unix.Unix_error (Unix.ESRCH, _, _) -> ());
-    remove_tree dir) (fun () -> f {dir; root; endpoint})
+    Fs_compat.remove_tree dir) (fun () -> f {dir; root; endpoint})
 
 let with_runtime f =
   Eio_main.run @@ fun env ->

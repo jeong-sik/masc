@@ -3,21 +3,11 @@ open Alcotest
 module Snapshot = Skill_catalog_snapshot
 module Service = Skill_catalog_snapshot_service
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Sys.readdir path
-    |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO
-  | Unix.S_SOCK -> Unix.unlink path
-;;
-
 let with_workspace f =
   let path = Filename.temp_file "skill-snapshot-service-" "" in
   Sys.remove path;
   Unix.mkdir path 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree path) (fun () -> f path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f path)
 ;;
 
 let mkdir path = Unix.mkdir path 0o700

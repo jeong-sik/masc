@@ -289,19 +289,13 @@ let test_unknown_posts_refuse_leaf_mutations base =
   Alcotest.(check int) "stale model published no vote" 0 (Hashtbl.length store.vote_log);
   Alcotest.(check int) "stale model published no reaction" 0 (Hashtbl.length store.reactions)
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 let with_fixture run () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base = Filename.temp_dir "masc-board-target-admission-" "" in
   Fun.protect ~finally:(fun () ->
     Fs_compat.clear_fs ();
-    remove_tree base)
+    Fs_compat.remove_tree base)
     (fun () -> Masc_test_deps.with_workspace base (fun () -> run base))
 
 let () = Alcotest.run "Board canonical target admission" ["feature", [

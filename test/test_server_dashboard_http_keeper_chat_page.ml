@@ -8,16 +8,6 @@ open Masc
 module Keeper_api = Server_dashboard_http_keeper_api
 module Chat_history = Server_dashboard_http_keeper_chat_history
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-;;
-
 let rec mkdir_p dir =
   if dir = "" || dir = "." || dir = "/" then ()
   else if Sys.file_exists dir then ()
@@ -94,7 +84,7 @@ let bool_field name body =
 let with_lane prefix rows f =
   let base_dir = temp_base_path prefix in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "pager" in
       write_lane ~base_dir ~keeper_name rows;
@@ -262,7 +252,7 @@ let with_history_state f =
     let base_dir = temp_base_path "chat-history-truth" in
     Unix.mkdir base_dir 0o700;
     Fun.protect
-      ~finally:(fun () -> remove_tree base_dir)
+      ~finally:(fun () -> Fs_compat.remove_tree base_dir)
       (fun () ->
         let state = Mcp_server.For_testing.create_state ~base_path:base_dir in
         f state (Mcp_server.workspace_config state)))

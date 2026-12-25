@@ -10,16 +10,7 @@ let with_temp_base_path f =
   Unix.mkdir path 0o700;
   Fun.protect
     ~finally:(fun () ->
-      let rec remove path =
-        match (Unix.lstat path).Unix.st_kind with
-        | Unix.S_DIR ->
-            Array.iter
-              (fun entry -> remove (Filename.concat path entry))
-              (Sys.readdir path);
-            Unix.rmdir path
-        | _ -> Unix.unlink path
-      in
-      remove path)
+      Fs_compat.remove_tree path)
     (fun () -> f path)
 
 let request ?token ~actor () =

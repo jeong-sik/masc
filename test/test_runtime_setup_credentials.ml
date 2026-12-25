@@ -12,12 +12,7 @@ let with_home f =
   let home = Filename.temp_file "setup-private-key" "" in
   Unix.unlink home; Unix.mkdir home 0o700;
   let previous = Sys.getenv_opt "XDG_CONFIG_HOME" in
-  let rec cleanup path =
-    match Unix.lstat path with
-    | { st_kind = Unix.S_DIR; _ } -> Array.iter (fun n -> cleanup (Filename.concat path n)) (Sys.readdir path); Unix.rmdir path
-    | _ -> Unix.unlink path
-  in
-  Fun.protect ~finally:(fun () -> Unix.putenv "XDG_CONFIG_HOME" (Option.value previous ~default:""); cleanup home)
+  Fun.protect ~finally:(fun () -> Unix.putenv "XDG_CONFIG_HOME" (Option.value previous ~default:""); Fs_compat.remove_tree home)
     (fun () -> Unix.putenv "XDG_CONFIG_HOME" home; f home)
 
 let test_private_key_lifecycle () =

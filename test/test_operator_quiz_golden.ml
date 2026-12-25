@@ -27,13 +27,6 @@ let message = Addon_records.Errors.message
 let ok what = function Ok value -> value | Error error -> Alcotest.failf "%s: %s" what (message error)
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path
-  end
-  else Sys.remove path
-
 let dumps value =
   match Json.dumps ~sort_keys:false ~separators:Json.Compact ~allow_nan:false value with
   | Ok text -> text
@@ -89,7 +82,7 @@ let observation_is_pythons case () =
   let events = ok "read" (Q.Log.read log) in
   (* Written again, the events are the bytes Python wrote. *)
   let state = Filename.temp_dir "operator-quiz-golden" "" in
-  let written = Fun.protect ~finally:(fun () -> remove_tree state) (fun () ->
+  let written = Fun.protect ~finally:(fun () -> Fs_compat.remove_tree state) (fun () ->
       let again = Q.Log.create state in
       ok "append" (Q.Log.append again events);
       read_file (Q.Log.path again)) in

@@ -28,23 +28,13 @@ module WM_curator = Masc.World_memory_curator
 module Resource = Masc.Mcp_server_eio_resource
 module Mcp_eio = Masc.Mcp_server_eio
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun entry -> rm_rf (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-;;
-
 let with_temp_dir f =
   let base =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-stack-c-e2e-%d-%d" (Unix.getpid ()) (Random.int 1_000_000))
   in
   Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 ;;
 
 let msg_bytes (msg : Agent_core.Types.message) =

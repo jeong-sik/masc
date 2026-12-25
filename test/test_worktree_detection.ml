@@ -48,18 +48,11 @@ let test_find_git_root_subdir () =
     check (option string) "subdir resolves to main repo" (Some "/Users/worker/ws") result
   end
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Sys.remove path
-
 let test_find_git_root_skips_empty_git_dir () =
   let root = Filename.temp_dir "masc-empty-git-" "" in
   Fun.protect
     ~finally:(fun () ->
-      if Sys.file_exists root then remove_tree root)
+      if Sys.file_exists root then Fs_compat.remove_tree root)
     (fun () ->
       let outer = Filename.concat root "outer" in
       let outer_git = Filename.concat outer ".git" in

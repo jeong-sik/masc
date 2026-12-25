@@ -27,9 +27,6 @@ let write path data =
   let temp=path ^ ".tmp" in
   Out_channel.with_open_bin temp (fun out -> output_string out data);
   Unix.rename temp path
-let rec remove path=match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);Unix.rmdir path
-  | Unix.S_REG|Unix.S_LNK|Unix.S_CHR|Unix.S_BLK|Unix.S_FIFO|Unix.S_SOCK -> Unix.unlink path
 let server={|import argparse,json,os,socket,sys,threading,time
 p=argparse.ArgumentParser()
 p.add_argument("root");p.add_argument("--socket");p.add_argument("--incarnation");p.add_argument("--max-message-bytes")
@@ -212,7 +209,7 @@ let with_env ~env ~config run =
   let settled=ref false in
   Fun.protect ~finally:(fun () ->
     (match previous with None -> Unix.unsetenv "PATH" | Some value -> Unix.putenv "PATH" value);
-    if !settled then remove root) (fun () ->
+    if !settled then Fs_compat.remove_tree root) (fun () ->
     Eio.Switch.run (fun sw ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Eio_context.with_test_env ~sw ~clock:(Eio.Stdenv.clock env)

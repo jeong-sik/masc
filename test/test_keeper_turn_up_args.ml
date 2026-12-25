@@ -68,13 +68,6 @@ let test_resolve_board_interests_normalizes_explicit_values () =
 
 let override_json value = `Assoc [ "max_context_override", value ]
 
-let rec rm_rf path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun entry -> rm_rf (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 (* Recursive, not [Unix.rmdir]: once any test in this binary has installed the
    process-global Eio fs (the persist round-trip below), later contexts can
    materialize files under their base, and an empty-dir-only cleanup fails the
@@ -91,7 +84,7 @@ let with_test_context f =
   Sys.remove base;
   Unix.mkdir base 0o755;
   Fun.protect
-    ~finally:(fun () -> rm_rf base)
+    ~finally:(fun () -> Fs_compat.remove_tree base)
     (fun () ->
       Eio_main.run @@ fun env ->
       Eio.Switch.run @@ fun sw ->
@@ -257,7 +250,7 @@ let with_persisting_context f =
   Sys.remove base;
   Unix.mkdir base 0o755;
   Fun.protect
-    ~finally:(fun () -> rm_rf base)
+    ~finally:(fun () -> Fs_compat.remove_tree base)
     (fun () ->
       Eio_main.run @@ fun env ->
       if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);

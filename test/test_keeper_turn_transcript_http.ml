@@ -8,19 +8,12 @@ let keeper = "omega"
 let original = Ids.Turn_ref.make ~trace_id:"original#session" ~absolute_turn:9
 let other = Ids.Turn_ref.make ~trace_id:"other-session" ~absolute_turn:9
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-
 let rec mkdir_p path =
   if not (Sys.file_exists path) then (mkdir_p (Filename.dirname path); Unix.mkdir path 0o700)
 
 let with_workspace fn =
   let base = Filename.temp_dir "exact-transcript-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let config = Workspace.default_config base in
     check string "isolated fixture workspace" (Unix.realpath base) (Unix.realpath config.base_path);
     let path = K.chat_path ~base_dir:config.base_path ~keeper_name:keeper in

@@ -4,15 +4,6 @@
 
 module K = Masc.Keeper_chat_store
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-
 let temp_base_path prefix =
   Filename.concat
     (Filename.get_temp_dir_name ())
@@ -155,7 +146,7 @@ let pages_to_find ?(limit = 100) ~base_dir token : int option =
 let test_every_planted_fact_is_reachable_at_depth () =
   let base_dir = temp_base_path "fact-retention" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       write_fixture ~path:(chat_path ~base_dir) ();
       write_discord_binding ~base_dir;
@@ -173,7 +164,7 @@ let test_every_planted_fact_is_reachable_at_depth () =
 let test_walk_terminates_at_history_start () =
   let base_dir = temp_base_path "fact-retention-end" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       write_fixture ~path:(chat_path ~base_dir) ();
       write_discord_binding ~base_dir;
@@ -185,7 +176,7 @@ let test_walk_terminates_at_history_start () =
 
 let with_fixture prefix write check =
   let base_dir = temp_base_path prefix in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     write (chat_path ~base_dir);
     write_discord_binding ~base_dir;
     check base_dir)

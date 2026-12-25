@@ -11,16 +11,6 @@ let make_meta name =
   | Error detail -> failf "keeper meta fixture failed: %s" detail
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_workspace f =
   let root = Filename.temp_file "transcript-tail-" "" in
   Sys.remove root;
@@ -32,7 +22,7 @@ let with_workspace f =
   Fun.protect
     ~finally:(fun () ->
       ignore (Workspace.reset config);
-      remove_tree root)
+      Fs_compat.remove_tree root)
     (fun () -> f config)
 ;;
 

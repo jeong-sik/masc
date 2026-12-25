@@ -845,17 +845,6 @@ let temp_base prefix =
   path
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then begin
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-;;
-
 let test_direct_request_index_reads_durable_history () =
   let module History = Keeper_direct_request_history in
   let module Index = Server_keeper_direct_request_index in
@@ -868,7 +857,7 @@ let test_direct_request_index_reads_durable_history () =
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let base_path = temp_base "keeper-direct-request-index" in
     Fun.protect ~finally:(fun () ->
-      rm_rf base_path;
+      Fs_compat.remove_tree base_path;
       match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ())
       (fun () ->
         Eio.Switch.run (fun sw ->
@@ -959,7 +948,7 @@ let test_direct_request_index_reads_durable_history () =
 
 let test_public_operation_source_integrity_tracks_actual_redaction () =
   let base_path = temp_base "keeper-source-integrity" in
-  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let secret_files =
       List.mapi (fun index secret ->
         let path = Filename.concat base_path (Printf.sprintf "identity-secret-%d" index) in
@@ -1101,7 +1090,7 @@ let test_public_operation_source_integrity_tracks_actual_redaction () =
 
 let test_http_journal_redacts_content_without_rewriting_native_identity () =
   let base_path = temp_base "keeper-http-redaction" in
-  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let keeper_name = "alpha" in
     let call_id = "native-call-secret-ownership" in
     let provider_id = "provider-message-secret-id" in

@@ -10,14 +10,6 @@ let check_published label expected =
 let write path text = Out_channel.with_open_bin path (fun channel -> output_string channel text)
 let read path = In_channel.with_open_bin path In_channel.input_all
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-
 let model_catalog =
   {|[[models]]
 model_id = "sample"
@@ -80,7 +72,7 @@ let with_fixture use =
     Runtime_config_commit.For_testing.restore previous_runtime;
     Runtime_startup_state.set previous_startup;
     Runtime_typesafeai_policy.publish previous_policy;
-    remove_tree base) @@ fun () ->
+    Fs_compat.remove_tree base) @@ fun () ->
   let state_dir = Filename.concat base ".masc" in
   Unix.mkdir state_dir 0o700;
   let config_dir = Filename.concat state_dir "config" in

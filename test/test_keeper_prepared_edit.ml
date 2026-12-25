@@ -10,20 +10,12 @@ let write path bytes =
   Out_channel.with_open_bin path (fun output -> output_string output bytes)
 ;;
 
-let rec remove path =
-  match (Unix.lstat path).st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
-;;
-
 let fixture operation =
   let base = Filename.temp_file "masc-prepared-edit-" "" in
   Unix.unlink base;
   Unix.mkdir base 0o700;
   let base = Unix.realpath base in
-  Fun.protect ~finally:(fun () -> remove base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs env#fs;

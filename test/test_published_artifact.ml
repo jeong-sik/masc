@@ -16,14 +16,7 @@ let with_base f =
   let base = Filename.temp_file "published_artifact" "" in
   Sys.remove base;
   Unix.mkdir base 0o700;
-  let rec remove path =
-    match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-      Unix.unlink path in
-  Fun.protect ~finally:(fun () -> remove base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 
 let store_ok = function
   | Ok value -> value

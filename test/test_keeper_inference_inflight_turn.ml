@@ -16,14 +16,6 @@ let write path content =
     (fun () -> output_string channel content)
 ;;
 
-let rec remove path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-;;
-
 let snapshot_active () =
   Yojson.Safe.Util.(
     Inference_inflight_observation.snapshot_json () |> member "active" |> to_int)
@@ -47,7 +39,7 @@ let run_turn_against ?on_runtime_observation ~label behavior =
     Runtime_config_commit.For_testing.restore runtime_snapshot;
     Config_boot_overrides.reset_for_tests ();
     Keeper_runtime_resolved.reset_for_tests ();
-    remove base_path);
+    Fs_compat.remove_tree base_path);
   let active_while_provider_held_request = ref [] in
   let server =
     Exact_output_fixture.start_server

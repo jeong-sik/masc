@@ -365,17 +365,6 @@ let temp_base_path prefix =
     (Filename.get_temp_dir_name ())
     (Printf.sprintf "%s-%d-%d" prefix (Unix.getpid ()) (Random.bits ()))
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-
 let read_ok = function
   | Ok entries -> entries
   | Error L.Journal_missing -> Alcotest.fail "journal missing"
@@ -385,7 +374,7 @@ let read_ok = function
 
 let test_persisted_epoch_is_preserved () =
   let base_dir = temp_base_path "keeper-chat-journal-epoch" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let keeper_name = "legacy" and operation_id = "old-op" in
     let journal = L.open_journal ~base_dir ~keeper_name ~operation_id () in
     let path = L.journal_path ~base_dir ~keeper_name ~operation_id in
@@ -463,7 +452,7 @@ let scripted_clock timestamps =
 let test_journal_round_trip () =
   let base_dir = temp_base_path "keeper-chat-event-log" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let journal =
          L.open_journal ~base_dir ~keeper_name:"golden-keeper" ~operation_id:"op-1" ()
@@ -527,7 +516,7 @@ let test_journal_append_is_fail_open () =
 let test_journal_skips_non_finite_floats () =
   let base_dir = temp_base_path "keeper-chat-event-log-nan" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let journal =
          L.open_journal ~base_dir ~keeper_name:"k" ~operation_id:"op" ()
@@ -609,7 +598,7 @@ let test_journal_skips_non_finite_floats () =
 let test_journal_torn_tail_reads_complete_rows () =
   let base_dir = temp_base_path "keeper-chat-event-log-torn" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let keeper_name = "torn-keeper" in
        let operation_id = "op-torn" in
@@ -695,7 +684,7 @@ let window_limits = [ 0; 1; 2; 7; L.page_max_limit; max_int ]
 let test_read_page_path_matches_page_of_rows () =
   let base_dir = temp_base_path "keeper-chat-event-log-window" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let state = Random.State.make [| 43_416 |] in
        for case = 1 to window_journals do
@@ -777,7 +766,7 @@ let pool_walk_events = 9
 let test_read_page_path_in_a_pool_job () =
   let base_dir = temp_base_path "keeper-chat-event-log-pool" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let keeper_name = "pool-keeper" in
        let operation_id = "op-pool" in
@@ -880,7 +869,7 @@ let test_journal_path_sanitizes_segments () =
 let test_journal_files_age_out_with_shared_prune () =
   let base_dir = temp_base_path "keeper-chat-event-log-prune" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let masc_root = Common.masc_dir_from_base_path ~base_path:base_dir in
        let keeper_dir =
@@ -1305,7 +1294,7 @@ let test_a_full_bus_holds_only_recorded_events () =
 let test_bus_journal_integration_records_all_events () =
   let base_dir = temp_base_path "keeper-chat-event-log-bus" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let journal =
          L.open_journal ~base_dir ~keeper_name:"k" ~operation_id:"op-9" ()
@@ -1494,7 +1483,7 @@ let projected_sse_bytes timed_events =
 let test_golden_replay_matches_live_stream_bytes () =
   let base_dir = temp_base_path "keeper-chat-event-log-golden" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        (* Exact binary fractions: float -> JSON -> float is byte-exact for
           these values, and the per-line ts assert below catches drift. *)
@@ -1569,7 +1558,7 @@ let test_golden_replay_matches_live_stream_bytes () =
 
 let test_continued_short_reply_uses_monotonic_journal_ids () =
   let base_dir = temp_base_path "keeper-chat-continued-seq" in
-  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+  Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ()) (fun () ->
     Eio_main.run @@ fun _env ->
     Eio.Switch.run @@ fun sw ->
     let journal = L.open_journal ~base_dir ~keeper_name:"k" ~operation_id:"continued" () in
@@ -1623,7 +1612,7 @@ let test_continued_short_reply_uses_monotonic_journal_ids () =
 let test_native_activity_survives_bridge_journal_and_projection () =
   let module Bridge = Masc.Keeper_chat_agent_core_stream_bridge in
   let base_dir = temp_base_path "keeper-chat-native-activity" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     Eio_main.run @@ fun _env ->
     Eio.Switch.run @@ fun sw ->
     let journal = L.open_journal ~base_dir ~keeper_name:"k" ~operation_id:"native" () in
@@ -1719,7 +1708,7 @@ let test_native_content_cannot_become_assistant_text () =
 let test_autonomous_turn_journal_wakes_its_follower () =
   let module Stream = Masc.Keeper_autonomous_stream in
   let base_dir = temp_base_path "keeper-autonomous-follow" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     Eio_main.run (fun _ ->
       Eio.Switch.run @@ fun sw ->
       let turn_ref = Ids.Turn_ref.make ~trace_id:"follow-trace" ~absolute_turn:3 in
@@ -1757,7 +1746,7 @@ let test_autonomous_turn_journal_wakes_its_follower () =
 let test_autonomous_turn_journal_is_live_and_replayable () =
   let module Stream = Masc.Keeper_autonomous_stream in
   let base_dir = temp_base_path "keeper-autonomous-stream" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     Eio_main.run (fun _ ->
       Eio.Switch.run @@ fun sw ->
       let turn_ref = Ids.Turn_ref.make ~trace_id:"autonomous-trace" ~absolute_turn:9 in
@@ -1834,7 +1823,7 @@ let test_autonomous_turn_journal_is_live_and_replayable () =
 let test_a_model_call_sent_again_is_readable () =
   let module Stream = Masc.Keeper_autonomous_stream in
   let base_dir = temp_base_path "keeper-autonomous-resent" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     Eio_main.run (fun _ ->
       Eio.Switch.run @@ fun sw ->
       let turn_ref = Ids.Turn_ref.make ~trace_id:"resent-trace" ~absolute_turn:1 in
@@ -1893,7 +1882,7 @@ let test_text_owner_codec () =
    bare stream_scope is corruption: the journal refuses it. *)
 let test_journaled_server_text_rows () =
   let base_dir = temp_base_path "keeper-chat-journal-server-text" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let keeper_name = "server-text" and operation_id = "op-server-text" in
     let _journal = L.open_journal ~base_dir ~keeper_name ~operation_id () in
     let path = L.journal_path ~base_dir ~keeper_name ~operation_id in

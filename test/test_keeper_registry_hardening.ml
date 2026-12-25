@@ -690,16 +690,7 @@ let temp_dir prefix =
 ;;
 
 let cleanup_dir path =
-  let rec rm target =
-    if Sys.file_exists target
-    then
-      if Sys.is_directory target
-      then (
-        Sys.readdir target |> Array.iter (fun name -> rm (Filename.concat target name));
-        Unix.rmdir target)
-      else Unix.unlink target
-  in
-  match rm path with
+  match Fs_compat.remove_tree path with
   | () -> ()
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 ;;

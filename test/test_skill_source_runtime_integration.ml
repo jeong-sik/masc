@@ -210,16 +210,6 @@ let test_publication_logs_each_config_state_change_once () =
     (publish runtime_with_skills)
 ;;
 
-let rec rm_rf_local path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Sys.readdir path |> Array.iter (fun name -> rm_rf_local (Filename.concat path name));
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let write_text_local path text =
   Out_channel.with_open_bin path (fun oc -> output_string oc text)
 ;;
@@ -229,7 +219,7 @@ let test_skill_catalog_view_caches_surfaces_by_snapshot_identity () =
   Sys.remove base_path;
   Unix.mkdir base_path 0o700;
   Fun.protect
-    ~finally:(fun () -> rm_rf_local base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let agents_dir = Filename.concat base_path ".agents" in
        let skills_dir = Filename.concat agents_dir "skills" in

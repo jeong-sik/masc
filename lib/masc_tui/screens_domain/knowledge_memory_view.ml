@@ -241,7 +241,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     Card.draw_left_rail ~tone grid ~x:content.x ~y:!y
                       ~h:rows_used ~theme;
                     let orig = cl.origin in
-                    let txt = cl.claim in
+                    let txt = H.sanitize_single_line cl.claim in
                     let tx = content.x + 2 in
                     let tw = Int.max 0 (content.w - 2) in
                     if rows_used >= 2 then begin

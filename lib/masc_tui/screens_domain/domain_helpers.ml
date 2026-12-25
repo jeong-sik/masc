@@ -77,7 +77,7 @@ let sanitize_single_line = Text_util.sanitize_single_line
 let put_clipped ~grid ~clip ~x ~y ~max_w ~style text =
   if max_w <= 0 || Rect.is_empty clip then 0
   else
-    let clean = sanitize_single_line text in
+    let clean = Text_util.sanitize_literal_line text in
     let fitted = Grapheme.truncate_to_width ~max_width:max_w clean in
     Cell_grid.put_text ~clip grid ~x ~y ~style fitted
 

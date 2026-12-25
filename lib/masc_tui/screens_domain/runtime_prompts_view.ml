@@ -158,7 +158,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                 | None -> Typography.whisper ~bg theme
               in
               let adv =
-                H.put_clipped ~grid ~clip:list_r ~x:list_r.x ~y ~max_w:14
+                H.put_clipped ~grid ~clip:list_r ~x:list_r.x ~y ~max_w:16
                   ~style:b_style (prefix ^ badge ^ " ")
               in
               let row_st =

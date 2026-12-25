@@ -2547,7 +2547,6 @@ type KeeperAsk implements Node {
   keeper: Keeper
   keeperName: String!
   askedAt: Float!
-  sourceTurnRef: KeeperAskSourceTurnRef
   context: String
   returnsTo: KeeperAskReturnsTo!
   taskId: String
@@ -2604,16 +2603,6 @@ enum KeeperAskReturnsTo {
   ELSEWHERE
 }
 
-enum KeeperAskScope {
-  KEEPER
-  FLEET
-}
-
-type KeeperAskSourceTurnRef {
-  traceId: String!
-  absoluteTurn: Int!
-}
-
 type KeeperAskToolCall {
   tool: String!
   at: Float!
@@ -2646,10 +2635,6 @@ type KeeperAskWithdrawn {
 }
 
 type KeeperAsksList {
-  scope: KeeperAskScope!
-  keeper: String
-  keeperCount: Int
-  openCount: Int!
   returned: Int!
   asks: [KeeperAsk!]!
 }
@@ -7890,7 +7875,6 @@ type SaveWikiPageValidationFailure {
 type ScheduleActor {
   actorId: String!
   kind: ScheduleActorKind!
-  displayName: String
 }
 
 enum ScheduleActorKind {
@@ -7907,17 +7891,6 @@ type ScheduleCancellation {
 type ScheduleDispatchReceipt {
   kind: ScheduleDispatchReceiptKind!
   rawKind: String
-  keeperName: String
-  installationId: String
-  instanceId: String
-  requestId: String
-  occurrenceId: String
-  stimulusId: String
-  occurrenceStatus: String
-  activationStatus: String
-  activationReason: String
-  activationDetail: String
-  reason: String
 }
 
 enum ScheduleDispatchReceiptKind {
@@ -7929,30 +7902,14 @@ enum ScheduleDispatchReceiptKind {
 }
 
 type ScheduleFsm {
-  state: ScheduleFsmState!
   activeCount: Int!
-  terminalCount: Int!
-  nextDueAt: String
-  nextDueAtUnix: Float
-}
-
-enum ScheduleFsmState {
-  RUNNING
-  DUE
-  SCHEDULED
-  IDLE
 }
 
 type ScheduleGithubChecksWatch {
-  repo: String!
-  sha: String!
   url: String!
 }
 
 type ScheduleGithubRunWatch {
-  repo: String!
-  runId: String!
-  runAttempt: Int
   url: String!
 }
 
@@ -7970,11 +7927,9 @@ enum ScheduleHoldStartWait {
 
 type ScheduleHoldTargetIntakeFenced {
   target: String!
-  fenceOwner: String!
 }
 
 type ScheduleHoldTargetNotStarted {
-  target: String!
   wait: ScheduleHoldStartWait!
 }
 
@@ -8013,7 +7968,6 @@ type ScheduleLaneActDefinition {
 
 type ScheduleOpaquePayloadDefinition {
   kind: String
-  payloadJson: String!
 }
 
 union SchedulePayloadDefinition = ScheduleKeeperWakeDefinition | ScheduleLaneActDefinition | ScheduleOpaquePayloadDefinition
@@ -8026,17 +7980,6 @@ enum SchedulePayloadSupport {
 
 type ScheduleQueueEvidence {
   status: ScheduleQueueStatus!
-  keeperName: String
-  resolvedOwner: String
-  transferTarget: String
-  terminalOutcome: String
-  terminalReason: String
-  transitionId: String
-  pendingCount: Int
-  matchedBucket: String
-  matchedArrivedAt: Float
-  matchedAgeSeconds: Float
-  reason: String
 }
 
 enum ScheduleQueueStatus {
@@ -8055,17 +7998,7 @@ enum ScheduleQueueStatus {
 
 type ScheduleReactionEvidence {
   status: ScheduleReactionStatus!
-  keeperName: String
-  stimulusId: String
-  stimulusSeen: Boolean
-  turnStartedSeen: Boolean
   turnFinishedDisposition: ScheduleTurnDisposition
-  eventQueueAckSeen: Boolean
-  eventQueueCancelledSeen: Boolean
-  matchedRecordCount: Int
-  quarantinedRecordCount: Int
-  stimulusRecordedAt: Float
-  stimulusRecordedAtIso: String
   turnStartedRecordedAt: Float
   turnStartedRecordedAtIso: String
   turnFinishedRecordedAt: Float
@@ -8074,8 +8007,6 @@ type ScheduleReactionEvidence {
   eventQueueAckRecordedAtIso: String
   eventQueueCancelledRecordedAt: Float
   eventQueueCancelledRecordedAtIso: String
-  latestRecordedAt: Float
-  latestRecordedAtIso: String
   reason: String
 }
 
@@ -8129,7 +8060,6 @@ type ScheduleRequest {
   createdAtIso: String
   editedAt: Float
   editedAtIso: String
-  cancelledAt: Float
   cancelledAtIso: String
   cancellation: ScheduleCancellation
   dueAt: Float!
@@ -8141,10 +8071,8 @@ type ScheduleRequest {
   recurrence: ScheduleRecurrence!
   recurrenceKind: String!
   recurrenceSummary: String!
-  payloadDigest: String!
   payloadKind: String
   payloadSupport: SchedulePayloadSupport!
-  payloadDispatchTool: String
   payloadTarget: String
   payloadKeeperName: String
   payloadSummary: String
@@ -8155,20 +8083,8 @@ type ScheduleRequest {
 }
 
 type ScheduleRunnerHold {
-  occurrenceId: String!
-  dueAt: Float!
-  dueAtIso: String!
   reason: ScheduleHoldReason!
-  observedAt: Float!
   observedAtIso: String!
-}
-
-enum ScheduleRunnerStatus {
-  NOT_STARTED
-  RUNNING
-  STALE
-  DEGRADED
-  OK
 }
 
 enum ScheduleSource {
@@ -8188,13 +8104,7 @@ enum ScheduleStatus {
 }
 
 type ScheduleStatusCounts {
-  scheduled: Int!
   due: Int!
-  running: Int!
-  succeeded: Int!
-  failed: Int!
-  cancelled: Int!
-  expired: Int!
 }
 
 enum ScheduleTurnDisposition {
@@ -8219,19 +8129,14 @@ type ScheduleWake {
   startedAtIso: String!
   finishedAt: Float
   finishedAtIso: String
-  payloadDigest: String!
   error: String
   dispatchReceipt: ScheduleDispatchReceipt
   keeperReactionEvidence: ScheduleReactionEvidence
 }
 
 type ScheduleWakeCounts {
-  retained: Int!
-  running: Int!
   succeeded: Int!
   failed: Int!
-  activeWithFailedNewestWake: Int!
-  retentionPerSchedule: Int!
 }
 
 enum ScheduleWakeSettlementKind {
@@ -8252,13 +8157,10 @@ enum ScheduleWakeStatus {
 }
 
 type ScheduledAutomationDetail {
-  generatedAt: String!
   scheduleId: String!
-  runnerStatus: ScheduleRunnerStatus!
   request: ScheduleRequest!
   wakes: [ScheduleWake!]!
   priorWakes: [ScheduleWake!]!
-  wakeCount: Int!
   wakeRetentionPerSchedule: Int!
 }
 
@@ -8267,22 +8169,17 @@ type ScheduledAutomationInvalidCursor {
 }
 
 type ScheduledAutomationInvalidId {
-  generatedAt: String!
   detail: String!
 }
 
 type ScheduledAutomationNotFound {
-  generatedAt: String!
   scheduleId: String!
 }
 
 type ScheduledAutomationPage {
-  generatedAt: String!
   payloadTargetSelector: String
   activeOnlySelector: Boolean!
-  runnerStatus: ScheduleRunnerStatus!
   requestCount: Int!
-  requestLimit: Int!
   keeperTargets: [String!]
   truncated: Boolean!
   pageCursor: String
@@ -8296,7 +8193,6 @@ type ScheduledAutomationPage {
 union ScheduledAutomationResult = ScheduledAutomationDetail | ScheduledAutomationInvalidCursor | ScheduledAutomationInvalidId | ScheduledAutomationNotFound | ScheduledAutomationPage | ScheduledAutomationUnavailable
 
 type ScheduledAutomationUnavailable {
-  generatedAt: String!
   detail: String!
 }
 

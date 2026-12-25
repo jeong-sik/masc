@@ -264,8 +264,7 @@ let test_turn_finished_closes_the_interval_the_start_opened () =
     check (option (float 0.)) (label ^ " keeps its recorded time")
       (Some (row |> member "recorded_at_unix" |> to_float)) recorded_at
   in
-  check_observed "stimulus" evidence.stimulus_seen evidence.stimulus_recorded_at
-    (List.nth rows 0);
+  check bool "stimulus was observed" true evidence.stimulus_seen;
   check_observed "turn start" evidence.turn_started_seen evidence.turn_started_recorded_at
     (List.nth rows 1);
   check_observed "turn finish" (Option.is_some evidence.turn_finished)

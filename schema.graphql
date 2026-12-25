@@ -6962,11 +6962,6 @@ type RuntimeConfigRaw {
   sourceText: String!
 }
 
-type RuntimeConsoleSinkMetrics {
-  queueDepth: Int
-  droppedTotal: Int
-}
-
 enum RuntimeCredentialState {
   CONFIGURED
   NOT_REQUIRED
@@ -6974,21 +6969,6 @@ enum RuntimeCredentialState {
   PERSON_SCOPED
   MISSING
   UNCONFIGURED
-}
-
-type RuntimeEventBusContract {
-  purpose: String!
-  capacity: Int
-  overflow: String!
-  depth: Int!
-  droppedTotal: Int
-  capacityTotal: Int
-}
-
-type RuntimeEventBusMetrics {
-  bus: String!
-  subscribers: Int!
-  contracts: [RuntimeEventBusContract!]!
 }
 
 type RuntimeExactLane {
@@ -7010,24 +6990,6 @@ type RuntimeFailedAttempt {
   notedAt: Float!
   failure: RuntimeAttemptFailure!
   recordedBy: String!
-}
-
-type RuntimeFdMetrics {
-  open: Int
-  limit: Int
-  activeOperations: [RuntimeFdOperationCount!]!
-  resourceErrors: [RuntimeFdResourceErrorCount!]!
-}
-
-type RuntimeFdOperationCount {
-  kind: String!
-  count: Int!
-}
-
-type RuntimeFdResourceErrorCount {
-  kind: String!
-  error: String!
-  count: Int!
 }
 
 type RuntimeKeeperAssignment {
@@ -7107,24 +7069,7 @@ enum RuntimeMetricsUnavailableCause {
 }
 
 type RuntimeObservablesSnapshot {
-  lastWriteUnixtime: Float
-  ageSeconds: Float
-  providerDiagnosticFailuresTotal: String
-  consoleSink: RuntimeConsoleSinkMetrics!
-  transitionAudit: RuntimeTransitionAuditMetrics!
-  fd: RuntimeFdMetrics!
   stores: [RuntimeStoreObservation!]!
-  eventBus: [RuntimeEventBusMetrics!]!
-  pool: RuntimePoolMetrics!
-}
-
-type RuntimePoolMetrics {
-  idle: Int
-  inflight: Int
-  reuseTotal: Int
-  evictTotal: Int
-  evictFailureTotal: Int
-  createTotal: Int
 }
 
 type RuntimeQuotaRest {
@@ -7271,10 +7216,6 @@ type RuntimeStoreUnavailable {
 enum RuntimeStoreUnavailableReason {
   NOT_A_DIRECTORY
   ROOT_READ_FAILED
-}
-
-type RuntimeTransitionAuditMetrics {
-  queueDepth: Int
 }
 
 union SandboxAgentSocket = SandboxSocketAbsent | SandboxSocketNonSocket | SandboxSocketPresent | SandboxSocketUnreadable

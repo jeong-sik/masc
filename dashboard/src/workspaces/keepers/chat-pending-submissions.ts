@@ -6,7 +6,10 @@
  * account or workspace change retires them.
  */
 
-import { isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { isEpochCurrent } from '../../core/auth'
+import type { ApiError } from '../../core/transport'
+import { holdUnsaved } from '../../core/unsaved'
+import { isRecord } from '../../lib/type-guards'
 import { hasSettledOperation, waitingWordsTurn } from './chat-blocks'
 import type { ChatRead, ChatReadRun } from './chat-reads'
 import { acceptedReplyState } from './chat-stream-notices'
@@ -20,13 +23,18 @@ interface PendingStreamSubmission {
   readonly assistant: ChatTranscriptEntry
   readonly state?: RecoveredChatOperationState
   readonly inFlight: boolean
+  /** Takes the message back to where it was written. */
+  readonly giveBack: (reason: string) => void
 }
 
 type SubmissionListener = (keeperName: string, reads: readonly ChatRead[]) => void
 
 const submissions = new Map<string, PendingStreamSubmission>()
 const listeners = new Set<SubmissionListener>()
-sessionEpoch.subscribe(() => submissions.clear())
+holdUnsaved({
+  isHeld: () => [...submissions.values()].some(({ state }) => state === undefined),
+  forget: () => submissions.clear(),
+})
 
 export function pendingSubmission(operationId: string): PendingStreamSubmission | undefined {
   return submissions.get(operationId)
@@ -121,16 +129,26 @@ export function projectConfirmedSubmission(
 }
 
 /**
+ * The server read this Keeper's requests and has none with this id. It names both in its answer. A 404 that does not
+ * is about something else, such as a Keeper that is not running, whose requests nobody read.
+ */
+function isNeverReceived({ body }: ApiError, keeperName: string, operationId: string): boolean {
+  const absent = isRecord(body) ? body.absent_operation : undefined
+  return isRecord(absent) && absent.keeper_name === keeperName && absent.operation_id === operationId
+}
+
+/**
  * Asks the journal, then the queue, what became of a request and records the
  * answer. `null` when the read is no longer current or another answer for the
- * same request came first.
+ * same request came first, and `never_received` when the server does not have
+ * it, which ends the request.
  */
 export async function confirmSubmission(
   operationId: string,
   candidate: PendingStreamSubmission,
   ownership: KeeperOwnership | undefined,
   { signal, isCurrent }: ChatReadRun,
-): Promise<{ readonly submission: PendingStreamSubmission; readonly terminal: boolean } | null> {
+): Promise<{ readonly submission: PendingStreamSubmission; readonly terminal: boolean } | 'never_received' | null> {
   const { keeperName } = candidate
   const superseded = () => !isCurrent() || submissions.get(operationId) !== candidate
   const recovered = await recoverCutReplyFromJournal(keeperName, operationId, {
@@ -139,6 +157,10 @@ export async function confirmSubmission(
   if (superseded()) return null
   if (!recovered.ok && (recovered.error.kind === 'epoch_stale' || recovered.error.kind === 'aborted')) {
     return null
+  }
+  if (!recovered.ok && isNeverReceived(recovered.error, keeperName, operationId)) {
+    dropSubmission(operationId)
+    return 'never_received'
   }
   const queue = recovered.ok ? null : await fetchQueuedChatOperations(keeperName, signal)
   if (superseded()) return null
@@ -165,7 +187,7 @@ export async function confirmSubmission(
     errorDetail: (recovered.ok ? recovered.value.failureDetail : null) ?? observation?.detail
       ?? (observation ? undefined : uncertain),
   }
-  const submission: PendingStreamSubmission = { keeperName, user, assistant, state, inFlight: false }
+  const submission: PendingStreamSubmission = { ...candidate, user, assistant, state, inFlight: false }
   submissions.set(operationId, submission)
   return { submission, terminal }
 }

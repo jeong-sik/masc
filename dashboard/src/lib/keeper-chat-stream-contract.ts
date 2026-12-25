@@ -86,7 +86,7 @@ export type KeeperChatStreamEvent =
   // The run that ends here did not fail; a cancelled one was cancelled while it
   // waited in the queue.
   | { readonly type: 'RUN_FINISHED'; readonly outcome: 'success' | 'cancelled' }
-  | { readonly type: 'RUN_ERROR'; readonly message: string }
+  | { readonly type: 'RUN_ERROR'; readonly message: string; readonly code?: string }
   // Text without a response is text that the server wrote itself.
   | { readonly type: 'TEXT_MESSAGE_CONTENT'; readonly delta: string; readonly response?: KeeperStreamResponse }
   | (KeeperStreamBlock & { readonly type: 'REASONING_MESSAGE_CONTENT'; readonly delta: string })

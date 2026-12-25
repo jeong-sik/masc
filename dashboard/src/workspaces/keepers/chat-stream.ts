@@ -2,11 +2,17 @@
 
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
+import { streamRefusal } from '../../core/transport'
 import { acquireViewStream } from '../../core/view-stream-slot'
 import type { AttachmentRef } from '../../api/attachments'
 import { isRecord } from '../../lib/type-guards'
 import { createChatStreamFrameDispatcher, type StreamKeeperChatCallbacks } from './chat-stream-frames'
-import { buildChatStreamHeaders, buildChatStreamRequestBody, type ChatSubmitMode } from './chat-submit'
+import {
+  buildChatStreamHeaders,
+  buildChatStreamRequestBody,
+  isRequestRefused,
+  type ChatSubmitMode,
+} from './chat-submit'
 
 /**
  * Mode-aware, epoch-fenced, 2+1 SSE slot-managed AG-UI chat client
@@ -66,10 +72,11 @@ export async function streamKeeperChat(params: {
           return { terminal: false, error: 'session_epoch_changed' }
         }
         if (!res.ok) {
-          const txt = await res.text().catch(() => `HTTP ${res.status}`)
-          const msg = txt.trim() || `HTTP ${res.status}`
-          params.callbacks.onError?.(msg)
-          return { terminal: true, error: msg }
+          const failure = await streamRefusal(res)
+          const { onRefused, onError } = params.callbacks
+          if (onRefused && !isRequestRefused(failure)) return { terminal: false, error: failure.message }
+          ;(onRefused ?? onError)?.(failure.message)
+          return { terminal: true, error: failure.message }
         }
         if (!isSseResponse(res)) {
           return { terminal: false, error: 'SSE 스트림을 받을 수 없습니다.' }

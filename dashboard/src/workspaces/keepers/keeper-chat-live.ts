@@ -90,6 +90,11 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
       await Promise.all(released.map(async ([id, candidate]) => {
         const confirmed = await confirmSubmission(id, candidate, ownership, run)
         if (confirmed === null) return
+        if (confirmed === 'never_received') {
+          edit(keeperName, (entries) => entries.filter((entry) => entry.operationId !== id))
+          candidate.giveBack('서버가 이 메시지를 받지 못했습니다. 다시 보내세요.')
+          return
+        }
         if (confirmed.terminal) reads.refresh('history', 'queue', 'waiting')
         edit(keeperName, (entries) => projectConfirmedSubmission(entries, id, confirmed.submission))
       }))

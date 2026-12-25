@@ -1,7 +1,7 @@
 /** A POST that the server answers with a stream of events. It is let go when whoever asked stops, or the session ends. */
 
 import { currentSessionEpoch, getActiveCsrfToken, isEpochCurrent, refreshSessionCsrf, resolveWorkspaceUrl, sessionEpoch } from '../../../core/auth'
-import { classifyHttpError, ssePostHeaders, type ApiError } from '../../../core/transport'
+import { ssePostHeaders, streamRefusal, type ApiError } from '../../../core/transport'
 import { isSseResponse, readSse } from '../../../lib/sse-reader'
 
 export type StreamEnd =
@@ -20,11 +20,6 @@ export interface StreamOptions {
 
 /** The server writes something every 30 seconds while a stream is open. Once three of those stay away, nobody is there. */
 const IDLE_MS = 90_000
-
-async function errorOf(response: Response): Promise<ApiError> {
-  const body: unknown = await response.json().catch(() => null)
-  return classifyHttpError(response.status, body)
-}
 
 const turnedDown = ({ message, code }: ApiError): StreamEnd => ({ kind: 'turned_down', message, code })
 
@@ -50,13 +45,13 @@ export async function postStream(path: string, body: unknown, { signal, fetchImp
     const token = getActiveCsrfToken()
     let response = await send()
     if (!response.ok) {
-      const error = await errorOf(response)
+      const error = await streamRefusal(response)
       // Another tab has signed in since, and this one still has the token from before. Nothing was begun with it.
       const fresh = error.kind === 'csrf_rejected' ? await refreshSessionCsrf(fetchImpl) : null
       if (stop.signal.aborted) return { kind: 'stopped' }
       if (fresh === null || fresh === token) return turnedDown(error)
       response = await send()
-      if (!response.ok) return turnedDown(await errorOf(response))
+      if (!response.ok) return turnedDown(await streamRefusal(response))
     }
     if (!isSseResponse(response)) return { kind: 'turned_down', message: '', code: null }
     await readSse(response.body, (name, data) => {

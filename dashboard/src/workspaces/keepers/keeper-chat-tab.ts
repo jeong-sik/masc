@@ -250,7 +250,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const btw = useBtwQuery(keeper, scope, operations)
   const send = useChatSend(keeper, {
     scope, messages, operations, streamHost, draft, draftScope, controlToken, btw, approvalsRef, composerRef,
-    forceBottom: scroll.forceBottom, report: setProblem, refresh: reads.refresh, onMutated,
+    forceBottom: scroll.forceBottom, refresh: reads.refresh, onMutated,
   })
 
   useEffect(() => {
@@ -491,7 +491,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
           inputRef=${composerRef}
           approvalsRef=${approvalsRef}
           onSubmit=${send.submit}
-          onProblem=${setProblem}
         />
       </div>
 

@@ -1,13 +1,29 @@
 import { signal, type Signal } from '@preact/signals-react'
 import { revokeComposerPreviews, type ComposerAttachmentItem } from '../../components/attachments/attachment-composer'
+import { createLocalPreviewUrl } from '../../components/attachments/validation'
 import type { AuthSession } from '../../core/auth'
 import { holdUnsaved } from '../../core/unsaved'
 import { canAccessKeeperChat, keeperOwnershipKey } from './keeper-access'
 import type { KeeperRosterItem } from './types'
 
+/** A message the server did not take, as it was written. */
+interface UnsentMessage {
+  readonly operationId: string
+  readonly text: string
+  readonly attachments: readonly ComposerAttachmentItem[]
+  /** Why it did not go out. */
+  readonly reason: string
+}
+
 export interface KeeperChatDraft {
   readonly text: Signal<string>
   readonly attachments: Signal<readonly ComposerAttachmentItem[]>
+  /** Why what is written has not gone out. */
+  readonly problem: Signal<string | null>
+  /** Messages that came back while another one was being written. */
+  readonly unsent: Signal<readonly UnsentMessage[]>
+  /** The message that came back to the box, as it was put there. */
+  returned: Omit<UnsentMessage, 'reason'> | null
   focusOnOpen: boolean
 }
 
@@ -19,8 +35,7 @@ export function keeperChatDraftScope(keeper: KeeperRosterItem | null, session: A
 const drafts = new Map<string, KeeperChatDraft>()
 
 holdUnsaved({
-  isHeld: () => [...drafts.values()].some(({ text, attachments }) =>
-    text.peek().trim() !== '' || attachments.peek().length > 0),
+  isHeld: () => [...drafts.values()].some((draft) => !isBoxEmpty(draft) || draft.unsent.peek().length > 0),
   forget: () => {
     for (const { attachments } of drafts.values()) revokeComposerPreviews(attachments.peek())
     drafts.clear()
@@ -35,7 +50,12 @@ export function keeperChatDraft(scope: string | null): KeeperChatDraft {
   const kept = scope === null ? undefined : drafts.get(scope)
   if (kept) return kept
   const draft: KeeperChatDraft = {
-    text: signal(''), attachments: signal<readonly ComposerAttachmentItem[]>([]), focusOnOpen: false,
+    text: signal(''),
+    attachments: signal<readonly ComposerAttachmentItem[]>([]),
+    problem: signal<string | null>(null),
+    unsent: signal<readonly UnsentMessage[]>([]),
+    returned: null,
+    focusOnOpen: false,
   }
   if (scope !== null) drafts.set(scope, draft)
   return draft
@@ -47,6 +67,44 @@ export function forgetKeeperChatDraft(scope: string | null): void {
   if (scope === null || !draft) return
   revokeComposerPreviews(draft.attachments.peek())
   drafts.delete(scope)
+}
+
+function isBoxEmpty({ text, attachments }: KeeperChatDraft): boolean {
+  return text.peek().trim() === '' && attachments.peek().length === 0
+}
+
+/**
+ * Takes a message that did not go out back to its box. It waits beside the box while something else is written there:
+ * text that changes under the hand that types it breaks the syllable being composed.
+ */
+export function returnMessage(draft: KeeperChatDraft, message: UnsentMessage): void {
+  if (isBoxEmpty(draft)) writeAgain(draft, message)
+  else draft.unsent.value = [...draft.unsent.peek(), message]
+}
+
+/** Puts the message in the box, in front of what is written there. */
+export function writeAgain(draft: KeeperChatDraft, message: UnsentMessage): void {
+  const isAlone = isBoxEmpty(draft)
+  const text = isAlone ? message.text : [message.text, draft.text.peek()].filter(Boolean).join('\n\n')
+  // The server refuses a message that has one file twice.
+  const inBox = new Set(draft.attachments.peek().map((item) => item.ref?.attachment_id))
+  const missing = message.attachments.filter((item) => item.ref === null || !inBox.has(item.ref.attachment_id))
+  // Its previews were let go when it went out.
+  const files = missing.map((item) => ({ ...item, previewUrl: createLocalPreviewUrl(item.file, item.mimeType) }))
+  const attachments = [...files, ...draft.attachments.peek()]
+  draft.unsent.value = draft.unsent.peek().filter((waiting) => waiting !== message)
+  draft.text.value = text
+  draft.attachments.value = attachments
+  draft.problem.value = message.reason
+  draft.returned = isAlone ? { operationId: message.operationId, text, attachments } : null
+}
+
+/**
+ * The request a message that came back went out as, while it is in the box unchanged. The server records a request
+ * once, so sending it again as the same request cannot post twice a message the server has after all.
+ */
+export function returnedOperationId({ returned, text, attachments }: KeeperChatDraft): string | null {
+  return returned?.text === text.peek() && returned.attachments === attachments.peek() ? returned.operationId : null
 }
 
 export function prepareWardrobeRequest(draft: KeeperChatDraft, request: string): void {

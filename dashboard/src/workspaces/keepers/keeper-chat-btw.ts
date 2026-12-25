@@ -52,6 +52,11 @@ export function useBtwQuery(keeper: KeeperRosterItem, scope: ChatScope, operatio
     const update = (change: (cur: BtwQueryState) => Partial<BtwQueryState>) => {
       if (isCurrent()) setState((cur) => ({ ...cur, ...change(cur) }))
     }
+    /** The question goes back to its input, to be asked again. */
+    const fail = (error: string | null) => {
+      update(() => ({ status: 'error', error }))
+      if (isCurrent()) setInput((written) => written || prompt)
+    }
     setOpen(true)
     setState({ status: 'streaming', prompt, reply: '', error: null })
     const operationId = `btw-${randomUuid()}`
@@ -66,35 +71,29 @@ export function useBtwQuery(keeper: KeeperRosterItem, scope: ChatScope, operatio
         onTurnStarted: () => update(() => ({ reply: '' })),
         onTextDelta: (delta) => update((cur) => ({ reply: cur.reply + delta })),
         onReplyDetails: (reply) => update((cur) => ({ reply: reply || cur.reply })),
-        onError: (error) => update(() => ({ status: 'error', error })),
+        onError: fail,
         onFinished: () => update((cur) => ({ status: cur.status === 'error' ? 'error' : 'done' })),
-        onCancelled: () => update(() => ({ status: 'error', error: acceptedReplyState('Cancelled').detail })),
+        onCancelled: () => fail(acceptedReplyState('Cancelled').detail),
       },
     })
     if (outcome.terminal || !isCurrent()) return
     if (outcome.error) {
       const { error } = outcome
-      if (error !== 'aborted' && error !== 'session_epoch_changed') {
-        update((cur) => (cur.status === 'error' ? {} : { status: 'error', error }))
-      }
+      if (error !== 'aborted' && error !== 'session_epoch_changed') fail(error)
       return
     }
     if (!canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())) {
-      update(() => ({ status: 'error', error: CUT_OFF }))
+      fail(CUT_OFF)
       return
     }
     const recovered = await recoverCutReplyFromJournal(keeper.name, operationId, { ownership: keeper.ownership })
     if (recovered.ok) {
       const { state: ended, text, failureDetail } = recovered.value
-      const succeeded = ended === 'Succeeded'
-      update((cur) => ({
-        status: succeeded ? 'done' : 'error',
-        reply: text || cur.reply,
-        error: succeeded ? null : failureDetail ?? acceptedReplyState(ended).detail ?? CUT_OFF,
-      }))
+      update((cur) => ({ reply: text || cur.reply }))
+      if (ended === 'Succeeded') update(() => ({ status: 'done' }))
+      else fail(failureDetail ?? acceptedReplyState(ended).detail ?? CUT_OFF)
     } else if (recovered.error.kind !== 'aborted' && recovered.error.kind !== 'epoch_stale') {
-      const { message } = recovered.error
-      update(() => ({ status: 'error', error: message }))
+      fail(recovered.error.message)
     }
   }
 

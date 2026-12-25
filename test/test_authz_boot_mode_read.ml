@@ -83,6 +83,7 @@ let install_record_file dirs =
 ;;
 
 let input dirs = Read.input ~base_path:dirs.base ~config_dir:(Some dirs.config)
+let messages dirs = Read.messages ~base_path:dirs.base ~config_dir:(Some dirs.config)
 
 let decision_label = function
   | Read.Boot_auto_bootstrap -> "boot auto bootstrap"
@@ -227,7 +228,18 @@ let test_restored_before_bootstrap () =
     Sys.remove (L.path_of_base_path ~base_path:dirs.base);
     check_decision "rewind without config" (Read.Stop (Read.Refuse (B.Rewound_before_bootstrap, []))) dirs;
     write_config dirs {|{}|};
-    check_decision "rewind with Multi_account" (Read.Stop (Read.Refuse (B.Rewound_before_bootstrap, []))) dirs)
+    check_decision "rewind with Multi_account" (Read.Stop (Read.Refuse (B.Rewound_before_bootstrap, []))) dirs;
+    (match Read.boot ~base_path:dirs.base ~config_dir:(Some dirs.config) with
+     | Ok (Read.Needs_auto_bootstrap _ | Read.Multi_account (_ : Read.multi_account)) ->
+       Alcotest.fail "a rewound base path booted"
+     | Error ((_ : string), rest) ->
+       Alcotest.(check bool)
+         "the refusal names the store file"
+         true
+         (List.exists (fun line -> String_util.contains_substring line dirs.store) rest));
+    (* The way out when no backup is left. *)
+    Sys.remove dirs.store;
+    check_decision "fresh once that file is gone" Read.Boot_auto_bootstrap dirs)
 ;;
 
 (* Simulate a historical Off mode event written by an older release. *)
@@ -304,7 +316,7 @@ let test_unreadable_config_dir () =
     let i = input dirs in
     match Read.decide i with
     | Read.Stop (Read.Refuse (B.External_store_unreadable _, []) as stop) ->
-      Alcotest.(check int) "one message" 0 (List.length (snd (Read.messages i stop)))
+      Alcotest.(check int) "one message" 0 (List.length (snd (messages dirs i stop)))
     | other -> Alcotest.failf "expected the store to be unreadable, got %s" (decision_label other))
 ;;
 
@@ -394,7 +406,7 @@ let test_log_of_another_bootstrap () =
      | Error (first, rest) ->
        Alcotest.(check (list string))
          "the entry of the boot stops with every line of the judgment"
-         (let expected_first, expected_rest = Read.messages i stop in
+         (let expected_first, expected_rest = messages dirs i stop in
           expected_first :: expected_rest)
          (first :: rest));
     match i.B.high_water with
@@ -406,7 +418,7 @@ let test_log_of_another_bootstrap () =
              "the external store does not match the authorization log: "
              ^ Authz_high_water.reason_to_string reason)
            (first :: rest))
-        (snd (Read.messages i stop))
+        (snd (messages dirs i stop))
     | B.Judged (Authz_high_water.Absent | Authz_high_water.Matches) | B.Store_unreadable _ ->
       Alcotest.fail "expected a mismatch")
 ;;

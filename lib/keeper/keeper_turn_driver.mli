@@ -416,27 +416,6 @@ module For_testing : sig
     Runtime_agent.run_result ->
     (Runtime_agent.run_result, Agent_core.Error.t) result
 
-  val official_client_observation :
-    keeper_name:string ->
-    ?turn_id:int ->
-    runtime_id:string ->
-    prompt_sent_at:float option ->
-    ?failed_execution:Runtime_observation.runtime_observation ->
-    execution_result:(Runtime_agent.run_result, Agent_core.Error.t) result ->
-    (Runtime_agent.run_result, Agent_core.Error.t) result ->
-    Runtime_observation.runtime_observation option
-  (** A successful execution retains its identity and attempts when the host
-      accepts or rejects it. A producer's completed execution evidence also
-      survives an error result. After prompt transmission, a failure without
-      that evidence remains an explicit gap. *)
-
-  val apply_official_client_accept :
-    runtime_id:string ->
-    accept:(Agent_core.Types.api_response -> bool) ->
-    terminal_effect_state:(unit -> Keeper_tools_agent_core.terminal_effect_state) ->
-    Runtime_agent.run_result ->
-    (Runtime_agent.run_result, Agent_core.Error.t) result
-
   val log_modality_reroute :
     keeper_name:string ->
     assignment_id:string ->

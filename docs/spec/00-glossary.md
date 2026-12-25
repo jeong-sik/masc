@@ -78,7 +78,7 @@ status: reference
 
 **Official Client Failure Observation (공식 클라이언트 전송 후 실패 관찰)**
 : 공식 클라이언트 Lane에서 관찰하는 runtime 관측값의 실패 쪽 규칙
-  (`Keeper_turn_driver.official_client_observation`). 성공 관측값은 그대로
+  (`Keeper_official_client_candidate.observation`). 성공 관측값은 그대로
   통과하고, 실패는 공식 클라이언트가 프롬프트 전송을 보고한 뒤에만 관찰값이
   된다. 전송 보고가 없는 실패는 이 관찰값으로 잡히지 않으므로, 실패 관찰값이
   없다는 것은 성공을 뜻하지 않는다. 실패 관찰값은 `runtime_id`를 보존하고,
@@ -86,7 +86,7 @@ status: reference
   `Boundary_redaction.runtime_model_label`(`runtime`)을 기록하며,
   `selected_model`은 `None`이다. 따라서 이 실패
   관찰값만으로 실제 모델을 식별할 수는 없다.
-  → [Keeper_turn_driver.official_client_observation](../../lib/keeper/keeper_turn_driver.mli) ·
+  → [Keeper_official_client_candidate](../../lib/keeper/keeper_official_client_candidate.mli) ·
   [Runtime_observation](../../lib/runtime/runtime_observation.ml)
 
 **MCP**

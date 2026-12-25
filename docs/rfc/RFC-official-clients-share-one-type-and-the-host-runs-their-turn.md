@@ -3,7 +3,7 @@ rfc: "official-clients-share-one-type-and-the-host-runs-their-turn"
 title: "공식 클라이언트는 type 하나로 부르고, 턴의 순서는 host 가 밟는다"
 status: Draft
 created: 2026-11-20
-updated: 2026-12-23
+updated: 2026-12-25
 author: claude
 supersedes: []
 superseded_by: null
@@ -74,6 +74,7 @@ host 의 모듈 주석은 어댑터가 도구 기록을 wire 로 옮기기만 �
 - 갈래마다 같은 일을 한다. 계정 판정, `run` 호출, `apply_official_client_accept`, `settle_accepted_official_client_results`, `observe_official_result`, `selected_runtime_result`, `Keeper_official_client_attempt.dispatch_evidence` 다.
 - 계정 판정은 둘로 갈린다. Codex·Claude Code 는 `authorize_account` 를, Antigravity·ACP 는 `authorize_host_account` 를 부른다.
 - Codex 갈래만 `successful_tool_completion` 을 읽고 빈 글 완료를 받아들인다.
+- 2026-12-25: 갈래마다 하던 일을 `Keeper_official_client_candidate` 가 한 번 한다. 받아들이기, 도구 결과 정산, 관찰 기록, 크기 거절 기록이 한 함수다. 클라이언트마다 남은 것은 계정 판정과 `run` 호출이다.
 
 ### 1.4 클라이언트 이름
 
@@ -151,7 +152,7 @@ host 의 모듈 주석은 어댑터가 도구 기록을 wire 로 옮기기만 �
 | S4b | Start·Resume prompt 와 context 종류를 host 로 옮긴다. continuation 과 tool surface 확인도 여기서 옮긴다. ACP 의 tool surface 지문은 hook 이 도구를 뺀 뒤의 준비 결과에서 나오므로, 준비와 떼어 옮길 수 없다 | 어댑터에 `start_prompt`·`resume_prompt`·`framed_prompt_for_turn`·`reconcile_context`·`reconcile_tool_surface`·`validate_continuation` 호출이 없다. 보낸 prompt 를 가짜 클라이언트가 받은 그대로 비교한다. 가짜 클라이언트로 continuation 불일치가 dispatch 전에 거절되는지 본다 |
 | S4c (끝) | 끝맺음(settle, recovery, release)을 같은 모듈로 옮겼다 | 어댑터에 `Session_store.settle` 계열 호출이 없다. 끝나는 방식마다 저장한 session 상태를 `test_official_client_claim` 이 본다 |
 | S4d | 어댑터가 주는 것을 D6 의 모양으로 묶는다. host stop 의 결과와 턴 끝 hook 도 host 가 부른다. 어댑터의 `run_without_lifecycle` 을 지운다 | 어댑터 파일에 `run_without_lifecycle` 이 없다 |
-| S5 | turn driver 갈래를 하나로 합친다 | `rg -n 'Keeper_(antigravity\|claude_code\|codex\|acp)_runtime\.run' lib` 이 비었다 |
+| S5 | `Keeper_official_client_candidate` 의 `run_codex`·`run_acp`·`run_claude_code` 를 하나로 합친다 | `rg -n 'Keeper_(antigravity\|claude_code\|codex\|acp)_runtime\.run' lib` 이 비었다 |
 | S6 | usage 변환을 wire 모듈 하나로 모은다. Fusion 과 어댑터의 사본을 지운다 | `fusion_official_client.ml` 에 `*_usage` 함수가 없다 |
 
 - S4a~S4c 동안 어댑터의 공개 `run` 모양은 그대로 둔다. 어댑터 시험이 `run` 을 부르므로 그 시험이 옮긴 순서를 확인한다.

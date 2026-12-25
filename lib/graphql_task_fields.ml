@@ -64,30 +64,6 @@ let lifecycle_as_todo = Schema.add_type task_lifecycle_typ task_todo_typ
 let lifecycle_as_cancelled =
   Schema.add_type task_lifecycle_typ task_cancelled_typ
 
-let task_contract_typ =
-  Schema.obj "TaskContract"
-    ~fields:
-      [ Schema.field "completionContract"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
-            c.completion_contract)
-      ; Schema.field "requiredEvidence"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Masc_domain.task_contract) -> c.required_evidence)
-      ; Schema.field "inspectGateEvidence"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
-            c.inspect_gate_evidence)
-      ; Schema.field "verifyGateEvidence"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Masc_domain.task_contract) ->
-            c.verify_gate_evidence)
-      ]
-
 type task_rejection_delivery =
   | Task_rejection_awaiting_delivery
   | Task_rejection_delivered

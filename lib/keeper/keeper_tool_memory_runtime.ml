@@ -402,9 +402,9 @@ let left_guidance =
 
 (* --- History search (checkpoint + current trace) --- *)
 type history_search =
-  { matches : string list
+  { matches : Keeper_memory_recall.said list
   ; conversation_unread : string option
-    (* Why nobody can say which rows of the history file belong to the running
+    (* Why nobody can say which rows of the history files belong to the running
        conversation. None of them was searched. *)
   ; saved_history_unread : Keeper_checkpoint_store.checkpoint_ref_load_error option
   ; unreadable_rows : int
@@ -451,6 +451,28 @@ let history_read_error_fields history =
     ]
 ;;
 
+(* What one side said that matches, each text once and in the order it was
+   read. *)
+type side =
+  { whole : Keeper_memory_recall.said list (* Holds the query in one piece. *)
+  ; apart : Keeper_memory_recall.said list (* Holds its words, but apart. *)
+  }
+
+let nothing_said = { whole = []; apart = [] }
+
+(* No answer shows more than [limit] texts, so no more of a kind are kept. *)
+let add_match ~query ~limit side (said : Keeper_memory_recall.said) =
+  let add_to kept =
+    let same (other : Keeper_memory_recall.said) = String.equal other.text said.text in
+    if List.length kept >= limit || List.exists same kept then kept else kept @ [ said ]
+  in
+  if String_util.contains_query_term_ci said.text query
+  then { side with whole = add_to side.whole }
+  else if String_util.contains_all_query_terms_ci said.text query
+  then { side with apart = add_to side.apart }
+  else side
+;;
+
 let search_history
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
@@ -464,128 +486,104 @@ let search_history
        message is looked at as it is read, until enough of them match. *)
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
     let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-    let whole_query content = String_util.contains_query_term_ci content query in
-    let fragments content =
-      (not (whole_query content))
-      && String_util.contains_all_query_terms_ci content query
+    let others = ref nothing_said in
+    let own = ref nothing_said in
+    let look_at (said : Keeper_memory_recall.said) =
+      let side = match said.author with
+        | Keeper_memory_recall.Other_side -> others
+        | Keeper_memory_recall.This_keeper -> own
+      in
+      side := add_match ~query ~limit !side said
     in
-    let exact_seen = ref StringSet.empty in
-    let fragment_seen = ref StringSet.empty in
-    let checkpoint_exact = ref [] in
-    let checkpoint_fragments = ref [] in
-    let look_at content =
-      if whole_query content && not (StringSet.mem content !exact_seen)
-      then (
-        exact_seen := StringSet.add content !exact_seen;
-        if List.length !checkpoint_exact < limit
-        then checkpoint_exact := !checkpoint_exact @ [ content ])
-      else if fragments content
-              && not (StringSet.mem content !fragment_seen)
-              && List.length !checkpoint_fragments < limit
-      then (
-        fragment_seen := StringSet.add content !fragment_seen;
-        checkpoint_fragments := !checkpoint_fragments @ [ content ])
+    (* What was said to this Keeper takes the places first, and its own words
+       get the ones left. Its newer replies would otherwise crowd out the words
+       they answer. *)
+    let others_fill_all () = List.length !others.whole >= limit in
+    let own_fill_the_rest () =
+      List.length !others.whole + List.length !others.apart + List.length !own.whole >= limit
     in
-    let enough () = List.length !checkpoint_exact >= limit in
-    List.iter look_at
+    let told text = look_at { Keeper_memory_recall.author = Other_side; text } in
+    List.iter told
       (Keeper_memory_recall.user_messages_newest_first (messages_of_context ctx_work));
     (* A turn that read only the end of its history has the rest on disk. The
        store gives it back newest first, the messages in hand among them. *)
     let saved_history_unread =
-      if ctx_work.first_message = 0 || enough ()
+      if ctx_work.first_message = 0 || others_fill_all ()
       then None
       else
         Keeper_checkpoint_store.find_last_agent_core_message
           ~session_dir:(Keeper_types_support.keeper_session_dir config trace_id)
           ~session_id:trace_id
           (fun message ->
-             List.iter look_at (Keeper_memory_recall.user_messages_newest_first [ message ]);
-             if enough () then Some () else None)
+             List.iter told (Keeper_memory_recall.user_messages_newest_first [ message ]);
+             if others_fill_all () then Some () else None)
         |> Result.fold ~ok:(fun (_ : unit option) -> None) ~error:Option.some
     in
-    (* A clear takes the messages above away and leaves the history file,
-       whose rows of the ended conversation are not this one's. *)
-    let traces, conversation_unread, in_conversation =
+    (* The messages above are what was said to this Keeper. The files also hold
+       what it said itself: its replies in the first, and what it wrote in turns
+       of its own in the second. A clear takes the messages above away and
+       leaves the files, whose rows of the ended conversation are not this
+       one's. *)
+    let conversation_unread, reads =
       match
         Keeper_session_record.conversation ~trace_id:meta.runtime.trace_id
           (Keeper_session_record.place ~base_path:config.base_path ~keeper_name:meta.name)
       with
+      | Error detail -> Some detail, []
       | Ok conversation ->
-        ( [ trace_id ]
-        , None
-        , fun turn -> Keeper_session_record.holds_row conversation ~turn ~chat_at:None )
-      | Error detail -> [], Some detail, Fun.const false
-    in
-    let rec read_traces remaining exact_seen fragment_seen exact_matches
-        fragment_matches unreadable_rows unavailable_traces = function
-      | [] ->
-        { matches = exact_matches @ List.take remaining fragment_matches
-        ; conversation_unread
-        ; saved_history_unread
-        ; unreadable_rows
-        ; unavailable_traces = List.rev unavailable_traces
-        }
-      | _ when remaining = 0 ->
-        { matches = exact_matches @ List.take remaining fragment_matches
-        ; conversation_unread
-        ; saved_history_unread
-        ; unreadable_rows
-        ; unavailable_traces = List.rev unavailable_traces
-        }
-      | trace_id :: rest ->
-        (* Selection belongs to this read until it succeeds. A failed scan
-           must not hide the same body in a later readable trace. Fragment
-           candidates stay side effects of the same scan so malformed rows
-           and unavailable traces are observed exactly once. *)
-        let local_exact_seen = ref exact_seen in
-        let local_fragment_seen = ref fragment_seen in
-        let local_fragments = ref fragment_matches in
-        let select content =
-          if whole_query content
-             && not (StringSet.mem content !local_exact_seen)
-          then (
-            local_exact_seen := StringSet.add content !local_exact_seen;
-            true)
-          else if fragments content
-                  && not (StringSet.mem content !local_fragment_seen)
-                  && List.length !local_fragments < limit
-          then (
-            local_fragment_seen := StringSet.add content !local_fragment_seen;
-            local_fragments := !local_fragments @ [ content ];
-            false)
-          else false
+        let read path ~enough =
+          if enough ()
+          then (Ok None, 0)
+          else
+            Keeper_memory_recall.find_last_said ~path
+              ~in_conversation:(fun turn ->
+                Keeper_session_record.holds_row conversation ~turn ~chat_at:None)
+              (fun said ->
+                 look_at said;
+                 if enough () then Some () else None)
         in
-        let result, unreadable =
-          Keeper_memory_recall.load_history_user_messages_result
-            ~path:(Keeper_types_support.keeper_history_path config trace_id)
-            ~limit:remaining ~in_conversation ~accept:select
+        let replies =
+          read (Keeper_types_support.keeper_history_path config trace_id)
+            ~enough:others_fill_all
         in
-        (match result with
-         | Ok selected ->
-           read_traces (remaining - List.length selected) !local_exact_seen
-             !local_fragment_seen (exact_matches @ selected) !local_fragments
-             (unreadable_rows + unreadable) unavailable_traces rest
-         | Error error ->
-           read_traces remaining exact_seen fragment_seen exact_matches fragment_matches
-             (unreadable_rows + unreadable) ((trace_id, error) :: unavailable_traces)
-             rest)
+        let own_turns =
+          read (Keeper_types_support.keeper_internal_history_path config trace_id)
+            ~enough:own_fill_the_rest
+        in
+        None, [ replies; own_turns ]
     in
-    let exact_matches = !checkpoint_exact in
-    read_traces (limit - List.length exact_matches) !exact_seen !fragment_seen
-      exact_matches !checkpoint_fragments 0 [] traces
+    { matches = List.take limit (!others.whole @ !others.apart @ !own.whole @ !own.apart)
+    ; conversation_unread
+    ; saved_history_unread
+    ; unreadable_rows =
+        List.fold_left (fun rows (_, unreadable) -> rows + unreadable) 0 reads
+    ; unavailable_traces =
+        List.filter_map
+          (fun (outcome, _) ->
+             match outcome with
+             | Ok _ -> None
+             | Error error -> Some (trace_id, error))
+          reads
+    }
+;;
+
+let said_fields (said : Keeper_memory_recall.said) =
+  [ "author", `String (Keeper_memory_recall.author_to_string said.author)
+  ; "text", `String said.text
+  ]
 ;;
 
 type all_search_match =
   | All_fact of fact_match
   | All_absorbed of Keeper_memory_left.absorbed
   | All_dropped of Keeper_memory_left.dropped
-  | All_history of string
+  | All_history of Keeper_memory_recall.said
 
 let all_search_match_text = function
   | All_fact match_ -> fact_match_lookup_text match_
   | All_absorbed match_ -> absorbed_claim match_
   | All_dropped match_ -> dropped_claim match_
-  | All_history message -> message
+  | All_history said -> said.text
 ;;
 
 let all_search_match_file_path = function
@@ -598,11 +596,9 @@ let emitted_all_match = function
   | All_fact matched -> emitted_fact matched
   | All_absorbed matched -> Keeper_memory_left.absorbed_to_json matched, None
   | All_dropped matched -> Keeper_memory_left.dropped_to_json matched, None
-  | All_history message ->
+  | All_history said ->
     `Assoc
-      [ "source", `String (memory_search_source_to_string History)
-      ; "text", `String message
-      ],
+      (("source", `String (memory_search_source_to_string History)) :: said_fields said),
     None
 ;;
 
@@ -940,7 +936,7 @@ let keeper_memory_search_with_outcome
              List.map (fun match_ -> All_fact match_) fact_matches
              @ List.map (fun match_ -> All_absorbed match_) absorbed
              @ List.map (fun match_ -> All_dropped match_) dropped
-             @ List.map (fun message -> All_history message) history.matches
+             @ List.map (fun said -> All_history said) history.matches
            in
            let selection =
              Query_match.search ~file_path_of:all_search_match_file_path
@@ -992,7 +988,7 @@ let keeper_memory_search_with_outcome
         let history = search_history ~config ~meta ~ctx_work ~query ~limit in
         let matches = history.matches in
         let no_match = matches = [] && not (history_has_read_errors history) in
-        let match_jsons = List.map (fun msg -> `String msg) matches in
+        let match_jsons = List.map (fun said -> `Assoc (said_fields said)) matches in
         Ok
           { output =
               [ "query", `String query

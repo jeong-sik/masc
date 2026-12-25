@@ -3673,9 +3673,14 @@ status: reference
 : Checkpoint의 `messages`. 그 trace에서 오간 message가 시간순으로 쌓인 목록이다.
   Keeper turn은 이 목록 끝에 message를 덧붙인다. 목록 안에는 어느 message가 어느
   Keeper turn의 것인지 표시가 없다.
-  `keeper_memory_search`가 여러 저장 위치의 사용자 본문을 합칠 때에는 추출한 본문
-  전체의 일치로 중복을 판정한다. 현재 Working Context, 그 앞의 저장된 History, 현재
-  trace의 저장된 메시지 순서로 검색하며, 각 위치에서는 최신 메시지부터 읽는다.
+  `keeper_memory_search`가 여러 저장 위치의 본문을 합칠 때에는 추출한 본문 전체의
+  일치로 중복을 판정한다. 현재 Working Context, 그 앞의 저장된 History, 현재 trace의
+  `history.jsonl`, `history.internal.jsonl` 순서로 검색하며, 각 위치에서는 최신
+  메시지부터 읽는다. 앞의 둘에서는 Keeper에게 온 말만 찾고, 두 파일에서는 Keeper
+  자신의 말도 찾는다. 결과마다 `author`로 Keeper 자신의 말(`this_keeper`)인지
+  Keeper에게 온 말(`other_side`)인지 적는다. 서버가 Keeper를 깨우며 보낸 메시지도
+  Keeper에게 온 말이다. 본문이 같아도 `author`가 다르면 둘 다 남긴다. 결과에는 Keeper에게
+  온 말을 먼저 싣고, 남은 자리에 Keeper 자신의 말을 싣는다.
   검색 결과 수는 검색어와 일치하고 중복되지 않는 본문에 적용한다. 그 전에 후보 메시지나
   원문 줄 수를 제한하지 않는다. 읽지 못한 파일·행은 `history_read_errors`로 알리며,
   불완전한 빈 검색 결과를 `no_match`로 표시하지 않는다.

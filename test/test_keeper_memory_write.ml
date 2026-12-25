@@ -164,9 +164,8 @@ let match_texts json =
   | `List matches ->
     List.map
       (function
-        | `String text when string_field "source" json = "history" -> text
         | `Assoc _ as match_json -> string_field "text" match_json
-        | _ -> Alcotest.fail "expected history string or durable match object")
+        | _ -> Alcotest.fail "expected a match object")
       matches
   | _ -> Alcotest.fail "expected matches array"
 ;;
@@ -2245,7 +2244,7 @@ let with_history_search ~checkpoint_texts ~current_texts check =
     in
     Alcotest.(check bool) "a clean search has no read-error warning"
       true (Yojson.Safe.Util.member "history_read_errors" result = `Null);
-    string_list_field "matches" result
+    match_texts result
   in
   check search
 ;;
@@ -2437,24 +2436,135 @@ let test_history_search_goes_on_before_the_messages_the_turn_read () =
   in
   Alcotest.(check (list string)) "the whole saved history is searched, newest first"
     [ "saved question 3"; "saved question 2"; "saved question 1" ]
-    (string_list_field "matches" (search ~limit:10 "saved question"));
+    (match_texts (search ~limit:10 "saved question"));
   Alcotest.(check (list string)) "up to the limit"
     [ "saved question 3"; "saved question 2" ]
-    (string_list_field "matches" (search ~limit:2 "saved question"));
+    (match_texts (search ~limit:2 "saved question"));
   Sys.remove (Masc.Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:trace_id);
   let unread = search ~limit:10 "question 1" in
   let open Yojson.Safe.Util in
   Alcotest.(check (list string)) "a message that could not be read is not found" []
-    (string_list_field "matches" unread);
+    (match_texts unread);
   Alcotest.(check bool) "the answer says what was not read" true
     (member "saved_history" (member "history_read_errors" unread) <> `Null);
   Alcotest.(check bool) "and does not say that nothing matches" true
     (member "no_match" unread = `Null)
 ;;
 
-(* A clear leaves the history file, and what a guest wrote before it is not
+(* What was said is in two files: the conversation in one, and what the Keeper
+   wrote in turns of its own in the other. *)
+let test_history_search_says_who_said_it () =
+  with_temp_dir
+  @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "history-authors" in
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  let turn absolute_turn = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+  let session =
+    Masc.Keeper_context_runtime.create_session ~session_id:trace_id
+      ~base_dir:(Masc.Keeper_types_support.session_base_dir_ config)
+  in
+  let persist absolute_turn source role text =
+    Masc.Keeper_context_runtime.persist_message ~keeper_name:meta.name
+      ~turn_ref:(turn absolute_turn) ~source session
+      (Agent_core.Types.make_message ~role [ Agent_core.Types.Text text ])
+  in
+  persist 1 Masc.Keeper_types_support.Direct_user Agent_core.Types.User "amber question";
+  persist 1 Masc.Keeper_types_support.Direct_assistant Agent_core.Types.Assistant "cedar answer";
+  Masc.Keeper_context_runtime.persist_tool_observation ~keeper_name:meta.name
+    ~turn_ref:(turn 2) session ~tool_name:"birch" ~outcome:Tool_result.Ok;
+  persist 2 Masc.Keeper_types_support.Internal_assistant Agent_core.Types.Assistant "maple note";
+  let said source query =
+    let answer =
+      Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+        ~args:(`Assoc [ "source", `String source; "query", `String query ])
+      |> Yojson.Safe.from_string
+    in
+    let open Yojson.Safe.Util in
+    Alcotest.(check bool) "every row was read" true
+      (member "history_read_errors" answer = `Null);
+    member "matches" answer
+    |> to_list
+    |> List.map (fun row -> string_field "author" row, string_field "text" row)
+  in
+  List.iter
+    (fun source ->
+       List.iter
+         (fun (query, expected) ->
+            Alcotest.(check (list (pair string string))) (source ^ ": " ^ query) expected
+              (said source query))
+         [ "amber", [ "other_side", "amber question" ]
+         ; "cedar", [ "this_keeper", "cedar answer" ]
+         ; "maple", [ "this_keeper", "maple note" ]
+         ; "birch", []
+         ])
+    [ "history"; "all" ]
+;;
+
+(* A Keeper may repeat a word many times after someone said it once. Its newer
+   replies do not take the place of the words they answer, nor does one that
+   says the same text. An answer cut at its limit is the start of the whole
+   one. *)
+let test_history_search_lists_the_other_side_first () =
+  with_temp_dir
+  @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "history-places" in
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  let session =
+    Masc.Keeper_context_runtime.create_session ~session_id:trace_id
+      ~base_dir:(Masc.Keeper_types_support.session_base_dir_ config)
+  in
+  let user = Masc.Keeper_types_support.Direct_user, Agent_core.Types.User in
+  let reply = Masc.Keeper_types_support.Direct_assistant, Agent_core.Types.Assistant in
+  let own_turn = Masc.Keeper_types_support.Internal_assistant, Agent_core.Types.Assistant in
+  List.iteri
+    (fun index ((source, role), text) ->
+       Masc.Keeper_context_runtime.persist_message ~keeper_name:meta.name
+         ~turn_ref:(Ids.Turn_ref.make ~trace_id ~absolute_turn:(index + 1))
+         ~source session
+         (Agent_core.Types.make_message ~role [ Agent_core.Types.Text text ]))
+    [ user, "amber database question"
+    ; user, "which database holds amber"
+    ; reply, "amber database reply"
+    ; reply, "amber database question"
+    ; own_turn, "amber database note"
+    ; own_turn, "a database note on amber"
+    ];
+  let search limit =
+    let answer =
+      Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+        ~args:
+          (`Assoc
+             [ "source", `String "history"
+             ; "query", `String "amber database"
+             ; "limit", `Int limit
+             ])
+      |> Yojson.Safe.from_string
+    in
+    Yojson.Safe.Util.(member "matches" answer |> to_list)
+    |> List.map (fun row -> string_field "author" row, string_field "text" row)
+  in
+  let whole_answer =
+    [ "other_side", "amber database question"
+    ; "other_side", "which database holds amber"
+    ; "this_keeper", "amber database question"
+    ; "this_keeper", "amber database reply"
+    ; "this_keeper", "amber database note"
+    ; "this_keeper", "a database note on amber"
+    ]
+  in
+  List.iteri
+    (fun index _ ->
+       let limit = index + 1 in
+       Alcotest.(check (list (pair string string))) (Printf.sprintf "limit %d" limit)
+         (List.take limit whole_answer) (search limit))
+    whole_answer
+;;
+
+(* A clear leaves the history files, and what a guest wrote before it is not
    the next conversation's to find. A record that does not read says nothing of
-   where that conversation starts, so no row of the file is given. *)
+   where that conversation starts, so no row of the files is given. *)
 let test_history_search_stays_in_the_running_conversation () =
   with_temp_dir
   @@ fun base_path ->
@@ -2471,6 +2581,11 @@ let test_history_search_stays_in_the_running_conversation () =
       ~turn_ref:(turn absolute_turn) ~source:Masc.Keeper_types_support.Direct_user session
       (Agent_core.Types.make_message ~role:Agent_core.Types.User [ Agent_core.Types.Text text ])
   in
+  let noted absolute_turn text =
+    Masc.Keeper_context_runtime.persist_message ~keeper_name:meta.name
+      ~turn_ref:(turn absolute_turn) ~source:Masc.Keeper_types_support.Internal_assistant session
+      (Agent_core.Types.make_message ~role:Agent_core.Types.Assistant [ Agent_core.Types.Text text ])
+  in
   let search source =
     Runtime.keeper_memory_search_json ~config ~meta
       ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
@@ -2481,13 +2596,16 @@ let test_history_search_stays_in_the_running_conversation () =
   let place = Masc.Keeper_session_record.place ~base_path ~keeper_name:meta.name in
   Masc_test_deps.start_session_record place;
   said 1 "harbour plan of a guest";
+  noted 1 "harbour note of the ended conversation";
   Masc_test_deps.clear_session_record place ~next_turn:(turn 2) ~chat_end:0;
   said 2 "harbour plan after the clear";
+  noted 3 "harbour note after the clear";
   List.iter
     (fun source ->
        let found = search source in
        Alcotest.(check (list string)) "only the running conversation is searched"
-         [ "harbour plan after the clear" ] (match_texts found);
+         [ "harbour plan after the clear"; "harbour note after the clear" ]
+         (match_texts found);
        Alcotest.(check bool) "and nothing is left unread" true
          (member "history_read_errors" found = `Null))
     [ "history"; "all" ];
@@ -2516,10 +2634,17 @@ let test_history_search_reports_read_errors ~malformed () =
       [ Agent_core.Types.Text "amber database" ] in
   let session = Masc.Keeper_context_runtime.create_session
       ~session_id:current_trace ~base_dir:(Masc.Keeper_types_support.session_base_dir_ config) in
-  Masc.Keeper_context_runtime.persist_message
-    ~keeper_name:meta.name
-    ~turn_ref:(Ids.Turn_ref.make ~trace_id:current_trace ~absolute_turn:1)
-    ~source:Masc.Keeper_types_support.Direct_user session amber;
+  let persist source message =
+    Masc.Keeper_context_runtime.persist_message
+      ~keeper_name:meta.name
+      ~turn_ref:(Ids.Turn_ref.make ~trace_id:current_trace ~absolute_turn:1)
+      ~source session message
+  in
+  persist Masc.Keeper_types_support.Direct_user amber;
+  (* The other History file stays readable, so its rows are found all the same. *)
+  persist Masc.Keeper_types_support.Internal_assistant
+    (Agent_core.Types.make_message ~role:Agent_core.Types.Assistant
+       [ Agent_core.Types.Text "cedar note" ]);
   let path = Masc.Keeper_types_support.keeper_history_path config current_trace in
   if malformed then
     Out_channel.with_open_gen [ Open_wronly; Open_append ] 0o600 path
@@ -2541,7 +2666,7 @@ let test_history_search_reports_read_errors ~malformed () =
                 |> Yojson.Safe.from_string in
             let open Yojson.Safe.Util in
             Alcotest.(check int) "readable matches survive an incomplete search"
-              (if query = "amber" then 1 else 0)
+              (if query = "absent-query" then 0 else 1)
               (member "match_count" result |> to_int);
             Alcotest.(check bool) "an incomplete empty search is not no_match"
               true (member "no_match" result = `Null);
@@ -2560,7 +2685,7 @@ let test_history_search_reports_read_errors ~malformed () =
                 Alcotest.(check string) "the failure has a bounded error class" "io_error"
                   (member "error_kind" error |> to_string)
               | _ -> Alcotest.fail "missing failed trace")
-         [ "absent-query"; "amber" ])
+         [ "absent-query"; "amber"; "cedar" ])
     [ "history"; "all" ]
 ;;
 
@@ -5412,6 +5537,10 @@ let () =
             test_history_search_order
         ; tool_case "history search goes on before the messages the turn read" `Quick
             test_history_search_goes_on_before_the_messages_the_turn_read
+        ; tool_case "history search says who said it" `Quick
+            test_history_search_says_who_said_it
+        ; tool_case "history search lists the other side first" `Quick
+            test_history_search_lists_the_other_side_first
         ; tool_case "history search stays in the running conversation" `Quick
             test_history_search_stays_in_the_running_conversation
         ; tool_case "history search reports malformed rows" `Quick

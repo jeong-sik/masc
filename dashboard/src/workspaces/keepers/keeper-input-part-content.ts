@@ -22,11 +22,18 @@ type CurrentMemory = {
   readonly version: string | null
 }
 
+const HISTORY_AUTHORS = {
+  other_side: 'Keeper에게 온 말',
+  this_keeper: 'Keeper가 한 말',
+} as const
+
+type HistoryAuthor = keyof typeof HISTORY_AUTHORS
+
 type MemoryMatch =
   | CurrentMemory
   | { readonly kind: 'source'; readonly text: string; readonly sha256: string }
   | { readonly kind: 'archived'; readonly text: string; readonly id: string; readonly label: string }
-  | { readonly kind: 'history'; readonly text: string }
+  | { readonly kind: 'history'; readonly text: string; readonly author: HistoryAuthor }
   | { readonly kind: 'unknown'; readonly text: string }
 
 const SEARCH_SCOPES = {
@@ -92,10 +99,15 @@ function capturedInstant(value: unknown): string | null {
     : null
 }
 
+function isHistoryAuthor(value: unknown): value is HistoryAuthor {
+  return typeof value === 'string' && Object.hasOwn(HISTORY_AUTHORS, value)
+}
+
 function readMemoryMatch(row: unknown, searchSource: string): MemoryMatch | null {
-  if (searchSource === 'history' && typeof row === 'string') return { kind: 'history', text: row }
   if (!isRecord(row) || typeof row.text !== 'string') return null
-  if (row.source === 'history') return { kind: 'history', text: row.text }
+  if (searchSource === 'history' || row.source === 'history') {
+    return isHistoryAuthor(row.author) ? { kind: 'history', text: row.text, author: row.author } : null
+  }
   if (row.store === 'source_bound_current_memory' && typeof row.source_sha256 === 'string' && row.source_sha256) {
     return { kind: 'source', text: row.text, sha256: row.source_sha256 }
   }
@@ -306,7 +318,7 @@ function MemorySearchMatch({ match, formation }: { readonly match: MemoryMatch; 
       `
     case 'history':
       return html`
-        <span className="kpt-input-memory-label">대화 기록</span>
+        <span className="kpt-input-memory-label">대화 기록 · ${HISTORY_AUTHORS[match.author]}</span>
         <p className="kpt-input-excerpt">${match.text}</p>
       `
     case 'unknown':

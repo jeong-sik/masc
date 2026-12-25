@@ -165,40 +165,57 @@ let user_messages_newest_first (msgs : Agent_core.Types.message list) : string l
   collect [] msgs
 ;;
 
-let load_history_user_messages_result ~path ~limit ~in_conversation ~accept =
+type author =
+  | Other_side
+  | This_keeper
+
+type said =
+  { author : author
+  ; text : string
+  }
+
+let author_to_string = function
+  | Other_side -> "other_side"
+  | This_keeper -> "this_keeper"
+;;
+
+(* What one history row says, and who said it. A prompt this server wrote for
+   a turn is passed over, and a tool observation has no role. *)
+let said_of_row json =
+  let message () = Keeper_context_core.message_of_json json in
+  let by author = Option.map (fun text -> { author; text }) in
+  let written_by_server =
+    Option.bind (Json_util.get_string json "source")
+      Keeper_types_support.history_source_of_string
+    |> Option.fold ~none:false ~some:Keeper_types_support.is_internal_history_source
+  in
+  match Json_util.get_string json "role" with
+  | Some "user" when not written_by_server -> user_message_text (message ()) |> by Other_side
+  | Some "assistant" ->
+    Agent_core.Types.visible_text_of_content (message ()).content
+    |> String_util.trim_nonempty
+    |> by This_keeper
+  | Some _ | None -> None
+;;
+
+let find_last_said ~path ~in_conversation find =
   let unreadable_rows = ref 0 in
-  let matches = ref [] in
-  let remaining = ref limit in
   let record_unreadable exn_class detail =
     incr unreadable_rows;
-    Log.Keeper.warn "load_history_user_messages: skipping line in %s: %s" path detail;
+    Log.Keeper.warn "find_last_said: skipping line in %s: %s" path detail;
     Otel_metric_store.inc_counter
       Keeper_metrics.(to_string MemoryRecallHistorySwallowedExceptions)
       ~labels:[ "exception_class", Keeper_memory_recall_exn_class.to_label exn_class ]
       ()
   in
-  let user_message = function
+  let said = function
     | Dated_jsonl.Malformed_json { detail; _ } ->
       record_unreadable Keeper_memory_recall_exn_class.Yojson_parse_error detail;
       None
     | Dated_jsonl.Parsed json
       when not (in_conversation (Keeper_context_core_history.row_turn_ref json)) -> None
     | Dated_jsonl.Parsed json ->
-      (try
-         let role = Json_util.get_string json "role" in
-         let internal =
-           match
-             Option.bind (Json_util.get_string json "source")
-               Keeper_types_support.history_source_of_string
-           with
-           | Some source -> Keeper_types_support.is_internal_history_source source
-           | None -> false
-         in
-         if role = Some "user" && not internal
-         then
-           Keeper_context_core.message_of_json json |> user_message_text
-         else None
-       with
+      (try said_of_row json with
        | Invalid_argument detail ->
          record_unreadable Keeper_memory_recall_exn_class.Type_error detail;
          None
@@ -207,41 +224,28 @@ let load_history_user_messages_result ~path ~limit ~in_conversation ~accept =
            (Printexc.to_string exn);
          None)
   in
-  let read_result =
-    if limit <= 0 then Ok None
-    else
-      try
-        let exists =
-          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            match Unix.lstat path with
-            | _ -> true
-            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false)
-        in
-        if not exists then Ok None
-        else
-          match
-            Dated_jsonl.find_latest_entry_in_file_result path (fun entry ->
-              match user_message entry with
-              | Some content when accept content ->
-                matches := content :: !matches;
-                decr remaining;
-                if !remaining = 0 then Some () else None
-              | Some _ | None -> None)
-          with
-          | Ok _ as result -> result
-          | Error error ->
-            Log.Keeper.warn "history search: %s" (Dated_jsonl.read_error_to_string error);
-            Error Keeper_memory_recall_exn_class.Io_error
-      with
-      | (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
-        Error (Keeper_memory_recall_exn_class.classify exn)
-  in
   let result =
-    match read_result with
-    | Ok _ -> Ok (List.rev !matches)
-    | Error exn_class ->
-      record_memory_recall_read_error ~site:"load_history_user_messages_result" path exn_class;
-      Error exn_class
+    try
+      let exists =
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          match Unix.lstat path with
+          | _ -> true
+          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false)
+      in
+      if not exists then Ok None
+      else
+        match
+          Dated_jsonl.find_latest_entry_in_file_result path (fun entry ->
+            Option.bind (said entry) find)
+        with
+        | Ok _ as result -> result
+        | Error error ->
+          Log.Keeper.warn "history search: %s" (Dated_jsonl.read_error_to_string error);
+          Error Keeper_memory_recall_exn_class.Io_error
+    with
+    | (Sys_error _ | Unix.Unix_error _ | End_of_file) as exn ->
+      Error (Keeper_memory_recall_exn_class.classify exn)
   in
+  Result.iter_error (record_memory_recall_read_error ~site:"find_last_said" path) result;
   result, !unreadable_rows
 ;;

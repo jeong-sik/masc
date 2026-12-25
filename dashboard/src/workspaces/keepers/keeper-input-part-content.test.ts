@@ -622,7 +622,7 @@ describe('captured memory input evidence', () => {
         store: 'source_bound_current_memory', text: '관측 파일의 표본 기록', source_sha256: 'source-hash',
         fact_version: factVersion,
       },
-      { source: 'history', text: '앞선 대화의 공차 문의' },
+      { source: 'history', author: 'other_side', text: '앞선 대화의 공차 문의' },
       { kind: 'unrecognized', payload: '여전히 확인 가능한 기록' },
     ])
     const view = render(html`<${KeeperInputPartContent} part=${capture.part} text=${capture.text} />`)
@@ -718,6 +718,24 @@ describe('captured memory input evidence', () => {
       expect(view.queryByText('전체 일치 결과에서의 위치')).toBeNull()
       expect(view.queryByText('검색 문구 전체 포함')).toBeNull()
     }
+  })
+
+  it('tells the words of the Keeper from the words said to it in a conversation search', () => {
+    const matches = [
+      { author: 'other_side', text: '공차를 얼마로 정했나요?' },
+      { author: 'this_keeper', text: '공차는 9121µs로 정했습니다.' },
+      { author: 'unrecognized', text: '누가 적었는지 모르는 공차' },
+    ]
+    const capture = capturedSearch(matches, undefined, matches, { result: { source: 'history' } })
+    const view = render(html`<${KeeperInputPartContent} ...${capture} capturedReply=${capturedReply}
+      memorySearchToolUseId=${searchToolUseId} />`)
+    const [asked, answered, unknown] = within(view.getByRole('list', { name: '기억 검색 반환 순서' })).getAllByRole('listitem')
+    expect(asked!.querySelector('p')?.textContent).toBe(matches[0]!.text)
+    expect(answered!.querySelector('p')?.textContent).toBe(matches[1]!.text)
+    const label = (row: HTMLElement) => row.querySelector('.kpt-input-memory-label')?.textContent
+    expect(label(asked!)).toBeTruthy()
+    expect(label(asked!)).not.toBe(label(answered!))
+    expect(within(unknown!).getByText(/unrecognized/)).toBeTruthy()
   })
 
   it('shows a captured query that returned no hits', () => {

@@ -515,10 +515,7 @@ let test_returned_histories mode ~append () =
         ~runtime_manifest_context:
           { manifest_keeper_name = keeper_name; manifest_trace_id = session_id
           ; manifest_keeper_turn_id = Some n }
-        ~acc ~degraded_retry_hint:None ~degraded_retry_deferred:None ~turn_result
-        ~receipt_agent_core_turn_count_ref:(ref None) ~receipt_stop_reason_ref:(ref None)
-        ~receipt_runtime_observation_ref:(ref None) ~receipt_lane_attempt_index_ref:(ref None)
-        ~runtime_lane_evidence:None ~receipt_response_text_present_ref:(ref (mode <> `Provider_error))
+        ~acc ~degraded_retry_hint:None ~turn_result ~run:Keeper_run_facts.none
         ~spend:[] ~settled_start:None () in
     let turn_result, result =
       Finish.with_run ~config ~keeper_name ~trace_id:session_id ~keeper_turn_id:n

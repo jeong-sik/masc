@@ -90,7 +90,7 @@ let finalize
     ~prompt_metrics
     ~ctx_composition
     ~usage
-    ~receipt_response_text_present_ref
+    ~run_facts
     ~history_assistant_source
     ~raw_response_text
     ~turn_outcome
@@ -145,7 +145,7 @@ let finalize
       ()
   in
   let open Result.Syntax in
-  receipt_response_text_present_ref := raw_response_text_present;
+  Keeper_run_facts.answer_finalized run_facts ~has_text:raw_response_text_present;
   (* The assistant's line is this turn's record of what it said; the durable
      consumer reads it back by [turn_ref], so nothing here keeps it. *)
   let (_ : unit option) =

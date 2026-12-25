@@ -94,14 +94,14 @@ let finalize
     ~runtime_manifest_context
     ~(acc : Keeper_run_tools_hook_accumulator.hook_accumulator)
     ~(degraded_retry_hint : Keeper_error_classify.degraded_retry option)
-    ~(degraded_retry_deferred : Keeper_error_classify.degraded_retry option)
     ~turn_result
-    ~receipt_agent_core_turn_count_ref
-    ~receipt_stop_reason_ref
-    ~receipt_runtime_observation_ref
-    ~receipt_lane_attempt_index_ref
-    ~(runtime_lane_evidence : Keeper_runtime_walk_evidence.t option)
-    ~receipt_response_text_present_ref
+    ~run:
+      { Keeper_run_facts.answer
+      ; runtime = runtime_observation
+      ; last_candidate
+      ; walk = runtime_lane_evidence
+      ; deferred = degraded_retry_deferred
+      }
     ~(spend : Keeper_turn_spend.attempt list)
     ~(settled_start : Keeper_unsettled_spend.settled_start option)
     () =
@@ -124,26 +124,23 @@ let finalize
   let terminal_reason : Keeper_terminal_reason.t =
     match turn_result with
     | Ok _ ->
-      (match !receipt_stop_reason_ref with
-       | Some sr -> Keeper_execution_receipt.terminal_reason_of_stop_reason sr
+      (match answer with
+       | Some { stop_reason; _ } ->
+         Keeper_execution_receipt.terminal_reason_of_stop_reason stop_reason
        | None -> Keeper_terminal_reason.Completed)
     | Error err -> Keeper_terminal_reason.Failed err
   in
   let terminal_reason_code = Keeper_terminal_reason.to_wire terminal_reason in
-  let runtime_observation : Runtime_observation.runtime_observation option =
-    !receipt_runtime_observation_ref
-  in
   (* Both attempt and error callbacks observe the candidate, including a
      missing catalog entry. A terminal error alone leaves the index absent.
      Even a lane with no winner retains its last attempted index.
      Successful fallback remains stricter:
      only a turn that settled successfully on a later candidate sets
      [runtime_fallback_applied]. *)
-  let lane_attempt_index = !receipt_lane_attempt_index_ref in
   let lane_attempt_count, lane_failover_applied =
     lane_attempt_facts
       ~turn_succeeded:(Result.is_ok turn_result)
-      ~last_attempt_index:lane_attempt_index
+      ~last_attempt_index:last_candidate
   in
   (* #20936: the before_turn_params hook retains the final assembled
      extra_system_context assembly in the accumulator each agent-core turn;
@@ -174,7 +171,8 @@ let finalize
     { Keeper_execution_receipt.keeper_name = meta.name
     ; trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id
     ; turn_count = Some manifest_keeper_turn_id
-    ; agent_core_turn_count = !receipt_agent_core_turn_count_ref
+    ; agent_core_turn_count =
+        Option.map (fun (answer : Keeper_run_facts.answer) -> answer.agent_core_turns) answer
     ; current_task_id =
         Option.map Keeper_id.Task_id.to_string acc.meta.current_task_id
     ; outcome =
@@ -183,7 +181,10 @@ let finalize
          | Error err ->
            Keeper_agent_error.receipt_outcome_kind_of_core_error err)
     ; terminal_reason
-    ; response_text_present = !receipt_response_text_present_ref
+    ; response_text_present =
+        Option.fold ~none:false
+          ~some:(fun (answer : Keeper_run_facts.answer) -> answer.has_text)
+          answer
     ; completion_contract_result
     ; actionable_signal = acc.receipt_actionable_signal
     ; tool_surface =
@@ -214,7 +215,8 @@ let finalize
          | None -> false)
     ; degraded_retry_applied
     ; degraded_retry_deferred
-    ; stop_reason = !receipt_stop_reason_ref
+    ; stop_reason =
+        Option.map (fun (answer : Keeper_run_facts.answer) -> answer.stop_reason) answer
     ; error_kind
     ; error_message
     ; started_at = receipt_started_at

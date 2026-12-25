@@ -237,7 +237,7 @@ val decode : string -> node_ref option
 | LaneAddonDeclarationDocument | 선언 파일 하나를 `sourcePath` 로 읽은 것이다. `installationId` 가 nullable 이라(`schema.graphql:4515`) id 없는 파일도 있다. id 가 있으면 `declaration` 간선을 단다 |
 | KeeperCheckpointSummary | 요약값 |
 | KeeperSandboxFound | Keeper 와 1:1. `Keeper` 의 하위 필드가 된다 |
-| PersonalKeeper | 사람이 만든 Keeper 의 Authz 소유 기록이다. `keeperId` 는 주인마다 매기는 Authz id 다(`personal_keepers_view.mli:5-12`, `authz_keeper_state.mli:61`). 새 `Keeper.keeperId`(meta Uid)와 뜻이 다르다. 그래서 `Keeper` 와 합치지 않고 `keeper` 간선을 단다. 간선의 열쇠가 `engineName` 인지는 층 5 가 확인한다 |
+| PersonalKeeper | 사람이 만든 Keeper 의 Authz 소유 기록이다. `keeperId` 는 주인마다 매기는 Authz id 다(`personal_keepers_view.mli:5-12`, `authz_keeper_state.mli:61`). `Keeper` 의 meta Uid 와 뜻이 다르다. 그래서 `Keeper` 와 합치지 않고 `keeper` 간선을 단다. 간선의 열쇠가 `engineName` 인지는 층 5 가 확인한다 |
 
 ### 3.5 Keeper
 
@@ -245,7 +245,6 @@ val decode : string -> node_ref option
 
 - **id 는 이름이다**(`Keeper:<name>`). 모든 행에 이름이 있고, 다른 필드가 이름으로 가리킨다. Uid 는 선언만 있는 Keeper 에 없다.
   - 약점이 있다. 지우고 같은 이름으로 다시 만들면 같은 id 라서, Relay store 가 새 Keeper 를 옛 레코드에 합친다. 합친 레코드는 다시 읽을 때 응답 값으로 덮인다. 지운 Keeper 는 `node(id:)` 가 `null` 이다.
-  - Uid 는 `keeperId: String` 필드다. 시작한 Keeper 에만 값이 있다. `McpClient.keeperId` 와 같은 값이라 화면이 두 레코드를 견줄 수 있다.
 - **관측은 셋이다.** 시작함, 선언만 있음, 읽지 못함을 union 으로 가른다.
 - **진행 중인 턴**은 `reads_keeper` 판정을 따로 받는다. 서버에서는 `Query.keeperTurns` 의 `KeeperTurnReady.turn` 과 `.waiting` 이다. `active_turn`, `waiting_summary` 는 Dashboard 와 TUI 가 목록 행에 붙여 부르는 이름이다.
   - 판정이 거절하면 `null` 이 아니라 읽기 실패 union 멤버로 답한다. `null` 은 「진행 중인 턴이 없다」는 뜻이라서, 가려진 것과 섞으면 안 된다.
@@ -273,7 +272,6 @@ val decode : string -> node_ref option
 type Keeper implements Node {
   id: ID!
   name: String!
-  keeperId: String
   observation: KeeperRosterRow!
   activeTurn: KeeperTurnEntry    # 진행 중인 턴. reads_keeper 를 따로 받는다
 }

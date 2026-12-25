@@ -281,44 +281,88 @@ let to_json = function
        @ name_field name)
 ;;
 
-let post_attachment_lines meta =
-  let render_entry = function
+let of_post_meta meta =
+  let entry = function
     | `Assoc fields ->
       let field name = List.assoc_opt name fields in
       let name =
         match field "name" with
-        | Some (`String name) when valid_name name ->
-          " " ^ Yojson.Safe.to_string (`String name)
-        | Some _ | None -> ""
+        | Some (`String name) when valid_name name -> Some name
+        | Some _ | None -> None
       in
-      (match decode_kind (field "kind") with
-       | None -> None
-       | Some kind ->
-         match field "url", field "artifact" with
-         | Some (`String url), None when valid_https_url url ->
-           Some (Printf.sprintf "- %s%s · url=%s" (kind_to_string kind) name url)
-         | None, Some artifact ->
-           (match kind with
-            | Youtube -> None
-            | Image | Video | External_link | File | Audio | Score | Midi ->
-              match Tool_output.normalized_artifact_ref_of_json artifact with
-              | Tool_output.Decoded_normalized_artifact_ref reference ->
-                Some
-                  (Printf.sprintf
-                     "- %s%s · sha256=%s (%d bytes)"
-                     (kind_to_string kind)
-                     name
-                     reference.sha256
-                     reference.bytes)
-              | Tool_output.Not_normalized_artifact_ref
-              | Tool_output.Invalid_normalized_artifact_ref _ -> None)
-         | Some _, None | Some _, Some _ | None, None -> None)
+      (match decode_kind (field "kind"), field "url", field "artifact" with
+       | Some kind, Some (`String url), None when valid_https_url url ->
+         Some (Url { kind; url; name })
+       | Some kind, None, Some artifact ->
+         (match kind with
+          | Youtube -> None
+          | Image | Video | External_link | File | Audio | Score | Midi ->
+            (match Tool_output.normalized_artifact_ref_of_json artifact with
+             | Tool_output.Decoded_normalized_artifact_ref reference ->
+               Some (Artifact { kind; reference; name })
+             | Tool_output.Not_normalized_artifact_ref
+             | Tool_output.Invalid_normalized_artifact_ref _ -> None))
+       | Some _, Some _, _ | Some _, None, None | None, _, _ -> None)
     | _ -> None
   in
   match meta with
   | Some (`Assoc fields) ->
     (match List.assoc_opt "attachments" fields with
-     | Some (`List entries) -> List.filter_map render_entry entries
+     | Some (`List entries) -> List.filter_map entry entries
      | Some _ | None -> [])
   | Some _ | None -> []
+;;
+
+let post_attachment_lines meta =
+  let line kind name source =
+    let name =
+      match name with
+      | Some name -> " " ^ Yojson.Safe.to_string (`String name)
+      | None -> ""
+    in
+    Printf.sprintf "- %s%s · %s" (kind_to_string kind) name source
+  in
+  List.map
+    (function
+      | Url { kind; url; name } -> line kind name ("url=" ^ url)
+      | Artifact { kind; reference; name } ->
+        line kind name
+          (Printf.sprintf "sha256=%s (%d bytes)" reference.sha256 reference.bytes))
+    (of_post_meta meta)
+;;
+
+let promote_uploads ~base_path ids =
+  let open Result.Syntax in
+  let store = Attachment_store.create ~base_path in
+  let promote id =
+    let failed what error =
+      Error
+        (Printf.sprintf "failed to %s attachment_id %S: %s" what id
+           (Attachment_store.get_error_to_string error))
+    in
+    let* _sha =
+      Attachment_store.parse_id id
+      |> Result.map_error (fun detail ->
+           Printf.sprintf "invalid attachment_id %S: %s" id detail)
+    in
+    match Attachment_store.get_meta store ~id with
+    | Error error -> failed "verify" error
+    | Ok None -> Error (Printf.sprintf "attachment_id %S not found in attachment store" id)
+    | Ok (Some _) ->
+      (match Attachment_store.promote_to_durable store ~id with
+       | Ok (Some _) -> Ok ()
+       | Ok None -> Error (Printf.sprintf "attachment_id %S not found" id)
+       | Error error -> failed "promote" error)
+  in
+  let rec loop kept = function
+    | [] -> Ok (List.rev kept)
+    | raw :: rest ->
+      let id = String.trim raw in
+      if List.exists (String.equal id) kept
+      then loop kept rest
+      else
+        let* () = promote id in
+        loop (id :: kept) rest
+  in
+  loop [] ids
 ;;

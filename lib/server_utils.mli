@@ -1,10 +1,8 @@
-(** Server_utils — shared HTTP query-param parsing, list slicing,
-    timestamp rendering, and board-actor identity resolution.
+(** Server_utils — shared HTTP query-param parsing and board-actor identity
+    resolution.
 
     Open'd by every HTTP-route module that needs query-param
-    extraction or actor-identity rendering.  Helpers are organised
-    by domain (HTTP query / list ops / time / board actor /
-    pagination clamps). *)
+    extraction or actor-identity rendering. *)
 
 (** {1 HTTP query-param helpers} *)
 
@@ -48,28 +46,6 @@ val evict_oldest_if_full :
     or more, otherwise a no-op. Call before inserting a new key to keep a cache
     keyed partly by client input bounded over process lifetime. *)
 
-val take : int -> 'a list -> 'a list
-(** [take n xs] is [List.take n xs] re-exported so callers using
-    [open Server_utils] do not need to also open Stdlib's [List]
-    aliases. *)
-
-val drop : int -> 'a list -> 'a list
-(** [drop n xs] is [List.drop n xs], symmetric with {!take}. *)
-
-(** {1 Board page size} *)
-
-val board_fetch_limit :
-  exclude_system:bool ->
-  exclude_automation:bool ->
-  limit:int ->
-  offset:int ->
-  int
-(** [board_fetch_limit ~exclude_system ~exclude_automation ~limit
-    ~offset] computes the underlying fetch size.  Without any
-    filter, returns [limit + offset].  With either filter active,
-    returns at least 5200 so downstream filtering has enough rows to
-    slice. *)
-
 (** {1 Board actor identity}
 
     Resolves a raw author/voter string into a structured identity
@@ -94,7 +70,7 @@ val board_actor_entity : string -> Activity_graph.entity_ref
 val board_reactions_batch :
   reader:Masc_board_handlers.Board_access.reader ->
   targets:(Board.reaction_target_type * string) list ->
-  voter:string option ->
+  voter:string ->
   ((Board.reaction_target_type * string) * Board.reaction_summary list) list option
 (** One store scan. An unavailable source/parent observation is not an empty
     summary. An empty requested target set requires no source observation. *)
@@ -108,13 +84,13 @@ val board_reactions_lookup :
 
 val board_current_vote_lookup :
   reader:Masc_board_handlers.Board_access.reader ->
-  voter:string option ->
+  voter:string ->
   targets:(Board.reaction_target_type * string) list ->
   Board.reaction_target_type * string ->
   Board.vote_direction option option
 (** The voter's vote on each target, from one reading of the Board made when
-    [targets] is given. [None] where the vote is not known: there is no voter,
-    the target was not in [targets], or the Board could not be read. *)
+    [targets] is given. [None] where the vote is not known: the target was not
+    in [targets], or the Board could not be read. *)
 
 (** {1 Path-param extraction} *)
 

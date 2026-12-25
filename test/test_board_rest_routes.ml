@@ -1239,52 +1239,6 @@ let test_board_http_typed_attachments () =
   check bool "HTTP duplicate meta did not create a post" true
     (Option.is_none (board_post_by_title "HTTP duplicate meta"))
 
-let test_worker_can_vote_as_credential_owner () =
-  with_authenticated_activity_router
-    ~prefix:"board-reaction-auth-vote-"
-  @@ fun ~fx ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_post:_ ~worker ~worker_actor ->
-  with_board_store ~base_path @@ fun () ->
-  let post =
-    match
-      Masc.Board_dispatch.create_post ~author:worker_actor ~content:"reaction target"
-        ~post_kind:Masc.Board.Human_post ()
-    with
-    | Ok post -> post
-    | Error error -> fail (Masc.Board.Post_publication_failure.to_string error)
-  in
-  let post_id = Masc.Board.Post_id.to_string post.id in
-  let body =
-    Yojson.Safe.to_string
-      (`Assoc
-         [ "target_type", `String "post"
-         ; "target_id", `String post_id
-         ; "emoji", `String "🚀"
-         ])
-  in
-  let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
-  let player_status, _ =
-    dispatch_json ~meth:"POST" ~router ~headers:player ~path:"/api/v1/board/reactions"
-      ~extra_headers:[] ~body ()
-  in
-  check int "Player lacks CanVote on reactions" 403 player_status;
-  let status, response =
-    dispatch_json ~meth:"POST" ~router ~headers:worker ~path:"/api/v1/board/reactions"
-      ~extra_headers:[] ~body ()
-  in
-  check int "Worker PAT can react as credential owner" 200 status;
-  let open Yojson.Safe.Util in
-  check string "reaction attributed to authenticated Worker" worker_actor
-    (response |> member "user_id" |> to_string);
-  check bool "reaction toggle active" true
-    (response |> member "reacted" |> to_bool);
-  let summary = response |> member "summary" |> to_list in
-  check bool "reaction recorded in summary for authenticated Worker" true
-    (List.exists
-       (fun row ->
-          String.equal (row |> member "emoji" |> to_string) "🚀"
-          && (row |> member "reacted" |> to_bool))
-       summary)
-
 let test_a_submitted_keeper_message_records_its_submitter () =
   init_runtime_default_for_tests ();
   with_authenticated_activity_router
@@ -1458,10 +1412,6 @@ let () =
             test_board_http_typed_attachments
         ; test_case "a submitted Keeper message records its submitter" `Quick
             test_a_submitted_keeper_message_records_its_submitter
-        ; test_case
-            "worker can vote as credential owner"
-            `Quick
-            test_worker_can_vote_as_credential_owner
         ; test_case
             "dashboard task delete rejects invalid task_id without writing receipt"
             `Quick

@@ -1,17 +1,15 @@
+open Result.Syntax
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
-module Comment_id_map = Map.Make (String)
-module Comment_id_set = Set.Make (String)
+module Relay = Graphql_relay_connection
+module Id_map = Map.Make (String)
 
 type authorized = {
   base_path : string;
   reader : Masc_board_handlers.Board_access.reader;
-  actor : string option;
+  actor : string;
+  charge : int -> (unit, Gql_field_error.t) result;
 }
-
-type succession_chain_scope =
-  | Chain_scope_full
-  | Chain_scope_bounded
 
 type attachment_media_kind =
   | Media_image
@@ -27,61 +25,69 @@ let attachment_media_kind_of (kind : Attachment_store.media_kind) :
   | Attachment_store.Video -> Media_video
   | Attachment_store.Document -> Media_document
 
-type post_row = {
+type current_vote =
+  | Voted_up
+  | Voted_down
+  | Not_voted
+
+(* What readers did with a post or a comment: the fields of [BoardEntry]. The
+   lazy parts are shared by the rows read together, so a query that selects
+   none of them does not wait for the Board's write lock. *)
+type entry = {
+  en_votes : int;
+  en_current_vote : current_vote option Lazy.t;
+      (** [None] when the votes cannot be read. *)
+  en_reactions : Board.reaction_summary list option Lazy.t;
+      (** [None] when the reactions cannot be read. *)
+}
+
+(* What rows say about the reader, each read once for all of [targets]. *)
+type marks = {
+  mk_votes :
+    (Board.reaction_target_type * string ->
+     Board.vote_direction option option)
+    Lazy.t;
+  mk_reactions :
+    (Board.reaction_target_type * string ->
+     Board.reaction_summary list option)
+    Lazy.t;
+}
+
+type attachment =
+  | Attached of Attachment_store.meta
+  | Not_read of { attachment_id : string; detail : string }
+
+(* The comments of one post, oldest first, and who reads them. The rows of the
+   post and of its comments share it, so one answer reads the comments, and the
+   reader's marks on them, once. *)
+type thread = {
+  th_auth : authorized;
+  th_post : (post_row option, Gql_field_error.t) result Lazy.t;
+  th_comments : (Board.comment list, Gql_field_error.t) result Lazy.t;
+  th_by_id : (Board.comment Id_map.t, Gql_field_error.t) result Lazy.t;
+  th_marks : (marks, Gql_field_error.t) result Lazy.t;
+}
+
+and post_row = {
   pr_post : Board.post;
   pr_author_karma : int Lazy.t;
-  pr_current_vote : Board.vote_direction option Lazy.t;
-  pr_reactions : Board.reaction_summary list Lazy.t;
-  pr_attachments : Attachment_store.meta list Lazy.t;
-      (** Lazy like [pr_chain], and shared by the rows of one page: a query that
-          selects none of them does not wait for the Board's write lock. *)
-  pr_chain : (string * int) option Lazy.t;
-      (** The name of the post's succession chain and its depth in it, from
-          [read_succession_chains] for the reader. [None] when the post is in
-          no chain. The chains are read only when a chain field is
-          selected. *)
+  pr_entry : entry;
+  pr_attachments : attachment list Lazy.t;
+  pr_predecessors : post_row list Lazy.t;
+  pr_thread : thread;
 }
 
 type comment_row = {
   cr_comment : Board.comment;
-  cr_current_vote : Board.vote_direction option Lazy.t;
-  cr_reactions : Board.reaction_summary list Lazy.t;
-  cr_attachments : Attachment_store.meta list Lazy.t;
-}
-
-type comment_context_row = {
-  ccr_thread_offset : int;
-  ccr_comment : comment_row;
-}
-
-type post_found = {
-  pf_post : post_row;
-  pf_comments : comment_row list;
-  pf_comment_page : Board.Comment_page.Position.t;
-  pf_comment_context : comment_context_row list;
-  pf_comment_revision : string;
-  pf_comment_intake : Board.comment_intake;
+  cr_entry : entry;
+  cr_attachments : attachment list Lazy.t;
+  cr_thread : thread;
 }
 
 type posts_page = {
-  pp_generated_at : string;
-  pp_posts : post_row list;
-  pp_limit : int;
-  pp_offset : int;
-  pp_has_more : bool;
-  pp_total : int option;
-  pp_sort_by : Board_dispatch.sort_order;
-  pp_signal_only : bool;
-  pp_filtered_out_count : int;
-  pp_signal_scan_truncated : bool;
-  pp_succession_chain_scope : succession_chain_scope Lazy.t;
-}
-
-type signal_page = {
-  sp_paged : Board.post list;
-  sp_filtered_out_count : int;
-  sp_has_more : bool;
-  sp_signal_scan_truncated : bool;
+  pp_edges : post_row Relay.edge list;
+  pp_page_info : Relay.page_info;
+  pp_unreadable : Board_dispatch.page_source list;
 }
 
 type attachment_reader = {
@@ -95,234 +101,29 @@ type 'ctx bundle = {
   comment_typ : ('ctx, comment_row option) Schema.typ;
   sub_board_typ : ('ctx, Board.sub_board option) Schema.typ;
   attachment_typ : ('ctx, Attachment_store.meta option) Schema.typ;
+  entry_typ : ('ctx, [ `BoardEntry ]) Schema.abstract_typ;
+  post_as_entry : post_row -> ('ctx, [ `BoardEntry ]) Schema.abstract_value;
+  comment_as_entry :
+    comment_row -> ('ctx, [ `BoardEntry ]) Schema.abstract_value;
 }
 
-type hearth_filter_resolution =
-  | Filter_none
-  | Filter_hearth of string
-  | Filter_empty_sub_board
+(* The most posts, or comments, one answer holds. A reader that asks again for
+   every row it has on the screen asks for up to this many at once. *)
+let max_page_rows = 1000
 
-let signal_scan_cap = 2000
-let chain_scan_cap = 2000
+(* The answer does not say why: the reason can name a path of this machine. *)
+let attachment_unreadable = "attachment unreadable"
 
-let trim_non_blank = function
-  | None -> None
-  | Some raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then None else Some trimmed
-
-let unwrap_current_vote = function
-  | None -> None
-  | Some dir_opt -> dir_opt
-
-let resolve_attachments ~base_path (attachment_ids : string list) :
-    Attachment_store.meta list =
-  match attachment_ids with
-  | [] -> []
-  | ids ->
-      let store = Attachment_store.create ~base_path in
-      List.filter_map
-        (fun id ->
-          match Attachment_store.get_meta store ~id with
-          | Ok (Some meta) -> Some meta
-          | Ok None | Error _ -> None)
-        ids
-
-let scan_signal_page ~exclude_automation ~offset ~limit fetch : signal_page =
-  let offset = max 0 offset in
-  let limit = max 1 limit in
-  let needed = offset + limit + 1 in
-  let effective_cap = max (max 1 signal_scan_cap) needed in
-  let rec loop scan_limit =
-    let raw = fetch scan_limit in
-    let raw_len = List.length raw in
-    let kept = List.filter (Board.is_signal_post ~exclude_automation) raw in
-    let kept_len = List.length kept in
-    let exhausted = raw_len < scan_limit in
-    if kept_len >= needed || exhausted || scan_limit >= effective_cap then
-      let sp_signal_scan_truncated =
-        (not exhausted) && kept_len < needed && scan_limit >= effective_cap
-      in
-      {
-        sp_paged = kept |> Server_utils.drop offset |> Server_utils.take limit;
-        sp_filtered_out_count = max 0 (raw_len - kept_len);
-        sp_has_more = kept_len > offset + limit;
-        sp_signal_scan_truncated;
-      }
-    else
-      let next_limit =
-        if scan_limit > effective_cap / 2 then effective_cap else scan_limit * 2
-      in
-      loop next_limit
-  in
-  let initial_limit =
-    let doubled =
-      if needed > effective_cap / 2 then effective_cap else needed * 2
-    in
-    min effective_cap (max 1 doubled)
-  in
-  loop initial_limit
-
-(* A post is closed with one successor, and a post can succeed several. All of
-   them are one chain, down to the successor nobody closed. The chain is named
-   after the post reached from there by going back to the oldest direct
-   predecessor each time, which need not be the oldest post of the chain. A
-   post's depth is the length of the longest line of closed posts behind it, so
-   the open end is the deepest. Posts that succeed each other in a ring have no
-   such end; each of them names its own chain. *)
-let compute_succession_chains (posts : Board.post list) :
-    (string, string * int) Hashtbl.t =
-  let successor_of : (string, string) Hashtbl.t = Hashtbl.create 16 in
-  let oldest_predecessor_of : (string, float * string) Hashtbl.t =
-    Hashtbl.create 16
-  in
-  List.iter
-    (fun (p : Board.post) ->
-      match p.closed with
-      | Some { successor_id = Some succ; _ } ->
-          let pid = Board.Post_id.to_string p.id in
-          let sid = Board.Post_id.to_string succ in
-          if not (String.equal pid sid) then (
-            Hashtbl.replace successor_of pid sid;
-            match Hashtbl.find_opt oldest_predecessor_of sid with
-            | Some (created_at, _) when created_at <= p.created_at -> ()
-            | Some _ | None ->
-                Hashtbl.replace oldest_predecessor_of sid (p.created_at, pid))
-      | Some { successor_id = None; _ } | None -> ())
-    posts;
-  (* Every post from [start] along [next], [start] first, up to a repeat. *)
-  let line next start =
-    let seen = Hashtbl.create 8 in
-    let rec go cur =
-      Hashtbl.replace seen cur ();
-      match next cur with
-      | Some following when not (Hashtbl.mem seen following) ->
-          cur :: go following
-      | Some _ | None -> [ cur ]
-    in
-    go start
-  in
-  let last = List.fold_left (fun _ id -> id) in
-  let successor id = Hashtbl.find_opt successor_of id in
-  let predecessor id =
-    Option.map snd (Hashtbl.find_opt oldest_predecessor_of id)
-  in
-  let depths : (string, int) Hashtbl.t = Hashtbl.create 16 in
-  let depth_of id = Option.value ~default:0 (Hashtbl.find_opt depths id) in
-  Hashtbl.iter
-    (fun id _ ->
-      if not (Hashtbl.mem oldest_predecessor_of id) then
-        List.iteri
-          (fun depth id -> Hashtbl.replace depths id (Int.max depth (depth_of id)))
-          (line successor id))
-    successor_of;
-  let result : (string, string * int) Hashtbl.t = Hashtbl.create 16 in
-  let record id =
-    if not (Hashtbl.mem result id) then
-      let open_end = last id (line successor id) in
-      let root = last open_end (line predecessor open_end) in
-      Hashtbl.replace result id (root, depth_of id)
-  in
-  Hashtbl.iter
-    (fun pid sid ->
-      record pid;
-      record sid)
-    successor_of;
-  result
-
-let read_succession_chains ~reader =
-  let chain_posts =
-    Board_dispatch.list_posts ~reader ~sort_by:Board_dispatch.Recent
-      ~exclude_system:false ~exclude_automation:false
-      ~limit:(chain_scan_cap + 1) ()
-  in
-  let scope, source =
-    if List.length chain_posts > chain_scan_cap then
-      (Chain_scope_bounded, Server_utils.take chain_scan_cap chain_posts)
-    else (Chain_scope_full, chain_posts)
-  in
-  (scope, compute_succession_chains source)
-
-let board_comment_context ~focused_comment comments selected =
-  let by_id =
-    List.fold_left
-      (fun acc (comment : Board.comment) ->
-        Comment_id_map.add (Board.Comment_id.to_string comment.id) comment acc)
-      Comment_id_map.empty comments
-  in
-  let rec include_id included id =
-    if Comment_id_set.mem id included then included
-    else
-      let included = Comment_id_set.add id included in
-      match Comment_id_map.find_opt id by_id with
-      | None -> included
-      | Some comment -> (
-          match comment.parent_id with
-          | None -> included
-          | Some parent ->
-              include_id included (Board.Comment_id.to_string parent))
-  in
-  let included =
-    List.fold_left
-      (fun acc (comment : Board.comment) ->
-        include_id acc (Board.Comment_id.to_string comment.id))
-      Comment_id_set.empty selected
-  in
-  let included =
-    match focused_comment with
-    | None -> included
-    | Some id -> include_id included id
-  in
-  List.filter
-    (fun (comment : Board.comment) ->
-      Comment_id_set.mem (Board.Comment_id.to_string comment.id) included)
-    comments
-
-let comment_revision_of (comments : Board.comment list) : string =
-  `List
-    (List.map
-       (fun (comment : Board.comment) ->
-         `List
-           [ `String (Board.Comment_id.to_string comment.id)
-           ; (match comment.parent_id with
-              | None -> `Null
-              | Some parent -> `String (Board.Comment_id.to_string parent))
-           ])
-       comments)
-  |> Yojson.Safe.to_string
-  |> Agent_core_sha256.digest_string
-  |> Agent_core_sha256.to_hex
-
-let build_comment_request ~comment_offset ~comment_limit =
-  let fields =
-    List.filter_map Fun.id
-      [ Option.map (fun value -> ("comment_offset", `Int value)) comment_offset
-      ; Option.map (fun value -> ("comment_limit", `Int value)) comment_limit
-      ]
-  in
-  Board.Comment_page.request_of_args (`Assoc fields)
-
-let resolve_hearth_filter ~reader ~hearth ~sub_board :
-    (hearth_filter_resolution, string) result =
-  match (trim_non_blank hearth, trim_non_blank sub_board) with
-  | Some _, Some _ -> Error "Cannot pass both subBoard and hearth filters"
-  | Some h, None -> Ok (Filter_hearth h)
-  | None, None -> Ok Filter_none
-  | None, Some sb_ref -> (
-      match Board_dispatch.get_sub_board ~reader ~sub_board_id:sb_ref with
-      | Ok sb -> Ok (Filter_hearth sb.slug)
-      | Error (Board.Io_error _ as err) ->
-          Error (Board_tool_format.board_error_to_string err)
-      | Error
-          ( Board.Invalid_id _
-          | Board.Post_not_found _
-          | Board.Comment_not_found _
-          | Board.Validation_error _
-          | Board.Already_voted _
-          | Board.Already_exists _
-          | Board.Unauthorized _
-          | Board.Recipient_lookup_failed _ ) ->
-          Ok Filter_empty_sub_board)
+let resolve_attachments ~base_path attachment_ids =
+  let store = Attachment_store.create ~base_path in
+  List.map
+    (fun attachment_id ->
+      match Attachment_store.get_meta store ~id:attachment_id with
+      | Ok (Some meta) -> Attached meta
+      | Ok None -> Not_read { attachment_id; detail = "attachment not found" }
+      | Error (_ : Attachment_store.get_error) ->
+          Not_read { attachment_id; detail = attachment_unreadable })
+    attachment_ids
 
 (* What a Node load answers for a Board read that gave no object. A source
    that cannot be read is a failure. Every other refusal says that this reader
@@ -346,37 +147,39 @@ let loaded_of_board_error = function
 let on_demand ~name read =
   lazy (Domain_pool_ref.submit_io_or_inline ~name read)
 
-(* What a page's rows say about the reader, each read once for the whole
-   page. *)
-type page_marks = {
-  pm_reactions :
-    (Board.reaction_target_type * string ->
-     Board.reaction_summary list option)
-    Lazy.t;
-  pm_votes :
-    (Board.reaction_target_type * string ->
-     Board.vote_direction option option)
-    Lazy.t;
-}
-
-let page_marks ~(auth : authorized) targets =
+let marks_on (auth : authorized) targets =
   {
-    pm_reactions =
+    mk_votes =
+      on_demand ~name:"Graphql_board.votes" (fun () ->
+          Server_utils.board_current_vote_lookup ~reader:auth.reader
+            ~voter:auth.actor ~targets);
+    mk_reactions =
       on_demand ~name:"Graphql_board.reactions" (fun () ->
           Server_utils.board_reactions_batch ~reader:auth.reader ~targets
             ~voter:auth.actor
           |> Server_utils.board_reactions_lookup);
-    pm_votes =
-      on_demand ~name:"Graphql_board.votes" (fun () ->
-          Server_utils.board_current_vote_lookup ~reader:auth.reader
-            ~voter:auth.actor ~targets);
   }
 
-let current_vote_of marks target =
-  lazy (unwrap_current_vote (Lazy.force marks.pm_votes target))
+let post_id_of (post : Board.post) = Board.Post_id.to_string post.id
 
-let reactions_of marks target =
-  lazy (Option.value ~default:[] (Lazy.force marks.pm_reactions target))
+let comment_id_of (comment : Board.comment) =
+  Board.Comment_id.to_string comment.id
+
+let post_target post = (Board.Reaction_post, post_id_of post)
+let comment_target comment = (Board.Reaction_comment, comment_id_of comment)
+
+let current_vote_of = function
+  | Some Board.Up -> Voted_up
+  | Some Board.Down -> Voted_down
+  | None -> Not_voted
+
+let entry_of marks target ~votes =
+  {
+    en_votes = votes;
+    en_current_vote =
+      lazy (Option.map current_vote_of (Lazy.force marks.mk_votes target));
+    en_reactions = lazy (Lazy.force marks.mk_reactions target);
+  }
 
 let attachments_of ~(auth : authorized) = function
   | [] -> Lazy.from_val []
@@ -384,74 +187,279 @@ let attachments_of ~(auth : authorized) = function
       on_demand ~name:"Graphql_board.attachments" (fun () ->
           resolve_attachments ~base_path:auth.base_path attachment_ids)
 
-(* [boardPosts], [boardPost] and the [BoardPost] Node all make their row here,
-   so one post has the same values wherever a query meets it. *)
-let post_row ~(auth : authorized) ~author_karma ~marks ~chain
-    (post : Board.post) =
-  let target = (Board.Reaction_post, Board.Post_id.to_string post.id) in
+let read_comments (auth : authorized) ~post_id =
+  on_demand ~name:"Graphql_board.comments" (fun () ->
+      Board_dispatch.read_comments ~reader:auth.reader ~post_id
+      |> Result.map_error (fun error ->
+             Gql_field_error.Failed
+               (Board_tool_format.board_error_to_string
+                  (Board.board_error_of_read_error error))))
+
+let thread_with auth ~post comments =
   {
-    pr_post = post;
-    pr_author_karma = author_karma;
-    pr_current_vote = current_vote_of marks target;
-    pr_reactions = reactions_of marks target;
-    pr_attachments = attachments_of ~auth post.attachment_ids;
-    pr_chain = chain;
+    th_auth = auth;
+    th_post = post;
+    th_comments = comments;
+    th_by_id =
+      lazy
+        (let+ comments = Lazy.force comments in
+         List.fold_left
+           (fun by_id comment -> Id_map.add (comment_id_of comment) comment by_id)
+           Id_map.empty comments);
+    th_marks =
+      lazy
+        (let+ comments = Lazy.force comments in
+         marks_on auth (List.map comment_target comments));
   }
 
-(* The row of a post read without the list. Its chain is read only when a
-   query asks for it, because that reads as many posts as the list does. *)
-let single_post_row ~(auth : authorized) ~marks (post : Board.post) =
-  let post_id = Board.Post_id.to_string post.id in
-  post_row ~auth
-    ~author_karma:
-      (on_demand ~name:"Graphql_board.boardPost.karma" (fun () ->
-           Board_dispatch.get_agent_karma ~reader:auth.reader
-             ~agent_name:(Board.Agent_id.to_string post.author)))
-    ~marks
-    ~chain:
-      (on_demand ~name:"Graphql_board.boardPost.chain" (fun () ->
-           Hashtbl.find_opt
-             (snd (read_succession_chains ~reader:auth.reader))
-             post_id))
-    post
+(* What the posts of one answer have in common, each read once. *)
+type shared = {
+  sh_auth : authorized;
+  sh_karma : (string * int) list Lazy.t;
+  sh_predecessors : (post_id:string -> Board.post list) Lazy.t;
+}
 
-(* The thread of [boardPost] and the [BoardComment] Node make their rows
-   here. *)
-let comment_row ~(auth : authorized) ~marks (comment : Board.comment) =
-  let target =
-    (Board.Reaction_comment, Board.Comment_id.to_string comment.id)
+let share (auth : authorized) =
+  {
+    sh_auth = auth;
+    sh_karma =
+      on_demand ~name:"Graphql_board.karma" (fun () ->
+          Board_dispatch.get_all_karma ~reader:auth.reader ());
+    sh_predecessors =
+      on_demand ~name:"Graphql_board.predecessors" (fun () ->
+          Board_dispatch.predecessors ~reader:auth.reader ());
+  }
+
+let posts_behind shared post =
+  (Lazy.force shared.sh_predecessors) ~post_id:(post_id_of post)
+
+(* The marks of every post behind these ones, read together. *)
+let marks_behind shared posts =
+  lazy
+    (List.concat_map (posts_behind shared) posts
+    |> List.map post_target
+    |> marks_on shared.sh_auth)
+
+(* [boardPosts], [boardPost], [predecessors] and the [BoardPost] Node all make
+   their row here, so one post has the same values wherever a query meets
+   it. *)
+let rec post_row shared ~marks ~behind ~comments (post : Board.post) =
+  let auth = shared.sh_auth in
+  let rec row =
+    lazy
+      {
+        pr_post = post;
+        pr_author_karma =
+          lazy
+            (Lazy.force shared.sh_karma
+            |> List.assoc_opt (Board.Agent_id.to_string post.author)
+            |> Option.value ~default:0);
+        pr_entry =
+          entry_of marks (post_target post)
+            ~votes:(post.votes_up - post.votes_down);
+        pr_attachments = attachments_of ~auth post.attachment_ids;
+        pr_predecessors =
+          lazy
+            (post_rows shared ~marks:(Lazy.force behind)
+               (posts_behind shared post));
+        pr_thread =
+          thread_with auth comments
+            ~post:(lazy (Ok (Some (Lazy.force row))));
+      }
   in
+  Lazy.force row
+
+and post_rows shared ~marks posts =
+  let behind = marks_behind shared posts in
+  List.map
+    (fun post ->
+      post_row shared ~marks ~behind post
+        ~comments:(read_comments shared.sh_auth ~post_id:(post_id_of post)))
+    posts
+
+let row_with_comments auth post ~comments =
+  let shared = share auth in
+  post_row shared post ~comments
+    ~marks:(marks_on auth [ post_target post ])
+    ~behind:(marks_behind shared [ post ])
+
+let row_of_post auth post =
+  row_with_comments auth post
+    ~comments:(read_comments auth ~post_id:(post_id_of post))
+
+(* [comments], [comment], [parent], [ancestors] and the [BoardComment] Node all
+   make their row here. *)
+let comment_row thread ~marks (comment : Board.comment) =
   {
     cr_comment = comment;
-    cr_current_vote = current_vote_of marks target;
-    cr_reactions = reactions_of marks target;
-    cr_attachments = attachments_of ~auth comment.attachment_ids;
+    cr_entry =
+      entry_of marks (comment_target comment)
+        ~votes:(comment.votes_up - comment.votes_down);
+    cr_attachments = attachments_of ~auth:thread.th_auth comment.attachment_ids;
+    cr_thread = thread;
   }
+
+let rows_in_thread thread comments =
+  let+ marks = Lazy.force thread.th_marks in
+  List.map (comment_row thread ~marks) comments
+
+let row_in_thread thread = function
+  | None -> Ok None
+  | Some comment ->
+      let+ marks = Lazy.force thread.th_marks in
+      Some (comment_row thread ~marks comment)
+
+let comment_of (row : post_row) comment_id =
+  let* () = row.pr_thread.th_auth.charge 1 in
+  let* by_id = Lazy.force row.pr_thread.th_by_id in
+  row_in_thread row.pr_thread (Id_map.find_opt comment_id by_id)
+
+let replied_to by_id (comment : Board.comment) =
+  Option.bind comment.parent_id (fun id ->
+      Id_map.find_opt (Board.Comment_id.to_string id) by_id)
+
+(* A comment that replies to none says so without a read of its thread. *)
+let parent_of (row : comment_row) =
+  match row.cr_comment.parent_id with
+  | None -> Ok None
+  | Some _ ->
+      let* by_id = Lazy.force row.cr_thread.th_by_id in
+      row_in_thread row.cr_thread (replied_to by_id row.cr_comment)
+
+let ancestors_of (row : comment_row) =
+  match row.cr_comment.parent_id with
+  | None -> Ok []
+  | Some _ ->
+      let* () = row.cr_thread.th_auth.charge 1 in
+      let* by_id = Lazy.force row.cr_thread.th_by_id in
+      let rec above found comment =
+        match replied_to by_id comment with
+        | Some parent when not (List.memq parent found) ->
+            above (parent :: found) parent
+        | Some _ | None -> found
+      in
+      rows_in_thread row.cr_thread (above [] row.cr_comment)
+
+let page_size name = function
+  | Some size when size < 1 || size > max_page_rows ->
+      Error
+        (Gql_field_error.Failed
+           (Printf.sprintf "%s must be from 1 to %d" name max_page_rows))
+  | Some _ | None -> Ok ()
+
+let comments_page (row : post_row) ~first ~after ~last ~before =
+  let* most =
+    match first, last with
+    | None, None ->
+        Error (Gql_field_error.Failed "comments takes first or last")
+    | Some rows, None | None, Some rows -> Ok rows
+    | Some first, Some last -> Ok (Int.min first last)
+  in
+  let* () = page_size "first" first in
+  let* () = page_size "last" last in
+  let* () = row.pr_thread.th_auth.charge most in
+  let* comments = Lazy.force row.pr_thread.th_comments in
+  let* page =
+    Relay.slice_by_key ~codec:Graphql_board_cursor.comment_codec
+      ~key_of:Graphql_board_cursor.comment_key ?first ?after ?last ?before
+      comments
+    |> Result.map_error Gql_field_error.failed
+  in
+  let+ rows =
+    List.map (fun (edge : Board.comment Relay.edge) -> edge.node) page.edges
+    |> rows_in_thread row.pr_thread
+  in
+  {
+    page with
+    edges =
+      List.map2
+        (fun (edge : Board.comment Relay.edge) node ->
+          { Relay.node; cursor = edge.cursor })
+        page.edges rows;
+  }
+
+let posts_page (auth : authorized) ~first ~after ~sort_by ~hearth ~query
+    ~signal_only ~exclude_system ~exclude_superseded =
+  let* () = page_size "first" (Some first) in
+  let* start =
+    match after with
+    | None -> Ok (Board_dispatch.First_page sort_by)
+    | Some cursor ->
+        Graphql_board_cursor.post_position ~sort_by cursor
+        |> Result.map (fun position -> Board_dispatch.Next_page position)
+        |> Result.map_error (fun _ ->
+               Gql_field_error.Failed
+                 "after is not a cursor of boardPosts in this order")
+  in
+  let (found : Board_dispatch.posts_page) =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Board_dispatch.list_posts_page ~reader:auth.reader ~start
+          ~limit:(first + 1) ?hearth ?text_query:query
+          ?choose:(if signal_only then Some Board.is_signal_post else None)
+          ~exclude_system ~exclude_superseded ())
+  in
+  let page = List.take first found.rows in
+  let posts = List.map fst page in
+  let rows =
+    post_rows (share auth) posts
+      ~marks:(marks_on auth (List.map post_target posts))
+  in
+  let pp_edges =
+    List.map2
+      (fun node (_, position) ->
+        { Relay.node; cursor = Graphql_board_cursor.of_post_position position })
+      rows page
+  in
+  Ok
+    {
+      pp_edges;
+      pp_page_info =
+        Relay.page_info pp_edges
+          ~has_next_page:(List.compare_length_with found.rows first > 0)
+          ~has_previous_page:(Option.is_some after);
+      pp_unreadable = found.unreadable;
+    }
 
 (* The lookup refuses posts that were not all read, as [boardPost] does: a
    post missing from them is not known to be absent. *)
 let load_post (auth : authorized) post_id =
   let post_id = Board.Post_id.to_string post_id in
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      match
-        Board_dispatch.read_post_for_evidence ~reader:auth.reader ~post_id
-      with
-      | Error error ->
-          loaded_of_board_error (Board.board_error_of_read_error error)
-      | Ok post ->
-          let marks = page_marks ~auth [ (Board.Reaction_post, post_id) ] in
-          Graphql_node_ref.Found (single_post_row ~auth ~marks post))
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Board_dispatch.read_post_for_evidence ~reader:auth.reader ~post_id)
+  with
+  | Error error -> loaded_of_board_error (Board.board_error_of_read_error error)
+  | Ok post -> Graphql_node_ref.Found (row_of_post auth post)
+
+(* Null as well when the caller may not read the later post. *)
+let successor_of (row : post_row) =
+  match
+    Option.bind row.pr_post.closed (fun (closed : Board.post_close_state) ->
+        closed.successor_id)
+  with
+  | None -> Ok None
+  | Some post_id ->
+      let auth = row.pr_thread.th_auth in
+      let* () = auth.charge 1 in
+      Graphql_node_ref.answer_one (load_post auth post_id)
+
+let row_of_comment auth ~post (comment : Board.comment) =
+  let thread =
+    thread_with auth ~post:(lazy (post (load_post auth comment.post_id)))
+      (read_comments auth ~post_id:(Board.Post_id.to_string comment.post_id))
+  in
+  comment_row thread comment ~marks:(marks_on auth [ comment_target comment ])
 
 let load_comment (auth : authorized) comment_id =
   let comment_id = Board.Comment_id.to_string comment_id in
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      match Board_dispatch.get_comment ~reader:auth.reader ~comment_id with
-      | Error error -> loaded_of_board_error error
-      | Ok comment ->
-          let marks =
-            page_marks ~auth [ (Board.Reaction_comment, comment_id) ]
-          in
-          Graphql_node_ref.Found (comment_row ~auth ~marks comment))
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Board_dispatch.get_comment ~reader:auth.reader ~comment_id)
+  with
+  | Error error -> loaded_of_board_error error
+  | Ok comment ->
+      Graphql_node_ref.Found
+        (row_of_comment auth ~post:Graphql_node_ref.answer_one comment)
 
 (* [boardSubBoards] and the [BoardSubBoard] Node read the same list, so both
    give a sub-board the same post count and name the same failure. *)
@@ -492,17 +500,9 @@ let load_attachment { store; reads_attachment } id =
   | Error error ->
       Log.Misc.error "attachment read failed: %s"
         (Attachment_store.get_error_to_string error);
-      Graphql_node_ref.Failed (Gql_field_error.Failed "attachment unreadable")
+      Graphql_node_ref.Failed (Gql_field_error.Failed attachment_unreadable)
 
-let make_bundle ~authorize =
-  let sub_board_access_typ =
-    Schema.enum "BoardSubBoardAccess"
-      ~values:
-        [ Schema.enum_value "OPEN" ~value:Board.Open
-        ; Schema.enum_value "MEMBERS_ONLY" ~value:Board.Members_only
-        ; Schema.enum_value "OWNER_ONLY" ~value:Board.Owner_only
-        ]
-  in
+let make_bundle ~authorize ~page_info_typ =
   let visibility_typ =
     Schema.enum "BoardVisibility"
       ~values:
@@ -520,25 +520,31 @@ let make_bundle ~authorize =
         ; Schema.enum_value "SYSTEM" ~value:Board.System_post
         ]
   in
-  let sort_order_values =
-    [ Schema.enum_value "HOT" ~value:Board_dispatch.Hot
-    ; Schema.enum_value "TRENDING" ~value:Board_dispatch.Trending
-    ; Schema.enum_value "RECENT" ~value:Board_dispatch.Recent
-    ; Schema.enum_value "UPDATED" ~value:Board_dispatch.Updated
-    ; Schema.enum_value "DISCUSSED" ~value:Board_dispatch.Discussed
-    ]
-  in
-  let sort_order_typ =
-    Schema.enum "BoardSortOrder" ~values:sort_order_values
-  in
   let sort_order_arg =
-    Arg.enum "BoardSortOrder" ~values:sort_order_values
-  in
-  let vote_direction_typ =
-    Schema.enum "BoardVoteDirection"
+    Arg.enum "BoardSortOrder"
       ~values:
-        [ Schema.enum_value "UP" ~value:Board.Up
-        ; Schema.enum_value "DOWN" ~value:Board.Down
+        [ Schema.enum_value "HOT" ~value:Board_dispatch.Hot
+        ; Schema.enum_value "TRENDING" ~value:Board_dispatch.Trending
+        ; Schema.enum_value "RECENT" ~value:Board_dispatch.Recent
+        ; Schema.enum_value "UPDATED" ~value:Board_dispatch.Updated
+        ; Schema.enum_value "DISCUSSED" ~value:Board_dispatch.Discussed
+        ]
+  in
+  let current_vote_typ =
+    Schema.enum "BoardCurrentVote"
+      ~values:
+        [ Schema.enum_value "UP" ~value:Voted_up
+        ; Schema.enum_value "DOWN" ~value:Voted_down
+        ; Schema.enum_value "NONE" ~value:Not_voted
+        ]
+  in
+  let source_typ =
+    Schema.enum "BoardSource"
+      ~values:
+        [ Schema.enum_value "POSTS" ~value:Board_dispatch.Posts
+        ; Schema.enum_value "COMMENTS" ~value:Board_dispatch.Comments
+        ; Schema.enum_value "VOTES" ~value:Board_dispatch.Votes
+        ; Schema.enum_value "REACTIONS" ~value:Board_dispatch.Reactions
         ]
   in
   let attachment_media_kind_typ =
@@ -559,13 +565,6 @@ let make_bundle ~authorize =
             ~value:Attachment_store.Model_generated
         ; Schema.enum_value "CONNECTOR_INBOUND"
             ~value:Attachment_store.Connector_inbound
-        ]
-  in
-  let succession_chain_scope_typ =
-    Schema.enum "BoardSuccessionChainScope"
-      ~values:
-        [ Schema.enum_value "FULL" ~value:Chain_scope_full
-        ; Schema.enum_value "BOUNDED" ~value:Chain_scope_bounded
         ]
   in
   let audience_targets_typ =
@@ -632,10 +631,6 @@ let make_bundle ~authorize =
             ~args:Arg.[]
             ~resolve:(fun _ (o : Board.post_origin) ->
               Option.map Ids.Turn_ref.to_string o.turn_ref)
-        ; Schema.field "source"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (o : Board.post_origin) -> o.source)
         ]
   in
   let post_close_state_typ =
@@ -646,20 +641,6 @@ let make_bundle ~authorize =
             ~args:Arg.[]
             ~resolve:(fun _ (c : Board.post_close_state) ->
               Board.Agent_id.to_string c.closed_by)
-        ; Schema.field "closedAt"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Board.post_close_state) -> c.closed_at)
-        ; Schema.field "closedAtIso"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Board.post_close_state) ->
-              Masc_domain.iso8601_of_unix_seconds c.closed_at)
-        ; Schema.field "successorId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Board.post_close_state) ->
-              Option.map Board.Post_id.to_string c.successor_id)
         ; Schema.field "summary"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -698,11 +679,6 @@ let make_bundle ~authorize =
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (s : Board.reaction_summary) -> s.reacted)
-        ; Schema.field "recentUserIds"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Board.reaction_summary) ->
-              List.map Board.Agent_id.to_string s.recent_user_ids)
         ]
   in
   let attachment_typ =
@@ -755,10 +731,6 @@ let make_bundle ~authorize =
             ~typ:(Schema.non_null attachment_origin_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (m : Attachment_store.meta) -> m.origin)
-        ; Schema.field "createdAtUnix"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : Attachment_store.meta) -> m.created_at_unix)
         ; Schema.field "retention"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -766,348 +738,380 @@ let make_bundle ~authorize =
               Attachment_store.retention_to_wire_string m.retention)
         ]
   in
-  let post_typ =
-    Schema.obj "BoardPost"
+  let attachment_unavailable_typ =
+    Schema.obj "AttachmentUnavailable"
       ~fields:
-        [ Schema.field "id"
+        [ Schema.field "attachmentId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((attachment_id, _) : string * string) ->
+              attachment_id)
+        ; Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ ((_, detail) : string * string) -> detail)
+        ]
+  in
+  let attachment_result_typ : (_, [ `AttachmentResult ]) Schema.abstract_typ =
+    Schema.union "AttachmentResult"
+  in
+  let attachment_as_attached =
+    Schema.add_type attachment_result_typ attachment_typ
+  in
+  let attachment_as_unavailable =
+    Schema.add_type attachment_result_typ attachment_unavailable_typ
+  in
+  let wrap_attachment = function
+    | Attached meta -> attachment_as_attached meta
+    | Not_read { attachment_id; detail } ->
+        attachment_as_unavailable (attachment_id, detail)
+  in
+  let attachments_field attachments_of_row =
+    Schema.field "attachments"
+      ~typ:
+        (Schema.non_null
+           (Schema.list (Schema.non_null attachment_result_typ)))
+      ~args:Arg.[]
+      ~resolve:(fun _ row ->
+        List.map wrap_attachment (Lazy.force (attachments_of_row row)))
+  in
+  let media_kind_typ =
+    Schema.enum "BoardPostMediaKind"
+      ~values:
+        [ Schema.enum_value "IMAGE" ~value:Board_tool_attachment.Image
+        ; Schema.enum_value "VIDEO" ~value:Board_tool_attachment.Video
+        ; Schema.enum_value "YOUTUBE" ~value:Board_tool_attachment.Youtube
+        ; Schema.enum_value "EXTERNAL_LINK"
+            ~value:Board_tool_attachment.External_link
+        ; Schema.enum_value "FILE" ~value:Board_tool_attachment.File
+        ; Schema.enum_value "AUDIO" ~value:Board_tool_attachment.Audio
+        ; Schema.enum_value "SCORE" ~value:Board_tool_attachment.Score
+        ; Schema.enum_value "MIDI" ~value:Board_tool_attachment.Midi
+        ]
+  in
+  let media_fields () =
+    [ Schema.field "kind"
+        ~typ:(Schema.non_null media_kind_typ)
+        ~args:Arg.[]
+        ~resolve:(fun _ (kind, _, _) -> kind)
+    ; Schema.field "name"
+        ~typ:Schema.string
+        ~args:Arg.[]
+        ~resolve:(fun _ (_, name, _) -> name)
+    ]
+  in
+  let media_url_typ =
+    Schema.obj "BoardPostMediaUrl"
+      ~fields:
+        (media_fields ()
+        @ [ Schema.field "url"
+              ~typ:(Schema.non_null Schema.string)
+              ~args:Arg.[]
+              ~resolve:(fun _ (_, _, url) -> url)
+          ])
+  in
+  let media_artifact_typ =
+    Schema.obj "BoardPostMediaArtifact"
+      ~fields:
+        (media_fields ()
+        @ [ Schema.field "sha256"
+              ~typ:(Schema.non_null Schema.string)
+              ~args:Arg.[]
+              ~resolve:(fun _ (_, _, (reference : Tool_output.artifact_ref)) ->
+                reference.sha256)
+          ; Schema.field "bytes"
+              ~typ:(Schema.non_null Schema.int)
+              ~args:Arg.[]
+              ~resolve:(fun _ (_, _, (reference : Tool_output.artifact_ref)) ->
+                reference.bytes)
+          ])
+  in
+  let media_typ : (_, [ `BoardPostMedia ]) Schema.abstract_typ =
+    Schema.union "BoardPostMedia"
+  in
+  let media_as_url = Schema.add_type media_typ media_url_typ in
+  let media_as_artifact = Schema.add_type media_typ media_artifact_typ in
+  let wrap_media = function
+    | Board_tool_attachment.Url { kind; url; name } ->
+        media_as_url (kind, name, url)
+    | Board_tool_attachment.Artifact { kind; reference; name } ->
+        media_as_artifact (kind, name, reference)
+  in
+  let entry_typ : (_, [ `BoardEntry ]) Schema.abstract_typ =
+    Schema.interface "BoardEntry" ~fields:(fun _ ->
+        [ Schema.abstract_field "id"
             ~typ:(Schema.non_null Schema.guid)
             ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              Graphql_node_ref.(encode (Board (Post r.pr_post.id))))
-        ; Schema.field "postId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              Board.Post_id.to_string r.pr_post.id)
-        ; Schema.field "author"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              Board.Agent_id.to_string r.pr_post.author)
-        ; Schema.field "authorKarma"
+        ; Schema.abstract_field "votes"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_author_karma)
-        ; Schema.field "title"
-            ~typ:(Schema.non_null Schema.string)
+        ; Schema.abstract_field "currentVote" ~typ:current_vote_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.title)
-        ; Schema.field "body"
-            ~typ:(Schema.non_null Schema.string)
+        ; Schema.abstract_field "reactions"
+            ~typ:(Schema.list (Schema.non_null reaction_summary_typ))
             ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.body)
-        ; Schema.field "postKind"
-            ~typ:(Schema.non_null post_kind_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.post_kind)
-        ; Schema.field "visibility"
-            ~typ:(Schema.non_null visibility_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.visibility)
-        ; Schema.field "audience"
-            ~typ:audience_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              Option.map wrap_audience r.pr_post.audience)
-        ; Schema.field "isSignal"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> Board.is_signal_post r.pr_post)
-        ; Schema.field "classificationReason"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              Board.post_classification_reason r.pr_post)
-        ; Schema.field "hearth"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.hearth)
-        ; Schema.field "threadId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.thread_id)
-        ; Schema.field "pinned"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.pinned)
-        ; Schema.field "votesUp"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.votes_up)
-        ; Schema.field "votesDown"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.votes_down)
-        ; Schema.field "votes"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              r.pr_post.votes_up - r.pr_post.votes_down)
-        ; Schema.field "currentVote"
-            ~typ:vote_direction_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_current_vote)
-        ; Schema.field "replyCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.reply_count)
-        ; Schema.field "createdAt"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.created_at)
-        ; Schema.field "createdAtIso"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              Masc_domain.iso8601_of_unix_seconds r.pr_post.created_at)
-        ; Schema.field "contentUpdatedAt"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.content_updated_at)
-        ; Schema.field "updatedAt"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.updated_at)
-        ; Schema.field "updatedAtIso"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              Masc_domain.iso8601_of_unix_seconds r.pr_post.updated_at)
-        ; Schema.field "expiresAt"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.expires_at)
-        ; Schema.field "origin"
-            ~typ:post_origin_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.origin)
-        ; Schema.field "closed"
-            ~typ:post_close_state_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.closed)
-        ; Schema.field "flair"
-            ~typ:flair_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> Board.extract_flair r.pr_post.body)
-        ; Schema.field "reactions"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null reaction_summary_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_reactions)
-        ; Schema.field "supportedReactionEmojis"
+        ; Schema.abstract_field "supportedReactionEmojis"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
-            ~resolve:(fun _ (_ : post_row) -> Board.board_reaction_emojis)
-        ; Schema.field "attachmentIds"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> r.pr_post.attachment_ids)
-        ; Schema.field "attachments"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null attachment_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_attachments)
-        ; Schema.field "metaJson"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              Option.map Yojson.Safe.to_string r.pr_post.meta_json)
-        ; Schema.field "successionChainRootId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              Option.map fst (Lazy.force r.pr_chain))
-        ; Schema.field "chainDepth"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : post_row) ->
-              match Lazy.force r.pr_chain with
-              | Some (_, depth) -> depth
-              | None -> 0)
-        ]
+        ])
   in
-  let comment_typ =
-    Schema.obj "BoardComment"
+  (* The fields of [BoardEntry] besides [id], for a post and a comment. *)
+  let entry_fields entry_of_row =
+    [ Schema.field "votes"
+        ~typ:(Schema.non_null Schema.int)
+        ~args:Arg.[]
+        ~resolve:(fun _ row -> (entry_of_row row).en_votes)
+    ; Schema.field "currentVote" ~doc:"Null when the votes cannot be read."
+        ~typ:current_vote_typ
+        ~args:Arg.[]
+        ~resolve:(fun _ row -> Lazy.force (entry_of_row row).en_current_vote)
+    ; Schema.field "reactions"
+        ~doc:"Null when the reactions cannot be read."
+        ~typ:(Schema.list (Schema.non_null reaction_summary_typ))
+        ~args:Arg.[]
+        ~resolve:(fun _ row -> Lazy.force (entry_of_row row).en_reactions)
+    ; Schema.field "supportedReactionEmojis"
+        ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+        ~args:Arg.[]
+        ~resolve:(fun _ _ -> Board.board_reaction_emojis)
+    ]
+  in
+  let post_typ, comment_typ =
+    Schema.fix (fun recurse ->
+        let comment_typ =
+          recurse.obj "BoardComment" ~fields:(fun (post_typ, comment_typ) ->
+              [ Schema.field "id"
+                  ~typ:(Schema.non_null Schema.guid)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : comment_row) ->
+                    Graphql_node_ref.(encode (Board (Comment r.cr_comment.id))))
+              ; Schema.field "commentId"
+                  ~typ:(Schema.non_null Schema.string)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : comment_row) ->
+                    comment_id_of r.cr_comment)
+              ; Schema.io_field "post"
+                  ~doc:"The post this is a comment of. Null when it is gone."
+                  ~typ:post_typ
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : comment_row) ->
+                    Lazy.force r.cr_thread.th_post)
+              ; Schema.io_field "parent"
+                  ~doc:"The comment this one replies to."
+                  ~typ:comment_typ
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : comment_row) -> parent_of r)
+              ; Schema.io_field "ancestors"
+                  ~doc:
+                    "The comments this one replies to, from the first of the \
+                     thread down to its parent."
+                  ~typ:
+                    (Schema.non_null (Schema.list (Schema.non_null comment_typ)))
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : comment_row) -> ancestors_of r)
+              ; Schema.field "author"
+                  ~typ:(Schema.non_null Schema.string)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : comment_row) ->
+                    Board.Agent_id.to_string r.cr_comment.author)
+              ; Schema.field "content"
+                  ~typ:(Schema.non_null Schema.string)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : comment_row) -> r.cr_comment.content)
+              ; Schema.field "audience"
+                  ~typ:audience_typ
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : comment_row) ->
+                    Option.map wrap_audience r.cr_comment.audience)
+              ; Schema.field "createdAt"
+                  ~typ:(Schema.non_null Schema.float)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : comment_row) -> r.cr_comment.created_at)
+              ; Schema.field "createdAtIso"
+                  ~typ:(Schema.non_null Schema.string)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : comment_row) ->
+                    Masc_domain.iso8601_of_unix_seconds r.cr_comment.created_at)
+              ; attachments_field (fun (r : comment_row) -> r.cr_attachments)
+              ]
+              @ entry_fields (fun (r : comment_row) -> r.cr_entry))
+        in
+        let comments_typ =
+          Schema.obj "BoardCommentConnection"
+            ~fields:
+              (Graphql_relay_fields.page_fields
+                 ~edge_typ:
+                   (Graphql_relay_fields.edge ~prefix:"BoardComment" comment_typ)
+                 ~page_info_typ
+                 ~edges:(fun (page : comment_row Relay.connection) -> page.edges)
+                 ~page_info:(fun (page : comment_row Relay.connection) ->
+                   page.page_info))
+        in
+        let post_typ =
+          recurse.obj "BoardPost" ~fields:(fun (post_typ, comment_typ) ->
+              [ Schema.field "id"
+                  ~typ:(Schema.non_null Schema.guid)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    Graphql_node_ref.(encode (Board (Post r.pr_post.id))))
+              ; Schema.field "postId"
+                  ~typ:(Schema.non_null Schema.string)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> post_id_of r.pr_post)
+              ; Schema.field "author"
+                  ~typ:(Schema.non_null Schema.string)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    Board.Agent_id.to_string r.pr_post.author)
+              ; Schema.field "authorKarma"
+                  ~typ:(Schema.non_null Schema.int)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_author_karma)
+              ; Schema.field "title"
+                  ~typ:(Schema.non_null Schema.string)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.title)
+              ; Schema.field "body"
+                  ~typ:(Schema.non_null Schema.string)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.body)
+              ; Schema.field "flair"
+                  ~typ:flair_typ
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    Board.extract_flair r.pr_post.body)
+              ; Schema.field "postKind"
+                  ~typ:(Schema.non_null post_kind_typ)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.post_kind)
+              ; Schema.field "isSignal"
+                  ~typ:(Schema.non_null Schema.bool)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    Board.is_signal_post r.pr_post)
+              ; Schema.field "visibility"
+                  ~typ:(Schema.non_null visibility_typ)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.visibility)
+              ; Schema.field "audience"
+                  ~typ:audience_typ
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    Option.map wrap_audience r.pr_post.audience)
+              ; Schema.field "origin"
+                  ~typ:post_origin_typ
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.origin)
+              ; Schema.field "hearth"
+                  ~typ:Schema.string
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.hearth)
+              ; Schema.field "pinned"
+                  ~typ:(Schema.non_null Schema.bool)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.pinned)
+              ; Schema.field "createdAt"
+                  ~typ:(Schema.non_null Schema.float)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.created_at)
+              ; Schema.field "createdAtIso"
+                  ~typ:(Schema.non_null Schema.string)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    Masc_domain.iso8601_of_unix_seconds r.pr_post.created_at)
+              ; Schema.field "updatedAt"
+                  ~typ:(Schema.non_null Schema.float)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.updated_at)
+              ; Schema.field "updatedAtIso"
+                  ~typ:(Schema.non_null Schema.string)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    Masc_domain.iso8601_of_unix_seconds r.pr_post.updated_at)
+              ; Schema.field "closed"
+                  ~doc:"Null while the post takes comments."
+                  ~typ:post_close_state_typ
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.closed)
+              ; Schema.field "predecessors"
+                  ~doc:
+                    "The posts closed in favour of this one, directly or \
+                     through each other, newest first."
+                  ~typ:
+                    (Schema.non_null (Schema.list (Schema.non_null post_typ)))
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> Lazy.force r.pr_predecessors)
+              ; Schema.field "predecessorCount"
+                  ~doc:"The length of predecessors, for a row that shows no more."
+                  ~typ:(Schema.non_null Schema.int)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    List.length (Lazy.force r.pr_predecessors))
+              ; Schema.io_field "successor"
+                  ~doc:"The post this one was closed in favour of."
+                  ~typ:post_typ
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> successor_of r)
+              ; attachments_field (fun (r : post_row) -> r.pr_attachments)
+              ; Schema.field "attachmentCount"
+                  ~doc:"The length of attachments, for a row that shows no more."
+                  ~typ:(Schema.non_null Schema.int)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    List.length r.pr_post.attachment_ids)
+              ; Schema.field "media"
+                  ~typ:
+                    (Schema.non_null (Schema.list (Schema.non_null media_typ)))
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) ->
+                    Board_tool_attachment.of_post_meta r.pr_post.meta_json
+                    |> List.map wrap_media)
+              ; Schema.field "replyCount"
+                  ~typ:(Schema.non_null Schema.int)
+                  ~args:Arg.[]
+                  ~resolve:(fun _ (r : post_row) -> r.pr_post.reply_count)
+              ; Schema.io_field "comments" ~doc:"Oldest first."
+                  ~typ:(Schema.non_null comments_typ)
+                  ~args:
+                    Arg.
+                      [ Arg.arg "after" ~typ:Arg.string
+                      ; Arg.arg "before" ~typ:Arg.string
+                      ; Arg.arg "first" ~typ:Arg.int
+                      ; Arg.arg "last" ~typ:Arg.int
+                      ]
+                  ~resolve:(fun _ (r : post_row) after before first last ->
+                    comments_page r ~first ~after ~last ~before)
+              ; Schema.io_field "comment"
+                  ~doc:"The comment of this post that a link names."
+                  ~typ:comment_typ
+                  ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.string) ]
+                  ~resolve:(fun _ (r : post_row) id -> comment_of r id)
+              ]
+              @ entry_fields (fun (r : post_row) -> r.pr_entry))
+        in
+        (post_typ, comment_typ))
+  in
+  let post_as_entry = Schema.add_type entry_typ post_typ in
+  let comment_as_entry = Schema.add_type entry_typ comment_typ in
+  let posts_typ =
+    Schema.obj "BoardPostConnection"
       ~fields:
-        [ Schema.field "id"
-            ~typ:(Schema.non_null Schema.guid)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) ->
-              Graphql_node_ref.(encode (Board (Comment r.cr_comment.id))))
-        ; Schema.field "commentId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) ->
-              Board.Comment_id.to_string r.cr_comment.id)
-        ; Schema.field "postId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) ->
-              Board.Post_id.to_string r.cr_comment.post_id)
-        ; Schema.field "parentId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) ->
-              Option.map Board.Comment_id.to_string r.cr_comment.parent_id)
-        ; Schema.field "author"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) ->
-              Board.Agent_id.to_string r.cr_comment.author)
-        ; Schema.field "content"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> r.cr_comment.content)
-        ; Schema.field "audience"
-            ~typ:audience_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) ->
-              Option.map wrap_audience r.cr_comment.audience)
-        ; Schema.field "createdAt"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> r.cr_comment.created_at)
-        ; Schema.field "createdAtIso"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) ->
-              Masc_domain.iso8601_of_unix_seconds r.cr_comment.created_at)
-        ; Schema.field "expiresAt"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> r.cr_comment.expires_at)
-        ; Schema.field "votesUp"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> r.cr_comment.votes_up)
-        ; Schema.field "votesDown"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> r.cr_comment.votes_down)
-        ; Schema.field "votes"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) ->
-              r.cr_comment.votes_up - r.cr_comment.votes_down)
-        ; Schema.field "currentVote"
-            ~typ:vote_direction_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> Lazy.force r.cr_current_vote)
-        ; Schema.field "reactions"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null reaction_summary_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> Lazy.force r.cr_reactions)
-        ; Schema.field "supportedReactionEmojis"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (_ : comment_row) -> Board.board_reaction_emojis)
-        ; Schema.field "attachmentIds"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> r.cr_comment.attachment_ids)
-        ; Schema.field "attachments"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null attachment_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_row) -> Lazy.force r.cr_attachments)
-        ]
-  in
-  let comment_context_item_typ =
-    Schema.obj "BoardCommentContextItem"
-      ~fields:
-        [ Schema.field "threadOffset"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_context_row) -> r.ccr_thread_offset)
-        ; Schema.field "comment"
-            ~typ:(Schema.non_null comment_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : comment_context_row) -> r.ccr_comment)
-        ]
-  in
-  let comment_page_info_typ =
-    Schema.obj "BoardCommentPageInfo"
-      ~fields:
-        [ Schema.field "offset"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Board.Comment_page.Position.t) -> p.offset)
-        ; Schema.field "returned"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Board.Comment_page.Position.t) -> p.returned)
-        ; Schema.field "total"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Board.Comment_page.Position.t) -> p.total)
-        ; Schema.field "hasMore"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Board.Comment_page.Position.t) ->
-              Option.is_some p.next_offset)
-        ; Schema.field "nextOffset"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Board.Comment_page.Position.t) -> p.next_offset)
-        ]
-  in
-  let comment_intake_open_typ =
-    Schema.obj "BoardCommentIntakeOpen"
-      ~fields:
-        [ Schema.field "open"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ () -> true)
-        ]
-  in
-  let comment_intake_closed_typ =
-    Schema.obj "BoardCommentIntakeClosed"
-      ~fields:
-        [ Schema.field "closed"
-            ~typ:(Schema.non_null post_close_state_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (state : Board.post_close_state) -> state)
-        ]
-  in
-  let comment_intake_typ : (_, [ `BoardCommentIntake ]) Schema.abstract_typ =
-    Schema.union "BoardCommentIntake"
-  in
-  let comment_intake_as_open =
-    Schema.add_type comment_intake_typ comment_intake_open_typ
-  in
-  let comment_intake_as_closed =
-    Schema.add_type comment_intake_typ comment_intake_closed_typ
-  in
-  let wrap_comment_intake = function
-    | Board.Takes_comments -> comment_intake_as_open ()
-    | Board.Closed_to_comments state -> comment_intake_as_closed state
-  in
-  let post_found_typ =
-    Schema.obj "BoardPostFound"
-      ~fields:
-        [ Schema.field "post"
-            ~typ:(Schema.non_null post_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : post_found) -> f.pf_post)
-        ; Schema.field "comments"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null comment_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : post_found) -> f.pf_comments)
-        ; Schema.field "commentPage"
-            ~typ:(Schema.non_null comment_page_info_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : post_found) -> f.pf_comment_page)
-        ; Schema.field "commentContext"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null comment_context_item_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : post_found) -> f.pf_comment_context)
-        ; Schema.field "commentRevision"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : post_found) -> f.pf_comment_revision)
-        ; Schema.field "commentIntake"
-            ~typ:(Schema.non_null comment_intake_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (f : post_found) ->
-              wrap_comment_intake f.pf_comment_intake)
-        ]
+        (Graphql_relay_fields.page_fields
+           ~edge_typ:(Graphql_relay_fields.edge ~prefix:"BoardPost" post_typ)
+           ~page_info_typ
+           ~edges:(fun (page : posts_page) -> page.pp_edges)
+           ~page_info:(fun (page : posts_page) -> page.pp_page_info)
+        @ [ Schema.field "unreadableSources"
+              ~doc:
+                "The files the server could not read whole. With POSTS here, \
+                 posts can be missing. With COMMENTS or VOTES, those counts \
+                 can be wrong, and so can the orders that sort by them. With \
+                 REACTIONS, reactions is null."
+              ~typ:
+                (Schema.non_null (Schema.list (Schema.non_null source_typ)))
+              ~args:Arg.[]
+              ~resolve:(fun _ (page : posts_page) -> page.pp_unreadable)
+          ])
   in
   let post_not_found_typ =
     Schema.obj "BoardPostNotFound"
@@ -1116,15 +1120,6 @@ let make_bundle ~authorize =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (id : string) -> id)
-        ]
-  in
-  let post_invalid_page_typ =
-    Schema.obj "BoardPostInvalidPage"
-      ~fields:
-        [ Schema.field "detail"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
         ]
   in
   let post_unavailable_typ =
@@ -1139,12 +1134,9 @@ let make_bundle ~authorize =
   let post_result_typ : (_, [ `BoardPostResult ]) Schema.abstract_typ =
     Schema.union "BoardPostResult"
   in
-  let post_result_as_found = Schema.add_type post_result_typ post_found_typ in
+  let post_result_as_post = Schema.add_type post_result_typ post_typ in
   let post_result_as_not_found =
     Schema.add_type post_result_typ post_not_found_typ
-  in
-  let post_result_as_invalid_page =
-    Schema.add_type post_result_typ post_invalid_page_typ
   in
   let post_result_as_unavailable =
     Schema.add_type post_result_typ post_unavailable_typ
@@ -1157,11 +1149,6 @@ let make_bundle ~authorize =
             ~args:Arg.[]
             ~resolve:(fun _ (sb : Board.sub_board) ->
               Graphql_node_ref.(encode (Board (Sub_board sb.id))))
-        ; Schema.field "subBoardId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (sb : Board.sub_board) ->
-              Board.Sub_board_id.to_string sb.id)
         ; Schema.field "slug"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -1174,24 +1161,6 @@ let make_bundle ~authorize =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (sb : Board.sub_board) -> sb.description)
-        ; Schema.field "owner"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (sb : Board.sub_board) ->
-              Board.Agent_id.to_string sb.owner)
-        ; Schema.field "members"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (sb : Board.sub_board) ->
-              List.map Board.Agent_id.to_string sb.members)
-        ; Schema.field "access"
-            ~typ:(Schema.non_null sub_board_access_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (sb : Board.sub_board) -> sb.access)
-        ; Schema.field "createdAt"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ (sb : Board.sub_board) -> sb.created_at)
         ; Schema.field "postCount"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -1226,373 +1195,83 @@ let make_bundle ~authorize =
   let sub_boards_as_unavailable =
     Schema.add_type sub_boards_result_typ sub_boards_unavailable_typ
   in
-  let posts_page_typ =
-    Schema.obj "BoardPostsPage"
-      ~fields:
-        [ Schema.field "generatedAt"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_generated_at)
-        ; Schema.field "posts"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null post_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_posts)
-        ; Schema.field "count"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> List.length p.pp_posts)
-        ; Schema.field "limit"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_limit)
-        ; Schema.field "offset"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_offset)
-        ; Schema.field "hasMore"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_has_more)
-        ; Schema.field "total"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_total)
-        ; Schema.field "sortBy"
-            ~typ:(Schema.non_null sort_order_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_sort_by)
-        ; Schema.field "signalOnly"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_signal_only)
-        ; Schema.field "filteredOutCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_filtered_out_count)
-        ; Schema.field "signalScanTruncated"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) -> p.pp_signal_scan_truncated)
-        ; Schema.field "successionChainScope"
-            ~typ:(Schema.non_null succession_chain_scope_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : posts_page) ->
-              Lazy.force p.pp_succession_chain_scope)
-        ]
-  in
   let board_sub_boards_field =
     Schema.io_field "boardSubBoards"
       ~typ:(Schema.non_null sub_boards_result_typ)
       ~args:Arg.[]
       ~resolve:(fun info () ->
-        match authorize info.Schema.ctx ~field:"boardSubBoards" with
-        | Error msg -> Error msg
-        | Ok auth -> (
-            match read_sub_boards auth with
-            | Ok sub_boards -> Ok (sub_boards_as_ready sub_boards)
-            | Error detail -> Ok (sub_boards_as_unavailable detail)))
+        let+ auth = authorize info.Schema.ctx ~field:"boardSubBoards" in
+        match read_sub_boards auth with
+        | Ok sub_boards -> sub_boards_as_ready sub_boards
+        | Error detail -> sub_boards_as_unavailable detail)
   in
   let board_post_field =
     Schema.io_field "boardPost"
       ~typ:(Schema.non_null post_result_typ)
-      ~args:
-        Arg.
-          [ Arg.arg "commentFocus" ~typ:Arg.string
-          ; Arg.arg "commentLimit" ~typ:Arg.int
-          ; Arg.arg "commentOffset" ~typ:Arg.int
-          ; Arg.arg "id" ~typ:(Arg.non_null Arg.string)
-          ]
-      ~resolve:(fun info () comment_focus comment_limit comment_offset post_id ->
-        match authorize info.Schema.ctx ~field:"boardPost" with
-        | Error msg -> Error msg
-        | Ok auth -> (
-            match build_comment_request ~comment_offset ~comment_limit with
-            | Error err ->
-                Ok
-                  (post_result_as_invalid_page
-                     (Board.Comment_page.request_error_to_string err))
-            | Ok comment_request ->
-                let focused_comment = trim_non_blank comment_focus in
-                Ok
-                  (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                     (fun () ->
-                       match
-                         Board_dispatch.get_post_and_comments
-                           ~reader:auth.reader ~post_id
-                       with
-                       | Error (Board.Io_error _ as err) ->
-                           post_result_as_unavailable
-                             (Board_tool_format.board_error_to_string err)
-                       | Error
-                           ( Board.Invalid_id _
-                           | Board.Post_not_found _
-                           | Board.Comment_not_found _
-                           | Board.Validation_error _
-                           | Board.Already_voted _
-                           | Board.Already_exists _
-                           | Board.Unauthorized _
-                           | Board.Recipient_lookup_failed _ ) ->
-                           post_result_as_not_found post_id
-                       | Ok (post, comments) -> (
-                           let canonical_post_id =
-                             Board.Post_id.to_string post.id
-                           in
-                           let _, comment_positions =
-                             List.fold_left
-                               (fun (offset, acc) (comment : Board.comment) ->
-                                 ( offset + 1
-                                 , Comment_id_map.add
-                                     (Board.Comment_id.to_string comment.id)
-                                     offset acc ))
-                               (0, Comment_id_map.empty) comments
-                           in
-                           let comment_revision = comment_revision_of comments in
-                           match
-                             Board.Comment_page.select
-                               ~comment_id_of:(fun (c : Board.comment) ->
-                                 Some (Board.Comment_id.to_string c.id))
-                               comment_request comments
-                           with
-                           | Board.Comment_page.Offset_out_of_range
-                               { requested; total } ->
-                               post_result_as_invalid_page
-                                 (Printf.sprintf
-                                    "comment_offset %d is past the end of a \
-                                     thread with %d comments"
-                                    requested total)
-                           | Board.Comment_page.Comment_not_found
-                               { comment_id; _ } ->
-                               post_result_as_invalid_page
-                                 (Printf.sprintf
-                                    "comment %s is not in this thread"
-                                    (Board.Comment_id.to_string comment_id))
-                           | Board.Comment_page.Page page ->
-                               let context_comments =
-                                 board_comment_context ~focused_comment comments
-                                   page.items
-                               in
-                               let reaction_targets =
-                                 (Board.Reaction_post, canonical_post_id)
-                                 :: List.map
-                                      (fun (c : Board.comment) ->
-                                        ( Board.Reaction_comment
-                                        , Board.Comment_id.to_string c.id ))
-                                      context_comments
-                               in
-                               let marks = page_marks ~auth reaction_targets in
-                               let post_row = single_post_row ~auth ~marks post in
-                               let context_rows_rev, context_by_id =
-                                 List.fold_left
-                                   (fun (acc_rows, acc_map) (c : Board.comment) ->
-                                     let cid = Board.Comment_id.to_string c.id in
-                                     let row =
-                                       comment_row ~auth ~marks c
-                                     in
-                                     let thread_offset =
-                                       match
-                                         Comment_id_map.find_opt cid
-                                           comment_positions
-                                       with
-                                       | Some pos -> pos
-                                       | None -> 0
-                                     in
-                                     ( {
-                                         ccr_thread_offset = thread_offset;
-                                         ccr_comment = row;
-                                       }
-                                       :: acc_rows
-                                     , Comment_id_map.add cid row acc_map ))
-                                   ([], Comment_id_map.empty) context_comments
-                               in
-                               let comment_context = List.rev context_rows_rev in
-                               let page_comments =
-                                 List.map
-                                   (fun (c : Board.comment) ->
-                                     let cid = Board.Comment_id.to_string c.id in
-                                     match
-                                       Comment_id_map.find_opt cid context_by_id
-                                     with
-                                     | Some row -> row
-                                     | None ->
-                                         comment_row ~auth ~marks c)
-                                   page.items
-                               in
-                               let comment_intake =
-                                 Board.comment_intake post
-                               in
-                               post_result_as_found
-                                 {
-                                   pf_post = post_row;
-                                   pf_comments = page_comments;
-                                   pf_comment_page =
-                                     Board.Comment_page.Position.of_page page;
-                                   pf_comment_context = comment_context;
-                                   pf_comment_revision = comment_revision;
-                                   pf_comment_intake = comment_intake;
-                                 })))))
+      ~args:Arg.[ Arg.arg "id" ~typ:(Arg.non_null Arg.string) ]
+      ~resolve:(fun info () post_id ->
+        let+ (auth : authorized) =
+          authorize info.Schema.ctx ~field:"boardPost"
+        in
+        match
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+              Board_dispatch.get_post_and_comments ~reader:auth.reader ~post_id)
+        with
+        | Ok (post, comments) ->
+            post_result_as_post
+              (row_with_comments auth post
+                 ~comments:(Lazy.from_val (Ok comments)))
+        | Error (Board.Io_error _ as error) ->
+            post_result_as_unavailable
+              (Board_tool_format.board_error_to_string error)
+        | Error
+            ( Board.Invalid_id _
+            | Board.Post_not_found _
+            | Board.Comment_not_found _
+            | Board.Validation_error _
+            | Board.Already_voted _
+            | Board.Already_exists _
+            | Board.Unauthorized _
+            | Board.Recipient_lookup_failed _ ) ->
+            post_result_as_not_found post_id)
   in
   let board_posts_field =
     Schema.io_field "boardPosts"
-      ~typ:(Schema.non_null posts_page_typ)
+      ~doc:
+        "Page after page gives every post once in RECENT, whose order never \
+         changes. In the other orders a vote, a comment or a pin moves a post, \
+         and one that moves between two pages can be on neither or on both."
+      ~typ:(Schema.non_null posts_typ)
       ~args:
         Arg.
-          [ Arg.arg "author" ~typ:Arg.string
-          ; Arg.arg "excludeAutomation" ~typ:Arg.bool
+          [ Arg.arg "after" ~typ:Arg.string
+          ; Arg.arg "excludeSuperseded" ~typ:Arg.bool
           ; Arg.arg "excludeSystem" ~typ:Arg.bool
+          ; Arg.arg "first" ~typ:(Arg.non_null Arg.int)
           ; Arg.arg "hearth" ~typ:Arg.string
-          ; Arg.arg "limit" ~typ:Arg.int
-          ; Arg.arg "offset" ~typ:Arg.int
           ; Arg.arg "query" ~typ:Arg.string
           ; Arg.arg "signalOnly" ~typ:Arg.bool
-          ; Arg.arg "sortBy" ~typ:sort_order_arg
-          ; Arg.arg "subBoard" ~typ:Arg.string
+          ; Arg.arg "sortBy" ~typ:(Arg.non_null sort_order_arg)
           ]
       ~resolve:(fun
           info
           ()
-          author
-          exclude_automation
+          after
+          exclude_superseded
           exclude_system
+          first
           hearth
-          limit
-          offset
           query
           signal_only
           sort_by
-          sub_board
         ->
-        match authorize info.Schema.ctx ~field:"boardPosts" with
-        | Error msg -> Error msg
-        | Ok auth ->
-            let exclude_automation =
-              Option.value ~default:false exclude_automation
-            in
-            let exclude_system = Option.value ~default:false exclude_system in
-            let signal_only = Option.value ~default:false signal_only in
-            let sort_by = Option.value ~default:Board_dispatch.Hot sort_by in
-            let limit =
-              Option.value ~default:100 limit
-              |> Server_utils.clamp ~min_v:1 ~max_v:500
-            in
-            let offset =
-              Option.value ~default:0 offset
-              |> Server_utils.clamp ~min_v:0 ~max_v:5000
-            in
-            let author_filter = trim_non_blank author in
-            let text_query = trim_non_blank query in
-            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                let build_page ~effective_hearth =
-                  let fetch ~exclude_system ~exclude_automation fetch_limit =
-                    Board_dispatch.list_posts ~reader:auth.reader
-                      ?hearth:effective_hearth ~sort_by ~exclude_system
-                      ~exclude_automation ?author_filter ?text_query
-                      ~limit:fetch_limit ()
-                  in
-                  let ( paged
-                      , has_more
-                      , total
-                      , filtered_out_count
-                      , signal_scan_truncated ) =
-                    if signal_only then
-                      let page =
-                        scan_signal_page ~exclude_automation ~offset ~limit
-                          (fetch ~exclude_system:false ~exclude_automation:false)
-                      in
-                      ( page.sp_paged
-                      , page.sp_has_more
-                      , None
-                      , page.sp_filtered_out_count
-                      , page.sp_signal_scan_truncated )
-                    else
-                      let base_fetch =
-                        Server_utils.board_fetch_limit ~exclude_system
-                          ~exclude_automation ~limit ~offset
-                      in
-                      let posts =
-                        fetch ~exclude_system ~exclude_automation
-                          (base_fetch + 1)
-                      in
-                      let fetched_len = List.length posts in
-                      let has_more = fetched_len > offset + limit in
-                      ( posts
-                        |> Server_utils.drop offset
-                        |> Server_utils.take limit
-                      , has_more
-                      , (if has_more then None else Some fetched_len)
-                      , 0
-                      , false )
-                  in
-                  let chains =
-                    on_demand ~name:"Graphql_board.boardPosts.chains" (fun () ->
-                        read_succession_chains ~reader:auth.reader)
-                  in
-                  let karma_map =
-                    on_demand ~name:"Graphql_board.boardPosts.karma" (fun () ->
-                        Board_dispatch.get_all_karma ~reader:auth.reader ())
-                  in
-                  let karma_of author_name =
-                    lazy
-                      (Option.value ~default:0
-                         (List.assoc_opt author_name (Lazy.force karma_map)))
-                  in
-                  let reaction_targets =
-                    List.map
-                      (fun (p : Board.post) ->
-                        (Board.Reaction_post, Board.Post_id.to_string p.id))
-                      paged
-                  in
-                  let marks = page_marks ~auth reaction_targets in
-                  let post_rows =
-                    List.map
-                      (fun (p : Board.post) ->
-                        post_row ~auth
-                          ~author_karma:
-                            (karma_of (Board.Agent_id.to_string p.author))
-                          ~marks
-                          ~chain:
-                            (lazy
-                              (Hashtbl.find_opt
-                                 (snd (Lazy.force chains))
-                                 (Board.Post_id.to_string p.id)))
-                          p)
-                      paged
-                  in
-                  {
-                    pp_generated_at = Masc_domain.now_iso ();
-                    pp_posts = post_rows;
-                    pp_limit = limit;
-                    pp_offset = offset;
-                    pp_has_more = has_more;
-                    pp_total = total;
-                    pp_sort_by = sort_by;
-                    pp_signal_only = signal_only;
-                    pp_filtered_out_count = filtered_out_count;
-                    pp_signal_scan_truncated = signal_scan_truncated;
-                    pp_succession_chain_scope = lazy (fst (Lazy.force chains));
-                  }
-                in
-                match
-                  resolve_hearth_filter ~reader:auth.reader ~hearth ~sub_board
-                with
-                | Error msg -> Error (Gql_field_error.Failed msg)
-                | Ok Filter_empty_sub_board ->
-                    Ok
-                      {
-                        pp_generated_at = Masc_domain.now_iso ();
-                        pp_posts = [];
-                        pp_limit = limit;
-                        pp_offset = offset;
-                        pp_has_more = false;
-                        pp_total = (if signal_only then None else Some 0);
-                        pp_sort_by = sort_by;
-                        pp_signal_only = signal_only;
-                        pp_filtered_out_count = 0;
-                        pp_signal_scan_truncated = false;
-                        pp_succession_chain_scope = Lazy.from_val Chain_scope_full;
-                      }
-                | Ok Filter_none -> Ok (build_page ~effective_hearth:None)
-                | Ok (Filter_hearth h) ->
-                    Ok (build_page ~effective_hearth:(Some h))))
+        let* auth = authorize info.Schema.ctx ~field:"boardPosts" in
+        posts_page auth ~first ~after ~sort_by
+          ~hearth:(String_util.option_trim hearth)
+          ~query:(String_util.option_trim query)
+          ~signal_only:(Option.value ~default:false signal_only)
+          ~exclude_system:(Option.value ~default:false exclude_system)
+          ~exclude_superseded:(Option.value ~default:false exclude_superseded))
   in
   {
     query_fields =
@@ -1601,4 +1280,7 @@ let make_bundle ~authorize =
     comment_typ;
     sub_board_typ;
     attachment_typ;
+    entry_typ;
+    post_as_entry;
+    comment_as_entry;
   }

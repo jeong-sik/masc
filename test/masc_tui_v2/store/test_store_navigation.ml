@@ -266,8 +266,8 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
       score = 0;
       comment_count = 0;
       author_karma = Observed.unreported;
-      succession_chain_root_id = None;
-      chain_depth = None;
+      line = None;
+      extras = None;
       is_signal = true;
       pinned = false;
       typed_media = [];
@@ -279,9 +279,8 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
     |> Knowledge_board_store.apply_board ~observed_at:t0
          {
            posts = List.init 15 mk_post;
-           count = 15;
-           sort_by = "recent";
-           signal_only = true;
+           has_more = false;
+           unreadable_sources = [];
          }
   in
   let k_deep = Knowledge_store.move_selection ~viewport_rows:vr ~delta:10 k0 in
@@ -664,7 +663,7 @@ let test_p2_grouped_top_header_row0_restoration () =
     kw_home.scroll_offset;
 
   (* 4. Knowledge_store Board with expanded first succession chain *)
-  let mk_bpost ?chain_root ?depth i : Wire_board.board_post =
+  let mk_bpost ?line i : Wire_board.board_post =
     {
       id = Printf.sprintf "bp-%02d" i;
       title = Printf.sprintf "Post %02d" i;
@@ -678,8 +677,8 @@ let test_p2_grouped_top_header_row0_restoration () =
       score = 0;
       comment_count = 0;
       author_karma = Observed.unreported;
-      succession_chain_root_id = chain_root;
-      chain_depth = depth;
+      line;
+      extras = None;
       is_signal = true;
       pinned = false;
       typed_media = [];
@@ -688,8 +687,8 @@ let test_p2_grouped_top_header_row0_restoration () =
   in
   let board_posts =
     [
-      mk_bpost ~chain_root:"root-0" ~depth:1 0;
-      mk_bpost ~chain_root:"root-0" ~depth:2 1;
+      mk_bpost ~line:{ Wire_board.root_id = "root-0"; position = 1; length = 2 } 0;
+      mk_bpost ~line:{ Wire_board.root_id = "root-0"; position = 2; length = 2 } 1;
     ]
     @ List.init 8 (fun i -> mk_bpost (i + 2))
   in
@@ -698,9 +697,8 @@ let test_p2_grouped_top_header_row0_restoration () =
     |> Knowledge_board_store.apply_board ~observed_at:t0
          {
            posts = board_posts;
-           count = List.length board_posts;
-           sort_by = "recent";
-           signal_only = true;
+           has_more = false;
+           unreadable_sources = [];
          }
     |> Knowledge_board_store.toggle_succession_chain ~root_id:"root-0"
   in

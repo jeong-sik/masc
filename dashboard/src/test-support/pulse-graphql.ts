@@ -58,7 +58,7 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
     case 'PulseCandleLedgerQuery':
       return data(gqlCandleLedgerReady())
     case 'PulseDataBoardPostsQuery':
-      return data<PulseDataBoardPostsQuery$data>({ boardPosts: { posts: [] } })
+      return data<PulseDataBoardPostsQuery$data>({ boardPosts: { edges: [], unreadableSources: [] } })
     case 'PulseDataKeeperCostsQuery':
       return data<PulseDataKeeperCostsQuery$data>({ keeperCosts: { keepers: [] } })
     case 'RuntimeMetricsReadQuery':

@@ -218,7 +218,8 @@ let execution =
     ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:
       (Graphql_mounted_fields.patchbay_mutation_fields @ Graphql_mounted_fields.storage_mutation_fields @ Graphql_mounted_fields.wiki_bundle.mutation_fields
-      @ Graphql_mounted_fields.web_push_mutation_fields)
+      @ Graphql_mounted_fields.web_push_mutation_fields
+      @ Graphql_mounted_fields.board_mutation_fields)
     ~pool_fields:
       (Graphql_mounted_fields.keepers_query_fields @ Graphql_mounted_fields.patchbay_query_fields @ Graphql_mounted_fields.lane_addons_bundle.pool_fields
       @ Graphql_mounted_fields.gate_bundle.pool_fields

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  normalizeBoardAttachments,
   asNullableIsoTimestamp,
   normalizeKeeperApprovalQueueItem,
 } from './board'
@@ -489,86 +488,5 @@ describe('normalizeKeeperApprovalQueueItem', () => {
         },
       }),
     ).toBeNull()
-  })
-})
-
-describe('normalizeBoardAttachments', () => {
-  it('decodes video and YouTube URLs and rejects an unknown kind', () => {
-    const video = { kind: 'video', url: 'https://cdn.example.com/b.mp4' }
-    const youtube = { kind: 'youtube', url: 'https://youtu.be/abc123def45' }
-    const unknown = { kind: 'hologram', url: 'https://cdn.example.com/a.png' }
-
-    expect(normalizeBoardAttachments([video, youtube, unknown])).toEqual([
-      { ok: true, attachment: { kind: 'video', source: { kind: 'url', url: video.url } } },
-      { ok: true, attachment: { kind: 'youtube', source: { kind: 'url', url: youtube.url } } },
-      { ok: false, raw: unknown },
-    ])
-  })
-
-  it('distinguishes a malformed attachments field from an absent one', () => {
-    expect(normalizeBoardAttachments('not-a-list')).toEqual([{ ok: false, raw: 'not-a-list' }])
-    expect(normalizeBoardAttachments(undefined)).toBeUndefined()
-  })
-
-  it('decodes a typed HTTPS image and an artifact reference', () => {
-    const sha256 = 'a'.repeat(64)
-    expect(normalizeBoardAttachments([
-      { kind: 'image', url: 'https://cdn.example.com/a.png' },
-      { kind: 'external_link', artifact: { _blob: {
-        sha256, bytes: 12, mime: 'application/octet-stream', preview: '',
-      } } },
-    ])).toEqual([
-      { ok: true, attachment: { kind: 'image', source: {
-        kind: 'url', url: 'https://cdn.example.com/a.png',
-      } } },
-      { ok: true, attachment: { kind: 'external_link', source: {
-        kind: 'artifact', sha256, bytes: 12, mime: 'application/octet-stream',
-      } } },
-    ])
-  })
-
-  it('shows a failure card for old untyped entries, including HTTPS ones', () => {
-    const old = {
-      id: 'a-old', kind: 'image', origin_url: 'https://cdn.example.com/old.png',
-      origin_name: 'old.png', origin_size_bytes: 12, created_at: 1,
-    }
-    expect(normalizeBoardAttachments([
-      old,
-      { ...old, origin_url: 'http://example.com/old.png' },
-    ])).toEqual([
-      { ok: false, raw: old },
-      { ok: false, raw: { ...old, origin_url: 'http://example.com/old.png' } },
-    ])
-  })
-
-  it('passes an optional name through on url and artifact entries', () => {
-    const sha256 = 'a'.repeat(64)
-    expect(normalizeBoardAttachments([
-      { kind: 'image', url: 'https://cdn.example.com/a.png', name: 'a.png' },
-      { kind: 'external_link', name: 'trace.log', artifact: { _blob: {
-        sha256, bytes: 12, mime: 'text/plain', preview: '',
-      } } },
-    ])).toEqual([
-      { ok: true, attachment: { kind: 'image', source: {
-        kind: 'url', url: 'https://cdn.example.com/a.png', name: 'a.png',
-      } } },
-      { ok: true, attachment: { kind: 'external_link', source: {
-        kind: 'artifact', sha256, bytes: 12, mime: 'text/plain', name: 'trace.log',
-      } } },
-    ])
-  })
-
-  it('reads the file, audio, score and midi kinds the handler stores', () => {
-    const artifact = { _blob: { sha256: 'b'.repeat(64), bytes: 3, mime: 'audio/midi', preview: '' } }
-    const kinds = ['file', 'audio', 'score', 'midi']
-    expect(
-      normalizeBoardAttachments(kinds.map((kind) => ({ kind, artifact })))
-        ?.map((entry) => (entry.ok ? entry.attachment.kind : null)),
-    ).toEqual(kinds)
-  })
-
-  it('shows a failure card for an entry whose name is not a string', () => {
-    const entry = { kind: 'image', url: 'https://cdn.example.com/a.png', name: 42 }
-    expect(normalizeBoardAttachments([entry])).toEqual([{ ok: false, raw: entry }])
   })
 })

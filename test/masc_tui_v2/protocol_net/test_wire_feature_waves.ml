@@ -764,42 +764,6 @@ let test_v25_data_pipeline_decoders () =
        (Wire_planning.decode_planning_graphql ~observed_at:t0
           (parse_json {|{ "data": null, "errors": [ { "message": "boom" } ] }|}))
       : string);
-  Alcotest.(check bool) "board_list_path sends excludeSystem=true via GraphQL variables" true
-    (let p = Wire_board.board_list_path ~signal_only:true () in
-     let needle = "%22excludeSystem%22%3Atrue" in
-     let plen = String.length p in
-     let nlen = String.length needle in
-     let rec find i =
-       if i + nlen > plen then false
-       else if String.equal (String.sub p i nlen) needle then true
-       else find (i + 1)
-     in
-     String.starts_with ~prefix:"/graphql?query=" p && find 0);
-  let verify_feed =
-    expect_ok "decode Verify: post with isSignal=false"
-      (Wire_board.decode_board_feed ~observed_at:t0
-         (parse_json
-            {|{
-              "data": {
-                "boardPosts": {
-                  "posts": [{
-                    "postId": "p-v", "author": "masc-verifier", "authorKarma": 0,
-                    "title": "Verify: task-123", "body": "ok",
-                    "postKind": "AUTOMATION", "visibility": "PUBLIC", "audience": null,
-                    "isSignal": false, "hearth": "verification", "pinned": false,
-                    "votes": 0, "replyCount": 0,
-                    "createdAt": 1795250000.0, "updatedAt": 1795250000.0,
-                    "closed": null, "flair": null, "reactions": [], "attachments": [],
-                    "metaJson": null, "successionChainRootId": null, "chainDepth": 0
-                  }],
-                  "count": 1, "hasMore": false, "sortBy": "RECENT", "signalOnly": false,
-                  "filteredOutCount": 0, "signalScanTruncated": false
-                }
-              }
-            }|}))
-  in
-  let verify_post = List.hd verify_feed.posts in
-  Alcotest.(check bool) "Verify: post classified as non-signal" false verify_post.is_signal;
   (* #143 P1-3: quote-aware split_dotted_segments & P2-6 generic binding tags *)
   Alcotest.(check (list string)) "quote-aware split_dotted_segments"
     [ "models"; "gpt-5.6" ]

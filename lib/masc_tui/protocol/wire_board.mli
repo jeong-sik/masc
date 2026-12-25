@@ -2,20 +2,38 @@
 
 open Masc_tui_core
 
+(** {1 Sort and Filter} *)
+
+type board_sort =
+  | Sort_recent
+  | Sort_hot
+  | Sort_trending
+  | Sort_updated
+  | Sort_discussed
+
+val all_board_sorts : board_sort list
+val board_sort_of_string : string -> board_sort option
+val board_sort_to_string : board_sort -> string
+val equal_board_sort : board_sort -> board_sort -> bool
+val next_board_sort : board_sort -> board_sort
+
+(** Which posts a feed was asked for. *)
+module Feed_filter : sig
+  type t = {
+    sort_by : board_sort;
+    hearth : string option;
+    signal_only : bool;
+  }
+
+  val equal : t -> t -> bool
+end
+
 (** {1 Endpoint Builders} *)
 
-val board_list_path :
-  ?sort_by:string ->
-  ?hearth:string ->
-  ?signal_only:bool ->
-  ?limit:int ->
-  ?offset:int ->
-  unit ->
-  string
+val board_list_path : Feed_filter.t -> limit:int -> string
 (** [GET /graphql] path of [Query.boardPosts] for the Board feed. *)
 
-val board_post_path :
-  post_id:string -> ?comment_offset:int -> ?comment_limit:int -> unit -> string
+val board_post_path : post_id:string -> string
 (** [GET /graphql] path of [Query.boardPost] for a Board thread. *)
 
 val board_hearths_path : string
@@ -47,7 +65,30 @@ type board_typed_media = {
   label : string;  (** The entry's name, else its URL or short artifact hash. *)
   bytes : int option;  (** Reported only for a stored artifact. *)
 }
-(** An audio or MIDI entry of [meta.attachments]. *)
+(** An audio or MIDI entry of [BoardPost.media]. *)
+
+type board_attachment =
+  | Given of Wire_attachment.t
+  | Not_given of { attachment_id : string; detail : string }
+      (** The post or comment names this file and the server cannot give it.
+          [detail] is the server's reason. *)
+
+type board_line = {
+  root_id : string;  (** The oldest post, which stays while the line grows. *)
+  position : int;  (** The post's place by date, from 1. *)
+  length : int;
+}
+(** Where a post stands among posts that each gave way to the next. *)
+
+type board_post_extras = {
+  audience_label : string option;
+  closed_by : string option;
+  closed_successor : string option;
+      (** The title of the post this one was closed in favour of. Only an opened
+          post has it: in the feed, that post stands above this one. *)
+  flair_label : string option;
+  reaction_summary : string option;
+}
 
 type board_post = {
   id : string;
@@ -62,30 +103,43 @@ type board_post = {
   score : int;
   comment_count : int;
   author_karma : int Observed.t;
-  succession_chain_root_id : string option;
-  chain_depth : int option;
+  line : board_line option;  (** [None] for a post that stands alone. *)
+  extras : board_post_extras option;
   is_signal : bool;
   pinned : bool;
-  attachments : Wire_attachment.t list;
+  attachments : board_attachment list;
   typed_media : board_typed_media list;
 }
 
 type board_comment = {
   id : string;
-  post_id : string;
   parent_id : string option;
   author : string;
   body : string;
+  audience_label : string option;
   created_at_unix : float;
-  score : int;  (** [votes_up - votes_down] from the server row. *)
-  attachments : Wire_attachment.t list;
+  score : int;
+  attachments : board_attachment list;
 }
+
+val given_attachments : board_attachment list -> Wire_attachment.t list
+(** The files the server gave, in their order. *)
+
+(** What the server reads to answer a feed. *)
+type board_source =
+  | Source_posts
+  | Source_comments
+  | Source_votes
+  | Source_reactions
 
 type board_feed = {
   posts : board_post list;
-  count : int;
-  sort_by : string;
-  signal_only : bool;
+      (** Each post of the page, followed by the ones it continues. *)
+  has_more : bool;
+  unreadable_sources : board_source list;
+      (** What the server could not read whole. Posts can be missing from
+          [posts] when [Source_posts] is here. The counts on the posts, and
+          the orders that sort by them, can be wrong when another one is. *)
 }
 
 val decode_board_feed :
@@ -98,44 +152,8 @@ val decode_board_thread :
   Yojson.Safe.t ->
   (board_post * board_comment list, string) result
 (** Decodes a GraphQL [Query.boardPost] response via
-    {!Planning_graphql_normalize} and {!Board_post_graphql_j}. *)
-
-type board_post_extras = {
-  audience_label : string option;
-  closed_by : string option;
-  closed_successor_id : string option;
-  flair_label : string option;
-  reaction_summary : string option;
-}
-
-type board_feed_meta = {
-  has_more : bool;
-  filtered_out_count : int;
-  signal_scan_truncated : bool;
-  post_extras : (string * board_post_extras) list;
-}
-
-type board_comment_page = {
-  offset : int;
-  returned : int;
-  total : int;
-  next_offset : int option;
-}
-
-type board_thread_meta = {
-  post_id : string;
-  post_extras : board_post_extras option;
-  comment_page : board_comment_page option;
-  comment_audiences : (string * string) list;
-}
-
-val decode_board_feed_meta : Yojson.Safe.t -> (board_feed_meta, string) result
-(** Decodes feed pagination and post-extras metadata from a GraphQL
-    [Query.boardPosts] response. *)
-
-val decode_board_thread_meta : Yojson.Safe.t -> (board_thread_meta, string) result
-(** Decodes thread post-extras, comment pagination, and comment audiences from
-    a GraphQL [Query.boardPost] response. *)
+    {!Planning_graphql_normalize} and {!Board_posts_graphql_j}. The comments
+    are the latest ones; [comment_count] of the post counts them all. *)
 
 type board_hearth_entry = {
   name : string;
@@ -168,27 +186,3 @@ type memory_board_ref = {
   post_id : string;
   comment_id : string option;
 }
-
-type board_sort =
-  | Sort_recent
-  | Sort_hot
-  | Sort_trending
-  | Sort_updated
-  | Sort_discussed
-
-val all_board_sorts : board_sort list
-val board_sort_of_string : string -> board_sort option
-val board_sort_to_string : board_sort -> string
-val equal_board_sort : board_sort -> board_sort -> bool
-val next_board_sort : board_sort -> board_sort
-
-(** Which posts a feed was asked for. *)
-module Feed_filter : sig
-  type t = {
-    sort_by : board_sort;
-    hearth : string option;
-    signal_only : bool;
-  }
-
-  val equal : t -> t -> bool
-end

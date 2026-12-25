@@ -5,7 +5,8 @@ open Masc_tui_store
 open Test_store_fixture
 
 let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
-  let mk_post ?chain id title ts : Wire_board.board_post =
+  let line root_id position length = { Wire_board.root_id; position; length } in
+  let mk_post ?line id title ts : Wire_board.board_post =
     {
       id;
       title;
@@ -19,8 +20,8 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
       score = 1;
       comment_count = 0;
       author_karma = Observed.known ~observed_at:t0 10;
-      succession_chain_root_id = chain;
-      chain_depth = None;
+      line;
+      extras = None;
       is_signal = true;
       pinned = false;
       typed_media = [];
@@ -29,16 +30,16 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
   in
   let posts =
     [
-      mk_post ~chain:"root-a" "a-1" "Chain A lead" 300.0;
-      mk_post ~chain:"root-a" "a-2" "Chain A child 1" 290.0;
-      mk_post ~chain:"root-a" "a-3" "Chain A child 2" 280.0;
+      mk_post ~line:(line "root-a" 3 3) "a-1" "Chain A lead" 300.0;
+      mk_post ~line:(line "root-a" 2 3) "a-2" "Chain A child 1" 290.0;
+      mk_post ~line:(line "root-a" 1 3) "a-3" "Chain A child 2" 280.0;
       mk_post "b-1" "Singleton B" 250.0;
-      mk_post ~chain:"root-c" "c-1" "Chain C lead" 200.0;
-      mk_post ~chain:"root-c" "c-2" "Chain C child" 190.0;
+      mk_post ~line:(line "root-c" 2 2) "c-1" "Chain C lead" 200.0;
+      mk_post ~line:(line "root-c" 1 2) "c-2" "Chain C child" 190.0;
     ]
   in
   let feed : Wire_board.board_feed =
-    { posts; count = List.length posts; sort_by = "recent"; signal_only = true }
+    { posts; has_more = false; unreadable_sources = [] }
   in
   let k0 = Knowledge_board_store.apply_board ~observed_at:t0 feed Knowledge_state.empty in
   let post_ids ks = List.map (fun (p : Wire_board.board_post) -> p.id) ks in
@@ -92,6 +93,23 @@ let test_nav_fix4_knowledge_board_chains_and_wiki_clusters () =
     "Down after collapse advances cleanly to b-1" (Some "b-1")
     (Option.map (fun (p : Wire_board.board_post) -> p.id)
        (Knowledge_board_store.selected_post k_next));
+  (* A newer post closes b-1 and comes first, with b-1 folded behind it. *)
+  let b1_closed : Wire_board.board_feed =
+    {
+      feed with
+      posts =
+        mk_post ~line:(line "b-1" 2 2) "b-2" "B goes on" 310.0
+        :: mk_post ~line:(line "b-1" 1 2) "b-1" "Singleton B" 250.0
+        :: List.filter
+             (fun (p : Wire_board.board_post) -> not (String.equal p.id "b-1"))
+             posts;
+    }
+  in
+  Alcotest.(check (option string))
+    "the highlight stays on the line of the post it was on" (Some "b-2")
+    (Option.map (fun (p : Wire_board.board_post) -> p.id)
+       (Knowledge_board_store.selected_post
+          (Knowledge_board_store.apply_board ~observed_at:t0 b1_closed k1)));
   (* Wiki topic clustering (language-neutral string option topic key) *)
   let mk_wiki slug tags : Wire_wiki.wiki_page_summary =
     {
@@ -881,8 +899,8 @@ let test_uncached_knowledge_jumps () =
       score = 1;
       comment_count = 0;
       author_karma = Observed.known ~observed_at:t0 10;
-      succession_chain_root_id = None;
-      chain_depth = None;
+      line = None;
+      extras = None;
       is_signal = true;
       pinned = false;
       typed_media = [];
@@ -904,9 +922,8 @@ let test_uncached_knowledge_jumps () =
     Observed.known ~observed_at:t0
       {
         Wire_board.posts = [ listed ];
-        count = 1;
-        sort_by = "recent";
-        signal_only = true;
+        has_more = false;
+        unreadable_sources = [];
       }
   in
   let thread_reply (m : Model.t) post_id result =
@@ -965,9 +982,8 @@ let test_uncached_knowledge_jumps () =
     Observed.known ~observed_at:t0
       {
         Wire_board.posts = [ listed; post "post-next" ];
-        count = 2;
-        sort_by = "recent";
-        signal_only = true;
+        has_more = false;
+        unreadable_sources = [];
       }
   in
   let jumped2, _ = Nav_jump.jump_to_knowledge_thread (on_board two_feed) "post-far" in
@@ -993,9 +1009,8 @@ let test_uncached_knowledge_jumps () =
                    Ok
                     {
                       Wire_board.posts;
-                      count = List.length posts;
-                      sort_by = "recent";
-                      signal_only = true;
+                      has_more = false;
+                      unreadable_sources = [];
                     };
                };
          })
@@ -1054,8 +1069,8 @@ let test_uncached_knowledge_jumps () =
   let long_comment : Wire_board.board_comment =
     {
       Wire_board.id = "c-far";
-      post_id = "post-far";
       parent_id = None;
+      audience_label = None;
       author = "beta";
       body = String.concat "\n\n" (List.init 50 (Printf.sprintf "Paragraph %d"));
       score = 1;
@@ -1123,24 +1138,34 @@ let test_uncached_knowledge_jumps () =
   let far_post_img_url = "/api/v1/attachments/att_far_post" in
   let far_comment_img_url = "/api/v1/attachments/att_far_comment" in
   let listed_with_img =
-    { listed with attachments = [ mk_img_att "att_listed_img" listed_img_url ] }
+    {
+      listed with
+      attachments = [ Wire_board.Given (mk_img_att "att_listed_img" listed_img_url) ];
+    }
   in
   let far_with_img =
-    { far with attachments = [ mk_img_att "att_far_post" far_post_img_url ] }
+    {
+      far with
+      attachments =
+        [
+          Wire_board.Not_given { attachment_id = "att_gone"; detail = "not found" };
+          Wire_board.Given (mk_img_att "att_far_post" far_post_img_url);
+        ];
+    }
   in
   let comment_with_img =
     {
       long_comment with
-      attachments = [ mk_img_att "att_far_comment" far_comment_img_url ];
+      attachments =
+        [ Wire_board.Given (mk_img_att "att_far_comment" far_comment_img_url) ];
     }
   in
   let feed_with_img =
     Observed.known ~observed_at:t0
       {
         Wire_board.posts = [ listed_with_img ];
-        count = 1;
-        sort_by = "recent";
-        signal_only = true;
+        has_more = false;
+        unreadable_sources = [];
       }
   in
   let check_media_targets ~label (m_target : Model.t) =
@@ -1223,7 +1248,6 @@ let test_uncached_knowledge_jumps () =
   Alcotest.(check bool) "Reply_board_delete unzooms and clears the deleted uncached target" true
     ((not deleted_absent.nav.zoomed)
      && Option.is_none deleted_absent.knowledge.active_thread_target
-     && Option.is_none deleted_absent.knowledge.board_thread_meta
      &&
      match deleted_absent.knowledge.active_thread with
      | Observed.Absent -> true
@@ -1717,20 +1741,22 @@ let suites =
                      (Msg.Http_reply
                         { epoch = m.epoch; reply = Msg.Reply_board_feed { filter; result } }))
               in
-              let feed count =
-                Ok { Wire_board.posts = []; count; sort_by = "hot"; signal_only = true }
+              let feed ~has_more =
+                Ok { Wire_board.posts = []; has_more; unreadable_sources = [] }
               in
-              let count (m : Model.t) =
-                Option.map (fun (feed : Wire_board.board_feed) -> feed.count)
+              let has_more (m : Model.t) =
+                Option.map (fun (feed : Wire_board.board_feed) -> feed.has_more)
                   (Observed.to_option m.knowledge.board)
               in
               let current =
-                reply m (Knowledge_board_store.board_filter m.knowledge) (feed 2)
+                reply m (Knowledge_board_store.board_filter m.knowledge)
+                  (feed ~has_more:true)
               in
-              Alcotest.(check (option int)) "the feed for this filter is shown" (Some 2)
-                (count current);
-              let late = reply current old_filter (feed 9) in
-              Alcotest.(check (option int)) "the late feed is dropped" (Some 2) (count late);
+              Alcotest.(check (option bool)) "the feed for this filter is shown" (Some true)
+                (has_more current);
+              let late = reply current old_filter (feed ~has_more:false) in
+              Alcotest.(check (option bool)) "the late feed is dropped" (Some true)
+                (has_more late);
               Alcotest.(check bool) "the list still counts as fresh" false
                 (Observed.is_stale late.knowledge.board);
               let failed =

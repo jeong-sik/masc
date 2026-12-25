@@ -401,6 +401,13 @@ let fail_publication store receipt exception_ backtrace =
   ignore (finish (Error (unavailable_error ())) diagnostics);
   Printexc.raise_with_backtrace exception_ backtrace
 
+(* Settling the file adds only what it says of itself. *)
+let publication_failed publication =
+  List.exists (function
+    | Vote_projection_diagnostic _ | Vote_raised_diagnostic _ -> true
+    | Vote_file_diagnostic _ | Vote_guard_diagnostic _ | Vote_workspace_diagnostic _ -> false)
+    publication.vote_cleanup
+
 let finish_write outcome result =
   let diagnostics = match outcome with
     | Written { diagnostics; _ } | Not_written { diagnostics; _ } | Unknown { diagnostics; _ } -> diagnostics in

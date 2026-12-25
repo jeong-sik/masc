@@ -151,8 +151,6 @@ let test_self_post_upvote_no_karma () =
   write_legacy_self_vote_row store ~target:("post:" ^ pid ^ ":alice") ~voter:"alice";
   let events = Board_dispatch.get_karma_ledger ~reader:Masc_board_handlers.Board_access.Operator () in
   Alcotest.(check int) "replayed self post upvote → no karma event" 0 (List.length events);
-  Alcotest.(check int) "replayed self post upvote excluded from agent karma" 0
-    (Board_dispatch.get_agent_karma ~reader:Masc_board_handlers.Board_access.Operator ~agent_name:"alice");
   Alcotest.(check (list (pair string int))) "replayed self post upvote excluded from all karma"
     [] (Board_dispatch.get_all_karma ~reader:Masc_board_handlers.Board_access.Operator ())
 
@@ -216,8 +214,8 @@ let test_self_comment_upvote_no_karma () =
   write_legacy_self_vote_row store ~target:("comment:" ^ cid ^ ":charlie") ~voter:"charlie";
   let events = Board_dispatch.get_karma_ledger ~reader:Masc_board_handlers.Board_access.Operator () in
   Alcotest.(check int) "replayed self comment upvote → no karma event" 0 (List.length events);
-  Alcotest.(check int) "replayed self comment upvote excluded from agent karma" 0
-    (Board_dispatch.get_agent_karma ~reader:Masc_board_handlers.Board_access.Operator ~agent_name:"charlie")
+  Alcotest.(check (list (pair string int))) "replayed self comment upvote excluded from all karma"
+    [] (Board_dispatch.get_all_karma ~reader:Masc_board_handlers.Board_access.Operator ())
 
 (** {1 Multiple voters each produce distinct events} *)
 

@@ -721,16 +721,17 @@ let board_post browser router post_id =
   let post =
     board_query browser router
       (Printf.sprintf
-         {|boardPost(id: %S) { __typename ... on BoardPostFound { post { body } comments { content } } }|}
+         {|boardPost(id: %S) { __typename ... on BoardPost { body comments(first: 100) { edges { node { content } } } } }|}
          post_id)
     |> member "boardPost"
   in
   match post |> member "__typename" |> to_string with
-  | "BoardPostFound" ->
+  | "BoardPost" ->
     Some
-      ( post |> member "post" |> member "body" |> to_string
-      , post |> member "comments" |> to_list
-        |> List.map (fun comment -> comment |> member "content" |> to_string) )
+      ( post |> member "body" |> to_string
+      , post |> member "comments" |> member "edges" |> to_list
+        |> List.map (fun edge ->
+          edge |> member "node" |> member "content" |> to_string) )
   | "BoardPostNotFound" -> None
   | other -> Alcotest.failf "the Board answered %s" other
 ;;
@@ -1067,12 +1068,6 @@ let a_member_reads_what_the_workspace_shares () =
         403
         (send worker router ~meth:"POST" ~path:"/api/v1/published-artifacts"
            ~headers:(("Content-Type", "application/json") :: changing ~csrf:worker_csrf ()) ~body:{|{}|})
-          .status;
-      Alcotest.(check int)
-        "POST /api/v1/board/reactions without CSRF is 403"
-        403
-        (send worker router ~meth:"POST" ~path:"/api/v1/board/reactions"
-           ~headers:(("Content-Type", "application/json") :: changing ()) ~body:{|{}|})
           .status)))
 ;;
 

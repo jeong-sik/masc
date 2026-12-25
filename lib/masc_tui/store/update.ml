@@ -1180,13 +1180,13 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
       let knowledge = List.fold_left reserve m.knowledge flat_cmds in
       if knowledge == m.knowledge then m else { m with knowledge }
 
-(* The shell, the Keeper roster and turns, the config schema, a chat history and the
-   selected repository's changes start with no answer. Planner, SSE and reply
-   paths all send their GETs, so each is reserved here once it is sent
-   ([Observed.reserve]). A slot with an answer keeps it while it is re-read. A
-   slot with none, an absence or a failure waits on that read, and so does one
-   still waiting on a read from an earlier epoch, whose reply is dropped. A
-   read of this epoch still out stays. *)
+(* The shell, the Keeper roster and turns, the config schema, a chat history,
+   the open Board thread and the selected repository's changes start with no
+   answer. Planner, SSE and reply paths all send their GETs, so each is reserved
+   here once it is sent ([Observed.reserve]). A slot with an answer keeps it
+   while it is re-read. A slot with none, an absence or a failure waits on that
+   read, and so does one still waiting on a read from an earlier epoch, whose
+   reply is dropped. A read of this epoch still out stays. *)
 let reserve_first_reads ~now (m : Model.t) flat_cmds =
   let reserve (m : Model.t) cmd =
     (match cmd with
@@ -1238,6 +1238,9 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
                 The authorized command still owns the response. *)
              let infra = Infra_store.request_keeper_sandbox ~keeper ~now m.infra in
              if infra == m.infra then m else { m with infra }
+         | Cmd.Get_board_thread { post_id } ->
+             { m with
+               knowledge = Knowledge_board_store.reserve_thread ~post_id ~read m.knowledge }
          | Cmd.Get_repository_activity { repo_id } ->
              let infra = Infra_store.reserve_repo_activity ~read ~repo_id m.infra in
              if infra == m.infra then m else { m with infra }

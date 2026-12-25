@@ -13,11 +13,11 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { type ApiError, apiGet, decodeFailed } from '../../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { unreadBoardNote } from '../../lib/board-sources'
 import { readInstantMs } from '../../lib/format-time'
 import { err, ok, type Result } from '../../lib/result'
 import type { FeedBoardPostsQuery } from '../../__generated__/FeedBoardPostsQuery.graphql'
 import type { FeedTasksQuery } from '../../__generated__/FeedTasksQuery.graphql'
-import type { BoardPostItem } from '../../workspaces/knowledge/types'
 import type { ScheduleRow } from '../../workspaces/work/schedule-observation'
 import { fetchScheduledAutomationFeedPage } from '../../workspaces/work/schedule-relay'
 import { taskTopics } from '../../workspaces/work/task-sources'
@@ -28,7 +28,6 @@ import type {
   TaskFeedItem,
 } from './diff'
 import { isRecord } from '../../lib/type-guards'
-import { firstLineTitle } from '../../lib/first-line-title'
 
 /** Refresh triggers may arrive several times a second; reads may not. */
 export const NOTIFICATION_FEED_TTL_MS = 15_000
@@ -41,24 +40,21 @@ const runtimeKey = 'shell:notifications:runtime'
 /** The dataset the server names when the runtime alert list moves. */
 const runtimeAlertsTopics = ['runtime_alerts'] as const
 
-/** The Board tab's default view (signal-only, system posts out), shorter. */
+/** The Board tab's default view (signal-only, system posts out). */
 const feedBoardPostsQuery = graphql`
   query FeedBoardPostsQuery {
-    boardPosts(
-      sortBy: RECENT
-      limit: 50
-      signalOnly: true
-      excludeSystem: true
-    ) {
-      posts {
-        postId
-        title
-        body
-        author
-        replyCount
-        createdAtIso
-        postKind
+    boardPosts(first: 50, sortBy: RECENT, signalOnly: true, excludeSystem: true) {
+      edges {
+        node {
+          postId
+          title
+          author
+          replyCount
+          createdAtIso
+          postKind
+        }
       }
+      unreadableSources
     }
   }
 `
@@ -106,58 +102,22 @@ const feedTasksQuery = graphql`
   }
 `
 
-type RelayBoardFeedPost = FeedBoardPostsQuery['response']['boardPosts']['posts'][number]
-
-function mapFeedBoardPostKind(kind: RelayBoardFeedPost['postKind']): BoardPostItem['postKind'] {
-  switch (kind) {
-    case 'HUMAN':
-      return 'direct'
-    case 'AUTOMATION':
-      return 'automation'
-    case 'SYSTEM':
-      return 'system'
-    default: {
-      const unnamed: '%future added value' = kind
-      void unnamed
-      return null
-    }
-  }
+interface BoardFeed {
+  readonly posts: readonly BoardFeedPost[]
+  /** False while the server cannot read every comment: its reply counts can be too low then. */
+  readonly countsReplies: boolean
 }
 
-function mapFeedBoardPost(raw: RelayBoardFeedPost): BoardFeedPost | null {
-  const id = typeof raw.postId === 'string' ? raw.postId.trim() : ''
-  const author = typeof raw.author === 'string' ? raw.author.trim() : ''
-  if (!id || !author) return null
-  const body = typeof raw.body === 'string' ? raw.body : ''
-  const titleRaw = typeof raw.title === 'string' ? raw.title.trim() : ''
-  const title = titleRaw.length > 0 ? titleRaw : firstLineTitle(body)
-  const commentCount = typeof raw.replyCount === 'number' && Number.isFinite(raw.replyCount)
-    ? raw.replyCount
-    : 0
-  const createdAt = typeof raw.createdAtIso === 'string' ? raw.createdAtIso : ''
-  return {
-    id,
-    title,
-    author,
-    commentCount,
-    createdAt,
-    postKind: mapFeedBoardPostKind(raw.postKind),
-  }
-}
-
-async function fetchBoardFeed(signal: AbortSignal): Promise<Result<readonly BoardFeedPost[], ApiError>> {
-  const res = await fetchRelayQuery<FeedBoardPostsQuery>(feedBoardPostsQuery, {}, { signal })
+async function fetchBoardFeed(signal: AbortSignal): Promise<Result<BoardFeed, ApiError>> {
+  const res = await fetchRelayQuery<FeedBoardPostsQuery>(feedBoardPostsQuery, {}, {
+    signal,
+    // A post that is missing now would be news once it is read again. The server takes no new post meanwhile.
+    refusal: ({ boardPosts: { unreadableSources } }) =>
+      unreadBoardNote(unreadableSources.filter((source) => source === 'POSTS')),
+  })
   if (!res.ok) return res
-  const rawPosts = res.value?.boardPosts?.posts
-  if (!Array.isArray(rawPosts)) {
-    return err(decodeFailed('Board 목록 응답 형식이 잘못되었습니다.'))
-  }
-  const posts: BoardFeedPost[] = []
-  for (const item of rawPosts) {
-    const post = mapFeedBoardPost(item)
-    if (post !== null) posts.push(post)
-  }
-  return ok(posts)
+  const { edges, unreadableSources } = res.value.boardPosts
+  return ok({ posts: edges.map((edge) => edge.node), countsReplies: !unreadableSources.includes('COMMENTS') })
 }
 
 interface ScheduleFeed {
@@ -173,8 +133,8 @@ function valueOf<T>(observed: Observed<T> | null): T | null {
   return observed !== null && observed.kind === 'value' ? observed.data : null
 }
 
-export async function readBoardFeed(reason: FetchReason): Promise<readonly BoardFeedPost[] | null> {
-  return valueOf(await resourceCache.fetch<readonly BoardFeedPost[]>(
+export async function readBoardFeed(reason: FetchReason): Promise<BoardFeed | null> {
+  return valueOf(await resourceCache.fetch<BoardFeed>(
     boardKey,
     fetchBoardFeed,
     options(reason),

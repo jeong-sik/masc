@@ -51,7 +51,7 @@ function scheduleReader() {
     }
     if (gql?.op === 'KeeperAsksOpenQuery') return Response.json({ data: gqlKeeperAsksListData([]) })
     if (gql?.op === 'FeedBoardPostsQuery') {
-      return Response.json({ data: { boardPosts: { posts: [] } } })
+      return Response.json({ data: { boardPosts: { edges: [], unreadableSources: [] } } })
     }
     if (gql?.op === 'FeedTasksQuery') {
       return Response.json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: [] } } })
@@ -124,7 +124,7 @@ it('only fetches the requested feeds on a topic-scoped refresh and queues overla
     if (isFeedBoardPostsQuery(url)) {
       boardCalls += 1
       if (boardCalls === 1) await boardGate
-      return Response.json({ data: { boardPosts: { posts: [] } } })
+      return Response.json({ data: { boardPosts: { edges: [], unreadableSources: [] } } })
     }
     if (isKeeperAsksOpenRead(url)) {
       return Response.json({ data: gqlKeeperAsksListData([]) })
@@ -164,7 +164,7 @@ it('preserves manual priority and epoch-2 queued refreshes across an overlapping
     if (isFeedBoardPostsQuery(url)) {
       boardCalls += 1
       if (boardCalls === 1) await firstBoardGate
-      return Response.json({ data: { boardPosts: { posts: [] } } })
+      return Response.json({ data: { boardPosts: { edges: [], unreadableSources: [] } } })
     }
     if (isKeeperAsksOpenRead(url)) {
       asksCalls += 1

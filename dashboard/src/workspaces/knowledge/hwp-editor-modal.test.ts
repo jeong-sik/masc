@@ -125,12 +125,11 @@ describe('<HwpEditorModal>', () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
   })
 
-  it('loads HWPX via @rhwp/editor, saves as a new attachment (original untouched), calls notifySaved, posts to board origin, and supports download & ID copy', async () => {
+  it('loads HWPX via @rhwp/editor, saves as a new attachment (original untouched), calls notifySaved, posts the copy where the document came from, and supports download & ID copy', async () => {
     const mockEditor = makeMockEditor()
     createEditorMock.mockResolvedValue(mockEditor)
 
     const uploadedRequests: Array<{ url: string; contentType: string | null; xFilename: string | null }> = []
-    const boardComments: Array<Record<string, unknown>> = []
     let downloadFetchCount = 0
 
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
@@ -167,13 +166,6 @@ describe('<HwpEditorModal>', () => {
           { status: 201, headers: { 'Content-Type': 'application/json' } },
         )
       }
-      if (method === 'POST' && url.endsWith('/api/v1/tools/masc_board_comment')) {
-        boardComments.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
-        return new Response(JSON.stringify({ ok: true, id: 'cmt-1' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
       if (method === 'GET' && url.includes(`/api/v1/attachments/${NEW_ID}`)) {
         downloadFetchCount += 1
         return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02]), {
@@ -196,13 +188,13 @@ describe('<HwpEditorModal>', () => {
 
     const onClose = vi.fn()
     const onSaved = vi.fn()
-    const onPosted = vi.fn()
+    const publishEdited = vi.fn(async () => undefined)
     const att = makeHwpAttachment()
 
     const view = render(html`
       <${HwpEditorModal}
         attachment=${att}
-        originContext=${{ kind: 'board', postId: 'post-42', onPosted }}
+        publishEdited=${publishEdited}
         onSaved=${onSaved}
         onClose=${onClose}
         studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
@@ -249,15 +241,10 @@ describe('<HwpEditorModal>', () => {
     await waitFor(() => {
       expect(view.getByTestId('hwp-editor-origin-posted').textContent).toContain('공문.hwpx 편집본')
     })
-    expect(boardComments).toEqual([
-      {
-        post_id: 'post-42',
-        author: 'operator',
-        content: '공문.hwpx 편집본',
-        attachment_ids: [NEW_ID],
-      },
-    ])
-    expect(onPosted).toHaveBeenCalledTimes(1)
+    expect(publishEdited).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ attachment_id: NEW_ID }),
+      '공문.hwpx 편집본',
+    )
 
     // Copy saved attachment ID & download edited file
     fireEvent.click(view.getByTestId('hwp-editor-copy-saved-id-btn'))
@@ -275,7 +262,7 @@ describe('<HwpEditorModal>', () => {
     expect(mockEditor.destroy).toHaveBeenCalledTimes(1)
   })
 
-  it('uses exportHwp() for .hwp files and posts through chat originContext callback (tolerating notifySaved failure)', async () => {
+  it('uses exportHwp() for .hwp files, and offers to post again when the copy was stored but not posted (tolerating notifySaved failure)', async () => {
     const mockEditor = makeMockEditor({
       notifySaved: vi.fn(async () => {
         throw new Error('notify-saved-v1 unsupported')
@@ -313,7 +300,7 @@ describe('<HwpEditorModal>', () => {
       return new Response(null, { status: 404 })
     })
 
-    const onPostEdited = vi.fn(async () => undefined)
+    const publishEdited = vi.fn(async () => undefined).mockRejectedValueOnce(new Error('the Board is away'))
     const hwpAtt = makeHwpAttachment({
       filename: '기안서.hwp',
       mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwp,
@@ -322,7 +309,7 @@ describe('<HwpEditorModal>', () => {
     const view = render(html`
       <${HwpEditorModal}
         attachment=${hwpAtt}
-        originContext=${{ kind: 'chat', keeperName: 'sangsu', onPostEdited }}
+        publishEdited=${publishEdited}
         studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
         onClose=${vi.fn()}
         fetchImpl=${fetchMock}
@@ -335,12 +322,14 @@ describe('<HwpEditorModal>', () => {
 
     fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
 
-    await waitFor(() => {
-      expect(onPostEdited).toHaveBeenCalledWith(
-        expect.objectContaining({ attachment_id: NEW_ID }),
-        '기안서.hwp 편집본',
-      )
-    })
+    expect((await view.findByTestId('hwp-editor-origin-post-error')).textContent).toContain('the Board is away')
+    fireEvent.click(view.getByTestId('hwp-editor-retry-post-btn'))
+    await view.findByTestId('hwp-editor-origin-posted')
+    expect(publishEdited).toHaveBeenCalledTimes(2)
+    expect(publishEdited).toHaveBeenLastCalledWith(
+      expect.objectContaining({ attachment_id: NEW_ID }),
+      '기안서.hwp 편집본',
+    )
     expect(mockEditor.exportHwp).toHaveBeenCalledTimes(1)
     expect(mockEditor.exportHwpx).not.toHaveBeenCalled()
     expect(mockEditor.notifySaved).toHaveBeenCalledWith('기안서-edited.hwp')

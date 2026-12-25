@@ -800,8 +800,8 @@ let test_work_and_board_crud_requests_and_guards () =
       score = 3;
       comment_count = 0;
       author_karma = Observed.known ~observed_at:t0 10;
-      succession_chain_root_id = None;
-      chain_depth = None;
+      line = None;
+      extras = None;
       is_signal = true;
       pinned = false;
       typed_media = [];
@@ -828,9 +828,8 @@ let test_work_and_board_crud_requests_and_guards () =
                    Ok
                     {
                       Wire_board.posts = [ sample_post ];
-                      count = 1;
-                      sort_by = "recent";
-                      signal_only = true;
+                      has_more = false;
+                      unreadable_sources = [];
                     };
                };
          })

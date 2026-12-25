@@ -17,6 +17,8 @@
      백업을 덮어씁니다.
 3. **검사하고 설치합니다.** 0.90 안내의 [4단계](upgrade-0.89-to-0.90.ko.md#4-검사하고-설치하기)에서
    [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 검사가 거절하면 고친 뒤에 설치합니다.
+4. **TUI도 서버와 함께 0.92.0으로 설치합니다.** 0.91.0의 TUI는 0.92.0 서버의 Board를 읽지 못합니다
+   (#BOARD_PR). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
 
 ## masc 밖의 앱과 감시 도구
 
@@ -27,6 +29,7 @@
 WATCHERS=/path/to/scripts
 grep -rnE \
   -e '(runtimeProbe|RuntimeProbe|runtime_probe)' \
+  -e '(board/reactions|boardPosts?([^a-zA-Z]|$))' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -35,6 +38,27 @@ grep -rnE \
 이것을 묻는 쿼리는 거절됩니다. 대신할 값은 없습니다. 서버가 30초마다 모든 모델 서비스에 요청을 보내 만들던
 값인데, 0.90.0부터는 화면에도 보이지 않았습니다. 계정마다 지금 부를 수 있는지는 관리자가 `runtimeAccounts`의
 `standing`으로 봅니다.
+
+**Board를 읽는 GraphQL의 모양이 바뀌고 `POST /api/v1/board/reactions`가 없어집니다** (#BOARD_PR). 전에 만든
+`boardPosts`와 `boardPost` 쿼리는 거절됩니다. 이렇게 바꿉니다.
+
+| 0.91 | 0.92 |
+|---|---|
+| `boardPosts`의 `limit`, `offset` | `first`, `after`. `first`와 `sortBy`는 꼭 보냅니다 |
+| `boardPosts`의 `posts` | `edges`마다 있는 `node` |
+| `boardPosts`의 `hasMore` | `pageInfo`의 `hasNextPage`. 다음 쪽은 `endCursor`를 `after`로 보내 읽습니다 |
+| `boardPosts`의 `author`, `subBoard`, `excludeAutomation`과 개수 | 없습니다 |
+| `boardPost`의 `BoardPostFound`에 있던 `post` | `BoardPost`가 바로 나옵니다 |
+| `boardPost`의 `commentLimit`, `commentOffset`과 `comments` | 글의 `comments(first:, after:)` |
+| `boardPost`의 `commentFocus`와 `commentContext` | 글의 `comment(id:)`와 댓글의 `ancestors` |
+| 댓글의 `postId`, `parentId` | `post`와 `parent`. 글과 댓글이 바로 나옵니다 |
+| 닫힌 글의 `successorId`, 글의 `successionChainRootId`와 `chainDepth` | 글의 `successor`와 `predecessors` |
+| 추천하지 않았을 때 `null`이던 `currentVote` | `NONE`. `null`은 서버가 읽지 못했다는 뜻입니다 |
+| `attachmentIds` | `attachments`. 줄 수 없는 파일은 `AttachmentUnavailable`로 나옵니다 |
+| `POST /api/v1/board/reactions` | `toggleBoardReaction(input: { targetId, emoji })`. `targetId`는 글이나 댓글의 `id`입니다 |
+
+서버가 글, 댓글, 추천, 반응의 기록을 다 읽지 못하면 `boardPosts`의 `unreadableSources`에 그 이름이 나옵니다.
+목록이 비었는지 보는 앱은 이 칸도 봅니다.
 
 **GraphQL에서 대시보드와 TUI가 읽지 않던 칸 334개와 타입 65개가 없어집니다** (#UNREAD_PR). 화면에서 달라지는
 것은 없습니다. 직접 만든 쿼리가 없어진 것을 하나라도 물으면 쿼리 전체가 거절됩니다. 위 명령에 `/graphql`이

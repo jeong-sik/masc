@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<8dd9c50cfba2d4e6bdf105e4b22bdabc>>
- * @relayHash 550c8d8993db132db2adf3718a2d39ea
+ * @generated SignedSource<<d5ef3ae57f21852a265183800e5e9a87>>
+ * @relayHash d814876133c58fa4ee5d5e17e08f4ddf
  * @lightSyntaxTransform
  */
 
@@ -8,22 +8,25 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 1b6bfb5fbe9df23924cd57bbaad759c275b71b6346ec921068447f2cb35c90d2
+// @relayRequestID e21d81b4f0bb2896db85e1b2ca0961614e28c088f53118d7d9f7e1b582d9534a
 
 import { ConcreteRequest } from 'relay-runtime';
 export type BoardPostKind = "AUTOMATION" | "HUMAN" | "SYSTEM" | "%future added value";
+export type BoardSource = "COMMENTS" | "POSTS" | "REACTIONS" | "VOTES" | "%future added value";
 export type FeedBoardPostsQuery$variables = Record<PropertyKey, never>;
 export type FeedBoardPostsQuery$data = {
   readonly boardPosts: {
-    readonly posts: ReadonlyArray<{
-      readonly author: string;
-      readonly body: string;
-      readonly createdAtIso: string;
-      readonly postId: string;
-      readonly postKind: BoardPostKind;
-      readonly replyCount: number;
-      readonly title: string;
+    readonly edges: ReadonlyArray<{
+      readonly node: {
+        readonly author: string;
+        readonly createdAtIso: string;
+        readonly postId: string;
+        readonly postKind: BoardPostKind;
+        readonly replyCount: number;
+        readonly title: string;
+      };
     }>;
+    readonly unreadableSources: ReadonlyArray<BoardSource>;
   };
 };
 export type FeedBoardPostsQuery = {
@@ -40,7 +43,7 @@ var v0 = [
   },
   {
     "kind": "Literal",
-    "name": "limit",
+    "name": "first",
     "value": 50
   },
   {
@@ -72,35 +75,35 @@ v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "body",
+  "name": "author",
   "storageKey": null
 },
 v4 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "author",
+  "name": "replyCount",
   "storageKey": null
 },
 v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "replyCount",
+  "name": "createdAtIso",
   "storageKey": null
 },
 v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "createdAtIso",
+  "name": "postKind",
   "storageKey": null
 },
 v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "postKind",
+  "name": "unreadableSources",
   "storageKey": null
 };
 return {
@@ -113,7 +116,7 @@ return {
       {
         "alias": null,
         "args": (v0/*:: as any*/),
-        "concreteType": "BoardPostsPage",
+        "concreteType": "BoardPostConnection",
         "kind": "LinkedField",
         "name": "boardPosts",
         "plural": false,
@@ -121,23 +124,34 @@ return {
           {
             "alias": null,
             "args": null,
-            "concreteType": "BoardPost",
+            "concreteType": "BoardPostEdge",
             "kind": "LinkedField",
-            "name": "posts",
+            "name": "edges",
             "plural": true,
             "selections": [
-              (v1/*:: as any*/),
-              (v2/*:: as any*/),
-              (v3/*:: as any*/),
-              (v4/*:: as any*/),
-              (v5/*:: as any*/),
-              (v6/*:: as any*/),
-              (v7/*:: as any*/)
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "BoardPost",
+                "kind": "LinkedField",
+                "name": "node",
+                "plural": false,
+                "selections": [
+                  (v1/*:: as any*/),
+                  (v2/*:: as any*/),
+                  (v3/*:: as any*/),
+                  (v4/*:: as any*/),
+                  (v5/*:: as any*/),
+                  (v6/*:: as any*/)
+                ],
+                "storageKey": null
+              }
             ],
             "storageKey": null
-          }
+          },
+          (v7/*:: as any*/)
         ],
-        "storageKey": "boardPosts(excludeSystem:true,limit:50,signalOnly:true,sortBy:\"RECENT\")"
+        "storageKey": "boardPosts(excludeSystem:true,first:50,signalOnly:true,sortBy:\"RECENT\")"
       }
     ],
     "type": "Query",
@@ -152,7 +166,7 @@ return {
       {
         "alias": null,
         "args": (v0/*:: as any*/),
-        "concreteType": "BoardPostsPage",
+        "concreteType": "BoardPostConnection",
         "kind": "LinkedField",
         "name": "boardPosts",
         "plural": false,
@@ -160,44 +174,55 @@ return {
           {
             "alias": null,
             "args": null,
-            "concreteType": "BoardPost",
+            "concreteType": "BoardPostEdge",
             "kind": "LinkedField",
-            "name": "posts",
+            "name": "edges",
             "plural": true,
             "selections": [
-              (v1/*:: as any*/),
-              (v2/*:: as any*/),
-              (v3/*:: as any*/),
-              (v4/*:: as any*/),
-              (v5/*:: as any*/),
-              (v6/*:: as any*/),
-              (v7/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
-                "kind": "ScalarField",
-                "name": "id",
+                "concreteType": "BoardPost",
+                "kind": "LinkedField",
+                "name": "node",
+                "plural": false,
+                "selections": [
+                  (v1/*:: as any*/),
+                  (v2/*:: as any*/),
+                  (v3/*:: as any*/),
+                  (v4/*:: as any*/),
+                  (v5/*:: as any*/),
+                  (v6/*:: as any*/),
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "id",
+                    "storageKey": null
+                  }
+                ],
                 "storageKey": null
               }
             ],
             "storageKey": null
-          }
+          },
+          (v7/*:: as any*/)
         ],
-        "storageKey": "boardPosts(excludeSystem:true,limit:50,signalOnly:true,sortBy:\"RECENT\")"
+        "storageKey": "boardPosts(excludeSystem:true,first:50,signalOnly:true,sortBy:\"RECENT\")"
       }
     ]
   },
   "params": {
-    "cacheID": "550c8d8993db132db2adf3718a2d39ea",
-    "id": "1b6bfb5fbe9df23924cd57bbaad759c275b71b6346ec921068447f2cb35c90d2",
+    "cacheID": "d814876133c58fa4ee5d5e17e08f4ddf",
+    "id": "e21d81b4f0bb2896db85e1b2ca0961614e28c088f53118d7d9f7e1b582d9534a",
     "metadata": {},
     "name": "FeedBoardPostsQuery",
     "operationKind": "query",
-    "text": "query FeedBoardPostsQuery {\n  boardPosts(sortBy: RECENT, limit: 50, signalOnly: true, excludeSystem: true) {\n    posts {\n      postId\n      title\n      body\n      author\n      replyCount\n      createdAtIso\n      postKind\n      id\n    }\n  }\n}\n"
+    "text": "query FeedBoardPostsQuery {\n  boardPosts(first: 50, sortBy: RECENT, signalOnly: true, excludeSystem: true) {\n    edges {\n      node {\n        postId\n        title\n        author\n        replyCount\n        createdAtIso\n        postKind\n        id\n      }\n    }\n    unreadableSources\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5742ccad3baf03b610569b8de91472a9";
+(node as any).hash = "449c0e3311f877b21c5e379d5f81b72d";
 
 export default node;

@@ -81,52 +81,26 @@ type post_creation_progress =
 
 let parse_and_promote_attachment_ids ~base_path args : (string list, string) result =
   let open Result.Syntax in
+  let malformed = "attachment_ids must be an array of canonical att_<64hex> strings" in
   let fields =
     match args with
     | `Assoc fields -> fields
     | _ -> []
   in
-  match List.assoc_opt "attachment_ids" fields with
-  | None | Some `Null -> Ok []
-  | Some (`List items) ->
-    let store = Attachment_store.create ~base_path in
-    let rec loop seen acc = function
-      | [] -> Ok (List.rev acc)
-      | `String raw :: rest ->
-        let id = String.trim raw in
-        let* _sha =
-          Attachment_store.parse_id id
-          |> Result.map_error (fun detail ->
-               Printf.sprintf "invalid attachment_id %S: %s" id detail)
-        in
-        if List.exists (String.equal id) seen
-        then loop seen acc rest
-        else
-          let* () =
-            match Attachment_store.get_meta store ~id with
-            | Ok (Some _) ->
-              (match Attachment_store.promote_to_durable store ~id with
-               | Ok (Some _) -> Ok ()
-               | Ok None -> Error (Printf.sprintf "attachment_id %S not found" id)
-               | Error err ->
-                 Error
-                   (Printf.sprintf
-                      "failed to promote attachment_id %S: %s"
-                      id
-                      (Attachment_store.get_error_to_string err)))
-            | Ok None -> Error (Printf.sprintf "attachment_id %S not found in attachment store" id)
-            | Error err ->
-              Error
-                (Printf.sprintf
-                   "failed to verify attachment_id %S: %s"
-                   id
-                   (Attachment_store.get_error_to_string err))
-          in
-          loop (id :: seen) (id :: acc) rest
-      | _ :: _ -> Error "attachment_ids must be an array of canonical att_<64hex> strings"
-    in
-    loop [] [] items
-  | Some _ -> Error "attachment_ids must be an array of canonical att_<64hex> strings"
+  let* ids =
+    match List.assoc_opt "attachment_ids" fields with
+    | None | Some `Null -> Ok []
+    | Some (`List items) ->
+      List.fold_right
+        (fun item ids ->
+           match item with
+           | `String id -> Result.map (List.cons id) ids
+           | _ -> Error malformed)
+        items
+        (Ok [])
+    | Some _ -> Error malformed
+  in
+  Board_tool_attachment.promote_uploads ~base_path ids
 ;;
 
 let handle_post_create ?origin ~tool_name ~start_time args : Tool_result.result =

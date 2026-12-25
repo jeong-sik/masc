@@ -72,6 +72,9 @@ val reject_publication : store -> publication -> board_error -> unit
 val fail_publication : store -> publication -> exn -> Printexc.raw_backtrace -> 'a
 (** Retain an exceptional projection failure before propagating its original
     cause or a reserved cleanup cause. *)
+val publication_failed : votes_publication -> bool
+(** Whether the file holds a row the loaded votes do not. That lasts until a
+    fresh store is opened. *)
 val finish_write : write -> ('a, board_error) result -> ('a, board_error) result
 (** Finish after the model callback and its publication decision. Preserve the
     original reserved cleanup cause through the shared Board carrier. *)

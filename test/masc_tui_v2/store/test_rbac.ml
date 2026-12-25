@@ -637,8 +637,6 @@ let test_streams_and_d4_elevations () =
           filter =
             { Wire_board.Feed_filter.sort_by = Wire_board.Sort_recent; hearth = None;
               signal_only = false };
-          limit = Some 20;
-          offset = None;
         };
       Cmd.Get_artifacts { generation = 1 };
       Cmd.Get_artifact_detail { id = "art-1"; revision = None };

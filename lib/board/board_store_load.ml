@@ -110,24 +110,24 @@ let load_votes_under_persistence store =
     let outcome =
       try
         with_lock store (fun () ->
-          match outcome with
-          | Source.Complete { rows; _ } ->
-            Hashtbl.clear store.vote_log;
-            install rows;
-            (* More rows than votes: a flip whose earlier row is not gone yet. *)
-            if Hashtbl.length store.vote_log < List.length rows then
-              Board_core_persist.mark_rewrite store Rewrites.Votes;
-            recalculate_vote_counts store
-          | Source.Partial { rows; _ } ->
-            (* The posts' and comments' own rows do not follow their votes, so
-               the rows that could be read say more than they do. *)
-            install rows;
-            recalculate_vote_counts store
-          | Source.Unavailable _ ->
-            (* Without a vote to count, a post shows the votes its own row had
-               when it was written: none, unless it was edited after them. *)
-            ());
-        Source.publish_read store outcome;
+          (match outcome with
+           | Source.Complete { rows; _ } ->
+             Hashtbl.clear store.vote_log;
+             install rows;
+             (* More rows than votes: a flip whose earlier row is not gone yet. *)
+             if Hashtbl.length store.vote_log < List.length rows then
+               Board_core_persist.mark_rewrite store Rewrites.Votes;
+             recalculate_vote_counts store
+           | Source.Partial { rows; _ } ->
+             (* The posts' and comments' own rows do not follow their votes, so
+                the rows that could be read say more than they do. *)
+             install rows;
+             recalculate_vote_counts store
+           | Source.Unavailable _ ->
+             (* Without a vote to count, a post shows the votes its own row had
+                when it was written: none, unless it was edited after them. *)
+             ());
+          Source.publish_read store outcome);
         outcome
       with exception_ ->
         Source.fail_read store outcome exception_ (Printexc.get_raw_backtrace ()) in

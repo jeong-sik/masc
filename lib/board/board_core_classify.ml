@@ -60,10 +60,9 @@ let is_verify_noise_title (title : string) : bool =
   || String.starts_with ~prefix:"[system]" lower
 ;;
 
-let is_signal_post ?(exclude_automation = false) (p : post) : bool =
+let is_signal_post (p : post) : bool =
   match p.post_kind with
   | System_post -> false
-  | Automation_post when exclude_automation -> false
   | Human_post | Automation_post ->
     not (is_verification_meta p.meta_json || is_verify_noise_title p.title)
 ;;

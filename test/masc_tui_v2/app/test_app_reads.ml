@@ -1288,8 +1288,6 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
               { Masc_tui_protocol.Wire_board.Feed_filter.sort_by =
                   Masc_tui_protocol.Wire_board.Sort_recent;
                 hearth = None; signal_only = false };
-            limit = Some 30;
-            offset = None;
           } );
       ("Get_efficiency", Cmd.Get_efficiency);
       ("Get_harness_health", Cmd.Get_harness_health);

@@ -88,7 +88,7 @@ import {
   judgeModelText,
   KEEPER_ANSWER_LOCKED,
 } from '../../lib/gate-approval-labels'
-import { orderByWait, QueueWait, waitingSinceAskedAt, waitingSinceGateRead } from './inbox-queue'
+import { orderByWait, QueueWait, waitingSinceAskedAt, waitingSinceGateRead, waitingSinceProven } from './inbox-queue'
 import { formatDuration, formatRelativeTime } from '../../lib/format-time'
 import type {
   ApprovalQueuePhase,
@@ -1067,7 +1067,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       list.push({ kind: 'channel_gate', key: `gate:${item.id}`, waitingSinceMs: waitingSinceGateRead(item, gateReadAtMs), item })
     }
     for (const goal of goals) {
-      list.push({ kind: 'goal_confirmation', key: `goal:${goal.id}`, waitingSinceMs: null, goal })
+      list.push({ kind: 'goal_confirmation', key: `goal:${goal.id}`, waitingSinceMs: waitingSinceProven(goal), goal })
     }
     for (const item of scheduleFailures) {
       list.push({

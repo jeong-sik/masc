@@ -25,9 +25,9 @@ val text_file_bytes : Keeper_secret_redaction.t -> string -> string
 (** The bytes of a file as they may be stored for others to open. In a text the
     secret values are masked and all else stays, so that a script still runs
     ({!Keeper_secret_redaction.redact_prose}). A file that a signature names, or
-    that holds a NUL byte as an archive or a program does, is returned as it is: a
-    mask inside it breaks it. The store names a file by the hash of its bytes, so
-    this comes before the file is stored. *)
+    that holds the control characters of an archive or a program, is returned as it
+    is: a mask inside it breaks it. The store names a file by the hash of its bytes,
+    so this comes before the file is stored. *)
 
 val redact_attachment :
   Keeper_secret_redaction.t ->

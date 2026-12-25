@@ -16,14 +16,28 @@ let redaction_for ~base_dir ~keeper_name =
     ~base_path:base_dir
     ~keeper_name
 
+(* A text holds no control character but those of a terminal, as a log with colour codes
+   does. A dump of an environment ends each entry with a NUL, and two of them side by
+   side are the numbers of a program. A text in CP949 has none of these. *)
+let is_text bytes =
+  let is_nul i = i >= 0 && Char.equal bytes.[i] '\000' in
+  let is_text_char = function
+    | '\000' | '\t' | '\n' | '\r' | '\007' | '\b' | '\012' | '\014' | '\015' | '\027' -> true
+    | c -> Char.code c >= 0x20
+  in
+  let rec read i =
+    i = String.length bytes
+    || (is_text_char bytes.[i] && (not (is_nul i && is_nul (i - 1))) && read (i + 1))
+  in
+  read 0
+;;
+
 (* A mask inside an archive or a program breaks it. The store names some formats by
-   their signature, and a NUL byte tells the others. A log with colour codes and a
-   text in CP949 have none. The store does not keep them as [Text], but people read
-   them all the same. *)
+   their signature. What it does not name it may not keep as [Text], but people read a
+   text all the same. *)
 let text_file_bytes redaction bytes =
   match Attachment_store.sniff_mime bytes with
-  | None when not (String.contains bytes '\000') ->
-    Keeper_secret_redaction.redact_prose redaction bytes
+  | None when is_text bytes -> Keeper_secret_redaction.redact_prose redaction bytes
   | None | Some _ -> bytes
 
 let redact_attachment redaction (att : attachment) =

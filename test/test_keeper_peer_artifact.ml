@@ -236,7 +236,10 @@ let test_an_attached_text_file_hides_the_keepers_secret () =
     (attached (script value));
   Alcotest.(check string) "a script that names its secret" (script "$TOKEN")
     (attached (script "$TOKEN"));
-  let archive = "entry\000Authorization: x\000end" in
+  Alcotest.(check string) "a dump of an environment"
+    "HOME=/x\000AUTH=Authorization: Basic [REDACTED]\000"
+    (attached "HOME=/x\000AUTH=Authorization: Basic eA==\000");
+  let archive = "entry\000\000\001Authorization: x\000end" in
   Alcotest.(check string) "an archive" archive (attached archive)
 ;;
 

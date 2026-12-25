@@ -5,6 +5,8 @@ type answer =
   ; selected_model : string option
   ; stop_reason : Runtime_agent.stop_reason
   ; has_text : bool
+  ; completion : Keeper_execution_receipt.completion_contract_result
+  ; actionable_signal : Keeper_contract_classifier.actionable_signal option
   }
 
 type facts =
@@ -61,7 +63,8 @@ let lane_deferred t lane =
 
 let runtime_observed t observation = t.facts <- { t.facts with runtime = Some observation }
 
-let answered t (run : Keeper_turn_driver.named_run_result) =
+let answered t ~has_text ~completion ~actionable_signal
+      (run : Keeper_turn_driver.named_run_result) =
   let { Runtime_agent.turns; stop_reason; runtime_observation; _ } = run.run_result in
   let selected_model =
     Option.bind runtime_observation (fun observation ->
@@ -69,13 +72,16 @@ let answered t (run : Keeper_turn_driver.named_run_result) =
   in
   t.facts <-
     { t.facts with
-      answer = Some { agent_core_turns = turns; selected_model; stop_reason; has_text = false }
+      answer =
+        Some
+          { agent_core_turns = turns
+          ; selected_model
+          ; stop_reason
+          ; has_text
+          ; completion
+          ; actionable_signal
+          }
     ; runtime = runtime_observation
     ; last_candidate = Some run.lane_attempt_index
     }
-;;
-
-let answer_finalized t ~has_text =
-  t.facts <-
-    { t.facts with answer = Option.map (fun answer -> { answer with has_text }) t.facts.answer }
 ;;

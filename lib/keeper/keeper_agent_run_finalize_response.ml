@@ -1,13 +1,3 @@
-(** Keeper_agent_run_finalize_response — Process provider text and finalize turn.
-
-    Extracted from [Keeper_agent_run.run_turn]. Handles response text
-    finalization, checkpoint saving, contract-verification proof
-    evaluation, post-turn memory, and result construction. *)
-
-open Keeper_types
-open Keeper_meta_contract
-open Keeper_agent_result
-
 let persist_tool_observations
       ~(meta : Keeper_meta_contract.keeper_meta)
       ~turn_ref
@@ -49,13 +39,9 @@ let record_client_turn
       "official-client turn ledger line not written turn=%d: %s" turn_id detail
 ;;
 
-(* An official-client turn that failed never reaches [finalize], yet its input
-   is already a fragment of its [turn_ref] and the tools it called may already
-   have acted. Persist its tool observations and official-client ledger line
-   (with no settled session) and notify the working-context pass. *)
 let record_errored_official_turn
       ~config
-      ~meta
+      ~(meta : Keeper_meta_contract.keeper_meta)
       ~turn_ref
       ~session
       ~tool_observations
@@ -66,335 +52,378 @@ let record_errored_official_turn
     ~config ~keeper_name:meta.name
 ;;
 
-let finalize
-    ~config
-    ~meta
-    ~turn_ref
-    ~session
-    ~(append_manifest : Keeper_agent_run_turn_helpers.append_manifest_fn)
-    ~model
-    ~(acc : Keeper_run_tools_hook_accumulator.hook_accumulator)
-    ~(result : Runtime_agent.run_result)
-    ~last_persisted_checkpoint
-    ~save_closing_checkpoint
-    ~history_as_saved
-    ~final_agent_core_turn_ordinal
-    ~checkpoint_persistence_error
-    ~turn_log
-    ~post_turn_t0
-    ~runtime_id_string
-    ~max_context
-    ~checkpoint_owner
-    ~official_client_settlement
-    ~history_messages
-    ~prompt_metrics
-    ~ctx_composition
-    ~usage
-    ~run_facts
-    ~history_assistant_source
-    ~(reply : Keeper_turn_reply.t)
-    ~user_message
-    ~(input_speaker : Keeper_input_speaker.t)
-    ~capture_replay_response =
-  let turn_id = Ids.Turn_ref.absolute_turn turn_ref in
-  let completion_contract_result = acc.receipt_completion_contract_result in
-  let response_text = reply.text in
-  let suppress_visible_response = Keeper_turn_reply.withheld reply in
+let remember_reply
+      ~(config : Workspace.config)
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~turn_ref
+      ~session
+      ~source
+      ~agent_core_turn
+      reply
+  =
   Keeper_turn_reply.count_withheld ~keeper_name:meta.name reply;
-  let open Result.Syntax in
-  Keeper_run_facts.answer_finalized run_facts ~has_text:(response_text <> "");
-  (* The assistant's line is this turn's record of what it said; the durable
-     consumer reads it back by [turn_ref], so nothing here keeps it. *)
   Option.iter
     (fun words ->
+       (* This line is the turn's record of what it said; the durable consumer
+          reads it back by [turn_ref]. *)
        Keeper_context_runtime.persist_message
          ~keeper_name:meta.name
          ~turn_ref
-         ~source:history_assistant_source
+         ~source
          session
          (Agent_core.Types.make_message
             ~role:Agent_core.Types.Assistant
             [ Agent_core.Types.Text words ]);
-       capture_replay_response ~response_text:words)
-    (Keeper_turn_reply.replayed reply);
-  let closing = Keeper_turn_checkpoint.closing_of_stop_reason result.stop_reason in
-  let save_agent_core_checkpoint result_checkpoint =
-    let checkpoint =
-        Keeper_replay_checkpoint.select_finalization_checkpoint
-          ~last_persisted_checkpoint
-          result_checkpoint
-      in
-      let checkpoint_for_save_result =
-        Keeper_replay_checkpoint.checkpoint_for_replay_persistence
-          ~history_messages
-          ~session_id:
-            (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-          ~response_text
-          ~suppress_visible_response
-          ~stop_reason:result.stop_reason
-          checkpoint
-      in
-      (match checkpoint_for_save_result with
-       | Error detail ->
-         Error
-           (checkpoint_persistence_error
-              ~keeper_name:meta.name
-              ~detail)
-       | Ok (patched, replay_suffix_pruned) ->
-         (* This save closes the turn: it writes the open messages as the
-            turn's bundle, so it runs even when the pipeline already saved
-            these messages. *)
-         (match save_closing_checkpoint closing patched with
-       | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; written; _ }) ->
-         append_manifest ~site:"checkpoint_saved"
-           ~keeper_turn_id:turn_id
-           ~agent_core_turn_count:result.turns
-           ~checkpoint_path:
-             (Keeper_checkpoint_store.agent_core_checkpoint_path
-                ~session_dir:session.session_dir
-                ~session_id:patched.session_id)
-           ~decision:
-             (`Assoc
-               [
-                ("session_id", `String patched.session_id);
-                ("turns", `Int result.turns);
-                ("model", `String model);
-                ( "replay_suffix_pruned"
-                , `Bool (Option.is_some replay_suffix_pruned) );
-                ( "replay_suffix_prune_reason"
-                , (match replay_suffix_pruned with
-                   | Some reason ->
-                     `String
-                       (Keeper_replay_checkpoint
-                        .replay_suffix_prune_reason_to_string reason)
-                   | None -> `Null) );
-                ( "completion_contract_result"
-                , `String
-                    (Keeper_execution_receipt
-                      .completion_contract_result_to_string
-                        completion_contract_result) );
-               ])
-           Keeper_runtime_manifest.Checkpoint_saved;
-         Ok (Some (history_as_saved stored written))
-       | Ok (Keeper_checkpoint_store.Stale_noop { incoming_turn_count; known_turn_count }) ->
-         Log.Keeper.warn ~keeper_name:meta.name ~turn_id
-           "runtime=%s AGENT_CORE checkpoint stale no-op: incoming turn_count=%d, last saved=%d"
-           runtime_id_string
-           incoming_turn_count known_turn_count;
-         Otel_metric_store.inc_counter
-           "masc_keeper_checkpoint_stale_noop_total"
-           ~labels:[ "keeper", meta.name; "site", "finalize" ]
-           ();
-         Ok None
-       | Error e ->
-         Log.Keeper.error ~keeper_name:meta.name ~turn_id
-           "runtime=%s AGENT_CORE checkpoint save failed: %s"
-           runtime_id_string
-           e;
-         Otel_metric_store.inc_counter
-           Keeper_metrics.(to_string CheckpointFailures)
-           ~labels:[ "keeper", meta.name; "site", "save" ]
-           ();
-         Error
-           (checkpoint_persistence_error
-              ~keeper_name:meta.name
-              ~detail:("AGENT_CORE checkpoint save failed: " ^ e))))
-  in
-  let missing_agent_core_checkpoint () =
-      Log.Keeper.error ~keeper_name:meta.name ~turn_id
-        "runtime=%s missing AGENT_CORE checkpoint after run"
-        runtime_id_string;
-      Otel_metric_store.inc_counter
-        Keeper_metrics.(to_string CheckpointFailures)
-        ~labels:[ "keeper", meta.name; "site", "missing" ]
-        ();
-      Error
-        (checkpoint_persistence_error
-           ~keeper_name:meta.name
-           ~detail:"missing AGENT_CORE checkpoint after run")
-  in
-  let unexpected_agent_core_checkpoint () =
-    Log.Keeper.error ~keeper_name:meta.name ~turn_id
-      "runtime=%s official-client runtime returned an AGENT_CORE checkpoint"
-      runtime_id_string;
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string CheckpointFailures)
-      ~labels:[ "keeper", meta.name; "site", "owner_mismatch" ]
-      ();
-    Error
-      (checkpoint_persistence_error
+       Keeper_wire_capture.capture_response
+         ~base_path:config.base_path
          ~keeper_name:meta.name
-         ~detail:"official-client runtime returned an AGENT_CORE checkpoint")
+         ~turn_id:(Ids.Turn_ref.absolute_turn turn_ref)
+         ~agent_core_turn
+         ~trace_id:meta.runtime.trace_id
+         ~response_text:words
+         ())
+    (Keeper_turn_reply.replayed reply)
+;;
+
+let checkpoint_failed ~(meta : Keeper_meta_contract.keeper_meta) ~turn_id ~runtime_id ~site detail =
+  Log.Keeper.error ~keeper_name:meta.name ~turn_id "runtime=%s %s" runtime_id detail;
+  Otel_metric_store.inc_counter
+    Keeper_metrics.(to_string CheckpointFailures)
+    ~labels:[ "keeper", meta.name; "site", site ]
+    ();
+  Error (Keeper_agent_error.checkpoint_persistence_error ~keeper_name:meta.name ~detail)
+;;
+
+(* Saves the messages the next turn reads and closes this one. It runs even
+   when the pipeline already saved the same messages, because it writes the
+   open ones as the turn's bundle. *)
+let save_closing_checkpoint
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~turn_ref
+      ~(session : Keeper_types.session_context)
+      ~(append_manifest : Keeper_agent_run_turn_helpers.append_manifest_fn)
+      ~checkpoints
+      ~history_messages
+      ~completion
+      ~(reply : Keeper_turn_reply.t)
+      ~closing
+      (run : Keeper_turn_driver.named_run_result)
+      checkpoint
+  =
+  let turn_id = Ids.Turn_ref.absolute_turn turn_ref in
+  let runtime_id = run.selected_runtime_id in
+  let { Runtime_agent.turns; stop_reason; _ } = run.run_result in
+  let closed =
+    Keeper_replay_checkpoint.checkpoint_for_replay_persistence
+      ~history_messages
+      ~session_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+      ~response_text:reply.text
+      ~suppress_visible_response:(Keeper_turn_reply.withheld reply)
+      ~stop_reason
+      (Keeper_replay_checkpoint.select_finalization_checkpoint
+         ~last_persisted_checkpoint:(Keeper_turn_checkpoint.last_persisted checkpoints)
+         checkpoint)
   in
-  let saved_checkpoint_result =
-    match checkpoint_owner, result.checkpoint with
-    | Runtime_execution.Masc_agent_core, Some result_checkpoint ->
-      let saved = save_agent_core_checkpoint result_checkpoint in
-      let rollover =
-        match closing with
-        | Keeper_turn_checkpoint.Closes_the_turn -> false
-        | Keeper_turn_checkpoint.Leaves_the_last_round_open -> true
-      in
-      Keeper_turn_log_turn.checkpoint_result turn_log ~rollover saved
-    | Runtime_execution.Masc_agent_core, None -> missing_agent_core_checkpoint ()
-    | Runtime_execution.Official_client, Some _ ->
-      unexpected_agent_core_checkpoint ()
-    | Runtime_execution.Official_client, None -> Ok None
+  match closed with
+  | Error detail ->
+    Error (Keeper_agent_error.checkpoint_persistence_error ~keeper_name:meta.name ~detail)
+  | Ok (closed, pruned) ->
+    (match Keeper_turn_checkpoint.save_closing checkpoints closing closed with
+     | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; written; _ }) ->
+       append_manifest ~site:"checkpoint_saved"
+         ~keeper_turn_id:turn_id
+         ~agent_core_turn_count:turns
+         ~checkpoint_path:
+           (Keeper_checkpoint_store.agent_core_checkpoint_path
+              ~session_dir:session.session_dir
+              ~session_id:closed.session_id)
+         ~decision:
+           (`Assoc
+             [ "session_id", `String closed.session_id
+             ; "turns", `Int turns
+             ; "model", `String Boundary_redaction.(to_string runtime_model_label)
+             ; "replay_suffix_pruned", `Bool (Option.is_some pruned)
+             ; ( "replay_suffix_prune_reason"
+               , match pruned with
+                 | Some reason ->
+                   `String (Keeper_replay_checkpoint.replay_suffix_prune_reason_to_string reason)
+                 | None -> `Null )
+             ; ( "completion_contract_result"
+               , `String
+                   (Keeper_execution_receipt.completion_contract_result_to_string completion) )
+             ])
+         Keeper_runtime_manifest.Checkpoint_saved;
+       Ok (Some (Keeper_turn_checkpoint.history_as_saved checkpoints stored written))
+     | Ok (Keeper_checkpoint_store.Stale_noop { incoming_turn_count; known_turn_count }) ->
+       Log.Keeper.warn ~keeper_name:meta.name ~turn_id
+         "runtime=%s AGENT_CORE checkpoint stale no-op: incoming turn_count=%d, last saved=%d"
+         runtime_id
+         incoming_turn_count known_turn_count;
+       Otel_metric_store.inc_counter
+         "masc_keeper_checkpoint_stale_noop_total"
+         ~labels:[ "keeper", meta.name; "site", "finalize" ]
+         ();
+       Ok None
+     | Error detail ->
+       checkpoint_failed ~meta ~turn_id ~runtime_id ~site:"save"
+         ("AGENT_CORE checkpoint save failed: " ^ detail))
+;;
+
+(* Only a turn Agent Core ran has a checkpoint of ours. *)
+let close_history
+      ~meta
+      ~turn_ref
+      ~session
+      ~append_manifest
+      ~checkpoints
+      ~turn_log
+      ~history_messages
+      ~completion
+      ~reply
+      (run : Keeper_turn_driver.named_run_result)
+  =
+  let failed =
+    checkpoint_failed ~meta ~turn_id:(Ids.Turn_ref.absolute_turn turn_ref)
+      ~runtime_id:run.selected_runtime_id
   in
-  let* saved_checkpoint = saved_checkpoint_result in
-    (* ACP already published the accepted turn under this reference, before
-       rollover. Apply the final replay decision to that same row. *)
-    let keepers_dir =
-      Config_dir_resolver.keepers_dir_for_base_path
-        ~base_path:config.Workspace.base_path
+  match run.checkpoint_owner, run.run_result.checkpoint with
+  | Runtime_execution.Masc_agent_core, Some checkpoint ->
+    let closing = Keeper_turn_checkpoint.closing_of_stop_reason run.run_result.stop_reason in
+    let rollover =
+      match closing with
+      | Keeper_turn_checkpoint.Closes_the_turn -> false
+      | Keeper_turn_checkpoint.Leaves_the_last_round_open -> true
     in
-    let canonical_turn_id =
-      Ids.Turn_id.of_string (Ids.Turn_ref.to_string turn_ref)
-    in
-    (match official_client_settlement with
-     | Some { Keeper_official_client_session_store.client_kind = Acp; _ } ->
-       if suppress_visible_response
-       then (
-         match
+    save_closing_checkpoint ~meta ~turn_ref ~session ~append_manifest ~checkpoints
+      ~history_messages ~completion ~reply ~closing run checkpoint
+    |> Keeper_turn_log_turn.checkpoint_result turn_log ~rollover
+  | Runtime_execution.Masc_agent_core, None ->
+    failed ~site:"missing" "missing AGENT_CORE checkpoint after run"
+  | Runtime_execution.Official_client, Some _ ->
+    failed ~site:"owner_mismatch" "official-client runtime returned an AGENT_CORE checkpoint"
+  | Runtime_execution.Official_client, None -> Ok None
+;;
+
+let commit_canonical_turn
+      ~keepers_dir
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~turn_id
+      ~tool_calls
+      ~(usage : Agent_core.Types.api_usage)
+      ~user_message
+      ~input_speaker
+      ~reply
+      (run : Keeper_turn_driver.named_run_result)
+  =
+  let runtime_kind =
+    match run.checkpoint_owner with
+    | Runtime_execution.Masc_agent_core -> Keeper_canonical_turn_store.Agent_core_http
+    | Runtime_execution.Official_client -> Keeper_canonical_turn_store.Official_cli
+  in
+  (* The turn store's tool calls have two readers:
+     [Keeper_canonical_turn_store.messages_of_canonical_turn] renders them as
+     text for model input, and the tool blob sweep scans them for blob
+     references. Route evidence describes the descriptor and the route a call
+     took and carries no blob reference; [Keeper_tool_call_log] writes it per
+     call, and a model resuming the turn has no use for it. *)
+  let tool_calls_json =
+    `List
+      (List.map
+         (fun (detail : Keeper_agent_result.tool_call_detail) ->
+            Keeper_agent_result.tool_call_detail_to_json { detail with route_evidence = None })
+         tool_calls)
+  in
+  let usage_json =
+    `Assoc
+      [ "input_tokens", `Int usage.input_tokens
+      ; "output_tokens", `Int usage.output_tokens
+      ; "cache_creation_input_tokens", `Int usage.cache_creation_input_tokens
+      ; "cache_read_input_tokens", `Int usage.cache_read_input_tokens
+      ]
+  in
+  let compaction_epoch_id =
+    match Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id:meta.name with
+    | Ok (Some anchor) -> Some anchor.Keeper_compaction.epoch_id
+    | Ok None | Error _ -> None
+  in
+  Keeper_canonical_turn_store.commit_turn
+    ~keepers_dir
+    ~keeper_id:meta.name
+    ~turn_id
+    ~runtime_kind
+    ~runtime_id:run.selected_runtime_id
+    ~user_input:user_message
+    ~input_speaker:(Some input_speaker)
+    ~tool_calls_json
+    ~assistant_output:(Option.value (Keeper_turn_reply.replayed reply) ~default:"")
+    ~usage_json
+    ?compaction_epoch_id
+    ~created_at:(Time_compat.now ())
+    ()
+  |> Result.map ignore
+;;
+
+let keep_canonical_turn
+      ~(config : Workspace.config)
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~turn_ref
+      ~tool_calls
+      ~usage
+      ~user_message
+      ~input_speaker
+      ~reply
+      (run : Keeper_turn_driver.named_run_result)
+  =
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+  let turn_id = Ids.Turn_id.of_string (Ids.Turn_ref.to_string turn_ref) in
+  let kept, skipped =
+    match run.official_client_settlement with
+    | Some { Keeper_official_client_session_store.client_kind = Acp; _ } ->
+      (* ACP already published the accepted turn under this reference, before
+         rollover. Apply the final replay decision to that same row. *)
+      ( (if Keeper_turn_reply.withheld reply
+         then
            Keeper_canonical_turn_store.suppress_assistant_output
-             ~keepers_dir
-             ~keeper_id:meta.name
-             ~turn_id:canonical_turn_id
-         with
-         | Ok () -> ()
-         | Error err ->
-           Log.Keeper.warn
-             ~keeper_name:meta.name ~turn_id
-             "canonical turn store ACP replay suppression skipped turn=%d: %s"
-             turn_id
-             (Keeper_canonical_turn_store.store_error_to_string err))
-     | Some
-         { Keeper_official_client_session_store.client_kind =
-             Codex | Claude_code | Antigravity
-         ; _
-         }
-     | None ->
-       let runtime_kind =
-         match checkpoint_owner with
-         | Runtime_execution.Masc_agent_core -> Keeper_canonical_turn_store.Agent_core_http
-         | Runtime_execution.Official_client -> Keeper_canonical_turn_store.Official_cli
-       in
-       (* The turn store's tool calls have two readers:
-          [Keeper_canonical_turn_store.messages_of_canonical_turn] renders
-          them as text for model input, and the tool blob sweep scans them
-          for blob references. Route evidence describes the descriptor and
-          the route a call took and carries no blob reference;
-          [Keeper_tool_call_log] writes it per call, and a model resuming
-          the turn has no use for it. *)
-       let tool_calls_json =
-         `List
-           (List.map
-              (fun (detail : Keeper_agent_result.tool_call_detail) ->
-                 tool_call_detail_to_json { detail with route_evidence = None })
-              (List.rev acc.tool_calls))
-       in
-       let usage_json =
-         `Assoc
-           [ "input_tokens", `Int usage.Agent_core.Types.input_tokens
-           ; "output_tokens", `Int usage.Agent_core.Types.output_tokens
-           ; "cache_creation_input_tokens", `Int usage.Agent_core.Types.cache_creation_input_tokens
-           ; "cache_read_input_tokens", `Int usage.Agent_core.Types.cache_read_input_tokens
-           ]
-       in
-       let compaction_epoch_id =
-         match Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id:meta.name with
-         | Ok (Some anchor) -> Some anchor.Keeper_compaction.epoch_id
-         | Ok None | Error _ -> None
-       in
-       let canonical_assistant_output =
-         if suppress_visible_response then "" else response_text
-       in
-       (match
-          Keeper_canonical_turn_store.commit_turn
-            ~keepers_dir
-            ~keeper_id:meta.name
-            ~turn_id:canonical_turn_id
-            ~runtime_kind
-            ~runtime_id:runtime_id_string
-            ~user_input:user_message
-            ~input_speaker:(Some input_speaker)
-            ~tool_calls_json
-            ~assistant_output:canonical_assistant_output
-            ~usage_json
-            ?compaction_epoch_id
-            ~created_at:(Time_compat.now ())
-            ()
-        with
-        | Ok _ -> ()
-        | Error err ->
-          Log.Keeper.warn
-            ~keeper_name:meta.name ~turn_id
-            "canonical turn store commit skipped turn=%d: %s"
-            turn_id
-            (Keeper_canonical_turn_store.store_error_to_string err)));
-    (match checkpoint_owner with
-     | Runtime_execution.Official_client ->
-       persist_tool_observations ~meta ~turn_ref ~session (List.rev acc.tool_calls);
-       record_client_turn
-         ~config
-         ~meta
-         ~turn_ref
-         ~settled_session:
-           (match official_client_settlement with
-            | Some
-                { Keeper_official_client_session_store.client_kind
-                ; runtime_id
-                ; phase = Keeper_official_client_session_store.Settled { session_id; _ }
-                ; _
-                } -> Some { Keeper_turn_bridge.client_kind; runtime_id; session_id }
-            | None
-            | Some
-                { Keeper_official_client_session_store.phase =
-                    ( Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ )
-                ; _
-                } -> None)
-     | Runtime_execution.Masc_agent_core -> ());
-    (* Retired proof-ledger evaluation is absent. Strict Task completion
-       judgment is owned by the authenticated operator or typed judge
-       boundary. *)
-    Keeper_agent_run_post_turn_memory.run
+             ~keepers_dir ~keeper_id:meta.name ~turn_id
+         else Ok ())
+      , "ACP replay suppression" )
+    | Some
+        { Keeper_official_client_session_store.client_kind = Codex | Claude_code | Antigravity
+        ; _
+        }
+    | None ->
+      ( commit_canonical_turn ~keepers_dir ~meta ~turn_id ~tool_calls ~usage ~user_message
+          ~input_speaker ~reply run
+      , "commit" )
+  in
+  match kept with
+  | Ok () -> ()
+  | Error error ->
+    let turn_id = Ids.Turn_ref.absolute_turn turn_ref in
+    Log.Keeper.warn ~keeper_name:meta.name ~turn_id
+      "canonical turn store %s skipped turn=%d: %s"
+      skipped
+      turn_id
+      (Keeper_canonical_turn_store.store_error_to_string error)
+;;
+
+let settled_session = function
+  | Some
+      { Keeper_official_client_session_store.client_kind
+      ; runtime_id
+      ; phase = Keeper_official_client_session_store.Settled { session_id; _ }
+      ; _
+      } -> Some { Keeper_turn_bridge.client_kind; runtime_id; session_id }
+  | None
+  | Some
+      { Keeper_official_client_session_store.phase =
+          ( Ready | Start _ | Active _ | Turn_inflight _ | Recovery_required _ )
+      ; _
+      } -> None
+;;
+
+let ctx_composition
+      ~attribution
+      ~(usage : Agent_core.Types.api_usage)
+      (observation : Runtime_observation.runtime_observation option)
+  : Keeper_agent_prompt_metrics.ctx_composition_metrics
+  =
+  let input_tokens, input_provenance =
+    match observation with
+    | Some { request_context = Some context; _ } ->
+      Some context.input_tokens, Some context.provenance
+    | Some { usage_scope = Runtime_usage_scope.Per_request; _ } when usage.input_tokens > 0 ->
+      (* This is the completed provider request's own response, not an official
+         client's context estimate. *)
+      Some usage.input_tokens, Some Turn_input_provenance.Measured_request
+    | Some
+        { usage_scope =
+            ( Runtime_usage_scope.Per_request
+            | Runtime_usage_scope.Turn_total
+            | Runtime_usage_scope.Conversation_cumulative
+            | Runtime_usage_scope.Usage_scope_unavailable )
+        ; _
+        }
+    | None -> None, None
+  in
+  { input_tokens; input_provenance; attribution }
+;;
+
+let finalize
       ~config
-      ~meta:acc.meta
-      ~turn:turn_id
-      ~agent_core_turn_count:result.turns
-      ~checkpoint_owner
-      ~post_turn_t0
-      ~inference_telemetry:result.response.telemetry
-      ();
-    Ok
-      { response_text
-      ; turn_outcome = reply.outcome
-      ; terminal_effect_receipt = reply.effect_receipt
-      ; model_used = model
-      ; runtime_id = runtime_id_string
-      ; max_context
-      ; prompt_metrics
-      ; ctx_composition
-      ; runtime_observation = result.runtime_observation
-      ; cooperative_boundary = result.cooperative_boundary
-      ; turn_count = result.turns
-      ; final_agent_core_turn_ordinal
-      ; usage
-      ; usage_reported = Option.is_some result.response.usage
-      ; usage_scope =
-          (match result.runtime_observation with
-           | Some observation -> observation.usage_scope
-           | None -> Runtime_usage_scope.Usage_scope_unavailable)
-      ; tool_calls = List.rev acc.tool_calls
-      ; completion_contract_result
-      ; operator_disposition = None
-      ; official_client_settlement
-      ; history = saved_checkpoint
-      ; trace_ref = result.trace_ref
-      ; run_validation = result.run_validation
-      ; stop_reason = result.stop_reason
-      ; inference_telemetry = result.response.telemetry
-      ; wire_prompt_tokens = acc.wire_prompt_tokens
-      ; tool_surface = acc.tool_surface
-      }
+      ~meta
+      ~turn_ref
+      ~session
+      ~append_manifest
+      ~(acc : Keeper_run_tools_hook_accumulator.hook_accumulator)
+      ~checkpoints
+      ~turn_log
+      ~history_messages
+      ~history_assistant_source
+      ~prompt_metrics
+      ~attribution
+      ~completion
+      ~user_message
+      ~input_speaker
+      ~(reply : Keeper_turn_reply.t)
+      (run : Keeper_turn_driver.named_run_result)
+  =
+  let open Result.Syntax in
+  let post_turn_t0 = Keeper_timing.start () in
+  let result = run.run_result in
+  let usage = Inference_utils.usage_of_response result.response in
+  let tool_calls = List.rev acc.tool_calls in
+  remember_reply ~config ~meta ~turn_ref ~session ~source:history_assistant_source
+    ~agent_core_turn:result.turns reply;
+  let+ history =
+    close_history ~meta ~turn_ref ~session ~append_manifest ~checkpoints ~turn_log
+      ~history_messages ~completion ~reply run
+  in
+  keep_canonical_turn ~config ~meta ~turn_ref ~tool_calls ~usage ~user_message ~input_speaker
+    ~reply run;
+  (match run.checkpoint_owner with
+   | Runtime_execution.Official_client ->
+     persist_tool_observations ~meta ~turn_ref ~session tool_calls;
+     record_client_turn ~config ~meta ~turn_ref
+       ~settled_session:(settled_session run.official_client_settlement)
+   | Runtime_execution.Masc_agent_core -> ());
+  Keeper_agent_run_post_turn_memory.run
+    ~config
+    ~meta:acc.meta
+    ~turn:(Ids.Turn_ref.absolute_turn turn_ref)
+    ~agent_core_turn_count:result.turns
+    ~checkpoint_owner:run.checkpoint_owner
+    ~post_turn_t0
+    ~inference_telemetry:result.response.telemetry
+    ();
+  { Keeper_agent_result.response_text = reply.text
+  ; turn_outcome = reply.outcome
+  ; terminal_effect_receipt = reply.effect_receipt
+  ; model_used = Boundary_redaction.(to_string runtime_model_label)
+  ; runtime_id = run.selected_runtime_id
+  ; max_context = run.selected_max_context
+  ; prompt_metrics
+  ; ctx_composition = ctx_composition ~attribution ~usage result.runtime_observation
+  ; runtime_observation = result.runtime_observation
+  ; cooperative_boundary = result.cooperative_boundary
+  ; turn_count = result.turns
+  ; final_agent_core_turn_ordinal = Runtime_agent.final_provider_turn_ordinal result.stop_reason
+  ; usage
+  ; usage_reported = Option.is_some result.response.usage
+  ; usage_scope =
+      (match result.runtime_observation with
+       | Some observation -> observation.usage_scope
+       | None -> Runtime_usage_scope.Usage_scope_unavailable)
+  ; tool_calls
+  ; completion_contract_result = completion
+  ; operator_disposition = None
+  ; official_client_settlement = run.official_client_settlement
+  ; history
+  ; trace_ref = result.trace_ref
+  ; run_validation = result.run_validation
+  ; stop_reason = result.stop_reason
+  ; inference_telemetry = result.response.telemetry
+  ; wire_prompt_tokens = acc.wire_prompt_tokens
+  ; tool_surface = acc.tool_surface
+  }
 ;;

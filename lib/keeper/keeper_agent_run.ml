@@ -1007,142 +1007,52 @@ let run_turn
                       meta.name
                       detail);
                  Error (terminal_effect_failure_error e (s.terminal_effect_state ()))
-               | Ok selected_run ->
+               | Ok answered ->
                  Option.iter
                    (fun callback ->
-                      callback ~runtime_id:selected_run.Keeper_turn_driver.selected_runtime_id)
+                      callback ~runtime_id:answered.Keeper_turn_driver.selected_runtime_id)
                    on_runtime_selected;
-                 let result = selected_run.Keeper_turn_driver.run_result in
-                 Option.iter (record_produced_checkpoint
-                   ~history_of:(Keeper_turn_checkpoint.history_of checkpoints)
-                   ~runtime_id:selected_run.selected_runtime_id
-                   ~attempt:selected_run.lane_attempt_index) result.checkpoint;
-                 let selected_runtime_id = selected_run.selected_runtime_id in
-                 let selected_max_context = selected_run.selected_max_context in
-                 let checkpoint_owner = selected_run.checkpoint_owner in
-                 let post_turn_t0 = Keeper_timing.start () in
-                 (* Section 4: Result processing — parse response, handle tool calls, validate contracts. *)
-                (* RFC-MASC-004: AfterTurn hooks flush incrementally during
-          Agent.run. Post-run episode creation requires an explicit
-          flush_incremental call since AfterTurn already fired. *)
-                 let text = Llm_provider.Types.text_of_content result.response.content in
-                 let manifest_model_label =
-                   Boundary_redaction.to_string
-                     Boundary_redaction.runtime_model_label
+                 let { response; stop_reason; checkpoint; _ } : Runtime_agent.run_result =
+                   answered.run_result
                  in
-                 Keeper_run_facts.answered run_facts selected_run;
-                 (* Thinking is now persisted per-turn inside the after_turn
-                    hook (Keeper_hooks_agent_core), untruncated, for EVERY turn. The
-                    old post-run single-shot capture here saved only the final
-                    turn's reasoning and would double-write the terminal turn
-                    now, so it was removed. *)
-                 let actual_keeper_tool_names =
-                   Keeper_agent_result.tool_names_of_calls (List.rev acc.tool_calls)
+                 Option.iter
+                   (record_produced_checkpoint
+                      ~history_of:(Keeper_turn_checkpoint.history_of checkpoints)
+                      ~runtime_id:answered.selected_runtime_id
+                      ~attempt:answered.lane_attempt_index)
+                   checkpoint;
+                 let text = Llm_provider.Types.text_of_content response.content in
+                 let reply =
+                   Keeper_turn_reply.of_run ~text ~stop_reason (s.terminal_effect_state ())
                  in
-                 let progress_keeper_tool_names =
-                   progress_keeper_tool_names_for_contract
-                     ~actual_keeper_tool_names
-                     ~tool_calls:acc.tool_calls
-                 in
-                 let usage = Inference_utils.usage_of_response result.response in
-                 let ctx_composition
-                   : Keeper_agent_prompt_metrics.ctx_composition_metrics
-                   =
-                   let input_tokens, input_provenance =
-                     match result.runtime_observation with
-                     | Some { request_context = Some context; _ } ->
-                       Some context.Runtime_observation.input_tokens, Some context.provenance
-                     | Some { usage_scope = Runtime_usage_scope.Per_request; _ }
-                       when usage.input_tokens > 0 ->
-                       (* This is the completed provider request's own response,
-                          not an official client's context estimate. *)
-                       Some usage.input_tokens, Some Turn_input_provenance.Measured_request
-                     | Some
-                         { usage_scope =
-                             ( Runtime_usage_scope.Per_request
-                             | Runtime_usage_scope.Turn_total
-                             | Runtime_usage_scope.Conversation_cumulative
-                             | Runtime_usage_scope.Usage_scope_unavailable )
-                         ; _
-                         }
-                     | None -> None, None
-                   in
-                   { Keeper_agent_prompt_metrics.input_tokens
-                   ; input_provenance
-                   ; attribution = Requests.attribution requests
-                   }
-                 in
-                 let completion_observation ()
-                     : Keeper_execution_receipt.completion_contract_result =
+                 let completion =
                    Contract_helpers.observed_completion_evidence
-                     ~actual_keeper_tool_names:progress_keeper_tool_names
-                     ~stop_reason:result.stop_reason
+                     ~actual_keeper_tool_names:
+                       (progress_keeper_tool_names_for_contract
+                          ~actual_keeper_tool_names:
+                            (Keeper_agent_result.tool_names_of_calls (List.rev acc.tool_calls))
+                          ~tool_calls:acc.tool_calls)
+                     ~stop_reason
                      ~response_text_present:(String.trim text <> "")
                  in
-                 let completion_observation = completion_observation () in
-                 acc.receipt_completion_contract_result <- completion_observation;
-                 (* Root B (#22710): capture the world-observation actionable
-                    signal alongside the contract status so the receipt carries
-                    the real "is there anything to do" signal. [operator_disposition]
-                    uses it to replace the [goal_ids = []] proxy. [None] when no
-                    observation was threaded (disposition stays broadcast-required;
-                    conservative). *)
-                 acc.receipt_actionable_signal <-
-                   Option.map
-                     (fun obs ->
-                       Keeper_contract_classifier.classify_actionable_signal
-                         (Keeper_contract_classifier.of_keeper_world_observation obs))
-                     world_observation;
-                 let final_agent_core_turn_ordinal =
-                   Runtime_agent.final_provider_turn_ordinal result.stop_reason
-                 in
-                 (match
-                    Keeper_turn_reply.of_run ~text ~stop_reason:result.stop_reason
-                      (s.terminal_effect_state ())
-                  with
-                  | Error e -> Error e
-                  | Ok reply ->
-                    Keeper_agent_run_finalize_response.finalize
-                      ~config ~meta ~turn_ref
-                      ~session ~append_manifest
-                      ~model:manifest_model_label
-                      ~acc
-                      ~result
-                      ~last_persisted_checkpoint:(Keeper_turn_checkpoint.last_persisted checkpoints)
-                      ~save_closing_checkpoint:(Keeper_turn_checkpoint.save_closing checkpoints)
-                      ~history_as_saved:(Keeper_turn_checkpoint.history_as_saved checkpoints)
-                      ~final_agent_core_turn_ordinal
-                      ~checkpoint_persistence_error
-                      ~turn_log
-                      ~post_turn_t0
-                      ~runtime_id_string:selected_runtime_id
-                      ~max_context:selected_max_context
-                      ~checkpoint_owner
-                      ~official_client_settlement:selected_run.official_client_settlement
-                      ~history_messages
-                      ~prompt_metrics ~ctx_composition ~usage
-                      ~run_facts
-                      ~history_assistant_source
-                      ~reply
-                      ~user_message
-                      ~input_speaker
-                      ~capture_replay_response:
-                        (fun ~response_text ->
-                          (* Phase O observability: capture the exact
-                             assistant text persisted for next-turn replay,
-                             after response finalization has applied
-                             suppression and internal-markup stripping. The
-                             capture is best-effort and gated by
-                             [wire_capture] enabled. *)
-                          Keeper_wire_capture.capture_response
-                            ~base_path:config.base_path
-                            ~keeper_name:meta.name
-                            ~turn_id:manifest_keeper_turn_id
-                            ~agent_core_turn:result.turns
-                            ~trace_id:meta.runtime.trace_id
-                            ~response_text
-                            ())
-                      ))
+                 Keeper_run_facts.answered run_facts answered
+                   ~has_text:
+                     (match reply with
+                      | Ok reply -> reply.text <> ""
+                      | Error _ -> false)
+                   ~completion
+                   ~actionable_signal:
+                     (Option.map
+                        (fun observation ->
+                           Keeper_contract_classifier.(
+                             classify_actionable_signal (of_keeper_world_observation observation)))
+                        world_observation);
+                 Result.bind reply (fun reply ->
+                   Keeper_agent_run_finalize_response.finalize answered
+                     ~config ~meta ~turn_ref ~session ~append_manifest ~acc ~checkpoints ~turn_log
+                     ~history_messages ~history_assistant_source ~prompt_metrics
+                     ~attribution:(Requests.attribution requests)
+                     ~completion ~user_message ~input_speaker ~reply))
                in
        (* An official-client turn that fails never reaches [finalize], yet its
           input is already a fragment and its tools may already have acted.

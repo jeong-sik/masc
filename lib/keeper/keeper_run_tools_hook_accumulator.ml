@@ -23,18 +23,6 @@ type hook_accumulator =
   ; mutable current_turn : int
   ; mutable tool_surface : tool_surface_metrics
   ; mutable requested_tool_names : string list
-  ; mutable receipt_completion_contract_result :
-      Keeper_execution_receipt.completion_contract_result
-    (* Last agent-core turn's context assembly, written by the
-       before_turn_params hook, read at the receipt/TurnRecord write site
-       in run_turn. Last-write-wins matches the turn-context cell
-       semantics the receipt already uses. *)
-  ; mutable receipt_actionable_signal :
-      Keeper_contract_classifier.actionable_signal option
-    (* Root B (#22710): world-observation actionable signal computed from the
-       turn's [world_observation] in run_turn, carried into the receipt so
-       [operator_disposition] can replace the [goal_ids = []] proxy. [None]
-       until the contract-status write site sets it. *)
   ; mutable prompt_blocks : Turn_record.prompt_block list
   ; mutable extra_system_context_assembly : Keeper_context_assembly.t option
     (** The renderer-issued proof from the latest assembly. [None] means the
@@ -65,9 +53,6 @@ let create ~meta ~tool_surface ~turn_started =
   ; current_turn = 0
   ; tool_surface
   ; requested_tool_names = []
-  ; receipt_completion_contract_result =
-      Keeper_execution_receipt.Completion_observation_unknown
-  ; receipt_actionable_signal = None
   ; prompt_blocks = []
   ; extra_system_context_assembly = None
   ; issued_ordinary_digest = None

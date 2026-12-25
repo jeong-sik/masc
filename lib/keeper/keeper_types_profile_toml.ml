@@ -348,7 +348,10 @@ let discover_keeper_toml_source (source : keeper_toml_source) : keeper_toml_disc
             { keeper_path = path
             ; failing_path = path
             ; kind = Invalid_file_name
-            ; detail = "file name is not a Keeper name: " ^ reason
+            ; detail =
+                "file name is not a Keeper name, so no Keeper runs from it (give the \
+                 Keeper another name, or move the file out of this directory): "
+                ^ reason
             }
       }
   | Named_source { path = _; keeper_name = file_name; contents } ->

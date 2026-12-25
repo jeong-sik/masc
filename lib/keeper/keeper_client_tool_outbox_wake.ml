@@ -254,9 +254,8 @@ let reconcile supervisor =
        (Printexc.to_string exn));
   let* { Keeper_meta_store.names; refused } =
     Keeper_meta_store.retained_keepers_read_only_result supervisor.config in
-  List.iter (fun { Keeper_meta_store.directory_entry; detail } ->
-    Log.Server.warn "unread tool results are not looked for in directory %S: %s"
-      directory_entry detail)
+  List.iter (fun { Keeper_meta_store.refused_name; detail } ->
+    Log.Server.warn "unread tool results of %S are not looked for: %s" refused_name detail)
     refused;
   List.iter (fun keeper_name ->
     (match notify ~base_path:supervisor.config.base_path ~keeper_name with

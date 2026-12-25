@@ -1457,8 +1457,11 @@ let durable_state_discovery keeper_names issues =
     | Discovery_unavailable { detail; _ } -> detail
     | Invalid_keeper_directory { directory_entry; detail } ->
       Printf.sprintf
-        "invalid Keeper directory %S with durable event queue state (move it out of \
-         the keepers directory): %s"
+        "invalid Keeper directory %S with durable event queue state (stop the server, \
+         then move it, %s.json beside it and config/keepers/%s.toml out of the .masc \
+         directory): %s"
+        directory_entry
+        directory_entry
         directory_entry
         detail
   in

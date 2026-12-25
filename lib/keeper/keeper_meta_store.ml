@@ -456,14 +456,14 @@ let persisted_keeper_names_in_base_path_read_only_result ~base_path =
   Ok (persisted_keeper_names_of_entries entries)
 ;;
 
-type refused_directory =
-  { directory_entry : string
+type refused_keeper =
+  { refused_name : string
   ; detail : string
   }
 
 type retained_keepers =
   { names : string list
-  ; refused : refused_directory list
+  ; refused : refused_keeper list
   }
 
 let retained_keepers_read_only_result config =
@@ -475,23 +475,23 @@ let retained_keepers_read_only_result config =
       (fun result entry ->
          let* names, refused = result in
          let passed_over = Ok (names, refused) in
+         let kept name =
+           match Keeper_id.Keeper_name.of_string name with
+           | Ok name -> Keeper_id.Keeper_name.to_string name :: names, refused
+           | Error detail -> names, { refused_name = name; detail } :: refused
+         in
          if String.equal entry "." || String.equal entry ".."
          then passed_over
          else
          match Keeper_runtime_root_entry.metadata_keeper_name entry with
-         | Some name when validate_name name -> Ok (name :: names, refused)
-         | Some _ -> passed_over
+         | Some name -> Ok (kept name)
          (* A store kept beside the keepers ([keepers/tool_usage]) is not a
             keeper directory. *)
          | None when Common.is_keepers_root_store_dirname entry -> passed_over
          | None ->
            let path = Filename.concat dir entry in
            (match Unix.lstat path with
-            | { Unix.st_kind = Unix.S_DIR; _ } ->
-              Ok
-                (match Keeper_id.Keeper_name.of_string entry with
-                 | Ok name -> Keeper_id.Keeper_name.to_string name :: names, refused
-                 | Error detail -> names, { directory_entry = entry; detail } :: refused)
+            | { Unix.st_kind = Unix.S_DIR; _ } -> Ok (kept entry)
             | { Unix.st_kind = Unix.S_LNK; _ } ->
               (match Keeper_id.Keeper_name.of_string entry with
                | Ok _ -> Error ("retained Keeper entry is a symlink: " ^ entry)
@@ -507,8 +507,9 @@ let retained_keepers_read_only_result config =
       (Ok ([], []))
       entries
   in
-  let by_entry a b = String.compare a.directory_entry b.directory_entry in
-  Ok { names = List.sort_uniq String.compare names; refused = List.sort by_entry refused }
+  (* A directory and a metadata file of one name are one refusal. *)
+  let by_name a b = String.compare a.refused_name b.refused_name in
+  Ok { names = List.sort_uniq String.compare names; refused = List.sort_uniq by_name refused }
 ;;
 
 let persisted_keeper_names config =

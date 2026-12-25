@@ -82,8 +82,9 @@ let rec mkdir_p path =
   if not (Sys.file_exists path) then (mkdir_p (Filename.dirname path); Unix.mkdir path 0o755)
 
 (* Any workspace where a keeper flushed tool usage has keepers/tool_usage/;
-   the retained keeper listing must pass over it. An unknown directory whose
-   name is not a keeper name is told, and the keepers are still listed. *)
+   the retained keeper listing must pass over it. An unknown directory or a
+   metadata file whose name is not a keeper name is told once, and the keepers
+   are still listed. *)
 let test_retained_listing_passes_over_store_directories () =
   let base_path = Filename.temp_dir "keeper-name-reserves" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
@@ -97,15 +98,22 @@ let test_retained_listing_passes_over_store_directories () =
       | Error detail -> fail detail
       | Ok retained ->
         check (list string) label [ "alpha" ] retained.Keeper_meta_store.names;
-        check (list string) (label ^ ": the refused directories") refused
+        check (list string) (label ^ ": the refused names") refused
           (List.map
-             (fun directory -> directory.Keeper_meta_store.directory_entry)
+             (fun refusal -> refusal.Keeper_meta_store.refused_name)
              retained.Keeper_meta_store.refused)
     in
     listed "only the keeper is listed" ~refused:[];
-    let refused = [ Playground_paths.docker_dirname; "not a keeper!" ] in
-    List.iter (fun dirname -> mkdir_p (Filename.concat keepers_dir dirname)) refused;
-    listed "the keeper is still listed" ~refused)
+    let docker = Playground_paths.docker_dirname and base = Common.shared_secrets_dirname in
+    List.iter (fun dirname -> mkdir_p (Filename.concat keepers_dir dirname))
+      [ docker; "not a keeper!" ];
+    List.iter
+      (fun keeper_name ->
+         let metadata = Keeper_runtime_root_entry.(keeper_basename ~keeper_name Metadata) in
+         Out_channel.with_open_bin (Filename.concat keepers_dir metadata) (fun channel ->
+           output_string channel "{}"))
+      [ docker; base ];
+    listed "the keeper is still listed" ~refused:[ base; docker; "not a keeper!" ])
 
 let test_ordinary_names_still_pass () =
   List.iter

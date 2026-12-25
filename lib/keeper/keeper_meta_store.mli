@@ -97,10 +97,10 @@ val persisted_keeper_names_in_base_path_read_only_result :
 (** {!persisted_keeper_names_read_only_result} for a caller that holds the
     workspace's base path and no config. It lists the same directory. *)
 
-(** A directory beside those of the Keepers whose name is no
-    {!Keeper_id.Keeper_name}, and why. *)
-type refused_directory =
-  { directory_entry : string
+(** The name of a directory beside those of the Keepers, or of the owner of a
+    metadata file, that is no {!Keeper_id.Keeper_name}, and why. *)
+type refused_keeper =
+  { refused_name : string
   ; detail : string
   }
 
@@ -108,13 +108,13 @@ type retained_keepers =
   { names : string list
       (** Persisted metadata owners and the names of the retained Keeper
           runtime directories, sorted. *)
-  ; refused : refused_directory list
+  ; refused : refused_keeper list
   }
 
 val retained_keepers_read_only_result :
   Workspace.config -> (retained_keepers, string) result
-(** Read without creating or repairing state. A directory with a refused name
-    does not keep the caller from the Keepers. *)
+(** Read without creating or repairing state. A refused name does not keep the
+    caller from the Keepers. *)
 
 val persisted_keeper_names : Workspace.config -> string list
 

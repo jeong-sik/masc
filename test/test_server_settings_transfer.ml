@@ -1089,7 +1089,7 @@ let test_the_saves_compare_again () =
 ;;
 
 let operator : Schedule_domain.actor =
-  { id = "operator"; kind = Schedule_domain.Human_operator; display_name = None }
+  { id = "operator-there"; kind = Schedule_domain.Human_operator; display_name = None }
 ;;
 
 (* Both were asked for long ago, so each time in the ledger has passed. *)
@@ -1244,7 +1244,11 @@ let test_apply_rows_of_a_keeper () =
          Alcotest.(check bool)
            "it does not run the moment it is saved"
            true
-           (request.due_at > Unix.gettimeofday ()));
+           (request.due_at > Unix.gettimeofday ());
+         Alcotest.(check string)
+           "it runs as the administrator who brought it"
+           "operator"
+           request.scheduled_by.id);
       Alcotest.check
         named
         "the same file again has nothing left to write"

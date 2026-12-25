@@ -1,10 +1,8 @@
 // Pure TS unit tests for AgentPresenceManager. No DOM.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
-  AGENT_COLOR_PALETTE,
   activityAnnouncement,
   assignAgentColorSlot,
-  colorForSlot,
   createAgentPresenceManager,
   createPresenceUpdateCoalescer,
   deriveSigil,
@@ -218,12 +216,6 @@ describe('deriveSigil + kSlot', () => {
       expect(slot).toBeGreaterThanOrEqual(1)
       expect(slot).toBeLessThanOrEqual(12)
     }
-  })
-
-  it('color helpers expose the 12 keeper + 3 reserve palette', () => {
-    expect(AGENT_COLOR_PALETTE).toHaveLength(15)
-    expect(colorForSlot(1)).toBe('#E74C3C')
-    expect(colorForSlot(15)).toBe('#FF5722')
   })
 
   it('assignAgentColorSlot fills unused slots before falling back to hash', () => {

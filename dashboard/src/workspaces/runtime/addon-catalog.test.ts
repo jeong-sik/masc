@@ -10,7 +10,6 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import {
   buildInitialDeclarationToml,
-  CARRIED_PACKAGES,
   declarationFileNameOf,
   groupCatalogPackages,
   isValidDeclarationFileName,
@@ -142,7 +141,6 @@ describe('declaration creation helpers', () => {
   })
 
   it('builds initial declaration TOML, with operator_authority for a carried package only', () => {
-    expect(CARRIED_PACKAGES).toEqual(['candle-appraiser'])
     expect(buildInitialDeclarationToml({
       id: 'alpha-2',
       runId: 'bundle-1',

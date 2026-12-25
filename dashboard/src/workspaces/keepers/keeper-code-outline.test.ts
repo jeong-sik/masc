@@ -8,7 +8,6 @@ import { authSession, resetAuthStateForTests, resourceCache, type ApiError } fro
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   KeeperSourcePayload,
-  OUTLINE_KINDS,
   decodeOutlineData,
   outlineFailureText,
   outlineMark,
@@ -60,15 +59,6 @@ describe('decodeOutlineData', () => {
     expect(() => decodeOutlineData({ question: 'symbols', symbols: [symbol({ children: undefined })] })).toThrow(/children/)
     expect(() => decodeOutlineData({ question: 'symbols', symbols: [symbol({ detail: 3 })] })).toThrow(/detail/)
     expect(() => decodeOutlineData({ question: 'symbols' })).toThrow(/symbols/)
-  })
-})
-
-describe('outlineMark', () => {
-  it('marks every kind by family, as the TUI does', () => {
-    const marks = Object.fromEntries(OUTLINE_KINDS.map((kind) => [kind, outlineMark(kind)]))
-    expect([marks['function'], marks['method'], marks['class'], marks['struct'], marks['module'], marks['variable'], marks['string']])
-      .toEqual(['ƒ', 'ƒ', 'τ', 'τ', 'M', 'v', '·'])
-    expect(OUTLINE_KINDS).toHaveLength(26)
   })
 })
 

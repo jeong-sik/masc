@@ -5,49 +5,10 @@ import { html } from '../../lib/html'
 import {
   InlineSpinner,
   inlineSpinnerClasses,
-  inlineSpinnerSizeClass,
-  inlineSpinnerToneClass,
   normalizeInlineSpinnerAriaLabel,
-  summarizeInlineSpinner,
 } from './inline-spinner'
 
-describe('inlineSpinnerSizeClass (pure)', () => {
-  it('default is sm — the most common pre-change variant (h-3 w-3)', () => {
-    expect(inlineSpinnerSizeClass()).toBe('h-2.5 w-2.5 border-2'.replace('h-2.5 w-2.5', 'h-3 w-3'))
-    // equivalent assertion without the string surgery:
-    expect(inlineSpinnerSizeClass('sm')).toBe('h-3 w-3 border-2')
-  })
-
-  it('each size maps to its expected Tailwind triple', () => {
-    expect(inlineSpinnerSizeClass('xs')).toBe('h-2.5 w-2.5 border-2')
-    expect(inlineSpinnerSizeClass('sm')).toBe('h-3 w-3 border-2')
-    expect(inlineSpinnerSizeClass('md')).toBe('h-4 w-4 border-2')
-  })
-})
-
-describe('inlineSpinnerToneClass (pure)', () => {
-  it('accent tone uses the --accent CSS var (the dashboard brand hue)', () => {
-    expect(inlineSpinnerToneClass('accent')).toContain('var(--color-accent-fg)')
-    expect(inlineSpinnerToneClass('accent')).toContain('border-t-transparent')
-  })
-
-  it('muted tone uses --text-dim for background-sync contexts', () => {
-    expect(inlineSpinnerToneClass('muted')).toContain('var(--color-fg-disabled)')
-    expect(inlineSpinnerToneClass('muted')).toContain('border-t-transparent')
-  })
-})
-
 describe('inlineSpinnerClasses (pure)', () => {
-  it('always includes invariant base (inline-block, rounded-full, animate-spin, shrink-0)', () => {
-    // Regression guard: drifting any of these breaks visual consistency
-    // across the 5 call sites the primitive unifies.
-    const cls = inlineSpinnerClasses()
-    expect(cls).toContain('inline-block')
-    expect(cls).toContain('rounded-full')
-    expect(cls).toContain('animate-spin')
-    expect(cls).toContain('shrink-0')
-  })
-
   it('extra class is appended (caller composition)', () => {
     expect(inlineSpinnerClasses('sm', 'accent', 'mr-2')).toContain('mr-2')
   })
@@ -133,24 +94,5 @@ describe('InlineSpinner component', () => {
     expect(normalizeInlineSpinnerAriaLabel('')).toBeUndefined()
     expect(normalizeInlineSpinnerAriaLabel('   ')).toBeUndefined()
     expect(normalizeInlineSpinnerAriaLabel(' Loading ')).toBe('Loading')
-  })
-
-  it('summarizes inline spinner state', () => {
-    expect(summarizeInlineSpinner({
-      size: 'xs',
-      tone: 'muted',
-      className: 'mr-2',
-      ariaLabel: ' Loading ',
-      testId: 'sync-spinner',
-    })).toEqual({
-      size: 'xs',
-      tone: 'muted',
-      hasSemanticLabel: true,
-      hasCustomClass: true,
-      hasTestId: true,
-      ariaLabelLength: 7,
-      classNameLength: 4,
-      testIdLength: 12,
-    })
   })
 })

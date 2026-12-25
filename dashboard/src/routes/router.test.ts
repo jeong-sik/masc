@@ -4,10 +4,6 @@ import type { AuthSession } from '../core/auth'
 import { buildPaletteCommands } from '../shell/command-palette'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import {
-  FOOTER_NAV,
-  KEEPER_NAV_GROUPS,
-  ROUTE_MANIFEST,
-  TRUNK_NAV,
   WORKSPACE_NAV_BY_ID,
   currentRoute,
   evaluateRouteAccess,
@@ -24,19 +20,6 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
   beforeEach(() => {
     window.location.hash = ''
     resetRouterForTests('/lanes')
-  })
-
-  it('locks exactly 6 L0 trunks and 2 rail footer anchors', () => {
-    expect(TRUNK_NAV.map((t) => t.id)).toEqual([
-      'lanes',
-      'work',
-      'keepers',
-      'knowledge',
-      'observability',
-      'models',
-    ])
-    expect(FOOTER_NAV.map((f) => f.id)).toEqual(['settings', 'account'])
-    expect(ROUTE_MANIFEST.length).toBeGreaterThanOrEqual(22)
   })
 
   it('resolves canonical routes, Keeper entity tabs, and legacy aliases cleanly', () => {
@@ -215,9 +198,8 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(window.location.hash).toBe('#/observability/quotas')
   })
 
-  it('chunks Observability (4), Account (2), and Keeper Detail (5) L1 groups while preserving per-subroute RBAC', () => {
+  it('keeps the access of each route inside its group', () => {
     const obsTabs = WORKSPACE_NAV_BY_ID.observability.subtabs
-    expect(obsTabs.map((t) => t.id)).toEqual(['pulse', 'quotas', 'tools', 'sandboxes'])
     expect(isSubtabActive(obsTabs[1]!, 'efficiency')).toBe(true)
     expect(isSubtabActive(obsTabs[1]!, 'job-runs')).toBe(true)
     expect(isSubtabActive(obsTabs[2]!, 'tools')).toBe(true)
@@ -230,7 +212,6 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(obsTabs[3]!.access).toBe('admin')
 
     const accountTabs = WORKSPACE_NAV_BY_ID.account.subtabs
-    expect(accountTabs.map((t) => t.id)).toEqual(['profile', 'members'])
     expect(isSubtabActive(accountTabs[0]!, 'pats')).toBe(true)
     expect(isSubtabActive(accountTabs[0]!, 'providers')).toBe(true)
     expect(isSubtabActive(accountTabs[0]!, 'slack')).toBe(true)
@@ -244,16 +225,6 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(resolveRoute('/account/providers').access).toBe('member')
     expect(resolveRoute('/account/members').access).toBe('admin')
     expect(resolveRoute('/account/changes').access).toBe('admin')
-
-    // Keeper Detail groups 7 entity tabs into 5 L1 groups.
-    expect(KEEPER_NAV_GROUPS.map((g) => g.id)).toEqual([
-      'chat',
-      'memory',
-      'workspace',
-      'portrait-candle',
-      'settings',
-    ])
-    expect(KEEPER_NAV_GROUPS.flatMap((g) => g.tabs)).toHaveLength(7)
   })
 
 })

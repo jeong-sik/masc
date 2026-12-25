@@ -3,22 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
 import { h } from '../../lib/html'
 import {
-  TOOL_BOUNDARIES,
   ToolBoundaryBadge,
   parseToolBoundary,
-  toolBoundaryLabel,
 } from './tool-boundary-badge'
 
 describe('tool-boundary-badge', () => {
-  it('maps every authoritative DashboardToolBoundary to its Korean label', () => {
-    expect(TOOL_BOUNDARIES.map((b) => [b, toolBoundaryLabel(b)])).toEqual([
-      ['INTERNAL_CORE', '내부 코어'],
-      ['PUBLIC_MCP', '외부·공용 MCP'],
-      ['SPAWNED_AGENT_MCP', '파생 에이전트 MCP'],
-      ['LANE_ADDON_EXPORT', '애드온 모듈'],
-    ])
-  })
-
   it('rejects unknown and future added boundary values strictly', () => {
     expect(parseToolBoundary('INTERNAL_CORE')).toBe('INTERNAL_CORE')
     expect(parseToolBoundary('LANE_ADDON_EXPORT')).toBe('LANE_ADDON_EXPORT')

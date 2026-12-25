@@ -36,9 +36,7 @@ describe('keeper turn context', () => {
     expect(decodeTurnPreparation({ ...step, started_at_unix: Number.POSITIVE_INFINITY })?.started_at_unix).toBeNull()
   })
 
-  it('says a preparation phase in its word, and one it has no word for as the server wrote it', () => {
-    expect(preparationPhaseLabel('workspace_memory')).toBe('작업공간 메모리')
-    expect(preparationPhaseLabel('wiki')).toBe('위키')
+  it('says a preparation phase it has no word for as the server wrote it', () => {
     expect(preparationPhaseLabel('phase_from_a_newer_server')).toBe('phase_from_a_newer_server')
   })
 

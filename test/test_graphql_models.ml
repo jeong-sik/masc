@@ -177,9 +177,7 @@ let query =
       orders { name contextLimit window resumesAt fusionSeats goesOnToSpare spareUnreached
         steps { service model effort thinking ownAccounts window refusal
           request { key valueJson }
-          calls { account runtimeId enabled lastAnsweredAt
-            standing { state cause until { at by } }
-            failedAttempt { failure recordedBy } } }
+          calls { account runtimeId enabled standing { state cause until { at by } } } }
         answersNow { step account runtimeId } }
       services { name label kind start undecided
         accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent listsModels
@@ -190,7 +188,7 @@ let query =
         next { order step account runtimeId }
         nextAfter { order step account runtimeId }
         skipped { order step account standing { state cause } }
-        lastAnswered { runtimeId service model effort account at } }
+        lastAnswered { runtimeId model effort at } }
       jobs { name description required enabled maxOutputTokens followsDefault lacks resumesAt
         steps { refusal calls { account runtimeId } }
         answersNow { step account runtimeId } }
@@ -666,18 +664,18 @@ let test_the_last_answer_names_the_model_while_the_settings_have_it () =
       ~at
       ~runtime_id;
     let answer = keeper_of (settings config) "follower" |> member "lastAnswered" in
-    List.map (fun field -> member field answer) [ "runtimeId"; "service"; "model"; "effort"; "account" ]
+    List.map (fun field -> member field answer) [ "runtimeId"; "model"; "effort" ]
   in
   let now = Unix.gettimeofday () in
   check
     (list json)
     "a runtime the settings have"
-    [ `String first; `String "claude-code"; `String "claude-opus-5-6"; `String "high"; `String "first" ]
+    [ `String first; `String "claude-opus-5-6"; `String "high" ]
     (last_answer first ~at:now);
   check
     (list json)
     "one they no longer have is only its id"
-    [ `String "gone.model-high"; `Null; `Null; `Null; `Null ]
+    [ `String "gone.model-high"; `Null; `Null ]
     (last_answer "gone.model-high" ~at:(now +. 1.))
 ;;
 
@@ -1522,7 +1520,7 @@ let connections_query =
       found { service label source keptLogin variable login sameLoginAs }
       services { service label billing by command installed misdirectedAccounts page connected
         takesAnother
-        suggested { model effort } offers { model } unknownModelEfforts }
+        suggested { model effort } offers { model } }
     } }|}
 ;;
 
@@ -1792,13 +1790,6 @@ enabled = false
       , {|{"billing":"LOCAL","by":"OPEN","command":null,"installed":null,"misdirectedAccounts":[],"connected":0,"takesAnother":true}|} )
     ; `Null, {|{"billing":"LOCAL","by":"ADDRESS","command":null,"installed":null,"misdirectedAccounts":[],"connected":1,"takesAnother":true}|}
     ];
-  check
-    (list json)
-    "a model typed for a server of one's own may take any level, and Ollama's API has no field for one"
-    [ `Null; `List [] ]
-    (List.map
-       (fun service -> member "unknownModelEfforts" (row service))
-       [ `Null; `String "ollama" ]);
   List.iter
     (fun row ->
        match member "suggested" row with

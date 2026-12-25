@@ -15,8 +15,6 @@ type call =
   ; enabled : bool
   ; standing : Runtime_standing.standing option
     (** [None] for an account that is off, and before the settings run. *)
-  ; last_answered_at : float option
-  ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }
 
 type step =
@@ -91,8 +89,7 @@ type job =
   }
 
 type answerer =
-  { service : Runtime_service.t
-  ; model : string
+  { model : string
   ; effort : Llm_provider.Reasoning_effort.t option
   ; account : string
   }

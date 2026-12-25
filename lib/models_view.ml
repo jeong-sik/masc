@@ -13,8 +13,6 @@ type call =
   ; runtime_id : string
   ; enabled : bool
   ; standing : Standing.standing option
-  ; last_answered_at : float option
-  ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }
 
 type step =
@@ -56,8 +54,7 @@ type job =
   }
 
 type answerer =
-  { service : Runtime_service.t
-  ; model : string
+  { model : string
   ; effort : Llm_provider.Reasoning_effort.t option
   ; account : string
   }
@@ -159,7 +156,7 @@ let path_of ~now (runtime : Runtime_instance.t) (standing : Standing.standing) =
 (* What the runtimes answer now, by their ids, read once for the whole view. *)
 type reading =
   { runtime : Runtime_instance.t
-  ; now : Standing.runtime_reading
+  ; standing : Standing.standing
   ; path : path
   ; window : int option
   }
@@ -170,7 +167,7 @@ let read_runtimes ~now runtimes =
   let readings = Hashtbl.create (List.length runtimes) in
   List.iter
     (fun (runtime : Runtime_instance.t) ->
-       let reading =
+       let { Standing.standing; _ } =
          read
            ~credential:
              Runtime_credential_state.(
@@ -182,8 +179,8 @@ let read_runtimes ~now runtimes =
          readings
          runtime.id
          { runtime
-         ; now = reading
-         ; path = path_of ~now runtime reading.Standing.standing
+         ; standing
+         ; path = path_of ~now runtime standing
          ; window = Option.map fst (Runtime_instance.resolve_max_context_of_runtime runtime)
          })
     runtimes;
@@ -191,7 +188,7 @@ let read_runtimes ~now runtimes =
 ;;
 
 let standing_of readings id =
-  Option.map (fun reading -> reading.now.Standing.standing) (Hashtbl.find_opt readings id)
+  Option.map (fun (reading : reading) -> reading.standing) (Hashtbl.find_opt readings id)
 ;;
 
 (* A stated time that has passed by [now] holds nobody back. *)
@@ -320,17 +317,10 @@ let step_view
   let calls =
     List.map
       (fun ({ account; runtime_id } : Runtime_schema.step_call) ->
-         let reading = Hashtbl.find_opt readings runtime_id in
          { account
          ; runtime_id
          ; enabled = is_on account
-         ; standing = Option.map (fun reading -> reading.now.Standing.standing) reading
-         ; last_answered_at =
-             Option.bind reading (fun reading ->
-               Option.map
-                 (fun (answered : Runtime_candidate_backpressure.answered) -> answered.at)
-                 reading.now.last_answered)
-         ; failed_attempt = Option.bind reading (fun reading -> reading.now.failed_attempt)
+         ; standing = standing_of readings runtime_id
          })
       calls
   in
@@ -513,8 +503,7 @@ let without_uncalled runtime_id (step : step) =
 ;;
 
 let answerer (runtime : Runtime_instance.t) =
-  { service = Runtime_schema.service_of_provider runtime.provider
-  ; model = runtime.model.api_name
+  { model = runtime.model.api_name
   ; effort = runtime.model.reasoning_effort
   ; account = runtime.provider.id
   }

@@ -5044,8 +5044,6 @@ type ModelCall {
   runtimeId: String!
   enabled: Boolean!
   standing: RuntimeStanding
-  lastAnsweredAt: Float
-  failedAttempt: RuntimeFailedAttempt
 }
 
 enum ModelConnectBy {
@@ -5069,7 +5067,6 @@ type ModelConnectableService {
   takesAnother: Boolean!
   suggested: ModelSuggestion
   offers: [ModelOffer!]!
-  unknownModelEfforts: [String!]
 }
 
 type ModelConnections {
@@ -5133,10 +5130,8 @@ type ModelKeeperPosition {
 
 type ModelLastAnswer {
   runtimeId: String!
-  service: String
   model: String
   effort: String
-  account: String
   at: Float!
 }
 

@@ -55,6 +55,10 @@ export function modelWords(step: { readonly model: string; readonly effort?: str
   return manner === null ? same(step.model) : { ko: `${step.model} ${manner.ko}`, en: `${step.model} ${manner.en}` }
 }
 
+/** Said of what a step had set, when the model chosen for it does not take that. */
+export const mannerLostWords = ({ ko, en }: BilingualCopy): string =>
+  say(`이 모델은 지금 칸의 추론 강도(${ko})를 받지 않습니다. 그 설정은 빠집니다.`, `This model does not take the effort of this step (${en}). It is left out.`)
+
 /** What a step sends along with each call belongs to its service, so it is left behind when the step goes to another one. */
 export function leftBehindWords(values: ModelStep['request']): string {
   const list = [...new Set(values.map(({ key, valueJson }) => `${key} ${valueJson}`))].join(', ')

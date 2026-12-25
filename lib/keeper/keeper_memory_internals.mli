@@ -42,7 +42,4 @@ type t =
 
 val read : config:Workspace.config -> keeper:string -> t
 
-val dashboard_surface : string
-(** The route an answer names as its own. *)
-
 val to_json : t -> Yojson.Safe.t

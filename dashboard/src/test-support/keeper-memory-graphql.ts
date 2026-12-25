@@ -49,7 +49,6 @@ function basisOf(raw: unknown): Legacy {
   if (raw.kind === 'observed' && isRecord(raw.board)) {
     return {
       __typename: 'KeeperMemoryBasisObservedBoard',
-      kind: 'observed',
       board: { postId: text(raw.board.post_id, ''), commentId: nullableText(raw.board.comment_id) },
     }
   }
@@ -59,7 +58,6 @@ function basisOf(raw: unknown): Legacy {
     const destination = isRecord(scope.destination) ? scope.destination : {}
     return {
       __typename: 'KeeperMemoryBasisPersonal',
-      kind: 'personal',
       scope: { connector: text(destination.kind, 'discord'), channelId: text(destination.channel_id, '') },
       messageIds: strings(raw.message_ids),
     }
@@ -67,14 +65,13 @@ function basisOf(raw: unknown): Legacy {
   if (raw.kind === 'derived') {
     return {
       __typename: 'KeeperMemoryBasisDerived',
-      kind: 'derived',
       derivations: records(raw.derivations).map((row) => ({
         ruleId: text(row.rule_id, ''),
         premiseIds: strings(row.premise_ids),
       })),
     }
   }
-  return { __typename: 'KeeperMemoryBasisFuture', kind: text(raw.kind, '') }
+  return { __typename: 'KeeperMemoryBasisFuture' }
 }
 
 function originOf(raw: unknown): string {
@@ -186,7 +183,6 @@ function journalEntryOf(raw: Legacy): Legacy {
     return {
       __typename: 'KeeperMemoryJournalUndecodableEntry',
       structuralId: text(raw.structural_id, ''),
-      ok: false,
       error: text(raw.error, 'undecodable'),
     }
   }
@@ -195,7 +191,6 @@ function journalEntryOf(raw: Legacy): Legacy {
   return {
     __typename: 'KeeperMemoryJournalCommittedEntry',
     structuralId: text(raw.structural_id, ''),
-    ok: true,
     recordedAt: count(raw.recorded_at),
     revision: count(raw.revision),
     source: { kind: text(source.kind, 'librarian').toUpperCase() },

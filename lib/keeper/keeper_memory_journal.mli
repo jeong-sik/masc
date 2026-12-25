@@ -46,9 +46,6 @@ val read
     not an empty one, or a journal with changes to list when the snapshot that
     anchors their fact counts cannot be read or contradicts it. *)
 
-val dashboard_surface : string
-(** The route an answer names as its own. *)
-
 val to_json : t -> Yojson.Safe.t
 (** Carries [activity] only when the read projected one. *)
 

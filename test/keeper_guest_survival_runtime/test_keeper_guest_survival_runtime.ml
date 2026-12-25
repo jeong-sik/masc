@@ -948,7 +948,7 @@ let process_step root operation =
           check_observations "foreign stopped checkout layout" before_layout;
           let before_inspect = call_count () in
           (match Keeper_sandbox_remote_checkouts.discover_and_inspect ~timeout_sec:10.
-              ~config ~meta:apple_meta ~catalog:(Ok []) () with
+              ~config ~meta:apple_meta ~catalog:(Ok Repo_store.empty) () with
            | Error (Keeper_playground_checkouts.Root_unreadable {detail; _}) ->
              check bool "checkout inspection preserves stopped foreign ownership refusal" true
                (Astring.String.is_infix ~affix:"microvm_guest_ownership_unverified" detail)
@@ -983,7 +983,7 @@ let process_step root operation =
           let probe_done, resolve_probe = Eio.Promise.create () in
           Eio.Fiber.fork ~sw (fun () ->
             let outcome = Keeper_sandbox_remote_checkouts.discover_and_inspect ~timeout_sec:10.
-                ~config ~meta:(meta ()) ~catalog:(Ok []) () in
+                ~config ~meta:(meta ()) ~catalog:(Ok Repo_store.empty) () in
             Eio.Promise.resolve resolve_probe outcome);
           let rec await_held remaining =
             if Sys.file_exists (Filename.concat root "inspect-held") then ()
@@ -1111,7 +1111,7 @@ let process_step root operation =
           | Ok _ -> fail "read backend accepted a stopped guest")
         else (
           let outcome = Keeper_sandbox_remote_checkouts.discover_and_inspect ~timeout_sec:10.
-              ~config ~meta:apple_meta ~catalog:(Ok []) () in
+              ~config ~meta:apple_meta ~catalog:(Ok Repo_store.empty) () in
           match operation, outcome with
           | ("checkout-absent" | "checkout-stopped"), Error (Keeper_playground_checkouts.Root_missing _) -> ()
           | "checkout-unknown", Error (Keeper_playground_checkouts.Root_unreadable _) -> ()

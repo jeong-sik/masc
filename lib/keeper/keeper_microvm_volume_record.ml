@@ -41,6 +41,7 @@ type t =
   { workspace : string
   ; used : used option
   ; copying_to : string option
+  ; copy_while_working : bool
   ; chosen : chosen option
   ; shared_with : string list
   ; leaving : leaving option
@@ -152,6 +153,7 @@ let to_json record =
     [ "workspace", `String record.workspace
     ; "used", used
     ; "copying_to", copying_to
+    ; "copy_while_working", `Bool record.copy_while_working
     ; "chosen", chosen
     ; "shared_with", `List (List.map (fun path -> `String path) record.shared_with)
     ; "leaving", leaving
@@ -196,6 +198,11 @@ let copying_to_of_json = function
   | `Null -> Ok None
   | `String volume -> Ok (Some volume)
   | _ -> Error "copying_to is not a string or null"
+;;
+
+let copy_while_working_of_json = function
+  | `Bool value -> Ok value
+  | _ -> Error "copy_while_working is not a boolean"
 ;;
 
 let chosen_of_fields fields =
@@ -258,6 +265,9 @@ let of_json =
     let* copying_to =
       later_field "copying_to" ~absent:None ~of_json:copying_to_of_json fields
     in
+    let* copy_while_working =
+      later_field "copy_while_working" ~absent:false ~of_json:copy_while_working_of_json fields
+    in
     let* leaving = later_field "leaving" ~absent:None ~of_json:leaving_of_json fields in
     let* chosen = later_field "chosen" ~absent:None ~of_json:chosen_of_json fields in
     let* shared_with =
@@ -276,7 +286,17 @@ let of_json =
           (Ok [])
       | Some _ | None -> Error "leftovers is not one list"
     in
-    Ok { workspace; used; copying_to; chosen; shared_with; leaving; removal; leftovers }
+    Ok
+      { workspace
+      ; used
+      ; copying_to
+      ; copy_while_working
+      ; chosen
+      ; shared_with
+      ; leaving
+      ; removal
+      ; leftovers
+      }
   | _ -> Error "the record is not an object"
 ;;
 
@@ -569,6 +589,7 @@ let in_use ~base_path ~created_at ~volume ~legacy_work record =
   { workspace = workspace_of ~base_path
   ; used = Some { volume; keeper_created_at = created_at; state = In_use }
   ; copying_to = None
+  ; copy_while_working = false
   ; chosen
   ; shared_with
   ; leaving
@@ -586,6 +607,7 @@ let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
       { workspace = workspace_of ~base_path
       ; used = Some used
       ; copying_to = Some copy
+      ; copy_while_working = false
       ; chosen
       ; shared_with = []
       ; leaving = None
@@ -610,9 +632,36 @@ let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
         used = Some (Option.value recorded ~default:used)
       ; removal = Settled
       ; copying_to = Some copy
+      ; copy_while_working = false
       ; chosen
       ; leftovers = without copy leftovers
       }
+;;
+
+let copying_while_working record = { record with copy_while_working = true }
+
+let stopped_while_working ~base_path ~created_at record =
+  match of_this_folder ~base_path record with
+  | Some
+      { workspace
+      ; used = Some { keeper_created_at; state = In_use; _ }
+      ; copying_to = Some copy
+      ; copy_while_working = true
+      ; removal = Settled
+      ; _
+      }
+    when String.equal workspace (workspace_of ~base_path)
+         && String.equal keeper_created_at created_at -> Some copy
+  | Some _ | None -> None
+;;
+
+let copy_given_up =
+  Option.map (fun record ->
+    { record with
+      copying_to = None
+    ; copy_while_working = false
+    ; leftovers = with_partial_copy record.leftovers record
+    })
 ;;
 
 let making ~base_path ~created_at ~volume ~legacy_work record =
@@ -682,6 +731,7 @@ let removing ~base_path record =
     { workspace = workspace_of ~base_path
     ; used = None
     ; copying_to = None
+    ; copy_while_working = false
     ; chosen = None
     ; shared_with = []
     ; leaving = None
@@ -726,6 +776,7 @@ let removed ~base_path ~deleted ~kept ~legacy_work ~legacy_present record =
        { workspace = workspace_of ~base_path
        ; used = None
        ; copying_to = None
+       ; copy_while_working = false
        ; chosen = None
        ; shared_with = []
        ; leaving = None

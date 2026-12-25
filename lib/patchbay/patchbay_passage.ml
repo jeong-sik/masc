@@ -359,8 +359,7 @@ type undelivered_count = {
 }
 
 type tally = {
-  delivered : int;
-  already_held : int;
+  total : int;
   last_delivered : (float * string) option;
   undelivered : undelivered_count list;
   row_keepers : string list;
@@ -368,8 +367,7 @@ type tally = {
 
 let empty_tally =
   {
-    delivered = 0;
-    already_held = 0;
+    total = 0;
     last_delivered = None;
     undelivered = [];
     row_keepers = [];
@@ -408,8 +406,7 @@ let add_undelivered counts (added : undelivered_count) =
 
 let merge_tally a b =
   {
-    delivered = a.delivered + b.delivered;
-    already_held = a.already_held + b.already_held;
+    total = a.total + b.total;
     last_delivered = newer_delivery a.last_delivered b.last_delivered;
     undelivered = List.fold_left add_undelivered a.undelivered b.undelivered;
     row_keepers =
@@ -417,17 +414,17 @@ let merge_tally a b =
   }
 
 let tally_of_line (line : t) =
-  let one reason =
+  let one_line = { empty_tally with total = 1 } in
+  let undelivered reason =
     {
-      empty_tally with
+      one_line with
       undelivered = [ { reason; lines = 1; newest_at = line.at } ];
     }
   in
   match line.outcome with
   | Delivered _ ->
       {
-        empty_tally with
-        delivered = 1;
+        one_line with
         last_delivered = Some (line.at, line.envelope.subject_key);
         row_keepers =
           (match line.receiver with
@@ -436,9 +433,9 @@ let tally_of_line (line : t) =
           | Connector_reply _ | Tool_run _ | Cable_end _ ->
               []);
       }
-  | Already_held _ -> { empty_tally with already_held = 1 }
-  | Refused _ -> one Receiver_refused
-  | Not_delivered reason -> one (Withheld reason)
+  | Already_held _ -> one_line
+  | Refused _ -> undelivered Receiver_refused
+  | Not_delivered reason -> undelivered (Withheld reason)
 
 (* --- The cable a line is of --- *)
 

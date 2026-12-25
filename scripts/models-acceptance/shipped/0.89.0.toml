@@ -1,0 +1,1097 @@
+# MASC runtime seed.
+#
+# This file is copied into <base-path>/.masc/config/runtime.toml for new
+# workspaces. Existing live config roots are preserved and must be edited
+# explicitly through the dashboard/runtime config path.
+
+[wiki_contents]
+# Each Keeper turn carries the wiki table of contents: one line per wiki page
+# (title, file, summary), built from the pages at the start of the turn.
+# false stops listing the wiki and drops the paragraph from every turn.
+enabled = true
+
+[bootstrap]
+# Seconds the Keeper lifecycle listener waits before it tries again after an
+# iteration fails, so a subsystem that is down for a moment does not spin it.
+# At least 0.05. Read when the listener starts.
+listener_retry_interval_sec = 0.25
+# Seconds the server's startup watchdog waits without boot progress before it
+# ends the process, from 30 to 600.
+startup_stall_sec = 240.0
+
+[autonomous]
+# Whether Keepers start on their own and take spontaneous (autonomous and
+# proactive) turns. MASC_KEEPER_AUTONOMOUS_ENABLED in the environment comes
+# first.
+enabled = true
+
+[reactive]
+# Whether Keepers take reactive turns. [autonomous] enabled is the switch for
+# spontaneous ones.
+enabled = true
+
+[heartbeat]
+# Seconds between a Keeper's heartbeat cycles: presence, snapshot, board scan
+# and turn. A ceiling, not a fixed spacing: queued work wakes the lane within
+# sleep_chunk_sec. A positive integer. MASC_KEEPER_HEARTBEAT_INTERVAL_SEC in
+# the environment comes first.
+interval_sec = 300
+# Seconds between keepalive snapshots, from 15 to 3600.
+snapshot_sec = 300
+# Longest a heartbeat sleep runs before it notices queued work, in seconds,
+# from 0.1 to 10. 0.5 wakes a lane within half a second for about two checks a
+# second per Keeper, small next to the turn's own model call; the earlier 2.0
+# left queued work waiting up to 2 seconds.
+sleep_chunk_sec = 0.5
+# Seconds a provider path rests after a hard quota that named no end, and the
+# longest rest any other refusal without a usable Retry-After gets, from 60 to
+# 3600. A usable Retry-After is kept even when it is longer.
+rate_limit_backoff_cap_sec = 900.0
+# Samples each of a Keeper's stage-timing rings keeps (presence, snapshot,
+# board and turn), from 10 to 1000. A full ring drops its oldest sample. Read
+# when a Keeper lane starts.
+stage_timing_ring_size = 100
+# Whether a successful workspace heartbeat after a Keeper turn counts as
+# presence proof, so the next cycle can skip its full presence check.
+work_as_heartbeat = true
+# When an input marked at_tick wakes its Keeper: "off" wakes at once, or a
+# positive number of seconds puts the wake on that Keeper's next tick
+# boundary. A Patchbay cable with wake = "at_tick" waits for the same
+# boundary. Read from this file only; the runtime setting
+# keeper.turn_tick_sec changes it while the server runs.
+turn_tick_sec = "300"
+# Optional total HTTP body-consumption deadline for non-streaming provider
+# calls, in seconds, from 10 to 600. Unset leaves non-streaming calls without
+# this override. MASC_KEEPER_BODY_TIMEOUT_SEC in the environment comes first.
+# body_timeout_sec = 120.0
+
+[turn]
+# Seconds one submit may wait for its Keeper's submission and persistence
+# lanes before it fails with Submit_lane_unavailable, from 0.001 to 600.
+# Without this bound a hung durable write held the lane forever (#25398).
+lane_admission_wait_budget_sec = 60.0
+# Seconds between writes of queued crash records to their day file, at least
+# 0.1. A smaller value writes more and smaller batches; a larger one leaves
+# more records in memory for a hard kill to lose. Stopping the server writes
+# what is queued.
+crash_persist_drain_interval_sec = 2.0
+# Seconds a Keeper waits after a turn failed because its provider stream went
+# silent or its connection dropped, before the input runs again from its
+# start, above 0. A chat operation that saved no tool result before the stall
+# waits the same time; one that saved some resumes from its checkpoint
+# instead. A chat operation that resumed its checkpoint and could not open a
+# connection to the provider waits the same time on that checkpoint again.
+stall_retry_interval_sec = 10.0
+# Times the input runs again after that wait, from 0 to 1000; 0 keeps the
+# plain cadence for a heartbeat turn and ends a stalled chat operation as
+# failed. A heartbeat turn counts in a row and a turn that finishes resets the
+# count; a chat operation counts its own restarts, which a server restart
+# keeps. A chat operation waiting on its checkpoint is not a restart and is
+# not counted.
+stall_retry_max = 10
+# Largest batch one Keeper cycle processes, from 10 to 2000.
+batch_limit = 200
+# Sampling temperature a Keeper turn sends when neither its step nor the
+# catalog row of its model states one, from 0.0 to 2.0.
+temperature = 0.4
+# Durable queue selections admitted into one Keeper turn, from 1 to 256. The
+# rest stay pending for a later turn instead of being dropped (#29365).
+admission_max_events = 32
+# Largest compaction anchor a Keeper's prompt carries, in bytes, a positive
+# integer. When a quarter of the model's window, at four bytes per token, is
+# smaller, that quarter applies instead. Past it the oldest turns leave the
+# anchor whole. On one live Keeper's anchor, 65536 held its last 26 turns.
+compaction_anchor_max_bytes = 65536
+
+[supervisor]
+# Seconds between Keeper supervisor sweeps, from 10 to 120.
+sweep_sec = 30.0
+
+[debug]
+# Keeper debug logging.
+enabled = false
+
+[wire_capture]
+# Whether provider wire capture writes its redacted day files. A diagnostic
+# switch, off unless a diagnosis needs it.
+enabled = false
+# Days a provider wire-capture day file is kept, from 1 to 30.
+retention_days = 3
+# Bytes the active wire-capture day file may hold, and the most kept under
+# wire-capture once completed days are cleaned, from 1 to 1073741824 (1 GiB).
+max_bytes = 67108864
+
+[process_memory_log]
+# Whether the server writes one line about its own memory to the server log
+# every interval_sec: resident memory as the OS counts it, the OCaml major
+# heap, and the Keeper turns running at that moment. The line is for finding
+# what grows when the server's memory grows (#30673). Read when the server
+# starts.
+enabled = true
+# Seconds between two lines, at least 1. Read when the server starts.
+interval_sec = 60.0
+
+[metrics]
+# Bytes an auxiliary Keeper JSONL log reaches before it is rotated; 0 never
+# rotates. Date-sharded Keeper metrics have their own store, bounded by
+# store_max_bytes.
+max_bytes = 10485760
+# Rotated copies of an auxiliary log that are kept; 0 discards the old version
+# at rotation.
+max_rotated = 1
+# Bytes the date-sharded Keeper metrics store aims to stay under, pruning the
+# oldest completed day files first; 0 keeps everything. Read when the store
+# opens.
+store_max_bytes = 0
+# Bytes the date-sharded telemetry JSONL store aims to stay under, pruning the
+# oldest completed day files first while keeping the current day file; 0 (or
+# negative) disables byte-cap pruning.
+telemetry_max_bytes = 52428800
+
+[memory_os]
+# Rendered bytes of a Keeper's current facts past which a commit asks the
+# Librarian to molt the memory, a positive integer. The live peak on
+# 2026-09-28 was 464,514 bytes including source-bound facts; 512 KiB is the
+# next fixed bound above it. judge, the model scripts/memory_os_judge_eval.py
+# asks, also belongs in this table.
+facts_max_bytes = 524288
+# Most unread turns one Librarian question carries, a positive integer; the
+# turns left are asked right after its commit. Over 6,328 readings from
+# 2026-11-25 to 2026-12-23 the Librarian wrote 17 to 21 facts per 100 turns
+# when it read up to 20 at a time, 11 at 21 to 60, 6 at 61 to 150 and 1 above
+# that. More than half of all turns had been read more than 20 at a time.
+read_max_turns = 20
+# Most bytes of its own facts a Keeper turn is given, the one seen last first,
+# a positive integer; the rest are found by keeper_memory_search. Of 110
+# searches four Keepers made from 2026-12-14 to 2026-12-22 for a fact that was
+# stored, a block of 8 KiB would have held 17 of the answers already, 16 KiB
+# 26, 32 KiB 44 and 64 KiB 68. A turn of 2026-12-23 would have carried about
+# 13,000 tokens of its own facts at 32 KiB and 4,100 at 8 KiB.
+digest_max_bytes = 32768
+# Whether a Keeper turn's prompt carries what memory recall found.
+recall = true
+# Whether the Librarian extracts memory after each Keeper turn.
+librarian = true
+
+[vision]
+# Seconds before the next vision runtime after a failed attempt, from 0 to 5;
+# 0 tries the next one at once. The wait doubles with each attempt up to
+# candidate_backoff_max_sec, from 0 to 30 and never below the base.
+candidate_backoff_base_sec = 0.05
+candidate_backoff_max_sec = 0.25
+# Largest image the vision tool accepts, in bytes, from 1 to 10485760
+# (10 MiB). 5 MiB matches the dashboard upload limit, and base64 of 10 MiB
+# still fits under the default HTTP body limit.
+max_image_bytes = 5242880
+# Output tokens for one vision call, from 4096 to 131072. The vision runtimes'
+# OpenAI-compatible endpoint spends this one budget on reasoning and on the
+# answer, so a budget sized for the answer alone cut replies off mid-JSON.
+# 65536 clears OpenAI's 25000-token reasoning and output reserve. Only
+# generated tokens are billed, so the ceiling costs nothing on a short reply.
+max_output_tokens = 65536
+# Longest image edge in pixels before the image is scaled down, from 256 to
+# 8192. 1568 follows the providers' token-efficiency advice.
+max_dimension = 1568
+
+[generated_media]
+# Largest generated image or other media file a Keeper may keep, in bytes,
+# from 1 to 52428800 (50 MiB). The store and the route that serves the file
+# both refuse a larger one.
+max_bytes = 10485760
+
+[peer_artifact]
+# Largest file a Keeper may hand to a peer with keeper_artifact_transfer, in
+# bytes, from 1 to 268435456 (256 MiB). The whole file is held in memory while
+# the blob store takes it, and the blob is then kept, so this is the size a
+# Keeper can commit on its own. It is above generated_media.max_bytes because
+# these are build outputs.
+max_bytes = 67108864
+
+[result_filter]
+# keeper_artifact_read's filter runs a jq program over one whole stored result
+# in a process of its own. Memory one run may use, in bytes, from 16777216
+# (16 MiB) to 2147483648 (2 GiB). A run needs about nine times the result's
+# size, so 256 MiB takes a result of about 28 MB.
+memory_bytes = 268435456
+# WebAssembly instructions one run may execute, at least 1000000. Grouping
+# JSON Lines took about 312 million for each MB.
+fuel = 20000000000
+# Runs side by side, from 1 to 256; a further call waits its turn. Together
+# they can use this many times memory_bytes, and masc holds each result twice
+# while its run lasts. Read at the first filter call, so
+# a change takes effect at the next server start.
+concurrent = 8
+
+[attachments]
+# Maximum non-video attachment payload size in bytes, at least 1 (20 MiB).
+max_bytes = 20971520
+# Maximum video attachment payload size in bytes, at least 1 (50 MiB).
+max_video_bytes = 52428800
+
+[patch_walks]
+# A patch cable runs a walk its patch names: a sessionless model request on the
+# walk's host Keeper's runtime, with the walk's instructions and lookup tools.
+# Walks that run at once in this server, at least 1. One more waits for a
+# running walk to finish; it does not fail.
+max_concurrent = 2
+# Days a walk's stored answer is kept, at least 1. An answer still waiting to
+# be delivered is kept past this.
+answer_retention_days = 7
+
+[sandbox]
+# Docker --pids-limit for a hardened Keeper container, 32 or more.
+pids_limit = 128
+# Soft and hard nofile limit inside a hardened Keeper container, 1024 or more.
+nofile_limit = 245760
+# Docker --memory for a hardened Keeper container, such as "2g" or "512m".
+memory = "2g"
+# Size of the writable /tmp tmpfs inside a hardened Keeper container's
+# read-only root filesystem.
+tmpfs_size = "256m"
+# Seconds to wait for a microVM guest to be removed, 30 or more. Removing one
+# is a VM shutdown, measured at 63 to 67 seconds on container 1.3.0.
+microvm_remove_timeout_sec = 180.0
+# Ceiling of the per-Keeper microVM work volume that holds the working tree.
+# The image is sparse.
+microvm_work_volume_size = "256g"
+# Ceiling of the per-Keeper microVM build volume that holds derived _build
+# output, Apple container only. It was sized against one Keeper's measured
+# 87 GB of _build across three checkouts. The image is sparse.
+microvm_build_volume_size = "128g"
+# Memory a Keeper's microVM guest boots with when the Keeper names none: a
+# whole number followed by m or g. The guest holds it for the Keeper's whole
+# life, so size it for the heaviest build the Keeper runs. On 2026-09-18 a
+# Keeper build inside a 2 GiB guest timed out or was killed (exit 137); a
+# Keeper that builds names its own size. Written in MiB, as the settings
+# surface shows the size in effect; 2048m is 2 GiB.
+microvm_memory = "2048m"
+# CPUs a Keeper's microVM guest boots with when the Keeper names none, 1 or
+# more.
+microvm_cpus = 4
+# Container-side root under which Keeper playground bundles are mounted:
+# <base_path>/.masc/playground/<keeper>/ on the host is
+# <docker_playground_root>/<keeper>/ inside the container.
+docker_playground_root = "/home/keeper/playground"
+# Seconds an SSH endpoint's readiness observation is reused for a refusal and
+# for a call that may write, 0 or more; 0 turns the reuse off.
+ssh_preflight_ttl_sec = 60
+# Seconds a read-only call reuses an observation that found the endpoint
+# readable, 0 or more. A value below ssh_preflight_ttl_sec has no effect, and
+# ssh_preflight_ttl_sec = 0 still turns the reuse off.
+ssh_preflight_read_ttl_sec = 300
+# Free space an SSH endpoint's remote root needs, in KiB, 0 or more. 1048576
+# is 1 GiB.
+ssh_preflight_disk_free_min_kib = 1048576
+# Optional path to a seccomp JSON profile for hardened Keeper containers.
+# Blank disables custom seccomp enforcement.
+seccomp_profile = ""
+# Fail closed unless Docker reports rootless mode support.
+require_rootless = false
+# Fail closed unless Docker reports userns support.
+require_userns = false
+# Master switch for keeper_up and diagnostics sandbox preflight checks.
+# MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED in the environment comes first.
+preflight_enabled = true
+
+[official_clients]
+# The permission profile a Muse Code host that MASC starts runs under. The
+# host has a HOME of its own and does not read the operator's muse settings
+# (#54680); MASC writes this value there as permissions.default_profile, and
+# no other setting. muse 1.4.25 has four built-in profiles: ":read-only",
+# ":ask-me", ":auto-review" and ":unrestricted". Read each time a host starts.
+muse_permission_profile = ":unrestricted"
+# Outbound clientInfo sent when MASC initializes official client hosts (ACP and
+# Codex app-server). Read from the workspace at startup.
+# WARNING: NEVER change `official_clients.client_name` to another client's name
+# (e.g. "Claude Code", "Codex"). Spoofing third-party client identity violates
+# provider policy and is strictly forbidden.
+client_name = "masc"
+# WARNING: NEVER change `official_clients.client_title` to another client's name
+# (e.g. "Claude Code", "Codex"). Spoofing third-party client identity violates
+# provider policy and is strictly forbidden.
+client_title = "MASC"
+
+[maintenance]
+# Days of dated JSONL day files kept under .masc, 1 or more. The startup
+# prune, the periodic prune, the orphan hygiene sweep and the tool metrics
+# hydration all use this one window. Read when the server starts.
+jsonl_retention_days = 30
+# Seconds between maintenance pulses, at least 1. The orphan observation, the
+# volume reports and other background passes wait one pulse between runs, and
+# a goal or completion obligation that cannot settle yet is retried one pulse
+# later.
+pulse_interval_sec = 60.0
+# Seconds the server waits between two passes over the repositories with
+# auto_sync on, at least 1. A pass syncs each repository whose own
+# sync_interval has passed since its last sync: it fetches the repository and
+# fast-forwards a clean checkout of its default branch. A repository is
+# therefore synced no more often than its own sync_interval allows. Read when
+# the server starts.
+repo_sync_interval_sec = 300.0
+# Seconds between schedule runner due-row polls, at least 1. Stale detection
+# is derived as four times this interval.
+schedule_runner_interval_sec = 15.0
+# Days of Keeper runtime manifest JSONL trace files kept, 0 or more; 0 keeps
+# everything forever, and 1 or more prunes files older than that many days.
+runtime_manifest_retention_days = 0
+# Days a finished schedule stays in the schedule ledger after the wake that
+# ended it, at least 1. Runtime parameter schedule.terminal_retention_days
+# overrides this live (1 to 365).
+terminal_schedule_retention_days = 7
+
+# Operator snapshot cache.
+[operator]
+# Seconds a cached operator snapshot is served as fresh, at least 0.
+cache_ttl_sec = 30.0
+# After the TTL, the stale snapshot is still served for cache_ttl_sec times this
+# factor while a background recompute runs. At least 0; 0 serves no stale
+# snapshot.
+cache_stale_grace_factor = 3.0
+# Whether stale operator snapshots trigger a background refresh instead of
+# blocking the caller. MASC_OPERATOR_CACHE_BACKGROUND_REVALIDATE in the
+# environment comes first.
+cache_background_revalidate = true
+# Shared Eio executor worker-domain count override, 0 or more; 0 keeps the
+# host-aware recommendation.
+executor_domain_count = 0
+# OCaml GC space_overhead the server applies at boot when OCAMLRUNPARAM is
+# unset, 0 or more. MASC_GC_SPACE_OVERHEAD in the environment comes first.
+gc_space_overhead = 100
+# Maximum bytes the IDE workspace file endpoint serves or accepts in one
+# request, at least 1.
+workspace_file_max_read_bytes = 1048576
+# Failure-only retry cadence for operator snapshot and digest loops, in
+# seconds, from 10 to 600.
+refresh_interval_sec = 60.0
+# TTL in seconds for the Keeper list cache, 0 or more; 0 disables reuse.
+keeper_list_cache_ttl_sec = 2.0
+
+# Host fd pressure poller.
+[host_pressure]
+# Seconds between reads of the host fd pressure state file, from 0.5 to 60.
+# Read when the poller starts.
+fd_poll_interval_sec = 1.0
+
+# Keeper logins to remote MCP services. These settings are read from the
+# workspace at startup. Provider files can name their own dynamic client.
+[keeper_oauth]
+# WARNING: NEVER change `keeper_oauth.registration_name` to another client's
+# name (e.g. "Claude Code", "Codex") to bypass a provider's DCR allowlist.
+# Spoofing third-party client identity violates provider policy and is strictly forbidden.
+# The shipped Figma declaration is the one that borrows a name; see
+# config/identity/figma.toml for what was measured and what it risks.
+registration_name = "MASC"
+callback_path = "/api/v1/keepers/oauth/callback"
+login_window_sec = 600
+# Seconds each Keeper OAuth HTTP request (discovery, dynamic registration,
+# token exchange, and refresh) may wait, in [1.0, 120.0].
+request_timeout_sec = 10.0
+# HTTP User-Agent product token sent on Keeper OAuth requests (combined with
+# MASC's build version as "<product>/<version>").
+# WARNING: NEVER change `keeper_oauth.user_agent_product` to another client's
+# name (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
+# violates provider policy and is strictly forbidden.
+user_agent_product = "masc"
+
+# Publish the public client document at transport.http_base_url + cimd_path
+# when the origin is public HTTPS. The provider must be able to GET this
+# URL directly. Disable loopback callbacks for public-only installations.
+cimd_enabled = true
+# WARNING: NEVER change `keeper_oauth.cimd_name` to another client's name
+# (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
+# violates provider policy and is strictly forbidden.
+cimd_name = "MASC"
+cimd_path = "/oauth/masc-client.json"
+cimd_loopback = true
+
+# Outbound MCP client identity sent in JSON-RPC initialize clientInfo,
+# stateless _meta, and HTTP User-Agent. Read from the workspace at startup.
+[mcp_client]
+# WARNING: NEVER change `mcp_client.client_name` to another client's name
+# (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
+# violates provider policy and is strictly forbidden.
+client_name = "MASC"
+# WARNING: NEVER change `mcp_client.client_title` to another client's name
+# (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
+# violates provider policy and is strictly forbidden.
+client_title = "MASC"
+# HTTP User-Agent product token sent on outbound MCP HTTP requests (combined
+# with MASC's build version as "<product>/<version>").
+# WARNING: NEVER change `mcp_client.user_agent_product` to another client's
+# name (e.g. "Claude Code", "Codex"). Spoofing third-party client identity
+# violates provider policy and is strictly forbidden.
+user_agent_product = "masc"
+
+[transport]
+# Restart-scoped H2 listener resources. Both H2-only and Auto use these.
+# Stream count is per connection; pending payload bytes are shared by all H2
+# connections of one listener, including streaming queues. These do not limit
+# process RSS, serialization temporaries, cache/source values or protocol frames.
+# Slow consumers within capacity retain whole responses without an idle timeout.
+# RFC 9113 §6.5.2 recommends allowing at least 100 concurrent streams. At 100
+# streams the #37956 blocked-response experiment retained 25.8 MB of payload,
+# which 64 MiB holds.
+h2_max_concurrent_streams = 100
+h2_max_pending_response_bytes = 67108864
+# h2 flow-control window each stream starts with, in bytes (RFC 9113 §6.9.2).
+# The default is the h2 library's 2^27; request bodies are received against
+# this credit. Change it only with a measurement.
+h2_initial_window_size = 134217728
+# Bytes an HTTP/1.1 connection reads a request into, on the cleartext and the
+# HTTPS listener, in [4096, 1048576]. Each connection holds one buffer of this
+# size. The request line, and each header line, must fit: a longer line is
+# refused before any route runs. The dashboard sends GraphQL reads as GET while
+# the URL is at most 7,500 characters, and the URL is the request line. httpun's
+# own 4096 refused the dashboard's 4,498-character Goals query with 400
+# (2026-12-09). HTTP/2 does not use this key.
+h1_read_buffer_size = 16384
+# Address the HTTP listener binds when neither --host nor MASC_HOST is given:
+# an IPv4 or IPv6 address, not a name such as localhost. Read at startup.
+# restart and mcp-config find a server on 127.0.0.1 or 0.0.0.0 only. masc
+# setup and the TUI's own server start do not read this key.
+host = "127.0.0.1"
+# HTTPS listener: TLS 1.3 with ALPN h2 and http/1.1 on one
+# port. 0 turns the listener off. Without tls_cert_file and tls_key_file the
+# server serves a self-signed pair from <base-path>/.masc/tls/ and makes a new
+# one within 30 days of its expiry. Set both file keys or neither.
+https_port = 8938
+# tls_cert_file = "/path/to/server.crt"
+# tls_key_file = "/path/to/server.key"
+# Public http(s) origin people open for this workspace. Login redirects of
+# config.json are compared with it and invitation links are built on it.
+# It must be an origin: no user, path, query or fragment. No environment
+# variable sets it. Unset, the server is reached on the address it binds and
+# makes no invitation link.
+# http_base_url = "https://masc.example.com"
+# Origins of local development servers, such as the dashboard's Vite server,
+# that may send writes to this server: comma-separated scheme://host:port.
+# Blank allows none. MASC_HTTP_DEV_MUTATION_ORIGINS in the environment comes
+# before it.
+dev_mutation_origins = "http://127.0.0.1:5173,http://localhost:5173,http://[::1]:5173"
+# Request rate limits, as token buckets: a bucket refills at its rate per
+# second up to its burst, and a request takes one token. One bucket per client
+# address, and one per resolved agent or token, so an agent cannot starve
+# others that share an address. MASC_RATE_LIMIT, MASC_RATE_BURST,
+# MASC_AGENT_RATE_LIMIT and MASC_AGENT_RATE_BURST in the environment come
+# before these keys.
+rate_limit_per_sec = 100.0
+rate_burst = 150
+agent_rate_limit_per_sec = 20.0
+agent_rate_burst = 50
+# Every rate_limit_cleanup_interval_sec seconds, buckets unused for
+# rate_limit_entry_max_age_sec seconds are dropped. A dropped bucket starts
+# full at its next request, so with a rate above zero dropping it changes
+# memory, not the limit.
+rate_limit_cleanup_interval_sec = 300.0
+rate_limit_entry_max_age_sec = 3600.0
+# One limiter holds at most rate_limit_max_entries buckets. A new client
+# address or agent that finds the table full first drops the buckets unused
+# for rate_limit_full_entry_max_age_sec seconds, then the one unused longest.
+# No variable in the environment sets these two.
+rate_limit_max_entries = 10000
+rate_limit_full_entry_max_age_sec = 60.0
+# Items one MCP list page holds (tools, resources, resource templates,
+# prompts), from 10 to 1024. Read on each list request.
+list_page_size = 512
+# SSE reconnect guard: reconnects admitted inside one sliding window
+# (sse_connect_window_s), and minimum interval between reconnects for one
+# session (sse_reconnect_min_interval_s). Times must be finite.
+# Values <= 0 disable the respective guard. MASC_SSE_CONNECT_MAX_IN_WINDOW,
+# MASC_SSE_RECONNECT_MIN_INTERVAL_S and
+# MASC_SSE_CONNECT_WINDOW_S in the environment come first.
+sse_connect_max_in_window = 10
+sse_reconnect_min_interval_s = 1.0
+sse_connect_window_s = 60.0
+# TCP listen backlog passed to the HTTP/HTTPS listener sockets, at least 1.
+# MASC_TCP_LISTEN_BACKLOG takes precedence and is floored at 1.
+tcp_listen_backlog = 128
+# Largest inbound connector message the channel gate admits, in bytes, at
+# least 1. MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH in the environment comes first.
+channel_gate_max_content_bytes = 262144
+# Local batching of Slack and Discord previews in seconds, strictly positive.
+# A provider Retry-After takes precedence. Final replies skip local batching.
+connector_preview_interval_sec = 1.0
+# Maximum HTTP request body size accepted by the server, in bytes, at least 1
+# (20 MiB). Oversized requests respond with 413 Payload Too Large.
+max_body_bytes = 20971520
+# Maximum inbound WebSocket frame payload size before closing with code 1009,
+# in bytes, 0 or more; 0 disables the frame-size gate (1 MiB).
+ws_max_inbound_frame_bytes = 1048576
+# Maximum accumulated inbound WebSocket message payload size across fragments
+# before closing with code 1009, in bytes, 0 or more; 0 disables the
+# message-size gate (2 MiB).
+ws_max_inbound_message_bytes = 2097152
+
+# MCP HTTP sessions.
+[session]
+# Seconds an idle session lives, above 0. The cleanup pass runs every tenth of
+# it, and an SSE registration for an older session is refused.
+max_age_sec = 3600.0
+# Seconds a transport session is kept after its SSE stream closes, so a client
+# that reconnects keeps its Mcp-Session-Id. Agent runs often pause longer than
+# 5 minutes (long tool calls, CI waits, builds). At least 0.
+sse_grace_period_sec = 3600.0
+
+[shutdown]
+# Seconds between the SSE shutdown notice and running cleanup hooks, at least
+# 0. MASC_SHUTDOWN_NOTIFY_DELAY in the environment comes first.
+notify_delay_sec = 0.2
+# Seconds allowed for shutdown cleanup hooks, at least 0.
+# MASC_SHUTDOWN_CLEANUP_TIMEOUT in the environment comes first.
+cleanup_timeout_sec = 3.0
+# Total seconds before forced process exit during shutdown, above 0.
+# MASC_SHUTDOWN_FORCE_TIMEOUT in the environment comes first.
+force_timeout_sec = 10.0
+
+# Voice bridge timeouts. They are not under [voice]: a [voice] table, even one
+# that holds only these keys, replaces the standalone voice config file.
+[voice_bridge]
+# Seconds one Voice MCP HTTP request or voice scan may take, at least 1.
+http_request_timeout_sec = 35.0
+# Seconds the audio test tone may take, sox start-up included, at least 0.2.
+audio_test_tone_timeout_sec = 2.0
+
+[board]
+# Seconds between board persistence flushes, at least 0. The first board call
+# this long after the last flush asks the flusher to write the changed posts
+# and comments. Read on each board call.
+flush_interval_sec = 30.0
+# Allow at least 2 slots so a sweep and a flush can queue together.
+# Each board store keeps the capacity set when it was created.
+# MASC_BOARD_FLUSHER_INBOX_CAPACITY takes precedence and is floored at 2.
+flusher_inbox_capacity = 1000
+
+# OpenTelemetry export. No collector ships with masc, so export starts off.
+# endpoint is the OTLP/HTTP collector's base address; the exporter appends
+# /v1/traces, /v1/metrics and /v1/logs. MASC_OTEL_ENABLED and
+# OTEL_EXPORTER_OTLP_ENDPOINT in the environment come before these keys.
+[otel]
+enabled = false
+endpoint = "http://127.0.0.1:4318"
+
+[lane_addons]
+# Seconds each control command against a Lane Add-on's container engine may
+# take: the engine identity read, image inspection, container start, stop and
+# cleanup. A command still running then fails, and an engine whose identity
+# read fails is reported as unreachable. At least 1. A workspace runtime.toml
+# without this key uses the value in the runtime.toml the server binary
+# carries. Read at boot.
+control_command_timeout_sec = 5.0
+
+# Dashboard execution surface.
+[dashboard]
+# Seconds after a live Keeper's last action (its last tool call, or its last
+# heartbeat when it has none) at which the execution surface marks it with a
+# warning. The composite view uses the same interval for a waiting Keeper
+# with pending work, measured since the latest of the first queued source,
+# this registration and the last turn progress. At least 0.
+keeper_action_stale_sec = 3600.0
+# Seconds one execution surface compute (light or parameterized) may take, at
+# least 5.
+execution_timeout_sec = 120.0
+# Seconds one execution-trust compute may take, at least 1. Keep it below the
+# 60 s trust refresh interval and below execution_timeout_sec.
+execution_trust_timeout_sec = 30.0
+# Seconds one full shell render may take, at least 1.
+shell_timeout_sec = 16.0
+# Seconds one light shell render may take, at least 0.5. Keep it below
+# shell_timeout_sec.
+shell_light_timeout_sec = 8.0
+# The shell pre-warm at server start: seconds its render may take, at least 1,
+# and seconds the whole pre-warm may take, at least 5. Keep the outer budget
+# above the inner one so a slow render ends as a render timeout.
+shell_prewarm_inner_timeout_sec = 30.0
+shell_prewarm_outer_timeout_sec = 35.0
+# How many of the newest access changes (who changed whose access: invites,
+# Admin grants, disabling, deleting, permission sets) the server keeps in
+# memory for the Account activity tab, at least 1. Older changes stay in the
+# authorization log file and the tab says so.
+access_change_ring_entries = 500
+# How many tool-call rows one activity summary reads for one Keeper, at least
+# 1: the window's rows, and again the rows before it that hold the previous
+# turn. A window that holds more counts its newest rows and says it was cut.
+activity_summary_rows = 2000
+
+[web_search]
+# Use an HTTP(S) base with an optional port and path prefix. Omit queries and
+# fragments so masc can append the API path. A missing address fails only
+# when a search reaches it, with the key it lacks in the error. Point one at a
+# proxy by changing its address. Brave's web search and LLM context share
+# brave_url.
+brave_url = "https://api.search.brave.com"
+tavily_url = "https://api.tavily.com"
+exa_url = "https://api.exa.ai"
+ollama_url = "https://ollama.com"
+zai_url = "https://api.z.ai"
+# SearXNG takes no API key: setting its address puts it first in the default
+# order, so it ships unset. masc runs no instance from this file;
+# `masc web-search-setup --searxng-url <address>` writes the key.
+# searxng_url = "http://127.0.0.1:8888"
+
+# Seconds one web-search request may take, from 1 to 60.
+timeout_sec = 15
+# Seconds a web-search or web-fetch result stays cached. Fifteen minutes
+# matches the Hermes and OpenClaw web-tool cache window; the earlier 30 seconds
+# expired before a Keeper research loop could repeat a query inside one turn.
+cache_ttl_sec = 900.0
+# Pinned SearXNG container image (dated tag + digest) used by sandbox setup
+# actions and scripts/searxng-local.sh.
+searxng_image = "ghcr.io/searxng/searxng:2026.10.13-22c64b8d3@sha256:9b61996edcc679fb6665290f95fda15389a14eda6060e41a25c63ab2758f2436"
+
+[typesafeai]
+# TypeSafe AI (System One Jev): the Board attention judgment and the opt-in
+# reviews below ask these servers. Keys stay in the environment; each
+# destination names the variable holding its own, and the lane stays off until
+# one of them holds a key. A workspace runtime.toml without this table, or
+# without one of its keys, uses the value in the runtime.toml the server
+# binary carries. Read when the runtime config loads.
+enabled = true
+# The System One servers asked in order until one answers. OpenRouter's
+# /api/v1/systemone speaks the same protocol, so it can follow as a reserve.
+destinations = [
+  { endpoint = "https://api.typesafe.ai/v1/systemone", model = "jev-latest", api_key_env = "TYPESAFEAI_API_KEY" },
+]
+board_attention = true
+# Jev's relevant or not-relevant answer settles a Board attention candidate
+# when its confidence is at least this value (0 to 1); below it the
+# board_attention_exact lane judges the candidate. This follows TypeSafe's
+# confidence-gated routing (https://docs.typesafe.ai/confidence.md: act when
+# confidence is high, fall back to a different system when it is low). With
+# the three relevance choices, confidence = (3 x top probability - 1) / 2, so
+# 0.3 means Jev's top choice holds about 53% of the probability. Measured on
+# the 2026-09-23..30 logs: of 36,807 not-relevant Jev answers the LLM lane
+# judged again, it overturned 1,304. Below 0.3 were 7.3% of those answers and
+# 41% of the overturns; at or above it the LLM overturned 2.3%.
+board_attention_confidence_floor = 0.3
+# Each of these sends content to the vendor that turning on the Board gate did
+# not choose, so each is its own opt-in.
+context_review = false
+skill_applicability = false
+workspace_memory_selection_enabled = false
+# Keepers whose content never reaches the vendor, whichever gate asks.
+excluded_keepers = []
+
+[skills]
+# The Skill resource read bound is not configured here: it is the Skill file
+# cap (1 MiB, Skill_source_config.skill_file_max_bytes). keeper_skill returns
+# a resource over the inline tool-result boundary as an artifact handle with
+# a preview. An older runtime.toml that still sets resource-read-max-bytes
+# logs a WARN and the key is ignored; the next version refuses it (#39284).
+
+# What one row of the keeper_skill Available list carries: "names", or
+# "names-and-descriptions". A Keeper reads a description through
+# keeper_capability_search either way. Keep this line above the first
+# [[skills.sources]]: below one, TOML reads it as that source's field and the
+# whole [skills] table is refused.
+available-list = "names"
+
+# Skill sources are searched in this declared order. The runtime has no hidden
+# source roots; existing workspaces must add the sources they want explicitly.
+[[skills.sources]]
+id = "project-masc"
+anchor = "base-path"
+path = ".masc/skills"
+access = "read-write"
+
+[[skills.sources]]
+id = "project-agents"
+anchor = "base-path"
+path = ".agents/skills"
+access = "read-write"
+
+[[skills.sources]]
+id = "user-masc"
+anchor = "user-home"
+path = ".masc/skills"
+access = "read-write"
+
+[[skills.sources]]
+id = "user-agents"
+anchor = "user-home"
+path = ".agents/skills"
+access = "read-write"
+
+# ── Models ───────────────────────────────────────────────────────────────────
+# A Keeper calls an order: its steps from the top, the next one when the one
+# before it cannot answer. A step names a service and a model, and an account of
+# that service answers it. The Models screen and `masc setup` connect accounts
+# and write this part.
+[providers.claude-code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "claude"
+# How many internal jobs and forks run on the account at once. A Keeper's own
+# turn is not counted.
+max-concurrent = 2
+
+[providers.codex]
+display-name = "Codex"
+protocol = "codex-app-server"
+command = "codex"
+max-concurrent = 2
+
+[runtime]
+# The order of every Keeper that [runtime.assignments] gives no other.
+default = "main"
+# The most text a request carries, in tokens, where the model takes more. An
+# order can state its own.
+max-context = 400000
+
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+  { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
+]
+
+# What MASC does outside a Keeper's turn. A job without a table goes by the
+# default order, on the accounts that can do it.
+[runtime.exact_output_lanes.librarian_memory]
+# This one runs only with a limit on its answers.
+max_output_tokens = 8192
+
+[runtime.exact_output_lanes.candle_appraiser]
+enabled = false
+
+[runtime.exact_output_lanes.workspace_memory_curator]
+enabled = false
+
+[runtime.assignments]
+# <keeper> = "<order>". This file is public and names no Keeper.
+
+# SSH remote execution endpoint registry: configure under [exec.ssh.endpoints.<name>]
+# (see docs/operations/ssh-endpoints-runbook.md).
+
+# Connectors: trigger_policy in {"mention_or_thread", "mention_only", "all", "user_only:<id>"}.
+# enabled = false keeps a connector from starting. A workspace file that leaves
+# a key out reads the value here.
+[discord]
+enabled = true
+trigger_policy = "mention_or_thread"
+
+[slack]
+enabled = true
+trigger_policy = "mention_or_thread"
+
+# Seconds between WebSocket Pings on each Slack Socket Mode connection, more
+# than 0. Slack answers a Ping with a Pong. When this long passes after a Ping
+# with no frame from Slack, masc drops the connection and opens a new one. A
+# connection left on an address this host no longer has (a new Wi-Fi or DHCP
+# address) otherwise stays open and hears nothing. Each tick sends one small
+# frame per Slack app.
+ping_interval_sec = 30.0
+
+[telegram]
+enabled = true
+
+[imessage]
+enabled = true
+# Optional hot-reloadable keys read by Env_config_imessage and projected by
+# Config_schema_projection (apply immediately without restarting):
+# reply_mode = "self-chat"    # "self-chat" (default when blank) or "source-chat"
+# poll_interval_sec = 2.0     # chat.db poll interval in seconds [0.5, 300.0]
+# chat_db_path = ""           # blank uses $HOME/Library/Messages/chat.db
+# self_chat_guid = ""         # blank auto-resolves note-to-self from chat.db
+# cursor_path = ""            # optional override for durable ROWID cursor JSON
+
+[one_password]
+# A Keeper secret scope may name 1Password references in its refs.toml
+# ([env] NAME = "op://vault/item/field"). The server reads each one with
+# `op read` when it starts, keeps the value in memory and never writes it
+# under .masc. Set these two to turn it on:
+#   op = "/opt/homebrew/bin/op"
+#   service_account_token_file = "/path/outside/the/config/root/op-token"
+# Both paths are absolute. The token file is readable by its owner alone
+# (chmod 600) and must not sit under the config root or .masc/secrets, which
+# Keeper sandboxes can read. Give the service account one vault for masc.
+# Seconds one `op read` may run, more than 0 and at most 20. The server
+# reads references before Keepers start, one at a time, and the startup
+# watchdog stops a server that shows no progress for
+# bootstrap.startup_stall_sec (at least 30).
+read_timeout_sec = 15.0
+
+# GraphQL Hive: one Hive target per installation. Without the section Hive is
+# off. With it, a missing or non-UUID target turns every Hive feature off, and
+# a missing key or one that is not a positive integer turns off only the
+# feature that owns it; the start log names the key. No key has a default.
+# The Hive tokens live in the install store, <base-path>/.masc/install-secrets/,
+# never here. usage_client_max_bytes bounds the client name and the client
+# version a usage record takes from request headers, each; a longer value, or
+# one with a control byte or invalid UTF-8, leaves the record without a client.
+# Every value below is an example:
+# [graphql_hive]
+# target = "<target UUID>"
+# registry_url = "https://app.graphql-hive.com/graphql"
+# publish_retry_seconds = 300
+# publish_timeout_seconds = 55
+# usage_url = "https://app.graphql-hive.com/usage"
+# usage_interval_seconds = 60
+# usage_buffer_records = 50000
+# usage_buffer_bytes = 67108864
+# usage_client_max_bytes = 256
+# usage_timeout_seconds = 10
+
+[slack_socket]
+# Seconds masc waits before it opens a Slack Socket Mode connection again,
+# the first time, more than 0. Each wait after that is twice the one before,
+# up to reconnect_max_wait_sec; a connection that says hello starts again
+# from this. The same waits space the calls masc tries again on the way to
+# opening a Slack app (auth.test, bots.info) while their failure may pass.
+# A reconnect then waits a random 75% to 125% of its wait, so many apps do
+# not reconnect at the same moment.
+reconnect_first_wait_sec = 1.0
+
+# Seconds the longest of those waits may be, more than 0. A first wait longer
+# than this makes every wait this long. A reconnect's random 75% to 125% can
+# stretch one wait to 125% of this.
+reconnect_max_wait_sec = 30.0
+
+[discord_files]
+# Seconds all the files of one message sent to a Keeper on Discord may take to
+# be found and downloaded, more than 0. The files share this time: a file still
+# unread when it runs out reaches the Keeper as a line that names it as not
+# read. A large video needs more time than a picture.
+download_deadline_sec = 10.0
+
+# Seconds each Discord file or voice message request may take, more than 0.
+# One request includes the message, all its files and Discord's response.
+# Raise this for large files on a slow connection.
+upload_timeout_sec = 10.0
+
+[slack_files]
+# Seconds all the files of one message sent to a Keeper on Slack may take to
+# be described and downloaded, more than 0. The files share this time: a file
+# still unread when it runs out reaches the Keeper as a line that names it as
+# not read. A large video needs more time than a picture.
+download_deadline_sec = 10.0
+
+# Seconds each request of a file upload to Slack may take, more than 0: asking
+# for the upload address, sending the bytes, and finishing the upload each get
+# this long. The bytes of a large video need more time than a picture's.
+upload_timeout_sec = 10.0
+
+[slack_events]
+# Seconds Slack reads may take before masc acknowledges the event they are
+# for, more than 0 and at most 3. All the reads of one reaction share this
+# time. A message reads its writer's workspace and then its channel's name,
+# each with this time, so a message can wait up to twice this. Slack sends an
+# event again when no acknowledgement comes in 3 seconds, and the other work
+# before the acknowledgement counts toward those 3 seconds too. A reaction or
+# a writer not read in time leaves the event unacknowledged, and Slack sends
+# it again; a channel's name not read in time leaves its id standing in.
+read_before_ack_sec = 2.0
+
+[slack_caches]
+# Seconds masc reuses what Slack said about a user (users.info) before it asks
+# again, more than 0: the user's name, workspace and whether it is a bot. The
+# name stands in for the user id: who wrote a message and whom it mentions.
+# The workspace lets the sender check find a linked person whose message
+# named no workspace. A person who changes their name shows the old one
+# until then. Each Slack app keeps its own.
+user_info_ttl_sec = 3600.0
+
+# Seconds masc keeps a users.info answer that failed, more than 0. Until then
+# a name in a message's text or mentions is not asked for again, so a user
+# Slack keeps refusing (for example without the users:read scope) is not
+# asked for on every message, and a fixed scope is picked up after this.
+# Finding a writer's workspace or whether a user who reacted is a bot asks
+# again at once.
+user_info_failure_ttl_sec = 300.0
+
+# How many viewing contexts masc keeps for all Slack apps together, at least
+# 1. A viewing context is what a person had open in Slack (a channel) when
+# they last opened the app or changed what they look at. A direct message to
+# the app that does not mention it and carries no context of its own gets
+# its writer's. When Slack does not say who was looking, the app keeps one
+# for the whole workspace, and any writer's message gets that. Past this
+# many, the context used longest ago is dropped.
+context_max_entries = 1024
+
+# 운영자 Keeper 의 기록을 Admin 세션 말고 누가 읽는지 정한다. 채팅, 추론, 도구 인자와
+# 결과, raw trace 가 든다.
+# "admins": Admin 세션만 읽는다.
+# "everyone": CanReadState 를 가진 자격이 모두 원문까지 읽는다. Member, 서비스 자격,
+#   Read_state 범위가 있는 PAT 가 든다. 도구 결과에 섞인 비밀값도 보인다.
+#   턴 보내기와 멈추기는 그대로 Admin 세션만 한다.
+# 이 절이 없는 설치는 바이너리에 든 이 값을 읽는다. 둘 말고 다른 값이면 runtime 설정을 싣지 못한다.
+[keeper_readers]
+operator_keepers = "admins"
+
+# ── Fusion 패널+심판 심의 ────────────────────────────────────────────
+# 패치베이의 Fusion 모듈(`fusion:<프리셋>`)이 쓰는 설정. 이 seed 는 기본으로 켠다.
+# [fusion] 섹션이 없거나 enabled=false면 케이블이 부른 심의는 모델을 호출하지
+# 않고 거절된다.
+#
+# 패널과 심판 자리에는 순서 이름을 적는다. 심판은 패널 답변을 종합한다.
+# 자리마다 다른 모델을 쓰려면 [runtime.orders] 에 순서를 더 만들어 그 이름을 적는다.
+[fusion]
+enabled = true
+
+# 패널 프리셋. 패널 답변은 free text다. 2026-07-01 사고(ollama.com cloud가 json_schema를
+# 조용히 무시 → 패널 전멸) 이후 패널의 provider-native structured output 요구는 제거됐다
+# (fusion_panel.ml). 따라서 패널 런타임은 supports-structured-output 선언이 필요 없다.
+# 심판도 마찬가지다 — 출력 계약은 wire 가 아닌 프롬프트 asset(fusion.judge.output)과
+# strict parser 가 진다(아래 judge 주석의 2026-08-29 재실측).
+# 프롬프트는 행동을 정의하므로 코드 default가 아니라 여기서 받는다 (누락 시 로드
+# 단계에서 fail-fast). 튜닝은 재컴파일 없이 이 값만 바꾸면 된다.
+[fusion.presets.trio]
+panel = ["main"]
+# The judge output contract is carried by the prompt and the strict parser, not
+# by the wire: fusion_judge.ml strips the response format before dispatch because
+# ollama.com cloud accepts a json_schema and then ignores it. Re-probed
+# 2026-08-29 on /api/chat — deepseek-v4-pro, kimi-k3 and minimax-m3 all returned
+# keys the schema never named, while local Ollama honoured the same request. So
+# a judge does not need supports-structured-output; pick it for answer quality.
+# Judges on different models keep their lenses more independent.
+# The seat names an order, so one account that cannot answer does not end the run.
+judge = "main"
+panel_system_prompt = """
+You are an expert panelist. Answer the user's question directly and concisely \
+with your best independent analysis. Do not defer to other models; give your \
+own view.
+"""
+judge_system_prompt = """
+You are an impartial judge. You are given a panel of model answers to the same \
+question. Synthesize them: identify points of consensus, contradictions, \
+partial coverage, unique insights, and blind spots, then give one resolved \
+answer. Respond with ONLY the requested JSON object, no prose and no code fences.
+"""
+# 패널/심판에 MASC web_search/web_fetch 도구를 주입할지 여부.
+web_tools = false
+
+# ── 1차 심판을 둔 preset ─────────────────────────────────────────────────────
+# quorum은 서로 다른 렌즈(evidence/coverage)의 1차 심판 2명과, 두 종합을 재조정하는
+# 심판(judge=)을 둔다. 1차 심판은 패치베이에서 자리를 배선한 심의에서만 돈다.
+# 배선이 없는 심의는 judge= 하나가 패널 답변을 바로 종합한다.
+# No panel or judge runtime below needs a supports-structured-output
+# declaration: the wire carries no schema at all (fusion_judge.ml strips the
+# response format before dispatch), and the output contract lives in the
+# fusion.judge.output prompt asset plus the strict parser (2026-08-29
+# re-probe: ollama.com cloud ignores json_schema on both /v1 and /api/chat).
+# Distinct labels preserve lens identity; judges on different models keep their
+# lenses more independent.
+[fusion.presets.quorum]
+panel = ["main"]
+panel_system_prompt = """
+You are an expert panelist. Answer the user's question directly and concisely \
+with your best independent analysis. Do not defer to other models; give your \
+own view.
+"""
+# meta judge: 1차 심판들의 종합을 재조정하는 최종 reducer.
+judge = "main"
+judge_system_prompt = """
+You are the meta-judge. You are given several independent judge syntheses of the \
+same panel of model answers, each produced through a different evaluative lens. \
+Reconcile them: where the judges agree, state the consensus; where they diverge, \
+adjudicate with reasons; surface any blind spot that a single lens missed. Produce \
+one resolved answer. Respond with ONLY the requested JSON object, no prose and no code fences.
+"""
+web_tools = false
+
+# 1차 심판 — 서로 다른 렌즈로 패널을 독립 종합한다.
+# label이 정체성을 주므로 distinct lens는 distinct identity가 된다 (Duplicate_judge 회피).
+# Panel and judge runtimes need no structured-output declaration — see the
+# preset comment above. The panel and the judges call one order here; distinct
+# labels still preserve lens identity.
+[[fusion.presets.quorum.judges]]
+model = "main"
+label = "evidence"
+system_prompt = """
+You are an impartial first-pass judge. Synthesize the panel of model answers \
+through an EVIDENCE lens: weigh each claim by how well it is supported, flag \
+unsupported assertions, and prefer conclusions grounded in verifiable reasoning. \
+Respond with ONLY the requested JSON object, no prose and no code fences.
+"""
+
+[[fusion.presets.quorum.judges]]
+model = "main"
+label = "coverage"
+system_prompt = """
+You are an impartial first-pass judge. Synthesize the panel of model answers \
+through a COVERAGE lens: map what each answer addresses and omits, surface blind \
+spots and unique insights, and prefer the most complete resolution. \
+Respond with ONLY the requested JSON object, no prose and no code fences.
+"""
+
+# ── 렌즈가 여섯인 preset ─────────────────────────────────────────────────────
+# council은 1차 심판 6명(evidence/coverage/risk/feasibility/simplicity/adversarial)과,
+# 그 종합을 재조정하는 심판(judge=)을 둔다. label이 정체성을 주므로 같은 모델이 다른
+# lens로 반복 등장해도 Duplicate_judge가 아니다. 심판 런타임은 supports-structured-output
+# 선언이 필요 없다 — wire 는 schema 를 싣지 않고 계약은 프롬프트 asset(fusion.judge.output)과
+# strict parser 가 진다(2026-08-29 재실측).
+# 비용: 자리를 모두 배선하면 LLM 호출 8회(panel 1 + 1차 심판 6 + 심판 1).
+[fusion.presets.council]
+panel = ["main"]
+panel_system_prompt = """
+You are an expert panelist. Answer the user's question directly and concisely \
+with your best independent analysis. Do not defer to other models; give your \
+own view.
+"""
+judge = "main"
+judge_system_prompt = """
+You are the meta-judge. You are given several independent judge syntheses of the \
+same panel of model answers, each produced through a different evaluative lens. \
+Reconcile them: where the judges agree, state the consensus; where they diverge, \
+adjudicate with reasons; surface any blind spot that a single lens missed. Produce \
+one resolved answer. Respond with ONLY the requested JSON object, no prose and no code fences.
+"""
+web_tools = false
+
+[[fusion.presets.council.judges]]
+model = "main"
+label = "evidence"
+system_prompt = """
+You are an impartial first-pass judge. Synthesize the panel of model answers \
+through an EVIDENCE lens: weigh each claim by how well it is supported, flag \
+unsupported assertions, and prefer conclusions grounded in verifiable reasoning. \
+Respond with ONLY the requested JSON object, no prose and no code fences.
+"""
+
+[[fusion.presets.council.judges]]
+model = "main"
+label = "coverage"
+system_prompt = """
+You are an impartial first-pass judge. Synthesize the panel of model answers \
+through a COVERAGE lens: map what each answer addresses and omits, surface blind \
+spots and unique insights, and prefer the most complete resolution. \
+Respond with ONLY the requested JSON object, no prose and no code fences.
+"""
+
+[[fusion.presets.council.judges]]
+model = "main"
+label = "risk"
+system_prompt = """
+You are an impartial first-pass judge. Synthesize the panel of model answers \
+through a RISK lens: identify failure modes, hidden assumptions, and worst-case \
+consequences each answer implies, and prefer the resolution that degrades most \
+gracefully. Respond with ONLY the requested JSON object, no prose and no code fences.
+"""
+
+[[fusion.presets.council.judges]]
+model = "main"
+label = "feasibility"
+system_prompt = """
+You are an impartial first-pass judge. Synthesize the panel of model answers \
+through a FEASIBILITY lens: judge how implementable each proposal is with the \
+stated constraints and resources, and prefer the most actionable resolution. \
+Respond with ONLY the requested JSON object, no prose and no code fences.
+"""
+
+[[fusion.presets.council.judges]]
+model = "main"
+label = "simplicity"
+system_prompt = """
+You are an impartial first-pass judge. Synthesize the panel of model answers \
+through a SIMPLICITY lens: prefer the resolution with the fewest moving parts \
+that still answers the question fully, and flag accidental complexity. \
+Respond with ONLY the requested JSON object, no prose and no code fences.
+"""
+
+[[fusion.presets.council.judges]]
+model = "main"
+label = "adversarial"
+system_prompt = """
+You are an impartial first-pass judge. Synthesize the panel of model answers \
+through an ADVERSARIAL lens: actively try to refute each answer's key claims, \
+keep only what survives refutation, and prefer the most defensible resolution. \
+Respond with ONLY the requested JSON object, no prose and no code fences.
+"""

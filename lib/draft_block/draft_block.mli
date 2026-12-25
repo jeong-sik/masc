@@ -153,15 +153,26 @@ val attachments_of_body : body -> Attachment_id.t list
 
 val inline_to_json : inline -> Yojson.Safe.t
 val inline_of_json : Yojson.Safe.t -> (inline, string) result
+(** Strict persisted JSON decoder of a span array. A stored mention of a name
+    that no Keeper can have any more is the text [@<name>]. *)
+
+val author_inline_of_json :
+  is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
+  Yojson.Safe.t ->
+  (inline, string) result
+(** Strict authoring decoder: a plain UTF-8 string, parsed once with
+    {!parse_inline}, or a span array, whose mentions name Keepers that can
+    exist. *)
+
 val body_to_json : body -> Yojson.Safe.t
 val body_of_json : Yojson.Safe.t -> (body, string) result
 (** Strict persisted JSON decoder. Accepts only canonical span arrays for
-    inline fields so stored mentions are never re-parsed on read. *)
+    inline fields ({!inline_of_json}) so stored mentions are never re-parsed
+    on read. *)
 
 val body_of_author_json :
   is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
   Yojson.Safe.t ->
   (body, string) result
-(** Strict authoring JSON decoder for API/tool writes. Inline fields accept
-    either a plain UTF-8 string (parsed once via {!parse_inline}) or an explicit
-    canonical span array. *)
+(** Strict authoring JSON decoder for API/tool writes. Inline fields are read
+    with {!author_inline_of_json}. *)

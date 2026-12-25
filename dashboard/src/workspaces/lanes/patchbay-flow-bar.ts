@@ -5,10 +5,12 @@ import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { CableFocus } from './patchbay-cable-focus'
 import { channelFilterLabel, type ChannelNames } from './patchbay-channel-filter'
+import { effectFilterLabel } from './patchbay-effect-filter'
 import {
   bringsOwnerMentions,
   cableFlowStateLabel,
   formatCableRecordKo,
+  judgesToolCalls,
   type CableFlowState,
   type FlowSummaryChip,
   type PatchbayCable,
@@ -98,12 +100,13 @@ export function FlowBar(props: FlowBarProps) {
               const primaryCable = cables.find((c) => c.id === chip.primaryCableId)
               const actTip = primaryCable ? formatCableRecordKo(primaryCable, props.nowSec) : null
               const chipState = chipFlowState(chip.cableIds, states)
-              const channels = primaryCable !== undefined && bringsOwnerMentions(primaryCable)
-                ? channelFilterLabel(primaryCable.whenFilter, props.channelNames)
+              const takes = primaryCable === undefined ? null
+                : bringsOwnerMentions(primaryCable) ? channelFilterLabel(primaryCable.whenFilter, props.channelNames)
+                : judgesToolCalls(primaryCable) ? effectFilterLabel(primaryCable.whenFilter)
                 : null
               const chipTip = [
                 chip.detail,
-                ...(channels === null ? [] : [channels]),
+                ...(takes === null ? [] : [takes]),
                 ...(status === null ? [] : chipBlockedReasons(chip.cableIds, status)),
                 ...(actTip ? [actTip] : []),
               ].join(PATCH_STATUS_SEPARATOR)
@@ -131,7 +134,7 @@ export function FlowBar(props: FlowBarProps) {
                     <span className="pb-flow-arrow">${' → '}</span>
                     <span className="pb-flow-end">${chip.to}</span>
                   </span>
-                  ${channels !== null && html`<span className="pb-flow-channels">${channels}</span>`}
+                  ${takes !== null && html`<span className="pb-flow-channels">${takes}</span>`}
                   <span className="pb-flow-state" data-testid=${`pb-flow-chip-state-${chip.index}`}>${cableFlowStateLabel(chipState)}</span>
                 </button>
               `

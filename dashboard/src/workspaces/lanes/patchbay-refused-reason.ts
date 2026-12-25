@@ -20,7 +20,7 @@ export function refusedReasonLabel(reason: string): string {
     case 'invalid_graph':
       return '케이블 연결 규칙 위반'
     case 'walk_law':
-      return 'walk 규칙 위반'
+      return '패치 규칙 위반'
     case 'duplicate_id':
       return 'ID 중복'
     default:

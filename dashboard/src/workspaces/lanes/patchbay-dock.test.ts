@@ -251,6 +251,7 @@ describe('defaultPatchbayTransport dock queries', () => {
           toml: '[patch]\nname = "Draft"\n',
           utilities: [],
           outsideText: [],
+          judges: [],
           walks: [],
           selfRunningLoop: null,
           cables: [

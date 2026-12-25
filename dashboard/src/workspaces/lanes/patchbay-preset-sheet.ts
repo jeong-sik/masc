@@ -58,7 +58,7 @@ function ConflictChoice({ plan, sheet, presetId, saving }:
               새 패치 ID로 꺼진 사본 저장 (<code className="mono">${plan.copyId}</code>)
             </span>
             <span className="pb-conflict-hint">
-              사본은 꺼진 채로 저장됩니다. 기존 패치의 승인 규칙은 사본으로 옮기지 않습니다.
+              사본은 꺼진 채로 저장됩니다. 기존 패치의 승인 규칙과 심판은 사본으로 옮기지 않습니다.
             </span>
           </span>
         </label>
@@ -77,7 +77,7 @@ function ConflictChoice({ plan, sheet, presetId, saving }:
               기존 패치(<code className="mono">${presetId}</code>) 덮어쓰기
             </span>
             <span className="pb-conflict-hint">
-              기존 승인 규칙은 유지하고 프리셋의 규칙을 추가합니다. 나머지 설정은 프리셋으로 교체합니다.
+              기존 승인 규칙과 심판은 유지하고 프리셋의 규칙을 추가합니다. 나머지 설정은 프리셋으로 교체합니다.
             </span>
           </span>
         </label>

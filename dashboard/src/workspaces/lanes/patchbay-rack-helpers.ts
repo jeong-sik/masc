@@ -71,8 +71,9 @@ export const WALK_OUT_PORTS: readonly string[] = ['answered', 'blocked', 'failed
 /** A channel message and the Keeper's answer to it. */
 export const CONNECTOR_OUT_PORTS: readonly string[] = ['connector_message', 'connector_answer']
 
-/** What only an operator's patch may take from a Keeper: the channel posts that call its app's owner. */
-export const OPERATOR_OUT_PORTS: readonly string[] = ['owner_mention']
+/** What only an operator's patch may take from a Keeper: the channel posts that call its app's owner, and its tool
+ *  calls. */
+export const OPERATOR_OUT_PORTS: readonly string[] = ['owner_mention', 'tool_input']
 
 /** A check's endings. Only a group with check definitions, and its members, list these: a run starts nowhere else. */
 export const CHECK_OUT_PORTS: readonly string[] = ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']

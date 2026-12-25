@@ -37,6 +37,10 @@
   border-color: var(--pb-hairline-strong);
 }
 
+.pb-dsl-select[aria-invalid="true"] {
+  border-color: var(--err-border);
+}
+
 .pb-dsl-select:disabled {
   opacity: 0.55;
   cursor: not-allowed;

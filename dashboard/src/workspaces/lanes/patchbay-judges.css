@@ -1,0 +1,27 @@
+.pb-judge-new { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pb-approval .pb-judge-instructions { display: grid; gap: 4px; }
+.pb-approval .pb-judge-instructions textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 4px;
+  background: var(--pb-surface);
+  color: var(--pb-ink);
+  font: inherit;
+  resize: vertical;
+}
+.pb-approval .pb-judge-instructions textarea:focus-visible,
+.pb-approval .pb-judge-id:focus-visible {
+  outline: 2px solid var(--pb-blue);
+  outline-offset: 1px;
+}
+.pb-approval .pb-judge-id {
+  padding: 5px 8px;
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 4px;
+  background: var(--pb-surface);
+  color: var(--pb-ink);
+}
+.pb-approval .pb-judge-id[aria-invalid="true"] { border-color: var(--err-border); }
+.pb-approval .pb-judge-text { white-space: pre-wrap; }

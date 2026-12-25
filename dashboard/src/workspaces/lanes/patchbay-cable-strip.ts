@@ -17,8 +17,10 @@ import {
   parseFilterExpr,
   parseInJack,
   parseOutJack,
+  judgesToolCalls,
   wakeOptionsFor,
   type PatchbayCable,
+  type PatchbayJudge,
   type PatchbayToolPort,
   type PatchbayUtility,
   type PatchbayWalk,
@@ -31,6 +33,7 @@ import {
   type GateBuilderContext,
 } from './patchbay-rack-helpers'
 import type { SlackAppChannels } from './patchbay-slack-channels'
+import { ToolEffects } from './patchbay-tool-effects'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 
 type CableFields = Partial<PatchbayCable>
@@ -50,9 +53,12 @@ export interface CableStripProps {
   /** The patch's shape cannot change. */
   readonly locked: boolean
   readonly walks: readonly PatchbayWalk[]
+  readonly judges: readonly PatchbayJudge[]
   readonly tools: readonly PatchbayToolPort[]
   /** Who the approval rules know as writers, for a connector filter. */
   readonly writers: readonly string[]
+  /** The kinds of tool call the approval rules name, for a tool cable's filter. */
+  readonly effects: readonly string[]
   /** The channels of the Slack app whose owner this cable's posts call; undefined while they are not read. */
   readonly slackChannels: SlackAppChannels | undefined
   readonly channelNames: ChannelNames
@@ -134,17 +140,55 @@ function FilterField({ cable, locked, tools, gateChoices, onChange }:
   </label>`
 }
 
+interface NamedFieldProps {
+  readonly title: string
+  readonly label: string
+  readonly testId: string
+  /** What the choice of no name says. */
+  readonly none: string
+  /** The cable cannot be saved without a name. */
+  readonly required?: boolean
+  readonly value: string | null
+  /** What the patch declares to choose from. */
+  readonly ids: readonly string[]
+  readonly locked: boolean
+  readonly onPick: (id: string | null) => void
+}
+
+/** What answers for the cable, by its id in the patch. */
+function NamedField({ title, label, testId, none, required, value, ids, locked, onPick }: NamedFieldProps) {
+  // A name the patch does not declare stays visible until the operator chooses another.
+  const missing = value !== null && !ids.includes(value)
+  return html`<label className="pb-field">
+    <span>${title}</span>
+    <select
+      className="pb-dsl-select"
+      data-testid=${testId}
+      aria-label=${label}
+      aria-invalid=${required === true && (value === null || missing)}
+      disabled=${locked}
+      value=${value ?? ''}
+      onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
+        const v = e.currentTarget.value
+        onPick(v === '' ? null : v)
+      }}
+    >
+      <option value="">${none}</option>
+      ${ids.map((id) => html`<option key=${id} value=${id}>${id}</option>`)}
+      ${missing && html`<option value=${value}>${value} (패치에 없음)</option>`}
+    </select>
+  </label>`
+}
+
 export function CableStrip(props: CableStripProps) {
-  const { cable, locked, walks, groupNameById, utilById, passages, walkthroughTarget, onChange } = props
+  const { cable, locked, walks, judges, groupNameById, utilById, passages, walkthroughTarget, onChange } = props
   const target = parseInJack(cable.toJack)?.target
   const internalSeat = target?.kind === 'utility' && isFusionSeat(utilById.get(target.id))
   const connector = carriesConnector(cable)
   const ownerMentions = bringsOwnerMentions(cable)
   const wakesKeeper = cableDelivery(cable)?.kind === 'keeper'
-  // An undeclared reviewer stays visible until the operator chooses another or none.
   const answersChannel = parseOutJack(cable.fromJack)?.port.kind === 'connector_answer'
-  const review = cable.review ?? null
-  const reviewUndeclared = review !== null && !walks.some((w) => w.id === review)
+  const toolCalls = judgesToolCalls(cable)
   const activityMeta = formatCableRecordKo(cable, props.nowSec)
   const targetAttr = (testId: string) => (walkthroughTarget === testId ? 'true' : undefined)
   return html`
@@ -172,24 +216,40 @@ export function CableStrip(props: CableStripProps) {
           </button>
         `)}
       </div>`}
-      ${answersChannel && html`<label className="pb-field">
-        <span>${WALK_CARD_TEXT.reviewer}</span>
-        <select
-          className="pb-dsl-select"
-          data-testid="pb-cable-review"
-          aria-label="채널 답변 검토자"
+      ${answersChannel && html`
+        <${NamedField}
+          title=${WALK_CARD_TEXT.reviewer}
+          label="채널 답변 검토자"
+          testId="pb-cable-review"
+          none="검토 없음"
+          value=${cable.review ?? null}
+          ids=${walks.map(({ id }) => id)}
+          locked=${locked}
+          onPick=${(review: string | null) => onChange({ review })}
+        />
+      `}
+      ${toolCalls && html`
+        <${NamedField}
+          title="심판"
+          label="도구 호출 심판"
+          testId="pb-cable-judge"
+          none="고르지 않음"
+          required=${true}
+          value=${cable.judge ?? null}
+          ids=${judges.map(({ id }) => id)}
+          locked=${locked}
+          onPick=${(judge: string | null) => onChange({ judge })}
+        />
+        ${judges.length === 0 && html`
+          <span className="pb-empty-note" data-testid="pb-cable-judge-none">「도구 호출 심판」에 먼저 추가하세요</span>
+        `}
+        <${ToolEffects}
+          value=${cable.whenFilter}
+          effects=${props.effects}
           disabled=${locked}
-          value=${review ?? ''}
-          onChange=${(e: SyntheticEvent<HTMLSelectElement>) => {
-            const v = e.currentTarget.value
-            onChange({ review: v === '' ? null : v })
-          }}
-        >
-          <option value="">검토 없음</option>
-          ${walks.map((w) => html`<option key=${w.id} value=${w.id}>${w.id}</option>`)}
-          ${reviewUndeclared && html`<option value=${review}>${review} (패치에 없음)</option>`}
-        </select>
-      </label>`}
+          onChange=${(whenFilter: string) => onChange({ whenFilter })}
+        />
+      `}
       ${connector && html`
         <${ConnectorFilter}
           value=${cable.whenFilter}
@@ -206,7 +266,7 @@ export function CableStrip(props: CableStripProps) {
           onChange=${(whenFilter: string) => onChange({ whenFilter })}
         />
       `}
-      ${!internalSeat && !connector && !ownerMentions && html`
+      ${!internalSeat && !connector && !ownerMentions && !toolCalls && html`
         <${FilterField}
           cable=${cable}
           locked=${locked}

@@ -121,8 +121,15 @@ function planPreset(input: {
     if (input.outputBlocked) return null
     const raw = input.boundPatch ?? shown ?? preset.patch
     if (!savesCopy) {
-      if (keptRules.length === 0) return raw
-      return { ...raw, outsideText: mergeApprovalRules(keptRules, raw.outsideText ?? []) }
+      // The judges of the replaced patch stay too, but for one whose id the preset gives to its own.
+      const ownJudges = raw.judges ?? []
+      const keptJudges = (target?.judges ?? []).filter((judge) => !ownJudges.some((own) => own.id === judge.id))
+      if (keptRules.length === 0 && keptJudges.length === 0) return raw
+      return {
+        ...raw,
+        ...(keptRules.length > 0 && { outsideText: mergeApprovalRules(keptRules, raw.outsideText ?? []) }),
+        ...(keptJudges.length > 0 && { judges: [...keptJudges, ...ownJudges] }),
+      }
     }
     const base = raw.name.trim() || preset.patch.name || id
     const name = base.endsWith('(사본)') ? base : `${base} (사본)`

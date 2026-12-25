@@ -1,4 +1,4 @@
-import { carriesConnector, type PatchbayCable, type PatchbayCableGeometry } from './patchbay-model'
+import { carriesConnector, judgesToolCalls, type PatchbayCable, type PatchbayCableGeometry } from './patchbay-model'
 
 /** The diagram's node IDs name slots, not display names. */
 export interface DiagramCable {
@@ -20,9 +20,9 @@ export function diagramLinks(cables: readonly DiagramCable[]): readonly DiagramL
   const links = new Map<string, { first: DiagramCable; cableIds: string[] }>()
   for (const wire of cables) {
     const { from, to, geometry, cable } = wire
-    // Both channel directions are self-loops on the Keeper. Receiving a
-    // message and posting a reviewed answer must stay distinct.
-    const path = carriesConnector(cable) ? [cable.fromJack, cable.toJack, cable.review ?? null] : null
+    // Both channel directions and a tool call are self-loops on the Keeper. Receiving a
+    // message, posting a reviewed answer and running a judged call must stay distinct.
+    const path = carriesConnector(cable) || judgesToolCalls(cable) ? [cable.fromJack, cable.toJack, cable.review ?? null, cable.judge ?? null] : null
     const key = JSON.stringify([from, to, geometry, cable.gate, cable.whenFilter, cable.excludeActor, path])
     const link = links.get(key)
     if (link === undefined) links.set(key, { first: wire, cableIds: [cable.id] })

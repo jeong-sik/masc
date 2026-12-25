@@ -76,7 +76,7 @@ export function walkRefusalText(refusal: WalkRefusal): string {
   return `${about} · ${walkLawText(refusal.law)}`
 }
 
-export const WALK_REFUSED_LEAD = 'walk 규칙에 걸려 저장하지 않았습니다.'
+export const WALK_REFUSED_LEAD = '패치 규칙에 걸려 저장하지 않았습니다.'
 
 /** Every refusal of one save as one message. */
 export function walkRefusalsMessage(refusals: readonly WalkRefusal[]): string {

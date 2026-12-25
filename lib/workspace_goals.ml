@@ -722,17 +722,16 @@ let already_goal_response ?effect_delivery ~tool_name ~start_time ~goal_id ~acti
 ;;
 
 let verifier_decision_parts = function
-  | Proof_proven ->
-    Goal_phase.Record_proof_proven, Goal_verification.Proven, None
+  | Proof_proven -> Goal_phase.Record_proof_proven, Goal_verification.Proven
   | Proof_refuted { reason } ->
-    ( Goal_phase.Record_proof_refuted
-    , Goal_verification.Refuted { reason }
-    , Some reason )
+    Goal_phase.Record_proof_refuted, Goal_verification.Refuted { reason }
 ;;
 
-let goal_after_proof (goal : Goal_store.goal) phase note =
+(* A verdict is a transition without a note. Its outcome and its reason are in
+   the verification ledger, under the criterion they were given for. *)
+let goal_after_proof (goal : Goal_store.goal) phase =
   { goal with phase
-  ; last_review_note = note
+  ; last_review_note = None
   ; last_review_at = Some (Masc_domain.now_iso ()) }
 ;;
 
@@ -756,7 +755,7 @@ let run_before_proof_commit step (goal : Goal_store.goal)
 
 let commit_verifier_decision ?before_proof_commit ~tool_name ~start_time config
     ~goal_id ~verification_run_id ~request_id ~criterion ~decision ~evidence =
-  let action, verdict_outcome, note = verifier_decision_parts decision in
+  let action, verdict_outcome = verifier_decision_parts decision in
   match validate_verification_run_id verification_run_id,
         validate_gate_evidence (`Assoc [ "evidence", `String evidence ]) action with
   | Error errors, _ | _, Error errors -> validation_error_result ~tool_name ~start_time errors
@@ -772,7 +771,7 @@ let commit_verifier_decision ?before_proof_commit ~tool_name ~start_time config
           let before_commit () = run_before_proof_commit before_proof_commit goal verdict in
           let* record = Goal_verification.record_proof_verdict ~before_commit config ~goal_id verdict in
           let* stored = recorded_proof record in
-          let updated = if changed then goal_after_proof goal phase note else goal in
+          let updated = if changed then goal_after_proof goal phase else goal in
           Ok (updated, (record, changed, stored)) in
         match Goal_phase.decide_transition ~phase:goal.phase ~action with
         | Error _ when goal.phase = Goal_phase.Paused Goal_phase.Resume_verifying
@@ -830,13 +829,13 @@ let current_committed_verdict (goal : Goal_store.goal) record =
 ;;
 
 let apply_committed_verdict (goal : Goal_store.goal) (verdict : Goal_verification.verdict) =
-  let action, note = match verdict.outcome with
-    | Goal_verification.Proven -> Goal_phase.Record_proof_proven, None
-    | Goal_verification.Refuted { reason } -> Goal_phase.Record_proof_refuted, Some reason in
+  let action = match verdict.outcome with
+    | Goal_verification.Proven -> Goal_phase.Record_proof_proven
+    | Goal_verification.Refuted _ -> Goal_phase.Record_proof_refuted in
   match Goal_phase.decide_transition ~phase:goal.phase ~action with
   | Error detail -> Error detail
   | Ok (Goal_phase.Already _) -> Error "proof reconciliation did not name a phase transition"
-  | Ok (Goal_phase.Move_to phase) -> Ok (goal_after_proof goal phase note)
+  | Ok (Goal_phase.Move_to phase) -> Ok (goal_after_proof goal phase)
 ;;
 
 let reconcile_committed_proof config ~goal_id =
@@ -1040,12 +1039,12 @@ let answer_verifying_repeat ?evidence_refs ?expected_verification ~tool_name ~st
                   (refuse Validation_error
                      "proof result is already committed; reconcile it without evidence_refs before submitting new evidence")
               else
-              let proof_action, note = match verdict.outcome with
-                | Goal_verification.Proven -> Goal_phase.Record_proof_proven, None
-                | Goal_verification.Refuted { reason } -> Goal_phase.Record_proof_refuted, Some reason in
+              let proof_action = match verdict.outcome with
+                | Goal_verification.Proven -> Goal_phase.Record_proof_proven
+                | Goal_verification.Refuted _ -> Goal_phase.Record_proof_refuted in
               (match Goal_phase.decide_transition ~phase:goal.phase ~action:proof_action with
                | Ok (Goal_phase.Move_to phase) ->
-                   Ok (goal_after_proof goal phase note, (Some record, Some (verdict, record)))
+                   Ok (goal_after_proof goal phase, (Some record, Some (verdict, record)))
                | Ok (Goal_phase.Already _) ->
                    Error (refuse Internal_error "proof reconciliation did not name a transition")
                | Error detail -> Error (refuse Conflict detail))
@@ -1415,7 +1414,8 @@ let confirm_completion ?after_confirmation config ~goal_id ~operator_id
       | Some step -> step goal stored_verdict confirmation
       | None -> Ok () in
     let updated, moved = match transition with
-      | Goal_phase.Move_to phase -> goal_after_proof goal phase goal.last_review_note, true
+      | Goal_phase.Move_to phase ->
+          { goal with phase; last_review_at = Some (Masc_domain.now_iso ()) }, true
       | Goal_phase.Already _ -> goal, false in
     Ok (updated, (record, confirming_operator, moved)))
   |> Result.map (fun ((goal : Goal_store.goal), (record, _, _)) ->

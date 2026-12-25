@@ -94,7 +94,7 @@ let move_task_dive ~delta ~pane_index (m : Model.t) =
           if Rect.is_empty jr then 0
           else
             Update_nav_scroll_limits.json_card_max_scroll ~bp ~max_depth:4 jr
-              (Work_dive_content.json_of_task_store tk)
+              (Work_dive_content.json_of_task tk)
     in
     Nav_scroll.json_card ~max_scroll ~delta m
   else
@@ -147,7 +147,7 @@ let scroll_task_json ~delta (m : Model.t) =
         if Rect.is_empty detail_r then 0
         else
           Update_nav_scroll_limits.json_card_max_scroll ~bp ~max_depth:4 detail_r
-            (Work_dive_content.json_of_task_store tk)
+            (Work_dive_content.json_of_task tk)
   in
   Nav_scroll.json_card ~max_scroll ~delta m
 
@@ -215,7 +215,7 @@ let move_goal_dive ~delta ~pane_index ~viewport_rows (m : Model.t) =
           if Rect.is_empty jr then 0
           else
             Update_nav_scroll_limits.json_card_max_scroll ~bp ~max_depth:4 jr
-              (Work_dive_content.json_of_goal_store g)
+              (Work_dive_content.json_of_goal g)
     in
     Nav_scroll.json_card ~max_scroll ~delta m
   else
@@ -267,7 +267,7 @@ let scroll_goal_json ~delta (m : Model.t) =
         if Rect.is_empty right_r then 0
         else
           Update_nav_scroll_limits.json_card_max_scroll ~bp ~max_depth:4
-            right_r (Work_dive_content.json_of_goal_store g)
+            right_r (Work_dive_content.json_of_goal g)
   in
   Nav_scroll.json_card ~max_scroll ~delta m
 

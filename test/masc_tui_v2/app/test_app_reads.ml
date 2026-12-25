@@ -334,6 +334,10 @@ let test_planning_retains_completed_tasks_across_refresh () =
                       criterion_review =
                         Pg_t.GoalCriterionReviewUnchecked
                           { Pg_t.unchecked = true };
+                      verification =
+                        Pg_t.GoalVerificationRecord
+                          { Pg_t.completion =
+                              Pg_t.GoalCompletionIdle { Pg_t.idle = true } };
                     };
                   ];
                 task_backlog =

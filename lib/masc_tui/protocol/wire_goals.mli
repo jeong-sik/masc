@@ -36,6 +36,14 @@ type goal_criterion_verdict =
   | Criterion_invalid of string
   | Criterion_unavailable of string
 
+(** What the verification ledger says against the criterion the Goal has now. *)
+type goal_proof_refusal =
+  | Proof_not_refused
+      (** No verdict yet, a passing one, or one on an earlier criterion. *)
+  | Proof_refused of string  (** The verifier's reason. *)
+  | Proof_unreadable of string
+      (** The ledger could not be read, or its refusal names no reason. *)
+
 type goal = {
   id : string;
   title : string;
@@ -48,10 +56,16 @@ type goal = {
   criterion_verdict : goal_criterion_verdict;
   last_review_note : string option;
   last_review_at : string option;
+  proof_refusal : goal_proof_refusal;
   created_at : string option;
   updated_at : string option;
   linked_task_count : int Observed.t;
 }
+
+val review_text : goal -> string option
+(** The one review line of a Goal card: the last transition's note, else what
+    {!goal_proof_refusal} says. What draws the line and what counts its rows
+    both read it here. *)
 
 type goal_confirmation_request = {
   goal_id : string;

@@ -22,17 +22,43 @@ let task_text (task : Masc_domain.task) =
     (Masc_domain.task_status_to_string task.task_status)
     task.description
 
-let goal_text (goal : Goal_store.goal) =
-  let review =
+(* The verdict on the criterion the Goal has now. A request still waiting and a
+   verdict on an earlier criterion say nothing here. *)
+let goal_proof_text ~config (goal : Goal_store.goal) =
+  match Goal_verification.get_record_authoritative config ~goal_id:goal.id with
+  | Error detail -> "\nProof verdict could not be read: " ^ detail
+  | Ok None -> ""
+  | Ok (Some (record : Goal_verification.record)) -> (
+      match Goal_verification.relation_for_goal ~goal record with
+      | Goal_verification.Stale_criterion -> ""
+      | Goal_verification.Current -> (
+          match record.completion with
+          | Goal_verification.Completion_idle
+          | Goal_verification.Proof_pending _ ->
+              ""
+          | Goal_verification.Proof_proven verdict
+          | Goal_verification.Proof_refuted verdict
+          | Goal_verification.Human_confirmed (verdict, _) -> (
+              match verdict.outcome with
+              | Goal_verification.Proven ->
+                  "\nProof verdict: passed at " ^ verdict.recorded_at
+              | Goal_verification.Refuted { reason } ->
+                  Printf.sprintf
+                    "\nProof verdict: refuted at %s\nVerifier's reason: %s"
+                    verdict.recorded_at reason)))
+
+let goal_text ~config (goal : Goal_store.goal) =
+  let note =
     match goal.last_review_note with
-    | Some note -> "\nLast review: " ^ note
+    | Some note -> "\nLatest transition note: " ^ note
     | None -> ""
   in
-  Printf.sprintf "Goal %s: %s\nPhase: %s\nMeasure: %s\nProcedure: %s%s" goal.id
-    goal.title
+  Printf.sprintf "Goal %s: %s\nPhase: %s\nMeasure: %s\nProcedure: %s%s%s"
+    goal.id goal.title
     (Goal_phase.to_string goal.phase)
     (Yojson.Safe.to_string (Goal_measure.to_yojson goal.measure))
-    goal.procedure review
+    goal.procedure note
+    (goal_proof_text ~config goal)
 
 let post_text ~post_id (post : Board.post) (comments : Board.comment list) =
   let comment_text (comment : Board.comment) =
@@ -116,7 +142,7 @@ let read_pointer ~(config : Workspace.config)
       | None -> Error Record_absent)
   | FC.Goal_ref -> (
       match Goal_store.find_goal config ~goal_id:pointer.id with
-      | Goal_store.Goal_found goal -> Ok (Text (goal_text goal))
+      | Goal_store.Goal_found goal -> Ok (Text (goal_text ~config goal))
       | Goal_store.Goal_absent -> Error Record_absent
       | Goal_store.Store_unavailable unavailable ->
           Log.Keeper.warn "patchbay_fusion_brief: goal %s not read: %s"

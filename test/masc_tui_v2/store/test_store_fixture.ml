@@ -148,6 +148,7 @@ let sample_goal ?(id = "g-1") ?(phase = Wire_goals.Awaiting_confirmation) () :
     criterion_verdict = Wire_goals.Criterion_valid;
     last_review_note = None;
     last_review_at = None;
+    proof_refusal = Wire_goals.Proof_not_refused;
     created_at = None;
     updated_at = None;
     linked_task_count = Observed.known ~observed_at:t0 2;

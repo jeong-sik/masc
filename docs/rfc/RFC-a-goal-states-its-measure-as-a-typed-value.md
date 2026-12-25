@@ -63,8 +63,8 @@ constitution goal). 측정값이 목표에 닿았는지의 계산은 두 곳에�
 저장소는 두 값이 비었는지만 본다(`goal_store.ml:959-963`, `:868-874`). 숫자인지, 단위가 맞는지,
 측정값이 목표와 같은 것을 재는지는 아무도 모른다. 그래서 화면은 글을 자르는 일밖에 할 수 없다.
 
-`last_review_note` 는 뜻이 넷이다. 검증 거절 이유(`workspace_goals.ml:700-712`), 중단 사유(`:1102`),
-전이 메모(`:1173-1176`), 다시 열기 메모(`goal_verification.ml:620-625`)가 같은 칸에 들어간다.
+`last_review_note` 는 뜻이 셋이다. 중단 사유(`finish_goal_drop`), 전이 메모(`finish_goal_suspension`),
+다시 열기 메모(`Goal_verification.reopen_goal`)가 같은 칸에 들어간다. 검증 거절 이유는 원장에만 있다.
 화면이 보여 주는 `지난 검증 거절: …` 은 이 칸이 아니라 원장의 `verdict.evidence` 인데, 거절일 때
 `evidence` 에는 이유 글이 그대로 들어간다(`goal_verifier_host.ml:207-216`). 같은 글이 두 곳에 있고
 이름이 다르다.

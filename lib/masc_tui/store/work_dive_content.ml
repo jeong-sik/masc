@@ -7,7 +7,7 @@ let rejection_diff_row_count ~lang v =
 let evidence_checklist_row_count v =
   List.length (Work_store.verification_evidence_rows v)
 
-let json_of_goal_store (g : Wire_goals.goal) : Yojson.Safe.t =
+let json_of_goal (g : Wire_goals.goal) : Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
   let crit =
     match g.criterion_verdict with
@@ -15,6 +15,13 @@ let json_of_goal_store (g : Wire_goals.goal) : Yojson.Safe.t =
     | Wire_goals.Criterion_valid -> `String "valid"
     | Wire_goals.Criterion_invalid r -> `Assoc [ ("invalid", `String r) ]
     | Wire_goals.Criterion_unavailable r -> `Assoc [ ("unavailable", `String r) ]
+  in
+  let refusal =
+    match g.proof_refusal with
+    | Wire_goals.Proof_not_refused -> `Null
+    | Wire_goals.Proof_refused reason -> `Assoc [ ("refused", `String reason) ]
+    | Wire_goals.Proof_unreadable detail ->
+        `Assoc [ ("unreadable", `String detail) ]
   in
   `Assoc
     [
@@ -28,9 +35,10 @@ let json_of_goal_store (g : Wire_goals.goal) : Yojson.Safe.t =
       ("criterion_revision", opt_s g.criterion_revision);
       ("criterion_verdict", crit);
       ("last_review_note", opt_s g.last_review_note);
+      ("proof_refusal", refusal);
     ]
 
-let json_of_task_store (tk : Wire_tasks.task) : Yojson.Safe.t =
+let json_of_task (tk : Wire_tasks.task) : Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
   let st_json =
     match tk.status with

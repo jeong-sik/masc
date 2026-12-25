@@ -254,7 +254,7 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
               | None, None -> g.id
             in
             let sub =
-              match g.last_review_note with
+              match Wire_goals.review_text g with
               | Some n when not (String.equal (String.trim n) "") -> Some n
               | Some _ | None -> g.criterion_revision
             in
@@ -644,5 +644,5 @@ let render_goal_zoomed ~sel_goal ~(model : Model.t) ~cache ~(rect : Rect.t)
   match sel_goal with
   | Some g when not (Rect.is_empty json_card_rect) ->
       Work_json_card.render_opt_in_json_tree grid ~rect:json_card_rect ~theme ~model ~cache
-        (Work_json_card.json_of_goal g)
+        (Work_dive_content.json_of_goal g)
   | Some _ | None -> ()

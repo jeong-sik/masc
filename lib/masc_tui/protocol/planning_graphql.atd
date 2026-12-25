@@ -134,6 +134,63 @@ type goal_criterion_review = [
   | GoalCriterionReviewUnavailable <json name="GoalCriterionReviewUnavailable"> of goal_criterion_review_unavailable
 ] <ocaml repr="classic">
 
+type goal_completion_idle = {
+  idle : bool;
+}
+
+type goal_proof_pending = {
+  requested_at <json name="requestedAt"> : string;
+}
+
+type goal_proof_verdict = {
+  recorded_at <json name="recordedAt"> : string;
+}
+
+type goal_proof_proven = {
+  verdict : goal_proof_verdict;
+}
+
+type goal_proof_refuted = {
+  reason : string nullable;
+}
+
+type goal_human_confirmed = {
+  confirmed_at <json name="confirmedAt"> : string;
+}
+
+type goal_historical_completion = [
+  | Historical_proof_pending <json name="GoalProofPending"> of goal_proof_pending
+  | Historical_proof_proven <json name="GoalHistoricalProofProven"> of goal_proof_proven
+  | Historical_proof_refuted <json name="GoalProofRefuted"> of goal_proof_refuted
+  | Historical_human_confirmed <json name="GoalHistoricalHumanConfirmed"> of goal_human_confirmed
+] <ocaml repr="classic">
+
+type goal_stale_criterion = {
+  historical_completion <json name="historicalCompletion"> : goal_historical_completion nullable;
+}
+
+type goal_completion_state = [
+  | GoalCompletionIdle <json name="GoalCompletionIdle"> of goal_completion_idle
+  | GoalProofPending <json name="GoalProofPending"> of goal_proof_pending
+  | GoalProofProven <json name="GoalProofProven"> of goal_proof_proven
+  | GoalProofRefuted <json name="GoalProofRefuted"> of goal_proof_refuted
+  | GoalHumanConfirmed <json name="GoalHumanConfirmed"> of goal_human_confirmed
+  | GoalStaleCriterion <json name="GoalStaleCriterion"> of goal_stale_criterion
+] <ocaml repr="classic">
+
+type goal_verification_record = {
+  completion : goal_completion_state;
+}
+
+type goal_verification_ledger_error = {
+  detail : string;
+}
+
+type goal_verification_result = [
+  | GoalVerificationRecord <json name="GoalVerificationRecord"> of goal_verification_record
+  | GoalVerificationLedgerError <json name="GoalVerificationLedgerError"> of goal_verification_ledger_error
+] <ocaml repr="classic">
+
 type goal = {
   goal_id <json name="goalId"> : string;
   criterion_revision <json name="criterionRevision"> : string;
@@ -148,6 +205,7 @@ type goal = {
   created_at <json name="createdAt"> : string;
   updated_at <json name="updatedAt"> : string;
   criterion_review <json name="criterionReview"> : goal_criterion_review;
+  verification : goal_verification_result;
 }
 
 type task_backlog_counts = {

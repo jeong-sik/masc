@@ -83,7 +83,7 @@ let work_detail_max_scroll (m : Model.t) =
             if body_bot - !y >= 5
                && Option.is_some (Work_store.linked_task_completion m.work linked)
             then y := !y + 2;
-            (match g.last_review_note with
+            (match Wire_goals.review_text g with
             | Some note
               when !y < body_bot && not (String.equal (String.trim note) "") ->
                 incr y
@@ -670,7 +670,7 @@ let goal_dive_measure_max_scroll ~goal_id (m : Model.t) =
         let bot = Rect.bottom inner in
         if inner.h >= 8 then begin
           let has_sub =
-            match g.last_review_note with
+            match Wire_goals.review_text g with
             | Some n when not (String.equal (String.trim n) "") -> true
             | Some _ | None -> Option.is_some g.criterion_revision
           in

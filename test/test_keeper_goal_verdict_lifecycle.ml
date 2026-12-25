@@ -42,6 +42,27 @@ let commit config goal_id decision =
 let phase config id expected =
   check bool "authoritative Goal phase" true ((saved config id).phase = expected)
 
+(* The Goal section every Keeper is given. *)
+let section config =
+  match Prompt.format_goal_observation_summaries
+          (Prompt.active_goal_summaries ~config ~keeper_name) with
+  | Some text -> text
+  | None -> fail "no Goal is observed"
+let times text needle = List.length (Astring.String.cuts ~sep:needle text) - 1
+
+(* What a deliberation or a named walk started by a Goal event is given. *)
+let brief config goal_id =
+  let module FC = Patchbay_first_class in
+  let pointer = { FC.kind = FC.Goal_ref; id = goal_id; revision_digest = "rev-1" } in
+  let event : Patchbay_signal.trigger_envelope =
+    { event_id = "goal-event"; source = FC.Mod_goal (FC.Specific_goal goal_id)
+    ; subject_key = goal_id; fact = Patchbay_signal.Goal_criterion_reviewed
+    ; refs = [ pointer ]; actor = None } in
+  match Patchbay_fusion_brief.read ~config ~headline:"fixture" ~event pointer [] with
+  | Ok text -> text
+  | Error { Patchbay_fusion_brief.cause; _ } ->
+    fail (Patchbay_fusion_brief.cause_to_string cause)
+
 let with_fixture run =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -144,7 +165,13 @@ let test_refutation_survives_pause_note_resume () = with_fixture @@ fun config r
   let goal = create config in
   commit config goal.id (Goals.Proof_refuted {reason = "REFUTATION_RESULT_MISSING"});
   phase config goal.id Goal_phase.Executing;
-  transition ~note:"PAUSE_FOR_OPERATOR" config goal.id "pause";
+  check (option string) "a verdict writes no transition note" None
+    (saved config goal.id).last_review_note;
+  check int "the section says the reason once" 1
+    (times (section config) "REFUTATION_RESULT_MISSING");
+  check bool "a deliberation is given the reason" true
+    (contains (brief config goal.id) "REFUTATION_RESULT_MISSING");
+  transition ~note:"PAUSE_FOR_OPERATOR\n- second line" config goal.id "pause";
   phase config goal.id (Goal_phase.Paused Goal_phase.Resume_executing);
   let wire, _, _ = read () in
   check bool "paused Goal is not offered" false (contains wire goal.id);
@@ -152,7 +179,22 @@ let test_refutation_survives_pause_note_resume () = with_fixture @@ fun config r
   let wire, _, _ = read () in
   check bool "refutation reaches the next real turn" true (contains wire "REFUTATION_RESULT_MISSING");
   check bool "transition note remains separate" true (contains wire "PAUSE_FOR_OPERATOR");
-  check bool "note is not a verdict" true (contains wire "Latest transition note")
+  check bool "note is not a verdict" true (contains wire "Latest transition note");
+  check bool "a note with line breaks cannot look like a Goal row" false
+    (List.mem "- second line" (String.split_on_char '\n' (section config)));
+  let brief = brief config goal.id in
+  check bool "a deliberation is given both" true
+    (contains brief "PAUSE_FOR_OPERATOR" && contains brief "REFUTATION_RESULT_MISSING")
+
+let test_a_new_review_hides_the_last_refusal () = with_fixture @@ fun config read ->
+  let goal = create config in
+  commit config goal.id (Goals.Proof_refuted {reason = "FIRST_REFUSAL"});
+  transition config goal.id "request_complete";
+  phase config goal.id Goal_phase.Verifying;
+  let wire, _, _ = read () in
+  check bool "the Goal under review is observed" true (contains wire goal.id);
+  check bool "the refusal it answers is not shown as current" false
+    (contains wire "FIRST_REFUSAL")
 
 let test_replaced_criterion_hides_old_refutation () = with_fixture @@ fun config read ->
   let goal = create config in
@@ -175,8 +217,9 @@ let test_unreadable_verdict_is_unknown () = with_fixture @@ fun config read ->
   let wire, _, _ = read () in
   check bool "Goal remains visible" true (contains wire goal.id);
   check bool "verdict failure is explicit" true (contains wire "Proof verdict ledger could not be read");
-  (* The last transition note can retain the old reason; it is not a verdict. *)
-  check bool "failed read cannot supply a refuted verdict" false (contains wire "criterion: refuted")
+  check bool "failed read cannot supply a refuted verdict" false (contains wire "criterion: refuted");
+  check bool "no copy of the reason is left elsewhere" false
+    (contains wire "PREVIOUS_READABLE_REFUTATION")
 
 let test_proven_awaits_human_without_becoming_active_work () = with_fixture @@ fun config read ->
   let goal = create config in
@@ -263,6 +306,7 @@ let test_awaiting_row_asks_for_no_measurement () = with_fixture @@ fun config re
 
 let () = Alcotest.run "Keeper Goal verdict lifecycle" ["lifecycle", [
   test_case "refuted, pause with note, resume" `Quick test_refutation_survives_pause_note_resume;
+  test_case "refuted, then reviewed again" `Quick test_a_new_review_hides_the_last_refusal;
   test_case "criterion replacement" `Quick test_replaced_criterion_hides_old_refutation;
   test_case "unreadable verdict" `Quick test_unreadable_verdict_is_unknown;
   test_case "proven, awaiting human, suspended, terminal" `Quick test_proven_awaits_human_without_becoming_active_work;

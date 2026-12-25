@@ -323,6 +323,14 @@ endpoint = "https://alpha.invalid/v1"
 |}
 ;;
 
+let write_runtime_toml ~config text =
+  let runtime_path =
+    Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.Workspace.base_path
+  in
+  Fs_compat.mkdir_p (Filename.dirname runtime_path);
+  Out_channel.with_open_bin runtime_path (fun oc -> Out_channel.output_string oc text)
+;;
+
 let test_keeper_choices_follow_workspace_files () =
   with_fixture (fun ~config fx ->
     let base_path = config.Workspace.base_path in
@@ -373,11 +381,7 @@ remote_root = "/work"
 
 let test_a_new_keeper_is_put_on_an_order_only () =
   with_fixture (fun ~config fx ->
-    let runtime_path =
-      Config_dir_resolver.runtime_toml_path_for_base_path ~base_path:config.Workspace.base_path
-    in
-    Fs_compat.mkdir_p (Filename.dirname runtime_path);
-    Out_channel.with_open_bin runtime_path (fun oc -> Out_channel.output_string oc one_order);
+    write_runtime_toml ~config one_order;
     (match
        (keeper_field
           ~config
@@ -399,6 +403,38 @@ let test_a_new_keeper_is_put_on_an_order_only () =
     in
     Alcotest.(check int) "an order is taken" 200 (preview "main");
     Alcotest.(check int) "the runtime of its step is not" 422 (preview "alpha.one"))
+;;
+
+(* A Keeper whose runtime.toml cannot be read is not a Keeper without an order,
+   and its own settings stay open. *)
+let test_an_order_nobody_can_read_is_said () =
+  with_fixture (fun ~config fx ->
+    let name = "put-on-main" in
+    Alcotest.(check int) "a Keeper is created" 200
+      (status_of (create ~config ~caller:(Some (admin_caller fx)) ~dry_run:false name));
+    let assigned = one_order ^ Printf.sprintf "\n[runtime.assignments]\n%s = \"main\"\n" name in
+    let order_in text =
+      write_runtime_toml ~config text;
+      keeper_field
+        ~config
+        (Config_schema_projection.Target_keeper name)
+        "runtime.assignments.runtime"
+    in
+    (match order_in assigned with
+     | { Config_schema_projection.current_value = Val_string order
+       ; problem = None
+       ; writable = true
+       ; _
+       } -> Alcotest.(check string) "the order it is put on" "main" order
+     | _ -> Alcotest.fail "the settings do not show the order of the Keeper");
+    List.iter
+      (fun (label, text) ->
+         let field = order_in text in
+         Alcotest.(check bool) (label ^ " is said") true (Option.is_some field.problem);
+         Alcotest.(check bool) (label ^ " takes no order") false field.writable)
+      [ "a file that is not TOML", assigned ^ "[runtime.assignments\n"
+      ; "a file that MASC refuses", assigned ^ "[providers.beta]\nprotocol = 1\n"
+      ])
 ;;
 
 let path_exists path =
@@ -512,6 +548,10 @@ let () =
             "a new Keeper is put on an order only"
             `Quick
             test_a_new_keeper_is_put_on_an_order_only
+        ; Alcotest.test_case
+            "an order nobody can read is said"
+            `Quick
+            test_an_order_nobody_can_read_is_said
         ] )
     ; ( "snapshots"
       , [ Alcotest.test_case

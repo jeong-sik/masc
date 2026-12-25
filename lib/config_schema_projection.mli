@@ -159,7 +159,8 @@ type field_spec =
   ; problem : string option
       (** Why the setting does nothing as it stands, though the file holds no
           wrong value: what it falls back to cannot be used on this host, or
-          the key it needs is not there. *)
+          the key it needs is not there. For the order of a Keeper, why nobody
+          knows it: runtime.toml cannot be read. *)
   ; meta : entity_meta option
   }
 

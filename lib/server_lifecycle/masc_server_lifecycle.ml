@@ -70,7 +70,7 @@ type exit_observation =
 
 type owned_server = {
   pgid : int;
-  base_path : string;
+  kill_after_sec : float;
   output : startup_output;
   observed : exit_observation Atomic.t;
 }
@@ -186,31 +186,6 @@ let open_startup_output ~base_path ~port =
     (Not_kept { path; reason = Unix.error_message error }, None)
   | exception Sys_error reason -> (Not_kept { path; reason }, None)
 
-let start ~masc_bin ~flags ~base_path ~host ~port ~env =
-  let argv = server_argv ~masc_bin ~flags ~base_path ~host ~port in
-  let output, fd = open_startup_output ~base_path ~port in
-  let spawned =
-    match fd with
-    | Some output_fd ->
-      let spawned =
-        Process_eio_detached.spawn_detached_writing_to ~argv ~env ~cwd:base_path
-          ~output:output_fd
-      in
-      (try Unix.close output_fd with Unix.Unix_error _ -> ());
-      spawned
-    | None -> Process_eio_detached.spawn_detached_devnull ~argv ~env ~cwd:base_path
-  in
-  match spawned with
-  | Ok handle ->
-      Ok
-        {
-          pgid = handle.Process_eio_detached.devnull_pgid;
-          base_path;
-          output;
-          observed = Atomic.make Still_running;
-        }
-  | Error msg -> Error msg
-
 (* A server ends itself once its shutdown takes [shutdown] force_timeout_sec,
    but arms that limit on its main fiber. SIGKILL is for a server whose main
    fiber never gets there, so it comes this much later. *)
@@ -251,6 +226,34 @@ let kill_after_sec ~base_path =
   in
   limit +. kill_margin_sec
 
+let start ~masc_bin ~flags ~base_path ~host ~port ~env =
+  let argv = server_argv ~masc_bin ~flags ~base_path ~host ~port in
+  let output, fd = open_startup_output ~base_path ~port in
+  (* A server keeps the limit it booted with, so a later edit of the file does
+     not change how long its stop is waited for. *)
+  let kill_after_sec = kill_after_sec ~base_path in
+  let spawned =
+    match fd with
+    | Some output_fd ->
+      let spawned =
+        Process_eio_detached.spawn_detached_writing_to ~argv ~env ~cwd:base_path
+          ~output:output_fd
+      in
+      (try Unix.close output_fd with Unix.Unix_error _ -> ());
+      spawned
+    | None -> Process_eio_detached.spawn_detached_devnull ~argv ~env ~cwd:base_path
+  in
+  match spawned with
+  | Ok handle ->
+      Ok
+        {
+          pgid = handle.Process_eio_detached.devnull_pgid;
+          kill_after_sec;
+          output;
+          observed = Atomic.make Still_running;
+        }
+  | Error msg -> Error msg
+
 let stop_poll_interval_s = 0.1
 
 let stop t =
@@ -258,9 +261,7 @@ let stop t =
     Process_eio_detached.tree_kill ~pgid:t.pgid ~signal ~grace_sec:0.0
   in
   signal_group Sys.sigterm;
-  let deadline =
-    Monotonic_deadline.after ~seconds:(kill_after_sec ~base_path:t.base_path)
-  in
+  let deadline = Monotonic_deadline.after ~seconds:t.kill_after_sec in
   let rec wait () =
     (* The group of an ended server still answers until it is collected. *)
     ignore (observe_exit t : exit_observation);

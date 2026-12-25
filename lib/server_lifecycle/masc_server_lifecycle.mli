@@ -52,8 +52,10 @@ val wait_healthy :
     asking again can still get another answer. Returns [Answered] with the
     first one it gives and [Server_exited] the moment [child_exit] answers.
     Nothing else ends the wait: a large workspace takes long to boot, and the
-    server ends a boot that stopped making progress itself. Pure over the
-    injected effects, so tests drive it with fakes. *)
+    server ends a boot that stopped making progress itself. That watch runs on
+    the server's main fiber, so a boot that blocks before it starts, or blocks
+    that fiber, is waited for until the caller gives up. Pure over the injected
+    effects, so tests drive it with fakes. *)
 
 type owned_server
 (** A background server started by this process. *)
@@ -137,8 +139,8 @@ val start :
 
 val stop : owned_server -> unit
 (** SIGTERM to this server's process group, then wait until the group has
-    ended. What is left of it after {!kill_after_sec} gets SIGKILL. Blocks the
-    calling thread. *)
+    ended. What is left of it after {!kill_after_sec}, as {!start} read it, gets
+    SIGKILL. Blocks the calling thread. *)
 
 val kill_after_sec : base_path:string -> float
 (** How long {!stop} waits: the limit a server of this workspace sets its own

@@ -297,7 +297,8 @@ let prepare_server ~base_path ~port ~owned =
         in
         (* No limit of its own: a boot that stops making progress ends itself,
            and that is read from the exit of a server started here and from the
-           lease of any other. Nothing ends a server that has booted, so one
+           lease of any other. A boot whose main fiber is blocked does not end,
+           and Ctrl+C leaves it. Nothing ends a server that has booted, so one
            that was already running is given up once it has answered nothing
            for [silent_server_wait_s]. The boot announces its port after it
            binds, so until the kernel names it the server is still
@@ -330,16 +331,22 @@ let prepare_server ~base_path ~port ~owned =
                (match awaited with
                 | Started { pid = (_ : int) } -> again ()
                 | Reused (_ : Upgrade.server_listener) ->
-                  let now = Eio.Time.now clock in
-                  let silent_since = Option.value silent_since ~default:now in
-                  if now -. silent_since < silent_server_wait_s
+                  (* No clock correction moves this count. A sleep of the
+                     computer does count. *)
+                  let silent_since =
+                    match silent_since with
+                    | Some since -> since
+                    | None -> Monotonic_deadline.start ()
+                  in
+                  let silent_s = Monotonic_deadline.elapsed_seconds silent_since in
+                  if silent_s < silent_server_wait_s
                   then again ~silent_since ()
                   else
                     fail (Printf.sprintf "The server of %s (pid %d) announces port %d and has not \
                                           answered there for %.0f s. If it is starting or shutting \
                                           down, run setup again once it settles. If it is stuck, \
                                           stop it with kill %d and run setup again."
-                            base_path expected port (now -. silent_since) expected))
+                            base_path expected port silent_s expected))
              | Ok { Masc_http_client.status = 503; headers; _ } ->
                (* Only a server that still boots names a time to ask again. *)
                if List.exists (fun (name, (_ : string)) ->

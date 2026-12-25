@@ -427,7 +427,9 @@ let test_volume_sweep_names_volumes_from_effective_meta () =
     [ { Watch.name = named work; kind = Watch.Work }; { name = named build; kind = Watch.Build } ]
   in
   let legacy =
-    volumes (Microvm.work_volume_name ~keeper_name:name) (Microvm.build_volume_name ~keeper_name:name)
+    volumes
+      (Microvm.work_volume_name ~keeper_name:name)
+      (Microvm.scoped_build_volume_name ~base_path ~keeper_name:name)
   in
   let scoped =
     volumes
@@ -441,7 +443,7 @@ let test_volume_sweep_names_volumes_from_effective_meta () =
     else Microvm.Volume_absent
   in
   let check label expected answer = Alcotest.(check bool) label true (answer = Ok expected) in
-  check "an existing legacy pair" legacy (select (present legacy));
+  check "a legacy work volume" legacy (select (present legacy));
   check "the workspace-scoped pair" scoped (select (present scoped));
   check "the scoped pair before a legacy one" scoped (select (present (legacy @ scoped)));
   Alcotest.(check bool) "an unread listing names no volume" true

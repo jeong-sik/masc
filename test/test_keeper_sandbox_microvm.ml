@@ -3768,10 +3768,10 @@ keeper=%s
 printf '%%s %%s %%s\n' "$1" "${2-}" "${3-}" >> "$log"
 case "$1:${2-}:${3-}" in
   list:--all:--format) printf '[]\n' ;;
+  volume:inspect:masc-keeper-ws-*-build-*) exit 2 ;;
   volume:inspect:masc-keeper-ws-*) exit 1 ;;
   volume:list:--format) printf '[{"id":"masc-keeper-work-%%s"}]\n' "$keeper" ;;
   volume:inspect:masc-keeper-work-*) exit 0 ;;
-  volume:inspect:masc-keeper-build-*) exit 2 ;;
   run:--rm:--name)
     case "$(/bin/cat "$mode")" in
       fail) printf 'claim failed\n' >&2; exit 17 ;;
@@ -3801,7 +3801,11 @@ esac
     let result = Turn.For_testing_microvm.provision_guest runtime
       ~backend:Backend.Apple_container ~timeout_sec:5. in
     let calls = In_channel.with_open_bin log In_channel.input_all |> String.split_on_char '\n' in
-    let build_probe = "volume inspect masc-keeper-build-" ^ keeper_name in
+    let build_probe =
+      match M.scoped_build_volume_name ~base_path:config.base_path ~keeper_name with
+      | Ok name -> "volume inspect " ^ name
+      | Error detail -> Alcotest.fail detail
+    in
     Alcotest.(check int) (answer ^ ": one claim helper attempt") 1
       (List.length (List.filter (String.equal "run --rm --name") calls));
     (match result with
@@ -3813,6 +3817,8 @@ esac
      | Ok () -> Alcotest.fail "fixture must stop at the claim or build probe");
     Alcotest.(check bool) (answer ^ ": build probe follows confirmed claim")
       accepted (List.mem build_probe calls);
+    Alcotest.(check bool) (answer ^ ": the legacy build volume is not touched") false
+      (List.exists (fun call -> Astring.String.is_infix ~affix:"masc-keeper-build-" call) calls);
     Alcotest.(check bool) (answer ^ ": no volume deletion") false
       (List.exists (String.starts_with ~prefix:"volume delete ") calls))
     [ "fail", false; "empty", false; "unknown", false; "added", true; "present", true ]
@@ -4313,7 +4319,7 @@ case "$1" in
       list)
         printf '[{"id":"masc-keeper-work-%%s"},{"id":"masc-keeper-build-%%s"}]\n' "$keeper" "$keeper"
         exit 0 ;;
-      delete) exit 0 ;;
+      create|delete) exit 0 ;;
       *) exit 99 ;;
     esac ;;
   list) printf '[]\n'; exit 0 ;;
@@ -6232,8 +6238,48 @@ let test_workspace_scoped_volume_removal_and_protection () =
    | Ok () -> ()
    | Error detail -> Alcotest.fail detail);
   Alcotest.(check (list string)) "deletes only owned scoped volume" [ scoped_work ] !mixed_deleted;
-  Alcotest.(check (list string)) "foreign legacy volume untouched" [ foreign_legacy ] !mixed_remaining
+  Alcotest.(check (list string)) "foreign legacy volume untouched" [ foreign_legacy ] !mixed_remaining;
+  (* A Keeper on the legacy work volume has a workspace-scoped build volume
+     beside it. Removal deletes that one and still releases the claim, or the
+     removed Keeper's workspace would stay on the marker. *)
+  let shared_remaining = ref [ scoped_build; foreign_legacy ] in
+  let shared_deleted = ref [] in
+  let releases = ref 0 in
+  let run_shared ~timeout_sec:_ = function
+    | [ "container"; "volume"; "list"; "--format"; "json" ] ->
+      let json =
+        `List (List.map (fun id -> `Assoc [ "id", `String id ]) !shared_remaining)
+        |> Yojson.Safe.to_string
+      in
+      Unix.WEXITED 0, json, ""
+    | [ "container"; "list"; "--all"; "--format"; "json" ] -> Unix.WEXITED 0, "[]", ""
+    | [ "container"; "volume"; "delete"; name ] ->
+      shared_deleted := name :: !shared_deleted;
+      shared_remaining := List.filter (fun v -> not (String.equal v name)) !shared_remaining;
+      Unix.WEXITED 0, "", ""
+    | "container" :: "run" :: _ as argv ->
+      Alcotest.(check bool) "the release names this workspace" true
+        (adjacent ~flag:"--env" ~value:("MASC_VOLUME_CLAIMANT=" ^ base_path) argv);
+      incr releases;
+      Unix.WEXITED 0, "kept\n[\n\"/ws/other\"\n]\n", ""
+    | argv -> Alcotest.failf "unexpected argv: %s" (String.concat " " argv)
+  in
+  (match
+     Masc.Keeper_turn_sandbox_runtime.remove_apple_keeper_volumes_for_workspace_with
+       ~run:run_shared
+       ~timeout_sec:5.0
+       ~base_path
+       ~keeper_name
+       ~sandbox_image:"masc-test-minimal:image"
+       ()
+   with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  Alcotest.(check int) "the legacy work volume's claim is released once" 1 !releases;
+  Alcotest.(check (list string)) "only the workspace's build volume is deleted"
+    [ scoped_build ] !shared_deleted
 ;;
+
 
 let test_resolve_apple_volume_names_prefers_scoped_over_legacy () =
   let base_path = "/tmp/ws-scoped-priority" in
@@ -6250,11 +6296,6 @@ let test_resolve_apple_volume_names_prefers_scoped_over_legacy () =
   in
   let legacy_work =
     match M.work_volume_name ~keeper_name with
-    | Ok v -> v
-    | Error detail -> Alcotest.fail detail
-  in
-  let legacy_build =
-    match M.build_volume_name ~keeper_name with
     | Ok v -> v
     | Error detail -> Alcotest.fail detail
   in
@@ -6277,7 +6318,8 @@ let test_resolve_apple_volume_names_prefers_scoped_over_legacy () =
      Alcotest.(check string) "scoped build selected" scoped_build b
    | Ok (`Legacy _) -> Alcotest.fail "legacy volume hijacked existing workspace-scoped volume"
    | Error detail -> Alcotest.fail detail);
-  (* Case 2: scoped absent, legacy present -> preserves existing legacy volume. *)
+  (* Case 2: scoped absent, legacy present -> the legacy work volume stays in
+     use, and the build volume boot deletes is still this workspace's own. *)
   let res_legacy =
     Masc.Keeper_turn_sandbox_runtime.For_testing_microvm.resolve_apple_volume_names_with
       ~probe:(fun ~volume_name ->
@@ -6288,7 +6330,7 @@ let test_resolve_apple_volume_names_prefers_scoped_over_legacy () =
   (match res_legacy with
    | Ok (`Legacy (w, b)) ->
      Alcotest.(check string) "legacy work preserved" legacy_work w;
-     Alcotest.(check string) "legacy build preserved" legacy_build b
+     Alcotest.(check string) "the build volume carries the workspace" scoped_build b
    | Ok (`Workspace_scoped _) -> Alcotest.fail "expected legacy fallback when scoped absent"
    | Error detail -> Alcotest.fail detail);
   (* Case 3: both absent -> new keeper gets workspace-scoped volumes. *)

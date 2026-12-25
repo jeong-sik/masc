@@ -46,15 +46,6 @@ let answers = function
 
 let mem volume = List.exists (String.equal volume)
 
-(* Every volume the record knows of, whatever it says about it. *)
-let recorded volume = function
-  | None -> false
-  | Some { Record.used; copying_to; leftovers; _ } ->
-    Option.fold ~none:false ~some:(fun used -> String.equal used.Record.volume volume) used
-    || Option.fold ~none:false ~some:(String.equal volume) copying_to
-    || List.exists (fun row -> String.equal row.Record.left_volume volume) leftovers
-;;
-
 let new_volume ~base_path ~keeper_name ~listed =
   let open Result.Syntax in
   let free volume = not (mem volume listed) in
@@ -143,13 +134,15 @@ let decide ~base_path ~keeper_name ~created_at ~record ~listed ~legacy_claims =
       List.find_opt
         (fun volume ->
            Names.is_copy_work_volume_name ~base_path ~keeper_name volume
-           && not (recorded volume record))
+           && not (Record.names record ~volume))
         listed
     with
     | Some volume ->
       Error
         (Printf.sprintf
-           "volume %s is a copy made for this Keeper, and its record does not name it" volume)
+           "volume %s is a copy made for a Keeper of this name, and its record does not name it; \
+            when nothing on it is needed, `container volume delete %s` lets this Keeper start"
+           volume volume)
     | None ->
       (match record, Record.of_this_folder ~base_path record with
        | None, (Some _ | None) ->

@@ -4,9 +4,12 @@ Print Assumptions a_receiver_is_counted_once.
 Print Assumptions no_more_receivers_than_the_limit.
 Print Assumptions only_a_new_receiver_is_refused.
 Print Assumptions the_others_stay_as_they_are.
+Print Assumptions a_receiver_is_as_it_said.
+Print Assumptions a_receiver_that_stopped_is_gone.
 Print Assumptions a_silent_receiver_has_left.
 Print Assumptions every_receiver_is_in_one_channel.
 Print Assumptions all_the_time_is_in_one_hour_or_another.
+Print Assumptions an_hour_gets_the_time_in_it.
 Print Assumptions another_hour_gets_nothing.
 Print Assumptions the_average_is_between_the_lowest_and_the_highest.
-Print Assumptions the_count_waits_for_every_receiver.
+Print Assumptions the_count_waits_only_for_every_receiver.

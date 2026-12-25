@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 import random
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -44,6 +45,7 @@ class Station:
     """One run of the Python station, as far as it counts listeners."""
 
     def __init__(self, store: RadioStore) -> None:
+        self.store = store
         self.tally = ListenerTally(store.db, store.transaction)
         self.sampler = ListenerSampler()
 
@@ -67,6 +69,9 @@ class Station:
                 return [counts.listening, counts.hidden, counts.apple, counts.station]
             case ["sample", limits, list() as channels, float() as now]:
                 self.sampler.tick(self.tally, ListenerLimits(*limits) if limits else None, channels, now)
+                if not limits:
+                    # Python keeps the receivers while it does not count, and OCaml forgets them.
+                    self.tally = ListenerTally(self.store.db, self.store.transaction)
                 return None
             case ["hours", int() as first, int() as last]:
                 return [[numbers(one) for one in self.tally.station_hours(first=first, last=last)],
@@ -111,6 +116,32 @@ class AudienceInOcaml(unittest.TestCase):
             self.assertEqual(records.rows(ours / "radio.sqlite3"), records.rows(theirs / "radio.sqlite3"), folder)
         # The comparison means something only while the work is done and finds something.
         self.assertGreater(min(done.values()), 10, done)
+
+    def test_a_report_that_was_not_written_is_added_by_the_next_one(self) -> None:
+        """The second hour of a report cannot be written, until the station has counted once."""
+        hour, period = float(MORNING), 600
+        state = self.folder / "ocaml"
+        records.ask(state, [])
+        db = sqlite3.connect(state / "radio.sqlite3")
+        db.execute(f"""CREATE TRIGGER no_room BEFORE INSERT ON listener_hours WHEN NEW.hour_start = {MORNING}
+                       AND NOT EXISTS (SELECT 1 FROM listener_station_samples)
+                       BEGIN SELECT RAISE(ABORT, 'no room'); END""")
+        db.close()
+        body = {"receiver": RECEIVERS[0], "channel": "main", "listening": True, "hidden": False, "apple": False,
+                "source": "voice"}
+        limits: list[object] = [period, 5]
+        begun = hour - 1260.0
+        [said] = records.ask(state, [["audience", [
+            ["sample", limits, ["main"], begun],
+            ["report", body, ["main"], *limits, hour - 60.0],
+            ["report", body, ["main"], *limits, hour + 60.0],
+            ["sample", limits, ["main"], begun + period * PERIODS_BEFORE_GONE],
+            ["report", body, ["main"], *limits, hour + 560.0]]]])
+        self.assertEqual(said["ok"], [["ok", None], ["ok", True], ["refused"], ["ok", None], ["ok", True]])
+        db = sqlite3.connect(state / "radio.sqlite3")
+        self.addCleanup(db.close)
+        written = db.execute("SELECT hour_start, seconds FROM listener_hours ORDER BY hour_start").fetchall()
+        self.assertEqual(written, [(MORNING - HOUR, 60.0), (MORNING, 560.0)])
 
 
 def count(done: dict[str, int], step: Step, wanted: list[object]) -> None:

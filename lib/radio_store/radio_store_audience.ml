@@ -163,7 +163,7 @@ let add_sample db { table; columns; values } n =
     (List.map Db.number [ next.samples; next.low; next.high; next.total ] @ values)
 
 let sample file ~limits ~channels ~now t = match limits with
-  | None -> Ok { t with counts_from = None }
+  | None -> Ok nobody
   | Some limits ->
     let now = Instant.parts now in
     let gone = gone limits in

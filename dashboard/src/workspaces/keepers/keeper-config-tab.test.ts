@@ -128,7 +128,7 @@ describe('KeeperConfigTab multi-line instructions', () => {
     const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     const editor = await view.findByRole('textbox', { name: '개별 지시문' })
     expect(view.getAllByRole('textbox')).toEqual([editor])
-    expect(view.getAllByRole('region')[0]!.contains(editor)).toBe(true)
+    expect(view.container.querySelector('[data-group]')!.contains(editor)).toBe(true)
     expect([...view.container.querySelectorAll<HTMLElement>('[data-group]')].map((group) => group.dataset.group)).toEqual(['keepers_autonomy', 'runtime_providers'])
     expect(view.queryByText('keeper.instructions')).toBeNull()
     fireEvent.click(view.getByTestId('keeper-config-show-keys'))

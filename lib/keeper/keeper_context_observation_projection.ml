@@ -264,7 +264,6 @@ type view = {
   ratio : float option;
   tokens : int option;
   maximum : int option;
-  source : string option;
   view_provenance : context_provenance;
   view_estimated_ratio : float option;
   unavailable_reason : string option;
@@ -277,7 +276,6 @@ let view = function
     { ratio = None
     ; tokens = None
     ; maximum = None
-    ; source = None
     ; view_provenance = u.provenance
     ; view_estimated_ratio =
         Option.map (fun (ratio : Finite_float.t) -> (ratio :> float)) u.estimated_ratio
@@ -295,7 +293,6 @@ let view = function
          | Some _, (Some _ | None) | None, _ -> None)
     ; tokens
     ; maximum
-    ; source = Some turn_record_source
     ; view_provenance = Provenance_measured
     ; view_estimated_ratio = None
     ; unavailable_reason = None

@@ -76,7 +76,9 @@ let parse_cancel_pending = function
     let* source_incarnation = int64_of_yojson "source_incarnation" source_incarnation_json in
     let* source_incarnation = nonnegative_int64 "source_incarnation" source_incarnation in
     let* operator_operation_id = operation_id operator_operation_id in
-    let* reason = nonblank "reason" reason in
+    (* In the words that the queue keeps, so that the same request sent again is
+       compared with equal words. *)
+    let* reason = nonblank "reason" (Safe_ops.sanitize_text_utf8 reason) in
     Ok
       (Cancel_pending
          Cancellation.

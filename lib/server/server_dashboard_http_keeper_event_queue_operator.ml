@@ -97,12 +97,14 @@ let parse body =
       in
       let* operator_operation_id = operator_operation_id fields in
       let* reason = Fields.trimmed_string "reason" fields in
+        (* In the words that the queue keeps, so that the same request sent
+           again is compared with equal words. *)
         Ok
           (Cancel
              { source_ref
              ; source_incarnation
              ; operator_operation_id
-             ; reason
+             ; reason = Safe_ops.sanitize_text_utf8 reason
              })
     | "transfer" ->
       let* () =

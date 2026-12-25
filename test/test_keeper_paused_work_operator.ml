@@ -528,6 +528,29 @@ let test_registered_cancellation () =
   rejected "a compacted ID still binds the reason" (cancel ~reason:"changed" original_id row)
 ;;
 
+(* The queue keeps a control character as a space. The same request sent again
+   is the same cancellation, not a conflict with the one that is kept. *)
+let test_cancellation_quoting_a_terminal () =
+  with_source_terminal_lane (fun config keeper_name _request ->
+    let open Yojson.Safe.Util in
+    let row = pending_row config ~keeper_name in
+    let request =
+      common "cancel_accepted"
+        [ "operator_operation_id", `String "cancel-quoting-a-terminal"
+        ; "source", member "source" row
+        ; "source_incarnation", member "source_incarnation" row
+        ; "source_state", `String "pending"
+        ; "reason", `String "printed \027[31mred\027[0m text"
+        ]
+      |> Operator.request_of_yojson |> require_ok "cancellation request"
+    in
+    List.iter
+      (fun status ->
+         Alcotest.(check string) "cancellation status" status
+           (run_operator config ~keeper_name request |> member "commit_status" |> to_string))
+      [ "committed"; "already_committed" ])
+;;
+
 let admission_error_json block =
   Operator.error_to_yojson
     (Operator.Cancellation_rejected (Cancellation.Admission_busy block))
@@ -595,6 +618,8 @@ let () =
         ; Alcotest.test_case "registered Slack ACK and replay" `Quick test_registered_ack
         ; Alcotest.test_case "registered Slack cancellation and replay" `Quick
             test_registered_cancellation
+        ; Alcotest.test_case "a cancellation reason that quotes a terminal" `Quick
+            test_cancellation_quoting_a_terminal
         ] )
     ; ( "admission"
       , [ Alcotest.test_case

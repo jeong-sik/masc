@@ -897,14 +897,16 @@ remote_endpoint = "fixture"
        read whole and then again would cost more requests than the text file. *)
     let request_lines () =
       if Sys.file_exists reads_log
-      then String.split_on_char '\n' (read_file reads_log)
+      then
+        List.filter (fun line -> line <> "")
+          (String.split_on_char '\n' (read_file reads_log))
       else []
     in
     (* The lines logged after [before], which is the log as it stood. *)
     let reads_since before =
       List.filteri
         (fun index line ->
-           index >= List.length before && line <> ""
+           index >= List.length before
            && not (String.starts_with ~prefix:"other" line))
         (request_lines ())
     in

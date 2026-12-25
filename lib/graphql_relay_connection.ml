@@ -102,9 +102,8 @@ let bounds codec ~first ~last ~after ~before =
   let* upper = decode "before" before in
   Ok (lower, upper)
 
-(* A window is a prefix of [rows]. Offset and keyset cursors differ only in
-   how they locate it. Relay applies [first] before [last], but both page
-   flags use the length before either cut. *)
+(* A window is a prefix of [rows]. Relay applies [first] before [last], but
+   both page flags use the length before either cut. *)
 type 'a window = {
   rows : 'a list;
   length : int;
@@ -133,7 +132,7 @@ let page ~first ~last ~total_count ~cursor window =
     | [] -> []
     | _ :: _ when index = front -> []
     | node :: rest ->
-        let cursor = cursor index node in
+        let cursor = cursor node in
         { node; cursor } :: emit (index + 1) rest
   in
   let edges = emit skip (List.drop skip window.rows) in
@@ -196,7 +195,7 @@ let apply_keyset { codec; first; last; lower; upper } ~key_of items =
              let removed_after = List.exists (fun n -> not (precedes n)) items in
              { rows; length = List.length rows; removed_before; removed_after })
   in
-  let cursor _ node = encode_key_cursor codec (key_of node) in
+  let cursor node = encode_key_cursor codec (key_of node) in
   page ~first ~last ~total_count ~cursor window
 
 let slice_by_key ~codec ~key_of ?first ?after ?last ?before items =

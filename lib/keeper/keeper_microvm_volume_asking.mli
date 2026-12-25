@@ -34,6 +34,23 @@ val for_boot : t -> (string, string) result
     be read. An answer that is not one of the choices, a withdrawn question and
     a copy that failed are each followed by a new question. *)
 
+val choose_again :
+  run:Keeper_microvm_volume_copying.run ->
+  available_bytes:(string -> (int, string) result) ->
+  timeout_sec:float ->
+  base_path:string ->
+  keeper_name:string ->
+  created_at:string ->
+  (string, string) result
+(** Asks the operator which volume this Keeper is to use from now on, and returns
+    the question's id: {!Keeper_microvm_volume_other_choice}. The Keeper goes on
+    with the volume it has, and {!for_boot} carries the answer out the next time its
+    guest starts. The question that is open already is returned, not asked twice.
+
+    [Error] starts with [microvm_volume_nothing_to_choose] when no volume in use is
+    recorded, and is what {!waiting} says when the Keeper cannot start before
+    another answer. *)
+
 val waiting : base_path:string -> keeper_name:string -> string option
 (** Why this Keeper's guest does not start until something happens to its
     volume. Reads only what this server wrote. *)

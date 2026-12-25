@@ -14,7 +14,6 @@ open Alcotest
 
 module TO = Masc.Keeper_turn_outcome
 module Ops = Masc.Keeper_tool_surface_ops
-module Response_text = Masc.Keeper_agent_run_response_text
 
 (* [direct_reply_terminal_error] answers with a cause, not a sentence;
    these cases only assert whether there is one. *)
@@ -115,24 +114,24 @@ let test_progress_post_keeps_typed_continuation () =
   let receipt = Masc.Keeper_tool_execution.Surface_post_completed
     Masc.Keeper_surface_post.To_dashboard in
   let finish stop_reason state =
-    Masc.Keeper_agent_run.For_testing.finalize_turn_surface
-      ~response_text:"Progress posted; remaining work is retained."
+    Masc.Keeper_turn_reply.of_run
+      ~text:"Progress posted; remaining work is retained."
       ~stop_reason state in
   let posted = Masc.Keeper_tools_agent_core.Terminal_effect_completed receipt in
   List.iter (fun stop_reason ->
     match finish stop_reason posted with
-    | Ok (turn_outcome, retained_receipt) ->
+    | Ok reply ->
       check outcome "a posted progress update cannot complete a yielded operation"
-        TO.Continuation_checkpoint turn_outcome;
+        TO.Continuation_checkpoint reply.outcome;
       check bool "delivery evidence survives alongside continuation" true
-        (retained_receipt = Some receipt)
+        (reply.effect_receipt = Some receipt)
     | Error error -> fail (Agent_core.Error.to_string error))
     [ Runtime_agent.Yielded_to_durable_stimulus { turns_used = 1 ; provider_turn_ordinal = 17 }
     ];
   (match finish (Runtime_agent.Completed { provider_turn_ordinal = 17 }) posted with
-   | Ok (turn_outcome, retained_receipt) ->
-     check outcome "completed operation keeps terminal delivery" TO.Terminal_effect_settled turn_outcome;
-     check bool "terminal delivery retains receipt" true (retained_receipt = Some receipt)
+   | Ok reply ->
+     check outcome "completed operation keeps terminal delivery" TO.Terminal_effect_settled reply.outcome;
+     check bool "terminal delivery retains receipt" true (reply.effect_receipt = Some receipt)
    | Error error -> fail (Agent_core.Error.to_string error));
   let failed = Masc.Keeper_tools_agent_core.Terminal_effect_failed
     { failure_class = Tool_result.Runtime_failure
@@ -467,15 +466,15 @@ let test_receipt_wait_ends_the_turn_on_a_checkpoint () =
      fail "a wait rolled the turn over instead of ending it on a checkpoint"
    | Error error -> fail (Agent_core.Error.to_string error));
   (match
-     Masc.Keeper_agent_run.For_testing.finalize_turn_surface
-       ~response_text:""
+     Masc.Keeper_turn_reply.of_run
+       ~text:""
        ~stop_reason:
          (Runtime_agent.Yielded_to_durable_stimulus { turns_used = 1; provider_turn_ordinal = 3 })
        waiting
    with
-   | Ok (turn_outcome, retained_receipt) ->
-     check outcome "the wait ends the turn on a checkpoint" TO.Continuation_checkpoint turn_outcome;
-     check bool "the wait reaches the turn result" true (retained_receipt = Some receipt)
+   | Ok reply ->
+     check outcome "the wait ends the turn on a checkpoint" TO.Continuation_checkpoint reply.outcome;
+     check bool "the wait reaches the turn result" true (reply.effect_receipt = Some receipt)
    | Error error -> fail (Agent_core.Error.to_string error));
   let posted =
     Masc.Keeper_tools_agent_core.Terminal_effect_completed

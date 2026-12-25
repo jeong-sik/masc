@@ -34,12 +34,6 @@ val terminal_effect_failure_error
     a bundle that recorded no failure, is returned unchanged. *)
 
 module For_testing : sig
-  val finalize_turn_surface :
-    response_text:string ->
-    stop_reason:Runtime_agent.stop_reason ->
-    Keeper_tools_agent_core.terminal_effect_state ->
-    (Keeper_turn_outcome.t * Keeper_tool_execution.terminal_effect_receipt option,
-     Agent_core.Error.t) result
   val tool_boundary_state :
     repetition_execution:Keeper_repetition_scope.Execution.t option ->
     Keeper_tools_agent_core.terminal_effect_state ->

@@ -92,74 +92,31 @@ let finalize
     ~usage
     ~run_facts
     ~history_assistant_source
-    ~raw_response_text
-    ~turn_outcome
-    ~terminal_effect_receipt
+    ~(reply : Keeper_turn_reply.t)
     ~user_message
     ~(input_speaker : Keeper_input_speaker.t)
     ~capture_replay_response =
   let turn_id = Ids.Turn_ref.absolute_turn turn_ref in
   let completion_contract_result = acc.receipt_completion_contract_result in
-  let control_checkpoint =
-    Keeper_agent_run_response_text.stop_reason_suppresses_visible_response
-      result.stop_reason
-  in
-  (* Every arm named, no catch-all: a new outcome must state whether its effect
-     already reached the reader rather than defaulting to "did not". *)
-  let terminal_effect_settled =
-    match turn_outcome with
-    | Keeper_turn_outcome.Terminal_effect_settled -> true
-    | Keeper_turn_outcome.Visible_reply
-    | Keeper_turn_outcome.Continuation_checkpoint
-    | Keeper_turn_outcome.Input_restart
-    | Keeper_turn_outcome.Awaiting_gate_approval
-    | Keeper_turn_outcome.Handed_to_next_turn
-    | Keeper_turn_outcome.No_visible_reply -> false
-  in
-  (* Who started the turn is not among the reasons: a turn nobody asked for
-     keeps its conclusion in replay too. Dropping it made a Keeper say again
-     what it had said ten turns before. *)
-  let suppression_reasons =
-    Keeper_replay_checkpoint.wire_capture_response_suppression_reasons
-      ~control_checkpoint
-      ~terminal_effect_settled
-  in
-  let suppress_visible_response = suppression_reasons <> [] in
-  let raw_response_text_present =
-    String.trim raw_response_text <> ""
-  in
-  Keeper_replay_checkpoint.emit_wire_capture_response_suppressed_metrics
-    ~keeper_name:meta.name
-    suppression_reasons;
-  (* The replay decision is [suppress_visible_response], computed above and
-     passed in; the finalized record no longer answers it by emptying the
-     string, so the operator surface keeps what the keeper said. *)
-  let { Keeper_agent_run_response_text.response_text; withheld_from_replay = _ } =
-    Keeper_agent_run_response_text.finalize
-      ~stop_reason:result.stop_reason
-      ~raw_response_text
-      ~suppress_response_text:suppress_visible_response
-      ()
-  in
+  let response_text = reply.text in
+  let suppress_visible_response = Keeper_turn_reply.withheld reply in
+  Keeper_turn_reply.count_withheld ~keeper_name:meta.name reply;
   let open Result.Syntax in
-  Keeper_run_facts.answer_finalized run_facts ~has_text:raw_response_text_present;
+  Keeper_run_facts.answer_finalized run_facts ~has_text:(response_text <> "");
   (* The assistant's line is this turn's record of what it said; the durable
      consumer reads it back by [turn_ref], so nothing here keeps it. *)
-  let (_ : unit option) =
-    Keeper_replay_checkpoint.consume_replay_response
-      ~suppress_visible_response
-      ~response_text
-      ~consume:(fun ~response_text ->
-        Keeper_context_runtime.persist_message
-          ~keeper_name:meta.name
-          ~turn_ref
-          ~source:history_assistant_source
-          session
-          (Agent_core.Types.make_message
-             ~role:Agent_core.Types.Assistant
-             [ Agent_core.Types.Text response_text ]);
-        capture_replay_response ~response_text)
-  in
+  Option.iter
+    (fun words ->
+       Keeper_context_runtime.persist_message
+         ~keeper_name:meta.name
+         ~turn_ref
+         ~source:history_assistant_source
+         session
+         (Agent_core.Types.make_message
+            ~role:Agent_core.Types.Assistant
+            [ Agent_core.Types.Text words ]);
+       capture_replay_response ~response_text:words)
+    (Keeper_turn_reply.replayed reply);
   let closing = Keeper_turn_checkpoint.closing_of_stop_reason result.stop_reason in
   let save_agent_core_checkpoint result_checkpoint =
     let checkpoint =
@@ -411,8 +368,8 @@ let finalize
       ();
     Ok
       { response_text
-      ; turn_outcome
-      ; terminal_effect_receipt
+      ; turn_outcome = reply.outcome
+      ; terminal_effect_receipt = reply.effect_receipt
       ; model_used = model
       ; runtime_id = runtime_id_string
       ; max_context

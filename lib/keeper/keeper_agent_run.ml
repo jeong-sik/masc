@@ -98,37 +98,6 @@ let tool_boundary_state ~repetition_execution state =
     | None -> Ok Runtime_agent.Continue
 ;;
 
-let finalize_turn_surface ~response_text ~stop_reason terminal_effect_state =
-  match terminal_effect_state with
-  | Keeper_tools_agent_core.Terminal_effect_failed
-      { failure_class; effect_disposition; detail } ->
-    (* A post may have acted before failing. Yield never turns that failure
-       into success or permits a fallback to replay the effect. *)
-    Error
-      (Keeper_internal_error.core_error_of_masc_internal_error
-         (Keeper_internal_error.Terminal_effect_failed
-            { failure_class; effect_disposition; detail }))
-  | Keeper_tools_agent_core.Terminal_effect_completed receipt ->
-    let outcome =
-      match Keeper_turn_outcome.of_result_surface ~response_text stop_reason with
-      | Keeper_turn_outcome.Continuation_checkpoint ->
-        (* Posting progress proves delivery, not completion of the operation
-           whose settled conversation must still be retained for resumption. *)
-        Keeper_turn_outcome.Continuation_checkpoint
-      | Keeper_turn_outcome.Visible_reply | Keeper_turn_outcome.No_visible_reply
-      | Keeper_turn_outcome.Input_restart
-      | Keeper_turn_outcome.Terminal_effect_settled
-      | Keeper_turn_outcome.Awaiting_gate_approval
-      | Keeper_turn_outcome.Handed_to_next_turn ->
-        Keeper_turn_outcome.Terminal_effect_settled
-    in
-    Ok (outcome, Some receipt)
-  | Keeper_tools_agent_core.Terminal_effect_open
-  | Keeper_tools_agent_core.Deferred_tool_result
-  | Keeper_tools_agent_core.External_effect_deferred ->
-    Ok (Keeper_turn_outcome.of_result_surface ~response_text stop_reason, None)
-;;
-
 (* The request that wrote the reply a turn shows. A run that did not complete
    has none to name. *)
 let request_of_reply ~lane_attempt (result : run_result) : Requests.visible_reply option =
@@ -140,7 +109,6 @@ let request_of_reply ~lane_attempt (result : run_result) : Requests.visible_repl
 ;;
 
 module For_testing = struct
-  let finalize_turn_surface = finalize_turn_surface
   let tool_boundary_state = tool_boundary_state
   let official_client_tool_boundary = official_client_tool_boundary
   let registry_progress_on_event = Turn_helpers.registry_progress_on_event
@@ -1125,65 +1093,56 @@ let run_turn
                        Keeper_contract_classifier.classify_actionable_signal
                          (Keeper_contract_classifier.of_keeper_world_observation obs))
                      world_observation;
-                     (let response_text =
-                        Keeper_turn_response_contract.normalize_response_text_for_finalization
-                          ~run_result:result
-                          ~text
-                      in
-                        let terminal_effect_state = s.terminal_effect_state () in
-                        let turn_outcome =
-                          finalize_turn_surface ~response_text
-                            ~stop_reason:result.stop_reason terminal_effect_state
-                        in
-                        let final_agent_core_turn_ordinal =
-                          Runtime_agent.final_provider_turn_ordinal result.stop_reason
-                        in
-                        (match turn_outcome with
-                         | Error e -> Error e
-                         | Ok (turn_outcome, terminal_effect_receipt) ->
-                           Keeper_agent_run_finalize_response.finalize
-                             ~config ~meta ~turn_ref
-                             ~session ~append_manifest
-                             ~model:manifest_model_label
-                             ~acc
-                             ~result
-                             ~last_persisted_checkpoint:(Keeper_turn_checkpoint.last_persisted checkpoints)
-                             ~save_closing_checkpoint:(Keeper_turn_checkpoint.save_closing checkpoints)
-                             ~history_as_saved:(Keeper_turn_checkpoint.history_as_saved checkpoints)
-                             ~final_agent_core_turn_ordinal
-                             ~checkpoint_persistence_error
-                             ~turn_log
-                             ~post_turn_t0
-                             ~runtime_id_string:selected_runtime_id
-                             ~max_context:selected_max_context
-                             ~checkpoint_owner
-                             ~official_client_settlement:selected_run.official_client_settlement
-                             ~history_messages
-                             ~prompt_metrics ~ctx_composition ~usage
-                             ~run_facts
-                             ~history_assistant_source
-                             ~raw_response_text:response_text
-                             ~turn_outcome
-                             ~terminal_effect_receipt
-                             ~user_message
-                             ~input_speaker
-                             ~capture_replay_response:
-                               (fun ~response_text ->
-                                 (* Phase O observability: capture the exact
-                                    assistant text persisted for next-turn replay,
-                                    after response finalization has applied
-                                    suppression and internal-markup stripping. The
-                                    capture is best-effort and gated by
-                                    [wire_capture] enabled. *)
-                                 Keeper_wire_capture.capture_response
-                                   ~base_path:config.base_path
-                                   ~keeper_name:meta.name
-                                   ~turn_id:manifest_keeper_turn_id
-                                   ~agent_core_turn:result.turns
-                                   ~trace_id:meta.runtime.trace_id
-                                   ~response_text
-                                   ())
-                             )))
+                 let final_agent_core_turn_ordinal =
+                   Runtime_agent.final_provider_turn_ordinal result.stop_reason
+                 in
+                 (match
+                    Keeper_turn_reply.of_run ~text ~stop_reason:result.stop_reason
+                      (s.terminal_effect_state ())
+                  with
+                  | Error e -> Error e
+                  | Ok reply ->
+                    Keeper_agent_run_finalize_response.finalize
+                      ~config ~meta ~turn_ref
+                      ~session ~append_manifest
+                      ~model:manifest_model_label
+                      ~acc
+                      ~result
+                      ~last_persisted_checkpoint:(Keeper_turn_checkpoint.last_persisted checkpoints)
+                      ~save_closing_checkpoint:(Keeper_turn_checkpoint.save_closing checkpoints)
+                      ~history_as_saved:(Keeper_turn_checkpoint.history_as_saved checkpoints)
+                      ~final_agent_core_turn_ordinal
+                      ~checkpoint_persistence_error
+                      ~turn_log
+                      ~post_turn_t0
+                      ~runtime_id_string:selected_runtime_id
+                      ~max_context:selected_max_context
+                      ~checkpoint_owner
+                      ~official_client_settlement:selected_run.official_client_settlement
+                      ~history_messages
+                      ~prompt_metrics ~ctx_composition ~usage
+                      ~run_facts
+                      ~history_assistant_source
+                      ~reply
+                      ~user_message
+                      ~input_speaker
+                      ~capture_replay_response:
+                        (fun ~response_text ->
+                          (* Phase O observability: capture the exact
+                             assistant text persisted for next-turn replay,
+                             after response finalization has applied
+                             suppression and internal-markup stripping. The
+                             capture is best-effort and gated by
+                             [wire_capture] enabled. *)
+                          Keeper_wire_capture.capture_response
+                            ~base_path:config.base_path
+                            ~keeper_name:meta.name
+                            ~turn_id:manifest_keeper_turn_id
+                            ~agent_core_turn:result.turns
+                            ~trace_id:meta.runtime.trace_id
+                            ~response_text
+                            ())
+                      ))
                in
        (* An official-client turn that fails never reaches [finalize], yet its
           input is already a fragment and its tools may already have acted.

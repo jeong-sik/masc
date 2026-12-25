@@ -3,7 +3,6 @@
 open Alcotest
 
 module Task = Masc.Keeper_tool_task_runtime
-module Response_text = Masc.Keeper_agent_run_response_text
 module U = Yojson.Safe.Util
 (* Tool_result lives in the leaf [masc_tool_types] lib (wrapped false), so
    it is referenced bare — not under [Masc.] — matching existing tests. *)
@@ -1090,29 +1089,6 @@ let test_tasks_list_revision_covers_projected_contents () =
                U.(first |> member "revision" |> to_string)
                U.(second |> member "revision" |> to_string))))
 
-let test_response_finalization_keeps_visible_reply_only () =
-  let finalized =
-    Response_text.finalize
-      ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 })
-      ~raw_response_text:"Completed with typed tool evidence."
-      ()
-  in
-  check string
-    "visible assistant reply is preserved"
-    "Completed with typed tool evidence."
-    finalized.response_text;
-  let suppressed =
-    Response_text.finalize
-      ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 })
-      ~raw_response_text:"Internal completion text"
-      ~suppress_response_text:true
-      ()
-  in
-  check string "suppression preserves the observed response"
-    "Internal completion text" suppressed.response_text;
-  check bool "suppression belongs to the replay decision" true suppressed.withheld_from_replay
-;;
-
 (* A rejected [keeper_task_done] carries producer-owned typed outcome data.
    Consumers may decode this typed payload at an explicit schema boundary;
    model-facing output text is not an authority for reconstructing it. *)
@@ -1966,8 +1942,6 @@ let () =
             test_tasks_list_completed_census_omits_receipts
         ; test_case "targeted task queries preserve pagination and failures" `Quick
             test_tasks_list_targeted_queries
-        ; test_case "response finalization keeps visible reply only" `Quick
-            test_response_finalization_keeps_visible_reply_only
         ; test_case "rejected done (missing task_id) emits typed Error (D1)"
             `Quick test_done_missing_task_id_emits_typed_error
         ; test_case "rejected done (missing evidence_refs) emits typed Error (D1)"

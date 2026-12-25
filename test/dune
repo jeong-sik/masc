@@ -3572,7 +3572,7 @@
  (modules test_file_version_cache)
  (libraries alcotest masc.masc_core unix))
 
-(include stanzas/test_keeper_wire_capture_suppression.inc)
+(include stanzas/test_keeper_turn_reply.inc)
 
 (include stanzas/test_keeper_meta_current_schema.inc)
 

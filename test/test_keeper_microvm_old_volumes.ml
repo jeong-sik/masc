@@ -42,6 +42,8 @@ let standing = function
 
 let obstacle = function
   | Old.In_use_here -> "in use here"
+  | Old.Keeper_may_start_on_it -> "its Keeper may start on it"
+  | Old.Build_volume_beside _ -> "build volume beside"
   | Old.Containers names -> "containers " ^ String.concat "," names
   | Old.Held_by workspaces ->
     "held by "
@@ -66,15 +68,16 @@ let row { Old.volume; kind = k; obstacles; _ } =
 ;;
 
 let marker ?(departed = []) paths = Ok { Choice.paths; departed }
+let not_asked () = Ok false
 let not_read _ = Alcotest.fail "the marker was read when it must not be"
 
-let check ?(record = Ok None) ?(users = fun _ -> Ok []) ?(claims = not_read)
+let check ?(record = Ok None) ?(keeper_here = not_asked) ?(users = fun _ -> Ok []) ?(claims = not_read)
       ?(other = fun _ -> Old.Not_answered) ~here ~listed label expected =
   Alcotest.(check (list string))
     label expected
     (List.map row
        (ok
-          (Old.list ~base_path:here ~keeper_name ~record ~listed ~users ~claims
+          (Old.list ~base_path:here ~keeper_name ~record ~listed ~keeper_here ~users ~claims
              ~standing_of_other:other)))
 ;;
 
@@ -105,7 +108,29 @@ let test_the_older_name () =
     check ~here ~listed ~users:(fun _ -> Ok [ "guest" ])
       "nothing is mounted beside a container that may write" (both "containers guest");
     check ~here ~listed ~users:(fun _ -> Error "no listing") "containers that cannot be read"
-      (both "unreadable no listing"))
+      (both "unreadable no listing");
+    let everyone_left _ = marker ~departed:[ here; other ] [ here; other ] in
+    check ~here ~listed ~claims:everyone_left ~other:(fun _ -> Old.Uses_it)
+      "one that said it left uses it again" (both "held by other uses it");
+    check ~here ~listed ~claims:everyone_left ~other:(fun _ -> Old.Folder_missing)
+      "one that left and is not there" (both ""))
+;;
+
+(* It starts on the volume without a word, so nothing else would hold it. *)
+let test_a_keeper_that_did_not_start_yet () =
+  with_folders (fun ~here ~other ~gone:_ ->
+    let listed = [ older_work ] in
+    let row text = [ "older work " ^ older_work ^ ": " ^ text ] in
+    let claims _ = marker ~departed:[ other ] [ other ] in
+    check ~here ~listed ~claims ~keeper_here:(fun () -> Ok true) "this workspace has the Keeper"
+      (row "its Keeper may start on it");
+    check ~here ~listed ~claims ~keeper_here:(fun () -> Error "no roster")
+      "whether it has the Keeper is not known" (row "unreadable no roster");
+    check ~here ~listed ~claims ~keeper_here:(fun () -> Ok false) "it has none" (row "");
+    note ~here (own ~base_path:here);
+    check ~here ~listed ~claims ~record:(load ~here)
+      ~keeper_here:(fun () -> Alcotest.fail "the record says which volume it starts on")
+      "the Keeper started on another one" (row ""))
 ;;
 
 let test_the_older_name_and_the_record () =
@@ -167,7 +192,11 @@ let test_a_moved_folder () =
     note ~here:there (own ~base_path:there);
     let listed = [ old; own ~base_path:there ] in
     let row text = [ "superseded " ^ old ^ ": " ^ text ] in
-    check ~here:there ~listed ~record:(load ~here:there) "nothing is at the old path" (row "");
+    check ~here:there ~listed ~record:(load ~here:there)
+      "nothing is at the old path, as when its disk is not attached"
+      (row "held by here folder missing");
+    update ~here:there (Record.origin_gone ~volume:old);
+    check ~here:there ~listed ~record:(load ~here:there) "the operator says it is gone" (row "");
     Unix.mkdir root_here 0o700;
     check ~here:there ~listed ~record:(load ~here:there) "a new folder is at the old path"
       (row "another workspace at here");
@@ -186,7 +215,7 @@ let test_a_moved_folder () =
     Alcotest.(check bool) "an old path that cannot be looked at holds the volume" true
       (match
          Old.list ~base_path:there ~keeper_name ~record:(load ~here:there) ~listed
-           ~users:(fun _ -> Ok []) ~claims:not_read
+           ~keeper_here:not_asked ~users:(fun _ -> Ok []) ~claims:not_read
            ~standing_of_other:(fun _ -> Old.Not_answered)
        with
        | Ok [ { Old.obstacles = [ Old.Unreadable _ ]; _ } ] -> true
@@ -197,6 +226,20 @@ let test_a_moved_folder () =
          ~legacy_work:older_work ~legacy_present:false);
     check ~here:there ~listed:[ old ] ~record:(load ~here:there)
       "the old path stays known after the Keeper was removed" (row ""));
+  with_folders (fun ~here:root_here ~other:_ ~gone:_ ->
+    let there = Filename.concat (Filename.dirname root_here) "there" in
+    let half = copy ~base_path:root_here in
+    update ~here:root_here (fun record ->
+      Some (Record.partial_copy_left ~base_path:root_here ~copy:half record));
+    Unix.rename root_here there;
+    Masc.Keeper_fs.clear_dir_cache ();
+    let check label text =
+      check ~here:there ~listed:[ half ] ~record:(load ~here:there) label
+        [ "partial copy " ^ half ^ ": " ^ text ]
+    in
+    check "half a copy, and nothing at the old path" "held by here folder missing";
+    Unix.mkdir root_here 0o700;
+    check "a workspace there may have made a copy of that name" "another workspace at here");
   with_folders (fun ~here ~other ~gone:_ ->
     let old = copy ~base_path:other in
     note ~here:other old;
@@ -211,6 +254,8 @@ let () =
       , [ Alcotest.test_case "the older name" `Quick test_the_older_name
         ; Alcotest.test_case "the older name and the record" `Quick
             test_the_older_name_and_the_record
+        ; Alcotest.test_case "a Keeper that did not start yet" `Quick
+            test_a_keeper_that_did_not_start_yet
         ; Alcotest.test_case "leftovers" `Quick test_leftovers
         ; Alcotest.test_case "a moved folder" `Quick test_a_moved_folder
         ] )

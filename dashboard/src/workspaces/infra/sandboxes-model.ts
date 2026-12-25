@@ -126,7 +126,8 @@ export interface VolumeGcCounts {
   readonly reclaimFailed: number | null
 }
 
-/** The volumes Keepers of this workspace left and may be deleted by the operator. */
+/** The volumes Keepers of this workspace left. Another workspace may still use
+ *  one, so `masc_sandbox_old_volumes` says which can be deleted. */
 export type LeftVolumes =
   | {
       readonly kind: 'counted'

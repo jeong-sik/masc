@@ -10,7 +10,9 @@ type cleanup =
   | Still_running
   | Finished of Sandboxes_graphql_t.keeper_cleanup_result
 
-type left_volumes = { count : int; size_bytes : int; size_unknown : int }
+type left_volumes =
+  | Counted of { count : int; size_bytes : int; size_unknown : int; records_not_read : int }
+  | Not_read of string
 
 type row =
   | Heading of section
@@ -165,10 +167,17 @@ let left_volumes (snap : Wire_infra.sandboxes_snapshot) =
     | Some (`Int value) -> Some value
     | Some _ | None -> None
   in
-  match int "count", int "size_bytes", int "size_unknown" with
-  | Some count, Some size_bytes, Some size_unknown when count > 0 ->
-    Some { count; size_bytes; size_unknown }
-  | (Some _ | None), (Some _ | None), (Some _ | None) -> None
+  match Option.bind read (member "error") with
+  | Some (`String reason) -> Some (Not_read reason)
+  | Some _ | None ->
+    let ( let* ) = Option.bind in
+    let* count = int "count" in
+    let* size_bytes = int "size_bytes" in
+    let* size_unknown = int "size_unknown" in
+    let* records_not_read = int "records_not_read" in
+    if count = 0 && records_not_read = 0
+    then None
+    else Some (Counted { count; size_bytes; size_unknown; records_not_read })
 
 (* Storage is always attached by the server. Keep fleet observation
    problems independent of whether any disk or GC details are present. *)

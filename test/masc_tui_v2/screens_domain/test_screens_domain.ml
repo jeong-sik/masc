@@ -3321,6 +3321,24 @@ let test_sandbox_d5_progressive_disclosure () =
   Alcotest.(check bool) "a cleanup that has not run is not one that found nothing" true
     (cleanup_rows ~snapshot:before_the_first_pass "delta"
      = Sandbox_inspection.[ Not_run_yet ]);
+  (* What was not read is said, and is not the same as no old volumes. *)
+  let left_volumes fields =
+    { empty_snap with volume_gc_report = Some (`Assoc [ "left_volumes", `Assoc fields ]) }
+    |> Sandbox_inspection.left_volumes
+    |> Option.map (Infra_sandboxes_view.left_volumes_notice ~lang:Say.Lang_en)
+  in
+  let counted count size_bytes size_unknown records_not_read =
+    left_volumes
+      [ "count", `Int count; "size_bytes", `Int size_bytes; "size_unknown", `Int size_unknown;
+        "records_not_read", `Int records_not_read ]
+  in
+  Alcotest.(check (list (option (pair string bool)))) "old volumes, and what was not read"
+    [ None;
+      Some ("Old volumes not used here 3 · 2.0 GiB · size unknown 1", false);
+      Some ("Old volumes not used here 0 · Keepers whose record was not read 1", true);
+      Some ("Old volumes not read · no answer", true) ]
+    [ counted 0 0 0 0; counted 3 (2 * 1024 * 1024 * 1024) 1 0; counted 0 0 0 1;
+      left_volumes [ "error", `String "no answer" ] ];
   let catalog_unavail_snap : Wire_infra.sandboxes_snapshot =
     {
       empty_snap with

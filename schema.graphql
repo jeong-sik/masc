@@ -6491,7 +6491,6 @@ type PullRequest {
   author: String
   keeper: String
   title: String
-  headOid: String
   headReview: PullHeadReview!
 }
 
@@ -6742,7 +6741,6 @@ type Repository implements Node {
   autoSync: Boolean!
   syncInterval: Int!
   updatedAt: Float!
-  aliases: [String!]!
 }
 
 type RepositoryPulls {
@@ -6754,7 +6752,6 @@ type RepositoryPulls {
 
 type RepositoryPullsEntry {
   repositoryId: String!
-  url: String!
   slug: String
   pulls: RepositoryPullsState!
 }

@@ -30,4 +30,4 @@ description = "Exact full file content; overwrites the existing file. Preserve r
 name = "endpoint"
 type = "string"
 min_length = 1
-description = "Name of a registered SSH endpoint to write on for this one call: the file is written in this Keeper's folder there, and files do not follow between endpoints. Omit to write in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."
+description = "Name of a registered SSH endpoint to write on for this one call: the file is written in this Keeper's folder there, or in /tmp there with approval, and files do not follow between endpoints. Omit to write in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."

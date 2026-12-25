@@ -315,8 +315,8 @@ let test_the_parent_of_a_declared_root_is_outside_it () =
   let lookup ~path ~cwd =
     lookup_label (Keeper_sandbox_remote_lane.declared_lookup_of_endpoint endpoint ~path ~cwd)
   in
-  Alcotest.(check string) "the parent is refused and the root is named"
-    "outside /masc-shared/team" (lookup ~path:"/masc-shared" ~cwd:None);
+  Alcotest.(check string) "the parent is refused and the roots are named"
+    "outside /tmp,/masc-shared/team" (lookup ~path:"/masc-shared" ~cwd:None);
   Alcotest.(check string) "a file under the root is the endpoint's own"
     "declared /masc-shared/team/notes.md"
     (lookup ~path:"/masc-shared/team/notes.md" ~cwd:None);
@@ -325,6 +325,34 @@ let test_the_parent_of_a_declared_root_is_outside_it () =
     (lookup ~path:"notes.md" ~cwd:(Some "/masc-shared/team"));
   Alcotest.(check string) "a relative path alone names the keeper's tree"
     "not an endpoint spelling" (lookup ~path:"notes.md" ~cwd:None)
+;;
+
+(* A command on an endpoint keeps files in /tmp, and no operator declares it.
+   The file tools take the same files by the same name. *)
+let test_tmp_is_open_without_a_declaration () =
+  let endpoint = shared_endpoint ~allowed_paths:[] in
+  let lookup ?(endpoint = endpoint) ?cwd path =
+    lookup_label (Keeper_sandbox_remote_lane.declared_lookup_of_endpoint endpoint ~path ~cwd)
+  in
+  Alcotest.(check string) "a file in /tmp is the endpoint's own"
+    "declared /tmp/pr_body.md" (lookup "/tmp/pr_body.md");
+  Alcotest.(check string) "a relative path under cwd /tmp joins it"
+    "declared /tmp/pr_body.md" (lookup ~cwd:"/tmp" "pr_body.md");
+  List.iter
+    (fun path -> Alcotest.(check string) path "outside /tmp" (lookup path))
+    [ "/tmp/../etc/passwd"; "/tmpfile"; "/var/tmp/pr_body.md" ];
+  Alcotest.(check string) "an operator who declares it too sees it named once"
+    "outside /tmp"
+    (lookup ~endpoint:(shared_endpoint ~allowed_paths:[ "/tmp" ]) "/etc/passwd");
+  List.iter
+    (fun remote_root ->
+       Alcotest.(check string)
+         ("it is closed where the keepers' folders lie in it: " ^ remote_root)
+         "outside "
+         (lookup
+            ~endpoint:{ endpoint with Exec_ssh_endpoint.remote_root }
+            "/tmp/masc/another-keeper/notes.md"))
+    [ "/tmp/masc"; "/tmp"; "/tmp/"; "//tmp/masc"; "/a/../tmp/masc" ]
 ;;
 
 let tree_outside_refusal =
@@ -407,6 +435,8 @@ let () =
     ; ( "declared_roots"
       , [ Alcotest.test_case "a declared root's parent is outside it" `Quick
             test_the_parent_of_a_declared_root_is_outside_it
+        ; Alcotest.test_case "/tmp is open without a declaration" `Quick
+            test_tmp_is_open_without_a_declaration
         ; Alcotest.test_case "a refusal names the declared roots" `Quick
             test_a_refusal_names_the_declared_roots
         ; Alcotest.test_case "no declared roots, refusal unchanged" `Quick

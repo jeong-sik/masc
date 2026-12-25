@@ -1,9 +1,9 @@
 (** Which directory a keeper can be handed a file in.
 
-    A keeper reads paths relative to its own sandbox root and refuses anything
-    outside it: measured on a live workspace, [/tmp] comes back as
-    [path_outside_sandbox] and a workspace-relative path is simply not found,
-    while a file placed in the root and named bare is read.
+    A keeper reads paths relative to its own sandbox root and never this
+    host's other files: measured on a live workspace, a file in this host's
+    [/tmp] does not reach it and a workspace-relative path is simply not
+    found, while a file placed in the root and named bare is read.
 
     The root is not one place: a Docker keeper's has a [docker] directory in
     the middle of it. Anything writing a file for a keeper to read has to ask

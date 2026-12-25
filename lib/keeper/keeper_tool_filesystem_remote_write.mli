@@ -6,7 +6,7 @@
 
     A name in the keeper's own tree is an internal write and takes no Gate
     decision. A path the tree refuses may be under one of the endpoint's
-    declared roots ([allowed_paths], #38593); the caller says through
+    declared roots (/tmp and [allowed_paths], #38593); the caller says through
     {!declared_root_writes} whether such a path is written and, if so, which
     Gate decides it. *)
 
@@ -33,10 +33,10 @@ type declared_root_writes =
           allows it. It is asked right before the write, with the bytes that
           would be written ([content]; for a patch, the patched file), the
           endpoint path as [requested_target], and the configuration of the
-          OpenSSH endpoint the write runs on -- the same one whose
-          [allowed_paths] declared the root. [Deferred] answers with the
-          deferred receipt and writes nothing. Only an OpenSSH endpoint
-          declares roots; a guest endpoint's refused path stays refused. *)
+          OpenSSH endpoint the write runs on -- the same one whose roots
+          admitted the path. [Deferred] answers with the deferred receipt and
+          writes nothing. Only an OpenSSH endpoint has such roots; a guest
+          endpoint's refused path stays refused. *)
   | Replay_declared_root of
       { endpoint_matches : Exec_ssh_endpoint.t -> bool
       ; patch_source_matches :
@@ -101,12 +101,19 @@ val declared_root_write_argv :
     target is neither a symbolic link nor a directory. It exits
     {!declared_root_unresolved_exit} when no root, or a directory on the way,
     can be resolved. The roots are resolved when it runs: a root that is itself
-    a link is followed. Every mode renames a new file over the target, Append
+    a link is followed, except a root below /tmp, where anyone can leave a link
+    in the folder's place. Every mode renames a new file over the target, Append
     after copying the current bytes into it, so none writes into an inode the
-    target shares through a hard link. *)
+    target shares through a hard link. The new file's name is checked before its
+    bytes are written and again right before the rename. When something else has
+    taken it, or the name Append had opened, the payload exits
+    {!declared_root_changed_exit}. The rename is the last step, so a payload that
+    fails by itself leaves the target as it was. An exit over 128 is a command of
+    it that was killed, and proves nothing. *)
 
 val declared_root_escape_exit : int
 val declared_root_unresolved_exit : int
+val declared_root_changed_exit : int
 val patch_source_changed_exit : int
 
 val read_source_argv : remote_path:string -> string list

@@ -53,7 +53,7 @@ sets truncated=true and next_offset for the follow-up call."""
 name = "endpoint"
 type = "string"
 min_length = 1
-description = "Name of a registered SSH endpoint to read from for this one call: the file is read in this Keeper's folder there, and files do not follow between endpoints. Omit to read in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."
+description = "Name of a registered SSH endpoint to read from for this one call: the file is read in this Keeper's folder or in /tmp there, and files do not follow between endpoints. Omit to read in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."
 
 [[params]]
 name = "include_source"

@@ -609,6 +609,13 @@ and the Keeper's `observation_run` asks for a box. The
 [SSH endpoint runbook](operations/ssh-endpoints-runbook.md#tools-and-environment-the-host-declares)
 has the config keys and the upgrade steps.
 
+The file tools of a `remote_ssh` Keeper take `/tmp` by the name its commands
+use, so `Read` opens a file a command left in `/tmp`. `Read` and `Grep` ask for
+no approval there, and neither does attaching or exporting a file, reading an
+image, or the judge that reads a Task's evidence. `Write` and `Edit` ask the
+Gate, because `/tmp` belongs to everyone on that machine. The file tools leave
+`/tmp` closed on an endpoint whose `remote_root` lies in it.
+
 When a microVM sets `observation_run = "guest_local"`, the observation stage
 cannot establish exclusive volume ownership and sends the request to the judge
 instead of running that box. This does not prevent writes authorized through
@@ -634,9 +641,8 @@ Three facts about it keep diagnoses honest:
   `repo_root` / `repo_subpath`, so the Gate and observability see which
   repository a call touched. A clone anywhere else in the playground still
   works, but is classified as a plain `playground_subpath`.
-- **There is no path scheme outside the playground.** Nothing provisions
-  `/home/keeper/repos/<repo>` or mounts host checkouts into the sandbox;
-  the playground is the whole writable surface.
+- **No checkout is set up outside the playground.** Nothing provisions
+  `/home/keeper/repos/<repo>` or mounts host checkouts into the sandbox.
 
 ### Share a host folder with several Keepers
 

@@ -129,6 +129,11 @@ val default_scratch_root : string
     guest's in-memory filesystem here, so the host never has to write the
     key into a config a shim one release behind would refuse as unknown. *)
 
+val effect_shared_tmp : string
+(** [/tmp]: the one folder besides the request root that an Effect box opens
+    for writing without any configuration. The shim grants it, and the host's
+    file tools may name it on an OpenSSH endpoint. *)
+
 (** {1 Request frame} *)
 
 type stdin =

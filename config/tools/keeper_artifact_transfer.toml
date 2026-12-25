@@ -33,7 +33,7 @@ description = "Optional existing subfolder of storage, such as albums/live. Omit
 name = "path"
 type = "string"
 role = "path"
-description = "File path relative to this Keeper's sandbox, such as reports/summary.md. Required for export, attach, materialize, from_host, to_host, from_storage and to_storage."
+description = "File in your sandbox, such as reports/summary.md. An action that reads the file resolves path like Read, and one that writes it like Write. Required for export, attach, materialize, from_host, to_host, from_storage and to_storage."
 [[params]]
 name = "artifact"
 type = "string"

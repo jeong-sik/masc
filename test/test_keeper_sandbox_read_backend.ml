@@ -210,18 +210,26 @@ let test_microvm_host_path_maps_to_the_work_volume () =
       mapped
   | Error e -> Alcotest.fail e
 
+(* A guest's /tmp stays closed: masc mounts the keeper's GitHub login there,
+   and a read does not hide a token the way Execute output does. *)
 let test_container_path_outside_playground_errors () =
-  let base, config, meta = setup_config "acme-sandbox" in
+  let base, config, docker = setup_config "acme-sandbox" in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  let outside = "/etc/passwd" in
-  match
-    Keeper_sandbox_read_backend.container_path_of_host ~config ~meta
-      ~host_path:outside
-  with
-  | Ok mapped ->
-      Alcotest.failf
-        "expected error for outside-playground path, got Ok %s" mapped
-  | Error _ -> ()
+  let microvm =
+    { docker with
+      Masc.Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Micro_vm }
+  in
+  List.iter
+    (fun (meta, outside) ->
+       match
+         Keeper_sandbox_read_backend.container_path_of_host ~config ~meta
+           ~host_path:outside
+       with
+       | Ok mapped ->
+         Alcotest.failf
+           "expected error for outside-playground path, got Ok %s" mapped
+       | Error _ -> ())
+    [ docker, "/etc/passwd"; docker, "/tmp/pr_body.md"; microvm, "/tmp/pr_body.md" ]
 
 (* ── Integration: read_file error paths
    (exercised without invoking docker) ──────────────────────────── *)
@@ -2014,10 +2022,10 @@ let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
        | Error error -> Alcotest.fail error
        | Ok (request, _stdin) -> request.argv)
   in
-  let check_prefix label path argv =
+  let check_prefix ?(declared_root = "/app") label path argv =
     match argv with
     | [ "sh"; "-c"; script; "sh"; root; actual_path; "4096" ] ->
-      Alcotest.(check string) (label ^ " root is the declared path") "/app" root;
+      Alcotest.(check string) (label ^ " root is the declared path") declared_root root;
       Alcotest.(check string) (label ^ " path") path actual_path;
       Alcotest.(check bool) (label ^ " the opened file is checked against the root") true
         (String_util.contains_substring script "readlink /proc/self/fd/0");
@@ -2033,7 +2041,9 @@ let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
   check_prefix "an absolute declared path" "/app/drift_monitor/windowing.py"
     (read ~path:"/app/drift_monitor/windowing.py" ());
   check_prefix "a relative path under a declared cwd" "/app/data/reference_embeddings.npy"
-    (read ~cwd:"/app" ~path:"data/reference_embeddings.npy" ())
+    (read ~cwd:"/app" ~path:"data/reference_embeddings.npy" ());
+  check_prefix ~declared_root:"/tmp" "a file a command left in /tmp" "/tmp/pr_body.md"
+    (read ~path:"/tmp/pr_body.md" ())
 
 (* Check the public Grep translation, the real remote request, and rg's
    interpretation of that request. Only its final endpoint path is replaced

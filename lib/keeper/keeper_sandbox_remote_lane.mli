@@ -62,8 +62,15 @@ val microvm_endpoint_route : Keeper_sandbox_remote.t -> Yojson.Safe.t
     workspace root. *)
 val read_authority_workspace_root : read_authority -> string
 
+val in_shared_tmp : string -> bool
+(** Whether this endpoint path is /tmp or lies in it, by its spelling. Every
+    keeper of the endpoint and every account on that machine can leave a file
+    or a link there. *)
+
 (** Where a path the keeper's tree refused stands against the endpoint's
-    declared roots ([allowed_paths]). *)
+    declared roots: its [allowed_paths], and /tmp, which every endpoint opens
+    to its commands without a declaration. /tmp is left out on an endpoint
+    whose [remote_root] lies in it. *)
 type declared_lookup =
   | Not_an_endpoint_spelling
       (** A relative [path] with no [cwd] or a relative one names the
@@ -73,7 +80,7 @@ type declared_lookup =
       (** The endpoint path, lexically normalized, to read as itself. *)
   | Outside_declared_roots of { declared_roots : string list }
       (** An absolute spelling under none of the endpoint's declared roots,
-          which are listed as declared, possibly none. *)
+          which are listed, possibly none. *)
 
 val read_authority_declared_match :
   read_authority -> string -> Exec_policy_paths.extra_root_match option
@@ -163,7 +170,7 @@ val declared_endpoint_match :
   string ->
   (Exec_policy_paths.extra_root_match option, string) result
 (** [Ok (Some m)] when an OpenSSH keeper names an absolute path that lies
-    under one of its endpoint's declared roots ([allowed_paths],
+    under one of its endpoint's declared roots ({!declared_lookup},
     {!Exec_policy_paths.extra_root_path}): [m.path] is the endpoint path,
     lexically normalized, and [m.root] the declared root that admitted it. A
     reader that opens the path on the endpoint checks the opened file

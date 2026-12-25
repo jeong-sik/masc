@@ -82,9 +82,9 @@ let stub_main () =
   let header = read_exact Unix.stdin 8 in
   let body_len = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let frame = header ^ read_exact Unix.stdin body_len in
-  let trailer ?exit ?shim_error () =
+  let trailer ?exit ?signal ?shim_error () =
     Exec_ssh_protocol.render_trailer
-      { v = Exec_ssh_protocol.newest; exit; signal = None; timed_out = false; shim_error
+      { v = Exec_ssh_protocol.newest; exit; signal; timed_out = false; shim_error
       ; observed_syscalls = [] }
   in
   match Exec_ssh_protocol.decode_request frame with
@@ -131,6 +131,20 @@ let stub_main () =
       | "source-changed" ->
         write_all Unix.stderr
           (trailer ~exit:Keeper_tool_filesystem_remote_write.patch_source_changed_exit ());
+        exit 0
+      | "replaced" ->
+        write_all Unix.stderr
+          (trailer ~exit:Keeper_tool_filesystem_remote_write.declared_root_changed_exit ());
+        exit 0
+      | "unavailable" ->
+        write_all Unix.stderr
+          (trailer ~exit:Keeper_tool_filesystem_remote_write.declared_root_unresolved_exit ());
+        exit 0
+      | "killed" ->
+        write_all Unix.stderr (trailer ~signal:9 ());
+        exit 0
+      | "rename killed" ->
+        write_all Unix.stderr (trailer ~exit:(128 + 9) ());
         exit 0
       | other -> failwith ("unknown remote write stub mode: " ^ other))
 ;;
@@ -441,7 +455,7 @@ let test_jail_and_mode_are_enforced_before_any_payload () =
 ;;
 
 (* #38593: a path the keeper's tree refuses may be under the endpoint's
-   declared roots ([allowed_paths]). *)
+   declared roots (/tmp and [allowed_paths]). *)
 let endpoint_config ~host =
   Exec_ssh_endpoint.
     { name = "build-box"
@@ -460,14 +474,14 @@ let endpoint_config ~host =
     }
 ;;
 
-(* The keeper's endpoint is an OpenSSH one declaring /app, reached through the
-   same stub as the guest fixture. *)
-let declared_fixture ~mode =
+(* The keeper's endpoint is an OpenSSH one, reached through the same stub as
+   the guest fixture. *)
+let ssh_fixture endpoint ~mode =
   let f = fixture ~mode in
   let base = f.config.Workspace.base_path in
   let endpoint =
     Keeper_sandbox_remote.of_openssh ~base_path:base ~keeper_name:"keeper-a"
-      { endpoint = endpoint_config ~host:"host-a.invalid"
+      { endpoint
       ; ssh_bin = Filename.concat base ("cli-" ^ mode)
       ; identity_file = Filename.concat base "id"
       ; known_hosts_file = Filename.concat base "known_hosts"
@@ -475,6 +489,9 @@ let declared_fixture ~mode =
   in
   { f with endpoint }
 ;;
+
+(* It declares /app. *)
+let declared_fixture ~mode = ssh_fixture (endpoint_config ~host:"host-a.invalid") ~mode
 
 let test_ssh_success_names_the_endpoint_file () =
   with_eio @@ fun () ->
@@ -561,6 +578,41 @@ let test_declared_root_write_lands_when_the_gate_allows () =
        ~endpoint_path:"/app/out.txt" ~roots:[ "/app" ])
     request.argv;
   check string "content" "done\n" stdin
+;;
+
+(* /tmp needs no declaration. Anyone on that machine can leave a link there,
+   so a payload written there may end only there, also where the operator
+   declared it. A link out of a root the operator chose may lead to any other
+   root the operator chose. *)
+let test_a_tmp_write_asks_the_gate_and_stays_in_tmp () =
+  with_eio @@ fun () ->
+  List.iter
+    (fun (allowed_paths, path, roots) ->
+      let f =
+        ssh_fixture ~mode:"ok"
+          { (endpoint_config ~host:"host-a.invalid") with
+            Exec_ssh_endpoint.allowed_paths
+          }
+      in
+      let result, asked =
+        handle_declared f ~decision:allow
+          [ "path", `String path; "mode", `String "overwrite"; "content", `String "done\n" ]
+      in
+      check bool "completed" true (completed result);
+      check asked_testable "the Gate was asked once, with the endpoint path and bytes"
+        [ ("host-a.invalid", path), ("overwrite", ("done\n", false)) ]
+        (asked_as_pairs asked);
+      let request, stdin = write_frame f in
+      check (list string) "the payload is held to these roots"
+        (Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode:Replace_whole
+           ~endpoint_path:path ~roots)
+        request.argv;
+      check string "content" "done\n" stdin)
+    [ [ "/app" ], "/tmp/pr_body.md", [ "/tmp" ]
+    ; [ "/tmp"; "/app" ], "/tmp/pr_body.md", [ "/tmp" ]
+    ; [ "/tmp"; "/app" ], "/app/out.txt", [ "/tmp"; "/app" ]
+    ; [ "/tmp/team"; "/app" ], "/tmp/team/pr_body.md", [ "/tmp/team" ]
+    ]
 ;;
 
 let test_declared_root_write_waits_when_the_gate_defers () =
@@ -804,20 +856,24 @@ let test_a_withdrawn_call_writes_nothing () =
 ;;
 
 (* Only the endpoint the write runs on can declare a root. A runtime.toml that
-   declares /app does not make a guest endpoint's refused path writable. *)
+   declares /app does not make a guest endpoint's refused path writable, and
+   the /tmp that every OpenSSH endpoint opens stays closed in a guest. *)
 let test_a_guest_endpoint_declares_no_roots () =
   with_eio @@ fun () ->
   let f = fixture ~mode:"ok" in
   save
     (Filename.concat f.config.Workspace.base_path ".masc/config/runtime.toml")
     (Exec_ssh_endpoint.to_toml (endpoint_config ~host:"host-a.invalid"));
-  let result, asked =
-    handle_declared f ~decision:allow
-      [ "path", `String "/app/out.txt"; "mode", `String "overwrite"; "content", `String "x" ]
-  in
-  check bool "refused" true (failed_as Tool_result.Policy_rejection result);
-  check int "the Gate is not asked" 0 (List.length asked);
-  check bool "nothing written" true (nothing_written f)
+  List.iter
+    (fun path ->
+       let result, asked =
+         handle_declared f ~decision:allow
+           [ "path", `String path; "mode", `String "overwrite"; "content", `String "x" ]
+       in
+       check bool (path ^ " refused") true (failed_as Tool_result.Policy_rejection result);
+       check int "the Gate is not asked" 0 (List.length asked);
+       check bool "nothing written" true (nothing_written f))
+    [ "/app/out.txt"; "/tmp/out.txt" ]
 ;;
 
 let test_declared_root_escape_is_refused_as_the_callers () =
@@ -837,6 +893,30 @@ let test_declared_root_escape_is_refused_as_the_callers () =
      from 0)
 ;;
 
+(* The rename is the payload's last step, so one that ran and failed wrote no
+   file. The failure has to say so: an approved write that ends here is not one
+   whose outcome nobody knows. When it or its rename was killed, nothing is
+   proven. *)
+let test_a_failed_payload_proves_that_nothing_was_written () =
+  with_eio @@ fun () ->
+  List.iter
+    (fun (mode, class_, effect_disposition) ->
+       let result, _ =
+         handle_declared (declared_fixture ~mode) ~decision:allow
+           [ "path", `String "/app/out.txt"; "mode", `String "overwrite"; "content", `String "x" ]
+       in
+       check bool (mode ^ " has its own class") true (failed_as class_ result);
+       check bool (mode ^ " says what is known of the file") true
+         (result.failure_effect_disposition = effect_disposition))
+    [ "escape", Tool_result.Policy_rejection, Tool_result.Proven_pre_effect
+    ; "replaced", Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect
+    ; "unavailable", Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect
+    ; "fail", Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect
+    ; "killed", Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown
+    ; "rename killed", Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown
+    ]
+;;
+
 (* The declared-root payloads, run here as the endpoint would run them,
    against real symbolic links. The process runner is the server's own: once
    an earlier case in this executable has installed a SIGCHLD handler, as a
@@ -854,14 +934,14 @@ let run_payload ?env ~stdin argv =
   | _ -> fail "the payload is not an sh command"
 ;;
 
-(* The payloads are written for the endpoint's GNU userland: [mv -T], [stat -c]
-   and [cp --remove-destination]. The BSD tools macOS ships take none of them,
-   so there the payload's write step fails whatever a case checks, and the cases
-   below that run it fail for that alone. They skip on macOS when the forms are
-   missing, and on no other host: anywhere else a missing form is a failure to
-   see, not a reason to go quiet. The forms are tried on scratch files and not
-   through the payload, so a payload that breaks on a GNU host still fails the
-   cases. *)
+(* The payloads are written for the endpoint's GNU userland: [mv -T] and
+   [stat -L -c], and for Linux's [/proc/self/fd]. macOS has no [/proc], and the
+   BSD tools it ships take none of those forms, so there the payload's write step
+   fails whatever a case checks, and the cases below that run it fail for that
+   alone. They skip on macOS when the forms are missing, and on no other host:
+   anywhere else a missing form is a failure to see, not a reason to go quiet.
+   The forms are tried on scratch files and not through the payload, so a payload
+   that breaks on a GNU host still fails the cases. *)
 let host_is_macos () =
   run_payload ~stdin:"" [ "sh"; "-c"; "[ \"$(uname -s)\" = Darwin ]" ] = Unix.WEXITED 0
 ;;
@@ -872,7 +952,7 @@ let host_takes_the_payload_forms () =
     run_payload ~stdin:""
       [ "sh"
       ; "-c"
-      ; "cd \"$1\" && : > a && : > b && stat -c %a a && cp -P -p --remove-destination a c \
+      ; "cd \"$1\" && [ -e /proc/self/fd/0 ] && : > a && : > b && stat -L -c %a a \
          && mv -f -T a b"
       ; "sh"
       ; dir
@@ -886,8 +966,8 @@ let skip_on_macos_without_the_payload_forms () =
   if host_is_macos () && not (host_takes_the_payload_forms ())
   then (
     prerr_endline
-      "skipped: this macOS host's mv, stat or cp does not take the GNU forms the \
-       declared-root payload uses";
+      "skipped: this macOS host has no /proc/self/fd, or its mv or stat does not \
+       take the GNU forms the declared-root payload uses";
     skip ())
 ;;
 
@@ -1022,7 +1102,7 @@ let test_declared_payload_does_not_write_through_a_later_link () =
       (Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode
          ~endpoint_path:(Filename.concat app path) ~roots:[ app ])
   in
-  let escaped = Unix.WEXITED Keeper_tool_filesystem_remote_write.declared_root_escape_exit in
+  let changed = Unix.WEXITED Keeper_tool_filesystem_remote_write.declared_root_changed_exit in
   let overwrite = Keeper_tool_filesystem_remote_write.Replace_whole in
   let append = Keeper_tool_filesystem_remote_write.Append_tail in
   let q = Filename.quote in
@@ -1035,7 +1115,8 @@ let test_declared_payload_does_not_write_through_a_later_link () =
   check string "the hard-linked outside file keeps its bytes" "original" (read_file shared);
   check string "the name holds the appended bytes" "original+x"
     (read_file (Filename.concat app "hard.txt"));
-  (* The target turns into a link after the check, before the append. *)
+  (* The target turns into a link after its bytes were opened. The name gets the
+     appended file, and the link is not followed. *)
   let grow = Filename.concat app "grow.txt" in
   save grow "original";
   let env =
@@ -1045,8 +1126,11 @@ let test_declared_payload_does_not_write_through_a_later_link () =
            (q grow))
   in
   check bool "append to a target that turned into a link" true
-    (payload ~env append "grow.txt" "+x" = escaped);
+    (payload ~env append "grow.txt" "+x" = Unix.WEXITED 0);
   check string "the link's target keeps its bytes" "original" (read_file victim);
+  check bool "the link is gone" true ((Unix.lstat grow).Unix.st_kind = Unix.S_REG);
+  check string "the name holds the bytes that were opened and the tail" "original+x"
+    (read_file grow);
   check bool "no temporary file is left" false
     (Array.exists
        (fun name -> String.starts_with ~prefix:".masc-write." name)
@@ -1067,7 +1151,144 @@ let test_declared_payload_does_not_write_through_a_later_link () =
   check bool "no directory appears outside the root" false
     (Sys.file_exists (Filename.concat outside "new"));
   check string "the bytes land in the directory that was checked" "d"
-    (read_file (Filename.concat moved "new/deep.txt"))
+    (read_file (Filename.concat moved "new/deep.txt"));
+  (* The new file turns into a link as soon as it is made: to a file outside
+     the root, to a name that leads nowhere yet, or to a directory that holds a
+     file of the target's name. *)
+  Unix.chmod victim 0o600;
+  let fresh = Filename.concat outside "fresh.txt" in
+  let folder = Filename.concat outside "folder" in
+  Unix.mkdir folder 0o700;
+  let namesake = Filename.concat folder "grow.txt" in
+  save namesake "original";
+  let env_with_new_file_swapped_for destination =
+    env_with_shim ~command:"mktemp"
+      ~swap:
+        (Printf.sprintf "w=$(%s \"$@\") && rm -f \"$w\" && ln -s %s \"$w\" && echo \"$w\"; exit"
+           (q (executable_on_path "mktemp")) (q destination))
+  in
+  List.iter
+    (fun (mode, target, destination) ->
+       check bool "a new file that turned into a link" true
+         (payload ~env:(env_with_new_file_swapped_for destination) mode target "x" = changed);
+       check string "the file outside keeps its bytes" "original" (read_file victim);
+       check string "so does the file of the target's name" "original" (read_file namesake);
+       check bool "no file appears outside the root" false (Sys.file_exists fresh))
+    (List.concat_map
+       (fun mode ->
+          List.concat_map
+            (fun target ->
+               List.map (fun destination -> mode, target, destination) [ victim; fresh; folder ])
+            [ "new.txt"; "grow.txt" ])
+       [ overwrite; append ]);
+  (* It turns into a link while its bytes are written, before its mode is set. *)
+  let env =
+    env_with_shim ~command:"cat"
+      ~swap:
+        (Printf.sprintf
+           "%s \"$@\"; for w in ./.masc-write.*; do rm -f \"$w\"; ln -s %s \"$w\"; done; exit 0"
+           (q (executable_on_path "cat")) (q victim))
+  in
+  List.iter
+    (fun mode ->
+       check bool "a new file swapped while it is written" true
+         (payload ~env mode "new.txt" "x" = changed);
+       check bool "what took its name does not become the target" false
+         (Sys.file_exists (Filename.concat app "new.txt"));
+       check bool "nor does it replace a file" true (payload ~env mode "grow.txt" "x" = changed);
+       check string "which keeps its bytes" "original+x" (read_file grow);
+       check string "the file outside still has its bytes" "original" (read_file victim);
+       check int "and its mode" 0o600 (Unix.stat victim).Unix.st_perm)
+    [ overwrite; append ];
+  (* The target turns into a link right before its mode is read. A link says
+     0777 of itself, which is no file's mode. *)
+  let env =
+    env_with_shim ~command:"stat"
+      ~swap:(Printf.sprintf "rm -f %s; ln -s %s %s" (q grow) (q victim) (q grow))
+  in
+  check bool "overwrite of a target that turned into a link" true
+    (payload ~env overwrite "grow.txt" "x" = Unix.WEXITED 0);
+  check string "the name holds the new bytes" "x" (read_file grow);
+  check int "with the mode of the file it led to" 0o600 (Unix.lstat grow).Unix.st_perm;
+  check string "which keeps its own bytes" "original" (read_file victim);
+  (* Another file takes the target's name after Append opened it. Its bytes are
+     not the ones that were read, so they are not replaced. *)
+  let newer = Filename.concat outside "newer.txt" in
+  save newer "newer";
+  let env =
+    env_with_shim ~command:"readlink"
+      ~swap:(Printf.sprintf "[ ! -e %s ] || mv -f %s %s" (q newer) (q newer) (q grow))
+  in
+  check bool "append to a name another file took" true
+    (payload ~env append "grow.txt" "+x" = changed);
+  check string "that file keeps its bytes" "newer" (read_file grow)
+;;
+
+(* A step that fails after the new file was made takes that file away again, so
+   a write that is tried once more does not leave one more behind each time. *)
+let test_declared_payload_that_fails_leaves_nothing_behind () =
+  skip_on_macos_without_the_payload_forms ();
+  let app = temp_dir () in
+  let target = Filename.concat app "out.txt" in
+  let check_payload what ~env ~exit ~bytes =
+    List.iter
+      (fun mode ->
+         save target "original";
+         check bool what true
+           (run_payload ~env ~stdin:"x"
+              (Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode
+                 ~endpoint_path:target ~roots:[ app ])
+            = Unix.WEXITED exit);
+         check bool "the file holds what it should" true (List.mem (read_file target) bytes);
+         check (array string) "and stands alone in its folder" [| "out.txt" |] (Sys.readdir app))
+      [ Keeper_tool_filesystem_remote_write.Replace_whole
+      ; Keeper_tool_filesystem_remote_write.Append_tail
+      ]
+  in
+  List.iter
+    (fun command ->
+       check_payload (command ^ " fails the payload")
+         ~env:(env_with_shim ~command ~swap:"exit 1") ~exit:1 ~bytes:[ "original" ])
+    [ "stat"; "cat"; "chmod"; "mv" ];
+  (* The rename is done and its command is killed before it can say so. *)
+  check_payload "a killed rename is told apart from one that failed"
+    ~env:
+      (env_with_shim ~command:"mv"
+         ~swap:
+           (Printf.sprintf "%s \"$@\"; kill -KILL $$" (Filename.quote (executable_on_path "mv"))))
+    ~exit:(128 + 9) ~bytes:[ "x"; "originalx" ]
+;;
+
+(* Anyone on the machine can put a link in the place of a folder below /tmp. A
+   root declared there is written in only while it is that folder. *)
+let test_declared_payload_does_not_follow_a_linked_root_below_tmp () =
+  skip_on_macos_without_the_payload_forms ();
+  let dir =
+    Filename.temp_dir ~temp_dir:Exec_ssh_protocol.effect_shared_tmp "masc-remote-write-" ""
+  in
+  let team = Filename.concat dir "team" in
+  let elsewhere = Filename.concat dir "elsewhere" in
+  Unix.mkdir team 0o700;
+  Unix.mkdir elsewhere 0o700;
+  let check_each_mode what expected =
+    List.iter
+      (fun mode ->
+         check bool what true
+           (run_payload ~stdin:"x"
+              (Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode
+                 ~endpoint_path:(Filename.concat team "out.txt") ~roots:[ team ])
+            = Unix.WEXITED expected))
+      [ Keeper_tool_filesystem_remote_write.Replace_whole
+      ; Keeper_tool_filesystem_remote_write.Append_tail
+      ]
+  in
+  check_each_mode "the folder itself is written in" 0;
+  Unix.rename team (Filename.concat dir "moved");
+  Unix.symlink elsewhere team;
+  check_each_mode "a link in its place is refused"
+    Keeper_tool_filesystem_remote_write.declared_root_escape_exit;
+  check bool "nothing lands where the link leads" false
+    (Sys.file_exists (Filename.concat elsewhere "out.txt"))
 ;;
 
 (* An approval is spent only on the Gate input it was given. Replay rebuilds
@@ -1433,6 +1654,8 @@ let () =
           ; test_case "SSH successes name the endpoint file" `Quick test_ssh_success_names_the_endpoint_file
           ; test_case "declared root write lands when the Gate allows" `Quick
               test_declared_root_write_lands_when_the_gate_allows
+          ; test_case "a /tmp write asks the Gate and stays in /tmp" `Quick
+              test_a_tmp_write_asks_the_gate_and_stays_in_tmp
           ; test_case "declared root write waits when the Gate defers" `Quick
               test_declared_root_write_waits_when_the_gate_defers
           ; test_case "declared root write that may not run" `Quick
@@ -1457,12 +1680,18 @@ let () =
               test_another_host_behind_the_name_is_another_gate_input
           ; test_case "a declared root escape is refused as the caller's" `Quick
               test_declared_root_escape_is_refused_as_the_callers
+          ; test_case "a failed payload proves that nothing was written" `Quick
+              test_a_failed_payload_proves_that_nothing_was_written
           ; test_case "the patch payload replaces only a source as long as the read" `Quick
               test_patch_payload_replaces_only_a_source_as_long_as_the_read
           ; test_case "the declared payload does not follow a link out of the root" `Quick
               test_declared_payload_does_not_follow_a_link_out_of_the_root
           ; test_case "the declared payload does not write through a later link" `Quick
               test_declared_payload_does_not_write_through_a_later_link
+          ; test_case "a declared payload that fails leaves nothing behind" `Quick
+              test_declared_payload_that_fails_leaves_nothing_behind
+          ; test_case "the declared payload does not follow a linked root below /tmp" `Quick
+              test_declared_payload_does_not_follow_a_linked_root_below_tmp
           ; test_case "patch without a source is a workflow rejection" `Quick
               test_patch_without_a_source_is_a_workflow_rejection
           ; test_case "endpoint failure is a runtime failure" `Quick

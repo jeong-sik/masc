@@ -11,7 +11,8 @@
     What stays the same as the host handler: the path is resolved and jailed
     in the keeper's host namespace first (the same
     [resolve_keeper_confined_write_path]), the same modes, the same patch, the
-    same evidence, the same per-path lease. A write in the keeper's own tree is
+    same evidence, the same per-path lease (a path under a declared root is
+    leased with the machine it is on). A write in the keeper's own tree is
     internal and takes no Gate decision, as on the host. A path the tree
     refuses may be under one of the endpoint's declared roots; the caller
     decides through [declared_root_writes] whether it is written and which
@@ -56,18 +57,39 @@ let append_script = "set -e; d=$(dirname \"$1\"); mkdir -p \"$d\"; cat >> \"$1\"
      drop a trailing newline from a name, and the target's directory and
      name are split by parameter expansion, which keeps it;
    - a target that is a link or a directory is refused, and [mv -T] never
-     moves into a directory that a racing link could put there.
-   A refusal exits {!declared_root_escape_exit} with its reason on stderr; no
-   declared root, or a directory on the way, that cannot be resolved exits
-   {!declared_root_unresolved_exit}. The roots are resolved when the write
-   runs, so a root that is itself a link is followed: the operator declared
-   it. *)
+     moves into a directory that a racing link could put there;
+   - the bytes and the mode go to the temporary file by the descriptor that
+     holds it ([/proc/self/fd/3]) and not by its name, and only when the kernel
+     says the descriptor is the file made here. In /tmp another keeper of the
+     account can put a link in the file's place. It is opened for reading,
+     because an open for writing would create what such a link names. The
+     kernel is asked again right before the rename, so a file that lost its
+     name while the bytes were arriving is not reported as written.
+   A refusal of the path exits {!declared_root_escape_exit}. No declared root,
+   or a directory on the way, that cannot be resolved exits
+   {!declared_root_unresolved_exit}. A file here that lost its name to
+   something else while the script ran exits {!declared_root_changed_exit}. Each
+   names its reason on stderr; any other step that fails exits as its command
+   did. The rename is the last step, so after every one of them the target keeps
+   what it held, except when a command of the script was killed: that can be the
+   rename, after it was done. The new file is taken away again, unless its name
+   is no longer its own.
+   The roots are resolved when the write runs. A root that is itself a link is
+   followed, because the operator declared it or it is that machine's own /tmp.
+   A root below /tmp is not: anyone there can put a link in the folder's place,
+   so it counts only while it is the folder of that name in /tmp. *)
 let declared_root_escape_exit = 6
 let declared_root_unresolved_exit = 7
+let declared_root_changed_exit = 8
+
+(* [sh] exits with 128 and the signal's number for a command that was killed. *)
+let killed_command_exit_base = 128
 
 let declared_root_prelude =
   let escape = string_of_int declared_root_escape_exit in
   let unresolved = string_of_int declared_root_unresolved_exit in
+  let changed = string_of_int declared_root_changed_exit in
+  let tmp = Exec_ssh_protocol.effect_shared_tmp in
   String.concat "\n"
     [ "set -e"
     ; "t=$1; shift"
@@ -75,17 +97,26 @@ let declared_root_prelude =
     ; "under_root() {"
     ; "  q=$1; shift"
     ; "  for r in \"$@\"; do"
-    ; "    phys \"$r\" || continue"
-    ; "    case \"$q/\" in \"${phys_out%/}\"/*) return 0;; esac"
+    ; "    phys \"$r\" || continue; at=${phys_out%/}"
+    ; "    case \"$r\" in " ^ tmp ^ "/*) phys " ^ tmp
+      ^ "; [ \"$at\" = \"${phys_out%/}${r#" ^ tmp ^ "}\" ] || continue;; esac"
+    ; "    case \"$q/\" in \"$at\"/*) return 0;; esac"
     ; "  done"
     ; "  return 1"
     ; "}"
     ; "refuse() { printf '%s\\n' \"$1\" >&2; exit " ^ escape ^ "; }"
     ; "unresolved() { printf '%s\\n' \"$1\" >&2; exit " ^ unresolved ^ "; }"
+    ; "changed() { printf '%s\\n' \"$1\" >&2; exit " ^ changed ^ "; }"
+    ; "drop() { code=$?; if is_here 3 \"${w#./}\"; then rm -f \"$w\"; fi; exit \"$code\"; }"
     ; "check_here() {"
     ; "  p=$(pwd -P && echo .); p=${p%??}"
     ; "  under_root \"$p\" \"$@\" || refuse resolves_outside_declared_roots"
     ; "}"
+    ; "is_here() {"
+    ; "  fd_out=$(readlink \"/proc/self/fd/$1\" && echo .); [ \"${fd_out%??}\" = \"${p%/}/$2\" ]"
+    ; "}"
+    ; "held() { is_here 3 \"${w#./}\" || changed new_file_replaced; }"
+    ; "hold() { command exec 3< \"$w\" || changed new_file_replaced; held; }"
     ; "any=0; for r in \"$@\"; do if phys \"$r\"; then any=1; fi; done"
     ; "[ \"$any\" = 1 ] || unresolved declared_root_unavailable"
     ; "d=${t%/*}; [ -n \"$d\" ] || d=/; b=${t##*/}"
@@ -106,27 +137,29 @@ let declared_root_prelude =
 ;;
 
 let declared_root_replace =
-  "w=$(mktemp ./.masc-write.XXXXXX); cat > \"$w\"; \
-   if [ -e \"./$b\" ]; then chmod \"$(stat -c %a \"./$b\")\" \"$w\"; else chmod 0644 \"$w\"; fi; \
-   mv -f -T \"$w\" \"./$b\""
+  "w=$(mktemp ./.masc-write.XXXXXX); hold; cat > /proc/self/fd/3 || drop; \
+   if [ -e \"./$b\" ]; then m=$(stat -L -c %a \"./$b\") || drop; else m=0644; fi; \
+   chmod \"$m\" /proc/self/fd/3 || drop; held; mv -f -T \"$w\" \"./$b\" || drop"
 ;;
 
 (* Append never opens the target by name for writing: [>>] would follow a
    link put at [./name] after the prelude's check, and would write into an
-   inode that a hard link shares with a file outside the roots. The current
-   bytes are copied beside it with [cp -P], which copies a link as a link and
-   is then refused, the tail is appended to the copy, and [mv -T] renames it
-   over the name, as Overwrite does. The appended file is a new inode with the
-   old mode; a writer holding the old file open keeps writing to the old
-   inode. *)
+   inode that a hard link shares with a file outside the roots. It opens the
+   target for reading and goes on only when the kernel says the descriptor is
+   the file of that name here. Those bytes and then the tail go to the
+   temporary file by its descriptor, and [mv -T] renames it over the name, as
+   Overwrite does. The appended file is a new inode with the old mode; a writer
+   holding the old file open keeps writing to the old inode. *)
 let declared_root_append_script =
   declared_root_prelude
-  ^ "\nw=$(mktemp ./.masc-write.XXXXXX); \
-     if [ -e \"./$b\" ] || [ -L \"./$b\" ]; then \
-     cp -P -p --remove-destination \"./$b\" \"$w\"; \
-     if [ -L \"$w\" ]; then rm -f \"$w\"; refuse target_is_symbolic_link; fi; \
-     else chmod 0644 \"$w\"; fi; \
-     cat >> \"$w\"; mv -f -T \"$w\" \"./$b\""
+  ^ "\nm=0644; exec 4< /dev/null; \
+     if [ -e \"./$b\" ]; then exec 4< \"./$b\"; \
+     if ! is_here 4 \"$b\"; then \
+     [ ! -L \"./$b\" ] || refuse target_is_symbolic_link; changed target_replaced; fi; \
+     m=$(stat -L -c %a /proc/self/fd/4); fi; \
+     w=$(mktemp ./.masc-write.XXXXXX); hold; \
+     { cat <&4 && cat; } > /proc/self/fd/3 || drop; \
+     chmod \"$m\" /proc/self/fd/3 || drop; held; mv -f -T \"$w\" \"./$b\" || drop"
 ;;
 
 (* A patch source that is not a regular file exits with this code, chosen
@@ -204,6 +237,35 @@ let run ~stdout_mode ~endpoint ~cwd ~argv ~stdin =
   in
   runner ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:(Some stdin)
     ~argv ~env:[||] ~cwd:(Some cwd)
+;;
+
+(* What a caller is told when the script for a declared root ran and failed.
+   The path being refused is the caller's to correct; everything else is the
+   state of that machine, and stderr names it. *)
+let declared_write_failure ~endpoint ~target ~roots ~code stderr =
+  let name = Keeper_sandbox_remote.name endpoint in
+  let reason = String.trim (Exec_policy.truncate_for_log stderr) in
+  if code = declared_root_escape_exit
+  then
+    ( Tool_result.Policy_rejection
+    , Printf.sprintf
+        "path_outside_declared_root: on endpoint %s, %s was refused (%s). The target has to be \
+         a plain file or a new name, in a folder that really is inside %s. No file was written"
+        name target reason (String.concat " or " roots) )
+  else if code = declared_root_changed_exit
+  then
+    ( Tool_result.Dependency_unavailable
+    , Printf.sprintf
+        "changed_while_writing: on endpoint %s, something else took the name of a file this \
+         write to %s was using (%s). No file was written. The path is right, and the same call \
+         can be made again"
+        name target reason )
+  else
+    ( Tool_result.Dependency_unavailable
+    , Printf.sprintf
+        "declared_root_write_failed: on endpoint %s, %s could not be written (exit %d: %s). \
+         No file was written"
+        name target code reason )
 ;;
 
 let success_payload ~target ~(meta : keeper_meta) ~named fields : Yojson.Safe.t =
@@ -426,27 +488,26 @@ let handle_content_with_endpoint
              let argv, declared_roots =
                match remote_target with
                | Keeper_tree_target _ -> write_argv ~mode:content_mode ~remote_path, None
-               | Declared_root_target { endpoint_config; _ } ->
-                 let roots = endpoint_config.Exec_ssh_endpoint.allowed_paths in
+               | Declared_root_target { admitting_root; endpoint_config; _ } ->
+                 (* A link may lead the write from one root the operator
+                    declared to another. Anyone on that machine can leave a
+                    link in /tmp, so a write approved for a root there ends in
+                    that root, also where the operator declared it. *)
+                 let roots =
+                   if Keeper_sandbox_remote_lane.in_shared_tmp admitting_root
+                   then [ admitting_root ]
+                   else endpoint_config.Exec_ssh_endpoint.allowed_paths
+                 in
                  ( declared_root_write_argv ~mode:content_mode ~endpoint_path:remote_path ~roots
                  , Some roots )
              in
-             let status, _stdout, stderr =
-               Masc_exec.Sandbox_target.status_tuple
-                 (run ~stdout_mode:Keeper_sandbox_remote.Text_capture ~endpoint
-                   ~cwd:keeper_root ~argv ~stdin:body)
+             let outcome =
+               run ~stdout_mode:Keeper_sandbox_remote.Text_capture ~endpoint
+                 ~cwd:keeper_root ~argv ~stdin:body
              in
-             match status, declared_roots with
-             | Unix.WEXITED code, Some roots when code = declared_root_escape_exit ->
-               ran_failure ~class_:Tool_result.Policy_rejection ~target
-                 (Printf.sprintf
-                    "path_outside_declared_root: on endpoint %s, %s was refused (%s); the \
-                     declared roots are %s. Nothing was written"
-                    (Keeper_sandbox_remote.name endpoint)
-                    target
-                    (String.trim (Exec_policy.truncate_for_log stderr))
-                    (String.concat ", " roots))
-             | Unix.WEXITED code, (None | Some _) when code = patch_source_changed_exit ->
+             match outcome, declared_roots with
+             | Masc_exec.Sandbox_target.Ran { status = Unix.WEXITED code; stderr; _ }, (None | Some _)
+               when code = patch_source_changed_exit ->
                ran_failure ~class_:Tool_result.Workflow_rejection
                  ~effect_disposition:Tool_result.Proven_pre_effect ~target
                  (Printf.sprintf
@@ -456,31 +517,48 @@ let handle_content_with_endpoint
                     (Keeper_sandbox_remote.name endpoint)
                     target
                     (String.trim (Exec_policy.truncate_for_log stderr)))
-             | Unix.WEXITED 0, (None | Some _) ->
-               Log.Keeper.info
-                 "WRITE_AUDIT: keeper=%s fs_edit path=%s mode=%s bytes=%d via=remote endpoint=%s"
-                 meta.name target mode_label (String.length body)
-                 (Keeper_sandbox_remote.name endpoint);
-               let execution =
-                 Keeper_tool_execution.success_data
-                   (success_payload ~target:response_target ~meta ~named
-                      ([ "mode", `String mode_label
-                       ; "bytes_written", `Int (String.length body)
-                       ]
-                      @ extra_fields))
+             | Masc_exec.Sandbox_target.Ran { status = Unix.WEXITED code; stderr; _ }, Some roots
+               when code <> 0 && code <= killed_command_exit_base ->
+               (* The script ran to its own end without the rename, which is
+                  its last step. An approved write that ends here is not one
+                  whose outcome nobody knows, and the type says so. A killed
+                  script, a killed command of it and a lost connection prove
+                  nothing. *)
+               let class_, message =
+                 declared_write_failure ~endpoint ~target ~roots ~code stderr
                in
-               let execution = with_file_target evidence execution in
-               (match evidence with
-                | Some evidence -> Keeper_tool_execution.with_file_change_evidence evidence execution
-                | None -> execution)
-             | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status),
-               (None | Some _) ->
-               ran_failure ~class_:Tool_result.Runtime_failure ~target
-                 (Printf.sprintf
-                    "remote write failed (%s) on endpoint %s: %s"
-                    (Process_exit_text.short status)
-                    (Keeper_sandbox_remote.name endpoint)
-                    (Exec_policy.truncate_for_log stderr))
+               ran_failure ~class_ ~effect_disposition:Tool_result.Proven_pre_effect ~target
+                 message
+             | ( Masc_exec.Sandbox_target.Ran
+                   { status = Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _; _ }
+               | Masc_exec.Sandbox_target.Transport_failed _ ), (None | Some _) ->
+               (match Masc_exec.Sandbox_target.status_tuple outcome with
+                | Unix.WEXITED 0, _stdout, _stderr ->
+                  Log.Keeper.info
+                    "WRITE_AUDIT: keeper=%s fs_edit path=%s mode=%s bytes=%d via=remote endpoint=%s"
+                    meta.name target mode_label (String.length body)
+                    (Keeper_sandbox_remote.name endpoint);
+                  let execution =
+                    Keeper_tool_execution.success_data
+                      (success_payload ~target:response_target ~meta ~named
+                         ([ "mode", `String mode_label
+                          ; "bytes_written", `Int (String.length body)
+                          ]
+                          @ extra_fields))
+                  in
+                  let execution = with_file_target evidence execution in
+                  (match evidence with
+                   | Some evidence ->
+                     Keeper_tool_execution.with_file_change_evidence evidence execution
+                   | None -> execution)
+                | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), _stdout, stderr
+                  ->
+                  ran_failure ~class_:Tool_result.Runtime_failure ~target
+                    (Printf.sprintf
+                       "remote write failed (%s) on endpoint %s: %s"
+                       (Process_exit_text.short status)
+                       (Keeper_sandbox_remote.name endpoint)
+                       (Exec_policy.truncate_for_log stderr)))
            in
            match remote_target with
            | Keeper_tree_target _ -> run_write ()
@@ -529,9 +607,14 @@ let handle_content_with_endpoint
                      (Keeper_tool_filesystem_guidance.text
                         Keeper_tool_filesystem_guidance.Gate_record_unavailable)))
          in
+         let resource =
+           match remote_target with
+           | Keeper_tree_target _ -> Keeper_external_resource_lease.File_path target
+           | Declared_root_target { endpoint_config = { Exec_ssh_endpoint.host; port; _ }; _ } ->
+             Keeper_external_resource_lease.Endpoint_path { host; port; path = target }
+         in
          or_withdrawn ~target
-         @@ Keeper_external_resource_lease.with_lease
-           (Keeper_external_resource_lease.File_path target)
+         @@ Keeper_external_resource_lease.with_lease resource
            (fun () ->
              match mode with
              | Overwrite ->

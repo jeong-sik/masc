@@ -2,9 +2,8 @@
 
 import { ADMIN_DECISION_LOCKED, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
-import { signal } from '@preact/signals-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -27,7 +26,6 @@ import {
 import { renderInShell } from '../../test-support/relay-shell'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { chatApprovalsOf, parseApprovalCommand } from './keeper-chat-approvals'
-import type { KeeperChatDraft } from './keeper-chat-draft'
 import type { KeeperRosterItem } from './types'
 
 const KEEPER = 'fe-leader'
@@ -89,6 +87,7 @@ describe('approvals in the Keeper chat', () => {
   let stopped: number | null
 
   beforeEach(() => {
+    bumpSessionEpoch()
     resetAuthStateForTests()
     resetObserverStateForTests()
     resetShellStateForTests()
@@ -137,8 +136,8 @@ describe('approvals in the Keeper chat', () => {
     vi.unstubAllGlobals()
   })
 
-  const open = (draft?: KeeperChatDraft) => {
-    const view = renderInShell(html`<${KeeperChatTab} keeper=${keeper} composerDraft=${draft} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+  const open = () => {
+    const view = renderInShell(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     const composer = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
     return {
       view,
@@ -247,16 +246,15 @@ describe('approvals in the Keeper chat', () => {
   })
 
   it('gives a command kept while another tab was open no card to answer', async () => {
-    const draft: KeeperChatDraft = { text: signal(''), attachments: signal([]), focusOnOpen: false }
     pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)]
-    const before = open(draft)
+    const before = open()
     await waitFor(() => expect(before.card('appr-1')!.textContent).toContain('first post'))
     before.type('/승인')
     await waitFor(() => expect(before.card('appr-1')!.dataset.target).toBe('true'))
     before.view.unmount()
     pendingGateApprovals.value = [gate('appr-2', 200)]
 
-    const { card, composer, type, send } = open(draft)
+    const { card, composer, type, send } = open()
     await waitFor(() => expect(card('appr-2')!.textContent).toContain('second post'))
     expect(composer.value).toBe('/승인')
     expect(card('appr-2')!.dataset.target).toBeUndefined()

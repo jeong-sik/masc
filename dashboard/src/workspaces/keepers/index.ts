@@ -63,7 +63,7 @@ import { keeperTurnsObservation } from './turn-elapsed'
 import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
 import { KeeperChatTab } from './keeper-chat-tab'
-import { prepareWardrobeRequest, keeperChatDraftScope, useWorkspaceChatDraft } from './keeper-chat-draft'
+import { keeperChatDraft, keeperChatDraftScope, prepareWardrobeRequest } from './keeper-chat-draft'
 import type { KeeperConfigTabProps } from './keeper-config-tab'
 import type { KeeperMemoryTabProps } from './keeper-memory-tab'
 import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
@@ -524,11 +524,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     setUnchosenName(activeKeeper.name)
   }
 
-  const draftSelection = isOperatorScope && session.kind === 'signed_in'
-    && (activeTab === 'chat' || activeTab === 'portrait-candle')
-    ? JSON.stringify([epoch, session.workspaceId, session.accountId, props.entityId ?? localSelectedName]) : null
-  const draftScope = draftSelection === null ? null : keeperChatDraftScope(activeKeeper, session, epoch)
-  const composerDraft = useWorkspaceChatDraft(listing, draftSelection, draftScope)
+  const draftScope = keeperChatDraftScope(activeKeeper, session, epoch)
 
   const rosterReadError = keeperReadError(roster)
 
@@ -565,7 +561,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const openWardrobeChatDraft = (request: string) => {
     if (!draftScope || draftScope !== keeperChatDraftScope(activeKeeper, authSession.peek(), currentSessionEpoch())) return
-    prepareWardrobeRequest(composerDraft, request)
+    prepareWardrobeRequest(keeperChatDraft(draftScope), request)
     handleSelectTab('chat')
   }
 
@@ -800,7 +796,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                 ${activeTab === 'chat' && html`
                   <${KeeperChatTab}
                     key=${draftScope ?? `chat:${epoch}:${activeKeeper.name}`}
-                    composerDraft=${composerDraft}
                     keeper=${activeKeeper}
                     turnSnapshot=${turns}
                     onInspect=${props.onInspect}

@@ -44,7 +44,7 @@ import { useAutonomousTurns } from './keeper-chat-autonomous'
 import { KeeperChatBtwBox, useBtwQuery } from './keeper-chat-btw'
 import { KeeperChatComposer } from './keeper-chat-composer'
 import { useDiscordReply } from './keeper-chat-discord-reply'
-import { keeperChatDraftScope, useKeeperChatDraft, type KeeperChatDraft } from './keeper-chat-draft'
+import { keeperChatDraft, keeperChatDraftScope } from './keeper-chat-draft'
 import { useTranscriptExpansion } from './keeper-chat-expansion'
 import { useChatHistory } from './keeper-chat-history'
 import { useChatLive, useChatRefresh } from './keeper-chat-live'
@@ -75,7 +75,6 @@ const NO_CARDS: ReadonlyMap<ChatToolBlock, ConnectorPresentation> = new Map()
 
 export interface KeeperChatTabProps {
   readonly keeper: KeeperRosterItem
-  readonly composerDraft?: KeeperChatDraft
   readonly turnSnapshot?: TurnSnapshot
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onSelectKeeper?: (name: string) => void
@@ -224,7 +223,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const messages = useChatMessages(keeperName)
   const { entries } = messages
   const draftScope = keeperChatDraftScope(keeper, session, epoch)
-  const draft = useKeeperChatDraft(draftScope, props.composerDraft)
+  const draft = useMemo(() => keeperChatDraft(draftScope), [draftScope])
   const reads = useChatRefresh()
   const queue = useChatQueue(keeperName, epoch, scope, reads.refresh)
   const cacheHits = useTurnCacheHits(keeperName, epoch, canReadChat, entries)

@@ -8,7 +8,7 @@ import * as observer from '../../core/observer'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { followKeeperToolApprovalModes, loadKeeperToolApprovalModes } from './keepers-api'
+import { followKeeperToolApprovalModes, loadKeeperToolApprovalModes } from './keeper-tool-approval-modes'
 
 vi.mock(import('../../core/relay-environment'), async (importOriginal) => ({
   ...(await importOriginal()),

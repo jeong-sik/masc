@@ -44,11 +44,8 @@ import { KeeperDebugCompanion } from './keeper-debug-companion'
 import { KeeperMemoryTab } from './keeper-memory-tab'
 import { KeeperPromptTab } from './keeper-prompt-tab'
 import { KeeperWorkSandboxTab } from './keeper-work-sandbox-tab'
-import {
-  loadKeeperRosterSource,
-  readKeeperRosterSources,
-  recoverCutReplyFromJournal,
-} from './keepers-api'
+import { recoverCutReplyFromJournal } from './chat-reply-journal'
+import { loadKeeperRosterSource, readKeeperRosterSources } from './keeper-roster-read'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
 

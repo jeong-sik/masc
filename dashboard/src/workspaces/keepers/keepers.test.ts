@@ -49,36 +49,32 @@ import { openKeeperSettings, RoutedScreen } from '../../test-support/routed-scre
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
+import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
+import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
+import { decodeHistoryRow, fetchKeeperChatHistoryPageApi } from './chat-history-api'
+import { runQueuedChatOperationNext } from './chat-queue-api'
+import { decodeChatJournalPage, reconstructJournalReply, recoverCutReplyFromJournal } from './chat-reply-journal'
+import { streamKeeperChat } from './chat-stream'
+import { createChatStreamFrameDispatcher } from './chat-stream-frames'
+import { buildChatStreamRequestBody, enqueueKeeperChat } from './chat-submit'
+import { decodeChatSurface, formatChatSurfaceLabel } from './chat-surface'
+import { sanitizeConnectorLabel } from './connector-safe-text'
+import { buildPortraitPreviewUrl } from './keeper-items-api'
+import { decodeKeeperLinkedTasks } from './keeper-linked-tasks-api'
 import {
-  buildChatStreamRequestBody,
-  buildPortraitPreviewUrl,
-  createChatStreamFrameDispatcher,
-  decodeChatJournalPage,
-  decodeChatSurface,
-  decodeHistoryRow,
-  decodeKeeperLinkedTasks,
-  decodeToolApprovalModes,
-  enqueueKeeperChat,
-  fetchKeeperChatHistoryPageApi,
   fetchKeeperChatControl,
-  fetchKeeperSandboxApi,
-  fetchKeeperProviderInputApi,
-  fetchKeeperTurnRecordsApi,
-  filterAndSortRoster,
-  formatChatSurfaceLabel,
-  formatContextDetail,
-  isKeeperPathResting,
   loadKeeperRoster,
   loadKeeperRosterSource,
   readKeeperRosterSources,
+} from './keeper-roster-read'
+import {
+  filterAndSortRoster,
+  formatContextDetail,
+  isKeeperPathResting,
   observeRosterContextPct,
-  recordedToolOutcomeTone,
-  reconstructJournalReply,
-  recoverCutReplyFromJournal,
-  runQueuedChatOperationNext,
-  sanitizeConnectorLabel,
-  streamKeeperChat,
-} from './keepers-api'
+} from './keeper-roster-view'
+import { decodeToolApprovalModes } from './keeper-tool-approval-modes'
+import { fetchKeeperProviderInputApi, fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
 import { transcribeVoiceAudio } from '../../api/voice-transcribe'
 import {
   buildContextFillSeries,
@@ -4147,7 +4143,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           ],
         })
       }
-      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
+      if (graphqlOperation(url, init) === 'KeeperLinkedTasksApiQuery') {
         return json({
           data: {
             tasks: {
@@ -4229,7 +4225,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const saves: unknown[] = []
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
+      if (graphqlOperation(url, init) === 'KeeperLinkedTasksApiQuery') {
         return json({
           data: {
             tasks: {
@@ -4299,7 +4295,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 읽기' }))
     await view.findByText('microvm')
     expect(sandboxReads).toBe(4)
-    expect(mockFetch.mock.calls.filter(([url]) => graphqlOperation(String(url)) === 'KeepersApiLinkedTasksQuery')).toHaveLength(1)
+    expect(mockFetch.mock.calls.filter(([url]) => graphqlOperation(String(url)) === 'KeeperLinkedTasksApiQuery')).toHaveLength(1)
 
     fireEvent.input(note, { target: { value: 'Save this draft' } })
     fireEvent.click(view.getByRole('button', { name: '운영자 노트 저장' }))
@@ -4325,7 +4321,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const keeper = 'hermes'
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
+      if (graphqlOperation(url, init) === 'KeeperLinkedTasksApiQuery') {
         return Response.json({
           data: {
             tasks: {
@@ -4377,12 +4373,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     view.unmount()
   })
 
-  it('filters KeepersApiLinkedTasksQuery across all TaskLifecycle variants and surfaces TasksBacklogUnavailable', async () => {
+  it('filters KeeperLinkedTasksApiQuery across all TaskLifecycle variants and surfaces TasksBacklogUnavailable', async () => {
     const keeper = 'hermes'
     let unavailable = false
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (graphqlOperation(url, init) === 'KeepersApiLinkedTasksQuery') {
+      if (graphqlOperation(url, init) === 'KeeperLinkedTasksApiQuery') {
         if (unavailable) {
           return Response.json({
             data: { tasks: { __typename: 'TasksBacklogUnavailable', detail: 'backlog store unreadable' } },
@@ -4438,7 +4434,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = new URL(String(input), 'http://localhost')
       paths.push(url.pathname)
       urls.push(url.toString())
-      if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'KeepersApiLinkedTasksQuery') {
+      if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'KeeperLinkedTasksApiQuery') {
         return Response.json({
           data: {
             tasks: {
@@ -5186,7 +5182,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (graphqlOperation(url, init) === 'KeepersApiToolApprovalModesQuery') {
+      if (graphqlOperation(url, init) === 'KeeperToolApprovalModesQuery') {
         return json({
           data: {
             keeperToolApprovalModes: {
@@ -6825,7 +6821,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     authSession.value = adminSession
 
     // Sandbox 403 surfaces clear ownership message
-    const sandboxRes = await fetchKeeperSandboxApi('other-keeper')
+    const sandboxRes = await fetchKeeperSandbox('other-keeper')
     expect(sandboxRes.ok).toBe(false)
     if (!sandboxRes.ok) {
       expect(sandboxRes.error.message).toContain('소유')
@@ -6944,7 +6940,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/api/v1/keepers/turn/interrupt')) {
         return json({ ok: true, interrupted: true })
       }
-      if (graphqlOperation(url, init) === 'KeepersApiToolApprovalModesQuery') {
+      if (graphqlOperation(url, init) === 'KeeperToolApprovalModesQuery') {
         return json({
           data: { keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null } },
         })

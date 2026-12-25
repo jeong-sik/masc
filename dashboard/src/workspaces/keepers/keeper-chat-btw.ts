@@ -8,7 +8,8 @@ import type { ChatOperations } from './chat-operations'
 import { acceptedReplyState } from './chat-stream-notices'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { ChatScope } from './keeper-chat-scope'
-import { recoverCutReplyFromJournal, streamKeeperChat } from './keepers-api'
+import { recoverCutReplyFromJournal } from './chat-reply-journal'
+import { streamKeeperChat } from './chat-stream'
 import type { BtwQueryState, KeeperRosterItem } from './types'
 
 const IDLE: BtwQueryState = { status: 'idle', prompt: '', reply: '', error: null }

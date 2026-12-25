@@ -66,7 +66,7 @@ import {
   cancelQueuedChatOperation,
   moveQueuedChatOperationToEndApi,
   runQueuedChatOperationNext,
-} from './keepers-api'
+} from './chat-queue-api'
 import { isWaitingUnavailable } from './turn-context'
 import type { ChatToolBlock, ChatTranscriptEntry, KeeperRosterItem, KeeperWaitingInventoryData } from './types'
 

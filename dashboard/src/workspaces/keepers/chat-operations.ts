@@ -9,7 +9,7 @@ import {
   chatFramePositionKey,
   compareChatFramePosition,
 } from '../../lib/keeper-chat-frame-position'
-import type { ChatStreamFrameDispatcher } from './keepers-api'
+import type { ChatStreamFrameDispatcher } from './chat-stream-frames'
 
 const MAX_SEEN_POSITIONS = 4096
 const MAX_FOLLOWED = 100

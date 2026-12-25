@@ -9,11 +9,9 @@ import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { dedupeHistoryToolRows, groupTranscriptEntries, parseChatMessageBlocks, shouldRenderChatEntry, DEFAULT_CHAT_BLOCK_PREFS } from './chat-blocks'
 import { KeeperChatTab } from './keeper-chat-tab'
-import {
-  buildChatStreamRequestBody,
-  decodeHistoryRow,
-  streamKeeperChat,
-} from './keepers-api'
+import { decodeHistoryRow } from './chat-history-api'
+import { streamKeeperChat } from './chat-stream'
+import { buildChatStreamRequestBody } from './chat-submit'
 import type { KeeperRosterItem } from './types'
 
 const PNG_BYTES = Uint8Array.from(

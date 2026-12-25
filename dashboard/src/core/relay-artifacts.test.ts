@@ -2,8 +2,8 @@ import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readInlineData } from 'relay-runtime'
 import rosterQuery, {
-  type KeepersApiRosterQuery,
-} from '../__generated__/KeepersApiRosterQuery.graphql'
+  type KeeperRosterRelayQuery,
+} from '../__generated__/KeeperRosterRelayQuery.graphql'
 import { fetchConfiguredKeeperGroups } from '../api/dashboard-shell-groups'
 import { GoalSourceUnavailableError } from '../api/dashboard-goals'
 import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
@@ -500,7 +500,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
       [{ data: null, errors: [rejected] }, 'forbidden', false],
       [{ data: null, errors: [failure, rejected] }, 'forbidden', false],
     ] as const) {
-      const result = await fetchRelayQuery<KeepersApiRosterQuery>(rosterQuery, {}, {
+      const result = await fetchRelayQuery<KeeperRosterRelayQuery>(rosterQuery, {}, {
         fetchImpl: async () => jsonResponse(payload),
       })
       expect(result).toMatchObject({ ok: false, error: { kind, retryable } })

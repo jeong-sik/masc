@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { fetchKeeperToolCallsApi, recordedToolOutcomeTone } from './keepers-api'
+import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
+import { fetchKeeperToolCallsApi } from './keeper-turn-evidence-api'
 
 afterEach(() => {
   vi.unstubAllGlobals()

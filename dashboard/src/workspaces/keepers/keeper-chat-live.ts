@@ -19,7 +19,8 @@ import type { ChatMessages } from './keeper-chat-messages'
 import type { ChatQueue } from './keeper-chat-queue'
 import type { ChatScope } from './keeper-chat-scope'
 import type { ChatSend } from './keeper-chat-send'
-import { fetchKeeperWaitingInventoryApi, parseKeeperLiveObserverEvent } from './keepers-api'
+import { parseKeeperLiveObserverEvent } from './keeper-observer-events'
+import { fetchKeeperWaitingInventoryApi } from './keeper-waiting-inventory-api'
 import type { KeeperOwnership, KeeperWaitingInventoryData } from './types'
 
 /** Asks for reads from anywhere in the chat. It does nothing while no Keeper is followed. */

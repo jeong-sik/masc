@@ -85,10 +85,10 @@ const READ_BODY: Readonly<Record<ReadName, () => unknown>> = {
  */
 function otherBody(operation: string): unknown {
   switch (operation) {
-    case 'KeepersApiRosterQuery':
+    case 'KeeperRosterRelayQuery':
     case 'KeeperRosterNamesQuery':
       return makeKeepersRosterGqlEnvelope({ keepers: [] })
-    case 'KeepersApiTurnsQuery':
+    case 'KeeperTurnsRelayQuery':
       return makeKeepersTurnsGqlEnvelope({ keepers: [] })
     default:
       return { data: null, errors: [{ message: `${operation} is outside the observer-notice harness` }] }

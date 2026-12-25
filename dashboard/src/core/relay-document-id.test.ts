@@ -1,6 +1,6 @@
 import { commitMutation } from 'relay-runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import rosterQuery, { type KeepersApiRosterQuery } from '../__generated__/KeepersApiRosterQuery.graphql'
+import rosterQuery, { type KeeperRosterRelayQuery } from '../__generated__/KeeperRosterRelayQuery.graphql'
 import deleteMutation, { type WebPushDeviceDeleteMutation } from '../__generated__/WebPushDeviceDeleteMutation.graphql'
 import { resetAuthStateForTests } from './auth'
 import {
@@ -47,9 +47,9 @@ describe('a tab whose server does not know its document ids', () => {
   it('reads by id, then by text, and shows the answer to the text', async () => {
     const { sent, fetchImpl } = serverOfAnotherBundle({ keepers: null })
     const variables = { fresh: null, name: 'a', offset: null }
-    const res = await fetchRelayQuery<KeepersApiRosterQuery>(rosterQuery, variables, { fetchImpl })
+    const res = await fetchRelayQuery<KeeperRosterRelayQuery>(rosterQuery, variables, { fetchImpl })
     expect(res.ok).toBe(true)
-    const rest = { variables: JSON.stringify(variables), operationName: 'KeepersApiRosterQuery' }
+    const rest = { variables: JSON.stringify(variables), operationName: 'KeeperRosterRelayQuery' }
     expect(sent).toEqual([
       { method: 'GET', document: { documentId: `masc-dashboard~${bundleHash}~${rosterQuery.params.id}`, ...rest } },
       { method: 'GET', document: { query: compactGraphqlQuery(rosterQuery.params.text ?? ''), ...rest } },
@@ -66,7 +66,7 @@ describe('a tab whose server does not know its document ids', () => {
           : json({ data: { keepers: null } }, 200)
       })
       const read = (timeoutMs: number) =>
-        fetchRelayQuery<KeepersApiRosterQuery>(rosterQuery, {}, { fetchImpl, timeoutMs })
+        fetchRelayQuery<KeeperRosterRelayQuery>(rosterQuery, {}, { fetchImpl, timeoutMs })
       const short = read(10)
       const long = read(100)
       await vi.advanceTimersByTimeAsync(12)

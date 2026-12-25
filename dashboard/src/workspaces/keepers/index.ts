@@ -39,16 +39,15 @@ import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
 import { canAccessKeeperPrivateContent, isSignedInAccountMember } from './keeper-access'
+import { keeperRowName, parseKeeperTurnPreviewEvent } from './keeper-observer-events'
+import { sameKeeperListingScope } from './keeper-roster-pages'
 import {
-  keeperRowName,
-  loadKeeperRosterSource,
-  type KeeperRosterSource,
-  type KeeperRosterRead,
   type KeeperListing,
-  sameKeeperListingScope,
-  parseKeeperTurnPreviewEvent,
+  type KeeperRosterRead,
+  type KeeperRosterSource,
+  loadKeeperRosterSource,
   readKeeperRosterSources,
-} from './keepers-api'
+} from './keeper-roster-read'
 import {
   NO_FLEET_TURN_PREVIEWS,
   retainFleetTurnPreview,

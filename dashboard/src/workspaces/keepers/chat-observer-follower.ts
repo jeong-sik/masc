@@ -13,7 +13,8 @@ import {
 import { pendingSubmission } from './chat-pending-submissions'
 import type { ChatRead } from './chat-reads'
 import type { ChatMessages } from './keeper-chat-messages'
-import { createChatStreamFrameDispatcher, type KeeperObserverChatSignal } from './keepers-api'
+import { createChatStreamFrameDispatcher } from './chat-stream-frames'
+import type { KeeperObserverChatSignal } from './keeper-observer-events'
 import type { ChatDeliveryState, ChatTranscriptEntry } from './types'
 
 type OperationEvent = Extract<KeeperObserverChatSignal, { readonly kind: 'chat_operation_event' }>

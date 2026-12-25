@@ -9,7 +9,7 @@ import { render, act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ObserverFrame } from '../../core/observer'
 import { DiscordReplyPanel } from './discord-reply-panel'
-import { decodeHistoryRow } from './keepers-api'
+import { decodeHistoryRow } from './chat-history-api'
 import { discordReplyBody, discordVoiceSource, readDiscordOperator, requestDiscordReply, type DiscordReplyTarget } from './discord-reply'
 
 const frameListeners = new Set<(frame: ObserverFrame) => void>()

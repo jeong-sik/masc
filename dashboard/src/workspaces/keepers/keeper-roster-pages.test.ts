@@ -9,7 +9,7 @@ import {
 } from '../../test-support/keepers-graphql'
 import { timelineSources } from './connector-timeline-model'
 import { loadKeeperIdentityConnections } from './keeper-identity-connections'
-import { loadKeeperRosterSource, readKeeperRosterSources } from './keepers-api'
+import { loadKeeperRosterSource, readKeeperRosterSources } from './keeper-roster-read'
 
 function page(offset: number, names: string[], patch: Record<string, unknown> = {}) {
   return {

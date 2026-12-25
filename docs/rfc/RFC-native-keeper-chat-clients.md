@@ -100,7 +100,7 @@ related: []
     - 첨부 meta: `Attachment_store.meta_to_wire_json`(`lib/attachment_store/attachment_store.ml:866`)
     - Keeper 목록 행: `lib/keeper/keeper_tool_surface_ops.ml:431`
   - `chat/stream` 요청 본문은 손으로 쓴 parser 가 읽는다(`server_routes_http_keeper_stream.ml:324`).
-- Dashboard: `dashboard/src/workspaces/keepers/keepers-api.ts`, `dashboard/src/api/schemas/keeper-chat-history.ts`(손으로 쓴 valibot).
+- Dashboard: `dashboard/src/workspaces/keepers/chat-history-api.ts`, `dashboard/src/api/schemas/keeper-chat-history.ts`(손으로 쓴 valibot).
 - TUI: `lib/masc_tui/protocol/wire_fleet.ml:2747`(요청), `:3314`(기록 쪽), `:3651`(CUSTOM), `:4030`(스트림 조각). 손으로 쓴 decoder 다.
 - `/api/v1/openapi.json`(`lib/server/server_routes_http_routes_frontend.ml:91`)에는 대화·첨부 길이 없다.
 

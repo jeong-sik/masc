@@ -38,15 +38,11 @@ import { KeeperForks } from './keeper-forks'
 import { SandboxToolUsage } from './sandbox-tool-usage'
 import { KeeperSandboxTerminal } from './keeper-sandbox-terminal'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
-import {
-  fetchKeeperLinkedTasksApi,
-  fetchKeeperOperatorNoteApi,
-  fetchKeeperSandboxApi,
-  fetchKeeperToolCallsApi,
-  fetchKeeperToolStatsApi,
-  recordedToolOutcomeTone,
-  saveKeeperOperatorNoteApi,
-} from './keepers-api'
+import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
+import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
+import { fetchKeeperLinkedTasksApi } from './keeper-linked-tasks-api'
+import { fetchKeeperOperatorNoteApi, saveKeeperOperatorNoteApi } from './keeper-operator-note-api'
+import { fetchKeeperToolCallsApi, fetchKeeperToolStatsApi } from './keeper-turn-evidence-api'
 import type { KeeperOwnership, KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
 import { ROUTE, keeperPath } from '../../routes/paths'
 import { openScreenLabel } from '../../routes/screen-name'
@@ -101,7 +97,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     canReadMember,
   )
   const sandboxRead = useKeeperRead(
-    useCallback((signal: AbortSignal) => fetchKeeperSandboxApi(keeperName, signal), [keeperName]),
+    useCallback((signal: AbortSignal) => fetchKeeperSandbox(keeperName, { signal }), [keeperName]),
     false,
     canSandbox,
   )

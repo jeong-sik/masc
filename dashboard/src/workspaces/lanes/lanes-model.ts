@@ -10,7 +10,7 @@
 
 import type { Observed } from '../../core/resource-cache'
 import { keeperGroupName } from '../../lib/keeper-group'
-import { isKeeperPathResting } from '../keepers/keepers-api'
+import { isKeeperPathResting } from '../keepers/keeper-roster-view'
 import { isWaitingUnavailable, startReasonLabel, waitingBreakdown } from '../keepers/turn-context'
 import { listedOpenWork, turnDoing, TURN_RUNNING_PHRASE, type TurnDoing } from '../keepers/turn-doing'
 import { openActivityReachLabel } from '../keepers/turn-open-work'

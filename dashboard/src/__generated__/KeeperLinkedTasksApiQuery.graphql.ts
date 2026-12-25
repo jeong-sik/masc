@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<52339e4987eef39af05910371abef120>>
- * @relayHash c66528322ec8b675aced41fbc50a89e3
+ * @generated SignedSource<<d29e5d854b66f1cc30ce27ef2cac36f5>>
+ * @relayHash 901ae1c1e2eab3a408b1bef480a9ad7d
  * @lightSyntaxTransform
  */
 
@@ -8,11 +8,11 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID a91d88308faf88b77e4ef10dee3bea7b9699e374add0286a2681ba739ed97132
+// @relayRequestID dc8740dd48af29f36f27669e39468e5ce78fa11700134c2b05ad24d7330ea510
 
 import { ConcreteRequest } from 'relay-runtime';
-export type KeepersApiLinkedTasksQuery$variables = Record<PropertyKey, never>;
-export type KeepersApiLinkedTasksQuery$data = {
+export type KeeperLinkedTasksApiQuery$variables = Record<PropertyKey, never>;
+export type KeeperLinkedTasksApiQuery$data = {
   readonly tasks: {
     readonly __typename: "TasksBacklogUnavailable";
     readonly detail: string;
@@ -63,9 +63,9 @@ export type KeepersApiLinkedTasksQuery$data = {
     readonly __typename: "%other";
   };
 };
-export type KeepersApiLinkedTasksQuery = {
-  response: KeepersApiLinkedTasksQuery$data;
-  variables: KeepersApiLinkedTasksQuery$variables;
+export type KeeperLinkedTasksApiQuery = {
+  response: KeeperLinkedTasksApiQuery$data;
+  variables: KeeperLinkedTasksApiQuery$variables;
 };
 
 const node: ConcreteRequest = (function(){
@@ -290,7 +290,7 @@ return {
     "argumentDefinitions": [],
     "kind": "Fragment",
     "metadata": null,
-    "name": "KeepersApiLinkedTasksQuery",
+    "name": "KeeperLinkedTasksApiQuery",
     "selections": (v3/*:: as any*/),
     "type": "Query",
     "abstractKey": null
@@ -299,20 +299,20 @@ return {
   "operation": {
     "argumentDefinitions": [],
     "kind": "Operation",
-    "name": "KeepersApiLinkedTasksQuery",
+    "name": "KeeperLinkedTasksApiQuery",
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "c66528322ec8b675aced41fbc50a89e3",
-    "id": "a91d88308faf88b77e4ef10dee3bea7b9699e374add0286a2681ba739ed97132",
+    "cacheID": "901ae1c1e2eab3a408b1bef480a9ad7d",
+    "id": "dc8740dd48af29f36f27669e39468e5ce78fa11700134c2b05ad24d7330ea510",
     "metadata": {},
-    "name": "KeepersApiLinkedTasksQuery",
+    "name": "KeeperLinkedTasksApiQuery",
     "operationKind": "query",
-    "text": "query KeepersApiLinkedTasksQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      backlog {\n        todo\n        claimed\n        inProgress\n        awaitingVerification\n        done\n        cancelled\n      }\n      currentTasks {\n        id\n        taskId\n        title\n        priority\n        goalId\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assigneeName\n          }\n          ... on TaskInProgress {\n            assigneeName\n          }\n          ... on TaskAwaitingVerification {\n            assigneeName\n          }\n          ... on TaskDone {\n            assigneeName\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
+    "text": "query KeeperLinkedTasksApiQuery {\n  tasks {\n    __typename\n    ... on TasksSnapshot {\n      backlog {\n        todo\n        claimed\n        inProgress\n        awaitingVerification\n        done\n        cancelled\n      }\n      currentTasks {\n        id\n        taskId\n        title\n        priority\n        goalId\n        lastTransitionAt\n        lifecycle {\n          __typename\n          ... on TaskTodo {\n            todo\n          }\n          ... on TaskClaimed {\n            assigneeName\n          }\n          ... on TaskInProgress {\n            assigneeName\n          }\n          ... on TaskAwaitingVerification {\n            assigneeName\n          }\n          ... on TaskDone {\n            assigneeName\n          }\n          ... on TaskCancelled {\n            cancelledBy\n          }\n        }\n      }\n    }\n    ... on TasksBacklogUnavailable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "4c4d1562c17c1d96402f4ea4d789cd17";
+(node as any).hash = "38c885d9275f2c2e069d84c6a2fc4aed";
 
 export default node;

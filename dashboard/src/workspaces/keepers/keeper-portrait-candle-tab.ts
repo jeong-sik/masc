@@ -28,7 +28,8 @@ import { kSigil } from '../../components/keeper-badge'
 import { ShopkeeperPortrait } from './shopkeeper-receipts'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { buildPortraitPreviewUrl, fetchKeeperCandleLedgerApi, fetchKeeperItemsApi } from './keepers-api'
+import { fetchKeeperCandleLedger } from '../../api/candle-relay'
+import { buildPortraitPreviewUrl, fetchKeeperItemsApi } from './keeper-items-api'
 import type {
   CandleLedgerEventRow,
   KeeperCandleLedgerData,
@@ -107,7 +108,7 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
     setLoading(true)
     const allowItems = canAccessMemberWorkspace(curSession)
     const [ledRes, itRes] = await Promise.all([
-      fetchKeeperCandleLedgerApi(targetKeeper, 100, ctrl.signal),
+      fetchKeeperCandleLedger(targetKeeper, 100, ctrl.signal),
       allowItems ? fetchKeeperItemsApi(targetKeeper, ctrl.signal) : Promise.resolve(null),
     ])
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) {

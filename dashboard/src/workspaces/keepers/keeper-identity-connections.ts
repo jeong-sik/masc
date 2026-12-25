@@ -36,7 +36,7 @@ import { fetchRelayQuery, fetchRelaySnapshot } from '../../core/relay-environmen
 import { observedAbsent, observedLoading, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import { readKeeperRosterSources } from './keepers-api'
+import { readKeeperRosterSources } from './keeper-roster-read'
 import { decodeFailed } from '../../core/transport'
 
 export const keeperIdentityConnectionsQuery = graphql`

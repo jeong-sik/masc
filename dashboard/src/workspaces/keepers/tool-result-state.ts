@@ -20,7 +20,7 @@ import { isWorkspaceMediaSha256 } from '../../lib/keeper-media'
 import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { prettyFormatPayload } from './chat-blocks'
 import type { Result } from '../../lib/result'
-import { fetchKeeperToolResultApi, type FetchKeeperToolResultOptions } from './keepers-api'
+import { fetchKeeperToolResultApi, type FetchKeeperToolResultOptions } from './keeper-tool-result-read'
 import type { KeeperToolResultResponse, ToolResultUnavailable } from './types'
 import { continuedPresentation, type ToolPresentationPage } from './tool-result-presentation'
 

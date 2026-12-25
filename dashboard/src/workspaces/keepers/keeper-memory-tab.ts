@@ -60,11 +60,8 @@ import { readKeeperMemoryFacts } from './keeper-memory-facts-read'
 import { readKeeperMemoryInternals } from './keeper-memory-internals-read'
 import { readKeeperMemoryJournal } from './keeper-memory-journal-read'
 import { toKeeperGraphFacts, type RichOrdinaryMemoryFact } from './keeper-memory-graph-data'
-import {
-  keeperMemoryEvidenceChanged,
-  postKeeperMemoryAct,
-  postKeeperMemoryRetractions,
-} from './keepers-api'
+import { postKeeperMemoryAct, postKeeperMemoryRetractions } from './keeper-memory-actions-api'
+import { keeperMemoryEvidenceChanged } from './keeper-observer-events'
 import type { KeeperOwnership, SourceBoundMemoryFact } from './types'
 
 const KEEPER_MERGE_VELOCITY_SERIES: readonly UPlotSeriesSpec[] = [

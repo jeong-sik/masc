@@ -115,7 +115,7 @@ Every history row — including autonomous-turn rows projected from typed turn
 records rather than the chat store — must carry a non-blank `id`. The dashboard
 does not read this route. It reads the page route below, whose rows come from
 the chat store only; its decoder (`decodeHistoryRow` in
-`dashboard/src/workspaces/keepers/keepers-api.ts`) drops any row without a
+`dashboard/src/workspaces/keepers/chat-history-api.ts`) drops any row without a
 non-blank `id` without an error surface.
 
 The transcript tail and older direct conversation are separate reads.

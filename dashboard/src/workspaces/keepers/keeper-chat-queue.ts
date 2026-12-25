@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import type { ChatRead, ChatReadRun } from './chat-reads'
 import type { ChatScope } from './keeper-chat-scope'
-import { fetchQueuedChatOperations, type moveQueuedChatOperationToEndApi } from './keepers-api'
+import { fetchQueuedChatOperations, type moveQueuedChatOperationToEndApi } from './chat-queue-api'
 import type { QueuedChatOperation } from './types'
 
 type QueueRead = {

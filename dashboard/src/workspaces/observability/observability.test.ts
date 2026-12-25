@@ -18,7 +18,7 @@ await observabilityViews.runtime.preload()
 
 // One read of each source the Pulse tab reads when it mounts: the Pulse
 // bundle, the Keeper roster of the Quotas line and the verification loop.
-const ONE_READ_OF_EACH_SOURCE = ['PulseDataShellQuery', 'KeepersApiRosterQuery', 'pulseTaskLoopQuery']
+const ONE_READ_OF_EACH_SOURCE = ['PulseDataShellQuery', 'KeeperRosterRelayQuery', 'pulseTaskLoopQuery']
 
 describe('the navigation that opens Pulse', () => {
   let operations: string[]

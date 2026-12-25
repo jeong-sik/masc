@@ -23,7 +23,7 @@ import type { DiscordReply } from './keeper-chat-discord-reply'
 import { OpenWorkRows } from './keeper-chat-live-turn'
 import type { ChatSidePanel } from './keeper-chat-side-panel'
 import { isToolGroupOpen, KeptDetails, ToolCardList, type ChatToolCards } from './keeper-chat-tool-card'
-import { formatChatSurfaceLabel } from './keepers-api'
+import { formatChatSurfaceLabel } from './chat-surface'
 import {
   formatTurnCacheHitChipLabel,
   formatTurnCacheHitTooltip,

@@ -1217,12 +1217,12 @@ describe('WorkflowsTab DOM integration', () => {
 
     // A Keeper's turn changes while the turns are still out. The read of the turns the change asks for waits for
     // the one that is out, and the list still says it reads. The pause gives the change time to be read.
-    const turnReads = graphqlReads('KeepersApiTurnsQuery')
+    const turnReads = graphqlReads('KeeperTurnsRelayQuery')
     await send('keeper_turn_changed', { keeper_name: 'idle-one' })
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100))
     })
-    expect(graphqlReads('KeepersApiTurnsQuery')).toBe(turnReads)
+    expect(graphqlReads('KeeperTurnsRelayQuery')).toBe(turnReads)
     expect(keeperCount()).toBe('실행 … / 전체 1')
     expect(q('lanes-keepers-reading')).not.toBeNull()
 
@@ -1230,7 +1230,7 @@ describe('WorkflowsTab DOM integration', () => {
       turns.open()
     })
     await waitFor(() => {
-      expect(graphqlReads('KeepersApiTurnsQuery')).toBe(turnReads + 1)
+      expect(graphqlReads('KeeperTurnsRelayQuery')).toBe(turnReads + 1)
       expect(q('lanes-keepers-quiet')).not.toBeNull()
     }, { timeout: 4000 })
     expect(q('lanes-keepers-reading')).toBeNull()
@@ -1586,9 +1586,9 @@ describe('WorkflowsTab DOM integration', () => {
     answer = (signal) => new Promise<Response>((_resolve, reject) => {
       signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
     })
-    const rosterReads = graphqlReads('KeepersApiRosterQuery')
+    const rosterReads = graphqlReads('KeeperRosterRelayQuery')
     await send('keeper_turn_changed', { keeper_name: 'k-solo' })
-    await waitFor(() => expect(graphqlReads('KeepersApiRosterQuery')).toBeGreaterThan(rosterReads))
+    await waitFor(() => expect(graphqlReads('KeeperRosterRelayQuery')).toBeGreaterThan(rosterReads))
     const patchReads = graphqlReads('PatchbayRelayQuery')
     await act(async () => {
       answerRefresh(handoff())
@@ -1623,11 +1623,11 @@ describe('WorkflowsTab DOM integration', () => {
     // the tab reads the whole page a moment later.
     markViewSnapshot()
     slow = true
-    const rosterReads = graphqlReads('KeepersApiRosterQuery')
+    const rosterReads = graphqlReads('KeeperRosterRelayQuery')
     await act(async () => {
       for (const listener of reconnects) listener()
     })
-    await waitFor(() => expect(graphqlReads('KeepersApiRosterQuery')).toBeGreaterThan(rosterReads))
+    await waitFor(() => expect(graphqlReads('KeeperRosterRelayQuery')).toBeGreaterThan(rosterReads))
     // The page's load has had time to end. One patch read runs, and it started before the tab asked.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)) })
     expect(pending).toHaveLength(1)

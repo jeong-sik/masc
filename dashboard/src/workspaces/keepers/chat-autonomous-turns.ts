@@ -11,7 +11,7 @@
 import { apiGet, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
-import { decodeHistoryRow } from './keepers-api'
+import { decodeHistoryRow } from './chat-history-api'
 import type { ChatTranscriptEntry } from './types'
 
 export function fetchKeeperAutonomousTurnsApi(

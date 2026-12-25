@@ -12,7 +12,12 @@ import {
 } from '../../test-support/keepers-graphql'
 import { keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
 import { loadPulseBundle, readPulseBundle } from '../pulse/pulse-data'
-import { fetchKeeperChatControl, loadKeeperRoster, loadKeeperRosterSource, readKeeperRosterSources } from './keepers-api'
+import {
+  fetchKeeperChatControl,
+  loadKeeperRoster,
+  loadKeeperRosterSource,
+  readKeeperRosterSources,
+} from './keeper-roster-read'
 
 const listing = makeKeepersRosterGqlEnvelope({ observer_instance_id: 'room', keepers: [{ name: 'studio', ownership: { kind: 'operator' } }] })
 const turns = makeKeepersTurnsGqlEnvelope({ observer_instance_id: 'room', keepers: [{ keeper_name: 'studio', status: 'ok', turn: null }] })

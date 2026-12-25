@@ -7,7 +7,7 @@ import { isRecord } from '../../lib/type-guards'
 import { decodeReceiptDocument, receiptLines, type ReceiptDocument } from './connector-message-data'
 import { decodeUploads, type UploadReport, type DeliveryState } from './connector-upload-report'
 import { slackText } from './connector-slack-text'
-import { sanitizeConnectorLabel, sanitizeConnectorText } from './keepers-api'
+import { sanitizeConnectorLabel, sanitizeConnectorText } from './connector-safe-text'
 
 export const providers = {
   slack: 'Slack', discord: 'Discord', telegram: 'Telegram', imessage: 'iMessage', webhook: 'Webhook',

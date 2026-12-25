@@ -54,7 +54,8 @@ import {
   withObservedTurn,
   type FleetTurnPreviews,
 } from '../keepers/fleet-turn-previews'
-import { loadKeeperRoster, parseKeeperTurnPreviewEvent, readKeeperRosterSources } from '../keepers/keepers-api'
+import { parseKeeperTurnPreviewEvent } from '../keepers/keeper-observer-events'
+import { loadKeeperRoster, readKeeperRosterSources } from '../keepers/keeper-roster-read'
 import { isWaitingUnavailable } from '../keepers/turn-context'
 import { keeperTurnsObservation } from '../keepers/turn-elapsed'
 import { readLaneAddons } from '../runtime/addon-address'

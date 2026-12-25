@@ -3,7 +3,7 @@
 import { COMMON_COPY, TURN_ACTIVITY_COPY } from '../../lib/copy'
 import { formatTurnActivityLabel, formatTurnLaneLabel } from './chat-blocks'
 import { previewForObservedTurn, type ReceivedTurnPreview } from './chat-turn-progress'
-import type { readKeeperRosterSources } from './keepers-api'
+import type { readKeeperRosterSources } from './keeper-roster-read'
 import { turnDoing, turnDoingBesideRows, type TurnDoing } from './turn-doing'
 import { hasOpenToolCall } from './turn-open-work'
 import type { KeeperActiveTurn, KeeperActiveTurnPreview, TurnOpenActivity } from './types'

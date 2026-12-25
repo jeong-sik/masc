@@ -30,7 +30,7 @@ import { connectorTemplate } from './connector-results'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { TranscriptExpansion } from './keeper-chat-expansion'
 import type { ToolResults } from './keeper-chat-tool-results'
-import type { StreamKeeperChatCallbacks } from './keepers-api'
+import type { StreamKeeperChatCallbacks } from './chat-stream-frames'
 import { mayHaveToolImages } from './tool-result-presentation'
 import type { ChatDeliveryState, ChatToolBlock, ChatTranscriptEntry, KeeperOwnership } from './types'
 

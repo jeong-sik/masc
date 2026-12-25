@@ -16,7 +16,7 @@ import {
 import { KeeperAutomaticMemoryFormation, type MemoryOpenRequest } from './keeper-reply-memory-formation'
 import { KeeperReplyWireOrder, type WireMessageTarget } from './keeper-reply-wire-order'
 import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
-import { fetchKeeperProviderInputApi, fetchKeeperReplyEvidenceApi } from './keepers-api'
+import { fetchKeeperProviderInputApi, fetchKeeperReplyEvidenceApi } from './keeper-turn-evidence-api'
 
 type EvidenceRead =
   | { readonly kind: 'loading' }

@@ -1,6 +1,6 @@
 import { fetchQuery } from 'relay-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import rosterQuery, { type KeepersApiRosterQuery } from '../__generated__/KeepersApiRosterQuery.graphql'
+import rosterQuery, { type KeeperRosterRelayQuery } from '../__generated__/KeeperRosterRelayQuery.graphql'
 import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
 import {
   fetchRelayQuery,
@@ -17,7 +17,7 @@ function heldRead(name = 'same') {
     return Response.json({ data: { keepers: null } })
   })
   const read = (timeoutMs?: number, signal?: AbortSignal) =>
-    fetchRelayQuery<KeepersApiRosterQuery>(rosterQuery, { name }, { fetchImpl, timeoutMs, signal })
+    fetchRelayQuery<KeeperRosterRelayQuery>(rosterQuery, { name }, { fetchImpl, timeoutMs, signal })
   const aborted = () => fetchImpl.mock.calls[0]?.[1]?.signal?.aborted
   return { fetchImpl, read, release, aborted }
 }
@@ -104,7 +104,7 @@ describe('callers of a shared Relay request', () => {
     const { release, fetchImpl, aborted } = heldRead()
     const rawValues: unknown[] = []
     const rawErrors: unknown[] = []
-    const sub = fetchQuery<KeepersApiRosterQuery>(
+    const sub = fetchQuery<KeeperRosterRelayQuery>(
       getRelayEnvironment(),
       rosterQuery,
       { name: 'same' },
@@ -120,7 +120,7 @@ describe('callers of a shared Relay request', () => {
       error: (error: unknown) => rawErrors.push(error),
     })
 
-    const later = fetchRelayQuery<KeepersApiRosterQuery>(
+    const later = fetchRelayQuery<KeeperRosterRelayQuery>(
       rosterQuery,
       { name: 'same' },
       { fetchImpl, timeoutMs: 100 },

@@ -4,7 +4,13 @@ import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
-import { fetchKeeperSecretsApi, mutateKeeperSecretApi, type SavedSecret, type SavedSecrets, type SecretScope } from './keepers-api'
+import {
+  fetchKeeperSecretsApi,
+  mutateKeeperSecretApi,
+  type SavedSecret,
+  type SavedSecrets,
+  type SecretScope,
+} from './keeper-secrets-api'
 
 const SCOPE_NAME: Readonly<Record<SecretScope, string>> = { keeper: '이 Keeper만', shared: '모든 Keeper' }
 

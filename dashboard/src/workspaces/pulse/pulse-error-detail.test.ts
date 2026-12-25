@@ -1,5 +1,5 @@
 import { quietPulseResponse } from '../../test-support/pulse-graphql'
-import type { KeepersApiToolApprovalModesQuery$data } from '../../__generated__/KeepersApiToolApprovalModesQuery.graphql'
+import type { KeeperToolApprovalModesQuery$data } from '../../__generated__/KeeperToolApprovalModesQuery.graphql'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import {
@@ -15,7 +15,7 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resetTimeWindowForTests } from '../../core/time-window'
 import { buildAttentionQueue } from './pulse-model'
 import { PulseWorkspace } from './index'
-import { needsRosterAttention } from '../keepers/keepers-api'
+import { needsRosterAttention } from '../keepers/keeper-roster-view'
 import { keeperRosterRows, pulseKeeperRows } from '../../test-support/keeper-rows'
 import { KeeperHeader } from '../keepers/keeper-header'
 import type { PulseKeeperRow } from './types'
@@ -188,8 +188,8 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     expect(items[0]!.runtime_lane_failures![0]!.attempt).toBe(0)
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (graphqlOperation(input, init) === 'KeepersApiToolApprovalModesQuery') {
-        const data: KeepersApiToolApprovalModesQuery$data = {
+      if (graphqlOperation(input, init) === 'KeeperToolApprovalModesQuery') {
+        const data: KeeperToolApprovalModesQuery$data = {
           keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null },
         }
         return Response.json({ data })

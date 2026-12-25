@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { useEffect, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import type { ProviderInputMessageOrigin, ProviderInputPart, ProviderInputSnapshot, ReplyProviderInputPart } from '../../api/dashboard-provider-input'
-import { fetchKeeperProviderInputPartApi, fetchKeeperReplyEvidencePartApi } from './keepers-api'
+import { fetchKeeperProviderInputPartApi, fetchKeeperReplyEvidencePartApi } from './keeper-turn-evidence-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
 
 type PartText =

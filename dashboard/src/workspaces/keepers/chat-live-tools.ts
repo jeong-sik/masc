@@ -3,7 +3,7 @@
 import { dedupeAttachments, type AttachmentRef } from '../../api/attachments'
 import { randomUuid } from '../../lib/uuid'
 import { upsertStreamToolCall } from './chat-blocks'
-import type { StreamKeeperChatCallbacks } from './keepers-api'
+import type { StreamKeeperChatCallbacks } from './chat-stream-frames'
 import type { ChatToolBlock } from './types'
 
 type Tools = readonly ChatToolBlock[]

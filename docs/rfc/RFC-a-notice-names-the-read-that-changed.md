@@ -424,7 +424,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
 | 입력 | 지금 | 바뀐 뒤 | 그 이름을 따를 읽기 |
 |---|---|---|---|
 | `Keeper Tool_approval_waits` | `keeper_composite`(K), `gate`(W) | `tool_approval_waits`(K) | ③ `KeeperToolApprovalsQuery` |
-| `Keeper Tool_approval_mode` | 같음 | `tool_approval_mode`(K) | 도구 승인 모드(`dashboard/src/workspaces/keepers/keepers-api.ts:1826`) |
+| `Keeper Tool_approval_mode` | 같음 | `tool_approval_mode`(K) | 도구 승인 모드(`dashboard/src/workspaces/keepers/keeper-tool-approval-modes.ts`) |
 | `Keeper Asks` | 같음 | `keeper_asks`(K) | `KeeperAsksOpenQuery`(`dashboard/src/api/keeper-asks-read.ts:30`) |
 | `Keeper Event_queue`, `Waiting_inventory (Event_queue \| Chat_operation)` | 같음 | `keeper_queue`(K) | 서버의 REST composite 캐시(§3.5). 대시보드는 예약 쪽·이력(`schedules`)이 따른다. 예약 쪽은 Workspace 읽기라 그 Keeper 를 읽을 수 없는 사람은 이 알림을 받지 않는다. 예약된 깨움이 큐에서 움직이면 서버가 Workspace `scheduled_automation` 도 낸다(`server_keeper_event_queue_broadcast.ml:29-41`). 그 알림이 예약 증거를 바꾸는 큐 변경을 모두 덮는지 확인한 뒤 이 줄을 뺀다(L7) |
 | `Keeper Waiting_inventory (Approval_count \| Approval_detail)` | 같음 | `gate_queue`(W) | ④ `DashboardGateQueueQuery` |
@@ -512,7 +512,7 @@ TUI:
 - provider standing: 행은 standing 을 읽지 않는다. ⑤ 는 dataset `provider_standing` 을 따르지 않는다.
   - 행의 경로 휴식은 rest 감시가 덮는다. 감시는 보여 줄 쉼이 바뀐 Keeper 마다 `keeper_row_changed` 를 낸다(`server_provider_rest_broadcast.ml:181`). standing 문서가 바뀐 때는 dataset 을 따로 낸다(`:188-190`).
   - blocker 요약의 보류 시각은 마지막 영수증의 walk 근거에 적힌 값이다(`lib/keeper/keeper_status_bridge_blocker.ml:123-130`, 글 `lib/runtime/runtime_candidate_standing.ml:110-115`). 영수증을 쓰면 행 알림이 나간다(`lib/keeper/keeper_execution_receipt.ml:568-569`).
-- candle: 원장 쓰기도 건드린 Keeper 의 `keeper_row_changed` 를 낸다(`lib/server/server_candle_broadcast.ml:5-8`). Keepers 작업 공간의 질의가 행에서 잔액을 고른다(`dashboard/src/workspaces/keepers/keepers-api.ts:464`, `:498`, `:532`). ⑤ 는 잔액을 그리지 않으므로 질의에서 뺀다. 그래도 원장 쓰기 뒤 ⑤ 의 요청은 남고 304 로 끝난다(§7).
+- candle: 원장 쓰기도 건드린 Keeper 의 `keeper_row_changed` 를 낸다(`lib/server/server_candle_broadcast.ml:5-8`). Keepers 작업 공간의 질의가 행에서 잔액을 고른다(`dashboard/src/workspaces/keepers/keeper-roster-relay.ts`). ⑤ 는 잔액을 그리지 않으므로 질의에서 뺀다. 그래도 원장 쓰기 뒤 ⑤ 의 요청은 남고 304 로 끝난다(§7).
 - REST composite 캐시: 서버는 알림을 낼 때 `keeper_composite` 이면 그 Keeper(또는 전체)의 composite 캐시를 비운다(`server_dashboard_observation_broadcast.ml:100-111`). composite 는 대기열 깊이를 담는다(`lib/keeper/keeper_composite_observer.ml:211-218`). 그래서 이 비우기는 `keeper_row` 와 `keeper_queue`(K) 둘에서 한다. `keeper_row` 하나로 줄이면 대기열 변경 뒤 캐시가 TTL(5초, `lib/server/server_dashboard_http_keeper_api.ml:14`) 동안 낡는다.
 
 TUI: `Keeper_composite` 갈래(`update_sse.ml:850-855`)의 이름만 바꾼다. 동작은 같다.

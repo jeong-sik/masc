@@ -1,7 +1,7 @@
 import { decodeAttachmentRef, type AttachmentRef } from '../../api/attachments'
 import { isRecord } from '../../lib/type-guards'
 import type { ChatChartBlock, ChatChartSeries } from '../../types/core'
-import { sanitizeConnectorLabel, sanitizeConnectorText } from './keepers-api'
+import { sanitizeConnectorLabel, sanitizeConnectorText } from './connector-safe-text'
 
 export interface ReceiptCell {
   readonly value: string

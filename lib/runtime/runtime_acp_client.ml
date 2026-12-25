@@ -827,6 +827,11 @@ let report_muse_compactions ~journal_mark ~unexplained_calls ~on_event =
   | Some _ | None -> ()
 ;;
 
+let limit_spent ~message ~resets_at =
+  Llm_provider.Retry.Signal_hard_quota
+    { message; refusal = Llm_provider.Retry.Limit_spent; retry_after = None; resets_at }
+;;
+
 (* The numbers of the plan decide, never the text of the failed prompt. A
    read that fails leaves the cause unnamed, as it was. *)
 let vibe_plan_refusal t ~session_id ~message =
@@ -855,13 +860,7 @@ let vibe_plan_refusal t ~session_id ~message =
   in
   match answer with
   | Ok (Some allowance) when Allowance.spent allowance ->
-    Some
-      (Llm_provider.Retry.Signal_hard_quota
-         { message
-         ; refusal = Llm_provider.Retry.Limit_spent
-         ; retry_after = None
-         ; resets_at = allowance.Allowance.resets_at
-         })
+    Some (limit_spent ~message ~resets_at:allowance.Allowance.resets_at)
   | Ok (Some (_ : Allowance.t)) -> None
   | Ok None ->
     Log.Runtime_agent.info
@@ -876,10 +875,24 @@ let vibe_plan_refusal t ~session_id ~message =
     None
 ;;
 
-(* Vibe answers a prompt its plan no longer covers with an error that names no
-   cause ({!Runtime_vibe_allowance}), so such an error is followed by one read
-   of the plan. The other hosts name the cause themselves. *)
-let with_cause_from_plan t ~session_id err =
+(* One read of the plan follows an error that names no cause, and one that says
+   the allowance is spent without its reset: Vibe looks the reset up for two
+   seconds, and a busy Mac needed more than four (2026-12-25). *)
+let vibe_refusal t ~session_id ~code ~message ~data =
+  match Runtime_vibe_allowance.named_cause ~code ~data with
+  | Runtime_vibe_allowance.Another_cause -> None
+  | Runtime_vibe_allowance.Not_named -> vibe_plan_refusal t ~session_id ~message
+  | Runtime_vibe_allowance.Allowance_spent { resets_at = Some _ as resets_at } ->
+    Some (limit_spent ~message ~resets_at)
+  | Runtime_vibe_allowance.Allowance_spent { resets_at = None } ->
+    (match vibe_plan_refusal t ~session_id ~message with
+     | Some _ as dated -> dated
+     | None -> Some (limit_spent ~message ~resets_at:None))
+;;
+
+(* The other hosts' errors say it in a form that {!Runtime_acp_error.rpc_error}
+   reads. *)
+let with_cause_from_vibe t ~session_id err =
   match t.Runtime_acp_connection.driver with
   | Runtime_acp_driver.Antigravity
   | Runtime_acp_driver.Kimi_code
@@ -887,11 +900,10 @@ let with_cause_from_plan t ~session_id err =
   | Runtime_acp_driver.Grok_build -> err
   | Runtime_acp_driver.Mistral_vibe ->
     (match err with
-     | Runtime_acp_error.Rpc_error ({ refusal = None; code; message; _ } as failed)
-       when Runtime_vibe_allowance.leaves_the_cause_open code ->
+     | Runtime_acp_error.Rpc_error ({ refusal = None; code; message; data; _ } as failed) ->
        Runtime_acp_error.Rpc_error
-         { failed with refusal = vibe_plan_refusal t ~session_id ~message }
-     | Runtime_acp_error.Rpc_error _
+         { failed with refusal = vibe_refusal t ~session_id ~code ~message ~data }
+     | Runtime_acp_error.Rpc_error { refusal = Some _; _ }
      | Runtime_acp_error.Invalid_config _
      | Runtime_acp_error.Login_missing
      | Runtime_acp_error.Spawn_refused _
@@ -1135,7 +1147,7 @@ let prompt
          Host_record_counted (Host_record_unreadable err))
   in
   match result, host_record with
-  | Error err, _ -> Error (with_cause_from_plan t ~session_id err)
+  | Error err, _ -> Error (with_cause_from_vibe t ~session_id err)
   | Ok _, Host_recorded_failure { code; message; status; quota_evidence } ->
     (* The answer said [end_turn]; the record says the prompt failed. *)
     let refusal =

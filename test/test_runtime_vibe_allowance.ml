@@ -1,6 +1,7 @@
 (* A Mistral Vibe prompt that the month's plan no longer covers. The host's
    error text and the form of its account are the ones Vibe 3.1.0 sent on
-   2026-12-25. *)
+   2026-12-25. The data of an error that names the allowance is written as
+   [UsageLimitError] of Vibe 3.2.9 writes it. *)
 
 open Alcotest
 
@@ -13,9 +14,10 @@ let prompt_error =
 let resets_at_text = "2027-01-01T00:00:00Z"
 let resets_at = 1_798_761_600.0
 
-(* Fails every prompt with the same text and the next code, and answers a read
-   of the account that follows. A step without an answer ends the host when the
-   account is read, so a read that should not happen fails the next prompt. *)
+(* Fails every prompt with the same text and the next code and data, and answers
+   a read of the account that follows. A step without an answer ends the host
+   when the account is read, so a read that should not happen fails the next
+   prompt. *)
 let host_script =
   {|import json, sys
 error, steps = sys.argv[1], json.loads(sys.argv[2])
@@ -29,8 +31,8 @@ for line in sys.stdin:
     if request["method"] == "initialize":
         send(request["id"], result={"protocolVersion": 1, "agentCapabilities": {}})
     elif request["method"] == "session/prompt":
-        code, answer = steps.pop(0)
-        send(request["id"], error={"code": code, "message": error})
+        code, data, answer = steps.pop(0)
+        send(request["id"], error={"code": code, "message": error, "data": data})
     elif request["method"] == "_account/read":
         assert request["params"] == {"sessionId": "s-1"}
         send(request["id"], **answer)
@@ -61,31 +63,57 @@ let rate_limited = -31001
 
 let no_answer : Yojson.Safe.t = `Null
 
-(* The code the prompt fails with, what the account answers after it, and until
-   when the prompt's error then says the plan is spent. *)
+(* The data of an error that the model call ended with. *)
+let model_call fields : Yojson.Safe.t =
+  `Assoc ([ "provider", `String "mistral"; "model", `String "mistral-large" ] @ fields)
+;;
+
+let allowance_spent = "reason", `String "usage_limit"
+
+(* The code and data the prompt fails with, what the account answers after it,
+   and until when the prompt's error then says the plan is spent. *)
 let cases =
-  [ "a spent plan", internal_error, account (budget 100.0), Some (Some resets_at)
+  [ "a spent plan", internal_error, `Null, account (budget 100.0), Some (Some resets_at)
   ; ( "a spent plan that names no reset"
     , internal_error
+    , `Null
     , account (`Assoc [ "usagePercentage", `Int 100; "resetAt", `Null; "paygEnabled", `Bool false ])
     , Some None )
   ; ( "a compaction that a spent plan refused"
     , compaction_failed
+    , `Null
     , account (budget 100.0)
     , Some (Some resets_at) )
-  ; "a failure whose number names the cause", rate_limited, no_answer, None
-  ; "a plan with room", internal_error, account (budget 99.9), None
+  ; ( "a spent plan that the host names with its reset"
+    , rate_limited
+    , model_call [ allowance_spent; "resetAt", `String "2027-01-01T00:00:00+00:00" ]
+    , no_answer
+    , Some (Some resets_at) )
+  ; ( "a spent plan that the host names without its reset"
+    , rate_limited
+    , model_call [ allowance_spent ]
+    , account (budget 100.0)
+    , Some (Some resets_at) )
+  ; ( "a limit other than the month's that the host names"
+    , rate_limited
+    , model_call [ allowance_spent ]
+    , account (budget 40.0)
+    , Some None )
+  ; "a rate limit", rate_limited, model_call [], no_answer, None
+  ; "a plan with room", internal_error, `Null, account (budget 99.9), None
   ; ( "a plan that bills what is past it"
     , internal_error
+    , `Null
     , account (budget ~pay_as_you_go:true 100.0)
     , None )
-  ; "an account that states no allowance", internal_error, account `Null, None
+  ; "an account that states no allowance", internal_error, `Null, account `Null, None
   ; ( "an allowance in another form"
     , internal_error
+    , `Null
     , account (`Assoc [ "usagePercentage", `String "100" ])
     , None )
-  ; "a refused read", internal_error, refused_read, None
-  ; "a host that ends while it is read", internal_error, no_answer, None
+  ; "a refused read", internal_error, `Null, refused_read, None
+  ; "a host that ends while it is read", internal_error, `Null, no_answer, None
   ]
 ;;
 
@@ -105,7 +133,8 @@ let spent_until ~failed_with = function
 
 let test_the_account_says_whether_the_plan_is_spent () =
   let steps =
-    `List (List.map (fun (_, code, answer, _) -> `List [ `Int code; answer ]) cases)
+    `List
+      (List.map (fun (_, code, data, answer, _) -> `List [ `Int code; data; answer ]) cases)
   in
   Eio_main.run
   @@ fun env ->
@@ -129,7 +158,7 @@ let test_the_account_says_whether_the_plan_is_spent () =
       ~finally:(fun () -> Runtime_acp_connection.close client)
       (fun () ->
         List.iter
-          (fun (label, failed_with, _, expected) ->
+          (fun (label, failed_with, _, _, expected) ->
              Runtime_acp_client.prompt
                client
                ~session_id:"s-1"

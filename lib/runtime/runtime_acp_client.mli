@@ -215,11 +215,11 @@ val prompt
     the session's last counted occupancy before this prompt. When using ACP
     usage updates to detect compaction, the first update is compared with it.
 
-    When Mistral Vibe fails a prompt with an [Rpc_error] that names no cause
-    ({!Runtime_vibe_allowance.leaves_the_cause_open}), the plan's allowance is
-    read on the same session, for at most
-    {!Runtime_vibe_allowance.read_timeout_s}. A spent plan becomes the error's
-    [refusal], with the time the plan resets. *)
+    When Mistral Vibe fails a prompt because its plan covers no more calls, the
+    [Rpc_error] carries that as its [refusal], with the time the plan resets.
+    The plan's allowance is read on the same session, for at most
+    {!Runtime_vibe_allowance.read_timeout_s}, when the error names no cause or
+    leaves the reset out ({!Runtime_vibe_allowance.named_cause}). *)
 
 (** {1 Pure helpers exposed for testing} *)
 

@@ -12,21 +12,53 @@ let account_read_method = "_account/read"
    the whole read took 5.5 seconds (2026-12-25). *)
 let read_timeout_s = 20.0
 
-(* Vibe's number for a compaction that failed ([vibe/acp/exceptions.py]). A
-   compaction calls the model, and the number does not say why that call
-   failed. *)
+let reset_at fields =
+  match List.assoc_opt "resetAt" fields with
+  | Some `Null | None -> Ok None
+  | Some (`String raw) ->
+    (match Time_codec.parse_rfc3339_whole_seconds raw with
+     | Ok at -> Ok (Some at)
+     | Error Time_codec.Invalid_rfc3339 -> Error "resetAt is not an RFC 3339 timestamp")
+  | Some _ -> Error "resetAt is not a string"
+;;
+
+type named_cause =
+  | Allowance_spent of { resets_at : float option }
+  | Not_named
+  | Another_cause
+
+(* The [reason] in the data of Vibe's [UsageLimitError]
+   ([vibe/acp/exceptions.py], from 3.2.0). Its number is also the one of a rate
+   limit, which has no reason. *)
+let spent_allowance_reason = "usage_limit"
+
+let says_the_allowance_is_spent fields =
+  match List.assoc_opt "reason" fields with
+  | Some (`String reason) -> String.equal reason spent_allowance_reason
+  | Some _ | None -> false
+;;
+
+(* Vibe's number for a compaction that failed. A compaction calls the model,
+   and the number does not say why that call failed. *)
 let compaction_failed_code = -31006
 
-let leaves_the_cause_open code =
-  match Runtime_acp_error.jsonrpc_code_of_int code with
-  | Runtime_acp_error.Jsonrpc_internal_error -> true
-  | Runtime_acp_error.Jsonrpc_other_code code -> Int.equal code compaction_failed_code
-  | Runtime_acp_error.Jsonrpc_parse_error
-  | Runtime_acp_error.Jsonrpc_invalid_request
-  | Runtime_acp_error.Jsonrpc_method_not_found
-  | Runtime_acp_error.Jsonrpc_invalid_params
-  | Runtime_acp_error.Jsonrpc_server_error _
-  | Runtime_acp_error.Jsonrpc_http_status _ -> false
+let named_cause ~code ~data =
+  match data with
+  | Some (`Assoc fields) when says_the_allowance_is_spent fields ->
+    (* A date in another form is no date: the account has it too. *)
+    Allowance_spent { resets_at = Result.value (reset_at fields) ~default:None }
+  | Some _ | None ->
+    (match Runtime_acp_error.jsonrpc_code_of_int code with
+     | Runtime_acp_error.Jsonrpc_internal_error -> Not_named
+     | Runtime_acp_error.Jsonrpc_other_code code when Int.equal code compaction_failed_code ->
+       Not_named
+     | Runtime_acp_error.Jsonrpc_other_code _
+     | Runtime_acp_error.Jsonrpc_parse_error
+     | Runtime_acp_error.Jsonrpc_invalid_request
+     | Runtime_acp_error.Jsonrpc_method_not_found
+     | Runtime_acp_error.Jsonrpc_invalid_params
+     | Runtime_acp_error.Jsonrpc_server_error _
+     | Runtime_acp_error.Jsonrpc_http_status _ -> Another_cause)
 ;;
 
 let whole_allowance_percent = 100.0
@@ -47,16 +79,7 @@ let of_budget fields =
     | Some (`Bool enabled) -> Ok enabled
     | Some _ | None -> Error "budget.paygEnabled is not a boolean"
   in
-  let* resets_at =
-    match List.assoc_opt "resetAt" fields with
-    | Some `Null | None -> Ok None
-    | Some (`String raw) ->
-      (match Time_codec.parse_rfc3339_whole_seconds raw with
-       | Ok at -> Ok (Some at)
-       | Error Time_codec.Invalid_rfc3339 ->
-         Error "budget.resetAt is not an RFC 3339 timestamp")
-    | Some _ -> Error "budget.resetAt is not a string"
-  in
+  let* resets_at = Result.map_error (fun detail -> "budget." ^ detail) (reset_at fields) in
   Ok { used_percent; resets_at; pay_as_you_go }
 ;;
 

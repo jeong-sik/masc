@@ -84,14 +84,3 @@ let sanitize_refused ~base_path ~config_root ~access ~dir_label
       id_or_file;
       detail = sanitize_host_paths ~base_path ~config_root ~access item.detail;
     }
-
-(* An add-on issue as the refused file GraphQL shows: by its id, or by the
-   path of the file when it names no add-on. Paths are sanitized as for the
-   other refused files. *)
-let refused_file_of_addon (refused : Offered_jacks.refused_addon) : refused_file_view =
-  {
-    id_or_file =
-      Option.value refused.addon_issue.id ~default:refused.addon_issue.source_path;
-    reason = refused.addon_reason;
-    detail = refused.addon_issue.message;
-  }

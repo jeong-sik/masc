@@ -61,10 +61,6 @@ type addon_port_view = {
   installation_id : string;
   addon_enabled : bool;
   addon_title : string;
-  addon_description : string option;
-      (** The package manifest's [interface.presentation] description, the
-          same text the package catalog lists. [None] when the package writes
-          none. *)
   outputs : string list;
   actions : string list;
   input_actions : string list;
@@ -76,17 +72,6 @@ type addon_port_view = {
   addon_out_ports : string list;
   addon_out_jacks : out_jack_view list;
 }
-
-val offered_out_jack_view :
-  ?utilities:(Patchbay_first_class.slug * Patchbay_first_class.utility_kind) list ->
-  rings:(Patchbay_first_class.out_jack -> bool) ->
-  Patchbay_first_class.module_addr ->
-  Patchbay_first_class.out_port ->
-  out_jack_view option
-(** The jack of [owner] on [port], or [None] when the grammar refuses it.
-    [rings] is {!Patchbay_jack_rings.can_ring} applied to the place the jack
-    is in. [utilities] are those of the patch the jack is in; a jack outside
-    a patch names none. *)
 
 val out_jack_authority :
   Patchbay_first_class.out_jack -> Patchbay_first_class.port_authority
@@ -195,8 +180,6 @@ type t = {
   group_scan : Keeper_group_config.directory_scan;
   groups : Keeper_group_config.t list;
       (** The groups of [group_scan] that read, in its order. *)
-  goals : Goal_store.goal list;
-      (** [[]] when the Goal store cannot be read; [unread_stores] says so. *)
   fusion_policy : (Fusion_policy.t, string) result;
   unread_stores : unread_store list;
   modules : module_port_view list;

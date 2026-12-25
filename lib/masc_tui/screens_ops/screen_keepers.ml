@@ -1334,16 +1334,18 @@ let render_with_history_rows
           in
           let counts = count_fleet ~model all_ks in
           let stale_roster = Observed.is_stale model.fleet.keepers in
+          let roster_read = Observed.is_value model.fleet.keepers in
           let roster_spec : Card.spec =
             {
               (Card.default_spec
                  ~title:
-                   (Int.to_string (List.length all_ks) ^ " "
+                   ((if roster_read then Int.to_string (List.length all_ks) ^ " " else "")
                     ^ Ops_common.say model ~ko:"Keeper 플릿" ~en:"Keepers Fleet"))
               with
               subtitle =
-                Some
-                  (let axis_unit =
+                Option.map
+                  (fun _ ->
+                   let axis_unit =
                      match model.fleet.group_axis with
                      | Fleet_state.Group_by_company ->
                          Ops_common.say model ~ko:"조직" ~en:"companies"
@@ -1354,9 +1356,11 @@ let render_with_history_rows
                      | Fleet_state.Group_by_runtime ->
                          Ops_common.say model ~ko:"런타임" ~en:"runtimes"
                    in
-                   Int.to_string (List.length groups) ^ " " ^ axis_unit);
+                   Int.to_string (List.length groups) ^ " " ^ axis_unit)
+                  (Observed.to_option model.fleet.keepers);
               badge =
-                (if stale_roster then
+                (if not roster_read then None
+                 else if stale_roster then
                    Some
                      {
                        Card.glyph = Some Glyph.Transport_stale;

@@ -313,14 +313,37 @@ let attention_tag = function
   | Health.Pending_ask _ -> ("ASK", Theme.Status_attention)
   | Health.Goal_confirmation _ -> ("GOAL", Theme.Status_active)
 
+(* Rules and decisions come in one snapshot, and the server can fail to read
+   either list. A list it did not read has no count. A history that could not
+   be read again keeps the rows of its last answer, and those are counted. *)
+let gate_rules_count (work : Work_store.t) rules =
+  match Observed.to_option work.gate_snapshot with
+  | Some { Wire_gate.rules_error = Some _; _ } -> Observed.unreported
+  | Some { Wire_gate.rules_error = None; _ } | None ->
+      Observed.map (fun _ -> List.length rules) work.gate_snapshot
+
+let gate_history_count (work : Work_store.t) decisions =
+  match Observed.to_option work.gate_snapshot, decisions with
+  | Some { Wire_gate.recent_resolved_error = Some _; _ }, [] -> Observed.unreported
+  | (Some _ | None), ([] | _ :: _) ->
+      Observed.map (fun _ -> List.length decisions) work.gate_snapshot
+
 let render_inbox_gate_bar ~(model : Model.t) ~(rect : Rect.t) ~(theme : Theme.t)
     ~queue_current grid =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_0 in
-    let rules_n = List.length (Work_store.gate_rules_list model.work) in
-    let hist_n = List.length (Work_store.gate_resolved_list model.work) in
     let late_n = List.length (Work_store.late_approval_attempts_list model.work) in
+    let history_counts =
+      List.filter_map Fun.id
+        [
+          Option.map Int.to_string
+            (Observed.to_option
+               (gate_history_count model.work
+                  (Work_store.gate_resolved_list model.work)));
+          (if late_n > 0 then Some (Printf.sprintf "!%d" late_n) else None);
+        ]
+    in
     let queue_n = List.length model.attention.items in
     let pills =
       [
@@ -330,16 +353,16 @@ let render_inbox_gate_bar ~(model : Model.t) ~(rect : Rect.t) ~(theme : Theme.t)
         , Work_store.equal_inbox_subview model.work.inbox_subview
             Work_store.Inbox_queue
         , Some Theme.Status_attention );
-        ( Printf.sprintf "%s (%d)"
+        ( Format_val.title_with_count
             (Ops_common.say model ~ko:"Always-Approve 규칙" ~en:"Always Rules")
-            rules_n
+            (gate_rules_count model.work (Work_store.gate_rules_list model.work))
         , Work_store.equal_inbox_subview model.work.inbox_subview
             Work_store.Inbox_rules
         , Some Theme.Status_ok );
-        ( Printf.sprintf "%s (%d%s)"
-            (Ops_common.say model ~ko:"결정 이력" ~en:"History")
-            hist_n
-            (if late_n > 0 then Printf.sprintf " · !%d" late_n else "")
+        ( Ops_common.say model ~ko:"결정 이력" ~en:"History"
+          ^ (match history_counts with
+             | [] -> ""
+             | _ :: _ -> " (" ^ String.concat " · " history_counts ^ ")")
         , Work_store.equal_inbox_subview model.work.inbox_subview
             Work_store.Inbox_history
         , if late_n > 0 then Some Theme.Status_critical else Some Theme.Status_active );
@@ -420,8 +443,7 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
            (Format_val.title_with_count
               (Ops_common.say model ~ko:"Always-Approve 규칙"
                  ~en:"Always-Approve Rules")
-              (if Option.is_some rules_err then Observed.unreported
-               else Observed.map (fun _ -> List.length rules) model.work.gate_snapshot)))
+              (gate_rules_count model.work rules)))
       with
       hotkey =
         Some
@@ -648,8 +670,7 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
            (Format_val.title_with_count
               (Ops_common.say model ~ko:"최근 Gate 결정 이력"
                  ~en:"Recent Gate Decisions")
-              (if Option.is_some hist_err && rows_data = [] then Observed.unreported
-               else Observed.map (fun _ -> List.length rows_data) model.work.gate_snapshot)))
+              (gate_history_count model.work rows_data)))
       with
       focused = Pane_focus.pane_focused model 0;
       subtitle = history_status;

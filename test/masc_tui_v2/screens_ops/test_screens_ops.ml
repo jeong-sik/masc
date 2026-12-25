@@ -3954,6 +3954,70 @@ let test_roster_priority_sort_and_columns () =
        (Screen_keepers.roster_columns_for ~width:100 ~has_nonzero_trail:true
           ~has_nonzero_spark:true))
 
+(* A list that was not read has no count and is not called empty, neither in
+   its own card nor in the heading or pill above it. *)
+let test_a_list_that_was_not_read_is_not_counted () =
+  let text render = grid_all_text (render_to_grid ~cols:140 ~rows:40 render) in
+  let check label expected needle text =
+    Alcotest.(check bool) (label ^ ": " ^ needle) expected (contains_sub ~needle text)
+  in
+  let unread =
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
+      ~lang:Say.Lang_en ()
+  in
+  let read = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
+  let keepers model = text (Screen_keepers.render ~model) in
+  check "unread roster" true "Keepers Fleet" (keepers unread);
+  check "unread roster" false "0 Keepers Fleet" (keepers unread);
+  check "unread roster" false "0 companies" (keepers unread);
+  check "read roster" true
+    (Printf.sprintf "%d Keepers Fleet" (List.length sample_keepers))
+    (keepers read);
+  let work_of name model =
+    text (Screen_keepers.render_dive ~name ~tab:Nav.Keeper_work_sandbox ~model)
+  in
+  List.iter
+    (fun claim ->
+      check "unread Keeper work" false claim (work_of "music-sensei" unread);
+      check "read Keeper work" true claim (work_of "music-sensei" read))
+    [ "Assigned Tasks (0)"; "No assigned tasks"; "Schedules (0)";
+      "Recent Board Posts (0)"; "No recent Board posts" ];
+  let planning_failed =
+    { unread with
+      work =
+        { unread.work with
+          planning =
+            Observed.failed ~reason:"http 503" ~retryable:true ~at:now_mono } }
+  in
+  check "failed Keeper work" true "Tasks read failed: http 503"
+    (work_of "music-sensei" planning_failed);
+  let on_tab tab (model : Model.t) =
+    text
+      (Screen_work.render
+         ~model:{ model with work = Work_store.set_tab tab model.work })
+  in
+  check "unread Tasks" false "Tasks (" (on_tab Nav.Work_tasks unread);
+  check "read Tasks" true "Tasks (" (on_tab Nav.Work_tasks read);
+  let gate ?rules_error ?recent_resolved_error () =
+    let snapshot : Wire_gate.gate_snapshot =
+      { generated_at = None; pending = []; pending_error = None; retry_meta = [];
+        rules = []; rules_error; recent_resolved = []; recent_resolved_error;
+        recent_resolved_partial = false; hitl = None }
+    in
+    on_tab Nav.Work_inbox
+      { unread with
+        work = Work_store.apply_gate_snapshot ~observed_at:now_mono snapshot unread.work }
+  in
+  List.iter
+    (fun pill ->
+      check "unread Gate" false pill (on_tab Nav.Work_inbox unread);
+      check "read Gate" true pill (gate ()))
+    [ "Always Rules (0)"; "History (0)" ];
+  check "Gate without its rules" false "Always Rules (0)"
+    (gate ~rules_error:"store unavailable" ());
+  check "Gate without its history" false "History (0)"
+    (gate ~recent_resolved_error:"store unavailable" ())
+
 let () =
   Alcotest.run "masc_tui_screens_ops"
     [
@@ -4021,6 +4085,8 @@ let () =
             `Quick test_p1_pipeline_and_tasks_selection_sync;
           Alcotest.test_case "0-supply Candle ledger & filter isolation"
             `Quick test_p2_zero_candle_filter_isolation;
+          Alcotest.test_case "a list that was not read is not counted" `Quick
+            test_a_list_that_was_not_read_is_not_counted;
           Alcotest.test_case "empty & populated tiny rect resilience across all tabs/dives"
             `Quick test_degenerate_empty_and_tiny_rects;
         ] );

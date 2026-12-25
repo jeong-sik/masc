@@ -336,15 +336,37 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     push_line ~fg:theme.text_primary ~attrs:Attr.none
       (Printf.sprintf "%s · %s" (say ~ko:"다음 예약" ~en:"Next due") next_due_text);
     let push_blank () = rows_acc := `Blank :: !rows_acc in
-    let total_tasks = List.length keeper_tasks in
+    (* The one line under a heading without rows. Only a list that was read
+       can be called empty. *)
+    let push_no_rows ~what ~none = function
+      | Observed.Value _ -> push_line ~fg:theme.text_muted ~attrs:Attr.italic none
+      | Observed.Loading _ ->
+          push_line ~fg:theme.text_muted ~attrs:Attr.italic (say ~ko:"읽는 중" ~en:"Reading")
+      | Observed.Absent | Observed.Unreported ->
+          push_line ~fg:theme.text_muted ~attrs:Attr.italic
+            (say ~ko:"아직 불러오지 않았습니다" ~en:"Not read yet")
+      | Observed.Failed failure ->
+          let tone, label =
+            match Observed.refusal_notice failure with
+            | Some notice -> Theme.Status_attention, Say.resolve model.lang notice
+            | None ->
+                let reason = Ops_common.scrub_secrets_in_text failure.reason in
+                ( Theme.Status_critical,
+                  say ~ko:(what ^ " 조회 실패: " ^ reason)
+                    ~en:(what ^ " read failed: " ^ reason) )
+          in
+          push_line ~fg:(Theme.status_color theme tone) ~attrs:Attr.none label
+    in
     push_blank ();
     push_hairline
-      (Printf.sprintf "%s (%d)"
+      (Format_val.title_with_count
          (Ops_common.say model ~ko:"할당 작업" ~en:"Assigned Tasks")
-         total_tasks);
+         (Observed.map (fun _ -> List.length keeper_tasks) model.work.planning));
     if keeper_tasks = [] then
-      push_line ~fg:theme.text_muted ~attrs:Attr.italic
-        (Ops_common.say model ~ko:"할당된 작업이 없습니다" ~en:"No assigned tasks")
+      push_no_rows
+        ~what:(say ~ko:"작업" ~en:"Tasks")
+        ~none:(say ~ko:"할당된 작업이 없습니다" ~en:"No assigned tasks")
+        model.work.planning
     else
       List.iter
         (fun (tk : Wire_tasks.task) ->
@@ -371,10 +393,11 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     in
     push_blank ();
     push_hairline
-      (Printf.sprintf "%s (%d%s)"
-         (Ops_common.say model ~ko:"예약" ~en:"Schedules")
-         total_scheds
-         (match schedules_read with `Pages_left -> "+" | `Not_read | `Every_page -> ""));
+      (let heading = Ops_common.say model ~ko:"예약" ~en:"Schedules" in
+       match schedules_read with
+       | `Not_read -> heading
+       | `Every_page -> Printf.sprintf "%s (%d)" heading total_scheds
+       | `Pages_left -> Printf.sprintf "%s (%d+)" heading total_scheds);
     if keeper_scheds = [] then
       push_line ~fg:theme.text_muted ~attrs:Attr.italic
         (match schedules_read with
@@ -434,16 +457,16 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
             (say ~ko:"다음 페이지는 불러오지 않음 · 더 이른 예약이 있을 수 있습니다"
                ~en:"More pages not read · an earlier schedule may be there")
       | `Not_read | `Every_page -> ());
-    let total_posts = List.length keeper_posts in
     push_blank ();
     push_hairline
-      (Printf.sprintf "%s (%d)"
+      (Format_val.title_with_count
          (Ops_common.say model ~ko:"최근 Board 글" ~en:"Recent Board Posts")
-         total_posts);
+         (Observed.map (fun _ -> List.length keeper_posts) model.knowledge.board));
     if keeper_posts = [] then
-      push_line ~fg:theme.text_muted ~attrs:Attr.italic
-        (Ops_common.say model ~ko:"최근 Board 작성 글 없음"
-           ~en:"No recent Board posts")
+      push_no_rows
+        ~what:(say ~ko:"Board 글" ~en:"Board posts")
+        ~none:(say ~ko:"최근 Board 작성 글 없음" ~en:"No recent Board posts")
+        model.knowledge.board
     else
       List.iter
         (fun (p : Wire_board.board_post) ->

@@ -581,6 +581,41 @@ let with_accounts f =
         f ~clock ~config ~worker ~accounts ~own ~serve;
         switch_off ()))
 
+let automated id : Schedule_domain.actor =
+  { id; kind = Schedule_domain.Automated_actor; display_name = None }
+
+let starts ~clock ~config ~worker ~now ~scheduled_by schedule_id =
+  ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~scheduled_by ~schedule_id config);
+  ignore (start_and_accept ~clock ~config ~worker ~now schedule_id)
+
+let is_refused ~config ~worker ~now ~scheduled_by schedule_id =
+  let ran = List.length !(worker.calls) in
+  ignore (create_schedule ~recurrence:Schedule_domain.One_shot ~scheduled_by ~schedule_id config);
+  ignore (failure_of (dispatch_of (tick config ~now) schedule_id));
+  check int (schedule_id ^ " reached no worker") ran (List.length !(worker.calls))
+
+let test_an_act_on_a_keepers_installation_is_judged_as_its_scheduler () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own ~serve ->
+    let member = Masc_test_rbac_fixture.worker_actor accounts in
+    let administrator = { operator with id = Masc_test_rbac_fixture.admin_actor accounts } in
+    serve (One_keeper "mailer");
+    starts ~clock ~config ~worker ~now:201. ~scheduled_by:(automated "planner") "another-operator-keeper";
+    starts ~clock ~config ~worker ~now:204. ~scheduled_by:administrator "the-operator";
+    is_refused ~config ~worker ~now:207. ~scheduled_by:(automated member) "a-member";
+    serve (One_keeper own);
+    starts ~clock ~config ~worker ~now:210. ~scheduled_by:(automated member) "its-owner";
+    is_refused ~config ~worker ~now:213. ~scheduled_by:administrator "the-operator-on-a-persons")
+
+let test_an_act_on_the_operators_installation_needs_an_administrator_now () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own:_ ~serve ->
+    let member = Masc_test_rbac_fixture.worker_actor accounts in
+    let administrator = Masc_test_rbac_fixture.admin_actor accounts in
+    serve The_operator;
+    starts ~clock ~config ~worker ~now:201. ~scheduled_by:{ operator with id = administrator } "the-operator";
+    starts ~clock ~config ~worker ~now:204. ~scheduled_by:(automated administrator) "the-operators-client";
+    is_refused ~config ~worker ~now:207. ~scheduled_by:(automated "planner") "a-keeper";
+    is_refused ~config ~worker ~now:208. ~scheduled_by:{ operator with id = member } "no-longer-an-administrator")
+
 let test_an_act_its_maker_may_not_ask_for_is_not_scheduled () =
   with_accounts (fun ~clock:_ ~config ~worker:_ ~accounts ~own:_ ~serve ->
     let administrator = Masc_test_rbac_fixture.admin_actor accounts in
@@ -642,5 +677,9 @@ let () =
             test_a_start_accepted_twice_names_one_receipt
         ; test_case "removing a Keeper cancels the Lane actions it scheduled" `Quick
             test_removing_a_keeper_cancels_the_lane_actions_it_scheduled
+        ; test_case "an act on a Keeper's installation is judged as its scheduler" `Quick
+            test_an_act_on_a_keepers_installation_is_judged_as_its_scheduler
+        ; test_case "an act on the operator's installation needs an administrator now" `Quick
+            test_an_act_on_the_operators_installation_needs_an_administrator_now
         ; test_case "an act its maker may not ask for is not scheduled" `Quick
             test_an_act_its_maker_may_not_ask_for_is_not_scheduled ] ) ]

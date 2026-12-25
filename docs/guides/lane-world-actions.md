@@ -181,9 +181,13 @@ request:
 
 - The request id is the occurrence id. The requester is
   `schedule:<schedule_id>:<scheduler id>`. The occurrence is checked with the
-  access a direct action request of the scheduler would have: an operator's
-  schedule as the operator, a Keeper's as that Keeper. Removing a Keeper
-  cancels the Lane action schedules it created.
+  access a direct action request of the scheduler would have at that time: a
+  person's schedule as that person, an administrator's as the operator, a
+  Keeper's as that Keeper. On an installation that not everyone may read, the
+  schedule of a person whose account was disabled, or who is no longer an
+  administrator where only the operator may act, is refused with
+  `action_refused`. Removing a Keeper cancels the Lane action schedules it
+  created.
 - The occurrence stays due until its action has started. Then it succeeds, and
   its schedule history names the receipt (`installation_id`, `instance_id`,
   `request_id`). What came of the action is the receipt's to say.

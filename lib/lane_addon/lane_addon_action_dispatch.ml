@@ -528,7 +528,7 @@ let scheduled_act_may_have_started ~config ~request_id =
 (* The answer is [Lane_action_laws.due_act_of] over the receipts. One hold of
    [action_mutex] covers the receipts, the answer and the hand-over: no receipt
    is written without that mutex. *)
-let scheduled_act ~config ~access ~requester ~declaration_id ~request_id ~action =
+let scheduled_act ~config ~access ~keeper_caller ~requester ~declaration_id ~request_id ~action =
   Eio_context.run_on_owner_domain (fun () ->
     let m = Lane_addon_instance.manager config in
     let refused reason = Error (Scheduled_act_refused reason) in
@@ -550,8 +550,12 @@ let scheduled_act ~config ~access ~requester ~declaration_id ~request_id ~action
           | Lane_action_laws.Wait wait -> Ok (Act_waits wait)
           | Lane_action_laws.Give_up ending -> refused (Given_up ending)
           | Lane_action_laws.Give_to e ->
-            match Lane_addon_visibility.require_read access e.Lane_addon_instance.visibility with
-            | Error detail -> refused (Action_refused detail)
+            match Lane_addon_visibility.require_visibility_for_caller ~access ~keeper_caller
+                    ~scope:Keeper_access_scope.Private_mutate e.Lane_addon_instance.visibility with
+            | Error (Lane_addon_operation.Request_rejected detail | Lane_addon_operation.Policy_rejected detail) -> refused (Action_refused detail)
+            (* [Authorization_unread]: who may act is not known now, which
+               refuses nobody. The occurrence is asked for again. *)
+            | Error (Lane_addon_operation.Runtime_failed detail | Lane_addon_operation.Authorization_unread detail) -> Error (Scheduled_act_failed detail)
             | Ok () ->
               let args = [ "instance_id", `String e.Lane_addon_instance.instance_id; "expected_incarnation", `String e.Lane_addon_instance.instance_id
                          ; "request_id", `String request_id; "action", action ] in

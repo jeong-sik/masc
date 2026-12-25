@@ -45,14 +45,17 @@ type scheduled_act_answer =
       (** No worker was called with it, and the declaration can still get it. *)
 
 val scheduled_act :
-  config:Workspace.config -> access:Lane_addon_sources.access -> requester:string ->
+  config:Workspace.config -> access:Lane_addon_sources.access ->
+  keeper_caller:Keeper_access.caller -> requester:string ->
   declaration_id:string -> request_id:string -> action:Yojson.Safe.t ->
   (scheduled_act_answer, scheduled_act_error) result
 (** Where the scheduled action stands. The answer is
     [Lane_action_laws.due_act_of] over every receipt with [request_id], under
     any instance, and what the last configuration pass and the live workers say
     about the declaration. When the rule gives the action to the live worker,
-    this call hands it over: the receipt is stored and queued before the answer
+    [access] and [keeper_caller] are judged as a direct [Act] of theirs is
+    ({!Lane_addon_visibility.require_visibility_for_caller}), and this call
+    hands the action over: the receipt is stored and queued before the answer
     [Act_waits Until_its_turn]. Asking again never hands over an action that
     waits or may have started. A hand-over whose receipt could not be stored is
     [Scheduled_act_failed] and leaves none, so asking again makes it again.

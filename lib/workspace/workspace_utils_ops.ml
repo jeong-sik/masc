@@ -472,6 +472,7 @@ let sleep_lock_retry ?clock delay =
 type held_lease =
   { lease_scope : string
   ; lease_key : string
+  ; lease_turn : Workspace_lease_line.turn
   ; lease_owner : string
   ; lease_ttl_seconds : int
   }
@@ -490,16 +491,16 @@ let lease_scope config =
       Result.map_error Backend_types.show_error (Backend.FileSystem.physical_root t)
   | Memory _ -> Ok config.backend_config.base_path
 
-let lease_acquisition_seq = Atomic.make 0
-
 let fresh_lease config key ~scope =
+  let turn = Workspace_lease_line.new_turn () in
   { lease_scope = scope
   ; lease_key = key
+  ; lease_turn = turn
   ; lease_owner =
       (* DET-OK: the pid only distinguishes owner tokens of processes that
          share a node_id; no decision reads it. *)
       Printf.sprintf "%s#%d.%d" config.backend_config.node_id (Unix.getpid ())
-        (Atomic.fetch_and_add lease_acquisition_seq 1)
+        (Workspace_lease_line.turn_number turn)
   ; lease_ttl_seconds = config.lock_expiry_minutes * 60
   }
 
@@ -526,9 +527,8 @@ let with_held_lease lease f =
   | Eio_guard.Eio_fiber ->
     Eio.Fiber.with_binding held_leases_key (lease :: current_held_leases ()) f
 
-type lease_acquisition =
-  | Lease_acquired of held_lease
-  | Lease_contended
+type lease_failure =
+  | Lease_refused of System_error.lock_refusal
   | Lease_root_unresolved of string
 
 (* A cancelled attempt has not taken the lease, as
@@ -543,56 +543,22 @@ let lease_attempt config lease () =
   | Ok true -> true
   | Ok false | Error _ -> false
 
-(* The fibers of this process that acquire one lease take their turns on a
-   mutex in the registry of [File_lock_eio], which a lock file and the Memory
-   backend already wait on. The mutex is named by the lease's own identity,
+(* The fibers of this process that acquire one lease stand in one line
+   ([Workspace_lease_line]). The line is named by the lease's own identity,
    the backend's physical root and the key. A name with a NUL byte is the
-   name of no path, so it meets no entry [File_lock_eio] keeps for a lock
+   name of no path, so [with_named_file_lock_r] never gives it to a lock
    file. *)
-let lease_queue_name ~scope ~key = String.concat "\000" [ "workspace-lease"; scope; key ]
+let lease_line_name ~scope ~key = String.concat "\000" [ "workspace-lease"; scope; key ]
 
 (* Returns when the lifetime the lease was acquired with has passed. A commit
    under the lease renews it in the backend and not here, so a holder that
-   outlives this gives the mutex back while its lease may still be good; the
-   next fiber then polls, as it would have without the mutex. The backend
-   compares wall-clock times and this sleeps a length of time, so a wall
-   clock set forward ends the backend's lease first; a fiber behind a holder
-   that is still at work makes no attempt until this returns, and is refused
-   if its own sleeps are spent first. *)
+   outlives this ends its turn while its lease may still be good; the next
+   fiber then polls, as any other caller does. The backend compares
+   wall-clock times and this sleeps a length of time, so a wall clock set
+   forward ends the backend's lease first; a fiber behind a holder that is
+   still at work makes no attempt until this returns. *)
 let lease_ended clock lease () =
   Eio.Time.sleep clock (float_of_int lease.lease_ttl_seconds)
-
-(* An Eio fiber given a clock takes its turn
-   ([Workspace_lease_acquisition.in_turn]): a turn is waited for on the mutex
-   and on the retry schedule at once, which takes a fiber, and the schedule
-   is slept on the clock. Any other caller polls. *)
-let with_lease_acquisition ?clock config key run =
-  match lease_scope config with
-  | Error detail -> run (Lease_root_unresolved detail)
-  | Ok scope ->
-    let lease = fresh_lease config key ~scope in
-    let run = function
-      | Workspace_lease_acquisition.Acquired -> run (Lease_acquired lease)
-      | Workspace_lease_acquisition.Contended ->
-        (* #9645: surface lock acquire exhaustion as a fleet-wide
-           metric.  Hook is wired by [lib/workspace.ml] at startup. *)
-        (Atomic.get Workspace_hooks.distributed_lock_acquire_failed_fn)
-          ~key ~attempts:Workspace_lease_acquisition.attempts;
-        run Lease_contended
-    in
-    let attempt = lease_attempt config lease in
-    (match Eio_guard.execution_context (), clock with
-     | Eio_guard.Eio_fiber, Some clock ->
-       Workspace_lease_acquisition.in_turn
-         ~sleep:(Eio.Time.sleep clock)
-         ~lease_ended:(lease_ended clock lease)
-         ~wait_for_mutex:
-           (File_lock_eio.with_mutex_canonical_until (lease_queue_name ~scope ~key))
-         attempt run
-     | Eio_guard.Eio_fiber, None | Eio_guard.Non_eio, _ ->
-       run
-         (Workspace_lease_acquisition.poll ~sleep:(sleep_lock_retry ?clock)
-            attempt))
 
 let with_lease config lease f =
   Common.protect ~module_name:"workspace_utils" ~finally_label:"finalizer"
@@ -612,37 +578,53 @@ let with_lease config lease f =
       | Eio_guard.Non_eio -> release ())
     (fun () -> with_held_lease lease f)
 
+(* Runs [work] under the lease of [key]. An Eio fiber given a clock takes its
+   turn ([Workspace_lease_acquisition.in_turn]): the lifetime of a lease is
+   slept on the clock, beside the work. Any other caller polls. *)
+let with_lease_acquisition ?clock config key work =
+  match lease_scope config with
+  | Error detail -> Error (Lease_root_unresolved detail)
+  | Ok scope ->
+    let lease = fresh_lease config key ~scope in
+    let attempt = lease_attempt config lease in
+    let work () = with_lease config lease (fun () -> work lease) in
+    (match Eio_guard.execution_context (), clock with
+     | Eio_guard.Eio_fiber, Some clock ->
+       Workspace_lease_acquisition.in_turn
+         ~sleep:(Eio.Time.sleep clock)
+         ~lease_ended:(lease_ended clock lease)
+         ~name:(lease_line_name ~scope ~key)
+         ~holding:(List.map (fun held -> held.lease_turn) (current_held_leases ()))
+         lease.lease_turn attempt work
+     | Eio_guard.Eio_fiber, None | Eio_guard.Non_eio, _ ->
+       Result.map work
+         (Workspace_lease_acquisition.poll ~sleep:(sleep_lock_retry ?clock) attempt))
+    |> Result.map_error (fun refusal ->
+      (* #9645: surface refused lock requests as a fleet-wide metric.  Hook
+         is wired by [lib/workspace.ml] at startup. *)
+      (Atomic.get Workspace_hooks.distributed_lock_acquire_failed_fn) ~key refusal;
+      Lease_refused refusal)
+
 let with_distributed_lock ?clock config key f =
-  with_lease_acquisition ?clock config key (function
-    | Lease_acquired lease -> with_lease config lease f
-    | Lease_contended ->
-      invalid_arg
-        (Printf.sprintf
-           "Failed to acquire distributed lock for key: %s (%d attempts exhausted)"
-           key Workspace_lease_acquisition.attempts)
-    | Lease_root_unresolved detail ->
-      invalid_arg
-        (Printf.sprintf
-           "Failed to acquire distributed lock for key: %s (%s)" key detail))
+  match with_lease_acquisition ?clock config key (fun _lease -> f ()) with
+  | Ok value -> value
+  | Error failure ->
+    let detail =
+      match failure with
+      | Lease_refused refusal -> System_error.lock_refusal_to_string refusal
+      | Lease_root_unresolved detail -> detail
+    in
+    invalid_arg
+      (Printf.sprintf "Failed to acquire distributed lock for key: %s (%s)" key detail)
 
 let with_distributed_lock_r ?clock config key f : ('a, masc_error) result =
-  with_lease_acquisition ?clock config key (function
-    | Lease_acquired lease ->
-      let lock_name = lease_queue_name ~scope:lease.lease_scope ~key:lease.lease_key in
-      with_lease config lease (fun () -> Ok (f ~lock_name))
+  with_lease_acquisition ?clock config key (fun lease ->
+    f ~lock_name:(lease_line_name ~scope:lease.lease_scope ~key:lease.lease_key))
+  |> Result.map_error (function
+    | Lease_refused refusal -> System (System_error.LockContention { key; refusal })
     | Lease_root_unresolved detail ->
-      Error
-        (System
-           (System_error.IoError
-              (Printf.sprintf "distributed lock %s: %s" key detail)))
-    | Lease_contended ->
-      (* #18472 follow-up: surface as typed [LockContention] instead of
-         [IoError msg], so callers dispatch on the variant instead of
-         substring-matching "transient contention". *)
-      Error
-        (System
-           (System_error.LockContention
-              { key; attempts = Workspace_lease_acquisition.attempts })))
+      System
+        (System_error.IoError (Printf.sprintf "distributed lock %s: %s" key detail)))
 
 type lease_commit_refusal =
   | Lease_lost of { key : string; holder : string option }
@@ -763,14 +745,15 @@ let try_with_file_lock config path f =
              (match Eio_context.get_clock_opt () with
               | None -> attempt_once ~while_held:(fun work -> work ())
               | Some clock ->
-                (* One attempt takes the mutex of [with_lease_acquisition]
-                   only if it is free. Taking the lease beside the fibers
-                   that wait there would take it ahead of them, and a release
-                   outside the mutex would wake none of them. *)
+                (* One attempt takes a turn in the line of
+                   [with_lease_acquisition] only if nobody has one. Taking
+                   the lease beside the line would take it ahead of the
+                   fibers that wait there, and its release would wake none
+                   of them. *)
                 (match
-                   File_lock_eio.with_mutex_canonical_until
-                     (lease_queue_name ~scope ~key)
-                     ~stop_waiting:ignore
+                   Workspace_lease_line.try_with_turn
+                     ~name:(lease_line_name ~scope ~key)
+                     lease.lease_turn
                      (fun ~give_back ->
                         attempt_once
                           ~while_held:

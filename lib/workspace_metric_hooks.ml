@@ -162,10 +162,15 @@ let distributed_lock_acquire_failed_metric =
   Otel_metric_store.metric_distributed_lock_acquire_failed
 ;;
 
-let record_distributed_lock_acquire_failed ~key ~attempts =
+let record_distributed_lock_acquire_failed ~key refusal =
+  let refusal =
+    match refusal with
+    | Masc_domain.System_error.Attempts_spent { attempts = _ } -> "attempts_spent"
+    | Masc_domain.System_error.Circular_wait -> "circular_wait"
+  in
   Otel_metric_store.inc_counter
     distributed_lock_acquire_failed_metric
-    ~labels:[ "key", key; "attempts", string_of_int attempts ]
+    ~labels:[ "key", key; "refusal", refusal ]
     ()
 ;;
 

@@ -2444,9 +2444,24 @@ let test_maintenance_mention_delivery_proceeds_while_goal_audit_waits () =
       Eio_context.with_test_env ~sw:outer ~net:env#net ~clock:env#clock
         ~mono_clock:env#mono_clock (fun () ->
         Eio.Switch.run (fun sw ->
+          (* Maintenance pulses from a fiber that holds no lock. A fiber that
+             the holder of the lock forked would count as the holder. *)
+          let requested = Eio.Stream.create 0 in
+          Eio.Fiber.fork_daemon ~sw (fun () ->
+            while true do
+              let delivery, pulsed = Eio.Stream.take requested in
+              Recovery.pulse ~sw ~config recovery delivery;
+              Eio.Promise.resolve pulsed ()
+            done;
+            `Stop_daemon);
+          let pulse delivery =
+            let pulsed, notify_pulsed = Eio.Promise.create () in
+            Eio.Stream.add requested (delivery, notify_pulsed);
+            Eio.Promise.await pulsed
+          in
           Workspace_utils.with_file_lock config (Goal_store.goals_path config) (fun () ->
-            Recovery.pulse ~sw ~config recovery Goal_effects;
-            Recovery.pulse ~sw ~config recovery Broadcast_mentions;
+            pulse Recovery.Goal_effects;
+            pulse Recovery.Broadcast_mentions;
             let observed_base, mention_result = Eio.Promise.await mention_settled in
             check string "mention observer retains original workspace" config.base_path observed_base;
             (match mention_result with
@@ -2471,7 +2486,7 @@ let test_maintenance_mention_delivery_proceeds_while_goal_audit_waits () =
              | Ok None -> fail "original committed message disappeared"
              | Error error -> fail (Workspace_broadcast.broadcast_error_to_string error));
             (* A pulse while the worker waits joins it rather than starting a second one. *)
-            Recovery.pulse ~sw ~config recovery Goal_effects);
+            pulse Recovery.Goal_effects);
           let observed_base, goal_result = Eio.Promise.await goal_settled in
           check string "Goal observer retains original workspace" config.base_path observed_base;
           match goal_result with

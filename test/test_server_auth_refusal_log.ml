@@ -104,7 +104,10 @@ let test_a_read_failure_is_unavailable () =
   check bool "store contention answers 503" true
     (status
        (Masc_domain.System
-          (Masc_domain.System_error.LockContention { key = "credential"; attempts = 3 }))
+          (Masc_domain.System_error.LockContention
+             { key = "credential"
+             ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 3 }
+             }))
      = `Service_unavailable)
 
 let test_store_diagnostic_is_logged_only () =
@@ -138,7 +141,10 @@ let test_store_diagnostic_is_logged_only () =
   in
   check_refusal (Masc_domain.System_error.IoError "failed to read /synthetic/credentials");
   check_refusal
-    (Masc_domain.System_error.LockContention { key = "fixture-store"; attempts = 3 })
+    (Masc_domain.System_error.LockContention
+       { key = "fixture-store"
+       ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 3 }
+       })
 
 let () =
   run "server_auth_refusal_log"

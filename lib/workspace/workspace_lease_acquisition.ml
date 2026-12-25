@@ -1,7 +1,3 @@
-type outcome =
-  | Acquired
-  | Contended
-
 let attempts = 50
 let first_retry_delay = 0.05
 let retry_delay_cap = 0.5
@@ -29,38 +25,26 @@ let backoff_with_jitter delay =
     let st = Domain.DLS.get backoff_rng_key in
     Random.State.float st delay
 
-type retries =
-  { attempts_left : int
-  ; retry_delay : float (* the delay the next sleep is drawn below *)
-  }
-
-let all_retries = { attempts_left = attempts; retry_delay = first_retry_delay }
-
-let after_failed_attempt retries =
-  { attempts_left = retries.attempts_left - 1
-  ; retry_delay = Float.min retry_delay_cap (retries.retry_delay *. 2.0)
-  }
-
-let rec poll_with ~sleep attempt retries =
-  if retries.attempts_left <= 0 then Contended
-  else if attempt () then Acquired
-  else begin
-    let next = after_failed_attempt retries in
-    if next.attempts_left > 0 then sleep (backoff_with_jitter retries.retry_delay);
-    poll_with ~sleep attempt next
-  end
-
-let poll ~sleep attempt = poll_with ~sleep attempt all_retries
+let poll ~sleep attempt =
+  let rec next attempts_left retry_delay =
+    if attempt () then Ok ()
+    else if attempts_left <= 1 then Error (Masc_domain.System_error.Attempts_spent { attempts })
+    else begin
+      sleep (backoff_with_jitter retry_delay);
+      next (attempts_left - 1) (Float.min retry_delay_cap (retry_delay *. 2.0))
+    end
+  in
+  next attempts first_retry_delay
 
 type 'a progress =
   | Not_started
   | Started
   | Returned of 'a
 
-(* Among the fibers of one process the mutex stands for the lease, so it is
-   held no longer than the lifetime the lease was acquired with. A fiber
-   still at work when that has passed no longer keeps the others out: the
-   lease does not, and from then on neither does the mutex.
+(* Among the fibers of one process a turn stands for the lease, so it lasts
+   no longer than the lifetime the lease was acquired with. A fiber still at
+   work when that has passed no longer keeps the others out: the lease does
+   not, and from then on neither does its turn.
 
    [Eio.Fiber.first] looks at the caller's cancellation when it starts and
    when it ends, and raises it. A caller of a lock must meet neither: the
@@ -91,32 +75,16 @@ let while_lease_lasts ~lease_ended ~give_back work =
 
 (* The lease decides who may write, and nothing here replaces it. Polled
    alone, a waiter learns of a release at its next attempt and the waiters
-   have no order: under a steady queue one of them can lose every attempt and
-   end [Contended] while later arrivals get through. The mutex gives the
-   fibers of one process an order and a wake-up.
-
-   Only the fiber that holds the mutex attempts the lease. A waiting fiber
-   that attempted too could take a lease the holder had just released, ahead
-   of the fiber the release woke, and its own release would wake nobody. So
-   a waiting fiber sleeps the sleeps [poll] would sleep and makes none of its
-   attempts: it gives up when a poller would, and until then it costs the
-   lease's store nothing. *)
-let in_turn ~sleep ~lease_ended ~wait_for_mutex attempt run =
-  let retries = ref all_retries in
-  let rec wait_out () =
-    let waited = !retries in
-    retries := after_failed_attempt waited;
-    if !retries.attempts_left > 0
-    then begin
-      sleep (backoff_with_jitter waited.retry_delay);
-      wait_out ()
-    end
-  in
-  let at_the_head ~give_back =
-    match poll_with ~sleep attempt !retries with
-    | Contended -> run Contended
-    | Acquired -> while_lease_lasts ~lease_ended ~give_back (fun () -> run Acquired)
-  in
-  match wait_for_mutex ~stop_waiting:wait_out at_the_head with
-  | Some result -> result
-  | None -> run Contended
+   have no order. The line gives the fibers of one process an order and a
+   wake-up, and only the fiber whose turn it is attempts the lease. A waiting
+   fiber that attempted too could take a lease that the turn before it had
+   just released, ahead of the fiber that the release woke. *)
+let in_turn ~sleep ~lease_ended ~name ~holding turn attempt work =
+  match
+    Workspace_lease_line.with_turn ~name ~holding turn (fun ~give_back ->
+      Result.map
+        (fun () -> while_lease_lasts ~lease_ended ~give_back work)
+        (poll ~sleep attempt))
+  with
+  | Some outcome -> outcome
+  | None -> Error Masc_domain.System_error.Circular_wait

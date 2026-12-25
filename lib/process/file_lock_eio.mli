@@ -62,19 +62,6 @@ val with_mutex : string -> (unit -> 'a) -> 'a
     {!canonical_table_key} gave: it is not resolved again. *)
 val with_mutex_canonical : string -> (unit -> 'a) -> 'a
 
-(** [with_mutex_canonical_until name ~stop_waiting f] is {!with_mutex} for an
-    Eio fiber that waits no longer than [stop_waiting] takes to return, and
-    whose [f] may give the mutex back before it ends
-    ({!Cross_context_mutex.with_lock_until}). [name] is the entry's name as it
-    is: it is not resolved as a path. [None] means the wait ended first and
-    [f] did not run. An Eio fiber acquiring a keyed workspace lease waits
-    here, under a name made of the lease's backend root and key. *)
-val with_mutex_canonical_until :
-  string ->
-  stop_waiting:(unit -> unit) ->
-  (give_back:(unit -> unit) -> 'a) ->
-  'a option
-
 val try_with_mutex : string -> (unit -> 'a) -> 'a option
 (** One cooperative mutex admission attempt. [None] means the body did not run;
     after admission the body runs with cancellation deferred through release. *)

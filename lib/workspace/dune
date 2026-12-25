@@ -27,6 +27,8 @@
   workspace_utils_backend_setup
   workspace_utils
   workspace_lease_acquisition
+  workspace_lease_line
+  workspace_lease_line_laws
   workspace_utils_ops
   workspace_utils_paths_backend
   workspace_agent_record

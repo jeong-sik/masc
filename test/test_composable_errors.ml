@@ -162,7 +162,10 @@ let test_masc_error_structured_system_variants () =
 let test_workspace_task_create_inner_error_preservation () =
   let lock_err =
     Masc_domain.System
-      (Masc_domain.System_error.LockContention { key = "backlog"; attempts = 50 })
+      (Masc_domain.System_error.LockContention
+         { key = "backlog"
+         ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 50 }
+         })
   in
   let backlog_lock_err =
     Workspace_task_create.Backlog_read_failed
@@ -194,13 +197,19 @@ let test_workspace_task_create_inner_error_preservation () =
    | Workspace_task_create.Backlog_read_failed
        (Workspace_task_create.Backlog_lock_failed
           (Masc_domain.System
-             (Masc_domain.System_error.LockContention { key = "backlog"; attempts = 50 }))) ->
+             (Masc_domain.System_error.LockContention
+                { key = "backlog"
+                ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 50 }
+                }))) ->
      ()
    | _ -> fail "Backlog_read_failed (Backlog_lock_failed _) must preserve typed inner Masc_domain.masc_error");
   (match goal_lock_err with
    | Workspace_task_create.Goal_lock_failed
        (Masc_domain.System
-          (Masc_domain.System_error.LockContention { key = "backlog"; attempts = 50 })) ->
+          (Masc_domain.System_error.LockContention
+             { key = "backlog"
+             ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 50 }
+             })) ->
      ()
    | _ -> fail "Goal_lock_failed must preserve typed inner Masc_domain.masc_error");
   check string "add_task Backlog_read_failed Workspace_not_initialized string rendering"
@@ -234,7 +243,9 @@ let test_browser_goal_space_inner_error_preservation () =
   let lock_cause =
     Masc_domain.System
       (Masc_domain.System_error.LockContention
-         { key = "browser_goal_spaces"; attempts = 50 })
+         { key = "browser_goal_spaces"
+         ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 50 }
+         })
   in
   let doc_err = Masc.Browser_goal_space.Doc_error doc_cause in
   let lock_err = Masc.Browser_goal_space.Lock_failed lock_cause in
@@ -244,7 +255,10 @@ let test_browser_goal_space_inner_error_preservation () =
   (match lock_err with
    | Masc.Browser_goal_space.Lock_failed
        (Masc_domain.System
-          (Masc_domain.System_error.LockContention { key = "browser_goal_spaces"; attempts = 50 })) ->
+          (Masc_domain.System_error.LockContention
+             { key = "browser_goal_spaces"
+             ; refusal = Masc_domain.System_error.Attempts_spent { attempts = 50 }
+             })) ->
      ()
    | _ -> fail "Lock_failed must preserve typed Masc_domain.masc_error");
   check string "Doc_error rendered via json_doc_error_to_string"

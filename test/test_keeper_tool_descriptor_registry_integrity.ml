@@ -376,6 +376,7 @@ let test_registered_cluster_model_projections_are_explicit () =
     ; (* Same tier and the same reason: volume reclamation deletes retired
          keepers' disks, and only the operator reads the report first. *)
       "masc_sandbox_volume_gc"
+    ; "masc_sandbox_volume_choose_again"
     ];
   List.iter
     (fun (name, projected_by) ->

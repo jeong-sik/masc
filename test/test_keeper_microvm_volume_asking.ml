@@ -423,6 +423,86 @@ let test_a_volume_that_is_gone () =
     starts_on "a new one of its name" volume machine)
 ;;
 
+let choose_again machine =
+  Asking.choose_again ~run:(run machine)
+    ~available_bytes:(fun _ -> Ok machine.free)
+    ~timeout_sec:5.0 ~base_path:machine.base_path ~keeper_name ~created_at
+;;
+
+let choose_other machine choice =
+  respond machine [ "other_volume", Ask.Chose { choice_ids = [ choice ] } ]
+;;
+
+let test_an_answer_can_be_changed_to_another_volume () =
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    let own = own ~base_path in
+    waits "shared" machine;
+    refused "the first question comes first" ~prefix:"microvm_volume_choice_waiting"
+      (choose_again machine);
+    answer machine "start_empty";
+    starts_on "an empty volume" own machine;
+    machine.volumes <- own :: machine.volumes;
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:own);
+    let asked = ok (choose_again machine) in
+    Alcotest.(check (list string)) "the older volume is still there"
+      [ "stay"; "use:" ^ legacy; "start_empty" ]
+      (choices machine);
+    Alcotest.(check string) "it is asked once" asked (ok (choose_again machine));
+    starts_on "the Keeper does not wait for the answer" own machine;
+    Alcotest.(check (option string)) "and its status does not say so" None
+      (Asking.waiting ~base_path ~keeper_name);
+    choose_other machine ("use:" ^ legacy);
+    waits "the other workspace is warned of again" machine;
+    answer machine "keep";
+    starts_on "the older volume" legacy machine;
+    Alcotest.(check bool) "the other one stays on disk" true (List.mem own machine.volumes);
+    Alcotest.(check bool) "and is on the list" true
+      (Record.left_behind (Some (record machine)) ~volume:own))
+;;
+
+let test_a_shared_volume_can_be_copied_later () =
+  with_machine (fun machine ->
+    waits "shared" machine;
+    answer machine "keep";
+    starts_on "the volume it had" legacy machine;
+    let first = ok (choose_again machine) in
+    Alcotest.(check (list string)) "it can be copied" [ "stay"; "copy"; "start_empty" ]
+      (choices machine);
+    let room = machine.free in
+    machine.free <- 0;
+    let copy_it label =
+      choose_other machine "copy";
+      refused label ~prefix:"microvm_volume_copying" (boot machine);
+      run_jobs machine
+    in
+    copy_it "a copy without room";
+    starts_on "the Keeper goes on" legacy machine;
+    Alcotest.(check bool) "it is asked again" false (first = (open_ask machine).Ask.ask_id);
+    Alcotest.(check bool) "with what went wrong" true
+      (Astring.String.is_infix ~affix:"microvm_volume_copy_failed" (context machine));
+    machine.free <- room;
+    copy_it "a copy with room";
+    starts_on "the copy" (copy ~base_path:machine.base_path 1) machine;
+    Alcotest.(check int) "nothing is asked any more" 0
+      (Store.open_ask_count ~base_path:machine.base_path ~keeper_name))
+;;
+
+let test_staying_and_having_nothing_to_choose () =
+  with_machine ~volumes:[] (fun machine ->
+    let base_path = machine.base_path in
+    let own = own ~base_path in
+    refused "it never started" ~prefix:"microvm_volume_nothing_to_choose" (choose_again machine);
+    machine.volumes <- [ own ];
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:own);
+    ignore (ok (choose_again machine) : string);
+    choose_other machine "stay";
+    starts_on "the same volume" own machine;
+    starts_on "and once more" own machine;
+    Alcotest.(check int) "no question is left" 0
+      (Store.open_ask_count ~base_path ~keeper_name))
+;;
+
 let () =
   Alcotest.run "keeper_microvm_volume_asking"
     [ ( "boot"
@@ -449,6 +529,14 @@ let () =
         ; Alcotest.test_case "a removed Keeper's files are not taken over" `Quick
             test_a_removed_keepers_files_are_not_taken_over
         ; Alcotest.test_case "a volume that is gone" `Quick test_a_volume_that_is_gone
+        ] )
+    ; ( "choosing again"
+      , [ Alcotest.test_case "another volume" `Quick
+            test_an_answer_can_be_changed_to_another_volume
+        ; Alcotest.test_case "a copy of a shared volume" `Quick
+            test_a_shared_volume_can_be_copied_later
+        ; Alcotest.test_case "staying, and nothing to choose" `Quick
+            test_staying_and_having_nothing_to_choose
         ] )
     ]
 ;;

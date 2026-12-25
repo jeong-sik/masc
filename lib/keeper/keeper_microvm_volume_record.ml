@@ -659,6 +659,11 @@ let staying ~base_path ~created_at ~volume ~shared_with ~legacy_work ~at record 
   }
 ;;
 
+let switching ~base_path ~created_at ~source ~volume ~legacy_work ~at record =
+  in_use ~base_path ~created_at ~volume ~legacy_work record
+  |> chose ~source ~because:{ answer = Keep; at } ~legacy_work
+;;
+
 let deleted ~volume =
   Option.map (fun record -> { record with leftovers = without volume record.leftovers })
 ;;

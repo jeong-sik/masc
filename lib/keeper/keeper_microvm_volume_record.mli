@@ -191,6 +191,19 @@ val staying :
 (** The operator answered {!Keep} about [volume], warned that [shared_with] may
     use it too. *)
 
+val switching :
+  base_path:string ->
+  created_at:string ->
+  source:string ->
+  volume:string ->
+  legacy_work:string ->
+  at:string ->
+  t option ->
+  t
+(** The operator chose [volume], which is there already, instead of [source],
+    the one in use. [source] is left as {!copied} leaves the volume it was made
+    from. *)
+
 val deleted : volume:string -> t option -> t option
 (** [volume], a leftover, is not on disk any more. *)
 

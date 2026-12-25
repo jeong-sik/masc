@@ -29,9 +29,7 @@ from audio_files import (
     read_local_track_slice_safe as _read_local_track_slice_safe,
     read_voice_safe as _read_voice_safe, stat_voice_safe as _stat_voice_safe,
 )
-from external_intake import AgentAuthenticator
 from hub import BroadcastHub
-from inputs import Refusal
 from media_vault import HEX64_RE
 from listener_tally import Admission, parse_report, reports_per_address_minute
 from listening import IntervalChecks, ListenerFallback, LocalMaster, MusicSlot
@@ -40,7 +38,6 @@ from models import (
     LiveConfig,
     PlaybackMode,
     ReactionKind,
-    SignalKind,
     SlotFormat,
     TrackSource,
     apple_song_id,
@@ -69,7 +66,6 @@ JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 MEDIA_CHUNK_BYTES = 256 * 1024
 MEDIA_WRITE_TIMEOUT = 15.0
 MAX_JSON_BODY = 4096
-MAX_AGENT_BODY = 8192
 VOICE_CACHE_MAX = 16
 RATE_MAP_MAX = 4096
 MAX_SSE_SUBSCRIBERS = 256
@@ -310,7 +306,6 @@ def build_app(
     allowed_origin: str,
     local_only: bool = False,
     hub: BroadcastHub | None = None,
-    agent_auth: AgentAuthenticator | None = None,
     apple_token_file: Path | None = None,
     spotify: SpotifySync | None = None,
     sse_keepalive_seconds: float = SSE_KEEPALIVE_SECONDS,
@@ -405,7 +400,6 @@ def build_app(
     req_limiter = RateLimiter(limit=10, window_seconds=60.0)
     react_limiter = RateLimiter(limit=30, window_seconds=60.0)
     discover_limiter = RateLimiter(limit=20, window_seconds=60.0)
-    agent_ip_limiter = RateLimiter(limit=60, window_seconds=60.0)
     apple_token_limiter = RateLimiter(limit=30, window_seconds=60.0)
     apple_resolve_limiter = RateLimiter(limit=30, window_seconds=60.0)
     # Sized from listener_tab_limit on each report, so a reload takes effect.
@@ -510,7 +504,7 @@ def build_app(
             resp = web.json_response({"error": "Internal server error"}, status=500)
             return _apply_security_headers(resp, csp=current_csp())
 
-    app = web.Application(middlewares=[security_middleware], client_max_size=MAX_AGENT_BODY * 2)
+    app = web.Application(middlewares=[security_middleware], client_max_size=MAX_JSON_BODY)
     broadcaster = EventBroadcaster(max_subscribers=MAX_SSE_SUBSCRIBERS, max_per_client=MAX_SSE_PER_IP)
 
     def _on_air_change(ch_id: str | None, reason: str, category: str = "playback", data: dict | None = None) -> None:
@@ -1408,122 +1402,6 @@ def build_app(
         result = await asyncio.to_thread(spotify.stop)
         return web.json_response(result)
 
-    async def handle_agent_submit(request: web.Request) -> web.Response:
-        if hub is None or agent_auth is None:
-            raise web.HTTPNotFound()
-        if not agent_ip_limiter.allow(client_ip(request)):
-            return web.json_response({"error": "rate_limited"}, status=429)
-        if (request.content_type or "").lower() != "application/json":
-            return web.json_response({"error": "Expected application/json"}, status=400)
-        try:
-            raw = await asyncio.wait_for(request.content.read(MAX_AGENT_BODY + 1), timeout=5.0)
-        except TimeoutError:
-            return web.json_response({"error": "Request body read timed out"}, status=408)
-        if len(raw) > MAX_AGENT_BODY:
-            return web.json_response({"error": "Request body too large"}, status=413)
-        try:
-            client = await asyncio.to_thread(
-                agent_auth.verify,
-                request.headers,
-                raw,
-                method=request.method,
-                path=request.path,
-                prevent_replay=True,
-            )
-        except PermissionError as exc:
-            if str(exc) == "external_agents_disabled":
-                raise web.HTTPNotFound()
-            return web.json_response({"error": str(exc)}, status=401)
-        except OverflowError:
-            return web.json_response({"error": "rate_limited"}, status=429)
-        try:
-            body = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-            return web.json_response({"error": "Invalid JSON body"}, status=400)
-        if not isinstance(body, dict):
-            return web.json_response({"error": "Expected JSON object"}, status=400)
-        if "asset_id" in body:
-            return web.json_response(
-                {"error": "invalid_input", "message": "asset_id is restricted to operator submissions"},
-                status=400,
-            )
-        ch_raw = body.get("channel")
-        if ch_raw is not None and not isinstance(ch_raw, str):
-            return web.json_response({"error": "channel must be a string"}, status=400)
-        cid = resolve_channel_id(ch_raw, require_enabled=True)
-        payload = {
-            **body,
-            "agent_id": client["id"],
-            "agent_name": body.get("agent_name") or client["name"],
-            "channel": cid,
-        }
-        try:
-            submitted = hub.external.submit(payload, allowed_scopes=client["scopes"])
-        except Refusal as exc:
-            if exc.code == "scope_forbidden":
-                status = 403
-            elif exc.code == "queue_full":
-                status = 429
-            else:
-                status = 400
-            return web.json_response({"error": exc.code, "message": str(exc)[:200]}, status=status)
-        if submitted.get("status") == "pending":
-            binding = (
-                "external_requests"
-                if (not air.wired_outputs or "external_requests" in air.wired_outputs)
-                else "requests"
-            )
-            store.enqueue_signal(
-                binding=binding,
-                kind=SignalKind.EXTERNAL_AGENT_REQUEST,
-                payload={
-                    "ticket": submitted["ticket"],
-                    "agent_id": submitted["agent_id"],
-                    "channel": submitted["channel"],
-                    "kind": submitted["kind"],
-                },
-                dedup_key=f"ext:{submitted['ticket']}",
-                coalesce_key=f"ext:{submitted['channel']}",
-                now=float(air.clock()),
-            )
-        return web.json_response(
-            {
-                "accepted": True,
-                "duplicate": bool(submitted.get("duplicate")),
-                "ticket": submitted["ticket"],
-                "channel": submitted["channel"],
-                "status": submitted["status"],
-            },
-            status=200 if submitted.get("duplicate") else 201,
-        )
-
-    async def handle_agent_status(request: web.Request) -> web.Response:
-        if hub is None or agent_auth is None:
-            raise web.HTTPNotFound()
-        if not agent_ip_limiter.allow(client_ip(request)):
-            return web.json_response({"error": "rate_limited"}, status=429)
-        try:
-            client = await asyncio.to_thread(
-                agent_auth.verify,
-                request.headers,
-                b"",
-                method=request.method,
-                path=request.path,
-                prevent_replay=False,
-            )
-        except PermissionError as exc:
-            if str(exc) == "external_agents_disabled":
-                raise web.HTTPNotFound()
-            return web.json_response({"error": str(exc)}, status=401)
-        except OverflowError:
-            return web.json_response({"error": "rate_limited"}, status=429)
-        ticket = request.match_info.get("ticket", "")
-        try:
-            item = hub.external.get(ticket, agent_id=client["id"])
-        except Refusal:
-            raise web.HTTPNotFound()
-        return web.json_response(item)
-
     async def handle_playlist(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"))
         limit_raw = request.query.get("limit", "30")
@@ -1870,8 +1748,6 @@ def build_app(
     app.router.add_get("/apple-token", handle_apple_token)
     app.router.add_post("/spotify/sync", handle_spotify_sync)
     app.router.add_post("/spotify/stop", handle_spotify_stop)
-    app.router.add_post("/agent/request", handle_agent_submit)
-    app.router.add_get("/agent/request/{ticket}", handle_agent_status)
     app.on_cleanup.append(_cleanup_resolutions)
 
     return app
@@ -1887,7 +1763,6 @@ async def start_web_servers(
     origin: str,
     local_port: int | None = None,
     hub: BroadcastHub | None = None,
-    agent_auth: AgentAuthenticator | None = None,
     apple_token_file: Path | None = None,
     spotify: SpotifySync | None = None,
     receiver: ReceiverWatch | None = None,
@@ -1901,7 +1776,6 @@ async def start_web_servers(
             allowed_origin=origin,
             local_only=parsed_origin.hostname in ("127.0.0.1", "localhost", "::1"),
             hub=hub,
-            agent_auth=agent_auth,
             apple_token_file=apple_token_file,
             spotify=spotify,
             interval_checks=interval_checks,
@@ -1920,7 +1794,6 @@ async def start_web_servers(
                 allowed_origin=local_origin,
                 local_only=True,
                 hub=hub,
-                agent_auth=agent_auth,
                 apple_token_file=apple_token_file,
                 spotify=spotify,
                 interval_checks=interval_checks,

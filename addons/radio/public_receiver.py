@@ -29,7 +29,7 @@ from host_priority import hold_clock_priority
 from receiver_breaks import Continuity, Reserve
 from receiver_version import (FORWARDS, SITE_HEADER, loaded_code, offered_page, report_headers,
                               site_digest)
-from web import (MAX_AGENT_BODY, STATIC_FILES, _apply_security_headers, _parse_range,
+from web import (MAX_JSON_BODY, STATIC_FILES, _apply_security_headers, _parse_range,
                  _read_static_safe)
 
 LOG = logging.getLogger("radio.receiver")
@@ -179,7 +179,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
 
     app = web.Application(
         middlewares=[security_middleware],
-        client_max_size=MAX_AGENT_BODY * 2,
+        client_max_size=MAX_JSON_BODY,
         handler_args={"auto_decompress": False},
     )
     app[BREAKS_CHECKED] = asyncio.Event()

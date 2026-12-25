@@ -962,7 +962,7 @@ let test_tool_failure_rescue_gate () =
   check_only_wake "a successful transition is carried to the chronicle" "scribe" FC.Wake_carry
     (step Member_busy (tool "masc_transition"))
 
-let test_broadcast_station_routes_requests_media_speech_and_qc () =
+let test_broadcast_station_routes_media_speech_and_qc () =
   let groups = [
     roster "broadcast-producers" ["maker"];
     roster "broadcast-directors" ["director"];
@@ -974,10 +974,6 @@ let test_broadcast_station_routes_requests_media_speech_and_qc () =
   let request ~event_id ~output_id ~revision_digest = P.Addon_output_committed {
     event_id; run_id = "radio"; installation_id = "radio"; output_id;
     output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:" ^ output_id; revision_digest} } in
-  check_wakes "external agent request wakes a producer" ["maker"]
-    (step (request ~event_id:"radio-ext-1" ~output_id:"external_requests" ~revision_digest:"ext-1"));
-  check_wakes "human request wakes a director" ["director"]
-    (step (request ~event_id:"radio-human-1" ~output_id:"human_requests" ~revision_digest:"hum-1"));
   check_wakes "generated media wakes a host" ["host"] (step (tool "radio_generate"));
   check_wakes "stage cue wakes a host" ["host"] (step (tool "radio_cue"));
   check_wakes "a tool result alone does not open the panel" [] (step (tool "radio_speak"));
@@ -1022,7 +1018,7 @@ let () =
           Alcotest.test_case "add-on triage verdict switch" `Quick test_addon_triage_verdict_switch;
           Alcotest.test_case "tool failure rescue gate" `Quick test_tool_failure_rescue_gate;
           Alcotest.test_case "broadcast station requests, media, speech, and QC" `Quick
-            test_broadcast_station_routes_requests_media_speech_and_qc;
+            test_broadcast_station_routes_media_speech_and_qc;
         ] );
       ( "scan",
         [

@@ -844,7 +844,7 @@ def _render_outputs_and_cables(
     output_blocks: list[str] = []
     webhook_blocks: list[str] = []
     cable_blocks: list[str] = []
-    bindings: list[str] = ["cue", "requests", "human_requests", "external_requests", "script_review"]
+    bindings: list[str] = ["cue", "requests", "script_review"]
 
     def cable(cable_id: str, output: str, target: str, wake: str = "now"):
         source = f"addon:{installation}/{installation}.out.{output}"
@@ -888,13 +888,6 @@ def _render_outputs_and_cables(
         cable_blocks.append(
             f'\n[[cables]]\nid = {_quote(req_cid)}\n'
             f'from = {_quote(f"addon:{installation}/{installation}.out.requests")}\n'
-            f'to = {_quote(f"keeper:{h}.in.inbox")}\n'
-            'wake = "carry"\nwhen = "any"\nexclude_actor = false\n'
-        )
-        ext_cid = binding_id("external-requests", h)
-        cable_blocks.append(
-            f'\n[[cables]]\nid = {_quote(ext_cid)}\n'
-            f'from = {_quote(f"addon:{installation}/{installation}.out.external_requests")}\n'
             f'to = {_quote(f"keeper:{h}.in.inbox")}\n'
             'wake = "carry"\nwhen = "any"\nexclude_actor = false\n'
         )
@@ -947,7 +940,6 @@ def _render_manifest(
     image_gen: Path | None,
     video_gen: Path | None,
     music_gen: Path | None,
-    agent_clients: Path | None,
     local_audio: bool,
     local_channel: str | None,
     no_youtube: bool,
@@ -1009,8 +1001,6 @@ def _render_manifest(
         cmd.extend(["--video-gen", str(video_gen)])
     if music_gen is not None:
         cmd.extend(["--music-gen", str(music_gen)])
-    if agent_clients is not None:
-        cmd.extend(["--agent-clients", str(agent_clients)])
     if local_audio:
         cmd.append("--local-audio")
     if local_channel is not None:
@@ -1301,8 +1291,6 @@ def install_radio(args) -> dict:
     video_gen = _validate_regular_no_symlink(video_gen_raw, "video-gen", executable=True) if video_gen_raw else None
     music_gen_raw = getattr(args, "music_gen", None)
     music_gen = _validate_regular_no_symlink(music_gen_raw, "music-gen", executable=True) if music_gen_raw else None
-    clients_raw = getattr(args, "agent_clients", None)
-    agent_clients = _validate_regular_no_symlink(clients_raw, "agent-clients", secret=True, max_bytes=256 * 1024) if clients_raw else None
 
     base_path = Path(args.base_path).resolve(strict=True)
     workspace = workspace_root(base_path)
@@ -1346,7 +1334,6 @@ def install_radio(args) -> dict:
         image_gen=image_gen,
         video_gen=video_gen,
         music_gen=music_gen,
-        agent_clients=agent_clients,
         local_audio=bool(args.local_audio),
         local_channel=local_channel,
         no_youtube=bool(args.no_youtube),
@@ -1513,7 +1500,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--image-gen", type=Path, help="Optional executable image generator hook")
     parser.add_argument("--video-gen", type=Path, help="Optional executable video generator hook")
     parser.add_argument("--music-gen", type=Path, help="Optional executable music generator hook")
-    parser.add_argument("--agent-clients", type=Path, help="Optional chmod 600 JSON file of external Agent HMAC credentials")
     parser.add_argument("--web-port", type=int, help="Embedded web receiver port")
     parser.add_argument("--local-port", type=int, help="Optional secondary loopback web port")
     parser.add_argument("--origin", type=str, help="Public web origin URL (e.g. https://radio.example.org)")

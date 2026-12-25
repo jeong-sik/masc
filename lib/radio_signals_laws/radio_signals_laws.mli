@@ -23,9 +23,6 @@ type kind =
 | Panel_reply
 | Newsroom_brief
 | Listener_request
-| Human_request
-| Human_reply
-| External_agent_request
 
 type reason =
 | Idle

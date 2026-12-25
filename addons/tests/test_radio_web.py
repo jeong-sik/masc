@@ -680,7 +680,7 @@ class InstallerAndCliTests(unittest.TestCase):
             "news": {"config_error": False, "refresh": None, "leads": []},
         }
         server.invoke.return_value = {
-            "now": 1234, "station": {"timezone": "Asia/Seoul", "broadcast": {"human_requests": 3}},
+            "now": 1234, "station": {"timezone": "Asia/Seoul", "broadcast": {"media": {"total": 3}}},
             "channel": {**overview, "recent": [{"text": "private"}], "queued": [{"text": "draft"}]},
         }
         result = self._run_ctl(server, "editorial", "--channel", "cinema")

@@ -193,7 +193,7 @@ main `1de6a73a59c` 기준이다. 진행자 칸 공백 낭독(#60000)이 들어�
 | `radio_play`·`radio_speak` | 그 칸의 `host` 에게 열린다. 낸 구간은 장 사이에만 나간다(§4.3) |
 | `radio_status` | `reading` 칸을 보인다(§4.2) |
 
-- 진행자 확인(`_check_host_authority`)은 지금처럼 `active_host` 를 본다. 낭독 칸에서는 `None` 이므로 이 확인을 쓰는 다른 길은 모두 지금처럼 거절된다. `radio_control`, 뉴스 데스크(`air_newsroom_item`, `_news_presenter_allowed`, `_handle_newsroom`), `radio_request_reply`·`radio_media`·`radio_generate`·`radio_cue`·`radio_agent_resolve` 가 여기에 든다.
+- 진행자 확인(`_check_host_authority`)은 지금처럼 `active_host` 를 본다. 낭독 칸에서는 `None` 이므로 이 확인을 쓰는 다른 길은 모두 지금처럼 거절된다. `radio_control`, 뉴스 데스크(`air_newsroom_item`, `_news_presenter_allowed`, `_handle_newsroom`), `radio_request_reply`·`radio_media`·`radio_generate`·`radio_cue` 가 여기에 든다.
 - 곡과 말을 내는 길만 새 확인 `_check_reading_submitter` 를 쓴다. 이 확인은 지금 칸이 낭독 칸이고 `actor` 가 그 칸의 `host` 인지만 본다. 쓰는 곳은 `_play_in_turn`, `_speak_in_turn`(합성 뒤 다시 확인하는 자리 포함), `script_desk._programme`(원고 검토를 거쳐 내는 길)이다. 이 길들은 칸 형식에 따라 두 확인 중 하나를 부른다.
 - `host` 가 없는 낭독 칸은 지금과 같다. 장 사이에는 광고만 나간다.
 - 낭독 목록이 없어 방송국 클립을 내는 낭독 칸에는 장 사이가 없다. 그때 낸 진행자 구간은 칸이 끝날 때 취소된다(§4.3).

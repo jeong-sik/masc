@@ -248,9 +248,6 @@ class SignalKind(StrEnum):
     PANEL_REPLY = "radio_panel_reply"
     NEWSROOM_BRIEF = "radio_newsroom_brief"
     LISTENER_REQUEST = "radio_listener_request"
-    HUMAN_REQUEST = "radio_human_request"
-    HUMAN_REPLY = "radio_human_reply"
-    EXTERNAL_AGENT_REQUEST = "radio_external_agent_request"
 
 
 def canonical(value) -> bytes:

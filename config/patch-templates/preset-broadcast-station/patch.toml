@@ -1,8 +1,8 @@
-# Full Keeper-operated multimedia broadcast station: external-agent/human requests,
-# media, invitations, script review, director QC and radio refresh. Panel invitations and script
-# returns are wired to the named participants by install-radio.py.
+# Full Keeper-operated multimedia broadcast station: media, invitations, script review,
+# director QC and radio refresh. Panel invitations and script returns are wired to the
+# named participants by install-radio.py.
 [patch]
-name = "방송국 · 멀티채널 제작·라이브·요청 송출"
+name = "방송국 · 멀티채널 제작·라이브 송출"
 description = "원고는 검수 Keeper가 읽고 수정 의견은 작성자에게 돌아갑니다. 승인된 원고와 곡을 차례로 등록하고 패널은 설치 시 만든 개별 초대 연결로 부릅니다. 편성 검수와 송출 갱신은 별도로 처리합니다."
 enabled = false
 operator_authority = false
@@ -13,22 +13,6 @@ cover = "goal-campaign"
 id = "air-sw"
 kind = "switch"
 branches = ["air=verdict:approved", "revise=verdict:rejected"]
-
-[[cables]]
-id = "agent-req-to-prod"
-from = "addon:radio/radio.out.external_requests"
-to = "group:broadcast-producers.in.dispatch_one"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "human-req-to-dir"
-from = "addon:radio/radio.out.human_requests"
-to = "group:broadcast-directors.in.dispatch_one"
-wake = "now"
-when = "any"
-exclude_actor = false
 
 [[cables]]
 id = "gen-media-to-host"

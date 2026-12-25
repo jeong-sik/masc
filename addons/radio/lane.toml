@@ -36,10 +36,6 @@ export = [
   "radio_media",
   "radio_generate",
   "radio_cue",
-  "radio_ask_human",
-  "radio_human_requests",
-  "radio_agent_requests",
-  "radio_agent_resolve",
   "radio_shifts",
   "radio_listeners",
 ]
@@ -59,17 +55,11 @@ lanes = ["radio/script_review"]
 [world.outputs.requests]
 lanes = ["radio/requests"]
 
-[world.outputs.human_requests]
-lanes = ["radio/human_requests"]
-
-[world.outputs.external_requests]
-lanes = ["radio/external_requests"]
-
 [resources]
 max_reply_bytes = 524288
 
 [interface]
-presentation = '''{"description":"Multi-channel live multimedia broadcast station with video/image/audio vault, panel conversations, human approval bridge, and external agent intake","readings":[
+presentation = '''{"description":"Multi-channel live multimedia broadcast station with video/image/audio vault and panel conversations","readings":[
   {"lane_id":"radio/air","path":["mode"],"label":"Mode","format":"text"},
   {"lane_id":"radio/air","path":["channels_active"],"label":"Active channels","format":"number"},
   {"lane_id":"radio/air","path":["playing_segments"],"label":"On air","format":"number"},
@@ -78,8 +68,6 @@ presentation = '''{"description":"Multi-channel live multimedia broadcast statio
   {"lane_id":"radio/air","path":["pending_requests"],"label":"Listener requests","format":"number"},
   {"lane_id":"radio/air","path":["catalog_tracks"],"label":"Tracks","format":"number"},
   {"lane_id":"radio/air","path":["media_assets"],"label":"Media vault","format":"number"},
-  {"lane_id":"radio/air","path":["human_requests_pending"],"label":"Human asks","format":"number"},
-  {"lane_id":"radio/air","path":["external_requests_pending"],"label":"Agent intake","format":"number"},
   {"lane_id":"radio/air","path":["listeners"],"label":"Listening tabs","format":"number"},
   {"lane_id":"radio/air","path":["listeners_hidden"],"label":"Hidden tabs","format":"number"},
   {"lane_id":"radio/air","path":["listeners_apple"],"label":"Apple Music connected","format":"number"},

@@ -146,6 +146,16 @@
   alcotest))
 
 (test
+ (name test_answer_guard)
+ (modules test_answer_guard)
+ (libraries
+  masc_tui_core
+  masc_tui_keymap
+  masc_tui_protocol
+  masc_tui_store
+  alcotest))
+
+(test
  (name test_drag_select)
  (modules test_drag_select)
  (libraries

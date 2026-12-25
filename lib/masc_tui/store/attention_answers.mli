@@ -16,6 +16,15 @@ val fast_approve_top : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val fast_deny_top : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
+val in_front : Model.t -> Answer_guard.in_front
+(** What [Y], [N], [a] to [d] and the palette answer here, and the verification
+    that [a] approves. A window or a menu does not change what is under it. *)
+
+val answers :
+  before:Model.t -> after:Model.t -> Cmd.t list -> Answer_guard.answer list
+(** What a step answered: a choice taken in the open question window, and the
+    requests that its commands decide. *)
+
 val teleport_blocked : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val active_attention_query : Model.t -> string

@@ -308,6 +308,111 @@ let fast_deny_top ~now (m : Model.t) =
               next
           , cmds ))
 
+let question_of_window (modal : Model.ask_modal) =
+  Answer_guard.Question
+    { ask_id = modal.ask.ask_id; addon = modal.lane_addon_declaration_id }
+
+let request_of_entry (entry : Attention.entry) =
+  match entry.payload with
+  | Attention.Payload_tool_approval approval ->
+      Answer_guard.Tool_approval approval.approval_id
+  | Attention.Payload_gate gate -> Answer_guard.Gate gate.id
+  | Attention.Payload_ask ask ->
+      Answer_guard.Question { ask_id = ask.ask_id; addon = None }
+  | Attention.Payload_goal_confirmation goal -> Answer_guard.Goal goal.id
+
+let verification_in_front (m : Model.t) =
+  match Model.active_inspector m with
+  | Some (Nav.Verification_inspector id) -> Some (Answer_guard.Verification id)
+  | Some
+      ( Nav.Tool_inspector _
+      | Nav.Skill_inspector _
+      | Nav.Exact_run_inspector _
+      | Nav.File_inspector _ ) ->
+      None
+  | None ->
+      if
+        Nav.equal_workspace m.nav.workspace Nav.Work
+        && Nav.equal_work_tab m.work.active_tab Nav.Work_pipeline
+        && Pane_layout.work_pipeline_verifs_visible m
+      then
+        Option.map
+          (fun (v : Wire_verification.verification_request) ->
+            Answer_guard.Verification v.request_id)
+          (Work_store.selected_verification m.work)
+      else None
+
+let in_front (m : Model.t) : Answer_guard.in_front =
+  match m.nav.overlay with
+  | Some (Nav.System_gate _) -> { fast = Strip None; verification = None }
+  | Some
+      ( Nav.Palette
+      | Nav.Account
+      | Nav.Settings _
+      | Nav.Incidents
+      | Nav.Queue_context _
+      | Nav.Inline_action _
+      | Nav.Ask_answer
+      | Nav.Help )
+  | None ->
+      let m = { m with nav = { m.nav with overlay = None } } in
+      let target =
+        Option.map request_of_entry (fst (Rbac_policy.fast_approval_target m))
+      in
+      let fast : Answer_guard.fast_target =
+        if Rbac_policy.fast_approval_is_a_selected_row m then Row target
+        else Strip target
+      in
+      { fast; verification = verification_in_front m }
+
+let is_open (m : Model.t) request =
+  match m.nav.overlay with
+  | Some (Nav.Ask_answer | Nav.Inline_action _) -> true
+  | Some
+      ( Nav.Palette
+      | Nav.Account
+      | Nav.Settings _
+      | Nav.Incidents
+      | Nav.Queue_context _
+      | Nav.Help
+      | Nav.System_gate _ )
+  | None -> (
+      match Model.active_inspector m with
+      | Some (Nav.Verification_inspector id) ->
+          Answer_guard.equal_request request (Answer_guard.Verification id)
+      | Some
+          ( Nav.Tool_inspector _
+          | Nav.Skill_inspector _
+          | Nav.Exact_run_inspector _
+          | Nav.File_inspector _ )
+      | None ->
+          false)
+
+(* A choice taken in a question window is an answer before it is sent. Text that
+   is being typed is not. *)
+let chosen_in_window ~(before : Model.t) ~(after : Model.t) =
+  match before.ask_modal, after.ask_modal with
+  | Some was, Some is
+    when (not was.editing_free_text)
+         && Answer_guard.equal_request (question_of_window was)
+              (question_of_window is) -> (
+      match Ask_modal_draft.ask_modal_current_question was with
+      | Some question
+        when Ask_modal_draft.ask_question_response was question
+             <> Ask_modal_draft.ask_question_response is question ->
+          Some (question_of_window was, was.question_idx)
+      | Some _ | None -> None)
+  | Some _, (Some _ | None) | None, (Some _ | None) -> None
+
+let answers ~(before : Model.t) ~(after : Model.t) cmds =
+  let answer question request : Answer_guard.answer =
+    { request; question; opened = is_open before request }
+  in
+  let sent = List.map (answer None) (Cmd.answered_requests cmds) in
+  match chosen_in_window ~before ~after with
+  | Some (request, question) -> answer (Some question) request :: sent
+  | None -> sent
+
 let focus_attention_entry_in_inbox (m : Model.t) (entry : Attention.entry) =
   let work0 =
     m.work |> Work_store.set_tab Nav.Work_inbox

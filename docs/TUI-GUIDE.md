@@ -338,6 +338,17 @@ Pending operator decisions appear in two places:
   above the composer on every workspace.
   - For **Tool Approvals** and **Gate** items: press **`Y`** (unfocused) or **`Alt+Y`** (from composer) to approve, and **`N`** / **`Alt+N`** to deny (opening the reason modal for Gate rejection).
   - For **Asks**: the strip displays honest Ask actions (`[Y] Answer Ask · [N] Skip · [J] Inbox`). Pressing **`Y`** / **`Alt+Y`** opens the dedicated **Ask Answer Modal** (never blindly submitting choice #1, and preserving any composer draft). Pressing **`N`** / **`Alt+N`** skips **all** questions in that Ask honestly.
+  - **One press answers one request.** A key that is held down does not go on to
+    the next request, whether it is `Y`, `N`, `a` on a verification or a Goal,
+    or a letter or `Enter` on an Ask.
+  - **A request that comes up by itself takes no answer in its first 1.2 s**: an
+    arrival, the next one after an answer, or what the strip shows on a screen
+    you just opened. A row you select and a window you open take one at once.
+    A toast says when a press was not taken. Let go of the key, wait half a
+    second and press again.
+  - An Ask with several questions takes them one press at a time. With `Enter`
+    alone each question waits 1.2 s for its press; a letter in between shows
+    that you let go, and then there is no wait.
   - A Tool Approval answer toasts what the server did with it: the waiting
     call took it, the call had stopped waiting and the answer applies when
     the same call is retried, or no call was waiting. In the last case

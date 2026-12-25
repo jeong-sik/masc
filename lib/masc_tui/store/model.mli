@@ -337,6 +337,7 @@ type t = {
   keeper_stop_armed : (string * Clock.Mono.t) option;
   unbind_armed : (unbind_target * Clock.Mono.t) option;
   typing_guard : Typing_guard.t;
+  answer_guard : Answer_guard.t;
   keeper_resume_op_ids : (string * string * int) list;
   keeper_lifecycle_seq : int;
   modal_submission_seq : int;

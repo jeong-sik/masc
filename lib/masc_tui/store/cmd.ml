@@ -1767,6 +1767,115 @@ let wait_for_post : post_request -> post_wait = function
       } ->
       Within heavy_timeout_sec
 
+let request_answered_by : post_request -> Answer_guard.request option = function
+  | Post_tool_approval { approval_id; _ } ->
+      Some (Answer_guard.Tool_approval approval_id)
+  | Post_gate_resolution { id; _ } | Post_gate_resolution_policy { id; _ } ->
+      Some (Answer_guard.Gate id)
+  | Post_ask_answer { ask_id; _ } ->
+      Some (Answer_guard.Question { ask_id; addon = None })
+  | Post_lane_addon_ask_answer { declaration_id; ask_id; _ } ->
+      Some (Answer_guard.Question { ask_id; addon = Some declaration_id })
+  | Post_verification_verdict { verification_id; _ } ->
+      Some (Answer_guard.Verification verification_id)
+  | Post_goal_transition { goal_id; _ } | Post_goal_confirmation { goal_id; _ } ->
+      Some (Answer_guard.Goal goal_id)
+  | Post_memory_act _
+  | Post_models _
+  | Post_model_account_key _
+  | Post_model_login _
+  | Post_model_login_removal _
+  | Post_model_listing _
+  | Post_ma_setup_account_key _
+  | Post_setup_account_verify _
+  | Post_setup_login_start _
+  | Post_setup_login_input _
+  | Post_setup_login_cancel _
+  | Post_auth_keeper_create _
+  | Post_auth_keeper_assign _
+  | Post_auth_keeper_conversation_start _
+  | Post_auth_keeper_turn _
+  | Post_sandbox_probe _
+  | Post_config_patch _
+  | Post_tui_preference _
+  | Post_keeper_turn_interrupt _
+  | Post_board_create _
+  | Post_board_comment _
+  | Post_board_vote _
+  | Post_board_comment_vote _
+  | Post_artifact_check _
+  | Post_artifact_share _
+  | Post_schedule_create _
+  | Post_connector_bind _
+  | Post_connector_unbind _
+  | Post_repo_add _
+  | Post_task_cancel _
+  | Post_harness_overrule _
+  | Post_browser_tabs _
+  | Post_oauth_login _
+  | Post_oauth_identity_refresh _
+  | Post_oauth_identity_switch _
+  | Post_oauth_disconnect _
+  | Post_memory_scene _
+  | Post_keeper_personal_memory_retraction _
+  | Post_github_token _
+  | Post_task_create _
+  | Post_task_transition _
+  | Post_task_link_goal _
+  | Post_goal_upsert _
+  | Post_board_pin _
+  | Post_board_delete _
+  | Post_keeper_lifecycle _
+  | Post_keeper_purge _
+  | Post_lane_addon_attach _
+  | Post_lane_addon_detach _
+  | Post_lane_addon_action _
+  | Post_keeper_control_lifecycle _
+  | Post_keeper_clear _
+  | Post_keeper_directive _
+  | Post_keeper_checkpoints _
+  | Post_discord_reply _
+  | Post_keeper_operator_note _
+  | Post_keeper_run_next _
+  | Post_gate_mode _
+  | Post_gate_rule_delete _
+  | Post_gate_retry _
+  | Post_keeper_tool_approval_mode _
+  | Post_hitl_ack_uncertain _
+  | Post_hitl_late_approval_restore
+  | Post_mcp_tools_list _
+  | Post_mcp_tools_call _
+  | Post_skill_editor_read _
+  | Post_skill_editor_preview_new _
+  | Post_skill_editor_create _
+  | Post_skill_editor_preview _
+  | Post_skill_editor_save _
+  | Post_skills_refresh
+  | Post_prompt_override _
+  | Post_preset_save _
+  | Post_preset_create _
+  | Post_preset_restore _
+  | Post_preset_delete _
+  | Post_lane_addon_declaration_save _
+  | Post_lane_addon_observe _
+  | Post_lane_addon_retain _
+  | Post_lane_addon_evidence _
+  | Post_lane_addon_act _
+  | Post_lane_addon_operator _
+  | Post_browser_scene _
+  | Post_browser_screenshot _
+  | Post_browser_command _
+  | Post_browser_interact _ ->
+      None
+
+let answered_requests cmds =
+  let answered = function
+    | Http_post { req; _ } -> request_answered_by req
+    | _ -> None
+  in
+  List.filter_map answered (flatten cmds)
+[@@warning "-4"] (* only a POST answers *)
+
 let inspector_image_timeout_sec = 20.0
 
 let read_after ~epoch ~now timeout_sec =

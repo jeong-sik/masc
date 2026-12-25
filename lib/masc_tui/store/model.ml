@@ -315,6 +315,7 @@ type t = {
   keeper_stop_armed : (string * Clock.Mono.t) option;
   unbind_armed : (unbind_target * Clock.Mono.t) option;
   typing_guard : Typing_guard.t;
+  answer_guard : Answer_guard.t;
   keeper_resume_op_ids : (string * string * int) list;
   keeper_lifecycle_seq : int;
   modal_submission_seq : int;
@@ -512,6 +513,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     keeper_stop_armed = None;
     unbind_armed = None;
     typing_guard = Typing_guard.released;
+    answer_guard = Answer_guard.start;
     keeper_resume_op_ids = [];
     keeper_lifecycle_seq = 1;
     modal_submission_seq = 1;

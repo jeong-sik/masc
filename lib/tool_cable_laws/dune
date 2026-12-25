@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for the cable that puts a judge between a Keeper's
+;; tool call and its run (proofs/tool_cable/ToolCableLaws.v).
+
+(library
+ (name masc_tool_cable_laws)
+ (public_name masc.tool_cable_laws)
+ (wrapped false))

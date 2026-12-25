@@ -51,6 +51,7 @@ val is_attachment_store_path : string -> bool
     optional sub-routes or query string) that support document rendition routes
     ([/rendition], [/pages/<n>], [/rendition.pdf], [/text]). Returns [false]
     for [/api/v1/media/<token>] flat blob paths and external URLs. *)
+
 val attachment_id_of_path : string -> string option
 (** The id of the stored file that a [/api/v1/attachments/<id>] path serves,
     with or without a query string. [None] for a sub-route such as

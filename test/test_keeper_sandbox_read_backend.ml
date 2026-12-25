@@ -2004,6 +2004,23 @@ esac
     (String_util.contains_substring argv "fixture.invalid")
 
 
+(* The Keeper's folder on the endpoint as a call's cwd, and a path that climbs
+   from it to a file in /tmp. The folder of this host that stands for it lies at
+   another depth, so the same path climbs to another place from there. *)
+let climb_to_tmp ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) =
+  match Keeper_sandbox_remote_lane.workspace_root ~config ~meta with
+  | Error detail -> Alcotest.fail detail
+  | Ok cwd ->
+    let up =
+      String.split_on_char '/' cwd
+      |> List.filter (fun part -> part <> "")
+      |> List.map (fun (_ : string) -> "..")
+    in
+    let path = String.concat "/" (up @ [ "tmp"; "pr_body.md" ]) in
+    Alcotest.(check bool) "the call names a file in /tmp before it runs" true
+      (Keeper_sandbox_remote_lane.names_shared_tmp meta.sandbox_profile ~path ~cwd:(Some cwd));
+    cwd, path
+
 let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
   let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app" ]) in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -2043,7 +2060,28 @@ let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
   check_prefix "a relative path under a declared cwd" "/app/data/reference_embeddings.npy"
     (read ~cwd:"/app" ~path:"data/reference_embeddings.npy" ());
   check_prefix ~declared_root:"/tmp" "a file a command left in /tmp" "/tmp/pr_body.md"
-    (read ~path:"/tmp/pr_body.md" ())
+    (read ~path:"/tmp/pr_body.md" ());
+  let cwd, path = climb_to_tmp ~config ~meta in
+  check_prefix ~declared_root:"/tmp" "a path that climbs out of the Keeper's folder"
+    "/tmp/pr_body.md" (read ~cwd ~path ())
+
+let test_grep_of_a_climbing_path_asks_the_endpoint_for_that_path () =
+  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> []) in
+  Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
+  let cwd, path = climb_to_tmp ~config ~meta in
+  let frame_path = Filename.concat base "climb-frame" in
+  with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
+  let execution = Masc.Keeper_workspace_ops.handle_tool_search_files_with_outcome
+      ~turn_sandbox_factory:None ~config ~meta
+      ~args:(`Assoc [ "pattern", `String "title"; "path", `String path; "cwd", `String cwd ]) in
+  Alcotest.(check bool) ("the remote search was dispatched: " ^ execution.raw_output) true
+    (execution.disposition = Tool_result.Completed ());
+  match Exec_ssh_protocol.decode_request (read_file frame_path) with
+  | Error detail -> Alcotest.fail detail
+  | Ok (request, _stdin) ->
+    Alcotest.(check (option string)) "rg is given the file the call named"
+      (Some "/tmp/pr_body.md") (List.nth_opt (List.rev request.argv) 0)
 
 (* Check the public Grep translation, the real remote request, and rg's
    interpretation of that request. Only its final endpoint path is replaced
@@ -4659,6 +4697,8 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_a_named_endpoint_that_fails_its_preflight_is_unavailable;
           Alcotest.test_case "read of a declared path asks the endpoint for that path"
             `Quick test_read_of_a_declared_path_asks_the_endpoint_for_that_path;
+          Alcotest.test_case "Grep of a climbing path asks the endpoint for that path"
+            `Quick test_grep_of_a_climbing_path_asks_the_endpoint_for_that_path;
           Alcotest.test_case "Grep preserves regex bytes through remote dispatch"
             `Quick test_grep_preserves_regex_bytes_through_remote_dispatch;
           Alcotest.test_case "Grep of a missing endpoint path is a path error"

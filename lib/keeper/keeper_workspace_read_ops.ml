@@ -134,6 +134,7 @@ let try_handle_with_authority
   | Error { Keeper_tool_call_endpoint.class_; detail } ->
     Some (Keeper_tool_execution.failure ~class_ (error_json detail))
   | Ok { Keeper_tool_call_endpoint.authority = read_authority; named } ->
+  let asked_args = args in
   let args = match read_authority with
     | None -> args
     | Some authority -> Keeper_workspace_namespace.project_file_args
@@ -160,9 +161,10 @@ let try_handle_with_authority
     | Error refusal ->
       (* Only what the keeper's own tree refused may be a path under the
          endpoint's declared roots (#38593): the endpoint's own name, which
-         the backend reads as itself. [path] and [cwd] are read from [args]
-         exactly as [resolve_tool_read_path] reads them. *)
-      let arg key = Safe_ops.json_string ~default:"" key args |> String.trim in
+         the backend reads as itself. So [path] and [cwd] are read from the
+         call as it came: in [args] a folder of this host stands for the
+         endpoint's. *)
+      let arg key = Safe_ops.json_string ~default:"" key asked_args |> String.trim in
       let cwd =
         match arg "cwd" with
         | "" -> None

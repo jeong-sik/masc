@@ -509,7 +509,7 @@ resume the original list.
 |---|---|
 | Can the bot authenticate? | An administrator with write access can choose **봇 계정 점검** in Discord, Slack or Telegram. In Slack select the Keeper whose app to check first. Check the actual delivery history separately for a specific channel. |
 | Can the Mac prepare to read iMessage? | **DB 점검** prepares the incoming query without reading message contents or checking sending permissions. For an access failure check the database path and Full Disk Access for the app running MASC. |
-| Did a Webhook arrive? | Expand **Webhook** for latest receipts, confirmed deliveries and problems. You can inspect them without replaying an event. |
+| Did a Webhook arrive? | Open **커넥터 타임라인** for its receipts, confirmed deliveries and problems. You can inspect them without replaying an event. |
 | Which MCP account responds? | In **MCP 서비스**, select a Keeper and search by service. Choose **계정별 점검** and press **목록 점검** on one account. The browser remembers an explicit Keeper filter per workspace and signed-in account. |
 
 Administrators with write access can check operator Keepers and their own

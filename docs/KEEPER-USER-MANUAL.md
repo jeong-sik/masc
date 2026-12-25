@@ -665,7 +665,7 @@ changes its device or inode, inspect the folder before running `set` again.
 The list shows the registered names and IDs, including any retired Keepers.
 
 Admins with write access can also connect and disconnect folders in
-**Settings → Shared folders** (`#/settings/storage`) in the Dashboard. **연결할 수 있는 곳**
+**Settings → Shared folders** (`#/settings/storage`) in the Dashboard. **폴더 더 연결하기**
 has one row for each cloud app folder, external drive and local folder the server
 found, and one for an S3 or Cloudflare R2 bucket. Register any other path with the
 commands above and refresh the screen. The same screen manages Keeper and Lane

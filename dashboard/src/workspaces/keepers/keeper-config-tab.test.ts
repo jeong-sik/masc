@@ -105,7 +105,7 @@ describe('KeeperConfigTab multi-line instructions', () => {
     ])
   })
 
-  it('opens on the instructions, even when this Keeper has none of its own', async () => {
+  it('starts its settings with the instructions, even when this Keeper has none of its own', async () => {
     resetRouterForTests('/keepers/alpha/config')
     const field = (full_key: string, type: 'text' | 'string') => ({
       table: 'keeper', key: full_key.split('.').at(-1), full_key, type, current_value: '', default_value: '',

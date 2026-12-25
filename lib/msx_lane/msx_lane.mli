@@ -603,8 +603,8 @@ type checkpoint_info = {
   ledger_entries : int;  (** saved input edges *)
   byte_length : int;
       (** the checkpoint file's size in bytes, as read. *)
-  sha256 : string;
-      (** hex SHA-256 of the checkpoint file's bytes, as read — the payload
+  sha256 : Agent_core_sha256.t;
+      (** SHA-256 of the checkpoint file's bytes, as read — the payload
           identity a readback compares without parsing the envelope. *)
 }
 
@@ -627,7 +627,7 @@ val callers_own : Machine_checkpoint.slot -> Machine_checkpoint.slot option
 type checkpoint_effect = {
   observation : observation;
   mark : change_mark;
-  checkpoint_sha256 : string;
+  checkpoint_sha256 : Agent_core_sha256.t;
   transition : transition;
 }
 (** Evidence captured by the save/restore producer, with [observation],
@@ -668,7 +668,7 @@ val change_disk : path:string -> backup_path:string -> (observation, error) resu
 type disk_export = {
   filename : string;
   byte_length : int;
-  sha256 : string;
+  sha256 : Agent_core_sha256.t;
   source_disk : string option;
   frame : int;
 }

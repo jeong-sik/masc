@@ -618,7 +618,7 @@ let handle_checkpoint ~relay ~agent_name ~restore ~tool_name ~start_time ~base_p
                @ [ "slot", `String slot
                  ; "change_count", `Int completed.mark.Msx_lane.count
                  ; "incarnation", `String completed.mark.Msx_lane.incarnation
-                 ; "checkpoint_sha256", `String completed.checkpoint_sha256 ]))
+                 ; "checkpoint_sha256", `String (Agent_core_sha256.to_hex completed.checkpoint_sha256) ]))
         ()
     | Error e ->
       of_lane ~tool_name ~start_time ~extra:["slot", `String slot] (Error e)
@@ -708,7 +708,7 @@ let handle_checkpoint_info ~tool_name ~start_time ~base_path args =
              ; ("disk", match info.disk with Some d -> `String d | None -> `Null)
              ; ("ledger_entries", `Int info.ledger_entries)
              ; ("byte_length", `Int info.byte_length)
-             ; ("sha256", `String info.sha256)
+             ; ("sha256", `String (Agent_core_sha256.to_hex info.sha256))
              ]))
         ()
     | Error ((Msx_lane.Invalid_request _ | Msx_lane.No_machine | Msx_lane.Activity_disabled | Msx_lane.Activity_unobserved
@@ -753,7 +753,7 @@ let handle_export_disk ~tool_name ~start_time ~base_path args =
        Tool_result.make_ok ~tool_name ~start_time ~data:(`Assoc [
          "filename", `String receipt.filename;
          "byte_length", `Int receipt.byte_length;
-         "sha256", `String receipt.sha256;
+         "sha256", `String (Agent_core_sha256.to_hex receipt.sha256);
          "source_disk", (match receipt.source_disk with None -> `Null | Some name -> `String name);
          "frame", `Int receipt.frame]) ()
      | Error error -> of_lane ~tool_name ~start_time (Error error))

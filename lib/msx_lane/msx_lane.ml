@@ -196,8 +196,8 @@ type machine = {
   (* Immutable RGB snapshot for this machine state, guarded by [lock]. *)
   cart : string option;
   disk : string option;
-  disk_id : string option;
-  media : (string * string) list;
+  disk_id : Agent_core_sha256.t option;
+  media : (Agent_core_sha256.t * string) list;
   ledger_path : string;
   mutable entries : entry list;  (* newest first *)
   mutable input_count : int;
@@ -570,11 +570,12 @@ let load_disk = function
               (Filename.basename path) path))
 ;;
 
-let media_id bytes = Agent_core_sha256.(to_hex (digest_string bytes))
+let media_id bytes = Agent_core_sha256.digest_string bytes
 
 let media_json media =
   `List (List.map (fun (id, bytes) -> `Assoc
-    ["id", `String id; "sha256", `String (media_id bytes);
+    ["id", `String (Agent_core_sha256.to_hex id);
+     "sha256", `String (Agent_core_sha256.to_hex (media_id bytes));
      "bytes", `String (Base64.encode_string bytes)]) media)
 ;;
 
@@ -1215,7 +1216,7 @@ let checkpoint_json (st : machine) =
     ; "machine", `String (Base64.encode_string (Msx.serialize st.m))
     ; "cartridge", named st.cart
     ; "disk", named st.disk
-    ; "disk_id", named st.disk_id
+    ; "disk_id", named (Option.map Agent_core_sha256.to_hex st.disk_id)
     ; "media", media_json st.media
     ; "ledger", `List (List.map entry_json (List.rev st.entries))
     ]
@@ -1224,7 +1225,7 @@ let checkpoint_json (st : machine) =
 type checkpoint_effect = {
   observation : observation;
   mark : change_mark;
-  checkpoint_sha256 : string;
+  checkpoint_sha256 : Agent_core_sha256.t;
   transition : transition;
 }
 
@@ -1252,7 +1253,7 @@ let save ~path ~cap =
       let* () = room in
       try
         let contents = Yojson.Safe.to_string (checkpoint_json st) in
-        let checkpoint_sha256 = Agent_core_sha256.(to_hex (digest_string contents)) in
+        let checkpoint_sha256 = Agent_core_sha256.digest_string contents in
         let* () = atomic_write path contents in
         let medium = medium_of !state in
         Ok { observation = observe st;
@@ -1282,24 +1283,25 @@ let decode_checkpoint json =
         | Error message -> invalid message
         | Ok m ->
           let cart = named (member "cartridge" json) and disk = named (member "disk" json) in
-          let disk_id = named (member "disk_id" json) in
-          let valid_id id = String.length id = 64 && String.for_all (function
-            | '0'..'9' | 'a'..'f' -> true | _ -> false) id in
+          let original_id ~refused ~at text = match Agent_core_sha256.of_hex text with
+            | Ok id -> id
+            | Error (_ : Agent_core_sha256.hex_error) -> raise (Type_error (refused, at)) in
+          let no_identity = "saved disk has no valid original identity" in
+          let disk_id = Option.map (original_id ~refused:no_identity ~at:json) (named (member "disk_id" json)) in
           let media = member "media" json |> to_list |> List.map (fun item ->
-            let id = member "id" item |> to_string in
+            let refused = "invalid saved disk identity or checksum" in
+            let id = original_id ~refused ~at:item (member "id" item |> to_string) in
             let hash = member "sha256" item |> to_string in
             let encoded = member "bytes" item |> to_string in
             match Base64.decode encoded with
             | Error (`Msg message) -> raise (Type_error (message, item))
             | Ok bytes ->
-              if not (valid_id id) || media_id bytes <> hash then
-                raise (Type_error ("invalid saved disk identity or checksum", item));
+              if not (String.equal (Agent_core_sha256.to_hex (media_id bytes)) hash) then
+                raise (Type_error (refused, item));
               id, bytes) in
-          if List.length (List.sort_uniq String.compare (List.map fst media)) <> List.length media then
+          if List.length (List.sort_uniq Agent_core_sha256.compare (List.map fst media)) <> List.length media then
             raise (Type_error ("duplicate saved disk identity", json));
-          if (Option.is_some disk <> Option.is_some disk_id)
-             || not (Option.fold ~none:true ~some:valid_id disk_id) then
-            raise (Type_error ("saved disk has no valid original identity", json));
+          if Option.is_some disk <> Option.is_some disk_id then raise (Type_error (no_identity, json));
           let frame = Msx.frame_number m in
           let entries = member "ledger" json |> to_list |> List.map (fun e ->
             let at_frame = member "frame" e |> to_int in
@@ -1331,7 +1333,7 @@ let restore ~path ~ledger_dir =
   let decoded =
     try
       let contents = read_file path in
-      let checkpoint_sha256 = Agent_core_sha256.(to_hex (digest_string contents)) in
+      let checkpoint_sha256 = Agent_core_sha256.digest_string contents in
       Result.map (fun decoded -> decoded, checkpoint_sha256)
         (decode_checkpoint (Yojson.Safe.from_string contents))
     with
@@ -1372,7 +1374,7 @@ let change_disk ~path ~backup_path =
         | Some inside, Some written -> Some { Play.inside; written; shelf = st.media }
         | (Some _ | None), (Some _ | None) -> None
       in
-      match Play.change String.equal target_id original in_the_drive with
+      match Play.change Agent_core_sha256.equal target_id original in_the_drive with
       | None -> Error (Invalid_request "load a disk game before changing disks")
       | Some (image, and_then) -> (
         match Msx.restore ~state:(Msx.serialize st.m) with
@@ -1386,7 +1388,7 @@ let change_disk ~path ~backup_path =
               | Play.Back_up :: rest ->
                 let* () = atomic_write backup_path (Yojson.Safe.to_string (checkpoint_json st)) in
                 go_on st rest
-              | Play.Go_on_with (m, (now : (string, string) Play.disks)) :: rest ->
+              | Play.Go_on_with (m, (now : (Agent_core_sha256.t, string) Play.disks)) :: rest ->
                 (* The copy's sound is off (Msx.restore), so its recording starts
                    at this frame. Samples still waiting for an observation go:
                    they and the copy's samples cannot share one clip's range. *)
@@ -1460,7 +1462,7 @@ type checkpoint_info = {
   disk : string option;
   ledger_entries : int;
   byte_length : int;
-  sha256 : string;
+  sha256 : Agent_core_sha256.t;
 }
 
 let checkpoint_info ~path =
@@ -1477,7 +1479,7 @@ let checkpoint_info ~path =
     | Error e -> Error e
     | Ok contents ->
       let byte_length = String.length contents in
-      let sha256 = Agent_core_sha256.(to_hex (digest_string contents)) in
+      let sha256 = Agent_core_sha256.digest_string contents in
       let json =
         try Ok (Yojson.Safe.from_string contents) with
         | Yojson.Json_error message ->
@@ -1563,7 +1565,7 @@ let checkpoint_info ~path =
 type disk_export = {
   filename : string;
   byte_length : int;
-  sha256 : string;
+  sha256 : Agent_core_sha256.t;
   source_disk : string option;
   frame : int;
 }

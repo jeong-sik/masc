@@ -87,9 +87,11 @@ let test_checkpoint_effect_evidence () = with_machine @@ fun directory ->
   let path = Filename.concat directory "evidence.json" in
   let saved = require (Msx_lane.save ~cap:slot_cap ~path) in
   let info = require (Msx_lane.checkpoint_info ~path) in
-  check string "save digest names committed bytes" info.sha256 saved.checkpoint_sha256;
+  check bool "save digest names committed bytes" true
+    (Agent_core_sha256.equal info.sha256 saved.checkpoint_sha256);
   let restored = require (Msx_lane.restore ~path ~ledger_dir:directory) in
-  check string "restore digest names decoded bytes" saved.checkpoint_sha256 restored.checkpoint_sha256;
+  check bool "restore digest names decoded bytes" true
+    (Agent_core_sha256.equal saved.checkpoint_sha256 restored.checkpoint_sha256);
   check bool "restore creates a distinct incarnation" false
     (saved.mark.incarnation = restored.mark.incarnation);
   check bool "restore advances change mark" true (restored.mark.count > saved.mark.count);

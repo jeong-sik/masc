@@ -229,7 +229,8 @@ let scc_cartridge = rom 131072 [ 0x32; 0x00; 0x90 ]
 let test_a_peek_leaves_an_scc_cartridge_as_it_was () =
   with_loaded ~roms:[ rom 32768 scc_bios; rom 16384 []; rom 16384 [] ] ~cartridge:scc_cartridge
     (fun directory ->
-      let saved name = (require (Msx_lane.save ~cap:slot_cap ~path:(Filename.concat directory name))).checkpoint_sha256 in
+      let saved name = Agent_core_sha256.to_hex
+          (require (Msx_lane.save ~cap:slot_cap ~path:(Filename.concat directory name))).checkpoint_sha256 in
       let before = saved "before.json" in
       ignore (signature ());
       check string "the machine after the peek is the machine before it" before (saved "after.json"))

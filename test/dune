@@ -5283,7 +5283,7 @@
 (test
  (name test_msx_lane_activity)
  (modules test_msx_lane_activity)
- (libraries masc.machine_checkpoint alcotest unix otoml ocaml-msx.msx masc.msx_lane
+ (libraries masc.agent_core.digest masc.machine_checkpoint alcotest unix otoml ocaml-msx.msx masc.msx_lane
   masc.machine_configuration masc.runtime_toml_namespace))
 
 (test

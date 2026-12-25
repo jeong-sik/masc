@@ -326,7 +326,7 @@ type credential_place =
   | Keeper_endpoint
       (** the gh login on the Keeper's Remote_ssh endpoint *)
 
-val provider_authority_sha256 : Keeper_oauth_provider.t -> string
+val provider_authority_sha256 : Keeper_oauth_provider.t -> Agent_core_sha256.t
 (** One fingerprint for Gate approvals and the provider declaration
     retained by each live input request. *)
 

@@ -816,7 +816,7 @@ let provider_authority_sha256 (provider : Provider.t) =
            if c <> 0 then c else String.compare vl vr)
          |> List.map (fun (key, value) -> `List [ `String key; `String value ]))
     ] in
-  Agent_core_sha256.(authority |> Yojson.Safe.to_string |> digest_string |> to_hex)
+  Agent_core_sha256.digest_string (Yojson.Safe.to_string authority)
 ;;
 
 type call_error =
@@ -1915,7 +1915,8 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name ~(provider : 
         let fingerprint = provider_authority_sha256 provider in
         let declared () =
           match Keeper_oauth_declarations.find provider.id with
-          | Some (Declared current) -> String.equal fingerprint (provider_authority_sha256 current)
+          | Some (Declared current) ->
+            Agent_core_sha256.equal fingerprint (provider_authority_sha256 current)
           | Some (Unreadable _) | None -> false in
         (match Keeper_mcp_pending.host ~clock ~base_path ~keeper:keeper_name ~provider ~account
                  ~tool:remote_name ~arguments ~declared with

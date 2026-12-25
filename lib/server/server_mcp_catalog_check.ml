@@ -67,7 +67,8 @@ let check ~clock ~(config : Workspace.config) ~(caller : Auth_gate.authenticated
       let admitted () =
         subject () = Some owner &&
         match Declarations.find provider_id with
-        | Some (Declared current) -> String.equal authority (Tools.provider_authority_sha256 current)
+        | Some (Declared current) ->
+          Agent_core_sha256.equal authority (Tools.provider_authority_sha256 current)
         | Some (Unreadable _) | None -> false in
       let attachment = Pending.capture_attachment (Pending.for_base_path config.base_path)
         ~keeper ~provider_id ~account in

@@ -16,7 +16,9 @@ let gate_operation = Keeper_gate.identity_call_gate_operation
 let gate_input ~provider ~account ~remote_name ~arguments ~input_schema ~read_only =
   `Assoc
     ([ "provider_id", `String provider.Provider.id
-     ; "provider_authority_sha256", `String (Keeper_identity_tools.provider_authority_sha256 provider)
+     ; ( "provider_authority_sha256"
+       , `String
+           (Agent_core_sha256.to_hex (Keeper_identity_tools.provider_authority_sha256 provider)) )
      ]
      @ (if Keeper_oauth_account.is_default account then []
         else [ "account", `String (Keeper_oauth_account.to_string account) ])
@@ -31,7 +33,7 @@ type replay_call = {
   input : Yojson.Safe.t;
   provider_id : string;
   account : Keeper_oauth_account.t;
-  provider_authority_sha256 : string option;
+  provider_authority_sha256 : Agent_core_sha256.t option;
   remote_name : string;
   arguments : Yojson.Safe.t;
   input_schema : Yojson.Safe.t option;
@@ -81,8 +83,11 @@ let replay_of_gate_input input =
     let* provider_authority_sha256 =
       match field "provider_authority_sha256" fields with
       | [] -> Ok None
-      | [ `String value ]
-        when String_util.is_lowercase_sha256_hex value -> Ok (Some value)
+      | [ `String text ] ->
+        Agent_core_sha256.of_hex text
+        |> Result.map Option.some
+        |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+          "approved identity_call provider_authority_sha256 is invalid")
       | [ _ ] -> Error "approved identity_call provider_authority_sha256 is invalid"
       | _ -> Error "approved identity_call repeats provider_authority_sha256"
     in
@@ -133,7 +138,8 @@ let validate_replay_provider ~(provider : Provider.t) (call : replay_call) =
     | None, _ -> Error "the approval has no tool schema; a new approval is required"
     | _, None -> Error "the approval has no provider declaration binding; a new approval is required"
     | Some _, Some fingerprint ->
-      if String.equal fingerprint (Keeper_identity_tools.provider_authority_sha256 provider) then Ok ()
+      if Agent_core_sha256.equal fingerprint (Keeper_identity_tools.provider_authority_sha256 provider)
+      then Ok ()
       else Error "the provider declaration changed; a new approval is required"
 ;;
 

@@ -44,7 +44,7 @@ type replay_call = private {
   account : Keeper_oauth_account.t;
       (** The account the approved call reaches: the input's ["account"],
           or the default account when it has none. *)
-  provider_authority_sha256 : string option;
+  provider_authority_sha256 : Agent_core_sha256.t option;
   remote_name : string;
   arguments : Yojson.Safe.t;
   input_schema : Yojson.Safe.t option;

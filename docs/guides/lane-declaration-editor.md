@@ -46,8 +46,8 @@ Lanes → Add-on 랙에서 모듈을 고르면 선언 카드에 **입력**(`[[bi
   모든 입력 줄마다 **빼기**(`remove_source`)가 제공된다.
 - **기록 권한(`[[binding.records]]`)**: **기록 권한 추가 · 바꾸기**에서 `board`
   (`visibilities`: `public`, `unlisted`, `internal`, `direct` 중 1개 이상), `repository`
-  (`repository_id`, 저장소 상대 경로 `paths`), `wiki`, `github_pulls`(`repository_id`)를
-  추가하거나 바꿀 수 있다. 파일에 적힌 줄마다 **편집**과 **빼기**(`remove_record`, 마지막
+  (`repository_id`, 저장소 상대 경로 `paths` 를 한 줄에 하나씩), `wiki`,
+  `github_pulls`(`repository_id`)를 추가하거나 바꿀 수 있다. 파일에 적힌 줄마다 **편집**과 **빼기**(`remove_record`, 마지막
   항목을 빼면 `records = []`)가 있다. 필드를 읽지 못하는 항목은 **빼기**를 유지한 채
   「열기」로 원문을 고치도록 안내한다.
 

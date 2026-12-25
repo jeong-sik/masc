@@ -61,17 +61,23 @@
   let unquoted = Shell_ir.default_meta
   let quoted = { Shell_ir.quoted = true }
 
-  (* One more piece behind [rev_pieces], the pieces read so far, last one
-     first. A backslash in front of a newline leaves no trace in the word, so
-     the unquoted text on both sides of it is one piece: [LA\] and [NG=C] on
-     the next line assign [LANG]. *)
-  let add piece rev_pieces =
-    match piece, rev_pieces with
-    | ( Shell_ir.Lit (text, { Shell_ir.quoted = false })
-      , Shell_ir.Lit (before, { Shell_ir.quoted = false }) :: rest ) ->
-      Shell_ir.Lit (before ^ text, unquoted) :: rest
-    | (Shell_ir.Lit _ | Shell_ir.Var _ | Shell_ir.Subst _ | Shell_ir.Concat _), _ ->
-      piece :: rev_pieces
+  (* The pieces of a word in the order of the line, from the last one first. A
+     backslash in front of a newline leaves no trace in the word, so the
+     unquoted text on both sides of it is one piece: [LA\] and [NG=C] on the
+     next line assign [LANG]. *)
+  let in_order rev_pieces =
+    let join texts pieces =
+      match texts with
+      | [] -> pieces
+      | _ :: _ -> Shell_ir.Lit (String.concat "" texts, unquoted) :: pieces
+    in
+    let rec go texts pieces = function
+      | [] -> join texts pieces
+      | Shell_ir.Lit (text, { Shell_ir.quoted = false }) :: rest -> go (text :: texts) pieces rest
+      | ((Shell_ir.Lit _ | Shell_ir.Var _ | Shell_ir.Subst _ | Shell_ir.Concat _) as piece) :: rest ->
+        go [] (piece :: join texts pieces) rest
+    in
+    go [] [] rev_pieces
   ;;
 
   (* A word is one or more adjacent pieces, and only the lexer can see
@@ -86,9 +92,9 @@
      keeps [> $OUT] failing to parse rather than passing unchecked. *)
   let word_token rev_pieces =
     let word =
-      match rev_pieces with
+      match in_order rev_pieces with
       | [ piece ] -> piece
-      | pieces -> Shell_ir.Concat (List.rev pieces)
+      | pieces -> Shell_ir.Concat pieces
     in
     match Shell_ir.word_text word with
     | Some text -> WORD (text, word)
@@ -289,27 +295,27 @@ rule token place token_count parse_subst = parse
 and word_tail token_count parse_subst rev_pieces = parse
   | "$((" { excluded `Arith_expansion }
   | "$(" {
-      word_tail token_count parse_subst (add (subst_piece token_count parse_subst lexbuf) rev_pieces) lexbuf
+      word_tail token_count parse_subst (subst_piece token_count parse_subst lexbuf :: rev_pieces) lexbuf
     }
   | '$' (param_name as name) {
       incr_tokens token_count;
-      word_tail token_count parse_subst (add (Shell_ir.Var (name, unquoted)) rev_pieces) lexbuf
+      word_tail token_count parse_subst (Shell_ir.Var (name, unquoted) :: rev_pieces) lexbuf
     }
   | "${" (param_name as name) "}" {
       incr_tokens token_count;
-      word_tail token_count parse_subst (add (Shell_ir.Var (name, unquoted)) rev_pieces) lexbuf
+      word_tail token_count parse_subst (Shell_ir.Var (name, unquoted) :: rev_pieces) lexbuf
     }
   | '\'' (sq_body as s) '\'' {
       incr_tokens token_count;
-      word_tail token_count parse_subst (add (Shell_ir.Lit (s, quoted)) rev_pieces) lexbuf
+      word_tail token_count parse_subst (Shell_ir.Lit (s, quoted) :: rev_pieces) lexbuf
     }
   | '"' (dq_body as s) '"' {
       incr_tokens token_count;
-      word_tail token_count parse_subst (add (Shell_ir.Lit (s, quoted)) rev_pieces) lexbuf
+      word_tail token_count parse_subst (Shell_ir.Lit (s, quoted) :: rev_pieces) lexbuf
     }
   | word as w {
       incr_tokens token_count;
-      word_tail token_count parse_subst (add (Shell_ir.Lit (w, unquoted)) rev_pieces) lexbuf
+      word_tail token_count parse_subst (Shell_ir.Lit (w, unquoted) :: rev_pieces) lexbuf
     }
   | '\\' '\n' {
       Lexing.new_line lexbuf;
@@ -317,7 +323,7 @@ and word_tail token_count parse_subst rev_pieces = parse
     }
   | '\\' (_ as c) {
       incr_tokens token_count;
-      word_tail token_count parse_subst (add (Shell_ir.Lit (String.make 1 c, quoted)) rev_pieces) lexbuf
+      word_tail token_count parse_subst (Shell_ir.Lit (String.make 1 c, quoted) :: rev_pieces) lexbuf
     }
   | '"' { dq_pieces token_count parse_subst rev_pieces lexbuf }
   | "" { word_token rev_pieces }
@@ -336,19 +342,19 @@ and word_tail token_count parse_subst rev_pieces = parse
 and dq_pieces token_count parse_subst rev_pieces = parse
   | dq_char+ as s {
       incr_tokens token_count;
-      dq_pieces token_count parse_subst (add (Shell_ir.Lit (s, quoted)) rev_pieces) lexbuf
+      dq_pieces token_count parse_subst (Shell_ir.Lit (s, quoted) :: rev_pieces) lexbuf
     }
   | '$' (param_name as name) {
       incr_tokens token_count;
-      dq_pieces token_count parse_subst (add (Shell_ir.Var (name, quoted)) rev_pieces) lexbuf
+      dq_pieces token_count parse_subst (Shell_ir.Var (name, quoted) :: rev_pieces) lexbuf
     }
   | "${" (param_name as name) "}" {
       incr_tokens token_count;
-      dq_pieces token_count parse_subst (add (Shell_ir.Var (name, quoted)) rev_pieces) lexbuf
+      dq_pieces token_count parse_subst (Shell_ir.Var (name, quoted) :: rev_pieces) lexbuf
     }
   | "$((" { excluded `Arith_expansion }
   | "$(" {
-      dq_pieces token_count parse_subst (add (subst_piece token_count parse_subst lexbuf) rev_pieces) lexbuf
+      dq_pieces token_count parse_subst (subst_piece token_count parse_subst lexbuf :: rev_pieces) lexbuf
     }
   | '`'   { excluded `Cmd_subst }
   | '$'   { excluded `Param_expansion }

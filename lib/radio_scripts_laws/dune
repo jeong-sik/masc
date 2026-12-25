@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted radio script decision laws
+;; (proofs/radio_scripts).
+
+(library
+ (name masc_radio_scripts_laws)
+ (public_name masc.radio_scripts_laws)
+ (wrapped false))

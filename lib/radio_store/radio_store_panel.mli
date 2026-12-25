@@ -31,6 +31,9 @@ val expire :
 val close_channel : Radio_store_database.writing -> channel:string -> reason:string -> at:float -> (int, string) result
 (** Ends the talk on a channel, and says how many questions were open. *)
 
+val withdraw : Radio_store_database.writing -> string -> reason:string -> at:float -> (unit, string) result
+(** Ends one question, if it is open, and tells its guest nothing more of it. *)
+
 val withdraw_before : Radio_store_database.writing -> channel:string -> float -> at:float -> (unit, string) result
 (** Ends what the programme before this instant asked. *)
 

@@ -36,6 +36,9 @@ val digest : Yojson.Safe.t list -> (string, string) result
 val id : binding:string -> Laws.kind -> key:string -> (string, string) result
 (** Two requests with the same output, kind and key are for one signal. *)
 
+val event : installation:string -> output:string -> string -> (string, string) result
+(** The event as which the host brings the signal with this id over an output. *)
+
 val text_in : payload -> string -> string option
 
 val says : payload -> string -> bool

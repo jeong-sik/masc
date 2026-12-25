@@ -1,0 +1,224 @@
+(** The scripts of the station: what presenters, newsreaders and guests want to
+    say, from the moment that they hand it in until it is in the queue or given
+    up. An editor reads each before it is recorded. [Radio_scripts_laws] says
+    what may be done to one. *)
+
+module Laws = Radio_scripts_laws
+
+type review = {
+  by : string;
+  decision : Laws.decision;
+  feedback : string option;
+  suggestion : string option;
+  decided_at : float;
+}
+
+type version = {
+  revision : int;
+  copy : Radio_store_copy.t;
+  submitted_at : float;
+  event : string option;  (** The one that brought it to its editor. *)
+  beside : string option;
+      (** The question whose answer the editor reads next to it. The answer
+          itself is never copied: its guest may take it back. *)
+  review : review option;
+}
+
+type kept = {
+  script : Laws.script;
+  channel : string;
+  context : (string * Yojson.Safe.t) list;  (** The programme that it was written for. *)
+  reason : string option;  (** Why it was given up. *)
+  first_at : float;  (** When its first version was handed in. *)
+  version : version;  (** The last one. *)
+  voice : Radio_store_piece.kept option;  (** Its words in the playout. *)
+  song : Radio_store_piece.kept option;
+}
+
+val state_to_string : Laws.state -> string
+val decision_to_string : Laws.decision -> string
+
+(** {1 Questions} *)
+
+val find : Radio_store_database.t -> string -> (kept option, string) result
+
+val outstanding :
+  Radio_store_database.t -> ?channel:string -> ?programme:string -> ?author:string -> unit ->
+  (kept list, string) result
+(** Those that wait for an editor or for their author, in the order in which
+    they were written. *)
+
+val is_presenters : kept -> bool
+(** Neither news nor the answer of a guest. *)
+
+val channels : Radio_store_database.t -> (string list, string) result
+(** Where some are outstanding. *)
+
+val to_record : Radio_store_database.t -> channel:string -> (kept list, string) result
+(** Those that an editor has accepted and that have no sound yet. *)
+
+val for_the_editor : Radio_store_database.t -> kept -> (bool, string) result
+(** Whether an editor may read it now. *)
+
+val latest_words : Radio_store_database.t -> channel:string -> author:string -> (kept option, string) result
+(** A presenter's first outstanding script, or else the last one they wrote. *)
+
+val versions :
+  Radio_store_database.t -> string -> ?before:int -> most:int -> unit -> (version list, string) result
+(** Of one script, the last first. *)
+
+val all :
+  Radio_store_database.t -> ?channel:string -> ?author:string -> ?before:string -> most:int -> unit ->
+  (kept list, string) result
+(** The last ones, also those that are over. [before]: older than this one. *)
+
+(** {1 What they keep} *)
+
+val songs_kept : Radio_store_database.t -> channel:string -> (kept list, string) result
+(** Those whose song nobody else may choose. *)
+
+val requests_kept :
+  Radio_store_database.t -> channel:string -> ?request:string -> unit -> (kept list, string) result
+(** Those that answer a listener's request, or this one. *)
+
+val next_song_kept :
+  Radio_store_database.t -> channel:string -> ?but:string -> stand_in:bool -> unit -> (bool, string) result
+(** Whether an outstanding script has the next song. [but]: one that does not
+    count. [stand_in]: see {!Laws.keeps_the_turn}. *)
+
+val of_story : Radio_store_database.t -> string -> (kept option, string) result
+(** The one that keeps this story of the newsroom. *)
+
+(** {1 In the queue} *)
+
+val of_piece : Radio_store_database.t -> string -> (kept option, string) result
+(** The script of these words, or of this song. *)
+
+val follows_a_song : Radio_store_database.t -> string -> (bool, string) result
+(** Whether these words are about the song that has just ended. *)
+
+val invitations :
+  Radio_store_database.t -> ((Radio_store_copy.invitation * Radio_store_piece.kept) list, string) result
+(** The questions to guests that wait to be played. *)
+
+val news_waits : Radio_store_database.t -> channel:string -> (bool, string) result
+
+val only_news_waits : Radio_store_database.t -> channel:string -> ?reader:string -> unit -> (bool, string) result
+(** Whether nothing else waits. News that [reader] speaks count as something
+    else. *)
+
+(** {1 Messages} *)
+
+type sent = {
+  signal : Radio_store_signal.kept;
+  delivery : Laws.delivery;
+}
+
+val last_message : Radio_store_database.t -> string -> (sent option, string) result
+(** The last message about a script to its editor or its author. *)
+
+val may_still_help : Radio_store_database.t -> string -> until:float -> (bool, string) result
+(** Whether somebody has that message, or can get it before [until]. *)
+
+val invite_the_editor :
+  Radio_store_database.writing -> installation:string -> kept -> ?instead_of:string -> at:float -> unit ->
+  (string, string) result
+(** Sends the last version to the editor and gives the id of the signal.
+    [instead_of]: the signal that it takes the place of. *)
+
+val invite_again :
+  Radio_store_database.writing -> installation:string -> string -> revision:int -> message:string -> at:float ->
+  (string, string) result
+(** The editor has lost that message, or never got it. *)
+
+val tell_the_author :
+  Radio_store_database.writing -> kept -> queued:bool -> at:float -> (unit, string) result
+(** It is in the queue, or it is to be written anew. *)
+
+val brought_to_the_editor : Radio_store_database.t -> event:string -> (kept option, string) result
+(** The script whose last version this event brought. *)
+
+val brought_back :
+  Radio_store_database.t -> installation:string -> event:string -> author:string -> (kept option, string) result
+(** The script of which this event told its author, if that still holds. *)
+
+(** {1 Changes} *)
+
+val add :
+  Radio_store_database.writing -> id:string -> channel:string -> author:string -> programme:string ->
+  context:(string * Yojson.Safe.t) list -> Radio_store_copy.t -> at:float -> (kept, string) result
+
+val revise :
+  Radio_store_database.writing -> string -> revision:int -> Radio_store_copy.t -> at:float -> (kept, string) result
+(** Its author wrote it anew. [revision] is the one that was sent back. *)
+
+type verdict =
+  | Accepts of { feedback : string option }
+  | Wants_changes of { other_song : bool; feedback : string; suggestion : string option }
+
+val decide :
+  Radio_store_database.writing -> string -> revision:int -> verdict -> by:string -> event:string -> at:float ->
+  (kept, string) result
+(** Only somebody else than its author, whom [event] brought the script, may
+    decide. *)
+
+val credit :
+  Radio_store_database.writing -> string -> Radio_store_copy.offer option -> (unit, string) result
+(** Who offered the recording of its last version. *)
+
+val queue :
+  Radio_store_database.writing -> string -> revision:int -> voice:string -> ?song:string -> unit ->
+  (kept, string) result
+(** Its words have their sound, and these pieces are in the queue. *)
+
+val withdraw : Radio_store_database.writing -> string -> reason:string -> at:float -> (bool, string) result
+(** Gives it up. The question that it answers ends too, if nobody has answered
+    it yet. [false] when its words were heard already or it was given up
+    before. *)
+
+val withdraw_channel :
+  Radio_store_database.writing -> channel:string -> reason:string -> at:float -> (unit, string) result
+(** Every script that nobody has heard. *)
+
+(** {1 What was heard of them} *)
+
+type opening = {
+  heard : bool;  (** It has started. *)
+  report : Radio_store_copy.report option;  (** What it was reviewed with. *)
+}
+
+val opening : Radio_store_database.t -> channel:string -> thread:string -> (opening option, string) result
+(** The first question of a conversation. *)
+
+val was_accepted :
+  Radio_store_database.t -> Radio_store_ask.kept -> Radio_store_piece.kept -> (bool, string) result
+(** Whether this piece is the answer to the question, word for word as an editor
+    accepted it. *)
+
+type advice = {
+  about : Radio_store_piece.kept;
+  said : string;
+  feedback : string option;
+}
+
+val last_answer :
+  Radio_store_database.t -> Radio_store_ask.kept -> reader:string -> now:float -> (advice option, string) result
+(** What the editor said of the guest's answer to the presenter's question
+    before this one. Only for that guest and that editor. *)
+
+type scope =
+  | Since of float
+  | In_thread of string  (** As a guest. *)
+
+type correction = {
+  of_ : string;
+  revision : int;
+  was_said : string;
+  advised : string;
+}
+
+val last_correction :
+  Radio_store_database.t -> channel:string -> author:string -> programme:string -> scope -> now:float ->
+  (correction option, string) result
+(** What the editor wanted to be changed in the words that the author said last,
+    if that was the last change. *)

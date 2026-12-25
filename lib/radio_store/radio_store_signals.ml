@@ -244,6 +244,11 @@ let withdraw db kind ~ask ~reason =
       [ Db.text (kind_to_string kind); Db.text ask ] in
   stop db reason there
 
+let call_back db ~coalesce ~at =
+  Result.map ignore
+    (Database.change db ("UPDATE signals SET delivered_at = ?, receipt_id = ? WHERE coalesce_key = ? AND " ^ waiting)
+       [ Db.real at; Db.text superseded; Db.text coalesce ])
+
 let withdraw_talk db ~channel ~reason =
   let* there =
     found (Database.reading db) ("kind IN (?, ?) AND json_extract(payload_json, '$.channel') = ? AND " ^ waiting)

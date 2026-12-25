@@ -1,0 +1,113 @@
+
+val negb : bool -> bool
+
+
+
+module Nat :
+ sig
+ end
+
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
+val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
+
+type state =
+| In_review
+| Sent_back
+| Queued
+| Cancelled
+
+type decision =
+| Approve
+| Revise
+| Reselect
+
+type script = { sc_id : string; sc_author : string; sc_programme : string;
+                sc_state : state; sc_revision : int;
+                sc_decision : decision option }
+
+val outstanding : script -> bool
+
+val accepts : decision -> bool
+
+val accepted : script -> bool
+
+val to_record : script -> bool
+
+val moved : state -> script -> script
+
+val after : decision -> state
+
+val decided : decision -> script -> script option
+
+val other_song_possible : bool -> bool -> bool
+
+val revised : script -> script option
+
+val decides_anew : bool -> script -> bool
+
+val queued : script -> script option
+
+val withdrawn : bool -> script -> script option
+
+val independent : string -> string option -> string -> bool
+
+val may_decide :
+  string -> string option -> string option -> string -> string -> bool
+
+val waits_in : string -> script -> bool
+
+val head : string -> script list -> script option
+
+val at_the_head : script list -> script -> bool
+
+val for_the_editor : script list -> script -> bool
+
+val brings : bool -> string -> int -> script -> bool
+
+type delivery =
+| Sending
+| Arrived
+| Undeliverable
+| Called_back
+
+type posted = { po_called_back : bool; po_stopped : bool; po_arrived : 
+                bool; po_next : int }
+
+val delivery_of : posted -> delivery
+
+val can_help : int -> posted -> bool
+
+val may_be_replaced : delivery -> bool
+
+type place = { pl_words : bool; pl_song : bool option }
+
+val song_waits : place -> bool
+
+val keeps_song : script -> place -> bool
+
+val keeps_request : script -> place -> bool
+
+val keeps_the_turn : bool -> bool -> script -> bool
+
+val keeps_story : script -> place -> bool
+
+type turn = { tu_ask : string; tu_host : string; tu_guest : string;
+              tu_answered : bool; tu_shared : bool }
+
+val shown_answer : string -> string -> turn option -> string option
+
+val equals : string -> string option -> bool
+
+type answer = { an_script : script; an_editor : string option;
+                an_ask : string; an_words : string option;
+                an_piece : string option }
+
+val says_what_was_accepted :
+  string -> string -> string -> string -> answer -> bool
+
+val may_recall : string -> string -> answer -> bool
+
+type waiting = { wt_speaker : string option; wt_news : bool }
+
+val only_news : string option -> waiting list -> bool

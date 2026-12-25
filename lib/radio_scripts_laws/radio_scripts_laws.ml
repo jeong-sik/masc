@@ -1,0 +1,319 @@
+
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
+module Nat =
+ struct
+ end
+
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
+(** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
+
+let find f =
+  let rec find0 = function
+  | [] -> None
+  | x :: tl -> if f x then Some x else find0 tl
+  in find0
+
+type state =
+| In_review
+| Sent_back
+| Queued
+| Cancelled
+
+type decision =
+| Approve
+| Revise
+| Reselect
+
+type script = { sc_id : string; sc_author : string; sc_programme : string;
+                sc_state : state; sc_revision : int;
+                sc_decision : decision option }
+
+(** val outstanding : script -> bool **)
+
+let outstanding s =
+  match s.sc_state with
+  | In_review -> true
+  | Sent_back -> true
+  | Queued -> false
+  | Cancelled -> false
+
+(** val accepts : decision -> bool **)
+
+let accepts = function
+| Approve -> true
+| Revise -> false
+| Reselect -> false
+
+(** val accepted : script -> bool **)
+
+let accepted s =
+  match s.sc_decision with
+  | Some d -> accepts d
+  | None -> false
+
+(** val to_record : script -> bool **)
+
+let to_record s =
+  match s.sc_state with
+  | In_review -> accepted s
+  | Sent_back -> false
+  | Queued -> false
+  | Cancelled -> false
+
+(** val moved : state -> script -> script **)
+
+let moved to0 s =
+  { sc_id = s.sc_id; sc_author = s.sc_author; sc_programme = s.sc_programme;
+    sc_state = to0; sc_revision = s.sc_revision; sc_decision = s.sc_decision }
+
+(** val after : decision -> state **)
+
+let after = function
+| Approve -> In_review
+| Revise -> Sent_back
+| Reselect -> Sent_back
+
+(** val decided : decision -> script -> script option **)
+
+let decided d s =
+  match s.sc_state with
+  | In_review ->
+    Some { sc_id = s.sc_id; sc_author = s.sc_author; sc_programme =
+      s.sc_programme; sc_state = (after d); sc_revision = s.sc_revision;
+      sc_decision = (Some d) }
+  | Sent_back -> None
+  | Queued -> None
+  | Cancelled -> None
+
+(** val other_song_possible : bool -> bool -> bool **)
+
+let other_song_possible song request =
+  (&&) song (negb request)
+
+(** val revised : script -> script option **)
+
+let revised s =
+  match s.sc_state with
+  | In_review -> None
+  | Sent_back ->
+    Some { sc_id = s.sc_id; sc_author = s.sc_author; sc_programme =
+      s.sc_programme; sc_state = In_review; sc_revision = (Stdlib.Int.succ
+      s.sc_revision); sc_decision = None }
+  | Queued -> None
+  | Cancelled -> None
+
+(** val decides_anew : bool -> script -> bool **)
+
+let decides_anew said s =
+  (||) said (negb (to_record s))
+
+(** val queued : script -> script option **)
+
+let queued s =
+  if to_record s then Some (moved Queued s) else None
+
+(** val withdrawn : bool -> script -> script option **)
+
+let withdrawn heard s =
+  match s.sc_state with
+  | In_review -> Some (moved Cancelled s)
+  | Sent_back -> Some (moved Cancelled s)
+  | Queued -> if heard then None else Some (moved Cancelled s)
+  | Cancelled -> None
+
+(** val independent : string -> string option -> string -> bool **)
+
+let independent author writer actor =
+  (&&) (negb ((=) actor author))
+    (match writer with
+     | Some w -> negb ((=) actor w)
+     | None -> true)
+
+(** val may_decide :
+    string -> string option -> string option -> string -> string -> bool **)
+
+let may_decide author writer invited actor event =
+  (&&) (independent author writer actor)
+    (match invited with
+     | Some e -> (=) e event
+     | None -> false)
+
+(** val waits_in : string -> script -> bool **)
+
+let waits_in programme s =
+  (&&) (outstanding s) ((=) s.sc_programme programme)
+
+(** val head : string -> script list -> script option **)
+
+let head programme scripts =
+  find (waits_in programme) scripts
+
+(** val at_the_head : script list -> script -> bool **)
+
+let at_the_head scripts s =
+  match head s.sc_programme scripts with
+  | Some first -> (=) first.sc_id s.sc_id
+  | None -> false
+
+(** val for_the_editor : script list -> script -> bool **)
+
+let for_the_editor scripts s =
+  match s.sc_state with
+  | In_review -> (&&) (negb (accepted s)) (at_the_head scripts s)
+  | Sent_back -> false
+  | Queued -> false
+  | Cancelled -> false
+
+(** val brings : bool -> string -> int -> script -> bool **)
+
+let brings back actor revision s =
+  (&&) ((&&) ((=) s.sc_author actor) ((=) s.sc_revision revision))
+    (match s.sc_state with
+     | In_review -> false
+     | Sent_back -> back
+     | Queued -> negb back
+     | Cancelled -> false)
+
+type delivery =
+| Sending
+| Arrived
+| Undeliverable
+| Called_back
+
+type posted = { po_called_back : bool; po_stopped : bool; po_arrived : 
+                bool; po_next : int }
+
+(** val delivery_of : posted -> delivery **)
+
+let delivery_of p =
+  if p.po_called_back
+  then Called_back
+  else if p.po_stopped
+       then Undeliverable
+       else if p.po_arrived then Arrived else Sending
+
+(** val can_help : int -> posted -> bool **)
+
+let can_help until p =
+  match delivery_of p with
+  | Sending -> (<) p.po_next until
+  | Arrived -> true
+  | Undeliverable -> false
+  | Called_back -> false
+
+(** val may_be_replaced : delivery -> bool **)
+
+let may_be_replaced = function
+| Sending -> false
+| Arrived -> true
+| Undeliverable -> true
+| Called_back -> false
+
+type place = { pl_words : bool; pl_song : bool option }
+
+(** val song_waits : place -> bool **)
+
+let song_waits p =
+  match p.pl_song with
+  | Some waits -> waits
+  | None -> false
+
+(** val keeps_song : script -> place -> bool **)
+
+let keeps_song s p =
+  (||) (outstanding s) (song_waits p)
+
+(** val keeps_request : script -> place -> bool **)
+
+let keeps_request s p =
+  (||) (outstanding s)
+    (match p.pl_song with
+     | Some waits -> waits
+     | None -> p.pl_words)
+
+(** val keeps_the_turn : bool -> bool -> script -> bool **)
+
+let keeps_the_turn stand_in song s =
+  (&&) ((&&) (outstanding s) song) (negb ((&&) stand_in (to_record s)))
+
+(** val keeps_story : script -> place -> bool **)
+
+let keeps_story s p =
+  (||) (outstanding s) p.pl_words
+
+type turn = { tu_ask : string; tu_host : string; tu_guest : string;
+              tu_answered : bool; tu_shared : bool }
+
+(** val shown_answer : string -> string -> turn option -> string option **)
+
+let shown_answer author guest = function
+| Some t ->
+  if (&&)
+       ((&&) ((&&) ((=) t.tu_host author) ((=) t.tu_guest guest))
+         t.tu_answered)
+       t.tu_shared
+  then Some t.tu_ask
+  else None
+| None -> None
+
+(** val equals : string -> string option -> bool **)
+
+let equals value = function
+| Some v -> (=) v value
+| None -> false
+
+type answer = { an_script : script; an_editor : string option;
+                an_ask : string; an_words : string option;
+                an_piece : string option }
+
+(** val says_what_was_accepted :
+    string -> string -> string -> string -> answer -> bool **)
+
+let says_what_was_accepted ask guest piece words a =
+  match a.an_script.sc_state with
+  | In_review -> false
+  | Sent_back -> false
+  | Queued ->
+    (&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            ((&&) (accepted a.an_script) ((=) a.an_script.sc_author guest))
+            (match a.an_editor with
+             | Some e -> negb ((=) e guest)
+             | None -> false))
+          ((=) a.an_ask ask))
+        (equals piece a.an_piece))
+      (equals words a.an_words)
+  | Cancelled -> false
+
+(** val may_recall : string -> string -> answer -> bool **)
+
+let may_recall reader guest a =
+  (||) ((=) reader guest) (equals reader a.an_editor)
+
+type waiting = { wt_speaker : string option; wt_news : bool }
+
+(** val only_news : string option -> waiting list -> bool **)
+
+let only_news host queue =
+  forallb (fun w ->
+    (&&) w.wt_news
+      (match host with
+       | Some h -> negb (equals h w.wt_speaker)
+       | None -> true))
+    queue

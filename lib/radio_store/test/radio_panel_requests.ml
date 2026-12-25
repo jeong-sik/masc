@@ -98,9 +98,10 @@ let named db name ~question ~guest ~prompt ~review ~at =
   let* kept = Panel.ask db ~question ~guest ~prompt ~review ~at in
   let* wanted = Signal.digest [ `String "panel-reply-review"; `String kept.ask.ak_id ] in
   let right = Option.equal String.equal kept.review (if review then Some wanted else None) in
+  let* its_review = Signal.digest [ `String "review"; `String name ] in
   let* (_ : int) =
     Database.change db "UPDATE panel_asks SET id = ?1, reply_review_id = ?2 WHERE id = ?3"
-      [ Db.text name; Db.text_or_null (Option.map (fun _ -> "review " ^ name) kept.review); Db.text kept.ask.ak_id ] in
+      [ Db.text name; Db.text_or_null (Option.map (fun _ -> its_review) kept.review); Db.text kept.ask.ak_id ] in
   let* there = Ask.find (Database.reading db) name in
   Ok (`Assoc [ "right", `Bool right; "turn", or_null turn there ])
 

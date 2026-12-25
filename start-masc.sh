@@ -9,7 +9,7 @@ set -e
 # space_overhead from MASC_GC_SPACE_OVERHEAD (default 100) in
 # lib/server/server_runtime_bootstrap.ml, and a minor heap of 16M words
 # (128 MiB) on each domain of its own work in lib/core/minor_heap.ml. Agent
-# Core's two codec domains allocate little and keep the runtime's size.
+# Core's codec domains allocate little and keep the runtime's size.
 #
 # To override at launch, set OCAMLRUNPARAM before invoking this script. The
 # server then sets neither, so name both: OCAMLRUNPARAM='s=4M,o=100' is a

@@ -936,6 +936,15 @@ let entries_with_diffs (records : t list) : (t * block_diff option) list =
   in
   walk None records
 
+let usage_unavailable : usage =
+  { input_tokens = None
+  ; output_tokens = None
+  ; cache_creation_input_tokens = None
+  ; cache_read_input_tokens = None
+  ; scope = Runtime_usage_scope.Usage_scope_unavailable
+  ; input_provenance = None
+  }
+
 let usage_of_reported_counts
     ~scope
     ~(usage : Llm_provider.Types.api_usage)

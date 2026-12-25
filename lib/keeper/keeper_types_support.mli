@@ -86,7 +86,7 @@ val raw_trace_file_extension : string
     that does not collide with any previous turn's file, so the AGENT_CORE sink
     starts from an empty file. Raises when the directory cannot be
     created — callers on the dispatch path must degrade, not fail the
-    turn (see [Keeper_agent_run.raw_trace_sink_outcome]). *)
+    turn (see [Keeper_turn_raw_trace.create]). *)
 val keeper_raw_trace_turn_path : Workspace.config -> string -> string
 
 (** Per-trace session directory under [.masc/traces/<trace_id>]. *)

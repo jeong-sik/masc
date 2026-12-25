@@ -73,7 +73,4 @@ val turn_progress_callbacks :
   config:Workspace.config ->
   keeper_name:string ->
   downstream:(Agent_core.Types.sse_event -> unit) option ->
-  (string -> unit)
-  * (unit -> unit)
-  * (unit -> unit)
-  * (Agent_core.Types.sse_event -> unit) option
+  (unit -> unit) * (unit -> unit) * (Agent_core.Types.sse_event -> unit)

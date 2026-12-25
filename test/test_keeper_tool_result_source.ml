@@ -36,19 +36,16 @@ let with_record kind f =
       worker_run_id="worker-original";path=Filename.concat
         (Keeper_types_support.keeper_raw_trace_dir config keeper) "turn-proof.jsonl";
       start_seq=1;end_seq=5;agent_name="agent_core-test";session_id=trace} in
-    Keeper_turn_record_writer.write ~request_observations:[]
-      ~model_input_window:None ~response_observed_model_input:None ~refused_model_input:None
-      ~config ~keeper_name:keeper ~agent_name:keeper ~turn_kind:kind ~trace_id:trace
-      ~absolute_turn:1 ~runtime_profile:"test" ~selected_model:None ~finish_reason:None
-      ~context_window:None ~price_input_per_million:None ~price_output_per_million:None
-      ~request_latency_ms:None ~ttfrc_ms:None ~request_wire_observation:None
-      ~raw_trace_run_ref:(Some run)
-      ~sampling:{temperature=None;top_p=None;max_tokens=None;enable_thinking=None}
-      ~turn_output_tokens:None
-      ~usage:{input_tokens=None;output_tokens=None;cache_creation_input_tokens=None;
-        cache_read_input_tokens=None;scope=Runtime_usage_scope.Usage_scope_unavailable;
-        input_provenance=None}
-      ~execution_ids:[id] ~blocks:[] ~input_components:None ~tool_surface_ref:None ();
+    Keeper_turn_record_writer.write ~config {
+      execution_ids=[id];keeper;agent_name=keeper;turn_kind=kind;trace_id=trace;absolute_turn=1;
+      turn_ref=Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:1;blocks=[];input_components=None;
+      runtime_profile="test";selected_model=None;finish_reason=None;tool_surface_ref=None;
+      context_window=None;provider_context_window=None;price_input_per_million=None;
+      price_output_per_million=None;request_latency_ms=None;ttfrc_ms=None;
+      request_wire_observation=None;model_input_window=None;response_observed_model_input=None;
+      refused_model_input=None;raw_trace_run_ref=Some run;request_observations=[];
+      sampling={temperature=None;top_p=None;max_tokens=None;enable_thinking=None};
+      usage=Turn_record.usage_unavailable;turn_output_tokens=None;ts=Time_compat.now ()};
     let location = Dated_jsonl.Store.keeper (Workspace.dated_store_root config)
         ~keeper Dated_jsonl.Store.Keeper.Turn_records in
     let store = Dated_jsonl.open_store location in

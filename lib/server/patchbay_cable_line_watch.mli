@@ -41,8 +41,8 @@ val read :
     ids each such Keeper's queue holds. [Error] when the record was not read. *)
 
 type t
-(** The reading of the last notice that went out. Empty when made: the first
-    computation that finds a row gone, or a queue not read, announces. *)
+(** What the last computation read. Empty when made: the first computation that
+    finds a row gone, or a queue not read, announces. *)
 
 val create : unit -> t
 

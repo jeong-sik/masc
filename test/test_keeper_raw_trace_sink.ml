@@ -6,9 +6,8 @@
     Trace-store safety guards (review on PR #22984):
     - P1a: sink creation must never scan previous turns' data, so a
       corrupt/oversized historical trace cannot block dispatch; if
-      creation still fails, the turn dispatches untraced with a typed
-      degrade record ([Sink_degraded] -> warn log + counter), never a
-      pre-dispatch error.
+      creation still fails, the turn dispatches untraced with a warn log and
+      a counter, never a pre-dispatch error.
     - P1b: the store is bounded by TurnRecord reachability — after the current
       commit attempt, every exact run referenced by the TurnRecord window
       survives, while orphan/unreachable regular JSONL files are removed.
@@ -68,12 +67,14 @@ let ok_or_fail label = function
       Alcotest.fail
         (Printf.sprintf "%s: %s" label (Agent_core.Error.to_string err))
 
-let sink_or_fail label = function
-  | Keeper_agent_run.Sink_ready sink -> sink
-  | Keeper_agent_run.Sink_degraded err ->
-      Alcotest.fail
-        (Printf.sprintf "%s: degraded: %s" label
-           (Agent_core.Error.to_string err))
+let open_trace config ~(meta : Keeper_meta_contract.keeper_meta) =
+  Keeper_turn_raw_trace.create ~config ~keeper_name:meta.name
+    ~trace_id:meta.runtime.trace_id
+
+let sink_or_fail label trace =
+  match Keeper_turn_raw_trace.sink trace with
+  | Some sink -> sink
+  | None -> Alcotest.failf "%s: the turn would run without a trace" label
 
 let write_file path content =
   let oc = open_out path in
@@ -112,45 +113,38 @@ let write_turn_record config ~(meta : Keeper_meta_contract.keeper_meta) ~turn
     ; session_id = trace_id
     }
   in
-  Keeper_turn_record_writer.write ~request_observations:[]
-    ~model_input_window:None
-    ~response_observed_model_input:None ~refused_model_input:None
-    ~config
-    ~keeper_name:meta.name
-    ~agent_name:meta.name
-    ~turn_kind:Turn_record.Autonomous
-    ~trace_id
-    ~absolute_turn:turn
-    ~runtime_profile:"test-runtime"
-    ~selected_model:(Some "test-model")
-    ~finish_reason:(Some "completed")
-    ~context_window:None
-    ~price_input_per_million:None
-    ~price_output_per_million:None
-    ~request_latency_ms:None
-    ~ttfrc_ms:None
-    ~request_wire_observation:None
-    ~raw_trace_run_ref:(Some raw_trace_run_ref)
-    ~sampling:
-      { temperature = None
-      ; top_p = None
-      ; max_tokens = None
-      ; enable_thinking = None
-      }
-    ~turn_output_tokens:None
-    ~usage:
-      { input_tokens = None
-      ; output_tokens = None
-      ; cache_creation_input_tokens = None
-      ; cache_read_input_tokens = None
-      ; scope = Runtime_usage_scope.Usage_scope_unavailable
-      ; input_provenance = None
-      }
-    ~execution_ids:[]
-    ~blocks:[]
-    ~input_components:None
-    ~tool_surface_ref:None
-    ()
+  Keeper_turn_record_writer.write ~config
+    { execution_ids = []
+    ; keeper = meta.name
+    ; agent_name = meta.name
+    ; turn_kind = Turn_record.Autonomous
+    ; trace_id
+    ; absolute_turn = turn
+    ; turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:turn
+    ; blocks = []
+    ; input_components = None
+    ; runtime_profile = "test-runtime"
+    ; selected_model = Some "test-model"
+    ; finish_reason = Some "completed"
+    ; tool_surface_ref = None
+    ; context_window = None
+    ; provider_context_window = None
+    ; price_input_per_million = None
+    ; price_output_per_million = None
+    ; request_latency_ms = None
+    ; ttfrc_ms = None
+    ; request_wire_observation = None
+    ; model_input_window = None
+    ; response_observed_model_input = None
+    ; refused_model_input = None
+    ; raw_trace_run_ref = Some raw_trace_run_ref
+    ; request_observations = []
+    ; sampling =
+        { temperature = None; top_p = None; max_tokens = None; enable_thinking = None }
+    ; usage = Turn_record.usage_unavailable
+    ; turn_output_tokens = None
+    ; ts = Time_compat.now ()
+    }
 
 (* Per-turn store lives under the keepers runtime dir — the SSOT shared
    with the metrics/receipt stores — and every call hands out a fresh
@@ -183,8 +177,8 @@ let test_sink_path_and_session_identity () =
   with_workspace @@ fun config ->
   let meta = make_test_meta () in
   let sink =
-    sink_or_fail "keeper_raw_trace_sink"
-      (Keeper_agent_run.For_testing.keeper_raw_trace_sink ~config ~meta)
+    sink_or_fail "current turn"
+      (open_trace config ~meta)
   in
   Alcotest.(check string) "sink file lives in the SSOT raw-trace dir"
     (Keeper_types_support.keeper_raw_trace_dir config meta.name)
@@ -193,8 +187,8 @@ let test_sink_path_and_session_identity () =
     (Some (Keeper_id.Trace_id.to_string meta.runtime.trace_id))
     (Agent_core.Raw_trace.session_id sink);
   let sink2 =
-    sink_or_fail "keeper_raw_trace_sink (second turn)"
-      (Keeper_agent_run.For_testing.keeper_raw_trace_sink ~config ~meta)
+    sink_or_fail "second turn"
+      (open_trace config ~meta)
   in
   Alcotest.(check bool) "second turn gets a fresh file" true
     (not
@@ -211,8 +205,8 @@ let test_sink_creates_keeper_runtime_dir () =
   Alcotest.(check bool) "keeper dir starts absent" false
     (Sys.file_exists keeper_dir);
   ignore
-    (sink_or_fail "keeper_raw_trace_sink"
-       (Keeper_agent_run.For_testing.keeper_raw_trace_sink ~config ~meta));
+    (sink_or_fail "current turn"
+       (open_trace config ~meta));
   Alcotest.(check bool) "keeper dir created" true
     (Sys.file_exists keeper_dir && Sys.is_directory keeper_dir);
   let raw_trace_dir =
@@ -229,8 +223,8 @@ let test_per_turn_files_isolate_turns () =
   let meta = make_test_meta () in
   let run_once ~turn =
     let sink =
-      sink_or_fail "keeper_raw_trace_sink"
-        (Keeper_agent_run.For_testing.keeper_raw_trace_sink ~config ~meta)
+      sink_or_fail "current turn"
+        (open_trace config ~meta)
     in
     let (_ref : Agent_core.Raw_trace.run_ref) =
       materialize_turn ~meta ~turn sink
@@ -282,25 +276,18 @@ let test_corrupt_history_does_not_block_sink () =
   write_file corrupt_legacy_file "also not json\n";
   let sink =
     sink_or_fail "sink creation with corrupt history present"
-      (Keeper_agent_run.For_testing.keeper_raw_trace_sink ~config ~meta)
+      (open_trace config ~meta)
   in
   Alcotest.(check bool) "fresh file, not the corrupt one" true
     (not
        (String.equal (Agent_core.Raw_trace.file_path sink) corrupt_turn_file));
   (* The new turn still traces normally. *)
-  let (_ref : Agent_core.Raw_trace.run_ref) =
-    materialize_turn ~meta ~turn:1 sink
-  in
-  (* And the dispatch adapter hands the sink to the turn (no degrade). *)
-  Alcotest.(check bool) "dispatch receives a sink despite corrupt history"
-    true
-    (Option.is_some
-       (Keeper_agent_run.For_testing.raw_trace_for_dispatch ~config ~meta))
+  ignore (materialize_turn ~meta ~turn:1 sink : Agent_core.Raw_trace.run_ref)
 
-(* P1a isolation: when the trace store is genuinely unavailable, the
-   sink degrades ([Sink_degraded]) and dispatch proceeds untraced
-   ([None]) with the typed counter emitted — the turn never fails
-   pre-dispatch on observability state. *)
+(* P1a isolation: when the trace store is genuinely unavailable, dispatch
+   proceeds untraced ([None]) with the typed counter emitted — the turn never
+   fails pre-dispatch on observability state. An untraced turn has no run to
+   name: a reference made up here would point at a file that does not exist. *)
 let test_degraded_sink_dispatches_untraced () =
   with_workspace @@ fun config ->
   let meta = make_test_meta () in
@@ -318,18 +305,13 @@ let test_degraded_sink_dispatches_untraced () =
     ~finally:(fun () -> try Unix.chmod keeper_dir 0o755 with _ -> ())
     (fun () ->
       Unix.chmod keeper_dir 0o555;
-      (match
-         Keeper_agent_run.For_testing.keeper_raw_trace_sink ~config ~meta
-       with
-      | Keeper_agent_run.Sink_degraded _ -> ()
-      | Keeper_agent_run.Sink_ready _ ->
-          Alcotest.fail
-            "unwritable keeper dir must yield Sink_degraded, not a sink");
       let before = degrade_count () in
+      let trace = open_trace config ~meta in
       Alcotest.(check bool)
         "degraded store dispatches the turn untraced (None, no error)" true
-        (Option.is_none
-           (Keeper_agent_run.For_testing.raw_trace_for_dispatch ~config ~meta));
+        (Option.is_none (Keeper_turn_raw_trace.sink trace));
+      Alcotest.(check bool) "untraced turn names no run" true
+        (Option.is_none (Keeper_turn_raw_trace.recorded_run trace ~reported:None));
       Alcotest.(check (float 0.0001))
         "degrade emits the typed RawTraceSinkDegraded counter"
         (before +. 1.0) (degrade_count ()))
@@ -595,19 +577,14 @@ let test_post_commit_cleanup_prunes_orphan_and_preserves_reference () =
   write_file referenced "{}\n";
   write_turn_record config ~meta ~turn:1 ~raw_trace_path:referenced;
   write_file orphan "{}\n";
-  let sink =
-    sink_or_fail "keeper_raw_trace_sink"
-      (Keeper_agent_run.For_testing.keeper_raw_trace_sink ~config ~meta)
-  in
+  let trace = open_trace config ~meta in
+  let sink = sink_or_fail "current turn" trace in
   let current_path = Agent_core.Raw_trace.file_path sink in
   let (_ref : Agent_core.Raw_trace.run_ref) =
     materialize_turn ~meta ~turn:2 sink
   in
   write_turn_record config ~meta ~turn:2 ~raw_trace_path:current_path;
-  Keeper_agent_run.For_testing.prune_raw_traces_after_turn_record
-    ~config
-    ~meta
-    (Some sink);
+  Keeper_turn_raw_trace.prune trace;
   Alcotest.(check bool) "previous referenced trace survives cleanup" true
     (Sys.file_exists referenced);
   Alcotest.(check bool) "orphan is removed even when it sorts newest" false
@@ -636,8 +613,8 @@ let test_traced_turn_yields_result_level_fields () =
   with_workspace @@ fun config ->
   let meta = make_test_meta () in
   let sink =
-    sink_or_fail "keeper_raw_trace_sink"
-      (Keeper_agent_run.For_testing.keeper_raw_trace_sink ~config ~meta)
+    sink_or_fail "current turn"
+      (open_trace config ~meta)
   in
   let (_ref : Agent_core.Raw_trace.run_ref) =
     materialize_turn ~meta ~turn:1 sink
@@ -692,10 +669,8 @@ let test_traced_turn_yields_result_level_fields () =
 let test_failed_turn_keeps_its_trace_through_retention () =
   with_workspace @@ fun config ->
   let meta = make_test_meta () in
-  let sink =
-    sink_or_fail "keeper_raw_trace_sink"
-      (Keeper_agent_run.For_testing.keeper_raw_trace_sink ~config ~meta)
-  in
+  let trace = open_trace config ~meta in
+  let sink = sink_or_fail "failed turn" trace in
   let path = Agent_core.Raw_trace.file_path sink in
   let active =
     ok_or_fail "start_run"
@@ -708,16 +683,13 @@ let test_failed_turn_keeps_its_trace_through_retention () =
          ~stop_reason:None
          ~error:(Some "Antigravity turn timed out after 600.000s"))
   in
-  (* [turn_trace_ref] is [None] for every failed turn: [run_result] exists
-     only on the success branch. *)
-  (match
-     Keeper_agent_run.For_testing.raw_trace_reference_for_turn
-       ~turn_trace_ref:None ~sink:(Some sink)
-   with
+  (* [reported] is [None] for every failed turn: [run_result] exists only on
+     the success branch. *)
+  (match Keeper_turn_raw_trace.recorded_run trace ~reported:None with
   | None -> Alcotest.fail "a failed turn must name the run its sink closed"
   | Some r ->
       Alcotest.(check string) "reference names this turn's trace file" path
-        r.Agent_core.Raw_trace.path);
+        r.Turn_record.path);
   (* [write_turn_record] records "completed"; retention reads the reference
      alone, so the finish reason does not change which files survive. *)
   write_turn_record config ~meta ~turn:1 ~raw_trace_path:path;
@@ -726,14 +698,6 @@ let test_failed_turn_keeps_its_trace_through_retention () =
     summary.removed;
   Alcotest.(check bool) "the failed turn's trace survives retention" true
     (Sys.file_exists path)
-
-(* Without a sink the turn ran untraced and there is no run to name. A
-   reference invented here would point at a file that does not exist. *)
-let test_untraced_turn_names_no_reference () =
-  Alcotest.(check bool) "untraced turn yields no reference" true
-    (Option.is_none
-       (Keeper_agent_run.For_testing.raw_trace_reference_for_turn
-          ~turn_trace_ref:None ~sink:None))
 
 let () =
   Alcotest.run "keeper_raw_trace_sink"
@@ -770,7 +734,5 @@ let () =
             test_traced_turn_yields_result_level_fields;
           Alcotest.test_case "failed turn keeps its trace through retention"
             `Quick test_failed_turn_keeps_its_trace_through_retention;
-          Alcotest.test_case "untraced turn names no reference" `Quick
-            test_untraced_turn_names_no_reference;
         ] );
     ]

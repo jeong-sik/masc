@@ -47,11 +47,6 @@ type agent_setup =
   ; observe_tool_round : unit -> unit
   ; model_input_projection : Keeper_history_projection.t
   ; media_readers : Keeper_media_reading.source_readers
-  ; stage_skill_delivery_on_wire :
-      runtime_id:string ->
-      agent_core_turn:int ->
-      Agent_core.Types.message list ->
-      unit
   ; observe_official_client_result_handoff :
       runtime_id:string ->
       invocation:Agent_core.Tool_contract.Invocation.t ->
@@ -341,7 +336,6 @@ let assemble_hooks
        mutex gives those effects one order without introducing a process-global
        gate or serializing tool execution itself. *)
     let serialize_tool_observer = create_tool_observer_serialization () in
-    let stage_skill_delivery_on_wire ~runtime_id:_ ~agent_core_turn:_ _messages = () in
     let observe_official_client_result_handoff ~runtime_id:_ ~invocation:_ ~content:_ = () in
     let observe_official_client_native_action
           ~runtime_id:_ ~official_turn:_ ~identity:_ ~tool_name:_ = () in
@@ -1200,7 +1194,6 @@ let assemble_hooks
       ; observe_tool_round = (fun () -> Request_round.restored position)
       ; model_input_projection
       ; media_readers = ctx.media_readers
-      ; stage_skill_delivery_on_wire
       ; observe_official_client_result_handoff
       ; observe_official_client_native_action
       ; observe_official_client_usage_report

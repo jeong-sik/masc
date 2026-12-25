@@ -24,16 +24,6 @@ include module type of Keeper_agent_error
 module Contract_helpers = Keeper_agent_run_contract_helpers
 module Turn_helpers = Keeper_agent_run_turn_helpers
 
-(** Outcome of building the per-turn AGENT_CORE raw-trace sink
-    ([.masc/keepers/<name>/raw-traces/turn-*.jsonl]). [Sink_degraded] is
-    the typed health record for trace-store failures: the turn still
-    dispatches (untraced, so [run_result.trace_ref]/[run_validation] stay
-    [None] for that turn) — trace-store state never fails a turn
-    pre-dispatch. *)
-type raw_trace_sink_outcome =
-  | Sink_ready of Agent_core.Raw_trace.t
-  | Sink_degraded of Agent_core.Error.t
-
 val terminal_effect_boundary_decision
   :  Keeper_tools_agent_core.terminal_effect_state
   -> (Runtime_agent.cooperative_yield_decision, Agent_core.Error.t) result
@@ -78,57 +68,12 @@ module For_testing : sig
     -> tool_calls:tool_call_detail list
     -> string list
 
-  (** AGENT_CORE raw-trace sink for keeper turns: a fresh per-turn file under
-      [Keeper_types_support.keeper_raw_trace_dir]. The dispatch section passes
-      it into [Keeper_turn_driver.run_named] so
-      [run_result.trace_ref]/[run_validation] are populated. *)
-  val keeper_raw_trace_sink
-    :  config:Workspace.config
-    -> meta:Keeper_meta_contract.keeper_meta
-    -> raw_trace_sink_outcome
-
-  (** Dispatch adapter over {!keeper_raw_trace_sink}: [Sink_degraded]
-      becomes [None] (turn runs untraced) after emitting the typed
-      degrade record (warn log + [Keeper_metrics.RawTraceSinkDegraded]
-      counter). Never raises; never fails the turn. *)
-  val raw_trace_for_dispatch
-    :  config:Workspace.config
-    -> meta:Keeper_meta_contract.keeper_meta
-    -> Agent_core.Raw_trace.t option
-
-  (** Run reference-aware cleanup only after the current TurnRecord commit
-      attempt. A missing/degraded sink is a no-op; cleanup failure is logged
-      and never changes the turn result. *)
-  val prune_raw_traces_after_turn_record
-    :  config:Workspace.config
-    -> meta:Keeper_meta_contract.keeper_meta
-    -> Agent_core.Raw_trace.t option
-    -> unit
-
   val dispatch_after_provider_transcript_admission
     :  messages:Agent_core.Types.message list
     -> checkpoint:Agent_core.Checkpoint.t option
     -> dispatch:
          (checkpoint:Agent_core.Checkpoint.t option -> Agent_core.Types.message list -> ('a, Agent_core.Error.t) result)
     -> ('a, Agent_core.Error.t) result
-
-  (** Exact-run reference recorded on the turn record. Accepts a reference
-      whose session identity matches the keeper trace; the AGENT_CORE runtime
-      identity carried by the reference is recorded, not compared, because it
-      names a different identity space than the keeper agent name. *)
-  val turn_record_raw_trace_run_ref
-    :  expected_session_id:string
-    -> Agent_core.Raw_trace.run_ref
-    -> (Turn_record.raw_trace_run_ref, string) result
-
-  val raw_trace_reference_for_turn
-    :  turn_trace_ref:Agent_core.Raw_trace.run_ref option
-    -> sink:Agent_core.Raw_trace.t option
-    -> Agent_core.Raw_trace.run_ref option
-  (** Which run this turn's TurnRecord names for retention. [turn_trace_ref] is
-      what the turn result reported and is absent on every failed turn; the
-      sink's last finished run covers that case, since a keeper sink holds one
-      turn. *)
 
   val live_stream_consumer_for_turn
     :  turn_kind:Turn_record.turn_kind

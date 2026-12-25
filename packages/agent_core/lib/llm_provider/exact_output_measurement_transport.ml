@@ -266,19 +266,7 @@ let post_sync_once_after_commit
       connection := None;
       close_connection current
   in
-  let staged_error error =
-    match !phase, !status with
-    | Before_dispatch, None -> Before_dispatch_error error
-    (* Same rule as [Http_client.post_sync_once]: [Connect_failed] comes only
-       from [make_connection], which ends before dispatch. *)
-    | (Dispatch_started, None | Response_received, Some _)
-      when Http_error.is_connect_failed error ->
-      invalid_arg "exact-output measurement transport has a connect failure after dispatch"
-    | Dispatch_started, None -> Dispatch_started_error error
-    | Response_received, Some status -> Response_received_error { status; error }
-    | Before_dispatch, Some _ | Dispatch_started, Some _ | Response_received, None ->
-      invalid_arg "exact-output measurement transport has inconsistent receipt state"
-  in
+  let staged_error error = dispatch_failure ~phase:!phase ~status:!status error in
   let fail_exn exn =
     let backtrace = Printexc.get_raw_backtrace () in
     match transport_exception_disposition exn with

@@ -352,21 +352,16 @@ let post_sync ?cache ?clock ?timeout_s ?max_response_bytes ~sw ~net ~url ~header
           , Reuse_verdict.decide ~request_headers:hdr ~response:resp ~body:`Drained ))))
 ;;
 
-(* The receipt [post_sync_once] returns for [error], read from how far the
-   request got. A phase and status that cannot go together raise
-   [Invalid_argument]. So does a [Connect_failed] after dispatch began: it
-   comes only from a connection function, which ends before the request is
-   dispatched (RFC #52028 §2.3). *)
-let post_sync_once_receipt ~phase ~status error =
+let dispatch_failure ~phase ~status error =
   match phase, status with
-  | Before_dispatch, None -> Error (Before_dispatch_error error)
+  | Before_dispatch, None -> Before_dispatch_error error
   | (Dispatch_started, None | Response_received, Some _)
     when Http_error.is_connect_failed error ->
-    invalid_arg "Http_client.post_sync_once: a connect failure after dispatch started"
-  | Dispatch_started, None -> Error (Dispatch_started_error error)
-  | Response_received, Some status -> Error (Response_received_error { status; error })
+    invalid_arg "Http_client.dispatch_failure: a connect failure after dispatch started"
+  | Dispatch_started, None -> Dispatch_started_error error
+  | Response_received, Some status -> Response_received_error { status; error }
   | Before_dispatch, Some _ | Dispatch_started, Some _ | Response_received, None ->
-    invalid_arg "Http_client.post_sync_once: inconsistent receipt state"
+    invalid_arg "Http_client.dispatch_failure: inconsistent phase and status"
 ;;
 
 let post_sync_once_after_validation
@@ -388,7 +383,7 @@ let post_sync_once_after_validation
   let connection = ref None in
   let wire = Request_wire.create () in
   let transport_eof_seen = Request_wire.eof_seen wire in
-  let fail error = post_sync_once_receipt ~phase:!phase ~status:!status error in
+  let fail error = Error (dispatch_failure ~phase:!phase ~status:!status error) in
   let end_request_connection verdict =
     match !connection with
     | None -> ()

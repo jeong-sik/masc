@@ -852,7 +852,15 @@
   test_secret_redactor_rules
   test_provider_admission_state
   test_slot_scheduler)
- (libraries agent_core_test_deps llm_provider alcotest eio_main))
+ (libraries
+  agent_core_test_deps
+  llm_provider
+  alcotest
+  domain-name
+  eio_main
+  ipaddr
+  tls
+  tls-eio))
 
 (test
  (name test_model_facts)
@@ -877,6 +885,7 @@
   test_exact_output_attempt_usage
   test_exact_output_catalog_binding
   test_exact_output_declared_headers
+  test_exact_output_generation_receipt
   test_exact_output_measurement_transport
   test_exact_output_plan)
  (libraries agent_core_test_deps llm_provider alcotest eio_main))
@@ -890,6 +899,7 @@
   test_agent_turn_rules
   test_hooks_rules
   test_mcp_rules
+  test_otel_span_scope
   test_pipeline_rules
   test_pipeline_stage_prepare)
  (libraries agent_core_test_deps agent_core agent_core_base agent_core_protocol llm_provider alcotest eio_main)

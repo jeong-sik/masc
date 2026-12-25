@@ -94,6 +94,30 @@ let rules =
       response.retry_after_header = Some 7.0
       && response.retry_after_header = retry_after_header
       && duplicate = None)
+  ; holds "dispatch failure: a connect failure ends before dispatch" (fun () ->
+      let error =
+        Http_error.Connect_failed
+          { message = "refused"; kind = Http_error.Connection_refused }
+      in
+      let refused phase status =
+        match dispatch_failure ~phase ~status error with
+        | exception Invalid_argument _ -> true
+        | Before_dispatch_error _ | Dispatch_started_error _ | Response_received_error _ ->
+          false
+      in
+      dispatch_failure ~phase:Before_dispatch ~status:None error
+      = Before_dispatch_error error
+      && refused Dispatch_started None
+      && refused Response_received (Some 200))
+  ; holds "dispatch failure: a lost connection keeps how far the request got" (fun () ->
+      let error =
+        Http_error.NetworkError
+          { message = "reset"; kind = Http_error.Connection_reset }
+      in
+      dispatch_failure ~phase:Dispatch_started ~status:None error
+      = Dispatch_started_error error
+      && dispatch_failure ~phase:Response_received ~status:(Some 200) error
+         = Response_received_error { status = 200; error })
   ]
 ;;
 

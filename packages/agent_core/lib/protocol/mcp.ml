@@ -305,42 +305,11 @@ let call_tool_full t ~name ~arguments =
   Channel.call_tool_full t.channel ~name ~arguments
 ;;
 
-(** Close the MCP client and terminate the subprocess. *)
-let close_with_release ~close_client ~release ~report_release_failure =
-  match close_client () with
-  | () -> release ()
-  | exception primary_exception ->
-    let primary_backtrace = Printexc.get_raw_backtrace () in
-    (match release () with
-     | () -> ()
-     | exception release_exception ->
-       let release_backtrace = Printexc.get_raw_backtrace () in
-       (match report_release_failure release_exception release_backtrace with
-        | () -> ()
-        | exception reporter_exception ->
-          let reporter_backtrace = Printexc.get_raw_backtrace () in
-          Eio.traceln
-            "mcp: close release failure reporter raised: %s\n%s; release failure: %s\n%s"
-            (Printexc.to_string reporter_exception)
-            (Printexc.raw_backtrace_to_string reporter_backtrace)
-            (Printexc.to_string release_exception)
-            (Printexc.raw_backtrace_to_string release_backtrace)));
-    Printexc.raise_with_backtrace primary_exception primary_backtrace
-;;
-
-let report_release_failure exception_ backtrace =
-  Llm_provider.Diag.error
-    "mcp"
-    "client close failed and process release also raised: %s\n%s"
-    (Printexc.to_string exception_)
-    (Printexc.raw_backtrace_to_string backtrace)
-;;
-
 let request_stop t = t.kill ()
 
+(* Neither step raises: closing the channel sets a flag, and [kill] answers a
+   signal the process can no longer take. *)
 let close t =
-  close_with_release
-    ~close_client:(fun () -> Channel.close t.channel)
-    ~release:t.kill
-    ~report_release_failure
+  Channel.close t.channel;
+  t.kill ()
 ;;

@@ -99,21 +99,16 @@ let measured_ms value =
   | Error _ -> None
 ;;
 
-let start_monotonic_latency counter =
-  try Monotonic_latency (counter ()) with
-  | exn ->
-    Reserved_exn.reraise_if_reserved exn;
-    Diag.warn
-      "complete"
-      "monotonic latency clock unavailable: %s"
-      (Printexc.to_string exn);
-    Unknown_latency
-;;
-
 let start_latency_counter ?clock () =
   match clock with
   | Some clock -> Eio_clock_latency { clock; started_s = Eio.Time.now clock }
-  | None -> start_monotonic_latency Mtime_clock.counter
+  | None ->
+    (match Mtime_clock.counter () with
+     | counter -> Monotonic_latency counter
+     (* What the clock raises when the platform cannot answer. *)
+     | exception Sys_error detail ->
+       Diag.warn "complete" "monotonic latency clock unavailable: %s" detail;
+       Unknown_latency)
 ;;
 
 let latency_ms_float = function

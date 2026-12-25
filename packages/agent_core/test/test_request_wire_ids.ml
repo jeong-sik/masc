@@ -48,6 +48,11 @@ let responses_items messages =
       ~model_id:"wire-fixture"
       ~base_url:"https://example.test"
       ~request_path:"/v1/responses"
+      ~model_capabilities_override:
+        { Capabilities.openai_compat_chat_capabilities with
+          supports_document_input = true
+        ; supports_audio_input = true
+        }
       ()
   in
   Backend_openai_responses.build_request ~config ~messages ()

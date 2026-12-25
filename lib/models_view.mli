@@ -14,7 +14,9 @@ type call =
   ; runtime_id : string
   ; enabled : bool
   ; standing : Runtime_standing.standing option
-    (** [None] for an account that is off, and before the settings run. *)
+    (** [None] for an account that is off, for one that cannot be called for
+        this step, so that the server goes past it, and before the settings
+        run. *)
   ; last_answered_at : float option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }

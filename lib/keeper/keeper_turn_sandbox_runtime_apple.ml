@@ -263,7 +263,8 @@ let holds_files_of_another_volume (t : t) ~work_volume_name =
          ~base_path ~created_at:t.meta.created_at record
      with
      | Nothing_left -> false
-     | Removal_unfinished | Record_not_marked _ -> true)
+     (* The boot takes the mark off, so the guest does not go on under it. *)
+     | Removal_given_up | Removal_unfinished | Record_not_marked _ -> true)
   | Error detail ->
     Log.Keeper.warn ~keeper_name "running guest kept without its volume record: %s" detail;
     false

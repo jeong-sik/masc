@@ -6363,6 +6363,9 @@ let test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished () =
     Runtime.remove_apple_keeper_volumes_for_workspace_with
       ~run ~timeout_sec:5.0 ~base_path ~keeper_name ()
   in
+  Alcotest.(check string) "a Keeper that is still here after its removal failed keeps its volume" work
+    (boots first);
+  Alcotest.(check bool) "removing it fails again" true (Result.is_error (remove ()));
   (* It could be deleted now, but a Keeper created under a version that does
      not read the record may have worked on it since. *)
   deletable := true;
@@ -6377,6 +6380,8 @@ let test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished () =
     (boots third);
   deletable := false;
   Alcotest.(check bool) "its removal fails too" true (Result.is_error (remove ()));
+  Alcotest.(check string) "it keeps a numbered volume too" (numbered 1) (boots third);
+  Alcotest.(check bool) "and fails to be removed again" true (Result.is_error (remove ()));
   Alcotest.(check string) "a volume that is left keeps its number" (numbered 2) (boots fourth);
   (* The operator deletes the others by hand. *)
   listed := [ numbered 2 ];

@@ -229,6 +229,8 @@ let finish_apple_volume_removal_with
   in
   match Record.previous_keeper ~base_path ~created_at record with
   | Record.Nothing_left -> Ok ()
+  | Record.Removal_given_up ->
+    Record.update ~base_path ~keeper_name Record.removal_given_up
   | Record.Removal_unfinished ->
     let* listed = list_apple_volumes_with ~run ~timeout_sec in
     if uses_legacy_work record ~listed ~scoped_work ~legacy_work

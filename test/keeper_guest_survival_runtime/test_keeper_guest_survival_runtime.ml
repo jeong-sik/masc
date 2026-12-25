@@ -129,6 +129,8 @@ let process_step root operation =
     write hosts "github.com:\n    user: fixture\n    oauth_token: first-fixture-token\n    git_protocol: https\n";
     Unix.chmod hosts 0o600) other_base;
   let effective_network = if operation = "override" then Profile.Network_inherit else network_mode in
+  let meta () =
+    if operation = "new-keeper" then { (meta ()) with created_at = "2026-12-02T00:00:00Z" } else meta () in
   let runtime = Turn.create ~config ~meta:(meta ()) ~image:(Ok "fixture:image") ~network_mode:effective_network () in
   if operation = "teardown" then (
     match Turn.teardown_keeper_sandbox_by_name ~timeout_sec:10. ~config ~keeper_name:keeper
@@ -1228,7 +1230,7 @@ let process_step root operation =
           Unix.rename held_snapshot snapshot;
           write guest_path saved_guest;
           Turn.microvm_remote_endpoint ~timeout_sec:10. runtime))
-    | "turn" | "override" -> Turn.microvm_remote_endpoint ~timeout_sec:10. runtime
+    | "turn" | "new-keeper" | "override" -> Turn.microvm_remote_endpoint ~timeout_sec:10. runtime
     | _ -> fail "unknown fixture step" in
   (match endpoint with
    | Error detail -> write (Filename.concat root "step-error") detail; prerr_endline detail; exit 2
@@ -2535,9 +2537,19 @@ let test_a_removed_keepers_guest_and_volume_are_not_taken_over () =
   check (option string) "the boot records its work volume" (Some work) (used ());
   boot root;
   check int "a later process adopts the guest" 1 (count_guest_runs root);
-  value (Keeper_microvm_volume_record.note_keeper_removed ~base_path:root ~keeper_name:keeper);
+  let removal_starts () =
+    value (Keeper_microvm_volume_record.note_keeper_removed ~base_path:root ~keeper_name:keeper) in
+  removal_starts ();
   boot root;
-  check int "the guest is replaced" 2 (count_guest_runs root);
+  check (option string) "a Keeper whose removal stopped keeps its volume" (Some work)
+    (guest_volume_at root Microvm.work_volume_guest_root);
+  check (option string) "and it is recorded as in use again" (Some work) (used ());
+  check int "its guest was started again" 2 (count_guest_runs root);
+  removal_starts ();
+  let boot_new_keeper () =
+    check bool "a new Keeper of that name boots" true (step root "new-keeper" = Unix.WEXITED 0) in
+  boot_new_keeper ();
+  check int "the guest is replaced" 3 (count_guest_runs root);
   let own = guest_volume_at root Microvm.work_volume_guest_root in
   check bool "the new Keeper has a numbered volume" true
     (Option.fold ~none:false
@@ -2547,8 +2559,8 @@ let test_a_removed_keepers_guest_and_volume_are_not_taken_over () =
     (Keeper_microvm_volume_record.left_behind ~volume:work
        (value (Keeper_microvm_volume_record.load ~base_path:root ~keeper_name:keeper)));
   check (option string) "the numbered volume is recorded" own (used ());
-  boot root;
-  check int "a later process adopts the new guest" 2 (count_guest_runs root)
+  boot_new_keeper ();
+  check int "a later process adopts the new guest" 3 (count_guest_runs root)
 
 (* The older volume's claim cannot be released here, so the removal stays
    unfinished. A boot that made the new volume and then failed must not take

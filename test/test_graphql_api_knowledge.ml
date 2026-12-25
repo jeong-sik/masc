@@ -354,7 +354,8 @@ let test_repositories_and_repository_pulls_fields () =
   ok_or_fail "save repository again" (Repo_store.save_all ~base_path [ repo ]);
   let catalog_path = Config_dir_resolver.repositories_toml_path ~base_path in
   write_raw catalog_path
-    (read_raw catalog_path ^ "\n[repository.half-written]\ndefault_branch = \"\"\n");
+    (In_channel.with_open_bin catalog_path In_channel.input_all
+     ^ "\n[repository.half-written]\ndefault_branch = \"\"\n");
   let listed =
     exec_ok ~config "{ repositories { repositoryId status errorMessage } }"
     |> member "data" |> member "repositories" |> to_list

@@ -235,7 +235,8 @@ let with_partition_fixture ?sandbox_profile f =
       | None -> make_meta "tester"
     in
     let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
-    init_partition_checkout ~origin:sample_repo.url (Filename.concat root "repos/masc");
+    init_partition_checkout ~origin:(sample_repo.url :> string)
+      (Filename.concat root "repos/masc");
     init_partition_checkout ~origin:"https://example.invalid/unregistered/repo.git"
       (Filename.concat root "repos/ghost");
     mkdir_partition_path (Filename.concat root "notes");

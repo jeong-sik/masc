@@ -23,7 +23,7 @@ val shim_sidecar_name : string
    to recur. No sidecar means a hand-built shim; it runs, and the boot log
    says it was not verified. *)
 type shim_provenance =
-  | Shim_verified of { sha256 : string }
+  | Shim_verified of { sha256 : Agent_core_sha256.t }
   | Shim_unverified
 
 type shim_inspection =

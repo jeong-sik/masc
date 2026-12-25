@@ -24,7 +24,7 @@ let shim_sidecar_name = "masc-exec-shim.sha256"
    to recur. No sidecar means a hand-built shim; it runs, and the boot log
    says it was not verified. *)
 type shim_provenance =
-  | Shim_verified of { sha256 : string }
+  | Shim_verified of { sha256 : Agent_core_sha256.t }
   | Shim_unverified
 
 (* #52968, RFC host-and-shim-share-one-build-identity. The guest's agent is
@@ -58,21 +58,21 @@ let sidecar_provenance ~sidecar ~binary contents =
         | first :: _ -> String.trim first
         | [] -> ""
       in
-      if not (String_util.is_lowercase_sha256_hex want)
-      then
-        Error
-          (Printf.sprintf
-             "microvm_shim_sidecar_invalid: %s does not begin with a lowercase sha256 hex digest"
-             sidecar)
-      else
-        let got = Agent_core_sha256.(digest_string contents |> to_hex) in
-        if String.equal got want
-        then Ok (Shim_verified { sha256 = got })
-        else
-          Error
-            (Printf.sprintf
-               "microvm_shim_hash_mismatch: %s is %s but %s says %s; reinstall both with scripts/install.sh, or remove the sidecar to run a hand-built shim unverified"
-               binary got sidecar want)
+      (match Agent_core_sha256.of_hex want with
+       | Error (_ : Agent_core_sha256.hex_error) ->
+         Error
+           (Printf.sprintf
+              "microvm_shim_sidecar_invalid: %s does not begin with a lowercase sha256 hex digest"
+              sidecar)
+       | Ok want ->
+         let got = Agent_core_sha256.digest_string contents in
+         if Agent_core_sha256.equal got want
+         then Ok (Shim_verified { sha256 = got })
+         else
+           Error
+             (Printf.sprintf
+                "microvm_shim_hash_mismatch: %s is %s but %s says %s; reinstall both with scripts/install.sh, or remove the sidecar to run a hand-built shim unverified"
+                binary (Agent_core_sha256.to_hex got) sidecar (Agent_core_sha256.to_hex want)))
 ;;
 
 let inspect_shim ~dir =

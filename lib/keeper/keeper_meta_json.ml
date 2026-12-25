@@ -65,24 +65,20 @@ let meta_to_json (m : keeper_meta) : Yojson.Safe.t =
 ;;
 
 module Snapshot_digest = struct
-  type t = string
+  type t = Agent_core_sha256.t
 
   let of_meta meta =
-    meta
-    |> meta_to_json
-    |> Yojson.Safe.to_string
-    |> Agent_core_sha256.digest_string
-    |> Agent_core_sha256.to_hex
+    meta |> meta_to_json |> Yojson.Safe.to_string |> Agent_core_sha256.digest_string
   ;;
 
-  let of_string value =
-    if String_util.is_lowercase_sha256_hex value
-    then Ok value
-    else Error "metadata snapshot digest must be exactly 64 lowercase hexadecimal characters"
+  let of_string text =
+    Agent_core_sha256.of_hex text
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      "metadata snapshot digest must be exactly 64 lowercase hexadecimal characters")
   ;;
 
-  let to_string value = value
-  let equal = String.equal
+  let to_string = Agent_core_sha256.to_hex
+  let equal = Agent_core_sha256.equal
 end
 
 include Keeper_meta_json_parse

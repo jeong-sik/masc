@@ -513,7 +513,7 @@ val shim_sidecar_name : string
 
 (** What the boot knows about the shim it is about to run. *)
 type shim_provenance =
-  | Shim_verified of { sha256 : string }
+  | Shim_verified of { sha256 : Agent_core_sha256.t }
       (** the binary's digest equals the sidecar's *)
   | Shim_unverified  (** no sidecar: a hand-built shim, run as it is *)
 

@@ -479,7 +479,8 @@ let verify_files ~base =
     |> Result.map_error (fun detail -> Verification_failed (Sidecar_rejected detail)) in
   (match provenance with
    | Shim.Shim_verified {sha256} ->
-     Log.Keeper.info "microvm guest shim verified against its sidecar: sha256 %s" sha256
+     Log.Keeper.info "microvm guest shim verified against its sidecar: sha256 %s"
+       (Agent_core_sha256.to_hex sha256)
    | Shim.Shim_unverified ->
      Log.Keeper.info "microvm guest shim has no sidecar; running a hand-built shim unverified");
   let server = Source_identity.current in

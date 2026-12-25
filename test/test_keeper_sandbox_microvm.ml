@@ -4730,7 +4730,7 @@ let test_the_shim_sidecar_decides_the_boot () =
   write sidecar (digest ^ "  masc-exec-shim-linux-arm64\n");
   (match M.inspect_shim ~dir with
    | Ok { M.provenance = M.Shim_verified { sha256 }; source = _ } ->
-     Alcotest.(check string) "the digest" digest sha256
+     Alcotest.(check string) "the digest" digest (Agent_core_sha256.to_hex sha256)
    | Ok { M.provenance = M.Shim_unverified; _ } -> Alcotest.fail "a matching sidecar read as absent"
    | Error e -> Alcotest.fail e);
   write binary "#!/bin/sh\necho another shim\n";

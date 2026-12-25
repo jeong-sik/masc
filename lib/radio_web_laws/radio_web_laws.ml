@@ -1,0 +1,148 @@
+
+(** val length : 'a1 list -> int **)
+
+let length x =
+  let rec length0 = function
+  | [] -> 0
+  | _ :: l' -> Stdlib.Int.succ (length0 l')
+  in length0 x
+
+(** val app : 'a1 list -> 'a1 list -> 'a1 list **)
+
+let app x =
+  let rec app0 l m =
+    match l with
+    | [] -> m
+    | a :: l1 -> a :: (app0 l1 m)
+  in app0 x
+
+module Nat =
+ struct
+ end
+
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
+(** val only : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool **)
+
+let only same ours = function
+| [] -> false
+| one :: others ->
+  (match others with
+   | [] -> existsb (same one) ours
+   | _ :: _ -> false)
+
+type refusal =
+| Another_host
+| Packed
+| Not_json
+| Another_site
+
+(** val at_the_door :
+    ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool -> refusal option **)
+
+let at_the_door same ours hosts packed =
+  if only same ours hosts
+  then if packed then Some Packed else None
+  else Some Another_host
+
+(** val to_change :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool -> refusal option **)
+
+let to_change same page sites json =
+  if json
+  then if only same (page :: []) sites then None else Some Another_site
+  else Some Not_json
+
+(** val recent : int -> int -> int list -> int list **)
+
+let recent window now visits =
+  filter (fun visit -> (<) now ((+) visit window)) visits
+
+(** val one_more : int -> int -> int list -> int list option **)
+
+let one_more most now visits =
+  if (<) (length visits) most then Some (now :: visits) else None
+
+(** val asks_again : int -> int -> int -> int list -> int list option **)
+
+let asks_again most window now visits =
+  one_more most now (recent window now visits)
+
+type seat =
+| Welcome
+| Enough
+| Full
+
+(** val seat_for :
+    ('a1 -> 'a1 -> bool) -> int -> int -> 'a1 -> 'a1 list -> seat **)
+
+let seat_for same most most_each who here =
+  if (<) (length here) most
+  then if (<) (length (filter (same who) here)) most_each
+       then Welcome
+       else Enough
+  else Full
+
+(** val room : int -> 'a1 list -> 'a1 list **)
+
+let room most waiting = match waiting with
+| [] -> []
+| _ :: later -> if (<) (length waiting) most then waiting else later
+
+(** val waits : int -> 'a1 list -> 'a1 -> 'a1 list **)
+
+let waits most waiting news =
+  app (room most waiting) (news :: [])
+
+(** val span : int -> int -> (int * int) option **)
+
+let span low high =
+  if (<=) low high then Some (low, high) else None
+
+(** val newest : int -> int **)
+
+let newest total =
+  (fun a b -> if a <= b then 0 else a - b) total (Stdlib.Int.succ 0)
+
+(** val within : int -> int -> int -> (int * int) option **)
+
+let within total low high =
+  if (<) low total
+  then span low (Stdlib.Int.min high (newest total))
+  else None
+
+(** val part : int -> int option -> int option -> (int * int) option **)
+
+let part total low high =
+  match low with
+  | Some low0 ->
+    (match high with
+     | Some high0 -> within total low0 high0
+     | None -> within total low0 (newest total))
+  | None ->
+    (match high with
+     | Some count ->
+       within total ((fun a b -> if a <= b then 0 else a - b) total count)
+         (newest total)
+     | None -> None)
+
+(** val piece_end : int -> int -> int -> int **)
+
+let piece_end most low high =
+  Stdlib.Int.min high
+    ((+) low
+      ((fun a b -> if a <= b then 0 else a - b) most (Stdlib.Int.succ 0)))

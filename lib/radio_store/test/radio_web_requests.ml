@@ -1,0 +1,122 @@
+(* The door of the station's pages, asked by addons/tests/test_radio_web_in_ocaml.py. *)
+
+module Config = Radio_station.Config
+module Door = Radio_web.Door
+module Laws = Radio_web_laws
+module Live = Radio_web.Live
+module Mode = Radio_store.Mode
+module Pages = Radio_web.Pages
+module Policy = Radio_web.Policy
+module Reply = Radio_web.Reply
+module Server = Radio_web.Server
+module Visits = Radio_web.Visits
+open Radio_shift_requests
+open Result.Syntax
+
+(* -- Limits and news without a connection. -- *)
+
+let visits asked =
+  let visits = Visits.create () in
+  let one = function
+    | `List [ `Int most; `String who; `Float now ] -> Ok (`Bool (Visits.allows visits ~most who ~now))
+    | value -> Error ("not a visit: " ^ Yojson.Safe.to_string value) in
+  Result.map (fun answers -> `List answers) (Masc_result_list.map one asked)
+
+let news steps =
+  Eio_main.run (fun env ->
+    let clock = Eio.Stdenv.clock env and live = Live.create () and listeners = Hashtbl.create 16 in
+    let step = function
+      | `List [ `String "join"; `Int number; `String channel; `String client ] ->
+        (match Live.join live ~channel ~client with
+         | Ok listener -> Hashtbl.replace listeners number listener; Ok (`String "welcome")
+         | Error Laws.Enough -> Ok (`String "ip_cap")
+         | Error (Laws.Full | Laws.Welcome) -> Ok (`String "global_cap"))
+      | `List [ `String "leave"; `Int number ] ->
+        Option.iter (Live.leave live) (Hashtbl.find_opt listeners number);
+        Ok `Null
+      | `List [ `String "say"; channel; `String category; `String reason; `Assoc more; `Float at ] ->
+        let+ channel = or_nothing channel in
+        Live.say live ~channel ~category ~reason more ~at;
+        `Null
+      | `List [ `String "hear"; `Int number ] ->
+        let hear listener = match Live.hear clock listener ~quiet:0.001 with
+          | Live.News news -> news
+          | Live.Quiet -> `String "quiet"
+          | Live.Over -> `String "over" in
+        Ok (Option.fold (Hashtbl.find_opt listeners number) ~none:`Null ~some:hear)
+      | `List [ `String "close" ] -> Live.close live; Ok `Null
+      | value -> Error ("not a step: " ^ Yojson.Safe.to_string value) in
+    Result.map (fun answers -> `List answers) (Masc_result_list.map step steps))
+
+(* -- A station that answers. -- *)
+
+type scene = {
+  origin : string;
+  local : bool;
+  token : string option;
+  settings : string;
+  recording : string;
+  mime : string;
+  now : float;
+}
+
+let bytes path ~low ~high =
+  In_channel.with_open_bin path (fun channel ->
+    In_channel.seek channel (Int64.of_int low);
+    In_channel.really_input_string channel (high - low + 1))
+
+(* What the test does to the station goes through pages of its own. *)
+let pages scene live pages reactions stop path =
+  let told act = Server.Shown (fun asked -> act asked; Reply.done_) in
+  match path with
+  | [ "test"; "say" ] ->
+    told (fun asked ->
+      let given name = Option.value (asked.query name) ~default:"" in
+      Live.say live ~channel:(asked.query "channel") ~category:(given "category") ~reason:(given "reason")
+        [ "more", `String (given "more") ] ~at:scene.now)
+  | [ "test"; "close" ] -> told (fun _ -> Live.close live)
+  | [ "test"; "stop" ] -> told (fun _ -> Eio.Promise.resolve stop ())
+  | [ "test"; "recording" ] ->
+    Server.Shown (fun asked ->
+      let total = Int64.to_int (In_channel.with_open_bin scene.recording In_channel.length) in
+      Reply.recording ~range:asked.range ~total ~mime:scene.mime (bytes scene.recording))
+  | [ "test"; "react" ] ->
+    let allows (asked : Server.asked) = Visits.allows reactions ~most:30 asked.client ~now:(Pages.seconds pages) in
+    Server.Changed { allows; take = (fun _ fields -> Reply.json (`Assoc [ "taken", `Assoc fields ])) }
+  | path -> Pages.page pages path
+
+(* The address is told once the station answers there. *)
+let serve db scene ~address =
+  Eio_main.run (fun env ->
+    let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env and mono = Eio.Stdenv.mono_clock env in
+    let warned = ref [] in
+    let warn why = warned := why :: !warned in
+    let* first = Config.load scene.settings in
+    let config () = Result.value (Config.load scene.settings) ~default:first in
+    let live = Live.create () and policy = Policy.create ~apple_token:scene.token in
+    let* door = Door.create ~origin:scene.origin ~local:scene.local in
+    let* own = Pages.create ~clock ~mono { config; mode = (fun () -> Mode.read db); warn } policy live in
+    let stopped, stop = Eio.Promise.create () in
+    let page = pages scene live own (Visits.create ()) stop in
+    let behind_cloudflare () = (config ()).trust_cf_headers in
+    let server = { Server.door; policy; behind_cloudflare; page; warn } in
+    Eio.Switch.run (fun sw ->
+      let socket = Eio.Net.listen net ~sw ~backlog:64 ~reuse_addr:true (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+      (match Eio.Net.listening_addr socket with
+       | `Tcp (_, port) ->
+         let written = address ^ ".part" in
+         Out_channel.with_open_text written (fun out -> Out_channel.output_string out (string_of_int port));
+         Sys.rename written address
+       | `Unix _ -> ());
+      Eio.Fiber.first (fun () -> Server.serve clock server socket) (fun () -> Eio.Promise.await stopped));
+    Ok (names (List.rev !warned)))
+
+let act db request =
+  match request with
+  | `List [ `String "visits"; `List asked ] -> visits asked
+  | `List [ `String "live news"; `List steps ] -> news steps
+  | `List [ `String "answer pages"; `String origin; `Bool local; token; `String settings; `String recording;
+            `String mime; `Float now; `String address ] ->
+    let* token = or_nothing token in
+    serve db { origin; local; token; settings; recording; mime; now } ~address
+  | request -> Radio_newsroom_requests.act db request

@@ -1,0 +1,24 @@
+(include_subdirs no)
+
+;; The pages of the radio station: who is answered, live news of the station,
+;; recordings by the part, and the page a listener opens. proofs/radio_web
+;; decides. The station does not serve them yet.
+
+(library
+ (name radio_web)
+ (public_name masc.radio_web)
+ (libraries cohttp-eio cstruct eio http masc.addon_records masc.radio_schedule_laws masc.radio_station
+  masc.radio_store masc.radio_web_laws masc.result_list masc.string_util mtime unix uri yojson))
+
+; The sandbox holds only these files, so nothing else of the package reaches
+; the binary.
+
+(rule
+ (target radio_web_files.ml)
+ (deps
+  (sandbox always)
+  (glob_files ../../addons/radio/site/*))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/radio/site))))

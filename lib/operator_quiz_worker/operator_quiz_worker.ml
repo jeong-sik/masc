@@ -3,8 +3,6 @@ module Tools = Operator_quiz_worker_tools
 module State = Operator_quiz_worker_state
 module Reply = Operator_quiz_worker_reply
 
-let text_result = Reply.text_result
-
 let status output = match output with
   | `Assoc fields -> (match List.assoc_opt "status" fields with Some (`String status) -> status | Some _ | None -> "")
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> ""
@@ -19,20 +17,20 @@ let python_text output =
 let answer ?id worker name arguments =
   let arguments = Option.value arguments ~default:`Null in
   let answered summary = function
-    | Ok output -> text_result ~structured:output ~is_error:false (summary output)
-    | Error refusal -> text_result ~is_error:true refusal in
+    | Ok output -> Lane_worker_reply.text ~structured:output ~is_error:false (summary output)
+    | Error refusal -> Lane_worker_reply.text ~is_error:true refusal in
   match name with
   | "lane_observe" ->
     (match State.observe ?id worker arguments with
      | Ok output -> Reply.observation output
-     | Error refusal -> text_result ~is_error:true refusal)
+     | Error refusal -> Lane_worker_reply.text ~is_error:true refusal)
   | "lane_act" -> answered status (Ok (State.act worker arguments))
   | "lane_host_requests" ->
     (match State.host_requests ?id worker arguments with
      | Ok requests -> Reply.listing requests
-     | Error refusal -> text_result ~is_error:true refusal)
+     | Error refusal -> Lane_worker_reply.text ~is_error:true refusal)
   | "lane_host_result" -> answered python_text (State.host_result worker arguments)
-  | _ -> text_result ~is_error:true "unknown tool"
+  | _ -> Lane_worker_reply.text ~is_error:true "unknown tool"
 
 let bounded ?id worker result = Lane_worker_server.bounded ?id ~max_reply_bytes:(State.max_reply_bytes worker) result
 

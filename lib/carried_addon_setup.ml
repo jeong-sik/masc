@@ -26,16 +26,6 @@ type error =
   | Base_path_not_absolute of string
   | Setup_unavailable of string
 
-let io_detail = function
-  | Unix.Unix_error (error, call, arg) -> call ^ " " ^ arg ^ ": " ^ Unix.error_message error
-  | Sys_error message -> message
-  | exn -> raise exn
-
-let status_detail = function
-  | Unix.WEXITED code -> Printf.sprintf "exited with %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "was killed by signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "was stopped by signal %d" signal
-
 let install ~packages id =
   let* manifest_path, folder = Lane_addon_carried.install ~packages id
     |> Result.map_error (fun error -> Folder error) in
@@ -144,7 +134,7 @@ let package_root path =
         if (Unix.lstat root).st_kind <> Unix.S_DIR then
           Error (Setup_unavailable (path ^ " is not a package directory"))
         else Ok (root, stat.st_kind = Unix.S_LNK)
-  with Unix.Unix_error _ as exn -> Error (Setup_unavailable (io_detail exn))
+  with Unix.Unix_error _ as exn -> Error (Setup_unavailable (Local_io_failure.detail exn))
 
 let run ~base_path ~scope ~host_packages =
   if Filename.is_relative base_path then Error (Base_path_not_absolute base_path)
@@ -152,7 +142,7 @@ let run ~base_path ~scope ~host_packages =
     let logical = Config_dir_resolver.packages_dir ~base_path in
     let* () =
       try Fs_compat.mkdir_p (Filename.dirname logical); Ok ()
-      with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (io_detail exn)) in
+      with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (Local_io_failure.detail exn)) in
     let* ((packages, linked) as initial) = package_root logical in
     let changed = Error (Setup_unavailable "package root changed during installation") in
     let install_and_retire () =
@@ -183,7 +173,7 @@ let run ~base_path ~scope ~host_packages =
               else changed
         in
         publish [] written
-      with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (io_detail exn))
+      with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (Local_io_failure.detail exn))
     in
     (* Publishing a single release is atomic. Two different releases must
        also agree on which one may retire the other. Keep both actions in
@@ -251,7 +241,7 @@ let refresh_operator_addons ~home ~executable ~base_path =
     match Unix.waitpid [] pid with
     | _, Unix.WEXITED 0 -> Ok ()
     | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
-      Error (program ^ " " ^ status_detail status)
+      Error (program ^ " " ^ Process_exit_text.of_status status)
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait pid
   in
   try
@@ -281,7 +271,7 @@ let refresh_operator_addons ~home ~executable ~base_path =
               let pid = Fun.protect ~finally:(fun () -> Unix.close input) (fun () ->
                 Unix.create_process_env program argv env input Unix.stdout Unix.stderr) in
               wait pid
-  with (Unix.Unix_error _ | Sys_error _) as exn -> Error (io_detail exn)
+  with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Local_io_failure.detail exn)
 
 let folder_word = function
   | Lane_addon_carried.Written -> "written"

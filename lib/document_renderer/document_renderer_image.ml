@@ -797,18 +797,6 @@ let setup_error_to_string = function
     Printf.sprintf "image %s was not built: %s" image reason
 ;;
 
-let io_detail = function
-  | Unix.Unix_error (error, call, arg) -> call ^ " " ^ arg ^ ": " ^ Unix.error_message error
-  | Sys_error message -> message
-  | exn -> raise exn
-;;
-
-let status_detail = function
-  | Unix.WEXITED code -> Printf.sprintf "exited with %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "was killed by signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "was stopped by signal %d" signal
-;;
-
 let holds_label ~docker ~image digest =
   match
     With_process.with_process_args_in
@@ -860,9 +848,9 @@ let setup ?(docker = "docker") () =
         | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
           Error
             (Image_not_built
-               { image = image_name; reason = "docker build " ^ status_detail status })
+               { image = image_name; reason = "docker build " ^ Process_exit_text.of_status status })
         | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-          Error (Image_not_built { image = image_name; reason = io_detail exn })
+          Error (Image_not_built { image = image_name; reason = Local_io_failure.detail exn })
       in
       (match Fs_compat.remove_tree context with
        | () -> ()

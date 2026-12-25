@@ -32,20 +32,14 @@ let pause_after_failures ~now failures =
   List.fold_left wait poll_interval_sec failures
 ;;
 
-let waiting_failure_of_run (outcome : Watch.outcome) =
+let waiting_failure (outcome : (_, _) Watch.row_outcome) =
   match outcome.verdict with
   | Watch.Waiting_to_read failure -> Some failure
-  | Watch.Woken _ | Watch.Waiting_for_run | Watch.Not_woken _ -> None
-;;
-
-let waiting_failure_of_checks (outcome : Checks.outcome) =
-  match outcome.verdict with
-  | Checks.Waiting_to_read failure -> Some failure
-  | Checks.Woken _ | Checks.Waiting_for_checks | Checks.Not_woken _ -> None
+  | Watch.Woken _ | Watch.Waiting | Watch.Not_woken _ -> None
 ;;
 
 let pause_after ~now outcomes =
-  pause_after_failures ~now (List.filter_map waiting_failure_of_run outcomes)
+  pause_after_failures ~now (List.filter_map waiting_failure outcomes)
 ;;
 
 let log_outcome (outcome : Watch.outcome) =
@@ -80,7 +74,7 @@ let log_outcome (outcome : Watch.outcome) =
       (Watch.read_failure_to_string failure)
   | Watch.Not_woken detail ->
     Log.Server.warn "schedule_run_watch: %s not woken: %s" outcome.schedule_id detail
-  | Watch.Waiting_for_run -> ()
+  | Watch.Waiting -> ()
 ;;
 
 let log_checks_outcome (outcome : Checks.outcome) =
@@ -90,27 +84,27 @@ let log_checks_outcome (outcome : Checks.outcome) =
     | None -> "a watch that cannot be read"
   in
   match outcome.verdict with
-  | Checks.Woken (Checks.Checks_completed runs) ->
+  | Watch.Woken (Checks.Checks_completed runs) ->
     Log.Server.info
       "schedule_checks_watch: woke %s, %s: %d check runs completed"
       outcome.schedule_id
       commit
       (List.length runs)
-  | Checks.Woken (Checks.Checks_unreadable failure) ->
+  | Watch.Woken (Checks.Checks_unreadable failure) ->
     Log.Server.warn
       "schedule_checks_watch: woke %s early, the runs of %s cannot be read: %s"
       outcome.schedule_id
       commit
       (Watch.read_failure_to_string failure)
-  | Checks.Waiting_to_read failure ->
+  | Watch.Waiting_to_read failure ->
     Log.Server.warn
       "schedule_checks_watch: %s waits, the runs of %s cannot be read now: %s"
       outcome.schedule_id
       commit
       (Watch.read_failure_to_string failure)
-  | Checks.Not_woken detail ->
+  | Watch.Not_woken detail ->
     Log.Server.warn "schedule_checks_watch: %s not woken: %s" outcome.schedule_id detail
-  | Checks.Waiting_for_checks -> ()
+  | Watch.Waiting -> ()
 ;;
 
 (* A pass reads with one account, so the two watches spend one limit. The reads
@@ -129,7 +123,7 @@ let run_pass ~now ~http_get ~config ~runner_tick_sec =
     None
   | Ok outcomes ->
     List.iter log_outcome outcomes;
-    Some (List.filter_map waiting_failure_of_run outcomes)
+    Some (List.filter_map waiting_failure outcomes)
 ;;
 
 let checks_pass ~now ~http_get ~config ~runner_tick_sec =
@@ -145,7 +139,7 @@ let checks_pass ~now ~http_get ~config ~runner_tick_sec =
     []
   | Ok outcomes ->
     List.iter log_checks_outcome outcomes;
-    List.filter_map waiting_failure_of_checks outcomes
+    List.filter_map waiting_failure outcomes
 ;;
 
 let pass ~now ~http_get ~config =

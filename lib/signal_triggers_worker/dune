@@ -8,4 +8,4 @@
 (library
  (name signal_triggers_worker)
  (public_name masc.signal_triggers_worker)
- (libraries masc.addon_worker masc.lane_action_wire yojson))
+ (libraries masc.addon_worker))

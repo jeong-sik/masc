@@ -89,9 +89,6 @@ let list_dir path =
       in
       result)
 
-let same_identity (a : Unix.stats) (b : Unix.stats) =
-  a.st_dev = b.st_dev && a.st_ino = b.st_ino
-
 (* [None]: the entry is gone since its directory was listed. *)
 let lstat path =
   match Unix.lstat path with
@@ -150,7 +147,7 @@ let read_names ~buffer path (before : Unix.stats) =
           | exception Unix.Unix_error (err, _, _) ->
               Error (Printf.sprintf "fstat %s: %s" path (Unix.error_message err))
           | opened ->
-              if opened.st_kind <> Unix.S_REG || not (same_identity before opened) then
+              if opened.st_kind <> Unix.S_REG || not (Lane_addon_store.same_file before opened) then
                 Error (Printf.sprintf "%s: file identity or kind changed during open" path)
               else read_on Names.empty 0)
 
@@ -403,7 +400,7 @@ let delete_one ~euid ~quiet ~buffer:(_ : Bytes.t) (report, shards)
   | None -> Ok (report, shards)
   | Some stat ->
       let* () = validate_removable_file ~euid file.path stat in
-      if not (same_identity expected stat) then
+      if not (Lane_addon_store.same_file expected stat) then
         Error (Printf.sprintf "%s: retained file identity changed before unlink" file.path)
       else if not (quiet stat) then
         Ok ({ report with protected_in_flight = report.protected_in_flight + 1 }, shards)

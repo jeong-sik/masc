@@ -10,16 +10,12 @@ module Offered_jacks = Patchbay_offered_jacks
 (* type given to Schema.enum MUST contain only 0-argument constructors.      *)
 (* ------------------------------------------------------------------------- *)
 
-type member_status =
+type member_status = Patchbay_engine.member_status =
   | Member_idle
   | Member_busy
   | Member_stopped
 [@@deriving enumerate]
 
-let member_status_of : Patchbay_engine.member_status -> member_status = function
-  | Patchbay_engine.Member_idle -> Member_idle
-  | Patchbay_engine.Member_busy -> Member_busy
-  | Patchbay_engine.Member_stopped -> Member_stopped
 
 let member_status_name = function
   | Member_idle -> "IDLE"
@@ -86,8 +82,7 @@ let project_group ~base_path ~member_names (group : Keeper_group_config.t) :
     |> List.map (fun name ->
            {
              member_name = name;
-             member_status =
-               member_status_of (Patchbay_group_rosters.keeper_status ~base_path name);
+             member_status = Patchbay_group_rosters.keeper_status ~base_path name;
            })
   in
   {

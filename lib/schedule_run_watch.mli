@@ -100,6 +100,71 @@ val read_failure_is_permanent : read_failure -> bool
     (3xx included: a redirect is not followed). [false] for a rate limit, a
     transport failure, a reader that is not ready, a 5xx status, 408 and 425. *)
 
+(** {1 A watch of any kind}
+
+    The run watch below and {!Schedule_checks_watch} differ in what they name,
+    what they read and what they tell the Keeper. The rest is here. *)
+
+type 'settled judgement =
+  | Woken of 'settled
+  | Waiting  (** What the watch names has not ended. *)
+  | Waiting_to_read of read_failure
+      (** A read failed in a way that can pass; the fallback time still holds. *)
+  | Not_woken of string
+      (** The row changed, or the store refused the update. *)
+
+type ('target, 'settled) row_outcome =
+  { schedule_id : string
+  ; target : 'target option
+        (** [None] when the stored watch field cannot be read. *)
+  ; verdict : 'settled judgement
+  }
+
+type ('target, 'observation, 'settled) kind =
+  { field : string  (** The Keeper wake payload body field that holds the watch. *)
+  ; parse : Yojson.Safe.t -> ('target, string) result
+  ; url : 'target -> string  (** One pass reads each distinct URL once. *)
+  ; ended : 'observation -> 'settled option
+        (** [None] when the watch keeps waiting. *)
+  ; unreadable : read_failure -> 'settled
+  ; message : 'target -> 'settled -> original:string -> string
+  }
+
+val watch_in_body :
+  ('target, 'observation, 'settled) kind ->
+  (string * Yojson.Safe.t) list ->
+  ('target option, string) result
+(** The watch in the body of a Keeper wake payload. [Ok None] when the body has
+    no such field. *)
+
+val watch_in_payload :
+  ('target, 'observation, 'settled) kind ->
+  Yojson.Safe.t ->
+  ('target option, string) result
+(** The watch of a payload. [Ok None] for a payload without one, and for every
+    payload that is not a Keeper wake. *)
+
+val payload_without_watch :
+  ('target, 'observation, 'settled) kind ->
+  Yojson.Safe.t ->
+  'target ->
+  'settled ->
+  (Yojson.Safe.t, string) result
+(** The payload with the watch removed and the kind's message in place of the
+    Keeper's own. The removed watch is what stops a second wake. *)
+
+val pass :
+  ('target, 'observation, 'settled) kind ->
+  Workspace_utils.config ->
+  now:float ->
+  runner_tick_sec:float ->
+  read:('target -> ('observation, read_failure) result) ->
+  (('target, 'settled) row_outcome list, string) result
+(** One pass over the [Scheduled] one-shot Keeper wakes that carry a watch of
+    this kind; {!tick} tells what it does to a row. *)
+
+(** {1 The run watch} *)
+
 (** What the wake tells the Keeper. *)
 type settled =
   | Run_completed of conclusion option
@@ -126,58 +191,9 @@ val settle_payload : Yojson.Safe.t -> target -> settled -> (Yojson.Safe.t, strin
 (** The payload with the watch removed and {!wake_message} in place of the
     message. The removed watch is what stops a second wake. *)
 
-val keeper_wake_body : Yojson.Safe.t -> (string * Yojson.Safe.t) list option
-(** The body of a Keeper wake payload; [None] for any other payload. *)
+type verdict = settled judgement
 
-val settle_body_payload :
-  Yojson.Safe.t ->
-  field:string ->
-  message:(string -> string) ->
-  (Yojson.Safe.t, string) result
-(** The payload with the body field [field] removed and the message replaced by
-    [message] applied to the original. {!settle_payload} is this with the run
-    watch's field. Another kind of watch in the same body uses it to stop a
-    second wake the same way. *)
-
-val one_shot_scheduled : Schedule_domain.schedule_request -> bool
-(** [true] for a row that is [Scheduled] and one-shot: the only rows a watch
-    moves. *)
-
-val make_due :
-  Workspace_utils.config ->
-  now:float ->
-  runner_tick_sec:float ->
-  Schedule_domain.schedule_request ->
-  payload:Yojson.Safe.t ->
-  (unit, string) result
-(** Stores [payload] on the scanned row and moves its due time to the current
-    second (an earlier due time stays). The update names the scanned instance,
-    so a row that was replaced meanwhile keeps the replacement; the store also
-    refuses a row that is running or finished. [Error] carries the store's
-    reason. *)
-
-val reads_once :
-  key:('target -> string) ->
-  read:('target -> ('observation, read_failure) result) ->
-  'target -> ('observation, read_failure) result
-(** A reader for one pass: each distinct [key] is read once, and after a
-    {!Rate_limited} answer no further read is made. The tick of every kind of
-    watch uses it. *)
-
-type verdict =
-  | Woken of settled
-  | Waiting_for_run
-  | Waiting_to_read of read_failure
-      (** A read failed in a way that can pass; the fallback time still holds. *)
-  | Not_woken of string
-      (** The row changed, or the store refused the update. *)
-
-type outcome =
-  { schedule_id : string
-  ; target : target option
-        (** [None] when the stored watch field cannot be read. *)
-  ; verdict : verdict
-  }
+type outcome = (target, settled) row_outcome
 
 val tick :
   Workspace_utils.config ->

@@ -264,27 +264,28 @@ let read_failure_is_permanent = function
   | Rate_limited _ | Transport_failed _ | Reader_not_ready _ -> false
 ;;
 
-(* --- The wake --- *)
+(* --- A watch of any kind --- *)
 
-type settled =
-  | Run_completed of conclusion option
-  | Run_unreadable of read_failure
+type 'settled judgement =
+  | Woken of 'settled
+  | Waiting
+  | Waiting_to_read of read_failure
+  | Not_woken of string
 
-let wake_message target settled ~original =
-  let headline =
-    match settled with
-    | Run_completed (Some conclusion) ->
-      Printf.sprintf "%s completed: %s" (describe_target target) (conclusion_to_string conclusion)
-    | Run_completed None ->
-      Printf.sprintf "%s completed with no conclusion" (describe_target target)
-    | Run_unreadable failure ->
-      Printf.sprintf
-        "could not read %s (%s). This wake came early; check the run yourself."
-        (describe_target target)
-        (read_failure_to_string failure)
-  in
-  Printf.sprintf "[github_run_watch] %s\n%s\n\n%s" headline (target_url target) original
-;;
+type ('target, 'settled) row_outcome =
+  { schedule_id : string
+  ; target : 'target option
+  ; verdict : 'settled judgement
+  }
+
+type ('target, 'observation, 'settled) kind =
+  { field : string
+  ; parse : Yojson.Safe.t -> ('target, string) result
+  ; url : 'target -> string
+  ; ended : 'observation -> 'settled option
+  ; unreadable : read_failure -> 'settled
+  ; message : 'target -> 'settled -> original:string -> string
+  }
 
 (* The fields of a Keeper wake payload and its body. Any other payload has no
    watch. *)
@@ -297,21 +298,19 @@ let keeper_wake_parts = function
   | _ -> None
 ;;
 
-let watch_of_body body =
-  match List.assoc_opt watch_field body with
+let watch_in_body kind body =
+  match List.assoc_opt kind.field body with
   | None -> Ok None
-  | Some value -> Result.map Option.some (target_of_yojson value)
+  | Some value -> Result.map Option.some (kind.parse value)
 ;;
 
-let watch_of_payload payload =
+let watch_in_payload kind payload =
   match keeper_wake_parts payload with
   | None -> Ok None
-  | Some (_, body) -> watch_of_body body
+  | Some (_, body) -> watch_in_body kind body
 ;;
 
-let keeper_wake_body payload = Option.map snd (keeper_wake_parts payload)
-
-let settle_body_payload payload ~field ~message =
+let payload_without_watch kind payload target settled =
   match keeper_wake_parts payload with
   | None -> Error "the payload is not a Keeper wake"
   | Some (fields, body) ->
@@ -320,10 +319,10 @@ let settle_body_payload payload ~field ~message =
        let body =
          List.filter_map
            (fun (key, value) ->
-             if String.equal key field
+             if String.equal key kind.field
              then None
              else if String.equal key "message"
-             then Some (key, `String (message original))
+             then Some (key, `String (kind.message target settled ~original))
              else Some (key, value))
            body
        in
@@ -335,25 +334,6 @@ let settle_body_payload payload ~field ~message =
               fields))
      | Some _ | None -> Error "the Keeper wake payload has no message string")
 ;;
-
-let settle_payload payload target settled =
-  settle_body_payload payload ~field:watch_field ~message:(fun original ->
-    wake_message target settled ~original)
-;;
-
-(* --- One pass --- *)
-
-type verdict =
-  | Woken of settled
-  | Waiting_for_run
-  | Waiting_to_read of read_failure
-  | Not_woken of string
-
-type outcome =
-  { schedule_id : string
-  ; target : target option
-  ; verdict : verdict
-  }
 
 let one_shot_scheduled (request : Schedule_domain.schedule_request) =
   match request.status, request.recurrence with
@@ -370,11 +350,11 @@ let one_shot_scheduled (request : Schedule_domain.schedule_request) =
     , _ ) -> false
 ;;
 
-let watched_row (request : Schedule_domain.schedule_request) =
+let watched_row kind (request : Schedule_domain.schedule_request) =
   if not (one_shot_scheduled request)
   then None
   else (
-    match watch_of_payload (Schedule_domain.payload_to_yojson request.payload) with
+    match watch_in_payload kind (Schedule_domain.payload_to_yojson request.payload) with
     | Ok None -> None
     | Ok (Some target) -> Some (request, Ok target)
     | Error detail -> Some (request, Error detail))
@@ -412,8 +392,10 @@ let make_due config ~now ~runner_tick_sec (scanned : Schedule_domain.schedule_re
   | Error failure -> Error (Schedule_service.service_error_to_string failure)
 ;;
 
-let wake config ~now ~runner_tick_sec (scanned : Schedule_domain.schedule_request) target settled =
-  match settle_payload (Schedule_domain.payload_to_yojson scanned.payload) target settled with
+let wake kind config ~now ~runner_tick_sec (scanned : Schedule_domain.schedule_request) target settled =
+  match
+    payload_without_watch kind (Schedule_domain.payload_to_yojson scanned.payload) target settled
+  with
   | Error detail -> Not_woken detail
   | Ok payload ->
     (match make_due config ~now ~runner_tick_sec scanned ~payload with
@@ -452,11 +434,11 @@ let reads_once ~key ~read =
       answer
 ;;
 
-let tick config ~now ~runner_tick_sec ~read =
+let pass kind config ~now ~runner_tick_sec ~read =
   match Schedule_store.read_state_result config with
   | Error failure -> Error (Schedule_store.read_error_to_string failure)
   | Ok state ->
-    let read_once = reads_once ~key:target_url ~read in
+    let read_once = reads_once ~key:kind.url ~read in
     let judge ((request : Schedule_domain.schedule_request), watch) =
       match watch with
       | Error detail ->
@@ -465,17 +447,66 @@ let tick config ~now ~runner_tick_sec ~read =
         ; verdict = Not_woken ("the stored watch cannot be read: " ^ detail)
         }
       | Ok target ->
-        let wake_with settled = wake config ~now ~runner_tick_sec request target settled in
+        let wake_with settled = wake kind config ~now ~runner_tick_sec request target settled in
         let verdict =
           match read_once target with
-          | Ok Not_completed -> Waiting_for_run
-          | Ok (Completed conclusion) -> wake_with (Run_completed conclusion)
+          | Ok observation ->
+            (match kind.ended observation with
+             | None -> Waiting
+             | Some settled -> wake_with settled)
           | Error failure ->
             if read_failure_is_permanent failure
-            then wake_with (Run_unreadable failure)
+            then wake_with (kind.unreadable failure)
             else Waiting_to_read failure
         in
         { schedule_id = request.schedule_id; target = Some target; verdict }
     in
-    Ok (List.filter_map watched_row state.Schedule_store.schedules |> List.map judge)
+    Ok (List.filter_map (watched_row kind) state.Schedule_store.schedules |> List.map judge)
 ;;
+
+(* --- The wake --- *)
+
+type settled =
+  | Run_completed of conclusion option
+  | Run_unreadable of read_failure
+
+let wake_message target settled ~original =
+  let headline =
+    match settled with
+    | Run_completed (Some conclusion) ->
+      Printf.sprintf "%s completed: %s" (describe_target target) (conclusion_to_string conclusion)
+    | Run_completed None ->
+      Printf.sprintf "%s completed with no conclusion" (describe_target target)
+    | Run_unreadable failure ->
+      Printf.sprintf
+        "could not read %s (%s). This wake came early; check the run yourself."
+        (describe_target target)
+        (read_failure_to_string failure)
+  in
+  Printf.sprintf "[github_run_watch] %s\n%s\n\n%s" headline (target_url target) original
+;;
+
+let kind =
+  { field = watch_field
+  ; parse = target_of_yojson
+  ; url = target_url
+  ; ended =
+      (function
+        | Not_completed -> None
+        | Completed conclusion -> Some (Run_completed conclusion))
+  ; unreadable = (fun failure -> Run_unreadable failure)
+  ; message = wake_message
+  }
+;;
+
+let watch_of_body body = watch_in_body kind body
+let watch_of_payload payload = watch_in_payload kind payload
+let settle_payload payload target settled = payload_without_watch kind payload target settled
+
+(* --- One pass --- *)
+
+type verdict = settled judgement
+
+type outcome = (target, settled) row_outcome
+
+let tick config ~now ~runner_tick_sec ~read = pass kind config ~now ~runner_tick_sec ~read

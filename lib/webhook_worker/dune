@@ -8,4 +8,4 @@
 (library
  (name webhook_worker)
  (public_name masc.webhook_worker)
- (libraries masc.addon_worker masc.lane_action_wire yojson))
+ (libraries masc.addon_worker))

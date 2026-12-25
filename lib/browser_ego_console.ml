@@ -127,10 +127,6 @@ type hiding = Restored of { off_ms : int } | Left_off of { off_ms : int; error :
 type read = { entries : entry list; dropped : int; malformed : int; last_malformed : string option; hiding : hiding }
 
 let shape what = Error ("ego answered " ^ what ^ " in another shape")
-let fields_are expected fields =
-  let keys = List.map fst fields in
-  List.length keys = List.length (List.sort_uniq String.compare keys)
-  && List.sort String.compare keys = List.sort String.compare expected
 
 let kind_to_wire = function Console -> "console" | Javascript -> "javascript"
 
@@ -150,7 +146,7 @@ let level_of_wire = function
   | _ -> None
 
 let entry_of = function
-  | `Assoc fields when fields_are ["type";"level";"text";"textCut";"timestamp"] fields ->
+  | `Assoc fields when String_assoc.keys_are ["type";"level";"text";"textCut";"timestamp"] fields ->
     (match List.assoc "type" fields, List.assoc "level" fields, List.assoc "text" fields,
            List.assoc "textCut" fields, List.assoc "timestamp" fields with
      | `String kind, `String level_raw, `String text, `Bool text_cut, `Int timestamp
@@ -167,21 +163,21 @@ let entry_of = function
   | _ -> shape "a console entry"
 
 let hiding_of = function
-  | `Assoc fields when fields_are ["offMs";"restored"] fields ->
+  | `Assoc fields when String_assoc.keys_are ["offMs";"restored"] fields ->
     (match List.assoc "offMs" fields, List.assoc "restored" fields with
      | `Int off_ms, `Bool true when off_ms >= 0 -> Ok (Restored {off_ms})
      | _ -> shape "the console hiding window")
-  | `Assoc fields when fields_are ["offMs";"restored";"error"] fields ->
+  | `Assoc fields when String_assoc.keys_are ["offMs";"restored";"error"] fields ->
     (match List.assoc "offMs" fields, List.assoc "restored" fields, List.assoc "error" fields with
      | `Int off_ms, `Bool false, `String error when off_ms >= 0 -> Ok (Left_off {off_ms; error})
      | _ -> shape "the console hiding window")
   | _ -> shape "the console hiding window"
 
 let of_json = function
-  | `Assoc fields when fields_are ["entries";"dropped";"malformedEvents";"hiding"] fields ->
+  | `Assoc fields when String_assoc.keys_are ["entries";"dropped";"malformedEvents";"hiding"] fields ->
     (match List.assoc "entries" fields, List.assoc "dropped" fields, List.assoc "malformedEvents" fields with
      | `List rows, `Int dropped, `Assoc malformed
-       when List.length rows <= entries_limit && dropped >= 0 && fields_are ["count";"last"] malformed ->
+       when List.length rows <= entries_limit && dropped >= 0 && String_assoc.keys_are ["count";"last"] malformed ->
        let* malformed, last_malformed = match List.assoc "count" malformed, List.assoc "last" malformed with
          | `Int count, `Null when count = 0 -> Ok (count, None)
          | `Int count, `String reason when count > 0 -> Ok (count, Some reason)

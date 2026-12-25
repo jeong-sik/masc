@@ -197,12 +197,14 @@ let any (settings : Wire_models.t) ~needs ~now ~leads listings ~query =
     | [ model ] -> Option.to_list (written model service)
     | [] | _ :: _ :: _ -> []
   in
-  (* Without a model like that, [codex gpt-7] says through which service it goes. *)
+  (* Without a model like that, [codex gpt-7] says through which service it goes. In
+     [codex 8192] nobody named a model. *)
   let typed_with_its_service (service : service) =
     match words with
     | model :: (_ :: _ as whose)
-      when Models_words.matches ~query:(String.concat " " whose)
-             [ service.label; service.name ] ->
+      when Option.is_none (Models_words.read_tokens model)
+           && Models_words.matches ~query:(String.concat " " whose)
+                [ service.label; service.name ] ->
         Option.to_list (written model service)
     | [] | _ :: _ -> []
   in

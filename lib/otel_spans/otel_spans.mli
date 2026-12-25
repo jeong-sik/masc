@@ -39,8 +39,9 @@ val setup_exporter_with :
 
 (** Setup OTLP exporter using the cohttp-eio HTTP/protobuf backend.
     Forks a 500ms tick fiber under [sw] for periodic batch flush.
-    [endpoint] defaults to {!Otel_config.endpoint}. No-op when OTel is
-    disabled, which it is until {!Otel_config.load} has run. *)
+    [endpoint] defaults to {!Otel_config.endpoint}. When OTel is disabled,
+    which it is until {!Otel_config.load} has run, only writes a warning if
+    [OTEL_EXPORTER_OTLP_ENDPOINT] is set. *)
 val setup_exporter
   :  ?endpoint:string
   -> ?probe_interval:float

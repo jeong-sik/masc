@@ -281,7 +281,16 @@ let setup_exporter ?endpoint ?(probe_interval = 30.0) ~sw env =
   match endpoint with
   | Some endpoint -> setup_exporter_at ~endpoint ~probe_interval ~sw env
   (* No active collector when OTel is off or before [Otel_config.load]. *)
-  | None -> ()
+  | None ->
+    let endpoint_env = Env_config_runtime.Otel.endpoint_env in
+    (match Sys.getenv_opt endpoint_env with
+     | Some address when String.trim address <> "" ->
+       Log.Otel.warn
+         "%s is set, but OpenTelemetry export is off, so nothing is sent. Set [otel] enabled = true \
+          in runtime.toml or %s=true to turn it on"
+         endpoint_env
+         Env_config_runtime.Otel.enabled_env
+     | Some _ | None -> ())
 ;;
 
 (** Flush pending spans and remove the OTLP backend.

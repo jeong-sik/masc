@@ -83,6 +83,47 @@ let test_agent_spans_belong_to_the_keeper_turn () =
   | _, spans -> failf "expected three spans, got %d" (List.length spans)
 ;;
 
+(* Keeper turns share one thread. Each step lets the other Keeper run before it
+   opens the next span, so a span kept per thread would get the wrong parent. *)
+let test_keepers_at_once_keep_their_own_spans () =
+  load_settings ~enabled:true;
+  let keeper name () =
+    let marked kind f =
+      Eio.Fiber.yield ();
+      Tracing.with_span Agent_core_tracer.tracer (agent_span kind name) f
+    in
+    Otel_spans.with_span ~name:("keeper " ^ name) (fun _ ->
+      marked Agent_run (fun () ->
+        marked Api_call (fun () ->
+          Eio.Fiber.yield ();
+          Tracing.trace_context_headers Agent_core_tracer.tracer)))
+  in
+  let (first, second), spans =
+    exported (fun () ->
+      Eio_main.run (fun _ -> Eio.Fiber.pair (keeper "first") (keeper "second")))
+  in
+  let find name =
+    match List.filter (fun (span : Trace.span) -> String.equal span.name name) spans with
+    | [ span ] -> span
+    | found -> failf "%d spans are named %s" (List.length found) name
+  in
+  let belongs name headers =
+    let keeper = find ("keeper " ^ name) in
+    let agent = find ("agent_run/" ^ name) in
+    let call = find ("api_call/" ^ name) in
+    check string (name ^ ": the turn has no parent") "" (hex keeper.parent_span_id);
+    check string (name ^ ": the agent turn is in its own Keeper turn") (hex keeper.span_id)
+      (hex agent.parent_span_id);
+    check string (name ^ ": the model call is in its own agent turn") (hex agent.span_id)
+      (hex call.parent_span_id);
+    check (list (pair string string)) (name ^ ": the request carries its own model call")
+      [ "traceparent", Printf.sprintf "00-%s-%s-01" (hex call.trace_id) (hex call.span_id) ]
+      headers
+  in
+  belongs "first" first;
+  belongs "second" second
+;;
+
 let test_turned_off_exports_nothing () =
   load_settings ~enabled:false;
   let headers, spans = exported turn in
@@ -95,6 +136,8 @@ let () =
     [ ( "export"
       , [ test_case "agent spans belong to the Keeper turn" `Quick
             test_agent_spans_belong_to_the_keeper_turn
+        ; test_case "Keepers at once keep their own spans" `Quick
+            test_keepers_at_once_keep_their_own_spans
         ; test_case "[otel] enabled = false exports nothing" `Quick
             test_turned_off_exports_nothing
         ] )

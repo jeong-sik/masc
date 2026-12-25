@@ -5,6 +5,7 @@
  (modules test_agent_core_tracer)
  (libraries
   alcotest
+  eio
   eio_main
   masc.agent_core
   masc.config

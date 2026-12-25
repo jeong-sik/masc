@@ -10,6 +10,7 @@ import { readLaneAddonCategory } from '../../shell/lane-addon-menu'
 import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { formatTimeHms } from '../../lib/format-time'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
+import { AddonDeclarationRemoval } from './addon-declaration-removal'
 import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackVisibility, type RackWiring } from './addon-rack'
 import {
   reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionLink, type SubscriptionState,
@@ -323,6 +324,8 @@ export interface AddonRackViewProps {
   readonly subscriptionsReadAt: number | null
   /** null when this session may not change subscriptions, or they were not read. */
   readonly subscriptionEditing: SubscriptionEditing | null
+  /** Called when a refused file was removed here; null when this session may not remove one. */
+  readonly onDeclarationRemoved: (() => void) | null
 }
 
 /** Changing the subscription configuration. Each change saves the whole configuration; `busy` while one is out. */
@@ -501,6 +504,14 @@ export function AddonRackView(props: AddonRackViewProps) {
         <div key=${line.sourcePath} className="rack-refused" data-testid="addon-rack-refused" title=${line.sourcePath}>
           <span>${fileName(line.sourcePath)} · 읽히지 않음</span>
           ${line.reasons.map((reason) => html`<span key=${reason} className="rack-reason">${reason}</span>`)}
+          ${/* A fault that belongs to no file is listed under the folder's path. There is nothing to remove.
+               One about a record that a worker left carries its file's path, and the file may be gone: a press says so. */
+            props.onDeclarationRemoved !== null && line.sourcePath.endsWith('.toml') && html`
+              <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+                <${AddonDeclarationRemoval} sourcePath=${line.sourcePath} installationId=${line.id} disabled=${false}
+                  onRemoved=${props.onDeclarationRemoved} />
+              </div>
+            `}
         </div>
       `)}
       ${moduleCount === 0 && rack.refusedFiles.length === 0 && (props.filterActive === true

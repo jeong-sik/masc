@@ -1,7 +1,7 @@
 /**
  * Lanes → Add-ons: the declaration file of the picked module. An admin
- * reads it, edits it, saves it, and switches the module on or off; the
- * server guards both routes with CanAdmin and validates every text it is sent.
+ * reads it, edits it, saves it, removes it, and switches the module on or off;
+ * the server guards both routes with CanAdmin and validates every text it is sent.
  *
  * Two things are true at once, and the card goes by both: the file as it is,
  * which the card reads, and what the server last applied, which the list
@@ -19,12 +19,14 @@ import { Webhook } from 'lucide-react'
 import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
 import {
+  DECLARATION_PATH,
   decodeDeclarationDocument,
   decodeDeclarationReceipt,
   enabledToGoBy,
   type DeclarationDocument,
   type DeclarationReceipt,
 } from './addon-declaration'
+import { AddonDeclarationRemoval } from './addon-declaration-removal'
 import {
   fileEntryOf,
   fileRecordEntryOf,
@@ -41,7 +43,6 @@ import { changedWebhookNotice, fetchLaneAddonWebhooks, matchesWebhookSource, typ
 import { AddonWebhooksPanel } from './addon-webhooks-panel'
 import type { RackVisibility, RunMove } from './addon-rack'
 
-const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const REVISION_SHOWN = 12
 const MIN_ROWS = 8
 const MAX_ROWS = 28
@@ -87,8 +88,8 @@ export interface AddonDeclarationCardProps {
   readonly run: DeclarationRun
   readonly inputs: DeclarationInputs
   /**
-   * Called when a save is answered: the list is asked for again, though that read may still come before the pass
-   * that applies the file. `cardGone` says the card that made the save was no longer drawn.
+   * Called when a save or a removal is answered: the list is asked for again, though that read may still come
+   * before the pass that applies it. `cardGone` says the card that made the request was no longer drawn.
    */
   readonly onSaved: (cardGone: boolean) => void
 }
@@ -476,7 +477,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
     <section ref=${card} className="wka-card rack-declaration" aria-label=${heading} data-testid="addon-declaration">
       <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
         <h3>${showWebhooks && html`<${Webhook} size=${16} aria-hidden="true" />`}${heading}</h3>
-        <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+        <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', marginInlineStart: 'auto' }}>
           <button type="button" className="btn-ghost" data-testid="addon-declaration-power" disabled=${busy || dirty}
             title=${dirty ? '고친 글을 먼저 저장하거나 닫아 주세요.' : undefined}
             onClick=${() => void switchPower()}>${enabledNow ? '끄기' : '켜기'}</button>
@@ -487,6 +488,8 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
               else void openEditor(e.currentTarget)
             }}>${showWebhooks || guided ? 'TOML ' : ''}${open ? '닫기' : '열기'}</button>
         </div>
+        <${AddonDeclarationRemoval} sourcePath=${props.sourcePath} installationId=${props.installationId ?? null}
+          disabled=${busy || dirty} onRemoved=${() => props.onSaved(!drawn.current)} />
       </div>
       ${guided && html`<small>${enabledNow ? '끄면 설정을 남기고 실행을 멈춥니다.' : '켜면 저장된 설정으로 실행을 시작합니다.'} TOML은 설정을 직접 수정할 때 여세요.</small>`}
       ${notice !== null && html`

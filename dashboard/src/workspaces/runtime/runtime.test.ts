@@ -1508,6 +1508,8 @@ describe('workspaces/runtime', () => {
       (entry) => entry.textContent?.trim() === label,
     )
     await vi.waitFor(() => expect(button('다시 시작')).toBeDefined())
+    // The server names no declarations yet, and stopping this worker would delete its file.
+    expect(button('지금 종료')).toBeUndefined()
     expect(container.querySelector('[data-testid="addon-restart-waiting"]')).toBeNull()
     await act(() => button('다시 시작')!.click())
     expect(container.querySelector('[data-testid="addon-restart-confirm"]')?.textContent).toContain('취소할 수 없습니다')

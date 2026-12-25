@@ -46,7 +46,7 @@ import type { VirtualListHandle } from '../../components/primitives/virtual-list
 import { expectOptionalRecordArrayField, expectWireRecord } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
-import { decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
+import { DECLARATION_PATH, decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import {
@@ -65,13 +65,7 @@ import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
 import { AddonAskCard, addonAskKey, decodeLaneAddonAsksResponse } from './addon-asks'
 import { AddonSchedulesCard } from './addon-schedules-card'
-import {
-  type DetachTarget,
-  attachedInstanceId,
-  detachConfirmText,
-  detachDeletesDeclaration,
-  detachDeclarationOutcome,
-} from './addon-detach'
+import { attachedInstanceId } from './addon-detach'
 import {
   buildInitialDeclarationToml,
   CARRIED_PACKAGES,
@@ -196,7 +190,6 @@ interface PackageCatalogPayload {
  * streams). It is never `null`, so a narrow container can always open that pane.
  */
 const WHOLE_RACK_KEY = ''
-const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
 const LANE_ADDON_ASKS_KEY = 'runtime:lane-addons-asks'
 
@@ -308,8 +301,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const createRunListId = useId()
   const createManifestListId = useId()
   const createRunsOnHostHintId = useId()
-  // A declared install asks before Detach, because Detach deletes its declaration file (#57322).
-  const [detachConfirm, setDetachConfirm] = useState<DetachTarget | null>(null)
   // A restart request cannot be withdrawn, so the tab asks first (RFC §3.6).
   const [restartConfirm, setRestartConfirm] = useState<RestartTarget | null>(null)
   // The ref stops a second click before the disabled button renders.
@@ -345,7 +336,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setSelectedId(null)
     setAttachedSelectId(null)
     setCreatedSelectSourcePath(null)
-    setDetachConfirm(null)
     setRestartConfirm(null)
     setPastOverride(null)
     setAddonFilter('')
@@ -757,7 +747,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const currentWorker = (id: string) => playerTarget && !rackError && isEpochCurrent(epoch)
     && selectedInstance?.instance_id === id && selectedAttached
   useEffect(() => {
-    setDetachConfirm(null)
     setRestartConfirm(null)
   }, [epoch, selectedInstance?.instance_id, selectedInstance?.incarnation, playerTarget, !!rackError])
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
@@ -907,21 +896,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
   }
 
-  const detachTarget = (instance: LaneAddonInstanceRow): DetachTarget => {
-    const instanceId = instance.instance_id
-    return {
-      instanceId,
-      name: instance.title,
-      sourcePath: selectedModule?.instance?.instance_id === instanceId ? selectedModule.sourcePath : null,
-      ownedByDeclaration: configurationOf(instance) !== null,
-    }
-  }
-  const removesRegistration = selectedInstance && detachDeletesDeclaration(detachTarget(selectedInstance))
-  const requestDetach = (instance: LaneAddonInstanceRow) => {
-    const target = detachTarget(instance)
-    if (detachDeletesDeclaration(target)) setDetachConfirm(target)
-    else void handleDetach(target.instanceId)
-  }
+  // Detach also deletes the declaration that holds the worker, so it is offered only where there is none.
+  const undeclaredWorker = selectedAttached && selectedInstance !== null && configurationOf(selectedInstance) === null
 
   const handleDetach = async (instanceId: string) => {
     if (!hasAdminAddonAccess() || !currentWorker(instanceId)) return
@@ -933,14 +909,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       return
     }
     setBanner(null)
-    setDetachConfirm(null)
-    const declarationOutcome = detachDeclarationOutcome(res.value)
-    pushShellToast(
-      declarationOutcome === null || declarationOutcome === 'not_declared'
-        ? `${instanceId} 연결 해제 요청 완료.`
-        : `${instanceId} 연결 해제 요청 완료 (선언: ${declarationOutcome}).`,
-      'success',
-    )
+    pushShellToast(`${instanceId} 연결 해제 요청 완료.`, 'success')
     void loadAddons('manual')
   }
 
@@ -1422,6 +1391,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 completeRack=${rack ?? undefined} diagram=${diagram} stale=${!!rackError}
                 subscriptionsReadAt=${subscriptionsObs.kind === 'value' ? subscriptionsObs.updatedAt : null}
                 subscriptionEditing=${selectionMatches ? subscriptionEditing : null}
+                onDeclarationRemoved=${canAdminAddons ? () => void loadAddons('manual') : null}
                 allowQuestions=${canWriteWorkspaceContent(session) && !rackError}
                 selectedModuleId=${selectedModule?.id ?? null}
                 kbdActiveModuleId=${kbdModuleId}
@@ -2147,9 +2117,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${moduleFacts}
             <//>
           `}
-          ${canAdminAddons && playerTarget && selectedInstance && (canRestart(selectedInstance) || selectedAttached) && html`
+          ${canAdminAddons && playerTarget && selectedInstance && (canRestart(selectedInstance) || undeclaredWorker) && html`
             <${AddonSection} key=${`manage:${selectedInstance.instance_id}`}
-              title=${removesRegistration ? '다시 시작과 등록 해제' : '워커 종료'} hint="진행 중인 작업에 영향을 줄 수 있습니다.">
+              title=${undeclaredWorker ? '워커 종료' : '다시 시작'} hint="진행 중인 작업에 영향을 줄 수 있습니다.">
               <div className="la-admin">
                 ${canRestart(selectedInstance) && html`<section>
                   <p>이 플러그인만 멈춘 뒤 저장된 설정으로 다시 시작합니다.</p>
@@ -2171,21 +2141,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     </div>
                   </div>
                 `}
-                ${selectedAttached && html`<section>
-                  <p>${removesRegistration ? '이 플러그인을 멈추고 등록 파일을 삭제합니다. 설정을 남겨두려면 연결과 설정에서 끄기를 선택하세요.' : '이 워커에는 등록 파일이 없습니다. 누르면 현재 실행이 바로 종료됩니다.'}</p>
+                ${undeclaredWorker && html`<section>
+                  <p>이 워커에는 등록 파일이 없습니다. 누르면 현재 실행이 바로 종료됩니다.</p>
                   <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }}
-                    onClick=${() => requestDetach(selectedInstance)}>${removesRegistration ? '등록 해제' : '지금 종료'}</button>
+                    onClick=${() => void handleDetach(selectedInstance.instance_id)}>지금 종료</button>
                 </section>`}
-                ${detachConfirm !== null && detachConfirm.instanceId === selectedInstance.instance_id && html`
-                  <div role="alertdialog" aria-label="등록 해제 확인" data-testid="addon-detach-confirm" className="wka-card"
-                    style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--err-fg)' }}>
-                    <div style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>${detachConfirmText(detachConfirm)}</div>
-                    <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                      <button type="button" className="btn-ghost" onClick=${() => setDetachConfirm(null)}>취소</button>
-                      <button type="button" className="btn-primary" style=${{ background: 'var(--err-fg)' }} onClick=${() => void handleDetach(detachConfirm.instanceId)}>파일 삭제 및 등록 해제</button>
-                    </div>
-                  </div>
-                `}
               </div>
             <//>
           `}

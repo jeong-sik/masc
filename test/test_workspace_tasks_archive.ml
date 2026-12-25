@@ -1,19 +1,6 @@
 open Masc
 open Test_workspace_tasks_fixture
 
-let test_task_id_to_int () =
-  List.iter
-    (fun (id, expected) ->
-       Alcotest.(check (option int)) (Printf.sprintf "%S" id) expected
-         (Workspace.task_id_to_int id))
-    [ "task-001", Some 1
-    ; "task-999", Some 999
-    ; "issue-001", None
-    ; "", None
-    ; "task-", None
-    ]
-;;
-
 let test_next_task_number_includes_durable_event_history () =
   with_test_env (fun config ->
     let events_dir = Filename.concat (Workspace.masc_dir config) "events" in
@@ -459,14 +446,13 @@ let test_append_archive_tasks_creates_the_archive () =
     Alcotest.(check bool) "precondition: no archive yet" false
       (Sys.file_exists (archive_file config));
     append_archive config [ gc_done_task "task-932" ];
-    Alcotest.(check (list int)) "the archive holds the task" [ 932 ]
-      (Workspace.read_archive_task_ids config))
+    Alcotest.(check (list string)) "the archive holds the task" [ "task-932" ]
+      (archive_ids config))
 ;;
 
 let suites =
   [ ( "archive file and task numbers"
-    , [ Alcotest.test_case "an id is read as a number" `Quick test_task_id_to_int
-      ; Alcotest.test_case
+    , [ Alcotest.test_case
             "durable history high-water mark"
             `Quick
             test_next_task_number_includes_durable_event_history

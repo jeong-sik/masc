@@ -7,11 +7,6 @@ open Workspace_utils
 
 module Laws = Workspace_task_lifecycle_laws
 
-let task_id_to_int id =
-  match Workspace_task_number.parse id with
-  | Number n -> Some n
-  | Out_of_range | Unnumbered -> None
-
 (* A missing file is empty. A writer must never turn a failed read or
    duplicate tasks fields into permission to replace the archive. *)
 let read_archive_entries_r config =
@@ -24,13 +19,6 @@ let read_archive_entries_r config =
      | Unique _ | Missing | Ambiguous -> Error "archive needs one tasks list")
   | Ok (Some _) -> Error "archive must be an object"
 
-let read_archive_entries config =
-  match read_archive_entries_r config with
-  | Ok rows -> rows
-  | Error detail ->
-    Log.Workspace.warn "could not list tasks-archive.json: %s" detail;
-    []
-
 let id_field fields = Laws.locate (fun (key, _) -> String.equal key "id") fields
 
 let archive_identity_of_row (row : Yojson.Safe.t) =
@@ -40,13 +28,6 @@ let archive_identity_of_row (row : Yojson.Safe.t) =
      | Unique (_, `String id) when String.trim id <> "" -> Some id
      | Unique _ | Missing | Ambiguous -> None)
   | _ -> None
-
-let read_archive_task_ids config =
-  List.filter_map (fun task ->
-    match archive_identity_of_row task with
-    | Some id -> task_id_to_int id
-    | None -> None
-  ) (read_archive_entries config)
 
 module Archive_ids = Map.Make (String)
 module Archive_id_set = Workspace_backlog.Task_id_set
@@ -182,23 +163,6 @@ let append_archive_tasks config (tasks : task list) =
         |> Result.map_error (fun detail ->
              Printf.sprintf "tasks-archive.json could not be written: %s" detail))
 
-(** Read the archive and return every task whose status is non-terminal. A
-    non-terminal task in the archive is an obligation a
-    prior buggy GC pass stranded (masc_transition and dashboard verification
-    read only the live backlog); the GC restore path splices these back into
-    the backlog.  Read-only — the caller rewrites the live backlog first, then
-    calls {!drop_archive_tasks}, so a crash between the two leaves the task in
-    both stores (recovered by dedup on the next pass) rather than losing it.
-    Entries that fail to parse are skipped here and preserved by
-    {!drop_archive_tasks}. *)
-let nonterminal_task entry =
-  match task_of_yojson entry with
-  | Ok task when not (task_status_is_terminal task.task_status) -> Some task
-  | Ok _ | Error _ -> None
-
-let read_orphaned_nonterminal_tasks config =
-  List.filter_map nonterminal_task (read_archive_entries config)
-
 type archive_gc_inputs =
   { orphan_candidates : task list
   ; live_task_ids : Workspace_backlog.Task_id_set.t
@@ -218,13 +182,19 @@ let read_archive_for_gc config ~backlog =
     Archive_id_set.add (String.trim approval.task_id) ids)
       closed backlog.pending_completion_approvals in
   let collect (candidates, references) entry =
-    match nonterminal_task entry with
-    | None -> candidates, references
-    | Some task ->
+    let every_id () =
+      match entry with
+      | `Assoc fields -> add_id_fields references fields
+      | _ -> references
+    in
+    match task_of_yojson entry with
+    (* What a row that does not read still owes is unknown, so the messages
+       about it stay. *)
+    | Error _ -> candidates, every_id ()
+    | Ok task when task_status_is_terminal task.task_status -> candidates, references
+    | Ok task ->
       let id = String.trim task.id in
-      if id = "" || Archive_id_set.mem id blocked_task_ids then
-        let fields = match entry with `Assoc fields -> fields | _ -> [] in
-        candidates, add_id_fields references fields
+      if id = "" || Archive_id_set.mem id blocked_task_ids then candidates, every_id ()
       else if not (Archive_id_set.mem id live_task_ids) && Archive_id_set.mem id closed then
         (* Recovery may have committed a restore, then crashed before
            dropping its copy. A later deletion or approval wins. *)

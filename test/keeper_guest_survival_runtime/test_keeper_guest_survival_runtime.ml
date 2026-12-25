@@ -328,7 +328,8 @@ let process_step root operation =
             ["source", `String "task"; "backlog_version", `Int 1;
              "backlog_last_updated", `String "2026-01-01T00:00:00Z";
              "task", `Assoc ["id", `String source_task; "title", `String "Fixture source";
-               "description", `String "frozen-source-evidence"; "status", `String "todo";
+               "description", `String "frozen-source-evidence"; "priority", `Int 1;
+               "files", `List []; "status", `String "todo";
                "created_at", `String "2026-01-01T00:00:00Z"]]) in
         let item = Workspace_verification_store.Evidence_collaboration
             {reference=source_ref; content=source;

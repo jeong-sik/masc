@@ -299,7 +299,7 @@ let test_task_codec_rejects_malformed_execution_links () =
     ]
 ;;
 
-let test_predecessor_codec_absent_and_malformed () =
+let test_predecessor_codec () =
   (* Encoder omits the key when no predecessor exists. *)
   let without =
     gc_make_task ~id:"task-c1" ~created_at:gc_ancient_ts ~status:Masc_domain.Todo
@@ -323,17 +323,51 @@ let test_predecessor_codec_absent_and_malformed () =
        "round-trip"
        (Some "task-000")
        t.predecessor_task_id
-   | Error e -> Alcotest.fail ("round-trip decode failed: " ^ e));
-  (* A non-string value does not define a predecessor edge. *)
-  let malformed =
-    match json with
-    | `Assoc kvs -> `Assoc (kvs @ [ "predecessor_task_id", `Int 7 ])
+   | Error e -> Alcotest.fail ("round-trip decode failed: " ^ e))
+;;
+
+(* A Task is written back with the whole backlog, so a value put in the place
+   of one that did not read would be stored as if somebody had chosen it. *)
+let test_task_codec_refuses_a_field_it_cannot_read () =
+  let row =
+    { (gc_make_task ~id:"task-l4" ~created_at:gc_ancient_ts ~status:Masc_domain.Todo) with
+      created_by = Some "claude"
+    ; predecessor_task_id = Some "task-000"
+    ; cycle_count = 2
+    ; files = [ "a.ml" ]
+    }
+    |> Masc_domain.task_to_yojson
+  in
+  let without key = function
+    | `Assoc fields -> `Assoc (List.remove_assoc key fields)
     | other -> other
   in
-  match Masc_domain.task_of_yojson malformed with
-  | Ok t ->
-    Alcotest.(check (option string)) "malformed -> None" None t.predecessor_task_id
-  | Error e -> Alcotest.fail ("malformed value dropped the task: " ^ e)
+  let refused label json =
+    match Masc_domain.task_of_yojson json with
+    | Error _ -> ()
+    | Ok _ -> Alcotest.failf "%s was read as a Task" label
+  in
+  Alcotest.(check bool) "the whole row reads" true
+    (Result.is_ok (Masc_domain.task_of_yojson row));
+  List.iter
+    (fun key -> refused ("a row without " ^ key) (without key row))
+    [ "id"; "title"; "description"; "priority"; "files"; "created_at"; "status" ];
+  List.iter
+    (fun (key, value) ->
+       refused
+         (Printf.sprintf "%s = %s" key (Yojson.Safe.to_string value))
+         (set_json_member key value row))
+    [ "id", `Int 4
+    ; "title", `Int 4
+    ; "description", `List []
+    ; "priority", `String "1"
+    ; "files", `String "a.ml"
+    ; "files", `List [ `String "a.ml"; `Int 1 ]
+    ; "created_at", `Int 0
+    ; "created_by", `Int 7
+    ; "predecessor_task_id", `Int 7
+    ; "cycle_count", `String "2"
+    ]
 ;;
 
 let suites =
@@ -352,9 +386,9 @@ let suites =
             `Quick
             test_predecessor_blank_treated_as_none
       ; Alcotest.test_case
-            "predecessor codec: absent and malformed"
+            "predecessor codec: absent and present"
             `Quick
-            test_predecessor_codec_absent_and_malformed
+            test_predecessor_codec
       ; Alcotest.test_case
             "creation without a contract keeps None"
             `Quick
@@ -377,5 +411,9 @@ let suites =
             "malformed execution links are rejected"
             `Quick
             test_task_codec_rejects_malformed_execution_links
+      ; Alcotest.test_case
+            "a field that does not read refuses the Task"
+            `Quick
+            test_task_codec_refuses_a_field_it_cannot_read
       ] )
   ]

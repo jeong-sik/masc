@@ -69,7 +69,7 @@ let test_gc_preserves_awaiting_verification () =
     Alcotest.(check bool)
       "awaiting_verification obligation not archived"
       false
-      (List.mem 900 (Workspace.read_archive_task_ids config)))
+      (List.mem "task-900" (archive_ids config)))
 ;;
 
 (* Age is counted from when a task ended. A task opened long ago and
@@ -93,7 +93,7 @@ let test_gc_ages_a_task_by_when_it_ended () =
     Alcotest.(check bool) "an old task finished now stays live" true
       (gc_backlog_has config "task-910");
     Alcotest.(check bool) "a task that ended long ago is archived" true
-      (List.mem 911 (Workspace.read_archive_task_ids config)))
+      (List.mem "task-911" (archive_ids config)))
 ;;
 
 (* Self-healing: a non-terminal task stranded in the archive (the pre-fix
@@ -127,7 +127,7 @@ let test_gc_restores_orphaned_nonterminal_from_archive () =
     Alcotest.(check bool)
       "restored obligation removed from archive"
       false
-      (List.mem 901 (Workspace.read_archive_task_ids config)))
+      (List.mem "task-901" (archive_ids config)))
 ;;
 
 (* The restore is reported as one activity event on the task. Readers decode
@@ -250,9 +250,9 @@ let test_gc_archives_terminal_tasks () =
       "cancelled task removed from live backlog"
       false
       (gc_backlog_has config "task-903");
-    let archive_ids = Workspace.read_archive_task_ids config in
-    Alcotest.(check bool) "done task archived" true (List.mem 902 archive_ids);
-    Alcotest.(check bool) "cancelled task archived" true (List.mem 903 archive_ids))
+    let archived = archive_ids config in
+    Alcotest.(check bool) "done task archived" true (List.mem "task-902" archived);
+    Alcotest.(check bool) "cancelled task archived" true (List.mem "task-903" archived))
 ;;
 
 (* The backlog commit is the point after which an archived task lives only in
@@ -298,7 +298,7 @@ let test_gc_stops_when_the_archive_cannot_be_read_to_drop_a_restored_task () =
     Fs_compat.save_file path archive_before;
     let _ = Workspace.gc config ~days:1 () in
     Alcotest.(check bool) "the next pass drops the archive copy" false
-      (List.mem 905 (Workspace.read_archive_task_ids config));
+      (List.mem "task-905" (archive_ids config));
     Alcotest.(check bool) "the task stays in the backlog" true
       (gc_backlog_has config "task-905"))
 ;;
@@ -309,16 +309,16 @@ let test_gc_archives_before_it_commits_the_backlog () =
     let archive_ids_at_commit = ref [] in
     Workspace_backlog.install_committed_observer (fun ~base_path:_ ->
       archive_ids_at_commit :=
-        List.sort Int.compare (Workspace.read_archive_task_ids config)
+        List.sort String.compare (archive_ids config)
         :: !archive_ids_at_commit);
     Fun.protect
       ~finally:(fun () -> Workspace_backlog.install_committed_observer (fun ~base_path:_ -> ()))
       (fun () -> ignore (Workspace.gc config ~days:1 ()));
     (match !archive_ids_at_commit with
      | [ ids ] ->
-       Alcotest.(check (list int))
+       Alcotest.(check (list string))
          "the archive already holds both tasks when the backlog commit settles"
-         [ 920; 921 ]
+         [ "task-920"; "task-921" ]
          ids
      | commits ->
        Alcotest.fail
@@ -400,7 +400,27 @@ let test_gc_moves_only_unambiguous_rows () =
 
 let test_gc_retains_every_disputed_message () =
   with_test_env (fun config ->
-    let raw = {|{"tasks":[{"id":"task-960","id":"task-961","status":"todo"},{"id":null,"id":"task-962","status":"todo"}]}|} in
+    (* An open Task with the ids given, and nothing else wrong with it. *)
+    let row ids =
+      match
+        Masc_domain.task_to_yojson
+          (gc_make_task ~id:"" ~created_at:gc_ancient_ts ~status:Masc_domain.Todo)
+      with
+      | `Assoc fields ->
+        `Assoc (List.map (fun id -> "id", id) ids @ List.remove_assoc "id" fields)
+      | _ -> Alcotest.fail "a Task is written as an object"
+    in
+    let raw =
+      Yojson.Safe.to_string
+        (`Assoc
+          [ ( "tasks"
+            , `List
+                [ row [ `String "task-960"; `String "task-961" ]
+                ; row [ `Null; `String "task-962" ]
+                ; `Assoc [ "id", `String "task-964"; "title", `String "incomplete" ]
+                ] )
+          ])
+    in
     Fs_compat.save_file (archive_file config) raw;
     let old_message id =
       let content = "evidence for " ^ id in
@@ -408,7 +428,9 @@ let test_gc_retains_every_disputed_message () =
                 config ~from_agent:"claude" ~content);
       gc_backdate_message config ~content
     in
-    let messages = List.map old_message ["task-960"; "task-961"; "task-962"] in
+    let messages =
+      List.map old_message [ "task-960"; "task-961"; "task-962"; "task-964" ]
+    in
     let unrelated = old_message "task-963" in
     ignore (Workspace.gc config ~days:1 ());
     Alcotest.(check bool) "messages for all disputed identities" true
@@ -428,7 +450,19 @@ let test_gc_cannot_restore_invalid_or_deleted_work () =
     let backlog = Workspace.read_backlog config in
     Workspace.write_backlog config { backlog with task_deletion_receipts = [tombstone] };
     let snapshot = Workspace.read_backlog config in
-    let raw = {|{"tasks":[{"id":"bad/id","status":"todo"},{"id":"task-970","status":"todo"}]}|} in
+    let raw =
+      Yojson.Safe.to_string
+        (`Assoc
+          [ ( "tasks"
+            , `List
+                (List.map
+                   (fun id ->
+                      Masc_domain.task_to_yojson
+                        (gc_make_task ~id ~created_at:gc_ancient_ts
+                           ~status:Masc_domain.Todo))
+                   [ "bad/id"; "task-970" ]) )
+          ])
+    in
     Fs_compat.save_file (archive_file config) raw;
     ignore (Workspace.archive_terminal_tasks config ~days:1 ());
     Alcotest.(check bool) "no resurrection or invalid scheduler candidate" true
@@ -498,9 +532,7 @@ let test_gc_archives_a_finished_task_over_its_stale_orphan_copy () =
       (gc_backlog_has config "task-941");
     let archived = archived_task config "task-941" in
     Alcotest.(check bool) "the archive holds the finished task" true
-      (Masc_domain.task_status_is_terminal archived.task_status);
-    Alcotest.(check int) "no orphan is left in the archive" 0
-      (List.length (Workspace.read_orphaned_nonterminal_tasks config)))
+      (Masc_domain.task_status_is_terminal archived.task_status))
 ;;
 
 (* The Memory backend uses the same per-path cooperative backlog/archive
@@ -580,7 +612,7 @@ let test_gc_restore_holds_backlog_lock_through_archive_cleanup () =
     Alcotest.(check bool) "restored obligation stays live" true
       (gc_backlog_has config "task-943");
     Alcotest.(check bool) "cleanup removes the stale archive copy" false
-      (List.mem 943 (Workspace.read_archive_task_ids config)))
+      (List.mem "task-943" (archive_ids config)))
 ;;
 
 let suites =

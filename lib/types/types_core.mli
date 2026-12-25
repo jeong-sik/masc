@@ -334,6 +334,9 @@ val task_to_yojson : task -> Yojson.Safe.t
     [notes] are omitted; [task_to_yojson] preserves the full record. *)
 val task_compact_to_yojson : task -> Yojson.Safe.t
 
+(** Reads what {!task_to_yojson} writes. A field that is missing or has another
+    type is an [Error]: no value is put in its place, because the next write
+    of the whole backlog would store it. *)
 val task_of_yojson : Yojson.Safe.t -> (task, string) result
 
 (** The task-status fact that prevents an agent claim. *)

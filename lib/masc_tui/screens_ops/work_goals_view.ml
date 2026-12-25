@@ -861,7 +861,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             let pad_x = Ops_common.pad_x_for ~model r_inner in
             let content = Card.pad_inner ~pad_x r_inner in
             if model.infra.show_raw_json then begin
-              let scrubbed = Ops_common.scrub_json_secrets (Work_json_card.json_of_goal g) in
+              let scrubbed = Ops_common.scrub_json_secrets (Work_dive_content.json_of_goal g) in
               let lines =
                 Json_tree.flatten ~max_depth:4 ~redact_secrets:true scrubbed
               in
@@ -949,7 +949,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               y := !y + gauge_rect.h
             | Some _, (Some _ | None) | None, (Some _ | None) -> ());
             (* 4. Tier-4 italic review note & timestamps *)
-            (match g.last_review_note with
+            (match Wire_goals.review_text g with
             | Some note
               when !y < body_bot && not (String.equal (String.trim note) "") ->
                 let ts_part =

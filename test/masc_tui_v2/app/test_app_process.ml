@@ -230,6 +230,7 @@ let test_exit_line_fd_and_local_tz_offset () =
       criterion_verdict = Masc_tui_protocol.Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
+      proof_refusal = Masc_tui_protocol.Wire_goals.Proof_not_refused;
       created_at = None;
       updated_at = None;
       linked_task_count = Observed.unreported;

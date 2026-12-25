@@ -126,6 +126,7 @@ let mk_goal ~id ~title ~phase : Wire_goals.goal =
     criterion_verdict = Wire_goals.Criterion_valid;
     last_review_note = None;
     last_review_at = None;
+    proof_refusal = Wire_goals.Proof_not_refused;
     created_at = Some "2026-11-20T00:00:00Z";
     updated_at = Some "2026-11-22T00:00:00Z";
     linked_task_count = obs 1;

@@ -200,6 +200,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       criterion_verdict = Wire_goals.Criterion_valid;
       last_review_note = None;
       last_review_at = None;
+      proof_refusal = Wire_goals.Proof_not_refused;
       created_at = None;
       updated_at = None;
       linked_task_count = Observed.known ~observed_at:t0 1;

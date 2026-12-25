@@ -37,6 +37,11 @@ type goal_criterion_verdict =
   | Criterion_invalid of string
   | Criterion_unavailable of string
 
+type goal_proof_refusal =
+  | Proof_not_refused
+  | Proof_refused of string
+  | Proof_unreadable of string
+
 type goal = {
   id : string;
   title : string;
@@ -49,6 +54,7 @@ type goal = {
   criterion_verdict : goal_criterion_verdict;
   last_review_note : string option;
   last_review_at : string option;
+  proof_refusal : goal_proof_refusal;
   created_at : string option;
   updated_at : string option;
   linked_task_count : int Observed.t;
@@ -203,6 +209,30 @@ let map_graphql_criterion_review (cr : Planning_graphql_t.goal_criterion_review)
       Criterion_unavailable
         (first_note (Some r.Planning_graphql_t.detail) "unavailable")
 
+let map_graphql_proof_refusal :
+    Planning_graphql_t.goal_verification_result -> goal_proof_refusal = function
+  | Planning_graphql_t.GoalVerificationLedgerError e ->
+      Proof_unreadable e.Planning_graphql_t.detail
+  | Planning_graphql_t.GoalVerificationRecord r -> (
+      match r.Planning_graphql_t.completion with
+      | Planning_graphql_t.GoalProofRefuted p -> (
+          match nonblank_opt p.Planning_graphql_t.reason with
+          | Some reason -> Proof_refused reason
+          | None -> Proof_unreadable "the refused proof names no reason")
+      | Planning_graphql_t.GoalCompletionIdle _
+      | Planning_graphql_t.GoalProofPending _
+      | Planning_graphql_t.GoalProofProven _
+      | Planning_graphql_t.GoalHumanConfirmed _
+      | Planning_graphql_t.GoalStaleCriterion _ ->
+          Proof_not_refused)
+
+let review_text (goal : goal) =
+  match goal.last_review_note, goal.proof_refusal with
+  | Some note, (Proof_not_refused | Proof_refused _ | Proof_unreadable _) ->
+      Some note
+  | None, (Proof_refused text | Proof_unreadable text) -> Some text
+  | None, Proof_not_refused -> None
+
 let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
   let* id = require_nonblank_str "goalId" g.Planning_graphql_t.goal_id in
   let* title = require_nonblank_str "title" g.Planning_graphql_t.title in
@@ -226,6 +256,8 @@ let map_graphql_goal (g : Planning_graphql_t.goal) : (goal, string) result =
         map_graphql_criterion_review g.Planning_graphql_t.criterion_review;
       last_review_note = nonblank_opt g.Planning_graphql_t.last_review_note;
       last_review_at = nonblank_opt g.Planning_graphql_t.last_review_at;
+      proof_refusal =
+        map_graphql_proof_refusal g.Planning_graphql_t.verification;
       created_at = nonblank_opt (Some g.Planning_graphql_t.created_at);
       updated_at = nonblank_opt (Some g.Planning_graphql_t.updated_at);
       linked_task_count = Observed.unreported;

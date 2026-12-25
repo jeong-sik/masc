@@ -62,6 +62,7 @@ let goal ?(verdict = Wire_goals.Criterion_pending) ?(phase = Wire_goals.Executin
   ; criterion_verdict = verdict
   ; last_review_note = None
   ; last_review_at = None
+  ; proof_refusal = Wire_goals.Proof_not_refused
   ; created_at = None
   ; updated_at = None
   ; linked_task_count = Observed.absent }
@@ -293,7 +294,7 @@ let json_cases =
           (Printf.sprintf "field %s is not a string: %s" k (Yojson.Safe.to_string other))
   in
   let goal_json_projects_the_layer_fields () =
-    let json = Work_json_card.json_of_goal (goal ()) in
+    let json = Work_dive_content.json_of_goal (goal ()) in
     Alcotest.(check string) "the phase string" "executing" (str_field json "phase");
     Alcotest.(check string) "the measure" "6 stacked PRs" (str_field json "measure");
     Alcotest.(check string) "the criterion revision" "d29e0181"
@@ -304,7 +305,7 @@ let json_cases =
      | `Null -> ()
      | other -> Alcotest.fail ("due_date should be null: " ^ Yojson.Safe.to_string other));
     let invalid =
-      Work_json_card.json_of_goal (goal ~verdict:(Wire_goals.Criterion_invalid "rev-broke") ())
+      Work_dive_content.json_of_goal (goal ~verdict:(Wire_goals.Criterion_invalid "rev-broke") ())
     in
     (match member "criterion_verdict" invalid with
      | `Assoc [ ("invalid", `String r) ] ->
@@ -312,7 +313,7 @@ let json_cases =
      | other ->
          Alcotest.fail ("unexpected invalid criterion json: " ^ Yojson.Safe.to_string other));
     let unavailable =
-      Work_json_card.json_of_goal
+      Work_dive_content.json_of_goal
         (goal ~verdict:(Wire_goals.Criterion_unavailable "no artifact") ())
     in
     (match member "criterion_verdict" unavailable with
@@ -336,12 +337,12 @@ let json_cases =
     in
     List.iter
       (fun (status, name) ->
-        let json = Work_json_card.json_of_task (task ~status ()) in
+        let json = Work_dive_content.json_of_task (task ~status ()) in
         Alcotest.(check string) ("state: " ^ name) name
           (str_field (member "status" json) "state"))
       statuses;
     let linked =
-      Work_json_card.json_of_task
+      Work_dive_content.json_of_task
         (task
            ~status:
              (Wire_tasks.Done
@@ -356,7 +357,7 @@ let json_cases =
          Alcotest.fail ("goal_id should be a string: " ^ Yojson.Safe.to_string other));
     Alcotest.(check string) "the completion notes are projected" "12 tests"
       (str_field (member "status" linked) "notes");
-    let unlinked = Work_json_card.json_of_task (task ()) in
+    let unlinked = Work_dive_content.json_of_task (task ()) in
     (match member "goal_id" unlinked with
      | `Null -> ()
      | other ->

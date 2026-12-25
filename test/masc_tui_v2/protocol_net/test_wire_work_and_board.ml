@@ -96,7 +96,8 @@ let test_wire_work () =
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
                 "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": { "__typename": "GoalCriterionReviewViable", "reason": "explicit" }
+                "criterionReview": { "__typename": "GoalCriterionReviewViable", "reason": "explicit" },
+                "verification": { "__typename": "GoalVerificationRecord", "completion": { "__typename": "GoalCompletionIdle", "idle": true } }
               }
             ],
             "taskBacklog": { "todo": 0, "claimed": 0, "inProgress": 0, "awaitingVerification": 0, "done": 0, "cancelled": 0 }
@@ -133,7 +134,8 @@ let test_wire_work () =
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
                 "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": { "__typename": "GoalCriterionReviewUnchecked", "unchecked": true }
+                "criterionReview": { "__typename": "GoalCriterionReviewUnchecked", "unchecked": true },
+                "verification": { "__typename": "GoalVerificationRecord", "completion": { "__typename": "GoalCompletionIdle", "idle": true } }
               }
             ],
             "taskBacklog": { "todo": 0, "claimed": 0, "inProgress": 0, "awaitingVerification": 0, "done": 0, "cancelled": 0 }
@@ -1333,7 +1335,8 @@ let test_live_round1_wire_payloads () =
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
                 "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": { "__typename": "GoalCriterionReviewViable", "reason": "Count target is explicit" }
+                "criterionReview": { "__typename": "GoalCriterionReviewViable", "reason": "Count target is explicit" },
+                "verification": { "__typename": "GoalVerificationRecord", "completion": { "__typename": "GoalCompletionIdle", "idle": true } }
               },
               {
                 "goalId": "g-qty",
@@ -1348,7 +1351,8 @@ let test_live_round1_wire_payloads () =
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
                 "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": { "__typename": "GoalCriterionReviewUnchecked", "unchecked": true }
+                "criterionReview": { "__typename": "GoalCriterionReviewUnchecked", "unchecked": true },
+                "verification": { "__typename": "GoalVerificationRecord", "completion": { "__typename": "GoalCompletionIdle", "idle": true } }
               },
               {
                 "goalId": "g-donewhen",
@@ -1363,7 +1367,8 @@ let test_live_round1_wire_payloads () =
                 "lastReviewAt": null,
                 "createdAt": "2026-11-20T00:00:00Z",
                 "updatedAt": "2026-11-22T05:00:00Z",
-                "criterionReview": { "__typename": "GoalCriterionReviewNeedsRevision", "reason": "Add exact viewport list" }
+                "criterionReview": { "__typename": "GoalCriterionReviewNeedsRevision", "reason": "Add exact viewport list" },
+                "verification": { "__typename": "GoalVerificationRecord", "completion": { "__typename": "GoalCompletionIdle", "idle": true } }
               }
             ],
             "taskBacklog": {

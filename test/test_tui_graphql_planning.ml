@@ -142,11 +142,7 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
     (contains_substring ~needle:"__typename" Planning_query.query);
   Alcotest.(check bool)
     "compact query selects __typename" true
-    (contains_substring ~needle:"__typename" Planning_query.compact_query);
-  (* TUI omits the heavy verification ledger field on planning polls. *)
-  Alcotest.(check bool)
-    "TUI planning query omits verification" false
-    (contains_substring ~needle:"verification {" Planning_query.query)
+    (contains_substring ~needle:"__typename" Planning_query.compact_query)
 
 (* 2. Execute both formatted and compacted generated queries against the live
       OCaml Graphql_api server with all 3 measure union variants, a suspended
@@ -244,6 +240,90 @@ let test_live_graphql_snapshot_roundtrip () =
     ; ("compact query", Planning_query.compact_query)
     ]
 
+(* 2b. The refusal a Goal card shows is read from the verification ledger. It
+      belongs to the criterion it was given for: a later criterion has none, and
+      a ledger that cannot be read says so instead of saying nothing. *)
+let test_live_refusal_is_read_from_the_ledger () =
+  with_workspace @@ fun ~base_path ~config ->
+  let save ?id procedure =
+    match
+      Goal_store.upsert_goal_with_events config
+        ~actor:(Goal_event_row.Person "tester") ?id ~title:"Refused Goal"
+        ~measure:
+          (Goal_measure.done_when
+             ~condition:
+               (ok_or_fail "condition"
+                  (Goal_measure.make_label "All 4 tests pass")))
+        ~procedure ()
+    with
+    | Ok (goal, _, _) -> goal
+    | Error err -> Alcotest.fail (Goal_store.write_error_to_string err)
+  in
+  let refusal () =
+    Graphql_planning.invalidate_planning_cache ~base_path ();
+    let resp =
+      Masc_test_graphql.handle_query ~config
+        ~caller:(Masc_test_deps.operator_caller ()) ~allow_mutations:false
+        ~query:Planning_query.compact_query ()
+    in
+    let snap, _ =
+      ok_or_fail "planning"
+        (Wire_planning.decode_planning_graphql
+           ~observed_at:(Clock.Mono.now ())
+           (Yojson.Safe.from_string resp.body))
+    in
+    match snap.goals with
+    | [ (goal : Wire_goals.goal) ] -> goal.proof_refusal
+    | goals -> Alcotest.failf "expected one goal, got %d" (List.length goals)
+  in
+  let goal = save "Run suite" in
+  let criterion = Goal_store.criterion_of_goal goal in
+  let request_id =
+    match
+      Goal_verification.mark_proof_pending config ~goal_id:goal.id ~criterion
+    with
+    | Ok
+        { Goal_verification.completion =
+            Goal_verification.Proof_pending { request_id; _ }
+        ; _
+        } ->
+        request_id
+    | Ok _ -> Alcotest.fail "proof request is not pending"
+    | Error detail -> Alcotest.fail detail
+  in
+  Alcotest.(check bool)
+    "a request without a verdict refuses nothing" true
+    (refusal () = Wire_goals.Proof_not_refused);
+  let verdict : Goal_verification.verdict =
+    { outcome = Goal_verification.Refuted { reason = "R-1" }
+    ; request_id
+    ; criterion
+    ; verification_run_id = "run-1"
+    ; authority =
+        Masc_domain.System_llm_agent { agent_run_id = "goal-verifier" }
+    ; evidence = "fixture evidence"
+    ; recorded_at = "2026-12-24T07:00:00Z"
+    }
+  in
+  ignore
+    (ok_or_fail "verdict"
+       (Goal_verification.record_proof_verdict config ~goal_id:goal.id verdict));
+  Alcotest.(check bool)
+    "the verifier's reason reaches the card" true
+    (refusal () = Wire_goals.Proof_refused "R-1");
+  let revised = save ~id:goal.id "Run suite twice" in
+  Alcotest.(check bool)
+    "the edit starts a new criterion" false
+    (String.equal revised.criterion_revision goal.criterion_revision);
+  Alcotest.(check bool)
+    "a verdict on the earlier criterion refuses nothing" true
+    (refusal () = Wire_goals.Proof_not_refused);
+  Fs_compat.save_file (Goal_verification.verifications_path config) "not JSON";
+  match refusal () with
+  | Wire_goals.Proof_unreadable _ -> ()
+  | Wire_goals.Proof_not_refused | Wire_goals.Proof_refused _ ->
+      Alcotest.fail "an unreadable ledger must not read as no refusal"
+
 (* 3. Corrupted goals.json resolves to GoalStoreUnavailable union on the server
       and decodes to an explicit diagnostic Error in the TUI. *)
 let test_live_graphql_unavailable_roundtrip () =
@@ -319,6 +399,10 @@ let test_atdgen_denormalize_roundtrip () =
       criterion_review =
         Planning_t.GoalCriterionReviewUnchecked
           { Planning_t.unchecked = true };
+      verification =
+        Planning_t.GoalVerificationRecord
+          { Planning_t.completion =
+              Planning_t.GoalCompletionIdle { Planning_t.idle = true } };
     }
   in
   let executing =
@@ -472,6 +556,9 @@ let () =
         ; Alcotest.test_case
             "live Graphql_api PlanningSnapshot decodes via atdgen" `Quick
             test_live_graphql_snapshot_roundtrip
+        ; Alcotest.test_case
+            "a Goal's refusal is read from the verification ledger" `Quick
+            test_live_refusal_is_read_from_the_ledger
         ; Alcotest.test_case
             "live Graphql_api GoalStoreUnavailable decodes to explicit error"
             `Quick test_live_graphql_unavailable_roundtrip

@@ -389,7 +389,7 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
   match sel_task with
   | Some tk when not (Rect.is_empty json_card_rect) ->
       Work_json_card.render_opt_in_json_tree grid ~rect:json_card_rect ~theme ~model ~cache
-        (Work_json_card.json_of_task tk)
+        (Work_dive_content.json_of_task tk)
   | Some _ | None -> ()
 
 let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
@@ -800,7 +800,7 @@ let render_tasks ?(on_selected = fun _ -> ()) ~(model : Model.t) ~cache ~(rect :
                 ~lang:model.lang model.work.planning
                 ~empty_msg:(Say.make ~ko:"작업을 선택하세요" ~en:"Select a task")
           | Some tk when model.infra.show_raw_json ->
-              let scrubbed = Ops_common.scrub_json_secrets (Work_json_card.json_of_task tk) in
+              let scrubbed = Ops_common.scrub_json_secrets (Work_dive_content.json_of_task tk) in
               let lines =
                 Json_tree.flatten ~max_depth:4 ~redact_secrets:true scrubbed
               in

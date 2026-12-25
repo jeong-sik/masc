@@ -1,9 +1,10 @@
 (** HTTP routes for the Channel Gate.
 
-    Provides [/api/v1/gate/*] endpoints for external channel consumers
-    (Discord bots, Telegram bots, etc.) to interact with keepers.
+    Provides the [/api/v1/gate/*] endpoints that the interface lists. None of
+    them takes a channel message: a connector runs in this process and hands
+    its messages to {!Channel_gate.handle_inbound}.
 
-    Mutation endpoints use Bearer token auth via [with_tool_auth]. Public
+    Endpoints that change something need [CanAdmin]. Public
     monitoring surfaces stay on [with_ready_read_signed_in], but their JSON responses
     only emit CORS headers for same-origin or explicitly allowlisted local
     dev origins.
@@ -14,124 +15,6 @@ open Server_auth
 open Server_utils
 
 module Http = Http_server_eio
-
-(** POST /api/v1/gate/message
-
-    Accept an inbound message from an external channel,
-    route it to the named keeper, return the response.
-
-    Request body:
-    {[
-      {
-        "channel": "discord",
-        "channel_user_id": "123456789",
-        "channel_user_name": "user#1234",
-        "channel_workspace_id": "987654321",
-        "destination_id": "luna",
-        "content": "What is the project status?",
-        "idempotency_key": "discord-msg-abc123",
-        "metadata": {}
-      }
-    ]}
-
-    Response (success):
-    {[
-      {
-        "ok": true,
-        "destination_id": "luna",
-        "reply": "The project is on track...",
-        "turn_stats": { "model_used": null, "duration_ms": 1234, "tokens_used": 567 }
-      }
-    ]}
-
-    Response (accepted while keeper is busy):
-    {[
-      {
-        "ok": true,
-        "destination_id": "luna",
-        "reply": "luna is busy; your message is queued (request_id=luna-abc123).",
-        "turn_stats": { "model_used": null, "duration_ms": 8, "tokens_used": 0 },
-        "message_request": {
-          "request_id": "luna-abc123",
-          "destination_type": "keeper",
-          "destination_id": "luna",
-          "channel": "discord",
-          "actor_id": "123456789",
-          "status": "queued",
-          "modalities": ["text"],
-          "transport": "discord",
-          "metadata": { "status_source": "keeper_msg_async" }
-        }
-      }
-    ]}
-
-    Response (error):
-    {[ { "ok": false, "error": "destination_id is required" } ]}
-*)
-(** Map typed gate_error to HTTP status code. *)
-let http_status_of_gate_error : Channel_gate.gate_error -> Httpun.Status.t = function
-  | Validation _ -> `Bad_request
-  | Keeper_error _ -> `Bad_gateway
-  | Dispatch_unavailable -> `Service_unavailable
-  | Internal _ -> `Internal_server_error
-
-let http_status_of_outbound (out : Channel_gate.outbound_message) : Httpun.Status.t =
-  match out.message_request with
-  | Some
-      { status =
-          ( Gate_protocol.Accepted
-          | Gate_protocol.Queued
-          | Gate_protocol.Running )
-      ; _
-      } ->
-      `Accepted
-  | None
-  | Some
-      { status =
-          ( Gate_protocol.Acceptance_uncertain
-          | Gate_protocol.Done
-          | Gate_protocol.Failed
-          | Gate_protocol.Lost
-          | Gate_protocol.Cancelled )
-      ; _
-      } ->
-      `OK
-
-let handle_gate_message ~clock state request reqd =
-  Http.Request.read_body_async reqd (fun body_str ->
-    let workspace_scope = Mcp_server.workspace_scope state in
-    let dispatch =
-      Gate_keeper_backend.dispatch
-        ~clock
-        ~config:workspace_scope.config
-    in
-    let result =
-      try
-        match Channel_gate.inbound_of_json (Yojson.Safe.from_string body_str) with
-        | Error e -> Error (Channel_gate.Validation Channel_gate.Empty_content, e)
-        | Ok msg ->
-            Channel_gate.handle_inbound ~dispatch msg
-            |> Result.map_error (fun gate_err ->
-              gate_err, Channel_gate.gate_error_to_string gate_err)
-      with
-      | Yojson.Json_error _ ->
-          Error (Channel_gate.Validation Channel_gate.Empty_content, "invalid json")
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn ->
-          (* Log details server-side, return generic message to client *)
-          Log.Misc.error "channel_gate internal error: %s" (Printexc.to_string exn);
-          Error (Channel_gate.Internal "", "internal error")
-    in
-    match result with
-    | Ok out ->
-        let status = http_status_of_outbound out in
-        respond_json_value_with_cors ~status request reqd
-          (Channel_gate.outbound_to_json out)
-    | Error (gate_err, client_msg) ->
-        let status = http_status_of_gate_error gate_err in
-        respond_json_value_with_cors ~status request reqd
-          (Channel_gate.error_json client_msg)
-  )
 
 (** GET /api/v1/gate/connector/status?name=<connector>&audit_limit=<n>
 
@@ -357,7 +240,7 @@ let keeper_list_max_limit = 200
 
 (** GET /api/v1/gate/keepers?limit=200&detailed=true&fresh=true&offset=<position>
 
-    Authenticated keeper discovery for channel-side connectors. [limit] only
+    The Keeper roster the native clients read. [limit] only
     narrows: it is clamped to [1, keeper_list_max_limit] and defaults to the
     bound. [name] narrows the roster to that Keeper's row, or to no row when
     it is not listed; that read never uses the list cache and is not cut by
@@ -1455,10 +1338,6 @@ end
 
 let add_routes_with ~slack_app_token_check ~sw ~clock router =
   router
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "channel_gate" }) "/api/v1/gate/message" (fun state _submitted_by request reqd ->
-         handle_gate_message ~clock state request reqd
-       )
-
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/gate/connector/status" (fun state request reqd ->
          handle_gate_connector_status state request reqd
        )

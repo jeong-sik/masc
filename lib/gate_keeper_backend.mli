@@ -2,7 +2,7 @@
 
     This module owns the coupling to [Keeper_tool_surface], [Client_identity],
     and [Workspace].  The gate orchestrator ([Channel_gate]) calls
-    {!dispatch} without knowing how keeper dispatch works internally.
+    {!accept_connector} without knowing how keeper dispatch works internally.
 
     The return type {!Gate_protocol.dispatch_result} lives in
     [Gate_protocol] so that [Channel_gate] does not need to depend
@@ -68,21 +68,6 @@ val accept_connector_with_model :
 (** Submit a confirmed direct model selection as an ordinary queued turn.
     Explicit automatic routing is also a selection. A sessionless fork would not
     see the selected lane or the original chat operation. *)
-
-val dispatch :
-  clock:_ Eio.Time.clock ->
-  config:Workspace.config ->
-  channel:string ->
-  channel_user_id:string ->
-  channel_user_name:string ->
-  channel_workspace_id:string ->
-  keeper_name:string ->
-  idempotency_key:string ->
-  metadata:(string * string) list ->
-  content:string ->
-  Gate_protocol.dispatch_result
-(** Commit a generic HTTP Gate message as one durable Keeper operation and
-    return its operation-backed [message_request] immediately. *)
 
 val agent_name_for_channel_actor :
   channel:string ->

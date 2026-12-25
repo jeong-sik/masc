@@ -5,17 +5,17 @@
     same input always produces the same routing decision.
     No LLM calls, no heuristics, no fuzzy matching.
 
-    Consumers talk to the gate via HTTP ([/api/v1/gate/*]).
+    The connectors run in this process and call {!handle_inbound}.
     The gate dispatches to keepers through an injected [dispatch]
     function, keeping it decoupled from [Keeper_tool_surface] internals.
 
-    Wire types live in {!Gate_protocol}.
+    The types live in {!Gate_protocol}.
     Keeper dispatch adapter lives in {!Gate_keeper_backend}.
 
     @since 2.217.0
     @modified 2.222.0 Decoupled from Client_identity and Keeper_tool_surface *)
 
-(** {1 Re-exported Wire Types} *)
+(** {1 Re-exported Types} *)
 
 type inbound_message = Gate_protocol.inbound_message = {
   channel : string;
@@ -68,7 +68,8 @@ type gate_error = Gate_protocol.gate_error =
 val gate_error_to_string : gate_error -> string
 
 (** Dispatch function signature.  Provided by the wiring layer
-    (typically a partial application of {!Gate_keeper_backend.dispatch}). *)
+    (typically a partial application of
+    {!Gate_keeper_backend.accept_connector}). *)
 type dispatch_fn =
   channel:string ->
   channel_user_id:string ->
@@ -89,12 +90,6 @@ val handle_inbound :
     (which is on the other side of the [dispatch] boundary). *)
 
 (** {1 JSON helpers} *)
-
-val inbound_of_json : Yojson.Safe.t -> (inbound_message, string) result
-(** Parse an inbound message from the HTTP request body. *)
-
-val outbound_to_json : outbound_message -> Yojson.Safe.t
-(** Serialize an outbound message to JSON for the HTTP response. *)
 
 val error_json : string -> Yojson.Safe.t
 (** [{ok: false, error: "<msg>"}] *)

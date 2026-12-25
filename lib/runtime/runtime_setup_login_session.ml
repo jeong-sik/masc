@@ -31,7 +31,7 @@ let error_message = function
   | Input_pending -> "The previous login input has not been consumed yet."
   | Invalid_input -> "Choose text or a supported login key."
   | Cancelled -> "Login was cancelled. Saved credentials may still need verification."
-  | Transport_failed -> "The login process could not be observed. Check the account before retrying."
+  | Transport_failed -> "The connection to the login program was lost. The account may be signed in already, so test it before you sign in again."
   | Process_failed code -> Printf.sprintf "The official login process exited with status %d." code
   | Interpreter_missing ->
     "Login needs Python 3. Reinstall the complete MASC release to restore its bundled Python, or install Python 3 and retry."

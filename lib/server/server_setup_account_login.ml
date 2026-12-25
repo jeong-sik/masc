@@ -463,7 +463,7 @@ let start ~owner ~base_path ~body request reqd =
                | Ok (Ok ()) -> Receipt.Failed, receipt_failure in
              let recovered = Eio.Cancel.protect (fun () -> recover status) in
              let message = match recovered with Ok () -> message | Error _ -> receipt_failure in
-             Log.Server.info "Setup login %s did not complete" (Session.id session);
+             Log.Server.info "Setup login %s did not complete: %s" (Session.id session) message;
              let fields = match Receipt.to_json !receipt with `Assoc fields -> fields | _ -> [] in
              send "error" (`Assoc (("message", `String message) :: fields)));
           credentials_rewritten ();

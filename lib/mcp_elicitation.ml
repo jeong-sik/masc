@@ -210,7 +210,13 @@ let evaluate ~stateless ~supports_form_elicitation ~authorization ~owner ~tool_n
         | None ->
             Refuse
               {
-                message = "unknown or already-consumed elicitation request";
+                (* The answer may be a repeat of one that ran the call. *)
+                message =
+                  "no question is waiting for this answer, so this request ran nothing. \
+                   If you accepted it before, the call may already have run: check its result \
+                   before calling again. Otherwise the question was closed by an earlier answer, \
+                   a server restart or a change of credential. To be asked again, call the tool \
+                   without requestState and inputResponses.";
                 decision = None;
               }
         | Some pending ->

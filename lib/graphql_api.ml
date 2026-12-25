@@ -60,11 +60,9 @@ let goals_query_field =
                       Ok
                         (Graphql_planning.goals_as_snapshot
                            {
-                             Graphql_planning.generated_at = Masc_domain.now_iso ();
-                             goals;
+                             Graphql_planning.goals;
                              pending_approvals_total =
                                List.length pending_approvals;
-                             rollup = Goal_store.compute_rollup goals;
                            })))))
 
 let tasks_query_field =
@@ -81,8 +79,7 @@ let tasks_query_field =
                Ok
                  (Graphql_planning.tasks_as_snapshot
                     {
-                      Graphql_planning.ts_generated_at = Masc_domain.now_iso ();
-                      ts_tasks = mt.Graphql_goal_ledgers.mt_tasks;
+                      Graphql_planning.ts_tasks = mt.Graphql_goal_ledgers.mt_tasks;
                       ts_backlog = Graphql_planning.compute_task_backlog_counts mt.Graphql_goal_ledgers.mt_tasks;
                     })))
 

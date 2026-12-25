@@ -153,14 +153,14 @@ let test_section_5_validation_rules () =
     "{ x: harnessHealth(since: \"2026-01-01\", until: \"2026-01-02\") { generatedAt } \
        x: harnessHealth(until: \"2026-01-02\", since: \"2026-01-01\") { generatedAt } }";
   assert_invalid "incompatible leaf types across disjoint union members"
-    "{ planning { ... on PlanningSnapshot { x: generatedAt } \
-                  ... on GoalStoreUnavailable { x: resetStep } } }";
+    "{ goals { ... on GoalTaskLinksUnavailable { x: detail } \
+               ... on GoalStoreUnavailable { x: resetStep } } }";
   assert_invalid "incompatible nullability across disjoint union members"
-    "{ planning { ... on PlanningSnapshot { x: generatedAt } \
-                  ... on GoalStoreUnavailable { x: field } } }";
+    "{ goals { ... on GoalTaskLinksUnavailable { x: detail } \
+               ... on GoalStoreUnavailable { x: field } } }";
   assert_valid "compatible response shape across disjoint union members"
-    "{ planning { ... on PlanningSnapshot { x: generatedAt } \
-                  ... on GoalStoreUnavailable { x: file } } }"
+    "{ goals { ... on GoalTaskLinksUnavailable { x: detail } \
+               ... on GoalStoreUnavailable { x: file } } }"
 
 (* 2. Full introspection meta-type validation *)
 let test_introspection_meta_validation () =

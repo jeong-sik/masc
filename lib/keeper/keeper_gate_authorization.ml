@@ -420,7 +420,7 @@ let submit ?observation request =
    bytes. *)
 let observed_refusal ~refusal_kind ~status ~stderr =
   Keeper_approval_queue_rules_types.observed_refusal
-    ~max_stderr_bytes:(Keeper_config.keeper_hitl_observation_stderr_bytes ())
+    ~max_stderr_bytes:File_setting.(read judge_stderr_bytes)
     ~refusal_kind
     ~status:
       (match status with

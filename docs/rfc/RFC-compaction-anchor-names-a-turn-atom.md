@@ -52,7 +52,7 @@ related: []
 ### 1.2 기록 크기
 
 - 리더(`e-masc-the-leader`)의 checkpoint `trace-1789804858308-00001`은 앞 구간에만 메시지 38,361개를 담는다(머리 JSON `history.segment.messages`).
-- checkpoint 기록은 앞에서 잘리지 않는다. `keeper.checkpoint_history_retained`는 남길 스냅숏 수이고 메시지 수가 아니다(`keeper_checkpoint_store_history_files.ml`).
+- checkpoint 기록은 앞에서 잘리지 않는다. `maintenance.checkpoint_history_retained`는 남길 스냅숏 수이고 메시지 수가 아니다(`keeper_checkpoint_store_history_files.ml`).
 
 ### 1.3 압축 지점
 

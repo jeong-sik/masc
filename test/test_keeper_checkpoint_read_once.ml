@@ -9,7 +9,7 @@ open Masc
 module Store = Keeper_checkpoint_store
 
 let history_retained () =
-  Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained
+  File_setting.(read checkpoint_history_retained)
 
 let () = Server_startup_state.mark_state_ready () |> Result.get_ok
 

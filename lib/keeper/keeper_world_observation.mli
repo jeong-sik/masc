@@ -329,14 +329,14 @@ type world_observation = {
 
   own_recent_board_posts : Board.post list;
   (** The keeper's own latest board posts, newest first, bounded by
-      [Keeper_config.keeper_board_own_recent_max]. Cursor-independent:
+      {!File_setting.own_board_posts_max}. Cursor-independent:
       [pending_board_events] tracks OTHER authors' unseen posts and advances
       past them, so without this field a keeper never observes its own
       published posts in-prompt. Raw observation only — no dedup gate. *)
 
   fleet_messages : Keeper_world_observation_message_scope.fleet_message list;
   (** Keeper broadcasts projected into this transcript, newest
-      [Keeper_config.keeper_fleet_messages_max] in arrival order. Standing
+      {!File_setting.fleet_messages_max} in arrival order. Standing
       context with no acknowledgement cursor: the reactive lanes admit only
       rows addressed to this keeper, so a projected broadcast would otherwise
       reach the dashboard and never the prompt. Disjoint from
@@ -344,7 +344,7 @@ type world_observation = {
 
   own_recent_actions : (Keeper_own_recent_actions.turn list, string) result;
   (** This keeper's own tool calls from its newest
-      [Keeper_config.keeper_own_recent_turns_max] turns, oldest turn first,
+      {!File_setting.own_turns_max} turns, oldest turn first,
       each turn's calls in the order they ran; or why that history could not
       be read, kept so the prompt can say it is missing rather than
       render it as no calls made. An autonomous turn otherwise

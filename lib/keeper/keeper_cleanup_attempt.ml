@@ -16,9 +16,9 @@ let read_meta ~(config : Workspace.config) ~keeper_name =
 
 let enabled = function
   | Keeper_cleanup_step.Guest_builds ->
-    Runtime_params.get Runtime_settings.keeper_build_cleanup_enabled
+    File_setting.(read cleanup_builds)
   | Keeper_cleanup_step.Remote_workspace ->
-    Runtime_params.get Runtime_settings.keeper_remote_workspace_cleanup_enabled
+    File_setting.(read cleanup_remote)
 ;;
 
 let steps_for (meta : Keeper_meta_contract.keeper_meta) =
@@ -92,7 +92,7 @@ let attempt ~(config : Workspace.config) ~keeper_name step : Keeper_cleanup_stat
              ~config
              ~meta
              ~retention_sec:
-               (Runtime_params.get Runtime_settings.keeper_build_cleanup_retention_sec)
+               File_setting.(read cleanup_builds_retention_sec)
              ()
            |> Result.map
                 (Option.map (fun { Keeper_turn_sandbox_runtime.cleaned; failed } ->
@@ -105,11 +105,9 @@ let attempt ~(config : Workspace.config) ~keeper_name step : Keeper_cleanup_stat
              ~config
              ~meta
              ~retention_sec:
-               (Runtime_params.get
-                  Runtime_settings.keeper_remote_workspace_cleanup_retention_sec)
+               File_setting.(read cleanup_remote_retention_sec)
              ~timeout_sec:
-               (Runtime_params.get
-                  Runtime_settings.keeper_remote_workspace_cleanup_timeout_sec)
+               File_setting.(read cleanup_remote_timeout_sec)
              ()
            |> Result.map
                 (fun

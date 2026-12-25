@@ -13,24 +13,19 @@
     6. Footer — tempo and locks (one line)
 *)
 
-(* ===== Runtime-tunable parameters =====
-   Values come from Runtime_params via Runtime_settings. Call these
-   as thunks to pick up runtime updates without restart. *)
+(* ===== Sizes ===== *)
 
-(** Maximum path length before truncation. *)
-let max_path_length () = Runtime_params.get Runtime_settings.dashboard_max_path_length
+(** Characters of a message shown before it is cut. *)
+let max_message_length = 35
 
-(** Maximum message content length before truncation. *)
-let max_message_length () = Runtime_params.get Runtime_settings.dashboard_max_message_length
+(** Pending tasks shown. *)
+let max_pending_tasks = 5
 
-(** Maximum pending tasks to show. *)
-let max_pending_tasks () = Runtime_params.get Runtime_settings.dashboard_max_pending_tasks
+(** Recent messages shown. *)
+let max_recent_messages = 5
 
-(** Maximum recent messages to show. *)
-let max_recent_messages () = Runtime_params.get Runtime_settings.dashboard_max_recent_messages
-
-(** Minimum section border length. *)
-let min_border_length () = Runtime_params.get Runtime_settings.dashboard_min_border_length
+(** Shortest section border. *)
+let min_border_length = 45
 
 (* ===== Masc_domain ===== *)
 
@@ -57,7 +52,7 @@ type workspace_snapshot = Dashboard_labels.workspace_snapshot = {
 }
 
 (** Format a section *)
-let format_section section = Dashboard_section.format ~min_border_length:(min_border_length ()) section
+let format_section section = Dashboard_section.format ~min_border_length section
 
 (** Delegate to Dashboard_labels (canonical implementation) *)
 let parse_iso_timestamp = Dashboard_labels.parse_iso_timestamp
@@ -79,7 +74,7 @@ let format_librarian_status ~config_state ~failures_since_start =
 ;;
 
 let truncate_message (msg : string) : string =
-  let limit = max_message_length () in
+  let limit = max_message_length in
   String_util.utf8_safe ~max_bytes:limit ~suffix:"..." msg
   |> String_util.to_string
 
@@ -114,7 +109,7 @@ let compact_tasks counts =
 
 (* The compact view never needs an assignment row, a title or a pending list. *)
 let task_rows tasks =
-  let limit = max 0 (max_pending_tasks ()) in
+  let limit = max_pending_tasks in
   let add (active, pending, count as rows) (task : Masc_domain.task) =
     match task.task_status with
     | Masc_domain.Claimed { assignee; _ }
@@ -392,7 +387,7 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
       (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
       tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
   in
-  let work, messages = observe_work ~message_limit:(max_recent_messages ()) config ~now in
+  let work, messages = observe_work ~message_limit:max_recent_messages config ~now in
   let workspace_id = active_workspace_id in
   let header =
     Printf.sprintf
@@ -424,7 +419,7 @@ let generate ?max_bytes (config : Workspace_utils.config) : string =
     Printf.sprintf "-- Tempo: %.0fs | Locks: %s"
       tempo.Tempo.current_interval_s (locks_summary config ~now)
   in
-  Dashboard_section.render_with_tasks ~min_border_length:(min_border_length ())
+  Dashboard_section.render_with_tasks ~min_border_length
     ?max_bytes ?empty_tasks ~before:(header :: before_tasks) ~after:(after_tasks @ [footer])
     ~pending_more task_row_list
 

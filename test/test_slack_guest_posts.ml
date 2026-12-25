@@ -398,7 +398,7 @@ let approval ~clock ~late_approvals keeper conversation ~answer =
   let gate =
     Approval.create ~origin:(Approval.origin_of_channel ~keeper_name conversation)
       ~registry ~late_approvals ~publish ~redact_text:Fun.id ~clock ~base_path ~keeper_name
-      ~timeout_sec:(Some 0.)
+      ~timeout_sec:(fun () -> Some 0.)
   in
   let invocation =
     Agent_core.Tool_contract.Invocation.create ~tool_use_id:"guest-call" ~turn:1

@@ -3,7 +3,7 @@
  *
  * The list reads the live backlog and leaves out finished rows past its
  * window. The archive pass moves a Task out of the backlog once it has been
- * finished for `task.archive_retention_days`. A link still names such a Task,
+ * finished for `maintenance.task_archive_retention_days`. A link still names such a Task,
  * so the tab asks `Query.taskInspection`, which looks in the backlog first and
  * in the archive second.
  */

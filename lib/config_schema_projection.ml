@@ -458,6 +458,7 @@ let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category 
   | Runtime_toml_namespace.Machines
   | Runtime_toml_namespace.Transport
   | Runtime_toml_namespace.Sandbox
+  | Runtime_toml_namespace.Workspace_cleanup
   | Runtime_toml_namespace.Lane_addons
   | Runtime_toml_namespace.Session
   | Runtime_toml_namespace.Keeper_oauth
@@ -495,6 +496,7 @@ let category_of_runtime_namespace : Runtime_toml_namespace.t -> config_category 
   | Runtime_toml_namespace.Autonomous
   | Runtime_toml_namespace.Heartbeat
   | Runtime_toml_namespace.Turn
+  | Runtime_toml_namespace.Approval
   | Runtime_toml_namespace.Patch_walks -> Cat_keepers_autonomy
   | Runtime_toml_namespace.Tui
   | Runtime_toml_namespace.Wire_capture

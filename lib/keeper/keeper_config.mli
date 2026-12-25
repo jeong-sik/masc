@@ -1,7 +1,6 @@
-(** The Keeper settings a person can change while the server runs
-    ([Runtime_params]), the default runtime id and the check of a Keeper's name.
-    Settings read from the environment and runtime.toml are in
-    [Env_config_keeper] and [Keeper_runtime_setting_registry]. *)
+(** The default runtime id, the check of a Keeper's name and a few readers
+    shared by the Keeper modules. The settings themselves are in
+    [Env_config_keeper], [File_setting] and [Keeper_runtime_setting_registry]. *)
 
 (** {1 Core Constants} *)
 
@@ -29,56 +28,13 @@ val invalid_name_error : string -> string
 (** Replace invalid UTF-8 sequences with U+FFFD. *)
 val utf8_repair_string : string -> string
 
-(** {1 Runtime Parameters}
+(** {1 Settings of runtime.toml} *)
 
-    These functions return the current runtime-tunable value.
-    Each parameter is registered with [Runtime_params] and can be
-    adjusted via the dashboard at runtime. *)
-
-(** Own-recent-board-posts self-awareness layer (see .ml): how many of the
-    keeper's own latest posts the world observation carries per turn. *)
-val keeper_hitl_thinking_blocks : unit -> int
-(** Newest Keeper [thinking] blocks kept in the HITL judgment bundle.
-
-    [0] (the default) drops them all. Raising it trades bundle size -- and so
-    judgment latency -- for the self-imposed constraints a judge cites when it
-    denies. See {!Hitl_summary_worker} for what was measured on each side. *)
-
-val keeper_hitl_max_concurrent_per_keeper : unit -> int
-
-(** [keeper.hitl.tool_approval_timeout_sec], default 0.0 (unbounded durable
-    wait), clamped to [0.0, 3600.0]. When positive, bounds how long a held tool
-    call waits for an operator before the gate times it out; a later answer
-    still lands through the durable late-approval journal (task-1665 D2). *)
-val keeper_tool_approval_timeout_sec : unit -> float
-
-(** Option view of {!keeper_tool_approval_timeout_sec}: [None] when [<= 0.0]
-    (no wall-clock expiry), [Some sec] when positive. *)
 val keeper_tool_approval_timeout_sec_opt : unit -> float option
-
-(** [keeper.hitl.observation_stderr_bytes], default 4096. How much of a
-    refused observe run's stderr tail the Gate keeps on the approval row for
-    the judge; the bytes cut are counted on the row. *)
-val keeper_hitl_observation_stderr_bytes : unit -> int
-(** Maximum concurrent Auto Judge workers admitted for one workspace/Keeper
-    owner. This bounds per-Keeper fan-out; provider/runtime concurrency limits
-    remain the fleet-wide backpressure authority. *)
-
-val keeper_board_own_recent_max : unit -> int
-
-(** Fleet-message context layer (see .ml): how many projected keeper broadcasts
-    the world observation carries per turn. Cursor-independent — no watermark. *)
-val keeper_fleet_messages_max : unit -> int
-
-val keeper_own_recent_turns_max : unit -> int
-(** Past turns of this keeper's own tool calls replayed into the world
-    observation. Autonomous turns carried no record of what the keeper had
-    already done, so it re-claimed finished tasks and repeated malformed
-    calls. *)
-
-val keeper_bootstrap_proactive_warmup_sec : unit -> int
-val keeper_bootstrap_stagger_step_sec : unit -> int
-val keeper_bootstrap_retry_interval_sec : unit -> int
+(** [[approval] wait_sec]: how long a held tool call waits for an operator
+    before the gate times it out; [None] waits without an end. An answer that
+    comes later still lands through the durable late-approval journal
+    (task-1665 D2). *)
 
 val keeper_batch_limit : unit -> int
 
@@ -86,11 +42,3 @@ val keeper_unified_temperature : unit -> float
 
 val keeper_enable_thinking : unit -> bool option
 (** Explicit fleet request override; absent configuration preserves provider defaults. *)
-
-(** {1 Runtime Param Handles}
-
-    Exposed for test use only (e.g. [Runtime_params.clear]). *)
-
-(** Force module initialization to guarantee all runtime params are registered
-    before [Runtime_params.restore].  Call from server bootstrap. *)
-val ensure_runtime_params_init : unit -> unit

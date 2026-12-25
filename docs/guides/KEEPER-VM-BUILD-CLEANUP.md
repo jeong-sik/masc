@@ -1,11 +1,11 @@
 # Keeper VM build cleanup
 
 The MASC server owns artifact cleanup through each Keeper's Owner mailbox.
-`Server_keeper_build_maintenance` runs under the server root switch. The normal
-`Runtime_params` surface controls `keeper_build_cleanup_enabled` (default true),
-`keeper_build_cleanup_interval_sec` (one hour), and
-`keeper_build_cleanup_retention_sec` (one day). These are artifact-retention
-settings, not time limits on Keeper work or durable tasks.
+`Server_keeper_build_maintenance` runs under the server root switch. The
+`[workspace_cleanup]` table of `runtime.toml` holds `builds` (default true),
+`interval_sec` (one hour), and `builds_retention_sec` (one day). A saved value
+holds from the next pass on. These are artifact-retention settings, not time
+limits on Keeper work or durable tasks.
 
 The first pass runs one maintenance pulse after the server starts
 (`[maintenance] pulse_interval_sec` in `runtime.toml`, one minute as
@@ -14,9 +14,9 @@ follows the one before it by the interval. A server restarted within the
 interval still passes once.
 
 The same pass sweeps each Remote_ssh Keeper's workspace root on its endpoint
-when `keeper_remote_workspace_cleanup_enabled` (default true) is on, with
-`keeper_remote_workspace_cleanup_retention_sec` (two days). Each Keeper's run
-on the endpoint stops after `keeper_remote_workspace_cleanup_timeout_sec`
+when `workspace_cleanup.remote` (default true) is on, with
+`workspace_cleanup.remote_retention_sec` (two days). Each Keeper's run
+on the endpoint stops after `workspace_cleanup.remote_timeout_sec`
 (five minutes); entries removed before then stay removed. The payload is
 `config/scripts/keeper-remote-workspace-cleanup.py` (with keep rules enforced
 directly in that script and `lib/keeper/keeper_remote_workspace_cleanup.ml`).

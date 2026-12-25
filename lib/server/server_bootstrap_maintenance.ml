@@ -954,7 +954,7 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
            (try
               run_periodic_task_gc
                 (Mcp_server.workspace_config state)
-                ~days:(Runtime_params.get Runtime_settings.task_archive_retention_days)
+                ~days:File_setting.(read task_archive_retention_days)
             with
             | Eio.Cancel.Cancelled _ as e -> raise e
             | exn ->

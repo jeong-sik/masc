@@ -126,7 +126,7 @@ let recovered_work_for_base_path ~base_path =
     |> Auto_judge_owner_set.elements
     |> List.concat_map (fun (_, keeper_name) ->
       let available =
-        Keeper_config.keeper_hitl_max_concurrent_per_keeper ()
+        File_setting.(read judge_max_concurrent)
         - List.length (active_auto_judges_for_owner ~base_path ~keeper_name)
         |> max 0
       in

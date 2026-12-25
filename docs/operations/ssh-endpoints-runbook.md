@@ -174,7 +174,7 @@ with `--replace-host-key`. Never use that flag merely to clear a mismatch.
 
 Step 6 makes `remote_root/<keeper>` mode `0700`, owned by the endpoint user.
 The server's hourly workspace cleanup
-(`keeper_remote_workspace_cleanup_enabled`) depends on that mode. It runs as
+(`workspace_cleanup.remote`) depends on that mode. It runs as
 the endpoint user and reads `/proc` to find processes inside an entry. In a
 directory only that user can enter, it passes over the processes it cannot
 read, such as root's. When group or others can enter the directory, such a

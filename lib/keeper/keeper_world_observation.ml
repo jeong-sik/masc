@@ -472,9 +472,9 @@ let list_board_posts_after_cursor = Board_signal.list_posts_after_cursor
     own authored signals, so without this a keeper never observes its own
     published posts in-prompt (production: one keeper posted 23 near-duplicate
     posts in a single hour). Raw observation only — bounded by
-    [Keeper_config.keeper_board_own_recent_max]; no dedup gate. *)
+    [File_setting.own_board_posts_max]; no dedup gate. *)
 let collect_own_recent_board_posts ~(meta : keeper_meta) : Board.post list =
-  let max_posts = Keeper_config.keeper_board_own_recent_max () in
+  let max_posts = File_setting.(read own_board_posts_max) in
   if max_posts <= 0
   then []
   else (
@@ -1780,7 +1780,7 @@ let observe
     collect_message_scope_and_fleet
       ~config
       ~meta
-      ~fleet_limit:(Keeper_config.keeper_fleet_messages_max ())
+      ~fleet_limit:File_setting.(read fleet_messages_max)
   in
   (* Goals are shared intent: the store is the only record of which ones are
      still open. One read gives the observation's [active_goals] and the Goal
@@ -1823,7 +1823,7 @@ let observe
            Keeper_own_recent_actions.collect
              ~conversation
              ~keeper_name:meta.name
-             ~max_turns:(Keeper_config.keeper_own_recent_turns_max ()))
+             ~max_turns:File_setting.(read own_turns_max))
   }
 ;;
 

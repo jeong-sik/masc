@@ -6,14 +6,6 @@
 
     @since 0.4.0 *)
 
-(** {1 Tunable Parameters} *)
-
-val max_path_length : unit -> int
-val max_message_length : unit -> int
-val max_pending_tasks : unit -> int
-val max_recent_messages : unit -> int
-val min_border_length : unit -> int
-
 (** {1 Types} *)
 
 type section = {

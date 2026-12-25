@@ -96,7 +96,7 @@ store 마다 세 가지를 묻는다.
 - 체크포인트: 목록에 넣지 않는다 (2026-09-26 운영자 결정). 기준은 Keeper 맥락을 얼마나 지키느냐다.
   - 부팅에서 읽으면: 현재 trace 의 checkpoint 는 24개 합쳐 642MB(가장 큰 것 89MB)라, 부팅마다 전부 풀면 2.2 의 전제가 깨진다. 결과도 지금과 같다. 못 읽으면 build 를 되돌리거나, 격리해서 빈 맥락으로 시작한다.
   - codec 을 바꿀 때 버전을 올리도록 강제하면(#38680 제안): 새 코드가 옛 파일을 읽을 수 있는 변경에도 모든 Keeper 가 `Superseded_version` 으로 새 맥락에서 시작한다(`keeper_context_core.ml:153-164`). 옛 버전을 읽는 코드는 두지 않으니 history 에 남은 옛 바이트도 쓸 수 없다. 맥락을 가장 많이 잃는다.
-  - 지금대로면: 못 읽는 동안 턴이 멈추고 정본은 남는다. build 를 되돌리면 맥락이 이어진다. `masc_keeper_clear` 가 못 읽는 정본을 지워도 저장 때마다 hardlink 한 history(기본 3개, `keeper.checkpoint_history_retained`)에 바이트가 남아서, 새 저장이 밀어내기 전까지는 손으로 되살릴 수 있다. 롤백 뒤 clear 의 남은 위험은 #38680 에 적었다.
+  - 지금대로면: 못 읽는 동안 턴이 멈추고 정본은 남는다. build 를 되돌리면 맥락이 이어진다. `masc_keeper_clear` 가 못 읽는 정본을 지워도 저장 때마다 hardlink 한 history(기본 3개, `maintenance.checkpoint_history_retained`)에 바이트가 남아서, 새 저장이 밀어내기 전까지는 손으로 되살릴 수 있다. 롤백 뒤 clear 의 남은 위험은 #38680 에 적었다.
 - World constitution: hard cut 으로 턴이 멈추지 않아서 이 RFC 의 부팅 정책 대상이 아니다. 프롬프트가 `rejected` 줄을 보여 주지 않는 것은 (a) 결함이다.
 - board comments: preflight 도 읽지 않는다. base_path 로 부를 점검 함수부터 만들어야 한다 (#38595). (c) 는 조사하지 않았다.
 - memory-journal: snapshot 과 따로 append 하는 파일이다 (`<keeper>.memory-journal.jsonl`). 위 표대로 `Preflight_only` 로 넣는다 (PR-4). 2026-09-05 #33241 뒤에 지운 필드가 남은 파일은 snapshot 10개 중 0개, journal 17개 중 15개였다. snapshot 만 읽는 scan 은 journal 을 보지 않았다 (#32504 댓글).

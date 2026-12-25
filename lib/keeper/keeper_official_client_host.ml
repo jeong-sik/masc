@@ -2503,7 +2503,7 @@ let persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id rejects =
        let+ (_ : Keeper_checkpoint_store.save_agent_core_outcome) =
          Keeper_turn_history.save ~keeper_name ~session_dir
            ~history_retained:
-             (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
+             File_setting.(read checkpoint_history_retained)
            ~boundary:Agent_core.Checkpoint_objects.Turn_continues
            (Keeper_turn_history.with_checkpoint history
               { stored with messages = closed.Keeper_transcript_unit.messages @ appended })

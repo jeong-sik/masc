@@ -610,7 +610,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ~clock
         ~base_path
         ~keeper_name:payload.Server_keeper_chat_request.name
-        ~timeout_sec:(Keeper_config.keeper_tool_approval_timeout_sec_opt ()))
+        ~timeout_sec:Keeper_config.keeper_tool_approval_timeout_sec_opt)
   in
   let accumulated_media_blocks () =
     match

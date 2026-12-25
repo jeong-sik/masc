@@ -4475,7 +4475,7 @@ let test_approval_buttons_only_for_a_live_question () =
       | _ -> ()
     in
     let gate = Gate.create ~registry ~late_approvals ~clock ~keeper_name ~base_path
-        ~origin ~publish ~redact_text:Fun.id ~timeout_sec in
+        ~origin ~publish ~redact_text:Fun.id ~timeout_sec:(fun () -> timeout_sec) in
     gate.tool_approval { invocation; tool_name = "Edit"; input = `Assoc []
                        ; prompt = { question = "Allow?"; because = "operator" } }
   in

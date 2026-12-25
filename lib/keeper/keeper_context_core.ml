@@ -95,7 +95,7 @@ let save_agent_core_checkpoint_classified
          ~keeper_name
          ~session_dir:session.session_dir
          ~history_retained:
-           (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
+           File_setting.(read checkpoint_history_retained)
          ~boundary:Agent_core.Checkpoint_objects.Turn_continues
          checkpoint
      with

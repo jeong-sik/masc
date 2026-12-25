@@ -145,7 +145,7 @@ let test_configured_replay model ~stream () =
     Fun.protect ~finally:(fun () -> Fs_compat.remove_tree session_dir) (fun () ->
       (match Keeper_checkpoint_store.save_agent_core_classified
           ~boundary:Agent_core.Checkpoint_objects.Turn_closes
-          ~history_retained:(Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
+          ~history_retained:File_setting.(read checkpoint_history_retained)
           ~session_dir finalized |> expect_ok with
        | Saved _ -> ()
        | Stale_noop _ -> fail "fresh Kimi Coding checkpoint was not saved");

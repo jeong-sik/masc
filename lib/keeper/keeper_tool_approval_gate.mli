@@ -60,7 +60,7 @@ val create :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   base_path:string ->
   keeper_name:string ->
-  timeout_sec:float option ->
+  timeout_sec:(unit -> float option) ->
   t
 (** A gate for one keeper's turn on one chat stream. Its composition plan
     index has exactly the same lifetime, so another turn cannot overwrite the
@@ -87,7 +87,7 @@ val create :
     failure, and the settlement stops it showing as open. The question is
     not published again.
 
-    [timeout_sec] optionally bounds how long a call waits. [None] parks the
+    [timeout_sec] is read at each wait and optionally bounds it. [None] parks the
     call durably until an operator answers, a duplicate call id displaces it,
     or the owning fiber is cancelled. [Some sec] races a wall-clock timeout.
 

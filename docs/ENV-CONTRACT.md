@@ -25,8 +25,8 @@ Use this document together with [`TOML-RELOAD-MATRIX.md`](./TOML-RELOAD-MATRIX.m
 | --- | --- | --- |
 | `boot_static` | Requires process restart | socket bind, config root resolution, startup seeding |
 | `sweep_dynamic` | Applied on next supervisor sweep or periodic reconcile | running keeper declarative profile sync |
-| `request_dynamic` | Applied on next request/turn/lookup | `runtime.toml` `[fusion]`, some runtime getters |
-| `immediate_dynamic` | Applied immediately inside the running process | `Runtime_params.set`, in-process override mutation |
+| `request_dynamic` | Applied on next request/turn/lookup | `runtime.toml` `[fusion]`, `On_save` rows of the registry |
+| `immediate_dynamic` | Applied immediately inside the running process | `Runtime_params.set` for the connector trigger policies |
 
 ## Default Policy
 
@@ -90,15 +90,16 @@ Representative code paths:
 
 ### 2. Settings that change while the server runs
 
-A setting lives in one place. Most live in `runtime.toml`, and the registry
-says of each when a saved value takes effect. The rest have no `runtime.toml`
-key and live in `Runtime_params`.
+A setting lives in one place, `runtime.toml`, and the registry says of each
+when a saved value takes effect. `Runtime_params` holds one more value for each
+of `slack.trigger_policy` and `discord.trigger_policy`, which wins over the
+file until the connection card saves one.
 
 | Where it lives | Examples | A changed value holds |
 | --- | --- | --- |
 | `runtime.toml`, `On_save` in the registry | `heartbeat.interval_sec`, `heartbeat.turn_tick_sec`, `maintenance.terminal_schedule_retention_days` | from the save on; the server reads these rows again after each commit of the file |
 | `runtime.toml`, `After_restart` in the registry | `supervisor.sweep_sec`, `heartbeat.stage_timing_ring_size` | after `masc restart` |
-| `Runtime_params` (`.masc/runtime_params.json`) | `task.archive_retention_days`, `keeper.checkpoint_history_retained` | from the next `Runtime_params.get` on |
+| `Runtime_params` (`.masc/runtime_params.json`) | `slack.trigger_policy`, `discord.trigger_policy` | from the next message on |
 
 Representative code paths:
 
@@ -285,8 +286,8 @@ Representative code paths:
 ## Rules for New Environment Variables
 
 1. New env vars default to `boot_static`.
-2. If operator live tuning is needed, add a `Runtime_params` entry instead of
-   relying on shell env mutation.
+2. A setting an operator changes is a `runtime.toml` key, with its row in the
+   registry. The row is `On_save` when every consumer reads it at each use.
 3. Document the `reload_class` at the declaration site and in the relevant
    operator doc.
 4. Do not use the phrase `runtime-readable` in operator-facing docs. Use one of

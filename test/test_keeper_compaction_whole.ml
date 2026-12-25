@@ -156,7 +156,7 @@ let test_an_eviction_outside_the_part_is_refused () =
 (* --- Over the store --- *)
 
 let history_retained () =
-  Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained
+  File_setting.(read checkpoint_history_retained)
 
 let checkpoint ~turn_count messages =
   Agent_core.Checkpoint.

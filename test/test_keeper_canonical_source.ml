@@ -56,7 +56,7 @@ let save_turns ~session_dir labels =
     let messages = List.concat_map turn (List.take turn_count labels) in
     match
       Store.save_agent_core_classified ~session_dir
-        ~history_retained:(Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
+        ~history_retained:File_setting.(read checkpoint_history_retained)
         ~boundary:Objects.Turn_closes
         (checkpoint ~turn_count messages)
     with

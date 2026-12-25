@@ -170,7 +170,7 @@ let capture_context_bundle ~(entry : pending_approval) =
   let host_context = Keeper_gate_host_context.for_approval entry in
   let keep_newest =
     match entry.request_context with
-    | Some _ -> Keeper_config.keeper_hitl_thinking_blocks ()
+    | Some _ -> File_setting.(read judge_thinking_blocks)
     | None -> 0
   in
   project_context_bundle ~host_context ~keep_newest ~entry

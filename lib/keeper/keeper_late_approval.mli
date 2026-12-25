@@ -159,7 +159,7 @@ val ttl_sec : float
     just made: 900s.
 
     The live wait gives an operator 180s to answer (the server's
-    [keeper_tool_approval_timeout_sec]); a remembered answer extends that
+    [approval.wait_sec]); a remembered answer extends that
     same moment to the retry the operator already knows is coming. Fifteen
     minutes is that order — minutes past the live window, nowhere near
     days. Inside it, the identical call arriving is recognizably the retry

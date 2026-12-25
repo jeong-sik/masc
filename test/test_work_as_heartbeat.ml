@@ -130,7 +130,6 @@ let test_live_turn_keeps_turn_record_source_healthy () =
 ;;
 
 let test_keepalive_interval_has_one_resolved_ssot () =
-  Runtime_settings.ensure_init ();
   check
     int
     "heartbeat loop interval resolves from the configured interval"

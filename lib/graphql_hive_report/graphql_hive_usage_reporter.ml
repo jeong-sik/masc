@@ -401,10 +401,14 @@ let rec send_chunks t ~token chunks =
       | Server_failed -> Retry (Server_error status)
       | Too_large | Refused_status -> Stop_until_new_record (refused ())
     in
+    (* The body names every request of the interval and holds each document
+       they ran. *)
+    let body =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        Report.body (List.map (fun { value; weight = _; added_at = _ } -> value) chunk))
+    in
     (match
-       t.post
-         ~headers:(Report.request_headers ~token ~request_id:(t.request_id ()))
-         ~body:(Report.body (List.map (fun { value; weight = _; added_at = _ } -> value) chunk))
+       t.post ~headers:(Report.request_headers ~token ~request_id:(t.request_id ())) ~body
      with
      | Ok { status; body; headers = _ } ->
        by_status status

@@ -80,7 +80,6 @@ type options =
   ; event_bus : Event_bus.t option
   ; elicitation : Hooks.elicitation_callback option
   ; tool_approval : Hooks.tool_approval_callback option
-  ; description : string option
   ; periodic_callbacks : periodic_callback list
   ; on_run_complete : (bool -> unit) option
     (** Optional callback invoked when a run finishes.  Receives [true]
@@ -146,7 +145,6 @@ let default_options =
   ; event_bus = None
   ; elicitation = None
   ; tool_approval = None
-  ; description = None
   ; periodic_callbacks = []
   ; on_run_complete = None
   ; transport = None
@@ -187,7 +185,6 @@ type t =
 
 (* Public accessors — .mli exposes Agent.t as abstract *)
 let state t = t.state
-let lifecycle t = t.lifecycle
 let pending_input t = t.pending_input
 let tools t = t.tools
 let eager_tools t = t.eager_tools
@@ -324,34 +321,6 @@ let set_request_tools t selected =
   Eio.Mutex.use_rw ~protect:true t.mu (fun () -> t.tools <- selected)
 ;;
 
-let description t = t.options.description
-let agent_core_version = Version.version
-
-let typed_provider_name (cfg : Llm_provider.Provider_config.t) =
-  Provider_runtime_binding.provider_id_of_provider_config cfg
-;;
-
-let card ~supported_interfaces t =
-  let supported_providers =
-    match t.options.provider_config with
-    | Some config -> [ typed_provider_name config ]
-    | None -> []
-  in
-  let skills = [] in
-  Agent_card.of_info
-    { agent_name = t.state.config.name
-    ; agent_description = t.options.description
-    ; version = agent_core_version
-    ; config = t.state.config
-    ; tool_schemas =
-        List.map (fun (tool : Tool.t) -> tool.schema) (Tool_set.to_list t.tools)
-    ; supported_providers
-    ; has_elicitation =
-        Option.is_some t.options.elicitation || Option.is_some t.options.tool_approval
-    ; skills
-    ; supported_interfaces
-    }
-;;
 
 (** Mutex-protected lifecycle update.  Multiple parallel tool-execution
     fibers call this concurrently via [on_tool_execution_started] /
@@ -359,7 +328,7 @@ let card ~supported_interfaces t =
     read of [agent.lifecycle] (for [?previous]) and the subsequent
     write could interleave, losing an update.
 
-    Validates the transition against {!Agent_lifecycle.valid_transitions}.
+    Validates the transition against {!Agent_lifecycle.transition}.
     Invalid transitions are rejected: the state is not updated and a
     structured error record is logged. *)
 let set_lifecycle

@@ -264,469 +264,9 @@ let test_checkpoint_preserves_yojson_bytes () =
   in
   let cp = make_checkpoint ~system_prompt:(Some text) ~messages ~tools:[sample_tool_schema] () in
   let expected = Yojson.Safe.to_string (Checkpoint.to_json cp) in
-  Alcotest.(check string) "document bytes" expected (Checkpoint.to_string cp);
-  let pieces memo value =
-    match Checkpoint.to_pieces_with_encoding_memo memo value with
-    | _, None -> Alcotest.fail "valid checkpoint left the memo path"
-    | parts, Some decoded -> String.concat "" parts, decoded
-  in
-  Alcotest.(check string) "cold message pieces" expected
-    (fst (pieces (Checkpoint.create_encoding_memo ()) cp));
-  match Checkpoint.of_string_with_encoding_memo expected with
-  | Error error -> Alcotest.fail (Error.to_string error)
-  | Ok (loaded, memo) ->
-    let bytes, decoded = pieces memo loaded in
-    Alcotest.(check string) "held message pieces" expected bytes;
-    Alcotest.(check bool) "held decoded messages were reused" true
-      (List.equal ( == ) loaded.messages decoded.messages)
+  Alcotest.(check string) "document bytes" expected (Checkpoint.to_string cp)
 ;;
 
-(* 한 턴의 단계별 저장처럼 같은 레코드 뒤에 메시지를 붙여 가며 저장한다. memo 가
-   앞 저장의 인코딩을 다시 써도 바이트는 [to_string] 과 같아야 한다. 값은 같고
-   [-0.0] 만 [0.0] 으로 바뀐 새 레코드는 다시 인코딩돼야 하고, 계약을 어긴 저장이
-   거절된 뒤에도 memo 는 다음 저장에 맞는 바이트를 낸다. *)
-let test_encoding_memo_writes_to_string_bytes () =
-  let open Types in
-  let history =
-    [ message ~metadata:[ "weight", `Float (-0.0) ] User (Text "hello \"quoted\" \xed\x95\x9c")
-    ; { origin = Llm_provider.Types.Conversation;  role = Assistant
-      ; content =
-          [ Text "Let me check."
-          ; ToolUse
-              { id = "t1"
-              ; name = "search"
-              ; input = `Assoc [ "q", `String "test"; "limit", `Float 0.5 ]
-              }
-          ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ; message
-        Tool
-        (ToolResult
-           { tool_use_id = "t1"
-           ; content = "found it"
-           ; outcome = reported_tool_failure
-           ; json = Some (`Assoc [ "rows", `Int 3 ])
-           ; content_blocks =
-               Some [ Image { media_type = "image/png"; source = Stored (History.stored_of_raw "image") } ]
-           })
-    ]
-  in
-  let memo = Checkpoint.create_encoding_memo () in
-  let check_same label cp =
-    Alcotest.(check string)
-      label
-      (Checkpoint.to_string cp)
-      (String.concat "" (fst (Checkpoint.to_pieces_with_encoding_memo memo cp)))
-  in
-  let checkpoint ~turn_count messages =
-    make_checkpoint ~messages ~tools:[ sample_tool_schema ] ~turn_count ()
-  in
-  check_same "first save" (checkpoint ~turn_count:1 history);
-  let appended = history @ [ message Assistant (Text "done") ] in
-  check_same "a save that appends to the same records" (checkpoint ~turn_count:2 appended);
-  let zero_flipped =
-    List.map
-      (fun (m : message) ->
-         { m with
-           metadata =
-             List.map
-               (fun (key, value) ->
-                  match value with
-                  | `Float _ -> key, `Float 0.0
-                  | other -> key, other)
-               m.metadata
-         })
-      appended
-  in
-  check_same "rebuilt records whose zero changed sign" (checkpoint ~turn_count:3 zero_flipped);
-  let refused =
-    checkpoint
-      ~turn_count:4
-      (zero_flipped @ [ message Assistant (ToolUse { id = ""; name = "read"; input = `Assoc [] }) ])
-  in
-  (match Checkpoint.to_pieces_with_encoding_memo memo refused with
-   | (_ : string list * Checkpoint.t option) ->
-     Alcotest.fail "a checkpoint with an empty tool id was written"
-   | exception Invalid_argument _ -> ());
-  check_same "the save after a refusal" (checkpoint ~turn_count:5 zero_flipped)
-;;
-
-(* 저장은 문서를 한 문자열로 합치지 않는다. memo 가 찬 다음 저장은 앞 저장이
-   인코딩한 메시지 조각을 그대로 돌려주므로, 그 저장이 새로 할당하는 양은 문서
-   크기에 비하면 없는 것과 같아야 한다. 조각을 [String.concat] 으로 합쳐 넘기던
-   판에서는 저장마다 문서 한 벌이 통째로 더 할당됐다 — 라이브 정본 체크포인트는
-   111MB 이고 5.6초마다 다시 쓰인다(2026-09-16 측정).
-
-   픽스처는 메시지 배열뿐 아니라 system prompt 와 tool 스키마도 싣는다. 머리
-   부분은 memo 가 덮지 않아 저장마다 다시 인코딩되므로, 예산이 그 몫까지 같이
-   센다. *)
-let history_messages_in_the_fixture = 200
-let bytes_per_fixture_message = 40_000
-let bytes_of_fixture_system_prompt = 20_000
-let least_fixture_document_bytes = 4_000_000
-let document_bytes_per_byte_a_second_save_may_allocate = 8.0
-
-let document_bytes pieces =
-  List.fold_left (fun total piece -> total + String.length piece) 0 pieces
-;;
-
-let test_a_second_save_does_not_allocate_the_document_again () =
-  let open Types in
-  let history =
-    List.init history_messages_in_the_fixture (fun index ->
-      message
-        User
-        (Text (String.make bytes_per_fixture_message 'x' ^ string_of_int index)))
-  in
-  let cp =
-    make_checkpoint
-      ~messages:history
-      ~system_prompt:(Some (String.make bytes_of_fixture_system_prompt 's'))
-      ~tools:[ sample_tool_schema ]
-      ~turn_count:1
-      ()
-  in
-  let memo = Checkpoint.create_encoding_memo () in
-  let written = document_bytes (fst (Checkpoint.to_pieces_with_encoding_memo memo cp)) in
-  Alcotest.(check bool)
-    (Printf.sprintf "the fixture document is %d bytes" written)
-    true
-    (written > least_fixture_document_bytes);
-  let before = Gc.allocated_bytes () in
-  let pieces, (_ : Checkpoint.t option) = Checkpoint.to_pieces_with_encoding_memo memo cp in
-  let allocated = Gc.allocated_bytes () -. before in
-  Alcotest.(check int) "the second save writes the same bytes" written (document_bytes pieces);
-  Alcotest.(check bool)
-    (Printf.sprintf "the second save allocated %.0f bytes for %d" allocated written)
-    true
-    (allocated *. document_bytes_per_byte_a_second_save_may_allocate
-     < float_of_int written)
-;;
-
-(* 다음 턴은 디스크에서 다시 읽는 대신 저장이 돌려준 checkpoint 에서 시작한다.
-   그러려면 그 값이 저장한 값이 아니라 쓴 바이트를 읽은 값이어야 한다: wire 는
-   [ToolResult.json] 을 싣지 않는다. *)
-let written_checkpoint_fixture () =
-  let open Types in
-  make_checkpoint
-    ~messages:
-      [ message ~metadata:[ "weight", `Float (-0.0) ] User (Text "hello \xed\x95\x9c")
-      ; message
-          Tool
-          (ToolResult
-             { tool_use_id = "t1"
-             ; content = "{\"rows\":3}"
-             ; outcome = Tool_succeeded
-             ; json = Some (`Assoc [ "rows", `Int 3 ])
-             ; content_blocks = None
-             })
-      ]
-    ~tools:[ sample_tool_schema ]
-    ~turn_count:1
-    ()
-;;
-
-let tool_result_json (cp : Checkpoint.t) =
-  List.find_map
-    (fun (m : Types.message) ->
-       List.find_map
-         (function
-           | Types.ToolResult { json; _ } -> Some json
-           | Types.Text _ | Types.Thinking _ | Types.RedactedThinking _
-           | Types.ToolUse _ | Types.ToolReference _ | Types.Image _ | Types.Document _ | Types.Audio _
-           | Types.ReasoningDetails _ -> None)
-         m.content)
-    cp.messages
-;;
-
-let saved_and_written memo cp =
-  match Checkpoint.to_pieces_with_encoding_memo memo cp with
-  | pieces, Some written -> String.concat "" pieces, written
-  | _, None -> Alcotest.fail "a successful save returned no written checkpoint"
-;;
-
-let loaded_or_fail bytes =
-  match Checkpoint.of_string bytes with
-  | Ok cp -> cp
-  | Error error -> Alcotest.fail (Error.to_string error)
-;;
-
-let test_the_written_checkpoint_is_what_a_load_of_the_bytes_gives () =
-  let memo = Checkpoint.create_encoding_memo () in
-  let saved = written_checkpoint_fixture () in
-  let bytes, written = saved_and_written memo saved in
-  let loaded = loaded_or_fail bytes in
-  Alcotest.(check bool) "the saved value still carries the parsed json" true
-    (tool_result_json saved = Some (Some (`Assoc [ "rows", `Int 3 ])));
-  Alcotest.(check bool) "the written value is the loaded one, json dropped" true
-    (tool_result_json written = Some None && tool_result_json loaded = Some None);
-  Alcotest.(check bool) "its messages equal the loaded messages" true
-    (written.messages = loaded.messages);
-  Alcotest.(check string) "it encodes to the bytes written" bytes
-    (Checkpoint.to_string written);
-  Alcotest.(check string) "its context is the loaded context"
-    (Yojson.Safe.to_string (Context.to_json loaded.context))
-    (Yojson.Safe.to_string (Context.to_json written.context))
-;;
-
-(* 저장한 쪽은 저장 뒤에도 자기 context 를 계속 바꾼다. 돌려준 값의 context 가
-   그 표와 같은 것이면 다음 턴이 저장 뒤의 변경을 읽는다. *)
-let test_the_written_checkpoint_owns_its_context () =
-  let memo = Checkpoint.create_encoding_memo () in
-  let saved = written_checkpoint_fixture () in
-  Context.set saved.context "turn_note" (`String "at save");
-  let _bytes, written = saved_and_written memo saved in
-  Context.set saved.context "turn_note" (`String "after save");
-  Alcotest.(check bool) "the written context does not see a later change" true
-    (Context.get written.context "turn_note" = Some (`String "at save"))
-;;
-
-(* 다음 턴의 첫 저장이 히스토리 전체를 다시 인코딩하지 않으려면, 돌려준
-   checkpoint 의 레코드도 memo 에 걸려야 한다. 예산은 위 테스트와 같다. *)
-let fixture_history () =
-  let open Types in
-  List.init history_messages_in_the_fixture (fun index ->
-    message User (Text (String.make bytes_per_fixture_message 'x' ^ string_of_int index)))
-;;
-
-let check_a_cheap_save ~label ~memo ~document_bytes:written_bytes next =
-  let before = Gc.allocated_bytes () in
-  let pieces, written = Checkpoint.to_pieces_with_encoding_memo memo next in
-  let allocated = Gc.allocated_bytes () -. before in
-  Alcotest.(check string) (label ^ ": the save writes the bytes of to_string")
-    (Checkpoint.to_string next) (String.concat "" pieces);
-  Alcotest.(check bool)
-    (Printf.sprintf "%s: the save allocated %.0f bytes for %d" label allocated written_bytes)
-    true
-    (allocated *. document_bytes_per_byte_a_second_save_may_allocate
-     < float_of_int written_bytes);
-  match written with
-  | Some written -> written
-  | None -> Alcotest.fail (label ^ ": a successful save returned no written checkpoint")
-;;
-
-let test_a_save_from_the_written_checkpoint_reuses_its_encodings () =
-  let open Types in
-  let memo = Checkpoint.create_encoding_memo () in
-  let first =
-    make_checkpoint ~messages:(fixture_history ()) ~tools:[ sample_tool_schema ] ~turn_count:1 ()
-  in
-  let bytes, written = saved_and_written memo first in
-  let next =
-    { written with
-      messages = written.messages @ [ message Assistant (Text "next turn") ]
-    ; turn_count = 2
-    }
-  in
-  ignore
-    (check_a_cheap_save ~label:"from the written checkpoint" ~memo
-       ~document_bytes:(String.length bytes) next
-     : Checkpoint.t)
-;;
-
-(* 운영의 저장은 [to_json_result] 가 아니라 이 memo 경로다. [ToolResult.json] 은
-   wire 에 쓰이지 않으므로, 거기에 중복 키나 NaN 이 있어도 저장이 거절되면 안 된다. *)
-let test_unretained_tool_result_json_does_not_refuse_the_memo_save () =
-  let open Types in
-  let duplicate = `Assoc [ "same", `Int 1; "same", `Int 2 ] in
-  [ "duplicate key", `Assoc [ "nested", duplicate ]
-  ; "NaN", `Assoc [ "nested", `List [ `Float Float.nan ] ]
-  ; "-infinity", `Assoc [ "nested", `List [ `Float Float.neg_infinity ] ]
-  ]
-  |> List.iter (fun (label, json) ->
-    let checkpoint =
-      make_checkpoint
-        ~messages:
-          [ message
-              Tool
-              (ToolResult
-                 { tool_use_id = "call-1"
-                 ; content = "result"
-                 ; outcome = Tool_succeeded
-                 ; json = Some json
-                 ; content_blocks = None
-                 })
-          ]
-        ()
-    in
-    let memo = Checkpoint.create_encoding_memo () in
-    match Checkpoint.to_pieces_with_encoding_memo memo checkpoint with
-    | exception Invalid_argument detail ->
-      Alcotest.failf "%s: the memo save refused the unretained json: %s" label detail
-    | pieces, (_ : Checkpoint.t option) ->
-      (match Checkpoint.of_string (String.concat "" pieces) with
-       | Ok
-           { Checkpoint.messages =
-               [ { Types.content = [ ToolResult { content = "result"; json = None; _ } ]; _ } ]
-           ; _
-           } -> ()
-       | Ok _ -> Alcotest.failf "%s: the saved ToolResult is not content with json = None" label
-       | Error error ->
-         Alcotest.failf "%s: the saved document does not decode: %s" label (Error.to_string error)))
-;;
-
-(* 재시작 뒤 첫 턴은 파일을 읽어 시작한다. 그 읽기가 memo 를 채우면 첫 저장도
-   히스토리를 다시 인코딩하거나 디코드하지 않고, 돌려준 값은 읽은 레코드를 그대로
-   쓴다. *)
-let test_a_read_checkpoint_saves_without_encoding_its_messages () =
-  let open Types in
-  let bytes =
-    Checkpoint.to_string
-      (make_checkpoint ~messages:(fixture_history ()) ~tools:[ sample_tool_schema ] ~turn_count:1 ())
-  in
-  let read, memo =
-    match Checkpoint.of_string_with_encoding_memo bytes with
-    | Ok read -> read
-    | Error error -> Alcotest.fail (Error.to_string error)
-  in
-  Alcotest.(check bool) "the read is what of_string gives" true
-    (read.messages = (loaded_or_fail bytes).messages);
-  let next =
-    { read with
-      messages = read.messages @ [ message Assistant (Text "first turn after a restart") ]
-    ; turn_count = 2
-    }
-  in
-  let written =
-    check_a_cheap_save ~label:"from a read" ~memo ~document_bytes:(String.length bytes) next
-  in
-  let rec shares_the_read read_messages written_messages =
-    match read_messages, written_messages with
-    | [], _ -> true
-    | read_message :: read_rest, written_message :: written_rest ->
-      read_message == written_message && shares_the_read read_rest written_rest
-    | _ :: _, [] -> false
-  in
-  Alcotest.(check bool) "the written value keeps the read records" true
-    (shares_the_read read.messages written.messages)
-;;
-
-(* 파일의 JSON 이 저장 검사를 통과하지 못하는 메시지는 memo 에 들어가지 않는다.
-   그래서 그 메시지를 담은 저장은 빈 memo 로 저장할 때처럼 거절된다. *)
-let test_a_read_message_a_save_would_refuse_is_not_held () =
-  let open Types in
-  let finite =
-    make_checkpoint
-      ~messages:
-        [ message User (Text "before")
-        ; message Assistant (ToolUse { id = "t1"; name = "search"; input = `Assoc [ "limit", `Float 1.5 ] })
-        ]
-      ~tools:[ sample_tool_schema ]
-      ~turn_count:1
-      ()
-  in
-  let finite_bytes = Checkpoint.to_string finite in
-  let marker = "\"limit\":1.5" in
-  let rec find at =
-    if at + String.length marker > String.length finite_bytes
-    then Alcotest.fail "the fixture does not carry its finite number"
-    else if String.equal (String.sub finite_bytes at (String.length marker)) marker
-    then at
-    else find (at + 1)
-  in
-  let at = find 0 in
-  let bytes =
-    String.sub finite_bytes 0 at
-    ^ "\"limit\":NaN"
-    ^ String.sub finite_bytes (at + String.length marker)
-        (String.length finite_bytes - at - String.length marker)
-  in
-  let read, memo =
-    match Checkpoint.of_string_with_encoding_memo bytes with
-    | Ok read -> read
-    | Error error -> Alcotest.fail ("the fixture with NaN did not read: " ^ Error.to_string error)
-  in
-  let refused memo =
-    match Checkpoint.to_pieces_with_encoding_memo memo read with
-    | (_ : string list * Checkpoint.t option) -> false
-    | exception Invalid_argument _ -> true
-  in
-  Alcotest.(check bool) "an empty memo refuses the read checkpoint" true
-    (refused (Checkpoint.create_encoding_memo ()));
-  Alcotest.(check bool) "the memo filled by the read refuses it too" true (refused memo)
-;;
-
-(* 다른 빌드나 다른 writer 가 쓴 문서는 같은 메시지를 다른 바이트로 담을 수 있다
-   (필드 순서 같은 것). 그 바이트를 그대로 들고 있으면, 그 뒤 저장은 이 빌드의
-   인코더가 쓰지 않는 바이트를 계속 쓴다. *)
-let test_a_read_message_the_encoder_writes_differently_is_not_held () =
-  let open Types in
-  let canonical =
-    Checkpoint.to_string
-      (make_checkpoint
-         ~messages:[ message User (Text "first"); message Assistant (Text "second") ]
-         ~tools:[ sample_tool_schema ]
-         ~turn_count:1
-         ())
-  in
-  let reorder_first_message (key, value) =
-    if not (String.equal key "messages")
-    then key, value
-    else (
-      match value with
-      | `List (`Assoc first :: rest) -> key, `List (`Assoc (List.rev first) :: rest)
-      | _ -> Alcotest.fail "the fixture has no message object")
-  in
-  let reordered =
-    match Yojson.Safe.from_string canonical with
-    | `Assoc fields -> Yojson.Safe.to_string (`Assoc (List.map reorder_first_message fields))
-    | _ -> Alcotest.fail "the fixture is not an object"
-  in
-  Alcotest.(check bool) "the reordered document is another byte string" true
-    (not (String.equal reordered canonical));
-  let read, memo =
-    match Checkpoint.of_string_with_encoding_memo reordered with
-    | Ok read -> read
-    | Error error -> Alcotest.fail (Error.to_string error)
-  in
-  let next =
-    { read with messages = read.messages @ [ message User (Text "third") ]; turn_count = 2 }
-  in
-  let pieces, (_ : Checkpoint.t option) = Checkpoint.to_pieces_with_encoding_memo memo next in
-  Alcotest.(check string) "the save writes the encoder's bytes for every message"
-    (Checkpoint.to_string next) (String.concat "" pieces)
-;;
-
-(* 인코더가 다르게 쓰는 메시지를 memo 가 들고 있으면, 저장이 돌려준 값이 쓴
-   바이트를 읽은 값과 달라진다. 이 빌드의 인코더는 텍스트의 잘못된 UTF-8 을
-   고쳐 쓴다. *)
-let test_a_read_message_the_encoder_rewrites_is_not_held () =
-  let open Types in
-  let canonical =
-    Checkpoint.to_string
-      (make_checkpoint ~messages:[ message User (Text "first") ] ~tools:[ sample_tool_schema ]
-         ~turn_count:1 ())
-  in
-  let marker = "\"text\":\"first\"" in
-  let rec find at =
-    if at + String.length marker > String.length canonical
-    then Alcotest.fail "the fixture does not carry its text"
-    else if String.equal (String.sub canonical at (String.length marker)) marker
-    then at
-    else find (at + 1)
-  in
-  let at = find 0 in
-  let raw =
-    String.sub canonical 0 at
-    ^ "\"text\":\"fi\xffrst\""
-    ^ String.sub canonical (at + String.length marker)
-        (String.length canonical - at - String.length marker)
-  in
-  let read, memo =
-    match Checkpoint.of_string_with_encoding_memo raw with
-    | Ok read -> read
-    | Error error -> Alcotest.fail ("the document with a raw byte did not read: " ^ Error.to_string error)
-  in
-  let next =
-    { read with messages = read.messages @ [ message Assistant (Text "second") ]; turn_count = 2 }
-  in
-  let bytes, written = saved_and_written memo next in
-  Alcotest.(check bool) "the returned value is what a load of the written bytes gives" true
-    (written.messages = (loaded_or_fail bytes).messages)
-;;
 
 let test_image_carriers_remain_canonical () =
   let open Types in
@@ -1107,10 +647,6 @@ let test_provider_binding_persistence () =
   let captured = Agent_checkpoint.build_checkpoint ~pending_input:None ~state
     ~tools:Tool_set.empty ~context:restored.context () in
   Alcotest.(check bool) "capture retains producer" true (same_binding captured.provider_binding);
-  let memo = Checkpoint.create_encoding_memo () in
-  let pieces, _ = Checkpoint.to_pieces_with_encoding_memo memo cp in
-  let memo_restored = Checkpoint.of_string (String.concat "" pieces) |> Result.get_ok in
-  Alcotest.(check bool) "piece encoder retains binding" true (same_binding memo_restored.provider_binding);
   let missing = match json with `Assoc fields -> `Assoc(List.remove_assoc "provider_binding" fields) | value -> value in
   Alcotest.(check bool) "missing binding rejected" true (Result.is_error(Checkpoint.of_json missing));
   let malformed = replace_json_field "provider_binding" (`Assoc []) json in
@@ -1213,28 +749,8 @@ let () =
             | Ok _ -> fail "invalid current checkpoint was serialized")
         ; test_case "to_json_result Ok is serializable and decodable" `Quick (fun () ->
             check_checkpoint_json_contract (make_checkpoint ()))
-        ; test_case "document and memo preserve compact Yojson bytes" `Quick
+        ; test_case "the document is the compact Yojson bytes" `Quick
             test_checkpoint_preserves_yojson_bytes
-        ; test_case "the encoding memo writes the bytes of to_string" `Quick
-            test_encoding_memo_writes_to_string_bytes
-        ; test_case "a second save does not allocate the document again" `Quick
-            test_a_second_save_does_not_allocate_the_document_again
-        ; test_case "the written checkpoint is what a load of the bytes gives" `Quick
-            test_the_written_checkpoint_is_what_a_load_of_the_bytes_gives
-        ; test_case "the written checkpoint owns its context" `Quick
-            test_the_written_checkpoint_owns_its_context
-        ; test_case "a save from the written checkpoint reuses its encodings" `Quick
-            test_a_save_from_the_written_checkpoint_reuses_its_encodings
-        ; test_case "a read checkpoint saves without encoding its messages" `Quick
-            test_a_read_checkpoint_saves_without_encoding_its_messages
-        ; test_case "an unretained ToolResult.json does not refuse the memo save" `Quick
-            test_unretained_tool_result_json_does_not_refuse_the_memo_save
-        ; test_case "a read message a save would refuse is not held" `Quick
-            test_a_read_message_a_save_would_refuse_is_not_held
-        ; test_case "a read message the encoder writes differently is not held" `Quick
-            test_a_read_message_the_encoder_writes_differently_is_not_held
-        ; test_case "a read message the encoder rewrites is not held" `Quick
-            test_a_read_message_the_encoder_rewrites_is_not_held
         ; test_case "drop_unencodable_json is None for an encodable checkpoint" `Quick (fun () ->
             match Checkpoint.drop_unencodable_json (make_checkpoint ()) with
             | None -> ()
@@ -1635,21 +1151,21 @@ let () =
               (Option.map Llm_provider.Reasoning_effort.to_string cp2.reasoning_effort))
         ; test_case "context roundtrip" `Quick (fun () ->
             let ctx = Context.create_sync () in
-            Context.set_scoped ctx Context.Session "trace_id" (`String "abc");
-            Context.set_scoped ctx Context.User "theme" (`String "dark");
+            Context.set_session ctx "trace_id" (`String "abc");
+            Context.set_session ctx "theme" (`String "dark");
             let cp = make_checkpoint ~context:ctx () in
             let cp2 = Result.get_ok (Checkpoint.of_json (Checkpoint.to_json cp)) in
             check
               bool
               "session state restored"
               true
-              (Context.get_scoped cp2.context Context.Session "trace_id"
+              (Context.get_session cp2.context "trace_id"
                = Some (`String "abc"));
             check
               bool
               "user state restored"
               true
-              (Context.get_scoped cp2.context Context.User "theme" = Some (`String "dark")))
+              (Context.get_session cp2.context "theme" = Some (`String "dark")))
         ] )
     ; ( "messages"
       , [ test_case "Text message roundtrip" `Quick (fun () ->
@@ -2207,46 +1723,7 @@ let () =
             check string "custom" "my-model-v1" cp2.model)
         ] )
     ; ( "helpers"
-      , [ test_case "message_count" `Quick (fun () ->
-            let msgs =
-              [ { origin = Llm_provider.Types.Conversation;  Types.role = Types.User
-                ; content = [ Types.Text "a" ]
-                ; name = None
-                ; tool_call_id = None
-                ; metadata = []
-                }
-              ; { origin = Llm_provider.Types.Conversation;  Types.role = Types.Assistant
-                ; content = [ Types.Text "b" ]
-                ; name = None
-                ; tool_call_id = None
-                ; metadata = []
-                }
-              ; { origin = Llm_provider.Types.Conversation;  Types.role = Types.User
-                ; content = [ Types.Text "c" ]
-                ; name = None
-                ; tool_call_id = None
-                ; metadata = []
-                }
-              ]
-            in
-            let cp = make_checkpoint ~messages:msgs () in
-            check int "count" 3 (Checkpoint.message_count cp))
-        ; test_case "token_usage returns usage" `Quick (fun () ->
-            let u : Types.usage_stats =
-              { total_input_tokens = 42
-              ; total_output_tokens = 10
-              ; total_cache_creation_input_tokens = 0
-              ; total_cache_read_input_tokens = 0
-              ; api_calls = 1
-              ; missing_usage_responses = 0
-              ; estimated_cost_usd = 0.0
-              ; pricing_gap = None
-              }
-            in
-            let cp = make_checkpoint ~usage:u () in
-            let result = Checkpoint.token_usage cp in
-            check int "input" 42 result.total_input_tokens)
-        ; test_case "Agent.checkpoint captures live state" `Quick (fun () ->
+      , [ test_case "Agent.checkpoint captures live state" `Quick (fun () ->
             Eio_main.run
             @@ fun env ->
             let net = Eio.Stdenv.net env in
@@ -2290,7 +1767,7 @@ let () =
             check string "session_id" "sess-1" cp.session_id;
             check string "agent_name" "checkpoint-agent" cp.agent_name;
             check int "turn_count" 2 cp.turn_count;
-            check int "message_count" 2 (Checkpoint.message_count cp);
+            check int "message_count" 2 (List.length cp.messages);
             check int "tool_count" 1 (List.length cp.tools);
             check
               (option string)

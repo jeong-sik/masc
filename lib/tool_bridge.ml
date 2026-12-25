@@ -77,7 +77,7 @@ let schema_error_to_string = function
     Printf.sprintf "tool %S schema invalid: %s" name detail
 
 let params_of_json_schema schema =
-  match Agent_core.Mcp.json_schema_to_params_result schema with
+  match Agent_core.Types.json_schema_to_params_result schema with
   | Error detail -> Error (Schema_conversion_error detail)
   | Ok params ->
   let unprojected_property =

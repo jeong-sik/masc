@@ -6,7 +6,8 @@ val load : Agent_core.Context.t ->
   (Keeper_repetition_snapshot.t, Keeper_repetition_snapshot.error) result
 (** Missing key means no scopes recorded. Malformed present data is an error. *)
 val save : Agent_core.Context.t -> Keeper_repetition_snapshot.t -> unit
-(** Writes Context.Session only; the caller commits the owning durable store. *)
+(** Writes the context's session key only; the caller commits the owning
+    durable store. *)
 val restore : source:Agent_core.Context.t -> target:Agent_core.Context.t ->
   (Keeper_repetition_snapshot.t, Keeper_repetition_snapshot.error) result
 (** Restore into an absent key, or replay an equal projection. A different or

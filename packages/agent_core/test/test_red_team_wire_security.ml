@@ -526,27 +526,6 @@ let test_pricing_metrics_and_agent_turn_clamp_negatives_and_overflow () =
    | Llm_provider.Pricing.Estimated cost ->
      check bool "pricing cost is non-negative" true (cost >= 0.0 && cost = 0.0)
    | Llm_provider.Pricing.Incomplete _ -> fail "expected Estimated 0.0");
-  let agg = Llm_provider.Metrics.Aggregating.create () in
-  let hooks = Llm_provider.Metrics.Aggregating.to_hooks agg in
-  Llm_provider.Metrics.report_token_usage hooks
-    ~provider:"p"
-    ~model_id:"m"
-    ~input_tokens:(Some (-50))
-    ~output_tokens:(Some (Int.max_int - 1));
-  Llm_provider.Metrics.report_token_usage hooks
-    ~provider:"p"
-    ~model_id:"m"
-    ~input_tokens:(Some 10)
-    ~output_tokens:(Some 100);
-  hooks.on_tool_calls ~provider:"p" ~model_id:"m" ~count:(-5);
-  hooks.on_tool_calls ~provider:"p" ~model_id:"m" ~count:Int.max_int;
-  hooks.on_tool_calls ~provider:"p" ~model_id:"m" ~count:10;
-  (match Llm_provider.Metrics.Aggregating.snapshot agg with
-   | [ snap ] ->
-     check int "metrics input clamped negative" 10 snap.input_tokens_total;
-     check int "metrics output saturates" Int.max_int snap.output_tokens_total;
-     check int "metrics tool_calls clamped and saturates" Int.max_int snap.tool_call_total
-   | _ -> fail "expected single metrics snapshot");
   let next_usage =
     Agent_core.Agent_turn.accumulate_usage
       ~current_usage:Agent_core_base.Types.empty_usage

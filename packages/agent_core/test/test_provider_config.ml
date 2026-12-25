@@ -1069,18 +1069,18 @@ let test_reasoning_effort_typed_roundtrip () =
          "from wire"
          (Some wire)
          (reasoning_effort_option_to_string
-            (Provider_config.reasoning_effort_of_string wire)))
+            (Reasoning_effort.of_string wire)))
     cases;
   Alcotest.(check (option string))
     "unknown wire"
     None
     (reasoning_effort_option_to_string
-       (Provider_config.reasoning_effort_of_string "urgent"));
+       (Reasoning_effort.of_string "urgent"));
   Alcotest.(check (option string))
     "trimmed case-insensitive wire"
     (Some "low")
     (reasoning_effort_option_to_string
-       (Provider_config.reasoning_effort_of_string " LOW "))
+       (Reasoning_effort.of_string " LOW "))
 ;;
 
 let test_reasoning_effort_typed_config_value () =
@@ -2448,7 +2448,7 @@ let test_pp_uses_lowercase () =
 let test_to_yojson_roundtrip () =
   List.iter
     (fun k ->
-       let json = Provider_config.provider_kind_to_yojson k in
+       let json = Provider_kind.to_yojson k in
        match json with
        | `String s ->
          check_string "to_yojson wire form" (Provider_config.string_of_provider_kind k) s
@@ -2461,7 +2461,7 @@ let test_of_yojson_accepts_canonical () =
     (fun k ->
        let s = Provider_config.string_of_provider_kind k in
        let json : Yojson.Safe.t = `String s in
-       match Provider_config.provider_kind_of_yojson json with
+       match Provider_kind.of_yojson json with
        | Ok k' ->
          check_string "of_yojson roundtrip" s (Provider_config.string_of_provider_kind k')
        | Error msg -> Alcotest.failf "of_yojson failed for %s: %s" s msg)
@@ -2472,7 +2472,7 @@ let test_of_yojson_rejects_aliases () =
   List.iter
     (fun input ->
        let json : Yojson.Safe.t = `String input in
-       match Provider_config.provider_kind_of_yojson json with
+       match Provider_kind.of_yojson json with
        | Ok _ -> Alcotest.failf "of_yojson alias %S should fail" input
        | Error _ -> ())
     [ "claude"; "openai"; "nous" ]
@@ -2480,7 +2480,7 @@ let test_of_yojson_rejects_aliases () =
 
 let test_of_yojson_rejects_unknown_string () =
   let json : Yojson.Safe.t = `String "nopenope" in
-  match Provider_config.provider_kind_of_yojson json with
+  match Provider_kind.of_yojson json with
   | Ok _ -> Alcotest.fail "expected Error for unknown string"
   | Error _ -> ()
 ;;
@@ -2491,7 +2491,7 @@ let test_of_yojson_rejects_non_string () =
   in
   List.iter
     (fun (label, json) ->
-       match Provider_config.provider_kind_of_yojson json with
+       match Provider_kind.of_yojson json with
        | Ok _ -> Alcotest.failf "expected Error for non-string %s" label
        | Error _ -> ())
     cases

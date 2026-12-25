@@ -35,16 +35,13 @@ val scoped_call
 
 (** How an ordinary tool is admitted to a concurrent batch.
 
-    [Static] fixes the mode for every call. [Concurrent_when] carries a
-    predicate over the call input that must {e prove} the call reads only:
-    an input it cannot prove is scheduled [Serial], so an unclassified input
-    never widens admission. [Resource_scoped] prepares a bound call using
-    producer-owned resource identities; it does not prove the call read-only.
+    [Static] fixes the mode for every call. [Resource_scoped] prepares a bound
+    call using producer-owned resource identities; it does not prove the call
+    read-only.
 
     @since 0.233.0 *)
 type ordinary_admission =
   | Static of Tool_contract.execution_mode
-  | Concurrent_when of (Yojson.Safe.t -> bool)
   | Resource_scoped of
       (sw:Eio.Switch.t -> Yojson.Safe.t -> (scoped_call option, Types.tool_error) result)
 
@@ -76,14 +73,6 @@ val ordinary_descriptor :
   Tool_contract.execution_mode ->
   descriptor
 
-(** An ordinary tool whose admission is decided per call input. The
-    predicate proves the input read-only, so the same predicate is the tool's
-    {!call_effect}: an input it accepts is [Read_only], every other input
-    [Effect_possible].
-
-    @since 0.233.0 *)
-val ordinary_descriptor_concurrent_when : (Yojson.Safe.t -> bool) -> descriptor
-
 val ordinary_descriptor_scoped
   :  call_effect:effect_contract
   -> prepare:(sw:Eio.Switch.t -> Yojson.Safe.t -> (scoped_call option, Types.tool_error) result)
@@ -107,10 +96,7 @@ val ordinary_descriptor_scoped
 
 val terminal_descriptor : Tool_contract.failure_effect_disposition -> descriptor
 
-val descriptor_execution_mode
-  :  descriptor
-  -> input:Yojson.Safe.t
-  -> Tool_contract.execution_mode
+val descriptor_execution_mode : descriptor -> Tool_contract.execution_mode
 
 type t =
   { schema : Types.tool_schema
@@ -184,8 +170,8 @@ val execute
 val map_handler : (execution_env_tool_handler -> execution_env_tool_handler) -> t -> t
 (** Wrap the ordinary handler and every valid producer-prepared handler with
     the same instrumentation. The wrapper must forward the exact execution
-    environment and input; argument transformation belongs in [with_defaults]
-    or the producer's preparation contract. A stale binding invalidated by a
+    environment and input; argument transformation belongs in the
+    producer's preparation contract. A stale binding invalidated by a
     record handler replacement stays invalid; this function cannot revive it. *)
 
 type prepared_call
@@ -207,11 +193,8 @@ val execute_prepared
 
 val descriptor : t -> descriptor option
 
-(** Execution mode for this call, or [Serial] when no descriptor exists.
-
-    The input is required because a descriptor may decide admission from it;
-    a caller that does not hold the input cannot answer this question. *)
-val execution_mode : t -> input:Yojson.Safe.t -> Tool_contract.execution_mode
+(** The mode the descriptor declares, or [Serial] when no descriptor exists. *)
+val execution_mode : t -> Tool_contract.execution_mode
 
 (** Exact completion policy, or [Continue_after_success] when no descriptor
     exists. *)
@@ -254,7 +237,7 @@ val wire_bytes_of_schema : Types.tool_schema -> int
     publishing the same length; serialization runs outside the cache mutex.
 
     Named here so a caller measuring the tool surface has a right answer
-    within reach. Measuring {!Types.tool_schema_to_yojson} instead counts
+    within reach. Measuring {!Types.tool_schema_to_json} instead counts
     ["parameters"] too — the derived validation view that no provider
     receives — and reports a surface nobody is charged for. *)
 
@@ -270,8 +253,3 @@ val schema_to_json : t -> Yojson.Safe.t
     form they already have. Schemas are held weakly. *)
 val shared_schema : Types.tool_schema -> Types.tool_schema
 
-(** Wrap a tool to inject default arguments when not provided.
-    Effect classification, conditional scheduling, scoped preparation and the
-    handler all see the same merged input. Original wire input remains the
-    hook/transcript input. This does not rebind an unpaired scoped handler. *)
-val with_defaults : (string * Yojson.Safe.t) list -> t -> t

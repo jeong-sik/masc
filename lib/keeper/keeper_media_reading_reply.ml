@@ -1,6 +1,6 @@
 module Original = Keeper_media_reading_original
 module Progress = Lane_addon_request_progress
-module Sdk_types = Agent_core_protocol.Mcp_schema.Sdk_types
+module Sdk_types = Agent_core_protocol.Mcp.Sdk_types
 open Result.Syntax
 
 type t = { json : Yojson.Safe.t; bytes : string }

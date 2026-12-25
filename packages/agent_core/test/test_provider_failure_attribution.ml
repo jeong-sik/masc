@@ -46,10 +46,6 @@ let test_identity_is_structural () =
     |> require_identity
   in
   check_bool "RFC canonical configs equal" true (Binding_identity.equal first equivalent);
-  Alcotest.(check int)
-    "equal identities hash equally"
-    (Binding_identity.hash first)
-    (Binding_identity.hash equivalent);
   check_bool "request path participates" false (Binding_identity.equal first other_path);
   check_bool
     "opaque credential participates"
@@ -104,17 +100,10 @@ let test_selected_identity_retains_auth_scope ~replace_before_construction () =
     let identity () = Binding_identity.of_provider_config
       ~transport:Binding_identity.Http config |> require_identity in
     let first = identity () in
-    let json = Binding_identity.to_redacted_yojson first in
-    check_string "selected authentication is retained" "setup_token"
-      (Yojson.Safe.Util.member "auth_scheme" json |> Yojson.Safe.Util.to_string);
-    check_string "selected credential scope is retained" "original-account"
-      (Yojson.Safe.Util.member "credential_scope" json |> Yojson.Safe.Util.to_string);
     (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())) ~providers:(Some (replacement))));
     let replaced = identity () in
     check_bool "catalog replacement cannot change failure ownership" true
       (Binding_identity.equal first replaced);
-    Alcotest.(check int) "stable identity retains its hash"
-      (Binding_identity.hash first) (Binding_identity.hash replaced);
     let next_binding = match Provider_runtime_binding.find "captured-identity" with
       | Some binding -> binding | None -> Alcotest.fail "replacement binding is absent" in
     let next_config = match Provider_runtime_binding.to_provider_config next_binding with
@@ -170,18 +159,22 @@ let test_identity_observation_is_redacted () =
     |> Binding_identity.of_provider_config ~transport:Binding_identity.Http
     |> require_identity
   in
-  let rendered = Binding_identity.to_redacted_yojson identity |> Yojson.Safe.to_string in
+  let rendered =
+    Binding_identity.redacted_snapshot identity
+    |> Binding_identity.Redacted_snapshot.to_yojson
+    |> Yojson.Safe.to_string
+  in
   List.iter
     (fun secret ->
        check_bool
          ("redacts " ^ secret)
          false
-         (Util.string_contains ~needle:secret rendered))
+         (Agent_core_strings.contains_substring ~haystack:rendered ~needle:secret))
     [ raw_key; "password"; "secret-query-key"; "base-secret"; "path-secret" ];
   check_bool
     "query values visibly redacted"
     true
-    (Util.string_contains ~needle:"redacted" rendered)
+    (Agent_core_strings.contains_substring ~haystack:rendered ~needle:"redacted")
 ;;
 
 let test_redacted_snapshot_closed_codec () =
@@ -195,10 +188,6 @@ let test_redacted_snapshot_closed_codec () =
     "redacted snapshot roundtrips"
     true
     (Binding_identity.Redacted_snapshot.equal snapshot decoded);
-  Alcotest.(check string)
-    "convenience observation API is the snapshot codec"
-    (Yojson.Safe.to_string json)
-    (Binding_identity.to_redacted_yojson first |> Yojson.Safe.to_string);
   let other = identity ~api_key:"credential-b" () |> Binding_identity.redacted_snapshot in
   check_bool
     "snapshot observes a different credential fingerprint"
@@ -270,7 +259,17 @@ let ownership binding error =
 let ownership_testable =
   Alcotest.testable
     (fun fmt ownership ->
-       Format.pp_print_string fmt (Attribution.failure_ownership_to_string ownership))
+       Format.pp_print_string
+         fmt
+         (match (ownership : Attribution.failure_ownership) with
+          | Attempt_local -> "attempt_local"
+          | Session_local -> "session_local"
+          | Credential_pool -> "credential_pool"
+          | Runtime_binding -> "runtime_binding"
+          | Endpoint -> "endpoint"
+          | Provider_region -> "provider_region"
+          | Provider -> "provider"
+          | Unclassified -> "unclassified"))
     ( = )
 ;;
 
@@ -758,7 +757,7 @@ let test_stream_finalization_keeps_empty_completion_evidence () =
 
 (* RFC #52028 §2.3: a connection that did not open keeps its own name at both
    boundaries. The core error is the [Retry] family's [Connect_failed], and the
-   evidence JSON says [connect_failed] with the same network kind, so neither
+   evidence is [Connect_failed] with the same network kind, so neither
    reads as a network failure after sending. The ownership is the one the
    network kind gives. *)
 let test_connect_failed_keeps_its_name () =
@@ -772,52 +771,8 @@ let test_connect_failed_keeps_its_name () =
   check_ownership "a connection that did not open is endpoint evidence" Attribution.Endpoint
     binding error;
   let attribution = Option.get (Attribution.of_http_error ~binding error).provider_failure in
-  let evidence = Yojson.Safe.Util.member "evidence" (Attribution.to_yojson attribution) in
-  check_string "evidence kind" "connect_failed"
-    (Yojson.Safe.Util.member "kind" evidence |> Yojson.Safe.Util.to_string);
-  check_string "evidence network kind" "dns_failure"
-    (Yojson.Safe.Util.member "network_kind" evidence |> Yojson.Safe.Util.to_string)
-;;
-
-let test_attribution_json_omits_diagnostics () =
-  let binding = identity ~api_key:"credential-a" () in
-  let detailed =
-    Attribution.of_http_error
-      ~binding
-      (Http_error.NetworkError
-         { message = "sensitive diagnostic body"; kind = Http_error.Dns_failure })
-  in
-  let attribution = Option.get detailed.provider_failure in
-  let rendered = Attribution.to_yojson attribution |> Yojson.Safe.to_string in
-  check_bool
-    "diagnostic omitted"
-    false
-    (Util.string_contains ~needle:"sensitive diagnostic body" rendered);
-  check_string
-    "ownership serialized"
-    "endpoint"
-    (Yojson.Safe.Util.member "ownership" (Attribution.to_yojson attribution)
-     |> Yojson.Safe.Util.to_string);
-  let unknown_stop = "sensitive-provider-stop-reason" in
-  let empty =
-    Attribution.of_http_error
-      ~binding
-      (Http_error.ProviderFailure
-         { kind = Http_error.Empty_completion { stop_reason = Types.Unknown unknown_stop }
-         ; message = "sensitive empty detail"
-         })
-  in
-  let rendered =
-    Option.get empty.provider_failure |> Attribution.to_yojson |> Yojson.Safe.to_string
-  in
-  check_bool
-    "unknown wire stop reason omitted"
-    false
-    (Util.string_contains ~needle:unknown_stop rendered);
-  check_bool
-    "empty completion detail omitted"
-    false
-    (Util.string_contains ~needle:"sensitive empty detail" rendered)
+  check_bool "evidence keeps the connect failure and its network kind" true
+    (attribution.evidence = Attribution.Connect_failed Http_error.Dns_failure)
 ;;
 
 let () =
@@ -858,10 +813,6 @@ let () =
             "coarse provider fail-closed"
             `Quick
             test_coarse_sdk_provider_errors_fail_closed
-        ; Alcotest.test_case
-            "redacted attribution JSON"
-            `Quick
-            test_attribution_json_omits_diagnostics
         ; Alcotest.test_case
             "ContextWindowExceeded types as Api ContextOverflow"
             `Quick

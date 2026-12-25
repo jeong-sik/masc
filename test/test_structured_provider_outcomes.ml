@@ -263,32 +263,21 @@ let test_responses_stream_token_cut () =
   in
   check_token_limit (responses_stream ["response.incomplete", `Assoc ["response", json]])
 
-let serialization_error = function
-  | Error (Error.Serialization error) -> error
-  | Error ((Error.Api _ | Provider _ | Agent _ | Mcp _ | Config _ | Io _
-            | Orchestration _ | Internal _ | Internal_carried _ | Media _) as error) ->
-    Alcotest.fail (Error.to_string error)
-  | Ok _ -> Alcotest.fail "structured result unexpectedly succeeded"
-
 let test_tool_turn_then_final_schema () =
   let tools = `List [`Assoc
       [ "id", `String "call-fixture"; "type", `String "function"
       ; "function", `Assoc ["name", `String "observe"; "arguments", `String "{}"] ]] in
   let intermediate = parse_chat (chat_json ~refusal:`Null ~finish:"tool_calls" ~tools ()) in
-  let parses = ref 0 in
-  let schema : Yojson.Safe.t Structured.schema =
-    { params = []; parse = (fun json -> incr parses; Ok json) } in
-  (match serialization_error (Structured.extract_response ~schema intermediate) with
-   | Error.StructuredOutputStateError state ->
-     Alcotest.(check bool) "tool turn awaits results" true (state = Error.Awaiting_tool_results)
-   | Error.JsonParseError _ | StructuredOutputParseError _ | VersionMismatch _ | UnknownVariant _ ->
+  (match Structured.inspect_response_json intermediate with
+   | Structured.Awaiting_tool_results -> ()
+   | Structured.Ready _ | Refused _ | Truncated _ | Interrupted _ | Invalid _ ->
      Alcotest.fail "tool turn was not typed as awaiting results");
-  Alcotest.(check int) "schema not run on intermediate tool turn" 0 !parses;
   let final = parse_chat (chat_json ~refusal:`Null ~content:(`String answer) ()) in
-  (match Structured.extract_response ~schema final with
-   | Ok _ -> ()
-   | Error error -> Alcotest.fail (Error.to_string error));
-  Alcotest.(check int) "schema run on final answer" 1 !parses
+  match Structured.inspect_response_json final with
+  | Structured.Ready json ->
+    Alcotest.(check string) "final answer" answer (Yojson.Safe.to_string json)
+  | Structured.Awaiting_tool_results | Refused _ | Truncated _ | Interrupted _ | Invalid _ ->
+    Alcotest.fail "final answer was not accepted"
 
 let test_malformed_refusal_is_not_final_json () =
   match Parse.parse_openai_response_result_json

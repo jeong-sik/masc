@@ -1211,87 +1211,33 @@ let check_frontier_model
     let dialect = frontier_dialect route model_id c in
     (match replay_contract with
      | Replay_not_required ->
-       check
-         bool
-         (label ^ " does not replay plain-turn reasoning")
-         false
-         (Reasoning_dialect.should_replay_reasoning
-            dialect
-            ~assistant_had_tool_call:false);
-       check
-         bool
-         (label ^ " does not replay tool-turn reasoning")
-         false
-         (Reasoning_dialect.should_replay_reasoning dialect ~assistant_had_tool_call:true)
+       (match dialect.replay_policy with
+        | Reasoning_dialect.No_replay | Reasoning_dialect.Provider_opaque_state -> ()
+        | Reasoning_dialect.Tool_call_assistant_messages_all_history
+        | Reasoning_dialect.Tool_call_assistant_messages_latest_user_turn
+        | Reasoning_dialect.All_assistant_messages ->
+          failf
+            "%s replays reasoning: %s"
+            label
+            (Reasoning_dialect.replay_policy_to_string dialect.replay_policy))
      | Replay_tool_turn_only ->
        check
          string
          (label ^ " replay policy")
          "drop_without_tool_preserve_with_tool"
-         (Reasoning_dialect.replay_policy_to_string dialect.replay_policy);
-       check
-         bool
-         (label ^ " drops plain-turn reasoning")
-         false
-         (Reasoning_dialect.should_replay_reasoning
-            dialect
-            ~assistant_had_tool_call:false);
-       check
-         bool
-         (label ^ " preserves tool-turn reasoning")
-         true
-         (Reasoning_dialect.should_replay_reasoning dialect ~assistant_had_tool_call:true);
-       check
-         bool
-         (label ^ " requires replay only on tool call")
-         true
-         (Reasoning_dialect.requires_reasoning_replay_on_tool_call dialect)
+         (Reasoning_dialect.replay_policy_to_string dialect.replay_policy)
      | Replay_latest_user_tool_turn_only ->
        check
          string
          (label ^ " replay policy")
          "latest_user_turn_tool_calls"
-         (Reasoning_dialect.replay_policy_to_string dialect.replay_policy);
-       check
-         bool
-         (label ^ " drops plain-turn reasoning")
-         false
-         (Reasoning_dialect.should_replay_reasoning
-            dialect
-            ~assistant_had_tool_call:false);
-       check
-         bool
-         (label ^ " preserves a selected tool-call reasoning artifact")
-         true
-         (Reasoning_dialect.should_replay_reasoning dialect ~assistant_had_tool_call:true);
-       check
-         bool
-         (label ^ " requires replay only on a selected tool call")
-         true
-         (Reasoning_dialect.requires_reasoning_replay_on_tool_call dialect)
+         (Reasoning_dialect.replay_policy_to_string dialect.replay_policy)
      | Replay_every_turn ->
        check
          string
          (label ^ " replay policy")
          "preserve_always"
-         (Reasoning_dialect.replay_policy_to_string dialect.replay_policy);
-       check
-         bool
-         (label ^ " preserves plain-turn reasoning")
-         true
-         (Reasoning_dialect.should_replay_reasoning
-            dialect
-            ~assistant_had_tool_call:false);
-       check
-         bool
-         (label ^ " preserves tool-turn reasoning")
-         true
-         (Reasoning_dialect.should_replay_reasoning dialect ~assistant_had_tool_call:true);
-       check
-         bool
-         (label ^ " is not tool-only replay")
-         false
-         (Reasoning_dialect.requires_reasoning_replay_on_tool_call dialect));
+         (Reasoning_dialect.replay_policy_to_string dialect.replay_policy));
     (match streaming_contract with
      | Streaming_not_required -> ()
      | Delta_stream field ->
@@ -2448,6 +2394,8 @@ let test_model_catalog_rejects_unknown_policy_strings () =
     ; "reasoning_output_format", "split_thoughts"
     ; "reasoning_streaming_format", "delta:"
     ; "modality_priority", "image_only"
+    ; "json_schema_dialect", "yaml_schema"
+    ; "json_schema_dialect", ""
     ]
   in
   List.iter
@@ -2466,8 +2414,8 @@ model_id = "bad-%s"
             match Model_catalog.load_file path with
             | Error msg ->
               check_contains (field ^ " mentions field") msg field;
-              check_contains (field ^ " mentions value") msg value
-            | Ok _ -> Alcotest.failf "unknown model catalog %s should reject" field))
+              check_contains (field ^ " mentions value") msg (Printf.sprintf "%S" value)
+            | Ok _ -> Alcotest.failf "model catalog %s = %S should reject" field value))
     cases
 ;;
 

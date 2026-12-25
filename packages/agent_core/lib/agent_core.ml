@@ -76,7 +76,6 @@ module Tool = Agent_core_base.Tool
 module Mcp = Mcp
 module Telemetry_event = Llm_provider.Telemetry_event
 module Response_shape = Llm_provider.Response_shape
-module Canonical_tool = Llm_provider.Canonical_tool
 module Tool_set = Tool_set
 module Log = Log
 module Caller_scope = Caller_scope
@@ -99,15 +98,9 @@ module Agent_tool_pre_execution_gate = Agent_tool_pre_execution_gate
 module Agent_checkpoint = Agent_checkpoint
 module Terminal_tool_receipt = Terminal_tool_receipt
 module Agent = Agent
-module Agent_card = Agent_card
 module Tool_guidance_text = Tool_guidance_text
 module Otel_tracer = Otel_tracer
 module Otel_export = Otel_export
 module Trajectory = Trajectory
 module Async_agent = Async_agent
 module Tool_input_validation = Tool_input_validation
-
-(** Version info *)
-let version = Version.version
-
-let name = Version.name

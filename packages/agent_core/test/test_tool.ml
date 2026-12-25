@@ -320,79 +320,12 @@ let test_missing_descriptor_defaults_to_serial () =
     string
     "serial"
     (Tool_contract.show_execution_mode Tool_contract.Serial)
-    (Tool_contract.show_execution_mode (Tool.execution_mode tool ~input:`Null));
+    (Tool_contract.show_execution_mode (Tool.execution_mode tool));
   check
     string
     "continue"
     (Tool_contract.show_completion Tool_contract.Continue_after_success)
     (Tool_contract.show_completion (Tool.completion tool))
-;;
-
-let concurrent_when_read_path input =
-  match input with
-  | `Assoc fields ->
-    (match List.assoc_opt "mode" fields with
-     | Some (`String "read") -> true
-     | _ -> false)
-  | _ -> false
-;;
-
-let test_concurrent_when_admits_only_proven_read_only () =
-  let tool =
-    Tool.create
-      ~descriptor:(Tool.ordinary_descriptor_concurrent_when concurrent_when_read_path)
-      ~name:"scoped"
-      ~description:""
-      ~parameters:[]
-      (fun _ -> Ok { Types.content = "ok"; content_blocks = None; _meta = None })
-  in
-  let mode input = Tool_contract.show_execution_mode (Tool.execution_mode tool ~input) in
-  check
-    string
-    "proven read-only input is concurrent"
-    (Tool_contract.show_execution_mode Tool_contract.Concurrent)
-    (mode (`Assoc [ "mode", `String "read" ]));
-  check
-    string
-    "effectful input is serial"
-    (Tool_contract.show_execution_mode Tool_contract.Serial)
-    (mode (`Assoc [ "mode", `String "write" ]));
-  check
-    string
-    "input the predicate cannot classify is serial"
-    (Tool_contract.show_execution_mode Tool_contract.Serial)
-    (mode (`Assoc [ "unrelated", `String "x" ]));
-  check
-    string
-    "absent input is serial"
-    (Tool_contract.show_execution_mode Tool_contract.Serial)
-    (mode `Null);
-  check
-    bool
-    "the predicate that admits concurrency also certifies the read"
-    true
-    (Tool.call_effect tool (`Assoc [ "mode", `String "read" ]) = Tool.Read_only);
-  check
-    bool
-    "an input it does not prove read-only may have effects"
-    true
-    (Tool.call_effect tool (`Assoc [ "mode", `String "write" ]) = Tool.Effect_possible)
-;;
-
-let test_concurrent_when_reports_its_shape_not_a_mode () =
-  let descriptor =
-    Some (Tool.ordinary_descriptor_concurrent_when concurrent_when_read_path)
-  in
-  match Tool.descriptor_to_yojson descriptor with
-  | `Assoc fields ->
-    check
-      string
-      "declared shape, not a resolved mode"
-      "concurrent_when_read_only"
-      (match List.assoc_opt "execution_mode" fields with
-       | Some (`String value) -> value
-       | _ -> "<missing>")
-  | _ -> fail "descriptor_to_yojson: expected an object"
 ;;
 
 let test_terminal_descriptor_is_serial_and_terminal () =
@@ -408,7 +341,7 @@ let test_terminal_descriptor_is_serial_and_terminal () =
     string
     "terminal is serial"
     (Tool_contract.show_execution_mode Tool_contract.Serial)
-    (Tool_contract.show_execution_mode (Tool.execution_mode tool ~input:`Null));
+    (Tool_contract.show_execution_mode (Tool.execution_mode tool));
   check
     string
     "terminal completion"
@@ -639,14 +572,6 @@ let () =
       , [ test_case "execution_mode" `Quick test_execution_mode_yojson_roundtrip
         ; test_case "descriptor None" `Quick test_descriptor_to_yojson_none
         ; test_case
-            "concurrent_when admits only proven read-only input"
-            `Quick
-            test_concurrent_when_admits_only_proven_read_only
-        ; test_case
-            "concurrent_when reports its declared shape"
-            `Quick
-            test_concurrent_when_reports_its_shape_not_a_mode
-        ; test_case
             "missing descriptor is serial"
             `Quick
             test_missing_descriptor_defaults_to_serial
@@ -684,100 +609,6 @@ let () =
             "equal schemas share one wire form"
             `Quick
             test_equal_schemas_share_one_wire_form
-        ] )
-    ; ( "with_defaults"
-      , [ test_case "injects missing args" `Quick (fun () ->
-            let tool =
-              Tool.create
-                ~name:"greet"
-                ~description:"Greet"
-                ~parameters:
-                  [ { Types.name = "name"
-                    ; description = "Name"
-                    ; param_type = Types.String
-                    ; required = true
-                    }
-                  ]
-                (fun input ->
-                   let open Yojson.Safe.Util in
-                   Ok
-                     { Types.content = input |> member "name" |> to_string; content_blocks = None; _meta = None })
-            in
-            let wrapped = Tool.with_defaults [ "name", `String "default_user" ] tool in
-            match Tool.execute wrapped (`Assoc []) with
-            | Ok { content; _ } ->
-              check string "default injected" "default_user" content
-            | Error _ -> fail "expected Ok")
-        ; test_case "preserves explicit args" `Quick (fun () ->
-            let tool =
-              Tool.create ~name:"greet" ~description:"Greet" ~parameters:[] (fun input ->
-                let open Yojson.Safe.Util in
-                Ok { Types.content = input |> member "name" |> to_string; content_blocks = None; _meta = None })
-            in
-            let wrapped = Tool.with_defaults [ "name", `String "default_user" ] tool in
-            match Tool.execute wrapped (`Assoc [ "name", `String "alice" ]) with
-            | Ok { content; _ } ->
-              check string "explicit preserved" "alice" content
-            | Error _ -> fail "expected Ok")
-        ; test_case "works with context handler" `Quick (fun () ->
-            let tool =
-              Tool.of_schema
-                (Types.tool_schema_of_params
-                   ~name:"ctx_greet"
-                   ~description:"Greet with context"
-                   ~parameters:[]
-                   ())
-                (Tool.requiring_context (fun _ctx input ->
-                   let open Yojson.Safe.Util in
-                   Ok
-                     { Types.content = input |> member "agent" |> to_string
-                     ; content_blocks = None; _meta = None
-                     }))
-            in
-            let wrapped = Tool.with_defaults [ "agent", `String "worker-1" ] tool in
-            let ctx = Context.create_sync () in
-            match Tool.execute ~context:ctx wrapped (`Assoc []) with
-            | Ok { content; _ } ->
-              check string "default in ctx handler" "worker-1" content
-            | Error _ -> fail "expected Ok")
-        ; test_case "works with execution environment handler" `Quick (fun () ->
-            let tool =
-              Tool.of_schema
-                (Types.tool_schema_of_params
-                   ~name:"execution_env_greet"
-                   ~description:"Greet from execution environment"
-                   ~parameters:[]
-                   ())
-                (fun execution_env input ->
-                   let open Yojson.Safe.Util in
-                   match Tool.Execution_env.invocation execution_env with
-                   | Some invocation ->
-                     Ok
-                       { Types.content =
-                           Tool_contract.Invocation.tool_use_id invocation
-                           ^ ":"
-                           ^ (input |> member "name" |> to_string)
-                       ; content_blocks = None; _meta = None
-                       }
-                   | None -> missing_invocation_error ())
-            in
-            let wrapped = Tool.with_defaults [ "name", `String "default" ] tool in
-            let invocation =
-              Tool_contract.Invocation.create
-                ~tool_use_id:"call-1"
-                ~turn:3
-                ~schedule:
-                  { planned_index = 1
-                  ; batch_index = 0
-                  ; batch_size = 1
-                  ; execution_mode = Tool_contract.Serial
-                  }
-                ~completion:Tool_contract.Continue_after_success
-            in
-            match Tool.execute ~invocation wrapped (`Assoc []) with
-            | Ok { content; _ } ->
-              check string "invocation and default preserved" "call-1:default" content
-            | Error _ -> fail "expected Ok")
         ] )
     ]
 ;;

@@ -580,8 +580,26 @@ let test_shared_model_provider_outcomes ~stream () =
   @@ fun env ->
   Eio.Switch.run
   @@ fun sw ->
-  let agg = Metrics.Aggregating.create () in
-  let metrics = Metrics.Aggregating.to_hooks agg in
+  let started = ref [] and errors = ref [] and latencies = ref [] and tokens = ref [] in
+  let metrics : Metrics.t =
+    { Metrics.noop with
+      on_request_start =
+        (fun ~provider ~model_id -> started := ((provider, model_id), 1) :: !started)
+    ; on_error =
+        (fun ~provider ~model_id ~message:_ ~reason:_ ->
+          errors := ((provider, model_id), 1) :: !errors)
+    ; on_request_end =
+        (fun ~provider ~model_id ~latency_ms ->
+          Option.iter
+            (fun ms -> latencies := ((provider, model_id), ms) :: !latencies)
+            latency_ms)
+    ; on_token_usage =
+        (fun (usage : Metrics.token_usage) ->
+          Option.iter
+            (fun n -> tokens := ((usage.provider, usage.model_id), n) :: !tokens)
+            usage.output_tokens)
+    }
+  in
   let model_id = "shared" in
   let complete kind response =
     let config = make_config ~kind ~model_id () in
@@ -603,16 +621,24 @@ let test_shared_model_provider_outcomes ~stream () =
   let failed = complete Provider_config.Anthropic
       (Error (Http_error.HttpError
         { code = 429; body = Http_error.Received "busy"; retry_after_header = None })) in
-  let rows = Metrics.Aggregating.snapshot agg in
-  check int "one entry per provider" 2 (List.length rows);
-  let verify provider errors latency tokens =
-    let row = List.find (fun (s : Metrics.provider_snapshot) ->
-      String.equal s.provider provider && String.equal s.model_id model_id) rows in
-    check int "one attempt" 1 row.request_total;
-    check int "errors" errors row.error_total;
-    if not stream then check int "successful latency" latency row.latency_ms_sum;
-    if errors > 0 then check int "no success sample" 0 row.latency_ms_count;
-    check int "tokens" tokens row.output_tokens_total
+  check int "one start per provider" 2 (List.length !started);
+  let verify provider expected_errors latency expected_tokens =
+    let readings rows =
+      List.filter_map
+        (fun ((reported_provider, reported_model), value) ->
+           if String.equal reported_provider provider
+              && String.equal reported_model model_id
+           then Some value
+           else None)
+        rows
+    in
+    let total rows = List.fold_left ( + ) 0 (readings rows) in
+    check int "one attempt" 1 (total !started);
+    check int "errors" expected_errors (total !errors);
+    if not stream then check int "successful latency" latency (total !latencies);
+    if expected_errors > 0
+    then check (list int) "no success sample" [] (readings !latencies);
+    check int "tokens" expected_tokens (total !tokens)
   in
   verify good 0 7 7;
   verify failed 1 0 0

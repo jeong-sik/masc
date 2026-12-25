@@ -707,7 +707,7 @@ let test_judged_boundary_rides_the_context () =
   let module Judged = Masc.Keeper_repetition_judged in
   let module Context = Agent_core.Context in
   let held context =
-    Context.get_scoped context Context.Session Judged.context_key
+    Context.get_session context Judged.context_key
   in
   let record context history_pairs =
     Judged.record context { history_generation = Judged.Initial; history_pairs; ledger_frontier = Keeper_tool_call_index.empty_frontier } in
@@ -747,7 +747,7 @@ let test_judged_boundary_rides_the_context () =
   check bool "the run's context is raised to it" true
     (Option.equal ( = ) (held source) (held target));
   let malformed = Context.create_sync () in
-  Context.set_scoped malformed Context.Session Judged.context_key
+  Context.set_session malformed Judged.context_key
     (`Assoc [ ("history_pairs", `String "five") ]);
   match restore ~source:malformed ~target:(Context.create_sync ()) with
   | Error (Judged.Invalid_record _) -> ()

@@ -11,17 +11,12 @@ type t = private string
 
 (** Opaque, stable SHA-256 identity for a resolved secret.  The digest is
     intentionally not serializable or convertible to a string: callers may
-    compare/hash identities and render only the short observation fingerprint.
+    compare identities and render only the short observation fingerprint.
     This keeps raw credentials and full credential digests out of logs while
     allowing binding identity to distinguish credential pools structurally. *)
 type identity
 
 val of_string : string -> t
-
-(** [of_env ?getenv var] reads [var] through the canonical environment
-    boundary and wraps a non-empty value as a secret. [?getenv] is useful for
-    tests/callers that need to resolve values without reading process env. *)
-val of_env : ?getenv:(string -> string option) -> string -> t option
 
 val empty : t
 val is_empty : t -> bool
@@ -38,8 +33,6 @@ val length : t -> int
 val identity : t -> identity option
 
 val equal_identity : identity -> identity -> bool
-val hash_identity : identity -> int
-(** Hash-table bucket selection. Resolve collisions with {!equal_identity}. *)
 
 val scope_response_cache_digest : identity -> Agent_core_sha256.t -> Agent_core_sha256.t
 (** Bind the complete credential identity to a request digest. Only the

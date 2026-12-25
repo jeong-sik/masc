@@ -8,16 +8,6 @@
 open Agent_core
 open Alcotest
 
-let card_interfaces =
-  Agent_card.create_supported_interface
-    ~url:"https://test-agent.example/a2a"
-    ~protocol_binding:"JSONRPC"
-    ~protocol_version:"1.0"
-    ()
-  |> Result.get_ok
-  |> fun interface -> Agent_card.supported_interfaces interface []
-;;
-
 (* ── Mock server helpers ──────────────────────────────────────── *)
 
 let escape_json_string s =
@@ -525,122 +515,6 @@ let test_agent_clone_run () =
 
 (* ── 16. Structured output via provider-native JSON schema ────── *)
 
-let test_structured_extract () =
-  Eio_main.run
-  @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let body = openai_text_response {|{"name":"test","age":25}|} in
-    let url = start_multi ~sw ~net:env#net ~port:21016 [ body ] in
-    let provider_id = "full-pipeline-structured-mock" in
-    let previous_provider_catalog = Llm_provider.Catalog_snapshot.current () in
-    Eio.Switch.on_release sw (fun () ->
-      Llm_provider.Catalog_snapshot.publish previous_provider_catalog);
-    let provider_capabilities =
-      { Llm_provider.Capabilities.default_capabilities with
-        supports_response_format_json = true
-      ; supports_structured_output = true
-      }
-    in
-    let provider_entry : Llm_provider.Provider_catalog.entry =
-      { id = provider_id
-      ; aliases = []
-      ; kind = Llm_provider.Provider_config.OpenAI_compat
-      ; base_url = url
-      ; request_path = "/v1/chat/completions"
-      ; auth = Llm_provider.Provider_catalog.No_auth
-      ; default_model = Some "test-model"
-      ; discovery_timeout_s = None
-      ; max_context = None
-      ; capabilities = Some provider_capabilities
-      ; credential_scope = None
-      }
-    in
-    let provider_catalog =
-      match Llm_provider.Provider_catalog.of_entries [ provider_entry ] with
-      | Ok catalog -> catalog
-      | Error msg -> fail msg
-    in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())) ~providers:(Some (provider_catalog))));
-    let schema : (string * int) Structured.schema =
-      { params =
-          [ { name = "name"
-            ; param_type = Types.String
-            ; description = "name"
-            ; required = true
-            }
-          ; { name = "age"
-            ; param_type = Types.Integer
-            ; description = "age"
-            ; required = true
-            }
-          ]
-      ; parse =
-          (fun json ->
-            let open Yojson.Safe.Util in
-            Ok (json |> member "name" |> to_string, json |> member "age" |> to_int))
-      }
-    in
-    let config =
-      { (Types.default_config ~model:"test-model") with name = "struct-agent" }
-    in
-    let provider_config =
-      Llm_provider.Provider_config.make
-        ~kind:Llm_provider.Provider_config.OpenAI_compat
-        ~provider_id
-        ~model_id:"test-model"
-        ~base_url:url
-        ~api_key:""
-        ~headers:[ "Content-Type", "application/json" ]
-        ~request_path:"/v1/chat/completions"
-        ~model_capabilities_override:provider_capabilities
-        ()
-    in
-    match
-      Structured.extract ~sw ~net:env#net ~provider_config ~config ~schema "extract"
-    with
-    | Ok (name, age) ->
-      check string "name" "test" name;
-      check int "age" 25 age;
-      Eio.Switch.fail sw Exit
-    | Error e -> fail (Error.to_string e)
-  with
-  | Exit -> ()
-;;
-
-(* ── 17. Structured schema_to_json_schema ───────────────────────── *)
-
-let test_schema_to_json () =
-  let schema : unit Structured.schema =
-    { params =
-        [ { name = "x"; param_type = Types.Integer; description = "num"; required = true }
-        ; { name = "y"; param_type = Types.String; description = "str"; required = false }
-        ]
-    ; parse = (fun _ -> Ok ())
-    }
-  in
-  let json = Structured.schema_to_json_schema schema in
-  let open Yojson.Safe.Util in
-  check string "schema type" "object" (json |> member "type" |> to_string);
-  check
-    string
-    "x type"
-    "integer"
-    (json |> member "properties" |> member "x" |> member "type" |> to_string)
-;;
-
-let test_agent_card () =
-  Eio_main.run
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun _sw ->
-  let url = "http://127.0.0.1:21019" in
-  let agent = make_agent ~net:env#net url in
-  let card = Agent.card ~supported_interfaces:card_interfaces agent in
-  check string "card name" "cov-agent" card.name
-;;
-
 (* ── 20. Context-aware tool ───────────────────────────────────── *)
 
 let test_context_tool () =
@@ -688,7 +562,6 @@ let () =
       , [ test_case "text completion" `Quick test_basic_text
         ; test_case "openai compat" `Quick test_openai_compat
         ; test_case "agent clone" `Quick test_agent_clone_run
-        ; test_case "agent card" `Quick test_agent_card
         ] )
     ; ( "tools"
       , [ test_case "tool call loop" `Quick test_tool_call_loop
@@ -698,10 +571,6 @@ let () =
         ; test_case "pre_tool block" `Quick test_pre_tool_block
         ] )
     ; "streaming", [ test_case "sse streaming" `Quick test_streaming_sse ]
-    ; ( "structured"
-      , [ test_case "extract" `Quick test_structured_extract
-        ; test_case "schema json" `Quick test_schema_to_json
-        ] )
     ; ( "errors"
       , [ test_case "http 500" `Quick test_http_500
         ; test_case "http 429" `Quick test_http_429

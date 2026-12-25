@@ -15,16 +15,6 @@ let openai_config =
     ()
 ;;
 
-let card_interfaces =
-  Agent_card.create_supported_interface
-    ~url:"https://coverage-agent.example/a2a"
-    ~protocol_binding:"JSONRPC"
-    ~protocol_version:"1.0"
-    ()
-  |> Result.get_ok
-  |> fun interface -> Agent_card.supported_interfaces interface []
-;;
-
 let echo_tool =
   Tool.create
     ~name:"echo"
@@ -126,7 +116,7 @@ let test_agent_type_checkpoint_stage_labels () =
     (Internal_agent.checkpoint_stage_to_string After_rejected_response_dropped)
 ;;
 
-let test_agent_type_accessors_card_and_state_mutators () =
+let test_agent_type_accessors_and_state_mutators () =
   let config =
     { (Types.default_config ~model:"test-model") with
       name = "coverage-agent"
@@ -135,8 +125,7 @@ let test_agent_type_accessors_card_and_state_mutators () =
   in
   let options =
     { Internal_agent.default_options with
-      description = Some "Coverage agent"
-    ; provider_config = Some openai_config
+      provider_config = Some openai_config
     }
   in
   Eio_main.run
@@ -150,19 +139,11 @@ let test_agent_type_accessors_card_and_state_mutators () =
   check_bool
     "context initially empty"
     true
-    (Context.keys (Internal_agent.context agent) = []);
-  check_opt_string
-    "description"
-    (Some "Coverage agent")
-    (Internal_agent.description agent);
+    (List.map fst (Context.snapshot (Internal_agent.context agent)) = []);
   check_bool
     "provider config option"
     true
     (Option.is_some (Internal_agent.options agent).provider_config);
-  let card = Internal_agent.card ~supported_interfaces:card_interfaces agent in
-  check_string "card name" "coverage-agent" card.name;
-  check_opt_string "card description" (Some "Coverage agent") card.description;
-  check_int "card tools" 1 (List.length card.tools);
   Internal_agent.set_state agent { (Internal_agent.state agent) with turn_count = 2 };
   check_int "set_state" 2 (Internal_agent.state agent).turn_count;
   Internal_agent.update_state agent (fun state ->
@@ -189,13 +170,13 @@ let test_agent_type_lifecycle_rejects_invalid_transition () =
   Internal_agent.set_lifecycle agent ~ready_at:2.0 Ready;
   Internal_agent.set_lifecycle agent ~current_run_id:"run-1" ~started_at:3.0 Running;
   Internal_agent.set_lifecycle agent ~finished_at:4.0 Completed;
-  (match Internal_agent.lifecycle agent with
+  (match Internal_agent.lifecycle_snapshot agent with
    | Some snapshot ->
      check_bool "completed" true (snapshot.status = Completed);
      check_opt_string "run id" (Some "run-1") snapshot.current_run_id
    | None -> Alcotest.fail "expected lifecycle snapshot");
   Internal_agent.set_lifecycle agent Running;
-  match Internal_agent.lifecycle agent with
+  match Internal_agent.lifecycle_snapshot agent with
   | Some snapshot ->
     check_bool "invalid transition rejected" true (snapshot.status = Completed)
   | None -> Alcotest.fail "expected lifecycle snapshot"
@@ -222,7 +203,7 @@ let test_agent_type_clone_variants () =
   let fresh = Internal_agent.clone agent in
   check_int "fresh state copied" 7 (Internal_agent.state fresh).turn_count;
   check_int "fresh messages copied" 1 (List.length (Internal_agent.state fresh).messages);
-  check_bool "fresh context empty" true (Context.keys (Internal_agent.context fresh) = []);
+  check_bool "fresh context empty" true (List.map fst (Context.snapshot (Internal_agent.context fresh)) = []);
   check_bool "tools shared" true (Tool_set.mem "echo" (Internal_agent.tools fresh));
   let copied = Internal_agent.clone ~copy_context:true agent in
   check_bool
@@ -281,9 +262,9 @@ let () =
             `Quick
             test_agent_type_checkpoint_stage_labels
         ; Alcotest.test_case
-            "agent accessors card and state mutators"
+            "agent accessors and state mutators"
             `Quick
-            test_agent_type_accessors_card_and_state_mutators
+            test_agent_type_accessors_and_state_mutators
         ; Alcotest.test_case
             "agent lifecycle status show"
             `Quick

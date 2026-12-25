@@ -91,25 +91,25 @@ let test_copy_resume_isolation () =
   check bool "k1 no k2_only" false (ctx_has_key ctx_k1 "k2_only");
   check bool "k2 no k1_only" false (ctx_has_key ctx_k2 "k1_only")
 
-(* ── Test: Scoped Key Collision ──────────────────── *)
+(* ── Test: Session Key Collision ──────────────────── *)
 
-let test_scoped_key_collision () =
+let test_session_key_collision () =
   (* Both keepers use the same key name but in different contexts *)
   let ctx_a = create_ctx () in
   let ctx_b = create_ctx () in
-  Ctx.set_scoped ctx_a Ctx.Session "trace_id" (`String "trace-AAA");
-  Ctx.set_scoped ctx_b Ctx.Session "trace_id" (`String "trace-BBB");
-  Ctx.set_scoped ctx_a Ctx.User "name" (`String "Alice");
-  Ctx.set_scoped ctx_b Ctx.User "name" (`String "Bob");
+  Ctx.set_session ctx_a "trace_id" (`String "trace-AAA");
+  Ctx.set_session ctx_b "trace_id" (`String "trace-BBB");
+  Ctx.set_session ctx_a "name" (`String "Alice");
+  Ctx.set_session ctx_b "name" (`String "Bob");
   (* Same key name, different contexts *)
   check bool "a session" true
-    (Ctx.get_scoped ctx_a Ctx.Session "trace_id" = Some (`String "trace-AAA"));
+    (Ctx.get_session ctx_a "trace_id" = Some (`String "trace-AAA"));
   check bool "b session" true
-    (Ctx.get_scoped ctx_b Ctx.Session "trace_id" = Some (`String "trace-BBB"));
+    (Ctx.get_session ctx_b "trace_id" = Some (`String "trace-BBB"));
   check bool "a user" true
-    (Ctx.get_scoped ctx_a Ctx.User "name" = Some (`String "Alice"));
+    (Ctx.get_session ctx_a "name" = Some (`String "Alice"));
   check bool "b user" true
-    (Ctx.get_scoped ctx_b Ctx.User "name" = Some (`String "Bob"))
+    (Ctx.get_session ctx_b "name" = Some (`String "Bob"))
 
 (* ── Runner ──────────────────────────────────────── *)
 
@@ -117,7 +117,7 @@ let () =
   run "Keeper Context Isolation" [
     "basic", [
       test_case "separate contexts" `Quick test_basic_isolation;
-      test_case "scoped key collision" `Quick test_scoped_key_collision;
+      test_case "session key collision" `Quick test_session_key_collision;
     ];
     "checkpoint", [
       test_case "roundtrip isolation" `Quick test_checkpoint_roundtrip_isolation;

@@ -258,40 +258,6 @@ let test_digest_mismatch () =
     (store.H.get forged)
 ;;
 
-let test_media_bytes () =
-  let image = P.Image { media_type = "image/png"; source = stored_of png_bytes } in
-  let url = "https://example.test/a.png" in
-  Alcotest.(check int)
-    "stored counts raw bytes"
-    (String.length png_bytes)
-    (H.media_bytes image);
-  Alcotest.(check int)
-    "url counts its length"
-    (String.length url)
-    (H.media_bytes (P.Image { media_type = "image/png"; source = H.Url url }));
-  Alcotest.(check int)
-    "file id counts its length"
-    (String.length "file-123")
-    (H.media_source_bytes (H.File_id "file-123"));
-  Alcotest.(check int) "text has none" 0 (H.media_bytes (P.Text "hello"));
-  Alcotest.(check int)
-    "nested media is summed"
-    (String.length png_bytes + String.length url)
-    (H.media_bytes
-       (P.ToolResult
-          { tool_use_id = "call_1"
-          ; content = ""
-          ; outcome = P.Tool_succeeded
-          ; json = None
-          ; content_blocks =
-              Some
-                [ image
-                ; P.Text "between"
-                ; P.Document { media_type = "application/pdf"; source = H.Url url }
-                ]
-          }))
-;;
-
 (* ------------------------------------------------------------------ *)
 (* JSON                                                               *)
 (* ------------------------------------------------------------------ *)
@@ -611,7 +577,6 @@ let () =
         ; Alcotest.test_case "put failure" `Quick test_put_failure_propagates
         ; Alcotest.test_case "missing bytes" `Quick test_missing_bytes
         ; Alcotest.test_case "digest mismatch" `Quick test_digest_mismatch
-        ; Alcotest.test_case "media bytes" `Quick test_media_bytes
         ] )
     ; ( "json"
       , [ Alcotest.test_case "block round trip" `Quick test_json_round_trip

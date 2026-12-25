@@ -1436,8 +1436,8 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
       let module Response=Keeper_input_wait_response in
       let context=Agent_core.Context.copy checkpoint.context in
       let messages=checkpoint.messages @ [Agent_core.Types.assistant_msg "validated later source history"] in
-      (match Agent_core.Context.get_scoped context Session "message_count" with None -> ()
-       | Some _ -> Agent_core.Context.set_scoped context Session "message_count" (`Int (List.length messages)));
+      (match Agent_core.Context.get_session context "message_count" with None -> ()
+       | Some _ -> Agent_core.Context.set_session context "message_count" (`Int (List.length messages)));
       (* This is a canonical history extension with global input still W, not
          an independent Producer G lineage integration fixture. *)
       ignore

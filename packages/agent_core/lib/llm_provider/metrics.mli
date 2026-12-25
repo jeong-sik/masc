@@ -74,7 +74,6 @@ type t =
   ; on_token_usage : token_usage -> unit
     (** One notification when at least one token count is known. Omitted
         and invalid wire counters are [None]. Measured zero is [Some 0].
-        Aggregation forwards the observation before validating its totals.
         @since 0.185.0 *)
   ; on_tool_calls : provider:string -> model_id:string -> count:int -> unit
     (** Fired when a provider response contains one or more AGENT_CORE [ToolUse]
@@ -141,60 +140,3 @@ val set_global : t -> unit
 (** Read the current process-wide metrics sink.  Returns {!noop}
     unless {!set_global} has been called. *)
 val get_global : unit -> t
-
-(* ── Per-provider aggregating backend ───────────── *)
-
-(** Immutable snapshot of accumulated counters for a single provider/model
-    pair.
-    [latency_ms_sum] and [latency_ms_count] include measured latency samples
-    only. Non-finite and negative intervals do not enter the totals.
-    A measured zero contributes one sample. Sums and counts saturate at
-    their largest finite representation.
-
-    @since 0.188.0 *)
-type provider_snapshot =
-  { provider : string
-  ; model_id : string
-  ; request_total : int
-  ; error_total : int
-  ; retry_total : int
-  ; input_tokens_total : int
-  ; output_tokens_total : int
-  ; tool_call_total : int
-  ; latency_ms_sum : int
-  ; latency_ms_count : int
-  ; ttfrc_ms_sum : float
-  ; ttfrc_ms_count : int
-  ; inter_chunk_ms_sum : float
-  ; inter_chunk_ms_count : int
-  }
-
-(** Alias for the hooks record {!t}, exposed so the {!Aggregating}
-    submodule can reference it without name collision with its own [t]. *)
-type hooks = t
-
-(** Thread-safe aggregating metrics backend.
-
-    Accumulates per-provider counters in a hash table guarded by a Stdlib
-    mutex. The guarded sections are pure counter updates, so this stays safe
-    for Eio callback paths and for callers outside Eio. Wrap an existing
-    [Metrics.t] via {!Aggregating.create} to layer counting on top of any other
-    metrics sink.
-    Call {!Aggregating.snapshot} to read all counters as an immutable list.
-
-    @since 0.188.0 *)
-module Aggregating : sig
-  type t
-
-  (** Create a new aggregator. [~inner] is the underlying metrics sink
-      that receives callbacks before the aggregator increments its own
-      counters. Defaults to {!noop}. *)
-  val create : ?inner:hooks -> unit -> t
-
-  (** Delegate each callback to the inner sink before updating counters.
-      The inner sink runs outside the aggregation lock. *)
-  val to_hooks : t -> hooks
-
-  (** Read all accumulated counters as an immutable snapshot list. *)
-  val snapshot : t -> provider_snapshot list
-end

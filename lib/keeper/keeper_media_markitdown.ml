@@ -28,7 +28,7 @@ let validate_input_schema schema =
       "convert_to_markdown must require only one string uri in an object")
 
 let validate_catalog tools =
-  match List.filter (fun (tool : Agent_core_protocol.Mcp_schema.Sdk_types.tool) ->
+  match List.filter (fun (tool : Agent_core_protocol.Mcp.Sdk_types.tool) ->
       String.equal tool.name tool_name) tools with
   | [] -> Error Tool_missing
   | [tool] -> validate_input_schema tool.input_schema

@@ -271,8 +271,7 @@ let test_streaming_invalid_ms_distinguishes_not_finite_from_negative () =
     Metrics.metric_llm_provider_streaming_first_chunk_invalid
     ~labels:first_negative ~before:before_negative ~delta:1.0
 
-let test_aggregate_preserves_invalid_interval_signal () =
-  let module Aggregate = Llm_provider.Metrics.Aggregating in
+let test_sink_reports_an_invalid_interval_and_measures_the_rest () =
   let provider = "stream" and model_id = "clock-jump" in
   let labels = [ "provider", provider; "model", model_id ] in
   let invalid = Metrics.metric_llm_provider_streaming_inter_chunk_invalid in
@@ -281,15 +280,12 @@ let test_aggregate_preserves_invalid_interval_signal () =
   let bad = metric invalid ~labels:negative in
   let count = metric (duration ^ "_count") ~labels in
   let before = metric duration ~labels in
-  let agg = Aggregate.create ~inner:(Bridge.make_sink ()) () in
-  let sink = Aggregate.to_hooks agg in
+  let sink = Bridge.make_sink () in
   sink.on_streaming_chunk ~provider ~model_id ~chunk_index:1 ~inter_chunk_ms:(-1000.);
   sink.on_streaming_chunk ~provider ~model_id ~chunk_index:2 ~inter_chunk_ms:500.;
   check_metric_delta "one diagnostic" invalid ~labels:negative ~before:bad ~delta:1.;
   check_metric_delta "measured count" (duration ^ "_count") ~labels ~before:count ~delta:1.;
-  check_metric_delta "measured seconds" duration ~labels ~before ~delta:0.5;
-  let row = List.hd (Aggregate.snapshot agg) in
-  Alcotest.(check int) "valid local count" 1 row.inter_chunk_ms_count
+  check_metric_delta "measured seconds" duration ~labels ~before ~delta:0.5
 
 let test_request_latency_missing_provider_counter () =
   let model_id =
@@ -399,8 +395,15 @@ let test_completion_usage_provenance () =
       ~base_url:"http://localhost" ~request_path:"/v1/chat/completions" ()
   in
   let inner = Bridge.make_sink () in
-  let aggregate = Metrics.Aggregating.create ~inner () in
-  let metrics = Metrics.Aggregating.to_hooks aggregate in
+  let readings = ref [] in
+  let metrics =
+    { inner with
+      Metrics.on_token_usage =
+        (fun (usage : Metrics.token_usage) ->
+          readings := usage :: !readings;
+          inner.Metrics.on_token_usage usage)
+    }
+  in
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let check ~stream reported expected =
@@ -451,11 +454,12 @@ let test_completion_usage_provenance () =
   check ~stream:true Types.Provider_model_not_reported None;
   check ~stream:true (Types.Provider_reported_model "   ") None;
   check ~stream:true (Types.Provider_reported_model "second-release") (Some "second-release");
-  match Metrics.Aggregating.snapshot aggregate with
-  | [reading] ->
-      Alcotest.(check string) "one request model" requested reading.model_id;
-      Alcotest.(check int) "aggregate counts each response" 16 reading.output_tokens_total
-  | _ -> Alcotest.fail "response models split the request aggregate"
+  Alcotest.(check (list (pair string (option int))))
+    "every reading names the requested model"
+    (List.init 4 (fun _ -> requested, Some 4))
+    (List.map
+       (fun (usage : Metrics.token_usage) -> usage.model_id, usage.output_tokens)
+       !readings)
 ;;
 
 let test_usage_evidence () =
@@ -939,7 +943,7 @@ let () =
             `Quick
             test_streaming_invalid_ms_distinguishes_not_finite_from_negative;
           Alcotest.test_case "raw interval diagnostics" `Quick
-            test_aggregate_preserves_invalid_interval_signal;
+            test_sink_reports_an_invalid_interval_and_measures_the_rest;
           Alcotest.test_case
             "request latency missing provider increments typed clamp reason" `Quick
             test_request_latency_missing_provider_counter;

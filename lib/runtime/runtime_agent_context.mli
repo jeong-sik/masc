@@ -110,7 +110,6 @@ type config = {
   tool_approval : Agent_core.Hooks.tool_approval_callback option;
   event_bus : Agent_core.Event_bus.t option;
   session_id : string option;
-  description : string option;
   runtime_id : string option;
   input_runtime : Runtime_instance.t option;
       (** Selected immutable runtime whose model and execution constrain media

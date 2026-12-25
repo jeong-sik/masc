@@ -139,13 +139,6 @@ let prompt_cache_retention_to_string = function
   | Prompt_cache_24h -> "24h"
 ;;
 
-let prompt_cache_retention_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "in_memory" -> Some Prompt_cache_in_memory
-  | "24h" -> Some Prompt_cache_24h
-  | _ -> None
-;;
-
 type responses_truncation =
   | Truncation_auto
   | Truncation_disabled
@@ -428,8 +421,6 @@ let provider_kind_of_string = Provider_kind.of_string
 let all_provider_kinds = Provider_kind.all
 let pp_provider_kind = Provider_kind.pp
 let show_provider_kind = Provider_kind.show
-let provider_kind_to_yojson = Provider_kind.to_yojson
-let provider_kind_of_yojson = Provider_kind.of_yojson
 
 let capability_provider_label (config : t) =
   Option.value config.provider_id ~default:(Provider_kind.to_string config.kind)
@@ -725,7 +716,6 @@ type reasoning_effort = Reasoning_effort.t =
   | Max
   | Ultra
 let reasoning_effort_to_string = Reasoning_effort.to_string
-let reasoning_effort_of_string = Reasoning_effort.of_string
 
 type tool_choice_request_rejection =
   | Unsupported_named_tool_choice of
@@ -1092,14 +1082,6 @@ let validate_request_path (config : t) =
         "OpenAI Responses API request_path requires provider kind OpenAI_compat; other \
          provider kinds use their own wire formats.")
   else Ok ()
-;;
-
-let media_capabilities (config : t) : Capabilities.media_capabilities =
-  let caps, _source = resolve_request_capabilities config in
-  Capabilities.media_capabilities_of_capabilities
-    ~wire:config.kind
-    ~responses_api:(request_path_targets_responses_api config.request_path)
-    caps
 ;;
 
 (* Structured-output tier admission (agent-core boundary / masc#25550 audit finding P4).

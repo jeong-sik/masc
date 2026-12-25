@@ -100,8 +100,7 @@ let ensure_host_root path =
     require_directory created
 
 (* Monotonically increasing counter to disambiguate managed containers
-   created within the same millisecond by the same process, as the one-shot
-   counter in {!Keeper_sandbox_docker_container_name} does for turns. *)
+   created within the same millisecond by the same process. *)
 let managed_container_counter : int Atomic.t = Atomic.make 0
 
 let managed_container_name ~(meta : keeper_meta) ~(network_mode : network_mode) =

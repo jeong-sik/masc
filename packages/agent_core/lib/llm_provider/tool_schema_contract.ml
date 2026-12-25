@@ -9,7 +9,7 @@ type param_type =
   | Boolean
   | Array
   | Object
-[@@deriving yojson, show]
+[@@deriving show]
 
 let param_type_to_string = function
   | String -> "string"
@@ -26,12 +26,7 @@ type tool_param =
   ; param_type : param_type
   ; required : bool
   }
-[@@deriving yojson, show]
-
-(* Keep the generated decoder private behind an exact object-field boundary.
-   The generated record decoder is total, but it does not own this protocol's
-   duplicate/unknown-field contract. *)
-let tool_param_of_yojson_fields = tool_param_of_yojson
+[@@deriving show]
 
 let param_type_of_string = function
   | "string" -> Ok String
@@ -167,21 +162,6 @@ let json_optional_bool_field ~scope fields name =
 
 let tool_param_scope = "tool_param"
 
-let tool_param_of_yojson json =
-  match json with
-  | `Assoc fields ->
-    (match
-       exact_object_fields
-         ~scope:tool_param_scope
-         ~required:[ "name"; "description"; "param_type"; "required" ]
-         fields
-     with
-     | Error _ as error -> error
-     | Ok () -> tool_param_of_yojson_fields json)
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-    tool_param_of_yojson_fields json
-;;
-
 let tool_param_of_json (json : Yojson.Safe.t) : (tool_param, string) result =
   let open Result.Syntax in
   match json with
@@ -238,7 +218,7 @@ let params_to_input_schema (params : tool_param list) : Yojson.Safe.t =
    The derivation lives with schema construction rather than in the MCP bridge because
    {!tool_schema_of_input_schema} below is the only admissible way to store an
    authoritative schema, and it has to derive the parameter view itself for the
-   two to stay in agreement. [Mcp_schema] re-exports these. *)
+   two to stay in agreement. *)
 
 let json_schema_type_to_param_type_result value =
   match param_type_of_string value with
@@ -577,21 +557,6 @@ let validate_tool_argument_root_schema schema =
     Error "tool input schema must be a JSON object"
 ;;
 
-(* [Yojson.Safe.t] carries no derived converters, so the deriving attributes on
-   [tool_schema.input_schema] name these three explicitly. [@default None]
-   represents absence by omitting the field; a present field is decoded here
-   and must contain an admissible schema object. *)
-let input_schema_to_yojson : Yojson.Safe.t option -> Yojson.Safe.t = function
-  | None -> `Null
-  | Some schema -> schema
-;;
-
-let input_schema_of_yojson json =
-  match input_schema_of_json json with
-  | Ok schema -> Ok (Some schema)
-  | Error error -> Error (input_schema_error_to_string error)
-;;
-
 let pp_input_schema fmt = function
   | None -> Format.pp_print_string fmt "None"
   | Some schema -> Format.fprintf fmt "Some %s" (Yojson.Safe.to_string schema)
@@ -608,9 +573,6 @@ type tool_schema =
         field so providers apply their default. *)
   ; input_schema :
       (Yojson.Safe.t option
-      [@default None]
-      [@to_yojson input_schema_to_yojson]
-      [@of_yojson input_schema_of_yojson]
       [@printer pp_input_schema])
     (** Authoritative wire form emitted to providers verbatim when [Some]; when
         [None] the wire form is derived from [parameters] by
@@ -620,7 +582,7 @@ type tool_schema =
         [Some schema] always satisfies
         [parameters = json_schema_to_params_result schema]. *)
   }
-[@@deriving yojson, show]
+[@@deriving show]
 
 (* ── Authoritative constructors ───────────────────────────────────
    [tool_schema] is [private] in the signature, so these two functions are the
@@ -666,47 +628,6 @@ let tool_schema_of_input_schema_with_parameters
   | Ok schema when schema.parameters = parameters -> Ok schema
   | Ok _ ->
     Error "tool_schema.parameters must equal the projection of tool_schema.input_schema"
-;;
-
-(* The derived decoder fills [parameters] and [input_schema] from independent
-   JSON fields, which is exactly the divergence the constructors prevent. Route
-   its output back through them and reject a pair the constructors could not
-   have produced. *)
-let tool_schema_of_yojson_fields = tool_schema_of_yojson
-
-let tool_schema_of_yojson json =
-  let decode () =
-    match tool_schema_of_yojson_fields json with
-    | Error _ as error -> error
-    | Ok { name; description; parameters; strict; input_schema } ->
-      (match input_schema with
-       | None -> Ok (tool_schema_of_params ?strict ~name ~description ~parameters ())
-       | Some input_schema ->
-         tool_schema_of_input_schema_with_parameters
-           ?strict
-           ~name
-           ~description
-           ~parameters
-           ~input_schema
-           ())
-  in
-  match json with
-  | `Assoc fields ->
-    (match
-       exact_object_fields
-         ~scope:"tool_schema"
-         ~required:[ "name"; "description"; "parameters"; "strict" ]
-           (* Optional, not required: a payload written by a released version
-              carries no "input_schema" key at all, and [@default None] makes
-              this encoder omit it too. Requiring it would reject both. [strict]
-              stays required because every released encoder emits it, as
-              "strict": null when unset. *)
-         ~optional:[ "input_schema" ]
-         fields
-     with
-     | Error _ as error -> error
-     | Ok () -> decode ())
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> decode ()
 ;;
 
 let tool_schema_to_json (s : tool_schema) : Yojson.Safe.t =

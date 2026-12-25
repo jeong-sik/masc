@@ -67,7 +67,6 @@ type prompt_cache_retention =
   | Prompt_cache_24h
 
 val prompt_cache_retention_to_string : prompt_cache_retention -> string
-val prompt_cache_retention_of_string : string -> prompt_cache_retention option
 
 (** OpenAI Responses API [truncation] policy controlling server-side context
     overflow handling.
@@ -422,11 +421,6 @@ val provider_kind_of_string : string -> provider_kind option
 
 val pp_provider_kind : Format.formatter -> provider_kind -> unit
 val show_provider_kind : provider_kind -> string
-val provider_kind_to_yojson : provider_kind -> Yojson.Safe.t
-
-val provider_kind_of_yojson
-  :  Yojson.Safe.t
-  -> provider_kind Ppx_deriving_yojson_runtime.error_or
 
 (** OpenAI-compatible reasoning effort levels accepted on the wire.
     [reasoning_effort_to_string] is the only string serialization surface for
@@ -442,7 +436,6 @@ type reasoning_effort = Reasoning_effort.t =
   | Ultra
 
 val reasoning_effort_to_string : reasoning_effort -> string
-val reasoning_effort_of_string : string -> reasoning_effort option
 
 (** Capability catalog provider identity for [config]. Uses the explicitly
     carried [provider_id], otherwise the typed wire kind. Endpoint URLs and
@@ -520,10 +513,6 @@ val pricing_source : t -> Pricing.source
 type capability_source = Model_capability | Provider_default_capability
 
 val resolve_request_capabilities : t -> Capabilities.capabilities * capability_source
-
-(** Derive the closed bidirectional {!Capabilities.media_capabilities} view
-    directly from {!resolve_request_capabilities} and [config]'s wire/path. *)
-val media_capabilities : t -> Capabilities.media_capabilities
 (** One capability resolution for request admission, observation and runtime
     projection. Explicit declarations and frozen model policies answer first.
     Missing model facts use the typed wire's existing request defaults. An
@@ -533,7 +522,6 @@ val media_capabilities : t -> Capabilities.media_capabilities
     conservative. Other undeclared native models retain their wire defaults
     and conservative tool-choice flags. A frozen absence never reopens catalog
     or registry state. *)
-
 
 val with_request_policy : Capabilities.request_policy -> t -> t
 (** Attach an already selected policy, preserving existing provider identity

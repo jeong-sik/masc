@@ -435,7 +435,7 @@ let test_install_refuses_stale_nonhistory () =
       (Keeper_checkpoint_ref.equal (Store.exact_snapshot_reference retained)
          (Store.exact_snapshot_reference after))) candidates;
   let context=Core.Context.copy checkpoint.context in
-  Core.Context.set_scoped context Session "message_count" (`Int (List.length checkpoint.messages));
+  Core.Context.set_session context "message_count" (`Int (List.length checkpoint.messages));
   let canonical={checkpoint with Core.Checkpoint.context} in
   let path=Store.agent_core_checkpoint_path ~session_dir ~session_id:checkpoint.session_id in
   ignore (Masc_test_deps.write_checkpoint_head ~session_dir ~path canonical : string);
@@ -462,7 +462,7 @@ let test_install_refuses_stale_nonhistory () =
   check bool "physical Answer consumes original pending" true (consumed.pending_input=None);
   check int "physical Answer adds only canonical response" 2 (List.length consumed.messages);
   check bool "consumed derived count agrees with new history" true
-    (Core.Context.get_scoped consumed.context Session "message_count"=Some (`Int 2));
+    (Core.Context.get_session consumed.context "message_count"=Some (`Int 2));
   check bool "physical Answer keeps original working context and tools" true
     (consumed.working_context=checkpoint.working_context && consumed.tools=checkpoint.tools);
   let fresh=Response.authorize ~session_root:root ~operation_id ~waiting ~destination:Keeper_semantic_execution.Canonical_input ~recorded:(Some intent) in

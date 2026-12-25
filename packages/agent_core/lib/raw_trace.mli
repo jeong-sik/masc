@@ -127,7 +127,6 @@ type record =
 type t
 type active_run
 
-val safe_name : string -> string
 val record_type_to_string : record_type -> string
 val record_type_of_string : string -> (record_type, Error.t) result
 val record_of_json : Yojson.Safe.t -> (record, Error.t) result
@@ -149,14 +148,6 @@ val create
 (** Each record is masked, encoded and appended to the file by [offload], one
     record at a time in [seq] order; without one the recording fiber does it.
     A recording fiber that is cancelled still writes its record. *)
-
-val create_for_session
-  :  ?redact_secrets:bool
-  -> ?session_root:string
-  -> session_id:string
-  -> agent_name:string
-  -> unit
-  -> (t, Error.t) result
 
 val file_path : t -> string
 val session_id : t -> string option

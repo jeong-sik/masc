@@ -2,4 +2,3 @@
     All other modules reference this instead of hardcoding. *)
 
 let version = "0.231.14"
-let name = "agent_core"

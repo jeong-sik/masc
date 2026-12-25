@@ -75,11 +75,9 @@
 
 (tests
  (names
-  test_metrics_aggregating
   test_modality
   test_inline_reasoning_split
   test_capabilities
-  test_agent_card
   test_agent_lifecycle
   test_invocation_ownership
   test_agent_pipeline
@@ -99,7 +97,6 @@
   test_snapshot_provider_serialization
   test_thinking_control_dialects
   test_cache
-  test_canonical_tool
   test_capabilities_wiring
   test_checkpoint
   test_checkpoint_objects
@@ -168,9 +165,6 @@
   test_streaming_openai
   test_streaming_summary
   test_structured
-  test_structured_coverage
-  test_structured_deep
-  test_structured_ext
   test_structured_stream
   test_tool
   test_tool_input_schema_fidelity
@@ -185,11 +179,9 @@
  (modules
   model_catalog_test_support
   provider_mock
-  test_metrics_aggregating
   test_modality
   test_inline_reasoning_split
   test_capabilities
-  test_agent_card
   test_agent_lifecycle
   test_invocation_ownership
   test_agent_pipeline
@@ -209,7 +201,6 @@
   test_snapshot_provider_serialization
   test_thinking_control_dialects
   test_cache
-  test_canonical_tool
   test_capabilities_wiring
   test_checkpoint
   test_checkpoint_objects
@@ -278,9 +269,6 @@
   test_streaming_openai
   test_streaming_summary
   test_structured
-  test_structured_coverage
-  test_structured_deep
-  test_structured_ext
   test_structured_stream
   test_tool
   test_tool_input_schema_fidelity

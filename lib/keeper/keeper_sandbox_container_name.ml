@@ -19,12 +19,6 @@ type spec =
       ; base_path : string
       ; image : string
       }
-  | Docker_oneshot of
-      { keeper_name : string
-      ; pid : int
-      ; started_ms : int
-      ; seq : int
-      }
   | Docker_read of
       { keeper_name : string
       ; pid : int
@@ -144,11 +138,6 @@ let make spec =
         ; base_path_segment base_path
         ; Agent_core_sha256.(digest_string image |> to_hex)
         ]
-  | Docker_oneshot { keeper_name; pid; started_ms; seq } ->
-    spell
-      ~prefix:"masc-keeper"
-      ~keeper_segment:(Workspace_utils.safe_filename keeper_name)
-      ~qualifiers:[ string_of_int pid; string_of_int started_ms; string_of_int seq ]
   | Docker_read { keeper_name; pid; started_ms } ->
     spell
       ~prefix:"masc-keeper-read"

@@ -1,10 +1,10 @@
 (** MCP (Model Context Protocol) client.
 
-    Uses a tolerant NDJSON-over-stdio client for runtime interop while
-    keeping the pure SDK bridge helpers for tests. This lets AGENT_CORE talk to
+    Uses a tolerant NDJSON-over-stdio client. This lets AGENT_CORE talk to
     MCP servers that paginate [tools/list] and add non-standard fields. *)
 
-include Mcp_schema
+module Sdk_types = Mcp_protocol.Mcp_types
+
 
 type offload = Offload.t = { offload : 'a. (unit -> 'a) -> 'a }
 
@@ -293,33 +293,6 @@ let connect ~sw ~(mgr : _ Eio.Process.mgr) ~command ~args ?env ?cwd
 let process_id t = t.process_id
 let await_exit t = t.await_exit ()
 
-let mcp_tool_of_json = function
-  | `Assoc fields ->
-    let input_schema =
-      match List.assoc_opt "inputSchema" fields with
-      | Some schema -> schema
-      | None ->
-        (match List.assoc_opt "input_schema" fields with
-         | Some schema -> schema
-         | None -> `Assoc [])
-    in
-    (match List.assoc_opt "name" fields with
-     | Some (`String name) ->
-       Some
-         { name
-         ; description =
-             (match List.assoc_opt "description" fields with
-              | Some (`String s) -> s
-              | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null)
-              | None -> "")
-         ; input_schema
-         }
-     | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) | None
-       -> None)
-    (* skip tools without a valid name *)
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
-;;
-
 let initialize ?client_name t ~client_version =
   Channel.initialize ?client_name t.channel ~client_version
 ;;
@@ -464,58 +437,6 @@ let%test "text_of_tool_result preserves large text exactly" =
   String.equal (text_of_tool_result r) text
 ;;
 
-let%test "mcp_tool_of_json valid tool" =
-  let json =
-    `Assoc
-      [ "name", `String "test_tool"
-      ; "description", `String "A test tool"
-      ; "inputSchema", `Assoc [ "type", `String "object" ]
-      ]
-  in
-  match mcp_tool_of_json json with
-  | Some tool -> tool.name = "test_tool" && tool.description = "A test tool"
-  | None -> false
-;;
-
-let%test "mcp_tool_of_json with input_schema variant" =
-  let json =
-    `Assoc
-      [ "name", `String "tool2"; "input_schema", `Assoc [ "type", `String "object" ] ]
-  in
-  match mcp_tool_of_json json with
-  | Some tool ->
-    tool.name = "tool2" && tool.input_schema = `Assoc [ "type", `String "object" ]
-  | None -> false
-;;
-
-let%test "mcp_tool_of_json missing name returns None" =
-  let json = `Assoc [ "description", `String "no name" ] in
-  mcp_tool_of_json json = None
-;;
-
-let%test "mcp_tool_of_json non-assoc returns None" =
-  mcp_tool_of_json (`String "bad") = None
-;;
-
-let%test "mcp_tool_of_json name not a string returns None" =
-  let json = `Assoc [ "name", `Int 42 ] in
-  mcp_tool_of_json json = None
-;;
-
-let%test "mcp_tool_of_json missing description defaults to empty" =
-  let json = `Assoc [ "name", `String "minimal" ] in
-  match mcp_tool_of_json json with
-  | Some tool -> tool.description = ""
-  | None -> false
-;;
-
-let%test "mcp_tool_of_json missing schema defaults to empty assoc" =
-  let json = `Assoc [ "name", `String "no_schema" ] in
-  match mcp_tool_of_json json with
-  | Some tool -> tool.input_schema = `Assoc []
-  | None -> false
-;;
-
 let%test "text_of_tool_result skips non-text content" =
   let r : Sdk_types.tool_result =
     test_tool_result
@@ -525,11 +446,4 @@ let%test "text_of_tool_result skips non-text content" =
       ]
   in
   text_of_tool_result r = "only_text"
-;;
-
-let%test "mcp_tool_of_json description not a string defaults to empty" =
-  let json = `Assoc [ "name", `String "tool_desc"; "description", `Int 42 ] in
-  match mcp_tool_of_json json with
-  | Some tool -> tool.description = ""
-  | None -> false
 ;;

@@ -354,9 +354,7 @@ val media_capabilities_of_capabilities
   -> media_capabilities
 
 val image_output_contract_to_string : image_output_contract -> string
-val image_output_contract_of_string : string -> image_output_contract option
 val images_api_dialect_to_string : images_api_dialect -> string
-val images_api_dialect_of_string : string -> images_api_dialect option
 
 (** Structured-output tier a resolved capability record advertises. Total
     projection of [supports_structured_output] and [supports_response_format_json]:

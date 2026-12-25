@@ -301,11 +301,9 @@ val json_schema_dialect_to_string : json_schema_dialect -> string
 
 val cache_session_wire_values : string list
 val cache_session_wire_of_string : string -> cache_session_wire option
-val cache_session_wire_to_string : cache_session_wire -> string
 
 val prompt_cache_wire_values : string list
 val prompt_cache_wire_of_string : string -> prompt_cache_wire option
-val prompt_cache_wire_to_string : prompt_cache_wire -> string
 
 val cache_retention_values : string list
 val cache_retention_of_string : string -> cache_retention option
@@ -313,13 +311,6 @@ val cache_retention_of_string : string -> cache_retention option
 
 val cache_retention_to_string : cache_retention -> string
 
-val media_carrier_of_string : string -> media_carrier option
-val media_carrier_to_string : media_carrier -> string
-
-val tool_result_media_mode_of_string : string -> tool_result_media_mode option
-val tool_result_media_mode_to_string : tool_result_media_mode -> string
-
-val images_api_dialect_of_string : string -> images_api_dialect option
 val images_api_dialect_to_string : images_api_dialect -> string
 
 val image_output_contract_values : string list

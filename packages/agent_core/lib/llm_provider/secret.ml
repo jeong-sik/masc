@@ -43,12 +43,6 @@ end
 
 let of_string s = s
 
-let of_env ?(getenv = Cli_common_env.default_getenv) var =
-  match Cli_common_env.get ~getenv var with
-  | Some s -> Some (of_string s)
-  | None -> None
-;;
-
 let empty = ""
 let is_empty s = String.trim s = ""
 let header_value s = s
@@ -56,7 +50,6 @@ let length = String.length
 let digest s = Agent_core_sha256.(to_hex (digest_string s))
 let identity s = if is_empty s then None else Some (Identity (digest s))
 let equal_identity (Identity left) (Identity right) = String.equal left right
-let hash_identity (Identity digest) = Hashtbl.hash digest
 
 let scope_response_cache_digest (Identity credential_digest) request_digest =
   Agent_core_sha256.digesti_string (fun feed ->
@@ -85,7 +78,6 @@ let%test "secret identity is stable and opaque" =
   | Some left, Some right ->
     let left_fingerprint = Identity_fingerprint.of_identity left in
     equal_identity left right
-    && hash_identity left = hash_identity right
     && Identity_fingerprint.equal
          left_fingerprint
          (Identity_fingerprint.of_identity right)
@@ -97,16 +89,4 @@ let%test "secret identity is stable and opaque" =
 
 let%test "secret of string round-trips through header_value" =
   header_value (of_string "k") = "k"
-;;
-
-let%test "secret of_env honors injected env boundary" =
-  let getenv name = if String.equal name "AGENT_CORE_TEST_SECRET" then Some "  k  " else None in
-  match of_env ~getenv "AGENT_CORE_TEST_SECRET" with
-  | Some secret -> header_value secret = "k"
-  | None -> false
-;;
-
-let%test "secret of_env treats empty env value as absent" =
-  let getenv name = if String.equal name "AGENT_CORE_TEST_SECRET" then Some "   " else None in
-  of_env ~getenv "AGENT_CORE_TEST_SECRET" = None
 ;;

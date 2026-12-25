@@ -58,7 +58,7 @@ let test_concurrent_set_lifecycle () =
   (* All fibers complete within the switch scope *)
   Alcotest.(check int) "all fibers completed" n (Atomic.get done_count);
   (* Lifecycle should exist *)
-  let lc = Agent.lifecycle agent in
+  let lc = Agent.lifecycle_snapshot agent in
   Alcotest.(check bool) "lifecycle present" true (Option.is_some lc);
   let snap = Option.get lc in
   Alcotest.(check bool) "status Running" true (snap.status = Running);
@@ -142,7 +142,7 @@ let test_lifecycle_transition_order () =
   Agent.set_lifecycle agent ~ready_at:2.0 Ready;
   Agent.set_lifecycle agent ~started_at:3.0 Running;
   Agent.set_lifecycle agent ~finished_at:4.0 Completed;
-  let snap = Option.get (Agent.lifecycle agent) in
+  let snap = Option.get (Agent.lifecycle_snapshot agent) in
   Alcotest.(check (option (float 0.001)))
     "accepted_at preserved"
     (Some 1.0)
@@ -178,7 +178,7 @@ let test_invalid_lifecycle_transition_is_structured_log () =
   let agent = make_agent env in
   Agent.set_lifecycle agent Completed;
   Agent.set_lifecycle agent Running;
-  let snap = Option.get (Agent.lifecycle agent) in
+  let snap = Option.get (Agent.lifecycle_snapshot agent) in
   Alcotest.(check bool) "terminal lifecycle preserved" true (snap.status = Completed);
   Alcotest.(check bool)
     "invalid lifecycle transition logged"
@@ -212,12 +212,12 @@ let test_owner_reentry ~nested () =
   let agent = pausing_agent env ~raw_trace:trace ~on_run_complete () in
   let rejected = ref false and preserved = ref false in
   let attempt () =
-    let before = Agent.lifecycle agent in
+    let before = Agent.lifecycle_snapshot agent in
     rejected :=
       (match Agent.run ~sw ~on_yield:ignore agent "invalid" with
        | Error (Error.Config (Error.InvalidConfig _)) -> true
        | _ -> false);
-    preserved := Option.is_some before && before = Agent.lifecycle agent in
+    preserved := Option.is_some before && before = Agent.lifecycle_snapshot agent in
   reenter := (fun () ->
     if nested then (
       let other = pausing_agent env ~on_pause:attempt () in
@@ -228,13 +228,13 @@ let test_owner_reentry ~nested () =
   Alcotest.(check bool) "outer snapshot survived" true !preserved;
   Alcotest.(check int) "only outer completion" 1 !callbacks;
   Alcotest.(check bool) "failure preserves original worker and acceptance" true
-    (match Agent.lifecycle agent, Agent.last_raw_trace_run agent with
+    (match Agent.lifecycle_snapshot agent, Agent.last_raw_trace_run agent with
      | Some {status=Failed; current_run_id=Some id; accepted_at=Some _; _}, Some run ->
        String.equal id run.worker_run_id
      | _ -> false);
   let clone = Agent.clone agent in
   Alcotest.(check bool) "a clone does not own another invocation's trace" true
-    (Agent.lifecycle clone = None && Agent.last_raw_trace_run clone = None);
+    (Agent.lifecycle_snapshot clone = None && Agent.last_raw_trace_run clone = None);
   Alcotest.(check bool) "cloned conversation includes its input wait" true
     (Option.is_some (Agent.pending_input agent) && Agent.pending_input clone = Agent.pending_input agent)
 ;;
@@ -313,7 +313,7 @@ let test_refused_input () =
    | Error (Error.Config (Error.InvalidConfig {field="user_blocks";_})) -> ()
    | _ -> Alcotest.fail "an internal block was accepted as user input");
   Alcotest.(check bool) "a refused call owns no old trace" true
-    (Agent.last_raw_trace_run agent = None && Agent.lifecycle agent = None);
+    (Agent.last_raw_trace_run agent = None && Agent.lifecycle_snapshot agent = None);
   Alcotest.(check bool) "preserves the paused conversation" true
     (Agent.pending_input agent = pending && Agent.state agent = state);
   Alcotest.(check bool) "history retained and no extra worker" true

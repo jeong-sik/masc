@@ -8,8 +8,6 @@
 
 open Types
 
-let _log = Log.create ~module_name:"agent_turn" ()
-
 module Deferred_name_set = Set.Make (String)
 
 (* [turn_count] is advanced by the collect stage at the end of a provider

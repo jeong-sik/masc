@@ -34,17 +34,7 @@ let status (s : lifecycle_status) : Law.status =
   | Failed -> Failed
 ;;
 
-let of_status (s : Law.status) : lifecycle_status =
-  match s with
-  | Accepted -> Accepted
-  | Ready -> Ready
-  | Running -> Running
-  | Completed -> Completed
-  | Failed -> Failed
-;;
-
 let is_terminal s = Law.terminal (status s)
-let valid_transitions s = List.map of_status (Law.successors (status s))
 
 let transition ~from ~to_ =
   match Law.decide (status from) (status to_) with

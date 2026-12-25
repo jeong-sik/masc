@@ -41,32 +41,6 @@ let check_classification label code expected =
   check_class (label ^ " class") expected (K.classify_glm_error ~code)
 ;;
 
-let response_json ?(reasoning = Some "step by step") ?(content = "answer") () =
-  let message_fields =
-    [ "role", `String "assistant"; "content", `String content ]
-    @
-    match reasoning with
-    | Some r -> [ "reasoning_content", `String r ]
-    | None -> []
-  in
-  Yojson.Safe.to_string
-    (`Assoc
-        [ "id", `String "chatcmpl-provider-k"
-        ; "model", `String "glm-5.1"
-        ; ( "choices"
-          , `List
-              [ `Assoc
-                  [ "finish_reason", `String "stop"; "message", `Assoc message_fields ]
-              ] )
-        ; ( "usage"
-          , `Assoc
-              [ "prompt_tokens", `Int 7
-              ; "completion_tokens", `Int 3
-              ; "total_tokens", `Int 10
-              ] )
-        ])
-;;
-
 let test_classification_matrix () =
   check_classification "auth" "1001" (Some K.Glm_auth_error);
   check_classification "rate" "1305" (Some K.Glm_rate_limited);
@@ -188,33 +162,12 @@ let test_build_request_thinking_modes_and_tool_stream () =
     (field_count "thinking" passthrough)
 ;;
 
-let test_extract_reasoning_handles_empty_and_malformed_bodies () =
-  let resp =
-    { T.id = "resp"
-    ; model = "glm-5.1"
-    ; unreadable_tool_uses = []
-    ; stop_reason = T.EndTurn
-    ; content = [ T.Text "answer" ]
-    ; usage = None
-    ; telemetry = None
-    }
-  in
-  let unchanged label body =
-    match (K.extract_reasoning_content resp body).content with
-    | [ T.Text "answer" ] -> ()
-    | _ -> fail (label ^ ": expected unchanged response")
-  in
-  unchanged "blank reasoning" (response_json ~reasoning:(Some "   ") ());
-  unchanged "no choices" {|{"choices":[]}|};
-  unchanged "malformed json" {|not json|}
-;;
-
 let test_parse_stream_chunk_uses_resolved_reasoning_dialect () =
   let data =
     {|{"id":"chunk-1","model":"glm-5.1","choices":[{"delta":{"reasoning_content":"thinking","content":"token"},"index":0}]}|}
   in
   match
-    K.parse_stream_chunk ~streaming_reasoning:(RD.Delta_field "reasoning_content") data
+    OW.parse_openai_sse_chunk ~streaming_reasoning:(RD.Delta_field "reasoning_content") data
   with
   | OW.Openai_chunk chunk ->
     check (option string) "content" (Some "token") chunk.delta_content;
@@ -229,7 +182,7 @@ let test_parse_stream_chunk_does_not_invent_missing_dialect () =
   let data =
     {|{"id":"chunk-1","model":"glm-5.1","choices":[{"delta":{"reasoning_content":"thinking","content":"token"},"index":0}]}|}
   in
-  match K.parse_stream_chunk ~streaming_reasoning:RD.No_streaming_reasoning data with
+  match OW.parse_openai_sse_chunk ~streaming_reasoning:RD.No_streaming_reasoning data with
   | OW.Openai_chunk chunk ->
     check (option string) "content" (Some "token") chunk.delta_content;
     check (option string) "reasoning stays absent" None chunk.delta_reasoning
@@ -248,7 +201,7 @@ let test_stream_reports_wire_metadata_before_reasoning () =
     ; "[DONE]"
     ] in
   let events = List.concat_map (fun data ->
-      let parsed = K.parse_stream_chunk ~streaming_reasoning:(RD.Delta_field "reasoning_content") data in
+      let parsed = OW.parse_openai_sse_chunk ~streaming_reasoning:(RD.Delta_field "reasoning_content") data in
       fst (S.openai_sse_parse_result_to_events state parsed)) frames in
   (match events with
    | T.MessageStart {id="glm-wire-id";model="glm-reported";usage=None}
@@ -289,10 +242,6 @@ let () =
         ] )
     ; ( "response"
       , [ test_case "stream reports wire metadata before reasoning" `Quick test_stream_reports_wire_metadata_before_reasoning
-        ; test_case
-            "empty and malformed reasoning bodies"
-            `Quick
-            test_extract_reasoning_handles_empty_and_malformed_bodies
         ; test_case
             "stream uses resolved reasoning dialect"
             `Quick

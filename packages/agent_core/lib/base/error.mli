@@ -106,9 +106,7 @@ type structured_failure =
   | Empty_response
   | Multiple_text_blocks
   | Invalid_json
-  | Expected_object
   | Schema_rejected
-  | Schema_type_mismatch
 
 type structured_refusal = Policy_refusal | Content_filtered
 type structured_truncation = Token_limit | Repetition_limit | Context_limit

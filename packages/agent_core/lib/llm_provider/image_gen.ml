@@ -155,27 +155,6 @@ let request_url ~(dialect : Capabilities.images_api_dialect) ~(config : Provider
   | Capabilities.Gemini_imagen_predict -> Complete_sampling.gemini_predict_url ~config
 ;;
 
-let dialect_of_config (config : Provider_config.t) =
-  let caps, _source = Provider_config.resolve_request_capabilities config in
-  match caps.Capabilities.image_output with
-  | Capabilities.Endpoint_images_api dialect -> Ok dialect
-  | Capabilities.No_image_output ->
-    Error
-      (Printf.sprintf
-         "model %S does not declare an image_output contract"
-         config.model_id)
-  | ( Capabilities.In_turn_gemini_modalities
-    | Capabilities.In_turn_openai_responses_tool
-    | Capabilities.In_turn_openai_chat_modalities
-    | Capabilities.In_turn_codex_item
-    | Capabilities.In_turn_acp_chunk ) as contract ->
-    Error
-      (Printf.sprintf
-         "model %S uses in-turn image output (%s), not a standalone images API endpoint"
-         config.model_id
-         (Capabilities.image_output_contract_to_string contract))
-;;
-
 let mime_type_of_format_hint = Api_common.image_mime_of_format_opt
 
 let decode_base64_payload raw =

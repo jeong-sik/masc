@@ -40,10 +40,6 @@ type transition_error =
 (** [is_terminal status] returns [true] for [Completed] and [Failed]. *)
 val is_terminal : lifecycle_status -> bool
 
-(** [valid_transitions status] returns the list of statuses reachable
-    from [status]. Terminal states return the empty list. *)
-val valid_transitions : lifecycle_status -> lifecycle_status list
-
 (** [transition ~from ~to_] validates a state transition.
     Returns [Ok to_] on success, [Error _] on invalid transition.
     Same-state transitions on non-terminal states return [Ok] (reaffirm). *)

@@ -383,11 +383,6 @@ let test_declared_qwen36_reasoning_dialect_uses_chat_template_kwargs () =
     "preserve_always"
     (RD.replay_policy_to_string dialect.replay_policy);
   check
-    bool
-    "no tool-call replay requirement"
-    false
-    (RD.requires_reasoning_replay_on_tool_call dialect);
-  check
     (list string)
     "no ignored sampling params"
     []
@@ -406,17 +401,7 @@ let test_qwen36_reasoning_dialect_without_preserve_keeps_tool_reasoning () =
     string
     "replay policy"
     "latest_user_turn_tool_calls"
-    (RD.replay_policy_to_string dialect.replay_policy);
-  check
-    bool
-    "plain assistant reasoning is omitted"
-    false
-    (RD.should_replay_reasoning dialect ~assistant_had_tool_call:false);
-  check
-    bool
-    "assistant tool-call reasoning is retained"
-    true
-    (RD.should_replay_reasoning dialect ~assistant_had_tool_call:true)
+    (RD.replay_policy_to_string dialect.replay_policy)
 ;;
 
 let test_mimo_v25_uses_thinking_object_and_json_mode () =
@@ -440,11 +425,6 @@ let test_mimo_v25_uses_thinking_object_and_json_mode () =
     "replay policy"
     "drop_without_tool_preserve_with_tool"
     (RD.replay_policy_to_string dialect.replay_policy);
-  check
-    bool
-    "requires tool-call reasoning replay"
-    true
-    (RD.requires_reasoning_replay_on_tool_call dialect);
   let thinking = json |> member "thinking" in
   check string "thinking type" "disabled" (thinking |> member "type" |> to_string);
   check_member_absent "chat_template_kwargs" json;
@@ -774,21 +754,6 @@ let test_deepseek_reasoning_dialect_semantics () =
     "replay policy"
     "preserve_always"
     (RD.replay_policy_to_string dialect.replay_policy);
-  check
-    bool
-    "plain assistant reasoning is eligible on tool-enabled requests"
-    true
-    (RD.should_replay_reasoning dialect ~assistant_had_tool_call:false);
-  check
-    bool
-    "tool-call assistant reasoning must replay"
-    true
-    (RD.should_replay_reasoning dialect ~assistant_had_tool_call:true);
-  check
-    bool
-    "eligibility is not restricted to tool-call messages"
-    false
-    (RD.requires_reasoning_replay_on_tool_call dialect);
   check
     (option string)
     "typed high stays high"
@@ -1184,11 +1149,6 @@ let test_gemma4_reasoning_dialect_uses_template_parser () =
     "replay policy"
     "latest_user_turn_tool_calls"
     (RD.replay_policy_to_string dialect.replay_policy);
-  check
-    bool
-    "native tool-call thinking replay required"
-    true
-    (RD.requires_reasoning_replay_on_tool_call dialect);
   check
     (list string)
     "no ignored sampling params"

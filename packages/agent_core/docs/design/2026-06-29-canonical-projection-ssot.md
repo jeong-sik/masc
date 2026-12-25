@@ -59,13 +59,12 @@ routing headers, cost-ledger and operator-alert routing.
 | F4 (landed) | `api_usage` zero | use existing `Types.zero_api_usage` | MASC `zero_usage` ×2 |
 | F7 | per-kind non-auth headers | `Api_common.non_auth_headers_for_kind` (anthropic-version) | MASC `Runtime_provider_binding.default_headers_for_kind` |
 | F9 | `api_usage` sanity validation | `usage_validation.classify` | MASC `keeper_usage_trust.classify` (keep `warns_operator`) |
-| F10 | JSON-schema `required`/`properties` extraction | `Mcp_schema.{required,property}_names_of_schema` | MASC `tool_input_contract.{required_names,schema_property_names}` (keep oneOf/additionalProperties + diagnostics) |
 | F11 | wall tok/s from `inference_telemetry` | `usage_projection.wall_tokens_per_second` | MASC `wall_tokens_per_second` |
 | F12 (landed) | `api_usage` total | `Types.total_tokens` | MASC `total_tokens` ×2 |
 | F13 | misc usage/telemetry/cost helpers | `Types`/`pricing` helpers | MASC `keeper_hooks_agent_core_types.{usage_has_tokens,context_max_of_telemetry}` |
 
 Sequencing for the open rows: F7 (agent_core-internal, immediate value) →
-F3 (content_block utils) → F9/F10/F11/F13.
+F3 (content_block utils) → F9/F11/F13.
 
 Rule for every step: agent_core exposes a generic util; consumers call it. Never the
 reverse.

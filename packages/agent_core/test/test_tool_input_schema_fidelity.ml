@@ -62,14 +62,14 @@ let json =
 
 let tool_from_rich_schema () : Tool.t =
   match
-    Mcp.tool_of_input_schema_result
+    Types.tool_schema_of_input_schema
       ~name:"read_file"
       ~description:"Read a file"
       ~input_schema:rich_input_schema
-      noop_handler
+      ()
   with
-  | Ok tool -> tool
-  | Error detail -> failf "tool_of_input_schema_result: %s" detail
+  | Ok schema -> Tool.of_schema schema (Tool.ignoring_execution_env noop_handler)
+  | Error detail -> failf "tool_schema_of_input_schema: %s" detail
 ;;
 
 let member name value = Yojson.Safe.Util.member name value
@@ -162,9 +162,8 @@ let test_derived_schema_unchanged_without_input_schema () =
 
 let tool_param = testable Types.pp_tool_param ( = )
 
-(* Written out rather than computed as [Mcp.json_schema_to_params
-   rich_input_schema]. That projection is what the constructors run, so calling
-   it here would put it on both sides and cancel out any regression inside it —
+(* Written out rather than computed from [rich_input_schema]. That projection
+   is what the constructors run, so calling it here would put it on both sides and cancel out any regression inside it —
    a defect that drops every property description passes that way. These
    literals are the projection of [rich_input_schema] read off by hand. *)
 let rich_schema_parameters =
@@ -201,7 +200,7 @@ let check_parameters_derived_from_schema label (schema : Types.tool_schema) =
 
 let test_tool_parameters_are_derived_from_the_schema () =
   let tool = tool_from_rich_schema () in
-  check_parameters_derived_from_schema "Mcp.tool_of_input_schema_result" tool.schema
+  check_parameters_derived_from_schema "Types.tool_schema_of_input_schema" tool.schema
 ;;
 
 let test_invalid_schema_names_the_failing_property () =
@@ -212,20 +211,19 @@ let test_invalid_schema_names_the_failing_property () =
       ]
   in
   match
-    Mcp.tool_of_input_schema_result
+    Types.tool_schema_of_input_schema
       ~name:"broken"
       ~description:"Broken"
       ~input_schema:unsupported_type_schema
-      noop_handler
+      ()
   with
   | Ok _ -> fail "expected the unsupported type to be rejected"
   | Error detail ->
     check
       bool
-      "names the tool and the offending type"
+      "names the offending type"
       true
-      (Util.contains_substring_ci ~haystack:detail ~needle:"broken"
-       && Util.contains_substring_ci ~haystack:detail ~needle:"decimal")
+      (Agent_core_strings.contains_substring_ci ~haystack:detail ~needle:"decimal")
 ;;
 
 let test_composed_properties_do_not_block_authoritative_schema () =
@@ -426,7 +424,7 @@ let test_explicit_non_object_root_schema_is_rejected () =
       bool
       "error names object root contract"
       true
-      (Util.contains_substring_ci ~haystack:detail ~needle:"object")
+      (Agent_core_strings.contains_substring_ci ~haystack:detail ~needle:"object")
   | Ok _ -> fail "an explicitly array-valued tool input schema was accepted"
 ;;
 
@@ -517,12 +515,6 @@ let check_manual_roundtrip label (schema : Types.tool_schema) =
   | Ok decoded -> check bool (label ^ ": record preserved") true (decoded = schema)
 ;;
 
-let check_derived_roundtrip label (schema : Types.tool_schema) =
-  match Types.tool_schema_of_yojson (Types.tool_schema_to_yojson schema) with
-  | Error detail -> failf "%s: tool_schema_of_yojson: %s" label detail
-  | Ok decoded -> check bool (label ^ ": record preserved") true (decoded = schema)
-;;
-
 let test_tool_schema_json_roundtrip () =
   let without =
     Types.tool_schema_of_params
@@ -555,9 +547,7 @@ let test_tool_schema_json_roundtrip () =
     rich_input_schema
     (Types.tool_schema_to_json with_schema |> member "input_schema");
   check_manual_roundtrip "manual without input_schema" without;
-  check_manual_roundtrip "manual with input_schema" with_schema;
-  check_derived_roundtrip "derived without input_schema" without;
-  check_derived_roundtrip "derived with input_schema" with_schema
+  check_manual_roundtrip "manual with input_schema" with_schema
 ;;
 
 (* ── schema source × handler kind ─────────────────────────── *)
@@ -636,47 +626,8 @@ let test_context_handler_still_refuses_a_missing_context () =
     check bool "not recoverable" false recoverable
 ;;
 
-(* [input_schema = None] is encoded by omitting the key. The derived decoder
-   must preserve that current parameter-derived schema representation. *)
-let test_payload_without_the_key_decodes () =
-  let payload : Yojson.Safe.t =
-    `Assoc
-      [ "name", `String "read_file"
-      ; "description", `String "Read a file"
-      ; ( "parameters"
-        , `List
-            [ `Assoc
-                [ "name", `String "path"
-                ; "description", `String "Path"
-                ; "param_type", `List [ `String "String" ]
-                ; "required", `Bool true
-                ]
-            ] )
-      ; "strict", `Null
-      ]
-  in
-  match Types.tool_schema_of_yojson payload with
-  | Error detail -> failf "payload without input_schema rejected: %s" detail
-  | Ok schema ->
-    check
-      (option json)
-      "absent key means no authoritative schema"
-      None
-      schema.input_schema;
-    check
-      (list tool_param)
-      "parameters decoded"
-      [ { Types.name = "path"
-        ; description = "Path"
-        ; param_type = Types.String
-        ; required = true
-        }
-      ]
-      schema.parameters
-;;
-
 (* A surface measurement has two encodings within reach and only one is
-   billed. [Types.tool_schema_to_yojson] is storage: it emits [parameters],
+   billed. [Types.tool_schema_to_json] is storage: it emits [parameters],
    the derived validation view, beside the authoritative schema. No provider
    receives it -- a definition carrying both is rejected on the way out -- so
    counting it reports a cost nobody pays. masc's turn record did exactly
@@ -686,46 +637,38 @@ let test_payload_without_the_key_decodes () =
    whenever its descriptions do, and the fact worth keeping is that the two
    encodings are not interchangeable for measurement. *)
 let test_the_billed_encoding_is_smaller_than_the_stored_one () =
-  match
-    Mcp.tool_of_input_schema_result
-      ~name:"read_file"
-      ~description:"Read a file"
-      ~input_schema:rich_input_schema
-      noop_handler
-  with
-  | Error detail -> failf "tool_of_input_schema_result: %s" detail
-  | Ok tool ->
-    let billed = Tool.wire_bytes_of_schema tool.schema in
-    let stored =
-      String.length
-        (Yojson.Safe.to_string (Types.tool_schema_to_yojson tool.schema))
-    in
-    check
-      bool
-      (Printf.sprintf
-         "the stored encoding carries more than the wire does (%d > %d)"
-         stored
-         billed)
-      true
-      (stored > billed);
-    check
-      int
-      "the billed count is the wire JSON's own length"
-      (String.length
-         (Yojson.Safe.to_string (Tool.wire_json_of_schema tool.schema)))
-      billed;
-    check
-      bool
-      "the wire form does not carry the derived parameter view"
-      false
-      (let wire =
-         Yojson.Safe.to_string (Tool.wire_json_of_schema tool.schema)
-       in
-       let rec contains i =
-         i + 12 <= String.length wire
-         && (String.sub wire i 12 = "\"parameters\"" || contains (i + 1))
-       in
-       contains 0)
+  let tool = tool_from_rich_schema () in
+  let billed = Tool.wire_bytes_of_schema tool.schema in
+  let stored =
+    String.length
+      (Yojson.Safe.to_string (Types.tool_schema_to_json tool.schema))
+  in
+  check
+    bool
+    (Printf.sprintf
+       "the stored encoding carries more than the wire does (%d > %d)"
+       stored
+       billed)
+    true
+    (stored > billed);
+  check
+    int
+    "the billed count is the wire JSON's own length"
+    (String.length
+       (Yojson.Safe.to_string (Tool.wire_json_of_schema tool.schema)))
+    billed;
+  check
+    bool
+    "the wire form does not carry the derived parameter view"
+    false
+    (let wire =
+       Yojson.Safe.to_string (Tool.wire_json_of_schema tool.schema)
+     in
+     let rec contains i =
+       i + 12 <= String.length wire
+       && (String.sub wire i 12 = "\"parameters\"" || contains (i + 1))
+     in
+     contains 0)
 ;;
 
 let () =
@@ -748,10 +691,6 @@ let () =
             "context handler still refuses a missing context"
             `Quick
             test_context_handler_still_refuses_a_missing_context
-        ; test_case
-            "payload without the input_schema key decodes"
-            `Quick
-            test_payload_without_the_key_decodes
         ; test_case
             "derived schema unchanged without input_schema"
             `Quick

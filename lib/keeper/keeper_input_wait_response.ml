@@ -93,11 +93,11 @@ let validate_scope authority (checkpoint:Agent_core.Checkpoint.t) =
    working-context changes; preserve both sources and require reconciliation. *)
 let nonhistory (checkpoint:Agent_core.Checkpoint.t) =
   let context=Agent_core.Context.copy checkpoint.context in
-  let* () = match Agent_core.Context.get_scoped context Session "message_count" with
+  let* () = match Agent_core.Context.get_session context "message_count" with
     | None -> Ok ()
     | Some value when Yojson.Safe.equal value (`Int (List.length checkpoint.messages)) -> Ok ()
     | Some _ -> Error (Invalid_response "response source has an invalid derived message count") in
-  Agent_core.Context.delete_scoped context Session "message_count";
+  Agent_core.Context.delete_session context "message_count";
   Agent_core.Checkpoint.to_json_result {checkpoint with context;messages=[];created_at=0.}
     |> Result.map_error (fun error -> Invalid_response (Agent_core.Error.to_string error))
 let confirmed outcome = Store.require_confirmed_installation outcome
@@ -120,9 +120,9 @@ let frozen_response ~net authority source response =
       ~source ~pending:waiting.pending ~response |> Result.map_error (fun error -> Response_refused error) in
   let candidate=checkpoint prepared in
   let context=Agent_core.Context.copy candidate.context in
-  (match Agent_core.Context.get_scoped context Session "message_count" with
+  (match Agent_core.Context.get_session context "message_count" with
    | None -> ()
-   | Some _ -> Agent_core.Context.set_scoped context Session "message_count" (`Int (List.length candidate.messages)));
+   | Some _ -> Agent_core.Context.set_session context "message_count" (`Int (List.length candidate.messages)));
   Store.exact_snapshot_of_value ~expected_session_id:waiting.checkpoint.trace_id
     {candidate with Agent_core.Checkpoint.context}
     |> Result.map_error (fun error -> Canonical_unavailable error)

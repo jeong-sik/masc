@@ -393,8 +393,6 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
               Option.map
                 (fun (gate : Keeper_tool_approval_gate.t) -> gate.tool_approval)
                 ctx.Keeper_attempt_context.turn.approval_gate
-          ; description =
-              Some (Printf.sprintf "runtime:%s/runtime" ctx.Keeper_attempt_context.runtime.id)
           ; runtime_id = Some ctx.Keeper_attempt_context.runtime.id
           ; input_runtime = Some ctx.Keeper_attempt_context.runtime
           ; execution_actor = (if String.trim ctx.Keeper_attempt_context.turn.keeper_name = "" then None else Some ctx.Keeper_attempt_context.turn.keeper_name)

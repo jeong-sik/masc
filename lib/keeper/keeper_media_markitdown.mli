@@ -13,7 +13,7 @@ type reply_error =
 
 val tool_name : string
 val validate_catalog :
-  Agent_core_protocol.Mcp_schema.Sdk_types.tool list -> (unit, catalog_error) result
+  Agent_core_protocol.Mcp.Sdk_types.tool list -> (unit, catalog_error) result
 (** Require exactly one [convert_to_markdown] accepting the original's sole
     required string [uri]. The pinned server's tool is in the Channel's first
     catalog page; this is not a general paginated MCP relay. Tool annotations

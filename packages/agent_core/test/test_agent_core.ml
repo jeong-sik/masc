@@ -74,7 +74,7 @@ let test_agent_accessors () =
       ~config:(Types.default_config ~model:"test-model") ~net:env#net ~options ()
   in
   Alcotest.(check int) "no tools" 0 (Tool_set.size (Agent.tools agent));
-  Alcotest.(check bool) "no lifecycle" true (Option.is_none (Agent.lifecycle agent));
+  Alcotest.(check bool) "no lifecycle" true (Option.is_none (Agent.lifecycle_snapshot agent));
   let opts = Agent.options agent in
   Alcotest.(check bool) "no provider config" true (Option.is_none opts.provider_config);
   Alcotest.(check (option (float 0.0))) "configured body deadline" (Some 180.0)
@@ -248,11 +248,6 @@ let test_extend_tools_places_by_order () =
     (Tool_set.names (Agent.tools between))
 ;;
 
-let test_version_info () =
-  Alcotest.(check string) "version" Agent_core.Version.version Agent_core.version;
-  Alcotest.(check string) "name" "agent_core" Agent_core.name
-;;
-
 let () =
   run
     "Agent Core"
@@ -276,7 +271,6 @@ let () =
             test_extend_tools_places_by_order
         ; test_case "a widened tool reaches the next request" `Quick
             test_a_widened_tool_reaches_the_next_request
-        ; test_case "version info" `Quick test_version_info
         ] )
     ]
 ;;

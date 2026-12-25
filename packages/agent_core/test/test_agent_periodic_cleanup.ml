@@ -240,10 +240,9 @@ let test_on_run_complete_cancelled_finishes_raw_trace () =
   let transport = make_transport ~clock ~sleep_s:0.0 () in
   let raw_trace =
     unwrap
-      (Raw_trace.create_for_session
-         ~session_root
+      (Raw_trace.create
          ~session_id:"callback-cancel"
-         ~agent_name:"periodic-cleanup"
+         ~path:(Filename.concat session_root "periodic-cleanup.jsonl")
          ())
   in
   let agent =
@@ -285,10 +284,9 @@ let test_exception_preserved_when_raw_trace_finalization_fails () =
        let clock = Eio.Stdenv.clock env in
        let raw_trace =
          unwrap
-           (Raw_trace.create_for_session
-              ~session_root
+           (Raw_trace.create
               ~session_id:"exception-finalize"
-              ~agent_name:"periodic-cleanup"
+              ~path:(Filename.concat session_root "periodic-cleanup.jsonl")
               ())
        in
        let trace_path = Raw_trace.file_path raw_trace in
@@ -381,7 +379,7 @@ let test_on_run_complete_observes_pre_terminal_lifecycle () =
           observed
           := Option.map
                (fun (s : Agent.lifecycle_snapshot) -> s.status)
-               (Agent.lifecycle a)
+               (Agent.lifecycle_snapshot a)
         | None -> ())
       ()
   in
@@ -396,7 +394,7 @@ let test_on_run_complete_observes_pre_terminal_lifecycle () =
        false
        (Agent_lifecycle.is_terminal status)
    | None -> Alcotest.fail "on_run_complete did not observe a lifecycle snapshot");
-  match Agent.lifecycle agent with
+  match Agent.lifecycle_snapshot agent with
   | Some snap ->
     Alcotest.(check bool)
       "agent ends Completed after the callback"

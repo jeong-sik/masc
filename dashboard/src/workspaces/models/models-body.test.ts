@@ -200,10 +200,10 @@ it('shows only the job whose name is pressed, with the focus on it', async () =>
     makeJob('quiz/grade', [terra], { answersNow, description: 'Grades the answer' }),
   ] }))
   open()
-  await press(screen.getByRole('button', { name: 'Grades the answer' }))
+  await press(screen.getByRole('button', { name: 'Grades the answer quiz/grade' }))
   const rows = screen.getAllByTestId('models-job')
   expect(rows.map((row) => !row.hidden)).toEqual([false, true])
-  expect(document.activeElement).toBe(rows[1])
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'quiz/grade' }))
   scrolled.mockRestore()
 })
 

@@ -16,8 +16,7 @@
   eio
   mtime
   mtime.clock)
- (inline_tests)
  (preprocess
-  (pps ppx_deriving_yojson ppx_deriving.show ppx_inline_test))
+  (pps ppx_deriving_yojson ppx_deriving.show))
  (instrumentation
   (backend bisect_ppx)))

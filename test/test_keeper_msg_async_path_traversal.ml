@@ -1,9 +1,5 @@
 (** Tests for [Keeper_msg_async.For_testing.is_safe_request_id] path
-    traversal guards and the partitioned record-path integration (#20942).
-
-    Rewritten from the ppx_inline_test style the original commit used:
-    the test stanza has no inline-test preprocessor, so [let%test] never
-    compiled — this file follows the repo-wide Alcotest convention. *)
+    traversal guards and the partitioned record-path integration (#20942). *)
 
 open Alcotest
 module Keeper_msg_async = Masc.Keeper_msg_async

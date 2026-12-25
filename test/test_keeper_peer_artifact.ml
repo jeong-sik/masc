@@ -207,7 +207,7 @@ let test_an_attached_file_is_a_capture_only_its_keeper_holds () =
    is kept whole, since a mask inside it would break it. *)
 let test_an_attached_text_file_hides_the_keepers_secret () =
   let base = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   let value = "Zq81mmTPfk22" in
   (match
      Masc.Keeper_secret_projection.set_env_entry ~base_path:base ~keeper_name:"peer-exporter"

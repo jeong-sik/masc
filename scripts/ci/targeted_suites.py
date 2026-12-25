@@ -32,6 +32,8 @@ import sys
 from collections.abc import Iterator
 from typing import TypeAlias
 
+from ocaml_module_references import references_in
+
 Sexp: TypeAlias = "str | list[Sexp]"
 
 _SEARCH_ROOTS = ("test", "lib", "packages", "tools")
@@ -310,16 +312,47 @@ def stanza_test_names(form: list[Sexp]) -> list[str]:
     return _declared_names(form, "test")
 
 
+def _module_name(stem: str) -> str:
+    return stem[:1].upper() + stem[1:]
+
+
+def driver_sources(
+    repo_root: pathlib.Path, directory: pathlib.Path, form: list[Sexp], name: str
+) -> tuple[pathlib.Path, ...]:
+    """The driver NAME of a stanza and the stanza's modules Dune links into it.
+
+    Dune links the modules the driver reaches, so a driver that only lists
+    `Test_x_rests.suites` still runs what `test_x_rests.ml` calls. A stanza
+    without `(modules ...)`, or with a set such as `:standard`, builds the
+    sources of its directory.
+    """
+    listed = [item for field in fields(form, "modules") for item in field[1:]]
+    stems = [item for item in listed if isinstance(item, str)]
+    if not listed or len(stems) != len(listed) or {":standard", "\\"} & set(stems):
+        stems = [path.stem for path in sorted((repo_root / directory).glob("*.ml"))]
+    siblings = {
+        _module_name(stem): directory / f"{stem[:1].lower()}{stem[1:]}.ml" for stem in stems
+    }
+    sources = [directory / f"{name}.ml"]
+    for source in sources:
+        if len(siblings) > 1 and (repo_root / source).is_file():
+            reached = references_in(repo_root / source) & siblings.keys()
+            sources.extend(
+                siblings[module] for module in sorted(reached) if siblings[module] not in sources
+            )
+    return tuple(sources)
+
+
 def enumerate_suite_sources(
     repo_root: pathlib.Path,
     *,
     system: str,
 ) -> dict[str, tuple[pathlib.Path, ...]]:
-    """A test owns its driver and any sibling executable it explicitly runs.
+    """A test owns its driver, the modules of its stanza that the driver reaches,
+    and any sibling executable it explicitly runs.
 
-    Dune may build those entry points from separate modules. Track their
-    direct references without adding helpers to the runnable suite list or
-    following transitive library dependencies.
+    Track their direct references without adding helpers to the runnable suite
+    list or following transitive library dependencies.
     """
     suites: dict[str, tuple[pathlib.Path, ...]] = {}
     for rel_dir in discover_dune_dirs(repo_root):
@@ -327,7 +360,7 @@ def enumerate_suite_sources(
         forms = list(included_forms(str(dune_file)))
         directory = pathlib.Path(rel_dir)
         helpers = {
-            f"{name}.exe": directory / f"{name}.ml"
+            f"{name}.exe": (form, name)
             for form in forms
             for name in _declared_names(form, "executable")
             if pathlib.Path(name).name == name and stanza_enabled(form, system=system)
@@ -350,12 +383,15 @@ def enumerate_suite_sources(
                 ):
                     continue
                 companions = tuple(
-                    helpers[key] for target in stanza_targets(form, rel_dir)
+                    source for target in stanza_targets(form, rel_dir)
                     if (key := os.path.normpath(target)) in helpers
+                    for source in driver_sources(repo_root, directory, *helpers[key])
                 ) if helpers else ()
                 for nm in stanza_test_names(form):
                     suite = nm if rel_dir == "test" else f"{rel_dir}/{nm}"
-                    suites[suite] = (directory / f"{nm}.ml", *companions)
+                    suites[suite] = (
+                        *driver_sources(repo_root, directory, form, nm), *companions
+                    )
             elif rel_dir == "test" and head == "rule":
                 enabled = stanza_enabled(form, system=system)
                 for af in fields(form, "alias"):
@@ -386,15 +422,16 @@ def enumerate_suite_sources(
     return dict(sorted(suites.items()))
 
 
-def declared_test_names_in_dir(repo_root: pathlib.Path, rel_dir: str) -> set[str]:
-    """Return every OCaml test name declared by `(test)`/`(tests)` in `rel_dir/dune`."""
+def declared_tests_in_dir(repo_root: pathlib.Path, rel_dir: str) -> dict[str, list[Sexp]]:
+    """Return the `(test)`/`(tests)` stanza of every OCaml test in `rel_dir/dune`."""
     dune_file = repo_root / rel_dir / "dune"
     if not dune_file.is_file():
-        return set()
-    names: set[str] = set()
-    for form in included_forms(str(dune_file)):
-        names.update(stanza_test_names(form))
-    return names
+        return {}
+    return {
+        name: form
+        for form in included_forms(str(dune_file))
+        for name in stanza_test_names(form)
+    }
 
 
 def declared_runtest_aliases(repo_root: pathlib.Path) -> list[str]:
@@ -412,18 +449,22 @@ def declared_runtest_aliases(repo_root: pathlib.Path) -> list[str]:
     return sorted(aliases)
 
 
-def verify_ocaml_suites(repo_root: pathlib.Path, suite_paths: list[str]) -> list[tuple[str, bool]]:
-    """Batch-check whether each `dir/name` path is declared by a `(test)`/`(tests)` stanza."""
-    cache: dict[str, set[str]] = {}
-    results: list[tuple[str, bool]] = []
+def ocaml_suite_sources(
+    repo_root: pathlib.Path, suite_paths: list[str]
+) -> list[tuple[str, tuple[pathlib.Path, ...]]]:
+    """Batch-read each `dir/name` path's sources; none when no stanza declares it."""
+    declared: dict[str, dict[str, list[Sexp]]] = {}
+    results: list[tuple[str, tuple[pathlib.Path, ...]]] = []
     for suite_path in suite_paths:
         rel_dir, name = os.path.split(suite_path)
-        if not rel_dir or not name:
-            results.append((suite_path, False))
-            continue
-        if rel_dir not in cache:
-            cache[rel_dir] = declared_test_names_in_dir(repo_root, rel_dir)
-        results.append((suite_path, name in cache[rel_dir]))
+        if rel_dir and rel_dir not in declared:
+            declared[rel_dir] = declared_tests_in_dir(repo_root, rel_dir)
+        form = declared.get(rel_dir, {}).get(name)
+        sources = (
+            () if form is None
+            else driver_sources(repo_root, pathlib.Path(rel_dir), form, name)
+        )
+        results.append((suite_path, sources))
     return results
 
 
@@ -446,7 +487,7 @@ def suites_need_sandbox(repo_root: pathlib.Path, suites_csv: str) -> bool:
     references `live_sandbox_image_tag` or `MASC_TEST_ALLOW_REAL_DOCKER`.
     """
     runtest_aliases = set(declared_runtest_aliases(repo_root))
-    ocaml_candidates: list[tuple[str, pathlib.Path]] = []
+    ocaml_candidates: list[str] = []
     source_files: list[pathlib.Path] = []
 
     for raw in suites_csv.split(","):
@@ -469,17 +510,12 @@ def suites_need_sandbox(repo_root: pathlib.Path, suites_csv: str) -> bool:
         ml_under_test = _path_within_root(repo_root, repo_root / "test" / f"{suite}.ml")
         ml_from_root = _path_within_root(repo_root, repo_root / f"{suite}.ml")
         if ml_under_test is not None and ml_under_test.is_file():
-            ocaml_candidates.append((f"test/{suite}", ml_under_test))
+            ocaml_candidates.append(f"test/{suite}")
         elif ml_from_root is not None and ml_from_root.is_file():
-            ocaml_candidates.append((suite, ml_from_root))
+            ocaml_candidates.append(suite)
 
-    if ocaml_candidates:
-        verified = verify_ocaml_suites(
-            repo_root, [suite_path for suite_path, _ in ocaml_candidates]
-        )
-        for (_, source_path), (_, declared) in zip(ocaml_candidates, verified):
-            if declared:
-                source_files.append(source_path)
+    for _, sources in ocaml_suite_sources(repo_root, ocaml_candidates):
+        source_files.extend(repo_root / source for source in sources)
 
     for source_path in source_files:
         try:
@@ -527,8 +563,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "verify-ocaml-suites":
             paths = [line.strip() for line in sys.stdin.read().splitlines() if line.strip()]
-            for suite_path, declared in verify_ocaml_suites(repo_root, paths):
-                status = "OK" if declared else "UNDECLARED"
+            for suite_path, sources in ocaml_suite_sources(repo_root, paths):
+                status = "OK" if sources else "UNDECLARED"
                 print(f"{suite_path}\t{status}")
             return 0
 

@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pr_targeted_suites import select_suites
+from targeted_suites import suites_need_sandbox
 
 
 class SelectorTests(unittest.TestCase):
@@ -143,6 +144,43 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 {"test/group/first": ["changed test"]},
             )
             self.assertEqual(select_suites(root, [Path("test/group/unused.ml")]), {})
+
+    def test_a_suite_owns_the_stanza_modules_its_driver_reaches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            tests = root / "test"
+            tests.mkdir()
+            (tests / "dune").write_text("""
+(test (name whole) (modules whole whole_rests whole_fixture))
+(tests (names left right) (modules left right left_topic right_topic))
+(library (name shared_support) (modules shared_support))
+(test (name plain) (modules plain) (libraries shared_support))
+""", encoding="utf-8")
+            for name, source in {
+                "whole": "let () = run Whole_rests.suites",
+                "whole_rests": "let suites = Whole_fixture.setup Keeper_walk_rest.start",
+                "whole_fixture": "let setup = Docker_image.live_sandbox_image_tag",
+                "left": "let () = run Left_topic.suites",
+                "left_topic": "let suites = Lane.start",
+                "right": "let () = run Right_topic.suites",
+                "right_topic": "let suites = Auth.check",
+                "shared_support": "let value = Lane.start",
+                "plain": "let () = Shared_support.value",
+            }.items():
+                (tests / f"{name}.ml").write_text(source, encoding="utf-8")
+
+            for path, selected in (
+                ("lib/keeper_walk_rest.ml", {"whole": ["Keeper_walk_rest"]}),
+                ("lib/docker_image.mli", {"whole": ["Docker_image"]}),
+                ("lib/lane.ml", {"left": ["Lane"]}),
+                ("lib/auth.ml", {"right": ["Auth"]}),
+                ("test/whole_fixture.ml", {"whole": ["Whole_fixture", "changed test"]}),
+            ):
+                with self.subTest(path=path):
+                    self.assertEqual(select_suites(root, [Path(path)]), selected)
+
+            self.assertTrue(suites_need_sandbox(root, "whole"))
+            self.assertFalse(suites_need_sandbox(root, "left,right,plain"))
 
     def test_cli_reports_sources_outside_selection_scope(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -327,7 +327,7 @@ val recorded_front_message
     seed. *)
 
 val for_history
-  :  digest_at:(int -> string option)
+  :  digest_at:(int -> Agent_core_sha256.t option)
   -> seed
   -> (seed, dropped_front) result
 (** The seed while its opening atom or history-end witness matches the

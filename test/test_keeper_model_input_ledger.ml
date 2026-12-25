@@ -16,11 +16,11 @@ let prefix = "f-prefix"
    [history ~atom_count] is the lookup over the first [atom_count] of them, as
    [Runtime_model_input_tail_window.atom_opening_digest] answers for a real
    history. A test that replaces or removes messages builds its own. *)
-let opener i = Printf.sprintf "m%d" i
+let opener i = Agent_core_sha256.digest_string (Printf.sprintf "m%d" i)
 
 let history ~atom_count i = if i >= 0 && i < atom_count then Some (opener i) else None
 
-let ends_in (digest_at : int -> string option) ~first_atom ~atom_count =
+let ends_in (digest_at : int -> Agent_core_sha256.t option) ~first_atom ~atom_count =
   match digest_at first_atom, digest_at (atom_count - 1) with
   | Some front_digest, Some end_digest -> Ledger.Carried_atoms { front_digest; end_digest }
   | None, (Some _ | None) | Some _, None -> Ledger.No_atom_carried
@@ -69,6 +69,12 @@ let block_tokens (t : Ledger.t) =
 ;;
 
 let blocks_testable = list (triple int int (option int))
+
+let digest =
+  testable
+    (fun ppf digest -> Format.pp_print_string ppf (Agent_core_sha256.to_hex digest))
+    Agent_core_sha256.equal
+;;
 
 let block_digests (t : Ledger.t) =
   List.map (fun (b : Ledger.block) -> b.block_first_digest) t.blocks
@@ -171,7 +177,7 @@ let test_moved_demotion_boundary_merges_the_reformed_blocks () =
   check blocks_testable "the reformed block and the new atoms: 400 + 50"
     [ 0, 10, None; 10, 16, Some 450 ]
     (block_tokens o3.ledger);
-  check (list string) "the merged block is named by its first atom, not the appended one"
+  check (list digest) "the merged block is named by its first atom, not the appended one"
     [ opener 0; opener 10 ]
     (block_digests o3.ledger);
   let shrank =
@@ -217,7 +223,7 @@ let test_usage_gap_measures_the_stretch_as_one_block () =
   check blocks_testable "the two unmeasured blocks merge into one"
     [ 0, 10, None; 10, 14, Some 500 ]
     (block_tokens o3.ledger);
-  check (list string) "the merged block is named by its first atom, not the later one"
+  check (list digest) "the merged block is named by its first atom, not the later one"
     [ opener 0; opener 10 ]
     (block_digests o3.ledger)
 ;;
@@ -695,7 +701,11 @@ let test_a_tail_past_the_front_drops_the_ledger () =
    ledger does not attribute the next usage to atoms it never counted. *)
 let test_same_count_with_another_last_message_restarts () =
   let o1 = step None (request ~first_atom:0 ~atom_count:10 ()) (Some (usage 1_000)) in
-  let replaced i = if i = 9 then Some "another input" else history ~atom_count:10 i in
+  let replaced i =
+    if i = 9
+    then Some (Agent_core_sha256.digest_string "another input")
+    else history ~atom_count:10 i
+  in
   let o2 =
     step
       ~digest_at:replaced
@@ -713,8 +723,12 @@ let test_same_count_with_another_last_message_restarts () =
    check alone has to restart it. *)
 let test_another_message_at_the_front_restarts () =
   let o1 = step None (request ~first_atom:4 ~atom_count:10 ()) (Some (usage 1_000)) in
-  let replaced i = if i = 4 then Some "another message" else history ~atom_count:10 i in
-  check (option string) "the newest atom opens as recorded" (Some (opener 9)) (replaced 9);
+  let replaced i =
+    if i = 4
+    then Some (Agent_core_sha256.digest_string "another message")
+    else history ~atom_count:10 i
+  in
+  check (option digest) "the newest atom opens as recorded" (Some (opener 9)) (replaced 9);
   let o2 =
     step
       ~digest_at:replaced
@@ -771,7 +785,7 @@ let test_both_positions_holding_keeps_appending () =
   check blocks_testable "measurement continues"
     [ 0, 10, None; 10, 12, Some 300; 12, 14, Some 200 ]
     (block_tokens o3.ledger);
-  check (list string) "each block names its opening message"
+  check (list digest) "each block names its opening message"
     [ opener 0; opener 10; opener 12 ]
     (block_digests o3.ledger)
 ;;
@@ -784,10 +798,14 @@ let test_a_provider_observed_front_is_checked_at_its_own_position () =
   let observed = step (Some t) (request ~first_atom:14 ~atom_count:18 ()) None in
   (match observed.ledger.last.ends with
    | Ledger.Carried_atoms { front_digest; end_digest } ->
-     check string "the observed front's digest" (opener 14) front_digest;
-     check string "the last atom's digest is the last request's" (opener 17) end_digest
+     check digest "the observed front's digest" (opener 14) front_digest;
+     check digest "the last atom's digest is the last request's" (opener 17) end_digest
    | Ledger.No_atom_carried -> fail "the ledger carried atoms");
-  let replaced i = if i = 14 then Some "another message" else history ~atom_count:20 i in
+  let replaced i =
+    if i = 14
+    then Some (Agent_core_sha256.digest_string "another message")
+    else history ~atom_count:20 i
+  in
   let o =
     step
       ~digest_at:replaced

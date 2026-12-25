@@ -3243,7 +3243,9 @@ let a_front_the_history_shrank_under_starts_over () =
       ~accepted:None ~front:
         (Some
            { Masc.Keeper_carried_front.first_atom = 3_100
-           ; front = Model_input_front.At_atom (String.make 64 'f')
+           ; front =
+               Model_input_front.At_atom
+                 (Agent_core_sha256.digest_string "no message of this history")
            ; source = Masc.Keeper_carried_front.Ledger
            })
       ~history_digest_at:(Window.atom_opening_digest messages)
@@ -3273,7 +3275,9 @@ let a_front_that_opens_with_another_message_starts_over () =
       ~accepted:None ~front:
         (Some
            { Masc.Keeper_carried_front.first_atom = 1
-           ; front = Model_input_front.At_atom (String.make 64 'f')
+           ; front =
+               Model_input_front.At_atom
+                 (Agent_core_sha256.digest_string "no message of this history")
            ; source = Masc.Keeper_carried_front.Ledger
            })
       ~history_digest_at:(Window.atom_opening_digest messages)

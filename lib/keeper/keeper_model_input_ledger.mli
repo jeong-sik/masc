@@ -82,9 +82,9 @@ type carried_ends =
           counts were read from does not. Nothing is checked against it later,
           and it starts no block. *)
   | Carried_atoms of
-      { front_digest : string
+      { front_digest : Agent_core_sha256.t
             (** Opening-message digest of atom [first_atom]. *)
-      ; end_digest : string
+      ; end_digest : Agent_core_sha256.t
             (** Opening-message digest of atom [atom_count - 1], the newest
                 carried atom. *)
       }
@@ -146,7 +146,7 @@ type usage =
 type block =
   { block_first_atom : int
   ; block_end_atom : int  (** Exclusive. *)
-  ; block_first_digest : string
+  ; block_first_digest : Agent_core_sha256.t
         (** Opening-message digest of [block_first_atom], read from the
             history the block was first carried in; an eviction that stops at
             this block moves the front to this position. *)
@@ -233,7 +233,7 @@ type observation =
 
 val observe
   :  ?opens_turn:bool
-  -> digest_at:(int -> string option)
+  -> digest_at:(int -> Agent_core_sha256.t option)
   -> t option
   -> request
   -> usage option
@@ -250,7 +250,7 @@ val usage_of_counts : input_tokens:int -> cache_read_input_tokens:int option -> 
 (** [None] unless [input_tokens] is positive: a zero-filled usage is the
     shape of a response that reported nothing. *)
 
-val holds : digest_at:(int -> string option) -> t -> bool
+val holds : digest_at:(int -> Agent_core_sha256.t option) -> t -> bool
 (** Whether the history [digest_at] reads still opens the last request's
     front and newest atom with the messages that request recorded; [true] for
     a last request that carried no atom. The check [observe] makes, for a

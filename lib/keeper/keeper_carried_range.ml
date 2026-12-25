@@ -796,7 +796,7 @@ let compose_carried_model_input_internal
       ~measure_wire_bytes
       ~(front : Keeper_carried_front.seed option)
       ~(accepted : Keeper_carried_front.seed option)
-      ~(history_digest_at : int -> string option)
+      ~(history_digest_at : int -> Agent_core_sha256.t option)
       ~first_message
       ~current_turn_results
       ~base_path

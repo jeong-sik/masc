@@ -50,7 +50,7 @@ let exchanges ~from n =
     (List.init n (fun i -> from + i))
 ;;
 
-let ends_from (digest_at : int -> string option) ~first_atom ~atom_count =
+let ends_from (digest_at : int -> Agent_core_sha256.t option) ~first_atom ~atom_count =
   match digest_at first_atom, digest_at (atom_count - 1) with
   | Some front_digest, Some end_digest -> Ledger.Carried_atoms { front_digest; end_digest }
   | None, (Some _ | None) | Some _, None -> Ledger.No_atom_carried

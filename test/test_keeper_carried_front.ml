@@ -18,7 +18,6 @@ let carried_digest = function
 
 let recorded_digest atom =
   Agent_core_sha256.digest_string (Printf.sprintf "front-%d" atom)
-  |> Agent_core_sha256.to_hex
 
 let seed = function
   | Some (s : Front.seed) -> s.first_atom, s.source
@@ -82,13 +81,15 @@ let test_of_ledger_reads_the_last_request_front () =
     ledger_with
       ~first_atom:7
       ~atom_count:20
-      (Ledger.Carried_atoms { front_digest = "seven"; end_digest = "nineteen" })
+      (Ledger.Carried_atoms
+         { front_digest = recorded_digest 7; end_digest = recorded_digest 19 })
   in
   let first_atom, src = seed (Front.of_ledger ledger) in
   check int "the ledger's front" 7 first_atom;
   check source "ledger" Front.Ledger src;
-  check string "named by the digest the ledger recorded for it" "seven"
-    (carried_digest (Option.get (Front.of_ledger ledger)).front);
+  check bool "named by the digest the ledger recorded for it" true
+    (Agent_core_sha256.equal (recorded_digest 7)
+       (carried_digest (Option.get (Front.of_ledger ledger)).front));
   check bool "a ledger whose last request carried no atom names no front" true
     (Option.is_none
        (Front.of_ledger (ledger_with ~first_atom:0 ~atom_count:0 Ledger.No_atom_carried)))
@@ -446,8 +447,8 @@ let test_a_recorded_front_reads_as_the_atom_its_message_opens () =
   let first_atom, src = seed read.seed in
   check int "the seed is the atom that message opens" 2 first_atom;
   check source "the record's turn" (Front.Turn_record { turn = 5 }) src;
-  check string "witnessed by the recorded digest" witness.digest
-    (carried_digest (Option.get read.seed).front);
+  check bool "witnessed by the recorded digest" true
+    (Agent_core_sha256.equal witness.digest (carried_digest (Option.get read.seed).front));
   check dropped_t "nothing dropped" [] (dropped_reasons read);
   let after =
     read_rows offset_history

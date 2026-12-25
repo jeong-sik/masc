@@ -87,7 +87,7 @@ val past_max_context :
   input_limit:Llm_provider.Input_budget.t option ->
   finished_turn:Keeper_model_input_ledger.finished_turn ->
   continuity:Keeper_turn_continuity.continuity option ->
-  history_digest_at:(int -> string option) ->
+  history_digest_at:(int -> Agent_core_sha256.t option) ->
   turn_boundary:Keeper_carried_front.turn_start ->
   Keeper_model_input_ledger.t option ->
   past_max_context option
@@ -124,7 +124,7 @@ val held_window :
   opens_turn:bool ->
   input_limit:Llm_provider.Input_budget.t option ->
   finished_turn:Keeper_model_input_ledger.finished_turn ->
-  history_digest_at:(int -> string option) ->
+  history_digest_at:(int -> Agent_core_sha256.t option) ->
   Keeper_model_input_ledger.t option ->
   held_window option
 (** [Some] when the ledger still holds its positions in this history and,
@@ -144,7 +144,7 @@ val choose_range_start :
   continuity:Keeper_turn_continuity.continuity option ->
   front:Keeper_carried_front.seed option ->
   accepted:Keeper_carried_front.seed option ->
-  history_digest_at:(int -> string option) ->
+  history_digest_at:(int -> Agent_core_sha256.t option) ->
   turn_boundary:Keeper_carried_front.turn_start ->
   this_turn_start:int option ->
   start_choice
@@ -367,8 +367,8 @@ val droppable_current_turn_tool_atoms : first_atom:int -> already_dropped:Set.Ma
 
 val leaves_out_past_working_state : working_state:Keeper_model_input_ledger.working_state option -> first_message:int -> first_atom:int -> bool
 
-val compose_carried_model_input_internal : ?continuity:Keeper_turn_continuity.continuity -> ?compaction_anchor:Keeper_compaction.compaction_anchor -> ?completed_arguments:Keeper_model_input_demotion.completed_arguments -> ?past_max_context:past_max_context -> ?held_window:held_window -> ?finished_turn_results:finished_turn_results -> ?images:Keeper_model_input_image_handle.policy -> ?this_turn_start:int -> ?same_turn_result_as_pointer:(string -> bool) -> ?in_turn_demotion:in_turn_overflow_demotion -> ?dropped_current_turn_atoms:Set.Make(Int).elt list -> ?auto_bind_closed_arguments:bool -> measure_message_bytes:(Agent_core.Types.message -> int) -> measure_wire_bytes:(Agent_core.Types.message -> int option) -> front:Keeper_carried_front.seed option -> accepted:Keeper_carried_front.seed option -> history_digest_at:(int -> string option) -> first_message:int -> current_turn_results:current_turn_results -> base_path:String.t -> turn_boundary:Keeper_carried_front.turn_start -> Agent_core.Types.message list -> composed
+val compose_carried_model_input_internal : ?continuity:Keeper_turn_continuity.continuity -> ?compaction_anchor:Keeper_compaction.compaction_anchor -> ?completed_arguments:Keeper_model_input_demotion.completed_arguments -> ?past_max_context:past_max_context -> ?held_window:held_window -> ?finished_turn_results:finished_turn_results -> ?images:Keeper_model_input_image_handle.policy -> ?this_turn_start:int -> ?same_turn_result_as_pointer:(string -> bool) -> ?in_turn_demotion:in_turn_overflow_demotion -> ?dropped_current_turn_atoms:Set.Make(Int).elt list -> ?auto_bind_closed_arguments:bool -> measure_message_bytes:(Agent_core.Types.message -> int) -> measure_wire_bytes:(Agent_core.Types.message -> int option) -> front:Keeper_carried_front.seed option -> accepted:Keeper_carried_front.seed option -> history_digest_at:(int -> Agent_core_sha256.t option) -> first_message:int -> current_turn_results:current_turn_results -> base_path:String.t -> turn_boundary:Keeper_carried_front.turn_start -> Agent_core.Types.message list -> composed
 
-val compose_carried_model_input : ?continuity:Keeper_turn_continuity.continuity -> ?compaction_anchor:Keeper_compaction.compaction_anchor -> ?completed_arguments:Keeper_model_input_demotion.completed_arguments -> ?past_max_context:past_max_context -> ?held_window:held_window -> ?finished_turn_results:finished_turn_results -> ?images:Keeper_model_input_image_handle.policy -> ?this_turn_start:int -> ?same_turn_result_as_pointer:(string -> bool) -> ?in_turn_demotion:in_turn_overflow_demotion -> ?dropped_current_turn_atoms:Set.Make(Int).elt list -> measure_message_bytes:(Agent_core.Types.message -> int) -> measure_wire_bytes:(Agent_core.Types.message -> int option) -> front:Keeper_carried_front.seed option -> accepted:Keeper_carried_front.seed option -> history_digest_at:(int -> string option) -> first_message:int -> current_turn_results:current_turn_results -> base_path:String.t -> turn_boundary:Keeper_carried_front.turn_start -> Agent_core.Types.message list -> composed
+val compose_carried_model_input : ?continuity:Keeper_turn_continuity.continuity -> ?compaction_anchor:Keeper_compaction.compaction_anchor -> ?completed_arguments:Keeper_model_input_demotion.completed_arguments -> ?past_max_context:past_max_context -> ?held_window:held_window -> ?finished_turn_results:finished_turn_results -> ?images:Keeper_model_input_image_handle.policy -> ?this_turn_start:int -> ?same_turn_result_as_pointer:(string -> bool) -> ?in_turn_demotion:in_turn_overflow_demotion -> ?dropped_current_turn_atoms:Set.Make(Int).elt list -> measure_message_bytes:(Agent_core.Types.message -> int) -> measure_wire_bytes:(Agent_core.Types.message -> int option) -> front:Keeper_carried_front.seed option -> accepted:Keeper_carried_front.seed option -> history_digest_at:(int -> Agent_core_sha256.t option) -> first_message:int -> current_turn_results:current_turn_results -> base_path:String.t -> turn_boundary:Keeper_carried_front.turn_start -> Agent_core.Types.message list -> composed
 
 val current_turn_demotion : refused:composed -> demoted:composed -> int option

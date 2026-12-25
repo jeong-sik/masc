@@ -114,7 +114,7 @@ let seed_of_recorded ~openings ~source front =
     | None -> Error Front_atom_missing
     | Some atom ->
       (match Runtime_model_input_tail_window.opening_digest openings atom with
-       | Some digest when String.equal digest witness.digest -> Ok atom
+       | Some digest when Agent_core_sha256.equal digest witness.digest -> Ok atom
        | Some _ | None -> Error Front_message_differs)
   in
   match front with
@@ -545,7 +545,7 @@ let for_history ~digest_at (seed : seed) =
   let checked atom expected =
     match digest_at atom with
     | None -> Error Front_atom_missing
-    | Some digest when String.equal digest expected -> Ok seed
+    | Some digest when Agent_core_sha256.equal digest expected -> Ok seed
     | Some _ -> Error Front_message_differs
   in
   match seed.front with

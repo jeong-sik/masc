@@ -3,9 +3,9 @@
     observation. Positions that go with it are atoms of that history; a
     turn record stores the start as {!Stored.t} instead. *)
 type t =
-  | At_atom of string
+  | At_atom of Agent_core_sha256.t
       (** Opening-message digest of the oldest carried atom. *)
-  | After_history of string
+  | After_history of Agent_core_sha256.t
       (** No atom was carried. Digest of the last atom of the offered history;
           the next request may start after it while that atom still matches. *)
   | Empty_history
@@ -25,7 +25,7 @@ val permits_empty : t -> bool
 module Stored : sig
   type witness =
     { message : int
-    ; digest : string
+    ; digest : Agent_core_sha256.t
         (** SHA-256 of the checkpoint encoding of the message at [message],
             the message that opens an atom. *)
     }

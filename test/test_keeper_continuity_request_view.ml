@@ -339,7 +339,9 @@ let test_the_forecast_takes_the_drivers_start () =
   let held_seed : Front.seed =
     {first_atom = 0; front = Model_input_front.At_atom (Option.get (digest_at 0)); source = Front.Ledger} in
   let outlived_seed : Front.seed =
-    {first_atom = 0; front = Model_input_front.At_atom ("not-the-opening-message"); source = Front.Ledger} in
+    { first_atom = 0
+    ; front = Model_input_front.At_atom (Agent_core_sha256.digest_string "not the opening message")
+    ; source = Front.Ledger } in
   let with_state = read_end source_end in
   let alone = read_end ~state:None 1 in
   let boundary = Front.Turn_boundary { end_atom = 2 } in

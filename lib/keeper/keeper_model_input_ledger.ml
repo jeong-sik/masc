@@ -8,8 +8,8 @@ type working_state =
 type carried_ends =
   | No_atom_carried
   | Carried_atoms of
-      { front_digest : string
-      ; end_digest : string
+      { front_digest : Agent_core_sha256.t
+      ; end_digest : Agent_core_sha256.t
       }
 
 type finished_turn =
@@ -37,7 +37,7 @@ type usage =
 type block =
   { block_first_atom : int
   ; block_end_atom : int
-  ; block_first_digest : string
+  ; block_first_digest : Agent_core_sha256.t
   ; tokens : int option
   }
 
@@ -310,7 +310,7 @@ let merge_reformed blocks ~changed_from ~measured_end ~delta =
    recorded there. An index the history no longer has does not hold. *)
 let position_holds ~digest_at ~atom recorded =
   match digest_at atom with
-  | Some found -> String.equal found recorded
+  | Some found -> Agent_core_sha256.equal found recorded
   | None -> false
 ;;
 

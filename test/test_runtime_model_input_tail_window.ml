@@ -882,6 +882,12 @@ let test_from_atom_view_measures_only_what_it_sends () =
     [ false, 0; false, 1; false, 20; false, 39; false, 40; true, 40 ]
 ;;
 
+let digest_testable =
+  Alcotest.testable
+    (fun ppf digest -> Format.pp_print_string ppf (Agent_core_sha256.to_hex digest))
+    Agent_core_sha256.equal
+;;
+
 (* A position is the atom index plus the message that opens the atom. The
    opener is the first message [annotate] gives the index: pinned context is
    no atom and shifts nothing, and a tool result joins the assistant's atom
@@ -890,21 +896,19 @@ let test_opening_digest_names_the_first_message_of_each_atom () =
   let history = [ user 0; extra_context; assistant 1; tool 1 ] in
   let digest_at = Window.atom_opening_digest history in
   let alone message = Window.atom_opening_digest [ message ] 0 in
-  Alcotest.(check (option string)) "atom 0 opens with the user message" (alone (user 0))
+  Alcotest.(check (option digest_testable)) "atom 0 opens with the user message" (alone (user 0))
     (digest_at 0);
-  Alcotest.(check (option string))
+  Alcotest.(check (option digest_testable))
     "atom 1 opens with the assistant, past the pinned context" (alone (assistant 1))
     (digest_at 1);
   Alcotest.(check bool) "different messages, different digests" true
     (digest_at 0 <> digest_at 1);
   let joined = Window.atom_opening_digest (history @ [ tool 2 ]) in
-  Alcotest.(check (option string)) "a later tool result leaves atom 1's opener" (digest_at 1)
+  Alcotest.(check (option digest_testable)) "a later tool result leaves atom 1's opener" (digest_at 1)
     (joined 1);
-  Alcotest.(check (option string)) "no atom 2" None (digest_at 2);
-  Alcotest.(check (option string)) "no negative atom" None (digest_at (-1));
-  match digest_at 0 with
-  | Some digest -> Alcotest.(check int) "sha256 hex" 64 (String.length digest)
-  | None -> Alcotest.fail "atom 0 exists"
+  Alcotest.(check (option digest_testable)) "no atom 2" None (digest_at 2);
+  Alcotest.(check (option digest_testable)) "no negative atom" None (digest_at (-1));
+  Alcotest.(check bool) "atom 0 exists" true (Option.is_some (digest_at 0))
 ;;
 
 let test_opening_index_counts_atoms_and_defers_encoding () =
@@ -931,9 +935,10 @@ let test_opening_index_counts_atoms_and_defers_encoding () =
              labelled
            |> Option.map (fun (message, _label) ->
              Agent_core.Checkpoint.message_to_json message |> Yojson.Safe.to_string
-             |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex)
+             |> Agent_core_sha256.digest_string)
          in
-         Alcotest.(check (option string)) "exact opening-message bytes" expected (digest_at atom)
+         Alcotest.(check (option digest_testable)) "exact opening-message bytes" expected
+           (digest_at atom)
        done)
     histories;
   let invalid =
@@ -943,7 +948,7 @@ let test_opening_index_counts_atoms_and_defers_encoding () =
   in
   let count, digest_at = Window.atom_opening_index [ invalid ] in
   Alcotest.(check int) "construction does not encode the invalid opener" 1 count;
-  Alcotest.(check (option string)) "out of bounds does not encode it" None (digest_at 1);
+  Alcotest.(check (option digest_testable)) "out of bounds does not encode it" None (digest_at 1);
   match digest_at 0 with
   | _ -> Alcotest.fail "the existing writer error must occur at lookup"
   | exception Yojson.Json_error _ -> ()
@@ -1070,7 +1075,7 @@ let test_outside_context_pinned_and_excluded_from_atoms () =
      | (m, Window.Pinned) :: _ -> m == outside_context
      | [] | (_, Window.Atom _) :: _ -> false);
   for i = 0 to durable_count do
-    Alcotest.(check (option string))
+    Alcotest.(check (option digest_testable))
       (Printf.sprintf "atom %d opening digest unchanged by trailing Outside_context" i)
       (durable_digest i) (with_outside_digest i)
   done;
@@ -1078,7 +1083,7 @@ let test_outside_context_pinned_and_excluded_from_atoms () =
   let both_count, both_digest = Window.atom_opening_index with_both in
   Alcotest.(check int) "System_context + Outside_context both add zero atoms"
     durable_count both_count;
-  Alcotest.(check (option string)) "newest durable atom opener unchanged with both carriers"
+  Alcotest.(check (option digest_testable)) "newest durable atom opener unchanged with both carriers"
     (durable_digest (durable_count - 1)) (both_digest (both_count - 1));
   let projected =
     ok_exn ~what:"outside context pinned across cut"

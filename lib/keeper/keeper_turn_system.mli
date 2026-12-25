@@ -102,7 +102,7 @@ type front =
           request carried no atom. *)
 
 val front :
-  digest_at:(int -> string option) ->
+  digest_at:(int -> Agent_core_sha256.t option) ->
   first_atom:int ->
   previous:Keeper_carried_front.seed option ->
   front

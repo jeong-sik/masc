@@ -161,7 +161,7 @@ val opening_message : openings -> int -> Agent_core.Types.message option
 (** The message that opens atom [atom]; [None] when the list has no such
     atom. *)
 
-val opening_digest : openings -> int -> string option
+val opening_digest : openings -> int -> Agent_core_sha256.t option
 (** {!atom_opening_digest} of the history [openings] was built from. *)
 
 val opening_witness : openings -> int -> Model_input_front.Stored.witness option
@@ -202,7 +202,7 @@ val position_of_message : openings -> int -> message_position
 
 val atom_opening_index
   :  Agent_core.Types.message list
-  -> int * (int -> string option)
+  -> int * (int -> Agent_core_sha256.t option)
 (** The atom count and opening-digest lookup from one application of
     {!annotate}. The lookup has the same bytes, bounds and lazy encoding as
     {!atom_opening_digest}: constructing the index hashes no message. *)
@@ -210,8 +210,8 @@ val atom_opening_index
 val atom_opening_digest
   :  Agent_core.Types.message list
   -> int
-  -> string option
-(** [atom_opening_digest history atom] is the SHA-256 hex of the message that
+  -> Agent_core_sha256.t option
+(** [atom_opening_digest history atom] is the SHA-256 of the message that
     opens atom [atom] of [history], as {!annotate} numbers the atoms: the
     first message labelled with that index. [None] when [history] has no
     such atom. The digest always includes the explicit typed message origin.

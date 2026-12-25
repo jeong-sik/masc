@@ -1,24 +1,23 @@
 type t =
-  | At_atom of string
-  | After_history of string
+  | At_atom of Agent_core_sha256.t
+  | After_history of Agent_core_sha256.t
   | Empty_history
 
 let equal left right =
   match left, right with
   | At_atom left, At_atom right | After_history left, After_history right ->
-    String.equal left right
+    Agent_core_sha256.equal left right
   | Empty_history, Empty_history -> true
   | (At_atom _ | After_history _ | Empty_history), _ -> false
 ;;
 
 let to_json = function
-  | At_atom digest -> `Assoc [ "kind", `String "at_atom"; "digest", `String digest ]
+  | At_atom digest ->
+    `Assoc [ "kind", `String "at_atom"; "digest", `String (Agent_core_sha256.to_hex digest) ]
   | After_history digest ->
-    `Assoc [ "kind", `String "after_history"; "digest", `String digest ]
+    `Assoc [ "kind", `String "after_history"; "digest", `String (Agent_core_sha256.to_hex digest) ]
   | Empty_history -> `Assoc [ "kind", `String "empty_history" ]
 ;;
-
-let valid_digest = String_util.is_lowercase_sha256_hex
 
 let permits_empty = function
   | After_history _ | Empty_history -> true
@@ -28,7 +27,7 @@ let permits_empty = function
 module Stored = struct
   type witness =
     { message : int
-    ; digest : string
+    ; digest : Agent_core_sha256.t
     }
 
   type t =
@@ -40,7 +39,11 @@ module Stored = struct
     | Handoff_list
 
   let witness_json kind { message; digest } =
-    `Assoc [ "kind", `String kind; "message", `Int message; "digest", `String digest ]
+    `Assoc
+      [ "kind", `String kind
+      ; "message", `Int message
+      ; "digest", `String (Agent_core_sha256.to_hex digest)
+      ]
   ;;
 
   let to_json = function
@@ -58,8 +61,10 @@ module Stored = struct
       let witness () =
         match List.assoc_opt "message" fields, List.assoc_opt "digest" fields with
         | Some (`Int message), Some (`String digest)
-          when exact [ "digest"; "kind"; "message" ] && message >= 0 && valid_digest digest
-          -> Some { message; digest }
+          when exact [ "digest"; "kind"; "message" ] && message >= 0 ->
+          Agent_core_sha256.of_hex digest
+          |> Result.to_option
+          |> Option.map (fun digest -> { message; digest })
         | (Some _ | None), (Some _ | None) -> None
       in
       let with_witness make =

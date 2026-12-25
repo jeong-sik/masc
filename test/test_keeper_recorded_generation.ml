@@ -192,7 +192,7 @@ let record ~keeper_name { trace_id; number; _ } observed : Turn_record.t =
   let window : Turn_record.model_input_window =
     { transmitted_atoms = 1
     ; measurement = Wire_shape
-    ; model_input_front = At_atom { message = number; digest = String.make 64 'a' }
+    ; model_input_front = At_atom { message = number; digest = Agent_core_sha256.digest_string "opening message" }
     }
   in
   let answered, refused =

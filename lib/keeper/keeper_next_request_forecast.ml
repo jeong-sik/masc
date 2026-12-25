@@ -449,7 +449,7 @@ let wake_line () =
 type range_reads =
   { messages : Agent_core.Types.message list
   ; atom_count : int
-  ; digest_at : int -> string option
+  ; digest_at : int -> Agent_core_sha256.t option
   ; openings : Runtime_model_input_tail_window.openings
   ; continuity : Keeper_turn_continuity.continuity
   ; continuity_note : Keeper_turn_continuity.continuity_note option

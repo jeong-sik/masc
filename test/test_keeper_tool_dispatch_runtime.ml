@@ -6495,11 +6495,12 @@ let test_mid_attempt_failover_uses_active_binding_input_limit () =
    shrinks the carried window and [watch_composed] arms R7. *)
 let test_opens_turn_for_request_handles_equal_boundary_after_rollover () =
   let module Ledger = Masc.Keeper_model_input_ledger in
+  let opener atom = Agent_core_sha256.digest_string (Printf.sprintf "message %d" atom) in
   let request : Ledger.request =
     { prefix_digest = "prefix"
     ; first_atom = 0
     ; atom_count = 3
-    ; ends = Ledger.Carried_atoms { front_digest = "d0"; end_digest = "d2" }
+    ; ends = Ledger.Carried_atoms { front_digest = opener 0; end_digest = opener 2 }
     ; tail_bytes = 0
     ; turn_context = true
     ; turn_boundary = Some 2
@@ -6508,12 +6509,7 @@ let test_opens_turn_for_request_handles_equal_boundary_after_rollover () =
     ; working_state = None
     }
   in
-  let digest_at = function
-    | 0 -> Some "d0"
-    | 1 -> Some "d1"
-    | 2 -> Some "d2"
-    | _ -> None
-  in
+  let digest_at atom = if atom >= 0 && atom < 3 then Some (opener atom) else None in
   let ledger =
     (Ledger.observe ~digest_at None request
        (Ledger.usage_of_counts ~input_tokens:442_312 ~cache_read_input_tokens:None))

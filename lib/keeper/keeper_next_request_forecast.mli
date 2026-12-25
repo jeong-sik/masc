@@ -203,7 +203,7 @@ type range_reads =
   ; atom_count : int
         (** Count from the same {!Runtime_model_input_tail_window.atom_opening_index}
             as [digest_at], shared by every candidate of this observation. *)
-  ; digest_at : int -> string option
+  ; digest_at : int -> Agent_core_sha256.t option
         (** Opening-digest lookup for [messages]. *)
   ; openings : Runtime_model_input_tail_window.openings
         (** The openings [atom_count] and [digest_at] come from. *)

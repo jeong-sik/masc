@@ -236,7 +236,7 @@ module For_testing : sig
     measure_wire_bytes:(Agent_core.Types.message -> int option) ->
     front:Keeper_carried_front.seed option ->
     accepted:Keeper_carried_front.seed option ->
-    history_digest_at:(int -> string option) ->
+    history_digest_at:(int -> Agent_core_sha256.t option) ->
     current_turn_results:Keeper_carried_range.current_turn_results ->
     base_path:string ->
     turn_boundary:Keeper_carried_front.turn_start ->
@@ -261,7 +261,7 @@ module For_testing : sig
     measure_wire_bytes:(Agent_core.Types.message -> int option) ->
     front:Keeper_carried_front.seed option ->
     accepted:Keeper_carried_front.seed option ->
-    history_digest_at:(int -> string option) ->
+    history_digest_at:(int -> Agent_core_sha256.t option) ->
     current_turn_results:Keeper_carried_range.current_turn_results ->
     base_path:string ->
     turn_boundary:Keeper_carried_front.turn_start ->

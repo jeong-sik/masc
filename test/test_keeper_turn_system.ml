@@ -55,21 +55,22 @@ let check_front label expected actual =
   Alcotest.(check string) label (front_name expected) (front_name actual)
 ;;
 
-(* Atom [i] opens with digest ["d<i>"]; atoms past 5 do not exist. *)
-let digest_at atom = if atom >= 0 && atom < 6 then Some (Printf.sprintf "d%d" atom) else None
+(* Atom [i] opens with the message ["m<i>"]; atoms past 5 do not exist. *)
+let opener atom = Agent_core_sha256.digest_string (Printf.sprintf "m%d" atom)
+let digest_at atom = if atom >= 0 && atom < 6 then Some (opener atom) else None
 
 let test_the_front_is_the_same_only_at_the_same_atom_and_message () =
-  let previous = Some (seed ~first_atom:2 (Model_input_front.At_atom "d2")) in
+  let previous = Some (seed ~first_atom:2 (Model_input_front.At_atom (opener 2))) in
   check_front "same atom, same opening message" System.Same_front
     (System.front ~digest_at ~first_atom:2 ~previous);
   check_front "another atom" System.Moved_front (System.front ~digest_at ~first_atom:3 ~previous);
   check_front "another atom opened by an identical message" System.Moved_front
-    (System.front ~digest_at:(fun _ -> Some "d2") ~first_atom:3 ~previous);
+    (System.front ~digest_at:(fun _ -> Some (opener 2)) ~first_atom:3 ~previous);
   check_front "the message at the atom changed" System.Moved_front
-    (System.front ~digest_at:(fun _ -> Some "rewritten") ~first_atom:2 ~previous);
+    (System.front ~digest_at:(fun _ -> Some (Agent_core_sha256.digest_string "rewritten")) ~first_atom:2 ~previous);
   check_front "an omitted history is not an opened atom" System.Moved_front
     (System.front ~digest_at ~first_atom:2
-       ~previous:(Some (seed ~first_atom:2 (Model_input_front.After_history "d2"))));
+       ~previous:(Some (seed ~first_atom:2 (Model_input_front.After_history (opener 2)))));
   check_front "no previous request" System.No_previous_request
     (System.front ~digest_at ~first_atom:2 ~previous:None)
 ;;

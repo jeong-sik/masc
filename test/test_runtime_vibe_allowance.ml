@@ -13,11 +13,13 @@ let prompt_error =
 let resets_at_text = "2027-01-01T00:00:00Z"
 let resets_at = 1_798_761_600.0
 
-(* Fails every prompt with the same text, and answers the reads of the
-   account in the order given. *)
+(* Fails every prompt with the same text and the next code, and answers a read
+   of the account that follows. A step without an answer ends the host when the
+   account is read, so a read that should not happen fails the next prompt. *)
 let host_script =
   {|import json, sys
-error, answers = sys.argv[1], json.loads(sys.argv[2])
+error, steps = sys.argv[1], json.loads(sys.argv[2])
+answer = None
 def send(request_id, **body):
     print(json.dumps({"jsonrpc": "2.0", "id": request_id, **body}), flush=True)
 for line in sys.stdin:
@@ -27,10 +29,11 @@ for line in sys.stdin:
     if request["method"] == "initialize":
         send(request["id"], result={"protocolVersion": 1, "agentCapabilities": {}})
     elif request["method"] == "session/prompt":
-        send(request["id"], error={"code": -32603, "message": error})
+        code, answer = steps.pop(0)
+        send(request["id"], error={"code": code, "message": error})
     elif request["method"] == "_account/read":
         assert request["params"] == {"sessionId": "s-1"}
-        send(request["id"], **answers.pop(0))
+        send(request["id"], **answer)
     else:
         send(request["id"], result={})
 |}
@@ -52,25 +55,44 @@ let refused_read : Yojson.Safe.t =
   `Assoc [ "error", `Assoc [ "code", `Int (-32602); "message", `String "no such session" ] ]
 ;;
 
-(* What the account answers after the failed prompt, and until when the prompt's
-   error then says the plan is spent. *)
+let internal_error = -32603
+let compaction_failed = -31006
+let rate_limited = -31001
+
+let no_answer : Yojson.Safe.t = `Null
+
+(* The code the prompt fails with, what the account answers after it, and until
+   when the prompt's error then says the plan is spent. *)
 let cases =
-  [ "a spent plan", account (budget 100.0), Some (Some resets_at)
+  [ "a spent plan", internal_error, account (budget 100.0), Some (Some resets_at)
   ; ( "a spent plan that names no reset"
+    , internal_error
     , account (`Assoc [ "usagePercentage", `Int 100; "resetAt", `Null; "paygEnabled", `Bool false ])
     , Some None )
-  ; "a plan with room", account (budget 99.9), None
-  ; "a plan that bills what is past it", account (budget ~pay_as_you_go:true 100.0), None
-  ; "an account that states no allowance", account `Null, None
-  ; "an allowance in another form", account (`Assoc [ "usagePercentage", `String "100" ]), None
-  ; "an account that cannot be read", refused_read, None
+  ; ( "a compaction that a spent plan refused"
+    , compaction_failed
+    , account (budget 100.0)
+    , Some (Some resets_at) )
+  ; "a failure whose number names the cause", rate_limited, no_answer, None
+  ; "a plan with room", internal_error, account (budget 99.9), None
+  ; ( "a plan that bills what is past it"
+    , internal_error
+    , account (budget ~pay_as_you_go:true 100.0)
+    , None )
+  ; "an account that states no allowance", internal_error, account `Null, None
+  ; ( "an allowance in another form"
+    , internal_error
+    , account (`Assoc [ "usagePercentage", `String "100" ])
+    , None )
+  ; "a refused read", internal_error, refused_read, None
+  ; "a host that ends while it is read", internal_error, no_answer, None
   ]
 ;;
 
-let spent_until = function
+let spent_until ~failed_with = function
   | Ok (_ : Runtime_acp_client.prompt_result) -> fail "a failed prompt was read as an answer"
-  | Error (Runtime_acp_error.Rpc_error { code = -32603; message; refusal; _ })
-    when String.equal message prompt_error ->
+  | Error (Runtime_acp_error.Rpc_error { code; message; refusal; _ })
+    when Int.equal code failed_with && String.equal message prompt_error ->
     (match refusal with
      | None -> None
      | Some
@@ -82,7 +104,9 @@ let spent_until = function
 ;;
 
 let test_the_account_says_whether_the_plan_is_spent () =
-  let answers = `List (List.map (fun (_, answer, _) -> answer) cases) in
+  let steps =
+    `List (List.map (fun (_, code, answer, _) -> `List [ `Int code; answer ]) cases)
+  in
   Eio_main.run
   @@ fun env ->
   let clock = Eio.Stdenv.clock env in
@@ -95,7 +119,7 @@ let test_the_account_says_whether_the_plan_is_spent () =
          ~cwd:(Filename.get_temp_dir_name ()))
       with
       cli_path = "python3"
-    ; args = [ "-c"; host_script; prompt_error; Yojson.Safe.to_string answers ]
+    ; args = [ "-c"; host_script; prompt_error; Yojson.Safe.to_string steps ]
     }
   in
   match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config () with
@@ -105,13 +129,13 @@ let test_the_account_says_whether_the_plan_is_spent () =
       ~finally:(fun () -> Runtime_acp_connection.close client)
       (fun () ->
         List.iter
-          (fun (label, _, expected) ->
+          (fun (label, failed_with, _, expected) ->
              Runtime_acp_client.prompt
                client
                ~session_id:"s-1"
                ~blocks:[ Runtime_acp_protocol.Text_block "go" ]
                ()
-             |> spent_until
+             |> spent_until ~failed_with
              |> check (option (option (float 0.0))) label expected)
           cases)
 ;;

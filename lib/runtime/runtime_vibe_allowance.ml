@@ -12,6 +12,23 @@ let account_read_method = "_account/read"
    the whole read took 5.5 seconds (2026-12-25). *)
 let read_timeout_s = 20.0
 
+(* Vibe's number for a compaction that failed ([vibe/acp/exceptions.py]). A
+   compaction calls the model, and the number does not say why that call
+   failed. *)
+let compaction_failed_code = -31006
+
+let leaves_the_cause_open code =
+  match Runtime_acp_error.jsonrpc_code_of_int code with
+  | Runtime_acp_error.Jsonrpc_internal_error -> true
+  | Runtime_acp_error.Jsonrpc_other_code code -> Int.equal code compaction_failed_code
+  | Runtime_acp_error.Jsonrpc_parse_error
+  | Runtime_acp_error.Jsonrpc_invalid_request
+  | Runtime_acp_error.Jsonrpc_method_not_found
+  | Runtime_acp_error.Jsonrpc_invalid_params
+  | Runtime_acp_error.Jsonrpc_server_error _
+  | Runtime_acp_error.Jsonrpc_http_status _ -> false
+;;
+
 let whole_allowance_percent = 100.0
 
 let spent { used_percent; resets_at = _; pay_as_you_go } =
@@ -45,9 +62,11 @@ let of_budget fields =
 
 let of_account = function
   | `Assoc account ->
-    (match List.assoc_opt "budget" account with
-     | Some `Null | None -> Ok None
-     | Some (`Assoc budget) -> Result.map Option.some (of_budget budget)
-     | Some _ -> Error "budget is not an object")
+    (match List.assoc_opt "status" account, List.assoc_opt "budget" account with
+     | Some (`String "ready"), (Some `Null | None) -> Ok None
+     | Some (`String "ready"), Some (`Assoc budget) -> Result.map Option.some (of_budget budget)
+     | Some (`String "ready"), Some _ -> Error "budget is not an object"
+     | Some (`String status), _ -> Error ("Vibe could not read the account: " ^ status)
+     | (Some _ | None), _ -> Error "status is not a string")
   | _ -> Error "the account is not an object"
 ;;

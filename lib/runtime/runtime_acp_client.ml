@@ -862,7 +862,12 @@ let vibe_plan_refusal t ~session_id ~message =
          ; retry_after = None
          ; resets_at = allowance.Allowance.resets_at
          })
-  | Ok (Some _ | None) -> None
+  | Ok (Some (_ : Allowance.t)) -> None
+  | Ok None ->
+    Log.Runtime_agent.info
+      "ACP %s: the account states no allowance after a failed prompt"
+      (driver_to_string t.Runtime_acp_connection.driver);
+    None
   | Error err ->
     Log.Runtime_agent.warn
       "ACP %s: the plan's allowance could not be read after a failed prompt: %s"
@@ -872,8 +877,8 @@ let vibe_plan_refusal t ~session_id ~message =
 ;;
 
 (* Vibe answers a prompt its plan no longer covers with an error that names no
-   cause ({!Runtime_vibe_allowance}), so that error is followed by one read of
-   the plan. The other hosts name the cause themselves. *)
+   cause ({!Runtime_vibe_allowance}), so such an error is followed by one read
+   of the plan. The other hosts name the cause themselves. *)
 let with_cause_from_plan t ~session_id err =
   match t.Runtime_acp_connection.driver with
   | Runtime_acp_driver.Antigravity
@@ -882,10 +887,11 @@ let with_cause_from_plan t ~session_id err =
   | Runtime_acp_driver.Grok_build -> err
   | Runtime_acp_driver.Mistral_vibe ->
     (match err with
-     | Runtime_acp_error.Rpc_error ({ refusal = None; message; _ } as failed) ->
+     | Runtime_acp_error.Rpc_error ({ refusal = None; code; message; _ } as failed)
+       when Runtime_vibe_allowance.leaves_the_cause_open code ->
        Runtime_acp_error.Rpc_error
          { failed with refusal = vibe_plan_refusal t ~session_id ~message }
-     | Runtime_acp_error.Rpc_error { refusal = Some (_ : Llm_provider.Retry.signal_refusal); _ }
+     | Runtime_acp_error.Rpc_error _
      | Runtime_acp_error.Invalid_config _
      | Runtime_acp_error.Login_missing
      | Runtime_acp_error.Spawn_refused _

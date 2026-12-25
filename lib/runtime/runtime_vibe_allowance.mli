@@ -20,9 +20,17 @@ val read_timeout_s : float
 (** The bound on one read. Vibe asks its provider over HTTP for the answer. *)
 
 val of_account : Yojson.Safe.t -> (t option, string) result
-(** Decode the answer. [Ok None]: the account states no allowance, as for a
-    key that may not read it. [Error] names the field whose form is not the
-    one Vibe 3.1.0 sends. *)
+(** Decode the answer. [Ok None]: the account was read and states no allowance,
+    as for a key that may not read it, or when billing did not answer Vibe in
+    time. [Error]: Vibe could not read the account, or a field does not have
+    the form Vibe 3.1.0 sends.
+
+    [paygEnabled] is [false] also when billing did not tell Vibe. *)
 
 val spent : t -> bool
 (** The plan refuses calls until it resets. *)
+
+val leaves_the_cause_open : int -> bool
+(** Whether a failure with this JSON-RPC code can be a spent plan: an internal
+    error, or a compaction whose own model call failed. Vibe's other numbers
+    name the cause, such as a rate limit or a full context. *)

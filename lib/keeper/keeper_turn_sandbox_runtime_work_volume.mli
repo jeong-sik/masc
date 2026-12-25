@@ -51,14 +51,16 @@ val ensure_apple_volume_helpers_absent :
   keeper_name:string -> timeout_sec:float -> (unit, string) result
 
 val resolve_apple_volume_names_with :
-  probe:(volume_name:string -> Keeper_sandbox_microvm.volume_probe_outcome) ->
+  list:(unit -> (string list, string) result) ->
   base_path:string ->
   keeper_name:string ->
+  created_at:string ->
   ([ `Legacy of string * string | `Workspace_scoped of string * string ], string) result
 
 val resolve_apple_volume_names :
   base_path:string ->
   keeper_name:string ->
+  created_at:string ->
   timeout_sec:float ->
   ([ `Legacy of string * string | `Workspace_scoped of string * string ], string) result
 
@@ -132,9 +134,10 @@ module For_testing_microvm :
       backend:Keeper_microvm_backend.t ->
       timeout_sec:float -> (unit, string) result
     val resolve_apple_volume_names_with :
-      probe:(volume_name:string -> Keeper_sandbox_microvm.volume_probe_outcome) ->
+      list:(unit -> (string list, string) result) ->
       base_path:string ->
       keeper_name:string ->
+      created_at:string ->
       ([ `Legacy of string * string | `Workspace_scoped of string * string ], string) result
   end
 

@@ -177,18 +177,6 @@ let remove_apple_keeper_volumes_for_workspace_with
     err
 ;;
 
-(* The record cannot say whose files [volume] holds: a version that does not
-   read it may have started a later Keeper there. So [volume] is neither used
-   nor deleted. Both answers are the operator's, by hand. *)
-let owner_unknown ~base_path ~keeper_name ~volume =
-  Error
-    (Printf.sprintf
-       "microvm_volume_owner_unknown: volume %s may hold the files of a removed Keeper of this \
-        name. To start empty, delete that volume. To keep its files, delete %s"
-       volume
-       (Record.path ~base_path ~keeper_name))
-;;
-
 let finish_apple_volume_removal_with
       ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~sandbox_image =
   let open Result.Syntax in
@@ -223,7 +211,9 @@ let finish_apple_volume_removal_with
          ~legacy_present:(List.mem legacy_work listed))
   in
   match Record.previous_keeper ~base_path ~created_at record with
-  | Record.Nothing_left -> Ok ()
+  (* Whose files the volume of an unmarked record holds is the operator's to say:
+     {!Keeper_microvm_volume_choice} asks. *)
+  | Record.Nothing_left | Record.Record_not_marked _ -> Ok ()
   | Record.Removal_given_up ->
     Record.update ~base_path ~keeper_name Record.removal_given_up
   | Record.Removal_unfinished ->
@@ -240,15 +230,4 @@ let finish_apple_volume_removal_with
         Log.Keeper.warn ~keeper_name
           "the removal of an earlier Keeper of this name was not finished: %s" detail);
     set_aside listed
-  | Record.Record_not_marked volume when String.equal volume legacy_work ->
-    Log.Keeper.warn ~keeper_name
-      "volume %s was used by an earlier Keeper of this name; this one starts on its own volume"
-      legacy_work;
-    Record.update ~base_path ~keeper_name
-      (Record.removed ~base_path ~deleted:[] ~kept:[] ~legacy_work ~legacy_present:true)
-  | Record.Record_not_marked _ ->
-    let* listed = list_apple_volumes_with ~run ~timeout_sec in
-    if List.mem scoped_work listed
-    then owner_unknown ~base_path ~keeper_name ~volume:scoped_work
-    else set_aside listed
 ;;

@@ -463,14 +463,31 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
           ~created_at:t.meta.created_at ~sandbox_image:image
         |> Result.map_error (fun detail -> Guest_provisions_unavailable detail)
       in
-      let* apple_volumes =
-        resolve_apple_volume_names
-          ~base_path:t.config.base_path ~keeper_name:t.meta.name ~timeout_sec
+      let* work_volume_name =
+        Keeper_microvm_volume_asking.for_boot
+          { run = (fun ~timeout_sec argv -> run_argv_with_status_split ~timeout_sec argv)
+          ; run_helper = (fun argv -> run_argv_with_status_split argv)
+          ; available_bytes = Keeper_microvm_volume_copying.available_bytes
+          ; in_background = Keeper_microvm_volume_asking.in_background
+          ; timeout_sec
+          ; base_path = t.config.base_path
+          ; keeper_name = t.meta.name
+          ; created_at = t.meta.created_at
+          ; image
+          }
         |> Result.map_error (fun detail -> Guest_provisions_unavailable detail)
       in
-      let work_volume_name, build_volume_name =
-        match apple_volumes with
-        | `Legacy (work, build) | `Workspace_scoped (work, build) -> work, build
+      let* apple_volumes, build_volume_name =
+        (let* build =
+           Keeper_sandbox_microvm.scoped_build_volume_name ~base_path:t.config.base_path
+             ~keeper_name:t.meta.name
+         in
+         let+ legacy = Keeper_sandbox_microvm.work_volume_name ~keeper_name:t.meta.name in
+         ( (if String.equal work_volume_name legacy
+            then `Legacy (work_volume_name, build)
+            else `Workspace_scoped (work_volume_name, build))
+         , build ))
+        |> Result.map_error (fun detail -> Guest_provisions_unavailable detail)
       in
       let* plan =
         requested_apple_plan ~work_volume_name ~build_volume_name t
@@ -478,12 +495,18 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
           ~environment:identity_environment ~config_mount ~stable_labels
       in
       let* () = Plan.validate plan |> Result.map_error (fun errors -> Invalid_boot_plan errors) in
-      (* Before the volume is made: when the rest of the provisions fail, the
-         next boot knows this Keeper's own empty volume. *)
-      let* () = note_volume_in_use t ~volume:work_volume_name
-        |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
       let* _provisions = microvm_guest_provisions ~apple_volumes t ~backend ~shim ~timeout_sec
         |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
+      let* () = note_volume_in_use t ~volume:work_volume_name
+        |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
+      (* The volume this workspace left is told on each boot until it is. *)
+      (match
+         Keeper_microvm_volume_copying.tell_the_original
+           ~run:(fun ~timeout_sec argv -> run_argv_with_status_split ~timeout_sec argv)
+           ~timeout_sec ~base_path:t.config.base_path ~keeper_name:t.meta.name ~image
+       with
+       | Ok () -> ()
+       | Error detail -> Log.Keeper.warn ~keeper_name:t.meta.name "%s" detail);
       Eio.Switch.run @@ fun boot_sw ->
       let rollback_policy_network = ref None in
       Eio.Switch.on_release boot_sw (fun () ->

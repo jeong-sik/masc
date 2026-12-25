@@ -974,7 +974,8 @@ let work_volume_discard_default_json ~base_path ~(timeout_sec : float) (meta : k
   | Micro_vm, Some Keeper_microvm_backend.Apple_container ->
     let module Microvm = Keeper_sandbox_microvm in
     let state, error =
-      match Microvm.resolve_apple_volume_names ~base_path ~keeper_name:meta.name ~timeout_sec with
+      match Microvm.resolve_apple_volume_names ~base_path ~keeper_name:meta.name
+              ~created_at:meta.created_at ~timeout_sec with
       | Error detail -> "unreadable", `String detail
       | Ok (`Legacy (volume_name, _) | `Workspace_scoped (volume_name, _)) ->
         (match Microvm.read_work_volume_discard_default
@@ -1370,7 +1371,16 @@ let live_status_json ?(include_preflight = true)
          | Docker -> "docker_container_listing_failed"
          | Micro_vm -> "microvm_container_listing_failed"
          | Remote_ssh -> "remote_ssh_container_listing_failed")
-    | None -> why_no_container meta ~preflight containers
+    | None ->
+      let volume_waits =
+        match meta.sandbox_profile, meta.microvm_backend, containers with
+        | Micro_vm, Some Keeper_microvm_backend.Apple_container, [] ->
+          Keeper_microvm_volume_asking.waiting ~base_path:config.base_path ~keeper_name:meta.name
+        | (Micro_vm | Docker | Remote_ssh), (Some _ | None), _ -> None
+      in
+      (match volume_waits with
+       | Some _ as reason -> reason
+       | None -> why_no_container meta ~preflight containers)
   in
   let kata_name =
     if not include_kata_name_observation then None

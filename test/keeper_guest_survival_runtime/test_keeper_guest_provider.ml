@@ -141,6 +141,37 @@ let fixture_work_mount_response ~root guest =
        | Some _ | None -> "")
     | _ :: _ :: _ -> fail "fixture has duplicate work mount destinations"
 
+(* The claims helper that reads who uses the legacy volume, and the one that
+   writes that this workspace left it. False for any other helper. *)
+let fixture_volume_workspaces ~file rest =
+  let left = file "work-volume-left.json" in
+  let rows ~none path = if Sys.file_exists path then json path else none in
+  let left_entry = List.find_map (fun argument ->
+    let prefix = "MASC_VOLUME_LEFT_ENTRY=" in
+    if String.starts_with ~prefix argument then
+      let from = String.length prefix in
+      Some (Yojson.Safe.from_string (String.sub argument from (String.length argument - from)))
+    else None) rest in
+  let image = match List.rev rest with
+    | _script :: "-c" :: "-eu" :: image :: _ -> image
+    | _ -> fail "claims helper did not carry its command" in
+  let volume_name = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  if "container" :: "run" :: rest
+     = Keeper_sandbox_microvm_volume_claim_scripts.apple_volume_workspaces_read_argv
+         ~keeper_name:keeper ~volume_name ~image
+  then (
+    print_string (Yojson.Safe.to_string
+      (`Assoc ["claims", rows ~none:`Null (file "work-volume-claims.json");
+        "left", rows ~none:(`List []) left]) ^ "\n");
+    flush stdout; true)
+  else match left_entry with
+    | Some entry when not (List.exists (String.starts_with ~prefix:"MASC_VOLUME_CLAIMANT=") rest) ->
+      (match rows ~none:(`List []) left with
+       | `List entries -> save_json left (`List (entries @ [entry]))
+       | _ -> fail "invalid fixture list of workspaces that left");
+      print_string "left\n"; flush stdout; true
+    | Some _ | None -> false
+
 let fixture_shell ~cwd script =
   let previous = Sys.getcwd () in
   Fun.protect ~finally:(fun () -> Unix.chdir previous) (fun () ->
@@ -433,6 +464,7 @@ let rec provider_command root args =
       let row = inspect_from_run root rest in
       start_fixture_agent ~root row;
       save_json (file "guest.json") row)
+    else if fixture_volume_workspaces ~file rest then ()
     else (
       let rec claimant = function
         | "--env" :: value :: _ when String.starts_with ~prefix:"MASC_VOLUME_CLAIMANT=" value ->

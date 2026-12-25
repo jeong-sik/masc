@@ -73,10 +73,20 @@ let a_hidden_word_still_hides_what_it_opens () =
     [ "--with-token", "Authorization: Bearer"
     ; "--db-password", "Authorization: Basic"
     ; "--with-token", "proxy-authorization:Bearer "
+    ; "--with-token", "X-Auth-Token: Bearer"
+    ; "--db-password", "x-api-key:basic"
+    ; "--with-token", "Cookie: a=v1;"
+    ; "--with-token", "Authorization: Digest username=u1,"
     ];
   check "a header that holds its credentials opens nothing"
     "tool --with-token [REDACTED] run1"
     [ "tool"; "--with-token"; "Authorization: Bearer abc123def456"; "run1" ];
+  check "a header that holds a value and no scheme opens nothing"
+    "tool --with-token [REDACTED] run1"
+    [ "tool"; "--with-token"; "X-Auth-Token: abc123def456"; "run1" ];
+  check "a cookie that is no value of a flag leaves the next word"
+    "curl -H Cookie: [REDACTED] run1"
+    [ "curl"; "-H"; "Cookie: a=v1;"; "run1" ];
   check "a header that is no value of a flag leaves the next word"
     "tool -H Authorization: [REDACTED] run1"
     [ "tool"; "-H"; "Authorization: abc123def456"; "run1" ];

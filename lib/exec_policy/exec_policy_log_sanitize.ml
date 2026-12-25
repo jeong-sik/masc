@@ -47,7 +47,7 @@ let sanitize_parts parts =
               name of the header stays in view, the log hides what is behind it. *)
            if (not (String.equal part word))
               && (String.equal (Secret_patterns.redact_text word) word
-                  || (is_a_value && Secret_patterns.ends_in_a_scheme word))
+                  || (is_a_value && Secret_patterns.ends_in_an_unfinished_header word))
            then Some word
            else None
          in

@@ -647,22 +647,36 @@ let find_header_name text =
 
 let sensitive_header_re = Re.compile sensitive_header
 
-(* [Authorization: Bearer]. The first word behind the colon names the scheme and the
-   credentials follow it (RFC 9110, section 11.4). *)
-let scheme_at_end_re =
+(* More of the value follows a header that ends this way. The first word behind
+   [Authorization:] names the scheme and the credentials follow it (RFC 9110, section
+   11.4); any other header needs the name of a known scheme there. A [;] or [,] says
+   that another cookie or parameter follows. *)
+let unfinished_header_re =
+  let at_end = Re.seq [ horizontal_space; Re.eos ] in
+  let scheme = [ "basic"; "bearer"; "digest"; "token"; "aws4-hmac-sha256" ] in
   Re.compile
-    (Re.seq
-       [ Re.bow
-       ; Re.no_case (Re.str "authorization")
-       ; horizontal_space
-       ; Re.char ':'
-       ; horizontal_space
-       ; Re.rep1 (Re.compl [ Re.space ])
-       ; horizontal_space
-       ; Re.eos
+    (Re.alt
+       [ Re.seq
+           [ Re.bow
+           ; Re.no_case (Re.str "authorization")
+           ; horizontal_space
+           ; Re.char ':'
+           ; horizontal_space
+           ; Re.rep1 (Re.compl [ Re.space ])
+           ; at_end
+           ]
+       ; Re.seq
+           [ sensitive_header_name; Re.no_case (Re.alt (List.map Re.str scheme)); at_end ]
+       ; Re.seq
+           [ sensitive_header_name
+           ; Re.rep (Re.compl [ Re.set "\r\n" ])
+           ; Re.set ";,"
+           ; at_end
+           ]
        ])
 
-let ends_in_a_scheme text = Re.execp scheme_at_end_re (with_ascii_words text)
+let ends_in_an_unfinished_header text =
+  Re.execp unfinished_header_re (with_ascii_words text)
 
 (* What any pass of [redact_pieces] masks: an unterminated PEM block is masked
    too, so its header alone decides. A text this scan does not match leaves

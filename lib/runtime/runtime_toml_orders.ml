@@ -295,7 +295,9 @@ let parse_order ~providers (id, value) =
   let place = Schema.Order id in
   let path = place_path place in
   let* () =
-    if String.equal (String.trim id) "" then Error (error path "an order needs a name") else Ok ()
+    if String.equal id "" || not (String.equal id (String.trim id))
+    then Error (error path "an order needs a name, and no space before or after it")
+    else Ok ()
   in
   let* fields = table_fields ~path ~what:"an order" value in
   let* () = only_keys ~path [ steps_key; max_context_key ] fields in

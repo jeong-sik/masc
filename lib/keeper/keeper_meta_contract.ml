@@ -376,8 +376,8 @@ let is_operator_keeper_or_single_user keeper_name =
 
 let runtime_route_of_keeper_name keeper_name =
   match Runtime.runtime_id_for_keeper keeper_name with
-  | Some runtime_id when String.trim runtime_id <> "" -> Some (String.trim runtime_id)
-  | Some _ | None ->
+  | Some _ as assigned -> assigned
+  | None ->
     if is_operator_keeper_or_single_user keeper_name
     then
       let route, _, _ = Runtime.get_default_route_and_runtimes () in
@@ -411,13 +411,13 @@ let missing_runtime_route_to_string = function
 
 let runtime_id_of_meta (meta : keeper_meta) =
   match Runtime.runtime_id_for_keeper meta.name with
-  | Some runtime_id when String.trim runtime_id <> "" -> String.trim runtime_id
+  | Some runtime_id -> runtime_id
   (* schema-compat: this changes only the fallback route accessor; no
      [keeper_meta] wire field or persisted variant is removed. *)
   (* The route, not the runtime it enters on: [\[runtime\].default] may name a
      declared lane, and a keeper with no assignment walks that lane's
      candidates the same way an assigned one does. *)
-  | Some _ | None ->
+  | None ->
     if is_operator_keeper_or_single_user meta.name
     then Runtime.get_default_route ()
     else ""

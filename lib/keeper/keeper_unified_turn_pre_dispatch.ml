@@ -64,7 +64,6 @@ let build_direct_runtime_execution
     , Agent_core.Error.t )
     result
   =
-  let runtime_id = String.trim runtime_id in
   if String.equal runtime_id "" then
     Error (Agent_core.Error.Internal "runtime_id must be non-empty")
   else

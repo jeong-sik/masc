@@ -106,7 +106,7 @@ let surface_context_to_instructions (ctx : Yojson.Safe.t) : string option =
            (Yojson.Safe.to_string json))
 
 let resolve_turn_runtime_id (meta : keeper_meta) =
-  let runtime_id = String.trim (Keeper_meta_contract.runtime_id_of_meta meta) in
+  let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
   if runtime_id = "" then
     Error (Printf.sprintf "invalid runtime_id for keeper %s: empty" meta.name)
   else

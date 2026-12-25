@@ -293,7 +293,6 @@ let run_named
   match require_eio ?sw ?net () with
   | Error e -> Error (eio_context_error_to_core_error e)
   | Ok (sw, net) ->
-  let runtime_id = String.trim runtime_id in
   let front = Keeper_turn_front.create carried_front_seed in
   let reads =
     Keeper_turn_reads.create

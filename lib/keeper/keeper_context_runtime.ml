@@ -233,7 +233,6 @@ let resolve_lane_budget ~lookup ~requested_override ~entry_runtime_id ~remaining
 ;;
 
 let route_candidates ?keeper_name route =
-  let route = String.trim route in
   let missing runtime_id = Error (Runtime_context_window_unavailable { runtime_id }) in
   if String.equal route "" then missing route
   else

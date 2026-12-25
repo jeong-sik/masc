@@ -1089,6 +1089,7 @@ finds no file writes the one MASC ships with and starts on that.
 | `effort` and `thinking` that say the opposite; `thinking` at an official client | one of the two would win without a word; a client takes levels only |
 | a step value its place or its service cannot carry | the request has no field for it (§4) |
 | an order without a name or without steps, or with no step that an account that is on answers | nobody to call |
+| an order whose name begins or ends with a space | a person reads it as the name without the space |
 | no `[runtime].default` | a Keeper without an order has nobody to call |
 | a `default`, a `spare` or an assignment that names no order of the file | the message says where the name is and which orders there are, or that there is none |
 | an unknown job name; `enabled = false` on `hitl_auto_judge` or `board_attention_exact`; `librarian_memory` on without `max_output_tokens` | §6 |

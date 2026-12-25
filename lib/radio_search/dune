@@ -1,9 +1,10 @@
 (include_subdirs no)
 
 ;; Finding a song for a radio station: what Apple Music, Spotify, YouTube and
-;; SoundCloud answer, and in which order the found songs are shown (radio RFC
-;; #60381 layer 3). proofs/radio_catalog says the order. addons/radio does the
-;; same in Python until the core moves.
+;; SoundCloud answer, in which order the found songs are shown, and which of them
+;; are the same recording (radio RFC #60381 layer 3). proofs/radio_catalog says
+;; the order, and proofs/radio_recording what the same recording is. addons/radio
+;; does the same in Python until the core moves.
 
 (library
  (name radio_search)
@@ -14,4 +15,5 @@
   masc.radio_recording
   masc.radio_station
   masc.radio_store
+  masc.result_list
   yojson))

@@ -1,0 +1,14 @@
+name = "masc_sandbox_volume_choose_again"
+domain = "operation"
+description = """
+Ask the operator again which work volume an Apple container Keeper uses: stay on \
+the present one, copy it, change to another volume of this Keeper that is still \
+there, or start empty. The Keeper goes on meanwhile, and the answer applies the \
+next time its sandbox starts. No volume is deleted and no files are merged."""
+defer_loading = true
+
+[[params]]
+name = "keeper"
+type = "string"
+required = true
+description = "The Keeper whose work volume is to be chosen."

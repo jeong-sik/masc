@@ -89,3 +89,13 @@ let run Apple_container_answered ~base_path ~claims_image ~timeout_sec ~request 
   | Keeper_volume_gc.Reclaim_named _ ->
     Keeper_turn_sandbox_runtime_registry.with_microvm_inventory_lock execute
 ;;
+
+let choose_volume_again Apple_container_answered ~base_path ~timeout_sec ~keeper_name ~created_at =
+  Keeper_microvm_volume_asking.choose_again
+    ~run:run_cli
+    ~available_bytes:Keeper_microvm_volume_copying.available_bytes
+    ~timeout_sec
+    ~base_path
+    ~keeper_name
+    ~created_at
+;;

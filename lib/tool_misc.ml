@@ -155,6 +155,59 @@ let handle_sandbox_volume_gc ~tool_name ~start_time (ctx : context) args : Tool_
                    report))
            ())
 
+(* One question to the operator, about a Keeper whose guest runs on Apple
+   Container: the other backends do not record which volume a Keeper uses. *)
+let handle_sandbox_volume_choose_again ~tool_name ~start_time (ctx : context) args
+  : Tool_result.result
+  =
+  let refuse = workflow_err ~tool_name ~start_time in
+  let failed class_ detail = Tool_result.make_err ~tool_name ~class_ ~start_time detail in
+  let name = String.trim (get_string args "keeper" "") in
+  if String.equal name ""
+  then refuse "keeper is required"
+  else
+    match Keeper_meta_store.read_effective_meta_resolved ctx.config name with
+    | Error detail -> failed Tool_result.Runtime_failure detail
+    | Ok None -> refuse (Printf.sprintf "there is no Keeper named %s" name)
+    | Ok (Some (_, meta)) ->
+      let uses_apple_container =
+        match meta.Keeper_meta_contract.sandbox_profile, meta.microvm_backend with
+        | Keeper_types_profile_sandbox.Micro_vm, Some Keeper_microvm_backend.Apple_container -> true
+        | ( Keeper_types_profile_sandbox.Micro_vm
+          , ( Some Keeper_microvm_backend.(Microsandbox | Nerdctl_kata)
+            | None ) )
+        | ( Keeper_types_profile_sandbox.(Docker | Remote_ssh)
+          , ( Some Keeper_microvm_backend.(Apple_container | Microsandbox | Nerdctl_kata)
+            | None ) ) -> false
+      in
+      if not uses_apple_container
+      then refuse (Printf.sprintf "%s does not use the apple_container backend" meta.name)
+      else (
+        match Keeper_volume_gc_host.apple_container_ready () with
+        | Error reason ->
+          failed Tool_result.Dependency_unavailable
+            ("Apple Container is not available on this host: " ^ reason)
+        | Ok ready ->
+          (match
+             Keeper_volume_gc_host.choose_volume_again ready
+               ~base_path:ctx.config.Workspace.base_path
+               ~timeout_sec:(Keeper_volume_gc_host.default_timeout_sec ())
+               ~keeper_name:meta.name ~created_at:meta.created_at
+           with
+           | Error detail -> failed Tool_result.Runtime_failure detail
+           | Ok ask_id ->
+             Tool_result.make_ok ~tool_name ~start_time
+               ~data:
+                 (`Assoc
+                     [ "ask_id", `String ask_id
+                     ; "keeper", `String meta.name
+                     ; ( "applies"
+                       , `String
+                           "The next time this Keeper's sandbox starts after the answer. \
+                            masc_keeper_sandbox_stop makes that its next command." )
+                     ])
+               ()))
+
 let handle_keeper_waiting_inventory ~tool_name ~start_time ctx args : Tool_result.result =
   match expect_no_args ~tool_name ~start_time args with
   | Error result -> result
@@ -389,6 +442,7 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
         | Tool_schemas_misc.Misc_ask_withdraw | Tool_schemas_misc.Misc_config
         | Tool_schemas_misc.Misc_dashboard | Tool_schemas_misc.Misc_gc
         | Tool_schemas_misc.Misc_sandbox_volume_gc
+        | Tool_schemas_misc.Misc_sandbox_volume_choose_again
         | Tool_schemas_misc.Misc_keeper_waiting_inventory | Tool_schemas_misc.Misc_tool_help
         | Tool_schemas_misc.Misc_web_fetch | Tool_schemas_misc.Misc_web_search
         | Tool_schemas_misc.Misc_browser_tabs | Tool_schemas_misc.Misc_browser_read
@@ -468,6 +522,8 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
       Some (handle_gc ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_sandbox_volume_gc ->
       Some (handle_sandbox_volume_gc ~tool_name:name ~start_time:start ctx args)
+  | Some Tool_schemas_misc.Misc_sandbox_volume_choose_again ->
+      Some (handle_sandbox_volume_choose_again ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_tool_help ->
       Some (handle_tool_help ~schemas:ctx.help_schemas ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_ask ->

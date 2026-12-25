@@ -282,9 +282,10 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
             <button type="button" className="btn-ghost" data-testid="addon-input-join" disabled=${locked !== null || !ready} title=${blocked}
               onClick=${() => {
                 if (candidate === null) return
+                const source: SourceSpec = { kind: 'lane_output', to: candidate }
                 change(held === null
-                  ? { kind: 'add_source', sourceId, to: candidate }
-                  : { kind: 'replace_source', sourceId, to: candidate, shown: held.entry })
+                  ? { kind: 'add_source', sourceId, source }
+                  : { kind: 'replace_source', sourceId, source, shown: held.entry })
               }}>${held === null ? '잇기' : '선 옮기기'}</button>
           </span>
           ${narrowingNotice !== null && html`

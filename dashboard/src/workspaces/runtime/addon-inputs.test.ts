@@ -180,7 +180,7 @@ describe('suggestedSourceId', () => {
 
 describe('changeBody', () => {
   it('writes a lane_output source as the server reads one', () => {
-    expect(changeBody({ kind: 'add_source', sourceId: 'scores', to: { installationId: 'producer', outputId: 'runs' } })).toEqual({
+    expect(changeBody({ kind: 'add_source', sourceId: 'scores', source: { kind: 'lane_output', to: { installationId: 'producer', outputId: 'runs' } } })).toEqual({
       kind: 'add_source', source_id: 'scores',
       fields: { kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' },
     })
@@ -188,7 +188,7 @@ describe('changeBody', () => {
 
   it('leaves output_id out for the whole output, and gives a removal no fields', () => {
     // The entry the admin was shown is for this dashboard to check against the file; the server is sent the id.
-    expect(changeBody({ kind: 'replace_source', sourceId: 'scores', to: { installationId: 'producer', outputId: null }, shown: 'entry' })).toEqual({
+    expect(changeBody({ kind: 'replace_source', sourceId: 'scores', source: { kind: 'lane_output', to: { installationId: 'producer', outputId: null } }, shown: 'entry' })).toEqual({
       kind: 'replace_source', source_id: 'scores', fields: { kind: 'lane_output', installation_id: 'producer', selection: 'latest_completed' },
     })
     expect(changeBody({ kind: 'remove_source', sourceId: 'scores', shown: 'entry' })).toEqual({ kind: 'remove_source', source_id: 'scores' })
@@ -513,7 +513,7 @@ describe('binding.records helpers', () => {
     expect(isRecordChange(removeRec)).toBe(true)
     expect(isLaneOutputChange(addBoard)).toBe(false)
     expect(isLaneOutputChange({ kind: 'add_source', sourceId: 's', source: { kind: 'msx_capture' } })).toBe(false)
-    expect(isLaneOutputChange({ kind: 'add_source', sourceId: 's', to: { installationId: 'p', outputId: null } })).toBe(true)
+    expect(isLaneOutputChange({ kind: 'add_source', sourceId: 's', source: { kind: 'lane_output', to: { installationId: 'p', outputId: null } } })).toBe(true)
   })
 })
 

@@ -406,15 +406,12 @@ export function recordSpecFromEntry(entry: string): RecordSpec | null {
 }
 
 export type InputChange =
-  /** A new `lane_output` input; the server refuses an id the file holds. */
-  | { readonly kind: 'add_source'; readonly sourceId: string; readonly to: InputCandidate }
-  /** A new flat scalar input of any supported `[[binding.sources]]` kind. */
+  /** A new input; the server refuses an id the file holds. */
   | { readonly kind: 'add_source'; readonly sourceId: string; readonly source: SourceSpec }
   /**
-   * The input with this id reads the candidate from now on. `shown` is the entry the admin was looking at: the
+   * The input with this id reads `source` from now on. `shown` is the entry the admin was looking at: the
    * request names only the id, so the change is made only while the file still holds that very entry.
    */
-  | { readonly kind: 'replace_source'; readonly sourceId: string; readonly to: InputCandidate; readonly shown: string }
   | { readonly kind: 'replace_source'; readonly sourceId: string; readonly source: SourceSpec; readonly shown: string }
   | { readonly kind: 'remove_source'; readonly sourceId: string; readonly shown: string }
   /** A new `[[binding.records]]` grant; keyed by `source_id`. */
@@ -470,8 +467,7 @@ export const isRecordChange = (change: InputChange): boolean =>
   change.kind === 'add_record' || change.kind === 'replace_record' || change.kind === 'remove_record'
 
 export const isLaneOutputChange = (change: InputChange): boolean =>
-  (change.kind === 'add_source' || change.kind === 'replace_source')
-  && ('to' in change || change.source.kind === 'lane_output')
+  (change.kind === 'add_source' || change.kind === 'replace_source') && change.source.kind === 'lane_output'
 
 /** Wire fields of a `[[binding.records]]` entry, as `Lane_addon_records` and `Lane_addon_binding_edit` read them. */
 function recordFields(spec: RecordSpec): Record<string, string | string[]> {
@@ -572,8 +568,7 @@ export function changeBody(change: DeclarationEditChange): Record<string, unknow
   if (change.kind === 'add_record' || change.kind === 'replace_record') {
     return { kind: change.kind, source_id: change.sourceId, fields: recordFields(change.record) }
   }
-  const spec: SourceSpec = 'to' in change ? { kind: 'lane_output', to: change.to } : change.source
-  return { kind: change.kind, source_id: change.sourceId, fields: sourceFields(spec) }
+  return { kind: change.kind, source_id: change.sourceId, fields: sourceFields(change.source) }
 }
 
 /** Why the server did not answer an edited text. */

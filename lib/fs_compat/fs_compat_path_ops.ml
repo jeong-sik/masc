@@ -151,6 +151,14 @@ let file_size (path : string) : int option =
        | Unix.Unix_error _ -> None)
 ;;
 
+(* Linux stamps files from a clock that moves once every few milliseconds;
+   this is longer than one such tick. *)
+let file_times_settle_s = 0.05
+
+let file_times_settled ~now ~mtime ~ctime =
+  now -. mtime > file_times_settle_s && now -. ctime > file_times_settle_s
+;;
+
 external publish_paths_raw : bool -> string -> string -> unit = "caml_masc_publish_paths"
 
 let publish_paths exchange left right =

@@ -1,4 +1,5 @@
 open Published_artifact
+module Stamp = Owned_store_stamp
 
 type error =
   | Invalid of string
@@ -122,57 +123,9 @@ let exists ~base_path ~id =
     | Error Missing | Error (Invalid _) -> Ok false
     | Error (Unavailable _ | Conflict _ | Commit_uncertain _ as err) -> Error err
 
-type artifact_stat_stamp = {
-  pas_dev : int;
-  pas_ino : int;
-  pas_size : int;
-  pas_mtime : float;
-  pas_ctime : float;
-  pas_perm : int;
-  pas_uid : int;
-  pas_gid : int;
-}
-
-let equal_artifact_stat_stamp a b =
-  a.pas_dev = b.pas_dev
-  && a.pas_ino = b.pas_ino
-  && a.pas_size = b.pas_size
-  && Float.equal a.pas_mtime b.pas_mtime
-  && Float.equal a.pas_ctime b.pas_ctime
-  && a.pas_perm = b.pas_perm
-  && a.pas_uid = b.pas_uid
-  && a.pas_gid = b.pas_gid
-
-let artifact_stamp_of_stats (st : Unix.stats) =
-  {
-    pas_dev = st.Unix.st_dev;
-    pas_ino = st.Unix.st_ino;
-    pas_size = st.Unix.st_size;
-    pas_mtime = st.Unix.st_mtime;
-    pas_ctime = st.Unix.st_ctime;
-    pas_perm = st.Unix.st_perm;
-    pas_uid = st.Unix.st_uid;
-    pas_gid = st.Unix.st_gid;
-  }
-
-let artifact_stamp_is_settled ~now stamp =
-  now -. stamp.pas_mtime > 0.05 && now -. stamp.pas_ctime > 0.05
-
-let lstat_owned_kind ~now ~owner_uid expected path =
-  match Unix.lstat path with
-  | st when st.Unix.st_kind = expected && st.Unix.st_uid = owner_uid ->
-      let stamp = artifact_stamp_of_stats st in
-      if artifact_stamp_is_settled ~now stamp then Some stamp else None
-  | _st -> None
-  | exception Unix.Unix_error _ -> None
-
 type catalog_stamp = {
-  pcs_base_stamp : artifact_stat_stamp;
-  pcs_masc_path : string;
-  pcs_masc_stamp : artifact_stat_stamp;
-  pcs_dir_path : string;
-  pcs_dir_stamp : artifact_stat_stamp;
-  pcs_files : (string * artifact_stat_stamp) list;
+  pcs_dirs : Stamp.directories;
+  pcs_files : (string * Stamp.t) list;
 }
 
 type cached_catalog = {
@@ -193,37 +146,13 @@ let forget_catalog_cache ~base_path =
       Atomic.incr catalog_cache_forget_gen;
       Hashtbl.remove catalog_cache base_path)
 
-let is_cacheable_base_path base_path =
-  String.length base_path > 0
-  && not (Filename.is_relative base_path)
-  && not (String.ends_with ~suffix:"/" base_path)
-
-let observe_dir_chain ~now ~owner_uid ~base_path =
-  if not (is_cacheable_base_path base_path) then None
-  else
-    let masc_path = Common.masc_dir_from_base_path ~base_path in
-    let dir_path = root ~base_path in
-    match
-      ( lstat_owned_kind ~now ~owner_uid Unix.S_DIR base_path,
-        lstat_owned_kind ~now ~owner_uid Unix.S_DIR masc_path,
-        lstat_owned_kind ~now ~owner_uid Unix.S_DIR dir_path )
-    with
-    | Some base_st, Some masc_st, Some dir_st ->
-        Some (base_st, masc_path, masc_st, dir_path, dir_st)
-    | (Some _ | None), (Some _ | None), (Some _ | None) -> None
-
 let catalog_stamp_matches ~now ~owner_uid ~base_path (stamp : catalog_stamp) =
-  match observe_dir_chain ~now ~owner_uid ~base_path with
-  | Some (base_st, masc_path, masc_st, dir_path, dir_st)
-    when String.equal masc_path stamp.pcs_masc_path
-         && String.equal dir_path stamp.pcs_dir_path
-         && equal_artifact_stat_stamp base_st stamp.pcs_base_stamp
-         && equal_artifact_stat_stamp masc_st stamp.pcs_masc_stamp
-         && equal_artifact_stat_stamp dir_st stamp.pcs_dir_stamp ->
+  match Stamp.directories ~now ~owner_uid ~base_path (root ~base_path) with
+  | Some dirs when Stamp.equal_directories dirs stamp.pcs_dirs ->
       List.for_all
         (fun (file_path, expected) ->
-          match lstat_owned_kind ~now ~owner_uid Unix.S_REG file_path with
-          | Some actual -> equal_artifact_stat_stamp expected actual
+          match Stamp.lstat ~now ~owner_uid Unix.S_REG file_path with
+          | Some actual -> Stamp.equal expected actual
           | None -> false)
         stamp.pcs_files
   | Some _ | None -> false
@@ -244,10 +173,10 @@ let catalog ~base_path = protect (fun () ->
       Ok (entry.cc_artifacts, [])
   | Some _ | None ->
       let start_gen = Atomic.get catalog_cache_forget_gen in
-      let before_dirs = observe_dir_chain ~now:now_before ~owner_uid ~base_path in
+      let dir = root ~base_path in
+      let before_dirs = Stamp.directories ~now:now_before ~owner_uid ~base_path dir in
       let* entries = directory_entries ~base_path in
       let files = Option.value ~default:[] entries in
-      let dir = root ~base_path in
       let artifacts, diagnostics, file_stamps_opt =
         List.fold_left
           (fun (entries, diagnostics, stamps_opt) filename ->
@@ -262,7 +191,7 @@ let catalog ~base_path = protect (fun () ->
                 let stamps_opt =
                   match (stamps_opt, before_dirs) with
                   | Some acc, Some _ when List.length acc < catalog_cache_max_files -> (
-                      match lstat_owned_kind ~now:now_before ~owner_uid Unix.S_REG file_path with
+                      match Stamp.lstat ~now:now_before ~owner_uid Unix.S_REG file_path with
                       | Some fs -> Some ((file_path, fs) :: acc)
                       | None -> None)
                   | (Some _ | None), (Some _ | None) -> None
@@ -289,17 +218,8 @@ let catalog ~base_path = protect (fun () ->
       in
       let diagnostics = List.rev diagnostics in
       (match (entries, diagnostics, before_dirs, file_stamps_opt) with
-       | Some _, [], Some (base_st, masc_path, masc_st, dir_path, dir_st), Some rev_files ->
-           let candidate_stamp =
-             {
-               pcs_base_stamp = base_st;
-               pcs_masc_path = masc_path;
-               pcs_masc_stamp = masc_st;
-               pcs_dir_path = dir_path;
-               pcs_dir_stamp = dir_st;
-               pcs_files = List.rev rev_files;
-             }
-           in
+       | Some _, [], Some pcs_dirs, Some rev_files ->
+           let candidate_stamp = { pcs_dirs; pcs_files = List.rev rev_files } in
            let now_after = Unix.gettimeofday () in
            if
              catalog_stamp_matches ~now:now_after ~owner_uid ~base_path

@@ -161,7 +161,7 @@ let stat_state_file_opt path =
   | exception Unix.Unix_error _ -> None
 
 let state_stamp_is_settled ~now stamp =
-  now -. stamp.sf_mtime > 0.05 && now -. stamp.sf_ctime > 0.05
+  Fs_compat.file_times_settled ~now ~mtime:stamp.sf_mtime ~ctime:stamp.sf_ctime
 
 let state_cache_mu = Stdlib.Mutex.create ()
 let state_cache : (string, int * state_file_stamp * workspace_state) Hashtbl.t =

@@ -629,10 +629,7 @@ type file_observation =
   | File_present of file_stamp
   | File_unusable
 
-let settle_window_s = 0.05
-
-let is_settled ~now ~mtime ~ctime =
-  now -. mtime >= settle_window_s && now -. ctime >= settle_window_s
+let is_settled = Fs_compat.file_times_settled
 
 let observe_dir path =
   match Unix.lstat path with

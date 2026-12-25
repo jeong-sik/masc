@@ -1281,6 +1281,13 @@ val is_file : string -> bool
 (** Return file size or None *)
 val file_size : string -> int option
 
+val file_times_settled : now:float -> mtime:float -> ctime:float -> bool
+(** Whether a file last changed long enough before [now], the wall clock in
+    seconds, for its metadata to tell the next change apart. File times move in
+    ticks: two changes within one tick can leave the same size and times, so an
+    answer kept under metadata read that early could outlive the contents it
+    was read from. *)
+
 (** Rename file. *)
 val rename : string -> string -> unit
 

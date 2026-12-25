@@ -1,7 +1,7 @@
-(** Path operations of [Fs_compat]: the optional loads, [file_size], the
-    publish, exchange, rename and clone entry points, unlink and tree removal,
-    subdirectory names, [realpath], and [mkdir_p]. [Fs_compat]
-    includes this module. *)
+(** Path operations of [Fs_compat]: the optional loads, [file_size],
+    [file_times_settled], the publish, exchange, rename and clone entry
+    points, unlink and tree removal, subdirectory names, [realpath], and
+    [mkdir_p]. [Fs_compat] includes this module. *)
 
 val load_file_opt : string -> string option
 
@@ -33,6 +33,8 @@ val with_regular_file_opt :
     close are one blocking job, as in {!load_file_opt}. *)
 
 val file_size : string -> int option
+
+val file_times_settled : now:float -> mtime:float -> ctime:float -> bool
 
 val exchange_paths : string -> string -> unit
 

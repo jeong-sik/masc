@@ -1,0 +1,37 @@
+import { expect, it } from 'vitest'
+import { makeJob, makeKeeper, makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
+import type { ModelCall, ModelSettings } from './model-types'
+import { allCanAnswer, troublesOf } from './troubles'
+
+type State = NonNullable<ModelCall['standing']>['state']
+
+/** One Keeper whose next turn calls one account in this state. */
+function calling(state: State, over: Partial<ModelSettings> = {}): ModelSettings {
+  const luna = makeStep('codex', 'luna', { calls: [{ account: 'a', enabled: true, standing: { state, cause: null, until: null } }] })
+  return makeSettings({
+    orders: [makeOrder('main', [luna])],
+    keepers: [makeKeeper('planner', 'main', { next: { order: 'main', step: 0, account: 'a' } })],
+    ...over,
+  })
+}
+
+const aboutsOf = (settings: ModelSettings) => troublesOf(settings).map(({ about, tone }) => `${about} ${tone}`)
+
+it('finds nothing wrong with an account nobody has called yet', () => {
+  expect(troublesOf(calling('UNVERIFIED'))).toEqual([])
+  expect(allCanAnswer(calling('UNVERIFIED'))).toBe(true)
+})
+
+it('tells a Keeper that may get no answer from one that has nobody to call', () => {
+  expect(aboutsOf(calling('BLOCKED'))).toEqual(['keepers rest'])
+  expect(aboutsOf(calling('VERIFIED', { keepers: [makeKeeper('planner', 'main')] }))).toEqual(['keepers bad'])
+  expect(allCanAnswer(calling('BLOCKED'))).toBe(false)
+})
+
+it('blames the server alone while it runs no settings', () => {
+  const luna = makeStep('codex', 'luna')
+  const halted = calling('BLOCKED', { running: false, refusal: 'orders.main step 1', jobs: [makeJob('stuck', [luna])] })
+  expect(aboutsOf(halted)).toEqual(['halt bad'])
+  // The accounts are fine, and still nobody is answered.
+  expect(allCanAnswer(calling('VERIFIED', { running: false }))).toBe(false)
+})

@@ -203,7 +203,6 @@ describe('Pulse Quotas line against 「지금 실행」', () => {
           accountEmails=${new Map()}
           nowUnix=${NOW}
           canManageHost=${true}
-          onInspect=${() => {}}
           onNavigate=${() => {}}
         />
       `, { container: target })

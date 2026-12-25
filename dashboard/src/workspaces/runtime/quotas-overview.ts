@@ -2,8 +2,8 @@
  * The parts of Quotas's three tabs (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free, D1):
  * - QuotasNowOverview (지금): the turns running now (quotas-now-running.ts),
- *   the Exact lane runs open now (quotas-now-lane-runs.ts), the Keeper and
- *   Exact lane lines and the accounts by the server's standing
+ *   the Exact lane runs open now (quotas-now-lane-runs.ts), who cannot
+ *   answer now and the accounts by the server's standing
  *   (quotas-now-accounts.ts).
  * - QuotasLimitsOverview (한도): quota availability grouped by provider pool.
  *   Official client logins of many accounts fold into one row without raw
@@ -19,7 +19,6 @@ import { html } from '../../lib/html'
 import { useMemo, useState } from 'react'
 import type { Observed } from '../../core'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
-import type { WorkspaceInspectPayload } from '../types'
 import { formatLocalReleaseTime, formatReleaseSummary } from './quota-rest-groups'
 import { formatObservedClock, formatObservedInstant } from './quotas-freshness'
 import type { EnrichedQuotaScope } from './quota-scope-view'
@@ -43,7 +42,8 @@ import {
   type ProviderPoolRow,
   type RowObservation,
 } from './quotas-overview-model'
-import { NowAccountStandings, NowLaneLines, type NowStandingsProps } from './quotas-now-accounts'
+import type { ModelsHeld } from './model-names'
+import { NowAccountStandings, NowTroubles, type NowStandingsProps } from './quotas-now-accounts'
 import { NowRunningTurns } from './quotas-now-running'
 import type { RunningTurnsRead } from './use-running-turns'
 import { NowLaneRuns } from './quotas-now-lane-runs'
@@ -76,7 +76,6 @@ export interface QuotasOverviewProps {
    *  under the pools when one of them reports the OpenCode Go usage window. */
   readonly gatewaySpend?: GatewaySpendRead
   readonly nowUnix: number
-  readonly onInspect: (payload: WorkspaceInspectPayload) => void
 }
 
 const POSTURE_META: Record<CapacityPosture, { readonly label: string; readonly cls: string }> = {
@@ -921,14 +920,16 @@ function useRuntimeNames(
   )
 }
 
-/** The now tab: the turns running now, the Exact lane runs open now, the
- *  Keeper and Exact lane lines, and the accounts by the server's standing. */
+/** The now tab: the turns running now, the Exact lane runs open now, who
+ *  cannot answer now, and the accounts by the server's standing. */
 export interface QuotasNowOverviewProps extends QuotasOverviewProps {
   /** The turns read and the previews the stream brought since (D2). */
   readonly running: RunningTurnsRead
   /** The Exact lane runs open now; absent for a session that is not Admin
    *  (D13). */
   readonly laneRuns: Observed<LaneRunsResponse>
+  /** What the Models screen holds: it decides who cannot answer now. */
+  readonly models: ModelsHeld
   /** This session edits the host's provider config: a block on a missing or
    *  refused key links to that account's key (D1). */
   readonly canManageHost: boolean
@@ -949,7 +950,7 @@ export function QuotasNowOverview(props: QuotasNowOverviewProps) {
         onNavigate=${props.onNavigate}
       />
       <${NowLaneRuns} runs=${props.laneRuns} />
-      <${NowLaneLines} ...${standings} />
+      <${NowTroubles} models=${props.models} />
       <${NowAccountStandings} ...${standings} />
     </div>
   `

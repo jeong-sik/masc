@@ -3,17 +3,15 @@
  * (RFC quotas-says-who-works-what-is-usable-and-when-limits-free, D2, D4, D8).
  *
  * The server decides every state with one proven function. This module
- * names the state, groups the accounts by it, and counts the Keepers whose
- * lane holds no verified account. It decides no state of its own.
+ * names the state and groups the accounts by it. It decides no state of its
+ * own.
  */
 
 import { formatPastInstant, formatQuotaInstant } from './quotas-freshness'
 import type {
   ProviderUsageScope,
-  RuntimeAssignment,
   RuntimeExactLane,
   RuntimeExactLanes,
-  RuntimeLaneSnapshot,
   RuntimeLastSuccess,
   RuntimeResolvedPayload,
   RuntimeStanding,
@@ -216,7 +214,7 @@ export interface AccountStandingGroups<T> {
 
 /** The Exact lanes the document names; an unread registry names none, and
  *  the screen says so where it counts lanes (D12). */
-export function readExactLanes(exactLanes: RuntimeExactLanes): readonly RuntimeExactLane[] {
+function readExactLanes(exactLanes: RuntimeExactLanes): readonly RuntimeExactLane[] {
   switch (exactLanes.state) {
     case 'read':
       return exactLanes.lanes
@@ -280,46 +278,4 @@ export function groupAccountsByStanding<T>(
     }
   }
   return { verified, blocked, deferred, deferredSoonestUntil, unverified, noLane }
-}
-
-/** The Keepers whose assigned lane holds no verified account (D2), in name
- *  order. A deferred or blocked runtime is still called when its lane has no
- *  other candidate, so these Keepers are not ones that cannot work. A Keeper
- *  whose assignment names no lane has no account in a lane either. */
-export function keepersWithoutVerifiedAccount(
-  assignments: readonly RuntimeAssignment[],
-  lanes: readonly RuntimeLaneSnapshot[],
-  accounts: readonly ProviderUsageScope[],
-): readonly string[] {
-  const laneById = new Map(lanes.map((lane) => [lane.id, lane]))
-  const verifiedRuntimeIds = verifiedAccountRuntimeIds(accounts)
-  return assignments
-    .filter((assignment) => {
-      const target = assignment.resolved
-      const lane = target.kind === 'lane' ? laneById.get(target.id) : undefined
-      return !(lane?.runtime_ids.some((id) => verifiedRuntimeIds.has(id)) ?? false)
-    })
-    .map((assignment) => assignment.keeper)
-    .sort((a, b) => a.localeCompare(b))
-}
-
-/** The Exact lanes with no runtime of a verified account (D12), in id order:
- *  the Keeper line's rule (D2) for the lanes the Librarian and the Verifier
- *  call through. A lane with no admitted runtime counts: nothing can answer
- *  it. */
-export function exactLanesWithoutVerifiedAccount(
-  lanes: readonly RuntimeExactLane[],
-  accounts: readonly ProviderUsageScope[],
-): readonly string[] {
-  const verifiedRuntimeIds = verifiedAccountRuntimeIds(accounts)
-  return lanes
-    .filter((lane) => !lane.runtime_ids.some((id) => verifiedRuntimeIds.has(id)))
-    .map((lane) => lane.id)
-    .sort((a, b) => a.localeCompare(b))
-}
-
-/** Every runtime id of the accounts the server holds verified: a verified
- *  account covers a lane through any of its runtimes. */
-function verifiedAccountRuntimeIds(accounts: readonly ProviderUsageScope[]): ReadonlySet<string> {
-  return new Set(accounts.flatMap((account) => (account.standing?.state === 'verified' ? account.runtime_ids : [])))
 }

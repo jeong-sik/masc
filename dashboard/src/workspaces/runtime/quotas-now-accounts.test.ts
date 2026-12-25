@@ -1,15 +1,16 @@
 // @vitest-environment happy-dom
 import { html } from '../../lib/html'
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ROUTE } from '../../routes/paths'
+import { makeKeeper, makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
+import type { ModelsHeld } from './model-names'
 import { enrichQuotaScopes } from './quota-scope-view'
 import { formatPastInstant, formatQuotaInstant } from './quotas-freshness'
-import { NowAccountStandings, NowLaneLines, type NowStandingsProps } from './quotas-now-accounts'
+import { NowAccountStandings, NowTroubles, type NowStandingsProps } from './quotas-now-accounts'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import type {
   ProviderUsageScope,
-  RuntimeAssignment,
   RuntimeExactLanes,
   RuntimeLaneSnapshot,
   RuntimeResolution,
@@ -69,7 +70,6 @@ const declaredLane = (rows: readonly Row[]): RuntimeLaneSnapshot =>
 function propsFor(
   rows: readonly Row[],
   lanes: readonly RuntimeLaneSnapshot[],
-  assignments: readonly RuntimeAssignment[] = [],
   overrides: Partial<NowStandingsProps> = {},
   exactLanes: RuntimeExactLanes = { state: 'read', lanes: [] },
 ): NowStandingsProps {
@@ -79,7 +79,7 @@ function propsFor(
     accountEmails: new Map(),
     runtimes,
     lanes,
-    assignments,
+    assignments: [],
     history: null,
     nowUnix: NOW,
   })
@@ -90,18 +90,37 @@ function propsFor(
         runtimes,
         lanes,
         exact_lanes: exactLanes,
-        assignments,
+        assignments: [],
       },
     },
     accounts: { kind: 'ready', data: enriched },
     accountEmails: new Map(),
     nowUnix: NOW,
     canManageHost: true,
-    onInspect: () => {},
     onNavigate: () => {},
     ...overrides,
   }
 }
+
+describe('who cannot answer now', () => {
+  const stuck = makeSettings({ orders: [makeOrder('main', [makeStep('codex', 'luna')])], keepers: [makeKeeper('planner', 'main')] })
+  const drawn = (models: ModelsHeld) => render(html`<${NowTroubles} models=${models} />`).container
+
+  afterEach(cleanup)
+
+  it('leads to the Models screen, where it is put right, and takes no room when all is well', () => {
+    expect(drawn({ settings: stuck, failure: null }).querySelector('a')?.getAttribute('href')).toBe(`#${ROUTE.models}`)
+    expect(drawn({ settings: makeSettings(), failure: null }).childElementCount).toBe(0)
+  })
+
+  it('does not pass over a read that failed as if all were well', () => {
+    expect(drawn({ settings: null, failure: 'models busy' }).querySelector('[role="alert"]')?.textContent).toContain('models busy')
+    // What was read before stays up under it.
+    const kept = drawn({ settings: stuck, failure: 'models busy' })
+    expect(kept.querySelector('[role="alert"]')?.textContent).toContain('models busy')
+    expect(kept.querySelector('[data-tone="bad"]')).not.toBeNull()
+  })
+})
 
 describe('the accounts of 「지금 실행」 by standing', () => {
   let host: HTMLElement
@@ -120,7 +139,6 @@ describe('the accounts of 「지금 실행」 by standing', () => {
     act(() => {
       render(html`
         <div>
-          <${NowLaneLines} ...${props} />
           <${NowAccountStandings} ...${props} />
         </div>
       `, { container: host })
@@ -164,66 +182,20 @@ describe('the accounts of 「지금 실행」 by standing', () => {
     expect(head).not.toContain(formatQuotaInstant(NOW + 600, NOW))
   })
 
-  it('names the Keepers whose lane holds no verified account, and only those', () => {
-    const ok = account('ok', standingOf('verified'))
-    const held = account('held', standingOf('deferred', 'window', NOW + 600))
-    const lanes: RuntimeLaneSnapshot[] = [
-      { id: 'lane-ok', runtime_ids: [ok.runtime.id], order: 'fixed' },
-      { id: 'lane-held', runtime_ids: [held.runtime.id], order: 'fixed' },
-    ]
-    const assignments: RuntimeAssignment[] = [
-      { keeper: 'k-ok', resolved: { kind: 'lane', id: 'lane-ok' } },
-      { keeper: 'k-held', resolved: { kind: 'lane', id: 'lane-held' } },
-    ]
-    const onInspect = vi.fn()
-    draw(propsFor([ok, held], lanes, assignments, { onInspect }))
-
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-keepers-without-verified"]')!.click())
-    const drawer = document.createElement('div')
-    render(onInspect.mock.calls.at(-1)![0].render(), { container: drawer })
-    const named = [...drawer.querySelectorAll('[data-testid="qo-keepers-without-verified-list"] li')].map((li) => li.textContent)
-    expect(named).toEqual(['k-held'])
-  })
-
   it('counts an account only an Exact lane walks as in a lane', () => {
     const librarian = account('librarian', standingOf('verified'))
-    draw(propsFor([librarian], [], [], {}, {
+    draw(propsFor([librarian], [], {}, {
       state: 'read',
       lanes: [{ id: 'librarian_exact', runtime_ids: [librarian.runtime.id] }],
     }))
 
     expect(inGroup('verified', 'librarian')).toBe(true)
-    expect(host.querySelector('[data-testid="qo-exact-lane-line"]')).toBeNull()
   })
 
-  it('names the Exact lanes with no verified account, an empty one included, and only those', () => {
-    const ok = account('ok', standingOf('verified'))
-    const held = account('held', standingOf('deferred', 'window', NOW + 600))
-    const onInspect = vi.fn()
-    draw(propsFor([ok, held], [], [], { onInspect }, {
-      state: 'read',
-      lanes: [
-        { id: 'verifier_exact', runtime_ids: [ok.runtime.id] },
-        { id: 'librarian_exact', runtime_ids: [held.runtime.id] },
-        { id: 'board_attention_exact', runtime_ids: [] },
-      ],
-    }))
-
-    expect(host.querySelector('[data-testid="qo-keeper-line"]')).toBeNull()
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="qo-exact-lanes-without-verified"]')!.click())
-    const drawer = document.createElement('div')
-    render(onInspect.mock.calls.at(-1)![0].render(), { container: drawer })
-    const named = [...drawer.querySelectorAll('[data-testid="qo-exact-lanes-without-verified-list"] li')]
-      .map((li) => li.textContent)
-    expect(named).toEqual(['게시판 글 전하기', '하던 일 적어 두기'])
-  })
-
-  it('says when the Exact lanes could not be read, and that lane-less accounts were held to Keeper lanes only', () => {
+  it('says that lane-less accounts were held to Keeper lanes only when the Exact lanes could not be read', () => {
     const outside = account('outside', standingOf('verified'))
-    draw(propsFor([outside], [], [], {}, { state: 'unavailable', reason: 'registry busy' }))
+    draw(propsFor([outside], [], {}, { state: 'unavailable', reason: 'registry busy' }))
 
-    expect(host.querySelector('[data-testid="qo-exact-lanes-unread"]')!.textContent).toContain('registry busy')
-    expect(host.querySelector('[data-testid="qo-exact-lanes-without-verified"]')).toBeNull()
     expect(inGroup('no-lane', 'outside')).toBe(true)
     expect(host.querySelector('[data-testid="qo-now-no-lane-keeper-only"]')).not.toBeNull()
   })
@@ -236,7 +208,7 @@ describe('the accounts of 「지금 실행」 by standing', () => {
       account('payment', standingOf('blocked_account', 'payment')),
       account('down', standingOf('blocked', 'connection')),
     ]
-    draw(propsFor(rows, [declaredLane(rows)], [], { onNavigate }))
+    draw(propsFor(rows, [declaredLane(rows)], { onNavigate }))
     const link = (id: string) => host.querySelector<HTMLButtonElement>(`[data-testid="qo-now-account-fix-${id}"]`)
 
     expect(link('nokey')).not.toBeNull()
@@ -249,7 +221,7 @@ describe('the accounts of 「지금 실행」 by standing', () => {
 
   it('shows no such link to a session that cannot change the shared accounts', () => {
     const rows = [account('nokey', standingOf('blocked_account', 'key_missing'))]
-    draw(propsFor(rows, [declaredLane(rows)], [], { canManageHost: false }))
+    draw(propsFor(rows, [declaredLane(rows)], { canManageHost: false }))
     expect(host.querySelector('[data-testid^="qo-now-account-fix-"]')).toBeNull()
   })
 
@@ -282,13 +254,9 @@ describe('the accounts of 「지금 실행」 by standing', () => {
     expect(lineOf('nokey')).toBe('키 없음')
   })
 
-  it('draws neither the Keeper line nor the accounts for a member, who reads no accounts', () => {
+  it('draws no accounts for a member, who reads none', () => {
     const held = account('held', standingOf('deferred', 'window', NOW + 600))
-    const assignments: RuntimeAssignment[] = [
-      { keeper: 'k-held', resolved: { kind: 'lane', id: 'lane' } },
-    ]
-    draw(propsFor([held], [declaredLane([held])], assignments, { accounts: { kind: 'admin_only' } }))
-    expect(host.querySelector('[data-testid="qo-keeper-line"]')).toBeNull()
+    draw(propsFor([held], [declaredLane([held])], { accounts: { kind: 'admin_only' } }))
     expect(host.querySelector('[data-testid="qo-now-accounts"]')).toBeNull()
   })
 

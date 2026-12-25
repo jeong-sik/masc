@@ -115,13 +115,8 @@ let finalize
     | Keeper_turn_outcome.Awaiting_gate_approval
     | Keeper_turn_outcome.No_visible_reply -> false
   in
-  (* Retain internal autonomous turn conclusions, plans, and working context
-     across turns N..N+M to prevent anterograde amnesia: previously stripping
-     [Internal_assistant] turns erased every tool-less reasoning turn and every
-     trailing conclusion after tool calls, causing Keepers to repeat 10-turn-old
-     speech. Settled terminal effects still suppress duplicate visible responses
-     via [suppress_visible_response]. *)
-  let exclude_thought_from_replay = false in
+  (* A turn nobody asked for keeps its conclusion in replay too. Dropping it
+     made a Keeper say again what it had said ten turns before. *)
   let suppression_reasons =
     Keeper_replay_checkpoint.wire_capture_response_suppression_reasons
       ~control_checkpoint
@@ -178,7 +173,6 @@ let finalize
           ~response_text
           ~suppress_visible_response
           ~stop_reason:result.stop_reason
-          ~exclude_thought_from_replay
           checkpoint
       in
       (match checkpoint_for_save_result with

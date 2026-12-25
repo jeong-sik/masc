@@ -1,9 +1,8 @@
 (** Regression tests for the live AGENT_CORE checkpoint replay contract.
 
-    These tests deliberately exercise typed checkpoint messages. A Direct turn's
-    assistant response is durable conversation. An autonomous turn's wake cue
-    and final text are not: they stay in the turn record and raw
-    trace, and only what the turn did with a tool enters replay. *)
+    These tests deliberately exercise typed checkpoint messages. A turn's
+    input, tool calls and last response are durable conversation, whether a
+    person asked for the turn or the Keeper woke on its own. *)
 
 module Finalize = Masc.Keeper_replay_checkpoint
 module Replay_prefix = Masc.Keeper_replay_prefix
@@ -159,7 +158,7 @@ let test_finalization_preserves_reasoning_source_through_restore () =
       Finalize.checkpoint_for_replay_persistence
       ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 }) ~history_messages:history
         ~session_id:original.session_id ~response_text
-        ~exclude_thought_from_replay:false original |> expect_ok |> fst in
+        original |> expect_ok |> fst in
     let unchanged = finalize "draft" in
     Alcotest.(check bool) "unchanged metadata does not rewrite the message spine"
       true (unchanged.messages == original.messages);
@@ -244,7 +243,6 @@ let test_finalization_reuses_matching_pipeline_checkpoint () =
       ~history_messages:history
       ~session_id:"new-session"
       ~response_text:"final"
-      ~exclude_thought_from_replay:false
       selected
     |> expect_ok
   in
@@ -313,7 +311,7 @@ let test_finalization_persists_context_only_progress () =
       Finalize.checkpoint_for_replay_persistence
       ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 }) ~history_messages:history
         ~session_id:persisted.session_id ~response_text:"final"
-        ~exclude_thought_from_replay:false selected
+        selected
       |> expect_ok
     in
     save patched;
@@ -359,7 +357,7 @@ let test_finalization_closes_the_turn_the_pipeline_saved () =
       Finalize.checkpoint_for_replay_persistence
         ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 })
         ~history_messages:history ~session_id:persisted.session_id ~response_text:"final"
-        ~exclude_thought_from_replay:false selected
+        selected
       |> expect_ok
     in
     save Agent_core.Checkpoint_objects.Turn_closes patched;
@@ -464,7 +462,6 @@ let test_contract_observation_preserves_current_turn_suffix () =
       ~history_messages:history
       ~session_id:"new-session"
       ~response_text:"visible result"
-      ~exclude_thought_from_replay:false
       (checkpoint (history @ current_turn))
     |> expect_ok
   in
@@ -494,7 +491,6 @@ let test_contract_observation_rejects_mismatched_history_prefix () =
       ~history_messages:expected_history
       ~session_id:"new-session"
       ~response_text:"suppressed"
-      ~exclude_thought_from_replay:false
       (checkpoint (actual_history @ [ message Assistant [ Text "" ] ]))
   with
   | Ok _ -> Alcotest.fail "mismatched replay prefix was accepted"
@@ -535,7 +531,6 @@ let test_success_preserves_typed_replay_suffix () =
       ~history_messages:history
       ~session_id:"new-session"
       ~response_text:"visible answer"
-      ~exclude_thought_from_replay:false
       (checkpoint (history @ current_turn))
     |> expect_ok
   in
@@ -572,28 +567,26 @@ let test_suppressed_response_releases_only_its_retained_context () =
        outcome = Tool_succeeded; json = None; content_blocks = None}]] in
   let final = message Assistant
       [Thinking {signature = Some "signature"; content = "internal"}; Text "final note"] in
-  List.iter (fun (suppress_visible_response, exclude_thought_from_replay) ->
-    List.iter (fun (last_input, should_remove) ->
-      let original = history @ executed @ [last_input; final] in
-      let patched, _ = Finalize.checkpoint_for_replay_persistence
-      ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 })
-          ~history_messages:history ~session_id:"session" ~response_text:"final note"
-          ~suppress_visible_response ~exclude_thought_from_replay
-          (checkpoint original) |> expect_ok in
-      let expected = history @ executed @ if should_remove then [] else [last_input] in
-      Alcotest.(check bool) "only the discarded response's retained context is removed"
-        true (patched.messages = expected))
-      [context "discarded context", true;
-       message User [Text "[system context] actual user input"], false];
-    let original = history @ executed @ [context "preserved context"; final] in
-    let preserved, _ = Finalize.checkpoint_for_replay_persistence
-      ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 })
+  List.iter (fun (last_input, should_remove) ->
+    let original = history @ executed @ [last_input; final] in
+    let patched, _ = Finalize.checkpoint_for_replay_persistence
+        ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 })
         ~history_messages:history ~session_id:"session" ~response_text:"final note"
-        ~suppress_visible_response:false ~exclude_thought_from_replay:false
+        ~suppress_visible_response:true
         (checkpoint original) |> expect_ok in
-    Alcotest.(check bool) "ordinary completion keeps its context and response"
-      true (preserved.messages = original))
-    [true, false; false, true]
+    let expected = history @ executed @ if should_remove then [] else [last_input] in
+    Alcotest.(check bool) "only the discarded response's retained context is removed"
+      true (patched.messages = expected))
+    [context "discarded context", true;
+     message User [Text "[system context] actual user input"], false];
+  let original = history @ executed @ [context "preserved context"; final] in
+  let preserved, _ = Finalize.checkpoint_for_replay_persistence
+      ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 })
+      ~history_messages:history ~session_id:"session" ~response_text:"final note"
+      ~suppress_visible_response:false
+      (checkpoint original) |> expect_ok in
+  Alcotest.(check bool) "ordinary completion keeps its context and response"
+    true (preserved.messages = original)
 ;;
 
 let test_success_appends_missing_final_assistant () =
@@ -607,7 +600,6 @@ let test_success_appends_missing_final_assistant () =
       ~history_messages:history
       ~session_id:"new-session"
       ~response_text:"visible answer"
-      ~exclude_thought_from_replay:false
       (checkpoint (history @ [ message User [ Text "current user" ] ]))
     |> expect_ok
   in
@@ -628,7 +620,6 @@ let test_empty_success_preserves_recorded_user_turn () =
       ~history_messages:history
       ~session_id:"new-session"
       ~response_text:""
-      ~exclude_thought_from_replay:false
       (checkpoint (history @ [ message User [ Text "current user" ] ]))
     |> expect_ok
   in
@@ -670,7 +661,6 @@ let test_empty_success_preserves_tool_execution_suffix () =
       ~history_messages:history
       ~session_id:"new-session"
       ~response_text:""
-      ~exclude_thought_from_replay:false
       (checkpoint (history @ current_turn))
     |> expect_ok
   in
@@ -700,7 +690,6 @@ let test_terminal_effect_suppression_drops_plain_provider_response () =
       ~history_messages:history
       ~session_id:"terminal-effect-session"
       ~response_text:""
-      ~exclude_thought_from_replay:false
       ~suppress_visible_response:true
       (checkpoint (history @ [ current_user; provider_response ]))
     |> expect_ok
@@ -750,7 +739,6 @@ let test_input_required_preserves_exact_tool_failure_suffix () =
       ~history_messages:history
       ~session_id:"new-session"
       ~response_text:request.question
-      ~exclude_thought_from_replay:false
       ~stop_reason:(Runtime_agent.InputRequired { turns_used = 2; request })
       (checkpoint (history @ current_turn))
     |> expect_ok
@@ -795,7 +783,6 @@ let test_media_degraded_projection_persists_canonical_checkpoint () =
       ~history_messages:canonical_history
       ~session_id:"media-projection-session"
       ~response_text:"completed"
-      ~exclude_thought_from_replay:false
       restored_checkpoint
     |> expect_ok
   in
@@ -823,38 +810,17 @@ let test_media_degraded_projection_persists_canonical_checkpoint () =
         (persisted.messages = canonical_history @ [ current_assistant ]))
 ;;
 
-(* Each autonomous cycle is an ordinary durable user/assistant exchange. This
-   continuation boundary does not depend on a tool call, an external delivery,
-   or a turn identifier. *)
-let wake_marker_text = Masc.Keeper_unified_prompt.autonomous_wake_marker
-
-(* The wake fixture stands for an autonomous turn, so it carries RFC-0385's
-   exclusion. [test_non_marker_user_turn_is_untouched] uses [direct_persistence]
-   instead to keep the Direct contract in view. *)
-let wake_persistence ~history_messages ~response_text messages =
-  Finalize.checkpoint_for_replay_persistence
-      ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 })
-    ~history_messages
-    ~session_id:"new-session"
-    ~response_text
-    ~exclude_thought_from_replay:true
-    (checkpoint messages)
-;;
-
 let direct_persistence ~history_messages ~response_text messages =
   Finalize.checkpoint_for_replay_persistence
       ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 17 })
     ~history_messages
     ~session_id:"new-session"
     ~response_text
-    ~exclude_thought_from_replay:false
     (checkpoint messages)
 ;;
 
 let history_seed = [ message Agent_core.Types.User [ Agent_core.Types.Text "seed" ] ]
 
-(* Unchanged by RFC-0385: this is the response-capture policy, which decides
-   whether the final text is recorded at all, not whether replay carries it. *)
 let test_response_text_is_captured_when_not_suppressed () =
   Alcotest.(check (option string))
     "final text is captured without an external effect"
@@ -863,203 +829,6 @@ let test_response_text_is_captured_when_not_suppressed () =
        ~suppress_visible_response:false
        ~response_text:"I will inspect the queue next."
        ~consume:(fun ~response_text -> response_text))
-;;
-
-(* PR #27014 kept this suffix so a plan like "I will inspect the
-   queue next" could reach the next cycle. Measured on a live keeper, what
-   actually accumulated was the keeper restating its own status, and the next
-   turn read that as the example to follow. A plan that must survive is written
-   with a tool; a turn that only spoke leaves replay as it found it. *)
-let test_autonomous_turn_without_tool_leaves_replay_unchanged () =
-  let open Agent_core.Types in
-  let suffix =
-    [ message User [ Text wake_marker_text ]
-    ; message Assistant [ Text "I will inspect the queue next." ]
-    ]
-  in
-  let patched, reason =
-    wake_persistence
-      ~history_messages:history_seed
-      ~response_text:"I will inspect the queue next."
-      (history_seed @ suffix)
-    |> expect_ok
-  in
-  Alcotest.(check int)
-    "a turn that called nothing adds nothing"
-    (List.length history_seed)
-    (List.length patched.messages);
-  Alcotest.(check bool)
-    "the wake cue does not enter the conversation"
-    false
-    (List.exists
-       (fun (m : message) -> m.content = [ Text wake_marker_text ])
-       patched.messages);
-  Alcotest.(check (option string))
-    "the drop is reported under its own typed reason"
-    (Some "internal_turn_not_replayed")
-    (prune_reason_to_string reason)
-;;
-
-(* The other half of the same rule: a turn that acted keeps the record of what
-   it did, and loses only the note it wrote about it. *)
-let test_autonomous_turn_with_tool_keeps_the_tool_record () =
-  let open Agent_core.Types in
-  let suffix =
-    [ message User [ Text wake_marker_text ]
-    ; message Assistant
-        [ ToolUse { id = "tool-9"; name = "keeper_tasks_list"; input = `Assoc [] } ]
-    ; message Tool
-        [ ToolResult
-            { tool_use_id = "tool-9"
-            ; content = "3 open"
-            ; outcome = Tool_succeeded
-            ; json = None
-            ; content_blocks = None
-            }
-        ]
-    ; message Assistant [ Text "새 근거 없음." ]
-    ]
-  in
-  let patched, reason =
-    wake_persistence
-      ~history_messages:history_seed
-      ~response_text:"새 근거 없음."
-      (history_seed @ suffix)
-    |> expect_ok
-  in
-  Alcotest.(check bool)
-    "the tool call survives"
-    true
-    (has_content (function ToolUse _ -> true | _ -> false) patched.messages);
-  Alcotest.(check bool)
-    "the tool result survives"
-    true
-    (has_content (function ToolResult _ -> true | _ -> false) patched.messages);
-  Alcotest.(check bool)
-    "the note itself does not"
-    false
-    (has_content
-       (function Text t -> t = "새 근거 없음." | _ -> false)
-       patched.messages);
-  Alcotest.(check (option string))
-    "reported as a dropped thought, not a dropped turn"
-    (Some "internal_thought_not_replayed")
-    (prune_reason_to_string reason)
-;;
-
-(* #41925: an autonomous wake that allows silence accepts a thinking lane's
-   reasoning-only final. Collection stores the context its signed reasoning
-   needed just before it. Neither reaches the next request: a toolless turn
-   leaves replay as it found it, and a turn that called a tool keeps its call
-   and result and loses the reasoning-only final with its context. *)
-let test_autonomous_reasoning_only_final_is_not_replayed () =
-  let open Agent_core.Types in
-  let context =
-    make_message ~role:User ~origin:Historical_system_context
-      [ Text "context for the signed reasoning" ]
-  in
-  let reasoning_only =
-    message Assistant
-      [ Thinking { signature = Some "sig"; content = "nothing new" }; Text "" ]
-  in
-  let toolless, toolless_reason =
-    wake_persistence
-      ~history_messages:history_seed
-      ~response_text:""
-      (history_seed @ [ message User [ Text wake_marker_text ]; context; reasoning_only ])
-    |> expect_ok
-  in
-  Alcotest.(check bool)
-    "a toolless reasoning-only turn adds nothing"
-    true
-    (toolless.messages = history_seed);
-  Alcotest.(check (option string))
-    "toolless drop reason"
-    (Some "internal_turn_not_replayed")
-    (prune_reason_to_string toolless_reason);
-  let tool_use =
-    message Assistant
-      [ ToolUse { id = "tool-9"; name = "keeper_tasks_list"; input = `Assoc [] } ]
-  in
-  let tool_result =
-    message Tool
-      [ ToolResult
-          { tool_use_id = "tool-9"
-          ; content = "3 open"
-          ; outcome = Tool_succeeded
-          ; json = None
-          ; content_blocks = None
-          }
-      ]
-  in
-  let suffix = [ message User [ Text wake_marker_text ]; tool_use; tool_result ] in
-  let after_tools, after_tools_reason =
-    wake_persistence
-      ~history_messages:history_seed
-      ~response_text:""
-      (history_seed @ suffix @ [ context; reasoning_only ])
-    |> expect_ok
-  in
-  Alcotest.(check bool)
-    "the call and its result stay, the reasoning-only final and its context go"
-    true
-    (after_tools.messages = history_seed @ suffix);
-  Alcotest.(check (option string))
-    "after-tools drop reason"
-    (Some "internal_thought_not_replayed")
-    (prune_reason_to_string after_tools_reason)
-;;
-
-let test_two_autonomous_cycles_do_not_grow_the_conversation () =
-  let open Agent_core.Types in
-  let first_response = "I will inspect the queue next." in
-  let first_suffix =
-    [ message User [ Text wake_marker_text ]
-    ; message Assistant [ Text first_response ]
-    ]
-  in
-  let first, _ =
-    wake_persistence
-      ~history_messages:history_seed
-      ~response_text:first_response
-      (history_seed @ first_suffix)
-    |> expect_ok
-  in
-  with_temp_dir (fun session_dir ->
-    (match
-       Masc.Keeper_checkpoint_store.save_agent_core_classified ~boundary:Agent_core.Checkpoint_objects.Turn_closes
-         ~history_retained:(history_retained ()) ~session_dir first
-     with
-     | Ok (Masc.Keeper_checkpoint_store.Saved _) -> ()
-     | Ok (Masc.Keeper_checkpoint_store.Stale_noop _) ->
-       Alcotest.fail "first autonomous checkpoint was classified as stale"
-     | Error detail -> Alcotest.fail ("first checkpoint save failed: " ^ detail));
-    let reloaded =
-      match
-        Masc.Keeper_checkpoint_store.load_agent_core
-          ~session_dir
-          ~session_id:"new-session"
-      with
-      | Ok checkpoint -> checkpoint
-      | Error _ -> Alcotest.fail "first autonomous checkpoint did not reload"
-    in
-    let second_response = "The queue inspection is complete." in
-    let second_suffix =
-      [ message User [ Text wake_marker_text ]
-      ; message Assistant [ Text second_response ]
-      ]
-    in
-    let second, _ =
-      wake_persistence
-        ~history_messages:reloaded.messages
-        ~response_text:second_response
-        (reloaded.messages @ second_suffix)
-      |> expect_ok
-    in
-    Alcotest.(check (list string))
-      "two toolless cycles across save and reload leave the conversation as it was"
-      [ "seed" ]
-      (List.map text_of_message second.messages))
 ;;
 
 let test_non_marker_user_turn_is_untouched () =
@@ -1082,8 +851,6 @@ let test_non_marker_user_turn_is_untouched () =
     (List.length patched.messages)
 ;;
 
-(* The blank-response path is unchanged by RFC-0385, so it is exercised on the
-   Direct contract where a blank assistant is still the only thing dropped. *)
 let test_blank_response_drops_only_blank_assistant () =
   let open Agent_core.Types in
   let suffix =
@@ -1104,7 +871,7 @@ let test_blank_response_drops_only_blank_assistant () =
     (List.length patched.messages)
 ;;
 
-(* #41925 on a Direct turn: every turn now accepts a reasoning-only EndTurn, so
+(* #41925: every turn now accepts a reasoning-only EndTurn, so
    the blank-response path removes the reasoning-only final and the context
    stored for its signed reasoning. The operator's question and any tool pair
    stay. *)
@@ -1257,7 +1024,7 @@ let test_inline_chat_carrier_survives_finalization_and_restore () =
         ~stop_reason:(Runtime_agent.Completed {provider_turn_ordinal=17})
         ~history_messages:history ~session_id:original.session_id
         ~response_text:(Agent_core.Types.text_of_message assistant)
-        ~exclude_thought_from_replay:false original |> expect_ok in
+        original |> expect_ok in
     with_temp_dir (fun session_dir ->
       (match Masc.Keeper_checkpoint_store.save_agent_core_classified
           ~boundary:Agent_core.Checkpoint_objects.Turn_closes
@@ -1320,7 +1087,7 @@ let test_default_thinking_preservation_survives_restore () =
     let patched, _ = Finalize.checkpoint_for_replay_persistence
         ~stop_reason:(Runtime_agent.Completed {provider_turn_ordinal=17})
         ~history_messages:history ~session_id:original.session_id
-        ~response_text:"prior answer" ~exclude_thought_from_replay:false original
+        ~response_text:"prior answer" original
       |> expect_ok in
     with_temp_dir (fun session_dir ->
       (match Masc.Keeper_checkpoint_store.save_agent_core_classified
@@ -1433,7 +1200,7 @@ let test_dropped_assistant_strips_dual_historical_carriers () =
   in
   let round_outside = hist_outside "current outside" in
   let round_system = hist_system "current system" in
-  (* Case 1: suppressed / thought-excluded assistant (drop_trailing_assistants) *)
+  (* Case 1: suppressed assistant (drop_trailing_assistants) *)
   let suppressed_assistant =
     message Assistant
       [ Thinking { signature = Some "sig"; content = "internal" }
@@ -1443,24 +1210,20 @@ let test_dropped_assistant_strips_dual_historical_carriers () =
   let original_suppressed =
     history @ executed @ [ round_outside; round_system; suppressed_assistant ]
   in
-  List.iter
-    (fun (label, suppress_visible_response, exclude_thought_from_replay) ->
-       let patched, _ =
-         Finalize.checkpoint_for_replay_persistence
-           ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 18 })
-           ~history_messages:history
-           ~session_id:"session-dual"
-           ~response_text:"suppressed final"
-           ~suppress_visible_response
-           ~exclude_thought_from_replay
-           (checkpoint original_suppressed)
-         |> expect_ok
-       in
-       Alcotest.(check bool)
-         (label ^ ": strips both Historical(Outside_context) and Historical(System_context)")
-         true
-         (patched.messages = history @ executed))
-    [ "suppressed", true, false; "thought-excluded", false, true ];
+  let patched, _ =
+    Finalize.checkpoint_for_replay_persistence
+      ~stop_reason:(Runtime_agent.Completed { provider_turn_ordinal = 18 })
+      ~history_messages:history
+      ~session_id:"session-dual"
+      ~response_text:"suppressed final"
+      ~suppress_visible_response:true
+      (checkpoint original_suppressed)
+    |> expect_ok
+  in
+  Alcotest.(check bool)
+    "suppressed assistant strips both Historical(Outside_context) and Historical(System_context)"
+    true
+    (patched.messages = history @ executed);
   (* Case 2: trailing blank/reasoning-only assistant (drop_trailing_blank_assistants) *)
   let blank_assistant =
     message Assistant
@@ -1475,7 +1238,6 @@ let test_dropped_assistant_strips_dual_historical_carriers () =
       ~history_messages:history
       ~session_id:"session-dual-blank"
       ~response_text:""
-      ~exclude_thought_from_replay:false
       (checkpoint original_blank)
     |> expect_ok
   in
@@ -1572,22 +1334,6 @@ let () =
             "response text is captured when not suppressed"
             `Quick
             test_response_text_is_captured_when_not_suppressed
-        ; Alcotest.test_case
-            "toolless autonomous turn leaves replay unchanged"
-            `Quick
-            test_autonomous_turn_without_tool_leaves_replay_unchanged
-        ; Alcotest.test_case
-            "autonomous turn with a tool keeps the tool record"
-            `Quick
-            test_autonomous_turn_with_tool_keeps_the_tool_record
-        ; Alcotest.test_case
-            "autonomous reasoning-only final is not replayed"
-            `Quick
-            test_autonomous_reasoning_only_final_is_not_replayed
-        ; Alcotest.test_case
-            "two autonomous cycles do not grow the conversation"
-            `Quick
-            test_two_autonomous_cycles_do_not_grow_the_conversation
         ; Alcotest.test_case
             "non-marker user turn is untouched"
             `Quick

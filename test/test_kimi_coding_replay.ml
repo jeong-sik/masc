@@ -140,7 +140,7 @@ let test_configured_replay model ~stream () =
     let finalized, _ = Keeper_replay_checkpoint.checkpoint_for_replay_persistence
         ~stop_reason:(Runtime_agent.Completed {provider_turn_ordinal=17})
         ~history_messages:history ~session_id:original.session_id
-        ~response_text:"Sunny" ~exclude_thought_from_replay:false original |> expect_ok in
+        ~response_text:"Sunny" original |> expect_ok in
     let session_dir = Filename.temp_dir "kimi-coding-replay-" "" in
     Fun.protect ~finally:(fun () -> Fs_compat.remove_tree session_dir) (fun () ->
       (match Keeper_checkpoint_store.save_agent_core_classified

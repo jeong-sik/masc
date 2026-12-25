@@ -51,6 +51,15 @@ let published (publisher : Feeds.publisher) item = match publisher with
      | Error _ -> None)
   | Seoul | Yonhap | Donga -> Option.map float_of_int (Radio_reports_date.read (Json.stripped (field "pubDate" item)))
 
+(* The parser also takes several roots and text beside them, which are not XML. *)
+let root document =
+  let blank = function
+    | Document.Text text -> Json.is_blank text
+    | Document.Element _ -> false in
+  match List.filter (fun node -> not (blank node)) document with
+  | [ Document.Element _ ] as root -> root
+  | [ Document.Text _ ] | [] | _ :: _ :: _ -> []
+
 let marked_up text = String.exists (function '<' | '>' -> true | _ -> false) text
 
 let article (feed : Feeds.t) item =
@@ -72,7 +81,7 @@ let read feed text =
   if odd then Error "the publisher's answer is not a plain feed"
   else
     let* document = Document.parse_xml text in
-    match List.concat_map (fun root -> named "channel" (children root)) (named "rss" document) with
+    match List.concat_map (fun rss -> named "channel" (children rss)) (named "rss" (root document)) with
     | [] -> Error "the publisher's answer is not a feed"
     | _ :: _ as channels ->
       let items = List.concat_map (fun channel -> named "item" (children channel)) channels in

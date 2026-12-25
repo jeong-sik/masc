@@ -1007,6 +1007,75 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
        (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"alpha"
           m_sse_other_journal.knowledge))
 
+(* The graph refuses the health of a Keeper whose Memory is not the person's to
+   read. The pane that asked keeps the refusal, and asks again only when the
+   person refreshes. A server that failed is an incident and is asked again. *)
+let test_a_refused_keeper_health_stays_on_its_pane () =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+  let pane =
+    {
+      m0 with
+      server_identity = { m0.server_identity with health = Some (sample_health ()) };
+      fleet =
+        m0.fleet
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
+      nav = { m0.nav with workspace = Nav.Keepers; zoomed = true };
+      knowledge =
+        m0.knowledge
+        |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha")
+        |> Knowledge_memory_store.set_keeper_memory_subview
+             Knowledge_state.Kmem_health;
+    }
+  in
+  let asks_health ?force m =
+    List.exists
+      (function
+        | Cmd.Http_get
+            { req = Cmd.Get_keeper_memory_health { keeper = Some "alpha" }; _ } ->
+            true
+        | _ -> false)
+      (Cmd.flatten (View_fetches.fetches_for_current_view ?force m))
+  in
+  let answered error =
+    Update.step ~now:t0 pane
+      (Msg.Http_reply
+         {
+           epoch = pane.epoch;
+           reply =
+             Msg.Reply_memory_health_keeper
+               { keeper = "alpha"; result = Error error };
+         })
+  in
+  let incidents (m : Model.t) = Incidents.count m.incidents in
+  let refusal =
+    Msg.Http_error { status = 403; body = "not yours"; api_error = None }
+  in
+  Alcotest.(check bool) "the pane asks for its Keeper's health" true
+    (asks_health pane);
+  let refused, cmds = answered refusal in
+  (match refused.knowledge.memory_health_keeper with
+  | Observed.Failed { reason; _ } ->
+      Alcotest.(check string) "the pane keeps the server's reason"
+        (Msg.http_error_detail refusal) reason
+  | Observed.Loading _ | Observed.Value _ | Observed.Absent
+  | Observed.Unreported ->
+      Alcotest.fail "the pane lost the refusal");
+  Alcotest.(check int) "no request follows" 0 (List.length (Cmd.flatten cmds));
+  Alcotest.(check int) "no incident" (incidents pane) (incidents refused);
+  Alcotest.(check bool) "no toast" true (Option.is_none refused.toast);
+  Alcotest.(check bool) "it is not asked again by itself" false
+    (asks_health refused);
+  Alcotest.(check bool) "a refresh asks again" true
+    (asks_health ~force:true refused);
+  let failed, _ =
+    answered (Msg.Http_error { status = 500; body = "boom"; api_error = None })
+  in
+  Alcotest.(check int) "a failed server is an incident" (incidents pane + 1)
+    (incidents failed);
+  Alcotest.(check bool) "a failed server is asked again" true
+    (asks_health failed)
+
 let test_agent_core_activity_skips_provider_lifecycle () =
   let deliver ?tool kind (m : Model.t) =
     let ev : Wire_observer.agent_core_event =
@@ -1065,6 +1134,8 @@ let suites =
   [ ( "memory"
     , [ Alcotest.test_case "Memory explorer: set_memory_diff_keeper, 5 fetches, modes/sort, reading, Observed isolation & SSE"
             `Quick test_memory_explorer_store_fetches_reading_and_sse
+      ; Alcotest.test_case "a refused Keeper's health stays on its pane" `Quick
+            test_a_refused_keeper_health_stays_on_its_pane
       ; Alcotest.test_case "Agent-core activity skips provider lifecycle" `Quick
             test_agent_core_activity_skips_provider_lifecycle
       ; Alcotest.test_case

@@ -10,7 +10,7 @@ import { judgesToolCalls, renderPatchToml, type PatchbayPatch } from './patchbay
 import type { PresetApplication, PresetPlan, PresetSheetState } from './patchbay-preset-apply'
 import { PresetRoles } from './patchbay-preset-roles'
 import type { PatchbayPreset } from './patchbay-presets'
-import { archetypeBadge, KEEPER_WITHOUT_PROFILE_NOTE, templateTile } from './patchbay-rack-helpers'
+import { archetypeBadge, KEEPER_WITHOUT_PROFILE_NOTE, keepersWiredBy, templateTile } from './patchbay-rack-helpers'
 import type { PatchbayTransport } from './patchbay-relay'
 
 export interface PresetSheetProps {
@@ -222,9 +222,17 @@ export function PresetSheet(props: PresetSheetProps) {
             ID가 같은 심판은 프리셋의 지시문과 모델 순서로 바뀝니다: ${plan.replacedJudges.map((judge) => judge.id).join(', ')}
           </p>
         `}
+        ${patch !== null && plan.replacedToolCables.length > 0 && html`
+          <p className="pb-sheet-conflict" role="status" data-testid="pb-preset-tool-cables-replaced">
+            이 Keeper의 도구 호출 케이블은 프리셋의 조건과 심판으로 바뀝니다: ${
+              [...new Set(keepersWiredBy(plan.replacedToolCables))].join(', ')}
+          </p>
+        `}
         ${patch !== null && !patch.enabled && !plan.savesCopy && patch.cables.some(judgesToolCalls) && html`
           <p className="pb-sheet-conflict" role="status" data-testid="pb-preset-judges-off">
-            꺼진 상태로 덮어씁니다. 이 패치를 다시 켤 때까지 심판이 도구 호출을 판정하지 않습니다.
+            ${plan.target === null
+              ? '꺼진 상태로 저장합니다. 이 패치를 켜야 심판이 도구 호출을 판정합니다.'
+              : '꺼진 상태로 덮어씁니다. 이 패치를 다시 켤 때까지 심판이 도구 호출을 판정하지 않습니다.'}
           </p>
         `}
         ${roster !== null && roster.groups.length > 0 && html`

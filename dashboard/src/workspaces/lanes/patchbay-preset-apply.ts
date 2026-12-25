@@ -104,6 +104,9 @@ export interface PresetPlan {
   /** The cables that take tool calls to the judges of the replaced patch. They stay with those judges, but for the
    *  cable of a Keeper whose tool calls the patch on the rack takes itself: a Keeper has one. */
   readonly keptToolCables: readonly PatchbayCable[]
+  /** The tool call cables of the replaced patch that give way to one of the patch on the rack with another judge or
+   *  another choice of calls. */
+  readonly replacedToolCables: readonly PatchbayCable[]
 }
 
 /** The preset's cables, then the kept ones. A kept cable whose id the preset uses takes a free one. */
@@ -141,9 +144,14 @@ function planPreset(input: {
     const own = ownJudges.get(stored.id)
     return own !== undefined && (own.order !== stored.order || own.instructions !== stored.instructions)
   })
-  const judgedJacks = new Set(raw.cables.filter(judgesToolCalls).map((cable) => cable.fromJack))
-  const keptToolCables = savesCopy ? []
-    : (target?.cables ?? []).filter((cable) => judgesToolCalls(cable) && !judgedJacks.has(cable.fromJack))
+  const ownToolCables = new Map(raw.cables.filter(judgesToolCalls).map((cable) => [cable.fromJack, cable]))
+  const storedToolCables = savesCopy ? [] : (target?.cables ?? []).filter(judgesToolCalls)
+  const keptToolCables = storedToolCables.filter((cable) => !ownToolCables.has(cable.fromJack))
+  const replacedToolCables = storedToolCables.filter((stored) => {
+    const own = ownToolCables.get(stored.fromJack)
+    return own !== undefined
+      && (own.whenFilter !== stored.whenFilter || (own.judge ?? null) !== (stored.judge ?? null))
+  })
   const copyId = nextUniqueSlug(id, heldDraftId ? [...takenPatchIds, heldDraftId] : takenPatchIds)
 
   const patch = (): PatchbayPatch | null => {
@@ -163,7 +171,9 @@ function planPreset(input: {
     const name = base.endsWith('(사본)') ? base : `${base} (사본)`
     return { ...raw, id: copyId, name, enabled: false, editBase: undefined }
   }
-  return { patch: patch(), target, copyId, protectsDraft, savesCopy, keptRules, replacedJudges, keptToolCables }
+  return {
+    patch: patch(), target, copyId, protectsDraft, savesCopy, keptRules, replacedJudges, keptToolCables, replacedToolCables,
+  }
 }
 
 interface Seat {

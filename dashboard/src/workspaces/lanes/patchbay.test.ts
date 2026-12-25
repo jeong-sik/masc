@@ -4237,10 +4237,10 @@ describe('PatchbayRack DOM integration', () => {
       fromJack: `keeper:${keeper}.out.tool_input`, toJack: `keeper:${keeper}.in.tool_run`, whenFilter, judge: 'post-check' })
     const judge = (id: string, instructions: string) => ({ id, order: null, instructions })
     const template = { ...studio, patch: { ...studio.patch,
-      cables: [...studio.patch.cables, toolCable('host', 'effect:runs_code')],
+      cables: [...studio.patch.cables, toolCable('host', 'effect:runs_code'), toolCable('editor', 'any')],
       judges: [judge('post-check', 'Stop a command.'), judge('same', 'Stop nothing.')] } }
     const target = { ...studio.patch, revision: 'bound-base', enabled: true,
-      cables: [toolCable('host', 'effect:answers_here'), toolCable('guest', 'effect:answers_here')],
+      cables: [toolCable('host', 'effect:answers_here'), toolCable('guest', 'effect:answers_here'), toolCable('editor', 'any')],
       judges: [judge('post-check', 'Stop a wrong post.'), judge('same', 'Stop nothing.')] }
     const { selectInstallation, submit, saved } = await mountBindingSheet(
       undefined, { ...STUDIO_SETUP, templates: [template], target },
@@ -4249,6 +4249,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(q('pb-preset-judges-replaced')).toBeNull()
     await act(async () => { fireEvent.click(q('pb-preset-mode-overwrite')!) })
     const replaced = q('pb-preset-judges-replaced')?.textContent
+    const replacedCables = q('pb-preset-tool-cables-replaced')?.textContent
     await act(async () => { fireEvent.click(submit()) })
     const toml = saved[0]!.toml
     expect(toml.match(/from = "keeper:host\.out\.tool_input"/gu)).toHaveLength(1)
@@ -4258,6 +4259,25 @@ describe('PatchbayRack DOM integration', () => {
     expect(toml).toContain('Stop a command.')
     expect(replaced).toContain('post-check')
     expect(replaced).not.toContain('same')
+    expect(replacedCables).toContain('host')
+    expect(replacedCables).not.toContain('guest')
+    expect(replacedCables).not.toContain('editor')
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it('does not speak of a patch to overwrite when the preset saves a new one', async () => {
+    const toolCable: PatchbayCable = { ...studio.patch.cables[0]!, id: 'judged',
+      fromJack: 'keeper:host.out.tool_input', toJack: 'keeper:host.in.tool_run', judge: 'post-check' }
+    const template = { ...studio, patch: { ...studio.patch, cables: [...studio.patch.cables, toolCable],
+      judges: [{ id: 'post-check', order: null, instructions: 'Stop a wrong post.' }] } }
+    const { selectInstallation, submit, saved } = await mountBindingSheet(undefined, { ...STUDIO_SETUP, templates: [template] })
+    selectInstallation()
+    const off = q('pb-preset-judges-off')?.textContent
+    expect(off).toContain('켜야')
+    expect(off).not.toContain('덮어')
+    expect(q('pb-preset-tool-cables-replaced')).toBeNull()
+    await act(async () => { fireEvent.click(submit()) })
+    expect(saved[0]!.toml).toContain('enabled = false')
     act(() => { resourceCache.clearAll() })
   })
 

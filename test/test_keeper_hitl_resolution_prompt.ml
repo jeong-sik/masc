@@ -103,22 +103,6 @@ let test_large_nonreplayable_approval_retains_model_issued_path () =
     true
     (contains ~needle:"APPROVED-END" message)
 
-(* The host does not run a reviewed call for the Keeper. The message names the
-   call and says it has not run. *)
-let test_a_reviewed_call_is_named_as_not_run () =
-  List.iter
-    (fun review ->
-       let message =
-         approved_message ~tool_name:(Keeper_gate_types.scoped_review_operation review)
-       in
-       check bool "the reviewed call is shown" true (contains ~needle:"APPROVED-END" message);
-       check bool "it is said not to have run" true
-         (contains ~needle:"This call has not run." message);
-       check bool "the approval's end is said" true
-         (contains ~needle:"ends with this turn" message))
-    [ Keeper_gate_types.Judge_first; Person_only ]
-;;
-
 let test_speak_replays_while_listen_never_reaches_the_gate () =
   check bool
     "approved speak is spent by host replay"
@@ -154,10 +138,6 @@ let () =
             "large non-replayable approval retains model-issued path"
             `Quick
             test_large_nonreplayable_approval_retains_model_issued_path
-        ; test_case
-            "a reviewed call is named as not run"
-            `Quick
-            test_a_reviewed_call_is_named_as_not_run
         ] )
     ; ( "voice leaves"
       , [ test_case

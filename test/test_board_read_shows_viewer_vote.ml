@@ -65,65 +65,47 @@ let contains ~needle haystack =
 let voted_id = "c-0ca32143f0b39bebaab0d8e7d7b723c1"
 let unvoted_id = "c-5f89fad928ec2ef5b94968bf02460ec9"
 
-let test_a_voted_comment_carries_the_readers_vote () =
-  let lines =
+let line_of id lines = List.find (contains ~needle:id) lines
+
+let test_a_comment_line_shows_only_its_own_vote () =
+  let comments =
+    [ comment ~id:voted_id ~author:"analyst" ~content:"voted already"
+    ; comment ~id:unvoted_id ~author:"largo" ~content:"not yet voted"
+    ]
+  in
+  let read vote =
     F.format_comment_tree
       ~viewer_vote_of:(fun cid ->
-        if String.equal (Board.Comment_id.to_string cid) voted_id
-        then Some Board.Up
-        else None)
-      [ comment ~id:voted_id ~author:"analyst" ~content:"voted already"
-      ; comment ~id:unvoted_id ~author:"largo" ~content:"not yet voted"
-      ]
+        if String.equal (Board.Comment_id.to_string cid) voted_id then vote else None)
+      comments
   in
-  let voted_line =
-    List.find (fun line -> contains ~needle:voted_id line) lines
-  in
-  let unvoted_line =
-    List.find (fun line -> contains ~needle:unvoted_id line) lines
-  in
-  Alcotest.(check bool)
-    "the voted comment names the reader's vote"
-    true
-    (contains ~needle:"내 투표: 👍" voted_line);
-  Alcotest.(check bool)
-    "an unvoted comment carries no marker"
-    false
-    (contains ~needle:"내 투표" unvoted_line)
+  let voted vote = line_of voted_id (read vote) in
+  Alcotest.(check int)
+    "no vote, up and down read differently"
+    3
+    (List.length
+       (List.sort_uniq String.compare
+          [ voted None; voted (Some Board.Up); voted (Some Board.Down) ]));
+  Alcotest.(check string)
+    "a vote on one comment leaves the other line as it was"
+    (line_of unvoted_id (F.format_comment_tree comments))
+    (line_of unvoted_id (read (Some Board.Up)))
 ;;
 
-let test_a_read_without_identity_renders_no_marker () =
-  let lines =
-    F.format_comment_tree
-      [ comment ~id:voted_id ~author:"analyst" ~content:"tallies only" ]
-  in
-  Alcotest.(check bool)
-    "the default lookup renders no marker"
-    false
-    (contains ~needle:"내 투표" (String.concat "\n" lines))
-;;
-
-let test_the_post_header_carries_the_readers_vote () =
-  let rendered =
+let test_the_post_header_shows_the_readers_vote () =
+  let read viewer_vote =
     F.format_post
-      ~viewer_vote:Board.Down
+      ?viewer_vote
       ~replies:0
       ~intake:Board.Takes_comments
       (post ~id:"p-0123456789abcdef0123456789abcdef" ~author:"analyst")
   in
-  Alcotest.(check bool)
-    "the post header names the reader's vote"
-    true
-    (contains ~needle:"내 투표: 👎" rendered);
-  Alcotest.(check bool)
-    "an identityless post render carries no marker"
-    false
-    (contains
-       ~needle:"내 투표"
-       (F.format_post
-          ~replies:0
-          ~intake:Board.Takes_comments
-          (post ~id:"p-0123456789abcdef0123456789abcdef" ~author:"analyst")))
+  Alcotest.(check int)
+    "no vote, up and down read differently"
+    3
+    (List.length
+       (List.sort_uniq String.compare
+          [ read None; read (Some Board.Up); read (Some Board.Down) ]))
 ;;
 
 let () =
@@ -131,17 +113,13 @@ let () =
     "board_read_shows_viewer_vote"
     [ ( "viewer vote projection"
       , [ Alcotest.test_case
-            "a voted comment carries the reader's vote"
+            "a comment line shows only its own vote"
             `Quick
-            test_a_voted_comment_carries_the_readers_vote
+            test_a_comment_line_shows_only_its_own_vote
         ; Alcotest.test_case
-            "a read without identity renders no marker"
+            "the post header shows the reader's vote"
             `Quick
-            test_a_read_without_identity_renders_no_marker
-        ; Alcotest.test_case
-            "the post header carries the reader's vote"
-            `Quick
-            test_the_post_header_carries_the_readers_vote
+            test_the_post_header_shows_the_readers_vote
         ] )
     ]
 ;;

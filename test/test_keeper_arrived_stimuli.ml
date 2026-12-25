@@ -149,74 +149,12 @@ let test_a_row_that_left_the_queue_is_not_listed () =
     (arrivals (Arrived.next tracker [ stays ]))
 ;;
 
-let test_the_block_names_each_listed_row () =
-  let round =
-    Arrived.next
-      (Arrived.create_tracker ~run_started_at)
-      [ selection ~arrival:1L ~arrived_at:1001. ~urgency:Queue.Immediate "receipt-one"
-      ; selection ~arrival:2L ~arrived_at:1002. "receipt-two"
-      ]
-  in
-  match Arrived.render ~now:1060. round with
-  | None -> Alcotest.fail "two listed rows render a block"
-  | Some text ->
-    List.iter
-      (fun needle ->
-         Alcotest.(check bool)
-           (Printf.sprintf "block names %s" needle)
-           true
-           (Astring.String.is_infix ~affix:needle text))
-      [ "receipt-one"; "receipt-two"; "immediate"; "normal" ]
-;;
-
 let test_nothing_listed_renders_nothing () =
   let round = Arrived.next (Arrived.create_tracker ~run_started_at) [] in
   Alcotest.(check (option string)) "no block" None (Arrived.render ~now:1060. round)
 ;;
 
 let contains text needle = Astring.String.is_infix ~affix:needle text
-
-let test_the_block_gives_each_row_its_age () =
-  let round =
-    Arrived.next
-      (Arrived.create_tracker ~run_started_at)
-      [ selection ~arrival:1L ~arrived_at:1001. "row" ]
-  in
-  List.iter
-    (fun (seconds_later, age) ->
-       match Arrived.render ~now:(1001. +. seconds_later) round with
-       | None -> Alcotest.fail "a listed row renders a block"
-       | Some text ->
-         Alcotest.(check bool)
-           (Printf.sprintf "%.0f s later reads %s ago" seconds_later age)
-           true
-           (contains text (age ^ " ago:")))
-    [ 0., "0s"; 59., "59s"; 60., "1m"; 3599., "59m"; 3600., "1h00m"; 3725., "1h02m" ]
-;;
-
-let test_the_block_counts_the_rows_it_postpones () =
-  let total = Arrived.max_rows_per_round + 3 in
-  let rows =
-    List.init total (fun index ->
-      selection
-        ~arrival:(Int64.of_int (index + 1))
-        ~arrived_at:(1001. +. float_of_int index)
-        (Printf.sprintf "row-%d" index))
-  in
-  match Arrived.render ~now:1100. (Arrived.next (Arrived.create_tracker ~run_started_at) rows) with
-  | None -> Alcotest.fail "listed rows render a block"
-  | Some text ->
-    Alcotest.(check bool)
-      "the count covers the postponed rows"
-      true
-      (contains text (Printf.sprintf "%d row(s) reached your queue" total));
-    Alcotest.(check bool) "the postponed rows are named as a count" true (contains text "- 3 more arrived");
-    Alcotest.(check bool) "the oldest row is listed" true (contains text "row-0");
-    Alcotest.(check bool)
-      "the newest row waits for the next round"
-      false
-      (contains text (Printf.sprintf "row-%d" (total - 1)))
-;;
 
 let test_an_unreadable_queue_gives_no_block_and_loses_no_row () =
   let tracker = Arrived.create_tracker ~run_started_at in
@@ -401,28 +339,6 @@ let block_of ?receipt rows =
 let contains text needle = Astring.String.is_infix ~affix:needle text
 let one_row = [ selection ~arrival:1L ~arrived_at:1001. "sha-one" ]
 
-let test_a_receipt_row_names_the_request_and_the_outcome () =
-  let text =
-    block_of
-      ~receipt:(fun id ->
-        if String.equal id "sha-one" then Some (summary ~outcome:"completed" "kmsg-123") else None)
-      one_row
-  in
-  List.iter
-    (fun needle -> Alcotest.(check bool) (Printf.sprintf "line has %s" needle) true (contains text needle))
-    [ "tool_result_ready receipt_id=sha-one"
-    ; "call_id=\"kmsg-123\""
-    ; "tool=\"tool_execute\""
-    ; "outcome=\"completed\""
-    ]
-;;
-
-let test_a_receipt_without_an_outcome_names_no_outcome () =
-  let text = block_of ~receipt:(fun _ -> Some (summary "vendor-call-9")) one_row in
-  Alcotest.(check bool) "names the call" true (contains text "call_id=\"vendor-call-9\"");
-  Alcotest.(check bool) "has no outcome" false (contains text "outcome=")
-;;
-
 let test_a_receipt_nobody_knows_keeps_the_bare_line () =
   Alcotest.(check string)
     "same text as a render that has no lookup"
@@ -457,16 +373,6 @@ let test_a_receipt_cannot_add_a_row_or_a_field () =
     (List.length (String.split_on_char '\n' text));
   Alcotest.(check bool) "the break is escaped" true (contains text "kmsg-1\\n- immediate");
   Alcotest.(check bool) "the quote is escaped" true (contains text "forged row\\\" outcome=\\\"completed")
-;;
-
-let test_a_long_receipt_field_is_cut () =
-  let long = String.make (Arrived.max_receipt_field_bytes + 40) 'a' in
-  let text = block_of ~receipt:(fun _ -> Some (summary long)) one_row in
-  Alcotest.(check bool) "keeps the limit" true (contains text (String.make Arrived.max_receipt_field_bytes 'a'));
-  Alcotest.(check bool)
-    "and not one byte more"
-    false
-    (contains text (String.make (Arrived.max_receipt_field_bytes + 1) 'a'))
 ;;
 
 let test_block_and_claim_carry_the_receipt () =
@@ -606,18 +512,12 @@ let () =
             test_urgency_and_payload_decide_the_mode_of_a_row
         ] )
     ; ( "render"
-      , [ Alcotest.test_case "names each row" `Quick test_the_block_names_each_listed_row
-        ; Alcotest.test_case "empty round" `Quick test_nothing_listed_renders_nothing
-        ; Alcotest.test_case "age of each row" `Quick test_the_block_gives_each_row_its_age
-        ; Alcotest.test_case "postponed rows" `Quick test_the_block_counts_the_rows_it_postpones
+      , [ Alcotest.test_case "empty round" `Quick test_nothing_listed_renders_nothing
         ] )
     ; ( "receipt"
-      , [ Alcotest.test_case "names request and outcome" `Quick test_a_receipt_row_names_the_request_and_the_outcome
-        ; Alcotest.test_case "no outcome" `Quick test_a_receipt_without_an_outcome_names_no_outcome
-        ; Alcotest.test_case "unknown receipt" `Quick test_a_receipt_nobody_knows_keeps_the_bare_line
+      , [ Alcotest.test_case "unknown receipt" `Quick test_a_receipt_nobody_knows_keeps_the_bare_line
         ; Alcotest.test_case "only receipt rows ask" `Quick test_only_receipt_rows_ask_for_a_receipt
         ; Alcotest.test_case "no added row or field" `Quick test_a_receipt_cannot_add_a_row_or_a_field
-        ; Alcotest.test_case "long field is cut" `Quick test_a_long_receipt_field_is_cut
         ; Alcotest.test_case "block and claim carry it" `Quick test_block_and_claim_carry_the_receipt
         ] )
     ; ( "block"

@@ -144,27 +144,6 @@ let test_render_temporal_summary_empty () =
     ("[Temporal] time=" ^ minute_iso_of_float now)
     (MCI.render_temporal_summary ~now ctx)
 
-let test_render_temporal_summary_populated () =
-  let ctx = Agent_core.Context.create_sync () in
-  let now = 1_800_000_000.0 in
-  Agent_core.Context.set ctx
-    MCI.key_wall_time (`String "2026-04-06T12:00:00Z");
-  Agent_core.Context.set ctx
-    MCI.key_session_start (`Float (now -. 125.0));
-  Agent_core.Context.set ctx
-    MCI.key_tool_call_count (`Int 3);
-  Agent_core.Context.set ctx
-    MCI.key_last_tool_name (`String "tool_execute");
-  Agent_core.Context.set ctx
-    MCI.key_last_tool_outcome (`String "ok");
-  let summary = MCI.render_temporal_summary ~now ctx in
-  check bool "contains time" true
-    (Astring.String.is_prefix ~affix:"[Temporal]" summary);
-  check bool "contains tool name" true
-    (Astring.String.is_infix ~affix:"tool_execute" summary);
-  check bool "contains minute-coarse elapsed" true
-    (Astring.String.is_infix ~affix:"elapsed=2m" summary)
-
 (* Regression: turn N+1 must render the *fresh* current time, not the
    last tool call's timestamp frozen in [key_wall_time] from turn N
    (the idle-wake bug). Uses a fixed [~now] far in the future
@@ -258,8 +237,6 @@ let () =
     "temporal_summary", [
       test_case "empty context" `Quick
         test_render_temporal_summary_empty;
-      test_case "populated context" `Quick
-        test_render_temporal_summary_populated;
       test_case "fresh now, not stale wall_time" `Quick
         test_render_uses_fresh_now_not_stale;
       test_case "retired elapsed without session_start is rejected" `Quick

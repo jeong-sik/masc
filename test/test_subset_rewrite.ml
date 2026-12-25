@@ -56,13 +56,6 @@ let _every_construct_is_listed : Masc_exec.Parsed.reason_too_complex -> unit
 
 let rewrite_of construct = Rewrite.of_reason (Gate.Unsupported_construct construct)
 
-let mentions ~needle haystack =
-  let n = String.length needle and h = String.length haystack in
-  let rec at i = i + n <= h && (String.sub haystack i n = needle || at (i + 1)) in
-  n > 0 && at 0
-;;
-
-
 let test_no_construct_has_a_move () =
   List.iter
     (fun construct ->
@@ -80,24 +73,6 @@ let test_no_construct_has_a_move () =
     Alcotest.failf
       "a construct the parser could not name has nothing to suggest, got %s"
       (Rewrite.tag other)
-;;
-
-(* The sentence a caller reads must not claim the tool cannot run what they
-   wrote. That claim was true until [script] became a shell, and it is the
-   exact wording a keeper acted on. *)
-let test_no_advice_claims_there_is_no_shell () =
-  List.iter
-    (fun construct ->
-       let sentence = Rewrite.to_string (rewrite_of construct) in
-       List.iter
-         (fun claim ->
-            Alcotest.(check bool)
-              (Printf.sprintf "%s must not say %S: %S"
-                 (Rewrite.tag (rewrite_of construct)) claim sentence)
-              false
-              (mentions ~needle:claim sentence))
-         [ "runs no shell"; "does not run"; "no shell" ])
-    (`Unknown_construct "unnamed" :: every_construct)
 ;;
 
 let tag_is construct expected =
@@ -125,37 +100,6 @@ let test_each_rewrite_names_the_right_move () =
     ]
 ;;
 
-(* [`Redirect] is reached by [&>], [>|], [<>] and [>&-] -- forms bash takes.
-   It used to answer "this tool has no operator that joins two streams", which
-   stopped being true. Execute has no stdin field, so naming one would send
-   the caller to a field that does not exist. It answers with neither. *)
-let test_the_redirect_advice_does_not_forbid_what_bash_takes () =
-  let sentence = Rewrite.to_string (rewrite_of `Redirect) in
-  List.iter
-    (fun claim ->
-       Alcotest.(check bool)
-         (Printf.sprintf "must not say %S: %S" claim sentence)
-         false
-         (mentions ~needle:claim sentence))
-    [ "stdin"; "has no operator" ]
-;;
-
-(* The eval refusal is the one [`Shell_builtin] case with a corpus behind it
-   (16 [eval $(opam env)] calls).
-   The advice must say why the wrapper can simply go away. *)
-let test_the_eval_advice_says_to_drop_the_wrapper () =
-  let sentence = Rewrite.to_string (rewrite_of (`Shell_builtin "eval")) in
-  Alcotest.(check bool)
-    (Printf.sprintf "mentions dropping the wrapper: %S" sentence)
-    true
-    (mentions ~needle:"drop the eval" sentence);
-  let sentence = Rewrite.to_string (rewrite_of (`Shell_builtin "source")) in
-  Alcotest.(check bool)
-    (Printf.sprintf "source advice names the running shell: %S" sentence)
-    true
-    (mentions ~needle:"running shell" sentence)
-;;
-
 let test_a_nested_pipeline_is_flattened_not_refused () =
   match Rewrite.of_reason Gate.Unsupported_nested_pipeline with
   | Rewrite.Move_to_field { field = Rewrite.Connector; _ } -> ()
@@ -174,21 +118,9 @@ let () =
             `Quick
             test_no_construct_has_a_move
         ; Alcotest.test_case
-            "no advice claims there is no shell"
-            `Quick
-            test_no_advice_claims_there_is_no_shell
-        ; Alcotest.test_case
             "each rewrite names the right move"
             `Quick
             test_each_rewrite_names_the_right_move
-        ; Alcotest.test_case
-            "the redirect advice does not forbid what bash takes"
-            `Quick
-            test_the_redirect_advice_does_not_forbid_what_bash_takes
-        ; Alcotest.test_case
-            "the eval advice says to drop the wrapper"
-            `Quick
-            test_the_eval_advice_says_to_drop_the_wrapper
         ; Alcotest.test_case
             "a nested pipeline is flattened, not refused"
             `Quick

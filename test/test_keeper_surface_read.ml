@@ -2,8 +2,7 @@
 
    Pure-module tests: chat_message fixtures in, JSON out. The store
    I/O path (Keeper_chat_store.load) is covered by
-   test_keeper_chat_store; the tool dispatch path by
-   test_keeper_tool_matrix_cases. *)
+   test_keeper_chat_store. *)
 
 open Alcotest
 

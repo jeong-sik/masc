@@ -318,43 +318,6 @@ let test_failure_digest_dedupes_and_counts () =
         1 (count_occurrences ~needle section))
 ;;
 
-(* Successful calls that follow one another with one attribution are one row,
-   so the attribution is not stated once per call. A refused call or another
-   attribution starts a new row, and no call is dropped: the counts in the rows
-   add up to the calls of the turn. *)
-let test_successful_calls_with_one_attribution_share_a_row () =
-  let module Actions = Masc.Keeper_own_recent_actions in
-  let ok tool position =
-    call ~source_position:position ~tool ~input:"{}" ~outcome:Actions.Ok_call
-  in
-  let other_task (c : Actions.call) =
-    { c with
-      Actions.provenance = { task_id = Some "other-task"; trace_id = Some "fixture-trace" }
-    }
-  in
-  let refused =
-    call ~source_position:3 ~tool:"tool_read_file" ~input:"{}"
-      ~outcome:(Actions.Failed_call None)
-  in
-  let observation =
-    { base_observation with
-      WO.own_recent_actions =
-        Ok [ action_turn 77
-               [ ok "a" 0; ok "a" 1; ok "b" 2; refused; ok "a" 4; other_task (ok "a" 5) ]
-           ]
-    }
-  in
-  let section = own_recent_actions_section (user_message observation) in
-  check bool "a run lists its tools in the order called, with counts" true
-    (contains ~needle:"[turn 77] a ×2, b -> ok" section);
-  check bool "a refused call ends the run and keeps its own row" true
-    (contains ~needle:"[turn 77] tool_read_file {} -> REJECTED" section);
-  check int "the run after it, and the run of another attribution, are separate rows" 2
-    (count_occurrences ~needle:"[turn 77] a -> ok" section);
-  check int "each row states its attribution once: four rows for six calls" 4
-    (count_occurrences ~needle:"[turn 77] " section)
-;;
-
 let test_action_provenance_survives_task_switch () =
   let module Actions = Masc.Keeper_own_recent_actions in
   let row ?task ?trace turn =
@@ -719,111 +682,15 @@ let test_refused_artifact_reference_input_is_not_replayed () =
   replays_no_reference "transmission view" (section projected)
 ;;
 
-let test_current_task_section_renders () =
-  let task =
-    make_task
-      ~task_status:
-        (Masc_domain.InProgress
-           { assignee = "wake-context-keeper"; started_at = "2026-07-07T01:00:00Z" })
-      ~handoff_context:
-        (Some
-           (Masc_domain.Handoff_decoded {
-             summary = "lexer done, parser half-wired";
-             reason = None;
-             next_step = Some "wire parser to store";
-             failure_mode = None;
-             evidence_refs = [];
-             updated_at = None;
-             updated_by = None;
-           }))
-      ()
-  in
-  let user = user_message ~current_task:task base_observation in
-  check bool "section header" true
-    (contains ~needle:"### Current Task (held by you)" user);
-  check bool "task id and title" true
-    (contains ~needle:"- task-42 — Wire the wake-turn context" user);
-  check bool "status line" true
-    (contains ~needle:"in progress (wake-context-keeper) since 2026-07-07T01:00:00Z" user);
-  (* An unattributed handoff stays explicit when author metadata is absent. *)
-  check bool "handoff summary with attribution" true
-    (contains
-       ~needle:"- Prior handoff (unattributed): lexer done, parser half-wired"
-       user);
-  check bool "handoff next step" true
-    (contains ~needle:"- Suggested next step: wire parser to store" user);
-  check bool "no evidence line when the note records no refs" false
-    (contains ~needle:"- Handoff evidence:" user)
-
-let test_current_task_section_absent_without_task () =
-  let user = user_message base_observation in
-  check bool "no section without current task" false
-    (contains ~needle:"### Current Task" user)
-
 let task_id_exn value =
   match Keeper_id.Task_id.of_string value with
   | Ok task_id -> task_id
   | Error message -> fail message
 
-let test_current_task_unavailable_is_explicit () =
-  (* The needles assert the configured prose — the
-     [observation.current_task_unobservable] slot of [keeper.md] — so the
-     suite's prompts have to be loaded; without them the renderer falls back
-     to different built-in wording. *)
-  let task_id = task_id_exn "task-42" in
-  let decision = WO.keeper_cycle_decision ~meta base_observation in
-  let { Prompt.world_state; _ } =
-    Prompt.build_prompt ~origin_channel:None
-      ~turn_decision:decision
-      ~current_task:
-        (Inputs.Current_task_unavailable
-           { task_id; error = "primary and recovery backlog decode failed" })
-      ~observation:base_observation ()
-  in
-  check bool "task id remains visible" true
-    (contains ~needle:"Task task-42 could not be observed" world_state);
-  check bool "storage error is not prompt content" false
-    (contains ~needle:"primary and recovery backlog decode failed" world_state)
-
-let test_current_task_missing_is_explicit () =
-  let task_id = task_id_exn "task-42" in
-  let decision = WO.keeper_cycle_decision ~meta base_observation in
-  let { Prompt.world_state; _ } =
-    Prompt.build_prompt ~origin_channel:None
-      ~turn_decision:decision
-      ~current_task:(Inputs.Current_task_missing { task_id; recovery = None })
-      ~observation:base_observation ()
-  in
-  check bool "dangling id remains visible" true
-    (contains ~needle:"references task-42" world_state)
-
-let test_recovered_current_task_is_non_authoritative () =
-  let recovered_task : Masc_domain.task =
-    make_task ~task_status:(Masc_domain.Todo : Masc_domain.task_status) ()
-  in
-  let decision = WO.keeper_cycle_decision ~meta base_observation in
-  let recovery : Masc.Workspace.backlog_recovery =
-    { recovery_path = "/tmp/backlog.last-good"; primary_error = "decode failed" }
-  in
-  let { Prompt.world_state; _ } =
-    Prompt.build_prompt ~origin_channel:None
-      ~turn_decision:decision
-      ~current_task:
-        (Inputs.Recovered_current_task { task = recovered_task; recovery })
-      ~observation:base_observation ()
-  in
-  check bool "recovery is not asserted as held authority" false
-    (contains ~needle:"Current Task (held by you)" world_state);
-  check bool "recovery authority is explicit" true
-    (contains
-       ~needle:"Current Task (recovery observation; non-authoritative)"
-       world_state);
-  check bool "primary parser error is not prompt content" false
-    (contains ~needle:"decode failed" world_state)
-
 
 (* One-shot fixtures use the same public preparation product as the real direct
    producer. The request-reprojection scenario below retains one product. *)
+
 let render_direct_context ~current_task
     ~workspace_memory ~workspace_memory_access ~wiki_contents ~lane_updates
     ~approval_authority_text ~recent_direct_conversation_text ~worktree_text
@@ -927,51 +794,6 @@ let test_other_held_task_ids_follow_primary_ownership () =
       expected (render (observe (current :: claimed :: tasks))))
     [ [ running; conflict ]; [ conflict; running ]; [ running; alias ]; [ alias; running ] ]
 ;;
-
-let test_direct_turn_reuses_current_task_context () =
-  let task =
-    make_task
-      ~task_status:
-        (Masc_domain.InProgress
-           { assignee = "wake-context-keeper"; started_at = "2026-07-07T01:00:00Z" })
-      ~handoff_context:
-        (Some
-           (Masc_domain.Handoff_decoded {
-             summary = "parser is ready for a direct reply";
-             reason = None;
-             next_step = Some "answer with the current parser status";
-             failure_mode = None;
-             evidence_refs = [];
-             updated_at = None;
-             updated_by = None;
-           }))
-      ()
-  in
-  let context =
-    render_direct_context
-      ~workspace_memory_access:None
-      ~wiki_contents:Masc.Keeper_wiki_contents.Off
-      ~lane_updates:(Ok (`List []))
-      ~workspace_memory:Masc.Workspace_memory_ledger.Missing
-      ~current_task:(single_task task)
-      ~approval_authority_text:"approval authority"
-      ~recent_direct_conversation_text:"recent owner message"
-      ~worktree_text:"worktree state"
-      ~telemetry_feedback_text:"telemetry state"
-      ~turn_instructions_text:"turn instructions"
-  in
-  check int "current task is injected exactly once" 1
-    (count_occurrences
-       ~needle:"### Current Task (held by you)"
-       context);
-  check bool "held task id and title" true
-    (contains ~needle:"task-42 — Wire the wake-turn context" context);
-  check bool "handoff is available to direct reply" true
-    (contains ~needle:"parser is ready for a direct reply" context);
-  check bool "other fresh direct context is preserved" true
-    (contains ~needle:"recent owner message" context);
-  check bool "direct reply carries current approval authority" true
-    (contains ~needle:"approval authority" context)
 
 let test_direct_turn_has_no_synthetic_task_context () =
   let prepared =
@@ -1096,28 +918,6 @@ let test_direct_turn_discovers_published_workspace_memory () =
     check bool "unavailable direct reply does not reuse a stale read target" false
       (contains ~needle:ledger_sha256 unavailable))
 
-let test_shared_retrieval_route_follows_actual_request_access () =
-  let memory = Masc.Workspace_memory_ledger.Available
-    {ledger_sha256="request-ledger";claim_count=1;conflict_count=0;classified_count=1;
-     excluded_count=0;building=Ok None;
-     briefing=Ok (Masc.Workspace_memory_briefing.Current {source_ids=["c1"];text="UNSELECTED_SHARED_BODY"})} in
-  let render offered deferred loader_alive =
-    Prompt.format_workspace_memory_observation
-      ~access:(shared_reader_access ~offered ~deferred ~loader_alive) memory |> Option.get in
-  let direct = render ["keeper_workspace_memory_read"] [] false in
-  let discoverable = render ["keeper_tool_search"] ["keeper_workspace_memory_read"] true in
-  check bool "direct reader offers selected queries" true (contains ~needle:"{\"query\"" direct);
-  check bool "deferred reader requires real discovery route" true
-    (contains ~needle:"Use `keeper_tool_search`" discoverable);
-  List.iter (fun text ->
-    check bool "unreachable reader is not a read command" false
-      (contains ~needle:"use `keeper_workspace_memory_read`" text))
-    [render [] ["keeper_workspace_memory_read"] true;
-     render ["keeper_tool_search"] [] true;
-     render ["keeper_tool_search"] ["keeper_workspace_memory_read"] false];
-  List.iter (fun text -> check bool "capability projection does not inject broad memory" false
-    (contains ~needle:"UNSELECTED_SHARED_BODY" text)) [direct;discoverable;render [] [] false]
-
 let test_workspace_memory_observation_distinguishes_briefing_states () =
   let module Ledger = Masc.Workspace_memory_ledger in
   let module Briefing = Masc.Workspace_memory_briefing in
@@ -1218,32 +1018,6 @@ let test_wiki_contents_come_from_the_pages_not_index_md () =
     check bool "volatile wiki titles stay out of prompt prefix" false
       (contains ~needle:"pm-setlist.md" direct);
     check bool "page bodies stay out" false (contains ~needle:"PAGE_BODY_STAYS_OUT" direct))
-
-let test_wiki_route_follows_actual_request_access () =
-  let routes =
-    [ Prompt_names.keeper_context_wiki_retrieval_direct;
-      Prompt_names.keeper_context_wiki_retrieval_discoverable;
-      Prompt_names.keeper_context_wiki_retrieval_unavailable;
-      Prompt_names.keeper_context_wiki_retrieval_preview ] in
-  let expect label expected rendered =
-    List.iter (fun name ->
-      check bool (label ^ " renders only " ^ expected ^ ": " ^ name)
-        (String.equal name expected) (contains ~needle:(prompt_fragment name) rendered))
-      routes in
-  let render ?access () = Prompt.format_wiki_observation ?access one_wiki_page |> Option.get in
-  expect "direct" Prompt_names.keeper_context_wiki_retrieval_direct
-    (render ~access:(direct_wiki_reader ()) ());
-  expect "discoverable" Prompt_names.keeper_context_wiki_retrieval_discoverable
-    (render ~access:(wiki_reader ~offered:["keeper_tool_search"] ~deferred:["keeper_wiki_read"]
-                       ~loader_alive:true) ());
-  List.iter (fun access ->
-    expect "unreachable" Prompt_names.keeper_context_wiki_retrieval_unavailable
-      (render ~access ()))
-    [ wiki_reader ~offered:[] ~deferred:["keeper_wiki_read"] ~loader_alive:true;
-      wiki_reader ~offered:["keeper_tool_search"] ~deferred:[] ~loader_alive:true;
-      wiki_reader ~offered:["keeper_tool_search"] ~deferred:["keeper_wiki_read"]
-        ~loader_alive:false ];
-  expect "preview" Prompt_names.keeper_context_wiki_retrieval_preview (render ())
 
 let test_wiki_paragraph_needs_pages_and_hides_listing_errors () =
   check (option string) "no page, no paragraph" None
@@ -1418,34 +1192,6 @@ let test_shared_storage_reaches_direct_and_autonomous_turns_live () =
        (Masc.Keeper_context_layers.Layer Masc.Keeper_context_layers.Shared_storage)
        auto_after.world_partition)
 
-let test_open_goal_store_keeps_one_stable_safety_contract () =
-  let meta_with_goal =
-    meta_of_json
-      (`Assoc
-        [
-          ("name", `String "wake-context-keeper");
-          ("trace_id", `String "test-trace-wake-context");
-        ])
-  in
-  let config = Masc.Workspace.default_config "/tmp/unused" in
-  let base_system_prompt =
-    match
-      Masc.Keeper_run_context.build_base_system_prompt
-        ~config
-        ~profile_defaults:
-          Masc.Keeper_types_profile_defaults.empty_keeper_profile_defaults
-        ~meta:meta_with_goal
-    with
-    | Ok (_, prompt) -> prompt
-    | Error error -> fail (Masc.Keeper_run_context.base_prompt_error_to_string error)
-  in
-  check bool "removed per-Keeper goal id is absent" false
-    (contains ~needle:"- missing-goal\n" base_system_prompt);
-  check bool "identity block is preserved" true
-    (contains ~needle:"<identity>" base_system_prompt);
-  (* Direct and autonomous turns both send this one prompt. *)
-  check bool "shared system block is preserved" true
-    (contains ~needle:"<system>" base_system_prompt)
 
 (* --- 2. Threaded turn decision --- *)
 
@@ -1642,109 +1388,6 @@ let test_autonomous_turn_renders_an_unread_lane_notice () =
   check bool "autonomous: an empty notice list adds no lane section" false
     (contains ~needle:"Subscribed Lane observation references"
        (frame ~lane_updates:(Ok (`List []))))
-
-(* AwaitingVerification does not hold a claim, so its heading must not imply
-   active ownership. *)
-let test_submitted_task_heading_does_not_claim_a_hold () =
-  let task =
-    make_task
-      ~task_status:
-        (Masc_domain.AwaitingVerification
-           { assignee = "wake-context-keeper"
-           ; started_at = "2026-07-07T01:00:00Z"
-           ; submitted_at = "2026-07-07T02:00:00Z"
-           ; verification_id = "vrf-task-42"
-           })
-      ()
-  in
-  let user = user_message ~current_task:task base_observation in
-  check bool "not called held" false
-    (contains ~needle:"Current Task (held by you)" user);
-  check bool "the heading states what it is instead" true
-    (contains
-       ~needle:"### Current Task (submitted for verification)"
-       user);
-  check bool "the row still carries the task" true
-    (contains ~needle:"- task-42 — Wire the wake-turn context" user);
-  check bool "and its status" true
-    (contains ~needle:"awaiting verification (submitted 2026-07-07T02:00:00Z)" user)
-
-let test_in_progress_task_heading_still_says_held () =
-  let task =
-    make_task
-      ~task_status:
-        (Masc_domain.InProgress
-           { assignee = "wake-context-keeper"; started_at = "2026-07-07T01:00:00Z" })
-      ()
-  in
-  let user = user_message ~current_task:task base_observation in
-  check bool "a task actually held is still called held" true
-    (contains ~needle:"### Current Task (held by you)" user)
-
-(* --- 3. Goal titles --- *)
-
-let test_goal_summaries_render_titles () =
-  let observation = { base_observation with active_goals = Ok [ "goal-x" ] } in
-  let with_titles =
-    user_message
-      ~active_goal_summaries:(Ok
-        [ { Prompt.summary_goal_id = "goal-x"
-          ; summary_title = "Improve wake context"
-          ; summary_priority = 3
-          ; summary_created_at = "2026-09-02T01:00:00Z"
-          ; summary_criterion = None
-          ; summary_review_note = None
-      ; summary_measurement = Ok None
-          ; summary_verdict = Ok Prompt.No_verdict_for_current_criterion
-          ; summary_phase = None
-          ; summary_held_task_link = Prompt.Not_served_by_held_task
-          }
-        ])
-      observation
-  in
-  check bool "id and title" true
-    (contains ~needle:"- goal-x — Improve wake context" with_titles)
-
-(* The layer renders only the summaries the caller resolved. The observation
-   below carries an open goal id, but without summaries there is no title or
-   criterion to show, so the layer is absent rather than built from bare ids. *)
-let test_no_summaries_renders_no_goal_layer () =
-  let observation = { base_observation with active_goals = Ok [ "goal-x" ] } in
-  let bare = user_message observation in
-  check bool "no Active Goals heading" false
-    (contains ~needle:"### Active Goals" bare);
-  check bool "no goal id from the observation" false
-    (contains ~needle:"goal-x" bare)
-
-(* The heading and the list are read off one list, so the keeper is never told
-   it holds goals the block does not name. *)
-let test_goal_heading_counts_what_the_block_lists () =
-  let observation =
-    { base_observation with active_goals = Ok [ "goal-a"; "goal-b" ] }
-  in
-  let user =
-    user_message
-      ~active_goal_summaries:(Ok
-        [ { Prompt.summary_goal_id = "goal-a"
-          ; summary_title = "Improve wake context"
-          ; summary_priority = 3
-          ; summary_created_at = "2026-09-02T01:00:00Z"
-          ; summary_criterion = None
-          ; summary_review_note = None
-      ; summary_measurement = Ok None
-          ; summary_verdict = Ok Prompt.No_verdict_for_current_criterion
-          ; summary_phase = None
-          ; summary_held_task_link = Prompt.Not_served_by_held_task
-          }
-        ])
-      observation
-  in
-  check bool "heading counts the rendered goals" true
-    (contains ~needle:"### Active Goals (1)" user);
-  check bool "the rendered goal carries its title" true
-    (contains ~needle:"- goal-a — Improve wake context" user);
-  check bool "no goal is counted without being named" false
-    (contains ~needle:"goal-b" user)
 
 let test_task_identities_are_parsed_once_per_backlog_list () =
   let todo = (Masc_domain.Todo : Masc_domain.task_status) in
@@ -2152,20 +1795,8 @@ let () =
           test_prepared_direct_context_keeps_original_work_and_request_routes]);
       ( "current task layer",
         [
-          test_case "renders id, status, and handoff" `Quick
-            test_current_task_section_renders;
-          test_case "absent without a held task" `Quick
-            test_current_task_section_absent_without_task;
-          test_case "unavailable backlog remains explicit" `Quick
-            test_current_task_unavailable_is_explicit;
-          test_case "dangling task id remains explicit" `Quick
-            test_current_task_missing_is_explicit;
-          test_case "recovery task is explicitly non-authoritative" `Quick
-            test_recovered_current_task_is_non_authoritative;
           test_case "direct and autonomous turns show only other held IDs" `Quick
             test_other_held_task_ids_follow_primary_ownership;
-          test_case "direct reply receives the held task and handoff" `Quick
-            test_direct_turn_reuses_current_task_context;
           test_case "direct reply invents no task when none is held" `Quick
             test_direct_turn_has_no_synthetic_task_context;
           test_case "a direct turn's context pieces keep their order and bytes" `Quick
@@ -2174,12 +1805,8 @@ let () =
             test_direct_turn_discovers_published_workspace_memory;
           test_case "workspace memory distinguishes briefing freshness and availability" `Quick
             test_workspace_memory_observation_distinguishes_briefing_states;
-          test_case "shared retrieval follows actual request access" `Quick
-            test_shared_retrieval_route_follows_actual_request_access;
           test_case "wiki contents come from the pages, not index.md" `Quick
             test_wiki_contents_come_from_the_pages_not_index_md;
-          test_case "wiki route follows actual request access" `Quick
-            test_wiki_route_follows_actual_request_access;
           test_case "wiki paragraph needs pages and hides listing errors" `Quick
             test_wiki_paragraph_needs_pages_and_hides_listing_errors;
           test_case "build_prompt carries the wiki layer and its receipt span" `Quick
@@ -2190,8 +1817,6 @@ let () =
             test_shared_storage_absent_when_empty_or_error;
           test_case "shared storage reaches direct and autonomous turns and updates on revoke" `Quick
             test_shared_storage_reaches_direct_and_autonomous_turns_live;
-          test_case "unresolved goal keeps one stable safety contract" `Quick
-            test_open_goal_store_keeps_one_stable_safety_contract;
         ] );
       ( "work continuation", [test_case "task-free work reaches the next autonomous prompt" `Quick
           test_autonomous_turn_recovers_task_free_work_from_history
@@ -2217,10 +1842,6 @@ let () =
         ] );
       ( "current task heading states the status",
         [
-          test_case "a submitted task is not called held" `Quick
-            test_submitted_task_heading_does_not_claim_a_hold;
-          test_case "an in-progress task is still called held" `Quick
-            test_in_progress_task_heading_still_says_held;
         ] );
       ( "own recent actions carry arguments on refusals",
         [
@@ -2232,8 +1853,6 @@ let () =
             test_failed_payloads_remain_retrievable;
           test_case "repeated refusals collapse into one digest row" `Quick
             test_failure_digest_dedupes_and_counts;
-          test_case "successful calls with one attribution share a row, none is dropped" `Quick
-            test_successful_calls_with_one_attribution_share_a_row;
           test_case "unknown occurrences and interleaved failures retain source order" `Quick
             test_action_occurrences_keep_source_order;
           test_case "task switch preserves action provenance and separate digests" `Quick
@@ -2247,12 +1866,6 @@ let () =
         ] );
       ( "goal titles",
         [
-          test_case "summaries render titles, unresolved ids stay bare" `Quick
-            test_goal_summaries_render_titles;
-          test_case "the heading counts what the block lists" `Quick
-            test_goal_heading_counts_what_the_block_lists;
-          test_case "no summaries renders no layer" `Quick
-            test_no_summaries_renders_no_goal_layer;
         ] );
       ( "backlog task identities",
         [

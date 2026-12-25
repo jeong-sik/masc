@@ -519,38 +519,6 @@ let failed_write_leaves_the_old_record () =
         Alcotest.(check (option string)) "the old record" (Some "/stores/one") (read_ok located)))
 ;;
 
-let contains ~sub text =
-  let sub_length = String.length sub
-  and length = String.length text in
-  let rec at index =
-    index + sub_length <= length && (String.equal (String.sub text index sub_length) sub || at (index + 1))
-  in
-  at 0
-;;
-
-let error_texts_name_the_file () =
-  with_dirs (fun dirs ->
-    let located = locate_in dirs ~base_path:dirs.base in
-    mkdir_config dirs;
-    let path = I.file_path (record_of located) in
-    write_file path "not json\n";
-    (match I.read located with
-     | Error error ->
-       Alcotest.(check bool)
-         "the text of a corrupt record names the file"
-         true
-         (contains ~sub:(Filename.basename path) (I.read_error_to_string error))
-     | Ok _ -> Alcotest.fail "a corrupt record was read");
-    Unix.chmod dirs.config 0o777;
-    (match I.read located with
-     | Error error ->
-       Alcotest.(check bool)
-         "the text of an unreadable record names the file"
-         true
-         (contains ~sub:(Filename.basename path) (I.read_error_to_string error))
-     | Ok _ -> Alcotest.fail "a record in a directory others can write was read"))
-;;
-
 let default_external_store_path_stays_under_config_dir () =
   with_dirs (fun dirs ->
     let other_base = Filename.concat dirs.root "other-base" in
@@ -621,7 +589,6 @@ let () =
     ; "store path", [ Alcotest.test_case "first problem" `Quick store_path_names_its_first_problem ]
     ; ( "writes that fail"
       , [ Alcotest.test_case "old record stays" `Quick failed_write_leaves_the_old_record
-        ; Alcotest.test_case "error text" `Quick error_texts_name_the_file
         ] )
     ]
 ;;

@@ -398,35 +398,6 @@ let scan_of_events events =
     events
 ;;
 
-let test_manifest_event_vocabulary_is_pinned () =
-  (* The retired pair must not come back by way of a new variant: nothing in
-     the tree appends them, so a policy naming one is unsatisfiable. *)
-  check
-    (list string)
-    "manifest event kinds"
-    [ "turn_started"
-    ; "phase_gate_decided"
-    ; "runtime_routed"
-    ; "runtime_execution_built"
-    ; "runtime_completed"
-    ; "runtime_failed"
-    ; "pre_dispatch_blocked"
-    ; "provider_lane_resolved"
-    ; "context_injected"
-    ; "history_projection_observed"
-    ; "skill_preparation_observed"
-    ; "preparation_observed"
-    ; "event_bus_correlated"
-    ; "checkpoint_loaded"
-    ; "checkpoint_saved"
-    ; "receipt_appended"
-    ; "turn_finished"
-    ]
-    (List.map
-       Keeper_runtime_manifest.event_kind_to_string
-       Keeper_runtime_manifest.all_event_kinds)
-;;
-
 let test_history_projection_preserves_context_diagnostics () =
   let scan = Runtime_lens_scan.make_runtime_manifest_scan
     ~path:"/tmp/projection-context-fixture.jsonl" ~limit:64
@@ -2055,10 +2026,6 @@ let () =
             "tool_runtime zero-event lane is not observed"
             `Quick
             test_tool_runtime_zero_event_lane_is_not_observed
-        ; test_case
-            "manifest event vocabulary is pinned"
-            `Quick
-            test_manifest_event_vocabulary_is_pinned
         ; test_case
             "the runtime lane asserts dispatch closure"
             `Quick

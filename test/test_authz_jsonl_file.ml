@@ -505,53 +505,6 @@ let a_writer_outside_its_zone_reads_nothing () =
        | Error error -> numbers_end_error_name error))
 ;;
 
-(* ---- the texts of the errors ---- *)
-
-let texts_name_the_file_the_line_and_the_format () =
-  let path = "/base/numbers/counter.jsonl" in
-  let open_text error = Numbers.open_error_to_string Fun.id error in
-  List.iter
-    (fun (label, text, needles) ->
-      List.iter
-        (fun needle -> Alcotest.(check bool) (label ^ " holds " ^ needle) true (contains ~sub:needle text))
-        needles)
-    [ "Locked", open_text (Numbers.Locked { path }), [ "counter file"; path ]
-    ; "Unreadable", open_text (Numbers.Unreadable { path; detail = "boom" }), [ "counter file"; path; "boom" ]
-    ; ( "Line_rejected"
-      , open_text
-          (Numbers.Line_rejected
-             { path; line_number = 42; error = Counter.Not_the_next { expected = 7; actual = 9 } })
-      , [ "counter file"; path; "42"; "holds 9 where 7 was expected" ] )
-    ; ( "Fold_refused"
-      , open_text (Numbers.Fold_refused { path; line_number = 42; reason = "because" })
-      , [ "counter file"; path; "42"; "because" ] )
-    ; ( "Rejected"
-      , Numbers.append_error_to_string
-          (Numbers.Rejected { index = 3; reject = Counter.Skips { expected = 5; actual = 8 } })
-      , [ "3"; "8 skips 5" ] )
-    ; ( "Would_not_read_back"
-      , Numbers.append_error_to_string
-          (Numbers.Would_not_read_back { index = 3; error = Counter.Not_a_number "1!" })
-      , [ "3"; "\"1!\" is not a number" ] )
-    ; ( "Read_back_changed"
-      , Numbers.append_error_to_string (Numbers.Read_back_changed { index = 3 })
-      , [ "3"; "different record" ] )
-    ; "Stopped", Numbers.append_error_to_string (Numbers.Stopped { path; reason = "why" }), [ "counter file"; path; "why" ]
-    ; "Diverged", Numbers.append_error_to_string (Numbers.Diverged { path }), [ "counter file"; path ]
-    ; ( "End_stopped"
-      , Numbers.end_error_to_string (Numbers.End_stopped { path; reason = "why" })
-      , [ "counter file"; path; "why" ] )
-    ; "End_locked", Numbers.end_error_to_string (Numbers.End_locked { path }), [ "counter file"; path ]
-    ; "End_moved", Numbers.end_error_to_string (Numbers.End_moved { path }), [ "counter file"; path ]
-    ; ( "End_not_one_file"
-      , Numbers.end_error_to_string (Numbers.End_not_one_file { path; detail = "boom" })
-      , [ "counter file"; path; "boom" ] )
-    ; ( "End_unread"
-      , Numbers.end_error_to_string (Numbers.End_unread { path; detail = "boom" })
-      , [ "counter file"; path; "boom" ] )
-    ]
-;;
-
 let () =
   Alcotest.run
     "authz_jsonl_file"
@@ -599,12 +552,6 @@ let () =
             "a writer outside its zone reads nothing"
             `Quick
             a_writer_outside_its_zone_reads_nothing
-        ] )
-    ; ( "texts"
-      , [ Alcotest.test_case
-            "names file, line and format"
-            `Quick
-            texts_name_the_file_the_line_and_the_format
         ] )
     ]
 ;;

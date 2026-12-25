@@ -12,8 +12,7 @@
     masc_keeper_status from [Keeper_status_options_defaults],
     masc_keeper_sandbox_stop from [Keeper_sandbox_control_contract], and the
     network-mode enum from [Keeper_types_profile_sandbox] -- and a test pins
-    each file against its owner. [test_keeper_schema_toml_parity] pins the
-    order the list is published in. *)
+    each file against its owner. *)
 
 let schema_of_name = Tool_definition_embedded.schema
 

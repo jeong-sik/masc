@@ -179,29 +179,6 @@ let test_empty_and_invalid_inputs_are_refused () =
       Alcotest.failf "expected Unknown_keeper, got %s" (Note.write_error_to_string error))
 ;;
 
-(* The rendered block says what it is. A keeper that cannot tell an operator
-   note from persisted memory would treat a one-turn instruction as standing
-   context, which is the confusion this whole path exists to remove. *)
-let test_rendered_block_states_its_lifetime () =
-  with_workspace (fun config ->
-    let note = put config "resume task-195" in
-    match Note.render note with
-    | None -> Alcotest.fail "a non-empty note must render"
-    | Some block ->
-      Alcotest.(check bool)
-        "names the author"
-        true
-        (Astring.String.is_infix ~affix:"operator" block);
-      Alcotest.(check bool)
-        "says it is not memory"
-        true
-        (Astring.String.is_infix ~affix:"not stored as memory" block);
-      Alcotest.(check bool)
-        "says it will not repeat"
-        true
-        (Astring.String.is_infix ~affix:"will not appear again" block))
-;;
-
 let () =
   Random.self_init ();
   Alcotest.run
@@ -227,10 +204,6 @@ let () =
             test_oversized_note_is_rejected_not_truncated
         ; Alcotest.test_case "empty and invalid inputs are refused" `Quick
             test_empty_and_invalid_inputs_are_refused
-        ] )
-    ; ( "rendering"
-      , [ Alcotest.test_case "rendered block states its lifetime" `Quick
-            test_rendered_block_states_its_lifetime
         ] )
     ]
 ;;

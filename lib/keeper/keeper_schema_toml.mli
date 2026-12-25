@@ -6,8 +6,7 @@
     partial keeper surface, so a reader of these values never has to ask
     whether a schema loaded.
 
-    [Keeper_schema.schemas] is the only consumer.
-    [test_keeper_schema_toml_parity] pins the order it publishes them in. *)
+    [Keeper_schema.schemas] is the only consumer. *)
 
 val sandbox_start : Masc_domain.tool_schema
 val sandbox_stop : Masc_domain.tool_schema

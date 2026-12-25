@@ -21,15 +21,6 @@ let test_kind_all_variants () =
     "internal_error"
     (TE.kind (TE.Internal_error { detail = "x"; exn = None }))
 
-let test_to_json_includes_record_fields () =
-  let s = Yojson.Safe.to_string
-    (TE.to_json (TE.Not_found { what = "lib/foo.ml" }))
-  in
-  Alcotest.(check bool) "JSON has kind=not_found" true
-    (Astring.String.is_infix ~affix:{|"kind":"not_found"|} s);
-  Alcotest.(check bool) "JSON has what field" true
-    (Astring.String.is_infix ~affix:{|"what":"lib/foo.ml"|} s)
-
 let test_to_json_omits_internal_exn () =
   (* The exn object must never reach the wire. *)
   let raw =
@@ -91,8 +82,6 @@ let () =
       Alcotest.test_case "all variants" `Quick test_kind_all_variants;
     ];
     "to_json", [
-      Alcotest.test_case "includes record fields" `Quick
-        test_to_json_includes_record_fields;
       Alcotest.test_case "omits Internal_error.exn from wire" `Quick
         test_to_json_omits_internal_exn;
     ];

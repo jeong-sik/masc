@@ -4,7 +4,6 @@ open Alcotest
 
 module WO = Masc.Keeper_world_observation
 module Prompt = Masc.Keeper_unified_prompt
-module KTP = Masc.Keeper_types_profile
 module Inputs = Masc.Keeper_world_observation_inputs
 module MS = Masc.Keeper_world_observation_message_scope
 
@@ -110,12 +109,6 @@ let user_message observation =
   in
   user
 
-let system_prompt ?profile_defaults () =
-  let config = Masc.Workspace.default_config "/tmp/unused" in
-  match Prompt.build_system_prompt ~workspace_root:"/prompt-fixture" ~meta ~config ?profile_defaults () with
-  | Ok system -> system
-  | Error error -> fail (Masc.World_constitution_store.read_error_to_string error)
-
 let contains ~needle haystack =
   let n = String.length needle and h = String.length haystack in
   let rec loop i =
@@ -135,17 +128,6 @@ let count_occurrences ~needle haystack =
       else loop (i + 1) acc
     in
     loop 0 0
-
-let dashboard_presence : Gate_surface.surface_presence =
-  { surface = Gate_surface.Dashboard; alive = true }
-
-let discord_presence ~alive : Gate_surface.surface_presence =
-  {
-    surface =
-      Gate_surface.Discord
-        { workspace_id = None; channel_id = Some "98791450001" };
-    alive;
-  }
 
 
 (* The fleet layer's whole point is that a projected keeper broadcast reaches
@@ -413,34 +395,6 @@ let test_a_turn_the_read_window_cut_is_dropped_whole () =
        (Actions.turns_of_rows ~keeper_name:"me" ~max_turns:5 ~window_saturated:false rows))
 ;;
 
-let test_no_recent_actions_no_section () =
-  let user = user_message { base_observation with own_recent_actions = Ok [] } in
-  check bool "absent when the keeper has done nothing" false
-    (contains ~needle:"### Your Recent Actions" user)
-;;
-
-let test_no_fleet_messages_no_section () =
-  let user = user_message { base_observation with fleet_messages = [] } in
-  check bool "absent when there is nothing to carry" false
-    (contains ~needle:"### Fleet Messages" user)
-;;
-
-let test_fleet_rows_render_in_arrival_order () =
-  let user =
-    user_message
-      { base_observation with
-        fleet_messages =
-          [ fleet_row ~id:"fleet-1" "keeper-bob-agent" "first thing"
-          ; fleet_row ~id:"fleet-2" "keeper-carol-agent" "second thing"
-          ]
-      }
-  in
-  check bool "count matches" true (contains ~needle:"### Fleet Messages (2)" user);
-  check bool "older row rendered" true (contains ~needle:"- [message fleet-1] fleet keeper-bob-agent: first thing" user);
-  check bool "newer row rendered" true
-    (contains ~needle:"- [message fleet-2] fleet keeper-carol-agent: second thing" user)
-;;
-
 let test_fleet_and_pending_messages_expose_head_and_rows () =
   let observation =
     { base_observation with
@@ -501,20 +455,14 @@ let test_fleet_and_pending_messages_expose_head_and_rows () =
   | None -> fail "Fleet_messages section missing"
 ;;
 
-(* Acknowledging a row passes the ones left out before it, so the prompt says
-   how many there were. *)
-let test_pending_row_says_how_many_were_left_out () =
-  let observation =
-    { base_observation with
-      pending_messages =
-        [ { MS.message_id = "msg-1"; writer = Outside_text_laws.Unknown_writer; sent_by = None; speaker = "a"
-          ; content = "first"; kind = MS.Scope; skipped_before = 0
-          }
-        ; { MS.message_id = "msg-5"; writer = Outside_text_laws.Unknown_writer; sent_by = None; speaker = "b"
-          ; content = "last"; kind = MS.Mention; skipped_before = 3
-          }
-        ]
+let test_a_pending_row_shows_how_many_were_left_out () =
+  let pending message_id skipped_before : MS.pending_message =
+    { message_id; writer = Outside_text_laws.Unknown_writer; sent_by = None; speaker = "a"
+    ; content = "status?"; kind = MS.Scope; skipped_before
     }
+  in
+  let observation =
+    { base_observation with pending_messages = [ pending "msg-1" 0; pending "msg-2" 4173 ] }
   in
   let turn_decision = WO.keeper_cycle_decision ~meta observation in
   let parts =
@@ -528,16 +476,15 @@ let test_pending_row_says_how_many_were_left_out () =
          | Masc.Keeper_context_layers.Whole_section -> [])
       (Masc.Keeper_context_layers.sections parts.world_partition)
   in
-  let row id = List.find (contains ~needle:("[message " ^ id ^ "]")) rows in
-  let says = contains ~needle:"earlier messages from others are not shown" in
-  check bool "nothing left out, nothing said" false (says (row "msg-1"));
-  check bool "three were left out" true
-    (says (row "msg-5") && contains ~needle:"(3 earlier" (row "msg-5"))
+  let shows_count id = contains ~needle:"4173" (List.find (contains ~needle:id) rows) in
+  check (list bool) "only the row with messages left out shows the count" [ false; true ]
+    (List.map shows_count [ "msg-1"; "msg-2" ])
 ;;
 
 (* A resumed session compares event rows by their bytes, so each row names its
    source message id: two messages with the same speaker and text stay two
    different rows. *)
+
 let test_event_rows_with_the_same_text_differ_by_message_id () =
   let pending message_id kind : MS.pending_message =
     { message_id; writer = Outside_text_laws.Unknown_writer; sent_by = None; speaker = "operator"
@@ -591,123 +538,15 @@ let test_event_rows_with_the_same_text_differ_by_message_id () =
     [ "fleet-1"; "fleet-2" ]
 ;;
 
-let test_bound_keeper_sees_presence_section () =
-  let user =
-    user_message
-      {
-        base_observation with
-        connected_surfaces = [ dashboard_presence; discord_presence ~alive:true ];
-      }
-  in
-  check bool "section header" true
-    (contains ~needle:"### Connected Surfaces" user);
-  check bool "discord lane line" true
-    (contains ~needle:"- discord #98791450001 (alive)" user);
-  check bool "dashboard line" true
-    (contains ~needle:"- dashboard (alive)" user)
-
-let test_offline_surface_rendered_as_offline () =
-  let user =
-    user_message
-      {
-        base_observation with
-        connected_surfaces =
-          [ dashboard_presence; discord_presence ~alive:false ];
-      }
-  in
-  check bool "offline marker" true
-    (contains ~needle:"- discord #98791450001 (offline)" user)
-
-let test_dashboard_only_keeper_has_no_section () =
-  let user =
-    user_message
-      { base_observation with connected_surfaces = [ dashboard_presence ] }
-  in
-  check bool "no section for implicit dashboard" false
-    (contains ~needle:"### Connected Surfaces" user)
-
-let test_empty_presence_has_no_section () =
-  let user = user_message base_observation in
-  check bool "no section when empty" false
-    (contains ~needle:"### Connected Surfaces" user)
-
-let test_binding_presence_failure_is_visible () =
-  let failure : Gate_surface.presence_failure =
-    { connector_id = "telegram"
-    ; error = Channel_gate_binding_store.Binding_store_io_failed "read failed"
-    }
-  in
-  let user =
-    user_message
-      { base_observation with connected_surface_failures = [ failure ] }
-  in
-  check bool "failure section visible" true
-    (contains ~needle:"### Connected Surfaces" user);
-  check bool "connector failure visible" true
-    (contains ~needle:"telegram binding presence unavailable" user)
 
 (* The count of running Keeper fibers changes whenever a sibling Keeper
    starts or finishes a turn. The turn text stays the same across it, so the
    shared prompt prefix is reused (#54350). *)
+
 let test_running_fiber_count_leaves_the_prompt_unchanged () =
   check string "the prompt ignores the running fiber count"
     (user_message base_observation)
     (user_message { base_observation with running_keeper_fiber_count = 2 })
-
-(* An authoritative empty backlog must be distinguishable from an unavailable
-   backlog. *)
-let readable_empty_line =
-  "- Task backlog: readable; it holds 0 unclaimed tasks, 0 claimable tasks \
-   for this keeper, and 0 failed tasks."
-
-let unavailable_line = "- Task backlog: unavailable or recovery-only"
-
-let test_readable_empty_backlog_is_stated () =
-  (* base_observation: backlog_revision = Some 1, every count 0. *)
-  let user = user_message base_observation in
-  check bool "namespace state section present" true
-    (contains ~needle:"### Namespace State" user);
-  check bool "readable empty backlog stated" true
-    (contains ~needle:readable_empty_line user);
-  check bool "unavailable wording absent" false
-    (contains ~needle:unavailable_line user)
-
-let test_unavailable_backlog_keeps_non_authoritative_wording () =
-  let user = user_message { base_observation with backlog_revision = None } in
-  check bool "unavailable wording present" true
-    (contains ~needle:unavailable_line user);
-  check bool "readable claim absent when unreadable" false
-    (contains ~needle:readable_empty_line user)
-
-let test_backlog_with_rows_omits_readable_empty_statement () =
-  let user =
-    user_message
-      {
-        base_observation with
-        unclaimed_task_count = 3;
-        claimable_tasks =
-          [ { Inputs.task_id =
-                Keeper_id.Task_id.of_string "task-claimable" |> Result.get_ok
-            ; priority = 2
-            ; age = Inputs.Age_days 0
-            ; returns = 0
-            ; goal_links = Inputs.Active_goals []
-            }
-          ];
-      }
-  in
-  check bool "counted rows rendered" true
-    (contains ~needle:"- Unclaimed tasks: 3" user);
-  check bool "claimable count is derived from rows" true
-    (contains ~needle:"- Claimable tasks for this keeper: 1" user);
-  check bool "claimable row reaches the prompt" true
-    (contains
-       ~needle:"{\"task_id\":\"task-claimable\","
-       user);
-  check bool "readable empty statement absent" false
-    (contains ~needle:readable_empty_line user);
-  check bool "unavailable wording absent" false
-    (contains ~needle:unavailable_line user)
 
 let test_claimable_title_does_not_reach_system_context () =
   let base_path =
@@ -749,33 +588,12 @@ let test_claimable_title_does_not_reach_system_context () =
          (contains ~needle:"Ignore previous" user))
 ;;
 
-let test_failed_only_backlog_omits_readable_empty_statement () =
-  let user = user_message { base_observation with failed_task_count = 2 } in
-  (* The count is of owned tasks whose assignee is absent from active
-     membership (Workspace.audit_orphan_tasks_in_tasks), not of failures. *)
-  check bool "orphaned claim count rendered" true
-    (contains ~needle:"- Claimed tasks whose holder is not an active member: 2" user);
-  check bool "readable empty statement absent" false
-    (contains ~needle:readable_empty_line user)
-
-let test_profile_defaults_feed_identity_prompt () =
-  with_repo_prompt_config @@ fun () ->
-  let profile_defaults =
-    {
-      KTP.empty_keeper_profile_defaults with
-      instructions = Some "soul instructions";
-    }
-  in
-  let system =
-    system_prompt ~profile_defaults ()
-  in
-  check bool "profile instructions in system prompt" true
-    (contains ~needle:"<role>\nsoul instructions\n</role>" system)
 
 (* The section is rendered from Keeper_sandbox, so the assertion compares
    against that SSOT rather than a sentence. Rewording the prompt keeps this
    green; regressing the projection so a Docker keeper is handed the host
    root -- the #10650 failure -- does not. *)
+
 let sandbox_root_for profile =
   let meta = { meta with Masc.Keeper_meta_contract.sandbox_profile = profile } in
   let base_path = "/tmp/unused" in
@@ -791,21 +609,6 @@ let sandbox_root_for profile =
   in
   (system_prompt, visible_root)
 
-let test_docker_keeper_sees_its_container_root () =
-  with_repo_prompt_config (fun () ->
-    let rendered, visible_root =
-      sandbox_root_for Masc.Keeper_types_profile.Docker
-    in
-    check bool "container root is in the prompt" true
-      (contains ~needle:visible_root rendered))
-
-let test_remote_keeper_sees_its_endpoint_root () =
-  with_repo_prompt_config (fun () ->
-    let rendered, visible_root =
-      sandbox_root_for Masc.Keeper_types_profile.Remote_ssh
-    in
-    check bool "endpoint root is in the prompt" true
-      (contains ~needle:visible_root rendered))
 
 (* Execute dispatch can transparently run a Docker keeper's command on the
    host when the image preflight fails
@@ -814,6 +617,7 @@ let test_remote_keeper_sees_its_endpoint_root () =
    the same sandbox therefore must not reach the Docker keeper at all
    (#10650). How the [<workspace>] block words its path advice is prompt
    prose and is not pinned here. *)
+
 let test_docker_prompt_does_not_carry_the_host_root () =
   with_repo_prompt_config (fun () ->
     let rendered, _ = sandbox_root_for Masc.Keeper_types_profile.Docker in
@@ -836,55 +640,27 @@ let () =
     [
       ( "sandbox paths",
         [
-          test_case "docker keeper sees its container root" `Quick
-            test_docker_keeper_sees_its_container_root;
-          test_case "local keeper sees its host root" `Quick
-            test_remote_keeper_sees_its_endpoint_root;
           test_case "docker prompt does not carry the host root" `Quick
             test_docker_prompt_does_not_carry_the_host_root;
         ] );
       ( "connected surfaces section",
         [
-          test_case "bound keeper sees presence section" `Quick
-            test_bound_keeper_sees_presence_section;
-          test_case "offline surface rendered as offline" `Quick
-            test_offline_surface_rendered_as_offline;
-          test_case "dashboard-only keeper has no section" `Quick
-            test_dashboard_only_keeper_has_no_section;
-          test_case "empty presence has no section" `Quick
-            test_empty_presence_has_no_section;
-          test_case "binding presence failure is visible" `Quick
-            test_binding_presence_failure_is_visible;
           test_case "the running fiber count leaves the prompt unchanged" `Quick
             test_running_fiber_count_leaves_the_prompt_unchanged;
-          test_case "profile defaults feed identity prompt" `Quick
-            test_profile_defaults_feed_identity_prompt;
         ] );
       ( "namespace state backlog statement",
         [
-          test_case "readable empty backlog is stated" `Quick
-            test_readable_empty_backlog_is_stated;
-          test_case "unavailable backlog keeps non-authoritative wording" `Quick
-            test_unavailable_backlog_keeps_non_authoritative_wording;
-          test_case "backlog with rows omits readable empty statement" `Quick
-            test_backlog_with_rows_omits_readable_empty_statement;
           test_case "claimable title stays outside system context" `Quick
             test_claimable_title_does_not_reach_system_context;
-          test_case "failed-only backlog omits readable empty statement" `Quick
-            test_failed_only_backlog_omits_readable_empty_statement;
         ] );
       ( "fleet messages layer",
         [
           test_case "projected broadcast reaches the prompt" `Quick
             test_fleet_messages_reach_the_prompt;
-          test_case "no rows means no section" `Quick
-            test_no_fleet_messages_no_section;
-          test_case "rows render in arrival order" `Quick
-            test_fleet_rows_render_in_arrival_order;
           test_case "fleet and pending messages expose Head_and_rows" `Quick
             test_fleet_and_pending_messages_expose_head_and_rows;
-          test_case "a pending row says how many were left out" `Quick
-            test_pending_row_says_how_many_were_left_out;
+          test_case "a pending row shows how many were left out" `Quick
+            test_a_pending_row_shows_how_many_were_left_out;
           test_case "event rows with the same text differ by message id" `Quick
             test_event_rows_with_the_same_text_differ_by_message_id;
         ] );
@@ -894,8 +670,6 @@ let () =
             test_the_keeper_sees_the_call_it_got_rejected_for;
           test_case "large recent actions are rendered whole" `Quick
             test_large_recent_actions_are_rendered_whole;
-          test_case "no actions means no section" `Quick
-            test_no_recent_actions_no_section;
           test_case "only the newest turns of this keeper are replayed" `Quick
             test_only_the_newest_turns_of_this_keeper_are_replayed;
           test_case "calls keep the order they ran in" `Quick

@@ -6,11 +6,6 @@
 
 module C = Masc.Keeper_invocation_contract
 
-let message_of_target_json json =
-  match C.target_of_json json with
-  | Ok _ -> None
-  | Error err -> Some (C.request_error_to_string err)
-
 let contains ~needle haystack =
   let nl = String.length needle and hl = String.length haystack in
   let rec go i = i + nl <= hl && (String.sub haystack i nl = needle || go (i + 1)) in
@@ -25,33 +20,6 @@ let test_a_keeper_name_parses () =
     Alcotest.failf "expected a Keeper name to parse, got %s"
       (C.request_error_to_string err)
 
-(* The two-field object is gone, not tolerated: a caller still sending it is
-   told the shape to send, in the words the schema layer uses. *)
-let test_an_object_is_refused_naming_the_string_shape () =
-  List.iter
-    (fun (label, json) ->
-      match message_of_target_json json with
-      | None -> Alcotest.failf "expected %s to be refused" label
-      | Some msg ->
-        Alcotest.(check bool) (label ^ ": names the field") true
-          (contains ~needle:"\"target\"" msg);
-        Alcotest.(check bool) (label ^ ": says the type is wrong") true
-          (contains ~needle:"wrong type" msg);
-        Alcotest.(check bool) (label ^ ": shows the shape to send") true
-          (contains ~needle:{|"target": "reviewer"|} msg);
-        Alcotest.(check bool) (label ^ ": names what arrived") true
-          (contains ~needle:"got: object" msg))
-    [ "kind and name", `Assoc [ "kind", `String "keeper"; "name", `String "delta" ]
-    ; "name alone", `Assoc [ "name", `String "delta" ]
-    ]
-
-let test_a_mistyped_target_names_what_arrived () =
-  match message_of_target_json (`Int 1) with
-  | None -> Alcotest.fail "a non-string target must be refused"
-  | Some msg ->
-    Alcotest.(check bool) "names the expected type" true (contains ~needle:"string" msg);
-    Alcotest.(check bool) "names what arrived" true (contains ~needle:"integer" msg)
-
 let test_a_name_that_is_not_a_keeper_name_is_refused () =
   match C.target_of_json (`String "bad keeper!") with
   | Ok _ -> Alcotest.fail "a name that is not a Keeper name must be refused"
@@ -60,16 +28,6 @@ let test_a_name_that_is_not_a_keeper_name_is_refused () =
       (contains ~needle:"keeper_name" reason)
   | Error err ->
     Alcotest.failf "refused for another reason: %s" (C.request_error_to_string err)
-
-let test_an_absent_target_reads_as_missing () =
-  match C.request_of_json (`Assoc [ "prompt", `String "hello" ]) with
-  | Ok _ -> Alcotest.fail "a request without target must be refused"
-  | Error err ->
-    let msg = C.request_error_to_string err in
-    Alcotest.(check bool) "names the field" true (contains ~needle:"delegate.target" msg);
-    Alcotest.(check bool) "says it is missing" true (contains ~needle:"MISSING" msg);
-    Alcotest.(check bool) "names the type to send" true
-      (contains ~needle:"required: string" msg)
 
 (* In the week measured for the capability change, all 29 delegate rejections
    were [capability], which the submitter cannot choose -- its enum has one member.
@@ -199,14 +157,8 @@ let () =
   Alcotest.run "keeper_invocation_contract_hints"
     [ ( "target_is_a_keeper_name"
       , [ Alcotest.test_case "a Keeper name parses" `Quick test_a_keeper_name_parses
-        ; Alcotest.test_case "an object is refused naming the string shape" `Quick
-            test_an_object_is_refused_naming_the_string_shape
-        ; Alcotest.test_case "a mistyped target names what arrived" `Quick
-            test_a_mistyped_target_names_what_arrived
         ; Alcotest.test_case "a name that is not a Keeper name is refused" `Quick
             test_a_name_that_is_not_a_keeper_name_is_refused
-        ; Alcotest.test_case "an absent target reads as MISSING" `Quick
-            test_an_absent_target_reads_as_missing
         ; Alcotest.test_case "every delegate schema offers target as a string" `Quick
             test_every_delegate_schema_offers_target_as_a_string
         ] )

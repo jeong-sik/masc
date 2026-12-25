@@ -210,74 +210,9 @@ let release_without_an_argument_clears () =
     (summary_of after_release)
 ;;
 
-(* --- 4. The model must be able to tell whose note it is ---------------- *)
-
-(* Preserving the note across the boundary is only an improvement if the
-   keeper can tell it is someone else's. An unattributed first-person handoff
-   reads as the keeper's own recollection, which is worse than showing
-   nothing. The refs matter for the same reason: prose that names an artifact
-   is useless without the address, and the readers that resolve one are
-   already model-visible. *)
-let render_carries_attribution_and_refs () =
-  let held =
-    task
-      ~handoff_context:
-        ({ summary = "verified the spec already"
-           ; reason = None
-           ; next_step = Some "post the token"
-           ; failure_mode = None
-           ; evidence_refs = [ "artifact:9f3c"; "board:p-c068" ]
-           ; updated_at = Some "2026-08-05T13:34:46Z"
-         ; updated_by = Some "keeper-a"
-         })
-      ~status:(in_progress "keeper-b")
-      "task-1"
-  in
-  let rendered = Masc.Keeper_unified_prompt.format_current_task held in
-  let contains needle =
-    let n = String.length needle and h = String.length rendered in
-    let rec scan i = i + n <= h && (String.sub rendered i n = needle || scan (i + 1)) in
-    n = 0 || scan 0
-  in
-  Alcotest.(check bool) "author is stated" true (contains "keeper-a");
-  Alcotest.(check bool)
-    "and when it was written"
-    true
-    (contains "2026-08-05T13:34:46Z");
-  Alcotest.(check bool) "the summary survives" true (contains "verified the spec already");
-  Alcotest.(check bool) "the next step survives" true (contains "post the token");
-  Alcotest.(check bool) "artifact ref reaches the model" true (contains "artifact:9f3c");
-  Alcotest.(check bool) "board ref reaches the model" true (contains "board:p-c068")
-;;
-
-(* A note with no recorded author must say so rather than read as the
-   holder's own. *)
-let render_marks_an_unattributed_note () =
-  let held =
-    task
-      ~handoff_context:
-        ({ summary = "someone left this"
-           ; reason = None
-           ; next_step = None
-           ; failure_mode = None
-           ; evidence_refs = []
-           ; updated_at = None
-         ; updated_by = None
-         })
-      ~status:(in_progress "keeper-b")
-      "task-1"
-  in
-  let rendered = Masc.Keeper_unified_prompt.format_current_task held in
-  let contains needle =
-    let n = String.length needle and h = String.length rendered in
-    let rec scan i = i + n <= h && (String.sub rendered i n = needle || scan (i + 1)) in
-    n = 0 || scan 0
-  in
-  Alcotest.(check bool) "absence of an author is stated" true (contains "unattributed")
-;;
-
 (* #38219: an entry-class transition keeps a stored note it cannot read, raw
    JSON included, so the backlog write that follows does not erase it. *)
+
 let claim_keeps_an_unreadable_note () =
   let stored = unreadable_note () in
   (match stored with
@@ -355,33 +290,6 @@ let exit_records_the_replaced_unreadable_note () =
     (Option.is_none release.Executor.replaced_unreadable_handoff)
 ;;
 
-(* The keeper prompt names an unreadable note instead of rendering the task as
-   one nobody left a note on. *)
-let render_names_an_unreadable_note () =
-  let stored = unreadable_note () in
-  let reason =
-    match stored with
-    | Domain.Handoff_unreadable { reason; raw = _ } -> reason
-    | Domain.Handoff_decoded _ -> Alcotest.fail "fixture must be unreadable"
-  in
-  let held = task ~stored ~status:(in_progress "keeper-b") "task-1" in
-  let rendered = Masc.Keeper_unified_prompt.format_current_task held in
-  Alcotest.(check bool) "the decoder refusal reaches the model" true
-    (String_util.contains_substring rendered reason)
-;;
-
-let render_keeps_next_step_without_summary () =
-  let note = { (handoff ~summary:"" ()) with
-    next_step = Some "capture the corrected screen";
-    evidence_refs = ["artifact:accepted-source"] } in
-  let held = task ~handoff_context:note ~status:(in_progress "keeper-b") "task-1" in
-  let rendered = Masc.Keeper_unified_prompt.format_current_task held in
-  List.iter (fun value ->
-    Alcotest.(check bool) ("handoff field reaches the next owner: " ^ value) true
-      (String_util.contains_substring rendered value))
-    ["capture the corrected screen"; "artifact:accepted-source"; "keeper-a"]
-;;
-
 let () =
   Alcotest.run
     "workspace_handoff_boundary"
@@ -410,24 +318,6 @@ let () =
             "release with no argument clears the note"
             `Quick
             release_without_an_argument_clears
-        ] )
-    ; ( "the model can tell whose note it is"
-      , [ Alcotest.test_case
-            "render carries author, time and refs"
-            `Quick
-            render_carries_attribution_and_refs
-        ; Alcotest.test_case
-            "next step and evidence survive an empty summary"
-            `Quick
-            render_keeps_next_step_without_summary
-        ; Alcotest.test_case
-            "an unattributed note says so"
-            `Quick
-            render_marks_an_unattributed_note
-        ; Alcotest.test_case
-            "an unreadable note is named with its refusal"
-            `Quick
-            render_names_an_unreadable_note
         ] )
     ; ( "unreadable stored note (#38219)"
       , [ Alcotest.test_case

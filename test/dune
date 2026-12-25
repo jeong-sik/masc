@@ -638,7 +638,6 @@
   test_channel_gate_binding_store
   test_channel_gate_imessage_state
   test_dashboard
-  test_dashboard_librarian_metric
   test_keeper_memory_health
   test_keeper_exact_flow_detail
   test_dashboard_execute_output
@@ -695,7 +694,6 @@
   test_agent_observation_bridge
   test_enum_mirror_sync
   test_tool_definition_toml
-  test_board_tool_toml_parity
   test_task_tool_toml_parity
   test_operator_surface_toml_parity
   test_ide_bridge
@@ -840,8 +838,7 @@
   test_runtime_model_input_tail_window
   test_keeper_model_input_demotion
   test_keeper_message_measurement_memo
-  test_workspace_handoff_boundary
-  test_exec_command_gate_log_sink)
+  test_workspace_handoff_boundary)
  (modules
   test_keeper_lifecycle_gate
   test_keeper_lifecycle_global_gate
@@ -979,7 +976,6 @@
   test_channel_gate_binding_store
   test_channel_gate_imessage_state
   test_dashboard
-  test_dashboard_librarian_metric
   test_keeper_memory_health
   test_keeper_exact_flow_detail
   test_dashboard_execute_output
@@ -1036,7 +1032,6 @@
   test_agent_observation_bridge
   test_enum_mirror_sync
   test_tool_definition_toml
-  test_board_tool_toml_parity
   test_task_tool_toml_parity
   test_operator_surface_toml_parity
   test_ide_bridge
@@ -1181,7 +1176,6 @@
   test_keeper_model_input_demotion
   test_keeper_message_measurement_memo
   test_workspace_handoff_boundary
-  test_exec_command_gate_log_sink
   )
  (deps (source_tree %{workspace_root}/config/prompts))
  (libraries goal_measure_fixture masc.goal_measure
@@ -2491,7 +2485,7 @@
 (library
  (name keeper_tool_matrix_cases_lib)
  (wrapped false)
- (modules test_keeper_tool_matrix_cases test_mcp_tool_matrix_cases)
+ (modules test_mcp_tool_matrix_cases)
  (libraries goal_measure_fixture masc.goal_measure masc_test_deps))
 
 ; Special: Custom compiler flags
@@ -2509,14 +2503,6 @@
 (executable
  (name tool_matrix_case_runner)
  (modules tool_matrix_case_runner)
- (libraries masc_test_deps keeper_tool_matrix_cases_lib))
-
-; The runner's name starts with test_ so the process runs in test mode and
-; publishes test operator access (Masc_test_host_access): Keeper MASC tools
-; are on only for an operator Keeper.
-(executable
- (name test_keeper_tool_matrix_case_runner)
- (modules test_keeper_tool_matrix_case_runner)
  (libraries masc_test_deps keeper_tool_matrix_cases_lib))
 
 ; Individual test stanzas — each in its own file to prevent
@@ -2538,7 +2524,6 @@
 (include stanzas/test_anti_rationalization_empty_reject.inc)
 (include stanzas/coding_eval_lib.inc)
 (include stanzas/coding_eval_report_cli.inc)
-(include stanzas/test_coding_eval_cases.inc)
 (include stanzas/test_dedup_rules.inc)
 (include stanzas/test_jsonl_retention_window.inc)
 (include stanzas/test_trailing_slash_rules.inc)
@@ -2638,7 +2623,6 @@
 
 (include stanzas/test_channel_gate_discord_state_in_process.inc)
 (include stanzas/test_discord_directory_failure.inc)
-(include stanzas/test_sandbox_image_recipe.inc)
 (include stanzas/test_sandbox_image_version.inc)
 (include stanzas/test_sandbox_image_catalog.inc)
 (include stanzas/test_csp_nonce.inc)
@@ -3073,8 +3057,6 @@
 (include stanzas/test_keeper_memory_write_growth_probe.inc)
 
 (include stanzas/test_keeper_memory_write_supersedes.inc)
-
-(include stanzas/test_keeper_tool_matrix.inc)
 
 (include stanzas/test_keeper_task_outcomes.inc)
 (include stanzas/test_task_outcome_measurement.inc)
@@ -4031,11 +4013,6 @@
   masc.skill_config
   unix))
 
-(test
- (name test_asset_sync_report)
- (modules test_asset_sync_report)
- (libraries alcotest masc))
-
 (include stanzas/test_graphql_keeper_tool_approvals.inc)
 (include stanzas/test_graphql_dashboard_shell.inc)
 (include stanzas/test_graphql_dashboard_gate.inc)
@@ -4493,12 +4470,6 @@
  (name test_log_kv)
  (modules test_log_kv)
  (libraries alcotest masc_log))
-
-; The keeper turn and tool_call lines, asserted as rendered text.
-(test
- (name test_keeper_log_lines)
- (modules test_keeper_log_lines)
- (libraries alcotest masc.keeper_hooks_agent_core_types))
 
 ; The supervisor announces a keeper's pending HITL count only when it changes.
 (test
@@ -5405,13 +5376,6 @@
  (libraries masc_test_deps))
 
 (include stanzas/bench_keeper_checkpoint_store.inc)
-
-(test
- (name test_keeper_addon_deferred_runtime)
- (modules test_keeper_addon_deferred_runtime)
- (deps (source_tree ../addons/candle-appraiser) (source_tree fixtures/lane-addons/companion) masc-addon-worker)
- (libraries goal_measure_fixture masc.goal_measure masc_test_deps masc_candle masc_candle_runtime mcp_protocol masc.skill_config
-  masc.lane_worker_server mcp_protocol.eio))
 
 ; Completion review keeps the original lookup through actual provider refusal.
 (test

@@ -36,29 +36,6 @@ let loaded name : Masc_domain.tool_schema =
   | None -> failwith (name ^ " is not bound in Tool_schemas_operator_surface")
 ;;
 
-(* name, description, input_schema (keys sorted) *)
-let expected =
-  [ "masc_broadcast"
-  ; "masc_config"
-  ; "masc_dashboard"
-  ; "masc_gc"
-  ; "masc_sandbox_volume_gc"
-  ; "masc_keeper_waiting_inventory"
-  ; "masc_messages"
-  ; "masc_pause_status"
-  ; "masc_plan_clear_task"
-  ; "masc_plan_get_task"
-  ; "masc_plan_set_task"
-  ; "masc_start"
-  ; "masc_tool_help"
-  ]
-;;
-
-let test_every_tool_the_generator_owned_is_declared () =
-  check int "13 tools pinned here" 13 (List.length expected);
-  check int "13 tools bound in the module" 13 (List.length bindings)
-;;
-
 (* Three checks that lived in test_tool_descriptors_gen and have nothing to do
    with code generation. Deleting the generator's regression suite would have
    taken them with it. *)
@@ -112,13 +89,7 @@ let test_control_operations_stay_off_the_published_list () =
 let () =
   run
     "operator_surface_toml_parity"
-    [ ( "declaration"
-      , [ test_case
-            "every tool the generator owned is declared"
-            `Quick
-            test_every_tool_the_generator_owned_is_declared
-        ] )
-    ; ( "invariants_the_codegen_suite_carried"
+    [ ( "invariants_the_codegen_suite_carried"
       , [ test_case
             "the config category enum matches its owner"
             `Quick

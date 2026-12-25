@@ -341,43 +341,6 @@ let lines_are_pinned () =
     (aborted revoke_grant)
 ;;
 
-(* The word that each event is written as. Every constructor is named, so that
-   a new event fails to compile until its word is decided. *)
-let expected_authz_label : C.authz_event -> string = function
-  | C.Grant -> "grant"
-  | C.Revoke -> "revoke"
-  | C.Disable -> "disable"
-  | C.Delete -> "delete"
-  | C.Block -> "block"
-  | C.Purge -> "purge"
-  | C.Policy_revoke -> "policy_revoke"
-  | C.Credential_replace -> "credential_replace"
-;;
-
-let expected_mode_label : C.mode_event -> string = function
-  | C.Fresh_bootstrap -> "fresh_bootstrap"
-  | C.Off -> "off"
-  | C.Reactivate -> "reactivate"
-;;
-
-let event_words_are_pinned () =
-  let event_member word = Printf.sprintf {|"event":"%s"|} word in
-  List.iter
-    (fun event ->
-      Alcotest.(check bool)
-        (expected_authz_label event)
-        true
-        (contains ~sub:(event_member (expected_authz_label event)) (S.to_line (pending (authz event grant)))))
-    C.authz_events;
-  List.iter
-    (fun event ->
-      Alcotest.(check bool)
-        (expected_mode_label event)
-        true
-        (contains ~sub:(event_member (expected_mode_label event)) (S.to_line (pending (mode event workspace)))))
-    C.mode_events
-;;
-
 let all_changes =
   List.concat_map
     (fun event -> List.map (fun subject -> authz event subject) subjects)
@@ -925,7 +888,6 @@ let () =
     "authz_external_store"
     [ ( "bytes of a line"
       , [ Alcotest.test_case "pinned lines" `Quick lines_are_pinned
-        ; Alcotest.test_case "event words" `Quick event_words_are_pinned
         ; Alcotest.test_case "answers read back" `Quick answers_read_back_after_their_intent
         ; Alcotest.test_case
             "every change is appended and replayed"

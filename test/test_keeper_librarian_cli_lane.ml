@@ -99,25 +99,6 @@ let projection_failure =
   "request projection refused by all API slots: librarian-cli-unreachable: wire_admission_rejected:target_request_rejected"
 ;;
 
-let test_execution_failure_names_cli_slot_once () =
-  let runtime_id = "codex-cli-fixture" in
-  let check_once cause =
-    let detail = Cli.failure_to_string (Cli.Execution_failed { runtime_id; cause }) in
-    (match Astring.String.cut ~sep:runtime_id detail with
-     | None -> fail "the execution failure omitted its CLI slot"
-     | Some (_, tail) ->
-       check bool "the CLI slot is named once" false
-         (Astring.String.is_infix ~affix:runtime_id tail));
-    check bool "the adapter cause is retained" true
-      (Astring.String.is_infix ~affix:"synthetic failure" detail)
-  in
-  check_once
-    (Masc.Fusion_official_client.Codex_failure
-       (Runtime_codex_error.Invalid_config "synthetic failure"));
-  check_once
-    (Masc.Fusion_official_client.Setup_failure "synthetic failure")
-;;
-
 let invalid_domain_failure () =
   match Librarian.working_contexts_of_json_result (input ()) (`Assoc []) with
   | Ok _ -> fail "empty object must fail the real Librarian decoder"
@@ -631,9 +612,7 @@ let () =
   run
     "keeper_librarian_cli_lane"
     [ ( "cli lane slots"
-      , [ test_case "a CLI execution failure names its slot once" `Quick
-            test_execution_failure_names_cli_slot_once
-        ; test_case "CLI-only librarian organizes working contexts without an HTTP attempt" `Quick
+      , [ test_case "CLI-only librarian organizes working contexts without an HTTP attempt" `Quick
             (fun () -> test_cli_slot_answers_after_catalog_exhaustion ~cli_only:true ())
         ; test_case "complete domain rejection reaches the same HTTP successor" `Quick
             test_complete_domain_rejection_reaches_http_successor

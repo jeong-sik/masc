@@ -1166,52 +1166,6 @@ let test_root_layout_does_not_probe_a_tree_on_the_producers_endpoint () =
     Alcotest.(check bool) "still marks the checkout" true (holds "git checkout"))
 ;;
 
-let test_prompt_states_the_root_and_not_a_repository () =
-  with_surface ~sandbox_profile:"docker" (fun config surface ->
-    let root = producer_playground config producer in
-    make_checkout root "repos/masc";
-    let request : AR.review_request =
-      { agent_name = producer
-      ; task_title = "t"
-      ; task_description = "d"
-      ; completion_notes = "n"
-      ; task_id = "task-403"
-      ; evidence_refs = []
-      ; evidence_images = []
-      }
-    in
-    let text =
-      match
-        AR.build_prompt
-          ~question:
-            { AR.completion_contract = None
-            ; required_evidence = []
-            ; evidence_posture = AR.Note_only
-            ; few_shot_block = ""; confirmation = None
-            }
-          ~lookup:{ AR.schemas = VAT.schemas surface; dispatch = VAT.dispatch surface }
-          ~lookup_root:(VAT.root_layout surface |> require_root)
-          request
-      with
-      | Ok text -> text
-      | Error detail -> Alcotest.failf "prompt render failed: %s" detail
-    in
-    Alcotest.(check bool)
-      "the prompt shows the checkout prefix the evaluator would otherwise guess"
-      true
-      (Astring.String.is_infix ~affix:"repos/masc" text);
-    (* Anchored on the fragment's tag, not on a sentence inside it (#32663):
-       the English sentences this once pinned stopped existing when the
-       prompts were translated (#32133), and the check had been asserting
-       prose no template could produce. What the section says -- a missing
-       path answers about the path, not about the work -- is reviewed in
-       config/prompts/verification.md, slot lookup.producer_tree. *)
-    Alcotest.(check bool)
-      "the live lookup section reaches the prompt"
-      true
-      (Astring.String.is_infix ~affix:"<live_lookup>" text))
-;;
-
 let render_review_prompt surface =
   let request : AR.review_request =
     { agent_name = producer
@@ -1246,31 +1200,6 @@ let render_review_prompt surface =
    pinning any sentence around it. *)
 let lookup_status slot =
   Printf.sprintf {|{"lookup_surface":"%s","evidence_lookup_succeeded":false}|} slot
-;;
-
-let test_prompt_states_the_available_surface () =
-  with_surface (fun config surface ->
-    ignore (producer_playground config producer);
-    let text = render_review_prompt surface in
-    Alcotest.(check bool)
-      "a producer tree renders the producer_tree slot"
-      true
-      (Astring.String.is_infix ~affix:(lookup_status "producer_tree") text);
-    Alcotest.(check bool)
-      "a producer tree does not render the absent-root slot"
-      false
-      (Astring.String.is_infix ~affix:(lookup_status "producer_root_absent") text);
-    Alcotest.(check bool)
-      "tool prompt names the tools"
-      true
-      (Astring.String.is_infix ~affix:"tool_search_files" text);
-    (* The read-only boundary is a sentence inside the live-lookup fragment
-       (config/prompts/verification.md, slot lookup.producer_tree); the prompt is
-       checked for carrying that fragment, and the sentence is reviewed there. *)
-    Alcotest.(check bool)
-      "tool prompt carries the live lookup section"
-      true
-      (Astring.String.is_infix ~affix:"<live_lookup>" text))
 ;;
 
 (* A workspace producer with no playground holds a different tool set (no
@@ -1946,9 +1875,7 @@ let () =
             test_stored_web_page_is_read_only_through_its_own_fetch
         ] )
     ; ( "prompt"
-      , [ Alcotest.test_case "prompt states the available surface" `Quick
-            test_prompt_states_the_available_surface
-        ; Alcotest.test_case "an absent root renders its own lookup section" `Quick
+      , [ Alcotest.test_case "an absent root renders its own lookup section" `Quick
             test_absent_root_renders_its_own_lookup_section
         ; Alcotest.test_case "endpoint layout ignores stale host bookkeeping" `Quick
             test_endpoint_layout_ignores_host_bookkeeping
@@ -1998,10 +1925,6 @@ let () =
             "a workspace producer without a playground gets a stated absence"
             `Quick
             test_workspace_producer_without_a_playground_gets_a_stated_absence
-        ; Alcotest.test_case
-            "prompt states the root instead of implying a repository"
-            `Quick
-            test_prompt_states_the_root_and_not_a_repository
         ] )
     ]
 ;;

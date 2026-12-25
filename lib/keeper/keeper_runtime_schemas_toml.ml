@@ -14,10 +14,7 @@
     drifted: #32748 lowered the bound in OCaml and the file kept advertising
     65536, so a model reading the schema could ask for four times what the
     handler accepts. [test_keeper_runtime_schemas_toml_parity] now pins both
-    files against their owner modules, which is what makes the literals safe.
-
-    [test_keeper_runtime_schemas_toml_parity] also pins the order [schemas]
-    publishes them in. *)
+    files against their owner modules, which is what makes the literals safe. *)
 
 let schema_of_name = Tool_definition_embedded.schema
 

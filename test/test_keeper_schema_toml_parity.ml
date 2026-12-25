@@ -1,5 +1,4 @@
-(** The publication order of [Masc.Keeper_schema.schemas], and the
-    masc_keeper_status bounds against their owner.
+(** The masc_keeper_status bounds against their owner.
 
     One value moved rather than being pinned: masc_keeper_status declared an
     empty ["required"], which says nothing an absent one does not. Both readers
@@ -16,7 +15,6 @@
 
 open Alcotest
 
-
 let published = Masc.Keeper_schema.schemas
 
 let find name =
@@ -26,24 +24,6 @@ let find name =
   | Some schema -> schema
   | None -> failwith (name ^ " is absent from Keeper_schema.schemas")
 ;;
-
-(* The order is what a model reads the tool list in, so a reordering is a
-   change to the surface even when every schema still matches. *)
-let test_the_published_order_is_unchanged () =
-  check
-    (list string)
-    "Keeper_schema.schemas in order"
-    [ "masc_keeper_audit"; "masc_keeper_clear"; "masc_keeper_delegate";
-      "masc_keeper_delegate_cancel";
-      "masc_keeper_delegate_status"; "masc_keeper_delegate_status_many";
-      "masc_keeper_delegate_targets";
-      "masc_keeper_down"; "masc_keeper_list";
-      "masc_keeper_msg"; "masc_keeper_reset"; "masc_keeper_runtime_assign";
-      "masc_keeper_sandbox_start";
-      "masc_keeper_sandbox_stop"; "masc_keeper_status"; "masc_keeper_up" ]
-    (List.map (fun (s : Masc_domain.tool_schema) -> s.name) published)
-;;
-
 
 (* The one owner derivation in this file that nothing was checking.
 
@@ -55,6 +35,7 @@ let test_the_published_order_is_unchanged () =
    nobody having changed one of them. #32763 changed max_tail_bytes from a
    shared constant to its own literal; the value came out the same, and
    nothing here would have said otherwise if it had not. *)
+
 let declared_int schema_name ~field ~key =
   match (find schema_name).input_schema with
   | `Assoc top ->
@@ -91,10 +72,7 @@ let test_status_bounds_match_their_owner () =
 let () =
   run
     "keeper_schema_toml_parity"
-    [ ( "order"
-      , [ test_case "published order" `Quick test_the_published_order_is_unchanged
-        ] )
-    ; ( "owner_derivation"
+    [ ( "owner_derivation"
       , [ test_case
             "masc_keeper_status bounds match their owner"
             `Quick

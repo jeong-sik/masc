@@ -16,6 +16,8 @@ type standing =
 
 type obstacle =
   | In_use_here
+  | Keeper_may_start_on_it
+  | Build_volume_beside of string
   | Containers of string list
   | Held_by of (string * standing) list
   | Nobody_named
@@ -61,30 +63,48 @@ let holds = function
 
 (* A workspace may be named in either list, or in both. *)
 let workspaces ~here ~standing_here ~standing_of_other { Choice.paths; departed } =
+  (* One that said it left may have chosen the volume again since. *)
+  let standing_of_departed path =
+    match standing_of_other path with
+    | Uses_it -> Uses_it
+    | Not_answered | Folder_missing | Left -> Left
+  in
   List.sort_uniq String.compare (paths @ departed)
   |> List.map (fun path ->
     let standing =
       if String.equal path here
       then standing_here ~departed:(mem path departed)
       else if mem path departed
-      then Left
+      then standing_of_departed path
       else standing_of_other path
     in
     path, standing)
 ;;
 
-let older_work ~base_path ~volume ~record ~users ~claims ~standing_of_other =
+let older_work ~base_path ~volume ~record ~keeper_here ~users ~claims ~standing_of_other =
+  (* A Keeper without a record starts on the volume of the older name when no
+     other workspace is on it, and does not ask. *)
+  let keeper_here =
+    match record with
+    | Ok None -> keeper_here ()
+    | Ok (Some _) | Error _ -> Ok false
+  in
   let of_record =
     match record with
     | Error detail -> [ Unreadable detail ]
-    | Ok record ->
+    | Ok None ->
+      (match keeper_here with
+       | Ok true -> [ Keeper_may_start_on_it ]
+       | Ok false -> []
+       | Error detail -> [ Unreadable detail ])
+    | Ok (Some _ as record) ->
       (if used_here record ~volume then [ In_use_here ] else [])
       @ if leaving_here record ~volume then [ Leaving_not_written ] else []
   in
   let standing_here ~departed =
-    match record with
-    | Error _ -> Not_answered
-    | Ok record ->
+    match record, keeper_here with
+    | Error _, _ | _, (Ok true | Error _) -> Not_answered
+    | Ok record, Ok false ->
       if used_here record ~volume
       then Uses_it
       else if
@@ -117,20 +137,28 @@ let older_work ~base_path ~volume ~record ~users ~claims ~standing_of_other =
        { volume; kind = Older_work; workspaces; obstacles = of_record @ of_marker })
 ;;
 
-let superseded ~base_path ~volume ~record ~users =
-  let origin =
+(* Its name carries the path it was made at. A workspace there may use a volume
+   of that name, also a copy that was made anew after this one was left. *)
+let leftover ~base_path ~volume ~kind ~origin_gone ~record ~users =
+  let workspaces, origin =
     match Record.path_of_volume ~base_path record ~volume with
-    | None -> [ Origin_unknown ]
+    | None -> [], [ Origin_unknown ]
     | Some path ->
       (match Record.at_path ~base_path path with
-       | Record.No_folder | Record.This_folder -> []
-       | Record.Another_folder -> [ Another_workspace_at path ]
-       | Record.Not_known detail -> [ Unreadable detail ])
+       | Record.This_folder -> [], []
+       | Record.No_folder when origin_gone -> [ path, Left ], []
+       | Record.No_folder ->
+         let missing = [ path, Folder_missing ] in
+         missing, [ Held_by missing ]
+       | Record.Another_folder -> [ path, Not_answered ], [ Another_workspace_at path ]
+       | Record.Not_known detail -> [ path, Not_answered ], [ Unreadable detail ])
   in
-  { volume; kind = Superseded; workspaces = []; obstacles = origin @ containers users ~volume }
+  { volume; kind; workspaces; obstacles = origin @ containers users ~volume }
 ;;
 
-let list ~base_path ~keeper_name ~record ~listed ~users ~claims ~standing_of_other =
+let list
+      ~base_path ~keeper_name ~record ~listed ~keeper_here ~users ~claims ~standing_of_other
+  =
   let open Result.Syntax in
   let* older_work_name = Microvm.work_volume_name ~keeper_name in
   let+ older_build_name = Microvm.build_volume_name ~keeper_name in
@@ -141,7 +169,8 @@ let list ~base_path ~keeper_name ~record ~listed ~users ~claims ~standing_of_oth
     then []
     else (
       let work =
-        older_work ~base_path ~volume:older_work_name ~record ~users ~claims ~standing_of_other
+        older_work ~base_path ~volume:older_work_name ~record ~keeper_here ~users ~claims
+          ~standing_of_other
       in
       let build =
         if mem older_build_name listed
@@ -155,20 +184,16 @@ let list ~base_path ~keeper_name ~record ~listed ~users ~claims ~standing_of_oth
     | Error _ | Ok None -> []
     | Ok (Some { Record.leftovers; _ } as record) ->
       List.filter_map
-        (fun { Record.left_volume = volume; kind } ->
+        (fun { Record.left_volume = volume; kind; origin_gone } ->
            if String.equal volume older_work_name || not (mem volume listed)
            then None
-           else
-             match kind with
-             | Record.Partial_copy ->
-               Some
-                 { volume
-                 ; kind = Partial_copy
-                 ; workspaces = []
-                 ; obstacles = containers users ~volume
-                 }
-             | Record.Superseded | Record.Removed_keeper_legacy ->
-               Some (superseded ~base_path ~volume ~record ~users))
+           else (
+             let kind =
+               match kind with
+               | Record.Partial_copy -> Partial_copy
+               | Record.Superseded | Record.Removed_keeper_legacy -> Superseded
+             in
+             Some (leftover ~base_path ~volume ~kind ~origin_gone ~record ~users)))
         leftovers
   in
   older @ leftovers

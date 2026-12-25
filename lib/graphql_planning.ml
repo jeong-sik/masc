@@ -389,15 +389,6 @@ let tasks_snapshot_typ =
           ~typ:(Schema.non_null task_backlog_counts_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (s : tasks_snapshot) -> s.ts_backlog)
-      ; Graphql_connections.keyset_connection_field
-          ~doc:
-            "Relay cursor connection over workspace backlog tasks, ordered \
-             newest-first by (createdAt, taskId) with identity-anchored keyset \
-             cursors; totalCount reflects this backlog snapshot."
-          ~name:"tasksConnection" ~codec:Graphql_task_fields.task_key_codec
-          ~key_of:Graphql_task_fields.task_connection_key
-          ~map_node:Fun.id ~conn_typ:Graphql_entity_graph.task_connection_typ
-          ~items:(fun (s : tasks_snapshot) -> s.ts_tasks)
       ]
 
 let tasks_backlog_unavailable_typ =

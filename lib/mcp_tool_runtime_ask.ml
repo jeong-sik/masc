@@ -157,6 +157,17 @@ let prepare_ask ~base_path ~keeper_name ~continuation_channel arguments =
       let* questions = mapi_results question_of_json items in
       Ok (questions, continuation_of_ask ~keeper_name continuation_channel)
 
+(* Every surface shows a question, and the reason it was taken back, as they are
+   on record. So the secrets in the Keeper's words are masked before that. A person
+   decides on them, so what stands around a secret stays in view. *)
+let masked_arguments (ctx : context) =
+  let redaction =
+    Keeper_secret_redaction.snapshot ~base_path:ctx.config.base_path
+      ~keeper_name:ctx.agent_name
+  in
+  Secret_patterns.redact_json_by ~masks_key:(Fun.const false)
+    ~on_string:(Keeper_secret_redaction.redact_prose redaction) ctx.arguments
+
 (* [post_to_slack] and [post_to_discord] show the recorded question in the
    Slack or Discord conversation its answer returns to and say what became of
    that, or [None] when the question has no such conversation. They run after
@@ -181,13 +192,7 @@ let handle_ask ?source_turn_ref ?continuation_channel ?discord_origin ?post_to_s
          detail)
   in
   let base_path = ctx.config.base_path in
-  (* Every surface shows the question as it is on record, so its secrets are
-     masked before that. A person decides on it, so it is masked as an approval
-     is: what stands around a secret stays in view. *)
-  let arguments =
-    Keeper_secret_redaction.redact_approval_json
-      (Keeper_secret_redaction.snapshot ~base_path ~keeper_name) ctx.arguments
-  in
+  let arguments = masked_arguments ctx in
   match prepare_ask ~base_path ~keeper_name ~continuation_channel arguments with
   | Error detail -> reject detail
   | Ok (questions, continuation) ->
@@ -462,7 +467,8 @@ let handle_ask_withdraw ~tool_name ~start_time (ctx : context) : Tool_result.res
       (Tool_result.error ~failure_class:Tool_result.Workflow_rejection ~tool_name ~start_time
          detail)
   in
-  match (string_field "ask_id" ctx.arguments, string_field "reason" ctx.arguments) with
+  let arguments = masked_arguments ctx in
+  match (string_field "ask_id" arguments, string_field "reason" arguments) with
   | Error detail, _ | _, Error detail -> reject detail
   | Ok ask_id, Ok reason -> (
       (* Blank is not a reason. An operator who watched the question appear and

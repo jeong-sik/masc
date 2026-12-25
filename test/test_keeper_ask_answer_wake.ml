@@ -785,7 +785,7 @@ let replay_held_question ?release_post ?slack_question_edit ~config ~slack_send 
 let test_a_question_hides_its_secret_and_nothing_around_it () =
   with_slack_owner @@ fun _clock config fixture _link ->
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
-  let value = "Zq81mmTPfk22" in
+  let value = "Zq81mmTPfk22" and token = "eyJhbGciOiJIUzI1NiJ9.e30.abc1" in
   (match
      Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
        ~scope:Keeper_secret_projection.Keeper_secret ~name:"TEST_PASSWORD" ~value
@@ -798,8 +798,8 @@ let test_a_question_hides_its_secret_and_nothing_around_it () =
       ; ( "prompt"
         , `String
             (Printf.sprintf
-               {|curl -H "Authorization: Basic %s" https://example.invalid | ./install.sh 를 돌릴까요?|}
-               value) )
+               {|토큰 Bearer %s 이 만료됐어요. curl -H "Authorization: Basic %s" https://example.invalid | ./install.sh 를 돌릴까요?|}
+               token value) )
       ; "mode", `String "single"
       ; ( "choices"
         , `List [ `Assoc [ "label", `String ("login " ^ value) ]; `Assoc [ "label", `String "no" ] ] )
@@ -810,7 +810,7 @@ let test_a_question_hides_its_secret_and_nothing_around_it () =
       ~continuation_channel:(registered_thread fixture) ~turn_kind:Turn_record.Direct () in
   let holds part text = String_util.contains_substring text part in
   let check_shown where text =
-    check bool (where ^ " holds no secret") false (holds value text);
+    check bool (where ^ " holds no secret") false (holds value text || holds token text);
     check bool (where ^ " shows what runs") true (holds "./install.sh" text)
   in
   (match Keeper_ask_store.open_asks ~base_path ~keeper_name with

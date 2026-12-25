@@ -451,38 +451,11 @@ let prepare_cleanup ~config operation settled_task_ids =
              | Error _ as error -> error)))
 ;;
 
-let rec remove_tree_blocking path =
-  try
-    match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR ->
-      let entries = Sys.readdir path |> Array.to_list |> List.sort String.compare in
-      let rec remove_entries = function
-        | [] ->
-          Unix.rmdir path;
-          Ok ()
-        | entry :: rest ->
-          (match remove_tree_blocking (Filename.concat path entry) with
-           | Error _ as error -> error
-           | Ok () -> remove_entries rest)
-      in
-      remove_entries entries
-    | Unix.S_REG
-    | Unix.S_LNK
-    | Unix.S_CHR
-    | Unix.S_BLK
-    | Unix.S_FIFO
-    | Unix.S_SOCK ->
-      Unix.unlink path;
-      Ok ()
-  with
-  | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-  | exn -> Error (Printexc.to_string exn)
-;;
-
 let remove_tree path =
-  try Eio_guard.run_in_systhread ~label:"shutdown-remove-tree" (fun () -> remove_tree_blocking path) with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn -> Error (Printexc.to_string exn)
+  match Fs_compat.remove_tree path with
+  | () -> Ok ()
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn -> Error (Printexc.to_string exn)
 ;;
 
 let remove_meta_file ~config operation cleanup =

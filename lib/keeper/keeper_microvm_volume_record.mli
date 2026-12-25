@@ -163,7 +163,13 @@ val copying :
 val copying_while_working : t -> t
 (** What {!copying} returned, for a Keeper that could work without the copy. *)
 
-val stopped_while_working : base_path:string -> created_at:string -> t option -> string option
+type stopped_copy =
+  { copy : string
+  ; working_on : string  (** The volume the Keeper goes on with. *)
+  }
+
+val stopped_while_working :
+  base_path:string -> created_at:string -> t option -> stopped_copy option
 (** The copy that is named as being made although the Keeper can go on without
     it. When no copy is running, it stopped. *)
 

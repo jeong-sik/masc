@@ -462,11 +462,11 @@ let ask_if_nothing_is_asked t ~failure question =
   | Error detail -> Log.Keeper.info ~keeper_name "%s" detail
 ;;
 
-(* The same for a copy the Keeper can go on without. The volume it works on was
-   there; the others are not known. *)
-let ask_other_if_nothing_is_asked t ~failure ~current =
+(* The same for a copy the Keeper can go on without. *)
+let ask_other_if_nothing_is_asked ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name
+      ~created_at ~listed ~failure ~current
+  =
   let open Result.Syntax in
-  let { run; available_bytes; timeout_sec; base_path; keeper_name; created_at; _ } = t in
   let asked =
     let* rows = asked_so_far ~base_path ~keeper_name in
     if
@@ -478,7 +478,7 @@ let ask_other_if_nothing_is_asked t ~failure ~current =
       let* record = Record.load ~base_path ~keeper_name in
       let+ (_ : string) =
         ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~record
-          ~rows ~listed:[ current ] ~failure ~current
+          ~rows ~listed ~failure ~current
       in
       ()
   in
@@ -507,23 +507,43 @@ let removed_since ~before after =
 let interrupted = "복사하던 중에 서버가 꺼졌습니다."
 
 (* No copy is running here. One the Keeper can go on without holds it up no
-   longer, and [failure] says that it stopped. *)
-let without_stopped_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~failure =
+   longer, and what is returned says that it stopped. The operator is asked
+   first: afterwards nothing on disk says that the copy stopped, and the
+   container service may not answer yet, or the server may stop again. *)
+let without_stopped_copy ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at
+      ~failure
+  =
   let open Result.Syntax in
-  let+ stopped =
-    Copying.go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at
-  in
-  match failure with
-  | Some _ -> failure
-  | None -> if stopped then Some interrupted else None
+  let* record = Record.load ~base_path ~keeper_name in
+  match Record.stopped_while_working ~base_path ~created_at record with
+  | None -> Ok failure
+  | Some { Record.working_on; copy = _ } ->
+    let failure = Some (Option.value failure ~default:interrupted) in
+    let ask ~listed =
+      ask_other_if_nothing_is_asked ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name
+        ~created_at ~listed ~failure ~current:working_on
+    in
+    (match Probe.list_apple_volumes ~run ~timeout_sec with
+     (* The Keeper worked on this one; the others are not known. *)
+     | Error _ -> ask ~listed:[ working_on ]
+     | Ok listed ->
+       (* When it is gone, the Keeper cannot go on, and is asked about that. *)
+       if List.mem working_on listed then ask ~listed);
+    let+ () =
+      Copying.go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at
+    in
+    failure
 ;;
 
 (* [spent] names an answer that was tried and did not work out. *)
 let rec settle t ~spent ~failure =
   let open Result.Syntax in
-  let { run; timeout_sec; base_path; keeper_name; created_at; image; _ } = t in
+  let { run; available_bytes; timeout_sec; base_path; keeper_name; created_at; image; _ } = t in
   let loaded, failure =
-    match without_stopped_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~failure with
+    match
+      without_stopped_copy ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at
+        ~failure
+    with
     | Ok failure -> Record.load ~base_path ~keeper_name, failure
     | Error detail -> Error detail, failure
   in
@@ -674,7 +694,11 @@ and copy_in_background t ~ask_id ~source ~question =
         Log.Keeper.info ~keeper_name "%s" detail;
         (match question with
          | Some question -> ask_if_nothing_is_asked t ~failure question
-         | None -> ask_other_if_nothing_is_asked t ~failure ~current:source))
+         | None ->
+           (* The volume it works on was there; the others are not known. *)
+           ask_other_if_nothing_is_asked ~run:t.run ~available_bytes:t.available_bytes
+             ~timeout_sec:t.timeout_sec ~base_path ~keeper_name ~created_at ~listed:[ source ]
+             ~failure ~current:source))
   in
   let copy () =
     match
@@ -733,7 +757,8 @@ let choose_again ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~cre
   | Some reason -> Error reason
   | None ->
     let* failure =
-      without_stopped_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at ~failure:None
+      without_stopped_copy ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at
+        ~failure:None
     in
     let* record = Record.load ~base_path ~keeper_name in
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in

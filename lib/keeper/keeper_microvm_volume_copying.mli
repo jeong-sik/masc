@@ -64,10 +64,11 @@ val go_on_without_copy :
   base_path:string ->
   keeper_name:string ->
   created_at:string ->
-  (bool, string) result
-(** Whether a copy made [while_working] had stopped. The record does not name it
-    as being made any more, and it is deleted; one that cannot be deleted stays on
-    the list of leftovers. The caller knows that no copy is running. *)
+  (unit, string) result
+(** After a copy made [while_working] stopped, the record does not name it as
+    being made any more, and it is deleted; one that cannot be deleted stays on
+    the list of leftovers. Nothing when there is no such copy. The caller knows
+    that no copy is running. *)
 
 val tell_the_original :
   run:run -> timeout_sec:float -> base_path:string -> keeper_name:string -> image:string ->

@@ -555,6 +555,32 @@ let test_a_copy_chosen_later_when_the_server_stops () =
   stopped (fun machine -> ignore (ok (choose_again machine) : string))
 ;;
 
+(* After a restart of the host, the container service can be up later than the
+   server. *)
+let test_a_copy_chosen_later_when_the_host_stops () =
+  let stopped first_try =
+    with_copy_chosen_later (fun machine ~copy ->
+      machine.stops <- true;
+      (match run_jobs machine with
+       | exception Eio.Cancel.Cancelled _ -> ()
+       | () -> Alcotest.fail "the server did not stop");
+      machine.stops <- false;
+      machine.service <- Stopped;
+      first_try machine;
+      says machine "서버가 꺼졌습니다";
+      let asked = (open_ask machine).Ask.ask_id in
+      machine.service <- Up;
+      goes_on machine;
+      Alcotest.(check string) "it is asked once" asked (open_ask machine).Ask.ask_id;
+      Alcotest.(check bool) "what could not be deleted is on the list" true
+        (Record.left_behind (Some (record machine)) ~volume:copy))
+  in
+  stopped (fun machine ->
+    refused "the service is not up" ~prefix:"microvm_volume_unknown" (boot machine));
+  stopped (fun machine ->
+    Alcotest.(check bool) "the service is not up" true (Result.is_error (choose_again machine)))
+;;
+
 let test_an_answer_that_does_not_apply () =
   with_machine (fun machine ->
     let own = own ~base_path:machine.base_path in
@@ -625,6 +651,8 @@ let () =
         ; Alcotest.test_case "a copy that fails" `Quick test_a_copy_chosen_later_that_fails
         ; Alcotest.test_case "a copy when the server stops" `Quick
             test_a_copy_chosen_later_when_the_server_stops
+        ; Alcotest.test_case "a copy when the host stops" `Quick
+            test_a_copy_chosen_later_when_the_host_stops
         ; Alcotest.test_case "an answer that does not apply" `Quick
             test_an_answer_that_does_not_apply
         ; Alcotest.test_case "staying, and nothing to choose" `Quick

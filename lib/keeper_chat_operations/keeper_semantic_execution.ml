@@ -254,7 +254,7 @@ type input_branch =
   { origin : input_wait
   ; checkpoint : Keeper_checkpoint_ref.t }
 
-type terminal = Completed | Cancelled | Failed of string
+type terminal = Completed | Handed_over | Cancelled | Failed of string
 type recovery_origin =
   | Unconfirmed_sources
   | Confirmed_undispatched
@@ -431,7 +431,7 @@ let unbound_approvals execution = match execution.phase with
       | Official_checkpointed _ | Interrupted_execution | Runtime_retry _ | Gate_wait _ | Input_wait _); _}
   | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _
   | Preparation_wait _ | Suspended _ | Settled _ -> []
-let valid_terminal = function Failed detail -> String.trim detail <> "" | Completed | Cancelled -> true
+let valid_terminal = function Failed detail -> String.trim detail <> "" | Completed | Handed_over | Cancelled -> true
 
 let validate_sources sources =
   let rec loop seen = function
@@ -660,7 +660,7 @@ let apply ~now action current =
     let unchanged phase = Ok phase in
     let reject () = Error (Invalid_transition ("action is not admitted in " ^ phase_name current.phase)) in
     let* () = match current.phase, action with
-      | Preparing_checkpoint _, (Enter_official_checkpoint | Wait_preparation _ | Settle (Cancelled | Failed _)) -> Ok ()
+      | Preparing_checkpoint _, (Enter_official_checkpoint | Wait_preparation _ | Settle (Handed_over | Cancelled | Failed _)) -> Ok ()
       | (Preparing | Ready | Running | Resuming_runtime_retry _ | Resuming_gate _ | Recovering _
          | Preparation_wait _ | Suspended _ | Settled _),
         (Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
@@ -922,7 +922,10 @@ let apply ~now action current =
                  | Running | Resuming_runtime_retry _ | Resuming_gate _ ->
                    if current.gate_obligations = [] then unchanged (Settled {terminal; unbound_approvals=[]}) else reject ()
                  | Preparing | Ready | Preparing_checkpoint _ | Recovering _ | Preparation_wait _ | Suspended _ | Settled _ -> reject ())
-            | Cancelled | Failed _ ->
+            | Handed_over when current.gate_obligations = [] ->
+                (* There is no decision to hand on. *)
+                reject ()
+            | Handed_over | Cancelled | Failed _ ->
                 (match current.phase with
                  | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _ | Resuming_gate _ | Recovering _ | Preparation_wait _ | Suspended _ ->
                    unchanged (Settled {terminal; unbound_approvals=unbound_approvals current})
@@ -931,7 +934,7 @@ let apply ~now action current =
       | Keeper_native_call.No_native_call -> Ok Keeper_native_call.No_native_call
       | Keeper_native_call.Active _ ->
         (match action with
-         | Settle (Completed | Cancelled | Failed _) ->
+         | Settle (Completed | Handed_over | Cancelled | Failed _) ->
            Error Native_call_unsettled
          | Enter_official_checkpoint | Wait_preparation _ | Retry_preparation _ | Confirm_sources | Begin_execution | Resume_checkpoint _ | Resume_official_checkpoint _
          | Require_reconciliation _ | Suspend _ | Suspend_official_checkpoint _
@@ -953,11 +956,12 @@ let apply ~now action current =
             | Require_reconciliation _ | Resume_runtime_retry _ | Update_runtime_retry_wait _ | Resume_input_restart _
             | Prepare_input_response _ | Resolve_input _ | Advance_input_branch _ | Reconcile_gate_binding _ | Resolve_gate _ | Resume_gate _ | Discharge_gate _
             | Await_receipt _ | Resolve_receipt _
-            | Settle (Completed | Cancelled | Failed _) -> Ok current.native_call)
+            | Settle (Completed | Handed_over | Cancelled | Failed _) -> Ok current.native_call)
          | Agent_core.Agent.Operator_repair_required Agent_core.Agent.Effect_outcome_unknown ->
            (match action with
-            | Settle Completed ->
-              (* An unknown effect cannot complete. *)
+            | Settle (Completed | Handed_over) ->
+              (* An unknown effect cannot complete, and the next turn cannot
+                 go on from it: somebody has to read what the call did. *)
               Error Native_call_unsettled
             | Suspend _ | Suspend_official_checkpoint _ | Suspend_runtime_retry _
             | Suspend_gate _ | Suspend_input _ | Suspend_gate_reconciliation _ | Suspend_input_restart _ ->
@@ -1053,6 +1057,7 @@ let source_to_json source =
          ; "source_sha256", `String source.source_sha256 ]
 let terminal_json = function
   | Completed -> `Assoc ["kind", `String "completed"]
+  | Handed_over -> `Assoc ["kind", `String "handed_over"]
   | Cancelled -> `Assoc ["kind", `String "cancelled"]
   | Failed detail -> `Assoc ["kind", `String "failed"; "detail", `String detail]
 let checkpoint_json checkpoint =
@@ -1208,6 +1213,7 @@ let terminal_of_json json =
   let* kind = string "kind" fields in
   match kind, names with
   | "completed", ["kind"] -> Ok Completed
+  | "handed_over", ["kind"] -> Ok Handed_over
   | "cancelled", ["kind"] -> Ok Cancelled
   | "failed", ["kind";"detail"] ->
       let* detail = string "detail" fields in
@@ -1471,7 +1477,7 @@ let phase_of_json json =
       let* terminal = terminal_of_json (field "terminal" fields) in
       (match terminal, unbound_approvals with
        | Completed, _ :: _ -> Error "a completed execution names an unbound approval"
-       | (Completed | Cancelled | Failed _), _ -> Ok (Settled {terminal; unbound_approvals}))
+       | (Completed | Handed_over | Cancelled | Failed _), _ -> Ok (Settled {terminal; unbound_approvals}))
   | _ -> Error "unknown execution phase"
 
 let input_response_intent_of_json json =

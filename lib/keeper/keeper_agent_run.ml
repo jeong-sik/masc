@@ -118,7 +118,8 @@ let finalize_turn_surface ~response_text ~stop_reason terminal_effect_state =
       | Keeper_turn_outcome.Visible_reply | Keeper_turn_outcome.No_visible_reply
       | Keeper_turn_outcome.Input_restart
       | Keeper_turn_outcome.Terminal_effect_settled
-      | Keeper_turn_outcome.Awaiting_gate_approval ->
+      | Keeper_turn_outcome.Awaiting_gate_approval
+      | Keeper_turn_outcome.Handed_to_next_turn ->
         Keeper_turn_outcome.Terminal_effect_settled
     in
     Ok (outcome, Some receipt)
@@ -1236,7 +1237,7 @@ let run_turn
          | Ok ({ turn_outcome = Visible_reply; _ } as result) -> Some result
          | Ok { turn_outcome =
                   (Terminal_effect_settled | Continuation_checkpoint
-                  | Input_restart | Awaiting_gate_approval
+                  | Input_restart | Awaiting_gate_approval | Handed_to_next_turn
                   | No_visible_reply); _ }
          | Error _ -> None
        in

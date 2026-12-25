@@ -4104,8 +4104,36 @@ let test_continuation_preserves_completed_delivery_without_completing_operation 
       ~delivery:(Ok ()) in
   match execution with
   | Keeper_operation_runner.Operation_deferred -> ()
-  | Keeper_operation_runner.Operation_succeeded _ -> fail "surface delivery completed unfinished operation"
+  | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_handed_over _ ->
+    fail "surface delivery completed unfinished operation"
   | Keeper_operation_runner.Operation_failed _ -> fail "valid continuation delivery became failure"
+
+(* The stored wait of a handed-over request stands until this settlement, so it
+   must not turn the end into a deferral. *)
+let test_a_handed_over_turn_ends_its_running_operation () =
+  let checkpoint : Keeper_semantic_execution.official_client_checkpoint =
+    { client_kind = Codex; runtime_id = "codex.test"; session_id = "original-thread";
+      turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a';
+      frame = Keeper_repetition_snapshot.empty } in
+  let settled delivery =
+    Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
+      ~failure_issue:None
+      ~operation_state:(fun () -> Ok (Keeper_chat_operation.Running { started_at = 1. }))
+      ~pending_continuation:(fun () -> Ok (Some
+        (Keeper_direct_gate_continuation.Bound_official_client checkpoint)))
+      ~outcome:(Some (Server_keeper_chat_turn.Handed_over { outcome_ref = "handed-over#3" }))
+      ~delivery in
+  (match settled (Ok ()) with
+   | Keeper_operation_runner.Operation_handed_over { outcome_ref } ->
+     check string "the operation keeps its turn" "handed-over#3" outcome_ref
+   | Keeper_operation_runner.Operation_deferred | Keeper_operation_runner.Operation_succeeded _
+   | Keeper_operation_runner.Operation_failed _ -> fail "the request was not handed over");
+  match settled (Error "the channel is not configured") with
+  | Keeper_operation_runner.Operation_failed { kind = Keeper_chat_operation.Delivery_failed; outcome_ref; _ } ->
+    check (option string) "the failure keeps the turn" (Some "handed-over#3") outcome_ref
+  | Keeper_operation_runner.Operation_failed _ | Keeper_operation_runner.Operation_deferred
+  | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_handed_over _ ->
+    fail "a channel that failed was not reported"
 
 let test_canonical_reply_payload_redacts_reply_and_preserves_evidence () =
   let turn_ref =
@@ -5113,6 +5141,8 @@ let () =
             test_canonical_reply_payload_keeps_empty_typed_reply;
           test_case "continuation retains completed delivery without operation success" `Quick
             test_continuation_preserves_completed_delivery_without_completing_operation;
+          test_case "a handed-over turn ends its running operation" `Quick
+            test_a_handed_over_turn_ends_its_running_operation;
           test_case "canonical reply redacts text and preserves evidence" `Quick
             test_canonical_reply_payload_redacts_reply_and_preserves_evidence;
           test_case "canonical reply rejects malformed success bodies" `Quick

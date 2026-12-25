@@ -297,6 +297,7 @@ type turn_outcome =
 | Input_restart
 | Terminal_effect_settled
 | Awaiting_gate_approval
+| Handed_to_next_turn
 | No_visible_reply
 
 type media_disposition =

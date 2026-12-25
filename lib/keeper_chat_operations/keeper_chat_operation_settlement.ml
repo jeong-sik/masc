@@ -10,17 +10,30 @@ module Semantic = Keeper_semantic_execution
 module Receipt_wait_state = Keeper_receipt_wait_state
 module Transaction = Keeper_chat_sqlite.Transaction
 
-let settle_direct_semantic store execution command =
+(* What the execution of a request that did not fail settles as. *)
+type answered = Answered | Handed_over
+
+let settle_direct_semantic store execution ~answered command =
   match execution with
-  | None -> Ok ()
+  | None
   | Some {Semantic.phase = (Semantic.Preparing | Semantic.Ready | Semantic.Settled _
       | Semantic.Recovering {origin = (Semantic.Unconfirmed_sources
-          | Semantic.Confirmed_undispatched | Semantic.Interrupted_execution); _}); _} -> Ok ()
+          | Semantic.Confirmed_undispatched | Semantic.Interrupted_execution); _}); _} ->
+    (match answered with
+     | Answered -> Ok ()
+     | Handed_over ->
+       (* No wait for an approval is recorded here, so the next turn would find
+          nothing under this request. *)
+       Error (Keeper_chat_operation_store.Integrity_error
+         "a request without a recorded approval cannot be handed over"))
   | Some ({Semantic.phase = (Semantic.Running | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _
       | Semantic.Recovering {origin = (Semantic.Checkpointed _ | Semantic.Official_checkpointed _ | Semantic.Runtime_retry _ | Semantic.Input_restart _ | Semantic.Gate_wait _ | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _} as expected) ->
     let* now, terminal = match command with
       | Reducer.Cancel_queued {completed_at} -> Ok (completed_at, Semantic.Cancelled)
-      | Reducer.Succeed_running {completed_at; _} -> Ok (completed_at, Semantic.Completed)
+      | Reducer.Succeed_running {completed_at; _} ->
+        Ok (completed_at, (match answered with
+          | Answered -> Semantic.Completed
+          | Handed_over -> Semantic.Handed_over))
       | Reducer.Fail_running {completed_at; failure} -> Ok (completed_at, Semantic.Failed failure.detail)
       | Reducer.Start _ | Reducer.Requeue_continuation | Reducer.Edit_queued _ | Reducer.Move_queued _ ->
         Error (Keeper_chat_operation_store.Integrity_error "nonterminal command cannot settle direct continuation") in
@@ -48,7 +61,7 @@ let settle_direct_semantic store execution command =
              |> Result.map_error (fun detail -> Keeper_chat_operation_store.Integrity_error detail) in
            Semantic.update_native_call ~now ~expected:expected.native_call ~replacement expected
            |> Result.map_error (fun error -> Keeper_chat_operation_store.Integrity_error (Semantic.error_to_string error))
-         | Semantic.Completed | Semantic.Failed _ ->
+         | Semantic.Completed | Semantic.Handed_over | Semantic.Failed _ ->
            (* The Owner closes a running call before the operation's terminal.
               The transition below refuses one that is still Active. *)
            Ok expected)
@@ -139,7 +152,7 @@ let write_terminal_with_db db ~operation_id =
     Error (Keeper_chat_operation_store.Integrity_error "nonterminal command cannot settle an operation")
 ;;
 
-let persist_terminal store ~operation_id make_command =
+let persist_terminal ?(answered = Answered) store ~operation_id make_command =
   Keeper_chat_operation_store.persist_and_readback store (fun () ->
     let* current = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
     let* execution = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db current in
@@ -147,7 +160,7 @@ let persist_terminal store ~operation_id make_command =
     let* expected =
       Reducer.apply current command |> Result.map_error (Keeper_chat_operation_store.reducer_error operation_id)
     in
-    let* () = settle_direct_semantic store execution command in
+    let* () = settle_direct_semantic store execution ~answered command in
     let* () = write_terminal_with_db store.Keeper_chat_operation_store.db ~operation_id command in
     Ok expected)
 ;;
@@ -158,6 +171,11 @@ let cancel_queued store ~now ~operation_id =
 
 let succeed_running store ~now ~operation_id ~outcome_ref =
   persist_terminal store ~operation_id (fun _ ->
+    Reducer.Succeed_running { completed_at = now; outcome_ref })
+;;
+
+let hand_over_running store ~now ~operation_id ~outcome_ref =
+  persist_terminal ~answered:Handed_over store ~operation_id (fun _ ->
     Reducer.Succeed_running { completed_at = now; outcome_ref })
 ;;
 

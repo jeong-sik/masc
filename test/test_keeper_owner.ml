@@ -1077,7 +1077,8 @@ let test_stopping_cancels_and_joins_active_child () =
       "Keeper owner stopped the active turn"
       detail
   | Some (_, None, _) -> fail "settle hook fired without a claimed operation id"
-  | Some (_, _, Keeper_operation_runner.Operation_succeeded _) -> fail "cancelled turn settled as success"
+  | Some (_, _, (Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_handed_over _)) ->
+    fail "cancelled turn settled as success"
   | Some (_, _, Keeper_operation_runner.Operation_deferred) -> fail "cancelled turn settled as deferred"
   | None -> fail "settle hook did not fire before stop completed"
 ;;
@@ -1128,7 +1129,8 @@ let test_stopping_keeps_a_result_the_runner_returned () =
    | state -> fail ("an answered operation was recorded as " ^ Chat_operation.state_to_string state));
   match !settled with
   | Some (Keeper_operation_runner.Operation_succeeded _) -> ()
-  | Some (Keeper_operation_runner.Operation_failed _ | Keeper_operation_runner.Operation_deferred) ->
+  | Some (Keeper_operation_runner.Operation_failed _ | Keeper_operation_runner.Operation_handed_over _
+         | Keeper_operation_runner.Operation_deferred) ->
     fail "the settle hook was told the answered operation did not succeed"
   | None -> fail "settle hook did not fire before stop completed"
 ;;
@@ -1557,6 +1559,7 @@ let test_gate_wait_releases_owner_without_repeated_children () =
     match execution with
     | Keeper_operation_runner.Operation_deferred -> Eio.Promise.resolve resolve_waiting ()
     | Keeper_operation_runner.Operation_succeeded _ -> Eio.Promise.resolve resolve_finished ()
+    | Keeper_operation_runner.Operation_handed_over _ -> fail "the request was handed over"
     | Keeper_operation_runner.Operation_failed {detail; _} -> fail detail in
   let owner = start_owner_with_executor ~on_execution_settled ~sw
     ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
@@ -2126,6 +2129,7 @@ let test_runtime_deferred_child_keeps_same_operation_and_drains () =
     match execution with
     | Keeper_operation_runner.Operation_deferred -> ()
     | Keeper_operation_runner.Operation_succeeded _ -> Eio.Promise.resolve resolve_settled ()
+    | Keeper_operation_runner.Operation_handed_over _ -> fail "the request was handed over"
     | Keeper_operation_runner.Operation_failed {detail; _} -> fail detail in
   let owner = start_owner_with_executor ~on_execution_settled ~sw
       ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}

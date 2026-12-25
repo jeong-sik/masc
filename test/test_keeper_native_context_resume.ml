@@ -195,7 +195,8 @@ let run_phase ~child root =
       (fun () -> Eio.Promise.await settled) with
    | Keeper_operation_runner.Operation_succeeded _ when not child -> ()
    | Keeper_operation_runner.Operation_failed {detail; _} -> fail detail
-   | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_deferred ->
+   | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_handed_over _
+   | Keeper_operation_runner.Operation_deferred ->
      fail "native context continuation did not complete");
   check int "the resumed tool executes once" 1 !tool_calls;
   check int "the resumed observer executes once" 1 !hook_calls;
@@ -352,7 +353,8 @@ let test_native_input_checkpoint_order ?(fail_before_canonical=false) ~uncertain
       (fun () -> Eio.Promise.await settled) with
   | Keeper_operation_runner.Operation_succeeded _ -> ()
   | Keeper_operation_runner.Operation_failed {detail;_} -> fail detail
-  | Keeper_operation_runner.Operation_deferred -> fail "input checkpoint observation deferred"
+  | Keeper_operation_runner.Operation_handed_over _ | Keeper_operation_runner.Operation_deferred ->
+    fail "input checkpoint observation deferred"
 
 (* What the turn holds when it starts: no history, or the end of one. *)
 type turn_start = No_history | History_end
@@ -435,7 +437,7 @@ let with_claimed_operation turn_start ~reply body =
       (fun () -> Eio.Promise.await settled) with
   | Keeper_operation_runner.Operation_succeeded _ -> ()
   | Operation_failed {detail;_} -> fail detail
-  | Operation_deferred -> fail "cut dispatch deferred"
+  | Operation_handed_over _ | Operation_deferred -> fail "cut dispatch deferred"
 
 let test_retired_input_history_cut turn_start () =
   let provider_calls=ref 0 in

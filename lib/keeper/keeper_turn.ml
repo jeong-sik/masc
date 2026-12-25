@@ -52,6 +52,31 @@ let dispatch_failed ~class_ ?tool_name ?(turn_ref = None) cause =
     }
 ;;
 
+(* The request ends here and the Keeper's next turn answers it. The person does
+   not have to act on that and is told nothing. The operator reads the reason
+   in the log: a warning when something could not be read or saved. *)
+let dispatch_handed_over ~keeper_name ~turn_ref
+    (left : Keeper_direct_gate_continuation.left_to_next_turn) =
+  (match left with
+   | Keeper_direct_gate_continuation.Conversation_elsewhere why ->
+     Log.Keeper.info ~keeper_name "request left to the Keeper's next turn: %s" why
+   | Keeper_direct_gate_continuation.Could_not_go_on why ->
+     Log.Keeper.warn ~keeper_name
+       "request could not go on and is left to the Keeper's next turn: %s" why);
+  dispatch_ok
+    (Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
+       ~start_time:(Tool_timing.start ())
+       ~data:
+         (`Assoc
+            [ "reply", `String ""
+            ; ( Keeper_turn_outcome.wire_key
+              , `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Handed_to_next_turn) )
+            ; Keeper_turn_outcome.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref
+            ; "tool_call_evidence", `List []
+            ])
+       ())
+;;
+
 let handle_keeper_up = Keeper_turn_up.handle_keeper_up
 let handle_keeper_down = Keeper_turn_lifecycle.handle_keeper_down
 
@@ -201,9 +226,11 @@ let resolve_direct_turn_runtime_id ~meta ~resume_lane ~gate_resume =
    the operation with the cause the Gate layer names, or with the detail of
    the record the Gate layer could not read. Both endings carry the
    run's own error: the run failed either way, so its turn failure is
-   recorded either way. *)
+   recorded either way. A client that refused to go on did no work that could
+   fail: the request ends with nothing but the reason. *)
 type gate_ending =
   | Gate_continues
+  | Gate_handed_over of string
   | Gate_ended of
       { run_error : Agent_core.Error.t
       ; ending : (Keeper_request_failure.cause, string) result
@@ -213,8 +240,10 @@ let gate_ending ~failed_run_end ~gate_resume ~run_result =
   match gate_resume, run_result with
   | Some admission, Error run_error ->
     (match failed_run_end ~run_error admission with
-     | Ok None -> Gate_continues
-     | Ok (Some cause) -> Gate_ended { run_error; ending = Ok cause }
+     | Ok Keeper_direct_gate_continuation.Stays_open -> Gate_continues
+     | Ok (Keeper_direct_gate_continuation.Goes_to_next_turn why) -> Gate_handed_over why
+     | Ok (Keeper_direct_gate_continuation.Ends_with cause) ->
+       Gate_ended { run_error; ending = Ok cause }
      | Error detail -> Gate_ended { run_error; ending = Error detail })
   | Some _, Ok _ | None, (Ok _ | Error _) -> Gate_continues
 
@@ -528,13 +557,18 @@ let run_keeper_invocation_turn_admitted_inner
       let session_dir = Filename.concat base_dir session_id in
       let native_admission =
         let open Result.Syntax in
+        let unloadable result =
+          Result.map_error (fun detail -> Keeper_turn_resume.Unloadable detail) result in
         let* operation = Keeper_owner_registry.exact_operation
             ~base_path:ctx.config.base_path ~keeper_name:meta.name operation_id
-          |> Result.map_error Keeper_owner_registry.command_error_to_string in
+          |> Result.map_error Keeper_owner_registry.command_error_to_string
+          |> unloadable in
         let* operation = match operation with
           | Some operation -> Ok operation
-          | None -> Error "direct native admission has no owning operation" in
-        let* source = Keeper_chat_operation_payload.source_of_json operation.source in
+          | None ->
+            Error (Keeper_turn_resume.Unloadable "direct native admission has no owning operation") in
+        let* source =
+          Keeper_chat_operation_payload.source_of_json operation.source |> unloadable in
         let binding : Keeper_direct_native_continuation.binding =
           { base_path = ctx.config.base_path
           ; keeper_name = meta.name
@@ -547,7 +581,9 @@ let run_keeper_invocation_turn_admitted_inner
         binding, resume, gate_resume, source, operation
       in
       (match native_admission with
-       | Error detail ->
+       | Error (Keeper_turn_resume.Handed_to_next_turn left) ->
+         dispatch_handed_over ~keeper_name:meta.name ~turn_ref left
+       | Error (Keeper_turn_resume.Unloadable detail) ->
          dispatch_failed
            ~class_:Tool_result.Runtime_failure
            ~turn_ref:(Some turn_ref)
@@ -1099,6 +1135,15 @@ let run_keeper_invocation_turn_admitted_inner
                       ~config:ctx.config ~keeper_name:meta.name)
                     ~gate_resume:decided ~run_result in
                 match gate_ending with
+                | Gate_handed_over why ->
+                  Keeper_turn_helpers.finalize_trajectory_acc
+                    ~config:ctx.config ~keeper_name:meta.name trajectory_acc
+                    (Trajectory.Gated why);
+                  commit_ended_turn ();
+                  restart_keepalive_after_message_turn ctx meta;
+                  Progress.stop_tracking turn_task_id;
+                  dispatch_handed_over ~keeper_name:meta.name ~turn_ref
+                    (Keeper_direct_gate_continuation.Conversation_elsewhere why)
                 | Gate_ended { run_error; ending } ->
                   (match ending with
                    | Ok cause ->
@@ -1176,6 +1221,7 @@ let run_keeper_invocation_turn_admitted_inner
                              | Keeper_turn_outcome.Input_restart
                              | Keeper_turn_outcome.Terminal_effect_settled
                              | Keeper_turn_outcome.Awaiting_gate_approval
+                             | Keeper_turn_outcome.Handed_to_next_turn
                              | Keeper_turn_outcome.No_visible_reply ); _ }
                     | Error (_ : Agent_core.Error.t) -> "" in
                   on_continuation_committed ();

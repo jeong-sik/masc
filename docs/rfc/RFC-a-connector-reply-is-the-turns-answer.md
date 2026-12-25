@@ -70,6 +70,7 @@ Keeper 는 「답은 `keeper_surface_post` 로 보내고, 글은 운영자에게
    - `Continuation_checkpoint` 는 상태 글이 남는다. Discord 는 지금까지 checkpoint 에서 쌓인 글을 보냈는데, 이제 상태 글을 보낸다.
    - `Awaiting_gate_approval` 은 승인을 기다리며 멈춘 run 이다. Keeper 가 쓴 `reply` 가 있으면 그 글이 남고, 없으면 상태 글이 남는다. 그 글은 답이 아니다. 답은 승인 뒤에 이어지는 run 이 쓴다. 그래서 평가 버튼을 붙이지 않고, 손님 답 검토가 필요한 채널에는 보내지 않는다(12-25).
      그 run 이 만든 파일도 같이 나간다. 이어지는 run 은 앞 run 의 파일을 다시 알리지 않으므로, 지금 보내지 않으면 채널에 가지 않는다. 승인 대기로 멈춘 run 은 지금까지 `Continuation_checkpoint` 로 끝나 파일을 보내 왔고, 그 동작을 그대로 둔다.
+   - `Handed_to_next_turn` 은 승인은 결정됐지만 그 대화를 이어 갈 수 없어서, 결정을 Keeper 의 다음 턴에 넘기고 끝난 요청이다(12-25). 답은 다음 턴이 쓴다. 그래서 채널에는 아무것도 보내지 않고 실패로도 적지 않는다. 요청이 끝나는 대로 Keeper 를 깨운다.
    - `Reply_details` 없이 run 이 끝나면 서버가 직접 쓴 글(`Server_text`)만 남는다. 이런 글은 재조정이 필요한 끝의 안내뿐이다(`server_routes_http_keeper_stream.ml` 의 `Stream_reconciliation_required`). 그 밖에(취소) 답이 남지 않는다.
 2. 진행 중 미리보기는 지금 열린 provider 응답의 글이다.
    - 새 provider 응답의 글이 오면 미리보기를 그 글로 바꾼다.

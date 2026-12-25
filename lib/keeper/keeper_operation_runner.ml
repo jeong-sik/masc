@@ -4,6 +4,7 @@ module Operation_id = Chat_operation.Operation_id
 type operation_execution =
   | Operation_deferred
   | Operation_succeeded of { outcome_ref : string }
+  | Operation_handed_over of { outcome_ref : string }
   | Operation_failed of Chat_operation.failure
 
 type operation_executor =
@@ -71,7 +72,7 @@ let active_native_call_policy ~owner_stopping ~ended execution =
   | Child_stopped_by_owner -> Leave_active_call_for_restart
   | Child_returned ->
     (match execution with
-     | Operation_succeeded _ -> Close_active_call
+     | Operation_succeeded _ | Operation_handed_over _ -> Close_active_call
      | Operation_deferred -> Leave_active_call_for_restart
      | Operation_failed { kind; _ } ->
        (match kind with
@@ -127,6 +128,16 @@ let accepted_execution (operation : Chat_operation.t) =
   | Running _ -> None
 ;;
 
+(* The row of a handed-over request says [Succeeded]. That a next turn has to
+   take its decision is what the child of this settlement reported. *)
+let settled_execution ~reported operation =
+  match accepted_execution operation, reported with
+  | Some (Operation_succeeded accepted), Operation_handed_over handed
+    when String.equal accepted.outcome_ref handed.outcome_ref -> Some reported
+  | accepted, (Operation_handed_over _ | Operation_succeeded _ | Operation_deferred | Operation_failed _) ->
+    accepted
+;;
+
 let read_pending_projection store operation_id =
   let open Result.Syntax in
   let* operations = Keeper_chat_operation_store.batch_operations store ~operation_id in
@@ -134,7 +145,7 @@ let read_pending_projection store operation_id =
   | [] -> Error (Keeper_chat_operation_store.Integrity_error "recovery found an empty operation batch")
   | leader :: _ ->
     match accepted_execution leader with
-    | Some (Operation_failed _ | Operation_succeeded _ as execution) ->
+    | Some (Operation_failed _ | Operation_succeeded _ | Operation_handed_over _ as execution) ->
       Ok (Some (operation_id, operations, execution))
     | Some Operation_deferred -> Ok None
     | None -> Error (Keeper_chat_operation_store.Integrity_error "operation still Running after recovery")

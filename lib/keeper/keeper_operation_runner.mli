@@ -5,6 +5,10 @@ module Chat_operation = Keeper_chat_operation
 type operation_execution =
   | Operation_deferred
   | Operation_succeeded of { outcome_ref : string }
+  | Operation_handed_over of { outcome_ref : string }
+      (** The request ended without an answer of its own, and the Keeper's next
+          turn takes the decision it waited for. Its row is [Succeeded]
+          ({!Keeper_chat_operation_settlement.hand_over_running}). *)
   | Operation_failed of Chat_operation.failure
       (** The same facts are read back from the accepted operation on
           settlement and recovery. Before committing them, the Owner fills
@@ -99,5 +103,10 @@ val project_interrupted_by_restart : operation_runner:operation_runner option ->
 val project_interrupted_at_start : operation_runner:operation_runner option -> keeper_name:string -> Keeper_chat_operation_store.t -> Chat_operation.t list -> unit
 
 val accepted_execution : Chat_operation.t -> operation_execution option
+
+val settled_execution : reported:operation_execution -> Chat_operation.t -> operation_execution option
+(** {!accepted_execution} of a row that this settlement has just written.
+    [reported] is what the child returned. It is [Operation_handed_over] when
+    the child said so and the row was accepted under the same reference. *)
 
 val read_pending_projection : Keeper_chat_operation_store.t -> Keeper_chat_operation_store.Operation.Operation_id.t -> ((Keeper_chat_operation_store.Operation.Operation_id.t * Keeper_chat_operation_store.Operation.t list * operation_execution) option, Keeper_chat_operation_store.error) result

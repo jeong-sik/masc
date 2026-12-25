@@ -12,6 +12,9 @@ type queued_turn_failure_kind =
 
 type queued_turn_outcome =
   | Delivered of { outcome_ref : string }
+  | Handed_over of { outcome_ref : string }
+      (** The request ended without an answer or a failure, and the Keeper's
+          next turn takes the decision it waited for. *)
   | Failed of
       { kind : queued_turn_failure_kind
       ; detail : string

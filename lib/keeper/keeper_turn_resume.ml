@@ -10,33 +10,48 @@ type t =
   | Runtime_retry of Retry.admission
   | Gate_decision of Gate.admission
 
+type not_loaded =
+  | Unloadable of string
+  | Handed_to_next_turn of Gate.left_to_next_turn
+
+let of_gate_refusal = function
+  | Gate.Next_turn_goes_on left -> Handed_to_next_turn left
+  | Gate.Wait_unreadable why -> Unloadable why
+  | Gate.Decision_unusable why -> Unloadable (why ^ ". Send the request again.")
+;;
+
 let load ~config ~meta ~(binding : Native.binding) =
   let open Result.Syntax in
+  let unloadable result = Result.map_error (fun why -> Unloadable why) result in
   let { Native.base_path; keeper_name; operation_id; session_dir; session_id; execution_digest = _ } =
     binding
   in
   let with_owed_approval resume =
-    let+ approval = Gate.reload ~config ~keeper_name ~operation_id in
+    let+ approval = Gate.reload ~config ~keeper_name ~operation_id |> unloadable in
     resume, approval
   in
-  let* native = Native.load ~binding in
+  let* native = Native.load ~binding |> unloadable in
   match native with
   | Native.Resume resumed -> with_owed_approval (Native_call resumed)
   | Native.Terminal_pending _ ->
-    Error "native execution is terminal and awaiting Owner settlement; it cannot be dispatched again"
+    Error
+      (Unloadable
+         "native execution is terminal and awaiting Owner settlement; it cannot be dispatched again")
   | Native.No_pending ->
     let* decided =
       Gate.load ~config ~meta ~operation_id ~session_dir
-      |> Result.map_error Gate.not_resumed_to_string
+      |> Result.map_error of_gate_refusal
     in
     (match decided with
      | Some admission -> Ok (Gate_decision admission, Some admission)
      | None ->
-       let* saved = Saved.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id in
+       let* saved =
+         Saved.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id |> unloadable in
        (match saved with
         | Some admission -> with_owed_approval (Checkpoint admission)
         | None ->
-          let* retry = Retry.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id in
+          let* retry =
+            Retry.load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id |> unloadable in
           (match retry with
            | Some admission -> with_owed_approval (Runtime_retry admission)
            | None -> Ok (Admitted_input, None))))

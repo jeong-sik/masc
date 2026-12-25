@@ -1087,6 +1087,7 @@ let test_every_approval_wait_gets_its_answer () =
     let deferred = ref 0 in
     let ended = ref 0 in
     let not_resumed = ref [] in
+    let handed_over = ref [] in
     let all_wait, resolve_all_wait = Eio.Promise.create () in
     let all_ended, resolve_all_ended = Eio.Promise.create () in
     let execute ~sw:_ ~keeper_name:_ ~claim =
@@ -1137,21 +1138,30 @@ let test_every_approval_wait_gets_its_answer () =
          | Ok None -> fail "a claimed request has no wait"
          | Error why ->
            not_resumed := (Chat_operation.Operation_id.to_string id, why) :: !not_resumed;
-           Keeper_operation_runner.Operation_failed
-             { kind = Chat_operation.Turn_invariant
-             ; detail = Keeper_direct_gate_continuation.not_resumed_to_string why
-             ; outcome_ref = None
-             ; issue = None
-             })
+           (match why with
+            | Keeper_direct_gate_continuation.(Next_turn_goes_on (Conversation_elsewhere _)) ->
+              Keeper_operation_runner.Operation_handed_over { outcome_ref = "left to the next turn" }
+            | Keeper_direct_gate_continuation.(
+                Next_turn_goes_on (Could_not_go_on detail)
+                | Wait_unreadable detail | Decision_unusable detail) ->
+              Keeper_operation_runner.Operation_failed
+                { kind = Chat_operation.Turn_invariant
+                ; detail
+                ; outcome_ref = None
+                ; issue = None
+                }))
     in
     let runner =
       Keeper_operation_runner.
         { ready = (fun ~keeper_name:_ -> true)
         ; execute
         ; on_execution_settled =
-            (fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
+            (fun ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution ->
                match execution with
                | Operation_deferred -> every_one deferred ~of_:requests resolve_all_wait
+               | Operation_handed_over _ ->
+                 handed_over := Option.to_list claimed_operation_id @ !handed_over;
+                 every_one ended ~of_:answered resolve_all_ended
                | Operation_succeeded _ | Operation_failed _ ->
                  every_one ended ~of_:answered resolve_all_ended)
         ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
@@ -1200,8 +1210,8 @@ let test_every_approval_wait_gets_its_answer () =
     await ~clock all_ended;
     let outcome (id, _) =
       match command_ok (Registry.exact_operation ~base_path ~keeper_name id) with
-      | Some { Chat_operation.state = Chat_operation.Succeeded _; _ } -> "went on"
-      | Some { Chat_operation.state = Chat_operation.Failed _; _ } -> "ended"
+      | Some { Chat_operation.state = Chat_operation.Succeeded _; _ } -> "no failure"
+      | Some { Chat_operation.state = Chat_operation.Failed _; _ } -> "failed"
       | Some
           { Chat_operation.state =
               Chat_operation.(Queued | Running _ | Cancelled _)
@@ -1209,12 +1219,15 @@ let test_every_approval_wait_gets_its_answer () =
           }
       | None -> "no outcome"
     in
-    check (list string) "lost, moved on, still there" [ "ended"; "ended"; "went on" ]
+    check (list string) "lost, moved on, still there" [ "failed"; "no failure"; "no failure" ]
       (List.map outcome answered);
+    check (list string) "the Owner reports the one that is left to the next turn" [ "kmsg-moved" ]
+      (List.map Chat_operation.Operation_id.to_string !handed_over);
     let sender_asks_again name =
       match List.assoc_opt name !not_resumed with
       | Some (Keeper_direct_gate_continuation.Decision_unusable _) -> true
-      | Some (Keeper_direct_gate_continuation.Request_ended _) -> false
+      | Some (Keeper_direct_gate_continuation.Next_turn_goes_on _) -> false
+      | Some (Keeper_direct_gate_continuation.Wait_unreadable why) -> fail why
       | None -> fail (name ^ " did not end with a reason")
     in
     check bool "nobody can decide the first, so its sender asks again" true

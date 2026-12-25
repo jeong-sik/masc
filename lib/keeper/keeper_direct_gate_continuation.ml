@@ -70,22 +70,31 @@ let retained ~config ~operation_id ~reference =
     Ok original
   | Some _ | None -> Error "retained checkpoint does not own this original direct operation"
 
+type left_to_next_turn =
+  | Conversation_elsewhere of string
+  | Could_not_go_on of string
+
+let could_not_go_on result = Result.map_error (fun why -> Could_not_go_on why) result
+
 let current_with_original ~config ~operation_id ~session_dir ~session_id (waiting : Semantic.gate_wait) =
-  let* () = check_session_dir ~config ~session_dir ~session_id in
+  let* () = check_session_dir ~config ~session_dir ~session_id |> could_not_go_on in
   let* reference = match waiting.checkpoint with Semantic.Agent_core value -> Ok value
-    | Semantic.Official_client _ -> Error "official-client Gate has no Agent Core checkpoint" in
-  let* original = retained ~config ~operation_id ~reference in
+    | Semantic.Official_client _ ->
+      Error (Could_not_go_on "official-client Gate has no Agent Core checkpoint") in
+  let* original = retained ~config ~operation_id ~reference |> could_not_go_on in
   let* current = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id
-    |> Result.map_error (fun _ -> "current Keeper checkpoint is unavailable") in
+    |> Result.map_error (fun _ -> Could_not_go_on "current Keeper checkpoint is unavailable") in
   let original_checkpoint = Checkpoint.exact_snapshot_checkpoint original in
   let current_checkpoint = Checkpoint.exact_snapshot_checkpoint current in
   if not (List_util.is_prefix ~equal:( = ) original_checkpoint.messages current_checkpoint.messages) then
-    Error "the Keeper's history no longer begins with the messages this request stopped at"
+    Error (Conversation_elsewhere
+      "the Keeper's history no longer begins with the messages this request stopped at")
   else
-    let* source = Keeper_repetition_scope.load original_checkpoint.context |> Result.map_error Snapshot.error_to_string in
-    let* target = Keeper_repetition_scope.load current_checkpoint.context |> Result.map_error Snapshot.error_to_string in
+    let frame_error result = Result.map_error Snapshot.error_to_string result |> could_not_go_on in
+    let* source = Keeper_repetition_scope.load original_checkpoint.context |> frame_error in
+    let* target = Keeper_repetition_scope.load current_checkpoint.context |> frame_error in
     let* frame = Snapshot.restore_scope ~scope:(Keeper_execution_scope_id.direct_operation operation_id) ~source ~target
-      |> Result.map_error Snapshot.error_to_string in
+      |> frame_error in
     let context = Agent_core.Context.copy current_checkpoint.context ~eio:true in
     Keeper_repetition_scope.save context frame;
     Ok (current, {current_checkpoint with context})
@@ -108,9 +117,11 @@ let validate_native ~base_path ~keeper_name checkpoint =
       ~current_owner_epoch:(Native.process_epoch ())
       ~required_at:(Time_compat.now ())
     |> Result.map_error Agent_core.Error.to_string
+    |> could_not_go_on
   in
   Native.validate_continuation ~checkpoint ~expected ~client_kind:checkpoint.Semantic.client_kind
     ~runtime_id:checkpoint.runtime_id ~tool_surface_sha256:checkpoint.tool_surface_sha256
+  |> Result.map_error (fun why -> Conversation_elsewhere why)
 
 let capture_native ~operation_id ~(settled_session : Native.t) ~frame =
   match settled_session with
@@ -376,58 +387,74 @@ let decided ~base_path ~keeper_name obligation =
    Keeper's next turn takes it from there
    ([Keeper_heartbeat_stimulus_intake.row_owner]). *)
 type not_resumed =
+  | Wait_unreadable of string
   | Decision_unusable of string
-  | Request_ended of string
+  | Next_turn_goes_on of left_to_next_turn
 
-let not_resumed_to_string = function
-  | Decision_unusable why -> why ^ ". Send the request again."
-  | Request_ended why ->
-    why ^ ". The Keeper goes on with the decision in its next turn, so there is no need to \
-           send the request again."
+(* The history is saved only over the one that was read. A turn that saved
+   first took the conversation on. *)
+let save_refused = function
+  | Checkpoint.Not_installed { cause = Checkpoint.Source_changed _; _ } ->
+    Conversation_elsewhere "another turn saved the Keeper's history first"
+  | Checkpoint.Not_installed
+      { cause =
+          ( Checkpoint.Source_unavailable _ | Checkpoint.Candidate_identity_invalid _
+          | Checkpoint.Candidate_session_mismatch _ | Checkpoint.Candidate_turn_regressed _
+          | Checkpoint.Candidate_unencodable _ | Checkpoint.Candidate_content_mismatch _
+          | Checkpoint.Candidate_not_after_base _ | Checkpoint.Objects_not_installed _
+          | Checkpoint.Commit_not_installed _ ) as cause
+      ; _
+      } ->
+    Could_not_go_on
+      ("current-history Gate admission was not saved: " ^ Checkpoint.checkpoint_cas_error_to_string cause)
+  | Checkpoint.Installed _ ->
+    Could_not_go_on "current-history Gate admission is not durably confirmed"
 
 let resume ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir
     ~(waiting : Semantic.gate_wait) (selected : Semantic.gate_resolution) =
   let base_path = config.Workspace.base_path and keeper_name = meta.name in
   let obligation = selected.obligation in
   let unusable result = Result.map_error (fun why -> Decision_unusable why) result
-  and ended result = Result.map_error (fun why -> Request_ended why) result in
+  and left result = Result.map_error (fun left -> Next_turn_goes_on left) result in
   let* stored, resolution = decided ~base_path ~keeper_name obligation |> unusable in
   let* () = if stored = selected then Ok () else Error (Decision_unusable decision_changed) in
   let session_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
   let* authority, runtime_lane = match waiting.checkpoint with
     | Semantic.Official_client checkpoint ->
-      let* () = validate_native ~base_path ~keeper_name checkpoint |> ended in
+      let* () = validate_native ~base_path ~keeper_name checkpoint |> left in
       Ok (Official_client checkpoint, None)
     | Semantic.Agent_core _ ->
       let* source, checkpoint =
-        current_with_original ~config ~operation_id ~session_dir ~session_id waiting |> ended in
+        current_with_original ~config ~operation_id ~session_dir ~session_id waiting |> left in
       let* runtime_lane = match waiting.runtime_retry with
         | None -> Ok None
-        | Some retry -> resume_runtime_lane ~keeper_name retry |> Result.map Option.some |> ended in
+        | Some retry ->
+          resume_runtime_lane ~keeper_name retry |> Result.map Option.some |> could_not_go_on |> left in
       let* () = Checkpoint.save_agent_core_if_source ~keeper_name ~session_dir
           ~expected_source_ref:(Checkpoint.exact_snapshot_reference source)
           ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
         |> Checkpoint.require_confirmed_installation
         |> Result.map ignore
-        |> Result.map_error (fun _ ->
-             Request_ended "current-history Gate admission is not durably confirmed") in
+        |> Result.map_error save_refused
+        |> left in
       let* told = told_input ~base_path ~obligation resolution |> unusable in
       let* checkpoint = match told with
         | None -> Ok checkpoint
         | Some (identity, message) ->
           Keeper_approval_input_checkpoint.admit ~keeper_name ~session_dir ~identity ~message
-            (Keeper_turn_history.Full checkpoint) |> ended in
+            (Keeper_turn_history.Full checkpoint) |> could_not_go_on |> left in
       Ok (Agent_core checkpoint, runtime_lane) in
   let* () = Owner.resume_direct_gate ~base_path ~keeper_name ~operation_id ~waiting ~resolution:selected
-    |> owner |> ended in
+    |> owner |> could_not_go_on |> left in
   Ok {authority; transmitted=false; obligation; resolution; runtime_lane}
 
 let load ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir =
   let* state = Owner.direct_gate_state ~base_path:config.Workspace.base_path ~keeper_name:meta.name
-      ~operation_id |> owner |> Result.map_error (fun why -> Request_ended why) in
+      ~operation_id |> owner |> Result.map_error (fun why -> Wait_unreadable why) in
   match state with
   | None -> Ok None
-  | Some {resolution=None; _} -> Error (Request_ended "unresolved Gate operation was claimed")
+  | Some {resolution=None; _} ->
+    Error (Next_turn_goes_on (Could_not_go_on "unresolved Gate operation was claimed"))
   | Some {waiting; resolution=Some selected} ->
     resume ~config ~meta ~operation_id ~session_dir ~waiting selected
     |> Result.map Option.some
@@ -675,28 +702,29 @@ let finish_run ~config ~keeper_name ~operation_id ~model_answered ~goes_on admis
    wait for that approval is over at once, so it would only bring the
    operation back here.
 
-   A client that refused to go on before it read the decision leaves the
-   request where [load] leaves one, and its sender is told the same. *)
+   A client that refused to go on before it read the decision did not fail at
+   the work. It leaves the request where [load] leaves one: to the Keeper's
+   next turn. *)
+type request_end =
+  | Stays_open
+  | Ends_with of Keeper_request_failure.cause
+  | Goes_to_next_turn of string
+
 let failed_run_end ~config ~keeper_name ~run_error (admission, run_end) =
   let run_error = Keeper_internal_error.without_guidance_preparation_authority run_error in
-  let run_failure =
+  let ended =
     match Keeper_official_client_session_refusal.of_core_error run_error, run_end with
     | Some refusal, Left ->
-      Keeper_request_failure.Turn_continuation_unpersisted
-        { stage = Keeper_request_failure.Continuation_load
-        ; detail =
-            not_resumed_to_string
-              (Request_ended (Keeper_official_client_session_refusal.to_string refusal))
-        }
+      Goes_to_next_turn (Keeper_official_client_session_refusal.to_string refusal)
     | Some _, (Received | Taken_along) | None, (Received | Taken_along | Left) ->
-      (Keeper_request_failure.of_core_error run_error).cause in
+      Ends_with (Keeper_request_failure.of_core_error run_error).cause in
   match admission.authority, run_end with
-  | (Agent_core _ | Told), Left -> Ok (Some run_failure)
-  | (Agent_core _ | Told), (Received | Taken_along) -> Ok None
+  | (Agent_core _ | Told), Left -> Ok ended
+  | (Agent_core _ | Told), (Received | Taken_along) -> Ok Stays_open
   | Official_client checkpoint, (Received | Taken_along | Left) ->
     let* expected = Native.load ~base_path:config.Workspace.base_path ~keeper_name
       |> Result.map_error Native.read_error_to_string in
     match session_full_cause ~checkpoint
         ~approval_id:admission.obligation.approval_id expected with
-    | Some full -> Ok (Some full)
-    | None -> Ok (Some run_failure)
+    | Some full -> Ok (Ends_with full)
+    | None -> Ok ended

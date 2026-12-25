@@ -206,12 +206,15 @@ let test_adapter_requires_terminal_and_actual_send () = Eio_main.run(fun _ ->
   check bool "missing terminal details not completed" true
     (Result.is_error(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> Ok None) ~send:(fun _ -> fail "uncommitted send"))))
 let test_input_restart_is_silent_and_failure_is_sent () = Eio_main.run(fun _ ->
-  let bus=Keeper_chat_events.create () in
-  Keeper_chat_events.publish bus (terminal Keeper_turn_outcome.Input_restart "");
-  Keeper_chat_events.publish bus (Run_finished{run_id="r"});
-  check bool "an input restart attempt is delivered by sending nothing" true
-    (Result.is_ok(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> fail "no blocks for a restart")
-       ~send:(fun _ -> fail "an input restart attempt sends nothing")));
+  List.iter (fun (outcome, what) ->
+    let bus=Keeper_chat_events.create () in
+    Keeper_chat_events.publish bus (terminal outcome "");
+    Keeper_chat_events.publish bus (Run_finished{run_id="r"});
+    check bool (what ^ " is delivered by sending nothing") true
+      (Result.is_ok(Keeper_chat_telegram.deliver ~events:bus ~load_blocks:(fun _ -> fail ("no blocks for " ^ what))
+         ~send:(fun _ -> fail (what ^ " sends nothing")))))
+    [ Keeper_turn_outcome.Input_restart, "an input restart attempt"
+    ; Keeper_turn_outcome.Handed_to_next_turn, "a handed-over request" ];
   let bus=Keeper_chat_events.create () in
   Keeper_chat_events.publish bus (Keeper_chat_events.event_error "restarts ran out");
   let sent=ref [] in

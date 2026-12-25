@@ -423,6 +423,7 @@ let test_core_checkpoint_survives_codex_guidance_failure () =
                   let detail = match execution with
                     | Operation_failed {detail;_} -> detail
                     | Operation_deferred -> "unexpected checkpoint deferral"
+                    | Operation_handed_over _ -> "unexpected handover"
                     | Operation_succeeded _ -> "unexpected operation success" in
                   Eio.Promise.resolve
                     (if attempt < 3 then publish_blocked else publish_finished)

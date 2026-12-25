@@ -1741,7 +1741,8 @@ let test_uploads_resolve_at_the_keeper_boundary () =
     check_single_ok "no rich result escapes an abandoned or externally delivered attempt"
       (no_upload ~expected:[] (pending @ terminal)))
     [ []; [reply_details ~turn_outcome:Outcome.Input_restart ""]
-    ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""] ];
+    ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""]
+    ; [reply_details ~turn_outcome:Outcome.Handed_to_next_turn ""] ];
   let completed_post = E.External_effect_completed
       { target = Masc.Keeper_surface_post.Delivered_to_discord { channel_id = "other" } } in
   let status = Masc.Keeper_chat_blocks.status_kind_connector_text in
@@ -2926,6 +2927,7 @@ let test_connector_delivery_decisions () =
     ; O.No_visible_reply, text, B.Connector_no_visible_reply, Include_media
     ; O.Input_restart, text, B.Connector_no_visible_reply, Omit_media
     ; O.Terminal_effect_settled, text, B.Connector_no_visible_reply, Omit_media
+    ; O.Handed_to_next_turn, text, B.Connector_no_visible_reply, Omit_media
     ; O.Continuation_checkpoint, text, B.Connector_status {kind = Continuation_checkpoint}, Include_media
     ; O.Awaiting_gate_approval, text, B.Connector_waiting_text text, Include_media
     ; O.Awaiting_gate_approval, " \t", B.Connector_status {kind = Awaiting_gate_approval}, Include_media ];

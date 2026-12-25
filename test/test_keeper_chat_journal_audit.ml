@@ -260,7 +260,7 @@ let test_a_question_posted_mid_turn_is_not_the_answer () =
          ("no answer row is owed: " ^ Outcome.to_label turn_outcome)
          Audit.Match
          (Audit.compare (ending ~turn_outcome ~reply:"") without_answer))
-    [ Outcome.No_visible_reply; Outcome.Input_restart ];
+    [ Outcome.No_visible_reply; Outcome.Input_restart; Outcome.Handed_to_next_turn ];
   List.iter
     (fun turn_outcome ->
        Alcotest.(check verdict)

@@ -33,6 +33,7 @@ let all =
   ; TO.Input_restart
   ; TO.Terminal_effect_settled
   ; TO.Awaiting_gate_approval
+  ; TO.Handed_to_next_turn
   ; TO.No_visible_reply
   ]
 
@@ -298,7 +299,7 @@ let test_external_effect_status_survives_server_projection () =
       check string "typed Gate wait keeps the exact turn ref"
         (Ids.Turn_ref.to_string turn_ref)
         outcome_ref
-    | Server_keeper_chat_turn.Failed _ ->
+    | Server_keeper_chat_turn.Failed _ | Server_keeper_chat_turn.Handed_over _ ->
       fail "typed Gate wait did not remain deliverable for a queued turn"
 
 let test_visible_caption_and_media_persist_as_complete_body () =
@@ -938,7 +939,8 @@ let test_queued_delivery_requires_exact_turn_ref () =
     | Server_keeper_chat_turn.Failed { kind = Server_keeper_chat_turn.Missing_turn_ref; detail } ->
         check bool (label ^ " has diagnostic detail") true
           (String.trim detail <> "")
-    | Server_keeper_chat_turn.Failed _ | Server_keeper_chat_turn.Delivered _ ->
+    | Server_keeper_chat_turn.Failed _ | Server_keeper_chat_turn.Delivered _
+    | Server_keeper_chat_turn.Handed_over _ ->
         fail (label ^ " must fail with Missing_turn_ref")
   in
   check_failed "missing turn_ref"
@@ -962,7 +964,7 @@ let test_queued_delivery_requires_exact_turn_ref () =
   | Server_keeper_chat_turn.Delivered { outcome_ref } ->
       check string "valid turn_ref is preserved exactly"
         "trace-queued#42" outcome_ref
-  | Server_keeper_chat_turn.Failed _ ->
+  | Server_keeper_chat_turn.Failed _ | Server_keeper_chat_turn.Handed_over _ ->
     fail "valid turn_ref must produce Delivered"
 
 let test_terminal_commit_error_cannot_become_delivery_success () =
@@ -1062,6 +1064,31 @@ let test_wordless_control_turn_delivery () =
   | `Tool_calls_only -> ()
   | `Assistant_row _ ->
     fail "a wordless completed effect must not manufacture an assistant row"
+
+(* The next turn writes and sends the answer, so this end of the request is
+   neither a missing reply nor a row of its own. *)
+let test_a_handed_over_request_is_no_missing_reply () =
+  let body =
+    `Assoc
+      [ "reply", `String ""
+      ; TO.wire_key, `String (TO.to_label TO.Handed_to_next_turn)
+      ; ( TO.turn_ref_wire_key
+        , Ids.Turn_ref.to_yojson (Ids.Turn_ref.make ~trace_id:"handed-over" ~absolute_turn:7) )
+      ]
+    |> Yojson.Safe.to_string
+  in
+  let module Stream = Server_routes_http_keeper_stream.For_testing in
+  let canonical =
+    match Stream.canonical_reply_payload_of_body ~redact_text:Fun.id body with
+    | Ok canonical -> canonical
+    | Error error -> fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error)
+  in
+  check bool "it is not a failed reply" true
+    (Option.is_none
+       (Stream.direct_reply_terminal_error (Some canonical.payload_json) canonical.visible_reply));
+  match Stream.control_turn_delivery ~turn_outcome:canonical.turn_outcome ~spoken:None with
+  | `Tool_calls_only -> ()
+  | `Assistant_row _ -> fail "a handed-over request wrote an answer row"
 
 let test_media_only_queued_reply_uses_delivery_path () =
   match
@@ -1276,6 +1303,8 @@ let () =
             test_terminal_tool_owns_public_reply;
           test_case "wordless control turn delivery" `Quick
             test_wordless_control_turn_delivery;
+          test_case "a handed-over request is no missing reply" `Quick
+            test_a_handed_over_request_is_no_missing_reply;
           test_case "media-only queued reply uses delivery path" `Quick
             test_media_only_queued_reply_uses_delivery_path;
           test_case "media continuation uses assistant delivery path" `Quick

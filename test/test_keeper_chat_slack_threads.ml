@@ -863,7 +863,8 @@ let test_local_media_delivery () =
          check int "an abandoned or externally delivered attempt publishes no blocks"
            0 (List.length (control tail)))
          [ []; [reply_details ~turn_outcome:Outcome.Input_restart ""]
-         ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""; effect_completed] ];
+         ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""; effect_completed]
+         ; [reply_details ~turn_outcome:Outcome.Handed_to_next_turn ""] ];
        List.iter (fun (turn_outcome, receipt) ->
          let uploads = ref 0 in
          let blocks = control ~upload_files:(accept_files (fun _ -> incr uploads))

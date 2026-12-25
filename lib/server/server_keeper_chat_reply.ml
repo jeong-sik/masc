@@ -334,7 +334,7 @@ let public_reply_of_outcome ~turn_outcome ~reply =
   match (turn_outcome : Keeper_turn_outcome.t) with
   | Terminal_effect_settled -> None
   | Visible_reply | Continuation_checkpoint | Input_restart
-  | Awaiting_gate_approval | No_visible_reply -> Some reply
+  | Awaiting_gate_approval | Handed_to_next_turn | No_visible_reply -> Some reply
 
 let canonical_reply_payload_of_body ~redact_text body =
   let open Result.Syntax in
@@ -373,6 +373,7 @@ let canonical_reply_payload_of_body ~redact_text body =
       | Keeper_turn_outcome.Input_restart
       | Keeper_turn_outcome.Visible_reply
       | Keeper_turn_outcome.Awaiting_gate_approval
+      | Keeper_turn_outcome.Handed_to_next_turn
       | Keeper_turn_outcome.No_visible_reply -> false, false
     in
     let values_of key =
@@ -484,6 +485,7 @@ let direct_reply_terminal_error ?(has_visible_blocks = false) payload_json_opt v
      | Keeper_turn_outcome.Input_restart, _, _ -> None
      | Keeper_turn_outcome.Terminal_effect_settled, _, _ -> None
      | Keeper_turn_outcome.Awaiting_gate_approval, _, _ -> None
+     | Keeper_turn_outcome.Handed_to_next_turn, _, _ -> None
      | Keeper_turn_outcome.No_visible_reply, _, true -> None
      | Keeper_turn_outcome.Visible_reply, None, true -> None
      | Keeper_turn_outcome.No_visible_reply, _, false -> Some empty_direct_reply
@@ -515,6 +517,7 @@ let persisted_reply_blocks ~reply ~turn_outcome media_blocks =
   | Keeper_turn_outcome.Visible_reply, _ -> words_with_media ()
   | ( Keeper_turn_outcome.Input_restart
     | Keeper_turn_outcome.Terminal_effect_settled
+    | Keeper_turn_outcome.Handed_to_next_turn
     | Keeper_turn_outcome.No_visible_reply ), media_blocks -> media_blocks
 
 (* Only a canonical reply can supply a confirmed delivery target. An

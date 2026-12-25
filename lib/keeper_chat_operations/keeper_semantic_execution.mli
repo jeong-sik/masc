@@ -147,7 +147,15 @@ type input_branch = private
     head, including a later pending request. This is independent of the trace's
     global input head and survives consuming a phase-specific continuation.
     Reference identity is not physical payload or dispatch authority. *)
-type terminal = Completed | Cancelled | Failed of string
+type terminal =
+  | Completed
+  | Handed_over
+      (** The execution ended with a decision it never received, and the
+          Keeper's next turn takes that decision. It keeps the approvals it
+          names, which is how that turn finds the decision, so it is refused
+          when there is none. Nothing failed and nothing was answered. *)
+  | Cancelled
+  | Failed of string
 type recovery_origin =
   | Unconfirmed_sources
   | Confirmed_undispatched
@@ -180,7 +188,7 @@ type phase =
       { terminal : terminal
       ; unbound_approvals : string list
           (** The approvals of a stop that was not saved whole ([Gate_binding])
-              when the execution failed or was cancelled. It knew them by their
+              when the execution ended without completing. It knew them by their
               ids alone, so they are not in [gate_obligations]. *)
       }
 
@@ -192,9 +200,9 @@ type t = private
   ; gate_obligations : gate_obligation list
       (** The approvals this execution stopped for and has not handed on.
           [Discharge_gate] removes one. [Settle] keeps the rest, so an
-          execution that failed or was cancelled still says which decisions it
-          never received, with the [unbound_approvals] of its phase. A completed
-          one has none. *)
+          execution that failed, was cancelled or was handed over still says
+          which decisions it never received, with the [unbound_approvals] of its
+          phase. A completed one has none. *)
   ; receipt_obligations : receipt_obligation list
       (** The requests whose receipts only this execution may read. A request
           is owned by one execution at a time. [Settle] empties the list in the

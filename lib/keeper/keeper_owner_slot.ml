@@ -67,7 +67,7 @@ let ended_by_exception ~returned = function
     (match returned with
      (* The turn ended before the stop reached it: its answer is
         delivered, or its continuation is committed. *)
-     | Some ((Runner.Operation_succeeded _ | Runner.Operation_deferred) as ended) ->
+     | Some ((Runner.Operation_succeeded _ | Runner.Operation_handed_over _ | Runner.Operation_deferred) as ended) ->
        ended, Runner.Child_returned
      | Some (Runner.Operation_failed _) | None ->
        ( failed_without_turn Chat_operation.Interrupted_by_restart
@@ -102,7 +102,7 @@ let with_observed_turn observation execution =
        Runner.Operation_failed
          { failed with outcome_ref = Some (Ids.Turn_ref.to_string turn_ref) })
   | Runner.Operation_failed { outcome_ref = Some _; _ }
-  | Runner.Operation_deferred | Runner.Operation_succeeded _ -> execution
+  | Runner.Operation_deferred | Runner.Operation_succeeded _ | Runner.Operation_handed_over _ -> execution
 ;;
 
 let run_chat_child (a : Actor.t) runner ~interrupt_token ~observation =

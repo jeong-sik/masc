@@ -235,6 +235,45 @@ let test_a_succeeded_settlement_sends_run_finished () =
   check bool "no journal is written" false
     (Sys.file_exists (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id))
 
+(* The decision of a handed-over request becomes a turn's only at this
+   settlement, so the wake belongs here. The person sees the run end and no
+   failure. A request that was answered has nothing to wake the Keeper for. *)
+let test_a_handed_over_settlement_wakes_the_keeper () =
+  with_workspace @@ fun base_path ->
+  let meta =
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper_name; "trace_id", `String "trace-handed-over" ])
+    |> Result.get_ok
+  in
+  let entry = Keeper_registry.For_testing.register ~base_path keeper_name meta in
+  Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper_name)
+  @@ fun () ->
+  let operation_id = "op-wire-handed-over" in
+  let received, sink = collect_sink () in
+  let unregister =
+    Server_keeper_chat_live_sinks.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
+  in
+  Fun.protect ~finally:unregister @@ fun () ->
+  let operation =
+    operation_record keeper_name (op_id operation_id)
+      (Succeeded { completed_at = 43.; outcome_ref = "ref" })
+  in
+  let woken () = Keeper_wake_flag.get entry.fiber_wakeup in
+  settle ~execution:(Keeper_operation_runner.Operation_succeeded { outcome_ref = "ref" })
+    ~base_path ~keeper_name operation;
+  check bool "an answered request wakes nobody" false (woken ());
+  received := [];
+  settle ~execution:(Keeper_operation_runner.Operation_handed_over { outcome_ref = "ref" })
+    ~base_path ~keeper_name operation;
+  check bool "the Keeper is woken for the decision" true (woken ());
+  check (list (pair string string)) "the run ends without a failure"
+    [ "-", "RUN_FINISHED" ] (received_frames received);
+  check int "the conversation holds no failure for it" 0
+    (Keeper_chat_store.load ~base_dir:base_path ~keeper_name
+     |> List.filter (fun (row : Keeper_chat_store.chat_message) ->
+       Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Request_failure)
+     |> List.length)
+
 let test_same_request_id_keeps_keeper_wire_audiences_separate () =
   with_workspace @@ fun base_path ->
   let operation_id = "op-shared-request" in
@@ -2006,7 +2045,8 @@ let test_classified_turn_survives_owner_settlement () =
     in
     (match resolve_outcome (Error "state unavailable") with
      | Keeper_operation_runner.Operation_failed { kind = Store_unavailable; issue = Some Already_done; _ } -> ()
-     | Keeper_operation_runner.Operation_failed _ | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_deferred ->
+     | Keeper_operation_runner.Operation_failed _ | Keeper_operation_runner.Operation_succeeded _
+     | Keeper_operation_runner.Operation_handed_over _ | Keeper_operation_runner.Operation_deferred ->
        fail "state read failure lost the published effect");
     resolve_outcome (Ok operation.Keeper_chat_operation.state)
   in
@@ -2259,6 +2299,8 @@ let () =
             test_settle_sends_the_journaled_failure_then_the_record_end
         ; test_case "a succeeded settlement sends RUN_FINISHED" `Quick
             test_a_succeeded_settlement_sends_run_finished
+        ; test_case "a handed-over settlement wakes the Keeper" `Quick
+            test_a_handed_over_settlement_wakes_the_keeper
         ; test_case "a queue cancel sends each member its cancelled end" `Quick
             test_a_queue_cancel_sends_each_member_its_cancelled_end
         ; test_case "a cancel after a cut turn closes its items first" `Quick

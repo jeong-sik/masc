@@ -37,7 +37,7 @@ val save :
   patch_id:string ->
   toml:string ->
   create_only:bool ->
-  expected_revision:string option ->
+  expected_revision:Agent_core_sha256.t option ->
   Login_routes.answer
 
 (** Deletes patch [patch_id] and answers its id. A refusal answers 404 for a
@@ -48,7 +48,7 @@ val delete :
   base_path:string ->
   Auth_gate.authenticated ->
   patch_id:string ->
-  expected_revision:string option ->
+  expected_revision:Agent_core_sha256.t option ->
   Login_routes.answer
 
 (** The jacks a cable may name outside a patch, as GraphQL [patchbay] offers

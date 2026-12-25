@@ -363,14 +363,14 @@ let check_tool_cables ~base_path doc =
   | [] -> Ok ()
   | first :: _ -> Error first
 
-let revision_of_canonical_toml = Agent_core_sha256.hex
+let revision_of_canonical_toml toml = Agent_core_sha256.digest_string toml
 
 let revision doc = revision_of_canonical_toml (Patchbay_toml.to_toml_string doc)
 
 type replaces =
   | Whatever_is_stored
   | Nothing
-  | Revision of string
+  | Revision of Agent_core_sha256.t
 
 let replacement ~create_only ~expected_revision =
   match create_only, expected_revision with
@@ -455,7 +455,7 @@ let submit ~publish ~(config : Workspace_utils.config)
                       Error `Already_exists
                   | Ok (Some existing), Whatever_is_stored -> replacing existing
                   | Ok (Some existing), Revision read ->
-                      if String.equal (revision existing) read then
+                      if Agent_core_sha256.equal (revision existing) read then
                         replacing existing
                       else Error `Revision_conflict
                   | Error (Patch_parse_error _), Revision _ ->
@@ -617,7 +617,7 @@ let delete ~(config : Workspace_utils.config)
                 let remove existing =
                   match expected_revision, existing with
                   | None, _ -> unlink_patch_file ~config_root ~id:valid_id
-                  | Some read, Some doc when String.equal read (revision doc) ->
+                  | Some read, Some doc when Agent_core_sha256.equal read (revision doc) ->
                       unlink_patch_file ~config_root ~id:valid_id
                   | Some _, _ -> Delete_revision_conflict valid_id
                 in

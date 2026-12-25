@@ -1,18 +1,17 @@
 name: Changelog fragments
 
-# The whole directory is checked only when explicitly requested:
-# scripts/bump-version.sh runs the same check before it assembles a release.
-# The fragments a pull request changes are checked by the required `changes`
-# job of pr-type-check.yml, where a failure blocks the merge. A pull request
-# that touches the fragment script or release bump script runs their unit tests
-# here.
+# Optional changelog fragments in changelog.d/ are checked when a pull request
+# adds or edits one (in pr-type-check.yml's `changes` job) and before
+# scripts/bump-version.sh folds them into CHANGELOG.md. This workflow runs the
+# fragment and release bump unit tests when those scripts change, or checks all
+# existing fragments on manual dispatch.
 on:
   workflow_dispatch: {}
   pull_request:
     paths:
       - "scripts/bump-version.sh"
       - "scripts/changelog-fragments.py"
-      - "scripts/tests/test_bump_version_fold_base.py"
+      - "scripts/ci/pr_changelog_fragments.py"
       - "scripts/tests/test_changelog_fragments.py"
 
 permissions:
@@ -25,10 +24,8 @@ jobs:
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check every fragment cites its own pull request
+      - name: Check existing changelog fragments
         if: github.event_name == 'workflow_dispatch'
         run: python3 scripts/changelog-fragments.py check --dir changelog.d
-      - name: Check changelog fragment parsing, exemptions, and assembly
+      - name: Check changelog fragment parsing and assembly
         run: python3 -m unittest scripts.tests.test_changelog_fragments
-      - name: Check the release bump scans from the last release's fold
-        run: python3 -m unittest scripts.tests.test_bump_version_fold_base

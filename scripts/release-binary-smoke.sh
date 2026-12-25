@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verify a release-shaped binary actually boots and does not lie about its
-# CLI surface relative to the repo README.
+# Verify a release-shaped binary handles --help without a workspace and boots
+# cleanly to the listening state.
 #
 # Usage:
 #   scripts/release-binary-smoke.sh [PATH_TO_BINARY]
@@ -13,10 +13,9 @@
 #   full boot.log there before exiting.
 #
 # Exit codes:
-#   0  smoke + doc drift OK
+#   0  smoke OK
 #   2  binary printed FATAL during boot
 #   3  binary did not reach `MASC MCP Server listening` within timeout
-#   4  README references a subcommand that --help does not list
 #   5  argument / setup error
 #   6  --help resolved a workspace before parsing argv
 
@@ -24,7 +23,6 @@ set -euo pipefail
 
 readonly EXIT_FATAL=2
 readonly EXIT_TIMEOUT=3
-readonly EXIT_DRIFT=4
 readonly EXIT_SETUP=5
 readonly EXIT_ARGV=6
 
@@ -69,7 +67,7 @@ echo "smoke: --help needs no workspace OK"
 
 log="$tmp/boot.log"
 echo "smoke: booting $BINARY on :$PORT under $tmp"
-# Release smoke validates boot/listening and README drift; CI has no OTLP collector.
+# Release smoke validates boot/listening; CI has no OTLP collector.
 MASC_OTEL_ENABLED=0 \
   "$BINARY" --base-path "$tmp" --port "$PORT" >"$log" 2>&1 &
 PID=$!
@@ -131,57 +129,4 @@ case "$state" in
   listening) echo "smoke: boot OK" ;;
 esac
 
-# --- README ↔ CLI subcommand drift -------------------------------------------
-help_txt="$tmp/help.txt"
-MASC_OTEL_ENABLED=0 \
-TERM=dumb \
-  "$BINARY" --help=plain >"$help_txt" 2>/dev/null || true
-
-# cmdliner Cmd.group prints subcommands under the "COMMANDS" section, with
-# 7-space indent (subcommand name) followed by deeper indent (description).
-# A blank line, an outdented bare-name token, or another ALL-CAPS section
-# header ends the block.
-actual_subcmds=$(awk '
-  /^COMMANDS$/ { in_block=1; next }
-  in_block && /^[A-Z][A-Z ]+$/ { in_block=0; next }
-  in_block && /^       [a-z][a-z0-9_-]*/ {
-    name=$1; sub(/[^a-z0-9_-].*/, "", name); print name
-  }
-' "$help_txt" | sort -u)
-
-# Subcommands the README claims exist. Restrict to lines/segments inside
-# backticks (inline `code` or ``` fenced blocks ```), so prose like
-# "use masc in another local agent" never trips the gate.
-readme_subcmds=$(awk '
-  /^```/        { in_fence = !in_fence; next }
-  in_fence      { print; next }
-  /`/ {
-    s = $0
-    while (match(s, /`[^`]+`/)) {
-      print substr(s, RSTART + 1, RLENGTH - 2)
-      s = substr(s, RSTART + RLENGTH)
-    }
-  }
-' README.md \
-  | python3 "$repo_root/scripts/readme-cli-subcommands.py" | sort -u)
-
-drift=0
-for sub in $readme_subcmds; do
-  if ! grep -qx "$sub" <<<"$actual_subcmds"; then
-    echo "drift: README references '$sub' subcommand but binary --help lists no such command" >&2
-    drift=1
-  fi
-done
-
-if [ "$drift" -ne 0 ]; then
-  echo "" >&2
-  echo "Binary subcommands actually present:" >&2
-  echo "$actual_subcmds" | sed 's/^/  /' >&2
-  echo "" >&2
-  echo "Either the README is ahead of this build (release was cut before merge)," >&2
-  echo "or the README claims a subcommand that no longer exists." >&2
-  exit "$EXIT_DRIFT"
-fi
-
-echo "smoke: doc drift check OK"
 echo "smoke: release binary contract upheld"

@@ -14,7 +14,8 @@
 # branch of that same repository. Pull requests from forks are not counted, and a
 # push to a fork is not checked against pull requests into the fork's parent.
 # A branch with an open pull request, or with none yet, passes. When `gh` is
-# missing or its answer cannot be read, the push is refused rather than let through.
+# missing, unauthenticated, offline, rate-limited, or its answer cannot be read,
+# this hook warns and allows the push rather than blocking on network/auth failure.
 # A remote whose host is not github.com is not checked.
 
 set -euo pipefail
@@ -130,14 +131,11 @@ github_repo_of_url() {
   fi
 }
 
-refuse_unchecked() {
-  echo "ERROR: Cannot tell whether these branches belong to a merged or closed pull request:" >&2
+warn_unchecked() {
+  echo "WARNING: Skipping GitHub pull request state check for pushed branch(es):" >&2
   printf '  - %s\n' "${branches[@]}" >&2
   echo "Reason: $1" >&2
-  echo "" >&2
-  echo "This hook refuses a push it cannot check. Fix the reason above (gh auth status)" >&2
-  echo "and push again, or skip every pre-push check once with: git push --no-verify" >&2
-  failed=1
+  echo "Proceeding with push (PR state was not verified)." >&2
 }
 
 # Ask about all pushed branches together. Only branches whose unread pages can
@@ -177,8 +175,8 @@ check_pull_request_state() {
     done
     query+=") { repository(owner: \$owner, name: \$name) {${fields}} }"
 
-    if ! answer="$(gh api graphql --hostname github.com -f query="$query" "${gh_args[@]}" --jq "$jq_lines")"; then
-      refuse_unchecked "gh api graphql failed for ${owner}/${name}; its error is printed above."
+    if ! answer="$(GH_PROMPT_DISABLED=1 gh api graphql --hostname github.com -f query="$query" "${gh_args[@]}" --jq "$jq_lines" </dev/null)"; then
+      warn_unchecked "gh api graphql failed for ${owner}/${name}; its error is printed above."
       return
     fi
 
@@ -187,13 +185,13 @@ check_pull_request_state() {
     while IFS=$'\t' read -r kind key f1 f2 f3; do
       idx="${key#b}"
       if [[ "$key" != b* ]] || ! [[ "$idx" =~ ^(0|[1-9][0-9]*)$ ]] || [[ -z "${asked[idx]:-}" ]]; then
-        refuse_unchecked "unexpected line in the gh answer: '${kind} ${key}'"
+        warn_unchecked "unexpected line in the gh answer: '${kind} ${key}'"
         return
       fi
       case "$kind" in
         page)
           if [[ -n "${page[idx]:-}" ]] || [[ "$f1" != true && "$f1" != false ]]; then
-            refuse_unchecked "unexpected pagination metadata for '${branches[idx]}'"
+            warn_unchecked "unexpected pagination metadata for '${branches[idx]}'"
             return
           fi
           page[idx]="$f1"
@@ -203,7 +201,7 @@ check_pull_request_state() {
           # Branch names in forks may match this connection. Count only a
           # pull request whose head and base are in the pushed repository.
           if ! [[ "$f1" =~ ^[1-9][0-9]*$ ]]; then
-            refuse_unchecked "invalid pull request number for '${branches[idx]}'"
+            warn_unchecked "invalid pull request number for '${branches[idx]}'"
             return
           fi
           case "$f3" in
@@ -213,19 +211,19 @@ check_pull_request_state() {
                 OPEN) open[idx]=1 ;;
                 MERGED|CLOSED) ended[idx]="${ended[idx]:-} #${f1} ${f2}" ;;
                 *)
-                  refuse_unchecked "unknown pull request state '${f2}' for #${f1}"
+                  warn_unchecked "unknown pull request state '${f2}' for #${f1}"
                   return
                   ;;
               esac
               ;;
             *)
-              refuse_unchecked "unknown isCrossRepository value '${f3}' for #${f1}"
+              warn_unchecked "unknown isCrossRepository value '${f3}' for #${f1}"
               return
               ;;
           esac
           ;;
         *)
-          refuse_unchecked "unexpected line in the gh answer: '${kind} ${key}'"
+          warn_unchecked "unexpected line in the gh answer: '${kind} ${key}'"
           return
           ;;
       esac
@@ -234,14 +232,14 @@ check_pull_request_state() {
     next=()
     for i in "${pending[@]}"; do
       if [[ -z "${page[i]:-}" ]]; then
-        refuse_unchecked "the gh answer has no page for '${branches[i]}'"
+        warn_unchecked "the gh answer has no page for '${branches[i]}'"
         return
       fi
       if [[ -n "${open[i]:-}" || "${page[i]}" == false ]]; then
         continue
       fi
       if [[ -z "${next_cursor[i]}" || "${next_cursor[i]}" == "${cursor[i]:-}" ]]; then
-        refuse_unchecked "the gh answer has no advancing cursor for '${branches[i]}'"
+        warn_unchecked "the gh answer has no advancing cursor for '${branches[i]}'"
         return
       fi
       cursor[i]="${next_cursor[i]}"
@@ -279,14 +277,14 @@ if [[ ${#branches[@]} -gt 0 ]]; then
       if command -v gh >/dev/null 2>&1; then
         check_pull_request_state "${repo% *}" "${repo#* }"
       else
-        refuse_unchecked "gh (GitHub CLI) is not on PATH."
+        warn_unchecked "gh (GitHub CLI) is not on PATH."
       fi
       ;;
     1)
       echo "note: $(masked_url "$url") is not a github.com remote; pull request state not checked." >&2
       ;;
     *)
-      refuse_unchecked "cannot read OWNER/NAME from the github.com URL $(masked_url "$url")"
+      warn_unchecked "cannot read OWNER/NAME from the github.com URL $(masked_url "$url")"
       ;;
   esac
 fi

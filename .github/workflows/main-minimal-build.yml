@@ -307,9 +307,7 @@ jobs:
           fi
           last_green=$(gh run list --workflow main-minimal-build.yml --branch main --status success --limit 1 --json headSha,url --jq '"\(.[0].headSha[0:9]) \(.[0].url)"' 2>/dev/null || true)
           [ -z "$last_green" ] && last_green='(no successful run found)'
-          # The taxonomy workflow comments on any issue with no declaration
-          # block, so this body carries one, copied from the nightly lane.
-          body=$(printf '%s\n\n%s\n%s\n%s\n%s\n\n%s\n%s\n%s\n\n%s\n%s\n%s\n%s\n%s\n%s\n' \
+          body=$(printf '%s\n\n%s\n%s\n%s\n%s\n\n%s\n%s\n%s\n' \
             "main 최소 빌드가 \`${JOB_STATUS}\` 로 끝났습니다." \
             "- 실행: ${RUN_URL}" \
             "- 커밋: \`${GITHUB_SHA}\`" \
@@ -317,12 +315,6 @@ jobs:
             "- 마지막 green: ${last_green}" \
             '```' \
             "${digest}" \
-            '```' \
-            '```masc-triage' \
-            "kind: defect" \
-            "area: ci" \
-            "impact: degrades" \
-            "must-do: false" \
             '```')
           existing=$(gh issue list --state open --label "${label}" \
             --limit 1 --json number --jq '.[0].number // empty')

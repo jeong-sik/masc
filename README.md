@@ -561,9 +561,9 @@ persistent server before closing the UI, use `masc_keeper_down`.
 | Connect external services | [Keeper identity](docs/KEEPER-IDENTITY-MANUAL.md) |
 | Add procedures and skills | [Skills](docs/SKILLS.md) |
 | Understand runtime settings and prompts | [Configuration](docs/spec/14-configuration.md) · [Environment](docs/ENV-CONTRACT.md) · [Prompt map](docs/PROMPT-MAP.md) |
-| Understand the design and next steps | [Specifications](docs/spec/SPEC-INDEX.md) · [Roadmap](ROADMAP.md) |
+| Explore architecture specs | [Specifications](docs/spec/SPEC-INDEX.md) |
 | Find research, evidence, reports and run output | [Storage guide](docs/guides/WORKSPACE-STORAGE.md) |
-| Contribute a change | [Contributing](CONTRIBUTING.md) · [Contributor workflow](docs/guides/CONTRIBUTOR-WORKFLOW.md) · [Agent instructions](AGENTS.md) |
+| Follow repository review and CI rules | [Source review & CI](docs/CI-REVIEW-WORKFLOW.md) · [Agent instructions](AGENTS.md) |
 
 ## License
 

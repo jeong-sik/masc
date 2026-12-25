@@ -62,7 +62,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
 - 한 번 돌 때 하는 일
   1. main 최신 커밋을 받는다.
   2. 다음 버전 번호를 정한다(D1.1).
-  3. `scripts/bump-version.sh <버전>` 을 돌린다. 지금 리더가 손으로 하는 것과 같은 스크립트다. 조각 검사(`check`, `missing`, `folded`)와 조각 모음(`assemble`)이 그 안에서 돈다. 이어서 `scripts/check-version-truth.sh` 를 돌린다.
+  3. `scripts/bump-version.sh <버전>` 을 돌린다. 지금 리더가 손으로 하는 것과 같은 스크립트다. 조각 검사(`check`, `folded`)와 조각 모음(`assemble`)이 그 안에서 돈다. 이어서 `scripts/check-version-truth.sh` 를 돌린다.
   4. 결과를 고정 브랜치 `release/next` 에 force-push 한다.
   5. 열린 릴리즈 PR 이 없으면 연다. 있으면 제목(`chore(release): vX.Y.Z`)과 본문만 고친다.
 - 갱신 job 은 `concurrency` 그룹 하나로 한 번에 하나만 돌고, 기다리던 실행은 가장 새것만 남긴다. 태그 job(D2)은 이 그룹에 넣지 않는다.
@@ -99,15 +99,14 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
   3. `release-hold` 라벨을 뗀다.
 - 발행(`release.yml`)은 지금처럼 운영자 승인 뒤에 돌린다. RC run id 를 넘기는 방식도 그대로다.
 - 태그 커밋은 main 의 조상이라 `check_tag_ancestor` 를 바꾸지 않는다.
-- `release-coverage` 가 아닌 이유로 RC 가 실패하면 지금처럼 앞으로 간다. main 에서 고치고, 릴리즈 PR 이 다음 patch 로 다시 만들어지고, 그걸 병합한다.
-- `release-coverage` 가 실패하면 같은 버전을 다시 접는다(re-fold). 이때 태그는 이미 있다.
+- `changelog-fragments.py unfolded` 가 아닌 이유로 RC 가 실패하면 지금처럼 앞으로 간다. main 에서 고치고, 릴리즈 PR 이 다음 patch 로 다시 만들어지고, 그걸 병합한다.
+- `changelog-fragments.py unfolded` 가 실패하면 같은 버전을 다시 접는다(re-fold). 이때 태그는 이미 있다.
   1. main tip 에서 re-fold 브랜치를 만들고(이미 만든 것이 있으면 main tip 으로 rebase 하고) `scripts/bump-version.sh <같은 버전>` 을 다시 돌린다. 절 제목 날짜는 새 커밋의 UTC 날짜로 맞춘다.
-  2. 조각 없이 병합된 PR 이 목록에 있으면 bump 전에 조각을 쓴다. `### Exempt` 조각은 bump 가 지우므로 bump 뒤에 되살린다.
-  3. re-fold PR 에 `### Exempt` 조각을 넣고 force-push 해, CI 와 승인을 받아 병합한다.
-  4. 태그를 그 병합 커밋으로 옮기고 RC 를 다시 돌린다. 발행하지 않은 버전의 태그만 옮긴다. 이미 발행했으면 다음 patch 로 간다.
+  2. re-fold PR 을 force-push 해, CI 와 승인을 받아 병합한다.
+  3. 태그를 그 병합 커밋으로 옮기고 RC 를 다시 돌린다. 발행하지 않은 버전의 태그만 옮긴다. 이미 발행했으면 다음 patch 로 간다.
   - re-fold 병합은 `dune-project` 버전을 바꾸지 않으므로 태그 job 은 태그를 옮기지 않는다. 리더가 손으로 옮긴다. 그동안 `release-pr.yml` 이 만든 다음 버전 PR 은 병합하지 않는다.
   - 선례: `v0.83.6`(`faa6484d`)와 `v0.83.8`(`60f56a28`) 태그는 컷 뒤에 병합한 exempt·접기 커밋을 가리킨다.
-- 반복 실패의 끝: re-fold 로 같은 버전을 다시 내지 않으면, 남겨진 조각은 다음 버전 릴리스 PR 에서 접는다(또는 그 전에 전용 접기 PR 을 낸다). 그 시점부터 검사가 통과한다. 그때까지 `release-coverage` 의 실패는 "아직 다음 버전으로 안 접힌 조각이 있다"는 신호다.
+- 반복 실패의 끝: re-fold 로 같은 버전을 다시 내지 않으면, 남겨진 조각은 다음 버전 릴리스 PR 에서 접는다(또는 그 전에 전용 접기 PR 을 낸다). 그 시점부터 검사가 통과한다. 그때까지 `changelog-fragments.py unfolded` 의 실패는 "아직 다음 버전으로 안 접힌 조각이 있다"는 신호다.
 
 ### D3. 릴리즈 흐름에는 동결이 없다
 
@@ -120,8 +119,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
 - 릴리즈에 무엇이 들어가는지는 "언제 릴리즈 PR 을 병합하느냐"로 정한다.
 - 코드는 병합 시점의 main 전체가 들어간다. 노트(`## [X.Y.Z]`)는 릴리즈 PR 의 base 까지만 담는다.
   - hold 뒤에 main 에 들어온 PR 도 병합 직전 rebase 와 re-bump 로 이번 절에 접는다(D2).
-  - 태그 트리의 `changelog.d` 에는 `README.md` 와 형식이 맞는 `### Exempt` 조각만 남을 수 있다. 다른 파일이 남으면 `release-coverage` 가 실패하고 RC 는 실패다. 해소는 D2 의 re-fold(같은 버전을 다시 내는 길)이고, 다시 내지 않으면 다음 버전이 조각을 접을 때 실패가 끝난다(D2).
-  - `release-coverage` 는 버전을 바꾼 커밋 뒤에 병합된 PR 이 `## [X.Y.Z]` 절에 적혔는지도 본다.
+  - 태그 트리의 `changelog.d` 에는 `README.md` 와 옛 `### Exempt` 조각만 남을 수 있다. 다른 조각이 남으면 `changelog-fragments.py unfolded` 가 실패하고 RC 는 실패다. 해소는 D2 의 re-fold(같은 버전을 다시 내는 길)이고, 다시 내지 않으면 다음 버전이 조각을 접을 때 실패가 끝난다(D2).
   - main ruleset 은 `strict_required_status_checks_policy=false` 라 GitHub 은 낡은 base 의 병합을 막지 않는다. 병합 스크립트의 확인과 `gh pr merge` 사이에 들어온 PR 은 이 확인으로 막지 못하고, RC 가 잡는다.
 - 아직 내보낼 수 없는 기능은 feature flag 나 opt-in 설정 뒤에 둔다. 지금 `docs/guides/RELEASE-FREEZE.md` 에 이미 있는 방침이다.
 - 리더는 릴리즈 시점을 정한다. PO(`masc-productor-owner`)는 기능 단위나 마일스톤 단위로 무엇이 다음 릴리즈 전에 main 에 닿아야 하는지 나눈다.
@@ -129,7 +127,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
 ## 3. 바뀌지 않는 것
 
 - main 은 squash 병합만 받는다. 태그는 main 의 조상 커밋에만 단다(`check_tag_ancestor`).
-- 조각 형식(`changelog.d/<PR>.md`)과 `check`·`missing`·`folded` 검사는 그대로다. `release-coverage` 는 태그 트리에 접히지 않은 파일이 남아도 실패한다(D4).
+- 조각 형식과 `check`·`folded` 검사는 그대로다. `changelog-fragments.py unfolded` 는 태그 트리에 접히지 않은 조각이 남으면 실패한다(D4).
 - RC 세 축(compile·behavior·installation)과 발행 절차, 운영자의 발행 승인은 그대로다.
 - 릴리즈 PR 도 다른 PR 처럼 작성자 외 1계정 승인 뒤 병합된다.
 
@@ -139,7 +137,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
 |---|---|---|
 | 갱신이 승인을 지운다 | `dismiss_stale_reviews_on_push` 라서 갱신마다 승인이 사라진다. main push 간격 중앙값은 3.7분이다 | 컷할 때 `release-hold` 로 head 를 고정한다(D2) |
 | 리뷰어가 볼 게 많다 | 파일 30개 남짓, 대부분 조각 삭제 | 새 검사 `release-pr` 가 "이 PR 의 diff 는 base 에서 `bump-version.sh` 를 돌린 결과와 같다"를 확인한다. 리뷰어는 버전 번호와 `CHANGELOG.md` 문장만 본다 |
-| hold 중 main 이 움직인다 | 접지 않은 조각이 태그 트리에 남으면 RC 가 실패한다 | 병합 직전에 rebase·re-bump 하고 병합 스크립트가 main tip 을 확인한다. 남은 틈은 `release-coverage` 가 잡고 re-fold 한다(D2) |
+| hold 중 main 이 움직인다 | 접지 않은 조각이 태그 트리에 남으면 RC 가 실패한다 | 병합 직전에 rebase·re-bump 하고 병합 스크립트가 main tip 을 확인한다. 남은 틈은 `changelog-fragments.py unfolded` 가 잡고 re-fold 한다(D2) |
 | 컷이 자정(UTC)을 넘긴다 | 절 날짜와 태그 committer 날짜가 달라 RC 가 실패한다(`--expect-date`) | 병합 스크립트가 날짜를 확인하고 거절한다. 00:05Z 예약 갱신이 hold 아닌 PR 의 날짜를 바꾼다 |
 | 다음 push 가 태그 job 을 밀어낸다 | 버전 커밋의 실행이 취소되면 태그가 빠진다 | 태그 job 은 취소 그룹 밖에서 돌고, 태그 없는 가장 새 버전 커밋을 찾는다 |
 | 토큰이 새면 | 그 계정으로 push·PR 이 가능하다 | 토큰 권한을 `contents`·`pull-requests` 두 가지로 좁히고, `release/next` 브랜치 하나만 쓴다 |
@@ -150,7 +148,7 @@ main 이 squash 병합만 받는 한, 브랜치에 단 태그는 main 에 같은
   - 버전 번호: 입력이 없으면 patch, `version` 입력이면 그 번호.
   - `release-hold` 라벨이 있으면 갱신하지 않는다.
   - 병합 스크립트는 라벨이 없거나, 절 날짜가 오늘(UTC)이 아니거나, main tip 이 head 의 조상이 아니면 거절한다.
-  - `release-coverage` 는 트리에 접히지 않은 조각이 남거나 `### Exempt` 형식이 틀리면 실패한다.
+  - `changelog-fragments.py unfolded` 는 트리에 접히지 않은 조각이 남거나 조각 형식이 틀리면 실패한다.
   - 태그 job 은 버전 커밋 뒤에 다른 커밋이 와도 그 버전 커밋에 태그를 단다.
   - 같은 main 커밋에서 두 번 돌면 브랜치 내용이 같다.
   - 조각 형식 오류면 PR 을 고치지 않고 실패한다.

@@ -124,7 +124,7 @@ let test_the_answer_is_strict () =
 
 let test_a_result_read_is_request_bound () =
   let request : Host.t = Read_result {request_id="part"; original_request_id="page";
-    source_id=Some "board"; sha256=String.make 64 'a'; offset=4096} in
+    source_id=Some "board"; sha256=Agent_core_sha256.digest_string "the result"; offset=4096} in
   let listing json = Host.listing_of_json (`Assoc ["requests", `List [json]]) in
   check bool "continuation identity roundtrips" true (listing (Host.to_json request) = Ok [request]);
   let fields = match Host.to_json request with `Assoc fields -> fields | _ -> fail "request must be an object" in

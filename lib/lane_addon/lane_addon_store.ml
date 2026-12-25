@@ -134,17 +134,14 @@ let retained_scheme = function
   | Blob Png -> "lane-png"
   | Blob Wav -> "lane-wav"
   | Sequence -> "lane-sequence"
-let retained_uri kind hash = retained_scheme kind ^ ":" ^ hash
+let retained_uri kind hash = retained_scheme kind ^ ":" ^ Agent_core_sha256.to_hex hash
 let retained_kind_of_uri uri =
   match String.index_opt uri ':' with
   | None -> None
   | Some colon ->
       let scheme = String.sub uri 0 colon in
       List.find_opt (fun kind -> String.equal (retained_scheme kind) scheme) retained_kinds
-let shard_prefix hash =
-  if not (String_util.is_lowercase_sha256_hex hash) then
-    invalid_arg "Lane_addon_store.shard_prefix: expected 64-character lowercase hex SHA-256";
-  String.sub hash 0 2
+let shard_prefix hash = String.sub (Agent_core_sha256.to_hex hash) 0 2
 let sharded_path dir filename hash =
   Filename.concat (Filename.concat dir (shard_prefix hash)) filename
 let evidence_directory = "evidence"
@@ -154,17 +151,18 @@ let retained_dir = function
   | Blob (Json | Png | Wav) -> evidence_directory
   | Sequence -> sequences_directory
 let retained_filename kind hash =
-  match kind with
-  | Blob format -> hash ^ blob_extension format
-  | Sequence -> hash ^ ".json"
+  Agent_core_sha256.to_hex hash
+  ^ (match kind with
+     | Blob format -> blob_extension format
+     | Sequence -> ".json")
 let retained_label = function
   | Blob (Json | Png | Wav) -> "retained evidence"
   | Sequence -> "retained sequence"
 let flat_retained_path dir filename = Filename.concat dir filename
 let blob_path format hash =
-  sharded_path evidence_directory (hash ^ blob_extension format) hash
+  sharded_path evidence_directory (retained_filename (Blob format) hash) hash
 let sequence_path hash =
-  sharded_path sequences_directory (hash ^ ".json") hash
+  sharded_path sequences_directory (retained_filename Sequence hash) hash
 let owned_path_kind t relative = protect (fun () ->
   let parent = Filename.dirname relative in
   let* _ = Fs_compat.inspect_owned_directory_chain
@@ -190,7 +188,7 @@ let verify_single_link_sha256 ~ownership_root ~hash abs_path ~label =
       in
       (match observed with
        | None -> Ok Flat_missing
-       | Some chunk when not (String.equal chunk.Fs_compat.sha256 hash) ->
+       | Some chunk when not (String.equal chunk.Fs_compat.sha256 (Agent_core_sha256.to_hex hash)) ->
          Error (label ^ " digest mismatch")
        | Some chunk ->
          (* Re-verify single-link identity right before rename/unlink so a
@@ -254,7 +252,7 @@ let promote_flat_retained_file t kind hash = protect (fun () ->
           in
           (match observed with
            | None -> Error (label ^ " disappeared during promotion")
-           | Some chunk when not (String.equal chunk.Fs_compat.sha256 hash) ->
+           | Some chunk when not (String.equal chunk.Fs_compat.sha256 (Agent_core_sha256.to_hex hash)) ->
              Error (label ^ " digest mismatch")
            | Some _ ->
              (try Unix.unlink flat_abs
@@ -282,12 +280,12 @@ let resolve_or_promote_retained_path t kind hash = protect (fun () ->
 let canonical_blob_kind t format hash =
   resolve_or_promote_retained_path t (Blob format) hash
 let match_flat_retained_name name ~ext kind =
-  if String.length name = 64 + String.length ext
-     && Filename.check_suffix name ext
-  then
-    let hash = String.sub name 0 64 in
-    if String_util.is_lowercase_sha256_hex hash then Some (kind, hash) else None
-  else None
+  match Filename.chop_suffix_opt ~suffix:ext name with
+  | None -> None
+  | Some stem ->
+    (match Agent_core_sha256.of_hex stem with
+     | Ok hash -> Some (kind, hash)
+     | Error _ -> None)
 let retained_kind_of_flat_evidence_name name =
   match match_flat_retained_name name ~ext:".json" (Blob Json) with
   | Some _ as matched -> matched
@@ -332,11 +330,11 @@ let migrate_flat_retained_files t = protect (fun () ->
   Ok (evidence_count + sequence_count))
 let blob_reference_of_hash format hash =
   { uri = retained_uri (Blob format) hash; sha256 = Some hash }
-let blob_reference bytes = blob_reference_of_hash Json (digest bytes)
-let png_blob_reference bytes = blob_reference_of_hash Png (digest bytes)
-let wav_blob_reference bytes = blob_reference_of_hash Wav (digest bytes)
+let blob_reference bytes = blob_reference_of_hash Json (Agent_core_sha256.digest_string bytes)
+let png_blob_reference bytes = blob_reference_of_hash Png (Agent_core_sha256.digest_string bytes)
+let wav_blob_reference bytes = blob_reference_of_hash Wav (Agent_core_sha256.digest_string bytes)
 let write_blob_as format t bytes =
-  let hash = digest bytes in
+  let hash = Agent_core_sha256.digest_string bytes in
   let* () = write t (blob_path format hash) bytes in
   Ok (blob_reference_of_hash format hash)
 let write_blob = write_blob_as Json
@@ -349,9 +347,9 @@ let write_wav_blob t bytes =
   | Ok (_ : Machine_observation_packet.Wav.t) -> write_blob_as Wav t bytes
   | Error detail -> Error ("a WAV blob must hold one mono 16-bit PCM WAV file: " ^ detail)
 let recovery_blob_path format hash =
-  Filename.concat "sampling-evidence" (hash ^ blob_extension format)
+  Filename.concat "sampling-evidence" (retained_filename (Blob format) hash)
 let write_sampling_blob t bytes =
-  let hash = digest bytes in
+  let hash = Agent_core_sha256.digest_string bytes in
   match write t (blob_path Json hash) bytes with
   | Ok () -> Ok (blob_reference_of_hash Json hash)
   | Error detail -> protect (fun () ->
@@ -371,8 +369,7 @@ let write_sampling_blob t bytes =
       | Fs_compat.Exact_kind (Unix.S_SOCK) -> Error detail)
 let retained_address (reference : evidence) =
   match reference.sha256, retained_kind_of_uri reference.uri with
-  | Some hash, Some kind when String_util.is_lowercase_sha256_hex hash
-      && reference.uri = retained_uri kind hash -> Ok (kind, hash)
+  | Some hash, Some kind when reference.uri = retained_uri kind hash -> Ok (kind, hash)
   | _ -> Error "evidence is not retained in this Lane store"
 type read_budget = { mutable remaining : int }
 type bounded_read_error = Read_limit_exceeded | Read_missing of string | Read_failed of string
@@ -413,7 +410,8 @@ let read_blob_bounded ~budget t reference =
   let* kind, hash = retained_address reference |> Result.map_error (fun e -> Read_failed e) in
   let read relative =
     let* bytes = read_file_bounded ~budget ~ownership_root:t.root (Filename.concat t.root relative) in
-    if digest bytes = hash then Ok bytes else Error (Read_failed "evidence digest mismatch") in
+    if Agent_core_sha256.(equal (digest_string bytes) hash) then Ok bytes
+    else Error (Read_failed "evidence digest mismatch") in
   match kind with
   | Sequence ->
       let path = sequence_path hash in
@@ -450,8 +448,9 @@ let read_blob ?(max_bytes=max_int) t reference =
 let png_blob_reference_of_uri uri =
   match retained_kind_of_uri uri, String.index_opt uri ':' with
   | Some (Blob Png), Some colon ->
-      let hash = String.sub uri (colon + 1) (String.length uri - colon - 1) in
-      if String_util.is_lowercase_sha256_hex hash then Some (blob_reference_of_hash Png hash) else None
+      (match Agent_core_sha256.of_hex (String.sub uri (colon + 1) (String.length uri - colon - 1)) with
+       | Ok hash -> Some (blob_reference_of_hash Png hash)
+       | Error _ -> None)
   | (Some (Blob (Json | Png | Wav) | Sequence) | None), (Some _ | None) -> None
 let read_png_blob ?max_bytes t reference =
   let* kind, _ = retained_address reference in
@@ -492,7 +491,8 @@ let read_blob_slice ?snapshot t reference ~offset ~max_bytes = protect (fun () -
           |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string in
         (match chunk with
          | None -> Error "retained result disappeared"
-         | Some chunk when chunk.Fs_compat.sha256 <> hash -> Error "retained result digest mismatch"
+         | Some chunk when not (String.equal chunk.Fs_compat.sha256 (Agent_core_sha256.to_hex hash)) ->
+             Error "retained result digest mismatch"
          | Some chunk -> checked chunk.content chunk.snapshot)
     | Some expected ->
         let* chunk = Fs_compat.load_owned_regular_file_range
@@ -533,7 +533,7 @@ let write_sequence_node t node =
     | Record node -> node.count, evidence_to_json node.previous, `String node.bytes in
   let bytes = Yojson.Safe.to_string (`Assoc ["schema", `String sequence_schema;
     "entry_count", `Int count; "previous", previous; "record", record]) in
-  let hash = digest bytes in
+  let hash = Agent_core_sha256.digest_string bytes in
   let reference = { uri = retained_uri Sequence hash; sha256 = Some hash } in
   let path = sequence_path hash in
   let* kind = resolve_or_promote_retained_path t Sequence hash in
@@ -1799,11 +1799,16 @@ let query_observations t ~instance_id ~expected_seq ~max_bytes ~since ~until ~la
     Ok { rows = List.rev rows; coverage = List.rev coverage @
       [query_coverage ~last ~rows_complete ~coverage_complete ~readable] }
 module Row_ids = Set.Make (String)
-let retained_reference = function
+let retained_reference json =
+  let incomplete = "retained evidence requires its URI and SHA-256" in
+  match json with
   | `Assoc fields ->
       (match List.assoc_opt "uri" fields, List.assoc_opt "sha256" fields with
-       | Some (`String uri), Some (`String hash) -> Ok { uri; sha256 = Some hash }
-       | _ -> Error "retained evidence requires its URI and SHA-256")
+       | Some (`String uri), Some (`String digest) ->
+           (match Agent_core_sha256.of_hex digest with
+            | Ok hash -> Ok { uri; sha256 = Some hash }
+            | Error _ -> Error incomplete)
+       | _ -> Error incomplete)
   | _ -> Error "retained evidence requires an object"
 
 (* Traverse only the selected record's structured references, never the bodies
@@ -1881,9 +1886,10 @@ let freeze t ~instance_id ~binding ~row_ids =
                 ~f:(fun () _ _ -> Ok ())) (Ok ()) references in
           let matching = List.filter (fun (row : row) -> Row_ids.mem row.id requested) output.rows in
           let found = List.fold_left (fun ids (row : row) -> Row_ids.add row.id ids) found matching in
-          let hash = digest bytes in
+          let hash = Agent_core_sha256.digest_string bytes in
           let retained = `Assoc ["sequence", `Int seq;
-            "uri", `String (retained_uri (Blob Json) hash); "sha256", `String hash;
+            "uri", `String (retained_uri (Blob Json) hash);
+            "sha256", `String (Agent_core_sha256.to_hex hash);
             "path", `String (Filename.concat t.root (blob_path Json hash))] in
           let size = String.length (Yojson.Safe.to_string retained) + (if acc = [] then 0 else 1) in
           if size > remaining then Error "selected evidence manifest exceeds package byte envelope; select fewer rows"
@@ -1899,14 +1905,16 @@ let freeze t ~instance_id ~binding ~row_ids =
          history or assembling multiple full bodies in one memory buffer. *)
       let bytes = Yojson.Safe.to_string (base_bundle observations) in
       let* reference = write_blob t bytes in
-      let path = Filename.concat t.root (blob_path Json (digest bytes)) in
+      let hash = Agent_core_sha256.digest_string bytes in
+      let sha256 = Agent_core_sha256.to_hex hash in
+      let path = Filename.concat t.root (blob_path Json hash) in
       Ok (`Assoc ["instance_id", `String instance_id;
         "row_ids", `List (List.map (fun id -> `String id) row_ids);
         "evidence", `Assoc ["uri", `String reference.uri;
-        "sha256", `String (digest bytes); "path", `String path];
+        "sha256", `String sha256; "path", `String path];
         "row_count", `Int (Row_ids.cardinal found);
         "message", `String ("Optional Lane evidence: " ^ path
-          ^ "\nSHA-256: " ^ digest bytes
+          ^ "\nSHA-256: " ^ sha256
           ^ "\nThe observations list names retained record paths and SHA-256 digests. Read those records for original sources and output."
           ^ "\nUse, defer, or independently check this evidence as appropriate. Your current task continues.")])
 
@@ -1921,8 +1929,8 @@ let publish_for_keeper ~base_path t frozen = protect (fun () ->
   let blobs = Tool_blob_store.create ~base_path in
   let publish_one ~mime published reference =
     match Published.find_opt reference.uri published with
-    | Some artifact when reference.sha256 = Some artifact.Tool_output.sha256 -> Ok (published, artifact)
-    | Some _ -> Error "retained evidence digest disagrees with its URI"
+    (* [retained_address] read both references, so one URI is one digest. *)
+    | Some artifact -> Ok (published, artifact)
     | None ->
         let* bytes = read_blob t reference in
         let artifact = Tool_blob_store.put_durable blobs ~bytes ~mime in

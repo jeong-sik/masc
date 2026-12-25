@@ -16,7 +16,7 @@ type t =
       (** One file's bytes at a commit of a granted repository. *)
   | Read_result of {
       request_id : string; original_request_id : string; source_id : string option;
-      sha256 : string; offset : int;
+      sha256 : Agent_core_sha256.t; offset : int;
     }
       (** A bounded slice of a result already retained for this same installation,
           original request and source. The advertised SHA alone grants no read. *)

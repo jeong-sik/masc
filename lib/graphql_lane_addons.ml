@@ -870,7 +870,8 @@ let make_types () =
             ~args:Arg.[]
             ~resolve:(fun _ (e : Lane_addon_types.evidence) -> e.uri)
         ; Schema.field "sha256" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (e : Lane_addon_types.evidence) -> e.sha256)
+            ~resolve:(fun _ (e : Lane_addon_types.evidence) ->
+              Option.map Agent_core_sha256.to_hex e.sha256)
         ]
   in
   let row_typ =

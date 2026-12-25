@@ -46,8 +46,7 @@ let decode ?store json =
         let* id = text value in
         (match List.find_opt (fun (key, _, _, _) -> key = id) artifacts with
          | None -> Error ("unknown row artifact_id: " ^ id)
-         | Some (_, _, reference, _) -> Ok (`Assoc ["uri", `String reference.uri;
-             "sha256", Option.fold ~none:`Null ~some:(fun value -> `String value) reference.sha256]))
+         | Some (_, _, reference, _) -> Ok (Lane_addon_types.evidence_to_json reference))
     | `Assoc fields as reference when not (List.mem_assoc "artifact_id" fields) -> Ok reference
     | _ -> Error "evidence requires an artifact_id or URI and SHA-256 reference" in
   let* rows = match List.assoc "rows" fields with

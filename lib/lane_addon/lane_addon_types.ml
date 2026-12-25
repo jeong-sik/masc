@@ -1,6 +1,6 @@
 type contribution = Observe | Derive | Act
 type row_kind = Event | Value | Relation
-type evidence = { uri : string; sha256 : string option }
+type evidence = { uri : string; sha256 : Agent_core_sha256.t option }
 type clock = { domain : string; value : string }
 type row = {
   id : string; lane_id : string; kind : row_kind; title : string;
@@ -162,11 +162,16 @@ let finite = function
        | FP_nan | FP_infinite -> Error "expected finite timestamp")
   | _ -> Error "expected numeric timestamp"
 let evidence_to_json (e : evidence) =
-  `Assoc ["uri", string e.uri; "sha256", optional string e.sha256]
+  `Assoc ["uri", string e.uri;
+    "sha256", optional (fun digest -> string (Agent_core_sha256.to_hex digest)) e.sha256]
 let evidence_of_json json =
   let* fields = Json_decode_fields.object_fields ~context:"evidence" ~required:["uri"; "sha256"] json in
   let* uri = text "uri" (field fields "uri") in
-  let* sha256 = nullable (text "sha256") (field fields "sha256") in
+  let* sha256 = nullable (fun value ->
+    let* digest = text "sha256" value in
+    Agent_core_sha256.of_hex digest
+    |> Result.map_error (fun error -> "sha256: " ^ Agent_core_sha256.hex_error_to_string error))
+    (field fields "sha256") in
   Ok { uri; sha256 }
 let clock_to_json (c : clock) = `Assoc ["domain", string c.domain; "value", string c.value]
 let clock_of_json json =

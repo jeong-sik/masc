@@ -5,7 +5,7 @@ type t =
   | Read_records of { request_id : string; source_id : string; start : Lane_addon_records.start }
   | Read_file of { request_id : string; source_id : string; commit : string; path : string }
   | Read_result of { request_id : string; original_request_id : string; source_id : string option;
-                     sha256 : string; offset : int }
+                     sha256 : Agent_core_sha256.t; offset : int }
   | Ask of { request_id : string; questions : Keeper_ask.question list; context : string option }
   | Withdraw_ask of { request_id : string; ask_id : string; reason : string }
   | Web_search of Lane_addon_search_result.request
@@ -37,7 +37,7 @@ let to_json = function
       `Assoc ["kind", `String "read_result"; "request_id", `String request_id;
         "original_request_id", `String original_request_id;
         "source_id", Option.fold ~none:`Null ~some:(fun s -> `String s) source_id;
-        "sha256", `String sha256; "offset", `Int offset]
+        "sha256", `String (Agent_core_sha256.to_hex sha256); "offset", `Int offset]
   | Ask {request_id; questions; context} ->
       `Assoc ["kind", `String "ask"; "request_id", `String request_id;
         "questions", `List (List.map Keeper_ask.question_to_json questions);
@@ -101,9 +101,10 @@ let read_result fields =
       | Some `Null -> Ok None
       | Some (`String source) when String.trim source <> "" -> Ok (Some source)
       | Some _ | None -> Error "source_id must name the original source or be null for source-free requests" in
-    let* sha256 = text fields "sha256" in
-    let* () = if String_util.is_lowercase_sha256_hex sha256 then Ok ()
-      else Error "sha256 requires the advertised lowercase SHA-256" in
+    let* digest = text fields "sha256" in
+    let* sha256 = Agent_core_sha256.of_hex digest
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+        "sha256 requires the advertised lowercase SHA-256") in
     let* offset = match List.assoc_opt "offset" fields with
       | Some (`Int offset) when offset >= 0 -> Ok offset
       | Some _ | None -> Error "offset must be a nonnegative integer" in

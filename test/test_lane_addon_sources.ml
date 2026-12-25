@@ -45,8 +45,8 @@ let envelope id observations = `Assoc ["source_id", `String id; "incarnation", `
   "cursor", `String "cursor-1"; "complete", `Bool true; "detail", `Null;
   "observations", `List observations]
 let write path bytes = Out_channel.with_open_bin path (fun out -> output_string out bytes)
-let own_reference json : Types.evidence = {
-  uri=text (member "uri" json);sha256=Some (text (member "sha256" json))}
+let own_reference json = require (Types.evidence_of_json json)
+let hash_of (reference : Types.evidence) = Agent_core_sha256.to_hex (Option.get reference.sha256)
 
 let test_file_rotation_keeps_exact_original_bytes () = with_store (fun dir store ->
   let path = Filename.concat dir "source.json" in
@@ -66,7 +66,7 @@ let test_file_rotation_keeps_exact_original_bytes () = with_store (fun dir store
   write path "{\"source_id\":\"rotated\"}";
   Sys.remove path;
   check string "rotation and deletion do not remove evidence" bytes (require (Store.read_blob store reference));
-  check string "retained SHA describes original bytes" (Store.digest bytes) (Option.get reference.sha256))
+  check string "retained SHA describes original bytes" (Store.digest bytes) (hash_of reference))
 
 let test_duplicate_snapshot_keys_cannot_replace_host_evidence () = with_store (fun dir store ->
   let path = Filename.concat dir "duplicate.json" in
@@ -345,7 +345,7 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
   check bool "completed worker capture supplies context" true (member "complete" source = `Bool true);
   let capture = member "observations" source |> list |> List.hd in
   let screen_ref = member "screen" capture |> own_reference in
-  let sha256 = Option.get screen_ref.sha256 in
+  let sha256 = hash_of screen_ref in
   check string "the capture names the screen as a PNG blob" ("lane-png:" ^ sha256) screen_ref.uri;
   let stored = Filename.concat (Filename.concat (Filename.concat (Store.root store) "evidence") (String.sub sha256 0 2)) (sha256 ^ ".png") in
   check bool "the stored screen blob is a .png file that starts with the PNG signature" true
@@ -487,7 +487,8 @@ let test_machine_sound_travels_as_a_wav_blob () = with_store (fun _dir store ->
   (match sound with
    | P.Sound_reference.Clip (r, wav) ->
        check int "the clip keeps its first sample" 10 r.P.Sound.first_sample;
-       check string "the clip names the WAV's digest" (Store.digest tone) wav.sha256;
+       check string "the clip names the WAV's digest" (Store.digest tone)
+         (Agent_core_sha256.to_hex wav.sha256);
        check bool "the WAV is declared row evidence" true
          (List.mem { Types.uri = wav.uri; sha256 = Some wav.sha256 } row.evidence);
        check bool "the host kept the WAV blob" true

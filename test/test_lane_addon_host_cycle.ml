@@ -30,6 +30,8 @@ module F = Exact_output_fixture
 let member = Yojson.Safe.Util.member
 let text key json = member key json |> Yojson.Safe.Util.to_string
 let unwrap = function Ok v -> v | Error message -> fail message
+let digest key json =
+  unwrap (Agent_core_sha256.of_hex (text key json) |> Result.map_error Agent_core_sha256.hex_error_to_string)
 let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
@@ -1635,14 +1637,14 @@ let capture_retained_result worker ~id ~source_id =
     match member "status" result with
     | `String "result_exceeds_frame" when text "request_id" arguments=id ->
         marker := Some result;
-        queue_chunk id (text "retained_sha256" result) 0
+        queue_chunk id (digest "retained_sha256" result) 0
     | `String "result_chunk" when text "original_request_id" result=id ->
         Buffer.add_string bytes (Base64.decode_exn (text "content" result));
         if member "eof" result = `Bool true then (
           check string "reconstructed result matches its advertised digest"
             (text "sha256" result) (Lane_addon_store.digest (Buffer.contents bytes));
           completed := Some (Yojson.Safe.from_string (Buffer.contents bytes)))
-        else queue_chunk id (text "sha256" result) Yojson.Safe.Util.(result |> member "next_offset" |> to_int)
+        else queue_chunk id (digest "sha256" result) Yojson.Safe.Util.(result |> member "next_offset" |> to_int)
     | _ -> ());
   completed, marker
 
@@ -1752,7 +1754,7 @@ let rest_of_a_retained_result_after_replacement ~manifest answer =
       match live () with [id] -> id <> first && cycles config >= 1 | [] | _ :: _ :: _ -> false);
     worker.listing := [Lane_addon_host_request.to_json
       (Read_result {request_id="rest"; original_request_id="giant-page"; source_id=Some "board";
-        sha256=text "retained_sha256" marker; offset=0})];
+        sha256=digest "retained_sha256" marker; offset=0})];
     publish_lane_change ();
     await clock (fun () -> delivered "rest" worker);
     check string "the replacement's answer" answer (text "status" (result_of "rest" worker)))

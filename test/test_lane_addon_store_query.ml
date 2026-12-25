@@ -263,9 +263,11 @@ let read_as_keeper ~base_path (reference : Tool_output.artifact_ref) =
       check bool "fixture preserves UTF-8 bytes" true (page.encoding = Keeper_artifact_read.Utf_8);
       check string "reader content keeps its SHA-256" reference.sha256 (Store.digest page.content);
       page.content
-let retained_json (reference : Types.evidence) = `Assoc [
-  "uri", `String reference.uri;
-  "sha256", Option.fold ~none:`Null ~some:(fun value -> `String value) reference.sha256]
+let retained_json = Types.evidence_to_json
+let hash_of (reference : Types.evidence) = Agent_core_sha256.to_hex (Option.get reference.sha256)
+let sequence_reference bytes =
+  let digest = Agent_core_sha256.digest_string bytes in
+  { Types.uri = "lane-sequence:" ^ Agent_core_sha256.to_hex digest; sha256 = Some digest }
 let published_evidence_is_readable_by_keeper () = with_store (fun root store ->
   let open Yojson.Safe.Util in
   let external_bytes = "external reference must not become an artifact" in
@@ -354,7 +356,7 @@ let corrupted_source_is_not_delivered () = with_store (fun root store ->
   unwrap (append_observation store ~instance_id ~seq:1
     ~sources:(`List [retained_json source]) { rows = [row 1 "assertion"]; coverage = [] });
   let frozen = unwrap (Store.freeze store ~instance_id ~binding:(binding ~seq:1 4096) ~row_ids:[(row 1 "").id]) in
-  let hash = Option.get source.sha256 in
+  let hash = hash_of source in
   write (Filename.concat root ("evidence/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json")) "changed bytes";
   check bool "corrupt raw source prevents publication" true
     (Result.is_error (Store.publish_for_keeper ~base_path:root store frozen)))
@@ -433,9 +435,10 @@ let sequence_graph_is_published_and_rejects_nonlocal_or_broken_links () = with_s
     (Result.is_error (Store.read_jsonl store opaque));
   let forge fields =
     let bytes = Yojson.Safe.to_string (`Assoc fields) in
-    let hash = Store.digest bytes in
+    let reference = sequence_reference bytes in
+    let hash = hash_of reference in
     write (Filename.concat root ("sequences/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json")) bytes;
-    {Types.uri="lane-sequence:" ^ hash; sha256=Some hash} in
+    reference in
   let fields count previous = ["schema", `String "masc.lane-jsonl-sequence.v1";
     "entry_count", `Int count; "previous", previous; "record", `String "forged\n"] in
   let nonlocal = forge (fields 1 (`Assoc ["uri", `String "file:///must-not-read"; "sha256", `Null])) in
@@ -449,7 +452,7 @@ let sequence_graph_is_published_and_rejects_nonlocal_or_broken_links () = with_s
   check bool "unknown sequence schema is rejected" true
     (Result.is_error (Store.read_jsonl store unknown));
   let corrupt = forge (fields 3 (retained_json snapshot.reference)) in
-  let chash = Option.get corrupt.sha256 in
+  let chash = hash_of corrupt in
   write (Filename.concat root ("sequences/" ^ String.sub chash 0 2 ^ "/" ^ chash ^ ".json")) "changed";
   check bool "corrupt sequence bytes are rejected" true
     (Result.is_error (Store.read_jsonl store corrupt));
@@ -470,7 +473,7 @@ let sequence_graph_is_published_and_rejects_nonlocal_or_broken_links () = with_s
       ~row_ids:[(row 3 "").id]));
   let head = unwrap (Store.read_blob store snapshot.reference) |> Yojson.Safe.from_string in
   let previous = unwrap (Types.evidence_of_json (Yojson.Safe.Util.member "previous" head)) in
-  let phash = Option.get previous.sha256 in
+  let phash = hash_of previous in
   Sys.remove (Filename.concat root ("sequences/" ^ String.sub phash 0 2 ^ "/" ^ phash ^ ".json"));
   check bool "missing ancestor refuses complete history" true
     (Result.is_error (Store.read_jsonl store snapshot.reference));
@@ -483,7 +486,7 @@ let original_evidence_addresses_cross_feed_boundaries () = with_store (fun _root
   List.iter (fun (length, expected) ->
     let original = String.init length (fun index -> Char.chr (index mod 251)) in
     let reference = unwrap (Store.write_blob store original) in
-    check (option string) "standard SHA-256 address is preserved" (Some expected) reference.sha256;
+    check string "standard SHA-256 address is preserved" expected (hash_of reference);
     check string "complete retained bytes remain readable" original
       (unwrap (Store.read_blob store reference)))
     [0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -528,7 +531,7 @@ let minimal_wav () =
 let flat_retained_files_promote_on_access () = with_store (fun root store ->
   let json_bytes = "{\"kind\":\"flat-json\"}" in
   let json_ref = unwrap (Store.write_blob store json_bytes) in
-  let json_hash = Option.get json_ref.sha256 in
+  let json_hash = hash_of json_ref in
   demote_to_flat root "evidence" json_hash ".json";
   check bool "flat json staged" true (is_regular (flat_file root "evidence" json_hash ".json"));
   check bool "shard json absent before read" true (is_missing (shard_file root "evidence" json_hash ".json"));
@@ -539,7 +542,7 @@ let flat_retained_files_promote_on_access () = with_store (fun root store ->
 
   let slice_bytes = "{\"kind\":\"flat-slice\"}" in
   let slice_ref = unwrap (Store.write_blob store slice_bytes) in
-  let slice_hash = Option.get slice_ref.sha256 in
+  let slice_hash = hash_of slice_ref in
   demote_to_flat root "evidence" slice_hash ".json";
   let first = unwrap (Store.read_blob_slice store slice_ref ~offset:1 ~max_bytes:6) in
   check string "read_blob_slice promotes and reads slice" (String.sub slice_bytes 1 6) first.content;
@@ -550,7 +553,7 @@ let flat_retained_files_promote_on_access () = with_store (fun root store ->
 
   let png_bytes = unwrap (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\255\000\000") in
   let png_ref = unwrap (Store.write_png_blob store png_bytes) in
-  let png_hash = Option.get png_ref.sha256 in
+  let png_hash = hash_of png_ref in
   demote_to_flat root "evidence" png_hash ".png";
   check string "read_png_blob promotes and returns flat png" png_bytes
     (unwrap (Store.read_png_blob store png_ref));
@@ -559,7 +562,7 @@ let flat_retained_files_promote_on_access () = with_store (fun root store ->
 
   let wav_bytes = minimal_wav () in
   let wav_ref = unwrap (Store.write_wav_blob store wav_bytes) in
-  let wav_hash = Option.get wav_ref.sha256 in
+  let wav_hash = hash_of wav_ref in
   demote_to_flat root "evidence" wav_hash ".wav";
   check string "read_wav_blob promotes and returns flat wav" wav_bytes
     (unwrap (Store.read_wav_blob store wav_ref));
@@ -568,10 +571,10 @@ let flat_retained_files_promote_on_access () = with_store (fun root store ->
 
   let snapshot = unwrap (Store.retain_jsonl store ~history:"flat-seq" ~entry_count:1
     ~newest_first:["entry-1\n"] ~encode:Fun.id) in
-  let seq_hash = Option.get snapshot.reference.sha256 in
+  let seq_hash = hash_of snapshot.reference in
   let head_json = unwrap (Store.read_blob store snapshot.reference) |> Yojson.Safe.from_string in
   let empty_ref = unwrap (Types.evidence_of_json (Yojson.Safe.Util.member "previous" head_json)) in
-  let empty_hash = Option.get empty_ref.sha256 in
+  let empty_hash = hash_of empty_ref in
   demote_to_flat root "sequences" seq_hash ".json";
   demote_to_flat root "sequences" empty_hash ".json";
   let cold = Store.create ~root in
@@ -586,7 +589,7 @@ let flat_retained_files_promote_on_access () = with_store (fun root store ->
     ~newest_first:["entry-2\n"] ~encode:Fun.id) in
   let re_head = unwrap (Store.read_blob store re_snapshot.reference) |> Yojson.Safe.from_string in
   let re_empty = unwrap (Types.evidence_of_json (Yojson.Safe.Util.member "previous" re_head)) in
-  let re_empty_hash = Option.get re_empty.sha256 in
+  let re_empty_hash = hash_of re_empty in
   demote_to_flat root "sequences" re_empty_hash ".json";
   let cold_write = Store.create ~root in
   let _ = unwrap (Store.retain_jsonl cold_write ~history:"flat-seq-write-2" ~entry_count:0
@@ -599,13 +602,13 @@ let flat_retained_files_promote_on_access () = with_store (fun root store ->
 let duplicate_flat_and_sharded_files_deduplicate_idempotently () = with_store (fun root store ->
   let bytes = "{\"kind\":\"dup\"}" in
   let reference = unwrap (Store.write_blob store bytes) in
-  let hash = Option.get reference.sha256 in
+  let hash = hash_of reference in
   let dup_flat = flat_file root "evidence" hash ".json" in
   let dup_shard = shard_file root "evidence" hash ".json" in
   write dup_flat bytes;
   let snapshot = unwrap (Store.retain_jsonl store ~history:"dup-seq" ~entry_count:1
     ~newest_first:["dup\n"] ~encode:Fun.id) in
-  let seq_hash = Option.get snapshot.reference.sha256 in
+  let seq_hash = hash_of snapshot.reference in
   let seq_shard = shard_file root "sequences" seq_hash ".json" in
   let seq_flat = flat_file root "sequences" seq_hash ".json" in
   write seq_flat (In_channel.with_open_bin seq_shard In_channel.input_all);
@@ -623,7 +626,7 @@ let duplicate_flat_and_sharded_files_deduplicate_idempotently () = with_store (f
 let corrupt_and_symlink_flat_files_fail_closed () = with_store (fun root store ->
   let good_bytes = "{\"kind\":\"expected\"}" in
   let good_ref = Store.blob_reference good_bytes in
-  let good_hash = Option.get good_ref.sha256 in
+  let good_hash = hash_of good_ref in
   let corrupt_flat = flat_file root "evidence" good_hash ".json" in
   let corrupt_shard = shard_file root "evidence" good_hash ".json" in
   write corrupt_flat "{\"kind\":\"corrupted\"}";
@@ -638,7 +641,7 @@ let corrupt_and_symlink_flat_files_fail_closed () = with_store (fun root store -
 
   let seq_bytes = "{\"schema\":\"masc.lane-jsonl-sequence.v1\",\"entry_count\":0,\"previous\":null,\"record\":null}" in
   let seq_hash = Store.digest seq_bytes in
-  let seq_ref = { Types.uri = "lane-sequence:" ^ seq_hash; sha256 = Some seq_hash } in
+  let seq_ref = sequence_reference seq_bytes in
   let corrupt_seq_flat = flat_file root "sequences" seq_hash ".json" in
   let corrupt_seq_shard = shard_file root "sequences" seq_hash ".json" in
   write corrupt_seq_flat "not-matching-digest";
@@ -678,16 +681,16 @@ let batch_migrate_flat_retained_files_preserves_unrelated_entries () = with_stor
     (unwrap (Store.migrate_flat_retained_files store));
   let json_bytes = "{\"kind\":\"batch-json\"}" in
   let json_ref = unwrap (Store.write_blob store json_bytes) in
-  let json_hash = Option.get json_ref.sha256 in
+  let json_hash = hash_of json_ref in
   let png_bytes = unwrap (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\255\000") in
   let png_ref = unwrap (Store.write_png_blob store png_bytes) in
-  let png_hash = Option.get png_ref.sha256 in
+  let png_hash = hash_of png_ref in
   let wav_bytes = minimal_wav () in
   let wav_ref = unwrap (Store.write_wav_blob store wav_bytes) in
-  let wav_hash = Option.get wav_ref.sha256 in
+  let wav_hash = hash_of wav_ref in
   let seq_bytes = "{\"schema\":\"masc.lane-jsonl-sequence.v1\",\"entry_count\":0,\"previous\":null,\"record\":null}" in
   let seq_hash = Store.digest seq_bytes in
-  let seq_ref = { Types.uri = "lane-sequence:" ^ seq_hash; sha256 = Some seq_hash } in
+  let seq_ref = sequence_reference seq_bytes in
   demote_to_flat root "evidence" json_hash ".json";
   demote_to_flat root "evidence" png_hash ".png";
   demote_to_flat root "evidence" wav_hash ".wav";

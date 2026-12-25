@@ -209,8 +209,7 @@ let validate binding =
   let ids = List.map source_id sources in
   if List.length ids <> List.length (List.sort_uniq String.compare ids)
   then Error "source_id must be unique within a binding" else Ok ()
-let evidence_json (e : Lane_addon_types.evidence) =
-  `Assoc ["uri", `String e.uri; "sha256", (match e.sha256 with Some s -> `String s | None -> `Null)]
+let evidence_json = Lane_addon_types.evidence_to_json
 let envelope ~id ~incarnation ~cursor ~complete ~detail observations =
   `Assoc ["source_id", `String id; "incarnation", `String incarnation;
     "cursor", cursor; "complete", `Bool complete; "detail", detail;

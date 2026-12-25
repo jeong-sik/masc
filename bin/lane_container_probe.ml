@@ -317,7 +317,7 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
                 && (member "response" record |> text "model")=actual_model) "model outcome lost the actual provider response";
               "model_" ^ kind,reference,bytes) ["request";"outcome"] in
           let snapshot_bytes = In_channel.with_open_bin source_path In_channel.input_all in
-          let snapshot_sha = Store.digest snapshot_bytes in
+          let snapshot_sha = Agent_core_sha256.digest_string snapshot_bytes in
           let snapshot_ref = List.concat_map (fun row -> row.T.evidence) current_rows.rows
             |> List.find (fun (reference : T.evidence) -> reference.sha256=Some snapshot_sha) in
           ensure ((Store.read_blob store snapshot_ref |> require) = snapshot_bytes) "shared snapshot evidence lost original source bytes";

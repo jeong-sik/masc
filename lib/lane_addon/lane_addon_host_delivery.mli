@@ -29,7 +29,7 @@ val arguments :
     or restoring an earlier grant's result. *)
 val read :
   store:Lane_addon_store.t -> owner:owner -> request_id:string ->
-  original_request_id:string -> source_id:string option -> sha256:string ->
+  original_request_id:string -> source_id:string option -> sha256:Agent_core_sha256.t ->
   offset:int -> max_bytes:int -> (Yojson.Safe.t, error) result
 (** Answer a read_result with a base64 slice of the original result JSON. Every
     reply fits the full result-arguments frame. Current authority, original

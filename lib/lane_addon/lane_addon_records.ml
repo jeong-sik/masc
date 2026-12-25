@@ -187,11 +187,11 @@ let page_body ?head ~source_id ~records ~next_cursor ~complete ~sha256 () =
      @ (match head with None -> [] | Some head -> [ "head", `String head ])
      @ [ "records", `List records
        ; "next_cursor", (match next_cursor with None -> `Null | Some cursor -> `String cursor)
-       ; "complete", `Bool complete; "sha256", `String sha256 ])
+       ; "complete", `Bool complete; "sha256", `String (Agent_core_sha256.to_hex sha256) ])
 
-(* Every page has a 64-hex SHA-256; measuring with a placeholder of that size
-   gives the exact size of the answered body. *)
-let sha256_placeholder = String.make 64 '0'
+(* Every digest prints in the same number of characters, so measuring with any
+   one of them gives the exact size of the answered body. *)
+let sha256_placeholder = Agent_core_sha256.digest_string ""
 
 (* A record with the bytes its JSON takes. *)
 type sized = { json : Yojson.Safe.t; bytes : int }
@@ -796,4 +796,5 @@ let read_file ~base_path ~store ~grants ~source_id ~commit ~path =
                    (`Assoc
                       [ "status", `String "file"; "source_id", `String source_id; "commit", `String commit
                       ; "path", `String path; "encoding", `String encoding; "content", `String content
-                      ; "bytes", `Int (String.length bytes); "sha256", `String sha256 ]))))
+                      ; "bytes", `Int (String.length bytes)
+                      ; "sha256", `String (Agent_core_sha256.to_hex sha256) ]))))

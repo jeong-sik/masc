@@ -10,11 +10,13 @@ module Screen = struct
 end
 
 module Screen_reference = struct
-  type t = { width : int; height : int; uri : string; sha256 : string }
+  type t = { width : int; height : int; uri : string; sha256 : Agent_core_sha256.t }
 
   let to_json r =
     `Assoc ["format", `String "png"; "width", `Int r.width; "height", `Int r.height;
-      "png", `Assoc ["uri", `String r.uri; "sha256", `String r.sha256]]
+      "png", `Assoc ["uri", `String r.uri; "sha256", `String (Agent_core_sha256.to_hex r.sha256)]]
+
+  let incomplete = "machine screen PNG reference needs its URI and SHA-256"
 
   let of_json = function
     | `Assoc fields when List.sort String.compare (List.map fst fields)
@@ -25,9 +27,11 @@ module Screen_reference = struct
            when width > 0 && height > 0
                 && List.sort String.compare (List.map fst png) = ["sha256"; "uri"] ->
              (match List.assoc "uri" png, List.assoc "sha256" png with
-              | `String uri, `String sha256 when uri <> "" && sha256 <> "" ->
-                  Ok { width; height; uri; sha256 }
-              | _ -> Error "machine screen PNG reference needs its URI and SHA-256")
+              | `String uri, `String digest when uri <> "" ->
+                  (match Agent_core_sha256.of_hex digest with
+                   | Ok sha256 -> Ok { width; height; uri; sha256 }
+                   | Error _ -> Error incomplete)
+              | _ -> Error incomplete)
          | _ -> Error "machine screen must be a PNG with a positive size and its file reference")
     | _ -> Error "machine screen must name exactly format, width, height and png"
 end
@@ -89,10 +93,10 @@ module Sound = struct
 end
 
 module Sound_reference = struct
-  type wav = { uri : string; sha256 : string }
+  type wav = { uri : string; sha256 : Agent_core_sha256.t }
   type t = Off | Silent of Sound.range | Clip of Sound.range * wav
 
-  let wav_uri sha256 = "lane-wav:" ^ sha256
+  let wav_uri sha256 = "lane-wav:" ^ Agent_core_sha256.to_hex sha256
 
   let range_fields { Sound.origin; first_sample; samples; rate } =
     ["origin", `Int origin; "first_sample", `Int first_sample;
@@ -103,7 +107,8 @@ module Sound_reference = struct
     | Silent range -> `Assoc (("kind", `String "silent") :: range_fields range)
     | Clip (range, wav) ->
         `Assoc (("kind", `String "clip") :: range_fields range
-          @ ["wav", `Assoc ["uri", `String wav.uri; "sha256", `String wav.sha256]])
+          @ ["wav", `Assoc ["uri", `String wav.uri;
+               "sha256", `String (Agent_core_sha256.to_hex wav.sha256)]])
 
   let keys fields = List.sort String.compare (List.map fst fields)
   let range_keys = ["first_sample"; "kind"; "origin"; "rate"; "samples"]
@@ -117,9 +122,7 @@ module Sound_reference = struct
         else Error "machine sound needs a positive rate and no negative position or count"
     | _ -> Error "machine sound origin, first_sample, samples and rate are integers"
 
-  let lowercase_hex sha256 =
-    String.length sha256 = 64
-    && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) sha256
+  let unnamed_wav = "a machine sound clip names its lane-wav blob by SHA-256"
 
   let of_json = function
     | `Assoc fields ->
@@ -134,21 +137,21 @@ module Sound_reference = struct
              (match List.assoc "wav" fields with
               | `Assoc wav when keys wav = ["sha256"; "uri"] ->
                   (match List.assoc "uri" wav, List.assoc "sha256" wav with
-                   | `String uri, `String sha256
-                     when lowercase_hex sha256 && String.equal uri (wav_uri sha256) ->
-                       Ok (Clip (range, { uri; sha256 }))
-                   | _ -> Error "a machine sound clip names its lane-wav blob by SHA-256")
+                   | `String uri, `String digest ->
+                       (match Agent_core_sha256.of_hex digest with
+                        | Ok sha256 when String.equal uri (wav_uri sha256) ->
+                            Ok (Clip (range, { uri; sha256 }))
+                        | Ok _ | Error _ -> Error unnamed_wav)
+                   | _ -> Error unnamed_wav)
               | _ -> Error "a machine sound clip's wav names exactly uri and sha256")
          | Some _ | None ->
              Error "machine sound is exactly off, silent with its range, or clip with its range and WAV")
     | _ -> Error "machine sound must be an object"
 end
 
-let sha256_hex bytes = Agent_core_sha256.(to_hex (digest_string bytes))
-
 let reference_of bytes =
-  let digest = sha256_hex bytes in
-  digest, `Assoc ["uri", `String ("lane-evidence:" ^ digest); "sha256", `String digest]
+  let digest = Agent_core_sha256.(to_hex (digest_string bytes)) in
+  `Assoc ["uri", `String ("lane-evidence:" ^ digest); "sha256", `String digest]
 
 let artifact ~id ~mime_type bytes =
   `Assoc ["id", `String id; "mime_type", `String mime_type;
@@ -164,10 +167,10 @@ let with_screen ~row_id ~screen live =
       Error "machine_live already has a screen; the packet encoder writes it"
   | Some (screen : Screen.t), `Assoc fields ->
       let id = "machine-screen/" ^ row_id in
-      let sha256, _ = reference_of screen.Screen.png in
+      let sha256 = Agent_core_sha256.digest_string screen.Screen.png in
       let reference = Screen_reference.to_json
           { Screen_reference.width = screen.Screen.width; height = screen.Screen.height;
-            uri = "lane-png:" ^ sha256; sha256 } in
+            uri = "lane-png:" ^ Agent_core_sha256.to_hex sha256; sha256 } in
       Ok (`Assoc (fields @ ["screen", reference]),
           [`Assoc ["artifact_id", `String id]],
           [artifact ~id ~mime_type:"image/png" screen.Screen.png])
@@ -188,7 +191,7 @@ let with_sound ~row_id ~(sound : Sound.t) live =
        | Sound.Silent range -> Ok (carried (Sound_reference.Silent range), [], [])
        | Sound.Clip (range, wav) ->
            let id = "machine-sound/" ^ row_id in
-           let sha256 = sha256_hex wav in
+           let sha256 = Agent_core_sha256.digest_string wav in
            Ok (carried (Sound_reference.Clip (range, { Sound_reference.uri = Sound_reference.wav_uri sha256; sha256 })),
                [`Assoc ["artifact_id", `String id]],
                [artifact ~id ~mime_type:"audio/wav" wav]))
@@ -220,7 +223,7 @@ let encode_measured ~screen ~sound = function
                         with_screen ~row_id ~screen live in
                       let* live, sound_evidence, sound_artifacts = with_sound ~row_id ~sound live in
                       let bytes = Yojson.Safe.to_string live in
-                      let _, reference = reference_of bytes in
+                      let reference = reference_of bytes in
                       let* evidence = match List.assoc_opt "evidence" fields with
                         | Some (`List evidence) -> Ok evidence | _ -> Error "machine row requires evidence" in
                       let row = `Assoc (List.map (fun (name,value) -> name,

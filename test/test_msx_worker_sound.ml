@@ -173,7 +173,7 @@ let test_a_clip_is_a_wav_file_and_a_big_move_keeps_its_newest_sound () =
       (big.first_sample + big.samples) (again_range.first_sample + again_range.samples);
     check bool "and names the same WAV unless it dropped more of the oldest samples" true
       (again_range.first_sample > big.first_sample
-       || (again_range.first_sample = big.first_sample && String.equal again_wav.sha256 big_wav.sha256)))
+       || (again_range.first_sample = big.first_sample && Agent_core_sha256.equal again_wav.sha256 big_wav.sha256)))
 
 (* Check 7: a move with the click low and the PSG at its power-on
    registers is silent and writes no WAV file. *)

@@ -122,7 +122,7 @@ let marker ~max_bytes ~request_id retained =
     (["status", `String "result_exceeds_frame";
       "original_request_id", `String (Lane_addon_host_request.request_id retained.request);
       "source_id", nullable (source_id retained.request);
-      "retained_sha256", `String sha256; "bytes", `Int retained.bytes;
+      "retained_sha256", `String (Agent_core_sha256.to_hex sha256); "bytes", `Int retained.bytes;
       "encoding", `String "json-utf8"; "complete", `Bool false]
      @ match retained.next_cursor with None -> [] | Some cursor -> ["next_cursor", cursor])) in
   if fits ~max_bytes arguments then Ok arguments
@@ -177,13 +177,14 @@ let read ~store ~owner ~request_id ~original_request_id ~source_id:requested_sou
   match retained with
   | None -> Error (Refused "no retained result for this installation and original request")
   | Some retained ->
-      if source_id retained.request <> requested_source || retained.reference.sha256 <> Some sha256 then
+      if source_id retained.request <> requested_source
+        || not (Option.equal Agent_core_sha256.equal retained.reference.sha256 (Some sha256)) then
         Error (Refused "continuation source or digest does not match the original request")
       else if offset < 0 || offset > retained.bytes then Error (Refused "invalid result continuation offset")
       else
         let body ~content ~length = `Assoc [
           "status", `String "result_chunk"; "original_request_id", `String original_request_id;
-          "source_id", nullable requested_source; "sha256", `String sha256;
+          "source_id", nullable requested_source; "sha256", `String (Agent_core_sha256.to_hex sha256);
           "bytes", `Int retained.bytes; "offset", `Int offset; "next_offset", `Int (offset+length);
           "eof", `Bool (offset+length=retained.bytes); "encoding", `String "base64"; "content", `String content] in
         let frame length = wrap request_id (body ~length ~content:(String.make (((length+2)/3)*4) 'a')) in

@@ -632,9 +632,10 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
   let retained = send request result in
   check string "cursor survives oversized replacement" "after-giant-record" (text "next_cursor" retained);
   check bool "reference is not complete delivery" true (member "complete" retained = `Bool false);
-  let sha256 = text "retained_sha256" retained in
   let bytes = Yojson.Safe.to_string result in
-  check string "advertised digest names exactly the retained JSON" (Store.digest bytes) sha256;
+  let sha256 = Agent_core_sha256.digest_string bytes in
+  check string "advertised digest names exactly the retained JSON"
+    (Agent_core_sha256.to_hex sha256) (text "retained_sha256" retained);
   check bool "that JSON was actually persisted" true
     (Store.read_blob store (Store.blob_reference bytes) = Ok bytes);
   let captured = Buffer.create (String.length bytes) in
@@ -667,7 +668,7 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
   check bool "another source cannot borrow the original request" true
     (refused (continuation ~source_id:(Some "private-board") ()));
   check bool "another digest cannot borrow the original request" true
-    (refused (continuation ~digest:(String.make 64 '0') ()));
+    (refused (continuation ~digest:(Agent_core_sha256.digest_string "another result") ()));
   check bool "an unretained request grants no hash access" true
     (refused (continuation ~original_request_id:"unknown" ()));
   let kept grant : Delivery.owner = {holder=Delivery.Installation "kept"; authority=`String grant} in
@@ -682,7 +683,8 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
   check bool "request-id reuse cannot replace its original source" true
     (refused (Delivery.arguments ~store ~owner ~request:changed ~max_bytes:4096 ~result));
   let replay = send request (`Assoc ["changed", `Bool true]) in
-  check string "a relisted original request retains its first result" sha256 (text "retained_sha256" replay);
+  check string "a relisted original request retains its first result"
+    (Agent_core_sha256.to_hex sha256) (text "retained_sha256" replay);
   List.iter (fun directory ->
     let root = Filename.concat dir directory in
     Unix.mkdir root 0o700;
@@ -1341,7 +1343,8 @@ let test_world_action_artifact_ingress () = with_fixture (fun env sw dir docker 
     | [{Types.evidence=[reference];_}] -> reference | _ -> fail "expected one retained artifact reference" in
   let bytes = "\000\255\nframe-state" in
   let expected = Masc.Lane_addon_store.digest bytes in
-  check (option string) "host hashes the decoded bytes" (Some expected) reference.sha256;
+  check (option string) "host hashes the decoded bytes" (Some expected)
+    (Option.map Agent_core_sha256.to_hex reference.sha256);
   check string "host assigns content-addressed URI" ("lane-evidence:" ^ expected) reference.uri;
   let retained = match Masc.Lane_addon_store.read_blob store reference with
     | Ok bytes -> bytes | Error message -> fail message in
@@ -1615,7 +1618,8 @@ let test_declared_sampling_requires_exact_host_callback () = with_fixture (fun e
     (Result.is_ok (Masc.Lane_addon_sampling.retained_receipts ~store
       ~instance_id:"sampling-worker" ~max_bytes:4096 (selected [large_a;large_a])));
   let corrupt_budget = Masc.Lane_addon_store.read_budget ~max_bytes:4096 in
-  let hash = match large_a.sha256 with Some hash -> hash | None -> fail "missing blob digest" in
+  let hash = match large_a.sha256 with
+    | Some hash -> Agent_core_sha256.to_hex hash | None -> fail "missing blob digest" in
   write (Filename.concat (Masc.Lane_addon_store.root store)
     ("evidence/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json"))
     (String.make 2200 'c');

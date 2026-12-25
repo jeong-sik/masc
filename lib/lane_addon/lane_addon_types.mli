@@ -2,7 +2,7 @@
     these types describe provenance, presentation and worker ownership only. *)
 type contribution = Observe | Derive | Act
 type row_kind = Event | Value | Relation
-type evidence = { uri : string; sha256 : string option }
+type evidence = { uri : string; sha256 : Agent_core_sha256.t option }
 type clock = { domain : string; value : string }
 type row = {
   id : string;

@@ -13,11 +13,11 @@ end
     The size and format stay in this JSON; [png] names the retained blob
     [lane-png:<sha256>], which holds only the PNG file (#49804). *)
 module Screen_reference : sig
-  type t = { width : int; height : int; uri : string; sha256 : string }
+  type t = { width : int; height : int; uri : string; sha256 : Agent_core_sha256.t }
   val to_json : t -> Yojson.Safe.t
   val of_json : Yojson.Safe.t -> (t, string) result
-  (** Exactly the four fields above, a positive size and a non-empty
-      reference. Any other shape is an error. *)
+  (** Exactly the four fields above, a positive size, a non-empty URI and a
+      lowercase SHA-256. Any other shape is an error. *)
 end
 
 (** The 44-byte header of a mono 16-bit PCM WAV file, as
@@ -67,7 +67,7 @@ end
     [{"kind": "clip", "origin", "first_sample", "samples", "rate",
       "wav": {"uri": "lane-wav:<sha256>", "sha256": ...}}]. *)
 module Sound_reference : sig
-  type wav = { uri : string; sha256 : string }
+  type wav = { uri : string; sha256 : Agent_core_sha256.t }
   type t = Off | Silent of Sound.range | Clip of Sound.range * wav
   val to_json : t -> Yojson.Safe.t
   val of_json : Yojson.Safe.t -> (t, string) result

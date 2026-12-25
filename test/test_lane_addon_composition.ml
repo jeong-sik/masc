@@ -258,7 +258,7 @@ let test_toml_output_connection_and_retained_provenance () = with_fixture (fun c
   check string "actual observer is not consumer runtime" "fixture-observer" (text "actor" row);
   let reference = list "evidence" observed |> List.hd in
   let store = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
-  let bytes = unwrap (Store.read_blob store {Types.uri=text "uri" reference;sha256=Some (text "sha256" reference)}) in
+  let bytes = unwrap (Store.read_blob store (unwrap (Types.evidence_of_json reference))) in
   check string "frozen output evidence matches returned hash" (Store.digest bytes) (text "sha256" reference);
   check string "frozen output has original row identity" (producer ^ "/1/row")
     (Yojson.Safe.from_string bytes |> member "output" |> list "rows" |> List.hd |> text "id");
@@ -506,7 +506,7 @@ let test_named_output_flows_to_statistics_and_mapping_revision () =
     let reference = list "evidence" before |> List.hd in
     let store = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
     let read_evidence () = unwrap (Store.read_blob store
-      {Types.uri=text "uri" reference;sha256=Some (text "sha256" reference)}) in
+      (unwrap (Types.evidence_of_json reference))) in
     let frozen = read_evidence () in
     let old_revision = before |> member "producer" |> text "configuration_revision" in
     partial := true;
@@ -758,8 +758,7 @@ let test_snapshot_file_and_post_tool_use_agree () =
     check string "source bytes are retained by the Lane source adapter"
       (Store.digest bytes) (text "sha256" reference);
     check string "frozen source contains the original snapshot bytes" bytes
-      (unwrap (Store.read_blob store {Types.uri=text "uri" reference;
-        sha256=Some (text "sha256" reference)}));
+      (unwrap (Store.read_blob store (unwrap (Types.evidence_of_json reference))));
     check (option string) "the tool result path keeps the snapshot cursor"
       (Some (text "cursor" source)) hook_cursor;
     check string "the Lane path keeps the same snapshot cursor"

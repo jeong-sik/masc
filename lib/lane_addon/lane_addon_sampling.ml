@@ -13,7 +13,7 @@ type t = { package : Types.package; instance_id : string; store : Store.t;
   handler : Agent_core.Mcp.sampling_handler }
 let compare_evidence (a : Types.evidence) (b : Types.evidence) =
   let c = String.compare a.uri b.uri in
-  if c <> 0 then c else Option.compare String.compare a.sha256 b.sha256
+  if c <> 0 then c else Option.compare Agent_core_sha256.compare a.sha256 b.sha256
 
 module Evidence_map = Map.Make (struct
     type t = Types.evidence

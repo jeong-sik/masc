@@ -1,0 +1,12 @@
+From MascRadioThemes Require Import RadioThemesLaws.
+
+Print Assumptions a_voice_waits_no_longer_than_the_recording.
+Print Assumptions a_voice_enters_a_signal_on_a_beat.
+Print Assumptions no_beat_is_missed.
+Print Assumptions nobody_talks_over_an_opening.
+Print Assumptions a_background_never_keeps_anybody_waiting.
+Print Assumptions a_programme_gets_no_opening_but_its_own.
+Print Assumptions without_a_programme_there_is_only_the_signal.
+Print Assumptions the_next_one_is_ready.
+Print Assumptions it_is_quiet_only_when_none_is_ready.
+Print Assumptions another_one_comes_first.

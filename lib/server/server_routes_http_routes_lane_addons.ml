@@ -84,7 +84,9 @@ let get_inspect = (fun state request reqd ->
           Result.map_error (fun detail -> Lane_addon_operation.Request_rejected detail)
             (decode_inspect_query (query_fields request))
         in
-        dispatch ?caller ~access state Lane_addon_operation.Inspect args in
+        dispatch ?caller ~access
+          ~keeper_caller:(Server_auth_context.keeper_caller ())
+          state Lane_addon_operation.Inspect args in
       respond request reqd result)
 
 (* An engine that does not answer is one wait. After the first control
@@ -228,7 +230,9 @@ let get_slice = (fun state request reqd ->
           Result.map_error (fun detail -> Lane_addon_operation.Request_rejected detail)
             (decode_slice_query (query_fields request))
         in
-        dispatch ?caller ~access state Lane_addon_operation.Slice args in
+        dispatch ?caller ~access
+          ~keeper_caller:(Server_auth_context.keeper_caller ())
+          state Lane_addon_operation.Slice args in
       respond request reqd result)
 
 let get_action = (fun state request reqd ->

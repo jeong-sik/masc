@@ -18,7 +18,8 @@ import { AccountCheck } from './connector-catalog-check'
 import { historyLimit, readRecentCalls, type CallSummary } from './connector-health-calls'
 import './connector-catalog.css'
 
-type Accounts = { rows: readonly KeeperAttachedAccount[] } | { issue: string }
+// `last` marks the rows of an earlier read: the one after it failed.
+type Accounts = { rows: readonly KeeperAttachedAccount[]; last?: true } | { issue: string }
 
 function accountsFor(data: KeeperAttachedToolsSnapshot, keeper: string, provider: string): Accounts {
   const matches = data.providers.filter(row => row.provider === provider)
@@ -79,16 +80,21 @@ function CatalogDetails({ keeper, provider, connections }: {
     const controller = new AbortController()
     const epoch = currentSessionEpoch()
     const current = () => !controller.signal.aborted && isEpochCurrent(epoch)
-    const failed = () => {
-      if (current()) setAccounts({ issue: '계정을 불러오지 못했습니다. 다시 열어 확인하세요.' })
+    // Each new answer about the services reads the accounts and the calls again. What was read stays through
+    // a failure that may pass, and so does a check that is out or done.
+    const failed = (mayPass: boolean) => {
+      if (current()) setAccounts(before => mayPass && before && 'rows' in before
+        ? { rows: before.rows, last: true } : { issue: '계정을 불러오지 못했습니다. 다시 열어 확인하세요.' })
     }
     void fetchKeeperOAuthAttachedToolsApi(keeper, controller.signal).then(result => {
       if (!current()) return
       if (result.ok) setAccounts(accountsFor(result.value, keeper, provider))
-      else failed()
-    }).catch(failed)
+      else failed(result.error.retryable)
+    }).catch(() => failed(false))
     void readRecentCalls(keeper, provider, connections, controller.signal)
-      .catch(() => null).then(value => { if (current()) setHistory(value) })
+      .catch(() => null).then(value => {
+        if (current()) setHistory(before => value ?? (before ? { ...before, stale: true } : null))
+      })
     return () => controller.abort()
   }, [keeper, provider, connections])
 
@@ -98,7 +104,9 @@ function CatalogDetails({ keeper, provider, connections }: {
       <p>점검을 누르면 서버에 도구 목록만 요청합니다. 도구 실행, 인증 갱신, 저장본 변경은 없습니다.</p>
       ${!accounts ? html`<p role="status">계정을 불러오는 중…</p>`
         : 'issue' in accounts ? html`<p role="status" data-tone="warn">${accounts.issue}</p>`
-        : html`<ul>${accounts.rows.map(entry => html`
+        : html`
+          ${accounts.last && html`<p role="status" data-tone="warn">계정을 다시 불러오지 못했습니다. 마지막으로 불러온 목록입니다.</p>`}
+          <ul>${accounts.rows.map(entry => html`
             <${AccountCheck} key=${entry.account} keeper=${keeper} provider=${provider} entry=${entry} />`)}
           </ul>`}
     </section>

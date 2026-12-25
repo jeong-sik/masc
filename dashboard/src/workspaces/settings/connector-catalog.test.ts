@@ -88,7 +88,8 @@ function fixture(options: {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
     if (url.pathname === '/api/v1/keepers/oauth/attached-tools' && init?.method === 'GET') {
-      return json(accounts(url.searchParams.get('keeper')!))
+      const body = accounts(url.searchParams.get('keeper')!)
+      return body instanceof Response ? body : json(body)
     }
     if (url.pathname === '/api/v1/keepers/oauth/check-tools' && init?.method === 'POST') {
       return post(JSON.parse(String(init.body)))
@@ -372,6 +373,42 @@ describe('per-account diagnostics of the MCP services', () => {
     fireEvent.click(view.getByText('다시 불러오기'))
     await waitFor(() => expect(view.queryByText(/down for repair/)).toBeNull())
     stays()
+  })
+
+  it('keeps an opened account and its check when the accounts cannot be read again, until they are refused', async () => {
+    let status = 200
+    let complete!: (result: Response) => void
+    const options = {
+      accounts: (keeper: string) => status === 200 ? attached(keeper) : Response.json({ error: 'private diagnosis' }, { status }),
+      post: () => new Promise<Response>(resolve => { complete = resolve }),
+      historyUnavailable: false,
+    }
+    const { accounts, history } = fixture(options)
+    const view = await open()
+    fireEvent.click(await view.findByRole('button', { name: 'studio 목록 점검' }))
+    await view.findByText('파일 검색')
+    const readAgain = async (next: number) => {
+      status = next
+      options.historyUnavailable = next !== 200
+      const before = [accounts.mock.calls.length, history.mock.calls.length]
+      await act(async () => { changes['a login ends in another browser']() })
+      await waitFor(() => expect([accounts.mock.calls.length, history.mock.calls.length]).toEqual(before.map(count => count + 1)))
+    }
+    await readAgain(503)
+    await view.findByText(/계정을 다시 불러오지 못했습니다/)
+    await view.findByText(/최신 기록이 일부 빠졌을 수 있습니다/)
+    expect(view.getByText('파일 검색')).toBeTruthy()
+    await act(async () => { complete(Response.json(listing)) })
+    await view.findByText(/목록 응답/)
+
+    await readAgain(200)
+    await waitFor(() => expect(view.queryByText(/계정을 다시 불러오지 못했습니다|최신 기록이 일부/)).toBeNull())
+    expect(view.getByText(/목록 응답/)).toBeTruthy()
+
+    await readAgain(403)
+    await view.findByText(/계정을 불러오지 못했습니다/)
+    expect(view.queryByRole('button', { name: 'studio 목록 점검' })).toBeNull()
+    expect(document.body.textContent).not.toContain('private diagnosis')
   })
 
   it('closes an account whose service is switched off, and leaves opening it again to the person', async () => {

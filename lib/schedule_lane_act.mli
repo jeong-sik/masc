@@ -9,3 +9,10 @@ val may_have_begun : Workspace_utils.config -> Schedule_domain.schedule_request 
 (** Whether a worker may have been called with the occurrence's act. Receipts
     that could not be read say nothing, so then it may have. [false] when the
     schedule hands over no Lane act. *)
+
+val acts_as : Schedule_domain.actor -> Lane_addon_sources.access * Keeper_access.caller
+(** Whom the acts of a schedule with this scheduler are judged as, by what they
+    may do now. A row names its scheduler and no credential. An operator's row
+    names a person, also when a Keeper bears the same name. Any other row names
+    the Keeper whose turn made it, or else the person or service whose call
+    did. *)

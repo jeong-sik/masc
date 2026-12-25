@@ -172,9 +172,10 @@ neither field. The recurrence and due-time fields are the same in both pairs.
 
 `installation_id` is the declaration id. Creation and change check that it is
 not blank, that `action` is an object, and that the caller could request the
-action directly. An installation id that no declaration or saved instance has yet
-is accepted. Whether the action fits the package's schema is checked when the
-action is handed to a worker, against that worker.
+action directly. A change keeps the schedule's scheduler, so it also checks that
+they could request the action. An installation id that no declaration or saved
+instance has yet is accepted. Whether the action fits the package's schema is
+checked when the action is handed to a worker, against that worker.
 
 Each due occurrence is queued through the same path as a direct action
 request:

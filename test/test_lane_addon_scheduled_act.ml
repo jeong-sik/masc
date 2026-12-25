@@ -644,6 +644,28 @@ let test_an_act_its_maker_may_not_ask_for_is_not_scheduled () =
     check bool "an administrator's token that may not act for the operator" false
       (made ~caller:(Tool_schedule.Named_caller administrator) ~keeper_caller:token "by-token"))
 
+(* The row keeps its scheduler, so the act would run as them. *)
+let test_a_change_is_refused_for_a_scheduler_who_may_not_act () =
+  with_accounts (fun ~clock:_ ~config ~worker:_ ~accounts ~own:_ ~serve ->
+    let administrator = Masc_test_rbac_fixture.admin_actor accounts in
+    let changed schedule_id =
+      Tool_result.is_success
+        (schedule_tool ~keeper_caller:(Keeper_access.caller_of_person administrator) config
+           ~caller:(Tool_schedule.Operator_caller administrator) ~name:"masc_schedule_lane_act_update"
+           ~schedule_id []) in
+    let make ~scheduled_by schedule_id =
+      ignore (create_schedule ~installation_id:"elsewhere" ~scheduled_by ~schedule_id config) in
+    make ~scheduled_by:(automated "planner") "by-keeper";
+    make ~scheduled_by:{ operator with id = administrator } "by-administrator";
+    serve The_operator;
+    check bool "a Keeper's schedule" false (changed "by-keeper");
+    check bool "an administrator's schedule" true (changed "by-administrator");
+    let acts_on schedule_id =
+      text "installation_id"
+        (member "body" (Schedule_domain.payload_to_yojson (stored config schedule_id).payload)) in
+    check (pair string string) "only the taken change is stored" ("elsewhere", "quiz")
+      (acts_on "by-keeper", acts_on "by-administrator"))
+
 let () =
   run "Lane_addon_scheduled_act"
     [ ( "masc.lane_act",
@@ -682,4 +704,6 @@ let () =
         ; test_case "an act on the operator's installation needs an administrator now" `Quick
             test_an_act_on_the_operators_installation_needs_an_administrator_now
         ; test_case "an act its maker may not ask for is not scheduled" `Quick
-            test_an_act_its_maker_may_not_ask_for_is_not_scheduled ] ) ]
+            test_an_act_its_maker_may_not_ask_for_is_not_scheduled
+        ; test_case "a change is refused for a scheduler who may not act" `Quick
+            test_a_change_is_refused_for_a_scheduler_who_may_not_act ] ) ]

@@ -13,3 +13,20 @@ let may_have_begun config request =
       Lane_addon_action_dispatch.scheduled_act_may_have_started ~config ~request_id
       |> Result.value ~default:true)
 ;;
+
+let acts_as (scheduler : Schedule_domain.actor) =
+  match scheduler.kind with
+  | Schedule_domain.Human_operator ->
+    Lane_addon_sources.Operator_configuration, Keeper_access.caller_of_person scheduler.id
+  | Schedule_domain.Automated_actor ->
+    let caller =
+      match Keeper_access.caller_of_keeper_turn scheduler.id with
+      | Keeper_access.Unresolved_turn -> Keeper_access.caller_of_person scheduler.id
+      | ( Keeper_access.Caller (_ : Auth_gate.authenticated)
+        | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
+        | Keeper_access.Operator_keeper_turn
+        | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ) as turn -> turn
+    in
+    Lane_addon_sources.Keeper scheduler.id, caller
+  | Schedule_domain.System -> Lane_addon_sources.Unauthenticated, Keeper_access.Unresolved_turn
+;;

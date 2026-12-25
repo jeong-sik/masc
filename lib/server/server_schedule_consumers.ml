@@ -609,31 +609,11 @@ let dispatch_keeper_wake config ~now signal request ~commit_acceptance _payload 
 ;;
 
 (* RFC operator-quiz §4.7. The schedule's scheduler acts with the access a
-   direct masc_lane_act call of theirs would have now. The occurrence id is the
-   request id of every receipt the act gets, so asking again finds them. The
-   occurrence stays due until a receipt says that the act started, and then
-   succeeds; what came of the act is the receipt's to say.
-
-   The row names its scheduler and no credential. An operator's row names a
-   person, also when a Keeper bears the same name. Any other row names the
-   Keeper whose turn made it, or else the person or service whose call did. *)
-let lane_act_scheduler (actor : Schedule_domain.actor) =
-  match actor.kind with
-  | Schedule_domain.Human_operator ->
-    Lane_addon_sources.Operator_configuration, Keeper_access.caller_of_person actor.id
-  | Schedule_domain.Automated_actor ->
-    let caller =
-      match Keeper_access.caller_of_keeper_turn actor.id with
-      | Keeper_access.Unresolved_turn -> Keeper_access.caller_of_person actor.id
-      | ( Keeper_access.Caller (_ : Auth_gate.authenticated)
-        | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
-        | Keeper_access.Operator_keeper_turn
-        | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ) as turn -> turn
-    in
-    Lane_addon_sources.Keeper actor.id, caller
-  | Schedule_domain.System -> Lane_addon_sources.Unauthenticated, Keeper_access.Unresolved_turn
-;;
-
+   direct masc_lane_act call of theirs would have now
+   ([Schedule_lane_act.acts_as]). The occurrence id is the request id of every
+   receipt the act gets, so asking again finds them. The occurrence stays due
+   until a receipt says that the act started, and then succeeds; what came of
+   the act is the receipt's to say. *)
 let lane_act_dispatch_error = function
   | Lane_addon_action_dispatch.Scheduled_act_failed detail ->
     Schedule_runner.Retryable_dispatch_failure ("lane_act store failure: " ^ detail)
@@ -655,7 +635,7 @@ let scheduled_lane_act config ~occurrence_id (request : Schedule_domain.schedule
   let requester =
     Printf.sprintf "schedule:%s:%s" request.schedule_id request.scheduled_by.id
   in
-  let access, keeper_caller = lane_act_scheduler request.scheduled_by in
+  let access, keeper_caller = Schedule_lane_act.acts_as request.scheduled_by in
   let* answer =
     Lane_addon_action_dispatch.scheduled_act ~config ~access ~keeper_caller
       ~requester ~declaration_id:installation_id
@@ -942,8 +922,8 @@ let cancel_keeper_schedules config ~keeper_name =
       (match body_keeper_name payload with
        | Error _ -> false
        | Ok target -> String.equal target keeper_name)
-    (* A Lane action acts as its scheduler ([lane_act_scheduler]), so one a
-       Keeper scheduled ends with that Keeper. *)
+    (* A Lane action acts as its scheduler ([Schedule_lane_act.acts_as]), so
+       one a Keeper scheduled ends with that Keeper. *)
     | Ok (Schedule_payload_projection.Lane_act, _) ->
       (match request.scheduled_by.kind with
        | Schedule_domain.Automated_actor -> String.equal request.scheduled_by.id keeper_name

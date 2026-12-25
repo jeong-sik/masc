@@ -4,9 +4,11 @@
  (name voice_config)
  (public_name masc.voice_config)
  (wrapped false)
- (modules voice_config)
+ (modules voice_address voice_config)
  (libraries
   eio
+  uri
+  masc.url_text
   masc.runtime_toml_namespace
   otoml
   yojson

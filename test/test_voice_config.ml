@@ -955,6 +955,27 @@ let test_a_blank_endpoint_model_is_refused () =
     check bool "the refusal names the field" true
       (String_util.string_contains_substring ~needle:".model must be a non-blank string" message)
 
+(* The endpoint's key goes out with the request, so the address says how it is
+   reached and does not leave that to the program that dials it. *)
+let test_a_text_that_is_no_address_is_refused () =
+  let load base_url =
+    parse_stt_endpoints
+      [ endpoint_json ~model:"scribe_v1" ~base_url ~id:"hosted" ~kind:"openai_compat" () ]
+  in
+  List.iter
+    (fun base_url ->
+      match load base_url with
+      | Ok _ -> failf "%s was taken as an address" base_url
+      | Error message ->
+        check bool "the refusal names the field" true
+          (String_util.string_contains_substring ~needle:"stt.endpoints[0].base_url must be"
+             message))
+    [ "voice.example.com/v1"; "localhost:9000/v1"; "http://user:word@voice.example.com/v1" ];
+  (* A voice server on this computer speaks plain http. *)
+  match load "http://127.0.0.1:2022/v1" with
+  | Ok _ -> ()
+  | Error message -> fail message
+
 (* A written timeout is meant (#35641). Zero or a negative was taken as
    written and expired every call at once; a string was read as absent and
    handed the endpoint the workspace timeout. Each is refused by name. *)
@@ -1157,6 +1178,8 @@ let () =
             test_a_section_whose_endpoints_all_name_models_needs_no_fallback
         ; test_case "a blank endpoint model is refused" `Quick
             test_a_blank_endpoint_model_is_refused
+        ; test_case "a text that is no address is refused" `Quick
+            test_a_text_that_is_no_address_is_refused
         ; test_case "an unusable endpoint timeout is refused" `Quick
             test_an_unusable_endpoint_timeout_is_refused
         ; test_case "an unusable endpoint enabled is refused" `Quick

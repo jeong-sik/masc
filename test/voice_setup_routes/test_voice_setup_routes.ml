@@ -235,7 +235,8 @@ let test_what_the_wizard_sends_is_what_the_routes_read () =
              | None -> Alcotest.fail "the endpoint the wizard described is not there"
              | Some endpoint ->
                Alcotest.(check (option string)) "with the address it was given"
-                 (Some "http://127.0.0.1:9000/v1") endpoint.Voice_config.base_url;
+                 (Some "http://127.0.0.1:9000/v1")
+                 (endpoint.Voice_config.base_url :> string option);
                Alcotest.(check (option string)) "with the model the wizard was given"
                  (Some "large-v3-turbo") endpoint.Voice_config.model;
                (* A local endpoint the wizard was not given a credential for must

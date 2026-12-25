@@ -46,7 +46,7 @@ let test_hints_reach_the_server_as_they_were_given () =
 let endpoint ~kind ~base_url : Voice_config.endpoint =
   { id = "under-test"
   ; kind
-  ; base_url
+  ; base_url = Option.bind base_url Voice_address.of_string
   ; mcp_url = None
   ; api_key_env = None
   ; enabled = true

@@ -83,7 +83,7 @@ let comments contents =
 let endpoint ?base_url ?api_key_env ?timeout_seconds ?model ~id ~kind () : Voice_config.endpoint =
   { Voice_config.id
   ; kind
-  ; base_url
+  ; base_url = Option.bind base_url Voice_address.of_string
   ; mcp_url = None
   ; api_key_env
   ; enabled = true
@@ -314,7 +314,7 @@ let test_a_field_left_none_is_dropped_from_the_endpoint () =
          Alcotest.(check (option string))
            "the local address replaced it"
            (Some "http://127.0.0.1:8000/v1")
-           written.Voice_config.base_url
+           (written.Voice_config.base_url :> string option)
        | Some _ | None -> Alcotest.fail "expected exactly one tts endpoint")
     | Ok None -> Alcotest.fail "the section should exist"
     | Error message -> Alcotest.fail message)

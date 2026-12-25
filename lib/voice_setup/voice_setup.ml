@@ -92,8 +92,8 @@ let endpoint_fields (endpoint : Voice_config.endpoint) =
     endpoint
   in
   [ "kind", Some (Toml_line_editor.String (Voice_config.string_of_endpoint_kind kind))
-  ; string_field "base_url" base_url
-  ; string_field "mcp_url" mcp_url
+  ; string_field "base_url" (base_url :> string option)
+  ; string_field "mcp_url" (mcp_url :> string option)
   ; string_field "api_key_env" api_key_env
   ; "enabled", Some (Toml_line_editor.Bool enabled)
   ; ( "timeout_seconds"

@@ -61,7 +61,7 @@ let blank ~section ~provider =
   ; provider
   ; endpoint_id = ""
   ; address = (match provider with
-               | Elevenlabs -> Voice_config.default_elevenlabs_base_url
+               | Elevenlabs -> (Voice_address.elevenlabs :> string)
                (* A command is reached by running it, so there is no address to
                   prefill and none to type. *)
                | Openai_compatible | Mcp_tool | Macos_say | Espeak_ng | Whisper_cli -> "")
@@ -79,6 +79,7 @@ let blank ~section ~provider =
 type gap =
   | Endpoint_id_is_blank
   | Address_is_blank
+  | Address_is_unusable
   | Credential_variable_is_blank
   | Model_is_blank
   | Voice_is_blank
@@ -87,12 +88,27 @@ let gap_message = function
   | Endpoint_id_is_blank ->
     "the endpoint needs a name: it is how this entry is addressed later"
   | Address_is_blank -> "the endpoint needs an address to reach"
+  | Address_is_unusable -> "the endpoint's address must be " ^ Voice_address.expected
   | Credential_variable_is_blank ->
     "this provider needs the name of the environment variable holding its key"
   | Model_is_blank ->
     "this endpoint needs a model: it is written on the endpoint, so every other \
      endpoint in the section keeps the one it has"
   | Voice_is_blank -> "speech out needs a default voice"
+;;
+
+let optional value = if String_util.is_blank value then None else Some (String.trim value)
+
+(* The address the draft names, or the gap it leaves. A command has none, and an
+   ElevenLabs endpoint without one goes to the usual one. *)
+let address draft =
+  match draft.provider, optional draft.address with
+  | (Macos_say | Espeak_ng | Whisper_cli), (Some _ | None) | Elevenlabs, None -> Ok None
+  | (Openai_compatible | Mcp_tool), None -> Error Address_is_blank
+  | (Elevenlabs | Openai_compatible | Mcp_tool), Some text ->
+    (match Voice_address.of_string text with
+     | Some address -> Ok (Some address)
+     | None -> Error Address_is_unusable)
 ;;
 
 (* Required fields, per provider and section, in the order the steps ask.
@@ -112,9 +128,14 @@ let gaps draft =
     (* whisper-cli is asked for the file it loads rather than a name a provider
        looks up, so the model is required and nothing else is. *)
     | Whisper_cli -> [ Endpoint_id_is_blank; Model_is_blank ]
-    | Elevenlabs -> [ Endpoint_id_is_blank; Credential_variable_is_blank; Model_is_blank ]
-    | Openai_compatible -> [ Endpoint_id_is_blank; Address_is_blank; Model_is_blank ]
-    | Mcp_tool -> [ Endpoint_id_is_blank; Address_is_blank; Model_is_blank ]
+    | Elevenlabs ->
+      [ Endpoint_id_is_blank
+      ; Address_is_unusable
+      ; Credential_variable_is_blank
+      ; Model_is_blank
+      ]
+    | Openai_compatible | Mcp_tool ->
+      [ Endpoint_id_is_blank; Address_is_blank; Address_is_unusable; Model_is_blank ]
   in
   let required =
     match draft.section with
@@ -125,26 +146,24 @@ let gaps draft =
     (fun gap ->
       match gap with
       | Endpoint_id_is_blank -> String_util.is_blank draft.endpoint_id
-      | Address_is_blank -> String_util.is_blank draft.address
+      | Address_is_blank | Address_is_unusable -> address draft = Error gap
       | Credential_variable_is_blank -> String_util.is_blank draft.credential_variable
       | Model_is_blank -> String_util.is_blank draft.model
       | Voice_is_blank -> String_util.is_blank draft.voice)
     required
 ;;
 
-let optional value = if String_util.is_blank value then None else Some (String.trim value)
-
-let endpoint_of_draft ?voice draft : Voice_config.endpoint =
+let endpoint_of_draft ?voice ~address draft : Voice_config.endpoint =
   let kind = kind_of_provider draft.provider in
   { Voice_config.id = String.trim draft.endpoint_id
   ; kind
   ; base_url = (match draft.provider with
-                | Elevenlabs | Openai_compatible -> optional draft.address
+                | Elevenlabs | Openai_compatible -> address
                 (* The loader refuses an address on a command kind, so the
                    draft cannot carry one into the file. *)
                 | Mcp_tool | Macos_say | Espeak_ng | Whisper_cli -> None)
   ; mcp_url = (match draft.provider with
-               | Mcp_tool -> optional draft.address
+               | Mcp_tool -> address
                | Elevenlabs | Openai_compatible | Macos_say | Espeak_ng | Whisper_cli -> None)
   ; api_key_env = optional draft.credential_variable
   ; enabled = true
@@ -164,9 +183,10 @@ let endpoint_of_draft ?voice draft : Voice_config.endpoint =
 ;;
 
 let changes draft ~alongside =
-  match gaps draft with
-  | _ :: _ as gaps -> Error gaps
-  | [] ->
+  match gaps draft, address draft with
+  | (_ :: _ as gaps), (Ok _ | Error _) -> Error gaps
+  | [], Error gap -> Error [ gap ]
+  | [], Ok address ->
     (* The model travels on the endpoint ({!endpoint_of_draft}), so nothing
        is written to the section's default_model and the endpoints already
        there keep the model they had.
@@ -196,8 +216,8 @@ let changes draft ~alongside =
     in
     let endpoint =
       match voice with
-      | `Endpoint voice -> endpoint_of_draft ~voice draft
-      | `Section _ | `None -> endpoint_of_draft draft
+      | `Endpoint voice -> endpoint_of_draft ~voice ~address draft
+      | `Section _ | `None -> endpoint_of_draft ~address draft
     in
     Ok (section_change @ [ Voice_setup.Put_endpoint (draft.section, endpoint) ])
 ;;
@@ -262,8 +282,8 @@ let endpoint_json (endpoint : Voice_config.endpoint) =
      ; "kind", `String (Voice_config.string_of_endpoint_kind endpoint.Voice_config.kind)
      ; "enabled", `Bool endpoint.Voice_config.enabled
      ]
-     @ text "base_url" endpoint.Voice_config.base_url
-     @ text "mcp_url" endpoint.Voice_config.mcp_url
+     @ text "base_url" (endpoint.Voice_config.base_url :> string option)
+     @ text "mcp_url" (endpoint.Voice_config.mcp_url :> string option)
      @ text "api_key_env" endpoint.Voice_config.api_key_env
      @ text "default_voice" endpoint.Voice_config.default_voice
      @ text "model" endpoint.Voice_config.model

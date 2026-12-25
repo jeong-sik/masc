@@ -9,8 +9,8 @@ type endpoint_kind =
 type endpoint = {
   id : string;
   kind : endpoint_kind;
-  base_url : string option;
-  mcp_url : string option;
+  base_url : Voice_address.t option;
+  mcp_url : Voice_address.t option;
   api_key_env : string option;
   enabled : bool;
   timeout_seconds : float option;
@@ -79,8 +79,6 @@ type t = {
 }
 
 open Result.Syntax
-
-let default_elevenlabs_base_url = "https://api.elevenlabs.io/v1"
 
 let filename = "voice_config.json"
 
@@ -195,6 +193,18 @@ let parse_agent_voices ~ctx json =
         (Printf.sprintf "%s.agent_voices must be an object, got %s: %s" ctx
            (Json_util.kind_name other) (Json_util.excerpt other))
 
+(* Written means meant, as for the timeout below: a value that is no address is
+   refused by name rather than read as absent, which would quietly hand the
+   request to the default server. *)
+let optional_address ~ctx ~field json =
+  match Json_util.optional_nonblank_string json field with
+  | Error message -> Error (Printf.sprintf "%s.%s" ctx message)
+  | Ok None -> Ok None
+  | Ok (Some text) ->
+    (match Voice_address.of_string text with
+     | Some address -> Ok (Some address)
+     | None -> Error (Printf.sprintf "%s.%s must be %s" ctx field Voice_address.expected))
+
 let parse_endpoint ~ctx json =
   let open Result in
   let* () =
@@ -217,8 +227,8 @@ let parse_endpoint ~ctx json =
   let* id = require_string ~ctx ~field:"id" json in
   let* kind_raw = require_string ~ctx ~field:"kind" json in
   let* kind = endpoint_kind_of_string kind_raw in
-  let base_url = Json_util.get_string_nonempty json "base_url" in
-  let mcp_url = Json_util.get_string_nonempty json "mcp_url" in
+  let* base_url = optional_address ~ctx ~field:"base_url" json in
+  let* mcp_url = optional_address ~ctx ~field:"mcp_url" json in
   let api_key_env = Json_util.get_string_nonempty json "api_key_env" in
   (* Absent means on. Written means meant, as for the timeout below: an
      [enabled] that is not a boolean, such as "no", is refused by name rather
@@ -273,7 +283,7 @@ let parse_endpoint ~ctx json =
   in
   let base_url =
     match kind, base_url with
-    | Elevenlabs_direct, None -> Some default_elevenlabs_base_url
+    | Elevenlabs_direct, None -> Some Voice_address.elevenlabs
     | (Elevenlabs_direct, Some _)
     | ((Openai_compat | (Voice_mcp | (Macos_say | (Espeak_ng | Whisper_cli)))), _) -> base_url
   in

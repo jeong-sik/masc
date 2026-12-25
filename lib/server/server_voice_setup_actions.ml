@@ -145,6 +145,20 @@ let kind_serves_section kind (section : Voice_setup.section) =
 
 open Result.Syntax
 
+(* Read as the loader reads it: an address the file could not load with is not
+   one to write there. *)
+let optional_address ~what fields key =
+  let* text = optional_string ~what fields key in
+  match text with
+  | None -> Ok None
+  | Some text ->
+    (match Voice_address.of_string (String.trim text) with
+     | Some address -> Ok (Some address)
+     | None ->
+       Error
+         (Invalid_request
+            (Printf.sprintf "%s needs %S to be %s" what key Voice_address.expected)))
+
 let endpoint_allowed_fields =
   [ "id"; "kind"; "enabled"; "timeout_seconds"; "base_url"; "mcp_url";
     "api_key_env"; "default_voice"; "model" ]
@@ -162,8 +176,8 @@ let endpoint_of_json json =
   let* kind = kind_of_string kind_text in
   let* enabled = optional_bool ~what fields "enabled" in
   let* timeout_seconds = optional_seconds ~what fields "timeout_seconds" in
-  let* base_url = optional_string ~what fields "base_url" in
-  let* mcp_url = optional_string ~what fields "mcp_url" in
+  let* base_url = optional_address ~what fields "base_url" in
+  let* mcp_url = optional_address ~what fields "mcp_url" in
   let* api_key_env = optional_string ~what fields "api_key_env" in
   let* default_voice = optional_string ~what fields "default_voice" in
   let* model = optional_string ~what fields "model" in
@@ -199,8 +213,8 @@ let endpoint_json (endpoint : Voice_config.endpoint) =
      ; "kind", `String (Voice_config.string_of_endpoint_kind endpoint.Voice_config.kind)
      ; "enabled", `Bool endpoint.Voice_config.enabled
      ]
-     @ text "base_url" endpoint.Voice_config.base_url
-     @ text "mcp_url" endpoint.Voice_config.mcp_url
+     @ text "base_url" (endpoint.Voice_config.base_url :> string option)
+     @ text "mcp_url" (endpoint.Voice_config.mcp_url :> string option)
      (* The address the transport actually contacts. A client choosing between
         the two fields above has to know the transport's precedence, and one
         that guessed showed an address the endpoint is never called at. *)

@@ -1909,7 +1909,7 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
     ~turn_count ~context ~loading_plan
     ~(hooks : Agent_core.Hooks.hooks) ~event_bus ~context_injector
     ~terminal_effect_state ~terminal_error ~pre_tool_rejects ~raw_trace_run
-    ~next_dynamic_invocation_index ~on_tool_boundary ~on_result_handoff ~result_producer
+    ~next_dynamic_invocation_index ~on_tool_boundary ~result_producer
     ~arrival
     (tool : Agent_core.Tool.t) =
   { name = tool.schema.name
@@ -2224,18 +2224,9 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
             | None -> result
           in
           let final_result = result in
-          (try on_result_handoff ~invocation ~content:final_result.content with
-           | exn -> (* cancel-guard-ok: reraise_if_reserved re-raises Cancelled *)
-             Llm_provider.Reserved_exn.reraise_if_reserved exn;
-             Log.Keeper.warn
-               ~keeper_name
-               "official-client result handoff observation failed: tool=%s call_id=%s error=%s"
-               tool.schema.name
-               (Agent_core.Tool_contract.Invocation.tool_use_id invocation)
-               (Printexc.to_string exn));
-          (* The caller observes the settled call, including result handoff.
-             Its scope spans provider attempts; a new client-local counter must
-             not replace it. Existing exact terminal evidence has priority. *)
+          (* The caller observes the settled call. Its scope spans provider
+             attempts; a new client-local counter must not replace it. Existing
+             exact terminal evidence has priority. *)
           let result = (match on_tool_boundary with
            | None -> final_result
            | Some observe ->
@@ -2358,8 +2349,7 @@ let dynamic_tools ~result_scope ?base_path ~continuation_channel ~arrived_stimul
     ~keeper_name ~turn_count ~tools ~loading_plan
     ~hooks ~event_bus ~context_injector ~context ~terminal_effect_state
     ~terminal_error ~pre_tool_rejects
-    ?on_tool_boundary
-    ?(on_result_handoff = fun ~invocation:_ ~content:_ -> ()) ~raw_trace_run () =
+    ?on_tool_boundary ~raw_trace_run () =
   match tools, context with
   | [], _ -> Ok ([], None)
   | _ :: _, None ->
@@ -2424,7 +2414,6 @@ let dynamic_tools ~result_scope ?base_path ~continuation_channel ~arrived_stimul
             ~raw_trace_run
             ~next_dynamic_invocation_index
             ~on_tool_boundary
-            ~on_result_handoff
             ~result_producer
             ~arrival)
          tools, result_producer)

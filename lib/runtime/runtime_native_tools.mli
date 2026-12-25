@@ -45,12 +45,6 @@ type observation =
     Missing fields stay [None]; adapters must not turn a provider step ordinal
     into a call id. *)
 
-type exact_action = action_identity * string
-(** Admit only an exact built-in provider identity with a non-empty tool name.
-    MCP wrapper steps are observed but their canonical MASC invocation is the
-    action authority; the admitting projection stays internal to
-    [observe_exact_action]. *)
-
 type completion_outcome =
   | End_observed
   | Completion_unrecorded
@@ -115,10 +109,6 @@ val completion_of_json : Yojson.Safe.t -> (completion, string) result
     A non-null exit code uses {!Shared_types.Json_safe_integer.of_json}; negative safe
     integers remain valid provider facts. *)
 val redact_completion : (string -> string) -> completion -> completion
-val observe_exact_action :
-  official_turn:int ->
-  observe:(official_turn:int -> identity:action_identity -> tool_name:string -> unit) ->
-  observation -> unit
 
 val opens_native_block : observation -> bool
 (** Whether the step opens its own native block on the keeper stream, on a

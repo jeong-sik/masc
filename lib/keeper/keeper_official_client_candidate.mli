@@ -71,19 +71,6 @@ type turn =
   ; on_tool_execution :
       (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit)
         option
-  ; on_result_handoff :
-      (runtime_id:string ->
-       invocation:Agent_core.Tool_contract.Invocation.t ->
-       content:string ->
-       unit)
-        option
-  ; on_native_action :
-      (runtime_id:string ->
-       official_turn:int ->
-       identity:Runtime_native_tools.action_identity ->
-       tool_name:string ->
-       unit)
-        option
   ; on_native_tool_progress :
       (block_index:int ->
        tool_call_id:string option ->

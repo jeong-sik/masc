@@ -30,8 +30,6 @@ type observation =
   ; origin : origin
   }
 
-type exact_action = action_identity * string
-
 type completion_outcome =
   | End_observed
   | Completion_unrecorded
@@ -202,26 +200,6 @@ let redact_completion redact completion =
   | Unrecognized_status status -> {completion with outcome=Unrecognized_status (redact status)}
   | End_observed | Completion_unrecorded | Completion_reported | Error_reported | Decline_reported
   | Result_received _ -> completion
-
-let valid_identity = function
-  | Call_id call_id -> String.trim call_id <> ""
-  | Provider_step { conversation_id; step_index } ->
-    String.trim conversation_id <> "" && step_index >= 0
-;;
-
-let exact_action (observation : observation) =
-  match observation with
-  | { identity = Some identity; tool_name = Some tool_name; origin = Built_in }
-    when valid_identity identity && String.trim tool_name <> "" ->
-    Some (identity, tool_name)
-  | { identity = Some _ | None; tool_name = Some _ | None; origin = Built_in | Mcp_wrapper } -> None
-;;
-
-let observe_exact_action ~official_turn ~observe observation =
-  Option.iter
-    (fun (identity, tool_name) -> observe ~official_turn ~identity ~tool_name)
-    (exact_action observation)
-;;
 
 let opens_native_block (observation : observation) =
   match observation.origin with

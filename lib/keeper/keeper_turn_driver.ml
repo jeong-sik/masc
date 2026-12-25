@@ -222,8 +222,6 @@ let run_named
     ?on_native_tool_progress
     ?on_native_tool_completion
     ?on_tool_execution
-    ?on_official_client_result_handoff
-    ?on_official_client_native_action
     ?on_official_client_usage_report
     ?on_model_input_window_observation
     ?on_response_observed_model_input
@@ -492,8 +490,6 @@ let run_named
     ; on_memory_capacity_refusal
     ; on_tool_boundary = on_official_client_tool_boundary
     ; on_tool_execution
-    ; on_result_handoff = on_official_client_result_handoff
-    ; on_native_action = on_official_client_native_action
     ; on_native_tool_progress
     ; on_native_tool_completion
     ; on_usage_report = on_official_client_usage_report

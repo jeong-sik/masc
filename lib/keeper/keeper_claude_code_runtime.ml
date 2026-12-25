@@ -288,7 +288,7 @@ let reported_cache_usage_of_turn_usage (usage : Runtime_claude_turn.turn_usage)
    turn nobody streams, traces or observes gets only those; its other events
    are ignored as before. *)
 let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_native_task_observation ?on_native_tool_progress ?on_native_tool_completion ?receipts ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
-    ~on_native_action ~on_usage_report ~position ~on_compacted on_event =
+    ~on_usage_report ~position ~on_compacted on_event =
   (* The result frame's uuid is the response identity the completion hook
      also writes for a Claude Code turn; the session is the conversation. *)
   let report_usage ~session_id ~turn_id ~model usage =
@@ -311,11 +311,10 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
       on_usage_report
   in
   (* No observer of any kind: a stub that only feeds the usage windows.
-     Nine optional callbacks are not a closed set to pattern-match over —
+     Eight optional callbacks are not a closed set to pattern-match over —
      structural [None] comparison says the same thing in one condition. *)
   if on_event = None
      && raw_trace_run = None
-     && on_native_action = None
      && receipts = None
      && on_native_tool_completion = None
      && on_native_tool_progress = None
@@ -422,9 +421,6 @@ let claude_stream_callback ?on_provider_retry ?on_child_content_observation ?on_
                emit (Agent_core.Types.ContentBlockStop { index }))
             (Hashtbl.find_opt tool_indexes call_id)
         | Runtime_claude_stream_event.Native_tool_started observation ->
-          Option.iter
-            (fun observe -> Runtime_native_tools.observe_exact_action ~official_turn:turn_count ~observe observation)
-            on_native_action;
           Host.record_raw_native_tool
             ~keeper_name
             ~raw_trace_run
@@ -932,22 +928,6 @@ module For_testing = struct
   let request_context_of_request_input = request_context_of_request_input
   let completed_turn_response = completed_turn_response
 
-  let observe_stream_native_action ~turn_count ~observe event =
-    match
-      claude_stream_callback
-        ~keeper_name:"test"
-        ~quota_scope:(Runtime_quota_window.scope_of_claude_code_home None)
-        ~raw_trace_run:None
-        ~turn_count
-        ~on_native_action:(Some observe)
-        ~on_usage_report:None
-        ~position:Keeper_usage_resolution.Fresh
-        ~on_compacted:(fun () -> ())
-        None
-    with
-    | Some callback -> callback event
-    | None -> invalid_arg "native observer did not install Claude stream callback"
-  ;;
   let host_stop_turn_identity = host_stop_turn_identity
   let session_failure_of_client_error = session_failure_of_client_error
   let session_failure_of_attempt = session_failure_of_attempt
@@ -1071,7 +1051,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
     ~on_transmitted_model_input ~hooks ~context_injector
     ~context ~terminal_effect_state ~event_bus ~raw_trace ~on_event ~effect_cell
-    ~on_official_client_tool_boundary ~on_official_client_result_handoff ~on_native_action ~on_native_tool_progress ~on_native_tool_completion ~on_native_task_observation ~on_child_content_observation
+    ~on_official_client_tool_boundary ~on_native_tool_progress ~on_native_tool_completion ~on_native_task_observation ~on_child_content_observation
     ~on_provider_retry ~on_usage_report ~on_tool_execution ~on_failed_execution
     ~(account : Runtime_claude_account.authorized_account) ~(config : Runtime_execution.claude_code) =
   on_results_ready None;
@@ -1256,7 +1236,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~pre_tool_rejects
         ~raw_trace_run:None
         ?on_tool_boundary:on_official_client_tool_boundary
-        ~on_result_handoff:on_official_client_result_handoff
         ()
     in
     let dynamic_tools =
@@ -1534,7 +1513,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~pre_tool_rejects
         ~raw_trace_run
         ?on_tool_boundary:on_official_client_tool_boundary
-        ~on_result_handoff:on_official_client_result_handoff
         ()
     in
     let produced_results = ref None in
@@ -1703,7 +1681,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           claude_stream_callback ?receipts ?on_native_tool_progress ?on_native_tool_completion ?on_provider_retry
             ?on_native_task_observation:on_bound_task
             ?on_child_content_observation:on_bound_child
-            ~keeper_name ~quota_scope ~raw_trace_run ~turn_count ~on_native_action
+            ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
             ~on_usage_report
             ~position:
               (match session_mode with
@@ -1963,9 +1941,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     ~turn_start
     ~history_front
     ?on_official_client_tool_boundary
-    ?(on_official_client_result_handoff = fun ~invocation:_ ~content:_ -> ())
     ?on_native_tool_progress ?on_provider_retry ?on_native_tool_completion ?on_child_content_observation ?on_native_task_observation
-    ?on_native_action
     ?on_usage_report
     ?on_tool_execution
     ~event_bus ~raw_trace ~on_event ~effect_cell ~(account : Runtime_claude_account.authorized_account)
@@ -2142,7 +2118,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
             ~raw_trace
             ~on_event
             ~effect_cell
-        ~on_official_client_tool_boundary ~on_official_client_result_handoff ~on_native_action ~on_native_tool_progress ~on_native_tool_completion ~on_native_task_observation ~on_child_content_observation
+        ~on_official_client_tool_boundary ~on_native_tool_progress ~on_native_tool_completion ~on_native_task_observation ~on_child_content_observation
             ~on_usage_report
             ~on_provider_retry
             ~on_tool_execution

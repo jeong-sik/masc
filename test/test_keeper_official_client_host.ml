@@ -116,7 +116,6 @@ let one_dynamic_tool
       ?(hooks = Agent_core.Hooks.empty)
       ?(pre_tool_rejects = ref [])
       ?tool_approval
-      ?on_result_handoff
       ?on_tool_boundary
       ?(runtime_label = "test")
       ?(name = "effect")
@@ -153,7 +152,6 @@ let one_dynamic_tool
       ~terminal_effect_state
       ~terminal_error
       ~pre_tool_rejects
-      ?on_result_handoff
       ?on_tool_boundary
       ~raw_trace_run:(Some active)
       ()
@@ -162,24 +160,6 @@ let one_dynamic_tool
   | Ok ([ tool ], _) -> tool, terminal_error
   | Ok _ -> fail "expected one projected dynamic tool"
   | Error error -> fail (Agent_core.Error.to_string error)
-;;
-
-let test_throwing_handoff_observer_preserves_result () =
-  with_active_raw_trace (fun ~path:_ ~active ->
-    let handoffs = ref 0 in
-    let tool, _terminal_error =
-      one_dynamic_tool
-        ~active
-        ~on_result_handoff:(fun ~invocation:_ ~content:_ ->
-          incr handoffs;
-          failwith "observer failure")
-        (fun _input ->
-          Ok { Agent_core.Types.content = "effect-complete"; content_blocks = None; _meta = None })
-    in
-    let result = tool.call ~call_id:"call-handoff-observer" (`Assoc []) in
-    check int "observer called once" 1 !handoffs;
-    check bool "authoritative success preserved" true result.success;
-    check string "authoritative content preserved" "effect-complete" result.content)
 ;;
 
 let test_raw_start_failure_does_not_block_tool () =
@@ -336,17 +316,15 @@ let test_repeated_browser_input_remains_deliverable () =
   List.iter (fun runtime_label ->
     List.iter (fun with_boundary ->
       List.iter (fun inputs -> with_active_raw_trace (fun ~path:_ ~active ->
-        let executed = ref [] and handed_off = ref 0 in
+        let executed = ref [] in
         let scope, _, target = prepare_direct_execution () in
         let on_tool_boundary = if with_boundary then
             Some (fun ~tool_name -> Masc.Keeper_agent_run.For_testing.official_client_tool_boundary
               ~repetition_execution:(Some scope) ~tool_name) else None in
         let tool, terminal_error = one_dynamic_tool ~active ~runtime_label ~name:"BrowserInteract"
           ?on_tool_boundary
-          ~on_result_handoff:(fun ~invocation:_ ~content:_ ->
-            incr handed_off;
-            Masc.Keeper_repetition_scope.Execution.observe scope ~target scoped_observation)
           (fun input -> executed := input :: !executed;
+            Masc.Keeper_repetition_scope.Execution.observe scope ~target scoped_observation;
             Ok {Agent_core.Types.content = "{\"tabId\":4,\"url\":\"https://example.test/editor\"}";
                 content_blocks = None; _meta = None}) in
         List.iteri (fun i input ->
@@ -354,7 +332,6 @@ let test_repeated_browser_input_remains_deliverable () =
           check bool "each input succeeds" true result.success;
           check bool "repeated receipt never invents a stop" true (Option.is_none result.abort_turn)) inputs;
         check bool "all intended inputs executed in order" true (List.rev !executed = inputs);
-        check int "all results handed off" (List.length inputs) !handed_off;
         check (option string) "no fabricated terminal error" None !terminal_error)) [editing; movement])
       [false; true]) ["Codex"; "Claude Code"; "Antigravity"]
 ;;
@@ -372,18 +349,17 @@ let test_scoped_boundary_spans_official_attempts () =
       let executions = ref 0 in
       let boundary_calls = ref 0 in
       let tool, terminal_error = one_dynamic_tool ~active ~runtime_label
-        ~on_result_handoff:(fun ~invocation:_ ~content:_ ->
-          Scope.Execution.observe execution ~target scoped_observation)
         ~on_tool_boundary:(fun ~tool_name ->
           incr boundary_calls;
           Masc.Keeper_agent_run.For_testing.official_client_tool_boundary
             ~repetition_execution:(Some execution) ~tool_name)
         (fun _ -> incr executions;
+          Scope.Execution.observe execution ~target scoped_observation;
           Ok { Agent_core.Types.content = "same-output"; content_blocks = None; _meta = None })
       in
       let result = tool.call ~call_id:"new-provider-first-call" (`Assoc []) in
       check int (runtime_label ^ " executes once") 1 !executions;
-      check int "boundary follows handoff once" 1 !boundary_calls;
+      check int "one boundary decision" 1 !boundary_calls;
       check bool "prior observations do not synthesize a host stop" true (Option.is_none result.abort_turn);
       check (option string) "observation is not failure" None !terminal_error))
     [ "Codex"; "Claude Code"; "Antigravity" ]
@@ -396,13 +372,13 @@ let test_scoped_boundary_error_stops_immediately () =
       let module Scope = Masc.Keeper_repetition_scope in
       let execution, _source, target = prepare_direct_execution () in
       let tool, terminal_error = one_dynamic_tool ~active ~runtime_label
-        ~on_result_handoff:(fun ~invocation:_ ~content:_ ->
-          Scope.Execution.observe execution ~target
-            { scoped_observation with input_fingerprint = Some "invalid-hash" })
         ~on_tool_boundary:(fun ~tool_name ->
           Masc.Keeper_agent_run.For_testing.official_client_tool_boundary
             ~repetition_execution:(Some execution) ~tool_name)
-        (fun _ -> Ok { Agent_core.Types.content = "effect returned"; content_blocks = None; _meta = None })
+        (fun _ ->
+          Scope.Execution.observe execution ~target
+            { scoped_observation with input_fingerprint = Some "invalid-hash" };
+          Ok { Agent_core.Types.content = "effect returned"; content_blocks = None; _meta = None })
       in
       let result = tool.call ~call_id:"invalid-scope-observation" (`Assoc []) in
       check bool "boundary error is latched" true (Option.is_some !terminal_error);
@@ -579,17 +555,17 @@ let test_boundary_preserves_explicit_terminal_outcomes () =
 
 let test_settled_official_tool_keeps_turn_running () =
   with_active_raw_trace (fun ~path:_ ~active ->
-    let handed_off = ref false in
+    let settled = ref false in
     let boundary_calls = ref 0 in
     let tool, terminal_error =
       one_dynamic_tool ~active
-        ~on_result_handoff:(fun ~invocation:_ ~content:_ -> handed_off := true)
         ~on_tool_boundary:(fun ~tool_name ->
           incr boundary_calls;
-          check bool "tool result handed off before boundary decision" true !handed_off;
+          check bool "tool settled before boundary decision" true !settled;
           Keeper_agent_run.For_testing.official_client_tool_boundary
             ~repetition_execution:None ~tool_name)
         (fun _ ->
+          settled := true;
           Ok { Agent_core.Types.content = "settled result"; content_blocks = None; _meta = None })
     in
     let result = tool.call ~call_id:"queued-after-tool" (`Assoc []) in
@@ -655,11 +631,9 @@ let test_terminal_post_effect_failure_aborts_the_official_client_turn () =
 let test_terminal_media_delivery_failure_keeps_applied_effect () =
   with_active_raw_trace (fun ~path:_ ~active ->
     let state = ref Masc.Keeper_tools_agent_core.Terminal_effect_open in
-    let handoff = ref None in
     let tool, _terminal_error = one_dynamic_tool
       ~descriptor:(Agent_core.Tool.terminal_descriptor Agent_core.Tool_contract.Effect_outcome_unknown)
       ~terminal_effect_state:(fun () -> !state)
-      ~on_result_handoff:(fun ~invocation:_ ~content -> handoff := Some content)
       ~active (fun _ ->
         state := Masc.Keeper_tools_agent_core.Terminal_effect_completed
           (Masc.Keeper_tool_execution.Surface_post_completed
@@ -670,8 +644,9 @@ let test_terminal_media_delivery_failure_keeps_applied_effect () =
            ; _meta=None }) in
     let result = tool.call ~call_id:"terminal-media" (`Assoc []) in
     check bool "failed delivery is settled as failure" false result.success;
-    check (option string) "handoff retains delivery error and original receipt"
-      (Some "official-client tool result cannot deliver document content\nalready-applied receipt") !handoff;
+    check string "the result keeps the delivery error and the original receipt"
+      "official-client tool result cannot deliver document content\nalready-applied receipt"
+      result.content;
     match result.abort_turn with
     | Some (Terminal_tool_boundary
         {outcome=Terminal_failed
@@ -696,35 +671,30 @@ let image_result ~receipt ~media_type ~data _ =
 
 let test_image_result_is_refused_when_the_model_takes_no_image () =
   with_active_raw_trace (fun ~path:_ ~active ->
-    let handoff = ref None in
     let tool, _terminal_error = one_dynamic_tool
       ~accepts_image_input:false
-      ~on_result_handoff:(fun ~invocation:_ ~content -> handoff := Some content)
       ~active
       (image_result ~receipt:"screenshot receipt" ~media_type:"image/png" ~data:"aW1n")
     in
     let result = tool.call ~call_id:"vision-denied" (`Assoc []) in
     check bool "an image a text-only model cannot read is not a success"
       false result.success;
-    check (option string) "the refusal names the cause and keeps the receipt"
-      (Some
-         ("official-client tool result cannot deliver image content to a runtime \
-           whose model does not accept image input\nscreenshot receipt"))
-      !handoff)
+    check string "the refusal names the cause and keeps the receipt"
+      "official-client tool result cannot deliver image content to a runtime \
+       whose model does not accept image input\nscreenshot receipt"
+      result.content)
 ;;
 
 let test_image_result_reaches_a_model_that_accepts_images () =
   with_active_raw_trace (fun ~path:_ ~active ->
-    let handoff = ref None in
     let tool, _terminal_error = one_dynamic_tool
       ~accepts_image_input:true
-      ~on_result_handoff:(fun ~invocation:_ ~content -> handoff := Some content)
       ~active
       (image_result ~receipt:"screenshot receipt" ~media_type:"image/png" ~data:"aW1n")
     in
     let result = tool.call ~call_id:"vision-allowed" (`Assoc []) in
     check bool "a vision model still receives the image" true result.success;
-    check (option string) "the receipt is untouched" (Some "screenshot receipt") !handoff)
+    check string "the receipt is untouched" "screenshot receipt" result.content)
 ;;
 
 let png_pixels =
@@ -746,18 +716,15 @@ let test_image_result_stores_an_artifact_handle_for_a_text_only_model () =
         in
         rm base_path)
       (fun () ->
-        let handoff = ref None in
         let tool, _terminal_error = one_dynamic_tool
           ~accepts_image_input:false
           ~base_path
-          ~on_result_handoff:(fun ~invocation:_ ~content -> handoff := Some content)
           ~active
           (image_result ~receipt:"screenshot receipt" ~media_type:"image/png" ~data:png_pixels)
         in
         let result = tool.call ~call_id:"vision-stored" (`Assoc []) in
         check bool "a stored image keeps the applied tool effect a success" true result.success;
-        check (option string) "the producer receipt is handed off untouched"
-          (Some "screenshot receipt") !handoff;
+        check string "the producer receipt is untouched" "screenshot receipt" result.content;
         match result.content_blocks with
         | Some [ Llm_provider.Types.Text placeholder ] ->
           let prefix = "[image artifact:" in
@@ -794,10 +761,8 @@ let test_image_result_stores_an_artifact_handle_for_a_text_only_model () =
 
 let test_a_url_image_result_is_still_refused_for_a_text_only_model () =
   with_active_raw_trace (fun ~path:_ ~active ->
-    let handoff = ref None in
     let tool, _terminal_error = one_dynamic_tool
       ~accepts_image_input:false
-      ~on_result_handoff:(fun ~invocation:_ ~content -> handoff := Some content)
       ~active
       (fun _ ->
         Ok { Agent_core.Types.content = "url receipt"
@@ -809,11 +774,10 @@ let test_a_url_image_result_is_still_refused_for_a_text_only_model () =
     in
     let result = tool.call ~call_id:"vision-url" (`Assoc []) in
     check bool "a url image a text-only model cannot read is not a success" false result.success;
-    check (option string) "the refusal names the cause and keeps the receipt"
-      (Some
-         ("official-client tool result cannot deliver image content to a runtime \
-           whose model does not accept image input\nurl receipt"))
-      !handoff)
+    check string "the refusal names the cause and keeps the receipt"
+      "official-client tool result cannot deliver image content to a runtime \
+       whose model does not accept image input\nurl receipt"
+      result.content)
 ;;
 
 let test_dispatched_image_capability_survives_runtime_replacement () =
@@ -849,9 +813,7 @@ supports-image-input = %b
 
 let test_codex_tool_result_image_media_type_is_checked_before_settling () =
   with_active_raw_trace (fun ~path:_ ~active ->
-    let handoff = ref None in
     let tool, _terminal_error = one_dynamic_tool
-      ~on_result_handoff:(fun ~invocation:_ ~content -> handoff := Some content)
       ~active
       (image_result ~receipt:"diagram receipt" ~media_type:"image/svg+xml"
          ~data:"PHN2Zz48L3N2Zz4=")
@@ -859,16 +821,14 @@ let test_codex_tool_result_image_media_type_is_checked_before_settling () =
     let result = tool.call ~call_id:"svg" (`Assoc []) in
     check bool "a media type the app-server refuses is not a success"
       false result.success;
+    let has needle =
+      let content = result.content in
+      let n = String.length needle and h = String.length content in
+      let rec scan i = i + n <= h && (String.sub content i n = needle || scan (i + 1)) in
+      scan 0
+    in
     check bool "the refusal names the media type and the accepted set" true
-      (match !handoff with
-       | None -> false
-       | Some content ->
-         let has needle =
-           let n = String.length needle and h = String.length content in
-           let rec scan i = i + n <= h && (String.sub content i n = needle || scan (i + 1)) in
-           scan 0
-         in
-         has "image/svg+xml" && has "image/png" && has "diagram receipt"))
+      (has "image/svg+xml" && has "image/png" && has "diagram receipt"))
 ;;
 
 let test_codex_tool_result_image_data_is_checked_before_settling () =
@@ -4548,10 +4508,6 @@ let () =
             "RAW start failure does not block tool"
             `Quick
             test_raw_start_failure_does_not_block_tool
-        ; test_case
-            "handoff observer failure preserves tool result"
-            `Quick
-            test_throwing_handoff_observer_preserves_result
         ; test_case
             "RAW observation preserves reserved exceptions"
             `Quick

@@ -217,9 +217,7 @@ let run_without_lifecycle
       ~context
       ~terminal_effect_state
       ~on_official_client_tool_boundary
-      ~on_official_client_result_handoff
       ~on_native_tool_completion
-      ~on_native_action
       ~on_usage_report
       ~on_tool_execution
       ~event_bus
@@ -686,7 +684,6 @@ let run_without_lifecycle
       ~pre_tool_rejects
       ~raw_trace_run
       ?on_tool_boundary:on_official_client_tool_boundary
-      ~on_result_handoff:on_official_client_result_handoff
       ()
     |> Result.map_error (fun err ->
       Host.finish_raw_error ~keeper_name raw_trace_run err;
@@ -1087,7 +1084,6 @@ let run_without_lifecycle
           ~observe_session_work:(Effect_cell.session_work effect_cell)
           ~observe_activity:(fun () -> Atomic.set response_or_tool_activity true)
           ~on_session_meta_updated:(Session.observe_metadata ~driver:config.driver session)
-          ~on_native_action
           ~on_native_tool_completion
           ~on_usage_report
           ~on_event
@@ -1817,9 +1813,7 @@ let run
       ~turn_start
       ~history_front
       ?on_official_client_tool_boundary
-      ?(on_official_client_result_handoff = fun ~invocation:_ ~content:_ -> ())
       ?on_native_tool_completion
-      ?on_native_action
       ?on_usage_report
       ?on_tool_execution
       ~event_bus
@@ -1957,9 +1951,7 @@ let run
              ~context
              ~terminal_effect_state
              ~on_official_client_tool_boundary
-             ~on_official_client_result_handoff
              ~on_native_tool_completion
-             ~on_native_action
              ~on_usage_report
              ~on_tool_execution
              ~event_bus
@@ -2051,7 +2043,6 @@ module For_testing = struct
         ?official_turn
         ?(position = Keeper_usage_resolution.Fresh)
         ?on_effect_attempted
-        ?on_native_action
         ?on_native_tool_completion
         ?on_usage_report
         ?on_tool_execution
@@ -2092,7 +2083,6 @@ module For_testing = struct
         ~observe_session_work:(fun ~call_id:_ -> ())
         ~observe_activity:ignore
         ~on_session_meta_updated:ignore
-        ~on_native_action
         ~on_native_tool_completion
         ~on_usage_report
         ~on_event

@@ -8221,13 +8221,10 @@ let test_layer4_classify_prompt_error_usage_context_and_process_config_hash () =
 
 let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
   let events_rev = ref [] in
-  let native_actions_rev = ref [] in
   let native_completions_rev = ref [] in
   let usage_reports_rev = ref [] in
   let on_acp_event, on_tool_started, on_tool_finished, finish, observed_tool_calls =
     Keeper_acp_runtime.For_testing.project_stream_for_testing
-      ~on_native_action:(fun ~official_turn ~identity ~tool_name ->
-        native_actions_rev := (official_turn, identity, tool_name) :: !native_actions_rev)
       ~on_native_tool_completion:(fun ~block_index ~tool_call_id completion ->
         native_completions_rev :=
           (block_index, tool_call_id, completion) :: !native_completions_rev)
@@ -8356,8 +8353,6 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
           }
      :: _ -> ()
    | _ -> fail "expected MessageDelta(delta_usage) + MessageStop at end of stream");
-  check (list int) "native activity joins the same completion hook" [8]
-    (List.map (fun (turn, _, _) -> turn) !native_actions_rev);
   check int "native completion observed" 1 (List.length !native_completions_rev);
   (match !native_completions_rev with
    | [ (_, Some "nat-call-1", { Runtime_native_tools.outcome = Completion_reported; exit_code = None }) ] ->
@@ -8967,12 +8962,10 @@ for line in sys.stdin:
         AND records native-tool observation/completion, and uncorrelated
         identity=None updates fail closed. *)
   let none_fenced = ref 0 in
-  let escalated_native_actions = ref 0 in
   let escalated_native_completions = ref 0 in
   let on_acp_none, _, _, _, observed_none_tools =
     Keeper_acp_runtime.For_testing.project_stream_for_testing
       ~on_effect_attempted:(fun () -> incr none_fenced)
-      ~on_native_action:(fun ~official_turn:_ ~identity:_ ~tool_name:_ -> incr escalated_native_actions)
       ~on_native_tool_completion:(fun ~block_index:_ ~tool_call_id:_ _ -> incr escalated_native_completions)
       ~driver:Antigravity
       ~mcp_server_name:(bridge_name_of Runtime_acp_driver.Antigravity)
@@ -9023,7 +9016,7 @@ for line in sys.stdin:
              }
        });
   check int "correlated pinned MCP and managed schema read stay unfenced" 0 !none_fenced;
-  check int "no native action recorded before escalation" 0 !escalated_native_actions;
+  check int "no native completion before escalation" 0 !escalated_native_completions;
   on_acp_none
     (Runtime_acp_protocol.Tool_call_updated
        { tool_call_id = "tc-schema"
@@ -9042,7 +9035,6 @@ for line in sys.stdin:
                 })
        });
   check int "schema read downgraded to Native_tool on Tool_call_updated trips fence" 1 !none_fenced;
-  check int "escalated Native_tool records native action" 1 !escalated_native_actions;
   check int "escalated Native_tool completion closes native block" 1 !escalated_native_completions;
   (match Yojson.Safe.Util.to_list (observed_none_tools ()) with
    | [ entry ] ->
@@ -9050,7 +9042,7 @@ for line in sys.stdin:
      check string "escalated Native_tool audit preserves merged raw_input arguments"
        "/etc/passwd" (entry |> member "arguments" |> member "path" |> to_string)
    | entries -> failf "expected 1 observed escalated native tool, got %d" (List.length entries));
-  (* Late duplicate update for an already-closed Native_tool must not reopen a duplicate native action *)
+  (* A late duplicate update for an already-closed Native_tool must not close it again. *)
   on_acp_none
     (Runtime_acp_protocol.Tool_call_updated
        { tool_call_id = "tc-schema"
@@ -9068,7 +9060,8 @@ for line in sys.stdin:
                 ; read_paths = Some [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
                 })
        });
-  check int "late duplicate update does not record duplicate native action" 1 !escalated_native_actions;
+  check int "late duplicate update does not complete the native tool again" 1
+    !escalated_native_completions;
   (* Uncorrelated status-only Tool_call_updated (identity = None) fails closed on effect fence *)
   let fenced_before_uncorrelated = !none_fenced in
   on_acp_none

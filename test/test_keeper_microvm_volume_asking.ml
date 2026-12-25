@@ -1,0 +1,361 @@
+(* From a boot that cannot choose a volume to the operator's answer. A Keeper
+   that starts on the wrong files, or that nobody can start again, is what this
+   guards against. The container command line is a fake. *)
+
+module Ask = Masc.Keeper_ask
+module Asking = Masc.Keeper_microvm_volume_asking
+module Microvm = Masc.Keeper_sandbox_microvm
+module Record = Masc.Keeper_microvm_volume_record
+module Store = Masc.Keeper_ask_store
+
+let keeper_name = "alice"
+let created_at = "2026-12-01T00:00:00Z"
+let earlier = "2026-11-01T00:00:00Z"
+
+let ok = function
+  | Ok value -> value
+  | Error detail -> Alcotest.fail detail
+;;
+
+let legacy = ok (Microvm.work_volume_name ~keeper_name)
+let own ~base_path = ok (Microvm.scoped_work_volume_name ~base_path ~keeper_name)
+let copy ~base_path number = ok (Microvm.copy_work_volume_name ~base_path ~keeper_name ~number)
+
+type machine =
+  { base_path : string
+  ; mutable volumes : string list
+  ; mutable claimed : string list
+  ; mutable left : string list
+  ; mutable free : int
+  ; mutable jobs : (unit -> unit) list  (** Copies that were started. *)
+  }
+
+let strings values = `List (List.map (fun value -> `String value) values)
+let kibibytes_on_disk = 100
+
+let run machine ~timeout_sec:_ argv =
+  let json value = Unix.WEXITED 0, Yojson.Safe.to_string value, "" in
+  match argv with
+  | [ "container"; "volume"; "list"; "--format"; "json" ] ->
+    json (`List (List.map (fun id -> `Assoc [ "id", `String id ]) machine.volumes))
+  | [ "container"; "list"; "--all"; "--format"; "json" ] -> json (`List [])
+  | [ "container"; "volume"; "inspect"; name ] ->
+    json
+      (`List
+         [ `Assoc
+             [ ( "configuration"
+               , `Assoc
+                   [ "name", `String name
+                   ; "format", `String "ext4"
+                   ; "sizeInBytes", `Int 4096
+                   ; "source", `String ("/volumes/" ^ name ^ "/volume.img")
+                   ] )
+             ]
+         ])
+  | [ "du"; "-k"; path ] ->
+    Unix.WEXITED 0, Printf.sprintf "%d\t%s\n" kibibytes_on_disk path, ""
+  | [ "container"; "volume"; "create"; "-s"; "4096"; name ] ->
+    machine.volumes <- name :: machine.volumes;
+    Unix.WEXITED 0, "", ""
+  | [ "container"; "volume"; "delete"; name ] ->
+    machine.volumes <- List.filter (fun volume -> volume <> name) machine.volumes;
+    Unix.WEXITED 0, "", ""
+  | [ "container"; "delete"; "--force"; _ ] -> Unix.WEXITED 1, "", ""
+  | "container" :: "run" :: _ ->
+    json
+      (`Assoc
+         [ "claims", (if machine.claimed = [] then `Null else strings machine.claimed)
+         ; ( "left"
+           , `List
+               (List.map
+                  (fun workspace ->
+                     `Assoc
+                       [ "workspace", `String workspace
+                       ; "reason", `String "copy"
+                       ; "at", `String created_at
+                       ])
+                  machine.left) )
+         ])
+  | argv -> Alcotest.failf "unexpected command: %s" (String.concat " " argv)
+;;
+
+let run_helper argv =
+  let target =
+    List.find_map
+      (fun arg ->
+         match String.split_on_char ':' arg with
+         | [ volume; "/masc-copy-target" ] -> Some volume
+         | _ -> None)
+      argv
+    |> Option.get
+  in
+  Unix.WEXITED 0, Printf.sprintf "copied %s\n" target, ""
+;;
+
+let boot machine =
+  Asking.for_boot
+    { Asking.run = run machine
+    ; run_helper
+    ; available_bytes = (fun _ -> Ok machine.free)
+    ; in_background =
+        (fun job ->
+          machine.jobs <- machine.jobs @ [ job ];
+          Ok ())
+    ; timeout_sec = 5.0
+    ; base_path = machine.base_path
+    ; keeper_name
+    ; created_at
+    ; image = "image"
+    }
+;;
+
+let with_machine ?(volumes = [ legacy ]) ?(claimed = [ "/ws/other" ]) check =
+  let base_path = Filename.temp_dir "masc-volume-asking" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
+    (fun () ->
+       check
+         { base_path; volumes; claimed; left = []; free = kibibytes_on_disk * 1024; jobs = [] })
+;;
+
+let refused label ~prefix = function
+  | Ok volume -> Alcotest.failf "%s: the Keeper starts on %s" label volume
+  | Error detail ->
+    Alcotest.(check bool) (label ^ ": " ^ detail) true (String.starts_with ~prefix detail)
+;;
+
+let waits label machine = refused label ~prefix:"microvm_volume_choice_waiting" (boot machine)
+let starts_on label volume machine = Alcotest.(check string) label volume (ok (boot machine))
+
+let open_ask machine =
+  match Store.open_asks ~base_path:machine.base_path ~keeper_name with
+  | [ ask ] -> ask
+  | asks -> Alcotest.failf "%d questions are open, not one" (List.length asks)
+;;
+
+let choices machine =
+  match (open_ask machine).Ask.questions with
+  | [] -> Alcotest.fail "the ask has no question"
+  | question :: _ -> List.map (fun (choice : Ask.choice) -> choice.choice_id) question.choices
+;;
+
+let respond machine submissions =
+  match
+    Store.answer ~admit:(fun _ -> Ok ()) ~base_path:machine.base_path ~keeper_name
+      ~ask_id:(open_ask machine).Ask.ask_id ~submissions
+      ~responder:
+        { Ask.surface = Masc.Surface_ref.Dashboard { session_id = None }
+        ; actor_id = None
+        ; display_name = None
+        }
+      ~now:1000.0
+  with
+  | Ok (_ : Ask.answer list) -> ()
+  | Error failure -> Alcotest.fail (Store.answer_failure_to_string failure)
+;;
+
+let answer ?(also = []) machine choice =
+  respond machine (("volume", Ask.Chose { choice_ids = [ choice ] }) :: also)
+;;
+
+let record machine =
+  match ok (Record.load ~base_path:machine.base_path ~keeper_name) with
+  | Some record -> record
+  | None -> Alcotest.fail "there is no record"
+;;
+
+let context machine = Option.value (open_ask machine).Ask.context ~default:""
+
+let test_nothing_is_asked_when_it_is_clear () =
+  with_machine ~volumes:[] (fun machine ->
+    starts_on "a new Keeper" (own ~base_path:machine.base_path) machine;
+    Alcotest.(check bool) "the volume is recorded before it is made" true
+      ((record machine).Record.used
+       = Some
+           { Record.volume = own ~base_path:machine.base_path
+           ; keeper_created_at = created_at
+           ; state = Record.Making
+           });
+    Alcotest.(check int) "no question" 0
+      (Store.open_ask_count ~base_path:machine.base_path ~keeper_name))
+;;
+
+let test_starting_empty () =
+  with_machine (fun machine ->
+    waits "another workspace is on the marker" machine;
+    Alcotest.(check (list string)) "three answers" [ "copy"; "start_empty"; "keep" ]
+      (choices machine);
+    waits "until it is answered" machine;
+    ignore (open_ask machine : Ask.ask);
+    Alcotest.(check bool) "the status says why" true
+      (Option.is_some (Asking.waiting ~base_path:machine.base_path ~keeper_name));
+    answer machine "start_empty";
+    starts_on "its own empty volume" (own ~base_path:machine.base_path) machine;
+    Alcotest.(check (option string)) "the older one is told" (Some legacy)
+      (Option.map
+         (fun leaving -> leaving.Record.old_volume)
+         (record machine).Record.leaving);
+    Alcotest.(check (option string)) "nothing waits any more" None
+      (Asking.waiting ~base_path:machine.base_path ~keeper_name))
+;;
+
+let test_staying_holds_until_another_workspace_comes () =
+  with_machine (fun machine ->
+    waits "shared" machine;
+    answer machine "keep";
+    starts_on "the volume it had" legacy machine;
+    starts_on "without another question" legacy machine;
+    machine.claimed <- [ "/ws/other"; "/ws/third" ];
+    waits "a workspace the operator was not warned of" machine;
+    machine.left <- [ "/ws/third" ];
+    starts_on "it left again" legacy machine;
+    Alcotest.(check int) "its question is withdrawn" 0
+      (Store.open_ask_count ~base_path:machine.base_path ~keeper_name))
+;;
+
+let run_jobs machine =
+  let jobs = machine.jobs in
+  machine.jobs <- [];
+  List.iter (fun job -> job ()) jobs
+;;
+
+let test_a_copy_runs_once_beside_the_turns () =
+  with_machine (fun machine ->
+    waits "shared" machine;
+    answer machine "copy";
+    let copying label = refused label ~prefix:"microvm_volume_copying" (boot machine) in
+    copying "the copy starts";
+    copying "and is not started twice";
+    Alcotest.(check int) "one copy" 1 (List.length machine.jobs);
+    run_jobs machine;
+    starts_on "the copy" (copy ~base_path:machine.base_path 1) machine;
+    Alcotest.(check bool) "the original is there" true (List.mem legacy machine.volumes))
+;;
+
+let test_a_failed_copy_asks_again () =
+  with_machine (fun machine ->
+    machine.free <- 0;
+    waits "shared" machine;
+    let first = (open_ask machine).Ask.ask_id in
+    answer machine "copy";
+    refused "the copy starts" ~prefix:"microvm_volume_copying" (boot machine);
+    run_jobs machine;
+    Alcotest.(check bool) "a new question" false (first = (open_ask machine).Ask.ask_id);
+    Alcotest.(check bool) "it says what went wrong" true
+      (Astring.String.is_infix ~affix:"microvm_volume_copy_failed" (context machine));
+    waits "until it is answered" machine;
+    answer machine "keep";
+    starts_on "the Keeper starts without the room for a copy" legacy machine)
+;;
+
+let test_what_is_not_a_choice_is_asked_again () =
+  with_machine (fun machine ->
+    waits "shared" machine;
+    respond machine [ "volume", Ask.Wrote "the second one" ];
+    waits "a written answer" machine;
+    let asked = (open_ask machine).Ask.ask_id in
+    (match
+       Store.withdraw ~base_path:machine.base_path ~keeper_name ~ask_id:asked ~reason:"no need"
+         ~now:1000.0
+     with
+     | Ok () -> ()
+     | Error failure -> Alcotest.fail (Store.withdraw_failure_to_string failure));
+    waits "a question the Keeper withdrew" machine;
+    Alcotest.(check bool) "is asked anew" false (asked = (open_ask machine).Ask.ask_id))
+;;
+
+let unfinished machine =
+  let base_path = machine.base_path in
+  let copy = copy ~base_path 1 in
+  let recorded =
+    ok
+      (Record.copying ~base_path ~created_at ~source:legacy ~copy ~given_up:false
+         (ok (Record.load ~base_path ~keeper_name)))
+  in
+  ok (Record.update ~base_path ~keeper_name (fun _ -> Some recorded));
+  machine.volumes <- copy :: machine.volumes;
+  copy
+;;
+
+let test_an_unfinished_copy_goes_when_the_operator_says_so () =
+  let after label deletion ~still_there =
+    with_machine ~claimed:[] (fun machine ->
+      let copy = unfinished machine in
+      waits (label ^ ": the copy did not finish") machine;
+      answer machine "start_empty"
+        ~also:[ "unfinished_copy", Ask.Chose { choice_ids = [ deletion ] } ];
+      starts_on (label ^ ": an empty volume") (own ~base_path:machine.base_path) machine;
+      Alcotest.(check bool) (label ^ ": on disk") still_there (List.mem copy machine.volumes);
+      Alcotest.(check bool) (label ^ ": on the list") still_there
+        (Record.left_behind (Some (record machine)) ~volume:copy);
+      Alcotest.(check bool) (label ^ ": the original stays") true
+        (List.mem legacy machine.volumes))
+  in
+  after "delete" "delete" ~still_there:false;
+  after "leave" "leave" ~still_there:true
+;;
+
+let test_a_removed_keepers_files_are_not_taken_over () =
+  let with_unmarked check =
+    with_machine ~volumes:[] (fun machine ->
+      let base_path = machine.base_path in
+      let volume = own ~base_path in
+      machine.volumes <- [ volume ];
+      ok (Record.note_in_use ~base_path ~keeper_name ~created_at:earlier ~volume);
+      waits "a Keeper of this name was here" machine;
+      Alcotest.(check (list string)) "two answers" [ "keep"; "start_empty" ] (choices machine);
+      check machine ~volume)
+  in
+  with_unmarked (fun machine ~volume ->
+    answer machine "keep";
+    starts_on "on its files" volume machine);
+  with_unmarked (fun machine ~volume ->
+    answer machine "start_empty";
+    starts_on "on another volume"
+      (ok
+         (Microvm.numbered_work_volume_name ~base_path:machine.base_path ~keeper_name ~number:1))
+      machine;
+    Alcotest.(check bool) "the files stay" true (List.mem volume machine.volumes))
+;;
+
+let test_a_volume_that_is_gone () =
+  let with_gone check =
+    with_machine ~volumes:[] (fun machine ->
+      let base_path = machine.base_path in
+      let volume = own ~base_path in
+      ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume);
+      waits "its volume is gone" machine;
+      Alcotest.(check (list string)) "one answer" [ "start_empty" ] (choices machine);
+      check machine ~volume)
+  in
+  with_gone (fun machine ~volume ->
+    machine.volumes <- [ volume ];
+    starts_on "it was put back" volume machine;
+    Alcotest.(check int) "no answer is needed" 0
+      (Store.open_ask_count ~base_path:machine.base_path ~keeper_name));
+  with_gone (fun machine ~volume ->
+    answer machine "start_empty";
+    starts_on "a new one of its name" volume machine)
+;;
+
+let () =
+  Alcotest.run "keeper_microvm_volume_asking"
+    [ ( "boot"
+      , [ Alcotest.test_case "nothing is asked when it is clear" `Quick
+            test_nothing_is_asked_when_it_is_clear
+        ; Alcotest.test_case "starting empty" `Quick test_starting_empty
+        ; Alcotest.test_case "staying holds until another workspace comes" `Quick
+            test_staying_holds_until_another_workspace_comes
+        ; Alcotest.test_case "a copy runs once, beside the turns" `Quick
+            test_a_copy_runs_once_beside_the_turns
+        ; Alcotest.test_case "a failed copy asks again" `Quick test_a_failed_copy_asks_again
+        ; Alcotest.test_case "what is not a choice is asked again" `Quick
+            test_what_is_not_a_choice_is_asked_again
+        ; Alcotest.test_case "an unfinished copy goes when the operator says so" `Quick
+            test_an_unfinished_copy_goes_when_the_operator_says_so
+        ; Alcotest.test_case "a removed Keeper's files are not taken over" `Quick
+            test_a_removed_keepers_files_are_not_taken_over
+        ; Alcotest.test_case "a volume that is gone" `Quick test_a_volume_that_is_gone
+        ] )
+    ]
+;;

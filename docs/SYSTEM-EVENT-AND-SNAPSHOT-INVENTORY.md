@@ -142,7 +142,7 @@ If you are watching dashboard freshness:
 ### Graceful shutdown
 
 - Process-level graceful shutdown handles `SIGTERM` and `SIGINT`.
-- Shutdown phases are `NOTIFY -> HOOKS -> BOARD -> CANCEL`, run by `bin/main_eio.ml`.
+- Shutdown phases are `NOTIFY -> HOOKS -> BOARD -> CANCEL`, run by `bin/masc_server_shutdown.ml`.
 - HOOKS closes SSE sessions and flushes in-memory buffers.
 
 ### Crash and force-kill

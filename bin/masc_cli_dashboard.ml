@@ -147,3 +147,26 @@ let run ~base_path ~port ~page =
          detail);
     0
 ;;
+
+open Cmdliner
+
+let cmd =
+  let doc = "Open this computer's dashboard in a browser, signed in as the local operator." in
+  let man =
+    [ `S Manpage.s_description
+    ; `P
+        "Turns the workspace's local operator key into a sign-in link that works once, for two \
+         minutes, prints it and opens it. The server of the workspace must be running on this \
+         computer. People on other computers sign in with an invitation instead."
+    ]
+  in
+  let page =
+    let choices = List.map (fun page -> Dashboard_page.name page, page) Dashboard_page.all in
+    Arg.(value & opt (enum choices) Dashboard_page.Home
+      & info ["page"] ~docv:"PAGE"
+          ~doc:(Printf.sprintf "The dashboard page the link opens after sign-in: %s."
+                  (Arg.doc_alts_enum choices)))
+  in
+  Cmd.v (Cmd.info "dashboard" ~doc ~man)
+    Term.(const (fun base_path port page -> run ~base_path ~port ~page)
+          $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ page)

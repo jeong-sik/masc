@@ -8,7 +8,7 @@ status: reference
 |------|-----|
 | Status | Draft |
 | Team | Server |
-| Maps to | `lib/server/`, `lib/sse.ml`, `lib/transport.ml`, `lib/http_server_eio.ml`, `lib/mcp_server_eio*.ml`, `bin/main_eio.ml`, `bin/main_stdio_eio.ml` |
+| Maps to | `lib/server/`, `lib/sse.ml`, `lib/transport.ml`, `lib/http_server_eio.ml`, `lib/mcp_server_eio*.ml`, `bin/masc_server_process.ml`, `bin/masc_server_shutdown.ml`, `bin/main_stdio_eio.ml` |
 | Modules | `lib/server/` and the files in Maps to are the inventory SSOT |
 | LOC | Derived from the source tree, not duplicated here |
 
@@ -702,7 +702,7 @@ sequenceDiagram
 
 ### 12.1 Graceful Shutdown
 
-`main_eio.ml`에서 SIGTERM/SIGINT 핸들러로 구현:
+`bin/masc_server_shutdown.ml`(1~3, 6)과 `bin/masc_server_process.ml`(4, 5)에서 구현:
 
 1. `notifications/shutdown` SSE broadcast -> 200ms 대기
 2. `Shutdown_hooks.run_all()` 실행 (orchestrator 취소, SSE 닫기 등). Lane Add-on 떼어 내기와, 켜져 있으면 Hive 사용량 보고의 마지막 전송을 나란히 한다. 각각 `cleanup_timeout_sec` 까지 기다린다. Keeper 멈추기만 이 시간을 넘겨도 끝까지 한다

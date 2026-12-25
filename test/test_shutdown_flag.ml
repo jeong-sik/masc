@@ -1,4 +1,4 @@
-(* [bin/main_eio.ml]'s SIGTERM/SIGINT handler sets the global shutdown flag
+(* [bin/masc_server_shutdown.ml]'s SIGTERM/SIGINT handler sets the global shutdown flag
    through [Shutdown.mark_shutting_down]. The keeper supervisor reads it with
    [is_shutting_down_global] to record a fiber cancelled by shutdown as
    [fiber_drop_cause.Graceful_shutdown] (PR #19346). These tests pin the

@@ -9,7 +9,7 @@
    comes up runs in this one, and each boot that ends its process runs in a
    child of this executable. The executable does not link masc_test_deps,
    which publishes the access of a single user when it starts. A process is
-   prepared as the HTTP boot prepares it before the engine (bin/main_eio.ml):
+   prepared as the HTTP boot prepares it before the engine (bin/masc_server_process.ml):
    the lease with the facts of its stores, a canonical base path it adopts,
    the random generator, the Eio-aware locks, the clock, and a
    server session switch, which cancels the lanes of the engine when the case
@@ -145,7 +145,7 @@ let listen_on_loopback_alone () =
 
 (* An activated installation with no config root, in a temporary directory
    that the case removes. The entry of the boot hands the engine a canonical
-   base path (bin/main_eio.ml), and so does this case. The bootstrap runs in
+   base path (bin/masc_server_process.ml), and so does this case. The bootstrap runs in
    an Eio loop of its own, as [masc auth bootstrap] runs it: it must be
    called from a fiber. *)
 let with_installation run =

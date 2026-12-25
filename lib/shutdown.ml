@@ -1,7 +1,7 @@
 (** Shutdown — what the server's shutdown reads: its durations, the hard
     process deadline, the cleanup hook registry and the global shutdown flag.
 
-    The SIGTERM/SIGINT path in [bin/main_eio.ml] runs the shutdown itself:
+    The SIGTERM/SIGINT path in [bin/masc_server_shutdown.ml] runs the shutdown itself:
     it notifies SSE clients, runs the hooks through [Shutdown_hooks], flushes
     the Board and cancels the server. The process entrypoint owns the hard
     [force_timeout_s] watchdog outside the Eio switch.
@@ -192,7 +192,7 @@ type hook = {
 }
 
 (** Global shutdown-started flag. The SIGTERM/SIGINT handler in
-    [bin/main_eio.ml] sets it through [mark_shutting_down]. This flag is
+    [bin/masc_server_shutdown.ml] sets it through [mark_shutting_down]. This flag is
     sticky: it is never cleared, so it indicates that shutdown has started,
     not that shutdown is currently in progress. In production the process
     exits shortly after shutdown, so the sticky semantics are safe. A test
@@ -203,7 +203,7 @@ let is_shutting_down_global () = Atomic.get shutting_down_flag
 
 (* Async-signal-safe marker. [Atomic.set] is lock-free, so it can be invoked
    from an OCaml signal handler. Idempotent; later calls are no-ops once the
-   sticky flag is [true]. [bin/main_eio.ml]'s signal handler calls it before
+   sticky flag is [true]. [bin/masc_server_shutdown.ml]'s signal handler calls it before
    the watcher fiber starts the shutdown, so a Keeper fiber cancelled by that
    shutdown reads [is_shutting_down_global] as [true] and the supervisor
    records a graceful drop rather than a crash. *)

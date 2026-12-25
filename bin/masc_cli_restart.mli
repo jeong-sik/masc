@@ -1,10 +1,4 @@
-val run :
-  base_path:string ->
-  port:int ->
-  host:string ->
-  log_path:string option ->
-  accept_store_quarantine:bool ->
-  int
+val cmd : int Cmdliner.Cmd.t
 (** Replaces this workspace's running server with the executable running this
     command. The kernel says which process holds the workspace and announces
     loopback [port]. The running workspace server is asked to stop with

@@ -155,6 +155,10 @@ let login_urls ~port =
   base_origin ^ "/", base_origin ^ Dashboard_link.(path Account), base_origin ^ "/mcp"
 ;;
 
+(** [login ~base_path ~port ~as_json] ensures a Multi-Account local-operator
+    credential is ready for [base_path] and prints clean text or JSON without
+    leaking any secret bytes. Returns process exit code [0] on success, [1] on
+    refusal. *)
 let login ~base_path ~port ~as_json =
   let result =
     let* base_path = resolve_workspace_base_path base_path in
@@ -343,6 +347,11 @@ let issue_pat_offline ~base_path ~expires_at_ms =
              ~expires_at_ms)))
 ;;
 
+(** [mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~client]
+    issues a Multi-Account scoped PAT for the local operator, saves it to
+    [<base_path>/.masc/auth/local-operator.pat], and prints the requested client
+    configuration block ([env], [codex], or [claude-desktop]). Returns [0] on
+    success, [2] for an unknown [client], and [1] on refusal. *)
 let mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~client =
   match Authz_local_operator.mcp_client_of_string client with
   | None ->
@@ -417,3 +426,69 @@ let mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~clien
             Dashboard_link.(path Account);
           1))
 ;;
+
+open Cmdliner
+
+let login_json =
+  let doc = "Emit machine-readable JSON instead of text output" in
+  Arg.(value & flag & info ["json"] ~doc)
+
+let login_cmd =
+  let doc =
+    "Verify or exchange the host-local Multi-Account operator session \
+     (.masc/auth/local-operator.session) against this workspace, or \
+     auto-bootstrap a fresh workspace offline, and print dashboard / accounts \
+     / MCP URLs without exposing secret bytes."
+  in
+  let info = Cmd.info "login" ~doc in
+  let run base_path port as_json = login ~base_path ~port ~as_json in
+  Cmd.v info Term.(const run $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ login_json)
+
+(* One-touch "connect your MCP client": issues a Multi-Account scoped PAT for
+   the workspace's local operator (online via POST /api/v1/auth/pats when the
+   server runs, or offline via Authz_pat.issue under the BasePath lease when
+   stopped), persists it at 0600 in .masc/auth/local-operator.pat, and wraps it
+   in a ready client-config block. *)
+let mcp_config_client_env =
+  let doc =
+    "POSIX env var name your MCP client reads to pick up the issued scoped \
+     PAT. Rendered into the emitted config."
+  in
+  Arg.(value & opt string Env_config_core.client_token_env_key
+       & info ["client-env"] ~docv:"VAR" ~doc)
+
+let mcp_config_expiring =
+  let doc =
+    "Issue a 24-hour expiring scoped PAT instead of a non-expiring one. \
+     Cannot be combined with --expiry-hours."
+  in
+  Arg.(value & flag & info ["expiring"] ~doc)
+
+let mcp_config_expiry_hours =
+  let doc =
+    "Issue a scoped PAT that expires this many hours from now. Accepts \
+     1..8760; cannot be combined with --expiring."
+  in
+  Arg.(value & opt (some int) None & info ["expiry-hours"] ~docv:"HOURS" ~doc)
+
+let mcp_config_client =
+  let doc =
+    "Which config block to emit: env (shell exports, any bearer-env client), \
+     codex (bearer-env TOML), or claude-desktop (mcp-remote JSON)."
+  in
+  Arg.(value & opt string "env" & info ["client"] ~docv:"CLIENT" ~doc)
+
+let mcp_config_cmd =
+  let doc =
+    "Issue a Multi-Account scoped PAT and print a ready MCP client config so \
+     a client can connect without hand-wiring the URL, token, and header."
+  in
+  let info = Cmd.info "mcp-config" ~doc in
+  let run base_path host port client_env expiring expiry_hours client =
+    mcp_config
+      ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~client
+  in
+  Cmd.v info
+    Term.(
+      const run $ Masc_cli_workspace.base_path $ Masc_cli_workspace.host $ Masc_cli_workspace.port $ mcp_config_client_env
+      $ mcp_config_expiring $ mcp_config_expiry_hours $ mcp_config_client)

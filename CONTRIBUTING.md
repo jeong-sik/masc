@@ -88,7 +88,10 @@ output. Proof goes in the PR body and CI artifacts, not in the repository.
 
 ```text
 bin/
-├── main_eio.ml                  server, CLI subcommands, and the hand-over to the TUI
+├── main_eio.ml                  the list of `masc` commands
+├── masc_cli_*.ml                one command each: its options and what it does
+├── masc_server_process.ml       the server process: lease, boot, session, end
+├── masc_server_shutdown.ml      the phases of a graceful shutdown
 ├── main_stdio_eio.ml            stdio MCP entry point
 ├── masc_tui.ml                  thin TUI entry point (implementation in lib/masc_tui/)
 ├── masc_exec_shim.ml            the shim a remote_ssh endpoint runs

@@ -173,7 +173,7 @@ let init_cmd_exit = init_cmd_exit_with ~report:Every_line
 let init_for_setup ~base_path ~record_default =
   init_cmd_exit_with ~report:Summary base_path false All record_default
 
-let init_cmd ~base_path =
+let init_cmd =
   (* Made here, after the caller's [base_path] term exists: Cmdliner lists
      completion candidates in the order their infos were created, and this
      keeps [--base-path] first as it was when these lived beside it. *)
@@ -217,7 +217,7 @@ let init_cmd ~base_path =
   let info = Cmd.info "init" ~doc in
   Cmd.v info
     Term.(
-      const init_cmd_exit $ base_path $ init_force $ init_scope
+      const init_cmd_exit $ Masc_cli_workspace.base_path $ init_force $ init_scope
       $ init_record_default)
 
 let skills_refresh_exit base_path name apply expected_revision expected_bundle_revision export_to =
@@ -262,7 +262,7 @@ let skills_refresh_exit base_path name apply expected_revision expected_bundle_r
         Printf.printf "package: %s\ninstalled revision: %s\nbundled revision: %s\nownership: %s\nReview the complete package, then use --apply --expected-revision %s --expected-bundle-revision %s.\n" name revision bundled_revision ownership revision bundled_revision;
         0
 
-let skills_refresh_cmd ~base_path =
+let skills_refresh_cmd =
   let name = Arg.(required & pos 0 (some string) None & info [] ~docv:"PACKAGE") in
   let apply = Arg.(value & flag & info [ "apply" ] ~doc:"Replace the reviewed package and retain its complete previous directory") in
   let expected = Arg.(value & opt (some string) None & info [ "expected-revision" ] ~docv:"SHA256"
@@ -272,4 +272,4 @@ let skills_refresh_cmd ~base_path =
   let export_to = Arg.(value & opt (some string) None & info [ "export-to" ] ~docv:"NEW_DIRECTORY"
     ~doc:"Export the bundled package to a new directory so its complete changes can be reviewed with diff") in
   Cmd.v (Cmd.info "skills-refresh" ~doc:"Inspect or explicitly replace one installed builtin Skill package")
-    Term.(const skills_refresh_exit $ base_path $ name $ apply $ expected $ expected_bundle $ export_to)
+    Term.(const skills_refresh_exit $ Masc_cli_workspace.base_path $ name $ apply $ expected $ expected_bundle $ export_to)

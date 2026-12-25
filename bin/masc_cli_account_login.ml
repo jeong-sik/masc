@@ -44,3 +44,31 @@ let run ~client ~cli_path ~account_home =
           1
         | Ok (Unix.WEXITED code) -> code
         | Ok (Unix.WSIGNALED _ | Unix.WSTOPPED _) -> 1))
+
+open Cmdliner
+
+let with_official_cli_path client ~command run =
+  match Runtime_official_cli_install.spawn_path client ~command with
+  | Ok path -> run path
+  | Error error ->
+    prerr_endline (Runtime_official_cli_install.path_error_message error);
+    1
+
+let cmd =
+  let client = Arg.(required & opt (some (enum
+      [ "codex", Runtime_setup_login_client.Codex_home; "claude", Runtime_setup_login_client.Claude_home ])) None
+    & info ["client"] ~docv:"CLIENT" ~doc:"The official client to sign in: codex or claude.") in
+  let cli = Arg.(value & opt (some string) None & info ["cli-path"] ~docv:"EXECUTABLE"
+    ~doc:"The client's executable; its usual command name when omitted.") in
+  let account_home = Arg.(required & opt (some string) None & info ["account-home"]
+    ~docv:"DIRECTORY" ~doc:"Explicit account home runtime.toml declares; never inherited from the caller.") in
+  let run client cli_path account_home =
+    let install_client = Runtime_setup_login_client.(installation (native_client client)) in
+    let command = match cli_path with
+      | Some command -> command
+      | None -> Runtime_official_cli_install.name install_client in
+    with_official_cli_path install_client ~command (fun cli_path ->
+      run ~client ~cli_path ~account_home) in
+  Cmd.v (Cmd.info "runtime-account-login"
+    ~doc:"Run the official sign-in for a declared Codex or Claude Code account home with the environment /login gives that client.")
+    Term.(const run $ client $ cli $ account_home)

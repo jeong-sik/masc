@@ -15,7 +15,7 @@ val sandbox_image_ensure_exit :
     promoted build the store still holds is left alone. One the catalog names
     and the store no longer has is an error and is not rebuilt. *)
 
-val sandbox_image_cmd : base_path:string Cmdliner.Term.t -> int Cmdliner.Cmd.t
+val sandbox_image_cmd : int Cmdliner.Cmd.t
 (** The [sandbox-image] command with its [promote] subcommand. [base_path] is
     the caller's term that resolves the workspace root and publishes it to
     in-process readers; the type alone does not say so. [main_eio] passes its

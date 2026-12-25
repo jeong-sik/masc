@@ -1,0 +1,87 @@
+(* See the interface. *)
+
+open Cmdliner
+
+let port_argument =
+  Arg.(value & opt (some int) None & info ["p"; "port"] ~docv:"PORT"
+    ~doc:"HTTP port resolution order (explicit flag, MASC_HTTP_PORT, saved workspace port, then the default port).")
+
+let host_argument =
+  let doc =
+    "Host/IP to bind. Without it: MASC_HOST, then [transport] host of the workspace's runtime.toml, then the runtime.toml this masc build carries."
+  in
+  Arg.(value & opt (some string) None & info ["host"] ~docv:"HOST" ~doc)
+
+let requested_base_path =
+  Arg.(value & opt (some string) None & info ["base-path"] ~docv:"PATH"
+    ~doc:"Workspace root; runtime state lives under its .masc directory.")
+
+(* voice-verify can run without a workspace. When one is available, its
+   runtime.toml must come from the same workspace as voice-local-setup. *)
+let requested_workspace_published =
+  Term.(ret (const (fun requested ->
+    match Workspace_root.resolve_current ~flag:requested with
+    | Ok workspace -> Workspace_root.adopt workspace; `Ok ()
+    | Error (Workspace_root.No_workspace _) -> `Ok ()
+    | Error (Workspace_root.Unanchored _ as error) ->
+      `Error (false, Workspace_root.error_message error)) $ requested_base_path))
+
+(* Every command that takes a workspace resolves it here, in Workspace_root's
+   order, so `masc init` run inside a workspace finds it the way `masc start` does. *)
+let base_path =
+  Term.(ret (const (fun requested ->
+    match Workspace_root.resolve_current ~flag:requested with
+    | Ok workspace ->
+      Workspace_root.adopt workspace;
+      `Ok workspace.Workspace_root.root
+    | Error error -> `Error (false, Workspace_root.error_message error)) $ requested_base_path))
+
+let selected_base_path requested =
+  match Workspace_root.resolve_current ~flag:requested with
+  | Ok workspace -> Some workspace.Workspace_root.root
+  | Error (Workspace_root.No_workspace _ | Workspace_root.Unanchored _) -> None
+
+let resolve_connection_port requested cli =
+  Workspace_connection.resolve ~base_path:(selected_base_path requested) ~cli
+    ~environment:(Env_config_core.raw_value_opt Env_config_core.http_port_env_key)
+
+(* A port flag resolved in [Workspace_connection.resolve]'s order, so every
+   command that names a port finds the same server. *)
+let resolved_port argument = Term.(ret (const (fun requested cli -> match resolve_connection_port requested cli with
+  | Ok value -> `Ok (Workspace_connection.to_int value)
+  | Error error -> `Error (false, Workspace_connection.error_message error)) $ requested_base_path $ argument))
+
+let port = resolved_port port_argument
+
+(* A host flag resolved in the order the server binds, so every command that
+   names a host finds the address the server took. *)
+let resolved_host argument = Term.(ret (const (fun requested flag ->
+  match Server_bootstrap_http.resolve_host ~flag ~base_path:(selected_base_path requested) with
+  | Ok host -> `Ok host
+  | Error message -> `Error (false, message)) $ requested_base_path $ argument))
+
+let host = resolved_host host_argument
+
+let stdio_is_a_terminal () =
+  match Unix.isatty Unix.stdin && Unix.isatty Unix.stdout with
+  | answer -> answer
+  | exception Unix.Unix_error _ -> false
+
+let connection_cmd =
+  let save = Arg.(value & flag & info ["save"] ~doc:"Save the explicitly selected desired port; this is not a readiness check.") in
+  let run requested cli save =
+    match resolve_connection_port requested cli with
+    | Error error -> prerr_endline (Workspace_connection.error_message error); 1
+    | Ok selected ->
+      let base = selected_base_path requested in
+      let saved = if not save then Ok () else match base,cli with
+        | Some base_path,Some _ -> Workspace_connection.save ~base_path ~port:selected
+        | _ -> Error Workspace_connection.Invalid_port in
+      match saved with
+      | Error error -> prerr_endline (Workspace_connection.error_message error); 1
+      | Ok () -> print_endline (Yojson.Safe.to_string (`Assoc [
+          "schema",`String "masc.workspace_connection.v1";
+          "base_path",(match base with None -> `Null | Some path -> `String path);
+          "port",`Int (Workspace_connection.to_int selected);"readiness",`String "not_checked"])); 0 in
+  Cmd.v (Cmd.info "workspace-connection" ~doc:"Resolve or save this workspace's desired HTTP port.")
+    Term.(const run $ requested_base_path $ port_argument $ save)

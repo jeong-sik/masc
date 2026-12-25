@@ -1789,7 +1789,7 @@ let all =
       ~env_name:Env_config_runtime.Shutdown.notify_delay_sec_env
       ~toml_key:Env_config_runtime.Shutdown.notify_delay_sec_toml_key
       ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Shutdown.config_from_env_result"; "bin/main_eio.ml" ]
+      ~consumers:[ "Shutdown.config_from_env_result"; "Masc_server_shutdown" ]
       ~category:Shutdown
       "Delay between the SSE shutdown notice and the cleanup hooks (seconds)"
   ; shipped_setting
@@ -1799,7 +1799,7 @@ let all =
       ~env_name:Env_config_runtime.Shutdown.cleanup_timeout_sec_env
       ~toml_key:Env_config_runtime.Shutdown.cleanup_timeout_sec_toml_key
       ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Shutdown.config_from_env_result"; "bin/main_eio.ml" ]
+      ~consumers:[ "Shutdown.config_from_env_result"; "Masc_server_shutdown" ]
       ~category:Shutdown
       "Cleanup timeout during shutdown (seconds)"
   ; shipped_setting
@@ -1809,7 +1809,7 @@ let all =
       ~env_name:Env_config_runtime.Shutdown.force_timeout_sec_env
       ~toml_key:Env_config_runtime.Shutdown.force_timeout_sec_toml_key
       ~value_kind:(Float Number_unit.Seconds)
-      ~consumers:[ "Shutdown.config_from_env_result"; "bin/main_eio.ml" ]
+      ~consumers:[ "Shutdown.config_from_env_result"; "Masc_server_shutdown" ]
       ~category:Shutdown
       "Force exit timeout during shutdown (seconds)"
   ; shipped_file_setting

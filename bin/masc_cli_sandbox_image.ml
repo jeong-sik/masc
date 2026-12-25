@@ -440,7 +440,7 @@ let sandbox_image_ensure_exit ~config_root runtime =
           as error) ->
        Error ("sandbox-image: " ^ Keeper_sandbox_image_resolver.error_to_string error))
 
-let sandbox_image_cmd ~base_path =
+let sandbox_image_cmd =
   (* The terms are made here, after the caller's [base_path] term exists:
      Cmdliner lists completion candidates in the order their infos were
      created, and this keeps each command's order as it was when these lived
@@ -506,7 +506,7 @@ let sandbox_image_cmd ~base_path =
     in
     Cmd.v (Cmd.info "promote" ~doc ~man)
       Term.(
-        const sandbox_image_promote_exit $ base_path $ sandbox_image_runtime_term
+        const sandbox_image_promote_exit $ Masc_cli_workspace.base_path $ sandbox_image_runtime_term
         $ sandbox_image_name_arg $ reference)
   in
   let doc = "Build a Keeper sandbox image under a tag that names that one build." in

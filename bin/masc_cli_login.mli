@@ -14,23 +14,5 @@
       [<base_path>/.masc/auth/local-operator.pat], and renders a ready client
       configuration block. *)
 
-(** [login ~base_path ~port ~as_json] ensures a Multi-Account local-operator
-    credential is ready for [base_path] and prints clean text or JSON without
-    leaking any secret bytes. Returns process exit code [0] on success, [1] on
-    refusal. *)
-val login : base_path:string -> port:int -> as_json:bool -> int
-
-(** [mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~client]
-    issues a Multi-Account scoped PAT for the local operator, saves it to
-    [<base_path>/.masc/auth/local-operator.pat], and prints the requested client
-    configuration block ([env], [codex], or [claude-desktop]). Returns [0] on
-    success, [2] for an unknown [client], and [1] on refusal. *)
-val mcp_config
-  :  base_path:string
-  -> host:string
-  -> port:int
-  -> client_env:string
-  -> expiring:bool
-  -> expiry_hours:int option
-  -> client:string
-  -> int
+val login_cmd : int Cmdliner.Cmd.t
+val mcp_config_cmd : int Cmdliner.Cmd.t

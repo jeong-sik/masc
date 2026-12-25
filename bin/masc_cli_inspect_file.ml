@@ -83,3 +83,12 @@ let run ~base_path ~path =
     "llm_verdict", `String "not_run";
     "result", Tool_result.to_json result; "content", `List content]));
   match result with Tool_result.Completed _ -> 0 | Tool_result.Failed _ | Tool_result.Deferred _ -> 1
+
+open Cmdliner
+
+let cmd =
+  let path = Arg.(required & pos 0 (some string) None & info [] ~docv:"FILE"
+    ~doc:"Original PDF, PPTX or MP4 to inspect completely without modifying the file.") in
+  Cmd.v (Cmd.info "inspect-file"
+    ~doc:"Inspect original media as JSON with rendered content. No LLM verdict or Task/Goal transition.")
+    Term.(const (fun base_path path -> run ~base_path ~path) $ Masc_cli_workspace.base_path $ path)

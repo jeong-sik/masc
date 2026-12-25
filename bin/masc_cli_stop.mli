@@ -1,4 +1,4 @@
-val run : base_path:string -> port:int -> int
+val cmd : int Cmdliner.Cmd.t
 (** Asks this workspace's running server to stop and waits until the process
     that was asked no longer holds the workspace. The kernel says which
     process holds the lease and announces loopback [port]

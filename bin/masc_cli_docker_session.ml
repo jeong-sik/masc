@@ -66,3 +66,25 @@ let resume ~base_path ~port ~expected_uid =
     ~require_userns:(Env_config_sandbox.Hardening.require_userns ()) with
   | Error error -> prerr_endline (Account.error_message error); 1
   | Ok _ -> Masc_cli_onboarding.run ~base_path:(Some base_path) ~port:(Some port) Sandbox
+
+open Cmdliner
+
+let account_access_cmd =
+  let action = Arg.(value & opt (some string) None & info ["execute"] ~docv:"ACTION") in
+  Cmd.v (Cmd.info "docker-account-access" ~doc:"Select ordinary-account Docker access or continue saved setup in a group session.")
+    Term.(
+      const
+        (fun action base_path port ->
+          match action with
+          | None -> run ~action:None ~base_path ~port
+          | Some raw ->
+            (match action_of_id raw with
+             | Some action ->
+               run ~action:(Some action) ~base_path ~port
+             | None -> fail_invalid_action ()))
+        $ action $ Masc_cli_workspace.requested_base_path $ Masc_cli_workspace.port)
+
+let session_resume_cmd =
+  let expected_uid = Arg.(required & opt (some int) None & info ["expected-uid"] ~docv:"UID") in
+  Cmd.v (Cmd.info "docker-session-resume" ~doc:"Internal same-account continuation after Docker group selection.")
+    Term.(const (fun base_path port expected_uid -> resume ~base_path ~port ~expected_uid) $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ expected_uid)

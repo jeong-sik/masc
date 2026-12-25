@@ -135,3 +135,51 @@ let run ~base_path ~port ~assignments =
         | `Through_server (Ok outcome) ->
           report_server ~outcome changes;
           0))
+
+open Cmdliner
+
+let set_cmd =
+  let assignments =
+    Arg.(non_empty & pos_all string []
+         & info [] ~docv:"KEY=VALUE"
+             ~doc:"A runtime.toml key as the settings registry names it, such as \
+                   autonomous.enabled, and the value to write. Repeat for several: \
+                   they are written in one commit or not at all.")
+  in
+  Cmd.v
+    (Cmd.info
+       "set"
+       ~doc:"Write keys of runtime.toml."
+       ~man:
+         [ `S Manpage.s_description
+         ; `P
+             "Writes each KEY=VALUE into the runtime.toml the server reads for the \
+              workspace, through the same locked writer as web-search-setup, keeping \
+              comments and other tables as they are. A key the settings registry \
+              does not name, or a value that is not the kind the key holds, is \
+              refused and nothing is written."
+         ; `P
+             "When a server holds the workspace and announces the port, the keys are \
+              saved through it: it is the one writer of runtime.toml while it runs, and \
+              it tells its readers. This uses the local-operator session kept by \
+              masc login. With nothing holding the workspace, the file is written here. \
+              A workspace held by a process that does not announce the port (another \
+              port, or a server that announces none) stops the command, and nothing is \
+              written."
+         ; `P
+             "A workspace with no runtime.toml is seeded the way server start seeds \
+              it, so a script can set a key before the first start. What a value \
+              means (a blank wake prompt, an address a guest cannot use) is checked \
+              when the server starts, not here."
+         ])
+    Term.(
+      const (fun base_path port assignments ->
+        run ~base_path ~port ~assignments)
+      $ Masc_cli_workspace.base_path
+      $ Masc_cli_workspace.port
+      $ assignments)
+
+let cmd =
+  Cmd.group
+    (Cmd.info "config" ~doc:"Write the workspace configuration.")
+    [ set_cmd ]

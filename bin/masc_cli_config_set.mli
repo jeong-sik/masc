@@ -5,7 +5,7 @@
     reads the arguments, seeds a workspace that has no runtime.toml yet and
     reports. *)
 
-val run : base_path:string -> port:int -> assignments:string list -> int
+val cmd : int Cmdliner.Cmd.t
 (** Writes every assignment in one commit, or none.
 
     When the process that holds the lease of [base_path] announces [port] as

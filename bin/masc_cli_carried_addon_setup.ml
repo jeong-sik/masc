@@ -35,3 +35,60 @@ let run ~base_path ~declared ~host_packages =
        List.for_all (fun (report : Setup.report) -> Result.is_ok report.result) reports
     then 0
     else failed_package_exit
+
+open Cmdliner
+
+let cmd =
+  Cmd.v
+    (Cmd.info
+       "carried-addon-setup"
+       ~doc:"Install the Lane Add-on packages this masc carries."
+       ~man:
+         [ `S Manpage.s_description
+         ; `P
+             "For each package this masc carries, it writes the package to \
+              .masc/packages/<name>-<revision>-<digest> when that folder does not exist, \
+              where <digest> names its contents. An existing folder is never \
+              rewritten; one that holds other files is reported."
+         ; `P
+             "Every package runs on the host. dos-machine-host and msx-machine-host are \
+              written only with --host-packages, which an install passes when it put \
+              their workers beside this masc. candle-appraiser, webhook, camera, \
+              operator-quiz, signal-triggers, trpg-table, vst-phrase and \
+              music-studio are written without it: \
+              their worker, masc-addon-worker, is installed with every masc. \
+              A declaration that names one finds its worker beside masc."
+         ; `P
+             "A declaration uses one of these packages with package = \"<name>\". This \
+              writes no declaration and starts nothing. A package that fails does not \
+              stop the others, and the exit status is 1 when any failed."
+         ; `P
+             "--declared installs the packages the workspace's Lane declarations name \
+              with package, and always the ones masc-addon-worker runs, so a module \
+              made in the Dashboard finds its package. The release installer runs it \
+              so on every install."
+         ; `P
+             "After package setup, an operator who installed masc in their own \
+              .local/bin can opt one workspace into a separate refresh. The owner-only \
+              masc-operator-addon-setup.workspace file selects that absolute path. \
+              The adjacent owner-only masc-operator-addon-setup executable receives \
+              --base-path and that path. See the Lane Add-on guide."
+         ])
+    Term.(
+      const (fun base_path declared host_packages ->
+        run
+          ~base_path
+          ~declared ~host_packages)
+      $ Masc_cli_workspace.base_path
+      $ Arg.(
+          value
+          & flag
+          & info [ "declared" ]
+              ~doc:"Install the packages the workspace's Lane declarations name with package, \
+                    and the ones masc-addon-worker runs.")
+      $ Arg.(
+          value
+          & flag
+          & info [ "host-packages" ]
+              ~doc:"Also write the DOS and MSX packages, which run on the host. Pass it only \
+                    when their workers are installed beside this masc."))

@@ -111,7 +111,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 
 | Executable | Public Name | Entry Point | 역할 |
 |------------|-------------|-------------|------|
-| `main_eio` | `masc` | `bin/main_eio.ml` | HTTP 서버 및 CLI(`web-search-setup`, `browser-lane-setup` 등). httpun-eio(HTTP/1.1), h2-eio(HTTP/2), tls-eio(8938 TLS 리스너). Dashboard 서빙, SSE, MCP JSON-RPC, REST API. |
+| `main_eio` | `masc` | `bin/main_eio.ml`(명령 목록), `bin/masc_server_process.ml`(서버), `bin/masc_cli_*.ml`(명령) | HTTP 서버 및 CLI(`web-search-setup`, `browser-lane-setup` 등). httpun-eio(HTTP/1.1), h2-eio(HTTP/2), tls-eio(8938 TLS 리스너). Dashboard 서빙, SSE, MCP JSON-RPC, REST API. |
 | `main_stdio_eio` | `masc-stdio` | `bin/main_stdio_eio.ml` | Stdio 기반 MCP 서버. Claude Code 등 `--mcp` 모드 연동. |
 | `masc_cost` | `masc-cost` | `bin/masc_cost.ml` | Token 사용량 집계, 비용 계산 CLI. |
 | `masc_trace` | `masc-trace` | `bin/masc_trace.ml` | 실행 트레이스 조회 및 분석 CLI. |

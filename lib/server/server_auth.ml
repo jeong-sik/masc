@@ -545,7 +545,7 @@ let read_request_quota = function
     request is allowed.  Returns [Error ()] and sends a 429 response when the
     per-agent limit is exceeded.  Anonymous requests (no token, no agent
     header) are always allowed through — the per-IP limit in
-    [bin/main_eio.ml:try_rate_limit_block] covers that case. *)
+    [Server_http_ingress.try_rate_limit_block] covers that case. *)
 (* [~quota] has no default. With one, every wrapper that did not name a
    classification took [Metered_operation] silently: after the read exemption
    landed, three of the eight call sites passed the classifier and five used

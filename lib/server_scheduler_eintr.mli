@@ -10,8 +10,8 @@
     Upstream fixed the read with a retry
     (ocaml-multicore/eio@9480f2a9a4e6, "eio_posix: retry the wake-up pipe on
     EINTR"), but no released eio contains it yet, so there is no version to
-    bump to. This module renders the report; [bin/main_eio.ml] installs the
-    narrow catch around the server scheduler and exits. *)
+    bump to. This module renders the report; [bin/masc_server_process.ml] installs
+    the narrow catch around the server scheduler and exits. *)
 
 type context = {
   pending_shutdown : Shutdown.signal option;

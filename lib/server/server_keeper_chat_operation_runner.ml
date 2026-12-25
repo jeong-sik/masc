@@ -125,7 +125,6 @@ let let_observers_take = Eio.Fiber.yield
 let create_operation_event_bus ~sw ~base_path ~keeper_name ~continuation_channel
     ~first_seq ?now ~journals () =
   let journal_redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
-  let journal_redact_text = Keeper_secret_redaction.redact_text journal_redaction in
   let projection_mode = operation_wire_projection_mode_of_channel continuation_channel in
   (* Only the bus's recorder touches this, one batch at a time, after every
      member journal holds the batch. *)
@@ -160,20 +159,29 @@ let create_operation_event_bus ~sw ~base_path ~keeper_name ~continuation_channel
   let with_event transform (published : Keeper_chat_events.published) =
     { published with event = transform published.event }
   in
+  (* One worker job masks the batch, encodes each member's lines and appends
+     them: an event can hold a whole tool result. *)
+  let journal_batch batch =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let redaction = Keeper_secret_redaction.copy_for_current_domain journal_redaction in
+      let redact_text = Keeper_secret_redaction.redact_text redaction in
+      let public_batch =
+        List.map
+          (with_event (fun event ->
+             Keeper_chat_events.mask_approval_values redaction event
+             |> Keeper_chat_events.public_content ~redact_text))
+          batch
+      in
+      List.iter (fun (operation_id, journal) ->
+        Keeper_chat_event_log.append_batch journal
+          (List.map
+             (with_event (Keeper_chat_operation_batch.event_for_member ~operation_id))
+             public_batch))
+        journals;
+      public_batch)
+  in
   let record batch =
-    let public_batch =
-      List.map
-        (with_event (fun event ->
-           Keeper_chat_events.mask_approval_values journal_redaction event
-           |> Keeper_chat_events.public_content ~redact_text:journal_redact_text))
-        batch
-    in
-    List.iter (fun (operation_id, journal) ->
-      Keeper_chat_event_log.append_batch journal
-        (List.map
-           (with_event (Keeper_chat_operation_batch.event_for_member ~operation_id))
-           public_batch))
-      journals;
+    let public_batch = journal_batch batch in
     match projection_mode with
     | Adapter_projects | No_observer_projection -> ()
     | Recorder_projects ->

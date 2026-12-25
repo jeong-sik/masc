@@ -98,7 +98,7 @@ type access = {
 
 let access (station : Config.t) ~current =
   let pins (recording : Config.recording) =
-    List.map (fun (id, pin) -> Track.to_string id, pin) recording.local_sha256 in
+    List.map (fun (id, pin) -> Track.to_string id, Agent_core_sha256.to_hex pin) recording.local_sha256 in
   { declared = (if current then station.recordings else []); pins = List.concat_map pins station.recordings;
     gone = station.unavailable_youtube_embeds; linked = current }
 

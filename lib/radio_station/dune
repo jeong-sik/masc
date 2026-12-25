@@ -10,6 +10,7 @@
  (name radio_station)
  (public_name masc.radio_station)
  (libraries
+  masc.agent_core.digest
   masc.fs_compat
   masc.addon_records
   masc.iana_zone

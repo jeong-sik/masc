@@ -31,7 +31,7 @@ type studio_port = { binding : string; label : string; direction : string option
 
 type recording = {
   tracks : Track.t list;
-  local_sha256 : (Track.t * string) list;
+  local_sha256 : (Track.t * Agent_core_sha256.t) list;
 }
 
 type listener_limits = { period : int; tabs : int }
@@ -78,7 +78,7 @@ type t = {
   review_prepared_replies : bool;
   station_music : station_music;
   require_station_music_choice : bool;
-  listener_promos : string list;
+  listener_promos : Agent_core_sha256.t list;
   listener_promos_for_originals : bool;
   prefer_auto_sources : bool;
   listener_counts : listener_limits option;
@@ -579,7 +579,8 @@ let of_document document =
   let sorted values = List.sort_uniq String.compare values in
   Ok { name; motto; timezone; zone; outlet; language; country; device_name; script_delivery; review_repeated_questions;
        recover_unread_reviews; explicit_panel_turns; review_prepared_replies; station_music;
-       require_station_music_choice; listener_promos = sorted listener_promos; listener_promos_for_originals;
+       require_station_music_choice; listener_promos = List.sort_uniq Agent_core_sha256.compare listener_promos;
+       listener_promos_for_originals;
        prefer_auto_sources; listener_counts; unavailable_youtube_embeds = sorted unavailable; one_play_per_day;
        song_cooldown_hours; fallback_excerpt_cooldown_hours; repeat_break_music; recordings; same_recording_seconds;
        pre_break_seconds; max_pre_break_seconds; break_reminder_seconds; standby_failover_seconds;

@@ -23,7 +23,7 @@ val https_url : string -> (string, string) result
 (** An [https] address with a host and without a user name. A blank or
     control character inside is refused. *)
 
-val sha256 : string -> (string, string) result
+val sha256 : string -> (Agent_core_sha256.t, string) result
 (** 64 lowercase hexadecimal digits. *)
 
 val video_id : string -> (string, string) result

@@ -32,7 +32,7 @@ type studio_port = { binding : string; label : string; direction : string option
 
 type recording = {
   tracks : Radio_station_track.t list;  (** The same recording. *)
-  local_sha256 : (Radio_station_track.t * string) list;  (** The contents each local file must have. *)
+  local_sha256 : (Radio_station_track.t * Agent_core_sha256.t) list;  (** The contents each local file must have. *)
 }
 
 type listener_limits = { period : int; tabs : int }
@@ -81,7 +81,7 @@ type t = {
   review_prepared_replies : bool;
   station_music : station_music;
   require_station_music_choice : bool;
-  listener_promos : string list;
+  listener_promos : Agent_core_sha256.t list;
   listener_promos_for_originals : bool;
   prefer_auto_sources : bool;
   listener_counts : listener_limits option;

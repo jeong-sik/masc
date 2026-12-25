@@ -5,8 +5,8 @@ type t = private
   | Spotify_song of string
   | Apple_song of string
   | Soundcloud_song of string  (** The first half of a SHA-256 of its address. *)
-  | Vault_file of string  (** The SHA-256 of its contents. *)
-  | Local_file of string  (** One in the station's music folder. *)
+  | Vault_file of Agent_core_sha256.t  (** The SHA-256 of its contents. *)
+  | Local_file of Agent_core_sha256.t  (** One in the station's music folder. *)
 
 val of_string : string -> (t, string) result
 (** As the catalog and the settings write it: the id of a video alone, or

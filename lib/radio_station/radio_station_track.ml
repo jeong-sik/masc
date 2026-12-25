@@ -7,8 +7,8 @@ type t =
   | Spotify_song of string
   | Apple_song of string
   | Soundcloud_song of string
-  | Vault_file of string
-  | Local_file of string
+  | Vault_file of Agent_core_sha256.t
+  | Local_file of Agent_core_sha256.t
 
 (* -- Ids. -- *)
 
@@ -20,19 +20,20 @@ let is_apple id =
 
 let is_video id = Result.is_ok (Text.video_id id)
 let is_spotify = Text.exactly 22 Text.letter_or_digit
-let is_sha256 id = Result.is_ok (Text.sha256 id)
 
 let of_string value =
   let after prefix holds make = match Text.after prefix value with
     | Some id when holds id -> Some (make id)
     | Some _ | None -> None in
+  let file prefix make = Option.bind (Text.after prefix value) (fun id ->
+      Option.map make (Result.to_option (Text.sha256 id))) in
   let found = List.find_map Fun.id
       [ (if is_video value then Some (Video value) else None);
         after "spotify:track:" is_spotify (fun id -> Spotify_song id);
         after "apple:" is_apple (fun id -> Apple_song id);
         after "sc:" (Text.exactly 32 Text.hexadecimal) (fun id -> Soundcloud_song id);
-        after "vault:" is_sha256 (fun id -> Vault_file id);
-        after "local:" is_sha256 (fun id -> Local_file id) ] in
+        file "vault:" (fun id -> Vault_file id);
+        file "local:" (fun id -> Local_file id) ] in
   Option.to_result found ~none:"must be a track ID from the station catalog"
 
 let to_string = function
@@ -40,8 +41,8 @@ let to_string = function
   | Spotify_song id -> "spotify:track:" ^ id
   | Apple_song id -> "apple:" ^ id
   | Soundcloud_song id -> "sc:" ^ id
-  | Vault_file id -> "vault:" ^ id
-  | Local_file id -> "local:" ^ id
+  | Vault_file id -> "vault:" ^ Agent_core_sha256.to_hex id
+  | Local_file id -> "local:" ^ Agent_core_sha256.to_hex id
 
 (* -- Sources. -- *)
 

@@ -58,7 +58,7 @@ let studio_port (port : Config.studio_port) =
 
 let recording (recording : Config.recording) =
   let id = Radio_station_track.to_string in
-  let pins = List.map (fun (track, sha256) -> id track, sha256) recording.local_sha256 in
+  let pins = List.map (fun (track, sha256) -> id track, Agent_core_sha256.to_hex sha256) recording.local_sha256 in
   `Assoc [ "tracks", texts (List.map id recording.tracks); "local_sha256", texts_by_name pins ]
 
 let named write pairs = `Assoc (List.map (fun (name, value) -> name, write value) pairs)
@@ -104,7 +104,7 @@ let to_json (station : Config.t) =
        "calendar_editor", optional station.calendar_editor; "news_editor", optional station.news_editor ]
      @ unless false flag "buffer_panel_after_song" station.buffer_panel_after_song
      @ unless 0 whole "panel_start_seconds" station.panel_start_seconds
-     @ unless [] texts "listener_promos" station.listener_promos
+     @ unless [] texts "listener_promos" (List.map Agent_core_sha256.to_hex station.listener_promos)
      @ unless false flag "listener_promos_for_originals" station.listener_promos_for_originals
      @ unless false flag "require_station_music_choice" station.require_station_music_choice
      @ unless 0 whole "song_cooldown_hours" station.song_cooldown_hours

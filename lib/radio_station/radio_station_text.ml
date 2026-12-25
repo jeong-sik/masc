@@ -108,7 +108,8 @@ let https_url value =
     else Ok value
 
 let sha256 value =
-  if exactly 64 hexadecimal value then Ok value else Error "must be a SHA-256 digest"
+  Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> "must be a SHA-256 digest")
+    (Agent_core_sha256.of_hex value)
 
 let is_video = exactly 11 key_character
 

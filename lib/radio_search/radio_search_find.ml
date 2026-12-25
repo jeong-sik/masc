@@ -48,7 +48,7 @@ let placed db station ~asked songs =
 (* Songs of the catalog that a page of [most] is chosen from. *)
 let shortlist station wanted ~most songs = match wanted with
   | All ->
-    let ready { id; about } = station.ready { id; file = about.de_file; pin = None } in
+    let ready { id; about } = station.ready (Recordings.itself station.access id about) in
     Order.shortlist ~ready ~most songs
   | In_catalog | From _ -> Order.unplayed_first ~most:(2 * most) songs
 
@@ -108,7 +108,7 @@ let by_words db services station wanted ~most ~missed text =
   let told = songs Spotify @ songs Apple_music in
   let told, videos = match wanted with
     | All -> told, songs Youtube
-    | In_catalog | From _ -> told @ songs Youtube, [] in
+    | In_catalog | From _ -> told @ List.take most (songs Youtube), [] in
   let known = List.map (fun (song : Tracks.kept) -> song.id) known in
   { hit = Words { asked = text; known; told; videos }; missed; untaken = [] }
 
@@ -162,21 +162,22 @@ let kept db ids =
   let+ songs = Tracks.by_ids db ids in
   List.map of_catalog songs
 
-(* The videos that would be on the page. *)
+(* The videos that would be on the page, in its order. *)
 let wanted_videos db station wanted ~most = function
   | Kept _ | New _ | Words { videos = []; _ } -> Ok []
   | Words { asked; known; told; videos } ->
     let* others = kept db (List.map track told) in
     let* previews = previews db videos in
     let+ page = page db station wanted ~most ~asked ~known ~others:(others @ previews) ~saved:[] in
-    List.filter (fun video -> List.exists (fun song -> song.id = track video) page) videos
+    List.filter_map (fun song -> List.find_opt (fun video -> track video = song.id) videos) page
 
 let final db station wanted ~most hit saved = match hit with
   | Kept id -> Ok [ id ]
   | New song -> Ok [ track song ]
-  | Words { asked; known; told; videos = _ } ->
+  | Words { asked; known; told; videos } ->
     let saved = List.map track saved in
-    let* others = kept db (List.map track told @ saved) in
+    let videos = List.filter (fun video -> List.mem video saved) (List.map track videos) in
+    let* others = kept db (List.map track told @ videos) in
     let+ page = page db station wanted ~most ~asked ~known ~others ~saved in
     List.map (fun song -> song.id) page
 

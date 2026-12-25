@@ -15,5 +15,5 @@ val offers :
   Radio_store.Database.t -> Radio_search_services.t -> country:string -> most:int -> string ->
   (offers, string) result
 (** A link or an id finds its song. For other words the best [most] songs of the
-    catalog come first, and iTunes fills the rest. Two songs with the same artist
-    and title are one. *)
+    catalog come first, and iTunes fills the rest, with [most] from 1 to 12. Two
+    songs with the same artist and title are one. *)

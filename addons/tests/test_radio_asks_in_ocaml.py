@@ -122,8 +122,8 @@ class Services:
         if kind < 0.05:
             return None
         if kind < 0.17:
-            return self.rng.choice(((204, ""), (302, ""), (401, "{}"), (401, "{}"), (404, "{}"), (429, "{}"), (500, "sorry"),
-                                    (206, self.whole(url))))
+            return self.rng.choice(((204, ""), (302, ""), (401, "{}"), (401, "{}"), (404, "{}"), (429, "{}"),
+                                    (500, "sorry"), (206, self.whole(url))))
         if kind < 0.20:
             # Only the OCaml station asks yt-dlp of a video that YouTube describes without a title.
             return 200, self.rng.choice(("<html>", "") if "youtube" in url else ("<html>", "", "[]", "null"))

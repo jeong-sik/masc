@@ -2134,7 +2134,7 @@
 (test
  (name test_server_health_rollup)
  (modules test_server_health_rollup)
- (libraries alcotest masc masc_server masc.masc_types yojson))
+ (libraries alcotest masc masc_server masc.agent_core.digest masc.masc_types yojson))
 
 
 ; A rejected keeper boot is only diagnosable from the log line: the sentence

@@ -232,10 +232,12 @@ let test_current_json_exposes_runtime_binary_identity () =
     current.runtime_instance_id
     (json |> member "runtime_instance_id" |> to_string)
 
+let digest_of_hex text = Result.get_ok (Agent_core_sha256.of_hex text)
+
 let fixture_dashboard_tree_sha256 () =
   let digest = String.make 64 'd' in
   Printf.sprintf {|[{"path":"index.html","sha256":"%s","size":9}]|} digest
-  |> fun value -> Agent_core_sha256.(digest_string value |> to_hex)
+  |> fun value -> Agent_core_sha256.digest_string value
 ;;
 
 let executable_provenance_json
@@ -257,7 +259,7 @@ let executable_provenance_json
   in
   let dashboard_snapshot_stat = Unix.stat dashboard_snapshot_root in
   let dashboard_asset_sha256 = String.make 64 'd' in
-  let dashboard_tree_sha256 = fixture_dashboard_tree_sha256 () in
+  let dashboard_tree_sha256 = Agent_core_sha256.to_hex (fixture_dashboard_tree_sha256 ()) in
   let dashboard_assets =
     let build_receipt =
       `Assoc
@@ -347,41 +349,41 @@ let test_executable_provenance_requires_exact_identity () =
       ; build_source_commit = commit
       ; build_head_tree = String.make 40 'f'
       ; build_index_tree = String.make 40 'e'
-      ; build_input_sha256 = String.make 64 'a'
+      ; build_input_sha256 = digest_of_hex (String.make 64 'a')
       ; build_input_file_count = 12
       ; build_input_matches_head = true
-      ; build_lock_sha256 = String.make 64 'b'
+      ; build_lock_sha256 = digest_of_hex (String.make 64 'b')
       ; build_environment_path = "/verified"
-      ; build_environment_path_identity_sha256 = String.make 64 '4'
-      ; build_environment_path_executable_sha256 = String.make 64 '5'
+      ; build_environment_path_identity_sha256 = digest_of_hex (String.make 64 '4')
+      ; build_environment_path_executable_sha256 = digest_of_hex (String.make 64 '5')
       ; build_environment_path_executable_count = 73
-      ; build_environment_profile_sha256 = String.make 64 'c'
+      ; build_environment_profile_sha256 = digest_of_hex (String.make 64 'c')
       ; build_node_executable = "/verified/node"
-      ; build_node_executable_sha256 = String.make 64 '1'
+      ; build_node_executable_sha256 = digest_of_hex (String.make 64 '1')
       ; build_node_version = "v24.0.0"
       ; build_node_platform = "darwin"
       ; build_node_arch = "arm64"
       ; build_package_manager_kind = Build_identity.Pnpm
       ; build_package_manager_executable = "/verified/pnpm"
-      ; build_package_manager_executable_sha256 = String.make 64 '2'
+      ; build_package_manager_executable_sha256 = digest_of_hex (String.make 64 '2')
       ; build_pnpm_version = "10.0.0"
       ; build_vite_version = "7.0.0"
-      ; build_installed_graph_metadata_sha256 = String.make 64 '3'
+      ; build_installed_graph_metadata_sha256 = digest_of_hex (String.make 64 '3')
       ; build_installed_graph_metadata_count = 42
       ; files =
           [ { Build_identity.relative_path = "index.html"
             ; size = 9
-            ; sha256 = String.make 64 'd'
+            ; sha256 = digest_of_hex (String.make 64 'd')
             } ]
       }
     in
     { binary_commit = commit
-    ; build_input_fingerprint = fingerprint
+    ; build_input_fingerprint = digest_of_hex fingerprint
     ; source_root
     ; source_root_device = source_root_stat.st_dev
     ; source_root_inode = source_root_stat.st_ino
     ; dashboard_assets = Some dashboard_assets
-    ; executable_sha256 = sha256
+    ; executable_sha256 = digest_of_hex sha256
     ; executable_device = 1
     ; executable_inode = 2
     }
@@ -389,13 +391,13 @@ let test_executable_provenance_requires_exact_identity () =
   Alcotest.(check (result (testable (fun ppf (value : Build_identity.executable_provenance) ->
     Format.fprintf ppf "%s/%s/%s"
       value.Build_identity.binary_commit
-      value.build_input_fingerprint
-      value.executable_sha256) ( = )) string))
+      (Agent_core_sha256.to_hex value.build_input_fingerprint)
+      (Agent_core_sha256.to_hex value.executable_sha256)) ( = )) string))
     "exact sidecar accepted"
     (Ok expected)
     (Build_identity.parse_executable_provenance
        ~expected_binary_commit:commit
-       ~expected_executable_sha256:sha256
+       ~expected_executable_sha256:(digest_of_hex sha256)
        ~expected_executable_device:1
        ~expected_executable_inode:2
        raw)
@@ -408,7 +410,7 @@ let test_executable_provenance_rejects_mismatches () =
   let parse raw =
     Build_identity.parse_executable_provenance
       ~expected_binary_commit:commit
-      ~expected_executable_sha256:sha256
+      ~expected_executable_sha256:(digest_of_hex sha256)
       ~expected_executable_device:1
       ~expected_executable_inode:2
       raw
@@ -543,7 +545,7 @@ let test_executable_provenance_binding_rejects_replacement_and_forgery () =
     (fun () ->
       write raw;
       let sidecar = Unix.lstat path in
-      let digest = Agent_core_sha256.(digest_string raw |> to_hex) in
+      let digest = Agent_core_sha256.digest_string raw in
       let validate () =
         Build_identity.For_testing.validate_executable_provenance_binding
           ~path
@@ -551,7 +553,7 @@ let test_executable_provenance_binding_rejects_replacement_and_forgery () =
           ~expected_sidecar_device:sidecar.st_dev
           ~expected_sidecar_inode:sidecar.st_ino
           ~expected_binary_commit:commit
-          ~expected_executable_sha256:sha256
+          ~expected_executable_sha256:(digest_of_hex sha256)
           ~expected_executable_device:1
           ~expected_executable_inode:2
       in
@@ -603,7 +605,7 @@ let test_executable_provenance_binding_rejects_source_root_replacement () =
       Out_channel.with_open_bin sidecar_path (fun channel -> output_string channel raw);
       Unix.chmod sidecar_path 0o400;
       let sidecar = Unix.lstat sidecar_path in
-      let digest = Agent_core_sha256.(digest_string raw |> to_hex) in
+      let digest = Agent_core_sha256.digest_string raw in
       let validate () =
         Build_identity.For_testing.validate_executable_provenance_binding
           ~path:sidecar_path
@@ -611,7 +613,7 @@ let test_executable_provenance_binding_rejects_source_root_replacement () =
           ~expected_sidecar_device:sidecar.st_dev
           ~expected_sidecar_inode:sidecar.st_ino
           ~expected_binary_commit:commit
-          ~expected_executable_sha256:sha256
+          ~expected_executable_sha256:(digest_of_hex sha256)
           ~expected_executable_device:1
           ~expected_executable_inode:2
       in
@@ -650,7 +652,7 @@ let test_dashboard_resolution_is_bound_and_fails_closed_after_replacement () =
   let provenance =
     Build_identity.parse_executable_provenance
       ~expected_binary_commit:commit
-      ~expected_executable_sha256:sha256
+      ~expected_executable_sha256:(digest_of_hex sha256)
       ~expected_executable_device:1
       ~expected_executable_inode:2
       raw

@@ -372,7 +372,7 @@ let test_dashboard_bundle_section_maps_every_error_kind () =
   let module Section = Server_dashboard_bundle_health in
   let open Yojson.Safe.Util in
   let loaded : (Masc.Web_dashboard.loaded_asset, Masc.Web_dashboard.asset_load_error) result =
-    Ok { body = "x"; version = Masc.Web_dashboard.Manifest_sha256 "00" }
+    Ok { body = "x"; version = Masc.Web_dashboard.Manifest_sha256 (Agent_core_sha256.digest_string "x") }
   in
   let ok = Section.to_yojson loaded in
   check string "a readable bundle is ok" "ok" (ok |> member "status" |> to_string);

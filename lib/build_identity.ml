@@ -421,12 +421,12 @@ let dashboard_build_producer =
 
 type executable_provenance =
   { binary_commit : string
-  ; build_input_fingerprint : string
+  ; build_input_fingerprint : Agent_core_sha256.t
   ; source_root : string
   ; source_root_device : int
   ; source_root_inode : int
   ; dashboard_assets : dashboard_assets_provenance option
-  ; executable_sha256 : string
+  ; executable_sha256 : Agent_core_sha256.t
   ; executable_device : int
   ; executable_inode : int
   }
@@ -434,7 +434,7 @@ type executable_provenance =
 and dashboard_asset_entry =
   { relative_path : string
   ; size : int
-  ; sha256 : string
+  ; sha256 : Agent_core_sha256.t
   }
 
 and dashboard_assets_provenance =
@@ -442,30 +442,30 @@ and dashboard_assets_provenance =
   ; snapshot_root : string
   ; snapshot_device : int
   ; snapshot_inode : int
-  ; tree_sha256 : string
+  ; tree_sha256 : Agent_core_sha256.t
   ; build_source_commit : string
   ; build_head_tree : string
   ; build_index_tree : string
-  ; build_input_sha256 : string
+  ; build_input_sha256 : Agent_core_sha256.t
   ; build_input_file_count : int
   ; build_input_matches_head : bool
-  ; build_lock_sha256 : string
+  ; build_lock_sha256 : Agent_core_sha256.t
   ; build_environment_path : string
-  ; build_environment_path_identity_sha256 : string
-  ; build_environment_path_executable_sha256 : string
+  ; build_environment_path_identity_sha256 : Agent_core_sha256.t
+  ; build_environment_path_executable_sha256 : Agent_core_sha256.t
   ; build_environment_path_executable_count : int
-  ; build_environment_profile_sha256 : string
+  ; build_environment_profile_sha256 : Agent_core_sha256.t
   ; build_node_executable : string
-  ; build_node_executable_sha256 : string
+  ; build_node_executable_sha256 : Agent_core_sha256.t
   ; build_node_version : string
   ; build_node_platform : string
   ; build_node_arch : string
   ; build_package_manager_kind : package_manager_kind
   ; build_package_manager_executable : string
-  ; build_package_manager_executable_sha256 : string
+  ; build_package_manager_executable_sha256 : Agent_core_sha256.t
   ; build_pnpm_version : string
   ; build_vite_version : string
-  ; build_installed_graph_metadata_sha256 : string
+  ; build_installed_graph_metadata_sha256 : Agent_core_sha256.t
   ; build_installed_graph_metadata_count : int
   ; files : dashboard_asset_entry list
   }
@@ -501,7 +501,7 @@ type dashboard_asset_resolution =
       ; launch_source_device : int
       ; launch_source_inode : int
       ; expected_size : int
-      ; expected_sha256 : string
+      ; expected_sha256 : Agent_core_sha256.t
       ; snapshot_root : string
       ; snapshot_device : int
       ; snapshot_inode : int
@@ -510,7 +510,6 @@ type dashboard_asset_resolution =
 
 let executable_provenance_schema = "masc.run-local-executable-identity.v2"
 let dashboard_assets_schema = "masc.run-local-dashboard-assets.v1"
-let valid_sha256 = String_util.is_lowercase_sha256_hex
 
 let parse_executable_provenance
       ~expected_binary_commit
@@ -527,6 +526,10 @@ let parse_executable_provenance
     | _ -> Error (Printf.sprintf "executable provenance %s is duplicated" name)
   in
   let open Result.Syntax in
+  let digest_field ~refused fields name =
+    let* text = required_string fields name in
+    Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> refused) (Agent_core_sha256.of_hex text)
+  in
   let required_nonnegative_int fields name =
     match List.find_all (fun (field, _) -> String.equal field name) fields with
     | [ _, `Int value ] when value >= 0 -> Ok value
@@ -661,7 +664,8 @@ let parse_executable_provenance
     let* snapshot_root = required_string fields "snapshot_root" in
     let* snapshot_device = required_nonnegative_int fields "snapshot_device" in
     let* snapshot_inode = required_nonnegative_int fields "snapshot_inode" in
-    let* tree_sha256 = required_string fields "tree_sha256" in
+    let* tree_sha256 =
+      digest_field ~refused:"executable provenance dashboard tree digest is invalid" fields "tree_sha256" in
     let* file_count = required_nonnegative_int fields "file_count" in
     let* raw_files = required_list fields "files" in
     let* build_receipt = required_assoc fields "build_receipt" in
@@ -673,27 +677,30 @@ let parse_executable_provenance
     let* build_source_commit = required_string build_receipt "source_commit" in
     let* build_head_tree = required_string build_receipt "head_tree" in
     let* build_index_tree = required_string build_receipt "index_tree" in
-    let* build_input_sha256 = required_string build_receipt "input_sha256" in
+    let* build_input_sha256 =
+      digest_field ~refused:"executable provenance dashboard input digest is invalid" build_receipt "input_sha256" in
     let* build_input_file_count = required_nonnegative_int build_receipt "input_file_count" in
     let* build_input_matches_head = required_bool build_receipt "input_matches_head" in
-    let* build_lock_sha256 = required_string build_receipt "lock_sha256" in
+    let identity_digest =
+      digest_field ~refused:"executable provenance dashboard build identity digest is invalid" build_receipt in
+    let* build_lock_sha256 = identity_digest "lock_sha256" in
     let* build_mode = required_string build_receipt "build_mode" in
     let* build_environment_path = required_string build_receipt "environment_path" in
-    let* build_environment_path_identity_sha256 = required_string build_receipt "environment_path_identity_sha256" in
-    let* build_environment_path_executable_sha256 = required_string build_receipt "environment_path_executable_sha256" in
+    let* build_environment_path_identity_sha256 = identity_digest "environment_path_identity_sha256" in
+    let* build_environment_path_executable_sha256 = identity_digest "environment_path_executable_sha256" in
     let* build_environment_path_executable_count = required_nonnegative_int build_receipt "environment_path_executable_count" in
-    let* build_environment_profile_sha256 = required_string build_receipt "environment_profile_sha256" in
+    let* build_environment_profile_sha256 = identity_digest "environment_profile_sha256" in
     let* build_node_executable = required_string build_receipt "node_executable" in
-    let* build_node_executable_sha256 = required_string build_receipt "node_executable_sha256" in
+    let* build_node_executable_sha256 = identity_digest "node_executable_sha256" in
     let* build_node_version = required_string build_receipt "node_version" in
     let* build_node_platform = required_string build_receipt "node_platform" in
     let* build_node_arch = required_string build_receipt "node_arch" in
     let* build_package_manager_kind = required_string build_receipt "package_manager_kind" in
     let* build_package_manager_executable = required_string build_receipt "package_manager_executable" in
-    let* build_package_manager_executable_sha256 = required_string build_receipt "package_manager_executable_sha256" in
+    let* build_package_manager_executable_sha256 = identity_digest "package_manager_executable_sha256" in
     let* build_pnpm_version = required_string build_receipt "pnpm_version" in
     let* build_vite_version = required_string build_receipt "vite_version" in
-    let* build_installed_graph_metadata_sha256 = required_string build_receipt "installed_graph_metadata_sha256" in
+    let* build_installed_graph_metadata_sha256 = identity_digest "installed_graph_metadata_sha256" in
     let* build_installed_graph_metadata_count = required_nonnegative_int build_receipt "installed_graph_metadata_count" in
     let* build_output_sha256 = required_string build_receipt "output_tree_sha256" in
     let* build_output_count = required_nonnegative_int build_receipt "output_file_count" in
@@ -701,11 +708,10 @@ let parse_executable_provenance
       | `Assoc file_fields when has_exact_fields file_fields [ "path"; "sha256"; "size" ] ->
         let* relative_path = required_string file_fields "path" in
         let* size = required_nonnegative_int file_fields "size" in
-        let* sha256 = required_string file_fields "sha256" in
+        let* sha256 =
+          digest_field ~refused:"executable provenance dashboard asset digest is invalid" file_fields "sha256" in
         if not (safe_relative_path relative_path)
         then Error "executable provenance dashboard asset path is invalid"
-        else if not (valid_sha256 sha256)
-        then Error "executable provenance dashboard asset digest is invalid"
         else Ok { relative_path; size; sha256 }
       | `Assoc _ -> Error "executable provenance dashboard asset has unsupported fields"
       | _ -> Error "executable provenance dashboard asset is not an object"
@@ -729,12 +735,12 @@ let parse_executable_provenance
            (fun file ->
              `Assoc
                [ "path", `String file.relative_path
-               ; "sha256", `String file.sha256
+               ; "sha256", `String (Agent_core_sha256.to_hex file.sha256)
                ; "size", `Int file.size
                ])
            files)
       |> Yojson.Safe.to_string
-      |> fun value -> Agent_core_sha256.(digest_string value |> to_hex)
+      |> fun value -> Agent_core_sha256.digest_string value
     in
     let environment_paths = String.split_on_char ':' build_environment_path in
     let environment_paths_are_valid =
@@ -762,20 +768,8 @@ let parse_executable_provenance
       then Error "executable provenance dashboard build environment path is invalid"
       else if Filename.is_relative source_root || Filename.is_relative snapshot_root
       then Error "executable provenance dashboard asset root is not absolute"
-      else if not (valid_sha256 tree_sha256)
-      then Error "executable provenance dashboard tree digest is invalid"
-      else if not (String.equal canonical_tree_sha256 tree_sha256)
+      else if not (Agent_core_sha256.equal canonical_tree_sha256 tree_sha256)
       then Error "executable provenance dashboard tree digest differs from manifest"
-      else if not (valid_sha256 build_input_sha256)
-      then Error "executable provenance dashboard input digest is invalid"
-      else if not (valid_sha256 build_lock_sha256)
-              || not (valid_sha256 build_environment_path_identity_sha256)
-              || not (valid_sha256 build_environment_path_executable_sha256)
-              || not (valid_sha256 build_environment_profile_sha256)
-              || not (valid_sha256 build_node_executable_sha256)
-              || not (valid_sha256 build_package_manager_executable_sha256)
-              || not (valid_sha256 build_installed_graph_metadata_sha256)
-      then Error "executable provenance dashboard build identity digest is invalid"
       else if Filename.is_relative build_node_executable
               || Filename.is_relative build_package_manager_executable
       then Error "executable provenance dashboard toolchain path is not absolute"
@@ -808,7 +802,7 @@ let parse_executable_provenance
             || build_source_device <> launch_source_device
             || build_source_inode <> launch_source_inode
     then Error "executable provenance dashboard source identity differs"
-    else if not (String.equal build_output_sha256 tree_sha256)
+    else if not (String.equal build_output_sha256 (Agent_core_sha256.to_hex tree_sha256))
             || build_output_count <> file_count
     then Error "executable provenance dashboard output identity differs"
     else if file_count <> List.length files
@@ -858,7 +852,12 @@ let parse_executable_provenance
   | `Assoc fields when has_exact_fields fields executable_provenance_fields ->
     let* schema = required_string fields "schema" in
     let* binary_commit = required_string fields "binary_commit" in
-    let* build_input_fingerprint = required_string fields "build_input_fingerprint" in
+    let* build_input_fingerprint =
+      digest_field
+        ~refused:"executable provenance build-input fingerprint is invalid"
+        fields
+        "build_input_fingerprint"
+    in
     let* source_root = required_string fields "source_root" in
     let* source_root_device = required_nonnegative_int fields "source_root_device" in
     let* source_root_inode = required_nonnegative_int fields "source_root_inode" in
@@ -870,20 +869,17 @@ let parse_executable_provenance
         ~launch_source_inode:source_root_inode
         dashboard_assets_fields
     in
-    let* executable_sha256 = required_string fields "executable_sha256" in
+    let* executable_sha256 =
+      digest_field ~refused:"executable provenance executable digest is invalid" fields "executable_sha256" in
     let* executable_device = required_nonnegative_int fields "executable_device" in
     let* executable_inode = required_nonnegative_int fields "executable_inode" in
     if not (String.equal schema executable_provenance_schema)
     then Error "executable provenance schema is unsupported"
     else if not (String.equal binary_commit expected_binary_commit)
     then Error "executable provenance binary commit differs"
-    else if not (valid_sha256 build_input_fingerprint)
-    then Error "executable provenance build-input fingerprint is invalid"
     else if Filename.is_relative source_root
     then Error "executable provenance source root is not absolute"
-    else if not (valid_sha256 executable_sha256)
-    then Error "executable provenance executable digest is invalid"
-    else if not (String.equal executable_sha256 expected_executable_sha256)
+    else if not (Agent_core_sha256.equal executable_sha256 expected_executable_sha256)
     then Error "executable provenance executable digest differs"
     else if executable_device <> expected_executable_device
     then Error "executable provenance executable device differs"
@@ -909,13 +905,11 @@ let sha256_channel ic =
   let buffer = Bytes.create Sys.io_buffer_size in
   let rec loop context =
     match input ic buffer 0 (Bytes.length buffer) with
-    | 0 -> Agent_core_sha256.(get context |> to_hex)
+    | 0 -> Agent_core_sha256.get context
     | count -> Agent_core_sha256.feed_bytes context ~off:0 ~len:count buffer |> loop
   in
   loop Agent_core_sha256.empty
 ;;
-
-let sha256_string value = Agent_core_sha256.(digest_string value |> to_hex)
 
 (* The hash of the binary that is running, read from its own path.
 
@@ -931,7 +925,7 @@ let sha256_string value = Agent_core_sha256.(digest_string value |> to_hex)
    the executable does not change under a running process. Hashing a 60 MB
    binary each frame put the TUI at 88% of a core, all of it in
    sha256_do_chunk. *)
-let self_observed_cache : (string * string option) option Atomic.t =
+let self_observed_cache : (string * Agent_core_sha256.t option) option Atomic.t =
   Atomic.make None
 ;;
 
@@ -1002,8 +996,6 @@ let validate_executable_provenance_binding
   =
   if Filename.is_relative path
   then Error "executable provenance path is not absolute"
-  else if not (valid_sha256 expected_sidecar_sha256)
-  then Error "executable provenance sidecar digest is invalid"
   else
     try
       let ic = open_in_bin path in
@@ -1018,7 +1010,7 @@ let validate_executable_provenance_binding
                  && st_dev = expected_sidecar_device
                  && st_ino = expected_sidecar_inode ->
             let raw = really_input_string ic (in_channel_length ic) in
-            if not (String.equal (sha256_string raw) expected_sidecar_sha256)
+            if not (Agent_core_sha256.equal (Agent_core_sha256.digest_string raw) expected_sidecar_sha256)
             then Error "executable provenance sidecar digest differs"
             else
               Result.bind
@@ -1065,7 +1057,7 @@ module String_map = Map.Make (String)
 
 type bound_executable_provenance =
   { path : string
-  ; sidecar_sha256 : string
+  ; sidecar_sha256 : Agent_core_sha256.t
   ; provenance : executable_provenance
   ; dashboard_asset_index : dashboard_asset_entry String_map.t
   }
@@ -1163,7 +1155,7 @@ let resolve_dashboard_asset_in_binding binding relative_path =
           (match String_map.find_opt relative_path binding.dashboard_asset_index with
            | None -> Dashboard_asset_not_manifested
            | Some file ->
-             let path = Filename.concat snapshot_root file.sha256 in
+             let path = Filename.concat snapshot_root (Agent_core_sha256.to_hex file.sha256) in
              (try
                 let info = Unix.lstat path in
                 if info.st_kind <> Unix.S_REG
@@ -1231,19 +1223,20 @@ let current () =
   ; binary_commit_source = commit_resolution.binary_commit_source
   ; source_fingerprint =
       Option.map
-        (fun binding -> binding.provenance.build_input_fingerprint)
+        (fun binding -> Agent_core_sha256.to_hex binding.provenance.build_input_fingerprint)
         provenance_binding
   ; provenance_source =
       (match provenance_binding with
        | Some _ -> "launcher_verified"
        | None -> "self_observed")
   ; executable_sha256 =
-      (match provenance_binding with
-       | Some binding -> Some binding.provenance.executable_sha256
-       | None -> self_observed_executable_sha256 resolved_executable_path)
+      Option.map Agent_core_sha256.to_hex
+        (match provenance_binding with
+         | Some binding -> Some binding.provenance.executable_sha256
+         | None -> self_observed_executable_sha256 resolved_executable_path)
   ; executable_provenance_path = Option.map (fun binding -> binding.path) provenance_binding
   ; executable_provenance_sha256 =
-      Option.map (fun binding -> binding.sidecar_sha256) provenance_binding
+      Option.map (fun binding -> Agent_core_sha256.to_hex binding.sidecar_sha256) provenance_binding
   ; binary_commit_unix_ts
   ; binary_commit_age_seconds = embedded_commit_age_seconds ~now
   ; repo_head_commit
@@ -1268,7 +1261,7 @@ module For_testing = struct
   let resolve_dashboard_asset provenance relative_path =
     resolve_dashboard_asset_in_binding
       { path = "<test>"
-      ; sidecar_sha256 = ""
+      ; sidecar_sha256 = Agent_core_sha256.digest_string ""
       ; provenance
       ; dashboard_asset_index = dashboard_asset_index provenance
       }

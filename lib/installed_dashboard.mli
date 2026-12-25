@@ -6,7 +6,8 @@ type error =
   | Receipt_identity_mismatch
   | Binary_commit_unavailable
   | Binary_commit_mismatch of { expected : string; actual : string }
-  | Digest_mismatch of { path : string; expected : string; actual : string }
+  | Digest_mismatch of
+      { path : string; expected : Agent_core_sha256.t; actual : Agent_core_sha256.t }
   | Size_mismatch of string
   | Exact_read_failed of string
   | Root_identity_changed
@@ -28,7 +29,7 @@ val identity_paths : binding -> string list
     reading of this release is only current while neither has changed. *)
 val build_stamp_mtime : binding -> float option
 val asset_path : binding -> string -> string option
-type loaded = { body : string; body_sha256 : string }
+type loaded = { body : string; body_sha256 : Agent_core_sha256.t }
 (** The bytes of one read, and the SHA-256 the receipt gives the asset. The
     read computed the digest of [body] and found it equal to [body_sha256]. *)
 

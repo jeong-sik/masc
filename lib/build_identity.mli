@@ -133,12 +133,12 @@ val dashboard_build_producer : string
 
 type executable_provenance = {
   binary_commit : string;
-  build_input_fingerprint : string;
+  build_input_fingerprint : Agent_core_sha256.t;
   source_root : string;
   source_root_device : int;
   source_root_inode : int;
   dashboard_assets : dashboard_assets_provenance option;
-  executable_sha256 : string;
+  executable_sha256 : Agent_core_sha256.t;
   executable_device : int;
   executable_inode : int;
 }
@@ -146,7 +146,7 @@ type executable_provenance = {
 and dashboard_asset_entry = {
   relative_path : string;
   size : int;
-  sha256 : string;
+  sha256 : Agent_core_sha256.t;
 }
 
 and dashboard_assets_provenance = {
@@ -154,30 +154,30 @@ and dashboard_assets_provenance = {
   snapshot_root : string;
   snapshot_device : int;
   snapshot_inode : int;
-  tree_sha256 : string;
+  tree_sha256 : Agent_core_sha256.t;
   build_source_commit : string;
   build_head_tree : string;
   build_index_tree : string;
-  build_input_sha256 : string;
+  build_input_sha256 : Agent_core_sha256.t;
   build_input_file_count : int;
   build_input_matches_head : bool;
-  build_lock_sha256 : string;
+  build_lock_sha256 : Agent_core_sha256.t;
   build_environment_path : string;
-  build_environment_path_identity_sha256 : string;
-  build_environment_path_executable_sha256 : string;
+  build_environment_path_identity_sha256 : Agent_core_sha256.t;
+  build_environment_path_executable_sha256 : Agent_core_sha256.t;
   build_environment_path_executable_count : int;
-  build_environment_profile_sha256 : string;
+  build_environment_profile_sha256 : Agent_core_sha256.t;
   build_node_executable : string;
-  build_node_executable_sha256 : string;
+  build_node_executable_sha256 : Agent_core_sha256.t;
   build_node_version : string;
   build_node_platform : string;
   build_node_arch : string;
   build_package_manager_kind : package_manager_kind;
   build_package_manager_executable : string;
-  build_package_manager_executable_sha256 : string;
+  build_package_manager_executable_sha256 : Agent_core_sha256.t;
   build_pnpm_version : string;
   build_vite_version : string;
-  build_installed_graph_metadata_sha256 : string;
+  build_installed_graph_metadata_sha256 : Agent_core_sha256.t;
   build_installed_graph_metadata_count : int;
   files : dashboard_asset_entry list;
 }
@@ -213,7 +213,7 @@ type dashboard_asset_resolution =
       launch_source_device : int;
       launch_source_inode : int;
       expected_size : int;
-      expected_sha256 : string;
+      expected_sha256 : Agent_core_sha256.t;
       snapshot_root : string;
       snapshot_device : int;
       snapshot_inode : int;
@@ -222,7 +222,7 @@ type dashboard_asset_resolution =
 
 val parse_executable_provenance :
   expected_binary_commit:string ->
-  expected_executable_sha256:string ->
+  expected_executable_sha256:Agent_core_sha256.t ->
   expected_executable_device:int ->
   expected_executable_inode:int ->
   string ->
@@ -233,7 +233,7 @@ val parse_executable_provenance :
     values. *)
 
 val bind_executable_provenance :
-  path:string -> sha256:string -> device:int -> inode:int -> (unit, string) result
+  path:string -> sha256:Agent_core_sha256.t -> device:int -> inode:int -> (unit, string) result
 (** Bind a content-addressed provenance sidecar to this process exactly once.
     The supplied digest, embedded commit, source-root device/inode, and running
     executable bytes are validated before the immutable value becomes visible
@@ -312,11 +312,11 @@ val parse_dune_project_version : string -> string option
 module For_testing : sig
   val validate_executable_provenance_binding :
     path:string ->
-    expected_sidecar_sha256:string ->
+    expected_sidecar_sha256:Agent_core_sha256.t ->
     expected_sidecar_device:int ->
     expected_sidecar_inode:int ->
     expected_binary_commit:string ->
-    expected_executable_sha256:string ->
+    expected_executable_sha256:Agent_core_sha256.t ->
     expected_executable_device:int ->
     expected_executable_inode:int ->
     (executable_provenance, string) result

@@ -63,7 +63,7 @@ val asset_error_http_status :
 (** What stands for the bytes of one read. Two reads of one file with equal
     versions gave the same bytes, within the limit {!File_snapshot} names. *)
 type asset_version =
-  | Manifest_sha256 of string
+  | Manifest_sha256 of Agent_core_sha256.t
   (** The SHA-256 a launch manifest or an install receipt gives the file.
       The read computed the digest of the bytes and found it equal. *)
   | File_snapshot of Fs_compat.owned_regular_file_snapshot
@@ -141,6 +141,6 @@ module For_testing : sig
     expected_source_inode:int ->
     string ->
     expected_size:int ->
-    expected_sha256:string ->
+    expected_sha256:Agent_core_sha256.t ->
     (string, asset_load_error) result
 end

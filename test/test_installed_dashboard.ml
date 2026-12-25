@@ -66,7 +66,8 @@ let test_exact_release () = with_fixture (fun _ root binary _ ->
   check (result string error) "exact bytes" (Ok "<p>exact release</p>") (load_body b "index.html");
   check (result string error) "the digest returned is the digest of the bytes read"
     (Ok (sha "<p>exact release</p>"))
-    (Result.map (fun (loaded : Installed.loaded) -> loaded.Installed.body_sha256)
+    (Result.map (fun (loaded : Installed.loaded) ->
+         Agent_core_sha256.to_hex loaded.Installed.body_sha256)
        (Installed.load b "index.html"));
   check string "assets root" (Filename.concat root "assets") (Installed.assets_root b);
   Unix.utimes (Filename.concat root "assets/dashboard/.build-stamp") 1577836800. 1577836800.;

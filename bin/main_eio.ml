@@ -1047,7 +1047,11 @@ let run_cmd_exit host port base_path accept_store_quarantine provenance_path pro
         ; long_flag build_provenance_device_flag; string_of_int device
         ; long_flag build_provenance_inode_flag; string_of_int inode ]
       ~bind_provenance:(fun () ->
-      Build_identity.bind_executable_provenance ~path ~sha256 ~device ~inode
+      (match Agent_core_sha256.of_hex sha256 with
+       | Error (_ : Agent_core_sha256.hex_error) ->
+         Error "executable provenance sidecar digest is invalid"
+       | Ok sha256 ->
+         Build_identity.bind_executable_provenance ~path ~sha256 ~device ~inode)
       |> Result.map_error (fun message ->
         (Printf.sprintf "invalid build provenance: %s" message, Cmd.Exit.some_error)))
   | _ ->

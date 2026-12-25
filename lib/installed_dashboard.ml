@@ -3,27 +3,28 @@ type error =
   | Receipt_identity_mismatch
   | Binary_commit_unavailable
   | Binary_commit_mismatch of { expected : string; actual : string }
-  | Digest_mismatch of { path : string; expected : string; actual : string }
+  | Digest_mismatch of
+      { path : string; expected : Agent_core_sha256.t; actual : Agent_core_sha256.t }
   | Size_mismatch of string
   | Exact_read_failed of string
   | Root_identity_changed
   | Not_manifested
 
-type entry = { path : string; sha256 : string; size : int; mtime : float }
-type runtime_entry = { path : string; sha256 : string; size : int; mode : int }
+type entry = { path : string; sha256 : Agent_core_sha256.t; size : int; mtime : float }
+type runtime_entry = { path : string; sha256 : Agent_core_sha256.t; size : int; mode : int }
 type receipt =
-  { source_commit : string; binary_sha256 : string; files : entry list
-  ; companions : (string * string) list; runtime_files : runtime_entry list }
+  { source_commit : string; binary_sha256 : Agent_core_sha256.t; files : entry list
+  ; companions : (string * Agent_core_sha256.t) list; runtime_files : runtime_entry list }
 type binding =
-  { root : string; device : int; inode : int; receipt_sha256 : string
+  { root : string; device : int; inode : int; receipt_sha256 : Agent_core_sha256.t
   ; receipt : receipt; binary_snapshot : Fs_compat.owned_regular_file_snapshot }
 type selection = Not_installed | Unavailable of error | Bound of binding
-type loaded = { body : string; body_sha256 : string }
+type loaded = { body : string; body_sha256 : Agent_core_sha256.t }
 
 open Result.Syntax
 let sha256 body =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    Agent_core_sha256.(digest_string body |> to_hex))
+    Agent_core_sha256.digest_string body)
 let hex length value =
   String.length value = length
   && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) value
@@ -38,10 +39,14 @@ let fields keys = function
   | _ -> Error Invalid_receipt
 let string key fields =
   match List.assoc_opt key fields with Some (`String s) -> Ok s | _ -> Error Invalid_receipt
+let digest_of_hex text =
+  Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> Invalid_receipt)
+    (Agent_core_sha256.of_hex text)
+let digest key fields = Result.bind (string key fields) digest_of_hex
 let parse_entry json =
   let* f = fields ["path"; "sha256"; "size"; "mtime"] json in
   let* path = string "path" f in
-  let* sha256 = string "sha256" f in
+  let* sha256 = digest "sha256" f in
   let* size = match List.assoc_opt "size" f with
     | Some (`Int n) when n >= 0 -> Ok n | _ -> Error Invalid_receipt in
   let* mtime = match List.assoc_opt "mtime" f with
@@ -52,7 +57,7 @@ let parse_entry json =
      representability; Ptime owns the supported civil-time range. *)
   let* () = match Ptime.of_float_s mtime with
     | Some _ -> Ok () | None -> Error Invalid_receipt in
-  if safe_path path && hex 64 sha256 then Ok {path; sha256; size; mtime}
+  if safe_path path then Ok {path; sha256; size; mtime}
   else Error Invalid_receipt
 let parse_companions = function
   | `Assoc items ->
@@ -62,25 +67,26 @@ let parse_companions = function
     else List.fold_left (fun result (name, value) ->
       let* acc = result in
       match value with
-      | `String digest when hex 64 digest
-          && List.mem name ["masc-tui";
+      | `String text
+        when List.mem name ["masc-tui";
                "masc-deployment-preflight-helper"; "masc-check-runtime-deployment-preflight";
                "masc-exec-ssh-bootstrap"; "masc-native-addon-launcher";
                "masc-browser-addon-worker"; "masc-addon-worker"; "masc-result-filter"] ->
+        let* digest = digest_of_hex text in
         Ok ((name, digest) :: acc)
       | _ -> Error Invalid_receipt) (Ok []) items
   | _ -> Error Invalid_receipt
 let parse_runtime_entry json =
   let* f = fields ["path"; "sha256"; "size"; "mode"] json in
   let* path = string "path" f in
-  let* sha256 = string "sha256" f in
+  let* sha256 = digest "sha256" f in
   let* size = match List.assoc_opt "size" f with
     | Some (`Int n) when n >= 0 -> Ok n | _ -> Error Invalid_receipt in
   let* mode = match List.assoc_opt "mode" f with
     | Some (`Int (0o644 | 0o755 as n)) -> Ok n | _ -> Error Invalid_receipt in
   let allowed = path = "runtime-provenance.json"
     || List.exists (fun prefix -> String.starts_with ~prefix path) ["lib/"; "python/"; "licenses/"] in
-  if safe_path path && allowed && hex 64 sha256
+  if safe_path path && allowed
      && (path <> "python/bin/python3" || mode = 0o755) then Ok {path; sha256; size; mode}
   else Error Invalid_receipt
 let parse_runtime binary_asset = function
@@ -89,10 +95,10 @@ let parse_runtime binary_asset = function
   | json ->
     let* f = fields ["asset"; "sha256"; "files"] json in
     let* asset = string "asset" f in
-    let* digest = string "sha256" f in
+    let* (_ : Agent_core_sha256.t) = digest "sha256" f in
     (* binary_asset has already passed the closed platform allowlist. *)
     let expected = "masc-runtime-" ^ String.sub binary_asset 5 (String.length binary_asset - 5) ^ ".tar.gz" in
-    let* () = if asset = expected && hex 64 digest then Ok () else Error Invalid_receipt in
+    let* () = if asset = expected then Ok () else Error Invalid_receipt in
     let* files = match List.assoc_opt "files" f with
       | Some (`List files) -> List.fold_left (fun result json ->
           let* acc = result in
@@ -109,7 +115,7 @@ let parse body =
   let* f = fields ["schema"; "source_commit"; "binary_asset"; "binary_sha256"; "files"; "companions"; "runtime"] json in
   let* schema = string "schema" f in
   let* source_commit = string "source_commit" f in
-  let* binary_sha256 = string "binary_sha256" f in
+  let* binary_sha256 = digest "binary_sha256" f in
   let* binary_asset = string "binary_asset" f in
   let* () = if List.mem binary_asset ["masc-macos-arm64"; "masc-linux-x64"; "masc-linux-arm64"]
     then Ok () else Error Invalid_receipt in
@@ -126,7 +132,6 @@ let parse body =
         else Ok (entry :: acc)) (Ok []) files
     | _ -> Error Invalid_receipt in
   if schema = "masc.installed-release.v2" && hex 40 source_commit
-     && hex 64 binary_sha256
      && List.for_all (fun name -> List.exists (fun (e : entry) -> e.path = name) files)
           ["index.html"; ".build-stamp"]
   then Ok {source_commit; binary_sha256; files; companions; runtime_files}
@@ -155,7 +160,8 @@ let root_matches b =
   with Unix.Unix_error _ -> false
 let check_digest path expected body =
   let actual = sha256 body in
-  if actual = expected then Ok () else Error (Digest_mismatch {path; expected; actual})
+  if Agent_core_sha256.equal actual expected then Ok ()
+  else Error (Digest_mismatch {path; expected; actual})
 let binary_unchanged b =
   let path = Filename.concat b.root "masc" in
   try
@@ -217,7 +223,8 @@ let inspect ~executable_path ~binary_commit =
         else Error Root_identity_changed in
       let* contents = read root (Filename.concat root "release.json") in
       let receipt_sha256 = sha256 contents.content in
-      let* () = if receipt_sha256 = Filename.basename root then Ok ()
+      let* () = if String.equal (Agent_core_sha256.to_hex receipt_sha256) (Filename.basename root)
+        then Ok ()
         else Error Receipt_identity_mismatch in
       let* receipt = parse contents.content in
       let* actual = match binary_commit with Some c -> Ok c | None -> Error Binary_commit_unavailable in
@@ -258,7 +265,8 @@ let error_json error =
     | Binary_commit_mismatch {expected; actual} -> "binary_commit_mismatch",
         ["expected", `String expected; "actual", `String actual]
     | Digest_mismatch {path; expected; actual} -> "digest_mismatch",
-        ["path", `String path; "expected", `String expected; "actual", `String actual]
+        ["path", `String path; "expected", `String (Agent_core_sha256.to_hex expected);
+         "actual", `String (Agent_core_sha256.to_hex actual)]
     | Size_mismatch path -> "size_mismatch", ["path", `String path]
     | Exact_read_failed path -> "exact_read_failed", ["path", `String path]
     | Root_identity_changed -> "root_identity_changed", []
@@ -269,9 +277,9 @@ let evidence = function
   | Unavailable e -> `Assoc ["kind", `String "installed_release";
       "status", `String "unavailable"; "error", error_json e]
   | Bound b -> `Assoc ["kind", `String "installed_release";
-      "status", `String "verified"; "receipt_sha256", `String b.receipt_sha256;
+      "status", `String "verified"; "receipt_sha256", `String (Agent_core_sha256.to_hex b.receipt_sha256);
       "release_root", `String b.root; "source_commit", `String b.receipt.source_commit;
-      "binary_sha256", `String b.receipt.binary_sha256;
+      "binary_sha256", `String (Agent_core_sha256.to_hex b.receipt.binary_sha256);
       "file_count", `Int (List.length b.receipt.files);
       "build_stamp_mtime", (match build_stamp_mtime b with
         | Some mtime -> `Float mtime | None -> `Null)]

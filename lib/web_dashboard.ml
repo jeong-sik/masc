@@ -97,12 +97,12 @@ type asset_load_error =
   | Asset_exact_read_failed of string
 
 type asset_version =
-  | Manifest_sha256 of string
+  | Manifest_sha256 of Agent_core_sha256.t
   | File_snapshot of Fs_compat.owned_regular_file_snapshot
 
 let equal_asset_version left right =
   match left, right with
-  | Manifest_sha256 left, Manifest_sha256 right -> String.equal left right
+  | Manifest_sha256 left, Manifest_sha256 right -> Agent_core_sha256.equal left right
   | File_snapshot left, File_snapshot right ->
     Fs_compat.equal_owned_regular_file_snapshot left right
   | Manifest_sha256 _, File_snapshot _ | File_snapshot _, Manifest_sha256 _ -> false
@@ -187,14 +187,14 @@ let load_and_verify_dashboard_blob
   | Ok (Some contents) ->
     after_exact_read ();
     let body = contents.content in
-    let actual_sha256 = Agent_core_sha256.(digest_string body |> to_hex) in
+    let actual_sha256 = Agent_core_sha256.digest_string body in
     if not (source_matches ())
     then Error (Asset_exact_read_failed "dashboard launch source root identity changed")
     else if not (root_matches ())
     then Error (Asset_exact_read_failed "dashboard snapshot root identity changed")
     else if String.length body <> expected_size
     then Error (Asset_exact_read_failed "dashboard asset size differs from launch manifest")
-    else if not (String.equal actual_sha256 expected_sha256)
+    else if not (Agent_core_sha256.equal actual_sha256 expected_sha256)
     then Error (Asset_exact_read_failed "dashboard asset digest differs from launch manifest")
     else Ok body
 ;;
@@ -653,7 +653,7 @@ let surface_status_json_for_selection
             | Error _ -> None) )
      ; ( "asset_tree_sha256"
        , (match manifest_identity with
-          | Some manifest -> `String manifest.tree_sha256
+          | Some manifest -> `String (Agent_core_sha256.to_hex manifest.tree_sha256)
           | _ -> `Null) )
      ; ( "asset_file_count"
        , (match manifest_identity with
@@ -661,7 +661,7 @@ let surface_status_json_for_selection
           | _ -> `Null) )
      ; ( "build_input_sha256"
        , (match manifest_identity with
-          | Some manifest -> `String manifest.build_input_sha256
+          | Some manifest -> `String (Agent_core_sha256.to_hex manifest.build_input_sha256)
           | _ -> `Null) )
      ; ( "build_source_commit"
        , (match manifest_identity with
@@ -685,19 +685,19 @@ let surface_status_json_for_selection
           | _ -> `Null) )
      ; ( "build_lock_sha256"
        , (match manifest_identity with
-          | Some manifest -> `String manifest.build_lock_sha256
+          | Some manifest -> `String (Agent_core_sha256.to_hex manifest.build_lock_sha256)
           | _ -> `Null) )
      ; ( "build_environment_profile_sha256"
        , (match manifest_identity with
-          | Some manifest -> `String manifest.build_environment_profile_sha256
+          | Some manifest -> `String (Agent_core_sha256.to_hex manifest.build_environment_profile_sha256)
           | _ -> `Null) )
      ; ( "build_environment_path_identity_sha256"
        , (match manifest_identity with
-          | Some manifest -> `String manifest.build_environment_path_identity_sha256
+          | Some manifest -> `String (Agent_core_sha256.to_hex manifest.build_environment_path_identity_sha256)
           | _ -> `Null) )
      ; ( "build_environment_path_executable_sha256"
        , (match manifest_identity with
-          | Some manifest -> `String manifest.build_environment_path_executable_sha256
+          | Some manifest -> `String (Agent_core_sha256.to_hex manifest.build_environment_path_executable_sha256)
           | _ -> `Null) )
      ; ( "build_environment_path_executable_count"
        , (match manifest_identity with
@@ -720,7 +720,8 @@ let surface_status_json_for_selection
                        manifest.build_package_manager_kind) )
               ; "pnpm", `String manifest.build_pnpm_version
               ; "vite", `String manifest.build_vite_version
-              ; "installed_graph_metadata_sha256", `String manifest.build_installed_graph_metadata_sha256
+              ; ( "installed_graph_metadata_sha256"
+                , `String (Agent_core_sha256.to_hex manifest.build_installed_graph_metadata_sha256) )
               ; "installed_graph_metadata_count", `Int manifest.build_installed_graph_metadata_count
               ; "mode", `String Build_identity.dashboard_build_mode
               ]

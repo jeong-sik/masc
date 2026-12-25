@@ -39,8 +39,6 @@ let pure_planning_leaf_fields : StringSet.t =
   StringSet.of_list
     [
       "__typename";
-      "generatedAt";
-      "rollup";
       "taskBacklog";
       "reason";
       "field";

@@ -460,10 +460,22 @@ let turn_of (row : Keeper_chat_store.chat_message) =
   Option.map Ids.Turn_ref.to_string row.turn_ref
 ;;
 
+(* A request can answer in more than one run. What the Keeper said before a run
+   stopped for an approval has the key of that run, and it answers the line the
+   request came from. *)
+let answered_delivery (key : Keeper_chat_delivery_identity.delivery_key) =
+  match key with
+  | Operation_checkpoint { operation_id; checkpoint = _ }
+  | Operation_native { operation_id; continuation_id = _ } ->
+    Keeper_chat_delivery_identity.Operation operation_id
+  | Operation _ | Workspace_message _ | Connector_message _ | Approval_lifecycle _
+  | Autonomous_turn _ | Operator_reply _ -> key
+;;
+
 let delivery_of (row : Keeper_chat_store.chat_message) =
   Option.map
     (fun (provenance : Keeper_chat_delivery_identity.delivery_provenance) ->
-      provenance.delivery_key)
+      answered_delivery provenance.delivery_key)
     row.delivery_provenance
 ;;
 

@@ -112,7 +112,7 @@ let settle t (details : Keeper_chat_events.reply_details) =
   let selected =
     match projection with
     | Keeper_chat_blocks.Connector_status _ | Connector_no_visible_reply -> No_selection
-    | Connector_text text ->
+    | Connector_text text | Connector_waiting_text text ->
       match preview_response t, details.terminal_stream_scope with
       | Some (Observed_response owner as response), Some scope
         when Int.equal owner.response_scope scope -> Selected response
@@ -131,7 +131,7 @@ let delivery t =
     let answer_turn =
       match projection with
       | Keeper_chat_blocks.Connector_text _ -> Some turn
-      | Connector_status _ | Connector_no_visible_reply -> None
+      | Connector_waiting_text _ | Connector_status _ | Connector_no_visible_reply -> None
     in
     let selected_response, prefix_response = match selected with
       | Selected response -> Some response, Some response

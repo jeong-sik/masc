@@ -75,6 +75,7 @@ Print Assumptions confirmation_requires_pending.
 Print Assumptions preserve_partial.
 Print Assumptions answer_text_exact.
 Print Assumptions checkpoint_exact.
+Print Assumptions waiting_text_exact.
 Print Assumptions approval_exact.
 Print Assumptions silent_without_media_exact.
 Print Assumptions retry_keeps_decision.

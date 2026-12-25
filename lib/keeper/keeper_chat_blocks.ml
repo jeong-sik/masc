@@ -113,11 +113,12 @@ let status_kind_connector_text = function
   | Continuation_checkpoint ->
     "작업이 체크포인트에 저장되었습니다. 다음 주기에 이어서 처리합니다."
   | Awaiting_gate_approval ->
-    "승인 대기: 외부 작업을 실행하기 전에 확인이 필요합니다."
+    "승인을 기다리고 있어요."
 ;;
 
 type connector_projection =
   | Connector_text of string
+  | Connector_waiting_text of string
   | Connector_status of status_block
   | Connector_no_visible_reply
 
@@ -131,6 +132,7 @@ let connector_delivery ~turn_outcome ~reply =
   let projection =
     match body with
     | Connector_laws.Answer_text value -> Connector_text value
+    | Waiting_text value -> Connector_waiting_text value
     | Show_checkpoint -> Connector_status { kind = Continuation_checkpoint }
     | Show_approval -> Connector_status { kind = Awaiting_gate_approval }
     | No_body -> Connector_no_visible_reply

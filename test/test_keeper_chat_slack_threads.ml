@@ -864,47 +864,35 @@ let test_local_media_delivery () =
            0 (List.length (control tail)))
          [ []; [reply_details ~turn_outcome:Outcome.Input_restart ""]
          ; [reply_details ~turn_outcome:Outcome.Terminal_effect_settled ""; effect_completed] ];
-       List.iter (fun receipt ->
+       List.iter (fun (turn_outcome, receipt) ->
          let uploads = ref 0 in
          let blocks = control ~upload_files:(accept_files (fun _ -> incr uploads))
-             (reply_details ~turn_outcome:Outcome.Continuation_checkpoint "" :: receipt) in
-         check int "a checkpoint uploads its image once" 1 !uploads;
+             (reply_details ~turn_outcome "" :: receipt) in
+         check int "a paused run uploads its image once" 1 !uploads;
          check int "the link and the status" 2 (List.length blocks);
          check int "the link once" 1
            (List.length (List.filter (fun block ->
-              contains (json_string block) "https://example.com") blocks));
-         let blocks = control
-             (reply_details ~turn_outcome:Outcome.Awaiting_gate_approval "" :: receipt) in
-         check int "a recorded approval releases no media" 1 (List.length blocks);
-         let wire = json_string (List.hd blocks) in
-         check bool "the status explains that approval cannot send these files" true
-           (contains wire "작업을 승인해도 파일은 자동으로 전송되지 않습니다.");
-         List.iter (fun private_value -> check bool "no file references on the approval" false
-             (contains wire private_value)) [meta.id; "chart.png"; "https://example.com"])
-         [ []; [effect_completed] ];
+              contains (json_string block) "https://example.com") blocks)))
+         [ Outcome.Continuation_checkpoint, []
+         ; Outcome.Continuation_checkpoint, [effect_completed]
+         ; Outcome.Awaiting_gate_approval, []
+         ; Outcome.Awaiting_gate_approval, [effect_completed] ];
        let restart = E.Agent_core_runtime_attempt_started { runtime_id = None; attempt_index = Some 1 } in
        let status = control [restart; reply_details ~turn_outcome:Outcome.Awaiting_gate_approval ""] in
        check int "one status after a new attempt" 1 (List.length status);
-       check bool "an earlier attempt's files are not missing from this one" false
-         (contains (json_string (List.hd status)) "첨부 파일");
        (match Attachment_store.delete_unreferenced store ~sha256:meta.sha256 with
         | Ok true -> ()
         | Ok false -> fail "missing chart fixture"
         | Error detail -> fail detail);
-       let check_wait id expected =
-         let waiting = reply_details ~turn_outcome:Outcome.Awaiting_gate_approval "" in
-         let blocks, outcomes =
-           run_with ~upload_files:no_upload [started; made id; waiting; run_finished]
-         in
-         check bool "approval sends only its status" true
-           (outcomes = [Ok ()] && List.length blocks = 1);
-         let wire = json_string (List.hd blocks) in
-         check bool "explain missing files but keep intentional exclusions silent"
-           expected (contains wire "작업을 승인해도 파일은 자동으로 전송되지 않습니다.");
-         check bool "no file identity on the status" false (contains wire id)
+       let blocks, outcomes =
+         run_with ~upload_files:no_upload
+           [ started; made tool_capture_meta.id
+           ; reply_details ~turn_outcome:Outcome.Awaiting_gate_approval ""; run_finished ]
        in
-       check_wait meta.id true;
-       check_wait tool_capture_meta.id false;
+       check bool "a private capture leaves only the approval status" true
+         (outcomes = [Ok ()] && List.length blocks = 1);
+       check bool "no file identity on the status" false
+         (contains (json_string (List.hd blocks)) tool_capture_meta.id);
        let cancel_after_refusal ?upload_files file ~required expected =
          let reports = ref [] in
          interrupt_reply (fun ~notify ~on_visible_reply ->

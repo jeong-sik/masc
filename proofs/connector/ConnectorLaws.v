@@ -1054,19 +1054,23 @@ Theorem confirmation_requires_pending {A} (answer : A) prior :
     Completed answer.
 Proof. split; [reflexivity|intros; reflexivity]. Qed.
 
-(** A checkpoint closes the run that produced the files. Its continuation
-    will not announce them again. A restart discards the run's payload,
-    and a replayed approval status cannot release files. *)
+(** A checkpoint and an approval wait close the run that produced the files.
+    The run that continues will not announce them again, so they leave with
+    this one. A restart discards the run's payload. *)
 Inductive turn_outcome :=
   | Visible_reply | Continuation_checkpoint | Input_restart
   | Terminal_effect_settled | Awaiting_gate_approval | No_visible_reply.
 Inductive media_disposition := Include_media | Omit_media.
 
-(** [text] has already passed the producer's nonblank check. Only a
-    visible answer may retain it. An empty answer may still carry a file. *)
+(** [text] has already passed the producer's nonblank check. A visible answer
+    keeps it as the answer. A turn that stops for an approval keeps it as what
+    the Keeper said while it waits, which is not the answer yet. An empty
+    answer may still carry a file. *)
 Inductive reply_body (A : Type) :=
-  | Answer_text (value : A) | Show_checkpoint | Show_approval | No_body.
+  | Answer_text (value : A) | Waiting_text (value : A)
+  | Show_checkpoint | Show_approval | No_body.
 Arguments Answer_text {A} _.
+Arguments Waiting_text {A} _.
 Arguments Show_checkpoint {A}.
 Arguments Show_approval {A}.
 Arguments No_body {A}.
@@ -1079,7 +1083,9 @@ Definition reply_plan {A : Type} (outcome : turn_outcome) (text : option A)
        Include_media)
   | No_visible_reply => (No_body, Include_media)
   | Continuation_checkpoint => (Show_checkpoint, Include_media)
-  | Awaiting_gate_approval => (Show_approval, Omit_media)
+  | Awaiting_gate_approval =>
+      (match text with Some value => Waiting_text value | None => Show_approval end,
+       Include_media)
   | Input_restart | Terminal_effect_settled => (No_body, Omit_media)
   end.
 
@@ -1101,8 +1107,15 @@ Theorem checkpoint_exact : forall A outcome (text : option A),
   fst (reply_plan outcome text) = Show_checkpoint <-> outcome = Continuation_checkpoint.
 Proof. intros A [] []; simpl; intuition discriminate. Qed.
 
+(** What the Keeper said before it stopped is never replaced by a status. *)
+Theorem waiting_text_exact : forall A outcome (text : option A) value,
+  fst (reply_plan outcome text) = Waiting_text value <->
+  outcome = Awaiting_gate_approval /\ text = Some value.
+Proof. intros A [] [] value; simpl; intuition congruence. Qed.
+
 Theorem approval_exact : forall A outcome (text : option A),
-  fst (reply_plan outcome text) = Show_approval <-> outcome = Awaiting_gate_approval.
+  fst (reply_plan outcome text) = Show_approval <->
+  outcome = Awaiting_gate_approval /\ text = None.
 Proof. intros A [] []; simpl; intuition discriminate. Qed.
 
 Theorem silent_without_media_exact : forall A outcome (text : option A),
@@ -1125,7 +1138,7 @@ Proof. intros A [[body media]|]; reflexivity. Qed.
 Theorem media_only_at_settlement : forall A outcome (text : option A),
   snd (reply_plan outcome text) = Include_media <->
   outcome = Visible_reply \/ outcome = No_visible_reply \/
-  outcome = Continuation_checkpoint.
+  outcome = Continuation_checkpoint \/ outcome = Awaiting_gate_approval.
 Proof. intros A [] []; simpl; intuition discriminate. Qed.
 
 (** Accumulate only the parts required for a particular receipt. A failed

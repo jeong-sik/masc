@@ -1004,6 +1004,18 @@ function operationReceiptId(
 }
 
 /**
+ * The turn whose words the row holds, when the Keeper said them before its
+ * request stopped for an approval. The request goes on, so this is no receipt
+ * of the request: its answer gets a row of its own.
+ */
+export function waitingWordsTurn(entry: ChatTranscriptEntry): string | undefined {
+  const provenance = entry.deliveryProvenance
+  return provenance?.delivery_key.kind === 'operation_native' && provenance.transcript_slot.kind === 'terminal_result'
+    ? entry.turnRef
+    : undefined
+}
+
+/**
  * Returns true when the transcript already contains a persisted server receipt
  * (`terminal_result` or `settled_failure`) for `operationId`.
  */
@@ -1024,7 +1036,8 @@ export function findRecordedOperationReply(
   let match: ChatTranscriptEntry | null = null
   for (const entry of entries) {
     if (entry.role !== 'assistant' || entry.turnRef !== turnRef
-      || operationReceiptId(entry, 'terminal_result') !== operationId) continue
+      || (operationReceiptId(entry, 'terminal_result') !== operationId
+        && waitingWordsTurn(entry) !== turnRef)) continue
     if (match !== null) return null
     match = entry
   }
@@ -1073,8 +1086,11 @@ export function mergeLatestHistoryPage(
   const loadedIds = new Set(incoming.map((row) => row.id))
   const accepted = new Set<string>()
   const settled = new Set<string>()
+  const waitingTurns = new Set<string>()
   for (const entry of stored) {
     loadedIds.add(entry.id)
+    const waitingTurn = waitingWordsTurn(entry)
+    if (waitingTurn !== undefined) waitingTurns.add(waitingTurn)
     const provenance = entry.deliveryProvenance
     if (provenance?.delivery_key.kind !== 'operation') continue
     const operationId = provenance.delivery_key.operation_id
@@ -1084,28 +1100,38 @@ export function mergeLatestHistoryPage(
       case 'settled_failure': settled.add(operationId); break
     }
   }
+  const wordsAreStored = (entry: ChatTranscriptEntry) =>
+    entry.operationId !== undefined && entry.deliveryProvenance === undefined && entry.role === 'assistant'
+    && entry.turnRef !== undefined && waitingTurns.has(entry.turnRef)
   const keep = (entry: ChatTranscriptEntry) => {
     if (loadedIds.has(entry.id)) return false
     if (entry.operationId === undefined || entry.deliveryProvenance !== undefined) return true
     if (entry.role === 'user') return !accepted.has(entry.operationId)
     if (isRetiredObserverReply(entry)) return false
+    if (wordsAreStored(entry) && entry.deliveryState === 'Delivered') return false
     return !settled.has(entry.operationId)
       && (entry.replyOperationId === undefined || !settled.has(entry.replyOperationId))
   }
+  // The run that goes on after the approval writes in the same bubble. Until
+  // the operation ends the bubble stays, without what the stored row has: the
+  // words and the images the model made. The images of a tool are on its card.
+  const withoutStoredWords = (entry: ChatTranscriptEntry): ChatTranscriptEntry =>
+    wordsAreStored(entry) ? { ...entry, content: '', retainedImages: undefined } : entry
   const firstOverlapIdx = prev.findIndex((m) => loadedIds.has(m.id))
 
   if (firstOverlapIdx >= 0) {
-    const earlier = prev.slice(0, firstOverlapIdx).filter(keep)
+    const earlier = prev.slice(0, firstOverlapIdx).filter(keep).map(withoutStoredWords)
     const trailing = prev
       .slice(firstOverlapIdx)
       .filter((m) => keep(m) && isUnconfirmedEntry(m))
+      .map(withoutStoredWords)
     return dedupeHistoryToolRows([...earlier, ...stored, ...trailing])
   }
 
   // No ID overlap (e.g. initial load or >1 page burst): keep persisted rows ahead
   // of the new head page and keep in-flight/failed optimistic entries trailing.
   const earlier = prev.filter((m) => keep(m) && !isUnconfirmedEntry(m))
-  const trailing = prev.filter((m) => keep(m) && isUnconfirmedEntry(m))
+  const trailing = prev.filter((m) => keep(m) && isUnconfirmedEntry(m)).map(withoutStoredWords)
   return dedupeHistoryToolRows([...earlier, ...stored, ...trailing])
 }
 

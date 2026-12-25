@@ -40,6 +40,7 @@ val failure_notice : Keeper_chat_notice.t -> string
     the run failed whichever channel asked. *)
 
 val visible_text : Keeper_chat_events.reply_details -> string option
-(** The text a plain-text channel sends for a reply: the reply of a
-    [Visible_reply] turn when it is not blank. Every other outcome has no text
-    to send, because the turn spoke somewhere else or said nothing. *)
+(** The text a plain-text channel sends for a reply: the words of the answer,
+    or the words of a turn that stops for an approval, when they are not blank.
+    Every other outcome has no text to send, because the turn spoke somewhere
+    else or said nothing. *)

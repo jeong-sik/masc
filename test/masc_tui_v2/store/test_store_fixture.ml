@@ -9,6 +9,13 @@ let operation_provenance id transcript_slot =
   | Ok id -> Some { delivery_key = Operation id; transcript_slot }
   | Error error -> Alcotest.fail error
 
+let run_provenance id transcript_slot =
+  let open Keeper_chat_delivery_identity in
+  match Request_id.of_string id, Request_id.of_string "run-1" with
+  | Ok operation_id, Ok continuation_id ->
+    Some { delivery_key = Operation_native { operation_id; continuation_id }; transcript_slot }
+  | Error error, _ | _, Error error -> Alcotest.fail error
+
 let t0 = Clock.Mono.of_ns 1_000_000_000L
 
 let t1 = Clock.Mono.of_ns 2_000_000_000L

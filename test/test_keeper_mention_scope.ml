@@ -106,6 +106,29 @@ let test_answered_mention_is_cleared () =
     (contents (pending_mentions messages))
 ;;
 
+(* A person's request can stop for an approval after the Keeper told them
+   something. The row of those words has the key of the run, not of the request,
+   and it answers the request's line. *)
+let test_words_before_an_approval_answer_the_mention () =
+  let module Delivery = Keeper_chat_delivery_identity in
+  let request id = Delivery.Request_id.of_string id |> Result.get_ok in
+  let operation_id = request "op-mention" in
+  let of_run operation_id =
+    Delivery.Operation_native { operation_id; continuation_id = request "run-1" } in
+  let keyed delivery_key transcript_slot row =
+    { row with Store.delivery_provenance = Some { Delivery.delivery_key; transcript_slot } } in
+  let asked =
+    keyed (Delivery.Operation operation_id) Delivery.Accepted_user
+      (msg ~role:Store.Role.User ~id:"asked" ~ts:10.0 "@alice draw it") in
+  let said key =
+    keyed key Delivery.Terminal_result
+      (msg ~role:Store.Role.Assistant ~id:"said" ~ts:11.0 "it waits for approval") in
+  check (list string) "the words answer the line" []
+    (contents (pending_mentions [ asked; said (of_run operation_id) ]));
+  check (list string) "words of another request do not" [ "@alice draw it" ]
+    (contents (pending_mentions [ asked; said (of_run (request "op-other")) ]))
+;;
+
 let test_rementioned_after_reply_is_pending () =
   let turn_ref = turn_ref 2 in
   let messages =
@@ -1167,6 +1190,8 @@ let () =
     ; ( "pending_mention_lane"
       , [ test_case "unanswered_pending" `Quick test_unanswered_mention_is_pending
         ; test_case "answered_cleared" `Quick test_answered_mention_is_cleared
+        ; test_case "words_before_an_approval_answer" `Quick
+            test_words_before_an_approval_answer_the_mention
         ; test_case "rementioned_pending" `Quick test_rementioned_after_reply_is_pending
         ; test_case "assistant_self_ignored" `Quick test_assistant_self_mention_ignored
         ; test_case "empty_carrier_row_not_an_answer" `Quick

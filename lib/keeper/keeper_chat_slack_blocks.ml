@@ -50,9 +50,9 @@ let mermaid_block_json ~source =
     ; ("text", `Assoc [ ("type", `String "mrkdwn"); ("text", `String body) ])
     ]
 
-let status_block_json ~has_files ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_block) =
+let status_block_json ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_block) =
   let body =
-    Reply_media.status_text ~has_files kind
+    Keeper_chat_blocks.status_kind_connector_text kind
     |> Keeper_chat_slack_text.redact
     |> Keeper_chat_slack_text.escape_mrkdwn_text
     |> Keeper_chat_slack_text.truncate_block_text

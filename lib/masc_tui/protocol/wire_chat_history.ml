@@ -688,6 +688,17 @@ let terminal_operation row =
       Some id
   | None | Some _ -> None
 
+let waiting_words_operation (row : chat_message) =
+  let open Keeper_chat_delivery_identity in
+  match row.provenance with
+  | Some { delivery_key = Operation_native { operation_id; continuation_id = _ }; transcript_slot } ->
+      if row.role = Role_assistant && transcript_slot_equal transcript_slot Terminal_result
+      then Some (Request_id.to_string operation_id)
+      else None
+  | Some { delivery_key = (Operation _ | Operation_checkpoint _
+                         | Workspace_message _ | Connector_message _ | Approval_lifecycle _
+                         | Autonomous_turn _ | Operator_reply _); _ } | None -> None
+
 let tool_operation (row : chat_message) =
   let open Keeper_chat_delivery_identity in
   match row.provenance with

@@ -3,7 +3,7 @@ rfc: "a-connector-reply-is-the-turns-answer"
 title: "커넥터 답장에는 그 턴의 답만 남는다"
 status: Draft
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-25
 author: claude
 related: ["a-turn-closes-at-a-typed-end", "a-keeper-takes-every-waiting-message-in-one-turn"]
 ---
@@ -67,7 +67,9 @@ Keeper 는 「답은 `keeper_surface_post` 로 보내고, 글은 운영자에게
 1. 채널에 남는 답은 그 턴의 `Reply_details` 가 정한다. 판정은 `Keeper_chat_blocks.connector_projection` 을 그대로 쓴다. direct reply 경로(`Keeper_tool_surface_ops.direct_reply_projection`)도 같은 함수를 쓴다.
    - `Visible_reply` 이고 글이 있으면 그 `reply` 가 남는다.
    - `No_visible_reply`·`Terminal_effect_settled` 이면 답이 남지 않는다.
-   - `Continuation_checkpoint`·`Awaiting_gate_approval` 은 상태 글이 남는다. Discord 는 지금까지 checkpoint 에서 쌓인 글을 보냈는데, 이제 상태 글을 보낸다.
+   - `Continuation_checkpoint` 는 상태 글이 남는다. Discord 는 지금까지 checkpoint 에서 쌓인 글을 보냈는데, 이제 상태 글을 보낸다.
+   - `Awaiting_gate_approval` 은 승인을 기다리며 멈춘 run 이다. Keeper 가 쓴 `reply` 가 있으면 그 글이 남고, 없으면 상태 글이 남는다. 그 글은 답이 아니다. 답은 승인 뒤에 이어지는 run 이 쓴다. 그래서 평가 버튼을 붙이지 않고, 손님 답 검토가 필요한 채널에는 보내지 않는다(12-25).
+     그 run 이 만든 파일도 같이 나간다. 이어지는 run 은 앞 run 의 파일을 다시 알리지 않으므로, 지금 보내지 않으면 채널에 가지 않는다. 승인 대기로 멈춘 run 은 지금까지 `Continuation_checkpoint` 로 끝나 파일을 보내 왔고, 그 동작을 그대로 둔다.
    - `Reply_details` 없이 run 이 끝나면 서버가 직접 쓴 글(`Server_text`)만 남는다. 이런 글은 재조정이 필요한 끝의 안내뿐이다(`server_routes_http_keeper_stream.ml` 의 `Stream_reconciliation_required`). 그 밖에(취소) 답이 남지 않는다.
 2. 진행 중 미리보기는 지금 열린 provider 응답의 글이다.
    - 새 provider 응답의 글이 오면 미리보기를 그 글로 바꾼다.
@@ -132,7 +134,7 @@ val final : t -> Keeper_chat_blocks.connector_projection option
 `Gate_keeper_backend.contextualize_message` 가 커넥터 턴의 블록에 `[Reply delivery]` 단락을 붙인다.
 문장은 `config/prompts/keeper.md` 에 둔다. 금지문 없이 사실만 쓴다.
 
-> Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When keeper_surface_post succeeds, that post ends the turn and no reply text follows. A turn that pauses to wait for a later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.
+> Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When keeper_surface_post succeeds, that post ends the turn and no reply text follows. A turn that stops for an approval sends the text of its final response, and the turn that resumes with the decision sends its own. A turn that pauses to wait for another later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.
 
 마지막 문장은 직접 답 경로의 `direct_reply_terminal_error` 다. 글도 미디어도 없으면 서버가 실패로 기록하고 채널에는 오류 글이 간다.
 

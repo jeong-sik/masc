@@ -262,9 +262,7 @@ let test_canonical_payload_carries_delivery_target () =
   | Ok _ -> fail "unknown delivery target kind must reject the payload"
 
 let test_external_effect_status_survives_server_projection () =
-  (* No stop reason maps here any more -- a Gate deferral parks the call and
-     the turn keeps running.  The outcome is still written by lanes recorded
-     before that change, so the server projection has to carry it. *)
+  (* A run that stops for an approval without a word still ends its turn. *)
   let turn_outcome = TO.Awaiting_gate_approval in
   let turn_ref = Ids.Turn_ref.make ~trace_id:"gate-ack" ~absolute_turn:2 in
   let body =
@@ -323,6 +321,14 @@ let test_external_effect_status_becomes_persisted_chat_block () =
     ()
   | Some _ -> fail "typed Gate wait persisted the wrong block shape"
   | None -> fail "typed Gate wait did not persist a status block"
+
+let test_words_before_an_approval_replace_the_status_block () =
+  let blocks = Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks
+      ~reply:"caption" ~turn_outcome:TO.Awaiting_gate_approval in
+  let media = Masc.Keeper_chat_blocks.Image { src = "/media/generated.png"; cap = None; mime_type = None } in
+  check bool "words alone need no blocks" true (blocks None = None);
+  check bool "words and media are one body" true
+    (blocks (Some [media]) = Some (Masc.Keeper_chat_blocks.parse_text_to_blocks "caption" @ [media]))
 
 let test_continuation_status_becomes_persisted_chat_block () =
   match
@@ -1121,15 +1127,21 @@ let test_continuation_status_uses_assistant_delivery_path () =
 let body fields = `Assoc fields
 
 let test_connector_projection_keeps_external_wait_typed () =
-  match
-    Masc.Keeper_chat_blocks.connector_projection
-      ~turn_outcome:TO.Awaiting_gate_approval
-      ~reply:(Some "assistant preface that must not survive")
-  with
-  | Connector_status { kind = Awaiting_gate_approval } -> ()
-  | Connector_status { kind = Continuation_checkpoint }
-  | Connector_text _ | Connector_no_visible_reply ->
-    fail "external-effect wait must remain a typed connector status"
+  let project reply =
+    Masc.Keeper_chat_blocks.connector_projection ~turn_outcome:TO.Awaiting_gate_approval ~reply in
+  (match project (Some "The image waits for approval.") with
+   | Connector_waiting_text words ->
+     check string "the Keeper's words are kept" "The image waits for approval." words
+   | Connector_status _ | Connector_text _ | Connector_no_visible_reply ->
+     fail "words before an approval must be told apart from an answer");
+  List.iter
+    (fun reply ->
+       match project reply with
+       | Connector_status { kind = Awaiting_gate_approval } -> ()
+       | Connector_status { kind = Continuation_checkpoint }
+       | Connector_text _ | Connector_waiting_text _ | Connector_no_visible_reply ->
+         fail "a wordless wait must remain a typed connector status")
+    [ None; Some ""; Some " \n" ]
 
 let test_connector_projection_keeps_continuation_typed () =
   match
@@ -1139,7 +1151,7 @@ let test_connector_projection_keeps_continuation_typed () =
   with
   | Connector_status { kind = Continuation_checkpoint } -> ()
   | Connector_status { kind = Awaiting_gate_approval }
-  | Connector_text _ | Connector_no_visible_reply ->
+  | Connector_text _ | Connector_waiting_text _ | Connector_no_visible_reply ->
     fail "continuation checkpoint must remain a typed connector status"
 
 let test_connector_projection_suppresses_completed_external_effect () =
@@ -1149,20 +1161,20 @@ let test_connector_projection_suppresses_completed_external_effect () =
       ~reply:None
   with
   | Connector_no_visible_reply -> ()
-  | Connector_status _ | Connector_text _ ->
+  | Connector_status _ | Connector_text _ | Connector_waiting_text _ ->
     fail "completed external effect must not emit a duplicate connector reply"
 
 let test_direct_reply_projection_keeps_external_wait_typed () =
   match
     Ops.direct_reply_projection
       (body
-         [ ("reply", `String "assistant preface that must not survive")
+         [ ("reply", `String "")
          ; ("turn_outcome", `String "external_effect_pending")
          ])
   with
   | Ok (Connector_status { kind = Awaiting_gate_approval }) -> ()
   | Ok (Connector_status { kind = Continuation_checkpoint })
-  | Ok (Connector_text _ | Connector_no_visible_reply) ->
+  | Ok (Connector_text _ | Connector_waiting_text _ | Connector_no_visible_reply) ->
     fail "direct reply collapsed external-effect wait into silence"
   | Error error ->
     fail (Ops.direct_reply_decode_error_to_string error)
@@ -1223,6 +1235,8 @@ let () =
             test_canonical_payload_carries_delivery_target;
           test_case "external effect status becomes persisted chat block" `Quick
             test_external_effect_status_becomes_persisted_chat_block;
+          test_case "words before an approval replace the status block" `Quick
+            test_words_before_an_approval_replace_the_status_block;
           test_case "terminal effect defer kinds remain distinct" `Quick
             test_terminal_effect_defer_kinds_remain_distinct;
           test_case "applied Gate replay seeds terminal settlement" `Quick

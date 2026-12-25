@@ -45,12 +45,15 @@ let test_visible_text () =
   check (option string) "visible reply" (Some "hello") (text Keeper_turn_outcome.Visible_reply "hello");
   check (option string) "blank visible reply" None (text Keeper_turn_outcome.Visible_reply " \n");
   check (option string) "empty visible reply" None (text Keeper_turn_outcome.Visible_reply "");
+  check (option string) "words before an approval" (Some "hello")
+    (text Keeper_turn_outcome.Awaiting_gate_approval "hello");
+  check (option string) "no words before an approval" None
+    (text Keeper_turn_outcome.Awaiting_gate_approval " \n");
   List.iter
     (fun (label, outcome) -> check (option string) label None (text outcome "hello"))
     [
       ("continuation checkpoint", Keeper_turn_outcome.Continuation_checkpoint);
       ("terminal effect settled", Keeper_turn_outcome.Terminal_effect_settled);
-      ("awaiting gate approval", Keeper_turn_outcome.Awaiting_gate_approval);
       ("no visible reply", Keeper_turn_outcome.No_visible_reply);
     ]
 

@@ -2,15 +2,23 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Masc_tui_ui
 
+let is_of_this_operation (buf : Fleet_state.chat_stream_buffer) operation_of row =
+  let op_ids = Fleet_state.buffer_operation_ids buf in
+  Option.exists (fun id -> List.exists (String.equal id) op_ids) (operation_of row)
+
+let waiting_words_already_persisted hist_msgs (buf : Fleet_state.chat_stream_buffer) =
+  Option.is_some buf.turn_ref
+  && List.exists
+       (fun (row : Wire_chat_history.chat_message) ->
+          Option.equal String.equal row.turn_ref buf.turn_ref
+          && is_of_this_operation buf Wire_chat_history.waiting_words_operation row)
+       hist_msgs
+
 let stream_reply_already_persisted (hist_msgs : Wire_chat_history.chat_message list)
     (buf : Fleet_state.chat_stream_buffer) =
-  let op_ids = Fleet_state.buffer_operation_ids buf in
-  let matches_any f row =
-    match f row with
-    | Some id -> List.exists (String.equal id) op_ids
-    | None -> false
-  in
+  let matches_any operation_of = is_of_this_operation buf operation_of in
   List.exists (matches_any Wire_chat_history.terminal_operation) hist_msgs
+  || waiting_words_already_persisted hist_msgs buf
   || (buf.terminal_seen && Option.is_none buf.last_error
       && (buf.tool_only_settled || String.equal (String.trim buf.text) "")
       && (List.exists (matches_any Wire_chat_history.tool_operation) hist_msgs

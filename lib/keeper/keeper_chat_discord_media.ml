@@ -140,8 +140,6 @@ let project t ~reply_to_message_id text =
    individual request. The total retained bytes are bounded by [Media]. *)
 type pending = { embeds : int; uploads : int }
 
-let has_files t = Media.has_files t.files
-
 (* Count the contents without opening the store, computing filenames or
    preparing an upload after the turn has failed. The batch already
    deduplicates aliases and excludes deliberately omitted entries. *)

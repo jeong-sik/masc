@@ -491,6 +491,9 @@ let direct_reply_terminal_error ?(has_visible_blocks = false) payload_json_opt v
      | Keeper_turn_outcome.Visible_reply, Some _, _ -> None)
 
 let persisted_reply_blocks ~reply ~turn_outcome media_blocks =
+  let words_with_media () =
+    Option.map (fun media -> Keeper_chat_blocks.parse_text_to_blocks reply @ media) media_blocks
+  in
   match turn_outcome, media_blocks with
   | Keeper_turn_outcome.Continuation_checkpoint, Some media_blocks ->
     Some
@@ -502,19 +505,14 @@ let persisted_reply_blocks ~reply ~turn_outcome media_blocks =
       [ Keeper_chat_blocks.Status
           { kind = Keeper_chat_blocks.Continuation_checkpoint }
       ]
-  | Keeper_turn_outcome.Awaiting_gate_approval, Some media_blocks ->
+  | Keeper_turn_outcome.Awaiting_gate_approval, _ when String.trim reply <> "" ->
+    words_with_media ()
+  | Keeper_turn_outcome.Awaiting_gate_approval, media_blocks ->
     Some
       (Keeper_chat_blocks.Status
          { kind = Keeper_chat_blocks.Awaiting_gate_approval }
-       :: media_blocks)
-  | Keeper_turn_outcome.Awaiting_gate_approval, None ->
-    Some
-      [ Keeper_chat_blocks.Status
-          { kind = Keeper_chat_blocks.Awaiting_gate_approval }
-      ]
-  | Keeper_turn_outcome.Visible_reply, Some media_blocks ->
-    Some (Keeper_chat_blocks.parse_text_to_blocks reply @ media_blocks)
-  | Keeper_turn_outcome.Visible_reply, None -> None
+       :: Option.value media_blocks ~default:[])
+  | Keeper_turn_outcome.Visible_reply, _ -> words_with_media ()
   | ( Keeper_turn_outcome.Input_restart
     | Keeper_turn_outcome.Terminal_effect_settled
     | Keeper_turn_outcome.No_visible_reply ), media_blocks -> media_blocks

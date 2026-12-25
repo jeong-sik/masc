@@ -269,8 +269,7 @@ let test_adapter_external_effect_status_is_terminal_success () =
           { run_id = "run-status"; thread_id = "thread-status" }
       ; Masc.Keeper_chat_events.Text_delta {text="assistant preface that must not survive"; response=Server_text}
       ; reply_details
-          ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
-          "assistant preface that must not survive"
+          ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval ""
       ; Masc.Keeper_chat_events.Status_block
           { kind = Masc.Keeper_chat_blocks.Awaiting_gate_approval }
       ; Masc.Keeper_chat_events.Text_message_end
@@ -287,8 +286,43 @@ let test_adapter_external_effect_status_is_terminal_success () =
   | [ (content, [ block ]) ] ->
     check string "assistant preface cleared" "" content;
     check bool "status is visible" true
-      (contains (json_string block) "승인 대기")
+      (contains (json_string block)
+         (Masc.Keeper_chat_blocks.status_kind_connector_text
+            Masc.Keeper_chat_blocks.Awaiting_gate_approval))
   | _ -> fail "status must produce exactly one Slack block send"
+
+(* The run that resumes writes the answer, and that answer is what a person
+   rates. *)
+let test_adapter_sends_the_words_before_an_approval () =
+  let words = "I drew two drafts. The image waits for approval." in
+  let buttons =
+    Slack_feedback.buttons_block ~keeper_name:feedback_keeper ~turn:answer_turn
+    |> Option.map json_string |> Option.get in
+  let run turn_outcome =
+    let sends = ref [] and answers = ref [] in
+    let outcomes =
+      run_adapter
+        ~on_visible_reply:(fun ~answer _ -> answers := answer :: !answers)
+        [ Masc.Keeper_chat_events.Run_started { run_id = "run-words"; thread_id = "thread-words" }
+        ; reply_details ~turn_outcome words
+        ; Masc.Keeper_chat_events.Text_message_end
+        ; Masc.Keeper_chat_events.Run_finished { run_id = "run-words" }
+        ]
+        ~send_plain:(fun ~content -> sends := (content, []) :: !sends; Ok ())
+        ~send_blocks:(fun ~content ~blocks -> sends := (content, blocks) :: !sends; Ok ())
+    in
+    check bool "the run settles once" true (outcomes = [ Ok () ]);
+    match !sends, !answers with
+    | [ (content, blocks) ], [ answer ] ->
+      ( List.exists (fun text -> contains text words) (content :: List.map json_string blocks)
+      , List.exists (fun block -> String.equal (json_string block) buttons) blocks
+      , Option.is_some answer )
+    | _ -> fail "one message and one notice are expected"
+  in
+  check (triple bool bool bool) "an answer is sent, rated and named" (true, true, true)
+    (run Masc.Keeper_turn_outcome.Visible_reply);
+  check (triple bool bool bool) "words before an approval are only sent" (true, false, false)
+    (run Masc.Keeper_turn_outcome.Awaiting_gate_approval)
 
 let test_native_activity_failure_does_not_affect_delivery () =
   let statuses = ref [] in
@@ -936,6 +970,8 @@ let suites =
             test_completed_external_effect_settles_without_duplicate_send
       ; test_case "typed external-effect status settles successfully" `Quick
             test_adapter_external_effect_status_is_terminal_success
+      ; test_case "words before an approval are sent but not rated" `Quick
+            test_adapter_sends_the_words_before_an_approval
       ; test_case "native activity failure is isolated" `Quick
             test_native_activity_failure_does_not_affect_delivery
       ; test_case "an interrupted turn leaves the session active" `Quick

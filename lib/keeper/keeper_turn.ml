@@ -1163,6 +1163,21 @@ let run_keeper_invocation_turn_admitted_inner
                     (Keeper_request_failure.Turn_continuation_unpersisted
                        { stage = Keeper_request_failure.Gate_suspend; detail })
                 | Ok true ->
+                  (* The run stops here for an approval. What the Keeper wrote
+                     to the person before it stopped is theirs to read now;
+                     the run that resumes writes its own answer. A run that
+                     delivered through a tool has no words of its own left. *)
+                  let words_before_waiting =
+                    match run_result with
+                    | Ok { Keeper_agent_run.response_text
+                         ; turn_outcome = Keeper_turn_outcome.Visible_reply; _ } -> response_text
+                    | Ok { Keeper_agent_run.turn_outcome =
+                             ( Keeper_turn_outcome.Continuation_checkpoint
+                             | Keeper_turn_outcome.Input_restart
+                             | Keeper_turn_outcome.Terminal_effect_settled
+                             | Keeper_turn_outcome.Awaiting_gate_approval
+                             | Keeper_turn_outcome.No_visible_reply ); _ }
+                    | Error (_ : Agent_core.Error.t) -> "" in
                   on_continuation_committed ();
                   let () = match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta with
                     | Ok () -> ()
@@ -1173,8 +1188,8 @@ let run_keeper_invocation_turn_admitted_inner
                   dispatch_ok
                   @@ Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
                     ~start_time:(Tool_timing.start ())
-                    ~data:(`Assoc ["reply", `String "";
-                      Keeper_turn_outcome.wire_key, `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Continuation_checkpoint);
+                    ~data:(`Assoc ["reply", `String words_before_waiting;
+                      Keeper_turn_outcome.wire_key, `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Awaiting_gate_approval);
                       Keeper_turn_outcome.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref;
                       "tool_call_evidence", `List []]) ()
                 | Ok false ->

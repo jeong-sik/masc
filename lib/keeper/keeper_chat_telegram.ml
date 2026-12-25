@@ -16,11 +16,15 @@ let deliver ~events ~load_blocks ~send =
     | Keeper_chat_run_signal.Finished ->
       (match terminal with
        | None -> Error "Telegram run completed without terminal reply details"
-       | Some details -> match details.Keeper_chat_events.turn_outcome with
-         | Keeper_turn_outcome.Visible_reply ->
-           let* blocks = load_blocks details.turn_ref in
+       | Some details ->
+         let send_row () =
+           let* blocks = load_blocks details.Keeper_chat_events.turn_ref in
            let* messages = Keeper_telegram_render.render ~reply:details.reply ~blocks in
            send messages
+         in
+         match details.turn_outcome with
+         | Keeper_turn_outcome.Visible_reply -> send_row ()
+         | Awaiting_gate_approval when String.trim details.reply <> "" -> send_row ()
          | Continuation_checkpoint ->
            let* messages = Keeper_telegram_render.render ~reply:"" ~blocks:(Some [Keeper_chat_blocks.Status {kind=Continuation_checkpoint}]) in
            send messages

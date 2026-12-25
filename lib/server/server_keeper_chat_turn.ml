@@ -430,6 +430,11 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       ~settlement:(Server_keeper_operation_transcript.Request_failed { content; failure_kind })
       ~tool_calls ?blocks ?turn_ref ~stream_lifecycle:errored_stream_lifecycle ()
   in
+  let append_queued_words_before_waiting_once ~content ~turn_ref ~tool_calls ?blocks () =
+    persist_operation_attempt
+      ~settlement:(Server_keeper_operation_transcript.Words_before_waiting { content; turn_ref })
+      ~tool_calls ?blocks ~turn_ref ~stream_lifecycle:completed_stream_lifecycle ()
+  in
   let append_queued_tool_calls_once ?turn_ref tool_calls =
     persist_operation_attempt ~settlement:Server_keeper_operation_transcript.Runtime_deferred
       ~tool_calls ?turn_ref ()
@@ -892,7 +897,24 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                  let delivery_result =
                    match pending_direct_continuation () with
                    | Error detail -> Error detail
-                   | Ok (Some _) -> persist_tool_calls_only () |> delivered_after_persist
+                   | Ok (Some _) ->
+                     (match turn_outcome with
+                      | Keeper_turn_outcome.Awaiting_gate_approval
+                        when String.trim visible_reply <> "" ->
+                        (* The person was told something. With no row of it the
+                           request still looks unanswered, and an autonomous
+                           turn answers it a second time before the decision
+                           arrives. *)
+                        append_queued_words_before_waiting_once ~content:visible_reply
+                          ~turn_ref:canonical_reply.Server_keeper_chat_reply.turn_ref
+                          ~tool_calls ?blocks ()
+                      | Keeper_turn_outcome.Awaiting_gate_approval
+                      | Keeper_turn_outcome.Continuation_checkpoint
+                      | Keeper_turn_outcome.Input_restart
+                      | Keeper_turn_outcome.Terminal_effect_settled
+                      | Keeper_turn_outcome.Visible_reply
+                      | Keeper_turn_outcome.No_visible_reply -> persist_tool_calls_only ())
+                     |> delivered_after_persist
                    | Ok None ->
                    let spoken =
                      if String.trim visible_reply = "" then None else Some visible_reply
@@ -1397,25 +1419,19 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         try
           let visible_reply = canonical_reply.Server_keeper_chat_reply.visible_reply in
           let turn_outcome = canonical_reply.Server_keeper_chat_reply.turn_outcome in
-          let suppress_terminal_reply =
-            match turn_outcome with
-            | Keeper_turn_outcome.Continuation_checkpoint
-            | Keeper_turn_outcome.Input_restart
-            | Keeper_turn_outcome.Terminal_effect_settled
-            | Keeper_turn_outcome.Awaiting_gate_approval
-            | Keeper_turn_outcome.No_visible_reply ->
-                true
-            | Keeper_turn_outcome.Visible_reply -> false
+          let projection =
+            Keeper_chat_blocks.connector_projection ~turn_outcome ~reply:(Some visible_reply)
           in
-          if
-            (not suppress_terminal_reply)
-            && not
-                 (Keeper_chat_agent_core_stream_bridge.terminal_message_had_text
-                    bridge_state)
-          then
-            Server_keeper_chat_reply.split_keeper_reply_chunks visible_reply
-            |> List.iter (fun chunk ->
-                   Keeper_chat_events.publish events (Text_delta {text=chunk; response=Server_text}));
+          (match projection with
+           | (Keeper_chat_blocks.Connector_text text | Connector_waiting_text text)
+             when not
+                    (Keeper_chat_agent_core_stream_bridge.terminal_message_had_text
+                       bridge_state) ->
+             Server_keeper_chat_reply.split_keeper_reply_chunks text
+             |> List.iter (fun chunk ->
+                    Keeper_chat_events.publish events (Text_delta {text=chunk; response=Server_text}))
+           | Connector_text _ | Connector_waiting_text _ | Connector_status _
+           | Connector_no_visible_reply -> ());
           Keeper_chat_events.publish events
             (Reply_details
                { reply = visible_reply
@@ -1428,25 +1444,16 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
              Keeper_chat_events.publish events
                (External_effect_completed { target })
            | None -> ());
-          if
-            Keeper_turn_outcome.equal turn_outcome
-              Keeper_turn_outcome.Awaiting_gate_approval
-          then
-            Keeper_chat_events.publish events
-              (Status_block
-                 { kind = Keeper_chat_blocks.Awaiting_gate_approval });
-          if
-            Keeper_turn_outcome.equal turn_outcome
-              Keeper_turn_outcome.Continuation_checkpoint
-          then
-            begin
-              Keeper_chat_events.publish events
-                (Status_block
-                   { kind = Keeper_chat_blocks.Continuation_checkpoint });
-              Keeper_chat_events.publish events
-                (Continuation_checkpoint
-                   { message = visible_reply; request_id })
-            end;
+          (match projection with
+           | Keeper_chat_blocks.Connector_status { kind } ->
+             Keeper_chat_events.publish events (Status_block { kind });
+             (match kind with
+              | Keeper_chat_blocks.Continuation_checkpoint ->
+                Keeper_chat_events.publish events
+                  (Continuation_checkpoint
+                     { message = visible_reply; request_id })
+              | Awaiting_gate_approval -> ())
+           | Connector_text _ | Connector_waiting_text _ | Connector_no_visible_reply -> ());
           publish_terminal ~status:(Server_keeper_chat_reply.Request_stream status) ();
           Keeper_chat_events.publish events Text_message_end;
           Keeper_chat_events.publish events (Run_finished { run_id });

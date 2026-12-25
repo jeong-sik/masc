@@ -2,6 +2,13 @@
     retries cannot consume the original request's terminal assistant slot. *)
 type settlement =
   | Runtime_deferred
+  | Words_before_waiting of
+      { content : string
+      ; turn_ref : Ids.Turn_ref.t
+      }
+      (** What the Keeper said in the run [turn_ref] before the request stopped
+          for an approval. The row has the key of that run, so the answer of
+          the request still has its own place. *)
   | Reply of string
   | Request_failed of
       { content : string

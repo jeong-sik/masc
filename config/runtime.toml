@@ -39,8 +39,7 @@ enabled = true
 [heartbeat]
 # Seconds between a Keeper's heartbeat cycles: presence, snapshot, board scan
 # and turn. A ceiling, not a fixed spacing: queued work wakes the lane within
-# sleep_chunk_sec. A positive integer. MASC_KEEPER_HEARTBEAT_INTERVAL_SEC in
-# the environment comes first.
+# sleep_chunk_sec. A positive integer.
 interval_sec = 300
 # Seconds between keepalive snapshots, from 15 to 3600.
 snapshot_sec = 300
@@ -67,7 +66,7 @@ work_as_heartbeat = true
 turn_tick_sec = "300"
 # Optional total HTTP body-consumption deadline for non-streaming provider
 # calls, in seconds, from 10 to 600. Unset leaves non-streaming calls without
-# this override. MASC_KEEPER_BODY_TIMEOUT_SEC in the environment comes first.
+# this override.
 # body_timeout_sec = 120.0
 
 [turn]
@@ -533,9 +532,7 @@ dev_mutation_origins = "http://127.0.0.1:5173,http://localhost:5173,http://[::1]
 # Request rate limits, as token buckets: a bucket refills at its rate per
 # second up to its burst, and a request takes one token. One bucket per client
 # address, and one per resolved agent or token, so an agent cannot starve
-# others that share an address. MASC_RATE_LIMIT, MASC_RATE_BURST,
-# MASC_AGENT_RATE_LIMIT and MASC_AGENT_RATE_BURST in the environment come
-# before these keys.
+# others that share an address.
 rate_limit_per_sec = 100.0
 rate_burst = 150
 agent_rate_limit_per_sec = 20.0
@@ -549,7 +546,6 @@ rate_limit_entry_max_age_sec = 3600.0
 # One limiter holds at most rate_limit_max_entries buckets. A new client
 # address or agent that finds the table full first drops the buckets unused
 # for rate_limit_full_entry_max_age_sec seconds, then the one unused longest.
-# No variable in the environment sets these two.
 rate_limit_max_entries = 10000
 rate_limit_full_entry_max_age_sec = 60.0
 # Items one MCP list page holds (tools, resources, resource templates,
@@ -558,17 +554,14 @@ list_page_size = 512
 # SSE reconnect guard: reconnects admitted inside one sliding window
 # (sse_connect_window_s), and minimum interval between reconnects for one
 # session (sse_reconnect_min_interval_s). Times must be finite.
-# Values <= 0 disable the respective guard. MASC_SSE_CONNECT_MAX_IN_WINDOW,
-# MASC_SSE_RECONNECT_MIN_INTERVAL_S and
-# MASC_SSE_CONNECT_WINDOW_S in the environment come first.
+# Values <= 0 disable the respective guard.
 sse_connect_max_in_window = 10
 sse_reconnect_min_interval_s = 1.0
 sse_connect_window_s = 60.0
 # TCP listen backlog passed to the HTTP/HTTPS listener sockets, at least 1.
-# MASC_TCP_LISTEN_BACKLOG takes precedence and is floored at 1.
 tcp_listen_backlog = 128
 # Largest inbound connector message the channel gate admits, in bytes, at
-# least 1. MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH in the environment comes first.
+# least 1.
 channel_gate_max_content_bytes = 262144
 # Local batching of Slack and Discord previews in seconds, strictly positive.
 # A provider Retry-After takes precedence. Final replies skip local batching.
@@ -630,7 +623,6 @@ whisper_model_url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/g
 flush_interval_sec = 30.0
 # Allow at least 2 slots so a sweep and a flush can queue together.
 # Each board store keeps the capacity set when it was created.
-# MASC_BOARD_FLUSHER_INBOX_CAPACITY takes precedence and is floored at 2.
 flusher_inbox_capacity = 1000
 
 # OpenTelemetry export. No collector ships with masc, so export starts off.

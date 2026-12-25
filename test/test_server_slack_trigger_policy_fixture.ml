@@ -3,8 +3,6 @@ open Masc
 
 module State = Channel_gate_slack_state
 
-external unsetenv : string -> unit = "masc_test_unsetenv"
-
 (* A call that does not test viewing contexts gets a cache of its own, so no
    test sees another's. *)
 let fresh_context_cache () = Slack_context_cache.create ~max_entries:16 ()
@@ -13,18 +11,6 @@ let fresh_context_cache () = Slack_context_cache.create ~max_entries:16 ()
 let record_external_attention ~content =
   Server_slack_original_messages.record_external_attention ~admission:[]
     ~activity_team_id:None ~content ~authored_text:content ~text:content ~files:[]
-
-let with_env key value f =
-  let previous = Sys.getenv_opt key in
-  Fun.protect
-    ~finally:(fun () ->
-      match previous with
-      | Some previous -> Unix.putenv key previous
-      | None -> unsetenv key)
-    (fun () ->
-      Unix.putenv key value;
-      f ())
-;;
 
 let with_temp_base f =
   let base_path =

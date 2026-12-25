@@ -733,9 +733,9 @@ end
 (** {1 Rate Limit Bucket Configuration} *)
 
 (* The numbers live in the runtime.toml this masc build carries, under
-   [transport]. A variable, then the workspace's runtime.toml, comes first.
-   They are read when a limiter is made, after the boot load, so the
-   workspace's file reaches them. *)
+   [transport]; the workspace's runtime.toml comes first. They are read when a
+   limiter is made, after the boot load, so the workspace's file reaches
+   them. *)
 module Rate_bucket = struct
   let rate_env = "MASC_RATE_LIMIT"
   let rate_toml_key = "transport.rate_limit_per_sec"

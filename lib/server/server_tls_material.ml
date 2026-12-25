@@ -17,11 +17,11 @@ type error =
 let error_to_string = function
   | Only_cert_configured path ->
     Printf.sprintf
-      "MASC_TLS_CERT_FILE=%s is set but MASC_TLS_KEY_FILE is not; set both or neither"
+      "transport.tls_cert_file=%s is set but transport.tls_key_file is not; set both or neither"
       path
   | Only_key_configured path ->
     Printf.sprintf
-      "MASC_TLS_KEY_FILE=%s is set but MASC_TLS_CERT_FILE is not; set both or neither"
+      "transport.tls_key_file=%s is set but transport.tls_cert_file is not; set both or neither"
       path
   | Unreadable { path; reason } -> Printf.sprintf "cannot read %s: %s" path reason
   | Invalid_pem { path; reason } ->

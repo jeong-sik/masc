@@ -56,13 +56,13 @@ let test_resolve_overrides_maps_otel_switch () =
 
 let test_resolve_overrides_keeps_env_precedence () =
   let env_lookup = function
-    | "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC" | "MASC_KEEPER_BATCH_LIMIT" -> Some "from-env"
+    | "MASC_OTEL_ENABLED" | "MASC_KEEPER_BATCH_LIMIT" -> Some "from-env"
     | _ -> None
   in
   let count, overrides =
     K.resolve_overrides
       ~env_lookup
-      [ "heartbeat.interval_sec", T.Toml_int 9
+      [ "otel.enabled", T.Toml_bool true
       ; "turn.batch_limit", T.Toml_int 9
       ; "turn.temperature", T.Toml_float 0.25
       ]
@@ -70,7 +70,7 @@ let test_resolve_overrides_keeps_env_precedence () =
   check int "count" 2 count;
   check (option string) "env preempts a row that still reads the environment"
     None
-    (List.assoc_opt "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC" overrides);
+    (List.assoc_opt "MASC_OTEL_ENABLED" overrides);
   check (option string) "env does not preempt a row the file alone feeds"
     (Some "9")
     (List.assoc_opt "MASC_KEEPER_BATCH_LIMIT" overrides);

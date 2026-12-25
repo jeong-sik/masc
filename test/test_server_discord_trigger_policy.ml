@@ -1943,7 +1943,9 @@ let test_rich_ingress_limit () =
     let display = "hello @teammate" ^ extra ^ "\n[file] graph.png · 7 bytes" in
     let prefix = "@luna 서울" in
     let description = prefix ^ String.make (4096 - String.length prefix) 'x' in
-    with_env "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" (string_of_int (String.length display))
+    Masc_test_deps.with_saved_value
+      "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH"
+      (string_of_int (String.length display))
       (fun () -> check_rich_display ~description ~display ~omitted:true)
   in
   run "\n\n@luna 서울\n[Discord rich content omitted]";

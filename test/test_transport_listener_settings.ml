@@ -260,10 +260,10 @@ let test_an_exported_host_stays_the_shells () =
   check string "MASC_HOST exported by the shell" "env" (host_source ())
 ;;
 
-(* The request rate limits take the variable, then the workspace's
-   runtime.toml, then the value the runtime.toml of this build holds. The
-   bucket table bound is file-owned: after the load, no variable changes it.
-   Each row's registry default names its key in that file. *)
+(* The request rate limits and the bucket table bound take the workspace's
+   runtime.toml, then the value the runtime.toml of this build holds. After
+   the load, no variable changes them. Each row's registry default names its
+   key in that file. *)
 let test_the_rate_limits_come_from_runtime_toml () =
   let module Bucket = Env_config_runtime.Rate_bucket in
   let module Limits = Env_config_runtime_services.RateLimit in
@@ -312,7 +312,7 @@ let test_the_rate_limits_come_from_runtime_toml () =
   @@ fun () ->
   with_env Limits.max_entries_env (Some "5")
   @@ fun () ->
-  check (float 0.) "the variable comes first" 9.0 (Bucket.rate ());
+  check (float 0.) "no variable sets the rate" 7.0 (Bucket.rate ());
   check int "no variable sets the table bound" 2 (Limits.max_entries ())
 ;;
 

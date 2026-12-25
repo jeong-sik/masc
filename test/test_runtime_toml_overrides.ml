@@ -419,9 +419,7 @@ let with_env name value f =
     f
 
 let test_board_flusher_inbox_capacity () =
-  let key = "MASC_BOARD_FLUSHER_INBOX_CAPACITY" in
   let capacity = Env_config.Board.flusher_inbox_capacity_live in
-  with_env key None @@ fun () ->
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
   let load slots =
@@ -434,11 +432,7 @@ let test_board_flusher_inbox_capacity () =
    | Ok _ -> fail "one slot cannot hold a sweep and a flush together");
   (match load 2 with
    | Error error -> fail (Keeper_runtime_config.load_failure_to_string error)
-   | Ok _ -> check int "one complete batch fits" 2 (capacity ()));
-  with_env key (Some "1") (fun () ->
-    check int "a legacy override still fits a full batch" 2 (capacity ()));
-  with_env key (Some "3") (fun () ->
-    check int "a larger override takes precedence" 3 (capacity ()))
+   | Ok _ -> check int "one complete batch fits" 2 (capacity ()))
 
 let test_sse_windows_require_finite_values () =
   List.iter (fun name ->
@@ -471,8 +465,6 @@ let test_gc_space_overhead_source () =
   with_env "OCAMLRUNPARAM" (Some "s=1M") (fun () -> check_value "runtime setting" applied)
 
 let test_tcp_listen_backlog () =
-  let key = "MASC_TCP_LISTEN_BACKLOG" in
-  with_env key None @@ fun () ->
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
   let load slots =
@@ -496,10 +488,7 @@ let test_tcp_listen_backlog () =
    | Ok _ -> fail "a zero TOML backlog must be rejected");
   (match load 32 with
    | Error error -> fail (Keeper_runtime_config.load_failure_to_string error)
-   | Ok _ -> check_backlog 32);
-  List.iter (fun (raw, expected) ->
-    with_env key (Some raw) (fun () -> check_backlog expected))
-    [ "-5", 1; "0", 1; "256", 256 ]
+   | Ok _ -> check_backlog 32)
 
 (* ---- web search provider addresses (#56516) ---- *)
 
@@ -1547,7 +1536,7 @@ let test_strict_reader_validation_happens_at_boot () =
       | Error {kind=Keeper_runtime_config.Validate;_} -> ()
       | Error error -> fail (Keeper_runtime_config.load_failure_to_string error)
       | Ok _ -> fail (key ^ " bypassed strict startup validation")) [false; true])
-    ["MASC_KEEPER_HEARTBEAT_INTERVAL_SEC"];
+    ["MASC_OTEL_ENABLED"];
   (* A file-owned setting never reads the environment, so a malformed value
      there is not an input to reject. *)
   List.iter (fun key ->
@@ -1559,6 +1548,7 @@ let test_strict_reader_validation_happens_at_boot () =
         fail (key ^ " was validated though the file alone feeds it: "
               ^ Keeper_runtime_config.load_failure_to_string error)) [false; true])
     ["MASC_KEEPER_METRICS_MAX_BYTES"; "MASC_KEEPER_METRICS_MAX_ROTATED";
+     "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC";
      "MASC_KEEPER_SNAPSHOT_SEC"; "MASC_KEEPER_WORK_AS_HEARTBEAT";
      "MASC_KEEPER_SLEEP_CHUNK_SEC"; "MASC_KEEPER_SUPERVISOR_SWEEP_SEC";
      "MASC_KEEPER_DEBUG"]
@@ -1630,12 +1620,13 @@ let test_boot_settings_reach_consumers_and_projection () =
   check string "file edit preserves the applied threshold" "17"
     (changed |> member "effective_value" |> to_string);
   write_toml base_path toml;
-  (* Environment precedence is a separate boot, not a reload of the snapshot. *)
+  (* Another boot, from a shell that exports two of the names: the file alone
+     feeds them. *)
   with_clean_boot_overrides @@ fun () ->
   with_env "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC" (Some "11") @@ fun () ->
   with_env "MASC_KEEPER_METRICS_MAX_BYTES" (Some "100") @@ fun () ->
   (match Keeper_runtime_config.load_and_apply ~base_path with
-   | Ok count -> check int "the environment preempts one setting at boot" 7 count
+   | Ok count -> check int "the environment preempts no setting at boot" 8 count
    | Error error -> fail (Keeper_runtime_config.load_failure_to_string error));
   let env_rows = Keeper_runtime_config.settings_projection_to_yojson (parse_or_fail toml) in
   List.iter (fun (env, status, expected) ->
@@ -1644,9 +1635,9 @@ let test_boot_settings_reach_consumers_and_projection () =
       (row |> member "application_status" |> to_string);
     check string (env ^ " effective value") expected
       (row |> member "effective_value" |> to_string))
-    [ "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC", "preempted_by_env", "11"
+    [ "MASC_KEEPER_HEARTBEAT_INTERVAL_SEC", "applied", "23"
     ; "MASC_KEEPER_METRICS_MAX_BYTES", "applied", "17" ];
-  check int "heartbeat consumer preserves environment precedence" 11
+  check int "the heartbeat runs at the file's interval" 23
     (Keeper_heartbeat_snapshot.keepalive_interval_sec ());
   write first;
   Keeper_types_support.append_jsonl_line path row;

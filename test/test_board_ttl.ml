@@ -605,16 +605,15 @@ let test_maybe_sweep_full_inbox_rolls_back_schedule () =
     (Eio.Stream.length store.flusher_inbox)
 
 let test_maybe_sweep_keeps_store_capacity () =
-  let key = "MASC_BOARD_FLUSHER_INBOX_CAPACITY" in
-  let original = Sys.getenv_opt key in
-  Fun.protect
-    ~finally:(fun () ->
-      match original with
-      | Some value -> Unix.putenv key value
-      | None -> Unix.unsetenv key)
+  let set_capacity slots =
+    Config_boot_overrides.set
+      Env_setting.Int_knob.(env_name Board_flusher_inbox_capacity)
+      (string_of_int slots)
+  in
+  Masc_test_deps.with_file_owned_values []
   @@ fun () ->
   let create capacity =
-    Unix.putenv key (string_of_int capacity);
+    set_capacity capacity;
     let store = create_store ~base_path:(Env_config_core.base_path ()) () in
     reset_sweep_schedule_for_test store;
     Eio.Stream.add store.flusher_inbox Flush;
@@ -629,7 +628,7 @@ let test_maybe_sweep_keeps_store_capacity () =
     (fun () -> Eio_unix.sleep 1.0; Alcotest.fail "blocked on the original full inbox");
   Alcotest.(check int) "full store drops the whole batch" 2
     (flusher_schedule_dropped_count_for_test () - before);
-  Unix.putenv key "2";
+  set_capacity 2;
   maybe_sweep_for_test room;
   Alcotest.(check int) "larger store still accepts both messages" 4
     (Eio.Stream.length room.flusher_inbox)

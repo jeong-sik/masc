@@ -724,37 +724,31 @@ let test_preserve_guard_keeps_ag_ui_cooldown () =
    readers the production transport calls — the transport's [sse_*] bindings
    are these thunks, so a clamp anywhere in the live path turns these
    checks red too. *)
-let with_env_var name value f =
-  let prev = Sys.getenv_opt name in
-  Unix.putenv name value;
-  let finally () =
-    match prev with
-    | Some v -> Unix.putenv name v
-    | None -> Unix.putenv name ""
-  in
-  Fun.protect ~finally f
+let with_sse_guard ~min_interval_s ~window_s ~max_in_window f =
+  Masc_test_deps.with_file_owned_values
+    [ "MASC_SSE_RECONNECT_MIN_INTERVAL_S", min_interval_s
+    ; "MASC_SSE_CONNECT_WINDOW_S", window_s
+    ; "MASC_SSE_CONNECT_MAX_IN_WINDOW", max_in_window
+    ]
+    f
 
 let test_sse_guard_negative_disables_not_clamped () =
   let module Reread = Env_config_runtime.Sse_connect_guard.Re_read in
-  with_env_var "MASC_SSE_RECONNECT_MIN_INTERVAL_S" "-1" @@ fun () ->
+  with_sse_guard ~min_interval_s:"-1" ~window_s:"-0.5" ~max_in_window:"-3" @@ fun () ->
   check (float 0.0) "negative min-interval reads through (-1.0)" (-1.0)
     (Reread.reconnect_min_interval_seconds ());
-  with_env_var "MASC_SSE_CONNECT_WINDOW_S" "-0.5" @@ fun () ->
   check (float 0.0) "negative window reads through (-0.5)" (-0.5)
     (Reread.connect_window_seconds ());
-  with_env_var "MASC_SSE_CONNECT_MAX_IN_WINDOW" "-3" @@ fun () ->
   check int "negative max-in-window reads through (-3)" (-3)
     (Reread.connect_max_in_window ())
 
 let test_sse_guard_zero_and_positive_read_through () =
   let module Reread = Env_config_runtime.Sse_connect_guard.Re_read in
-  with_env_var "MASC_SSE_RECONNECT_MIN_INTERVAL_S" "0" @@ fun () ->
+  with_sse_guard ~min_interval_s:"0" ~window_s:"30" ~max_in_window:"5" @@ fun () ->
   check (float 0.0) "zero min-interval reads through (0.0)" 0.0
     (Reread.reconnect_min_interval_seconds ());
-  with_env_var "MASC_SSE_CONNECT_WINDOW_S" "30" @@ fun () ->
   check (float 0.0) "positive window reads through (30.0)" 30.0
     (Reread.connect_window_seconds ());
-  with_env_var "MASC_SSE_CONNECT_MAX_IN_WINDOW" "5" @@ fun () ->
   check int "positive max-in-window reads through (5)" 5
     (Reread.connect_max_in_window ())
 
@@ -781,9 +775,7 @@ let test_sse_guard_zero_and_positive_read_through () =
    their isolated reader tests above. *)
 let test_sse_guard_negative_disables_in_production_path () =
   let module Transport = Server_mcp_transport_http in
-  with_env_var "MASC_SSE_RECONNECT_MIN_INTERVAL_S" "-1" @@ fun () ->
-  with_env_var "MASC_SSE_CONNECT_WINDOW_S" "-0.5" @@ fun () ->
-  with_env_var "MASC_SSE_CONNECT_MAX_IN_WINDOW" "-3" @@ fun () ->
+  with_sse_guard ~min_interval_s:"-1" ~window_s:"-0.5" ~max_in_window:"-3" @@ fun () ->
   let session_id = "sse-guard-negative-disable-e2e" in
   (* Prime the guard so a second connect would be rejected if any knob
      still clamped to its positive default. *)

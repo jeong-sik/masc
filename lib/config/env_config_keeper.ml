@@ -891,13 +891,11 @@ module KeeperKeepalive = struct
 
       Opt-in: unset leaves [None] so {!Runtime_agent_context} skips the
       builder wiring. Set only for sync completion callers that need a
-      body-read ceiling. Read on every call from the process environment or
-      runtime.toml [heartbeat.body_timeout_sec] (process env wins). A declared
-      value that is not a finite positive number of seconds raises
-      {!Env_config_core.Config_error}.
+      body-read ceiling. Read on every call from runtime.toml
+      [heartbeat.body_timeout_sec]. A declared value that is not a finite
+      positive number of seconds raises {!Env_config_core.Config_error}.
 
-      Setting: runtime.toml [heartbeat.body_timeout_sec].
-      Env: [MASC_KEEPER_BODY_TIMEOUT_SEC]. Default: unset -> [None].
+      Default: unset -> [None].
       Declared range: [{!body_timeout_min_sec}, {!body_timeout_max_sec}]; a
       value outside it raises {!Env_config_core.Config_error}. *)
   let body_timeout_min_sec = 10.0

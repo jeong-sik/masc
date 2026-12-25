@@ -52,11 +52,13 @@ let file_owned_keys =
   ; "autonomous.wake_prompt"
   ; "turn.stall_retry_interval_sec"
   ; "turn.stall_retry_max"
+  ; "heartbeat.interval_sec"
   ; "heartbeat.snapshot_sec"
   ; "heartbeat.work_as_heartbeat"
   ; "heartbeat.sleep_chunk_sec"
   ; "heartbeat.rate_limit_backoff_cap_sec"
   ; "heartbeat.turn_tick_sec"
+  ; "heartbeat.body_timeout_sec"
   ; "wire_capture.enabled"
   ; "wire_capture.retention_days"
   ; "wire_capture.max_bytes"
@@ -142,14 +144,25 @@ let file_owned_keys =
   ; "transport.h2_initial_window_size"
   ; "transport.h1_read_buffer_size"
   ; "transport.https_port"
+  ; "transport.tls_cert_file"
+  ; "transport.tls_key_file"
   ; "transport.http_base_url"
   ; "transport.connector_preview_interval_sec"
   ; "transport.mcp_task_after_sec"
+  ; "transport.rate_limit_per_sec"
+  ; "transport.rate_burst"
+  ; "transport.agent_rate_limit_per_sec"
+  ; "transport.agent_rate_burst"
   ; "transport.rate_limit_cleanup_interval_sec"
   ; "transport.rate_limit_entry_max_age_sec"
   ; "transport.rate_limit_max_entries"
   ; "transport.rate_limit_full_entry_max_age_sec"
   ; "transport.list_page_size"
+  ; "transport.sse_connect_max_in_window"
+  ; "transport.sse_reconnect_min_interval_s"
+  ; "transport.sse_connect_window_s"
+  ; "transport.tcp_listen_backlog"
+  ; "transport.channel_gate_max_content_bytes"
   ; "maintenance.jsonl_retention_days"
   ; "maintenance.pulse_interval_sec"
   ; "maintenance.repo_sync_interval_sec"
@@ -177,6 +190,7 @@ let file_owned_keys =
   ; "voice_bridge.audio_test_tone_timeout_sec"
   ; "voice_bridge.whisper_model_url"
   ; "board.flush_interval_sec"
+  ; "board.flusher_inbox_capacity"
   ; "sandbox.microvm_memory"
   ; "sandbox.microvm_cpus"
   ; "sandbox.microvm_dns"
@@ -709,22 +723,38 @@ let refuse_past_the_range (row : R.setting) key literal =
         (Config_boot_overrides.get_opt row.env_name))
 ;;
 
+(* A number row that says it has no end takes a negative number, and the server
+   uses the number as the file has it. *)
+let use_a_negative_number (row : R.setting) key literal =
+  Config_boot_overrides.reset_for_tests ();
+  with_runtime_toml (runtime_toml_setting key literal) (fun base_path ->
+    (match Keeper_runtime_config.load_and_apply ~base_path with
+     | Ok count -> check int (key ^ " = " ^ literal ^ " is applied") 1 count
+     | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure));
+    check string (key ^ ": the server uses the file's number") literal
+      (R.effective_value row))
+;;
+
 (* Every written key, one step past its row's range, read from the registry.
-   A number row with nothing past its range would skip the case unseen, so it
-   fails; a boolean or string row has no range, and what its value has to
-   mean is judged by the text check above. *)
+   A number row that declares no range at all fails: it would skip the case
+   unseen. A boolean or string row has no range, and what its value has to mean
+   is judged by the text check above. *)
 let test_the_load_refuses_a_file_owned_value_past_its_range () =
   List.iter
     (fun key ->
        match R.find_by_toml_key key with
        | None -> failf "the registry has no row for %s" key
        | Some row ->
-         (match row.value_kind, past_the_range row with
-          | (R.Boolean | R.String), [] -> ()
-          | (R.Integer _ | R.Float _), [] ->
-            failf "%s is a number with nothing past its declared range" key
-          | (R.Boolean | R.Integer _ | R.Float _ | R.String), (_ :: _ as literals) ->
-            List.iter (refuse_past_the_range row key) literals))
+         (match row.value_kind, row.value_range, past_the_range row with
+          | (R.Integer _ | R.Float _), R.Unbounded, _ ->
+            failf "%s is a number that declares no range" key
+          | (R.Boolean | R.Integer _ | R.Float _ | R.String), _, (_ :: _ as literals) ->
+            List.iter (refuse_past_the_range row key) literals
+          | (R.Boolean | R.String), _, [] -> ()
+          | R.Integer _, (R.Integer_range _ | R.Float_range _), [] ->
+            use_a_negative_number row key "-1"
+          | R.Float _, (R.Integer_range _ | R.Float_range _), [] ->
+            use_a_negative_number row key "-1.5"))
     file_owned_keys;
   Config_boot_overrides.reset_for_tests ()
 ;;

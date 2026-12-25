@@ -462,19 +462,16 @@ module KeeperKeepalive : sig
 
   val body_timeout_sec_override : unit -> float option
   (** Total HTTP body-consumption deadline for non-streaming AGENT_CORE
-      completion calls, read on every call from the environment or runtime.toml
-      [heartbeat.body_timeout_sec] (process env wins). [None] (unset) leaves the
-      runtime builder wire untouched. [Some s] forwards to
+      completion calls, read on every call from runtime.toml
+      [heartbeat.body_timeout_sec]. [None] (unset) leaves the runtime builder
+      wire untouched. [Some s] forwards to
       [Agent.options.body_timeout_s]: it bounds a non-streaming completion's
       round trip, and the count-tokens measurement an exact-fit binding makes
       before either kind of completion. A streaming completion itself is bounded
       by {!first_event_timeout_sec} and {!stream_idle_timeout_sec} (the
       operator's values or their floors) and by the attempt watchdog. A declared
       value that is not a finite positive number of seconds within the declared
-      range raises {!Env_config_core.Config_error}.
-
-      Setting: runtime.toml [heartbeat.body_timeout_sec].
-      Env: [MASC_KEEPER_BODY_TIMEOUT_SEC]. *)
+      range raises {!Env_config_core.Config_error}. *)
 
   val provider_call_deadline_failsafe_floor_sec : float
   (** Resolved runtime fallback for the provider-call no-progress threshold

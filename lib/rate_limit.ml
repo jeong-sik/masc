@@ -8,8 +8,10 @@
     said 20 while the module constant said 60 and the environment default
     said 100. Whichever one a reader trusted, two of them were wrong.
 
-    - MASC_RATE_LIMIT / MASC_RATE_BURST — one bucket per client address
-    - MASC_AGENT_RATE_LIMIT / MASC_AGENT_RATE_BURST — per-agent bucket
+    - [transport] rate_limit_per_sec / rate_burst — one bucket per client
+      address
+    - [transport] agent_rate_limit_per_sec / agent_rate_burst — per-agent
+      bucket
     - [transport] rate_limit_max_entries / rate_limit_full_entry_max_age_sec —
       the bucket table bound, read from [Env_config.RateLimit] when a limiter
       is made

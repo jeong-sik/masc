@@ -270,11 +270,11 @@ MASC broadcast 스트림은 전달 이력을 보관한다.
 
 SSE 재연결 폭주(connection storm)를 방지하는 rate limiter:
 
-| 환경변수 | 기본값 | 설명 |
+| `runtime.toml` `[transport]` 키 | 기본값 | 설명 |
 |---------|--------|------|
-| `MASC_SSE_RECONNECT_MIN_INTERVAL_S` | 1.0 | session별 최소 재연결 간격 (`<= 0` 이면 비활성) |
-| `MASC_SSE_CONNECT_WINDOW_S` | 60.0 | sliding window 크기 (`<= 0` 이면 비활성) |
-| `MASC_SSE_CONNECT_MAX_IN_WINDOW` | 10 | window 내 최대 연결 수 (`<= 0` 이면 비활성) |
+| `sse_reconnect_min_interval_s` | 1.0 | session별 최소 재연결 간격 (`<= 0` 이면 비활성) |
+| `sse_connect_window_s` | 60.0 | sliding window 크기 (`<= 0` 이면 비활성) |
+| `sse_connect_max_in_window` | 10 | window 내 최대 연결 수 (`<= 0` 이면 비활성) |
 
 제한 초과 시 `429 Too Many Requests` + `Retry-After` 헤더를 반환한다.
 
@@ -736,11 +736,7 @@ sequenceDiagram
 
 ### 13.4 SSE 설정
 
-| 환경변수 | 기본값 | 설명 |
-|---------|--------|------|
-| `MASC_SSE_RECONNECT_MIN_INTERVAL_S` | 1.0 | 최소 재연결 간격 (`<= 0`이면 비활성화) |
-| `MASC_SSE_CONNECT_WINDOW_S` | 60.0 | Rate limit window (`<= 0`이면 비활성화) |
-| `MASC_SSE_CONNECT_MAX_IN_WINDOW` | 10 | Window 내 최대 연결 수 (`<= 0`이면 비활성화) |
+SSE 연결 제한은 [5.5 Connection Guard](#55-connection-guard)의 `[transport]` 키로 정한다.
 
 ### 13.5 HTTP Compression
 

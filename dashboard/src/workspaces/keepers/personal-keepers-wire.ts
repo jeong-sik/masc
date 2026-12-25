@@ -704,8 +704,8 @@ export function decodePersonalConversation(
     )
   }
 
-  const rawConversations = expectRequiredArrayField<unknown>(rec, 'conversations', ctx)
-  const convRows = expectRecordElements<Record<string, unknown>>(rawConversations, 'conversations', ctx)
+  const rawConversations = expectRequiredArrayField(rec, 'conversations', ctx)
+  const convRows = expectRecordElements(rawConversations, 'conversations', ctx)
   const seenIds = new Set<string>()
   const conversations: PersonalConversationSummary[] = []
   for (let i = 0; i < convRows.length; i += 1) {
@@ -742,8 +742,8 @@ export function decodePersonalConversation(
     throw new Error(`${ctx}: conversation_id("${shownConversationId}")가 conversations 목록에 없습니다.`)
   }
 
-  const rawTurns = expectRequiredArrayField<unknown>(rec, 'turns', ctx)
-  const turnRows = expectRecordElements<Record<string, unknown>>(rawTurns, 'turns', ctx)
+  const rawTurns = expectRequiredArrayField(rec, 'turns', ctx)
+  const turnRows = expectRecordElements(rawTurns, 'turns', ctx)
   if (shownConversationId === null && turnRows.length > 0) {
     throw new Error(`${ctx}: conversation_id가 null인데 turns가 ${turnRows.length}건 존재합니다.`)
   }

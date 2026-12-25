@@ -126,7 +126,7 @@ export function decodeLogsFrame(raw: unknown): {
   if (typeof frame.reset !== 'boolean') {
     throw new Error(`${LOGS_STREAM}: "reset" 필드는 필수 불리언입니다 (${describeWireType(frame.reset)} 수신).`)
   }
-  const lines = expectRecordElements<Record<string, unknown>>(
+  const lines = expectRecordElements(
     expectRequiredArrayField(frame, 'entries', LOGS_STREAM),
     'entries',
     LOGS_STREAM,

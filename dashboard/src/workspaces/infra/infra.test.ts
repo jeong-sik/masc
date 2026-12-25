@@ -1362,25 +1362,9 @@ describe('workspaces/infra', () => {
     })
   })
 
-  it('stabilizes Logs pause button width with tnum and tolerates omitted repository activity arrays', async () => {
+  it('stabilizes Logs pause button width with tnum', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isReposGql(url)) {
-        return gqlReposResponse([{
-          repositoryId: 'repo-masc',
-          name: 'masc',
-          resolvedLocalPath: '/workspace/masc',
-          status: 'ACTIVE',
-          errorMessage: null,
-          autoSync: true,
-          syncInterval: 300,
-          updatedAt: 1_700_000_000,
-        }])
-      }
-      if (isPullsGql(url)) return gqlPullsResponse()
-      if (url.startsWith('/api/v1/ide/repository-activity')) {
-        return jsonResponse({ ok: true, data: { repo_id: 'repo-masc' } })
-      }
       if (isLogsReadGqlUrl(url)) {
         return jsonResponse(logsReadFromLegacy({ entries: [] }))
       }
@@ -1393,13 +1377,6 @@ describe('workspaces/infra', () => {
     expect(pauseBtn).not.toBeNull()
     expect(pauseBtn.classList.contains('tnum')).toBe(true)
     expect(pauseBtn.style.minWidth).toBe('124px')
-
-    render(null, { container })
-    resourceCache.clearAll()
-    render(html`<${ReposTab} title="Git 저장소" onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Keeper가 이 저장소에 쓴 파일이 없습니다')
-    })
   })
 
   it('surfaces explicit decode errors for malformed non-array Repos activity and Sandboxes payloads', async () => {

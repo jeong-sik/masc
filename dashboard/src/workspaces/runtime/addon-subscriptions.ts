@@ -104,14 +104,14 @@ export function decodeSubscriptionConfig(raw: unknown): SubscriptionConfig {
     throw new Error(`${context}: source_revision 은 문자열이나 null 이어야 합니다 (${describeWireType(revision)} 수신).`)
   }
   const readings = new Map<string, SubscriptionReading>()
-  for (const [index, state] of expectRequiredArrayField<unknown>(record, 'reader_states', context).entries()) {
+  for (const [index, state] of expectRequiredArrayField(record, 'reader_states', context).entries()) {
     const stateContext = `${context} reader_states[${index}]`
     const stateRecord = expectWireRecord(state, stateContext)
     readings.set(keyOf(decodeSubscription(stateRecord.subscription, `${stateContext}.subscription`)), decodeReading(stateRecord, stateContext))
   }
   return {
     sourceRevision: revision,
-    entries: expectRequiredArrayField<unknown>(record, 'subscriptions', context).map((row, index) => {
+    entries: expectRequiredArrayField(record, 'subscriptions', context).map((row, index) => {
       const subscription = decodeSubscription(row, `${context} subscriptions[${index}]`)
       return { subscription, reading: readings.get(keyOf(subscription)) ?? null }
     }),

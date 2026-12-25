@@ -134,7 +134,7 @@ function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
   const ctx = 'GET /api/v1/lane-addons/package-catalog'
   const packages: CatalogPackage[] = []
   const issues: PackageCatalogPayload['issues'][number][] = []
-  expectRequiredArrayField<unknown>(expectWireRecord(raw, ctx), 'entries', ctx).forEach((item, index) => {
+  expectRequiredArrayField(expectWireRecord(raw, ctx), 'entries', ctx).forEach((item, index) => {
     const at = `${ctx} entries[${index}]`
     const entry = expectWireRecord(item, at)
     if (entry.kind === 'issue') {

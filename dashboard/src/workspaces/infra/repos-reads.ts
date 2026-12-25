@@ -24,7 +24,8 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import {
   expectNullableStringField,
-  expectOptionalRecordArrayField,
+  expectRecordElements,
+  expectRequiredArrayField,
   expectRequiredNumberField,
   expectRequiredRecordField,
   expectRequiredStringField,
@@ -539,18 +540,14 @@ function decodeRepoActivityChange(row: Record<string, unknown>, where: string): 
   }
 }
 
-/** `changes` left out reads as none; `changes` that is not a list, or that
- *  holds a write this screen cannot read, fails the read. */
 function decodeRepoActivityData(raw: unknown): RepoActivityData {
   const ctx = 'GET /api/v1/ide/repository-activity'
   const rec = expectWireRecord(raw, ctx)
-  const changes = expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'changes', ctx)
+  const changes = expectRecordElements(expectRequiredArrayField(rec, 'changes', ctx), 'changes', ctx)
     .map((row, index) => decodeRepoActivityChange(row, `${ctx} changes[${index}]`))
   return {
-    repo_id: typeof rec.repo_id === 'string' ? rec.repo_id : '',
-    window_hours: typeof rec.window_hours === 'number' ? rec.window_hours : 24,
-    incomplete: typeof rec.incomplete === 'number' ? rec.incomplete : 0,
-    unattributed: typeof rec.unattributed === 'number' ? rec.unattributed : 0,
+    incomplete: expectRequiredNumberField(rec, 'incomplete', ctx),
+    unattributed: expectRequiredNumberField(rec, 'unattributed', ctx),
     changes,
   }
 }

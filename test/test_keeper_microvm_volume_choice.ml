@@ -317,6 +317,13 @@ let test_a_version_without_copies_ran_in_between () =
       (decision_to_string
          (Choice.decide ~base_path:here ~keeper_name ~created_at:"2026-12-20T00:00:00Z"
             ~record:(Ok (load ~here)) ~listed:(Ok [ own; copy ]) ~legacy_claims:no_claims)));
+  with_folders (fun ~here ~other ~gone:_ ->
+    let original = own ~base_path:other in
+    kept ~here (record ?used:(used original) other);
+    first_version_wrote ~here legacy;
+    check ~here ?record:(load ~here) ~listed:[ original; legacy ]
+      ~legacy_claims:(claims [ here ])
+      "a copied folder: it stays on the volume used meanwhile" (Choice.Use legacy));
   with_folders (fun ~here ~other:_ ~gone ->
     let own_here = own ~base_path:here and old = own ~base_path:gone in
     let copy = copy ~base_path:here 1 in

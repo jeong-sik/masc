@@ -339,7 +339,9 @@ type refusal =
           S1b-3c). Nor the block of a Slack link whose unlink was given up:
           its owner closes it by unlinking again. Nor the block of a Slack
           guest grant whose revocation was given up: whoever may change its
-          Keeper closes it by revoking again. *)
+          Keeper closes it by revoking again. Nor the block of a permission
+          set whose revision was given up: an Admin closes it by revising the
+          set again. *)
   | Registration_unreadable of Authz_registration_event.error
   | Registration of Authz_registration_state.refusal
   | Session_unreadable of Authz_session_event.error
@@ -407,7 +409,14 @@ val refusal_to_string : refusal -> string
     acts as nobody. Its unlink is a [Revoke] on the link, as a sign-out is on
     its session, so a log restored from before it does not bring the link
     back. A Slack guest grant has none either, and its revocation is a
-    [Revoke] on the grant, for the same reasons. The deletion of a person
+    [Revoke] on the grant, for the same reasons. The attachment of a
+    permission set is a [Policy_revoke] on the person it narrows, and the
+    revision of a set one on the set, so a log restored from before either
+    does not give the people who hold the set more than an Admin left them
+    (RFC a-person-is-narrowed-inside-their-role 2.2). A set that is made,
+    deleted or detached has none: a log restored from before it lets nobody do
+    more. The deletion of a set drops the blocks of its given-up revisions,
+    which nobody could close any more. The deletion of a person
     also ends the Slack guest grants of the Keepers they own, with no record
     of each, and drops the blocks of their given-up revocations, which
     nobody could close any more. A disable, a deletion, and the revocation of

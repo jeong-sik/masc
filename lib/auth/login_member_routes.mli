@@ -34,10 +34,10 @@ val path : string
     principal that the log did not record and the external store holds
     (design 8.3), by the label of their change in the store, sorted, each
     once: ["revoke"] (the end of an Admin assignment), ["disable"],
-    ["delete"]. While [held] is not empty the principal does not act,
-    whatever [status] says ({!Authz_state.revocation}). The same reduction
-    made again closes the holds of its own change only. A principal that is
-    not an Admin gets a 403. *)
+    ["delete"], ["policy_revoke"] (the attachment of a permission set). While
+    [held] is not empty the principal does not act, whatever [status] says
+    ({!Authz_state.revocation}). The same reduction made again closes the holds
+    of its own change only. A principal that is not an Admin gets a 403. *)
 val list : Login_routes.t -> Authz_browser_request.request -> Login_routes.answer
 
 (** What a row of {!list} says of who a person is: [user_id], [identity] and

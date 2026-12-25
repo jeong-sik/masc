@@ -37,6 +37,7 @@ let subjects =
   ; invite
   ; Subject.Registration (get (Registration_id.of_string "registration-1"))
   ; Subject.Policy (get (Policy_id.of_string "policy-1"))
+  ; Subject.Permission_set (get (Permission_set_id.of_string "set-1"))
   ; Subject.Keeper_conversation
       { owner = get (User_id.of_string "alice")
       ; conversation_id = get (Conversation_id.of_string "conversation-1")

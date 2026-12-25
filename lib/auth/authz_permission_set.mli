@@ -13,7 +13,9 @@
     who may write and what may be written are decided there: the author is an
     active Admin, names are unique among existing sets, a set held by any
     non-deleted principal cannot be deleted, and only a Member without a set
-    may have one attached. Neither record writes an external-store intent.
+    may have one attached. An attachment and a revision write an
+    external-store intent, because each takes something away from who holds the
+    set ({!Authz_state.applied}).
 
     A permission set id is drawn here, and drawn again while the snapshot
     names it, at most {!Authz_write.attempts} times. *)

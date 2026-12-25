@@ -46,8 +46,10 @@ val path : string
     carries [permission_set_id], [name], [permissions] (canonical
     {!Masc_domain.permission_to_string} labels), [scope]
     ([{"runtimes": ..., "allowed_effects": ...}]), [holders] (the user ids of
-    non-deleted principals holding the set), [created_at_ms], and
-    [revised_at_ms]. The request is a safe read
+    non-deleted principals holding the set), [revocation_pending] (whether a
+    revision was given up before it reached the log: until the set is revised
+    again it keeps none of its [permissions] and no Keeper turn runs under
+    it), [created_at_ms], and [revised_at_ms]. The request is a safe read
     ({!Login_routes.admin_reading}), so it needs no CSRF token. A principal
     that is not an active Admin gets a 403. *)
 val list : Login_routes.t -> Authz_browser_request.request -> Login_routes.answer

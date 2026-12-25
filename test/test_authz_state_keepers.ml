@@ -1096,7 +1096,8 @@ let admins_and_a_member () =
 
 (* RFC a-person-is-narrowed-inside-their-role 2.2 and 2.4: an Admin writes a
    set, a Member holds at most one, a disabled holder still holds it, and a
-   deleted one holds nothing. Neither record takes an intent. *)
+   deleted one holds nothing. An attachment narrows its person, so it takes an
+   intent on them. *)
 let test_permission_sets () =
   let start = admins_and_a_member () in
   let created = Ps.Created { permission_set_id = read_only; definition = read_only_definition } in
@@ -1117,7 +1118,13 @@ let test_permission_sets () =
     attachment_record ~by:user (Psa.Attached { user_id; permission_set_id = read_only })
   in
   refused_as "an Admin holds no set" state (attach bob) (S.Permission_set (Pss.Holder_is_an_admin bob));
-  let state = applied_change "a Member holds it" state (attach carol) None in
+  let state =
+    applied_change
+      "a Member holds it"
+      state
+      (attach carol)
+      (Some ("policy_revoke of " ^ Authz_records.Subject.to_string (principal_subject carol)))
+  in
   refused_as
     "a person holds one set"
     state
@@ -1149,6 +1156,57 @@ let test_permission_sets () =
     (S.Permission_set (Pss.Already_created read_only))
 ;;
 
+(* A revision that never reached the log may have allowed less. So the set keeps
+   no permission until an Admin revises it again, which also closes the block
+   when the set stays as it was. The block goes with the set, as nobody could
+   close it any more. *)
+let test_a_set_whose_revision_was_given_up () =
+  let set = Authz_records.Subject.Permission_set read_only in
+  let given_up = held ~event:Authz_external_store.Change.Policy_revoke set in
+  let written = permission_set_record ~by:user in
+  let attachment = attachment_record ~by:user in
+  let reads state =
+    match
+      Auth.check_permission
+        ~role:Masc_domain.Worker
+        ~narrowing:(Auth.narrowing_of_principal state (Authz_types.Principal.Human carol))
+        ~permission:Masc_domain.CanReadState
+    with
+    | Auth.Permission_allowed -> true
+    | Auth.Permission_outside_role | Auth.Permission_outside_set { name = (_ : string) } -> false
+  in
+  let state =
+    List.fold_left
+      step_ok
+      (admins_and_a_member ())
+      [ written (Ps.Created { permission_set_id = read_only; definition = read_only_definition })
+      ; attachment (Psa.Attached { user_id = carol; permission_set_id = read_only })
+      ]
+  in
+  Alcotest.(check bool) "the set keeps reading" true (reads state);
+  let blocked = S.hold_revocations state [ given_up ] in
+  Alcotest.(check bool) "not while its revision is given up" false (reads blocked);
+  let revised =
+    applied_change
+      "a revision takes an intent on the set"
+      blocked
+      (R.closing
+         (written (Ps.Revised { permission_set_id = read_only; definition = read_only_definition }))
+         ~closes:[ given_up.S.aborted ])
+      (Some ("policy_revoke of " ^ Authz_records.Subject.to_string set))
+  in
+  Alcotest.(check bool) "it keeps reading again" true (reads revised);
+  let deleted =
+    List.fold_left
+      step_ok
+      blocked
+      [ attachment (Psa.Detached { user_id = carol })
+      ; written (Ps.Deleted { permission_set_id = read_only })
+      ]
+  in
+  Alcotest.(check (list string)) "no block stays behind a deleted set" [] (held_digests deleted)
+;;
+
 let suites =
   [ ( "keepers"
     , [ Alcotest.test_case "made by their owner, given their Runtimes" `Quick test_keepers
@@ -1162,6 +1220,8 @@ let suites =
       ] )
   ; ( "permission sets"
     , [ Alcotest.test_case "written by an Admin, held by a Member" `Quick test_permission_sets
+      ; Alcotest.test_case "a revision that was given up" `Quick
+            test_a_set_whose_revision_was_given_up
       ] )
   ; ( "log"
     , [ Alcotest.test_case "of a real bootstrap" `Quick test_fresh_bootstrap_log

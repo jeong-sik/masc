@@ -89,6 +89,12 @@ let held ?(aborted = String.make 64 'a') ?(event = Authz_external_store.Change.R
   | None -> Alcotest.fail "fixture change reduces nothing"
 ;;
 
+let hex_list hashes = List.sort String.compare (List.map R.Hash.to_hex hashes)
+
+let held_digests state = hex_list (List.map (fun held -> held.S.aborted) state.S.revocation_pending)
+
+let principal_subject id = Authz_records.Subject.Principal (Authz_types.Principal.Human id)
+
 (* ---- admissions ---- *)
 
 module Adm = Authz_admission_event

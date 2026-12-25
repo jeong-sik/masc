@@ -30,7 +30,8 @@ type facts =
   ; runtime : Runtime_id.t -> Runtime_row.t lookup
   ; provider_account : Provider_account_id.t -> Resource_status.t lookup
   ; grant : Principal.t -> Runtime_id.t -> Runtime_grant.t lookup
-  ; initiator_permission_set : Principal.t -> Authorization_scope.t option lookup
+  ; initiator_permission_set :
+      Principal.t -> (Permission_set_id.t * Authorization_scope.t) option lookup
   ; revocation : Subject.t -> Revocation_state.t lookup
   ; dependencies : Chain.t -> Dependency_state.t lookup
   }
@@ -412,14 +413,14 @@ let evaluate facts (request : request) =
   in
   let* () = for_each owners (principal_active facts) in
   let* () = for_each owners (membership_current facts request.workspace_id) in
-  let* permission_set_scope =
+  let* permission_set =
     require (facts.initiator_permission_set initiator) ~absent:Authorization_uncertain
   in
   let* () =
     within_limits
       ~request
       ~policy_scope
-      ~permission_set_scope
+      ~permission_set_scope:(Option.map snd permission_set)
       ~same_principal
       ~initiator_grant
       ~executor_grant
@@ -437,7 +438,11 @@ let evaluate facts (request : request) =
        ; Subject.Runtime runtime_id
        ; Subject.Credential provider_account
        ]
-       @ Option.to_list (Option.map (fun id -> Subject.Policy id) policy_id))
+       @ Option.to_list (Option.map (fun id -> Subject.Policy id) policy_id)
+       @ Option.to_list
+           (Option.map
+              (fun (id, (_ : Authorization_scope.t)) -> Subject.Permission_set id)
+              permission_set))
   in
   let chain =
     { Chain.principals =

@@ -161,7 +161,7 @@ take the same `--base-path`, and need the server stopped.
 |---|---|
 | The workspace moved on this computer | `masc auth recover`. To begin a new workspace at the old path, make that folder again and run `masc auth forget --base-path OLD_PATH` first. |
 | It was copied to another computer | Copy `~/.config/masc/authz-stores/` there too, then `masc auth recover`. Do not go on with both copies: a token that ends in one still works in the other. |
-| `.masc` was restored from a backup | `masc auth recover --accept-head HASH`, with the hash that `masc auth status` shows. What was done after the backup is gone. Whoever you stopped after it stays blocked, when the store knows of it. Once you are signed in, look through the people, the invitations and the tokens. |
+| `.masc` was restored from a backup | `masc auth recover --accept-head HASH`, with the hash that `masc auth status` shows. What was done after the backup is gone. Whoever you stopped or gave a permission set after it stays blocked, when the store knows of it, until you do the same again. Once you are signed in, look through the people, the invitations and the tokens. |
 | `.masc` was deleted, and you want a new workspace there | `masc auth forget` |
 
 ## When it does not work

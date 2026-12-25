@@ -153,6 +153,34 @@ let test_patchbay_shut_guest_paths () =
       |> Result.map_error Authz_write.error_to_string
       |> ok_or_fail "the owner unlinks Slack");
   Alcotest.(check (list string)) "an unlinked owner has no guest path" [] (shut admin);
+  let read_only =
+    Authz_permission_set.create
+      fx.zone
+      ~admin:fx.admin_user_id
+      ~draw:(fun () -> "guest-paths-set")
+      { Authz_permission_set_event.name =
+          Authz_permission_set_event.Name.of_string "read only"
+          |> Result.map_error Authz_permission_set_event.Name.error_to_string
+          |> ok_or_fail "the name of the set"
+      ; permissions =
+          Authz_permission_set_event.Permissions.of_list [ Masc_domain.CanReadState ]
+      ; scope =
+          { Authz_permission_set_event.runtimes = Authz_types.Runtime_scope.all
+          ; allowed_effects = Authz_types.Effect_scope.all
+          }
+      }
+    |> Result.map_error Authz_write.error_to_string
+    |> ok_or_fail "a permission set"
+  in
+  (* An attachment that is made again lets a person act again. *)
+  tells "a permission set attached" (fun () ->
+      Authz_permission_set.attach
+        fx.zone
+        ~admin:fx.admin_user_id
+        ~user_id:fx.worker_user_id
+        read_only
+      |> Result.map_error Authz_write.error_to_string
+      |> ok_or_fail "the set is attached");
   tells "a guest let out" (fun () ->
       Authz_slack_guest.revoke fx.zone ~author:fx.worker_user_id guest_of_nova
       |> Result.map_error Authz_write.error_to_string

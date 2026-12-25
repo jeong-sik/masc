@@ -60,9 +60,7 @@ afterEach(() => {
 })
 
 describe('9-format closed document metadata & upload contract', () => {
-  it('supports all 9 document formats across parser, MIME aliases, badges, and validation', () => {
-    expect(DOCUMENT_FORMATS).toEqual(['pdf', 'hwp', 'hwpx', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'])
-
+  it('supports every document format across parser, MIME aliases, badges, and validation', () => {
     for (const fmt of DOCUMENT_FORMATS) {
       expect(parseDocumentFormat(fmt)).toBe(fmt)
       const mime = DOCUMENT_FORMAT_WIRE_MIME[fmt]

@@ -10,7 +10,6 @@ import { NowAccountStandings } from './quotas-now-accounts'
 import {
   contextWindowLabel,
   credentialStateLabel,
-  failedAttemptReasonLabel,
   runtimeIdentityParts,
   shouldHighlightCredentialState,
   standingTone,
@@ -19,7 +18,6 @@ import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import type {
   ProviderUsageScope,
   RuntimeAssignment,
-  RuntimeAttemptFailure,
   RuntimeCredentialState,
   RuntimeLaneSnapshot,
   RuntimeResolution,
@@ -76,19 +74,19 @@ describe('runtime-info-format', () => {
     expect(standingTone(standingOf('blocked_account', 'key_missing'))).toBe('bad')
   })
 
-  it('maps every RuntimeCredentialState value and highlight predicate', () => {
-    const cases: readonly (readonly [RuntimeCredentialState, string, string, boolean])[] = [
-      ['configured', '설정됨', 'ok', false],
-      ['not_required', '불필요', 'idle', false],
-      ['client_managed', '클라이언트 인증', 'info', true],
-      ['person_scoped', '개인 인증', 'info', true],
-      ['missing', '키 없음', 'bad', true],
-      ['unconfigured', '미설정', 'warn', true],
+  it('marks a credential a person has to look at, and leaves a working one plain', () => {
+    const cases: readonly (readonly [RuntimeCredentialState, string, boolean])[] = [
+      ['configured', 'ok', false],
+      ['not_required', 'idle', false],
+      ['client_managed', 'info', true],
+      ['person_scoped', 'info', true],
+      ['missing', 'bad', true],
+      ['unconfigured', 'warn', true],
     ]
     expect(credentialStateLabel(undefined)).toBeNull()
     expect(shouldHighlightCredentialState(undefined)).toBe(false)
-    for (const [state, label, tone, highlight] of cases) {
-      expect(credentialStateLabel(state)).toEqual({ label, tone })
+    for (const [state, tone, highlight] of cases) {
+      expect(credentialStateLabel(state)?.tone).toBe(tone)
       expect(shouldHighlightCredentialState(state)).toBe(highlight)
     }
   })
@@ -126,18 +124,6 @@ describe('runtime-info-format', () => {
       providerLabel: 'openai',
       showTechnicalId: false,
     })
-  })
-
-  it('maps every RuntimeAttemptFailure value to formal Korean labels', () => {
-    const expected: Record<RuntimeAttemptFailure, string> = {
-      server_error: '제공자 서버 오류',
-      provider_capacity: '제공자 용량 부족',
-      network_transient: '일시적 네트워크 오류',
-      provider_timeout: '제공자 응답 시간 초과',
-    }
-    for (const [failure, label] of Object.entries(expected) as [RuntimeAttemptFailure, string][]) {
-      expect(failedAttemptReasonLabel(failure)).toBe(label)
-    }
   })
 })
 

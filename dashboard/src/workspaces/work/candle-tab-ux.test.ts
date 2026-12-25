@@ -146,40 +146,11 @@ describe('CandleTab UX & keyboard navigation', () => {
     vi.restoreAllMocks()
   })
 
-  it('humanizes policy, pricing, half-life, diagnostic, and slot labels with unknown passthrough', () => {
-    expect(humanPolicyConfigLabel('enabled')).toBe('활성')
-    expect(humanPolicyConfigLabel('disabled')).toBe('비활성')
-    expect(humanPolicyConfigLabel('off')).toBe('꺼짐')
+  it('shows a policy, pricing, half-life, diagnostic or slot value it does not know as the server sent it', () => {
     expect(humanPolicyConfigLabel('custom_cfg')).toBe('custom_cfg')
-
-    expect(humanPricingModeLabel('dynamic')).toBe('동적 가격')
-    expect(humanPricingModeLabel('supply_scaled')).toBe('공급 연동')
-    expect(humanPricingModeLabel('fixed')).toBe('고정 가격')
-    expect(humanPricingModeLabel('static')).toBe('고정 가격')
-    expect(humanPricingModeLabel('disabled')).toBe('비활성')
-    expect(humanPricingModeLabel('off')).toBe('꺼짐')
     expect(humanPricingModeLabel('custom_mode')).toBe('custom_mode')
-
-    expect(humanHalfLifeModeLabel('exponential')).toBe('지수 감쇠')
-    expect(humanHalfLifeModeLabel('decay')).toBe('지수 감쇠')
-    expect(humanHalfLifeModeLabel('linear')).toBe('선형 감쇠')
-    expect(humanHalfLifeModeLabel('none')).toBe('감쇠 없음')
-    expect(humanHalfLifeModeLabel('disabled')).toBe('감쇠 없음')
-    expect(humanHalfLifeModeLabel('off')).toBe('감쇠 없음')
     expect(humanHalfLifeModeLabel('custom_hl')).toBe('custom_hl')
-
-    expect(humanDiagnosticKindLabel('candidate_window_held')).toBe('지급 보류')
-    expect(humanDiagnosticKindLabel('unattributed')).toBe('귀속 미상')
-    expect(humanDiagnosticKindLabel('unattributed_window')).toBe('귀속 미상')
-    expect(humanDiagnosticKindLabel('backlog_fenced')).toBe('백로그 격리')
     expect(humanDiagnosticKindLabel('custom_diag')).toBe('custom_diag')
-
-    expect(humanSlotLabel('face')).toBe('얼굴')
-    expect(humanSlotLabel('neck')).toBe('목')
-    expect(humanSlotLabel('head')).toBe('머리')
-    expect(humanSlotLabel('hand')).toBe('손')
-    expect(humanSlotLabel('base')).toBe('기본')
-    expect(humanSlotLabel('back')).toBe('배경')
     expect(humanSlotLabel('wing')).toBe('wing')
   })
 

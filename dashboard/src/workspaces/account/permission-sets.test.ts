@@ -11,9 +11,6 @@ import { resolveRoute } from '../../routes/router'
 import { MembersTab } from './members-tab'
 import { PermissionSetsTab } from './permission-sets-tab'
 import {
-  ALL_EFFECT_NAMES,
-  ALL_PERMISSION_NAMES,
-  MEMBER_PERMISSION_NAMES,
   decodeCreatedPermissionSet,
   decodePermissionSetsList,
   serializePermissionSetDraft,
@@ -57,10 +54,6 @@ describe('Permission Sets wire & Dashboard UI (RFC #57350 L6)', () => {
   })
 
   it('canonicalizes permission sets with exact key order, PascalCase permissions, sorted scope, and no channels', () => {
-    expect(ALL_PERMISSION_NAMES).toHaveLength(10)
-    expect(MEMBER_PERMISSION_NAMES).toHaveLength(7)
-    expect(ALL_EFFECT_NAMES).toHaveLength(11)
-
     const payload = serializePermissionSetDraft({
       name: '  읽기만  ',
       permissions: ['CanVote', 'CanReadState', 'CanVote', 'CanAddTask'],

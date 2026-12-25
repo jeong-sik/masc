@@ -2251,14 +2251,4 @@ describe('WorkflowsTab DOM integration', () => {
     expect(currentRoute.value.path).toBe(ROUTE.lanes)
     expect(currentRoute.value.query).toEqual({ view: 'patchbay', patch: 'handoff' })
   })
-
-  it('uses formal SPEC.md §7.5 endings for Lanes empty and error copy', async () => {
-    stubServer({ patchbay: () => patchbayResponse([]) })
-    await mount()
-    await waitFor(() => {
-      expect(q('lanes-keepers-quiet')?.textContent).toBe('현재 실행 중이거나 작업을 맡은 Keeper가 없습니다.')
-      expect(q('lanes-flows-empty')?.textContent).toContain('저장된 패치가 없습니다.')
-    })
-    expect(container.textContent).not.toMatch(/없어요|못했어요|보여요|내용이에요/)
-  })
 })

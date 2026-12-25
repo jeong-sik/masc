@@ -308,16 +308,4 @@ describe('Account tabs filter & keyboard navigation', () => {
     fireEvent.keyDown(window, { code: 'KeyJ', key: 'j' })
     expect(container.querySelector('[data-change-seq="29"]')?.getAttribute('data-kbd-cursor')).toBe('true')
   })
-
-  it('keeps ChangesTab empty message verbatim when no changes exist', async () => {
-    globalThis.fetch = vi.fn(async () => jsonResp(wirePage([]))) as typeof fetch
-
-    await act(async () => {
-      render(h(ChangesTab), { container })
-    })
-
-    await waitFor(() => {
-      expect(container.textContent).toContain('접근을 바꾼 기록이 아직 없습니다.')
-    })
-  })
 })

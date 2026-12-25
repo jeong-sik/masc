@@ -221,8 +221,9 @@ let test_multiple_env_prefixes_preserve_order () =
   | _ -> assert false
 
 (* The name and the [=] of an assignment stand outside quotes, as in the shell.
-   A line without an assignment names the whole word as its program, or is not
-   read at all when the word holds a substitution. *)
+   A line without an assignment names the whole word as its program. The parser
+   refuses it, and the caller asks, when an unquoted [=] of the word stands
+   behind a quote or when the word holds a substitution. *)
 let test_a_quoted_name_or_equals_is_no_assignment () =
   let program_of line =
     match Bash.parse_string line with
@@ -246,15 +247,15 @@ let test_a_quoted_name_or_equals_is_no_assignment () =
     ; "A\"B=\"1 printenv A"
     ; "AB'='1 printenv A"
     ; "AB\"=\"1 printenv A"
-    ; "'AB'=1 printenv A"
+    ];
+  List.iter
+    (fun line -> assert (program_of line = None))
+    [ "'AB'=1 printenv A"
     ; "\"AB\"=1 printenv A"
     ; "A'B'=1 printenv A"
     ; "AB''=1 printenv A"
     ; "''AB=1 printenv A"
-    ];
-  List.iter
-    (fun line -> assert (program_of line = None))
-    [ "\"AB=$(echo 1)\" printenv A"
+    ; "\"AB=$(echo 1)\" printenv A"
     ; "\"AB=\"$(echo 1) printenv A"
     ]
 

@@ -267,7 +267,7 @@ let test_an_add_on_speaks_for_its_job () =
     |> List.map (Masc_tui_core.Say.resolve Masc_tui_core.Say.Lang_en)
   in
   let without = said None in
-  Alcotest.(check bool) "the Add-on is named" true (without <> []);
+  Alcotest.(check bool) "it is said to be an Add-on's" true (without <> []);
   Alcotest.(check (list string)) "after its own words, when it has them" (own :: without)
     (said (Some own))
 

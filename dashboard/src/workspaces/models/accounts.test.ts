@@ -105,8 +105,7 @@ describe('the allowance of an account', () => {
   })
 })
 
-it('names the job of an Add-on by what follows the last slash, as the server does', () => {
-  const [judge, rank] = ['acme/score/judge', 'acme/score/rank'].map(jobWords)
-  expect([judge?.name.en, rank?.name.en]).toEqual(['judge', 'rank'])
-  expect(judge?.about?.en).toContain('acme/score')
+it('tells the jobs of two Add-ons apart that name them alike', () => {
+  const [quiz, candle] = ['quiz/grade', 'candle/grade'].map((id) => jobWords(id).name.en)
+  expect(quiz).not.toBe(candle)
 })

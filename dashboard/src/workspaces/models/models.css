@@ -121,7 +121,10 @@ span.mdl-quiet { padding-inline: 0; cursor: default; }
 .mdl-link:disabled { text-decoration: none; cursor: default; }
 .mdl-more { padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-md); }
 .mdl-fold { padding: var(--sp-3); border: 1px dashed var(--line-2); border-radius: var(--radius-lg); }
-.mdl-fold-names { display: block; margin-block-start: var(--sp-1); font-size: var(--fs-11); }
+/* The names of the jobs that are folded away, each a button, over the one that shows them all. */
+.mdl-folded { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border: 1px dashed var(--line-2); border-radius: var(--radius-lg); }
+.mdl-folded > .mdl-fold { padding: var(--sp-1); border: 0; }
+.mdl-folded .mdl-toggle { text-align: start; }
 :is(button.mdl-quiet, .mdl-close, .mdl-more, .mdl-fold):hover { background: var(--button-ghost-bg); color: var(--fg-1); }
 
 /* ── The steps of a list ── */

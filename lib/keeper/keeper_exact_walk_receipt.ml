@@ -246,7 +246,7 @@ let step_input_answer = function
   | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_unfit _
   | Cli_seats_unpublished _ | Cli_answered _ | Stopped_before_visit _ -> Failure.Not_refused
 let input_answers receipt = List.map step_input_answer receipt.steps
-let valid_digest = String_util.is_lowercase_sha256_hex
+let valid_digest text = Result.is_ok (Agent_core_sha256.of_hex text)
 let unique values = List.length values=List.length (List.sort_uniq String.compare values)
 let valid_names values = unique values && List.for_all (fun value -> String.trim value<>"") values
 let check condition detail = if condition then Ok () else Error detail

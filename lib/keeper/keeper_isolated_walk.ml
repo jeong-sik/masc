@@ -23,7 +23,7 @@ let valid_id root walk_id =
   match root with
   | Patch_walks _ -> Safe_identifier.is_portable_name walk_id
   | Forks _ ->
-    String_util.is_lowercase_sha256_hex walk_id
+    Result.is_ok (Agent_core_sha256.of_hex walk_id)
 ;;
 
 let base root ~walk_id =

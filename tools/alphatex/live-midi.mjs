@@ -36,6 +36,11 @@ export function liveMidiPlan(routes, reserved) {
     return { key: `${source}:${destination}`, source, destination, scope: liveMidiScope(route?.scope) }
   }), reserved: claims(reserved) }
 }
+function bound(binding, index, route) {
+  return binding.port === index && binding.source === route.source
+    && binding.device?.kind === 'midi' && binding.device.protocol === 2 && binding.device.id === route.destination
+    && typeof binding.device.name === 'string' && JSON.stringify(liveMidiScope(binding.scope)) === JSON.stringify(route.scope)
+}
 // One read-only native parse uses the actual transport's compiled prefix scopes.
 export async function backingMidiClaims({ path, format, signal, executable = liveMidiPath, spawnProcess = spawn }) {
   signal?.throwIfAborted()
@@ -74,7 +79,7 @@ export async function openLiveMidi({ routes, reserved, signal, onEvent = () => {
     await writeFile(path, JSON.stringify(plan), { flag: 'wx', mode: 0o600, signal })
     signal?.throwIfAborted()
     const child = spawnProcess(executable, ['--plan', path], { stdio: ['pipe', 'pipe', 'pipe'] })
-    let failure = null, final = null, started = false, closed = false, stopping = false, detail = ''
+    let failure = null, final = null, started = false, closed = false, stopping = false, detail = '', live = plan.routes
     const setWaiters = []
     let resolveReady, rejectReady, resolveDone, rejectDone
     const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject })
@@ -91,16 +96,16 @@ export async function openLiveMidi({ routes, reserved, signal, onEvent = () => {
       for (const waiter of setWaiters.splice(0)) waiter.reject(error)
       if (!closed) child.kill('SIGTERM')
     }
-    // `set`: atomically hand the owner a catalog (the plan's routes, keyed) and
-    // the active key subset. Resolves with the `ack` event; the caller decides
-    // whether `admitted` matches its target and re-queues the remainder.
-    function set(routes, active, reserved) {
+    // `set`: ask the running owner for these keyed routes. It opens or refuses
+    // each one by itself. Resolves with the routes that are live afterwards and
+    // the refusals, each with its reason.
+    function set(routes, reserved) {
       if (failure) return Promise.reject(failure)
       if (closed || stopping) return Promise.reject(new Error('Live MIDI owner is closing'))
       try {
         return new Promise((resolve, reject) => {
           setWaiters.push({ resolve, reject, routes })
-          child.stdin.write(`${JSON.stringify({ kind: 'set', routes, active, reserved })}\n`)
+          child.stdin.write(`${JSON.stringify({ kind: 'set', routes, reserved })}\n`)
         })
       } catch (error) { return Promise.reject(error) }
     }
@@ -116,23 +121,20 @@ export async function openLiveMidi({ routes, reserved, signal, onEvent = () => {
           fail(new Error(event.message)); onEvent(event); return
         }
         if (event.kind === 'ack') {
-          const waiter = setWaiters.shift()
-          if (!waiter) throw new Error('Unexpected live MIDI route acknowledgement')
-          const known = key => waiter.routes.some(route => route.key === key)
-          // `unknown-key` keeps the current set, so its admitted keys need not be in
-          // the catalog we just sent; a normal ack may only name catalog keys.
-          const valid = Array.isArray(event.admitted) && Array.isArray(event.rejected)
-            && (event.error === undefined || event.error === 'unknown-key')
-            && !event.admitted.some(key => event.rejected.includes(key))
-            && (event.error === 'unknown-key' || (event.admitted.every(known) && event.rejected.every(known)))
-          if (!valid) throw new Error('Invalid live MIDI route acknowledgement')
-          waiter.resolve(event); onEvent(event); return
+          const waiter = setWaiters[0]
+          if (!waiter || !Array.isArray(event.bindings) || !Array.isArray(event.rejected)) throw new Error('Unexpected live MIDI route acknowledgement')
+          // A requested route that is not live is refused with a reason. A
+          // refused change can leave the route it would have replaced.
+          const next = event.bindings.map((binding, index) => [...waiter.routes, ...live].find(route => bound(binding, index, route)))
+          const refused = waiter.routes.filter(route => !next.includes(route))
+          if (next.includes(undefined) || event.rejected.length !== refused.length
+            || !event.rejected.every(({ key, reason }, index) => key === refused[index].key && typeof reason === 'string' && reason)) throw new Error('Invalid live MIDI route acknowledgement')
+          live = next; setWaiters.shift()
+          waiter.resolve({ routes: live, rejected: event.rejected }); onEvent(event); return
         }
         if (!['monitoring', 'stopped'].includes(event.kind) || final || event.deliveryProtocol !== 2
-          || !Array.isArray(event.bindings) || event.bindings.length !== plan.routes.length
-          || event.bindings.some((binding, index) => binding.port !== index || binding.source !== plan.routes[index].source
-            || binding.device?.kind !== 'midi' || binding.device.protocol !== 2 || binding.device.id !== plan.routes[index].destination
-            || typeof binding.device.name !== 'string' || JSON.stringify(liveMidiScope(binding.scope)) !== JSON.stringify(plan.routes[index].scope))
+          || !Array.isArray(event.bindings) || event.bindings.length !== live.length
+          || !event.bindings.every((binding, index) => bound(binding, index, live[index]))
           || !Number.isInteger(event.pendingWords) || event.pendingWords < 0 || event.pendingWords > 65_536
           || ![event.forwardedMessages, event.filteredMessages].every(value => typeof value === 'string' && /^(0|[1-9][0-9]*)$/.test(value) && BigInt(value) <= 0xffffffffffffffffn)) throw new Error('Invalid selected live MIDI acknowledgement')
         if (event.kind === 'stopped') {
@@ -154,7 +156,7 @@ export async function openLiveMidi({ routes, reserved, signal, onEvent = () => {
         rejectReady(error); rejectDone(error)
       } else {
         // A set with no ack at a clean close must still settle: resolving
-        // would lie about admission, so reject and let the caller re-queue.
+        // would lie about admission, so reject.
         for (const waiter of setWaiters.splice(0)) waiter.reject(new Error('Live MIDI owner is closed'))
         if (!started) rejectReady(new Error('Live MIDI stopped before admission'))
         resolveDone(final)

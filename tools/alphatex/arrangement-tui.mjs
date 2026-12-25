@@ -227,7 +227,7 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
         signal.throwIfAborted()
         owned.handle = await openLiveMidi({ routes, reserved, signal, directory, onEvent(event) {
           if (liveMidi !== owned || signal.aborted) return
-          if (event.kind === 'monitoring') { owned.info = event; owned.phase = 'active' }
+          if (event.kind === 'monitoring' || event.kind === 'ack') { owned.info = event; owned.phase = 'active' }
           if (event.kind === 'error') { owned.failure = new Error(event.message); owned.phase = 'failed'; owned.info = null }
           draw()
         } })
@@ -804,7 +804,10 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
           let next
           switch (value.action) {
             case 'clear': next = []; break
-            case 'remove': next = liveRoutes.filter(route => route.source !== value.source || route.destination !== value.destination); break
+            case 'remove':
+              next = liveRoutes.filter(route => route.source !== value.source || route.destination !== value.destination)
+              if (next.length === liveRoutes.length) throw new Error(`No live MIDI route ${value.source}:${value.destination}`)
+              break
             case 'set': next = [...liveRoutes.filter(route => route.source !== value.route.source || route.destination !== value.route.destination), value.route]; break
             default: throw new Error('Unknown live MIDI route change')
           }
@@ -820,15 +823,11 @@ export async function viewArrangement({ path, loaded, initialDocument, root = re
           const owner = liveMidi, signal = owner.controller.signal
           const reserved = (await Promise.all([...playerPlans.values()].map(plan => inspectMidiPlan(plan, signal)))).flat()
           signal.throwIfAborted()
-          const ack = await owner.handle.set(next, next.map(route => route.key), reserved)
-          if (ack.error) throw new Error(`Live MIDI rejected the route set: ${ack.error}`)
-          liveRoutes = next.filter(route => ack.admitted.includes(route.key))
-          if (ack.rejected.length) {
-            // A route that could not open leaves the target; re-queue the
-            // remainder so the monitor converges without a restart.
-            await owner.handle.set(next, liveRoutes.map(route => route.key), reserved)
-          }
+          const { routes, rejected } = await owner.handle.set(next, reserved)
+          liveRoutes = routes
+          if (rejected.length) throw new Error(rejected.map(({ key, reason }) => `MIDI route ${key} refused: ${reason}`).join('; '))
         })
+        status = 'MIDI monitor updated'
         break
       }
       case 'midi-input': midiInput = value.input; status = 'MIDI input selected'; break

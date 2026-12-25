@@ -55,8 +55,8 @@ struct UmpLiveClaim: Decodable {
     }
     func conflicts(_ other: Self) -> Bool { destination == other.destination && scope.overlaps(other.scope) }
 }
-struct UmpLiveRoute: Decodable {
-    // Stable identity of the route inside one live owner. `live-set` selects
+struct UmpLiveRoute: Decodable, Equatable {
+    // Stable identity of the route inside one live owner. `live-set` matches
     // active routes by key, so a key must survive across reconfigure commands.
     let key: String
     let source: String
@@ -73,8 +73,8 @@ struct UmpLivePlan: Decodable {
         guard schemaVersion == 1 else { throw MidiFailure("invalid live MIDI plan") }
         try Self.validate(routes: routes, reserved: reserved)
     }
-    // The same contract governs the startup plan and every `live-set` target
-    // subset, so the active set is always a legal standalone plan.
+    // The same contract governs the startup plan and each route a `live-set`
+    // adds, so the active set is always a legal standalone plan.
     static func validate(routes: [UmpLiveRoute], reserved: [UmpLiveClaim]) throws {
         guard !routes.isEmpty else { throw MidiFailure("live MIDI requires at least one active route") }
         var keys = Set<String>()
@@ -91,9 +91,11 @@ struct UmpLivePlan: Decodable {
             }
         }
         for (index, route) in routes.enumerated() {
-            guard !reserved.contains(where: route.claim.conflicts),
-                  !routes.prefix(index).contains(where: { route.claim.conflicts($0.claim) }) else {
-                throw MidiFailure("live MIDI shares physical destination/group/channel ownership")
+            guard !reserved.contains(where: route.claim.conflicts) else {
+                throw MidiFailure("MIDI output \(route.destination) is already in use by the backing on the same channels")
+            }
+            if let owner = routes.prefix(index).first(where: { route.claim.conflicts($0.claim) }) {
+                throw MidiFailure("MIDI output \(route.destination) is already in use by route \(owner.key) on the same channels")
             }
         }
     }
@@ -215,59 +217,47 @@ final class UmpLiveInput {
         lock.lock(); if firstFailure == nil { firstFailure = error }; accepting = false; lock.unlock()
         DispatchQueue.main.async { self.stop() }
     }
-    // `live-set`: reconcile the running owner to a new catalog and active key
-    // set. Routes that stay active keep their CoreMIDI connections; only added
-    // routes are opened and only removed routes are closed. A route that cannot
-    // open is reported in `rejected` instead of stopping the owner, and the ACK
-    // admits exactly the live set so the caller can judge a target match.
-    func set(routes: [UmpLiveRoute], active: [String], reserved: [UmpLiveClaim]?) throws {
+    // `live-set`: make `routes` the routes of the running owner. An unchanged
+    // route keeps its CoreMIDI connections. An added or changed route is judged
+    // by itself beside the routes that stay: when it is not allowed or cannot
+    // open, `rejected` names it with the reason, and the route it would have
+    // changed goes on playing. The exception is a running route whose channels
+    // `reserved` now claims: it is closed, and refused if asked for unchanged.
+    // The ACK carries the routes that are now live.
+    func set(routes: [UmpLiveRoute], reserved: [UmpLiveClaim]?) throws {
         guard Thread.isMainThread, state == .running else { throw MidiFailure("live MIDI set requires its running lifecycle") }
         if let reserved { self.reserved = reserved }
         try checkReservations()
-        var catalog: [String: UmpLiveRoute] = [:]
+        var keys = Set<String>()
         for route in routes {
-            guard !route.key.isEmpty, catalog.updateValue(route, forKey: route.key) == nil else {
+            guard !route.key.isEmpty, keys.insert(route.key).inserted else {
                 throw MidiFailure("live MIDI route keys must be unique and non-empty")
             }
         }
-        var activeKeys = Set<String>()
-        for key in active {
-            guard catalog[key] != nil else {
-                // An active key the catalog does not define is a protocol error:
-                // keep the current set and name the refusal instead of opening a
-                // route from a bare key.
-                try onEvent?(["kind": "ack", "admitted": activeRoutes.map(\.key), "rejected": [], "error": "unknown-key"])
-                return
-            }
-            activeKeys.insert(key)
+        var live = zip(activeRoutes, outputs).filter {
+            keys.contains($0.0.key) && !self.reserved.contains(where: $0.0.claim.conflicts)
         }
-        // The active subset, in catalog order, is itself a legal plan.
-        let desired = routes.filter { activeKeys.contains($0.key) }
-        if !desired.isEmpty { try UmpLivePlan.validate(routes: desired, reserved: self.reserved) }
-        let kept = Dictionary(zip(activeRoutes, outputs).filter { activeKeys.contains($0.0.key) }.map { ($0.0.key, $0) },
-                              uniquingKeysWith: { first, _ in first })
-        var nextRoutes: [UmpLiveRoute] = [], nextOutputs: [UmpOutput] = [], rejected: [String] = []
-        for route in desired {
-            if let (old, output) = kept[route.key],
-               old.source == route.source, old.destination == route.destination, old.scope == route.scope {
-                nextRoutes.append(route); nextOutputs.append(output)
-                continue
-            }
+        var rejected: [[String: String]] = []
+        for route in routes {
+            let index = live.firstIndex { $0.0.key == route.key }
+            if let index, live[index].0 == route { continue }
             let output = UmpOutput(bindings: [UmpBinding(source: route.source, destination: route.destination)])
             output.onFailure = { [weak self] error in self?.stop(error: error) }
             do {
+                let others = live.map { $0.0 }.filter { $0.key != route.key }
+                try UmpLivePlan.validate(routes: others + [route], reserved: self.reserved)
                 try ensureSource(route.source)
                 try output.prepare()
-                nextRoutes.append(route); nextOutputs.append(output)
+                if let index { live[index] = (route, output) } else { live.append((route, output)) }
             } catch {
-                try? output.close(); rejected.append(route.key)
+                try? output.close(); rejected.append(["key": route.key, "reason": String(describing: error)])
             }
         }
-        let nextKeys = Set(nextRoutes.map(\.key))
-        for (route, output) in zip(activeRoutes, outputs) where !nextKeys.contains(route.key) { try? output.close() }
-        activeRoutes = nextRoutes; outputs = nextOutputs
-        syncSources(Set(nextRoutes.map(\.source)))
-        try onEvent?(["kind": "ack", "admitted": nextRoutes.map(\.key), "rejected": rejected])
+        for output in outputs where !live.contains(where: { $0.1 === output }) { try? output.close() }
+        activeRoutes = live.map { $0.0 }; outputs = live.map { $0.1 }
+        syncSources(Set(activeRoutes.map(\.source)))
+        var ack = snapshot("ack"); ack["rejected"] = rejected
+        try onEvent?(ack)
     }
     // Open a source the first time a route needs it and drop it once the last
     // route releases it. A route that already has its port stays untouched, so
@@ -288,12 +278,14 @@ final class UmpLiveInput {
     }
     func receive(_ list: UnsafePointer<MIDIEventList>, context: UnsafeMutableRawPointer?) {
         lock.lock()
-        guard accepting else { lock.unlock(); return }
-        let source = context.flatMap { sources[MIDIEndpointRef(UInt(bitPattern: $0))] }
+        // CoreMIDI calls on its own thread, so a source that `live-set` is opening
+        // or has just closed can still deliver. It has no live route: like input
+        // before startup, its packet is left out and the other routes go on.
+        guard accepting, let source = context.flatMap({ sources[MIDIEndpointRef(UInt(bitPattern: $0))] }) else { lock.unlock(); return }
         callbacks.enter(); lock.unlock()
         defer { callbacks.leave() }
-        guard list.pointee.protocol == ._2_0, let source else {
-            fail(MidiFailure("unbound live MIDI callback or protocol")); return
+        guard list.pointee.protocol == ._2_0 else {
+            fail(MidiFailure("live MIDI input did not arrive in protocol 2")); return
         }
         var packet = UnsafeRawPointer(list).advanced(by: MemoryLayout<MIDIEventList>.offset(of: \.packet)!)
         for _ in 0..<list.pointee.numPackets {

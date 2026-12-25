@@ -128,7 +128,7 @@ array, including `[]` for a standalone owner:
 {
   "schemaVersion": 1,
   "routes": [
-    {"source": "1234", "destination": "5678", "scope": {"kind": "channels", "channels": [{"group": 0, "channel": 0}]}}
+    {"key": "1234:5678", "source": "1234", "destination": "5678", "scope": {"kind": "channels", "channels": [{"group": 0, "channel": 0}]}}
   ],
   "reserved": [{"destination": "5678", "scope": {"kind": "channels", "channels": [{"group": 0, "channel": 1}]}}]
 }
@@ -143,6 +143,7 @@ the whole destination. No route rewrites a message's group or channel.
 
 Overlapping destination scopes across routes or against declared reservations
 are rejected before resources open. Disjoint channels can share a destination.
+Each route has its own `key`, by which a later `set` finds it.
 The TUI obtains backing claims with `music-midi-live reservations --file PLAN
 --format FORMAT`, using the same MIDI region and UMP prefix ownership as playback.
 It retains the private plan during inspection and playback, closes an old live
@@ -167,7 +168,14 @@ performance duration/event budget.
 Stdout JSONL publishes `monitoring` only after selected resources are validated.
 It includes `deliveryProtocol`, source/destination/scope bindings,
 `forwardedMessages`, `filteredMessages` and `pendingWords`. Message counters are
-decimal strings. Stdin accepts `{"kind":"status"}` and `{"kind":"stop"}`.
+decimal strings. Stdin accepts `{"kind":"status"}`, `{"kind":"stop"}` and
+`{"kind":"set","routes":[...],"reserved":[...]}`, which makes `routes` the routes
+of the running owner. Routes that do not change stay connected. An added or
+changed route that overlaps or cannot open is refused by itself, and a refused
+change leaves the route as it was. The exception is a running route whose channels
+`reserved` now claims: it is closed, and refused if `routes` asks for it unchanged.
+The `ack` has the fields of `monitoring` for the routes that are now live, plus
+`rejected` with the `key` and `reason` of each refused route.
 EOF, SIGINT, SIGTERM, SIGHUP, malformed commands, selected endpoint removal,
 identity/state/property failure and send errors stop this owner. There is no
 replacement device. Stop closes admission, waits for admitted callback handoffs,

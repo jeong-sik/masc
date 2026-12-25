@@ -128,15 +128,20 @@ async function controller(options={}){
     openLiveMidi:async options=>{
       observed.liveAttempts.push(options);admitLive?.(options)
       let finish,reject;const completion=new Promise((yes,no)=>{finish=yes;reject=no})
-      const info={kind:"monitoring",bindings:options.routes.map(route=>({source:route.source,device:{id:route.destination,name:"Instrument"},scope:route.scope}))}
-      const entry={options,finish,reject,stops:0,set:async(routes,active,reserved)=>{
-        observed.liveAttempts.push({routes,reserved,active,set:true})
-        const desired=routes.filter(route=>active.includes(route.key)),rejected=[],admitted=[]
-        for(const route of desired){
-          try{admitLive?.({routes:[route],reserved});admitted.push(route.key)}
-          catch{rejected.push(route.key)}
-        }
-        return {kind:'ack',admitted,rejected}
+      let live=options.routes
+      const report=kind=>({kind,bindings:live.map(route=>({source:route.source,device:{id:route.destination,name:"Instrument"},scope:route.scope}))})
+      const info=report('monitoring')
+      // Like the native owner: a route is refused by itself, and a refused
+      // change leaves the route it would have replaced.
+      const entry={options,finish,reject,stops:0,set:async(routes,reserved)=>{
+        observed.liveAttempts.push({routes,reserved,set:true})
+        const rejected=[]
+        live=routes.flatMap(route=>{
+          try{admitLive?.({routes:[route],reserved});return [route]}
+          catch(error){rejected.push({key:route.key,reason:error.message});return live.filter(old=>old.key===route.key)}
+        })
+        options.onEvent(report('ack'))
+        return {routes:live,rejected}
       }};observed.live.push(entry);options.onEvent(info)
       return {ready:Promise.resolve(info),completion,stop(){entry.stops++},set:entry.set}
     },
@@ -1030,7 +1035,7 @@ test('live route replacement reconfigures one owner while preserving independent
  // (A): the running owner is reconfigured in place; it is never settled and reopened.
  assert.equal(first.stops,0);assert.equal(view.observed.live.length,1)
  const change=view.observed.liveAttempts.at(-1)
- assert.deepEqual(change.routes.map(route=>route.key),['10:42','11:43']);assert.deepEqual(change.active,['10:42','11:43'])
+ assert.deepEqual(change.routes.map(route=>route.key),['10:42','11:43'])
  let ended=false;view.done.then(()=>{ended=true});view.key('q');await flush();assert.ok(first.stops>0);assert.equal(ended,false)
  first.finish({});await view.done;assert.equal(view.process.stdin.isRaw,false)
 })
@@ -1083,9 +1088,10 @@ for(const conflict of [false,true])test(`live owner ${conflict?'refuses an overl
  const change=view.observed.liveAttempts.at(-1)
  assert.deepEqual(change.reserved,claims)
  assert.equal(change.routes[0].scope.channels[0].channel,conflict?0:2)
- // The overlapping route is rejected (and the target re-queued without it); the
- // disjoint route is admitted alongside the backing.
- assert.deepEqual(change.active,conflict?[]:['10:42'])
+ // The next change starts from the routes that are live: the refused scope left
+ // the one that was playing, the disjoint scope replaced it.
+ view.command('midi-monitor 11 43 1 5');await flush()
+ assert.deepEqual(view.observed.liveAttempts.at(-1).routes.map(route=>[route.key,route.scope.channels[0].channel]),[['10:42',conflict?1:2],['11:43',4]])
  view.key('q');await flush()
  for(const entry of view.observed.live)entry.finish({})
  view.observed.players[0]?.finish()

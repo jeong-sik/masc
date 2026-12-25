@@ -11,12 +11,17 @@
 
 let default_externalize_threshold_bytes = Common.max_tool_result_wire_bytes
 
-let semantic_answer_fingerprint reader (result : Tool_result.result) =
-  match reader (Tool_result.message result) with
-  | None -> None
-  | Some answer ->
-    Some
-      (Agent_core_sha256.(digest_string (answer |> Yojson.Safe.sort |> Yojson.Safe.to_string) |> to_hex))
+(* Only a result sent as a reference alone carries a fingerprint; one the
+   model reads, whole or in an envelope, is asked for none. Reading the answer
+   parses the whole output, and the fingerprint writes it out again. The tool
+   has already acted, so a cancelled call still waits for its fingerprint. *)
+let semantic_answer_fingerprint reader output_text =
+  Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+    match reader output_text with
+    | None -> None
+    | Some answer ->
+      Some
+        (Agent_core_sha256.(digest_string (answer |> Yojson.Safe.sort |> Yojson.Safe.to_string) |> to_hex)))
 
 type projection_error_kind =
   | Artifact_storage_failure
@@ -183,13 +188,16 @@ let within_ceiling ~model_projection text =
   String.length text <= Tool_output.inline_ceiling_bytes model_projection
 ;;
 
-let project_content ?base_path ?stored_preview ?answer_fingerprint ~model_projection message =
+let project_content ?base_path ?stored_preview ?(answer_fingerprint = fun () -> None)
+      ~model_projection message
+  =
   if within_ceiling ~model_projection message
   then Ok message
   else
     match model_projection with
     | Tool_output.Store_above { threshold_bytes } ->
-      maybe_externalize ?base_path ?stored_preview ?answer_fingerprint ~threshold_bytes message
+      maybe_externalize ?base_path ?stored_preview
+        ?answer_fingerprint:(answer_fingerprint ()) ~threshold_bytes message
     | Tool_output.Inline_up_to { maximum_bytes } ->
       Error
         { kind = Inline_budget_exceeded
@@ -275,7 +283,7 @@ let agent_core_error_class_of_tool_failure_class = function
 let project_result
       ?base_path
       ?stored_preview
-      ?answer_fingerprint
+      ?(answer_fingerprint = fun () -> None)
       ?inline_message
       ?inline_diagnostic
       ?on_externalization_error
@@ -287,7 +295,7 @@ let project_result
   : Agent_core.Types.tool_result
   =
   let project () =
-    project_content ?base_path ?stored_preview ?answer_fingerprint ~model_projection message
+    project_content ?base_path ?stored_preview ~answer_fingerprint ~model_projection message
   in
   let projected =
     match Tool_output.normalized_artifact_refs_in_json structured_content with
@@ -309,37 +317,39 @@ let project_result
                (Keeper_tool_answer.verified_stored_answer), so a repeated
                call keeps one identity even while the manifest bytes —
                execution time included — differ between runs. *)
-            (match Tool_output.with_answer_fingerprint reference answer_fingerprint with
-             | Ok reference ->
-               let marker () =
-                 Tool_output.encode_for_agent_core (Tool_output.Stored reference)
+            let marker () =
+              match
+                Tool_output.with_answer_fingerprint reference (answer_fingerprint ())
+              with
+              | Ok reference ->
+                Ok (Tool_output.encode_for_agent_core (Tool_output.Stored reference))
+              | Error error ->
+                Error
+                  { kind = Artifact_storage_failure
+                  ; message = Tool_output.make_error_to_string error }
+            in
+            (match artifact_projection with
+             | Tool_output.Reference_only -> marker ()
+             | Tool_output.Inline_with_reference
+             | Tool_output.Inline_with_structured_diagnostic ->
+               let inline_content = match artifact_projection with
+                 | Tool_output.Reference_only -> None
+                 | Tool_output.Inline_with_reference -> inline_message
+                 | Tool_output.Inline_with_structured_diagnostic -> inline_diagnostic
                in
-               (match artifact_projection with
-                | Tool_output.Reference_only -> Ok (marker ())
-                | Tool_output.Inline_with_reference
-                | Tool_output.Inline_with_structured_diagnostic ->
-                  let inline_content = match artifact_projection with
-                    | Tool_output.Reference_only -> None
-                    | Tool_output.Inline_with_reference -> inline_message
-                    | Tool_output.Inline_with_structured_diagnostic -> inline_diagnostic
-                  in
-                  let envelope = artifact_result_envelope
-                    ~reference ~structured_content ?content:inline_content () in
-                  let ceiling = Tool_output.inline_ceiling_bytes model_projection in
-                  if within_ceiling ~model_projection envelope
-                  then Ok envelope
-                  else
-                    let content = marker () in
-                    if within_ceiling ~model_projection content then Ok content
-                    else Error
-                      { kind = Inline_budget_exceeded
-                      ; message = Printf.sprintf
-                          "artifact reference exceeds descriptor budget (%d > %d bytes)"
-                          (String.length content) ceiling })
-             | Error error ->
-               Error
-                 { kind = Artifact_storage_failure
-                 ; message = Tool_output.make_error_to_string error })
+               let envelope = artifact_result_envelope
+                 ~reference ~structured_content ?content:inline_content () in
+               let ceiling = Tool_output.inline_ceiling_bytes model_projection in
+               if within_ceiling ~model_projection envelope
+               then Ok envelope
+               else
+                 Result.bind (marker ()) (fun content ->
+                   if within_ceiling ~model_projection content then Ok content
+                   else Error
+                     { kind = Inline_budget_exceeded
+                     ; message = Printf.sprintf
+                         "artifact reference exceeds descriptor budget (%d > %d bytes)"
+                         (String.length content) ceiling }))
           | Error message -> Error { kind = Artifact_storage_failure; message }))
   in
   match projected with
@@ -482,27 +492,30 @@ let fits_inline ~model_projection tr = within_ceiling ~model_projection (inline_
 
 let to_agent_core_typed_result
       ?base_path
-      ?(answer_reader = fun _ -> None)
+      ?answer_reader
       ?(model_projection = Tool_output.default_model_projection)
       ?on_externalization_error
       (tr : Tool_result.result)
   : Agent_core.Types.tool_result
   =
+  let answer_fingerprint text () =
+    Option.bind answer_reader (fun reader -> semantic_answer_fingerprint reader text)
+  in
   match tr with
   | Tool_result.Completed output ->
-    let answer_fingerprint = semantic_answer_fingerprint answer_reader tr in
+    let text = inline_text tr in
     project_result
       ?base_path
-      ?answer_fingerprint
+      ~answer_fingerprint:(answer_fingerprint text)
       ?on_externalization_error
       ~model_projection
       ~structured_content:(Tool_result.data tr)
       ~metadata:(Tool_result.metadata tr)
-      (inline_text tr)
+      text
       (fun content ->
          Ok { Agent_core.Types.content; content_blocks = output.content_blocks; _meta = output.metadata })
   | Tool_result.Deferred output ->
-    let answer_fingerprint = semantic_answer_fingerprint answer_reader tr in
+    let text = inline_text tr in
     let disposition_field =
       "masc.tool_disposition", `String (Tool_result.string_of_disposition tr)
     in
@@ -514,12 +527,12 @@ let to_agent_core_typed_result
     in
     project_result
       ?base_path
-      ?answer_fingerprint
+      ~answer_fingerprint:(answer_fingerprint text)
       ?on_externalization_error
       ~model_projection
       ~structured_content:(Tool_result.data tr)
       ~metadata:(Tool_result.metadata tr)
-      (inline_text tr)
+      text
       (fun content ->
          Ok { Agent_core.Types.content; content_blocks = output.content_blocks; _meta = Some metadata })
   | Tool_result.Failed { effect_disposition; class_; message; data_source; metadata; _ } ->

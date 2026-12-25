@@ -1906,7 +1906,7 @@ let with_arrived_rows ~keeper_name ~raw_trace_run ~invocation ~tool_name
 
 let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_input ~tool_approval
     ~runtime_label ~keeper_name
-    ~turn_count ~context ~tools ~loading_plan
+    ~turn_count ~context ~loading_plan
     ~(hooks : Agent_core.Hooks.hooks) ~event_bus ~context_injector
     ~terminal_effect_state ~terminal_error ~pre_tool_rejects ~raw_trace_run
     ~next_dynamic_invocation_index ~on_tool_boundary ~on_result_handoff ~result_producer
@@ -2037,10 +2037,12 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
             record_terminal_error terminal_error detail;
             { success = false; content = detail; content_blocks = None; abort_turn = None; on_response_sent = None }
           | Agent_core.Agent_tool_pre_execution_gate.Admit ->
+            (* The client already chose this tool. Handing over the whole
+               list would index every tool of the turn for one call. *)
             (match
                Agent_core.Agent_tools.find_and_execute_tool
                  ~context
-                 ~tools
+                 ~tools:[ tool ]
                  ~hooks:execution_hooks
                  ~event_bus
                  ~tracer:Agent_core.Tracing.null
@@ -2412,7 +2414,6 @@ let dynamic_tools ~result_scope ?base_path ~continuation_channel ~arrived_stimul
             ~keeper_name
             ~turn_count
             ~context
-            ~tools
             ~loading_plan
             ~hooks
             ~event_bus

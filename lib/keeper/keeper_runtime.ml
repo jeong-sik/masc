@@ -846,11 +846,19 @@ let running_keepers_to_sync ~base_path =
    have to be asked to know, so the fleet is read in one pool job. A keeper
    that is out of step is read again here before it is written: its owner may
    have written it while the job ran. One that stopped running meanwhile is
-   the boot path's, which records its own result. *)
+   the boot path's, which records its own result. A read or a write that
+   raises is that keeper's failure and leaves the others their turn. *)
 let sync_running_declarations (config : Workspace.config) names =
+  let own_failure step name =
+    match step config name with
+    | answer -> answer
+    | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as stop) ->
+      raise stop
+    | exception exn -> Error (boot_meta_error Meta_read_error (Printexc.to_string exn))
+  in
   let read =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      List.map (fun name -> name, read_declared_meta config name) names)
+      List.map (fun name -> name, own_failure read_declared_meta name) names)
   in
   List.iter
     (fun (name, declared) ->
@@ -860,7 +868,7 @@ let sync_running_declarations (config : Workspace.config) names =
            match declared with
            | Ok (In_step (_, meta)) -> Ok meta
            | Error error -> Error error
-           | Ok (Out_of_step _) -> ensure_keeper_meta_with_cause config name
+           | Ok (Out_of_step _) -> own_failure ensure_keeper_meta_with_cause name
          in
          match remember_boot_meta_result config name result with
          | Ok (_ : keeper_meta) -> ()

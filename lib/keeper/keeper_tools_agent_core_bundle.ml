@@ -617,8 +617,7 @@ let make_tool_bundle_for_capability_surface
              let bridge h =
                Tool_bridge.agent_core_tool_of_schema_with_execution_env
                ~base_path:config.base_path
-               ~answer_reader:(fun output_text ->
-                 Keeper_tool_answer.answer ~tool_name:model_name ~output_text)
+               ?answer_reader:(Keeper_tool_answer.answer_reader descriptor.runtime_handler)
                ~model_projection:(model_projection_for_call descriptor.model_output_projection)
                ?on_externalization_error
                ~schema

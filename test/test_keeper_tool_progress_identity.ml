@@ -629,6 +629,86 @@ let test_execute_manifest_identity_does_not_read_child_artifacts () =
     (match Tool_blob_store.fetch store ~sha256:stdout.sha256 with Ok None -> true | _ -> false)
 
 
+(* Only a result sent as a reference alone carries a fingerprint. Reading its
+   answer parses the whole output, so the domain that ran the tool does not do
+   it, and a result the model reads, whole or in an envelope, is not read at
+   all. *)
+let test_only_a_references_answer_is_read_and_on_the_pool () =
+  let base_path = Filename.temp_file "masc-answer-on-the-pool" "" in
+  Sys.remove base_path;
+  Unix.mkdir base_path 0o700;
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let read =
+    match A.answer_reader Masc.Keeper_tool_descriptor.Tool_execute with
+    | Some read -> read
+    | None -> fail "a command's answer leaves its execution time out"
+  in
+  let result_of data =
+    Tool_result.make_ok ~tool_name:"Execute" ~start_time:(Tool_timing.start ()) ~data ()
+  in
+  let payload ~stdout =
+    result_of (Yojson.Safe.from_string (execute_payload ~elapsed_ms:1170 ~stdout))
+  in
+  let project result =
+    let read_on = Atomic.make None in
+    match
+      Masc.Tool_bridge.to_agent_core_typed_result ~base_path
+        ~answer_reader:(fun output_text ->
+          Atomic.set read_on (Some (Domain.self ()));
+          read output_text)
+        result
+    with
+    | Ok typed -> typed.Agent_core.Types.content, Atomic.get read_on
+    | Error error -> fail error.Agent_core.Types.message
+  in
+  let short = payload ~stdout:"logged in" in
+  let content, read_on = project short in
+  check string "the model reads a short output whole" (Tool_result.message short) content;
+  check bool "and nothing reads its answer" true (Option.is_none read_on);
+  let past_the_ceiling = O.inline_ceiling_bytes O.default_model_projection + 1 in
+  let long = String.make past_the_ceiling 'x' in
+  let enveloped =
+    let output =
+      Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes:long
+        ~mime:"text/plain"
+      |> O.normalized_artifact_ref_to_json
+    in
+    match
+      Masc.Tool_bridge.attach_artifact_manifest
+        ~projection:O.Inline_with_structured_diagnostic ~base_path
+        (result_of (`Assoc [ "ok", `Bool true; "output_artifact", output ]))
+    with
+    | Ok result -> result
+    | Error error -> fail error.Masc.Tool_bridge.message
+  in
+  let content, read_on = project enveloped in
+  (match O.decode_structured_reference content with
+   | O.Result_envelope_manifest (_ : O.artifact_ref) -> ()
+   | O.No_structured_reference
+   | O.Invalid_structured_handle _
+   | O.Structured_handle _
+   | O.Invalid_result_envelope_manifest _ ->
+     fail "a result with a stored output and a short receipt goes as an envelope");
+  check bool "nothing reads an envelope's answer" true (Option.is_none read_on);
+  let content, read_on = project (payload ~stdout:long) in
+  (match O.decode_from_agent_core content with
+   | O.Decoded reference ->
+     check bool "a stored output carries its answer's fingerprint" true
+       (Option.is_some reference.O.answer_fingerprint)
+   | O.Not_marker | O.Invalid_marker _ -> fail "an output past the ceiling must be stored");
+  match read_on with
+  | Some domain -> check bool "read on a pool worker" true (domain <> Domain.self ())
+  | None -> fail "the stored answer was not read"
+
+(* Such a result has no answer to read, so its projection submits nothing. *)
+let test_a_whole_output_tool_has_no_reader () =
+  check bool "a file read" true
+    (Option.is_none (A.answer_reader Masc.Keeper_tool_descriptor.Tool_read_file))
+
 let () =
   run "keeper_tool_progress_identity"
     [ ( "identity"
@@ -666,5 +746,9 @@ let () =
             test_non_json_output_keeps_the_byte_hash
         ; test_case "the input reaches the answer through the memo" `Quick
             test_the_input_reaches_the_answer_through_the_memo
+        ; test_case "only a reference's answer is read, and on the pool" `Quick
+            test_only_a_references_answer_is_read_and_on_the_pool
+        ; test_case "a whole-output tool has no reader" `Quick
+            test_a_whole_output_tool_has_no_reader
         ] )
     ]

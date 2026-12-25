@@ -894,6 +894,34 @@ let test_budget_still_bounds_a_large_input () =
      |> to_int)
 ;;
 
+(* Every gated call of a turn takes a snapshot of the calls before it. Writing
+   those calls out again each time would allocate at least their text. *)
+let test_a_later_snapshot_does_not_write_the_calls_again () =
+  let context =
+    Masc.Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial:(`Assoc [])
+  in
+  List.iter
+    (fun index ->
+       Masc.Keeper_gate_causal_context.record_tool_result
+         context
+         ~operation:"network_read"
+         ~input:(`Assoc [ "index", `Int index; "body", `String (String.make 1000 'x') ])
+         (huge_tool_result index))
+    (List.init 40 Fun.id);
+  let first = (Masc.Keeper_gate_causal_context.snapshot context).snapshot in
+  let before = Gc.allocated_bytes () in
+  let second = (Masc.Keeper_gate_causal_context.snapshot context).snapshot in
+  let allocated = Gc.allocated_bytes () -. before in
+  let kept, omitted = completed_calls_of_snapshot context in
+  check int "every call fits" 0 omitted;
+  check bool "the same calls make the same snapshot" true (Yojson.Safe.equal first second);
+  check
+    bool
+    "the later snapshot allocates less than the calls' text"
+    true
+    (allocated < float_of_int (encoded_json_bytes kept))
+;;
+
 let test_completed_calls_short_list_is_whole () =
   let context =
     Masc.Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial:(`Assoc [])
@@ -2690,6 +2718,8 @@ let () =
             test_budget_still_bounds_a_large_input
         ; test_case "short call list is passed through whole" `Quick
             test_completed_calls_short_list_is_whole
+        ; test_case "a later snapshot does not write the calls again" `Quick
+            test_a_later_snapshot_does_not_write_the_calls_again
         ] )
     ; ( "observation_partition"
       , [ test_case

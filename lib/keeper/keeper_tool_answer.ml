@@ -94,13 +94,17 @@ let producer_output output_text =
   | exception Yojson.Json_error _ -> output_text
 ;;
 
+let answer_reader handler =
+  match reader handler with
+  | Whole_output -> None
+  | Reads_answer read -> Some (fun output_text -> read (producer_output output_text))
+;;
+
 let answer ~tool_name ~output_text =
   match resolve tool_name with
   | Outside_keeper_descriptors -> None
   | Keeper_handler handler ->
-    (match reader handler with
-     | Whole_output -> None
-     | Reads_answer read -> read (producer_output output_text))
+    Option.bind (answer_reader handler) (fun read -> read output_text)
 ;;
 
 (* Only the bridge's closed manifest envelope may expose an original answer.

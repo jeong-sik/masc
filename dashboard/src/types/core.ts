@@ -57,32 +57,6 @@ interface TaskHandoffContext {
   updated_by?: string | null
 }
 
-// --- Board ---
-
-/** Decoded Board attachment written through the typed post argument. */
-export type BoardAttachmentKind =
-  | 'image' | 'video' | 'youtube' | 'external_link'
-  | 'file' | 'audio' | 'score' | 'midi'
-
-export type BoardAttachmentSource =
-  | { kind: 'url'; url: string; name?: string; sizeBytes?: number; width?: number | null; height?: number | null }
-  | { kind: 'artifact'; sha256: string; bytes: number; mime: string; name?: string }
-
-/** `source.name` is the entry's optional display label (the original file name). */
-export interface BoardAttachment {
-  kind: BoardAttachmentKind
-  source: BoardAttachmentSource
-}
-
-/**
- * Decode result for one raw `meta.attachments` entry. Entries that fail the
- * typed wire contract are kept as `{ ok: false }` so surfaces render an
- * explicit failure card instead of silently skipping them.
- */
-export type BoardAttachmentDecode =
-  | { ok: true; attachment: BoardAttachment }
-  | { ok: false; raw: unknown }
-
 // --- Keeper runtime ---
 
 // The values Keeper_trust_disposition.to_wire sends, in its declaration

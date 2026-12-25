@@ -134,9 +134,7 @@ let connection_typ ~page_info_typ =
   let invalid_event_typ =
     Schema.obj "TaskHistoryInvalidEvent"
       ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (_ : string * int) -> "task_history_invalid_event")
-        ; Schema.field "file" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        [ Schema.field "file" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ ((file, _) : string * int) -> file)
         ; Schema.field "offset" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
             ~resolve:(fun _ ((_, offset) : string * int) -> offset)
@@ -145,9 +143,7 @@ let connection_typ ~page_info_typ =
   let invalid_layout_typ =
     Schema.obj "TaskHistoryInvalidLayout"
       ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (_ : string) -> "task_history_invalid_layout")
-        ; Schema.field "entry" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        [ Schema.field "entry" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (entry : string) -> entry)
         ]
   in

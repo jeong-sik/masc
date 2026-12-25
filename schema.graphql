@@ -8346,7 +8346,6 @@ type Task implements Node {
   lastTransitionAt: String!
   goalId: String
   lifecycle: TaskLifecycle!
-  contract: TaskContract
   goal: Goal
   unansweredRejection: TaskUnansweredRejection
   flawRejections: [TaskFlawRejection!]!
@@ -8382,13 +8381,6 @@ type TaskClaimed {
   assignee: Keeper
   assigneeName: String!
   claimedAt: String!
-}
-
-type TaskContract {
-  completionContract: [String!]!
-  requiredEvidence: [String!]!
-  inspectGateEvidence: [String!]!
-  verifyGateEvidence: [String!]!
 }
 
 enum TaskDeletionCleanupState {
@@ -8466,13 +8458,11 @@ type TaskHistoryEvent {
 }
 
 type TaskHistoryInvalidEvent {
-  detail: String!
   file: String!
   offset: Int!
 }
 
 type TaskHistoryInvalidLayout {
-  detail: String!
   entry: String!
 }
 
@@ -8498,21 +8488,17 @@ type TaskInProgress {
 }
 
 type TaskInspectionArchive {
-  schema: String!
   taskId: String!
   task: Task!
 }
 
 type TaskInspectionBacklog {
-  schema: String!
   taskId: String!
   task: Task!
 }
 
 type TaskInspectionDeletionRecorded {
-  schema: String!
   taskId: String!
-  deletionId: String!
   requestedAt: String!
   cleanup: TaskDeletionCleanupState!
 }
@@ -8522,7 +8508,6 @@ type TaskInspectionInvalidRequest {
 }
 
 type TaskInspectionNotObserved {
-  schema: String!
   taskId: String!
 }
 

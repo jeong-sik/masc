@@ -301,8 +301,11 @@ val scan_for_cable :
 (** Read the directory once. A rejected cable may prevent an ordinary
     route from bypassing a gate. [concerns] sees only typed evidence
     from refused documents, with [None] for fields that could not be
-    read. [Error ()] means a file or directory was unreadable or a
-    rejected cable may apply. Rejected cables never grant passage. *)
+    read. Every table there with a [from] or a [to] is such evidence, under
+    whatever name it stands and whether or not the header can be read. [Error ()]
+    means a file or directory was unreadable, a refused document is no TOML, or a
+    rejected cable may apply. Rejected cables never grant passage. A file whose
+    name is no patch id is a refused document too. *)
 
 val scan_dir : config_root:string -> scan_result
 (** Scan [<config_root>/patches] deterministically for [.toml] files, enforcing

@@ -918,6 +918,160 @@ let test_a_tool_input_cable_chooses_its_calls () =
     (of_an_operator
     ^ call_cable ~from:"keeper:imp.out.turn_closed" ~to_:"keeper:imp.in.inbox" chosen)
 
+(* The host reads the cable for each call that reaches the Gate. A file that is
+   no patch holds up a Keeper's calls only where it may hold that Keeper's
+   cable. *)
+let test_a_tool_cable_is_read_for_its_own_keeper () =
+  let open Outside_text_laws in
+  with_temp_dir (fun config_root ->
+      let dir = Patchbay_toml.patches_dir ~config_root in
+      Fs_compat.mkdir_p dir;
+      let write name text =
+        Out_channel.with_open_bin (Filename.concat dir name) (fun ch ->
+            output_string ch text)
+      in
+      let read ?(keeper_name = "imp") does =
+        Patchbay_tool_path.read ~config_root ~keeper_name ~does
+      in
+      let may_judge label expected keeper_name =
+        Alcotest.(check bool) (label ^ ": a judge for " ^ keeper_name) expected
+          (Patchbay_tool_path.may_judge ~config_root ~keeper_name)
+      in
+      let found label takes = function
+        | Ok (Some (path : Patchbay_tool_path.t)) ->
+            Alcotest.(check string) label "Read the call." path.judge.instructions;
+            Alcotest.(check bool) (label ^ ": the kinds it takes") true
+              (path.takes = takes)
+        | Ok None -> Alcotest.fail (label ^ ": no cable")
+        | Error () -> Alcotest.fail (label ^ ": not read")
+      in
+      let absent label got = Alcotest.(check bool) label true (got = Ok None) in
+      let unread label got = Alcotest.(check bool) label true (got = Error ()) in
+      let chosen = "when = \"effect:posts_elsewhere,writes_outside\"\n" in
+      let kinds = [ Posts_elsewhere; Writes_outside ] in
+      let calls ?(head = calls_head) text =
+        write "calls.toml" (head ^ of_an_operator ^ text)
+      in
+      absent "no patch" (read Posts_elsewhere);
+      may_judge "no patch" false "imp";
+      calls (call_judge ^ call_cable judged_by_check);
+      found "a cable that names no kind" Outside_text_vocabulary.askable_effects
+        (read Posts_elsewhere);
+      calls (call_judge ^ call_cable (chosen ^ judged_by_check));
+      found "a call it takes" kinds (read Posts_elsewhere);
+      found "a call it does not take" kinds (read Runs_code);
+      absent "a call no rule may name" (read Within);
+      absent "another Keeper" (read ~keeper_name:"pat" Posts_elsewhere);
+      may_judge "a wired Keeper" true "imp";
+      may_judge "a Keeper that is not wired" false "pat";
+      let unread_for_both label =
+        unread (label ^ ", for a wired Keeper") (read Posts_elsewhere);
+        unread (label ^ ", for any other") (read ~keeper_name:"pat" Posts_elsewhere)
+      in
+      (* It names one Keeper's jack, and may hold any other cable too. *)
+      write "broken.toml" "[patch\nfrom = \"keeper:pat.out.tool_input\"\n";
+      unread_for_both "a file that is no TOML";
+      may_judge "a file that is no TOML" true "pat";
+      absent "a file that is no TOML, for a call no rule may name" (read Within);
+      write "broken.toml"
+        "[patch]\nname = \"notes\"\nenabled = \"yes\"\ndescription = \"\"\"one \\\n  two\"\"\"\n";
+      absent "a refused file with long text and no cable"
+        (read ~keeper_name:"pat" Posts_elsewhere);
+      let ending ?(head = calls_head) ends =
+        write "broken.toml"
+          (head ^ of_an_operator ^ call_judge ^ "[[cables]]\nid = \"calls\"\n"
+          ^ ends ^ chosen ^ judged_by_check)
+      in
+      let for_its_keeper label =
+        unread (label ^ ", for its Keeper") (read ~keeper_name:"pat" Posts_elsewhere);
+        absent (label ^ ", for a call it was not to take")
+          (read ~keeper_name:"pat" Runs_code);
+        found (label ^ ", for another Keeper") kinds (read Posts_elsewhere)
+      in
+      List.iter
+        (fun ends -> ending ends; for_its_keeper ends)
+        [ "from = \"keeper:pat.out.tool-input\"\nto = \"keeper:pat.in.tool_run\"\n";
+          "from = \"keeper:pat.out.tool_input\"\nto = \"keeper:pat.in.tool-run\"\n" ];
+      (* A cable without a jack that can be read is not known by a name in it. *)
+      List.iter
+        (fun ends ->
+          ending ends;
+          unread_for_both ends;
+          absent (ends ^ "for a call it was not to take")
+            (read ~keeper_name:"pat" Runs_code))
+        [ "from = \"keeper:pat.out.tool-input\"\nto = \"keeper:pat.in.tool-run\"\n";
+          "from = \"Keeper.pat.out.tool_input\"\nto = \"Keeper.pat.in.tool_run\"\n";
+          "source = \"keeper:pat.out.tool_input\"\ntarget = \"keeper:pat.in.tool_run\"\n" ];
+      ending ~head:(calls_head ^ "enabled = \"yes\"\n")
+        "from = \"keeper:pat.out.tool_input\"\nto = \"keeper:pat.in.tool_run\"\n";
+      for_its_keeper "a header nobody can read";
+      ending ~head:(calls_head ^ "enabled = false\nwhat = 1\n")
+        "from = \"keeper:pat.out.tool-input\"\nto = \"keeper:pat.in.tool-run\"\n";
+      absent "a patch that is off under a header nobody can read"
+        (read ~keeper_name:"pat" Posts_elsewhere);
+      let mistyped head =
+        write "broken.toml"
+          (calls_head ^ of_an_operator ^ call_judge
+          ^ head ^ "\nid = \"calls\"\nfrom = \"keeper:pat.out.tool_input\"\n\
+             to = \"keeper:pat.in.tool_run\"\n" ^ chosen ^ judged_by_check)
+      in
+      List.iter
+        (fun head ->
+          mistyped head;
+          for_its_keeper (head ^ " in place of [[cables]]"))
+        [ "[[cable]]"; "[cable]"; "[[judges.cables]]" ];
+      Unix.unlink (Filename.concat dir "broken.toml");
+      write "Not an id.toml"
+        (calls_head ^ of_an_operator ^ call_judge
+        ^ call_cable ~from:"keeper:pat.out.tool_input" ~to_:"keeper:pat.in.tool_run"
+            judged_by_check);
+      unread "a cable under a name that is no patch id"
+        (read ~keeper_name:"pat" Posts_elsewhere);
+      found "the same file, for another Keeper" kinds (read Posts_elsewhere);
+      Unix.unlink (Filename.concat dir "Not an id.toml");
+      Unix.symlink "someone@somewhere.1" (Filename.concat dir ".#calls.toml");
+      found "beside the lock of an editor" kinds (read Posts_elsewhere);
+      calls (call_judge ^ call_cable chosen);
+      unread "a refused cable that takes the call" (read Posts_elsewhere);
+      absent "a refused cable that does not take the call" (read Runs_code);
+      absent "a refused cable of another Keeper"
+        (read ~keeper_name:"pat" Posts_elsewhere);
+      calls ~head:(calls_head ^ "enabled = false\n")
+        (call_judge ^ call_cable (chosen ^ judged_by_check));
+      absent "a patch that is off" (read Posts_elsewhere);
+      may_judge "a patch that is off" false "imp";
+      Unix.mkdir (Filename.concat dir "folder.toml") 0o700;
+      unread "something that is no file" (read Posts_elsewhere))
+
+(* A file that was read before is not answered for from memory once nobody can
+   read it, and it may hold a cable of any Keeper. *)
+let test_a_file_nobody_can_read_may_hold_a_tool_cable () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  with_temp_dir (fun config_root ->
+      let dir = Patchbay_toml.patches_dir ~config_root in
+      Fs_compat.mkdir_p dir;
+      let file = Filename.concat dir "calls.toml" in
+      Out_channel.with_open_bin file (fun ch ->
+          output_string ch
+            (calls_head ^ of_an_operator ^ call_judge ^ call_cable judged_by_check));
+      let read keeper_name =
+        Patchbay_tool_path.read ~config_root ~keeper_name
+          ~does:Outside_text_laws.Posts_elsewhere
+      in
+      Alcotest.(check bool) "the wired Keeper has a cable" true
+        (match read "imp" with
+        | Ok (Some (_ : Patchbay_tool_path.t)) -> true
+        | Ok None | Error () -> false);
+      Alcotest.(check bool) "another Keeper has none" true (read "pat" = Ok None);
+      Unix.chmod file 0o000;
+      List.iter
+        (fun keeper_name ->
+          Alcotest.(check bool) ("not read, for " ^ keeper_name) true
+            (read keeper_name = Error ());
+          Alcotest.(check bool) ("a judge for " ^ keeper_name) true
+            (Patchbay_tool_path.may_judge ~config_root ~keeper_name))
+        [ "imp"; "pat" ])
+
 (* A cable from out.connector_answer says who reviews the answer, by a walk id or
    "" for no one, and no other cable does. The patch writes back what it read. *)
 let test_a_guest_answer_cable_names_its_reviewer () =
@@ -1221,6 +1375,9 @@ when = "writer:linked_person"
     absent "another Keeper" (read ~keeper_name:"nova" `Message);
     write (guard_header ^ "enabled = false\n" ^ broken);
     absent "disabled even though malformed" (read `Message);
+    write (guard_header ^ "enabled = \"yes\"\n" ^ broken);
+    unread "a header nobody can read" (read `Message);
+    absent "a header nobody can read, for another Keeper" (read ~keeper_name:"nova" `Message);
     write (guard_header ^ asks);
     unread "walk law rejected the unpaired cable" (read `Message);
     absent "unpaired request does not name an answer" (read `Answer);
@@ -1596,6 +1753,10 @@ let suites =
             test_scanning_holds_a_tool_cable_to_its_laws
       ; Alcotest.test_case "a tool cable nothing follows is not saved" `Quick
             test_a_tool_cable_nothing_follows_is_not_saved
+      ; Alcotest.test_case "a tool cable is read for its own Keeper" `Quick
+            test_a_tool_cable_is_read_for_its_own_keeper
+      ; Alcotest.test_case "a file nobody can read may hold a tool cable" `Quick
+            test_a_file_nobody_can_read_may_hold_a_tool_cable
       ; Alcotest.test_case "a patch with walks is an Operator's" `Quick
             test_a_patch_with_walks_is_an_operators
       ; Alcotest.test_case "approval diagnostics follow the current posture" `Quick

@@ -1826,8 +1826,11 @@ let cycles_naming ~patch_id cycles =
 let cycles_to_string cycles =
   cycles |> List.map Patchbay_first_class.cycle_error_to_string |> String.concat "; "
 
+(* An editor keeps a lock or a copy of an open file beside it under a name that
+   starts with a dot. No patch id does. *)
 let strip_toml_suffix filename =
-  if Filename.check_suffix filename ".toml" then
+  if Filename.check_suffix filename ".toml" && not (String.starts_with ~prefix:"." filename)
+  then
     Some (String.sub filename 0 (String.length filename - 5))
   else
     None
@@ -1836,7 +1839,9 @@ let patch_doc_cache : patch_doc File_version_cache.Strict.t =
   File_version_cache.Strict.create ()
 
 (* Every [<id>.toml] in the patches directory read and parsed, before the
-   cross-patch cycle check. [Error] is a directory that cannot be read. *)
+   cross-patch cycle check. [Error] is a directory that cannot be read.
+   [rejected] is told of each file that is no patch: its text, or [None] when
+   the file could not be read. *)
 type patch_dir_read = {
   parsed : patch_doc list;  (* sorted by id *)
   invalid_files : refused_patch list;
@@ -1876,7 +1881,11 @@ let read_patch_dir_with ~config_root ~rejected : (patch_dir_read, refused_patch)
                       reason = Refused_invalid_filename;
                       detail;
                     }
-                    :: !invalid_files
+                    :: !invalid_files;
+                  (match read_regular_file (Filename.concat dir filename) with
+                  | File_absent -> ()
+                  | File_contents content -> rejected (Some content)
+                  | File_not_regular _ | File_error _ -> rejected None)
               | Ok id -> (
                   let path = patch_file_path ~config_root ~id in
                   let refused reason detail =
@@ -1887,13 +1896,16 @@ let read_patch_dir_with ~config_root ~rejected : (patch_dir_read, refused_patch)
                     match read_regular_file path with
                     | File_absent -> Error None
                     | File_not_regular detail ->
+                        rejected None;
                         refused Refused_not_regular_file detail
-                    | File_error detail -> refused Refused_io_error detail
+                    | File_error detail ->
+                        rejected None;
+                        refused Refused_io_error detail
                     | File_contents content -> (
                         match parse_stored ~id content with
                         | Ok doc -> Ok doc
                         | Error err ->
-                            rejected content;
+                            rejected (Some content);
                             refused
                               (refused_reason_of_parse_error err)
                               (parse_error_to_string err))
@@ -1932,12 +1944,14 @@ let as_table = function
   | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
   | Otoml.TomlTableArray _ -> None
 
+let rejected_tables content =
+  Option.bind (Result.to_option (Otoml_strings.parse content)) as_table
+
 (* The normal path reuses the file cache. Only a document rejected as a
    graph needs a second look at its header and policy in isolation. *)
 let rejected_header content =
   let open Option.Syntax in
-  let* parsed = Result.to_option (Otoml_strings.parse content) in
-  let* pairs = as_table parsed in
+  let* pairs = rejected_tables content in
   let* entries = Option.bind (List.assoc_opt "patch" pairs) as_table in
   let* _, _, enabled, authority, _, _, _ = Result.to_option (parse_header entries) in
   Some (enabled, authority, pairs)
@@ -1954,7 +1968,7 @@ let refused_patch_may_have_rules content =
 
 (* One mistyped judge or header says nothing about the judges beside it. *)
 let refused_patch_may_have_judges content =
-  match Option.bind (Result.to_option (Otoml_strings.parse content)) as_table with
+  match rejected_tables content with
   | None -> true
   | Some pairs -> (
       match take_judges pairs with
@@ -1983,7 +1997,10 @@ let not_read (file : refused_patch) =
 let read_with_rules ~config_root =
   let open Outside_text_laws in
   let rejected_rows = ref [] in
-  let rejected content = rejected_rows := rejected_table content :: !rejected_rows in
+  let rejected =
+    Option.iter (fun content ->
+        rejected_rows := rejected_table content :: !rejected_rows)
+  in
   let directory = read_patch_dir_with ~config_root ~rejected in
   let source =
     match directory with
@@ -2079,8 +2096,31 @@ let scan_read = function
           @ sort_refused (cycle_refused @ walk_refused @ unreadable_ids);
       }
 
+let rec tables_in = function
+  | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
+      entries :: List.concat_map (fun (_, value) -> tables_in value) entries
+  | Otoml.TomlTableArray values | Otoml.TomlArray values ->
+      List.concat_map tables_in values
+  | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+  | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+  | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ -> []
+
+(* The switch alone, so that a mistake elsewhere in the header does not turn a
+   patch back on. *)
+let switched_off pairs =
+  let open Option.Syntax in
+  let enabled =
+    let* header = Option.bind (List.assoc_opt "patch" pairs) as_table in
+    let* value = List.assoc_opt "enabled" header in
+    Result.to_option (expect_bool ~ctx:"[patch].enabled" value)
+  in
+  Option.equal Bool.equal enabled (Some false)
+
 (* A rejected document is evidence of a possible restriction only. Its
-   gate, reviewer and authority are never used to open a path. *)
+   gate, reviewer and authority are never used to open a path. A table with an
+   end of a cable counts wherever it stands: a mistyped [[cable]] is why the
+   document is refused, and the cable it was meant to be may still apply. What
+   cannot be read may be any cable. Nothing in it tells whose. *)
 let rejected_cables_concern ~concerns content =
   let field entries key parse =
     let open Option.Syntax in
@@ -2094,27 +2134,36 @@ let rejected_cables_concern ~concerns content =
       ~to_jack:(field entries "to" Patchbay_first_class.parse_in_jack)
       ~filter:(field entries "when" parse_filter)
   in
-  match rejected_header content with
+  match rejected_tables content with
   | None -> true
-  | Some (false, _, _) -> false
-  | Some (true, _, pairs) -> (
-      match List.assoc_opt "cables" pairs with
-      | None -> false
-      | Some value -> (
-          match expect_table_array ~ctx:"[[cables]]" value with
-          | Error _ -> true
-          | Ok tables -> List.exists cable tables))
+  | Some pairs when switched_off pairs -> false
+  | Some pairs ->
+      let has_an_end entries =
+        List.mem_assoc "from" entries || List.mem_assoc "to" entries
+      in
+      let rows =
+        match List.assoc_opt "cables" pairs with
+        | None -> Ok []
+        | Some value -> expect_table_array ~ctx:"[[cables]]" value
+      in
+      Result.fold ~ok:(List.exists cable)
+        ~error:(fun (_ : parse_error) -> true)
+        rows
+      || List.exists
+           (fun entries -> has_an_end entries && cable entries)
+           (List.concat_map (fun (_, value) -> tables_in value) pairs)
 
 let scan_for_cable ~config_root ~concerns =
   let uncertain = ref false in
   let rejected content =
-    uncertain := !uncertain || rejected_cables_concern ~concerns content
+    uncertain :=
+      !uncertain
+      || Option.fold ~none:true ~some:(rejected_cables_concern ~concerns) content
   in
   match read_patch_dir_with ~config_root ~rejected with
   | Error _ -> Error ()
-  | Ok { invalid_files = _ :: _; _ } -> Error ()
-  | Ok ({ parsed; unreadable_ids; invalid_files = [] } as directory) ->
-      if !uncertain || List.exists not_read unreadable_ids then Error ()
+  | Ok ({ parsed; invalid_files = _; unreadable_ids = _ } as directory) ->
+      if !uncertain then Error ()
       else
         let scan = scan_read (Ok directory) in
         (* Cross-patch cycle and walk checks can reject readable files. *)

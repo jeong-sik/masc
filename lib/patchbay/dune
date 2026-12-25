@@ -21,6 +21,7 @@
   patchbay_wiring
   patchbay_toml
   patchbay_connector_path
+  patchbay_tool_path
   patchbay_dock
   patchbay_reseat
   patchbay_fusion_wiring

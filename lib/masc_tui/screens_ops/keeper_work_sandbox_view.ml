@@ -382,11 +382,13 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
        | `Every_page -> Printf.sprintf "%s (%d)" heading total_scheds
        | `Pages_left -> Printf.sprintf "%s (%d+)" heading total_scheds);
     if keeper_scheds = [] then
-      push_line ~fg:theme.text_muted ~attrs:Attr.italic
-        (match schedules_read with
-         | `Not_read -> say ~ko:"예약 목록을 아직 불러오지 않았습니다" ~en:"Schedules not read yet"
-         | `Every_page -> say ~ko:"등록된 예약이 없습니다" ~en:"No scheduled jobs"
-         | `Pages_left -> say ~ko:"불러온 페이지에 예약이 없습니다" ~en:"None on the pages read")
+      push_no_rows
+        ~what:(say ~ko:"예약" ~en:"Schedules")
+        ~none:
+          (match schedules_read with
+           | `Not_read | `Every_page -> say ~ko:"등록된 예약이 없습니다" ~en:"No scheduled jobs"
+           | `Pages_left -> say ~ko:"불러온 페이지에 예약이 없습니다" ~en:"None on the pages read")
+        model.work.schedules
     else (
       (* Today's times read as HH:MM, other days carry their date, as the
          memory timeline writes them. *)

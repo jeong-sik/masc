@@ -931,6 +931,17 @@ actually installed into**. The example below deletes `.masc` under that
 workspace. If you accepted the suggested workspace, that is `--base-path "$HOME/MASC"`.
 Do not pass the `.masc` directory itself as the base path.
 
+The same command also deletes what MASC keeps for that workspace in
+`~/.config/masc` (`$XDG_CONFIG_HOME/masc` when that is set): its entry as the
+default workspace, its install record and authorization store, and the folders
+of its Keepers' official clients. The names of these files come from the path
+of the workspace folder, so run the command while the folder still exists. If
+you have already deleted it, make an empty folder at the same path first.
+
+These stay: the files of other workspaces, an authorization store you placed
+yourself with `masc auth bootstrap --external-store`, and `.masc-owner` in the
+workspace folder, whose lock keeps a second server off a workspace in use.
+
 ```bash
 bash /tmp/masc-install.sh --uninstall --purge-data \
   --base-path "$HOME/masc-workspace" --dry-run
@@ -938,7 +949,8 @@ bash /tmp/masc-install.sh --uninstall --purge-data \
 ```
 
 A `.masc` or distribution-directory symlink that points elsewhere has only
-the link itself deleted.
+the link itself deleted. The data behind a linked `.masc` stays, and so do its
+install record, authorization store and client folders in `~/.config/masc`.
 
 ### Existing workspace needs attention
 

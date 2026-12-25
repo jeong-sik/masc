@@ -134,7 +134,9 @@ let own_private ~what dir =
 ;;
 
 (* [<config_dir>/official-clients/<sha256 of the canonical base path>/<folder>/<sha256 of the Keeper name>],
-   made 0700 for the current user. Raises [Sys_error] and [Unix.Unix_error]. *)
+   made 0700 for the current user. [scripts/install.sh] builds the name of the
+   base path's folder too, to remove it when a workspace is purged. Raises
+   [Sys_error] and [Unix.Unix_error]. *)
 let private_folder ~config_dir ~base_path ~keeper_name kind =
   let folder = folder_name kind in
   let what = folder_label kind in

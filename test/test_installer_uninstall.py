@@ -1,4 +1,5 @@
 """Real installer uninstall against disposable files; dependency/network calls forbidden."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -48,6 +49,20 @@ class Uninstall(unittest.TestCase):
                 (self.prefix / name).write_text('binary')
             else:
                 (self.prefix / name).symlink_to(release / 'masc')
+
+    def keep_outside(self, base):
+        """What masc keeps for one workspace in the user's config folder."""
+        digest = hashlib.sha256(os.fsencode(os.path.realpath(base))).hexdigest()
+        config = self.root / '.config/masc'
+        kept = (config / f'authz-install-{digest[:16]}.json',
+                config / f'authz-stores/authz-hw-{digest[:16]}.jsonl',
+                config / f'authz-stores/authz-hw-{digest[:16]}.jsonl.lock',
+                config / f'official-clients/{digest}')
+        kept[1].parent.mkdir(parents=True, exist_ok=True)
+        for path in kept[:3]:
+            path.write_text('keep')
+        (kept[3] / 'codex-workspaces').mkdir(parents=True)
+        return kept
 
     def test_uninstall_removes_only_owned_installation_and_is_idempotent(self):
         self.install_layout()
@@ -122,14 +137,41 @@ class Uninstall(unittest.TestCase):
         self.assertTrue(self.base.is_dir())
         self.assertTrue((other / '.masc').is_dir())
 
+    def test_purge_removes_what_masc_keeps_for_this_workspace_elsewhere_and_nothing_else(self):
+        other = self.root / 'other'
+        (other / '.masc').mkdir(parents=True)
+        alias = self.root / 'workspace-link'
+        alias.symlink_to(self.base, target_is_directory=True)
+        purged, others = self.keep_outside(self.base), self.keep_outside(other)
+        shared = self.root / '.config/masc/official-clients/muse-unpacked'
+        shared.mkdir()
+        placed_by_hand = self.root / '.config/masc/authz-stores/placed-by-hand.jsonl'
+        placed_by_hand.write_text('keep')
+        result = self.run_installer('--uninstall', '--purge-data', '--base-path', str(alias))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in purged:
+            self.assertFalse(path.exists(), path)
+        for path in (*others, shared, placed_by_hand):
+            self.assertTrue(path.exists(), path)
+
+    def test_purge_of_a_missing_folder_leaves_the_config_folder_alone(self):
+        others = self.keep_outside(self.base)
+        result = self.run_installer('--uninstall', '--purge-data', '--base-path', str(self.root / 'gone'))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for path in others:
+            self.assertTrue(path.exists(), path)
+
     def test_purge_unlinks_symlink_without_following_it(self):
         linked = self.root / 'linked-workspace'
         linked.mkdir()
         (linked / '.masc').symlink_to(self.base / '.masc', target_is_directory=True)
+        kept_with_the_data = self.keep_outside(linked)
         result = self.run_installer('--uninstall', '--purge-data', '--base-path', str(linked))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(os.path.lexists(linked / '.masc'))
         self.assertEqual((self.base / '.masc' / 'operator-data').read_text(), 'keep')
+        for path in kept_with_the_data:
+            self.assertTrue(path.exists(), path)
 
     def test_purge_removes_record_for_equivalent_workspace_paths(self):
         record = self.root / '.config/masc/default-base-path'

@@ -8,7 +8,8 @@ open Result.Syntax
    record repeats the canonical base path, so a collision of the short hash is
    a [Base_path_differs] and never a silent mix of two base paths. 16 hex
    digits are 64 bits: a collision is unlikely, and it is refused when it
-   happens. *)
+   happens. [scripts/install.sh] builds these names too, to remove the record
+   and the store of a workspace that is purged. *)
 let name_hex_length = 16
 let name_prefix = "authz-install-"
 let name_suffix = ".json"

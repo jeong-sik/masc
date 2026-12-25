@@ -87,7 +87,8 @@ type jobs = {
   asking : work list;
       (** On, and nobody does it now or the server goes past one of its steps. Where
           the job itself does not say why, the default order or the headline does.
-          A seat whose own model is away is here too. *)
+          A seat whose own model is away is here too, and the one that reads images
+          when nobody chose a model for it and MASC finds none. *)
   quiet : work list;  (** The rest: somebody does them now, or they are off. *)
 }
 

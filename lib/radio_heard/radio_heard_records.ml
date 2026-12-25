@@ -304,26 +304,30 @@ let tidy t ~now ~chosen =
         | Some { Laws.k_text = Some _; _ } | Some { Laws.k_passage = Some _; _ } | None -> Ok ())
       records)
 
+(* [chosen] is not ours and may raise anything. *)
+let or_close close act = match act () with
+  | Ok _ as opened -> opened
+  | Error _ as refused -> close (); refused
+  | exception exn ->
+    let trace = Printexc.get_raw_backtrace () in
+    close ();
+    Printexc.raise_with_backtrace exn trace
+
 let open_ ~state ~now ~chosen =
   Db.caught (fun () ->
     let lock = own_file (Filename.concat state "heard.lock") in
-    let opened =
-      Db.caught (fun () ->
-        if not (Storage_file_lock.try_lock lock Storage_file_lock.Exclusive) then
-          Error "another program listens for this station"
-        else
-          let path = Filename.concat state "heard.sqlite3" in
-          Unix.close (own_file path);
-          let t = { db = Sqlite3.db_open path; lock } in
-          let ready =
-            let* () = Db.caught (fun () -> prepare t.db) in
-            let* () = settle t in
-            tidy t ~now ~chosen in
-          match ready with
-          | Ok () -> Ok t
-          | Error _ as error -> ignore (Sqlite3.db_close t.db : bool); error) in
-    if Result.is_error opened then Unix.close lock;
-    opened)
+    or_close (fun () -> Unix.close lock) (fun () ->
+      if not (Storage_file_lock.try_lock lock Storage_file_lock.Exclusive) then
+        Error "another program listens for this station"
+      else
+        let path = Filename.concat state "heard.sqlite3" in
+        Unix.close (own_file path);
+        let t = { db = Sqlite3.db_open path; lock } in
+        or_close (fun () -> ignore (Sqlite3.db_close t.db : bool)) (fun () ->
+          let* () = prepare t.db in
+          let* () = settle t in
+          let* () = tidy t ~now ~chosen in
+          Ok t)))
 
 let kept_in db key =
   let* record = find db key in

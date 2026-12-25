@@ -85,6 +85,10 @@ let test_one_program_at_a_time state =
     match open_ state with
     | Error reason -> Alcotest.(check string) "why" "another program listens for this station" reason
     | Ok second -> Records.close second; Alcotest.fail "two programs have it open");
+  using state (fun records -> hear records morning ~until:1000 "Good morning.");
+  let broken _ = failwith "the settings are gone" in
+  Alcotest.check_raises "its own trouble" (Failure "the settings are gone") (fun () ->
+    ignore (Records.open_ ~state ~now:200 ~chosen:broken : (Records.t, string) result));
   using state ignore
 
 (* Every byte that the station has in its folder. *)

@@ -160,6 +160,7 @@
   graphql_patchbay
   graphql_refused_files
   graphql_cable_passages
+  graphql_keeper_portrait
   graphql_patch_view
   graphql_patchbay_groups
   graphql_lane_covers

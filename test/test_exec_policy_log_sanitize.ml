@@ -45,6 +45,36 @@ let named_secret_flags_mask_the_next_word () =
     [ "tool"; "--with-token"; "--password"; "abc123"; "run1" ]
 ;;
 
+(* The server log masks the line it writes once more, and knows a value by the word
+   in front of it. Hiding that word must not leave the value in view. *)
+let a_hidden_word_still_hides_what_it_opens () =
+  let check name expected words =
+    Alcotest.(check string) name expected (Exec_policy_log_sanitize.sanitize_parts words)
+  in
+  List.iter
+    (fun flag ->
+       check
+         (flag ^ " Bearer")
+         ("tool " ^ flag ^ " [REDACTED] [REDACTED] run1")
+         [ "tool"; flag; "Bearer"; "abc123def456"; "run1" ])
+    [ "--with-token"; "--db-password"; "--token" ];
+  check "a header name hides the rest of the line"
+    "tool --with-token [REDACTED] [REDACTED]"
+    [ "tool"; "--with-token"; "Cookie:"; "a=abc123;"; "b=def456" ];
+  check "a header that holds its value opens nothing"
+    "tool --with-token [REDACTED] run1"
+    [ "tool"; "--with-token"; "Cookie: a=abc123"; "run1" ];
+  check "a header in the next word hides its own value only"
+    "tool --token [REDACTED] Cookie: [REDACTED] run1"
+    [ "tool"; "--token"; "v1"; "Cookie: abc"; "run1" ];
+  check "a URL in the next word stays"
+    "tool --token [REDACTED] https://[REDACTED]@host.example/path run1"
+    [ "tool"; "--token"; "v1"; "https" ^ "://user:v2@host.example/path"; "run1" ];
+  check "a flag after [Bearer] hides its own value"
+    "tool --with-token [REDACTED] --password [REDACTED] run1"
+    [ "tool"; "--with-token"; "Bearer"; "--password"; "abc123"; "run1" ]
+;;
+
 let equals_form_secret_flags_redact () =
   (* The IR path hands [--secret=abc] over as one literal word, so the
      whole-word flag check never sees it: the assignment markers must. *)
@@ -188,6 +218,8 @@ let () =
             secret_flags_mask_the_next_word
         ; Alcotest.test_case "a flag named after a secret masks the next word" `Quick
             named_secret_flags_mask_the_next_word
+        ; Alcotest.test_case "a hidden word still hides what it opens" `Quick
+            a_hidden_word_still_hides_what_it_opens
         ; Alcotest.test_case "equals-form secret flags redact" `Quick
             equals_form_secret_flags_redact
         ; Alcotest.test_case "AWS assignments redact through typed commands" `Quick

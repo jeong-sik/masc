@@ -155,10 +155,6 @@ let pull_request_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (v : pull_request_view) ->
             v.prq_pull.Repository_pulls.title)
-      ; Schema.field "headOid" ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (v : pull_request_view) ->
-            v.prq_pull.Repository_pulls.head_oid)
       ; Schema.field "headReview"
           ~typ:(Schema.non_null pull_head_review_typ)
           ~args:Arg.[]
@@ -392,11 +388,6 @@ let repository_pulls_entry_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (e : repository_pulls_entry_view) ->
             e.rpe_entry.Repository_pulls.repository_id)
-      ; Schema.field "url"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : repository_pulls_entry_view) ->
-            e.rpe_entry.Repository_pulls.url)
       ; Schema.field "slug" ~typ:Schema.string
           ~args:Arg.[]
           ~doc:"owner/repo when the remote is on the configured host."
@@ -583,7 +574,6 @@ type repository_row = {
   repository_auto_sync : bool;
   repository_sync_interval : int;
   repository_updated_at : float;
-  repository_aliases : string list;
 }
 
 (* [local_path] is the persisted declaration and may be relative. Only the
@@ -600,7 +590,6 @@ let row_of_repository ~base_path (r : Repo_manager_types.repository) =
   ; repository_auto_sync = r.auto_sync
   ; repository_sync_interval = (r.sync_interval :> int)
   ; repository_updated_at = Int64.to_float r.updated_at
-  ; repository_aliases = r.aliases
   }
 
 (* A row of the store file that could not be read. Its id is known and nothing
@@ -617,7 +606,6 @@ let row_of_unreadable (row : Repo_store.unreadable_row) =
   ; repository_auto_sync = false
   ; repository_sync_interval = 0
   ; repository_updated_at = 0.
-  ; repository_aliases = []
   }
 
 let repository_row_id row = row.repository_id
@@ -693,9 +681,4 @@ let repository_typ =
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) -> r.repository_updated_at)
-      ; Schema.field "aliases"
-          ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : repository_row) -> r.repository_aliases)
       ]

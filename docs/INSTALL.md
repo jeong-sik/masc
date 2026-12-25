@@ -877,6 +877,11 @@ longer runs, and the server does not boot while the folder that records the work
 to it is still there. **Before you install one**, follow
 [the guide from 0.91.0 to 0.92.0 (Korean)](guides/upgrade-0.91-to-0.92.ko.md).
 
+Versions after `v0.92.0` no longer answer some GraphQL fields and HTTP routes. If an
+app or a monitoring script outside masc reads them, follow
+[the guide from 0.92.0 to 0.93.0 (Korean)](guides/upgrade-0.92-to-0.93.ko.md)
+**before you install one**. Install the TUI together with the server.
+
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,
 and the dashboard again. To go back to an earlier version, use that tag's

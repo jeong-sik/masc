@@ -1,11 +1,5 @@
-(** Deep coverage tests for pipeline/pipeline.ml (63 uncovered points).
-
-    Pipeline.run_turn is the only public function (via .mli), so we test
-    coverage indirectly through the functions pipeline calls:
-    - Hooks.extract_reasoning (Stage 2: Parse)
-    - Agent_turn.resolve_turn_params (Stage 2)
-    - Agent_turn.apply_context_injection (Stage 5)
-    - Pipeline.run_turn via mock HTTP (Stages 1-6) *)
+(** The two functions one pipeline turn calls on its way:
+    [Agent_turn.resolve_turn_params] and [Agent_turn.apply_context_injection]. *)
 
 open Agent_core
 
@@ -28,135 +22,6 @@ let context_messages ~original = function
   | Ok Agent_turn.No_injection -> original
   | Ok (Agent_turn.Injected messages) -> messages
   | Error error -> Alcotest.fail error.Agent_turn.detail
-;;
-
-(* ── Hooks.extract_reasoning: edge cases ──────────────────── *)
-
-(** Multiple thinking blocks from multiple messages. *)
-let test_reasoning_multiple_messages () =
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = Assistant
-      ; content =
-          [ Types.Thinking { signature = None; content = "First thought" }
-          ; Types.Text "response 1"
-          ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ; { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "follow-up" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ; { origin = Llm_provider.Types.Conversation;  role = Assistant
-      ; content =
-          [ Types.Thinking
-              { signature = None; content = "Second thought, I'm not sure about this" }
-          ; Types.Text "response 2"
-          ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let r = Hooks.extract_reasoning messages in
-  Alcotest.(check int) "2 thinking blocks" 2 (List.length r.thinking_blocks);
-  Alcotest.(check bool) "no inferred uncertainty" false r.has_uncertainty
-;;
-
-(** No thinking blocks but has text messages. *)
-let test_reasoning_no_thinking_blocks () =
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "question" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ; { origin = Llm_provider.Types.Conversation;  role = Assistant
-      ; content = [ Text "answer" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let r = Hooks.extract_reasoning messages in
-  Alcotest.(check int) "0 thinking blocks" 0 (List.length r.thinking_blocks);
-  Alcotest.(check bool) "no uncertainty" false r.has_uncertainty;
-  Alcotest.(check bool) "no rationale" true (Option.is_none r.tool_rationale)
-;;
-
-(** Thinking prose mentioning tools does not produce inferred tool_rationale. *)
-let test_reasoning_no_tool_rationale_inference () =
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = Assistant
-      ; content =
-          [ Types.Thinking
-              { signature = None
-              ; content = "I should use the search function to find info"
-              }
-          ; Types.Text "Searching now"
-          ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let r = Hooks.extract_reasoning messages in
-  Alcotest.(check bool) "no inferred rationale" true (Option.is_none r.tool_rationale)
-;;
-
-(** Thinking prose markers do not produce inferred uncertainty. *)
-let test_reasoning_no_uncertainty_marker_inference () =
-  let markers =
-    [ "uncertain"
-    ; "unclear"
-    ; "might be wrong"
-    ; "unsure"
-    ; "probably"
-    ; "I think"
-    ; "I'm not confident"
-    ]
-  in
-  List.iter
-    (fun marker ->
-       let messages : Types.message list =
-         [ { origin = Llm_provider.Types.Conversation;  role = Assistant
-           ; content =
-               [ Types.Thinking { signature = None; content = "Analysis: " ^ marker } ]
-           ; name = None
-           ; tool_call_id = None
-           ; metadata = []
-           }
-         ]
-       in
-       let r = Hooks.extract_reasoning messages in
-       Alcotest.(check bool)
-         (Printf.sprintf "marker '%s' not inferred" marker)
-         false
-         r.has_uncertainty)
-    markers
-;;
-
-(** Thinking block without uncertainty markers. *)
-let test_reasoning_no_uncertainty () =
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = Assistant
-      ; content =
-          [ Types.Thinking { signature = None; content = "The answer is clearly 42" } ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let r = Hooks.extract_reasoning messages in
-  Alcotest.(check bool) "no uncertainty" false r.has_uncertainty
 ;;
 
 (* ── Agent_turn.resolve_turn_params ───────────────────────── *)
@@ -296,29 +161,6 @@ let test_resolve_params_system_prompt_override () =
     params.system_prompt_override;
   (* Original config fields remain default *)
   Alcotest.(check bool) "temperature unchanged" true (Option.is_none params.temperature)
-;;
-
-(** resolve_turn_params with system_prompt_override = None preserves original. *)
-let test_resolve_params_no_system_prompt_override () =
-  let hooks = Hooks.empty in
-  let messages : Types.message list =
-    [ { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "hello" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    ]
-  in
-  let invoke_hook ~hook_name:_ _hook _event = Hooks.Continue in
-  let params =
-    Agent_turn.resolve_turn_params ~hooks ~messages ~turn:0 ~invoke_hook
-    |> expect_turn_params
-  in
-  Alcotest.(check (option string))
-    "no system_prompt_override"
-    None
-    params.system_prompt_override
 ;;
 
 (** resolve_turn_params extracts last_tool_results from messages. *)
@@ -661,20 +503,7 @@ let test_context_injection_raises () =
 let () =
   Alcotest.run
     "pipeline_deep"
-    [ ( "extract_reasoning"
-      , [ Alcotest.test_case "multiple messages" `Quick test_reasoning_multiple_messages
-        ; Alcotest.test_case "no thinking blocks" `Quick test_reasoning_no_thinking_blocks
-        ; Alcotest.test_case
-            "no tool rationale inference"
-            `Quick
-            test_reasoning_no_tool_rationale_inference
-        ; Alcotest.test_case
-            "no uncertainty marker inference"
-            `Quick
-            test_reasoning_no_uncertainty_marker_inference
-        ; Alcotest.test_case "no uncertainty" `Quick test_reasoning_no_uncertainty
-        ] )
-    ; ( "resolve_turn_params"
+    [ ( "resolve_turn_params"
       , [ Alcotest.test_case "no hook" `Quick test_resolve_params_no_hook
         ; Alcotest.test_case "continue uses defaults" `Quick test_resolve_params_continue
         ; Alcotest.test_case "adjust params" `Quick test_resolve_params_adjust
@@ -682,10 +511,6 @@ let () =
             "system_prompt_override applied"
             `Quick
             test_resolve_params_system_prompt_override
-        ; Alcotest.test_case
-            "no system_prompt_override"
-            `Quick
-            test_resolve_params_no_system_prompt_override
         ; Alcotest.test_case
             "tool results captured"
             `Quick

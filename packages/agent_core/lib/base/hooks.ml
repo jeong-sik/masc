@@ -33,18 +33,6 @@ let default_turn_params =
   }
 ;;
 
-(** Reasoning summary extracted from assistant messages.
-    Hooks can inspect this to decide per-turn parameter adjustments. *)
-type reasoning_summary =
-  { thinking_blocks : string list
-  ; has_uncertainty : bool
-  ; tool_rationale : string option
-  }
-
-let empty_reasoning_summary =
-  { thinking_blocks = []; has_uncertainty = false; tool_rationale = None }
-;;
-
 type tool_failure_stage =
   | Validation_before_execution
   | Execution
@@ -74,33 +62,6 @@ type admitted_tool_source_map =
   ; source_tool_use_count : int
   }
 
-(** Extract structured reasoning summary from message list.
-    This only preserves provider-emitted Thinking blocks; it does not infer
-    uncertainty or tool rationale from prose. *)
-let extract_reasoning (messages : message list) : reasoning_summary =
-  let thinking_blocks =
-    List.concat_map
-      (fun (msg : message) ->
-         List.filter_map
-           (function
-             | Thinking { content; _ } -> Some content
-             | ReasoningDetails { reasoning_content; details } ->
-               let content = reasoning_details_text ~reasoning_content ~details in
-               if content = "" then None else Some content
-             | Text _
-             | RedactedThinking _
-             | ToolUse _
-             | ToolReference _
-             | ToolResult _
-             | Image _
-             | Document _
-             | Audio _ -> None)
-           msg.content)
-      messages
-  in
-  { thinking_blocks; has_uncertainty = false; tool_rationale = None }
-;;
-
 type history_tool_result =
   { tool_use_id : string
   ; content : string
@@ -119,7 +80,6 @@ type hook_event =
       ; messages : message list
       ; last_tool_results : history_tool_result list
       ; current_params : turn_params
-      ; reasoning : reasoning_summary
       }
   | AfterTurn of
       { turn : int

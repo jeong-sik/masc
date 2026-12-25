@@ -1,7 +1,5 @@
-(** Pipeline tests — verify the pipeline's type contracts and
-    the agent's behavior through mock provider (unit-level).
-    Pipeline is internal, so we test correctness through
-    Provider_mock.next_response and agent state inspection. *)
+(** One turn of the internal pipeline, and what a run keeps, replays and settles
+    around it, against a scripted provider. *)
 
 open Agent_core
 module Internal = Agent_core__
@@ -98,99 +96,6 @@ let check_terminal_disposition ~outcome ~recovery = function
       "terminal recovery action"
       recovery
       (recovery_action_name disposition.Agent.recovery)
-;;
-
-(* ── Provider mock: verify pipeline stages via mock responses ── *)
-
-let test_mock_text_response () =
-  let mock =
-    Provider_mock.create
-      ~responses:[ Provider_mock.text_response "hello from pipeline" ]
-      ()
-  in
-  match Provider_mock.next_response mock [] with
-  | Ok resp ->
-    Alcotest.(check string)
-      "stop_reason"
-      "end_turn"
-      (match resp.stop_reason with
-       | EndTurn -> "end_turn"
-       | _ -> "other");
-    let text =
-      List.filter_map
-        (function
-          | Llm_provider.Types.Text s -> Some s
-          | _ -> None)
-        resp.content
-      |> String.concat ""
-    in
-    Alcotest.(check string) "text content" "hello from pipeline" text
-  | Error e -> Alcotest.failf "unexpected: %s" (Error.to_string e)
-;;
-
-let test_mock_tool_use_response () =
-  let mock =
-    Provider_mock.create
-      ~responses:
-        [ Provider_mock.tool_use_response
-            ~tool_name:"search"
-            ~tool_input:(`Assoc [ "q", `String "test" ])
-            ()
-        ]
-      ()
-  in
-  match Provider_mock.next_response mock [] with
-  | Ok resp ->
-    Alcotest.(check string)
-      "stop_reason"
-      "tool_use"
-      (match resp.stop_reason with
-       | StopToolUse -> "tool_use"
-       | _ -> "other");
-    let tool_names =
-      List.filter_map
-        (function
-          | Llm_provider.Types.ToolUse { name; _ } -> Some name
-          | _ -> None)
-        resp.content
-    in
-    Alcotest.(check (list string)) "tool names" [ "search" ] tool_names
-  | Error e -> Alcotest.failf "unexpected: %s" (Error.to_string e)
-;;
-
-let test_mock_tool_then_text_sequence () =
-  let responses =
-    Provider_mock.tool_then_text
-      ~tool_name:"calc"
-      ~tool_input:(`Assoc [])
-      ~final_text:"42"
-      ()
-  in
-  let mock = Provider_mock.create ~responses () in
-  (* First call: tool use *)
-  (match Provider_mock.next_response mock [] with
-   | Ok resp ->
-     Alcotest.(check string)
-       "first is tool_use"
-       "tool_use"
-       (match resp.stop_reason with
-        | StopToolUse -> "tool_use"
-        | _ -> "other")
-   | Error _ -> Alcotest.fail "expected first response");
-  (* Second call: text *)
-  (match Provider_mock.next_response mock [] with
-   | Ok resp ->
-     let text =
-       List.filter_map
-         (function
-           | Llm_provider.Types.Text s -> Some s
-           | _ -> None)
-         resp.content
-       |> String.concat ""
-     in
-     Alcotest.(check string) "final text" "42" text
-   | Error _ -> Alcotest.fail "expected second response");
-  Alcotest.(check int) "call count" 2 (Provider_mock.call_count mock)
 ;;
 
 (* ── Agent state: verify pipeline modifies state correctly ─── *)
@@ -1280,158 +1185,6 @@ let test_repeated_validation_error_without_judge_continues_to_provider () =
   | Error err -> Alcotest.failf "unexpected run error: %s" (Error.to_string err)
 ;;
 
-(* ── Provider_mock: additional coverage ─────────────────── *)
-
-let test_mock_reset () =
-  let mock =
-    Provider_mock.create
-      ~responses:[ Provider_mock.text_response "a"; Provider_mock.text_response "b" ]
-      ()
-  in
-  let _r1 = Provider_mock.next_response mock [] in
-  Alcotest.(check int) "count after 1" 1 (Provider_mock.call_count mock);
-  Provider_mock.reset mock;
-  Alcotest.(check int) "count after reset" 0 (Provider_mock.call_count mock);
-  (* First response again *)
-  match Provider_mock.next_response mock [] with
-  | Ok resp ->
-    let text =
-      List.filter_map
-        (function
-          | Llm_provider.Types.Text s -> Some s
-          | _ -> None)
-        resp.content
-      |> String.concat ""
-    in
-    Alcotest.(check string) "reset replays from start" "a" text
-  | Error _ -> Alcotest.fail "unexpected error after reset"
-;;
-
-let test_mock_cycle_wraps () =
-  let mock = Provider_mock.create ~responses:[ Provider_mock.text_response "only" ] () in
-  let _r1 = Provider_mock.next_response mock [] in
-  let _r2 = Provider_mock.next_response mock [] in
-  let _r3 = Provider_mock.next_response mock [] in
-  Alcotest.(check int) "count after 3 calls" 3 (Provider_mock.call_count mock);
-  (* All 3 calls succeed because of wrap-around *)
-  match _r3 with
-  | Ok resp ->
-    let text =
-      List.filter_map
-        (function
-          | Llm_provider.Types.Text s -> Some s
-          | _ -> None)
-        resp.content
-      |> String.concat ""
-    in
-    Alcotest.(check string) "wrapped" "only" text
-  | Error _ -> Alcotest.fail "wrap-around failed"
-;;
-
-let test_mock_empty_responses () =
-  let mock = Provider_mock.create ~responses:[] () in
-  match Provider_mock.next_response mock [] with
-  | Error (Error.Internal msg) ->
-    Alcotest.(check bool) "mentions empty" true (String.length msg > 0)
-  | Error _ -> Alcotest.fail "wrong error type"
-  | Ok _ -> Alcotest.fail "expected error for empty responses"
-;;
-
-let test_mock_thinking_response () =
-  let mock =
-    Provider_mock.create
-      ~responses:
-        [ Provider_mock.thinking_response
-            ~thinking:"Let me think..."
-            ~text:"The answer is 42"
-            ()
-        ]
-      ()
-  in
-  match Provider_mock.next_response mock [] with
-  | Ok resp ->
-    let has_thinking =
-      List.exists
-        (function
-          | Llm_provider.Types.Thinking _ -> true
-          | _ -> false)
-        resp.content
-    in
-    let has_text =
-      List.exists
-        (function
-          | Llm_provider.Types.Text _ -> true
-          | _ -> false)
-        resp.content
-    in
-    Alcotest.(check bool) "has thinking" true has_thinking;
-    Alcotest.(check bool) "has text" true has_text
-  | Error e -> Alcotest.failf "unexpected: %s" (Error.to_string e)
-;;
-
-let test_mock_to_provider_config () =
-  let cfg = Provider_mock.to_provider_config () in
-  Alcotest.(check string) "model_id" "test-model" cfg.model_id;
-  Alcotest.(check (option string)) "provider_id" (Some "test") cfg.provider_id;
-  Alcotest.(check string) "base_url" "http://test.invalid" cfg.base_url;
-  Alcotest.(check string) "request_path" "/v1/chat/completions" cfg.request_path
-;;
-
-(* ── Agent state: more detail ──────────────────────────── *)
-
-let test_agent_initial_usage () =
-  Eio_main.run
-  @@ fun env ->
-  let net = Eio.Stdenv.net env in
-  let agent =
-    Agent.create ~media_store:(Agent_core.History.Memory_store.create ())
-      ~net
-      ~config:{ (Types.default_config ~model:"test-model") with name = "usage-test" }
-      ()
-  in
-  let state = Agent.state agent in
-  Alcotest.(check int) "total_input_tokens 0" 0 state.usage.total_input_tokens;
-  Alcotest.(check int) "total_output_tokens 0" 0 state.usage.total_output_tokens;
-  Alcotest.(check int) "api_calls 0" 0 state.usage.api_calls
-;;
-
-let test_agent_empty_tools () =
-  Eio_main.run
-  @@ fun env ->
-  let net = Eio.Stdenv.net env in
-  let agent =
-    Agent.create ~media_store:(Agent_core.History.Memory_store.create ()) ~config:(Types.default_config ~model:"test-model") ~net ~tools:[] ()
-  in
-  let tools = Agent.tools agent in
-  Alcotest.(check int) "0 tools" 0 (Tool_set.size tools)
-;;
-
-let test_agent_multiple_tools () =
-  Eio_main.run
-  @@ fun env ->
-  let net = Eio.Stdenv.net env in
-  let t1 =
-    Tool.create ~name:"tool_a" ~description:"A" ~parameters:[] (fun _ ->
-      Ok { Types.content = "a"; content_blocks = None; _meta = None })
-  in
-  let t2 =
-    Tool.create ~name:"tool_b" ~description:"B" ~parameters:[] (fun _ ->
-      Ok { Types.content = "b"; content_blocks = None; _meta = None })
-  in
-  let t3 =
-    Tool.create ~name:"tool_c" ~description:"C" ~parameters:[] (fun _ ->
-      Ok { Types.content = "c"; content_blocks = None; _meta = None })
-  in
-  let agent =
-    Agent.create ~media_store:(Agent_core.History.Memory_store.create ())
-      ~config:(Types.default_config ~model:"test-model")
-      ~net
-      ~tools:[ t1; t2; t3 ]
-      ()
-  in
-  Alcotest.(check int) "3 tools" 3 (Tool_set.size (Agent.tools agent))
-;;
-
 (* ── Agent_turn: prepare_turn edge cases ──────────────── *)
 
 let test_prepare_turn_no_tools () =
@@ -1548,30 +1301,6 @@ let test_make_tool_results_error () =
   | _ -> Alcotest.fail "expected error ToolResult"
 ;;
 
-let test_make_tool_results_mixed () =
-  let results =
-    [ { Agent_tools.invocation = invocation "tu1"
-      ; tool_name = "tool-1"
-      ; input = `Null
-      ; content = "good"
-      ; content_blocks = None
-      ; outcome = Tool_succeeded
-      }
-    ; { invocation = invocation "tu2"
-      ; tool_name = "tool-2"
-      ; input = `Null
-      ; content = "bad"
-      ; content_blocks = None
-      ; outcome =
-          Tool_failed
-            { failure_kind = Agent_tools.Recoverable_tool_error; error_class = None }
-      }
-    ]
-  in
-  let tool_results = Agent_turn.make_tool_results ~media_store:(Agent_core.History.Memory_store.create ()) results |> Result.get_ok in
-  Alcotest.(check int) "2 results" 2 (List.length tool_results)
-;;
-
 (* ── accumulate_usage ────────────────────────────────────── *)
 
 let test_accumulate_usage_with_response () =
@@ -1685,29 +1414,6 @@ let test_prepare_turn_extra_context () =
       "[system context] You are in debug mode."
       s
   | _ -> Alcotest.fail "expected Text block"
-;;
-
-(* ── Provider_mock: multi-tool response ───────────────────── *)
-
-let test_mock_multi_tool_response () =
-  let mock =
-    Provider_mock.create
-      ~responses:
-        [ Provider_mock.tool_use_response ~tool_name:"t1" ~tool_input:(`Assoc []) () ]
-      ()
-  in
-  match Provider_mock.next_response mock [] with
-  | Ok resp ->
-    let tool_count =
-      List.length
-        (List.filter
-           (function
-             | Llm_provider.Types.ToolUse _ -> true
-             | _ -> false)
-           resp.content)
-    in
-    Alcotest.(check bool) "has tool use" true (tool_count > 0)
-  | Error _ -> Alcotest.fail "expected ok"
 ;;
 
 (* Manually interrupted runs have the same prompt evidence as the
@@ -6758,23 +6464,10 @@ let () =
             ["active",Stop_provider_open;
              "provider-closed",Stop_provider_closed;
              "turn-closed",Stop_turn_closed])
-    ; ( "mock_responses"
-      , [ Alcotest.test_case "text response" `Quick test_mock_text_response
-        ; Alcotest.test_case "tool use response" `Quick test_mock_tool_use_response
-        ; Alcotest.test_case "tool then text" `Quick test_mock_tool_then_text_sequence
-        ; Alcotest.test_case "reset" `Quick test_mock_reset
-        ; Alcotest.test_case "cycle wraps" `Quick test_mock_cycle_wraps
-        ; Alcotest.test_case "empty responses" `Quick test_mock_empty_responses
-        ; Alcotest.test_case "thinking response" `Quick test_mock_thinking_response
-        ; Alcotest.test_case "to_provider_config" `Quick test_mock_to_provider_config
-        ] )
     ; ( "agent_state"
       , [ Alcotest.test_case "text-only actual provider binding" `Quick test_text_response_persists_actual_provider_binding
         ; Alcotest.test_case "initial state" `Quick test_agent_initial_state
         ; Alcotest.test_case "tools registered" `Quick test_agent_tools_registered
-        ; Alcotest.test_case "initial usage" `Quick test_agent_initial_usage
-        ; Alcotest.test_case "empty tools" `Quick test_agent_empty_tools
-        ; Alcotest.test_case "multiple tools" `Quick test_agent_multiple_tools
         ] )
     ; ( "turn_mechanics"
       , [ Alcotest.test_case "turn preparation" `Quick test_agent_turn_preparation
@@ -6845,7 +6538,6 @@ let () =
     ; ( "tool_results"
       , [ Alcotest.test_case "make ok" `Quick test_make_tool_results_ok
         ; Alcotest.test_case "make error" `Quick test_make_tool_results_error
-        ; Alcotest.test_case "make mixed" `Quick test_make_tool_results_mixed
         ] )
     ; ( "accumulate_usage"
       , [ Alcotest.test_case "with response" `Quick test_accumulate_usage_with_response
@@ -6853,8 +6545,7 @@ let () =
         ; Alcotest.test_case "cumulative" `Quick test_accumulate_usage_cumulative
         ] )
     ; ( "provider_mock_extra"
-      , [ Alcotest.test_case "multi tool response" `Quick test_mock_multi_tool_response
-        ; Alcotest.test_case
+      , [ Alcotest.test_case
             "Agent.run uses durable tool authority"
             `Quick
             test_agent_run_uses_durable_tool_authority

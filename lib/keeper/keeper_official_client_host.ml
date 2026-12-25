@@ -1171,7 +1171,6 @@ let prepare_turn ~runtime_label ~keeper_name ~turn_count ~system_prompt ~tools
          ; messages
          ; last_tool_results = last_tool_results messages
          ; current_params
-         ; reasoning = Agent_core.Hooks.empty_reasoning_summary
          })
   in
   let* turn_params =

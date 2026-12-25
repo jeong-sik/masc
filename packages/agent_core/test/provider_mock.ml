@@ -4,27 +4,6 @@
 open Agent_core
 open Types
 
-type response_fn = message list -> api_response
-
-type t =
-  { responses : response_fn list
-  ; mutable index : int
-  }
-
-let create ~responses () = { responses; index = 0 }
-
-let next_response mock messages =
-  match mock.responses with
-  | [] -> Error (Error.Internal "test provider has no scripted responses")
-  | responses ->
-    let fn = List.nth responses (mock.index mod List.length responses) in
-    mock.index <- mock.index + 1;
-    Ok (fn messages)
-;;
-
-let reset mock = mock.index <- 0
-let call_count mock = mock.index
-
 let usage ~input_tokens ~output_tokens =
   Some
     { input_tokens
@@ -75,26 +54,6 @@ let tool_use_response
 
 let tool_then_text ~tool_name ~tool_input ~final_text () =
   [ tool_use_response ~tool_name ~tool_input (); text_response final_text ]
-;;
-
-let thinking_response
-      ?(id = "test-id")
-      ?(model = "test-model")
-      ?(input_tokens = 0)
-      ?(output_tokens = 0)
-      ~thinking
-      ~text
-      ()
-  =
-  fun (_ : message list) ->
-  { id
-  ; model
-  ; unreadable_tool_uses = []
-  ; stop_reason = EndTurn
-  ; content = [ Thinking { signature = None; content = thinking }; Text text ]
-  ; usage = usage ~input_tokens ~output_tokens
-  ; telemetry = None
-  }
 ;;
 
 (* What a scripted endpoint that answers with server-sent events declares. A

@@ -275,6 +275,12 @@ type imessage_channel =
   ; user_id : string
   }
 
+type judge_asks =
+  { patch_id : string
+  ; judge_id : string
+  ; note : string
+  }
+
 type gate_channel =
   { channel : string
   ; workspace_id : string option
@@ -1600,6 +1606,49 @@ let make_fields (type ctx)
     | Channel.Unrouted { reason } -> ch_as_unrouted reason
   in
 
+  (* Why a patch's tool cable left the call to a person *)
+  let handover_patches_unread_typ =
+    Schema.obj "DashboardGateCableHandoverPatchesUnread"
+      ~fields:
+        [ Schema.field "patchesUnread"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ () -> true)
+        ]
+  in
+  let handover_judge_asks_typ =
+    Schema.obj "DashboardGateCableHandoverJudgeAsks"
+      ~fields:
+        [ Schema.field "patchId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (asks : judge_asks) -> asks.patch_id)
+        ; Schema.field "judgeId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (asks : judge_asks) -> asks.judge_id)
+        ; Schema.field "note"
+            ~doc:"What the patch's judge wrote to the person, in its own words."
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (asks : judge_asks) -> asks.note)
+        ]
+  in
+  let cable_handover_typ : (ctx, [ `DashboardGateCableHandover ]) Schema.abstract_typ =
+    Schema.union "DashboardGateCableHandover"
+  in
+  let handover_as_patches_unread =
+    Schema.add_type cable_handover_typ handover_patches_unread_typ
+  in
+  let handover_as_judge_asks =
+    Schema.add_type cable_handover_typ handover_judge_asks_typ
+  in
+  let wrap_cable_handover = function
+    | Rules_types.Patches_unread -> handover_as_patches_unread ()
+    | Rules_types.Judge_asks { patch_id; judge_id; note } ->
+      handover_as_judge_asks { patch_id; judge_id; note }
+  in
+
   (* Pending approval queue *)
   let pending_approval_typ =
     Schema.obj "DashboardGatePendingApproval"
@@ -1646,6 +1695,14 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) -> p.entry.goal_id)
+        ; Schema.field "cableHandover"
+            ~doc:
+              "Set when a patch's tool cable left this call to a person. Then the \
+               Auto Judge does not answer it, whatever the mode is."
+            ~typ:cable_handover_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : pending_item) ->
+              Option.map wrap_cable_handover p.entry.cable_handover)
         ; Schema.field "origin"
             ~typ:(Schema.non_null approval_origin_typ)
             ~args:Arg.[]

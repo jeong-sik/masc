@@ -111,6 +111,8 @@ let pending_entry_json_fields ~input (entry : pending_approval) =
   ; "turn_id", Json_encode.int_opt entry.turn_id
   ; "task_id", Json_encode.string_opt entry.task_id
   ; "goal_id", Json_encode.string_opt entry.goal_id
+  ; ( "cable_handover"
+    , Option.fold ~none:`Null ~some:cable_handover_to_yojson entry.cable_handover )
   ]
   @ origin_json_fields ~channel:Keeper_continuation_channel.public_yojson entry
   @ input_json_fields entry input

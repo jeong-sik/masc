@@ -34,7 +34,8 @@ type auto_judge_retry_error =
   | Retry_row_lookup_failed of Keeper_approval_queue_result.storage_error
       (** The pending row could not be read. *)
   | Retry_not_auto_judge of string
-      (** The workspace lane, or the entry's own lane, is not in auto_judge. *)
+      (** A person answers the entry ({!judge_takes}): its lane is not in
+          auto_judge, or a patch handed it over. *)
   | Retry_not_blocked of string
       (** The CAS predicate did not hold: the row is not a blocked summary. *)
   | Retry_cas_rejected of Keeper_approval_queue_result.exact_attempt_error
@@ -112,9 +113,10 @@ val judge_takes :
     ({!Keeper_gate_types.lane_of_operation}) is in [Auto_judge], and so is the
     workspace lane, without which no judge runs. A
     {!Keeper_gate_types.scoped_review} row has no lane: [Judge_first] follows
-    {!judge_reviews_outside_text} and [Person_only] is never taken. A lane
-    whose mode cannot be read keeps its rows for a person, as the Gate does
-    when it defers.
+    {!judge_reviews_outside_text} and [Person_only] is never taken. Nor is a
+    row with a [cable_handover]: there a patch took the question from the
+    modes. A lane whose mode cannot be read keeps its rows for a person, as the
+    Gate does when it defers.
 
     Every path that starts, resumes or retries a judge asks this, because a row
     a person must decide is stored in the same shape as one the judge may

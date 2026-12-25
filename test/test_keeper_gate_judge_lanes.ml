@@ -119,6 +119,11 @@ let test_workspace_drain_leaves_the_external_call () =
     | _ -> Alcotest.fail "an Auto Judge external lane did not reach the judge")
 ;;
 
+let reload base_path =
+  AQ.For_testing.reset_runtime_state ();
+  ignore (AQ.install_persistence ~base_path |> get install_error)
+;;
+
 let test_boot_recovery_leaves_the_external_call () =
   with_workspace (fun config keeper_name ->
     let base_path = config.Masc.Workspace.base_path in
@@ -133,6 +138,44 @@ let test_boot_recovery_leaves_the_external_call () =
     Alcotest.(check bool) "queue was readable" true (Option.is_none report.queue_error);
     Alcotest.(check int) "recovery resumes no judge" 0 report.requested;
     check_untouched "boot recovery" (pending ~base_path external_id))
+;;
+
+(* A tool cable's judge read this call and left it to a person. The Auto mode
+   of the workspace does not take the question back, now or after a restart. *)
+let test_a_handed_over_call_is_never_the_auto_judges () =
+  with_workspace (fun config keeper_name ->
+    let base_path = config.Masc.Workspace.base_path in
+    ignore (Mode.set config ~actor:"operator" Mode.Auto_judge |> get Fun.id);
+    let write path =
+      request ~base_path ~keeper_name ~operation:Gate.filesystem_write_gate_operation
+        (`Assoc [ "path", `String path; "content", `String "drafted" ])
+    in
+    let call = write "handed-over.txt" in
+    let asked : Masc.Keeper_approval_queue_result.pending_submission =
+      AQ.submit_pending ~origin:Keeper_approval_origin.unavailable ~keeper_name
+        ~tool_name:call.operation ~call_summary:None ~input:call.input ~base_path
+        ~cable_handover:
+          (Rule_types.Judge_asks
+             { patch_id = "a-patch"; judge_id = "a-judge"; note = "Who is this for?" })
+        ()
+      |> get storage_error
+    in
+    let row () = pending ~base_path asked.approval_id in
+    (* A request the judge is asked for drains the Keeper's queue. *)
+    let judged =
+      Gate.decide ~intent:Masc.Keeper_tool_execute_typed_input.Request_effect
+        ~keeper_always_allow:false (write "judged.txt")
+      |> deferred_id "workspace write"
+    in
+    (match (pending ~base_path judged).summary_attempt_disposition with
+     | Rule_types.Summary_attempt_pre_worker_unavailable _ -> ()
+     | _ -> Alcotest.fail "the workspace request did not reach the judge");
+    check_untouched "a drain" (row ());
+    check_waits_for_person ~base_path "a handed-over call waits for a person" (row ());
+    reload base_path;
+    ignore (Gate.resume_persisted_auto_judges ~base_path);
+    check_untouched "boot recovery" (row ());
+    check_waits_for_person ~base_path "and it still does after a restart" (row ()))
 ;;
 
 let test_operator_retry_refuses_the_external_call () =
@@ -207,11 +250,6 @@ let resolve_human ~base_path id =
     (AQ.resolve_as_reviewer ~base_path ~id ~decision:Rule_types.Decision.Approve
        ~reviewer:(reviewer ~base_path id) ()
      |> get AQ.resolve_error_to_string)
-;;
-
-let reload base_path =
-  AQ.For_testing.reset_runtime_state ();
-  ignore (AQ.install_persistence ~base_path |> get install_error)
 ;;
 
 let test_human_scope_survives_modes_and_restart () =
@@ -904,6 +942,7 @@ let () =
       , [ Alcotest.test_case "workspace drain" `Quick test_workspace_drain_leaves_the_external_call
         ; Alcotest.test_case "boot recovery" `Quick test_boot_recovery_leaves_the_external_call
         ; Alcotest.test_case "operator retry" `Quick test_operator_retry_refuses_the_external_call
+        ; Alcotest.test_case "a handed-over call" `Quick test_a_handed_over_call_is_never_the_auto_judges
         ] )
     ]
 ;;

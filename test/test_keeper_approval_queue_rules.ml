@@ -569,22 +569,62 @@ let test_application_envelope_rejects_missing_or_conflicting_provenance () =
           | _ -> fail "canonical store must be an object") ])
 ;;
 
+let waiting_row ~base_path ~sequence ?cable_handover id : Rule_types.pending_approval =
+  let input = `Assoc [ "request", `String id ] in
+  let continuation_channel = match Keeper_continuation_channel.keeper ~keeper_name:"keeper" with
+    | Ok channel -> channel | Error reason -> fail reason in
+  { id; sequence; keeper_name = "keeper"; tool_name = "external-effect"
+  ; input; input_hash = Masc.Keeper_approval_request_fingerprint.request_fingerprint input
+  ; requested_at = 1.0; turn_id = None; origin = Keeper_approval_origin.unavailable; request_context = None; observation = None
+  ; cable_handover; task_id = None; goal_id = None
+  ; continuation_channel
+  ; audit_base_path = base_path; summary_status = Rule_types.Summary_not_requested
+  ; exact_attempt = Rule_types.Exact_unbound
+  ; summary_attempt_disposition = Rule_types.Summary_attempt_ready }
+;;
+
+(* A row that a tool cable left to a person is still that person's after a
+   restart, so what the row says about it may not be lost or guessed. *)
+let test_a_handover_survives_the_store () =
+  let base_path = "/workspace" in
+  let stored ?cable_handover () =
+    Queue_codec.pending_entry_to_yojson
+      (waiting_row ~base_path ~sequence:1 ?cable_handover "approval-A")
+  in
+  List.iter (fun cable_handover ->
+    let row = stored ?cable_handover () in
+    (* An older server refuses a row with a field it does not know. *)
+    check bool "a row has the field only when a cable left it to a person"
+      (Option.is_some cable_handover)
+      (List.mem "cable_handover" (Yojson.Safe.Util.keys row));
+    match Queue_codec.pending_entry_of_yojson ~base_path row with
+    | Ok restored -> check bool "the same handover" true (restored.cable_handover = cable_handover)
+    | Error reason -> fail reason)
+    [ None
+    ; Some Rule_types.Patches_unread
+    ; Some (Rule_types.Judge_asks
+              { patch_id = "a-patch"; judge_id = "a-judge"; note = "Who is this for?" })
+    ];
+  let with_handover value = match stored () with
+    | `Assoc fields -> `Assoc (("cable_handover", value) :: List.remove_assoc "cable_handover" fields)
+    | _ -> fail "a row must be an object" in
+  List.iter (fun value ->
+    match Queue_codec.pending_entry_of_yojson ~base_path (with_handover value) with
+    | Error _ -> ()
+    | Ok _ -> fail ("read as a handover: " ^ Yojson.Safe.to_string value))
+    [ `Null
+    ; `String "patches_unread"
+    ; `Assoc [ "kind", `String "somebody_else" ]
+    ; `Assoc [ "kind", `String "patches_unread"; "note", `String "why" ]
+    ; `Assoc [ "kind", `String "judge_asks"; "patch_id", `String "a-patch"
+             ; "judge_id", `String "a-judge" ]
+    ]
+;;
+
 let test_resolution_order_wire_refuses_unproven_order () =
   let base_path = "/workspace" in
   let make_delivery id request_sequence resolution_sequence : Queue_codec.persisted_delivery =
-    let input = `Assoc [ "request", `String id ] in
-    let continuation_channel = match Keeper_continuation_channel.keeper ~keeper_name:"keeper" with
-      | Ok channel -> channel | Error reason -> fail reason in
-    let entry : Rule_types.pending_approval =
-      { id; sequence = request_sequence; keeper_name = "keeper"; tool_name = "external-effect"
-      ; input; input_hash = Masc.Keeper_approval_request_fingerprint.request_fingerprint input
-      ; requested_at = 1.0; turn_id = None; origin = Keeper_approval_origin.unavailable; request_context = None; observation = None
-      ; task_id = None; goal_id = None
-      ; continuation_channel
-      ; audit_base_path = base_path; summary_status = Rule_types.Summary_not_requested
-      ; exact_attempt = Rule_types.Exact_unbound
-      ; summary_attempt_disposition = Rule_types.Summary_attempt_ready }
-    in
+    let entry = waiting_row ~base_path ~sequence:request_sequence id in
     { entry; resolution_sequence; decision = Rule_types.Decision.Approve
     ; source = Rule_types.Human_operator; remember_rule = true; rule_expires_at = Some 2000.0
     ; created_by = Some "operator"; progress = Unspent
@@ -646,6 +686,7 @@ let test_origin_dedup_and_retained_delivery_wire () =
     ; input; input_hash = Masc.Keeper_approval_request_fingerprint.request_fingerprint input
     ; requested_at = 1.0; turn_id = Some 1; origin = original_origin
     ; request_context = Some (`Assoc ["private", `String "summary input"]); observation = None
+    ; cable_handover = None
     ; task_id = None; goal_id = None; continuation_channel = channel "surface-a"
     ; audit_base_path = base_path; summary_status = Rule_types.Summary_not_requested
     ; exact_attempt = Rule_types.Exact_unbound
@@ -1493,6 +1534,7 @@ let () =
             test_application_envelope_rejects_missing_or_conflicting_provenance
         ; test_case "resolution order wire refuses missing or conflicting authority" `Quick
             test_resolution_order_wire_refuses_unproven_order
+        ; test_case "a handover survives the store" `Quick test_a_handover_survives_the_store
         ; test_case "logical origin dedup and retained delivery wire" `Quick
             test_origin_dedup_and_retained_delivery_wire
         ; test_case

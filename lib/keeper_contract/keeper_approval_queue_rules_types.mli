@@ -184,10 +184,29 @@ val observed_refusal_of_yojson : Yojson.Safe.t -> (observed_refusal, string) res
     {!observed_refusal_kind_to_string}'s tags, [status.kind] must be [exit],
     [signal] or [stopped], and every field is required. *)
 
+(** Why the Patchbay's tool cable left a call to a person (RFC
+    a-patch-chooses-what-sits-in-an-agent-core-hook §2.3). *)
+type cable_handover =
+  | Patches_unread
+      (** A patch file that may hold the Keeper's cable could not be read, so
+          it is not known who judges the call. *)
+  | Judge_asks of
+      { patch_id : string
+      ; judge_id : string
+      ; note : string  (** What the judge wrote to the person. *)
+      }
+
+val cable_handover_to_yojson : cable_handover -> Yojson.Safe.t
+val cable_handover_of_yojson : Yojson.Safe.t -> (cable_handover, string) result
+(** {!cable_handover_to_yojson} read back. An unknown kind or field is an
+    error. *)
+
 (** A pending request never owns or suspends a Keeper lane. [sequence] is the
     durable queue-issued order identity; [requested_at] is observation only.
     [observation] is present when the Gate ran the request boxed before
-    deferring it and carries why the box could not be built. *)
+    deferring it and carries why the box could not be built.
+    [cable_handover] is present when the tool cable left the call to a person.
+    The Auto Judge never answers such a row, whatever the Gate mode is. *)
 type pending_approval =
   { id : string
   ; keeper_name : string
@@ -200,6 +219,7 @@ type pending_approval =
   ; origin : Keeper_approval_origin.t
   ; request_context : Yojson.Safe.t option
   ; observation : observed_refusal option
+  ; cable_handover : cable_handover option
   ; task_id : string option
   ; goal_id : string option
   ; continuation_channel : Keeper_continuation_channel.t

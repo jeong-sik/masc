@@ -53,7 +53,8 @@ type auto_judge_retry_error =
   | Retry_row_lookup_failed of Keeper_approval_queue_result.storage_error
       (** The pending row could not be read. *)
   | Retry_not_auto_judge of string
-      (** The workspace lane, or the entry's own lane, is not in auto_judge. *)
+      (** A person answers the entry ({!judge_takes}): its lane is not in
+          auto_judge, or a patch handed it over. *)
   | Retry_not_blocked of string
       (** The CAS predicate did not hold: the row is not a blocked summary. *)
   | Retry_cas_rejected of Keeper_approval_queue_result.exact_attempt_error
@@ -70,7 +71,7 @@ let auto_judge_retry_error_to_string = function
     Keeper_approval_queue_result.storage_error_to_string detail
   | Retry_not_auto_judge keeper_name ->
     Printf.sprintf
-      "The current Gate modes leave this approval of keeper %s to a person, so Auto Judge cannot retry it"
+      "This approval of keeper %s waits for a person, so Auto Judge cannot retry it"
       keeper_name
   | Retry_not_blocked approval_id ->
     "approval summary is not blocked or is already active: " ^ approval_id
@@ -268,8 +269,9 @@ let judge_takes ~base_path =
   let workspace = Result.to_option (Keeper_gate_mode.read ~base_path) in
   let external_service = Result.to_option (Keeper_gate_mode.read_external ~base_path) in
   fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
-    Scoped_review_laws.judge_takes workspace external_service
-      (Keeper_gate_types.review_operation entry.tool_name)
+    Option.is_none entry.cable_handover
+    && Scoped_review_laws.judge_takes workspace external_service
+         (Keeper_gate_types.review_operation entry.tool_name)
 ;;
 
 (* Sequence order is kept, but selection ranges over the entries Auto Judge can

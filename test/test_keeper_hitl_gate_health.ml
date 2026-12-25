@@ -49,6 +49,7 @@ let entry ~id ~requested_at ~summary_status ~exact_attempt ~disposition =
   ; origin = Keeper_approval_origin.unavailable
   ; request_context = None
   ; observation = None
+  ; cable_handover = None
   ; task_id = None
   ; goal_id = None
   ; continuation_channel = Keeper_continuation_channel.unrouted id

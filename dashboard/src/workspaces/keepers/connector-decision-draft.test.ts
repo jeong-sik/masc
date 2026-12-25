@@ -34,7 +34,7 @@ it('retains a Gate rejection draft across layouts, filters and ambiguous sends, 
   const pending = {
     id: 'req', keeper_name: 'studio', tool_name: 'write', input_hash: 'c'.repeat(64), sequence: 3,
     requested_at: 810, waiting_s: 30, turn_id: null, task_id: null, goal_id: null, phase: 'queued',
-    exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', summary_attempt_disposition: { code: 'ready' },
+    exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', cable_handover: null, summary_attempt_disposition: { code: 'ready' },
     origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
     continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input: {}, input_preview: '{}', input_masked: false, original_input: null,
   }

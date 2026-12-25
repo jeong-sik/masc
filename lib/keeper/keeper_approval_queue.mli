@@ -285,7 +285,12 @@ end
 
     [observation] is what the executor's box refused when the Gate ran the
     request boxed before deferring it: stored on the row, shown
-    to the judge, no part of the identity either. *)
+    to the judge, no part of the identity either.
+
+    [cable_handover] is why the Patchbay's tool cable left the request to a
+    person. It is stored on the row, keeps the Auto Judge from answering it, and
+    is no part of the identity either. A request that folds onto an approval in
+    flight leaves that row as it is, without this handover. *)
 val submit_pending :
   keeper_name:string ->
   tool_name:string ->
@@ -296,11 +301,38 @@ val submit_pending :
   origin:Keeper_approval_origin.t ->
   ?request_context:Yojson.Safe.t ->
   ?observation:Keeper_approval_queue_rules_types.observed_refusal ->
+  ?cable_handover:Keeper_approval_queue_rules_types.cable_handover ->
   ?task_id:string ->
   ?goal_id:string ->
   ?continuation_channel:Keeper_continuation_channel.t ->
   unit ->
   (pending_submission, storage_error) result
+
+(** The approval onto which {!submit_pending} would fold this request: one that
+    waits for an answer, or one that was given and whose one-shot grant is
+    unspent. [None] when it would open a new one. Only a read. *)
+val open_request :
+  keeper_name:string ->
+  tool_name:string ->
+  input:Yojson.Safe.t ->
+  base_path:string ->
+  origin:Keeper_approval_origin.t ->
+  ?task_id:string ->
+  ?goal_id:string ->
+  ?continuation_channel:Keeper_continuation_channel.t ->
+  unit ->
+  (pending_submission option, storage_error) result
+
+(** Why a person refused this very call, whichever request of the Keeper made
+    it, when that is the last answer a person gave about it and the queue still
+    holds it: a restart drops a refusal that the Keeper has heard of. Only a
+    read. *)
+val person_refusal :
+  keeper_name:string ->
+  tool_name:string ->
+  input:Yojson.Safe.t ->
+  base_path:string ->
+  string option
 
 type resolve_error =
   | Human_resolution_required of string

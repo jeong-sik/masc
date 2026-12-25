@@ -588,6 +588,83 @@ let test_retry_folds_onto_unconsumed_grant_until_consumed () =
        reject_and_cleanup ~base_path after_rejection.approval_id)
 ;;
 
+(* The Gate asks this before a tool cable's judge reads a call. An approval runs
+   nothing once the request that asked for it was called off, so the same call of
+   another request must not wait for it. *)
+let test_a_request_finds_only_its_own_approval () =
+  let base_path = temp_dir () in
+  let keeper_name = "queue-open-request" in
+  let input = `Assoc [ "target", `String "one-post" ] in
+  let tool_name = "external-effect" in
+  let origin request =
+    match Keeper_operation_id.of_string request with
+    | Error detail -> Alcotest.fail detail
+    | Ok operation_id ->
+      Keeper_approval_origin.direct_operation ~operation_id
+        ~turn_ref:(Ids.Turn_ref.make ~trace_id:"origin" ~absolute_turn:1)
+  in
+  let lookup request =
+    AQ.open_request ~origin:(origin request) ~keeper_name ~tool_name ~input ~base_path ()
+  in
+  let ask request =
+    match
+      AQ.submit_pending ~origin:(origin request) ~keeper_name ~tool_name
+        ~call_summary:None ~input ~base_path ()
+    with
+    | Ok submission -> submission.approval_id
+    | Error error ->
+      Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+  in
+  let answer id decision =
+    match aq_resolve ~base_path ~id ~decision with
+    | Ok () -> ()
+    | Error error -> Alcotest.fail (AQ.resolve_error_to_string error)
+  in
+  let check_refusal label expected =
+    Alcotest.(check (option string)) label expected
+      (AQ.person_refusal ~keeper_name ~tool_name ~input ~base_path)
+  in
+  let check_open label request expected =
+    match lookup request with
+    | Error error ->
+      Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+    | Ok found ->
+      Alcotest.(check (option string))
+        label
+        expected
+        (Option.map
+           (fun (found : Masc.Keeper_approval_queue_result.pending_submission) ->
+             found.approval_id)
+           found)
+  in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_path)
+    (fun () ->
+       (match lookup "operation-a" with
+        | Error _ -> ()
+        | Ok _ -> Alcotest.fail "a store that is not installed gave an answer");
+       ignore (install_exn ~base_path);
+       ensure_keeper_exists ~base_path ~keeper_name;
+       check_open "nothing was asked" "operation-a" None;
+       let asked = ask "operation-a" in
+       check_open "it waits" "operation-a" (Some asked);
+       check_open "another request asked for nothing" "operation-b" None;
+       answer asked Rule_types.Decision.Approve;
+       check_open "it is approved and not spent" "operation-a" (Some asked);
+       (match
+          AQ.consume_approved_resolution ~base_path ~id:asked ~keeper_name ~tool_name ~input
+        with
+        | Ok (Masc.Keeper_approval_queue_result.Consumption_committed _) -> ()
+        | Ok _ | Error _ -> Alcotest.fail "the approval was not spent");
+       check_open "it is spent" "operation-a" None;
+       check_refusal "nobody refused it" None;
+       answer (ask "operation-b") (Rule_types.Decision.Reject "not like this");
+       check_open "it was refused" "operation-b" None;
+       check_refusal "a person refused it" (Some "not like this");
+       answer (ask "operation-a") Rule_types.Decision.Approve;
+       check_refusal "a person allowed it since" None)
+;;
+
 let test_resolve_waits_for_domain_two_map_publication () =
   let base_path = temp_dir () in
   Fun.protect
@@ -1484,6 +1561,8 @@ let suites =
             "submit is nonblocking and exact"
             `Quick
             test_submit_is_nonblocking_and_exactly_deduplicated
+        ; Alcotest.test_case "a request finds only its own approval" `Quick
+            test_a_request_finds_only_its_own_approval
       ; Alcotest.test_case
             "the pending event masks the input"
             `Quick

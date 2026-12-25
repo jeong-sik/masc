@@ -282,16 +282,16 @@ let handle_callback ~clock request reqd =
    operator snapshot. *)
 let handle_providers = (fun state req reqd ->
       let request_authority = Server_request_authority.current () in
-      Http.Response.json_value ~compress:true ~request:req
-        (`Assoc
-          [ ( "providers"
-            , Server_keeper_oauth.declarations_json
-                ?request_authority
-                ~base_path:
-                  (Mcp_server.workspace_config state).Workspace.base_path
-                () )
-          ; "callback", Server_keeper_oauth.callback_json ?request_authority ()
-          ])
+      let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+      (* Opens the app files of every declared provider. *)
+      Http.Response.json_value_of_work ~compress:true ~request:req
+        (Pool_work.io ~name:__FUNCTION__ (fun () ->
+           ( `OK
+           , `Assoc
+               [ ( "providers"
+                 , Server_keeper_oauth.declarations_json ?request_authority ~base_path () )
+               ; "callback", Server_keeper_oauth.callback_json ?request_authority ()
+               ] )))
         reqd)
 ;;
 

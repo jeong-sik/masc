@@ -112,12 +112,16 @@ let pat_operates_operator_keepers (caller : asker) =
     false
 ;;
 
+let operates (caller : asker) =
+  admin_session_of caller || pat_operates_operator_keepers caller
+;;
+
 (* On an Operator Keeper every scope but [Private_read] changes the Keeper or
    reads its sandbox, so such a PAT also needs [Manage_own_keeper] there. The
    judgment asks it, not the route: a turn over chat/stream or an AG-UI run
    does not look at the method. *)
 let check_authenticated_operator ~(caller : asker) ~scope =
-  let operates = admin_session_of caller || pat_operates_operator_keepers caller in
+  let operates = operates caller in
   match scope with
   | Private_read -> operates || (operator_keepers_shared () && holds_read_state caller)
   | Private_mutate | Sandbox_or_stop | Operator_admin ->
@@ -247,6 +251,24 @@ let check_in_process ~caller ~scope ~keeper =
        check ~state ~caller ~scope ~keeper)
 ;;
 
+let operates_in_process ~caller =
+  match caller with
+  | Caller authenticated -> operates (asker_of_authenticated authenticated)
+  | Person_keeper_turn (_ : Authz_types.Engine_name.t)
+  | Operator_keeper_turn
+  | Unresolved_turn -> false
+  | Slack_linked_person person ->
+    (match Runtime_account_access.keeper_access_environment () with
+     | Runtime_account_access.No_keeper_access
+     | Runtime_account_access.Test_operator_access -> false
+     | Runtime_account_access.Multi_account_zone zone ->
+       (match Authz_zone.read zone with
+        | Error (_ : Authz_zone.uncertain) -> false
+        | Ok trusted ->
+          let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+          Authz_state.acts state person && operates (asker_of_person state person)))
+;;
+
 type denial =
   | Denied_access
   | Denied_pat_lacks_own_keeper
@@ -317,6 +339,12 @@ let judge_named_keeper ~caller ~scope ~allow_unregistered_for_admin ~keeper =
           answer (judged ~caller ~scope (holds_admin ~caller))
         | None | Some (Authz_keeper_state.Operator | Authz_keeper_state.Person _) ->
           answer (judge ~state ~caller ~scope ~keeper)))
+;;
+
+let caller_of_person id =
+  match Authz_types.User_id.of_string id with
+  | Ok person -> Slack_linked_person person
+  | Error (_ : Authz_id.error) -> Unresolved_turn
 ;;
 
 let caller_of_keeper_turn keeper_name =

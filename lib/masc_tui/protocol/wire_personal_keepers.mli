@@ -7,8 +7,6 @@
     - [lib/server/server_preview_keeper_conversation.ml]
     - [lib/server/server_preview_keeper_turn.ml]
     - [lib/server/server_preview_keeper_error.ml]
-    - [lib/keeper_registry/keeper_id.ml]
-    - [lib/core/safe_identifier.ml]
     - [lib/auth/authz_id.ml] *)
 
 open Masc_tui_core
@@ -29,7 +27,6 @@ val delete_timeout_sec : float
 
 (** {1 Client-side Validators Matching Server Contracts} *)
 
-val validate_keeper_id : string -> (string, string) result
 val validate_authz_id : field:string -> string -> (string, string) result
 
 type turn_message_error =

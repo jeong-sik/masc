@@ -2012,19 +2012,6 @@ let parse_strict_bool s =
   | "false" -> Ok false
   | other -> Error (Printf.sprintf "Expected true or false, got %S" other)
 
-let is_valid_keeper_name s =
-  let len = String.length s in
-  len > 0 && len <= 64
-  &&
-  let rec check i =
-    if i >= len then true
-    else
-      match s.[i] with
-      | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' -> check (i + 1)
-      | _ -> false
-  in
-  check 0
-
 let op_matches_field_value (op : Wire_config.patch_op)
     (value : Wire_config.field_value) =
   match op, value with
@@ -2058,20 +2045,20 @@ let op_matches_field_value (op : Wire_config.patch_op)
 let commit_edit_field t =
   match t.editing_field_key with
   | None -> Error "Not currently editing a field"
-  | Some key when String.equal key new_keeper_name_field_key ->
-      let trimmed = String.trim t.editing_buffer in
-      if not (is_valid_keeper_name trimmed) then
-        Error
-          "Keeper name must be 1..64 ASCII letters, digits, '-' or '_'"
-      else
-        let updated = set_new_keeper_name trimmed t in
+  | Some key when String.equal key new_keeper_name_field_key -> (
+      match Keeper_id.Keeper_name.of_string (String.trim t.editing_buffer) with
+      | Error _ as error -> error
+      | Ok name ->
+        let updated =
+          set_new_keeper_name (Keeper_id.Keeper_name.to_string name) t
+        in
         Ok
           {
             updated with
             editing_field_key = None;
             editing_buffer = "";
             editing_cursor = 0;
-          }
+          })
   | Some key -> (
       let all_fields =
         (match Observed.to_option t.schema with

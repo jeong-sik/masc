@@ -1089,8 +1089,14 @@ let modal_field_help ~key =
   | "ma_keeper_id" ->
       Some
         (Say.make
-           ~ko:"소문자 영문·숫자·'.'·'_'·'-' 조합 (1~128자, 대문자·'.'/'..' 및 예약어 불가)"
-           ~en:"Lowercase letters, digits, '.', '_', '-' ([a-z0-9._-], 1..128 chars, no uppercase or reserved)")
+           ~ko:
+             (Printf.sprintf
+                "소문자 영문·숫자·'.'·'_'·'-' 조합 (1~%d자, 대문자·'.'/'..' 및 예약어 불가)"
+                Keeper_id.Keeper_name.max_length)
+           ~en:
+             (Printf.sprintf
+                "Lowercase letters, digits, '.', '_', '-' ([a-z0-9._-], 1..%d chars, no uppercase or reserved)"
+                Keeper_id.Keeper_name.max_length))
   | "ma_runtime_id" ->
       Some
         (Say.make

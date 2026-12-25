@@ -68,16 +68,52 @@ let trees ~element signals =
    builds the table without [lazy]. *)
 let () = Markup.string "&amp;" |> Markup.parse_html |> Markup.signals |> Markup.drain
 
-let parse_html source =
-  source |> Markup.string |> Markup.parse_html |> Markup.signals
-  |> trees ~element:html_element
+let is_hex_digit = function '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false
+
+(* The last character is number 10FFFF. *)
+let most_hex_digits = 6
+
+(* WORKAROUND: Markup 1.0.3 takes a hexadecimal character number into an [int]
+   without looking at its size. A number of sixteen digits becomes negative, passes
+   for a character, and [Buffer] raises [Assert_failure]. HTML reads every number
+   outside Unicode as U+FFFD, and Markup does so for 110000, so 110000 goes in the
+   place of a number that has too many digits. Root fix: Markup refuses negative
+   numbers. *)
+let with_character_numbers source =
+  let length = String.length source in
+  let rec past ok at = if at < length && ok source.[at] then past ok (at + 1) else at in
+  let fixed = Buffer.create length in
+  let rec copy from at =
+    match String.index_from_opt source at '&' with
+    | None -> Buffer.add_substring fixed source from (length - from)
+    | Some start ->
+      let digits = start + 3 in
+      if digits < length && source.[start + 1] = '#' && Char.lowercase_ascii source.[start + 2] = 'x'
+      then (
+        let first = past (Char.equal '0') digits in
+        let last = past is_hex_digit first in
+        if last - first > most_hex_digits
+        then (
+          Buffer.add_substring fixed source from (digits - from);
+          Buffer.add_string fixed "110000";
+          copy last last)
+        else copy from last)
+      else copy from (start + 1)
+  in
+  copy 0 0;
+  Buffer.contents fixed
+
+let html_signals source =
+  source |> with_character_numbers |> Markup.string |> Markup.parse_html |> Markup.signals
+
+let parse_html source = source |> html_signals |> trees ~element:html_element
 
 (* Reads the first element the parser opens and stops. Markup's parser takes time
    that grows faster than the input on deep or misnested markup (4.6 s for 34 KB of
    unclosed inline tags), so a caller that needs only the root does not build the
    tree. *)
 let root_html_attribute key source =
-  let signals = source |> Markup.string |> Markup.parse_html |> Markup.signals in
+  let signals = html_signals source in
   let rec first () =
     match Markup.next signals with
     | None -> None
@@ -87,15 +123,54 @@ let root_html_attribute key source =
   in
   first ()
 
+let html_head source =
+  let signals = html_signals source in
+  match Markup.next (Markup.elements (fun (_, name) _ -> String.equal name "head") signals) with
+  | None -> []
+  | Some head ->
+    let children = function Element { children; _ } -> children | Text _ -> [] in
+    List.concat_map children (trees ~element:html_element head)
+
+(* https://www.w3.org/TR/xml/#charsets *)
+let is_xml_character character =
+  match Uchar.to_int character with
+  | 0x9 | 0xA | 0xD -> true
+  | code -> code >= 0x20 && code <> 0xFFFE && code <> 0xFFFF
+
+let is_xml_text text =
+  let rec from at =
+    at >= String.length text
+    || (let decoded = String.get_utf_8_uchar text at in
+        Uchar.utf_decode_is_valid decoded
+        && is_xml_character (Uchar.utf_decode_uchar decoded)
+        && from (at + Uchar.utf_decode_length decoded))
+  in
+  from 0
+
+let rec has_xml_text = function
+  | Text text -> is_xml_text text
+  | Element { attributes; children; _ } ->
+    List.for_all (fun (_, value) -> is_xml_text value) attributes && List.for_all has_xml_text children
+
+(* WORKAROUND: Markup 1.0.3 writes any character number of an XML document as
+   bytes, without a report. A number outside Unicode raises [Assert_failure], and a
+   surrogate or a control character ends up in the text. So the exception and the
+   text are looked at here. Root fix: Markup reports numbers that are not XML
+   characters. *)
 let parse_xml source =
   let first_error = ref None in
   let report location error =
     if Option.is_none !first_error then
       first_error := Some (Markup.Error.to_string ~location error)
   in
-  let document = source |> Markup.string |> Markup.parse_xml ~report
-    |> Markup.signals |> trees ~element:node_of_element in
-  match !first_error with None -> Ok document | Some detail -> Error detail
+  let bad_number = "a character number is not an XML character" in
+  match source |> Markup.string |> Markup.parse_xml ~report ~encoding:Markup.Encoding.utf_8
+    |> Markup.signals |> trees ~element:node_of_element with
+  | exception Assert_failure _ -> Error bad_number
+  | document ->
+    match !first_error with
+    | Some detail -> Error detail
+    | None -> if List.for_all has_xml_text document then Ok document else Error bad_number
 
 let text_content node =
   let text = Buffer.create 256 in

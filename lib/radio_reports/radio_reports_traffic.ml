@@ -27,28 +27,6 @@ let source = "https://topis.seoul.go.kr/main/selectSpdStat.do"
 let ahead = 10
 let behind = 60
 
-let months = [ "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep"; "Oct"; "Nov"; "Dec" ]
-
-(* The one form in which a server writes a date: Fri, 25 Dec 2026 00:31:23 GMT *)
-let second_of date =
-  let ( let* ) = Option.bind in
-  let two = Digits.read ~least:2 ~most:2 in
-  match String.split_on_char ' ' date with
-  | [ _; day; month; year; time; "GMT" ] ->
-    let* day = two day in
-    let* month = List.find_index (String.equal month) months in
-    let* year = Digits.read ~least:4 ~most:4 year in
-    let* time = match String.split_on_char ':' time with
-      | [ hour; minute; second ] ->
-        let* hour = two hour in
-        let* minute = two minute in
-        let* second = two second in
-        Some (hour, minute, second)
-      | [] | _ :: _ -> None in
-    let* sent = Ptime.of_date_time ((year, month + 1, day), (time, 0)) in
-    Some (int_of_float (Ptime.to_float_s sent))
-  | [] | _ :: _ -> None
-
 let condition_of = function
   | "1" -> Some Smooth
   | "2" -> Some Slow
@@ -66,7 +44,7 @@ let speed row number =
   Option.to_result read ~none:"the answer has no speed and condition of a road"
 
 let parse body ~date ~age ~now =
-  let* sent = Option.to_result (second_of date) ~none:"the answer does not say when it was sent" in
+  let* sent = Option.to_result (Radio_reports_date.read date) ~none:"the answer does not say when it was sent" in
   let* kept = Option.to_result (Digits.read ~least:1 ~most:3 age) ~none:"the answer has an unknown age" in
   let whole round = int_of_float (round now) in
   if not (Float.is_finite now && Laws.just_sent ahead behind sent kept (whole Float.floor) (whole Float.ceil)) then

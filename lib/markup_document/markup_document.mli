@@ -19,9 +19,15 @@ val root_html_attribute : string -> string -> string option
     the attributes of an [<html>] tag that comes after other content into the
     root, as browsers do, so such attributes are not seen. *)
 
+val html_head : string -> t list
+(** What is directly inside the [<head>] of a document, read without building
+    the rest of the tree. *)
+
 val parse_xml : string -> (t list, string) result
 (** Strict XML parsing: any parser recovery is an error, never authoritative
-    document metadata. External entities are not resolved. *)
+    document metadata. So is a character number that is not an XML character.
+    External entities are not resolved. The source is read as UTF-8, whatever
+    encoding its declaration names. *)
 
 val text_content : t -> string
 val attribute : string -> t -> string option

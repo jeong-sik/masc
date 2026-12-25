@@ -38,6 +38,14 @@ val port : string -> string -> (string, string) result
     without a dot, so any other name is folded and gets ten digits of its
     SHA-256. *)
 
+(** {1 Characters} *)
+
+val scalars : string -> Uchar.t list
+(** Of a UTF-8 text. *)
+
+val letter_or_number : Uchar.t -> bool
+(** Of any script. *)
+
 (** {1 Characters of ids} *)
 
 val letter_or_digit : char -> bool

@@ -951,7 +951,7 @@ user_info_failure_ttl_sec = 300.0
 context_max_entries = 1024
 
 # 운영자 Keeper 의 기록을 Admin 세션 말고 누가 읽는지 정한다. 채팅, 추론, 도구 인자와
-# 결과, raw trace 가 든다.
+# 결과, raw trace, 그 Keeper 만 쓰는 Add-on 의 기록이 든다.
 # "admins": Admin 세션만 읽는다.
 # "everyone": CanReadState 를 가진 자격이 모두 원문까지 읽는다. Member, 서비스 자격,
 #   Read_state 범위가 있는 PAT 가 든다. 도구 결과에 섞인 비밀값도 보인다.

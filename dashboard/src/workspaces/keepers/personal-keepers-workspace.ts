@@ -810,7 +810,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                           : '나만 읽습니다.'}
                       </p>
                       <p className="kp-roster-sub kp-wrap-text">
-                        공유 풀에 넣으면 Workspace 상태를 읽을 수 있는 모두가 이 Keeper의 대화, trace, 도구 결과, 기억을 원문 그대로 읽습니다.
+                        공유 풀에 넣으면 Workspace 상태를 읽을 수 있는 모두가 이 Keeper의 대화, trace, 도구 결과, 기억, 이 Keeper만 쓰는 Add-on의 기록을 원문 그대로 읽습니다.
                         도구 결과에 비밀값이 섞여 있으면 그것도 보입니다. 공유 풀은 읽기만 합니다. 턴은 계속 나만 보냅니다.
                       </p>
                       <div className="kp-lifecycle-bar">

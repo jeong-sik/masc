@@ -28,101 +28,6 @@ let official_client_tool_boundary ~repetition_execution ~tool_name:_ =
   | None -> Ok None
 ;;
 
-(* An open tool cycle at dispatch is not corruption. Checkpoint persistence
-   stores one on purpose between [After_assistant_collected] and
-   [After_tool_results_appended] so recovery knows which calls were in flight,
-   and any turn that dies in that window leaves one behind — a provider timeout
-   does it without the process ever dying, which boot recovery's "process
-   death" premise did not cover. Measured 2026-08-22..25: one timeout latched
-   one lane for 33 consecutive turns and two other lanes likewise, 555 turns
-   on 2026-08-23 alone, each lane failing every turn until a restart.
-
-   So the routine case is closed here with the same synthesized results boot
-   recovery appends, and the turn proceeds on the closed history. A structural
-   break still latches: a history that does not parse is genuine corruption and
-   no result can repair it. *)
-let provider_transcript_admission messages =
-  let reject transcript_error =
-    let reason, tool_use_ids =
-      match transcript_error with
-      | Keeper_transcript_unit.Invalid_transcript_structure _ ->
-        Keeper_internal_error.Structurally_invalid, []
-      | Keeper_transcript_unit.Unresolved_tool_results { tool_use_ids } ->
-        Keeper_internal_error.Unresolved_tool_results, tool_use_ids
-    in
-    Error
-      (Keeper_internal_error.core_error_of_masc_internal_error
-         (Keeper_internal_error.Incomplete_tool_transcript
-            { reason
-            ; detail =
-                Keeper_transcript_unit.show_provider_transcript_error transcript_error
-            ; tool_use_ids
-            }))
-  in
-  let close_with ~close ~transcript_error =
-    match close messages with
-    | Ok { Keeper_transcript_unit.messages; closed_tool_use_ids } ->
-      Log.Keeper.info
-        "closed %d in-flight tool call(s) an interrupted turn left open: %s"
-        (List.length closed_tool_use_ids)
-        (String.concat "," closed_tool_use_ids);
-      Ok messages
-    | Error _ ->
-      (* Both closers pass a break they cannot answer through unchanged, and a
-         history that does not parse is corruption no synthesized result can
-         repair. *)
-      reject transcript_error
-  in
-  match Keeper_transcript_unit.validate_provider_transcript messages with
-  | Ok () -> Ok messages
-  | Error
-      (Keeper_transcript_unit.Invalid_transcript_structure
-         (Keeper_transcript_unit.Overlapping_tool_cycle _) as transcript_error) ->
-    (* The one structural error a result can answer.
-       [Overlapping_tool_cycle] does not mean the history is unreadable; it
-       means a request never got its results and a later request exposed it.
-       That is the same missing result the tail case synthesizes, sitting
-       mid-history because turns kept appending after the interruption.
-       Rejecting it latched the keeper at a fixed [message_index] on every
-       turn forever (#31595): one keeper went an hour without completing a
-       turn on 2026-09-01, another logged 585 of these in a day. *)
-    close_with ~close:Keeper_transcript_unit.close_open_cycles ~transcript_error
-  | Error (Keeper_transcript_unit.Invalid_transcript_structure (Keeper_transcript_unit.Empty_tool_use_id _) as transcript_error)
-  | Error (Keeper_transcript_unit.Invalid_transcript_structure (Keeper_transcript_unit.Empty_tool_result_id _) as transcript_error)
-  | Error (Keeper_transcript_unit.Invalid_transcript_structure (Keeper_transcript_unit.Message_tool_call_id_mismatch _) as transcript_error)
-  | Error (Keeper_transcript_unit.Invalid_transcript_structure (Keeper_transcript_unit.Orphan_tool_result _) as transcript_error)
-  | Error (Keeper_transcript_unit.Invalid_transcript_structure (Keeper_transcript_unit.Duplicate_tool_result _) as transcript_error)
-  | Error (Keeper_transcript_unit.Invalid_transcript_structure (Keeper_transcript_unit.Unknown_tool_result _) as transcript_error)
-  | Error (Keeper_transcript_unit.Invalid_transcript_structure (Keeper_transcript_unit.Non_assistant_tool_use _) as transcript_error)
-  | Error (Keeper_transcript_unit.Invalid_transcript_structure (Keeper_transcript_unit.Duplicate_tool_use_id _) as transcript_error)
-  | Error (Keeper_transcript_unit.Invalid_transcript_structure (Keeper_transcript_unit.Tool_request_contains_result _) as transcript_error)
-  | Error (Keeper_transcript_unit.Invalid_transcript_structure (Keeper_transcript_unit.Non_result_tool_role _) as transcript_error) ->
-    (* Every other member stays fatal: an orphaned result has no request to
-       attach to, and a request in a non-assistant role is not a missing
-       result. *)
-    reject transcript_error
-  | Error (Keeper_transcript_unit.Unresolved_tool_results _ as transcript_error) ->
-    close_with ~close:Keeper_transcript_unit.close_open_tail ~transcript_error
-;;
-
-(* [dispatch] receives the admitted history, which is the input list unless an
-   interrupted turn's open cycle had to be closed first. *)
-let dispatch_after_provider_transcript_admission ~messages ~checkpoint ~dispatch =
-  match provider_transcript_admission messages with
-  | Error _ as error -> error
-  | Ok admitted ->
-    (* Runtime_agent resumes from checkpoint.messages. Repairing only the
-       initial history leaves that resume path replaying the unanswered calls
-       that admission just closed. Preserve every other checkpoint field. *)
-    let checkpoint =
-      Option.map
-        (fun (checkpoint : Agent_core.Checkpoint.t) ->
-          { checkpoint with messages = admitted })
-        checkpoint
-    in
-    dispatch ~checkpoint admitted
-;;
-
 let terminal_effect_boundary_decision = Keeper_tool_terminal_boundary.decision
 
 let live_stream_consumer_for_turn ~(turn_kind : Turn_record.turn_kind) ~on_event =
@@ -240,8 +145,6 @@ module For_testing = struct
   let registry_progress_on_event = Turn_helpers.registry_progress_on_event
   let progress_keeper_tool_names_for_contract =
     Contract_helpers.progress_keeper_tool_names_for_contract
-  let dispatch_after_provider_transcript_admission =
-    dispatch_after_provider_transcript_admission
   let live_stream_consumer_for_turn = live_stream_consumer_for_turn
 end
 
@@ -593,9 +496,6 @@ let run_turn
       ~turn_start
       ~seq_ref
   in
-  let digest_message_texts_as_joined =
-    Keeper_context_digest.message_texts_as_joined
-  in
   append_manifest ~site:"checkpoint_loaded"
     ~keeper_turn_id:manifest_keeper_turn_id
     ~checkpoint_path
@@ -641,7 +541,6 @@ let run_turn
   let turn_system = prompt_ctx.Keeper_run_prompt.turn_system in
   let turn_system_prompt = turn_system.Keeper_turn_system.text in
   let dynamic_context = prompt_ctx.Keeper_run_prompt.dynamic_context in
-  let temporal_context = prompt_ctx.Keeper_run_prompt.temporal_context in
   let history_messages = prompt_ctx.Keeper_run_prompt.history_messages in
   let resume_agent_core_checkpoint =
     Option.map
@@ -752,58 +651,15 @@ let run_turn
           Keeper_tool_approval_gate.attach gate outside_text
             ~identity_tool_index:s.Keeper_run_tools_hooks.identity_tool_index
         in
-        let pre_tool_use ~identity_tool_index event =
-          let decision = gate.pre_tool_use ~identity_tool_index event in
-          (match decision with
-           | Agent_core.Hooks.Block _ ->
-             (match event with
-              | Agent_core.Hooks.PreToolUse { invocation; tool_name; _ } ->
-                Keeper_turn_preview.note_tool_finished
-                  ~writer:preview
-                  ~now:(Time_compat.now ())
-                  ~tool_use_id:
-                    (Some (Agent_core.Tool_contract.Invocation.tool_use_id invocation))
-                  ~tool_name
-              | Agent_core.Hooks.BeforeTurn _
-              | Agent_core.Hooks.BeforeTurnParams _
-              | Agent_core.Hooks.AfterTurn _
-              | Agent_core.Hooks.AfterRestoredTurn _
-              | Agent_core.Hooks.PostToolUse _
-              | Agent_core.Hooks.PostToolUseFailure _
-              | Agent_core.Hooks.OnStop _
-              | Agent_core.Hooks.OnError _
-              | Agent_core.Hooks.OnToolError _ -> ())
-           | Agent_core.Hooks.Continue
-           | Agent_core.Hooks.AdjustParams _
-           | Agent_core.Hooks.ElicitInput _
-           | Agent_core.Hooks.ElicitToolApproval _
-           | Agent_core.Hooks.Nudge _
-           | Agent_core.Hooks.HookFailed _ -> ());
-          decision
-        in
-        let tool_approval (request : Agent_core.Hooks.tool_approval_request) =
-          let decision = gate.tool_approval request in
-          let tool_use_id =
-            Some (Agent_core.Tool_contract.Invocation.tool_use_id request.invocation)
-          in
-          (match decision with
-           | Agent_core.Hooks.Approved ->
-             Keeper_turn_preview.note_tool_started
-               ~writer:preview
-               ~now:(Time_compat.now ())
-               ~tool_use_id
-               ~tool_name:request.tool_name
-               ~cohort:(Some (Agent_core.Tool_contract.Invocation.schedule request.invocation))
-               ~reach:(s.Keeper_run_tools_hooks.tool_reach request.tool_name)
-           | Agent_core.Hooks.Denied | Agent_core.Hooks.Timed_out ->
-             Keeper_turn_preview.note_tool_finished
-               ~writer:preview
-               ~now:(Time_compat.now ())
-               ~tool_use_id
-               ~tool_name:request.tool_name);
-          decision
-        in
-        { gate with pre_tool_use; tool_approval })
+        { gate with
+          pre_tool_use =
+            (fun ~identity_tool_index ->
+              Keeper_preview_hooks.pre_tool_use ~writer:preview
+                (gate.pre_tool_use ~identity_tool_index))
+        ; tool_approval =
+            Keeper_preview_hooks.tool_approval ~writer:preview
+              ~reach:s.Keeper_run_tools_hooks.tool_reach gate.tool_approval
+        })
       approval_gate in
     let original_gate_message = user_message in
     let prepared_gate_input = s.Keeper_run_tools_hooks.model_message in
@@ -843,28 +699,10 @@ let run_turn
     in
     Turn_helpers.run_with_setup_cleanup ~cleanup:cleanup_agent_setup
     @@ fun () ->
-    let history_messages_digest =
-      digest_message_texts_as_joined history_messages
-    in
-    (* These fingerprints describe the prepared source. Late tool-aware
-       projection is recorded by the actual request blocks and capture. *)
-    let prompt_metrics, prompt_digests, context_digest =
-      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-        ( Keeper_agent_prompt_metrics.build_prompt_metrics
-            ~system_prompt:turn_system_prompt
-            ~dynamic_context
-            ~user_message
-        , List.map
-            (fun (field, text) -> field, `String (Keeper_context_digest.text text))
-            [ "base_system_prompt_digest", base_system_prompt
-            ; "turn_system_prompt_digest", turn_system_prompt
-            ; "dynamic_context_digest", dynamic_context
-            ; "temporal_context_digest", temporal_context
-            ]
-        , Keeper_context_digest.text
-            (base_system_prompt ^ turn_system_prompt ^ dynamic_context
-             ^ temporal_context ^ user_message
-             ^ history_messages_digest) ))
+    let { Keeper_prepared_input.prompt_metrics; decision } =
+      Keeper_prepared_input.measure ~base_system_prompt ~prompt:prompt_ctx ~input
+        ~context_window:max_context ~skills:skill_snapshot
+        ~skill_diagnostics:s.skill_projection_diagnostics
     in
     append_manifest
       ~site:"context_injected"
@@ -874,57 +712,7 @@ let run_turn
          then Some checkpoint_path
          else None)
       ~decision:
-        (Keeper_runtime_manifest.with_payload_role
-           ~payload_role:Model_input
-           (`Assoc
-              (prompt_digests
-               @
-              [ ( "dynamic_context_projection_pending"
-                , `Bool (Option.is_some prompt_ctx.dynamic_context_for_tools) )
-              ; ( "history_message_count"
-                , `Int
-                    (Keeper_turn_history.first_message history
-                     + List.length history_messages) )
-              ; "history_messages_digest", `String history_messages_digest
-              ; "context_window", `Int max_context
-              ; "context_digest", `String context_digest
-              ; ( "skill_snapshot_revision"
-                , `String
-                    (Skill_catalog_snapshot.snapshot_revision skill_snapshot
-                     |> Skill_catalog_snapshot.snapshot_revision_to_string) )
-              ; ( "skill_catalog_revision"
-                , `String
-                    (Skill_catalog_snapshot.catalog_revision skill_snapshot
-                     |> Skill_catalog_snapshot.catalog_revision_to_string) )
-              ; ( "skill_config_revision"
-                , match Skill_catalog_snapshot.config_revision skill_snapshot with
-                  | Some revision ->
-                    `String
-                      (Skill_catalog_snapshot.config_revision_to_string revision)
-                  | None -> `Null )
-              ; ( "skill_rejection_count"
-                , `Int
-                    (List.length
-                       (Skill_catalog_snapshot.rejections skill_snapshot)) )
-              ; ( "skill_projection_diagnostic_count"
-                , `Int (List.length s.skill_projection_diagnostics) )
-              ; ( "skill_projection_diagnostics"
-                , `List
-                    (List.map
-                       (fun
-                         (diagnostic :
-                           Keeper_skill_catalog.projection_diagnostic) ->
-                          `Assoc
-                            [ ( "identity"
-                              , Skill_catalog_snapshot.identity_to_yojson
-                                  diagnostic.identity )
-                            ; ( "code"
-                              , `String
-                                  (Keeper_skill_catalog.error_code
-                                     diagnostic.error) )
-                            ])
-                       s.skill_projection_diagnostics) )
-              ])))
+        (Keeper_runtime_manifest.with_payload_role ~payload_role:Model_input decision)
       Keeper_runtime_manifest.Context_injected;
     (* Named for what it is: the surface handed to the lanes that cannot defer.
        The Agent Core lane sends [agent_core_tools] and then widens it, so an
@@ -1042,21 +830,19 @@ let run_turn
          let pre_tool_rejects = ref [] in
          let hooks = Keeper_turn_checkpoint.observe_stop_reason checkpoints hooks in
          let call_run_named ~initial_messages () =
-                let dispatch_input ~dispatch = match resume with
+                let admitted = match resume with
                   | Native_call resumed ->
                     (* Core's journal owns completion of an interrupted tool
                        cycle. Do not synthesize results before settled effects
                        have been replayed into its exact retained checkpoint. *)
                     let checkpoint = Keeper_direct_native_continuation.checkpoint resumed in
-                    dispatch ~checkpoint:(Some checkpoint) checkpoint.messages
+                    Ok (Some checkpoint, checkpoint.messages)
                   | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ ->
-                    dispatch_after_provider_transcript_admission
-                      ~messages:initial_messages ~checkpoint:input.checkpoint ~dispatch in
+                    Keeper_transcript_admission.admit ~checkpoint:input.checkpoint initial_messages in
                 (* Keeper does not impose a cumulative turn, time, token, or cost
                    budget. Explicit cancellation and provider/tool progress
                    boundaries settle the lane, while usage remains observational. *)
-                dispatch_input
-                  ~dispatch:(fun ~checkpoint initial_messages ->
+                Result.bind admitted (fun (checkpoint, initial_messages) ->
                     Keeper_turn_finish.enter_driver finish;
                     Keeper_turn_driver.run_named
                       ?continuation_channel

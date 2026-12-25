@@ -1098,44 +1098,12 @@ let assemble_hooks
       }
     in
     let composed_hooks = Agent_core.Hooks.compose ~outer:before_turn_hook ~inner:base_hooks in
-    (* Clear any open preview entry when a pre_tool_use hook blocks execution,
-       since neither PostToolUse nor PostToolUseFailure runs for blocked calls. *)
     let hooks =
-      match composed_hooks.pre_tool_use with
-      | None -> composed_hooks
-      | Some pre_hook ->
-        { composed_hooks with
-          pre_tool_use =
-            Some
-              (fun event ->
-                let decision = pre_hook event in
-                (match decision with
-                 | Agent_core.Hooks.Block _ ->
-                   (match event with
-                    | Agent_core.Hooks.PreToolUse { invocation; tool_name; _ } ->
-                      Keeper_turn_preview.note_tool_finished
-                        ~writer:preview
-                        ~now:(Time_compat.now ())
-                        ~tool_use_id:
-                          (Some (Agent_core.Tool_contract.Invocation.tool_use_id invocation))
-                        ~tool_name
-                    | Agent_core.Hooks.BeforeTurn _
-                    | Agent_core.Hooks.BeforeTurnParams _
-                    | Agent_core.Hooks.AfterTurn _
-                    | Agent_core.Hooks.AfterRestoredTurn _
-                    | Agent_core.Hooks.PostToolUse _
-                    | Agent_core.Hooks.PostToolUseFailure _
-                    | Agent_core.Hooks.OnStop _
-                    | Agent_core.Hooks.OnError _
-                    | Agent_core.Hooks.OnToolError _ -> ())
-                 | Agent_core.Hooks.Continue
-                 | Agent_core.Hooks.AdjustParams _
-                 | Agent_core.Hooks.ElicitInput _
-                 | Agent_core.Hooks.ElicitToolApproval _
-                 | Agent_core.Hooks.Nudge _
-                 | Agent_core.Hooks.HookFailed _ -> ());
-                decision)
-        }
+      { composed_hooks with
+        pre_tool_use =
+          Option.map (Keeper_preview_hooks.pre_tool_use ~writer:preview)
+            composed_hooks.pre_tool_use
+      }
     in
     let model_input_projection messages =
       (* Stored Tool results are already the canonical provider-bound

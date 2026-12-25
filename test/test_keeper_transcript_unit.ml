@@ -1,4 +1,5 @@
 module U = Masc.Keeper_transcript_unit
+module Admission = Masc.Keeper_transcript_admission
 module T = Agent_core.Types
 
 let message ?tool_call_id role content : T.message =
@@ -499,11 +500,6 @@ let test_provider_admission_quarantines_malformed_overlap () =
     ; message T.Tool [ result "never-requested" ]
     ]
   in
-  let provider_dispatches = ref 0 in
-  let dispatch ~checkpoint:_ _admitted =
-    incr provider_dispatches;
-    Ok ()
-  in
   (match U.validate_provider_transcript poisoned with
    | Error
        (U.Invalid_transcript_structure
@@ -514,13 +510,8 @@ let test_provider_admission_quarantines_malformed_overlap () =
        "wrong malformed transcript rejection: %s"
        (U.show_provider_transcript_error error)
    | Ok () -> Alcotest.fail "malformed overlap reached provider admission");
-  match Masc.Keeper_agent_run.For_testing.dispatch_after_provider_transcript_admission
-          ~messages:poisoned
-          ~checkpoint:None
-          ~dispatch
-  with
+  match Admission.admit ~checkpoint:None poisoned with
   | Error error ->
-    Alcotest.(check int) "poisoned provider dispatch count" 0 !provider_dispatches;
     (match Keeper_internal_error.classify_masc_internal_error error with
      | Some
          (Keeper_internal_error.Incomplete_tool_transcript
@@ -533,7 +524,7 @@ let test_provider_admission_quarantines_malformed_overlap () =
          "incomplete_tool_transcript"
          (Keeper_terminal_reason.code_of_core_error error)
      | Some _ | None -> Alcotest.fail "missing typed transcript quarantine")
-  | Ok () -> Alcotest.fail "poisoned transcript passed keeper admission"
+  | Ok _ -> Alcotest.fail "poisoned transcript passed keeper admission"
 ;;
 
 
@@ -556,33 +547,20 @@ let test_interrupted_tool_cycle_is_closed_and_dispatched () =
        "expected an unresolved tool result: %s"
        (U.show_provider_transcript_error error)
    | Ok () -> Alcotest.fail "an open cycle must not validate as-is");
-  let dispatched = ref None in
-  let dispatch ~checkpoint:_ admitted =
-    dispatched := Some admitted;
-    Ok ()
-  in
-  match
-    Masc.Keeper_agent_run.For_testing.dispatch_after_provider_transcript_admission
-      ~messages:interrupted
-      ~checkpoint:None
-      ~dispatch
-  with
+  match Admission.admit ~checkpoint:None interrupted with
   | Error error ->
     Alcotest.failf
       "an interrupted cycle must not latch the lane: %s"
       (Agent_core.Error.to_string error)
-  | Ok () ->
-    (match !dispatched with
-     | None -> Alcotest.fail "dispatch never ran"
-     | Some admitted ->
-       Alcotest.(check bool)
-         "the admitted history validates"
-         true
-         (U.validate_provider_transcript admitted = Ok ());
-       Alcotest.(check int)
-         "one synthesized result was appended"
-         (List.length interrupted + 1)
-         (List.length admitted))
+  | Ok (_, admitted) ->
+    Alcotest.(check bool)
+      "the admitted history validates"
+      true
+      (U.validate_provider_transcript admitted = Ok ());
+    Alcotest.(check int)
+      "one synthesized result was appended"
+      (List.length interrupted + 1)
+      (List.length admitted)
 ;;
 
 
@@ -826,21 +804,11 @@ let test_admission_dispatches_an_interrupted_history () =
     ; message T.Assistant [ use "next" ]
     ]
   in
-  let dispatched = ref [] in
-  let dispatch ~checkpoint:_ admitted =
-    dispatched := admitted;
-    Ok ()
-  in
-  match
-    Masc.Keeper_agent_run.For_testing.dispatch_after_provider_transcript_admission
-      ~messages:interrupted
-      ~checkpoint:None
-      ~dispatch
-  with
+  match Admission.admit ~checkpoint:None interrupted with
   | Error _ -> Alcotest.fail "an interrupted history must reach the provider"
-  | Ok () ->
+  | Ok (_, admitted) ->
     (* What the provider receives is closed, not the raw history. *)
-    (match U.validate_provider_transcript !dispatched with
+    (match U.validate_provider_transcript admitted with
      | Ok () -> ()
      | Error e ->
        Alcotest.failf "dispatched history must be closed, got %s"
@@ -855,7 +823,7 @@ let test_admission_dispatches_an_interrupted_history () =
           | T.ToolUse { id; _ } :: _ -> Some ("use:" ^ id)
           | T.ToolResult { tool_use_id; _ } :: _ -> Some ("result:" ^ tool_use_id)
           | _ -> None)
-        !dispatched
+        admitted
     in
     check_exact "every request is answered, in order"
       [ "use:missing"; "result:missing"; "use:next"; "result:next" ]
@@ -900,23 +868,16 @@ let test_admission_repairs_resume_checkpoint () =
     ]
   in
   let original = checkpoint_with_messages interrupted in
-  let dispatched = ref false in
-  let dispatch ~checkpoint admitted =
-    dispatched := true;
+  match Admission.admit ~checkpoint:(Some original) interrupted with
+  | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
+  | Ok (checkpoint, admitted) ->
     let checkpoint = Option.get checkpoint in
     Alcotest.(check bool) "resume uses the admitted history" true
       (checkpoint.Agent_core.Checkpoint.messages = admitted);
     Alcotest.(check bool) "provider receives closed tool cycles" true
       (U.validate_provider_transcript checkpoint.messages = Ok ());
     Alcotest.(check bool) "other checkpoint state survives" true
-      ({ checkpoint with messages = original.messages } = original);
-    Ok ()
-  in
-  (match Masc.Keeper_agent_run.For_testing.dispatch_after_provider_transcript_admission
-      ~messages:interrupted ~checkpoint:(Some original) ~dispatch with
-   | Ok () -> ()
-   | Error error -> Alcotest.fail (Agent_core.Error.to_string error));
-  Alcotest.(check bool) "resume dispatched" true !dispatched
+      ({ checkpoint with messages = original.messages } = original)
 ;;
 
 (* The end of a history, read from its last message as a store that holds the

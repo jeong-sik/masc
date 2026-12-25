@@ -114,8 +114,8 @@ let description ~room question answer =
       | Choice.Moved _ | Choice.Removed_keeper _ | Choice.Copy_unfinished _ | Choice.Missing _ -> ""
     in
     Printf.sprintf
-      "새 볼륨에 복사하고 그것을 씁니다. %s%s 이 볼륨을 쓰는 다른 게스트가 켜져 있으면 그쪽 Keeper를 \
-       먼저 꺼야 합니다. 원본은 그대로 남습니다."
+      "새 볼륨에 복사하고 그것을 씁니다. 복사는 이 Keeper의 다음 샌드박스 명령에서 시작합니다. \
+       %s%s 이 볼륨을 쓰는 다른 게스트가 켜져 있으면 그쪽 Keeper를 먼저 꺼야 합니다. 원본은 그대로 남습니다."
       room others
   | Record.Start_empty, Choice.Missing _ -> "빈 새 볼륨을 씁니다. 작업 폴더가 비어 있게 됩니다."
   | ( Record.Start_empty
@@ -295,6 +295,21 @@ let ask t ~record ~ask_id ~failure question =
   Log.Keeper.info ~keeper_name:t.keeper_name "asked which work volume to use: %s" ask_id
 ;;
 
+(* As a new question of its family, whatever was asked in it before. *)
+let ask_next t ~record ~rows ~failure question =
+  let open Result.Syntax in
+  let family = family t ~record question in
+  let number =
+    match last_asked ~family rows with
+    | None -> 1
+    | Some { number; ask_id = _; resolution = _ } -> number + 1
+  in
+  let ask_id = family ^ string_of_int number in
+  let* () = ask t ~record ~ask_id ~failure question |> Result.map_error asking_failed in
+  withdraw_others t ~keep:(Some ask_id) rows;
+  Error (choice_waits ask_id)
+;;
+
 (* ── What the answer does ──────────────────────────────────────── *)
 
 let chosen_id ~question_id answers =
@@ -327,6 +342,53 @@ let delete_unfinished_copies t =
     Log.Keeper.warn ~keeper_name:t.keeper_name "an unfinished copy was not deleted: %s" detail
 ;;
 
+let asked_so_far ~base_path ~keeper_name =
+  match Store.rows_result ~base_path ~keeper_name with
+  | Ok Store.Missing_log -> Ok []
+  | Ok (Store.Stored_rows rows) -> Ok rows
+  | Error error -> Error ("microvm_volume_unknown: " ^ Store.read_error_to_string error)
+;;
+
+(* When the state cannot be read now, what went wrong is said with the question
+   that was answered. Without it the next command would try the same again, and
+   nobody would see why. *)
+let ask_if_nothing_is_asked t ~failure question =
+  let open Result.Syntax in
+  let { base_path; keeper_name; _ } = t in
+  let asked =
+    let* rows = asked_so_far ~base_path ~keeper_name in
+    if
+      List.exists
+        (fun (ask_id, (_, resolution)) ->
+           String.starts_with ~prefix:id_prefix ask_id && is_open resolution)
+        rows
+    then Ok ()
+    else
+      let* record = Record.load ~base_path ~keeper_name in
+      ask_next t ~record ~rows ~failure question
+  in
+  match asked with
+  | Ok () -> ()
+  | Error detail -> Log.Keeper.info ~keeper_name "%s" detail
+;;
+
+(* The copy stopped because the record changed under it, or the Keeper was
+   removed since: there is nobody to ask for. *)
+let removed_since ~before after =
+  after <> before
+  &&
+  match after with
+  | Ok (Some { Record.removal = Record.Settled; copying_to = Some _; _ }) -> false
+  | Ok
+      (Some
+        { Record.removal = Record.Settled | Record.Unfinished
+        ; copying_to = Some _ | None
+        ; _
+        })
+  | Ok None
+  | Error _ -> true
+;;
+
 (* [spent] names an answer that was tried and did not work out. *)
 let rec settle t ~spent ~failure =
   let open Result.Syntax in
@@ -343,12 +405,7 @@ let rec settle t ~spent ~failure =
         in
         { Choice.paths = claimed; departed = left })
   in
-  let* rows =
-    match Store.rows_result ~base_path ~keeper_name with
-    | Ok Store.Missing_log -> Ok []
-    | Ok (Store.Stored_rows rows) -> Ok rows
-    | Error error -> Error ("microvm_volume_unknown: " ^ Store.read_error_to_string error)
-  in
+  let* rows = asked_so_far ~base_path ~keeper_name in
   match decision with
   | Choice.Unknown detail -> Error ("microvm_volume_unknown: " ^ detail)
   | Choice.Use volume ->
@@ -362,28 +419,19 @@ let rec settle t ~spent ~failure =
     let* record = loaded in
     let* listed = listed in
     let family = family t ~record question in
-    let ask_again ~number ~failure =
-      let ask_id = family ^ string_of_int number in
-      let* () =
-        ask t ~record ~ask_id ~failure question |> Result.map_error asking_failed
-      in
-      withdraw_others t ~keep:(Some ask_id) rows;
-      Error (choice_waits ask_id)
-    in
+    let ask_again ~failure = ask_next t ~record ~rows ~failure question in
     (match last_asked ~family rows with
-     | None -> ask_again ~number:1 ~failure
+     | None | Some { resolution = Ask.Withdrawn_because _; _ } -> ask_again ~failure
      | Some { ask_id; resolution = Ask.Open; _ } ->
        withdraw_others t ~keep:(Some ask_id) rows;
        Error (choice_waits ask_id)
-     | Some { number; resolution = Ask.Withdrawn_because _; _ } ->
-       ask_again ~number:(number + 1) ~failure
-     | Some { number; ask_id; resolution = Ask.Answered_by { answers; _ } } ->
+     | Some { ask_id; resolution = Ask.Answered_by { answers; _ }; _ } ->
        if Option.equal String.equal spent (Some ask_id)
-       then ask_again ~number:(number + 1) ~failure
+       then ask_again ~failure
        else (
          match answer_given question answers with
          | None ->
-           ask_again ~number:(number + 1)
+           ask_again
              ~failure:(Some "보기에 있는 답이 아니었습니다. 보기에서 골라 주세요.")
          | Some answer -> carry_out t ~ask_id ~listed ~answers question answer))
 
@@ -405,7 +453,7 @@ and carry_out t ~ask_id ~listed ~answers question answer =
     settle t ~spent:(Some ask_id) ~failure:None
   in
   match (answer : Record.answer) with
-  | Record.Copy -> copy_in_background t ~ask_id ~source
+  | Record.Copy -> copy_in_background t ~ask_id ~source question
   | Record.Start_empty ->
     let* volume = Choice.new_volume ~base_path ~keeper_name ~listed in
     settled (fun ~legacy_work ~at record ->
@@ -423,15 +471,21 @@ and carry_out t ~ask_id ~listed ~answers question answer =
       Record.staying ~base_path ~created_at ~volume:source ~shared_with ~legacy_work ~at record)
 
 (* How long a copy takes depends on the files, so no turn waits for it. *)
-and copy_in_background t ~ask_id ~source =
+and copy_in_background t ~ask_id ~source question =
   let { base_path; keeper_name; created_at; image; _ } = t in
   let key = key ~base_path ~keeper_name in
+  let before = Record.load ~base_path ~keeper_name in
   let failed detail =
     Log.Keeper.warn ~keeper_name "%s" detail;
-    (* The operator sees at once that it did not work out. *)
-    match settle t ~spent:(Some ask_id) ~failure:(Some detail) with
-    | Ok (_ : string) -> ()
-    | Error detail -> Log.Keeper.info ~keeper_name "%s" detail
+    if not (removed_since ~before (Record.load ~base_path ~keeper_name))
+    then (
+      (* The operator sees at once that it did not work out. *)
+      let failure = Some detail in
+      match settle t ~spent:(Some ask_id) ~failure with
+      | Ok (_ : string) -> ()
+      | Error detail ->
+        Log.Keeper.info ~keeper_name "%s" detail;
+        ask_if_nothing_is_asked t ~failure question)
   in
   let copy () =
     match

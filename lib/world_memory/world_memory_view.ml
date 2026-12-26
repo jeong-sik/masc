@@ -74,32 +74,56 @@ let log_of_events snapshot events max_seq =
     }
 ;;
 
-let of_snapshot (snapshot : World_memory_store.consistent_snapshot) change_log =
-  (* Never leak keeper-private scoped facts into workspace-shared World Memory views. *)
-  let facts =
-    List.filter
-      (fun (f : World_memory_types.world_fact) ->
-         (not (World_memory_types.is_private_scope f.scope))
-         && World_memory_types.is_active_lifecycle f.lifecycle)
-      snapshot.facts
-  in
+let shared_facts (snapshot : World_memory_store.consistent_snapshot) =
+  List.filter
+    (fun (f : World_memory_types.world_fact) ->
+       not (World_memory_types.is_private_scope f.scope)
+       && World_memory_types.is_active_lifecycle f.lifecycle)
+    snapshot.facts
+;;
+
+let index_facts facts =
   let fact_tbl : (string, World_memory_types.world_fact) Hashtbl.t =
     Hashtbl.create (max 16 (List.length facts))
   in
   List.iter
     (fun (f : World_memory_types.world_fact) -> Hashtbl.replace fact_tbl f.fact_id f)
     facts;
-  let edges =
-    List.filter
-      (fun (e : World_memory_types.world_edge) ->
-         Hashtbl.mem fact_tbl e.from_fact_id && Hashtbl.mem fact_tbl e.to_fact_id)
-      snapshot.edges
+  fact_tbl
+;;
+
+(* The store can omit inactive facts while still returning every edge. *)
+let shared_edge fact_tbl (e : World_memory_types.world_edge) =
+  Hashtbl.mem fact_tbl e.from_fact_id && Hashtbl.mem fact_tbl e.to_fact_id
+;;
+
+let contradicts (e : World_memory_types.world_edge) =
+  match e.kind with
+  | World_memory_types.Contradicts -> true
+  | Supersedes | Refines -> false
+;;
+
+let shared_facts_and_conflict_count snapshot =
+  let facts = shared_facts snapshot in
+  (* A turn only needs a count. Index facts on the first contradiction. *)
+  let fact_tbl = lazy (index_facts facts) in
+  let count =
+    List.fold_left
+      (fun n edge ->
+         if contradicts edge && shared_edge (Lazy.force fact_tbl) edge then n + 1 else n)
+      0 snapshot.edges
   in
+  facts, count
+;;
+
+let of_snapshot (snapshot : World_memory_store.consistent_snapshot) change_log =
+  let facts = shared_facts snapshot in
+  let fact_tbl = index_facts facts in
+  let edges = List.filter (shared_edge fact_tbl) snapshot.edges in
   let conflicts =
     List.filter_map
       (fun (e : World_memory_types.world_edge) ->
-         match e.kind with
-         | World_memory_types.Contradicts ->
+         if contradicts e then
            Some
              { from_fact_id = e.from_fact_id
              ; to_fact_id = e.to_fact_id
@@ -109,7 +133,7 @@ let of_snapshot (snapshot : World_memory_store.consistent_snapshot) change_log =
                    (Hashtbl.find_opt fact_tbl)
                    [ e.from_fact_id; e.to_fact_id ]
              }
-         | Supersedes | Refines -> None)
+         else None)
       edges
   in
   let log =

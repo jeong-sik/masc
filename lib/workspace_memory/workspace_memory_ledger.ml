@@ -554,20 +554,14 @@ let observe_world_memory ~base_path =
   match io (fun () -> require_base ~base_path) with
   | Error detail -> Unavailable detail
   | Ok () ->
-    (* Single lock-free BEGIN DEFERRED read transaction guarantees
-       [ledger_sha256], [claim_count], [source_ids], and [briefing.text]
-       always originate from the exact same MVCC snapshot. *)
+    (* Read both counts, the digest, source IDs and briefing text in the
+       same BEGIN DEFERRED transaction. *)
     (match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
-     | Ok { facts; digest = digest_opt; _ } ->
-       let facts =
-         List.filter
-           (fun (fact : World_memory_types.world_fact) ->
-              not (World_memory_types.is_private_scope fact.scope))
-           facts
-       in
+     | Ok snapshot ->
+       let facts, conflict_count = World_memory_view.shared_facts_and_conflict_count snapshot in
        let claim_count = List.length facts in
        let ledger_sha256, briefing =
-         match digest_opt with
+         match snapshot.digest with
          | Some d ->
            ( d.digest_sha256
            , Ok
@@ -582,7 +576,7 @@ let observe_world_memory ~base_path =
        Available
          { ledger_sha256
          ; claim_count
-         ; conflict_count = 0
+         ; conflict_count
          ; classified_count = claim_count
          ; excluded_count = 0
          ; briefing

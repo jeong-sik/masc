@@ -493,28 +493,8 @@ let close_open_tail messages =
   | Ok { protected_suffix = []; _ } -> Ok { messages; closed_tool_use_ids = [] }
   | Ok { protected_suffix; _ } ->
     let closed_tool_use_ids = unresolved_tool_use_ids protected_suffix in
-    let closer tool_use_id : T.message =
-      { origin = Llm_provider.Types.Conversation;  role = T.Tool
-      ; content =
-          [ T.ToolResult
-              { tool_use_id
-              ; content = interrupted_tool_result_content
-              ; outcome =
-                  T.Tool_failed
-                    { failure_kind = T.Unattributed_tool_error
-                    ; error_class = Some T.Unknown
-                    }
-              ; json = None
-              ; content_blocks = None
-              }
-          ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = []
-      }
-    in
     Ok
-      { messages = messages @ List.map closer closed_tool_use_ids
+      { messages = messages @ List.map interrupted_closer closed_tool_use_ids
       ; closed_tool_use_ids
       }
 ;;

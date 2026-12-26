@@ -3403,6 +3403,21 @@ let test_sandbox_d5_progressive_disclosure () =
                 render_into ~cols ~rows (fun ~cache ~rect g ->
                     Screen_infra.render ~model:m ~cache ~rect g)
               in
+              (* Only the measurement branch emits these synthetic terminal frames. *)
+              if String.equal label "Sandboxes/records-unread" || String.equal label "Sandboxes/partial" then (
+                for y = 0 to rows - 1 do
+                  let row = Buffer.create cols in
+                  for x = 0 to cols - 1 do
+                    match (Cell_grid.get grid ~x ~y).glyph with
+                    | Cell_grid.Empty -> Buffer.add_char row ' '
+                    | Cell_grid.Ascii c -> Buffer.add_char row c
+                    | Cell_grid.Braille mask -> Buffer.add_string row (Cell_grid.braille_utf8 mask)
+                    | Cell_grid.Utf8 s -> Buffer.add_string row s
+                    | Cell_grid.Continuation -> ()
+                  done;
+                  Printf.eprintf "VOLUME_GRID %s %dx%d %s %d |%s|\n%!"
+                    label cols rows (Say.lang_code lang) y (Buffer.contents row)
+                done);
               assert_grid_invariants
                 ~label:(Printf.sprintf "%s/%dx%d/%s" label cols rows
                           (Say.lang_code lang))

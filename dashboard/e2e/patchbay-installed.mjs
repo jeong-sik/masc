@@ -237,6 +237,78 @@ try {
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
     Object.assign(receipt, { refusals: result.refusedPatches })
   }
+  // Diagnostic branch only. The original Patchbay run above uses an unmodified
+  // server. In new contexts, supply GC observations through the disk screen's
+  // Relay fixture, leaving every other response to the installed server.
+  if (phase === 'preset' && output.endsWith('/run-1')) {
+    stage = 'volume-disk-observation'
+    check = 'load-fleet-fixture'
+    const { tsImport } = await import('tsx/esm/api')
+    const { sandboxesFleetFromLegacy, isSandboxesFleetGqlUrl } =
+      await tsImport('../src/test-support/sandboxes-graphql.ts', import.meta.url)
+    const rows = []
+    const storageState = await context.storageState()
+    const noneRead = { count: 0, size_bytes: 0, size_unknown: 0, records_not_read: 2 }
+    const partial = { count: 3, size_bytes: 2 * 1024 ** 3, size_unknown: 1, records_not_read: 2 }
+    for (const [width, height, scenario, left] of [
+      [320, 784, 'gap', noneRead], [320, 784, 'subtotal', partial],
+      [390, 844, 'empty', { ...noneRead, records_not_read: 0 }],
+      [390, 844, 'failure', { error: 'fixture unavailable' }],
+      [1280, 900, 'subtotal', partial], [1280, 900, 'gap', noneRead],
+      [1280, 900, 'complete', { ...partial, records_not_read: 0 }],
+    ]) {
+      const name = 'volume-' + width + '-' + scenario
+      check = name
+      const c = await browser.newContext({ storageState, viewport: { width, height }, serviceWorkers: 'block' })
+      const row = { name, viewport: [width, height], left, reads: 0, mounted: false }
+      rows.push(row)
+      try {
+        const response = sandboxesFleetFromLegacy({
+          probe_state: { kind: 'fresh', measured_at_unix: 1700000000 },
+          shim_parity: { status: 'undeclared' },
+          volume_gc_report: { outcome: 'reported', observed_at: 1700000000,
+            answer: { summary: { kept: 5, reclaim_candidates: 2, reclaimed: 0, reclaim_failed: 0 } },
+            left_volumes: left },
+        })
+        await c.route('**/*', route => {
+          const request = route.request()
+          const resource = new URL(request.url())
+          if (resource.origin !== origin) return route.abort('blockedbyclient')
+          if (isSandboxesFleetGqlUrl(request.url())) {
+            row.reads += 1
+            return route.fulfill({ status: 200, json: response })
+          }
+          return route.continue()
+        })
+        const disk = await c.newPage()
+        await disk.goto(origin + '/dashboard/observability/disk', { waitUntil: 'domcontentloaded' })
+        const card = disk.getByTestId('sandbox-volume-gc')
+        await card.waitFor({ state: 'visible', timeout: 15000 })
+        assert.ok(row.reads > 0)
+        await disk.evaluate(() => document.fonts.ready)
+        await card.scrollIntoViewIfNeeded()
+        row.mounted = true
+        Object.assign(row, await card.evaluate(el => {
+          const rect = element => {
+            if (!element) return null
+            const { left, top, right, bottom, width, height } = element.getBoundingClientRect()
+            return { left, top, right, bottom, width, height, client: element.clientWidth,
+              overflow: element.scrollWidth - element.clientWidth }
+          }
+          const notice = el.querySelector('[data-testid="sandbox-left-volumes"]')
+          const word = notice?.querySelector('[data-tone]')
+          return { card: rect(el), notice: rect(notice), word: rect(word),
+            tool: rect(notice?.querySelector('code')), detail: rect(el.querySelector('button')),
+            tone: word?.getAttribute('data-tone') ?? null, label: word?.innerText ?? null,
+            documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }
+        }))
+        await card.screenshot({ path: output + '/' + name + '.png', animations: 'disabled' })
+      } finally {
+        writeFileSync(output + '/volume-disk.json', JSON.stringify({ sourceSha, input: 'isolated Relay fixture', rows }, null, 2))
+        await c.close()
+      }
+    }
+  }
   receipt.passed = true
 } catch (error) {
   receipt.failure = { stage, check, kind: 'browser_check_failed' }

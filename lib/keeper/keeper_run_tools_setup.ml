@@ -599,8 +599,7 @@ let prepare_agent_setup
       ~config ~meta ~turn_sandbox_factory
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.base_path)
       ~declarations:(Runtime.media_reader_declarations ())
-      (* The original keeps this on disk, so it goes without what the calls gave back. *)
-      ~gate_context:(Some (fun () -> Keeper_gate_causal_context.snapshot gate_context))
+      ~gate_context:(Some (Keeper_gate_causal_context.for_media gate_context))
       ~continuation_channel () in
   let media_readers : Keeper_media_reading.source_readers =
     { observe = Keeper_media_reading_producer.observe media_producer

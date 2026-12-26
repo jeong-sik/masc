@@ -13,8 +13,8 @@ val create :
   gate_context:(unit -> Keeper_gate.causal_context) option ->
   continuation_channel:Keeper_continuation_channel.t option -> unit -> t
 (** Freeze these admitted turn values and the existing per-call Io timeout.
-    [gate_context] is asked when an original is made, so its question holds the calls
-    that ended by then.
+    [gate_context] is asked when an original is made. The default evidence is
+    frozen at reader setup. Only an opted-in judge sees calls that ended later.
     No endpoint, original, approval, reader or replacement factory is created.
     The supplied declarations are a snapshot, never a Runtime lookup closure. *)
 

@@ -603,6 +603,7 @@ let with_quota_fixture f =
       write_file ~path:agy_cli ~perm:0o700 (acp_script ~marker);
       write_file ~path:codex_cli ~perm:0o700 (codex_script ~marker ~terminal:codex_usage_limit);
       let catalog = quota_fixture ~claude_cli ~agy_cli ~codex_cli ~oauth_source in
+      Runtime.enter_setup_required ~reason:Runtime_startup_state.Config_missing ();
       load_config catalog;
       Eio_main.run (fun env ->
         Eio_context.set_env env;
@@ -798,7 +799,7 @@ let candidate_state runtime =
    never arrive. *)
 let seed_candidate runtime =
   let candidate = runtime.Runtime_instance.candidate_backpressure in
-  let noted_at = Time_compat.now () -. 1. in
+  let noted_at = Time_compat.now () in
   Runtime_candidate_backpressure.note_rate_limit_at ~noted_at ~candidate ~retry_after:None;
   Runtime_candidate_backpressure.note_failed_attempt_at ~noted_at ~candidate
     ~failure:Runtime_candidate_backpressure.Network_transient

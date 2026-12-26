@@ -193,14 +193,40 @@ let same_dispatch_binding left right =
   Runtime_schema.equal_binding (target left) (target right)
 ;;
 
-let preserve_candidate previous (runtime : t) =
+(* Whom a provider refuses for a while is the account, and what it refuses is
+   the model. The effort, the context and the values sent along are part of the
+   id of a runtime, so a change of them makes a new runtime of the same two. *)
+let calls_the_same_model (old : t) (runtime : t) =
+  match old.execution, runtime.execution with
+  | Runtime_execution.Agent_core _, Runtime_execution.Agent_core _ ->
+    Runtime_candidate_backpressure.same_candidate_binding
+      old.candidate_backpressure runtime.candidate_backpressure
+  | ( Runtime_execution.Agent_core _
+    | Runtime_execution.Codex_app_server _
+    | Runtime_execution.Claude_code _
+    | Runtime_execution.Acp _ )
+    , _ ->
+    String.equal old.model.api_name runtime.model.api_name
+    && Runtime_execution.same_account_selection old.execution runtime.execution
+;;
+
+(* [same_id] are those of [previous] with the id of the runtime. *)
+let preserve_candidate ~same_id ~previous (runtime : t) =
   match List.find_opt (fun (old : t) ->
     String.equal old.id runtime.id
     && Runtime_schema.equal_provider old.provider runtime.provider
     && Runtime_schema.equal_model_spec old.model runtime.model
     && same_dispatch_binding old.binding runtime.binding
-    && Runtime_execution.same_account_selection old.execution runtime.execution) previous with
-  | None -> runtime
+    && Runtime_execution.same_account_selection old.execution runtime.execution) same_id with
+  | None ->
+    let from =
+      List.filter_map
+        (fun (old : t) ->
+          if calls_the_same_model old runtime then Some old.candidate_backpressure else None)
+        previous
+    in
+    Runtime_candidate_backpressure.carry_rest ~from runtime.candidate_backpressure;
+    runtime
   | Some old ->
     let candidate_backpressure =
       Runtime_candidate_backpressure.preserve_observation
@@ -210,7 +236,8 @@ let preserve_candidate previous (runtime : t) =
 ;;
 
 let preserve_indexed previous (runtime : t) =
-  preserve_candidate (Index.matching previous runtime.id) runtime
+  preserve_candidate
+    ~same_id:(Index.matching previous runtime.id) ~previous:(Index.rows previous) runtime
 ;;
 
 let layout_client_of_provider (provider : Runtime_schema.provider) =
@@ -269,7 +296,7 @@ let rec publish_person_runtime (state : loaded_state) key ~integration_id index 
     let runtime =
       match previous with
       | Some old when Authz_types.Integration_id.equal old.integration_id integration_id ->
-        preserve_candidate [old.runtime] built
+        preserve_candidate ~same_id:[ old.runtime ] ~previous:[ old.runtime ] built
       | Some _ | None -> built
     in
     (* A still-live older turn may use its own declaration. It must not
@@ -411,10 +438,12 @@ let set_loaded
     ~(observation : Runtime_config_projection.config_observation)
     ~(exact_output_lane_decls : Runtime_schema.exact_output_lane_decl list)
     (loaded : Runtime_config_load.materialized_config) =
-  (* Reuse observations only when the actual resolved binding is unchanged.
-     Compare the identities frozen at materialization, never re-resolve old
-     credentials/catalog facts after a reload. Removed/rebound rows retain no
-     global registry entry; in-flight snapshots alone keep their old cells. *)
+  (* Reuse a cell only when the actual resolved binding is unchanged. A new
+     runtime that calls the same model on the same account starts with its
+     rate limits. Compare the identities frozen at materialization, never
+     re-resolve old credentials/catalog facts after a reload. Removed/rebound
+     rows retain no global registry entry; in-flight snapshots alone keep their
+     old cells. *)
   let previous = Atomic.get loaded_state_ref in
   warn_account_faults ~before:previous.account_faults loaded.Runtime_config_load.account_faults;
   let preserve = preserve_indexed previous.runtimes in

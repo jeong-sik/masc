@@ -230,9 +230,9 @@ let run_keeper_cycle
         ~base_path:config.base_path
         ~entry_meta:entry.meta
     in
-    (* The turn asks for its route here only, before it takes a number. A
-       turn without one has no request to make, and everything below goes by
-       this answer. *)
+    (* A turn without a route has no request to make, so it ends here, before
+       it takes a number. What the turn asks, how long a refusal rests and what
+       the phase gate records go by this one answer. *)
     let+ assignment_id =
       Keeper_unified_turn_pre_dispatch.turn_route ~keeper_name:meta.name
     in

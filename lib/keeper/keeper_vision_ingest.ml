@@ -202,7 +202,7 @@ let extraction_query () =
 (* [exclude_runtime_ids] is required rather than optional: a new caller of the
    read boundary should have to decide what its walk already spent rather than
    inherit an empty set by default. *)
-let eager_read ~base_path ~exclude_runtime_ids image
+let eager_read reader ~exclude_runtime_ids image
   : (string, string) result option
   =
   match
@@ -215,15 +215,13 @@ let eager_read ~base_path ~exclude_runtime_ids image
        Some (Error (error_reason_to_string Eager_read_failed))
      | Ok query ->
        (match
-          Keeper_vision_tool.run_vision
-            ?base_path
+          reader
             ~exclude_runtime_ids
             ~sw
             ~clock
             ~net
             ~query
             ~image
-            ()
         with
         | Keeper_vision_tool.Vo_ok reading -> Some (Ok (truncate_read_text reading.text))
         | (Keeper_vision_tool.Vo_timeout | Keeper_vision_tool.Vo_empty | Keeper_vision_tool.Vo_truncated | Keeper_vision_tool.Vo_invalid_request _ | Keeper_vision_tool.Vo_no_runtime _ | Keeper_vision_tool.Vo_runtimes_held _ | Keeper_vision_tool.Vo_invalid_structured_response _ | Keeper_vision_tool.Vo_provider _ | Keeper_vision_tool.Vo_official_failure _) as outcome -> (match eager_read_eviction_reason_of_outcome outcome with
@@ -426,8 +424,16 @@ let fallback_projector_with_read ?base_path ?(exclude_runtime_ids = []) ~media_s
   project
 ;;
 
-let fallback_projector ?base_path ?exclude_runtime_ids ~media_store ~keeper_name () =
-  fallback_projector_with_read ?base_path ?exclude_runtime_ids ~media_store ~read:(eager_read ~base_path) ~keeper_name ()
+let projectors_for_walk ?base_path ?complete ~media_store ~keeper_name () =
+  let read = eager_read (Keeper_vision_tool.reader_for_walk ?base_path ?complete ()) in
+  fun ~exclude_runtime_ids ->
+    fallback_projector_with_read ?base_path ~exclude_runtime_ids ~media_store
+      ~read ~keeper_name ()
+;;
+
+let fallback_projector ?base_path ?(exclude_runtime_ids = []) ~media_store ~keeper_name () =
+  projectors_for_walk ?base_path ~media_store ~keeper_name () ~exclude_runtime_ids
+;;
 
 module For_testing = struct
   let fallback_projector = fallback_projector_with_read

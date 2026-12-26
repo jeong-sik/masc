@@ -181,6 +181,21 @@ val outcome_of_response :
     and is never retried on another candidate. Other interrupted/truncated
     states are terminal runtime failures, distinct from invalid JSON. *)
 
+val reader_for_walk
+  :  ?base_path:string
+  -> ?complete:complete_fn
+  -> unit
+  -> exclude_runtime_ids:string list
+  -> sw:Eio.Switch.t
+  -> clock:float Eio.Time.clock_ty Eio.Resource.t
+  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  -> query:string
+  -> image:readable_image
+  -> vision_outcome
+(** Create once per Keeper's sequential answer walk. Eligible, authorized API
+    readers can reuse their own successful reading of the same prompt and
+    pixels. Standalone tool calls and other walks share no readings. *)
+
 val run_vision
   :  ?base_path:string
   -> ?complete:complete_fn

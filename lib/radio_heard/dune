@@ -2,7 +2,7 @@
 
 ;; What a radio station heard of the programmes of others, heard.sqlite3 in its
 ;; state folder. proofs/radio_heard says when an episode may be fetched and how
-;; long its transcript stays.
+;; long its transcript stays. heard-programmes.toml says which ones it hears.
 
 (library
  (name radio_heard)
@@ -14,6 +14,7 @@
   masc.addon_records
   masc.http_client
   masc.masc_eio_context
+  masc.otoml_strings
   masc.outbound_address
   masc.radio_heard_laws
   masc.radio_outside
@@ -22,5 +23,6 @@
   masc.result_list
   masc.sqlite_file
   masc.storage_locking
+  masc.voice_runtime_overlay
   unix
   uri))

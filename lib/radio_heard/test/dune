@@ -12,3 +12,8 @@
  (name test_radio_heard_fetch)
  (modules test_radio_heard_fetch)
  (libraries alcotest uri masc.http_client masc.radio_heard))
+
+(test
+ (name test_radio_heard_programmes)
+ (modules test_radio_heard_programmes)
+ (libraries alcotest masc.radio_heard masc.voice_runtime_overlay))

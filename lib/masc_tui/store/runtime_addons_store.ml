@@ -87,6 +87,9 @@ let pending_question_count ~session t =
 let selected_open_asks t =
   match Runtime_addon_rows.declaration t with
   | None -> []
+  (* A declaration change can have narrowed the readers of these prompts.
+     Use the same fresh list as the global question shortcut. *)
+  | Some _ when Observed.is_stale t.lane_addon_asks -> []
   | Some declaration ->
       List.filter (fun (ask : Wire_lane_addons.lane_addon_ask_row) ->
         String.equal ask.declaration_id declaration.id) (open_lane_addon_asks t)

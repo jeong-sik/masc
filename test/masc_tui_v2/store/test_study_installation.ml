@@ -76,6 +76,14 @@ let test_register () =
     |> toggle "study_artifacts" |> toggle "study_board"
     |> toggle "study_world_memory" |> change "study_timezone" "Asia/Seoul" in
   refuses (change "source_text" {|package = "other"|} armed);
+  let identity : Wire_common.auth_whoami =
+    { principal = {kind = Human; id = "next-operator"}; role = Admin;
+      binding = {kind = Session; id = "next-session"} } in
+  let switched, commands = receive armed (Msg.Reply_auth_whoami (Ok identity)) in
+  let _, submit_after_switch = Update_nav_submit.submit_inline_modal ~now switched in
+  Alcotest.(check bool) "the next operator cannot submit the previous operator's grants" true
+    (Option.is_none switched.nav.overlay && Option.is_none switched.inline_modal
+     && not (posted commands) && submit_after_switch = []);
   let _, forbidden = Update_nav_submit.submit_inline_modal ~now
       {armed with auth_session = Rbac.worker_session} in
   Alcotest.(check bool) "demotion cancels the grant" false (posted forbidden);

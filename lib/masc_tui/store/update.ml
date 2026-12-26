@@ -902,7 +902,9 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
   else
     let clear_workspace_overlay =
       (function
-        | Some (Nav.Inline_action (Nav.Harness_overrule _)) -> None
+        (* An installation ID can name a different package after a new
+           handshake. Keep its source grants with the reviewed workspace. *)
+        | Some (Nav.Inline_action (Nav.Harness_overrule _ | Nav.Addon_decl_form _)) -> None
         | Some Nav.Ask_answer
           when Option.fold ~none:true ~some:(fun (modal : Model.ask_modal) ->
                  Option.is_some modal.lane_addon_declaration_id) after.ask_modal -> None
@@ -918,10 +920,10 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
     let inline_modal =
       Option.bind after.inline_modal
         (fun (modal : Model.inline_modal_state) ->
-          (match modal.kind with
-          | Nav.Harness_overrule _ -> None
-          | _ -> Some { modal with submitting = false; note_prefill_id = None })
-          [@warning "-4"])
+          let overlay = Some (Nav.Inline_action modal.kind) in
+          Option.map
+            (fun _ -> { modal with submitting = false; note_prefill_id = None })
+            (clear_workspace_overlay overlay))
     in
     let ask_modal =
       Option.bind after.ask_modal (fun (modal : Model.ask_modal) ->

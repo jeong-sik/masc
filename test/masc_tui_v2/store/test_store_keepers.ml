@@ -1464,6 +1464,13 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   in
   let both = with_inbox sample_inst [addon_ask; other_ask] in
   let member = { both with auth_session = Rbac.worker_session } in
+  let stale = { member.runtime with
+    lane_addon_asks = Observed.invalidate member.runtime.lane_addon_asks } in
+  Alcotest.(check bool) "an invalidated audience cannot supply the installation's prompt" true
+    (Runtime_addons_store.selected_open_asks member.runtime <> []
+     && Runtime_addons_store.selected_open_asks stale = []
+     && Option.is_none (Runtime_addons_store.selected_question_to_answer
+                          ~session:Rbac.admin_session stale));
   let action, effects = Update.step ~now:t0 member (Msg.Key_event (char_key "c")) in
   Alcotest.(check bool) "reading a shared question leaves the member's installation action available"
     true (Option.is_none action.ask_modal && effects = []

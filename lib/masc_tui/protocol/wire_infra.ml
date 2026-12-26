@@ -1366,9 +1366,7 @@ let decode_system_log_frame json =
 
 (* --- Wave 3: Activity Backfill, Runtime Trace, Workspace Code Browser & Git --- *)
 
-let activity_events_path ?(limit = 200) ?(after_seq = 0) () =
-  Printf.sprintf "/api/v1/activity/events?limit=%d&after_seq=%d" (max 1 limit)
-    (max 0 after_seq)
+let activity_events_path = "/api/v1/activity/events"
 
 let keeper_runtime_trace_path ~keeper ?(limit = 50) () =
   Printf.sprintf "/api/v1/keepers/%s/runtime-trace?limit=%d"
@@ -1583,16 +1581,7 @@ let decode_activity_event_item json =
 let decode_activity_events_page json =
   let* _, body = unwrap_v2_or_raw json in
   let* items = required_list_field body "events" in
-  let* events = decode_list "events" decode_activity_event_item items in
-  let next_seq =
-    match optional_int_field body "next_after_seq" with
-    | Ok (Some n) -> n
-    | Ok None | Error _ -> (
-        match optional_int_field body "latest_seq" with
-        | Ok (Some n) -> n
-        | Ok None | Error _ -> 0)
-  in
-  Ok (events, next_seq)
+  decode_list "events" decode_activity_event_item items
 
 type runtime_trace_snapshot = {
   keeper : string;

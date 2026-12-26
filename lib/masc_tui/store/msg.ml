@@ -787,7 +787,7 @@ type http_reply =
       result : (Wire_verification.verification_rocq, http_error) result;
     }
   | Reply_activity_events of
-      (Wire_infra.activity_event_item list * int, http_error) result
+      (Wire_infra.activity_event_item list, http_error) result
   | Reply_keeper_runtime_trace of {
       keeper : string;
       result : (Wire_infra.runtime_trace_snapshot, http_error) result;

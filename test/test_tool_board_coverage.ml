@@ -1781,9 +1781,10 @@ let test_body_text_reaches_notification_and_activity () =
   in
   let activity_content operation =
     let kind = Event_kind.Board.to_string operation in
-    match Activity_graph.list_events config ~after_seq:0 ~limit:10 ~kinds:[ kind ]
+    match Masc_test_deps.newest_activity config ~limit:10
             ~keep:(fun (event : Activity_graph.event) ->
-              event.actor = Some (Server_utils.board_actor_entity agent_name)) () with
+              String.equal event.kind kind
+              && event.actor = Some (Server_utils.board_actor_entity agent_name)) with
     | [ event ] -> event.payload |> member "content" |> to_string
     | found -> Alcotest.failf "%d %s activity records" (List.length found) kind
   in
@@ -1825,7 +1826,10 @@ let test_committed_board_projection_failure_reaches_callers_as_completed () =
   let config = Mcp_server.workspace_config state in
   (* A real storage fault, isolated from Board persistence: the activity store
      root is a regular file, so the projection cannot acquire its stream lock. *)
-  let activity_path = Filename.concat (Workspace.masc_dir config) Activity_graph.store_dirname in
+  let activity_path =
+    Filename.concat (Workspace.masc_dir config)
+      Dated_jsonl.Store.Root.(relative_path Activity_events)
+  in
   Out_channel.with_open_bin activity_path (fun channel -> output_string channel "blocked activity store");
   let name = Tool_name.Board_name.to_string Tool_name.Board_name.Board_post in
   (* Posting defaults to internal, and only a Public post reaches the activity
@@ -1943,10 +1947,10 @@ let test_board_activity_does_not_complete_tasks () =
     board Event_kind.Board.Voted, "post", post_id;
     board Event_kind.Board.Voted, "comment", comment_id;
     board Event_kind.Board.Deleted, "post", posted] in
-  let events = Activity_graph.list_events config ~after_seq:0 ~limit:(List.length expected)
-    ~kinds:(List.sort_uniq String.compare (List.map (fun (kind, _, _) -> kind) expected))
+  let events = Masc_test_deps.newest_activity config ~limit:(List.length expected)
     ~keep:(fun (event : Activity_graph.event) ->
-      event.actor = Some (Server_utils.board_actor_entity agent_name)) () in
+      List.exists (fun (kind, _, _) -> String.equal event.kind kind) expected
+      && event.actor = Some (Server_utils.board_actor_entity agent_name)) in
   Alcotest.(check int) "every Board action remains observable" (List.length expected) (List.length events);
   List.iter (fun (kind, subject_kind, subject_id) ->
     Alcotest.(check bool) "actual Board subject and kind retained" true

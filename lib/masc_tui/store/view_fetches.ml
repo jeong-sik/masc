@@ -1775,7 +1775,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                   { limit = Some 200; level = m.infra.log_level_filter })
           |> add_if
                (force || not m.infra.activity_events_loaded)
-               (Cmd.Get_activity_events { limit = Some 200; after_seq = Some 0 })
+               Cmd.Get_activity_events
           |> add_if (needs_fetch ~force m.fleet.turns) Cmd.Get_keeper_turns)
 
 (* The reads the rail's attention count is built from

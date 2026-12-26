@@ -290,6 +290,17 @@ val tool_call_continuity_dirname : string
 (** Directory inside [<masc root>/tool_calls/] where [Keeper_tool_call_index]
     keeps its record of each day file. *)
 
+val activity_sequence_filename : string
+(** File inside [<masc root>/activity-events/] where [Activity_graph] keeps the
+    number of the last event. *)
+
+val activity_lock_name : string
+(** The path inside [<masc root>/activity-events/] whose lock file the writers
+    of [Activity_graph] take. *)
+
+val is_activity_side_file : string -> bool
+(** Whether [name] is {!activity_sequence_filename} or that lock file. *)
+
 val chat_operation_store_basename : string
 (** File name of the authoritative SQLite operation store that
     [Keeper_chat_operation_store] keeps at

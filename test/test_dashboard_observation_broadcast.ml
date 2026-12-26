@@ -125,7 +125,7 @@ let test_actual_activity_and_runtime_sample_wake_their_readers () =
           ~payload:(`Assoc ["fixture", `Bool true]) () in
       check bool "the real activity writer precedes its invalidation" true
         (Eio.Stream.take notices = `Activity);
-      let rows = Activity_graph.list_events config ~after_seq:0 ~limit:1 ~keep:(fun _ -> true) () in
+      let rows = Masc_test_deps.newest_activity config ~limit:1 ~keep:(fun _ -> true) in
       check bool "the event consumer can read the actual durable row" true
         (List.exists (fun (row : Activity_graph.event) -> row.seq = value.seq) rows);
       ignore (Otel_runtime_observables.For_testing.write_samples_to_store

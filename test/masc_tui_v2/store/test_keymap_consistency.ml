@@ -1079,7 +1079,7 @@ let test_p1_shortcut_and_classifier_regressions () =
           ])
       cases
   in
-  let events, _ =
+  let events =
     match Wire_infra.decode_activity_events_page (`Assoc [ "events", `List wire_rows ]) with
     | Ok decoded -> decoded
     | Error error -> Alcotest.fail error

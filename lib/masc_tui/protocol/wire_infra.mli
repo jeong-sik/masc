@@ -17,7 +17,9 @@ val repository_activity_path : repo_id:string -> string
 (** [GET /api/v1/ide/repository-activity] for the last 24 hours. *)
 val system_logs_path : ?limit:int -> ?level:string -> unit -> string
 val system_logs_stream_path : ?since_seq:int -> unit -> string
-val activity_events_path : ?limit:int -> ?after_seq:int -> unit -> string
+val activity_events_path : string
+(** The newest 200 events, the server's own page. *)
+
 val keeper_runtime_trace_path : keeper:string -> ?limit:int -> unit -> string
 
 type workspace_scope =
@@ -494,7 +496,7 @@ type activity_event_item = {
 }
 
 val decode_activity_events_page :
-  Yojson.Safe.t -> (activity_event_item list * int, string) result
+  Yojson.Safe.t -> (activity_event_item list, string) result
 
 type runtime_trace_snapshot = {
   keeper : string;

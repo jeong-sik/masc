@@ -1104,33 +1104,9 @@ let initialize_owner_state_blocking
      config record says canonical while its backend still follows an alias. *)
   Adopted_workspace.adopt base_path;
   Gc_sampler.run ~sw ~clock ~interval:30.0;
-  (* The activity-events parse cache alongside the heap gauges: it is retained
-     for the life of each day file, so its size is a steady state rather than
-     churn, and 30s is often enough to see it move when retention sweeps.
-     Sampled here rather than inside [Gc_sampler] so neither that module nor
-     [Activity_graph] gains a dependency on the other. *)
   (* The maintenance loops open their named switch once per iteration, not
      once per fiber: the runtime-events ring keeps a name only until it is
      overwritten, so a tracer attached later sees the per-iteration names. *)
-  Eio.Fiber.fork ~sw (fun () ->
-    let rec loop () =
-      Eio.Switch.run ~name:"activity-cache-gauges" (fun _ ->
-      (try
-         let stats = Activity_graph.cache_stats () in
-         Otel_metric_store.set_gauge
-           Otel_metric_store.metric_activity_cache_files
-           (float_of_int stats.Activity_graph.past_day_files);
-         Otel_metric_store.set_gauge
-           Otel_metric_store.metric_activity_cache_records
-           (float_of_int stats.Activity_graph.past_day_records)
-       with
-       | Eio.Cancel.Cancelled _ as exn -> raise exn
-       | exn ->
-         Log.Server.warn "activity cache gauge sample failed: %s" (Printexc.to_string exn)));
-      Eio.Time.sleep clock 30.0;
-      loop ()
-    in
-    loop ());
   Eio.Fiber.fork ~sw (fun () ->
     let rec loop () =
       Eio.Time.sleep clock 5.0;
@@ -2241,8 +2217,6 @@ let run_auxiliary_startup ~sw ~clock ~net ~env ~access ~boot_stage
               , fun walk -> Keeper_owner_registry.heap_root (fun value -> walk (Some value)) )
             ; ( "board_attention_partition_caches"
               , fun walk -> Keeper_board_attention_partition.heap_root (fun value -> walk (Some value)) )
-            ; ( "activity_graph_caches"
-              , fun walk -> Activity_graph.heap_root (fun value -> walk (Some value)) )
             ])
       ; owner_lanes = (fun () ->
           boot_stage "post_ready_lanes.begin";

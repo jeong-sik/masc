@@ -240,12 +240,8 @@ let facts = function
   | Reaction_ledger | Decision_audit -> Read_from_the_files
 
 (* What a store's owner keeps in the store's own directory, beside the month
-   directories: an entry made from the day files, which no reader of the day
-   files reads. Each store answers for itself, so a new store has to.
-
-   The activity events keep [_seq] and their lock file there and do not say
-   so here. The one strict reader of that store, the task history inventory,
-   passes over them in its own listing. *)
+   directories, and no reader of the day files reads. Each store answers for
+   itself, so a new store has to. *)
 let root_side_file store name =
   match store with
   (* The SQLite read index of [Keeper_tool_call_index], its sidecars and its
@@ -253,6 +249,7 @@ let root_side_file store name =
   | Root.Tool_calls ->
     Common.is_tool_call_read_index_file name
     || String.equal name Common.tool_call_continuity_dirname
+  | Root.Activity_events -> Common.is_activity_side_file name
   | Root.Transition_audit
   | Root.Audit_approvals
   | Root.Tool_events
@@ -260,7 +257,6 @@ let root_side_file store name =
   | Root.Audit
   | Root.Telemetry
   | Root.Events
-  | Root.Activity_events
   | Root.Agent_core_events
   | Root.Costs
   | Root.Provider_usage_history

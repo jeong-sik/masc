@@ -3,7 +3,7 @@ let raw_limit = 1000
 
 type entry =
   { refreshed_at : float
-  ; value : Yojson.Safe.t
+  ; window : Activity_graph.newest
   ; base_path : string
   ; workspace_path : string
   ; public_parents : Board_activity_access.proof
@@ -19,46 +19,45 @@ let still_public (config : Workspace.config) entry =
   && Board_activity_access.is_current entry.public_parents
 ;;
 
-let fresh_value ~(config : Workspace.config) ~now ~ttl ~(cache : cache) =
+let fresh_window ~(config : Workspace.config) ~now ~cache =
   match Atomic.get cache with
   | Some entry ->
     let age = now -. entry.refreshed_at in
-    if age >= 0.0 && age < ttl && still_public config entry then Some entry.value else None
+    if age >= 0.0 && age < ttl_sec && still_public config entry then Some entry.window else None
   | None -> None
 ;;
 
-let refresh ~(config : Workspace.config) ~now ~ttl ~(cache : cache) compute =
-  match fresh_value ~config ~now:(now ()) ~ttl ~cache with
-  | Some value -> value
+(* The newest events first and the public ones of them second: a filter inside
+   the read would look for older public events and ask the Board about every
+   private one on the way. *)
+let refresh ~(config : Workspace.config) ~now ~cache =
+  match fresh_window ~config ~now:(now ()) ~cache with
+  | Some window -> Ok window
   | None ->
-    let previous = Atomic.get cache in
     let reader = Board_activity_access.create () in
-    (match compute ~keep:(Board_activity_access.keep reader) with
-     | value ->
-       Atomic.set cache (Some
-         { refreshed_at = now (); value; base_path = config.base_path
-         ; workspace_path = config.workspace_path
-         ; public_parents = Board_activity_access.proof reader });
-       value
-     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-     | exception exn ->
-       (match previous with
-        | Some entry when still_public config entry -> entry.value
-        | Some _ | None -> raise exn))
+    Activity_graph.newest config ~limit:raw_limit ~keep:(fun _ -> true) ()
+    |> Result.map (fun (newest : Activity_graph.newest) ->
+      let window =
+        { newest with events = List.filter (Board_activity_access.keep reader) newest.events }
+      in
+      Atomic.set cache (Some
+        { refreshed_at = now (); window; base_path = config.base_path
+        ; workspace_path = config.workspace_path
+        ; public_parents = Board_activity_access.proof reader });
+      window)
 ;;
 
 let shared = make_cache ()
 let mutex = Cross_context_mutex.create ()
 
-let kept config = fresh_value ~config ~now:(Unix.gettimeofday ()) ~ttl:ttl_sec ~cache:shared
+let kept config = fresh_window ~config ~now:(Unix.gettimeofday ()) ~cache:shared
 
 let read config =
   match kept config with
-  | Some value -> value
+  | Some window -> Ok window
   | None ->
     Cross_context_mutex.with_lock mutex (fun () ->
-      refresh ~config ~now:Unix.gettimeofday ~ttl:ttl_sec ~cache:shared (fun ~keep ->
-        Activity_graph.recent_json_response config ~raw_limit ~keep ()))
+      refresh ~config ~now:Unix.gettimeofday ~cache:shared)
 ;;
 
 let invalidate ~base_path =

@@ -9,7 +9,7 @@ import type { BoardComments_focus$key } from '../../../__generated__/BoardCommen
 import { AttachmentNodes } from '../../../components/attachments/attachment-nodes'
 import { BoardTypedMediaList } from '../../../components/attachments/board-typed-media'
 import { MarkdownContent } from '../../../components/common/markdown-renderer'
-import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent } from '../../../core/auth'
+import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../../core/auth'
 import type { LiveQuery } from '../../../core/relay-live-query'
 import { html } from '../../../lib/html'
 import { useWriteComment, type WriteComment } from './board-comment-write'
@@ -96,8 +96,9 @@ function BoardPost(props: BoardPostProps & {
   const canManage = canManageWorkspaceContent(session)
   const add = useWriteComment(post.id)
   const write: WriteComment = async (comment) => {
+    const epoch = currentSessionEpoch()
     const commentId = await add(comment)
-    props.onWritten(commentId)
+    if (isEpochCurrent(epoch)) props.onWritten(commentId)
     return commentId
   }
   const [asking, setAsking] = useState(false)

@@ -803,6 +803,62 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       expect(card!.querySelector('summary')?.textContent).not.toContain('Run make clean?')
     })
   })
+
+  // Not every provider gives a call an id. The server then sends a blank
+  // tool_call_id, and the approval id alone says which card an answer is for.
+  it('changes only the card whose approval was answered when the calls have no id', async () => {
+    const json = (body: unknown) => new Response(JSON.stringify(body), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })
+    let reply: ReadableStreamDefaultController<Uint8Array> | undefined
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations')) {
+        return json({ schema: 'masc.keeper_chat_operations.list.v1', state: 'Queued', operations: [] })
+      }
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        return new Response(new ReadableStream<Uint8Array>({ start: (controller) => { reply = controller } }), {
+          status: 200, headers: { 'Content-Type': 'text/event-stream' },
+        })
+      }
+      return json({})
+    }))
+    const send = (...frames: readonly object[]) => {
+      reply!.enqueue(new TextEncoder().encode(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')))
+    }
+    const approvalFor = (approvalId: string, command: string) => ({
+      type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED', value: {
+        approval_id: approvalId, tool_call_id: '', tool_call_name: 'Execute',
+        args: JSON.stringify({ command }), question: `Run ${command}?`, because: 'gate' },
+    })
+
+    const { container, getByLabelText } = render(
+      html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+    const cards = () => Array.from(container.querySelectorAll('[data-testid="chat-tool-card"]'), (card) => [
+      card.querySelector('summary .kp-block-preview')?.textContent,
+      card.querySelector('summary .kp-pill')?.getAttribute('data-tone'),
+    ])
+    const input = getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    fireEvent.input(input, { target: { value: 'Clean and deploy' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(reply).toBeDefined())
+
+    send(
+      runStarted({ operationId: 'op-gate-2', state: 'Running', queuedCount: 0 }),
+      turnStarted(),
+      approvalFor('approval-1', 'make clean'),
+      approvalFor('approval-2', 'make deploy'),
+    )
+    await waitFor(() => expect(cards()).toEqual([['command make clean', 'warn'], ['command make deploy', 'warn']]))
+
+    send({ type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED', value: {
+      approval_id: 'approval-1', tool_call_id: '', outcome: 'approve' } })
+    await waitFor(() => expect(cards()).toEqual([['command make clean', 'info'], ['command make deploy', 'warn']]))
+
+    await act(async () => { send(runFinished()) })
+  })
 })
 
 describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waiting Inventory', () => {

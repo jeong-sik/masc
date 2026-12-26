@@ -7,15 +7,18 @@ from types import MappingProxyType
 
 _PAGE = ("index.html", "text/html; charset=utf-8")
 _SCRIPTS = (
-    "app.js",
-    "report.js",
     "listening.js",
     "mixer.js",
     "weather.js",
     "provider_apis.js",
+    "voice_files.js",
+    "station_audio.js",
+    "level_meter.js",
     "apple_music.js",
     "mini.js",
     "player.js",
+    "report.js",
+    "app.js",
 )
 
 # Being present in the installed package does not make a file public.

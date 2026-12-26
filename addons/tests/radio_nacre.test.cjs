@@ -25,8 +25,10 @@ function page() {
       return true;
     },
   });
+  const nodes = [];
   class Node {
     constructor(tag, width = 0, height = 0) {
+      nodes.push(this);
       Object.assign(this, {
         tag, children: [], style: {}, attributes: {}, listeners: {}, textContent: "", className: "", title: "",
         hidden: false, disabled: false, clientWidth: width, clientHeight: height,
@@ -36,6 +38,7 @@ function page() {
     get firstChild() { return this.children[0]; }
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
+    remove() { for (const parent of nodes) parent.children = parent.children.filter((node) => node !== this); }
     setAttribute(name, value) { this.attributes[name] = value; }
     addEventListener(name, fn) { this.listeners[name] = fn; }
     getContext() { return (this.context ??= context()); }
@@ -82,16 +85,35 @@ test("a programme starting between 6 and 18 carries a sun, and others a moon", (
   assert.deepEqual([0, 5, 6, 17, 18, 23].map(day), [false, false, true, true, false, false]);
 });
 
-test("every programme is in exactly one compartment, whichever one is opened", () => {
+test("every programme has one drawer, in the order of the day", () => {
   const { nacre } = page();
-  for (const count of [1, 2, 7, 12]) {
-    for (const now of [-1, 0, count - 1]) {
-      for (let open = 0; open < count; open += 1) {
-        const drawers = nacre.arrange(count, now, open).map((d) => d.show).filter((show) => show !== null);
-        assert.deepEqual([open, ...drawers].sort((a, b) => a - b), day(count).map((_, i) => i), `${count}/${now}/${open}`);
-      }
-    }
+  for (const count of [0, 1, 7, 12, 13]) {
+    // The station lists what is on air first, so its order starts anywhere in the day.
+    const shows = day(count).map((_, i, all) => all[(i + 5) % count]);
+    const places = plain(nacre.arrange(shows));
+    assert.equal(places.length, Math.max(12, count));
+    assert.equal(new Set(places.slice(0, 12).map((place) => place.area)).size, 12);
+    const filled = places.filter((place) => place.show !== null).map((place) => shows[place.show]);
+    assert.deepEqual(filled.map((show) => show.start_hour), shows.map((show) => show.start_hour).sort((a, b) => a - b));
+    assert.equal(new Set(filled.map((show) => show.title)).size, count);
   }
+});
+
+test("only the programme on air says so, whichever drawer is opened", () => {
+  const { nacre, parts } = page();
+  const cabinet = nacre.create(parts);
+  const said = () => drawers.map((d) => d.children[0].textContent).flatMap((text, i) => (text === "now" || text === "soon" ? [[i, text]] : []));
+  cabinet.show({ shows: day(12), now: 2, live: true, spoken: new Set() });
+  const [door, ...drawers] = parts.box.children;
+  for (const drawer of drawers) {
+    drawer.onclick();
+    assert.deepEqual(said(), [[2, "now"]]);
+    assert.notEqual(door.children[0].textContent, "now");
+  }
+  cabinet.show({ shows: day(12), now: 2, live: false, spoken: new Set() });
+  assert.deepEqual(said(), [[2, "soon"]]);
+  cabinet.show({ shows: day(12), now: -1, live: false, spoken: new Set() });
+  assert.deepEqual(said(), []);
 });
 
 test("a guest is dimmed until they speak, and an unlisted speaker joins", () => {
@@ -113,20 +135,19 @@ test("the cabinet draws the programme on air and opens another one on a click", 
   assert.ok(calls.get("fill") > 100);
   const [door, ...drawers] = parts.box.children;
   assert.equal(parts.note.hidden, true);
-  assert.equal(door.attributes["aria-label"], "Programme 2, 4-6");
-  assert.equal(drawers[0].attributes["aria-label"], "Programme 3, 6-8");
+  assert.equal(door.attributes["aria-label"], "Programme 2, 4-6, now");
+  assert.equal(drawers[3].attributes["aria-label"], "Programme 3, 6-8");
 
-  drawers[0].onclick();
+  drawers[3].onclick();
   assert.equal(draw(), 1);
   assert.equal(door.attributes["aria-label"], "Programme 3, 6-8");
   assert.deepEqual(door.children[1].children.map((tag) => tag.textContent), ["Host", "Guest"]);
   assert.equal(parts.note.hidden, false);
   assert.deepEqual(parts.note.children.map((row) => row.textContent), ["Programme 3", "6-8 · Stories"]);
-  assert.equal(drawers[0].firstChild.textContent, "now");
-  assert.equal(drawers[0].classes["is-live"], true);
+  assert.deepEqual([drawers[2].classes, drawers[3].classes], [{ "is-live": true, "is-open": false }, { "is-live": false, "is-open": true }]);
 
   door.listeners.click();
-  assert.equal(door.attributes["aria-label"], "Programme 2, 4-6");
+  assert.equal(door.attributes["aria-label"], "Programme 2, 4-6, now");
 });
 
 test("the same answer from the station draws nothing, and the next programme opens the door", () => {
@@ -137,14 +158,15 @@ test("the same answer from the station draws nothing, and the next programme ope
   draw();
   cabinet.show(answer(2, ["Host"]));
   assert.equal(draw(), 0);
-  parts.box.children[4].onclick();
+  parts.box.children[6].onclick();
   draw();
   const opened = parts.box.children[0].attributes["aria-label"];
   cabinet.show(answer(2, ["Host", "Visitor"]));
   assert.equal(draw(), 1);
   assert.equal(parts.box.children[0].attributes["aria-label"], opened);
   cabinet.show(answer(3, []));
-  assert.equal(parts.box.children[0].attributes["aria-label"], "Programme 3, 6-8");
+  assert.equal(opened, "Programme 5, 10-12");
+  assert.equal(parts.box.children[0].attributes["aria-label"], "Programme 3, 6-8, now");
 });
 
 test("a channel with one programme or none keeps the empty drawers shut", () => {
@@ -152,13 +174,25 @@ test("a channel with one programme or none keeps the empty drawers shut", () => 
   const cabinet = nacre.create(parts);
   cabinet.show({ shows: day(1), now: 0, live: false, spoken: new Set() });
   draw();
-  const [door, ...drawers] = parts.box.children;
-  assert.equal(door.children[0].textContent, "soon");
-  assert.ok(drawers.every((d) => d.disabled && d.onclick === null && d.attributes["aria-label"] === "empty"));
+  const [first, ...rest] = parts.box.children.slice(1);
+  assert.equal(first.children[0].textContent, "soon");
+  assert.ok(rest.every((d) => d.disabled && d.onclick === null && d.attributes["aria-label"] === "empty"));
   cabinet.show({ shows: [], now: -1, live: false, spoken: new Set() });
   draw();
   assert.equal(parts.box.hidden, true);
   assert.equal(parts.note.hidden, true);
+});
+
+test("a list picture is drawn once and copied for every row", () => {
+  const { nacre, calls } = page();
+  for (const [kind, subject] of [["face", "Host"], ["programme", programme(3)], ["song", "A song"]]) {
+    calls.clear();
+    const first = nacre.stamp(kind, subject);
+    assert.ok(calls.get("fill") > 10, kind);
+    calls.clear();
+    assert.notEqual(nacre.stamp(kind, subject), first);
+    assert.deepEqual([...calls], [["drawImage", 1]], kind);
+  }
 });
 
 test("the waves fill with the song and are not redrawn for less than half a scale", () => {

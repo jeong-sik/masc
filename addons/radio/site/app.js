@@ -410,11 +410,16 @@
   // Who has spoken on the programme on air, kept until the next one starts.
   let voices = { key: null, names: new Set() };
 
+  // A stand-in keeps their own name and face.
+  function personOf(line) {
+    return line.is_standby && line.speaker.endsWith(STANDBY_SUFFIX)
+      ? line.speaker.slice(0, -STANDBY_SUFFIX.length) : line.speaker;
+  }
+
   function hear(line) {
     // A newsroom bulletin interrupts a programme. Its reader is not a guest.
     if (line.kind !== "voice" || line.is_newsroom || typeof line.speaker !== "string") return;
-    const name = line.is_standby && line.speaker.endsWith(STANDBY_SUFFIX)
-      ? line.speaker.slice(0, -STANDBY_SUFFIX.length) : line.speaker;
+    const name = personOf(line);
     // Between hosts the station speaks in its own name. It is not a guest.
     if (name && name !== stationName) voices.names.add(name);
   }
@@ -536,6 +541,45 @@
     }
   }
 
+  // A list row is a picture, what it is, and when. The picture is drawn by the
+  // cabinet's code, so a page without it shows the words alone.
+  function fillRow(row, { title, sub, end, kind, subject }) {
+    row.className = row.className ? `${row.className} row` : "row";
+    title.className = `${title.className || ""} row-title`.trim();
+    row.appendChild(title);
+    for (const [text, className] of [[sub, "row-sub"], [end, "row-end"]]) {
+      if (!text) continue;
+      const el = document.createElement("span");
+      el.className = className;
+      el.textContent = text;
+      row.appendChild(el);
+    }
+    const mark = kind && subject && window.RadioNacre?.stamp(kind, subject);
+    if (mark) row.appendChild(mark);
+    return row;
+  }
+
+  const clockText = (at) => (Number.isFinite(at)
+    ? new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "");
+
+  function songLink(track, title) {
+    const url = track?.video && VIDEO_RE.test(track.video)
+      ? `https://www.youtube.com/watch?v=${track.video}` : safeHttpsUrl(track?.url);
+    const el = document.createElement(url ? "a" : "span");
+    el.textContent = title || (track ? `${track.artist} - ${track.title}` : requestText("Track", "노래"));
+    if (url) {
+      el.className = "ext-link";
+      el.href = url;
+      el.target = "_blank";
+      el.rel = "noopener noreferrer";
+    }
+    return el;
+  }
+
+  let stationZone;
+  const airedAt = (at, options) => new Intl.DateTimeFormat(koreanRequests ? "ko" : "en", { timeZone: stationZone, ...options })
+    .format(new Date(at * 1000));
+
   function renderSchedule(schedule, scheduleMode) {
     const box = $("shows");
     if (!box) return;
@@ -554,42 +598,46 @@
       box.appendChild(empty);
       return;
     }
+    const dayOf = (s) => (Number.isFinite(s.start) ? airedAt(s.start, { month: "long", day: "numeric", weekday: "short" }) : "");
+    let day = dayOf(schedule[0]);
     for (const s of schedule) {
+      if (dayOf(s) !== day) {
+        day = dayOf(s);
+        const heading = document.createElement("h4");
+        heading.className = "show-day";
+        heading.textContent = day;
+        box.appendChild(heading);
+      }
       const det = document.createElement("details");
       if (s.is_current) {
         det.className = "is-current";
         det.open = true;
       }
       const sum = document.createElement("summary");
-      const hh = `${String(s.start_hour).padStart(2, "0")}:00-${String(s.end_hour).padStart(2, "0")}:00`;
-      const panels = Array.isArray(s.panelist_credits) && s.panelist_credits.length
-        ? ` · ${requestText("Panel", "손님")}: ${s.panelist_credits.join(", ")}`
-        : "";
-      if (s.is_current) {
-        const nowTag = document.createElement("span");
-        nowTag.className = "show-now-tag";
-        nowTag.textContent = requestText("NOW", "지금");
-        sum.appendChild(nowTag);
-      }
-      const sumText = document.createElement("span");
-      sumText.textContent = `${hh}  ${s.title}` + (s.credit ? ` · ${s.credit}` : "") + panels;
-      sum.appendChild(sumText);
+      const title = document.createElement("span");
+      title.textContent = s.title;
+      const guests = Array.isArray(s.panelist_credits) && s.panelist_credits.length
+        ? `${requestText("Panel", "손님")}: ${s.panelist_credits.join(", ")}` : "";
+      fillRow(sum, { title, sub: [s.credit, guests].filter(Boolean).join(" · "), kind: "programme", subject: s });
+      const [from, to] = formatSlotHours(s).split("-");
+      const hours = document.createElement("span");
+      hours.className = "show-hours";
+      hours.textContent = from;
+      const until = document.createElement("small");
+      until.className = s.is_current ? "show-now-tag" : "";
+      until.textContent = s.is_current ? requestText("NOW", "지금") : to ? `~ ${to}` : "";
+      hours.appendChild(until);
+      sum.appendChild(hours);
       det.appendChild(sum);
-      if (Array.isArray(s.panelist_credits) && s.panelist_credits.length) {
-        const pWrap = document.createElement("div");
-        pWrap.className = "show-panels";
-        for (const pName of s.panelist_credits) {
-          const chip = document.createElement("span");
-          chip.className = "panel-chip";
-          chip.textContent = pName;
-          pWrap.appendChild(chip);
-        }
-        det.appendChild(pWrap);
-      }
       if (s.concept || s.topic || s.sound) {
         const desc = document.createElement("p");
         desc.className = "show-desc";
-        desc.textContent = [s.concept, s.topic, s.sound].filter(Boolean).join(" / ");
+        const topic = document.createElement("span");
+        topic.textContent = s.topic || "";
+        const manner = document.createElement("small");
+        manner.textContent = [s.concept, s.sound].filter(Boolean).join(" · ");
+        desc.appendChild(topic);
+        desc.appendChild(manner);
         det.appendChild(desc);
       }
       box.appendChild(det);
@@ -622,34 +670,11 @@
     } else {
       for (const item of playlistItems) {
         const li = document.createElement("li");
-        const left = document.createElement("span");
         const tr = item.track;
-        if (tr && tr.video && VIDEO_RE.test(tr.video)) {
-          const a = document.createElement("a");
-          a.className = "ext-link";
-          a.href = `https://www.youtube.com/watch?v=${tr.video}`;
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          a.textContent = item.title || `${tr.artist} - ${tr.title}`;
-          left.appendChild(a);
-        } else if (tr && safeHttpsUrl(tr.url)) {
-          const a = document.createElement("a");
-          a.className = "ext-link";
-          a.href = safeHttpsUrl(tr.url);
-          a.target = "_blank";
-          a.rel = "noopener noreferrer";
-          a.textContent = item.title || `${tr.artist} - ${tr.title}`;
-          left.appendChild(a);
-        } else {
-          left.textContent = item.title || requestText("Track", "노래");
-        }
-        const right = document.createElement("span");
-        right.className = "muted";
-        right.textContent = item.started_at
-          ? new Date(item.started_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          : "";
-        li.appendChild(left);
-        li.appendChild(right);
+        fillRow(li, {
+          title: songLink(tr, tr?.title || item.title), sub: tr?.title ? tr.artist : "", end: clockText(item.started_at),
+          kind: "song", subject: item.title || tr?.title,
+        });
         ul.appendChild(li);
       }
     }
@@ -716,15 +741,19 @@
         const meta = document.createElement("div");
         meta.className = "script-meta";
 
-        const badge = document.createElement("span");
-        badge.className = "script-badge";
-        badge.textContent = item.source ? requestText("NEWS", "뉴스") : speechLabel(item, "DJ", requestText("CM / SPOT", "광고 · 안내"));
-        meta.appendChild(badge);
-
         const speaker = document.createElement("span");
         speaker.className = "script-speaker";
         speaker.textContent = item.speaker || (isSpot ? requestText("Station", "방송국") : requestText("Host", "진행자"));
         meta.appendChild(speaker);
+
+        // A host's own line needs no label. The name says it.
+        const label = item.source ? requestText("NEWS", "뉴스") : speechLabel(item, "", requestText("CM / SPOT", "광고 · 안내"));
+        if (label) {
+          const badge = document.createElement("span");
+          badge.className = "script-badge";
+          badge.textContent = label;
+          meta.appendChild(badge);
+        }
 
         if (isSpot && item.title && item.title !== item.speaker) {
           const titleEl = document.createElement("span");
@@ -736,15 +765,13 @@
         if (isLive) {
           const liveTag = document.createElement("span");
           liveTag.className = "script-live-tag";
-          liveTag.textContent = requestText("ON AIR", "방송 중");
+          liveTag.textContent = requestText("ON AIR", "지금 나오는 말");
           meta.appendChild(liveTag);
         }
 
         const timeEl = document.createElement("time");
         timeEl.className = "script-time";
-        timeEl.textContent = Number.isFinite(item.started_at)
-          ? new Date(item.started_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          : "";
+        timeEl.textContent = clockText(item.started_at);
         meta.appendChild(timeEl);
 
         const body = document.createElement("p");
@@ -775,6 +802,8 @@
           source.textContent = item.source.publisher + " · " + published;
           li.appendChild(source);
         }
+        const mark = item.speaker && window.RadioNacre?.stamp("face", personOf(item));
+        if (mark) li.appendChild(mark);
         list.appendChild(li);
       }
     }
@@ -1094,13 +1123,12 @@
     if (data.up_next && data.up_next.length) {
       for (const item of data.up_next) {
         const li = document.createElement("li");
-        const left = document.createElement("span");
-        left.textContent = item.title || item.speaker || item.kind;
-        const right = document.createElement("span");
-        right.className = "muted";
-        right.textContent = formatTime(item.duration);
-        li.appendChild(left);
-        li.appendChild(right);
+        const title = document.createElement("span");
+        const said = item.kind !== "track" && item.speaker;
+        title.textContent = said || item.title || item.kind;
+        fillRow(li, {
+          title, end: formatTime(item.duration), kind: said ? "face" : "song", subject: said || item.title,
+        });
         upList.appendChild(li);
       }
       upWrap.hidden = false;
@@ -1181,6 +1209,7 @@
       }
       renderSchedule(data.schedule, selectedObj ? selectedObj.schedule_mode : "");
       stationName = data.station?.name || stationName;
+      stationZone = data.station?.timezone || stationZone;
       schedule = Array.isArray(data.schedule) ? data.schedule : [];
       updateCabinet();
     } catch (err) {

@@ -8,9 +8,8 @@
   const MILK = "#fffaf2";
   const GOLD = "#ffd98a";
   const LACQUER = "#0b0a0d";
-  // The door holds one programme. These eleven drawers run clockwise from its upper right.
-  const SPOTS = ["1 / 5", "2 / 5", "3 / 5", "4 / 5", "4 / 4", "4 / 3", "4 / 2", "4 / 1", "3 / 1", "2 / 1", "1 / 1"];
-  const ROOMS = SPOTS.length + 1;
+  // Twelve drawers run round the door like the hours on a clock, the day's first at the upper left.
+  const SPOTS = ["1 / 1", "1 / 2", "1 / 3", "1 / 4", "2 / 4", "3 / 4", "4 / 4", "4 / 3", "4 / 2", "4 / 1", "3 / 1", "2 / 1"];
   // A face or a pattern follows from its words alone. With this start value the
   // station's seven regular names get seven ear shapes and hues at least 30 degrees apart.
   const FACE_SEED = 575;
@@ -33,16 +32,12 @@
     return { ear: roll(7), eye: roll(4), nose: roll(4), mark: roll(4), hue: roll(24) * 15, coat: roll(12) * 30, wide: roll(3) };
   }
 
-  // Which programme each drawer holds. The opened programme trades places with
-  // the one on air, so every programme is always in exactly one compartment.
-  function arrange(count, now, open) {
-    const shown = Math.min(count, ROOMS);
-    const home = now >= 0 ? now : 0;
-    return SPOTS.map((area, k) => {
-      if (k + 1 >= shown) return { area, show: null };
-      const show = (home + 1 + k) % count;
-      return { area, show: show === open ? home : show };
-    });
+  // Which programme each drawer holds. A programme keeps its drawer whatever is on
+  // air and whatever is opened. A thirteenth one starts a row of its own.
+  function arrange(shows) {
+    const order = shows.map((_, i) => i).sort((a, b) => shows[a].start_hour - shows[b].start_hour);
+    return Array.from({ length: Math.max(SPOTS.length, order.length) },
+      (_, k) => ({ area: SPOTS[k] ?? "auto", show: order[k] ?? null }));
   }
 
   // The people of a programme. On the programme on air, a listed guest is here
@@ -245,6 +240,51 @@
     return { shell, inlay, part, flower, crane };
   }
 
+  // A record for a song: a shell rim, black grooves and a label coloured by the title.
+  function record(words, { inlay }, ctx) {
+    const hue = dice(words)(24) * 15;
+    inlay(round(60, 60, 55), hue, 40, false, 20);
+    ctx.fillStyle = INK;
+    ctx.fill(new Path2D(round(60, 60, 47).d));
+    ctx.strokeStyle = "rgba(255,250,240,.2)";
+    ctx.lineWidth = 1.5;
+    for (const r of [41, 35, 29]) ctx.stroke(new Path2D(round(60, 60, r).d));
+    inlay(round(60, 60, 22), (hue + 150) % 360, 30, false, 11);
+    ctx.fillStyle = INK;
+    ctx.fill(new Path2D(round(60, 60, 4).d));
+  }
+
+  // The small picture at the head of a list row, on its own lacquer tile. A list is
+  // rebuilt often, so each picture is drawn once and copied after that.
+  const STAMP_PIXELS = 112;
+  const STAMPS_KEPT = 300;
+  const STILL = { x: 0.3, y: 0.3 };
+  const stamps = new Map();
+
+  function stamp(kind, subject) {
+    const key = `${kind}|${kind === "programme" ? `${subject.title}|${subject.start_hour}` : subject}`;
+    if (!stamps.has(key)) {
+      if (stamps.size >= STAMPS_KEPT) stamps.clear();
+      const tile = document.createElement("canvas");
+      tile.width = tile.height = STAMP_PIXELS;
+      const ctx = tile.getContext("2d");
+      const brush = painter(ctx, STILL);
+      ctx.scale(STAMP_PIXELS / 120, STAMP_PIXELS / 120);
+      ctx.fillStyle = "#1a131c";
+      ctx.fillRect(0, 0, 120, 120);
+      if (kind === "face") for (const entry of face(subject, false)) brush.part(entry, false);
+      else if (kind === "programme") brush.flower(subject, 60, 60, 50, false);
+      else record(subject, brush, ctx);
+      stamps.set(key, tile);
+    }
+    const el = document.createElement("canvas");
+    el.width = el.height = STAMP_PIXELS;
+    el.className = "mark";
+    el.setAttribute("aria-hidden", "true");
+    el.getContext("2d").drawImage(stamps.get(key), 0, 0);
+    return el;
+  }
+
   function fit(canvas) {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -269,19 +309,29 @@
     door.type = "button";
     door.className = "cab-door";
     const badge = document.createElement("span");
+    badge.className = "cab-badge";
     const people = document.createElement("span");
     people.className = "cab-people";
     door.append(badge, people);
     door.addEventListener("click", () => choose(now >= 0 ? now : 0));
-    const drawers = SPOTS.map((area) => {
+    box.append(door);
+    const drawers = [];
+
+    function drawerAt(k, area) {
+      if (drawers[k]) return drawers[k];
       const el = document.createElement("button");
+      const tag = document.createElement("span");
+      const name = document.createElement("span");
       el.type = "button";
       el.className = "cab-drawer";
       el.style.gridArea = area;
-      el.append(document.createElement("span"));
+      tag.className = "cab-tag";
+      name.className = "cab-name";
+      el.append(tag, name);
+      box.append(el);
+      drawers[k] = el;
       return el;
-    });
-    box.append(door, ...drawers);
+    }
 
     function choose(index) {
       open = index;
@@ -297,9 +347,10 @@
       note.hidden = !show || open === now;
       if (!show) return;
       const onAir = open === now;
-      badge.className = "cab-badge" + (onAir && live ? " is-live" : "");
-      badge.textContent = onAir ? (live ? words.onAir : words.waiting) : words.at(show);
-      door.setAttribute("aria-label", [show.title, hours(show)].filter(Boolean).join(", "));
+      const state = live ? words.onAir : words.waiting;
+      badge.textContent = hours(show);
+      badge.hidden = !badge.textContent;
+      door.setAttribute("aria-label", [show.title, hours(show), onAir ? state : ""].filter(Boolean).join(", "));
       people.replaceChildren(...cast(show, onAir, spoken).map(({ name, here }) => {
         const tag = document.createElement("span");
         tag.className = here ? "" : "is-away";
@@ -319,13 +370,22 @@
           note.append(row);
         }
       }
-      arrange(shows.length, now, open).forEach(({ show: index }, k) => {
-        const el = drawers[k];
+      // Only the drawer of the programme on air says so, and it never moves.
+      const places = arrange(shows);
+      for (const extra of drawers.splice(places.length)) extra.remove();
+      places.forEach(({ area, show: index }, k) => {
+        const el = drawerAt(k, area);
         const item = shows[index];
+        const [tag, name] = el.children;
+        const current = Boolean(item) && index === now;
         el.disabled = !item;
-        el.classList.toggle("is-live", Boolean(item) && index === now && live);
-        el.firstChild.textContent = !item ? "" : index === now ? words.onAir : words.at(item);
-        el.setAttribute("aria-label", item ? [item.title, hours(item)].filter(Boolean).join(", ") : words.empty);
+        el.classList.toggle("is-live", current && live);
+        el.classList.toggle("is-open", Boolean(item) && index === open);
+        tag.textContent = !item ? "" : current ? state : words.at(item);
+        name.textContent = item?.title ?? "";
+        el.setAttribute("aria-label", item
+          ? [item.title, hours(item), current ? state : ""].filter(Boolean).join(", ") : words.empty);
+        el.setAttribute("aria-pressed", String(Boolean(item) && index === open));
         el.onclick = item ? () => choose(index) : null;
       });
     }
@@ -336,18 +396,21 @@
       const h = Math.round(b.h * d);
       const key = `${show.title}|${show.start_hour}|${w}x${h}`;
       if (kept.has(key)) return kept.get(key);
-      if (kept.size > ROOMS * 4) kept.clear();
+      if (kept.size > shows.length * 4) kept.clear();
       const el = document.createElement("canvas");
       el.width = w;
       el.height = h;
       const ctx = el.getContext("2d");
-      ctx.scale(w / 130, h / 95);
+      ctx.scale(d, d);
       ctx.fillStyle = "#1a131c";
-      ctx.fillRect(0, 0, 130, 95);
-      painter(ctx, light).flower(show, 65, 40, 36, true);
+      ctx.fillRect(0, 0, b.w, b.h);
+      painter(ctx, light).flower(show, ...bloom(b), true);
       kept.set(key, el);
       return el;
     }
+
+    // The flower sits above the drawer's words.
+    const bloom = (b) => [b.w / 2, b.h * 0.34, Math.min(b.w * 0.4, b.h * 0.31)];
 
     function drawScene() {
       if (!scene.clientWidth) return;
@@ -448,17 +511,17 @@
       ctx.lineWidth = 3;
       ctx.strokeRect(f.x, f.y, f.w, f.h);
 
-      arrange(shows.length, now, open).forEach(({ show: index }, k) => {
+      arrange(shows).forEach(({ show: index }, k) => {
         const b = rect(drawers[k]);
         const item = shows[index];
         const burning = Boolean(item) && index === now && live;
+        const opened = Boolean(item) && index === open;
         if (burning) {
           glow(b);
           ctx.save();
           ctx.translate(b.x, b.y);
-          ctx.scale(b.w / 130, b.h / 95);
-          inlay(square(0, 0, 130, 95), 45, 12, false, 24);
-          flower(item, 65, 40, 36, false);
+          inlay(square(0, 0, b.w, b.h), 45, 12, false, 24 * u);
+          flower(item, ...bloom(b), false);
           ctx.restore();
         } else if (item) {
           ctx.drawImage(drawer(item, b, d), b.x, b.y, b.w, b.h);
@@ -466,8 +529,8 @@
           ctx.fillStyle = "#1a131c";
           ctx.fillRect(b.x, b.y, b.w, b.h);
         }
-        ctx.strokeStyle = burning ? GOLD : "#6d5866";
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = burning ? GOLD : opened ? "#f6eef2" : "#6d5866";
+        ctx.lineWidth = opened ? 3 : 1.5;
         ctx.strokeRect(b.x, b.y, b.w, b.h);
         ctx.fillStyle = GOLD;
         ctx.beginPath();
@@ -552,5 +615,5 @@
     };
   }
 
-  window.RadioNacre = { traits, emblem, arrange, cast, face, create };
+  window.RadioNacre = { traits, emblem, arrange, cast, face, stamp, create };
 })();

@@ -53,11 +53,15 @@ export function DesignChoose({ board, design, round: number }: { board: Board; d
   const round = roundOf(store, design, number)
   if (round !== undefined) return html`<${Question} key=${round.ask} board=${board} round=${round} />`
   const history = store.design(design).value
-  const say = history.kind === 'failed' ? history.say : history.kind === 'known' && history.whole ? '그런 물음이 없습니다.' : null
+  const trouble = history.kind === 'failed' ? history.say : history.kind === 'known' ? history.trouble : undefined
+  const say = trouble ?? (history.kind === 'known' && history.whole ? '그런 물음이 없습니다.' : null)
   return html`
     <div className="db-alone">
       ${say === null
         ? html`<p role="status">물음을 읽고 있습니다.</p>`
-        : html`<p role="alert">${say}</p><a className="db-key" href=${`#${designBoardPath(board.installationId)}`}>볼 것</a>`}
+        : html`
+          <p role="alert">${say}</p>
+          ${trouble !== undefined && html`<button type="button" className="db-key" onClick=${board.refresh}>다시 읽기</button>`}
+          <a className="db-key" href=${`#${designBoardPath(board.installationId)}`}>볼 것</a>`}
     </div>`
 }

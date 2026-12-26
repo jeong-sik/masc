@@ -25,10 +25,10 @@ let order view columns (order : order) =
     List.concat
       [
         (if is settings.default_order then
-           [ say view ~ko:"따로 정하지 않은 Keeper" ~en:"Default" ]
+           [ say view ~ko:"기본 순서" ~en:"Default" ]
          else []);
         (if is settings.spare_order then
-           [ say view ~ko:"다른 순서가 막혔을 때" ~en:"When another order fails" ]
+           [ say view ~ko:"예비 순서" ~en:"Spare" ]
          else []);
       ]
   in

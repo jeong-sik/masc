@@ -70,7 +70,7 @@ function Places({ used, thinks, keeps }: {
               <span>${placeName(place)}</span>
               ${place.step.effort && html`<span className="mdl-step-manner">${place.step.effort}</span>`}
               ${place.step.request.map((value) => html`<span key=${value.key} className="mdl-step-manner">${value.key} ${value.valueJson}</span>`)}
-              ${refuses && html`<span>${say('새 모델이 지원하지 않는 추론 강도입니다. 아래에서 고르세요.', 'The new model does not support this reasoning effort. Choose one below.')}</span>`}
+              ${refuses && html`<span>${say('새 모델이 지원하지 않는 추론 강도입니다. 아래에서 선택하세요.', 'The new model does not support this reasoning effort. Choose one below.')}</span>`}
             </li>
           `
         })}
@@ -90,7 +90,7 @@ function FoundOnPlaces({ places, draft }: { readonly places: readonly ModelPlace
   const names = listWords(apart.filter(({ how }) => how === 'calls_none').map(({ place }) => placeName(place)))
   return html`
     ${names !== '' && html`<p className="mdl-reach">${say(
-      `${words.ko} 계정에서 찾은 모델인데, 이 계정을 부르지 않는 칸이 있습니다: ${names}.`,
+      `${words.ko} 계정에서 찾은 모델인데, 이 계정을 부르지 않는 단계가 있습니다: ${names}.`,
       `The model was found on ${words.en}, and these steps do not call that: ${names}.`,
     )}</p>`}
     ${apart.some(({ how }) => how === 'calls_others') && html`<p className="mdl-hint">${passedWords(words)}</p>`}
@@ -197,10 +197,10 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
             <p className="mdl-hint" data-tone="rest">${say('새 모델은 추론 강도 설정을 지원하지 않아 비웁니다.', 'The new model does not support reasoning effort, so it is left out.')}</p>
           `}
           ${isCleared && thinks.thinkingSwitch && places.some(({ step }) => step.effort === NO_EFFORT) && html`
-            <p className="mdl-hint" data-tone="rest">${say('생각하기를 꺼 둔 칸도 비웁니다. 바꾼 뒤에 다시 끄세요.', 'Steps with thinking off lose that too. Turn it off again afterwards.')}</p>
+            <p className="mdl-hint" data-tone="rest">${say('사고 모드를 꺼 둔 단계도 비웁니다. 바꾼 뒤에 다시 끄세요.', 'Steps with thinking off lose that too. Turn it off again afterwards.')}</p>
           `}
           ${thinks && !thinks.thinkingSwitch && places.some(({ step }) => typeof step.thinking === 'boolean') && html`
-            <p className="mdl-hint" data-tone="rest">${say('새 모델은 생각하기를 켜고 끌 수 없어 그 설정을 비웁니다.', 'Thinking cannot be switched for the new model, so that setting is left out.')}</p>
+            <p className="mdl-hint" data-tone="rest">${say('새 모델은 사고 모드를 켜고 끌 수 없어 그 설정을 비웁니다.', 'Thinking cannot be switched for the new model, so that setting is left out.')}</p>
           `}
           ${used && draft && !takesNone && html`
             <div className="mdl-labelled">
@@ -216,21 +216,21 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
             </div>
           `}
           ${merged > 0 && html`<p className="mdl-hint">${merged === 1
-            ? say('똑같아지는 칸 하나가 합쳐집니다.', 'One step comes to be the same as another, so the two are made one.')
-            : say(`똑같아지는 칸 ${merged}개가 합쳐집니다.`, `${merged} steps come to be the same as others, so they are made one.`)}</p>`}
+            ? say('똑같아지는 단계 하나가 합쳐집니다.', 'One step comes to be the same as another, so the two are made one.')
+            : say(`똑같아지는 단계 ${merged}개가 합쳐집니다.`, `${merged} steps come to be the same as others, so they are made one.`)}</p>`}
           ${accounts.length > 0 && draft && !isSameService && html`<p className="mdl-hint" data-tone="rest">${accountsLeftWords(accounts)}</p>`}
           ${values.length > 0 && draft && !isSameService && html`<p className="mdl-hint" data-tone="rest">${leftBehindWords(values)}</p>`}
           ${values.length > 0 && isSameService && html`
             <div className="mdl-labelled">
-              <span className="mdl-label">${say('함께 보내는 값', 'Sent along')}</span>
+              <span className="mdl-label">${say('요청 옵션', 'Request options')}</span>
               <${SegmentedControl}
-                className="mdl-choices" ariaLabel=${say('함께 보내는 값', 'Sent along')} value=${dropsValues ? 'drop' : KEEP}
+                className="mdl-choices" ariaLabel=${say('요청 옵션', 'Request options')} value=${dropsValues ? 'drop' : KEEP}
                 onChange=${saving.field((next: string) => setDropsValues(next !== KEEP))}
-                options=${[{ value: KEEP, label: say('지금 그대로', 'As it is') }, { value: 'drop', label: say('빼기', 'Drop them') }]}
+                options=${[{ value: KEEP, label: say('지금 그대로', 'As it is') }, { value: 'drop', label: say('제거', 'Drop them') }]}
               />
             </div>
           `}
-          ${isSame && html`<p className="ap-field-error" role="alert">${say('같은 모델입니다. 다른 모델을 고르세요.', 'That is the same model. Choose another one.')}</p>`}
+          ${isSame && html`<p className="ap-field-error" role="alert">${say('같은 모델입니다. 다른 모델을 선택하세요.', 'That is the same model. Choose another one.')}</p>`}
         <//>
         ${draft && html`<${FoundOnPlaces} places=${places} draft=${draft} />`}
         ${draft && html`<${AlsoChanged} edit=${edit} model=${draft} here=${null} />`}

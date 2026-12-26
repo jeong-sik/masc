@@ -350,7 +350,7 @@ function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: Promp
 
 /** A step on one line: the model and how hard it thinks, then who answers and what goes along with a call. */
 function stepWords(step: PresetStep): string {
-  const thinking = step.thinking === undefined ? null : step.thinking ? '생각 켬' : '생각 끔'
+  const thinking = step.thinking === undefined ? null : step.thinking ? '사고 켬' : '사고 끔'
   return [
     [step.model, step.effort, thinking].filter(Boolean).join(' '),
     step.service,

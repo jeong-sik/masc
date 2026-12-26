@@ -39,16 +39,16 @@ export function effortWords(effort: string | null): BilingualCopy {
 export const NO_EFFORT = 'none'
 
 export const EFFORT_NOT_TAKEN: BilingualCopy = {
-  ko: '이 모델이 지원하지 않는 추론 강도입니다. 다른 값을 고르세요.',
+  ko: '이 모델이 지원하지 않는 추론 강도입니다. 다른 값을 선택하세요.',
   en: 'This model does not support this reasoning effort. Choose another one.',
 }
 export const CANNOT_JUDGE: BilingualCopy = { ko: '이 모델은 이 일을 할 수 없습니다.', en: 'This model cannot do this job.' }
 
-export const THINKING_ON: BilingualCopy = { ko: '생각 켬', en: 'thinking on' }
+export const THINKING_ON: BilingualCopy = { ko: '사고 켬', en: 'thinking on' }
 
 /** What is said after a model's name: how hard it thinks, when the step sets that. */
 export function modelManner({ effort, thinking }: { readonly effort?: string | null; readonly thinking?: boolean | null }): BilingualCopy | null {
-  if (effort === NO_EFFORT || thinking === false) return { ko: '생각 끔', en: 'thinking off' }
+  if (effort === NO_EFFORT || thinking === false) return { ko: '사고 끔', en: 'thinking off' }
   return typeof effort === 'string' ? same(effort) : null
 }
 
@@ -59,7 +59,7 @@ export function modelWords(step: { readonly model: string; readonly effort?: str
 
 /** Said of what a step had set, when the model chosen for it does not take that. */
 export const mannerLostWords = ({ ko, en }: BilingualCopy): string =>
-  say(`이 모델은 지금 칸의 추론 설정(${ko})을 받지 않습니다. 그 설정은 빠집니다.`, `This model does not take the reasoning setting of this step (${en}). It is left out.`)
+  say(`이 모델은 지금 단계의 추론 설정(${ko})을 받지 않습니다. 그 설정은 빠집니다.`, `This model does not take the reasoning setting of this step (${en}). It is left out.`)
 
 /** What a step sends along with each call belongs to its service, so it is left behind when the step goes to another one. */
 export function leftBehindWords(values: ModelStep['request']): string {
@@ -70,7 +70,7 @@ export function leftBehindWords(values: ModelStep['request']): string {
 /** Said of the accounts some steps name, which are of the service they go away from. */
 export function accountsLeftWords(labels: readonly string[]): string {
   const list = [...new Set(labels)].join(', ')
-  return say(`칸에 따로 적은 계정(${list})은 새 제공자로 가져가지 않습니다.`, `The accounts that steps name (${list}) do not go to another service.`)
+  return say(`단계에 따로 적은 계정(${list})은 새 제공자로 가져가지 않습니다.`, `The accounts that steps name (${list}) do not go to another service.`)
 }
 
 /** What an account costs, by who sends the bill. */
@@ -81,7 +81,7 @@ export function billingWords(billing: ModelAccount['billing']): BilingualCopy {
     case 'API_KEY':
       return { ko: 'API 요금', en: 'Pay per use' }
     case 'LOCAL':
-      return { ko: '내 컴퓨터', en: 'Your machine' }
+      return { ko: '로컬', en: 'Local' }
     default: {
       const unnamed: '%future added value' = billing
       void unnamed

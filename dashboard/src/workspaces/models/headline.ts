@@ -38,16 +38,22 @@ interface WaitingAccount {
   readonly wait: Wait
 }
 
-/** What it waits for. A program that goes by a key can have none, or have one, or a token, that was refused. */
-type Wait = Exclude<Renewal, 'elsewhere'> | 'keyless' | 'refused'
+/** What it waits for: a key where it has none, or `another` where the one it has was refused. A program that goes by a key is given that outside MASC. */
+type Wait = Exclude<Renewal, 'elsewhere'> | 'another' | 'keyless' | 'refused'
 
-const WAITS: readonly Wait[] = ['login', 'key', 'keyless', 'refused']
+const WAITS: readonly Wait[] = ['login', 'key', 'another', 'keyless', 'refused']
 
 function waitOf(kind: ModelService['kind'], account: ModelAccount): Wait | null {
   if (askedOf(kind, account) === null) return null
-  const renewal = renewalOf(kind, account.billing)
-  if (renewal !== 'elsewhere') return renewal
-  return account.standing?.cause === 'KEY_MISSING' ? 'keyless' : 'refused'
+  const hasNone = account.standing?.cause === 'KEY_MISSING'
+  switch (renewalOf(kind, account.billing)) {
+    case 'login':
+      return 'login'
+    case 'key':
+      return hasNone ? 'key' : 'another'
+    case 'elsewhere':
+      return hasNone ? 'keyless' : 'refused'
+  }
 }
 
 /** The accounts that do not answer before a person has done something for them. */
@@ -67,7 +73,9 @@ function waitingWords(settings: ModelSettings, wait: Wait, those: readonly Waiti
     case 'login':
       return say(`${ko}에 로그인이 필요합니다.`, `You need to sign in to ${en}.`)
     case 'key':
-      return say(`${ko}에 맞는 키를 넣으세요.`, `Give ${en} a key that works.`)
+      return say(`${ko}에 API 키를 넣으세요.`, `Add an API key for ${en}.`)
+    case 'another':
+      return say(`${ko}의 키를 교체하세요.`, `Replace the key of ${en}.`)
     case 'keyless':
       return say(`${ko}에는 맞는 키가 없습니다.`, `There is no key that works for ${en}.`)
     case 'refused':

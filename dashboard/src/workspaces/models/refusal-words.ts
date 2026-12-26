@@ -56,8 +56,8 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
       const fusion = fusionWords(refusal.fusionSeats)
       const uses: readonly BilingualCopy[] = [
         ...(refusal.keepers.length > 0 ? [{ ko: `Keeper ${refusal.keepers.length}명`, en: `by ${counted(refusal.keepers.length, 'Keeper')}` }] : []),
-        ...(refusal.isDefault ? [{ ko: '따로 정하지 않은 Keeper', en: 'as the default' }] : []),
-        ...(refusal.isSpare ? [{ ko: '예비', en: 'as the spare' }] : []),
+        ...(refusal.isDefault ? [{ ko: '기본 순서', en: 'as the default' }] : []),
+        ...(refusal.isSpare ? [{ ko: '예비 순서', en: 'as the spare' }] : []),
         ...(refusal.fusionSeats.length > 0 ? [{ ko: fusion.ko, en: `by ${fusion.en}` }] : []),
       ]
       return {
@@ -105,12 +105,12 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
     // Of images the server refuses a model that nobody has said it of, too.
     case 'reads_no_images':
       return {
-        ko: '이 모델은 이미지를 읽는다고 확인되지 않았습니다. 다른 모델을 고르세요.',
+        ko: '이 모델은 이미지를 읽는다고 확인되지 않았습니다. 다른 모델을 선택하세요.',
         en: 'This model is not known to read images. Choose another model.',
       }
     case 'makes_no_images':
       return {
-        ko: '이 모델은 이미지를 만든다고 확인되지 않았습니다. 다른 모델을 고르세요.',
+        ko: '이 모델은 이미지를 만든다고 확인되지 않았습니다. 다른 모델을 선택하세요.',
         en: 'This model is not known to make images. Choose another model.',
       }
     case 'limit_missing':

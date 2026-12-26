@@ -67,7 +67,7 @@ function EffortField({ draft, thinks, isApi, onChange }: FieldProps & { readonly
 type ThinkingChoice = 'service' | 'on' | 'off'
 
 function ThinkingField({ draft, thinks, onChange }: FieldProps & { readonly thinks: Thinks }) {
-  const label = say('생각하기', 'Thinking')
+  const label = say('사고 모드', 'Thinking')
   const thinking = isOff(draft, thinks) ? false : draft.thinking
   const value: ThinkingChoice = thinking === null ? 'service' : thinking ? 'on' : 'off'
   return html`
@@ -209,7 +209,7 @@ function FoundOn({ draft }: { readonly draft: StepDraft }) {
       // It names them already, so they are off.
       return html`<p className="mdl-reach">${draft.foundOn?.every((name) => draft.accounts?.includes(name))
         ? say(`이 모델을 찾은 ${words.ko} 계정이 꺼져 있습니다. 그 계정을 켜세요.`, `${words.en}, where this model was found, is off. Turn it on.`)
-        : say(`이 칸은 ${words.ko} 계정을 부르지 않습니다. 계정에서 고르세요.`, `This step does not call ${words.en}. Pick it under accounts.`)}</p>`
+        : say(`이 단계는 ${words.ko} 계정을 부르지 않습니다. 계정에서 선택하세요.`, `This step does not call ${words.en}. Pick it under accounts.`)}</p>`
     case 'calls_others':
       return html`<p className="mdl-hint">${passedWords(words)}</p>`
   }
@@ -218,14 +218,14 @@ function FoundOn({ draft }: { readonly draft: StepDraft }) {
 /** Values such as a temperature that go out with each call. They are written elsewhere; here they can be seen and dropped. */
 function RequestField({ draft, onChange }: FieldProps) {
   return html`
-    <${Field} label=${say('함께 보내는 값', 'Sent along')}>
+    <${Field} label=${say('요청 옵션', 'Request options')}>
       <div className="mdl-toggles">
         ${draft.request.map((value) => html`
           <span key=${value.key} className="mdl-value">
             ${value.key} ${value.valueJson}
             <button
               type="button" className="mdl-value-drop"
-              aria-label=${say(`${value.key} 값 빼기`, `Drop ${value.key}`)}
+              aria-label=${say(`${value.key} 값 제거`, `Drop ${value.key}`)}
               onClick=${() => onChange({ ...draft, request: draft.request.filter((entry) => entry.key !== value.key) })}
             ><${ShellIcon} name="x" size=${11} /></button>
           </span>

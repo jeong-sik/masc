@@ -93,7 +93,7 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
       case 'answers':
         return `${through} · ${say('지금 부릅니다', 'Called now')}`
       case 'retried':
-        return say('지난번에 답하지 못했지만 다시 불러 봅니다', 'No answer last time, tried again')
+        return say('지난번에 답하지 못했지만 다시 시도합니다', 'No answer last time, tried again')
       case 'unknown':
         return resolveCopy(UNKNOWN)
       case null:

@@ -55,8 +55,8 @@ function askItem({ account }: AccountRowProps, { stored }: ModelsView, asking: A
   if (!account.enabled) return []
   const step = stepToAsk(stored, account.name, null)
   return [{
-    id: 'ask', label: say('불러 보기', 'Try it'),
-    description: step ? costWords(1, [account.billing]) : say('불러 볼 모델이 아직 없습니다', 'There is no model to ask yet'),
+    id: 'ask', label: say('연결 테스트', 'Test'),
+    description: step ? costWords(1, [account.billing]) : say('테스트할 모델이 아직 없습니다', 'There is no model to ask yet'),
     disabled: step === null || isAsking(asking), onSelect: () => { if (step) asking.ask([step]) },
   }]
 }
@@ -85,11 +85,11 @@ function menuItems(props: AccountRowProps, view: ModelsView, asking: Asking, onO
       id: 'aside',
       separatorBefore: !canMove && answering.length > 0,
       ...(place === null
-        ? { label: say(`${service.label} 순서에 넣기`, `Put in the ${service.label} order`) }
-        : { label: say('평소에는 빼 두기', 'Keep it aside'), description: say('이 계정을 직접 고른 칸에서만 부릅니다', 'Only steps that name it call it') }),
+        ? { label: say(`${service.label} 계정 순서에 포함`, `Include in ${service.label} account order`) }
+        : { label: say(`${service.label} 계정 순서에서 제외`, `Exclude from ${service.label} account order`), description: say('이 계정을 직접 고른 단계에서만 부릅니다', 'Only steps that name it call it') }),
       ...saves(setAside(service, account, place !== null)),
     }]),
-    { id: 'name', label: say('이름 바꾸기', 'Rename'), separatorBefore: true, onSelect: () => onOpen('name') },
+    { id: 'name', label: say('이름 변경', 'Rename'), separatorBefore: true, onSelect: () => onOpen('name') },
     { id: 'count', label: say('동시 호출 제한', 'Concurrency limit'), shortcut: String(account.maxConcurrent ?? ''), onSelect: () => onOpen('count') },
     {
       id: 'enabled',
@@ -100,7 +100,7 @@ function menuItems(props: AccountRowProps, view: ModelsView, asking: Asking, onO
       ...saves(setAccount(account, { kind: 'enabled', enabled: !account.enabled })),
     },
     {
-      id: 'disconnect', label: say('연결 끊기', 'Disconnect'), description: say('설정에서 뺍니다', 'Takes it out of the settings'), danger: true,
+      id: 'disconnect', label: say('연결 끊기', 'Disconnect'), description: say('설정에서 제거합니다', 'Takes it out of the settings'), danger: true,
       onSelect: () => onOpen('removal'),
     },
   ]

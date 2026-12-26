@@ -96,8 +96,8 @@ export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
           : html`
             <div className="mdl-card-title">
               <h3>${order.name}</h3>
-              ${shown.defaultOrder === order.name && html`<span className="mdl-mark">${say('따로 정하지 않은 Keeper', 'Default')}</span>`}
-              ${shown.spareOrder === order.name && html`<span className="mdl-mark">${say('다른 순서가 막혔을 때', 'When another order fails')}</span>`}
+              ${shown.defaultOrder === order.name && html`<span className="mdl-mark">${say('기본 순서', 'Default')}</span>`}
+              ${shown.spareOrder === order.name && html`<span className="mdl-mark">${say('예비 순서', 'Spare')}</span>`}
             </div>
             <${OrderWindow} order=${order} />
           `}

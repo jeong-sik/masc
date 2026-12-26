@@ -23,7 +23,7 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
     case 'MODEL':
       return {
         says: say('지금은 돌지 않습니다. 모델을 정하면 돕니다.', 'It does not run now. It will once it has a model.'),
-        act: { fills: 'steps', words: { ko: '모델 고르기', en: 'Choose a model' } },
+        act: { fills: 'steps', words: { ko: '모델 선택', en: 'Choose a model' } },
       }
     case 'ABLE_ACCOUNT':
       return {

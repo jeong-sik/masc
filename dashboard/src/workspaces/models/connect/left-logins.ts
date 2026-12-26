@@ -71,9 +71,9 @@ function LeftRow({ left, found, onLook }: { readonly left: LeftLogin; readonly f
         </div>
         ${removal !== 'asks' && html`
           <${Press}
-            look="quiet" label=${say(`로그인 지우기: ${found.label}, ${says}`, `Remove the login: ${found.label}, ${says}`)}
+            look="quiet" label=${say(`로그인 삭제: ${found.label}, ${says}`, `Remove the login: ${found.label}, ${says}`)}
             takesFocus=${removal === 'kept'} onPress=${() => setRemoval('asks')}
-          >${say('로그인 지우기', 'Remove the login')}<//>
+          >${say('로그인 삭제', 'Remove the login')}<//>
         `}
       </div>
       ${removal === 'asks' && html`<${LoginRemoval}
@@ -124,7 +124,7 @@ export function LeftLogins({ session, connections, query }: { readonly session: 
       </button>
       ${isOpen && html`
         <p className="mdl-hint">${say(
-          '끝내지 못했거나, 로그아웃했거나, 그 프로그램이 이 컴퓨터에 없거나, 위에 이미 있는 로그인입니다. 여기서는 지우기만 합니다.',
+          '끝내지 못했거나, 로그아웃했거나, 그 프로그램이 이 컴퓨터에 없거나, 위에 이미 있는 로그인입니다. 여기서는 삭제만 합니다.',
           'A login that was not finished, was signed out of, whose program is not on this computer, or that is there above already. Here they can only be removed.',
         )}</p>
         <ul className="mdl-ways">

@@ -41,7 +41,7 @@ let at_the_end view (service : service) (account : account) =
   in
   let aside =
     if is_aside service account then
-      [ Say.make ~ko:"기본 호출 대상에서 제외됩니다" ~en:"Excluded from default calls" ]
+      [ Say.make ~ko:"계정 순서에서 제외됨" ~en:"Out of the account order" ]
     else []
   in
   let refused = Option.to_list (Models_standing.refused ~clock:view.clock account) in
@@ -163,7 +163,7 @@ let service_lines view ~labels ~logins ~bars (service : service) =
     else
       match service.start with
       | First -> [ T.text Faint (say view ~ko:"1번 계정부터" ~en:"From account 1") ]
-      | By_keeper -> [ T.text Faint (say view ~ko:"Keeper마다 나눠서" ~en:"Spread over Keepers") ]
+      | By_keeper -> [ T.text Faint (say view ~ko:"Keeper별 분산 배정" ~en:"Distribute across Keepers") ]
   in
   let name = [ T.gap margin; T.text Bright service.label; T.gap 2; T.text Faint (billing view service) ] in
   let row = Models_rows.Service service.name in

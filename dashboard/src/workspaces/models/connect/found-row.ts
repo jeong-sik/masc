@@ -74,7 +74,7 @@ export function FoundRow({ session, found, service }: {
     return html`<li ref=${item} className="mdl-way" data-row=${row} data-testid="connect-found">
       <div className="mdl-way-line"><div className="mdl-way-what">
         <span className="mdl-way-name">${found.label}</span>
-        <span className="mdl-hint" role="status">${say('이 컴퓨터에 남은 로그인을 지웠습니다.', 'Removed the login from this computer.')}</span>
+        <span className="mdl-hint" role="status">${say('이 컴퓨터에 남은 로그인을 삭제했습니다.', 'Removed the login from this computer.')}</span>
       </div></div>
     </li>`
   }
@@ -100,9 +100,9 @@ export function FoundRow({ session, found, service }: {
         </div>
         ${found.way.kind === 'kept_login' && !isRemoving && html`
           <${Press}
-            look="quiet" label=${say(`로그인 지우기: ${found.label}, ${says}`, `Remove the login: ${found.label}, ${says}`)}
+            look="quiet" label=${say(`로그인 삭제: ${found.label}, ${says}`, `Remove the login: ${found.label}, ${says}`)}
             takesFocus=${removal === 'kept'} isWaiting=${isWaiting} onPress=${() => setRemoval('asks')}
-          >${say('로그인 지우기', 'Remove the login')}<//>
+          >${say('로그인 삭제', 'Remove the login')}<//>
         `}
         <${Press}
           look="primary" label=${say(`연결: ${found.label}, ${says}`, `Connect: ${found.label}, ${says}`)} saves=${true}

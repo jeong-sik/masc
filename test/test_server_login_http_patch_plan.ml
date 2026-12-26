@@ -66,8 +66,8 @@ let call tools key input =
   | None -> Alcotest.failf "missing tool %s" key
   | Some tool -> tool.call ~call_id:"test" input
 
-let addition keeper =
-  `Assoc ["from", `String "domain:tasks.out.task_submitted";
+let addition ?(source="domain:tasks.out.task_submitted") keeper =
+  `Assoc ["from", `String source;
           "to", `String ("keeper:" ^ keeper ^ ".in.inbox");
           "when", `String "any"; "wake", `String "now"; "exclude_actor", `Bool false; "gate", `Null]
 
@@ -165,6 +165,38 @@ secret_name = "signing"
       Ok "No changes") in
     if answer.status <> R.Ok_200 then Alcotest.fail answer.body)
 
+let schedule_targets () =
+  let module F = Patchbay_first_class in
+  let module Jacks = Masc.Patchbay_offered_in_jacks in
+  let module Offered = Masc.Patchbay_offered_jacks in
+  let module Plan = Server_patch_plan in
+  let schedule = F.Mod_schedule "digest" in
+  let goal = F.Mod_goal (F.Specific_goal "launch") in
+  let at address =
+    let target = F.equal_module_addr address in
+    if target (F.Mod_keeper "alice") || target (F.Mod_keeper "bob") then
+      let inbox = {F.target = address; port = F.In_keeper_inbox} in
+      Some {Jacks.in_jacks = [{Jacks.in_jack = inbox; authority = F.port_authority inbox.port}];
+            out_jacks = []; in_jack_forms = []}
+    else if target schedule || target goal then
+      Some {Jacks.in_jacks = []; in_jack_forms = [];
+            out_jacks = Offered.offered_out_jacks_of_owner ~rings:(Fun.const true) address}
+    else None
+  in
+  let read () = Ok {Plan.index = `Assoc []; at; schedules = ["digest", Some "alice"]; finished_goals = [goal]} in
+  let turn ~prompt:_ ~tools =
+    let tick = addition ~source:"schedule:digest.out.tick" in
+    expect "a listed Keeper who cannot receive this schedule" false (propose tools [tick "bob"]);
+    expect "a completed goal is silent" false
+      (propose tools [addition ~source:"goal:launch.out.executing" "alice"]);
+    expect "the actual scheduled Keeper" true (propose tools [tick "alice"]);
+    Ok "done"
+  in
+  let initial = get_ok (P.parse_toml ~id:patch_id draft) in
+  match get_ok (Plan.ask ~read ~check:Result.ok ~turn ~plan:instruction initial) with
+  | Plan.Proposed _ -> ()
+  | Replied _ -> Alcotest.fail "expected the repaired proposal"
+
 let proposal () =
   with_editor (fun ~plan ~keeper ~file ~save:_ ~revoke:_ ->
     let turn ~prompt ~tools =
@@ -180,11 +212,13 @@ let proposal () =
       expect "no activation operation" false (propose tools ~extra:["enabled", `Bool true] [addition keeper]);
       expect "no duplicate" false (propose tools [addition keeper; addition keeper]);
       expect "accepted after correction" true (propose tools [addition keeper]);
-      Ok "done"
+      Ok "반려할 때는 누구에게 전할까요?"
     in
     let answer : R.answer = plan turn in
     if answer.status <> R.Ok_200 then Alcotest.fail answer.body;
     let json = Yojson.Safe.from_string answer.body in
+    Alcotest.(check string) "question accompanying a partial solution"
+      "반려할 때는 누구에게 전할까요?" (U.to_string (U.member "note" json));
     let patch = get_ok (P.parse_toml ~id:patch_id (U.to_string (U.member "toml" json))) in
     Alcotest.(check bool) "a new patch stays off" false patch.enabled;
     Alcotest.(check string) "preserve description" "not model input" patch.description;
@@ -232,6 +266,7 @@ let revoked () =
 let suites =
   [ "Patch plan", [
       Alcotest.test_case "only this person's Keeper installations" `Quick private_addons;
+      Alcotest.test_case "schedule target and finished Goal" `Quick schedule_targets;
       Alcotest.test_case "revoked between proposal and return" `Quick revoked;
       Alcotest.test_case "direct own-account scope and CSRF" `Quick permissions;
       Alcotest.test_case "real catalogue, scripted turn, checked draft only" `Quick proposal;

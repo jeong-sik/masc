@@ -7,10 +7,15 @@ type proposal = {
   explanation : string;
 }
 
-type answer = Proposed of proposal | Replied of string
+type answer =
+  | Proposed of { proposal : proposal; note : string option }
+      (** A final explanation or question can qualify a partial proposal. *)
+  | Replied of string
 
 type catalog = {
   index : Yojson.Safe.t;
+  schedules : (string * string option) list;
+  finished_goals : Patchbay_first_class.module_addr list;
   at : Patchbay_first_class.module_addr -> Patchbay_offered_in_jacks.jacks option;
 }
 

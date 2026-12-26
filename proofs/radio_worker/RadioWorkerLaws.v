@@ -123,3 +123,27 @@ Proof. reflexivity. Qed.
 Theorem failed_reads_never_show_a_stale_schedule :
   forall (A : Type) (active : option A), for_status Records_problem active = None.
 Proof. reflexivity. Qed.
+
+(** A confirmed absence disables an optional service. Failure to read its
+    settings can be reported in status but must not admit a new station. *)
+Inductive service_report :=
+| Report_available (present : bool)
+| Warn_unavailable
+| Refuse_reload.
+
+Definition service_setting (reload : bool) (setting : option bool) : service_report :=
+  match setting with
+  | Some present => Report_available present
+  | None => if reload then Refuse_reload else Warn_unavailable
+  end.
+
+Theorem availability_requires_a_checked_setting : forall reload setting present,
+  service_setting reload setting = Report_available present <-> setting = Some present.
+Proof.
+  intros reload [seen|] present; destruct reload; cbn; split; congruence.
+Qed.
+
+Theorem unreadable_settings_do_not_hide_the_station :
+  service_setting false None = Warn_unavailable /\
+  service_setting true None = Refuse_reload.
+Proof. split; reflexivity. Qed.

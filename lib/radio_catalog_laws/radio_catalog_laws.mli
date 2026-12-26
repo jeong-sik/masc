@@ -158,3 +158,9 @@ val shortlisted :
 val reserve_source : source -> bool
 
 val may_announce : source -> bool -> bool -> bool -> bool
+
+val seed_reference :
+  'a1 option -> 'a1 option -> 'a1 option -> 'a1 option -> 'a1 option -> 'a1
+  option -> 'a1 option
+
+val seed_source : source option -> source -> bool

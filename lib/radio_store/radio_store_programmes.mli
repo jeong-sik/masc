@@ -2,10 +2,10 @@
     The worker authenticates the operator before handing over a request. *)
 
 type change
-type request = Status | Change of change
+type request = Status | Reload | Change of change
 
 val request : Yojson.Safe.t -> (request, Radio_store_command.trouble) result
-(** The [status], [open_channel], [set_schedule] and [clear_schedule] actions of
+(** The [status], [reload], [open_channel], [set_schedule] and [clear_schedule] actions of
     [radio_configure]. Only clearing may name an orphaned timetable. *)
 
 val invoke :

@@ -143,6 +143,14 @@ let respond worker port ?id ~previous_pending args =
      | Status ->
        send No_edit (fun _ ~fits ->
          Configure.status worker.configuration worker.db ~load:(load worker) ~now:worker.now ~fits)
+     | Reload ->
+       send Save (fun change ~fits ->
+         let on_commit attempted =
+           if Laws.refresh change attempted then (
+             worker.settings_changed ();
+             Radio_search.Services.forget_spotify worker.configuration.services) in
+         changing ~on_commit (fun ~mark_effect ->
+           Configure.reload worker.configuration worker.db ~load:(load worker) ~now:worker.now ~fits ~mark_effect))
      | Change programme ->
        send Save (fun change ~fits ->
          let on_commit attempted = if Laws.refresh change attempted then worker.settings_changed () in

@@ -32,15 +32,17 @@ let named source value =
    video of another recording there. *)
 let place entry source =
   let written = text entry in
-  match written "spotify_uri", written "apple_song", written "soundcloud_url" with
-  | Some uri, _, _ -> of_source Laws.Spotify (Track.of_link uri)
-  | None, Some song, _ -> of_source Laws.Apple_music (apple song)
-  | None, None, Some address -> of_source Laws.Soundcloud (Track.of_link address)
-  | None, None, None ->
-    let video = of_source Laws.Youtube (Option.bind (written "video") Track.of_link) in
-    (match List.find_map (fun name -> Option.bind (written name) (named source)) [ "id"; "url" ] with
-     | Some place -> Some place
-     | None -> video)
+  (* [Some None] is a supplied provider field that cannot name a track.
+     An unrecognised generic id may still be accompanied by a good URL. *)
+  let specific service read key =
+    Option.map (fun value -> of_source service (read value)) (written key) in
+  let generic key = Option.map Option.some (Option.bind (written key) (named source)) in
+  Option.join
+    (Laws.seed_reference
+       (specific Spotify Track.of_link "spotify_uri")
+       (specific Apple_music apple "apple_song")
+       (specific Soundcloud Track.of_link "soundcloud_url")
+       (generic "id") (generic "url") (specific Youtube Track.of_link "video"))
 
 let texts = function
   | Some (`List values) ->
@@ -59,7 +61,7 @@ let song : Yojson.Safe.t -> Tracks.song option = function
       | Some (`Int seconds) -> Some seconds
       | Some (`Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _) | None -> None in
     let found = Track.source place.Track.id in
-    if Laws.same_source (Option.value source ~default:found) found then
+    if Laws.seed_source source found then
       Result.to_option
         (Tracks.song place
            { de_artist = artist; de_title = title; de_seconds = seconds; de_channel = text entry "channel";
@@ -70,8 +72,32 @@ let song : Yojson.Safe.t -> Tracks.song option = function
 
 let keeper = "seed"
 
-let add db library ~at = match library with
+type batch = { songs : Tracks.song list; skipped : int }
+
+let count batch = List.length batch.songs
+let skipped batch = batch.skipped
+
+let prepare = function
   | `List entries ->
     let songs = List.filter_map song entries in
-    Result.map List.length (Masc_result_list.map (fun song -> Tracks.add db song ~by:(Some keeper) ~at) songs)
+    Ok { songs; skipped = List.length entries - List.length songs }
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error "a library is a list of songs"
+
+let read file =
+  let open Result.Syntax in
+  let* contents = match file with
+    | None -> Ok None
+    | Some path -> Radio_station.File.read path ~most:(4 * 1024 * 1024) in
+  match contents with
+  | None -> Ok { songs = []; skipped = 0 }
+  | Some bytes -> Result.bind (Json.of_string bytes) prepare
+
+let install db batch ~at =
+  let save song = Result.map ignore (Tracks.add db song ~by:(Some keeper) ~at) in
+  Masc_result_list.iter save batch.songs
+
+let add db library ~at =
+  let open Result.Syntax in
+  let* batch = prepare library in
+  let+ () = install db batch ~at in
+  count batch

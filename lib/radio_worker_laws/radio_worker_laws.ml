@@ -102,3 +102,14 @@ let for_status issue active =
   | File_problem -> active
   | Lineup_problem -> active
   | Records_problem -> None
+
+type service_report =
+| Report_available of bool
+| Warn_unavailable
+| Refuse_reload
+
+(** val service_setting : bool -> bool option -> service_report **)
+
+let service_setting reload = function
+| Some present -> Report_available present
+| None -> if reload then Refuse_reload else Warn_unavailable

@@ -37,6 +37,10 @@ val searched : t -> Radio_station.Track.source list
 (** Where a person's search can look: on Spotify with a login, on Apple Music or
     iTunes, and on YouTube with yt-dlp. *)
 
+val forget_spotify : t -> unit
+(** After a successful reload. Wait for any pending sign-in, then forget
+    both a cached token and a previous refusal. Makes no request. *)
+
 val can_ask : t -> bool
 (** Whether {!for_catalog} has anybody at all. *)
 

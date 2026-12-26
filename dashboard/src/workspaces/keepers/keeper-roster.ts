@@ -54,7 +54,7 @@ import {
   readKeeperChannelBindings,
 } from './keeper-channel-bindings'
 import { GroupDropPlaces, KeeperGroupMenu, NEW_GROUP_KEY, NewGroupForm } from './keeper-group-menu'
-import { useGroupMoves, type GroupDestination, type GroupMoveTransport } from './keeper-group-moves'
+import { useGroupMoves, type GroupDestination, type GroupMoveTransport, type SavedKeeperGroup } from './keeper-group-moves'
 import {
   identityConnectionsFailure,
   identityConnectionsOf,
@@ -62,7 +62,8 @@ import {
   readKeeperIdentityConnections,
 } from './keeper-identity-connections'
 import { closedRosterGroups, groupedLines, keeperLine, rosterGroupKey, type RosterLine } from './keeper-roster-groups'
-import { KeeperGroupDialog, KeeperGroupHeading } from './keeper-roster-heading'
+import { KeeperGroupSettings } from './keeper-group-settings'
+import { KeeperGroupHeading } from './keeper-roster-heading'
 import { KeeperRosterRow } from './keeper-roster-row'
 import { filterAndSortRoster } from './keeper-roster-view'
 import type { KeeperTurnsObservation } from './turn-elapsed'
@@ -87,7 +88,7 @@ export interface KeeperRosterProps {
   readonly onSelectKeeper: (name: string) => void
   readonly onCreatedKeeper: (name: string) => void
   /** Reads the list again after a Keeper went to another group. */
-  readonly onGroupsChanged: () => Promise<unknown>
+  readonly onGroupsChanged: (saved: SavedKeeperGroup) => Promise<unknown>
   /** Test seam. A move goes through the Patchbay's transport by default. */
   readonly moveTransport?: GroupMoveTransport
   readonly collapsed?: boolean
@@ -231,8 +232,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
   /** Resolve only the group the row still represents. Unknown keys are never ungrouping requests. */
   const groupUnder = (event: ReactDragEvent) => {
     const at = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null
-    const target = at?.closest('[data-group-key]') ?? at?.closest('.vlist-row')?.querySelector('[data-group-key]')
-    const key = target?.getAttribute('data-group-key') ?? null
+    const key = at?.closest('[data-group-key]')?.getAttribute('data-group-key') ?? null
     if (held === undefined || key === null || key === rosterGroupKey(held.group)) return null
     if (key === NEW_GROUP_KEY) return { kind: 'new', key } as const
     const group = groups.find((item) => rosterGroupKey(item) === key)
@@ -258,11 +258,15 @@ export function KeeperRoster(props: KeeperRosterProps) {
   // A line that goes to another place in the list loses the focus its menu had. The line takes it, or the heading of a
   // group that is closed.
   const landing = useRef<string | null>(null)
-  const moveFromMenu = (name: string, destination: GroupDestination) => {
+  const moveFromMenu = (name: string, destination: GroupDestination): string | null => {
     const keeper = items.find((item) => item.name === name)
-    if (!keeper || keeper.group === destination.group) return
+    if (!keeper) return '목록에서 사라진 Keeper입니다.'
+    if (!canAdminOperatorKeeper(keeper.ownership, session)) return '이 Keeper의 그룹을 바꿀 권한이 없습니다.'
+    if (bound.has(name)) return '이미 다른 그룹으로 옮기는 중입니다.'
+    if (keeper.group === destination.group) return '이미 이 그룹에 속해 있습니다.'
     landing.current = name
     void moves.move(keeper, destination)
+    return null
   }
   useLayoutEffect(() => {
     const name = landing.current
@@ -422,8 +426,9 @@ export function KeeperRoster(props: KeeperRosterProps) {
             key=${naming}
             keeper=${naming}
             onCreate=${(group: string) => {
-              setNaming(null)
-              moveFromMenu(naming, { kind: 'findOrCreate', group })
+              const refusal = moveFromMenu(naming, { kind: 'findOrCreate', group })
+              if (refusal === null) setNaming(null)
+              return refusal
             }}
             onClose=${() => {
               setNaming(null)
@@ -517,7 +522,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
       ${props.footerSlot}
     </aside>
 
-      ${settingsOf !== null && html`<${KeeperGroupDialog} key=${settingsOf} id=${settingsOf} onClose=${() => setSettingsOf(null)} />`}
+      ${settingsOf !== null && html`<${KeeperGroupSettings} key=${settingsOf} groupId=${settingsOf} onClose=${() => setSettingsOf(null)} />`}
 
       ${!adminLocked && createOpen && html`
         <${Suspense} fallback=${null}>

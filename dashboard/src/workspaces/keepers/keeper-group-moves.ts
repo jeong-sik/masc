@@ -4,14 +4,15 @@ import { useState } from 'react'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { keeperGroupLabel, type KeeperGroupName } from '../../lib/keeper-group'
 import { pushShellToast } from '../../shell/shell-state'
-import { defaultPatchbayTransport, type PatchbayTransport } from '../lanes/patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport, type SetKeeperGroupOutcome } from '../lanes/patchbay-relay'
 import { canAdminOperatorKeeper } from './keeper-access'
 import type { KeeperRosterItem } from './types'
 
 /** The two server calls a move needs: the one that puts a Keeper in a group, and the one that creates a group. */
 export type GroupMoveTransport = Pick<PatchbayTransport, 'setKeeperGroup' | 'saveGroup'>
 
-export type GroupMoveResult = { readonly ok: true } | { readonly ok: false; readonly reason: string }
+export type SavedKeeperGroup = Extract<SetKeeperGroupOutcome, { kind: 'updated' }>
+export type GroupMoveResult = { readonly ok: true; readonly saved: SavedKeeperGroup } | { readonly ok: false; readonly reason: string }
 
 export type GroupDestination =
   | { readonly kind: 'existing'; readonly group: KeeperGroupName }
@@ -41,7 +42,7 @@ export async function moveKeeperToGroup(
     answer = await setKeeperGroup(keeper, group)
   }
   if (!answer.ok) return { ok: false, reason: answer.error.message }
-  return answer.value.kind === 'updated' ? { ok: true } : { ok: false, reason: answer.value.reason }
+  return answer.value.kind === 'updated' ? { ok: true, saved: answer.value } : { ok: false, reason: answer.value.reason }
 }
 
 /** The id that typed words stand for: ids are written small, with a hyphen for a space. */
@@ -58,7 +59,7 @@ export interface GroupMoves {
 const NOBODY: ReadonlyMap<string, KeeperGroupName> = new Map()
 
 /** `onMoved` reads the list again. A Keeper is on the move until that read is in. */
-export function useGroupMoves(onMoved: () => Promise<unknown>, transport?: GroupMoveTransport): GroupMoves {
+export function useGroupMoves(onMoved: (saved: SavedKeeperGroup) => Promise<unknown>, transport?: GroupMoveTransport): GroupMoves {
   const [bound, setBound] = useState(NOBODY)
   return {
     bound,
@@ -71,8 +72,8 @@ export function useGroupMoves(onMoved: () => Promise<unknown>, transport?: Group
         const result = await moveKeeperToGroup(keeper.name, destination, transport)
         if (!isEpochCurrent(epoch)) return
         if (result.ok) {
-          pushShellToast(`${keeper.name}: ${keeperGroupLabel(keeper.group)} → ${keeperGroupLabel(group)}`, 'success')
-          await onMoved()
+          pushShellToast(`${result.saved.keeperName}: ${keeperGroupLabel(keeper.group)} → ${keeperGroupLabel(result.saved.groupId)}`, 'success')
+          await onMoved(result.saved)
         } else {
           pushShellToast(`${keeper.name} 그룹을 바꾸지 못했습니다: ${result.reason}`, 'error')
         }

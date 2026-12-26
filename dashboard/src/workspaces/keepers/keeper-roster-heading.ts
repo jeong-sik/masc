@@ -1,12 +1,8 @@
 /** A group's heading in the list. Pressing it closes the group or opens it. */
 
-import { useId, useRef } from 'react'
-import { createPortal } from 'react-dom'
 import { ChevronDown, Settings } from 'lucide-react'
-import { DialogOverlay } from '../../components/common/dialog'
 import { html } from '../../lib/html'
 import { keeperGroupLabel } from '../../lib/keeper-group'
-import { KeeperGroupSettings } from './keeper-group-settings'
 import { toggleRosterGroup, type RosterGroup } from './keeper-roster-groups'
 
 export function KeeperGroupHeading({ group, onSettings, ...line }: {
@@ -41,23 +37,9 @@ export function KeeperGroupHeading({ group, onSettings, ...line }: {
       `}
     </button>
     ${id !== null && onSettings && html`
-      <button type="button" className="kp-roster-more" aria-label=${`${name} 그룹 설정`} title="그룹 설정" onClick=${() => onSettings(id)}>
+      <button type="button" className="kp-roster-more" data-group-key=${group.key} aria-label=${`${name} 그룹 설정`} title="그룹 설정" onClick=${() => onSettings(id)}>
         <${Settings} size=${14} aria-hidden="true" />
       </button>
     `}
   `
-}
-
-export function KeeperGroupDialog({ id, onClose }: { readonly id: string; readonly onClose: () => void }) {
-  const title = useId()
-  const close = useRef<HTMLButtonElement>(null)
-  return createPortal(html`
-    <${DialogOverlay} labelledBy=${title} initialFocusRef=${close} onClose=${onClose} overlayClass="kp-modal-backdrop" panelClass="kp-modal">
-      <div className="kp-card-head">
-        <h2 id=${title}>${id} 그룹 설정</h2>
-        <button type="button" ref=${close} className="btn-ghost" aria-label="닫기" onClick=${onClose}>✕</button>
-      </div>
-      <${KeeperGroupSettings} groupId=${id} />
-    <//>
-  `, document.body)
 }

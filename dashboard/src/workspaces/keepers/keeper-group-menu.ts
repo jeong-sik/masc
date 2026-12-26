@@ -40,6 +40,7 @@ export function KeeperGroupMenu({ keeper, groups, drag, onPick, onNewGroup }: {
   return html`
     <span
       className="kp-roster-grip"
+      data-group-key=${rosterGroupKey(keeper.group)}
       ...${drag}
       draggable=${drag.draggable && !isOpen}
       onDragStart=${(event: DragEvent<HTMLElement>) => {
@@ -80,16 +81,17 @@ export function GroupDropPlaces({ over, takesNone }: { readonly over: string | n
 
 export function NewGroupForm({ keeper, onCreate, onClose }: {
   readonly keeper: string
-  readonly onCreate: (group: string) => void
+  readonly onCreate: (group: string) => string | null
   readonly onClose: () => void
 }) {
   const [typed, setTyped] = useState('')
-  const [refused, setRefused] = useState(false)
+  const [refusal, setRefusal] = useState<string | null>(null)
   const submit = (event: FormEvent) => {
     event.preventDefault()
     const group = groupIdFrom(typed)
-    if (validatePatchSlug(group)) onCreate(group)
-    else setRefused(true)
+    setRefusal(validatePatchSlug(group)
+      ? onCreate(group)
+      : '영문과 숫자로 쓰고, 하이픈은 글자 사이에 하나씩만 넣습니다.')
   }
   return html`
     <form
@@ -109,15 +111,15 @@ export function NewGroupForm({ keeper, onCreate, onClose }: {
           className="kp-input"
           autoFocus=${true}
           maxLength=${PATCH_SLUG_MAX_LEN}
-          aria-invalid=${refused ? 'true' : undefined}
+          aria-invalid=${refusal !== null ? 'true' : undefined}
           value=${typed}
           onInput=${(event: SyntheticEvent<HTMLInputElement>) => {
             setTyped(event.currentTarget.value)
-            setRefused(false)
+            setRefusal(null)
           }}
         />
       </label>
-      ${refused && html`<p className="kp-roster-refusal" role="alert">영문과 숫자로 쓰고, 하이픈은 글자 사이에 하나씩만 넣습니다.</p>`}
+      ${refusal !== null && html`<p className="kp-roster-refusal" role="alert">${refusal}</p>`}
       <div className="kp-roster-new-actions">
         <button type="submit" className="btn-primary btn-compact" disabled=${typed.trim() === ''}>만들기</button>
         <button type="button" className="btn-ghost btn-compact" onClick=${onClose}>취소</button>

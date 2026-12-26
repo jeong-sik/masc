@@ -1,5 +1,8 @@
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { DialogOverlay } from '../../components/common/dialog'
+import { DiscardKeeperEdits } from './keeper-schema-refresh'
 import { authSession, canAccessAdmin } from '../../core/auth'
 import {
   fetchConfigSchemaApi,
@@ -94,6 +97,7 @@ export interface KeeperGroupSettingsProps {
   /** Test seam. Reads and writes go through the config API by default. */
   readonly transport?: GroupSettingsTransport
   readonly onSaved?: () => void
+  readonly onClose: () => void
 }
 
 /** A group's name, description, instructions, goals and required services, read from and written
@@ -101,7 +105,10 @@ export interface KeeperGroupSettingsProps {
  * the one judge of what a group file may hold: a text it refuses comes back
  * here as the reason, and the file stays as it was. */
 export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
-  const { groupId, transport = defaultGroupSettingsTransport, onSaved } = props
+  const { groupId, transport = defaultGroupSettingsTransport, onSaved, onClose } = props
+  const title = useId()
+  const close = useRef<HTMLButtonElement>(null)
+  const [confirm, setConfirm] = useState<'close' | 'reload' | null>(null)
   const canEdit = canAccessAdmin(authSession.value)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [busy, setBusy] = useState(false)
@@ -121,6 +128,7 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
   }, [])
 
   const reload = useCallback((signal?: AbortSignal) => {
+    setLoad({ kind: 'loading' })
     const revision = ++readRevisionRef.current
     void transport.loadSchema(groupSettingsTarget(groupId), signal).then((res) => {
       if (!mountedRef.current || revision !== readRevisionRef.current) return
@@ -133,15 +141,37 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
   }, [groupId, transport])
 
   useEffect(() => {
-    setLoad({ kind: 'loading' })
     setStatus(null)
     const ctrl = new AbortController()
     reload(ctrl.signal)
     return () => ctrl.abort()
   }, [reload])
 
+  const changes = load.kind === 'value' ? groupSettingsChanges(load.schema, load.draft) : []
+  const leave = (action: 'close' | 'reload') => {
+    setConfirm(null)
+    if (action === 'close') onClose()
+    else { setStatus(null); reload() }
+  }
+  const request = (action: 'close' | 'reload') => {
+    if (busy) return
+    if (changes.length > 0) setConfirm(action)
+    else leave(action)
+  }
+  const dismiss = () => request('close')
+  const dialog = (body: ReactNode) => createPortal(html`
+    <${DialogOverlay} labelledBy=${title} initialFocusRef=${close} onClose=${dismiss} overlayClass="kp-modal-backdrop" panelClass="kp-modal">
+      <div className="kp-card-head">
+        <h2 id=${title}>${groupId} 그룹 설정</h2>
+        <button type="button" ref=${close} className="btn-ghost" disabled=${busy} aria-label="닫기" onClick=${dismiss}>✕</button>
+      </div>
+      ${body}
+      ${confirm !== null && html`<${DiscardKeeperEdits} action=${confirm} onCancel=${() => setConfirm(null)} onDiscard=${() => leave(confirm)} />`}
+    <//>
+  `, document.body)
+
   if (load.kind !== 'value') {
-    return html`
+    return dialog(html`
       <div className="kgb-settings" data-testid="kgb-settings-placeholder">
         ${load.kind === 'loading'
           ? html`<span className="kp-roster-sub">그룹 설정을 불러오는 중…</span>`
@@ -149,14 +179,13 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
             <span className="kp-pill" data-tone="bad" role="status" data-testid="kgb-settings-error">
               그룹 설정을 읽지 못했습니다: ${load.message}
             </span>
-            <button type="button" className="btn-ghost btn-compact" onClick=${() => reload()}>다시 읽기</button>
+            <button type="button" className="btn-ghost btn-compact" onClick=${() => request('reload')}>다시 읽기</button>
           `}
       </div>
-    `
+    `)
   }
 
   const { schema, draft } = load
-  const changes = groupSettingsChanges(schema, draft)
   // The server reports a group file it cannot edit as not writable. Today that
   // is a file written without a `[group]` header, which its editor edits by.
   const readOnly = groupSettingsFields(schema).some((field) => !field.writable)
@@ -196,7 +225,7 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
       })
   }
 
-  return html`
+  return dialog(html`
     <form className="kgb-settings" data-testid="kgb-settings" onSubmit=${handleSubmit}>
       ${groupSettingsFields(schema).map((field) => html`
         <label key=${field.full_key} className="kgb-settings-field">
@@ -245,7 +274,7 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
           className="btn-ghost btn-compact"
           disabled=${busy}
           data-testid="kgb-settings-reload"
-          onClick=${() => reload()}
+          onClick=${() => request('reload')}
         >
           다시 읽기
         </button>
@@ -262,5 +291,5 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
         `}
       </div>
     </form>
-  `
+  `)
 }

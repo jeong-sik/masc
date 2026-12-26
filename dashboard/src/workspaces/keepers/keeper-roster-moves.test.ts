@@ -126,16 +126,17 @@ describe('moving a Keeper to another group from the list', () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 
-  it('moves a Keeper when a drag from its grip lands on another row’s grip', async () => {
-    const { row, shown, save } = open()
-    const grip = (name: string) => row(name)!.closest('.vlist-row')!.querySelector('.kp-roster-grip')!
+  it.each(['grip', 'settings'])('accepts a drop from the grip onto the other group’s %s', async (where) => {
+    const { row, view, shown, save } = open()
     const dataTransfer = carry()
+    const grip = (name: string) => row(name)!.closest('.vlist-row')!.querySelector('.kp-roster-grip')!
     fireEvent.dragStart(grip('bo'), { dataTransfer })
-    expect(fireEvent.dragOver(grip('cy'), { dataTransfer })).toBe(false)
+    const target = where === 'grip' ? grip('cy') : view.getByRole('button', { name: 'ops 그룹 설정' })
+    expect(fireEvent.dragOver(target, { dataTransfer })).toBe(false)
     expect(row('cy')!.dataset.drop).toBe('true')
-    fireEvent.drop(grip('cy'), { dataTransfer })
-
-    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('bo', 'ops'))
+    fireEvent.drop(target, { dataTransfer })
+    await waitFor(() => expect(row('bo')!.draggable).toBe(true))
+    expect(save).toHaveBeenCalledExactlyOnceWith('bo', 'ops')
     expect(shown().ops).toEqual(['bo', 'cy'])
   })
 
@@ -166,6 +167,18 @@ describe('moving a Keeper to another group from the list', () => {
     await waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('cy was removed'))
     expect(save).toHaveBeenCalledTimes(1)
     expect(shown().ops).toEqual(['cy'])
+  })
+
+  it('keeps the form open when the name already denotes the current group', () => {
+    const { view, row, save } = open()
+    const dataTransfer = carry()
+    fireEvent.dragStart(row('bo')!, { dataTransfer })
+    fireEvent.drop(view.container.querySelector('[data-group-key="::new"]')!, { dataTransfer })
+    const form = within(view.getByTestId('keeper-new-group'))
+    fireEvent.input(form.getByRole('textbox'), { target: { value: 'Art' } })
+    fireEvent.click(form.getByRole('button', { name: '만들기' }))
+    expect(view.getByRole('alert')).toBeTruthy()
+    expect(save).not.toHaveBeenCalled()
   })
 
   it('asks the name of a new group, and sends only a name that can be one', async () => {

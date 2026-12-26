@@ -19,8 +19,12 @@ describe('moveKeeperToGroup', () => {
   it('puts a Keeper in a group or in none, and creates nothing for that', async () => {
     const setKeeperGroup = vi.fn<SetGroup>(async (keeper, group) => moved(keeper, group))
     const saveGroup = vi.fn()
-    await expect(moveKeeperToGroup('ada', { kind: 'existing', group: 'ops' }, { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: true })
-    await expect(moveKeeperToGroup('ada', { kind: 'existing', group: null }, { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: true })
+    await expect(moveKeeperToGroup('ada', { kind: 'existing', group: 'ops' }, { setKeeperGroup, saveGroup })).resolves.toEqual({
+      ok: true, saved: { kind: 'updated', keeperName: 'ada', groupId: 'ops' },
+    })
+    await expect(moveKeeperToGroup('ada', { kind: 'existing', group: null }, { setKeeperGroup, saveGroup })).resolves.toEqual({
+      ok: true, saved: { kind: 'updated', keeperName: 'ada', groupId: null },
+    })
     expect(setKeeperGroup.mock.calls).toEqual([['ada', 'ops'], ['ada', null]])
     expect(saveGroup).not.toHaveBeenCalled()
   })
@@ -30,7 +34,9 @@ describe('moveKeeperToGroup', () => {
       .mockResolvedValueOnce(missing)
       .mockResolvedValueOnce(moved('ada', 'review'))
     const saveGroup = vi.fn(async () => saved('review'))
-    await expect(moveKeeperToGroup('ada', { kind: 'findOrCreate', group: 'review' }, { setKeeperGroup, saveGroup })).resolves.toEqual({ ok: true })
+    await expect(moveKeeperToGroup('ada', { kind: 'findOrCreate', group: 'review' }, { setKeeperGroup, saveGroup })).resolves.toEqual({
+      ok: true, saved: { kind: 'updated', keeperName: 'ada', groupId: 'review' },
+    })
     // `createOnly`: a group that someone else made in the meantime keeps what they wrote in it.
     expect(saveGroup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'review', createOnly: true }))
     expect(setKeeperGroup).toHaveBeenCalledTimes(2)

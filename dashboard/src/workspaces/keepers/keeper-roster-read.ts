@@ -18,6 +18,7 @@ import type { ApiError } from '../../core/transport'
 import { keeperRosterSources } from '../../core/observer'
 import { type FetchReason, type Observed, observedLoading, resourceCache } from '../../core/resource-cache'
 import type { KeeperRosterItem } from './types'
+import type { SavedKeeperGroup } from './keeper-group-moves'
 import { keeperRosterRelayQuery, mapRelayKeeperRosterPage } from './keeper-roster-relay'
 import {
   keeperTurnsRelayQuery,
@@ -103,6 +104,22 @@ export function readKeeperRosterSources() {
 }
 
 export type KeeperRosterRead = 'settled' | 'scope_changed'
+
+/** Apply only the membership the server acknowledged. A failed re-read can retain
+ * this row. A newer listing, including revocation or a different scope, wins. */
+export function acceptSavedKeeperGroup(epoch: number, before: KeeperListing, saved: SavedKeeperGroup): void {
+  const key = keeperRosterSources.listing
+  const current = resourceCache.peek<KeeperListing>(key)
+  if (!isEpochCurrent(epoch) || current?.kind !== 'value' || !sameKeeperListingScope(before, current.data)) return
+  const prior = before.rows.find(row => row.name === saved.keeperName)
+  const row = current.data.rows.find(item => item.name === saved.keeperName)
+  if (!row || !prior || row.group !== prior.group || keeperOwnershipKey(row.ownership) !== keeperOwnershipKey(prior.ownership)) return
+  const rows = current.data.rows.map(item => item === row ? { ...item, group: saved.groupId } : item)
+  // The page revision belongs to the names and their owners. This one-field
+  // update does not change either or make the rest of the listing fresh.
+  resourceCache.invalidateKey(key)
+  resourceCache.acceptFrame<KeeperListing>(key, epoch, { ...current.data, rows })
+}
 
 function preserveRowOwnership(
   prevRow: KeeperRosterItem | undefined,

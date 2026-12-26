@@ -135,10 +135,26 @@ describe('KeeperGroupSettings', () => {
     ])
   })
 
+  it('preserves unsaved changes on Escape until discard is confirmed', async () => {
+    const server = transportAnswering(() => ok(reviewersSchema()))
+    const onClose = vi.fn()
+    const view = render(html`<${KeeperGroupSettings} groupId="reviewers" transport=${server.transport} onClose=${onClose} />`)
+    const name = await view.findByTestId('kgb-settings-name') as HTMLInputElement
+    fireEvent.input(name, { target: { value: 'Review crew' } })
+    fireEvent.keyDown(name, { key: 'Escape' })
+    fireEvent.click(view.getByRole('button', { name: '계속 편집' }))
+    expect(onClose).not.toHaveBeenCalled()
+    expect(name.value).toBe('Review crew')
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
+    fireEvent.click(view.getByRole('button', { name: '버리고 닫기' }))
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(server.patches).toEqual([])
+  })
+
   it('reads the group file and saves only what changed', async () => {
     const server = transportAnswering(() => ok(reviewersSchema()))
     const onSaved = vi.fn()
-    const view = render(html`<${KeeperGroupSettings} groupId="reviewers" transport=${server.transport} onSaved=${onSaved} />`)
+    const view = render(html`<${KeeperGroupSettings} onClose=${vi.fn()} groupId="reviewers" transport=${server.transport} onSaved=${onSaved} />`)
 
     const name = await view.findByTestId('kgb-settings-name') as HTMLInputElement
     expect(name.value).toBe('Reviewers')
@@ -172,7 +188,7 @@ describe('KeeperGroupSettings', () => {
       'validation', 'group config parse failed: [group].name must not be blank', 422,
     )))
     const onSaved = vi.fn()
-    const view = render(html`<${KeeperGroupSettings} groupId="reviewers" transport=${server.transport} onSaved=${onSaved} />`)
+    const view = render(html`<${KeeperGroupSettings} onClose=${vi.fn()} groupId="reviewers" transport=${server.transport} onSaved=${onSaved} />`)
     const name = await view.findByTestId('kgb-settings-name') as HTMLInputElement
 
     fireEvent.input(name, { target: { value: '  ' } })
@@ -189,7 +205,7 @@ describe('KeeperGroupSettings', () => {
   it('reports a file changed elsewhere, keeps the draft, and rereads on request', async () => {
     const server = transportAnswering(() => ok(reviewersSchema()))
     server.answerPatchWith(err(apiError('conflict_cas', 'configuration changed on disk', 409)))
-    const view = render(html`<${KeeperGroupSettings} groupId="reviewers" transport=${server.transport} />`)
+    const view = render(html`<${KeeperGroupSettings} onClose=${vi.fn()} groupId="reviewers" transport=${server.transport} />`)
     const name = await view.findByTestId('kgb-settings-name') as HTMLInputElement
 
     fireEvent.input(name, { target: { value: 'Review crew' } })
@@ -200,6 +216,8 @@ describe('KeeperGroupSettings', () => {
     expect((view.getByTestId('kgb-settings-name') as HTMLInputElement).value).toBe('Review crew')
 
     fireEvent.click(view.getByTestId('kgb-settings-reload'))
+    expect(server.loadCalls()).toBe(1)
+    fireEvent.click(view.getByRole('button', { name: '버리고 새로고침' }))
     await waitFor(() =>
       expect((view.getByTestId('kgb-settings-name') as HTMLInputElement).value).toBe('Reviewers'))
     expect(server.loadCalls()).toBe(2)
@@ -207,7 +225,7 @@ describe('KeeperGroupSettings', () => {
 
   it('says when the group has no file to read', async () => {
     const server = transportAnswering(() => err(apiError('not_found', 'group config ghost not found', 404)))
-    const view = render(html`<${KeeperGroupSettings} groupId="ghost" transport=${server.transport} />`)
+    const view = render(html`<${KeeperGroupSettings} onClose=${vi.fn()} groupId="ghost" transport=${server.transport} />`)
 
     expect((await view.findByTestId('kgb-settings-error')).textContent)
       .toBe('그룹 설정을 읽지 못했습니다: group config ghost not found')
@@ -229,7 +247,7 @@ describe('KeeperGroupSettings', () => {
       categories: [{ ...schema.categories[0]!, fields: schema.categories[0]!.fields.map((field) => ({ ...field, writable: false })) }],
     }
     const server = transportAnswering(() => ok(notWritable))
-    const view = render(html`<${KeeperGroupSettings} groupId="reviewers" transport=${server.transport} />`)
+    const view = render(html`<${KeeperGroupSettings} onClose=${vi.fn()} groupId="reviewers" transport=${server.transport} />`)
     const name = await view.findByTestId('kgb-settings-name') as HTMLInputElement
 
     expect(name.disabled).toBe(true)
@@ -242,7 +260,7 @@ describe('KeeperGroupSettings', () => {
   it('lets an operator who cannot admin read and not write', async () => {
     authSession.value = makeSignedInSession({ role: 'player' })
     const server = transportAnswering(() => ok(reviewersSchema()))
-    const view = render(html`<${KeeperGroupSettings} groupId="reviewers" transport=${server.transport} />`)
+    const view = render(html`<${KeeperGroupSettings} onClose=${vi.fn()} groupId="reviewers" transport=${server.transport} />`)
 
     const name = await view.findByTestId('kgb-settings-name') as HTMLInputElement
     expect(name.disabled).toBe(true)

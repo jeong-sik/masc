@@ -5,7 +5,7 @@ status: Draft
 created: 2026-11-30
 updated: 2026-11-30
 author: claude
-related: ["host-and-shim-share-one-build-identity", "effect-mode-stays-inside-the-keeper-root"]
+related: ["host-and-shim-share-one-build-identity", "effect-mode-stays-inside-the-keeper-root", "an-ssh-connection-is-opened-once-and-used-again"]
 ---
 
 # 원격 SSH 호출은 준비 확인을 시계로 다시 돌지 않고, 그 요청이 알린다
@@ -712,7 +712,7 @@ type execution_boundary =
 | D2 | probe 를 호출 경로에서 어떻게 할지(A2) | **(가) 답이 없을 때만**: 건강할 때 0연결. 죽은 endpoint 에서 처음 부딪힌 호출들은 약 10~20초, 그 뒤로는 호출마다 10~20초를 기다린 뒤 거절된다(지금은 Keeper 마다 60초에 한 번 약 10초, 나머지는 바로 거절). 한 Keeper 의 요청이 거절로 끝나면 같은 endpoint 의 다른 Keeper 가 다음 호출에 probe 하나를 더 낸다(§4.5). 요청 실패가 probe 와 겹치면 그 probe 를 한 번 더 돈다(겹친 실패 하나에 연결 하나, 많아야 자리 수만큼). **(나) 그냥 뺀다**: 건강할 때 0연결. 죽은 endpoint 에서 batch 마다 약 41~50초, 자리 8개를 쥔다. 답 칸은 지금 그대로다. 낡은 답은 `masc_keeper_up` 이나 login lane 이 다시 물을 때까지 남는다(§4.6). **(다) 지금대로**: 시계마다 probe 1연결 | (가) |
 | D3 | 로그인 확인을 호출 경로에서 뺄지(A2) | **(b) 뺀다**: 깨진 로그인은 도구 실행 중 `gh`·`git` 의 실패로 안다. 다른 일은 계속한다. `masc_keeper_up` 과 대시보드 프로필 적용은 시작 검사에서 이름 붙은 거절을 반환한다. **(c) 호출 경로 밖에서 지금의 수명대로 다시 본다**(읽기 300초, 쓰기 60초): 지금의 막음을 그대로 두고 호출이 기다리는 것만 없앤다. 낡은 판정으로 호출 하나가 더 나간다. 시계 둘과 뒤에서 도는 일이 남는다. 쓰기 수명 설정은 B 뒤에도 남는다. **지금대로**: 읽기 호출이 300초마다 연결 2개를 기다린다. **(a) 사건으로**: 고르지 않는다(§4.3) | (b) |
 | D4 | 디스크 바닥을 shim 이 쓰기 요청 안에서 보고, wire major 를 `V4` 하나로 올린다(B) | **예**: 쓰기 호출의 `df` 연결이 사라진다. 없는 root 가 이름으로, 「시작 전」으로 거절되고 다른 Keeper 의 probe 를 부르지 않는다. Effect 상자를 모르는 shim 은 frame 을 받지 못한다. 서버와 endpoint shim 을 늘 한 창에서 같이 바꿔야 한다. 캐시와 쓰기 수명(마지막 시계)까지 지우는 것은 D1 이 「예」, D2 가 (가)나 (나), D3 이 (b)일 때뿐이다. 그 밖에는 남은 단계가 캐시를 쓰므로 `df` 만 뺀다. **V3·V4 같이**: 읽기는 옛 shim 에서도 돈다. §4.6 의 구멍이 남는다. **아니오**: 앞에서 고른 층에서 멈춘다. A2 까지 갔다면 쓰기 호출이 60초마다(거절이 이어지면 호출마다) `df` 연결 하나를 쓰고 `MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC` 가 남는다 | 예 |
-| D5 | SSH 연결은 요청마다 새로 연다는 규칙을 다시 본다 | **다시 본다**: 모든 명령의 연결 값(짧은 명령 p50 0.478초, microVM 은 0.249초)이 줄 수 있다. 대신 자격 증명을 바꾼 뒤에도 옛 연결이 일하는 창이 생긴다. 따로 RFC 와 측정이 필요하다. **그대로**: 이 RFC 는 그 위에서 선다 | 이 RFC 에서는 정하지 않는다 |
+| D5 | SSH 연결은 요청마다 새로 연다는 규칙을 다시 본다 | **다시 본다**: 모든 명령의 연결 값(짧은 명령 p50 0.478초, microVM 은 0.249초)이 줄 수 있다. 대신 자격 증명을 바꾼 뒤에도 옛 연결이 일하는 창이 생긴다. 따로 RFC 와 측정이 필요하다([RFC-an-ssh-connection-is-opened-once-and-used-again](RFC-an-ssh-connection-is-opened-once-and-used-again.md)). **그대로**: 이 RFC 는 그 위에서 선다 | 이 RFC 에서는 정하지 않는다 |
 | D6 | microVM 에서 턴의 첫 sandbox 호출이 느린 것을 따로 본다 | **본다**: 아래 측정으로 후속을 연다. guest 를 이어받는지 바꾸는지를 먼저 잰다. **그대로 둔다** | 따로 후속 |
 
 - D1 은 혼자 설 수 있다. D2 와 D3 은 따로 고를 수 있다.

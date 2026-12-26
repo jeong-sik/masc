@@ -87,7 +87,7 @@ export function rowLabels(layer: HTMLElement, faces: Faces, measure: Measure, co
   let known: ReadonlyMap<string, SceneKeeper> = new Map(), inside: ReadonlyMap<string, Left> = new Map(), alone = true
   let wax: WaxRule = { length: () => 0, full: 0 }
 
-  const rows = keyed<Row & { readonly name: string }>(layer, (r) => `${r.name} ${r.face} ${r.large} ${r.keeper === null ? r.choir.join() : ''}`, (r) => {
+  const rows = keyed<Row>(layer, (r) => JSON.stringify([r.keeper, r.face, r.large, r.keeper === null ? r.choir : null]), (r) => {
     if (r.keeper === null) return el('div', 'row choir', ...choirFaces(r).map((name, i) => { const face = faces.make(name, CHOIR_FACE); face.style.left = `${i * CHOIR_STEP}px`; return face }), el('span', 'count'))
     const seat = el('div', 'seat', faces.make(r.keeper, r.face * 0.84))
     seat.prepend(ring())
@@ -137,7 +137,7 @@ export function rowLabels(layer: HTMLElement, faces: Faces, measure: Measure, co
       known = keepers
       alone = standAlone(plan.rows)
       wax = plan.wax
-      rows.sync(plan.rows.flatMap((r) => r.keeper === null && r.choir.length === 0 ? [] : [{ ...r, name: r.keeper ?? '' }]))
+      rows.sync(plan.rows.filter(r => r.keeper !== null || r.choir.length > 0))
       lefts.sync(plan.light.left.filter((l) => l.at !== null))
       inside = new Map(plan.light.left.filter((l) => l.at === null).map((l) => [l.keeper, l]))
     },

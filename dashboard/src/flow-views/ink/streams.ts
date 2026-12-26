@@ -1,7 +1,7 @@
 /** Water that runs from a mountain to the Keepers its flow reached. It passes behind them, through the gaps of their rows. */
 
 import { hashOf } from '../kit/seeds'
-import { directKeeper, type SceneFlow, type SceneLost, type SceneReceiver, type SceneWaiting } from '../scene'
+import { directKeeper, receiverKey, type SceneFlow, type SceneLost, type SceneReceiver, type SceneWaiting } from '../scene'
 import { clamp, eased, lerp, smoothLine, type Line, type Point } from './brush'
 import { shapeOf, type Candle } from './candle'
 import type { Peak, Room } from './ridge'
@@ -65,7 +65,7 @@ export function streamsOf(peaks: readonly Peak[], stands: ReadonlyMap<string, St
   const spill = (flow: SceneFlow, r: SceneReceiver, to: Stand, x: number, y: number) => {
     const { lot, keeper } = to, { a, h } = shapeOf(candle(keeper.name), keeper.activity), side = lot.x < x ? 1 : -1, top = lot.row === 'bank' || lot.row === 'boat'
     const end = top ? { x: lot.x + side * 4 * lot.u, y: lot.foot - (h + 5) * lot.u } : { x: lot.x + side * (a + 4) * lot.u, y: lot.foot - h * lot.u * 0.6 }
-    add(flow, { main: false, key: `${flow.id}>${r.end.key}`, end: r.end.key, keepers: r.end.keepers, to: keeper.name, width: 1.7, waiting: personalQueue(r, to) }, [[x, y, 1], [lerp(x, end.x, 0.5), Math.min(y, end.y) + Math.abs(end.y - y) * 0.36, 1], [end.x, end.y, 1]], null)
+    add(flow, { main: false, key: receiverKey(flow.id, r.end.key), end: r.end.key, keepers: r.end.keepers, to: keeper.name, width: 1.7, waiting: personalQueue(r, to) }, [[x, y, 1], [lerp(x, end.x, 0.5), Math.min(y, end.y) + Math.abs(end.y - y) * 0.36, 1], [end.x, end.y, 1]], null)
   }
   // Where arms of many flows run beside each other, each flow has a height of its own.
   const crossing = peaks.filter((p) => p.flow.receivers.length > 0).length > 16
@@ -100,7 +100,7 @@ export function streamsOf(peaks: readonly Peak[], stands: ReadonlyMap<string, St
         points.push([lot.x + side * Math.min(26 * lot.u, reach * 0.3), y + 8 * k, 1], [lot.x + side * 3 * lot.u, lot.foot - h * lot.u - (lot.row === 'boat' ? 2 : 6), 0.9])
       } else {
         const pool = (waiting?.count ?? 0) > 0 ? poolRoom(lot, a) * 0.8 : 3 * lot.u
-        const end = { x: lot.x + side * ((a + 2) * lot.u + pool), y: lot.foot - h * lot.u * (0.8 - (others % 4) * 0.2) }, bends: Point[] = [], own = (hashOf(`${peak.flow.id}>${receiver.end.key}`) % 5 - 2) * 3
+        const end = { x: lot.x + side * ((a + 2) * lot.u + pool), y: lot.foot - h * lot.u * (0.8 - (others % 4) * 0.2) }, bends: Point[] = [], own = (hashOf(receiverKey(peak.flow.id, receiver.end.key)) % 5 - 2) * 3
         let spring = peak.x
         for (const row of shape.rows) {
           if (row.foot >= lot.foot - 8) continue
@@ -112,16 +112,16 @@ export function streamsOf(peaks: readonly Peak[], stands: ReadonlyMap<string, St
         }
         points.push([spring, foot - high, 0.5], [spring, foot - 8 * k, 0.9], ...bends, ...(Math.sign(peak.x - lot.x) === side ? [[end.x + side * 16 * lot.u, end.y - 26 * lot.u, 0.95]] as const : [[lot.x, lot.foot - (h + FLAME_H) * lot.u - SMOKE - 26, 1], [end.x + side * 10 * lot.u, end.y - 36 * lot.u, 0.95]] as const), [end.x, end.y, 0.85])
       }
-      add(peak.flow, { main: true, key: `${peak.flow.id}>${receiver.end.key}`, end: receiver.end.key, keepers: receiver.end.keepers, to: to.keeper.name, width, waiting }, points, receiver.lost)
+      add(peak.flow, { main: true, key: receiverKey(peak.flow.id, receiver.end.key), end: receiver.end.key, keepers: receiver.end.keepers, to: to.keeper.name, width, waiting }, points, receiver.lost)
     }
     // An event that was meant for somebody who stands nowhere gets lost right under the mountain.
     const { lost } = peak.flow
-    if (lost !== null && !ends.some((e) => e.receiver.lost !== null)) add(peak.flow, { main: true, key: `${peak.flow.id}>nobody`, end: '', keepers: [], to: '', width: TORN_WIDTH * k, waiting: null }, [[peak.x, foot - 30 * k, 0.5], [peak.x, foot, 1], [peak.x + 4, foot + 34 * k, 0.8]], lost)
+    if (lost !== null && !ends.some((e) => e.receiver.lost !== null)) add(peak.flow, { main: true, key: JSON.stringify([peak.flow.id, null]), end: '', keepers: [], to: '', width: TORN_WIDTH * k, waiting: null }, [[peak.x, foot - 30 * k, 0.5], [peak.x, foot, 1], [peak.x + 4, foot + 34 * k, 0.8]], lost)
     for (const { flow, keeper } of laying) {
       const to = stands.get(keeper)
       if (flow !== peak.flow.id || to === undefined) continue
       const { lot } = to, middle = (foot + lot.foot) / 2
-      add(peak.flow, { main: true, key: `${flow}>laying>${keeper}`, end: '', keepers: [keeper], to: keeper, width: 6 * k, waiting: null }, [[peak.x, foot - 10 * k, 0.4], [peak.x + (lot.x - peak.x) * 0.2, middle - 40 * k], [lot.x, lot.foot - 40 * lot.u, 0.9]], null)
+      add(peak.flow, { main: true, key: JSON.stringify([flow, null, keeper]), end: '', keepers: [keeper], to: keeper, width: 6 * k, waiting: null }, [[peak.x, foot - 10 * k, 0.4], [peak.x + (lot.x - peak.x) * 0.2, middle - 40 * k], [lot.x, lot.foot - 40 * lot.u, 0.9]], null)
     }
   }
   for (const { flow, x, y } of stones) for (const r of flow.receivers) { const to = nearest(r, x); if (to !== undefined) spill(flow, r, to, x + 10, y - 9) }

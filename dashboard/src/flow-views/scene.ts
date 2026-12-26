@@ -159,6 +159,22 @@ export interface FlowScene {
 /** A Keeper with at least this much work waiting is worth a large place. */
 export const MUCH_BACKLOG = 20
 
+/** A delivery belongs to an address within a flow. A drawn branch also belongs to a member.
+ * The three identifiers are opaque, including any punctuation they contain. */
+export const receiverKey = (flow: string, end: string): string => JSON.stringify([flow, end])
+export const branchKey = (flow: string, end: string, keeper: string): string => JSON.stringify([flow, end, keeper])
+
+/** The distinct senders, in cable order. Titles can be shared or changed. */
+export function sourcesOf(flow: SceneFlow): readonly SceneEnd[] {
+  return [...new Map(flow.lines.map(({ from }) => [from.key, from])).values()]
+}
+
+/** A single face or arch can represent a flow only when all its cables share a sender. */
+export function onlySource(flow: SceneFlow): SceneEnd | undefined {
+  const sources = sourcesOf(flow)
+  return sources.length === 1 ? sources[0] : undefined
+}
+
 /** Only a personal jack attributes the passage to one Keeper. A group's
  * roster is current, while its counters include earlier deliveries. */
 export function directKeeper(end: SceneEnd): string | undefined {

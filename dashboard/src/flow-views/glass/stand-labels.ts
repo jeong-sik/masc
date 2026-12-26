@@ -4,7 +4,7 @@ import { at, el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { fitName, type Measure } from '../kit/words'
-import { directKeeper, isGone } from '../scene'
+import { directKeeper, isGone, receiverKey } from '../scene'
 import type { Folded, Sleeper } from './beams'
 import { facesOf, faceStep, LINE } from './beside'
 import type { Sleeping } from './crowd'
@@ -18,7 +18,7 @@ export interface StandLabels {
 }
 
 export function standLabels(layer: HTMLElement, faces: Faces, measure: Measure, completeNames: Set<string>): StandLabels {
-  const sleepers = keyed<Sleeper>(layer, (s) => `${s.flow}>${s.receiver.end.key} ${Math.round(s.size)} ${facesOf(s).join()}`, (s) => {
+  const sleepers = keyed<Sleeper>(layer, (s) => JSON.stringify([s.flow, s.receiver.end.key, Math.round(s.size), facesOf(s), s.tint]), (s) => {
     const shown = facesOf(s), made = el('div', 'sleeper', ...shown.map((name) => faces.make(name, s.size)))
     if (shown.length === 0) made.append(el('span', 'gem'))
     made.style.setProperty('--h', String(tintOf(s.tint).light[2]))
@@ -68,7 +68,7 @@ export function standLabels(layer: HTMLElement, faces: Faces, measure: Measure, 
     },
     shine(plan, shine) {
       const lit = new Map(plan.light.beams.map((b) => [b.key, shine.line(b.flow, b.keepers)]))
-      sleepers.each((s, element) => { element.classList.toggle('off', !(lit.get(`${s.flow}>${s.receiver.end.key}`) ?? true)) })
+      sleepers.each((s, element) => { element.classList.toggle('off', !(lit.get(receiverKey(s.flow, s.receiver.end.key)) ?? true)) })
       folded.each((f, element) => { element.classList.toggle('off', !shine.flow(f.flow)) })
       crowd.each((s, element) => {
         element.classList.toggle('off', !shine.keeper(s.keeper))

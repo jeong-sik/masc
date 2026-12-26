@@ -4,8 +4,8 @@
  * An arch is a district. The heaviest stands in the middle. What does not fit goes down to the crypt.
  */
 
-import type { SceneFlow } from '../scene'
-import { clamp, homesOf, longestPart, reachesOf, runs, sourceOf, sum, type Reach } from './people'
+import { onlySource, type SceneFlow } from '../scene'
+import { clamp, homesOf, longestPart, reachesOf, runs, sum, type Reach } from './people'
 
 /** A moon at least this large has horns, and a ring that shows the day. */
 export const HORNED = 38
@@ -61,10 +61,10 @@ interface District { readonly flows: SceneFlow[]; readonly title: string | null 
 export function districtsOf(flows: readonly SceneFlow[]): District[] {
   const homes = homesOf(flows), districts: (District & { readonly source: string | null })[] = []
   for (const flow of flows) {
-    const source = sourceOf(flow), reaches = reachesOf(flow), all = sum(reaches.map((r) => r.n ?? 0))
-    const joins = districts.find((d) => (source !== null && d.source === source.key)
+    const source = onlySource(flow), reaches = reachesOf(flow), all = sum(reaches.map((r) => r.n ?? 0))
+    const joins = districts.find((d) => (source !== undefined && d.source === source.key)
       || (all > 0 && sum(reaches.filter((r) => d.flows.some((f) => f === homes.get(r.keeper))).map((r) => r.n ?? 0)) * 2 > all))
-    if (joins === undefined) districts.push({ flows: [flow], source: source?.key ?? null, title: source === null || source.isKeeper ? null : source.title })
+    if (joins === undefined) districts.push({ flows: [flow], source: source?.key ?? null, title: source === undefined || source.kind === 'keeper' ? null : source.title })
     else joins.flows.push(flow)
   }
   return districts

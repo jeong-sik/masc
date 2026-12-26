@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { facesWith } from '../kit/faces'
-import { flow, keeper, NOW, scene } from '../kit/scenes.test-fixture'
-import { DAY_SLOTS, type FlowScene, type SceneAsk } from '../scene'
+import { end, flow, keeper, NOW, scene } from '../kit/scenes.test-fixture'
+import { DAY_SLOTS, onlySource, type FlowScene, type SceneAsk } from '../scene'
 import { labelsIn } from './labels'
 import { planOf } from './plan'
 
@@ -34,6 +34,22 @@ it('updates the permission, question count and timestamp of the same open questi
   expect(card?.querySelector('.age')?.textContent).toBe('')
   open(ask)
   expect(card?.querySelector('.pill')?.textContent).toBe('답하기')
+})
+
+it('keeps senders by address when the flow name contains a sender or the titles coincide', () => {
+  const { layer, show } = terminal()
+  const base = flow('press', 0, [['ana', 3], ['bob', 2]])
+  const report = (source: string, title: string) => {
+    const current = { ...base, name: 'A desk', lines: base.lines.map((line, i) => ({
+      ...line, from: { ...end(i === 0 ? 'a' : source), title: i === 0 ? 'A' : title },
+    })) }
+    show(scene([keeper('ana'), keeper('bob')], [current]))
+    return { label: layer.querySelector('.flow .nm span')?.textContent, sender: onlySource(current)?.key }
+  }
+  expect(report('a', 'A')).toEqual({ label: 'A', sender: end('a').key })
+  expect(report('b', 'A')).toEqual({ label: 'A, A', sender: undefined })
+  expect(report('b', 'B')).toEqual({ label: 'A, B', sender: undefined })
+  expect(report('a', 'A')).toEqual({ label: 'A', sender: end('a').key })
 })
 
 it('updates the day and the half-hour under the pointer when the missing report arrives', () => {

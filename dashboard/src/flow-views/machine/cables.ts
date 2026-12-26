@@ -5,7 +5,7 @@
  * channel over the keys, and gets thinner after each key that has taken its share.
  */
 
-import { directKeeper, type FlowScene, type SceneFlow } from '../scene'
+import { branchKey, directKeeper, type FlowScene, type SceneFlow } from '../scene'
 import type { Board, Cell, Channel, Stud } from './board'
 import { GAP } from './board'
 import type { Rack } from './rack'
@@ -131,9 +131,6 @@ export function trunkPath(trunk: Trunk, floor: number, sway = 0): Point[] {
   return soften([...trunk.head, ...bow, [trunk.mouth, trunk.end[1]]], 16)
 }
 
-/** A line from a flow to a Keeper, by name. */
-export const lineOf = (flow: string, keeper: string): string => `${flow}|${keeper}`
-
 /** The lines there are, and which of them came since the flows were first read: those are seen before anything has gone through them. */
 export interface SeenLines { readonly known: ReadonlySet<string> | null; readonly fresh: ReadonlySet<string> }
 export const NO_LINES: SeenLines = { known: null, fresh: new Set() }
@@ -141,8 +138,8 @@ export const NO_LINES: SeenLines = { known: null, fresh: new Set() }
 /** While the flows cannot be read nothing is said about their lines. */
 export function freshLines(before: SeenLines, flows: readonly SceneFlow[] | null): SeenLines {
   if (flows === null) return before
-  const known = new Set(flows.flatMap((f) => f.receivers.flatMap((r) => r.end.keepers.map((name) => lineOf(f.id, name))))), { known: were, fresh } = before
-  return { known, fresh: were === null ? fresh : new Set([...fresh, ...[...known].filter((line) => !were.has(line))]) }
+  const known = new Set(flows.flatMap((f) => f.receivers.flatMap((r) => r.end.keepers.map((name) => branchKey(f.id, r.end.key, name))))), { known: were, fresh } = before
+  return { known, fresh: were === null ? fresh : new Set([...known].filter(line => fresh.has(line) || !were.has(line))) }
 }
 
 interface Need { readonly flow: SceneFlow; readonly end: string; readonly keeper: string; readonly n: number | null; readonly laying: boolean; readonly idle: boolean; readonly torn: boolean; readonly at: Rect; readonly cell: Cell | null }
@@ -198,7 +195,7 @@ export function cablesOf(scene: FlowScene, rack: Rack, board: Board, boardLeft: 
   const cells = new Map(board.cells.flatMap((c) => c.keeper === null ? [] : [[c.keeper, c] as const])), studs = new Map(board.studs.map((s) => [s.keeper, s]))
   const runs = rack.modules.flatMap((module) => [...needsOf(scene, module.flow, cells, studs)].map(([band, needs]) => ({ module, band, needs, amount: throughAll(module.flow, needs), idle: needs.every((n) => n.idle) })))
   // More cables than an eye can follow: the busiest hang there, and the others show themselves when a hand asks for them.
-  const often = (r: typeof runs[number]) => r.needs.some((n) => n.laying || n.torn || fresh.has(lineOf(n.flow.id, n.keeper))) ? Infinity : r.amount + (r.module.flow.delivered ?? 0) / 1e6
+  const often = (r: typeof runs[number]) => r.needs.some((n) => n.laying || n.torn || fresh.has(branchKey(n.flow.id, n.end, n.keeper))) ? Infinity : r.amount + (r.module.flow.delivered ?? 0) / 1e6
   const seen = (list: typeof runs, most: number) => [...list].sort((a, b) => often(b) - often(a)).filter((r, i) => i < most || often(r) === Infinity)
   const shown = new Set([...seen(runs.filter((r) => r.band >= 0), MOST_TRUNKS), ...seen(runs.filter((r) => r.band < 0), MOST_ON_SHELF)])
   const shelf = board.channels.findIndex((c) => c.shelf), inChannel = (i: number) => runs.filter((r) => (r.band < 0 ? shelf : r.band) === i)

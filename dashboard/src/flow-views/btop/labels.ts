@@ -4,7 +4,7 @@ import { at, el, keyed, put } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, fitLines, spanOf, sumOf, sumText, type Measure } from '../kit/words'
-import { DAY_SLOTS, HALF_HOUR_SEC, type FlowScene, type SceneFlow } from '../scene'
+import { DAY_SLOTS, HALF_HOUR_SEC, sourcesOf, type FlowScene, type SceneFlow } from '../scene'
 import { heat, shade } from './colours'
 import { chipNumber, chipSays, mustSay, type FlowChip, type FlowRow } from './flow-rows'
 import type { AskPlace } from './head'
@@ -23,10 +23,6 @@ export interface Labels {
 const twoDigits = (n: number) => String(n).padStart(2, '0')
 const clockOf = (unix: number) => { const date = new Date(unix * 1000); return `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}` }
 
-/** Where it comes from, when that is not in its name already. */
-function sourceOf(flow: SceneFlow): string {
-  return [...new Set(flow.lines.map((l) => l.from.title))].filter((title) => !flow.name.includes(title)).join(', ')
-}
 const flowNumber = (flow: SceneFlow, slot: number | null) => slot === null ? flow.delivered : flow.day?.[slot] ?? null
 
 export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): Labels {
@@ -78,7 +74,7 @@ export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): La
     const name = element.querySelector<HTMLElement>('.nm b'), from = element.querySelector<HTMLElement>('.nm span')
     if (name !== null) { name.style.fontSize = `${fitted.size}px`; put(name, fitted.lines.join('\n')) }
     const height = fitted.lines.length * fitted.size * 1.2
-    put(from, must !== null || height + 17 < h ? fitLines(must ?? sourceOf(flow), nameWidth, { from: 12, to: 12 }, 1, (s) => koreanFont(s, 500), measure).lines.join('') : '')
+    put(from, must !== null || height + 17 < h ? fitLines(must ?? sourcesOf(flow).map(source => source.title).join(', '), nameWidth, { from: 12, to: 12 }, 1, (s) => koreanFont(s, 500), measure).lines.join('') : '')
     element.classList.toggle('glows', h > 48)
     element.classList.toggle('closed', !flow.on)
     element.classList.toggle('torn', flow.lost !== null)

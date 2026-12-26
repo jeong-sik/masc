@@ -1,6 +1,6 @@
 /** Where the light of each pane goes: straight to who rests beside the window, in a curve to who works. */
 
-import { directKeeper, type SceneFlow, type SceneReceiver } from '../scene'
+import { branchKey, directKeeper, receiverKey, type SceneFlow, type SceneReceiver } from '../scene'
 import { isTaken, roomForLight, standBeside, type HeldStands, type Stand } from './beside'
 import type { Row } from './seats'
 import { lightUnit, lightWidth, THREAD } from './scales'
@@ -123,7 +123,7 @@ export function routeLight(plan: WindowPlan, rows: readonly Row[], placeOf: Plac
   const arrive = (flow: SceneFlow, receiver: SceneReceiver, row: Row, y0: number, widest: number, whole = 1) => {
     const day = receiver.delivered, keeper = receiver.end.keepers[0] ?? '', h0 = Math.min(widest, lightWidth(day, unit) / 2)
     beams.push({
-      key: `${flow.id}>${receiver.end.key}`, flow: flow.id, tint: flow.tint, keepers: [keeper], end: receiver.end.key, x0: edgeAt(plan, y0 - h0), y0, bend: 0, level: levelBefore(row), x1: endOf(row), y1: row.cy, thread: false, dusk: 1, hint: false,
+      key: receiverKey(flow.id, receiver.end.key), flow: flow.id, tint: flow.tint, keepers: [keeper], end: receiver.end.key, x0: edgeAt(plan, y0 - h0), y0, bend: 0, level: levelBefore(row), x1: endOf(row), y1: row.cy, thread: false, dusk: 1, hint: false,
       h0, h1: Math.min(row.second ? 2.6 : row.face * 0.42, h0), day, strength: strengthOf(receiver, whole), state: stateOf(receiver),
     })
     if (day !== 0) arriving.set(row, (arriving.get(row) ?? 0) + 1)
@@ -143,7 +143,7 @@ export function routeLight(plan: WindowPlan, rows: readonly Row[], placeOf: Plac
     const keeper = directKeeper(receiver.end), to = keeper === undefined ? null : placeOf(keeper)
     if (keeper === undefined || to === null) return
     beams.push({
-      key: `${flow.id}>${receiver.end.key}`, flow: flow.id, tint: flow.tint, keepers: [keeper], end: receiver.end.key, x0, y0, bend: x0 + 20, level: Math.max(x0 + 30, to.x - 24), x1: Math.max(x0 + 36, to.x), y1: to.y,
+      key: receiverKey(flow.id, receiver.end.key), flow: flow.id, tint: flow.tint, keepers: [keeper], end: receiver.end.key, x0, y0, bend: x0 + 20, level: Math.max(x0 + 30, to.x - 24), x1: Math.max(x0 + 36, to.x), y1: to.y,
       h0: THREAD / 2, h1: THREAD / 2, day: receiver.delivered, strength: 1, dusk: 1, hint: true, state: stateOf(receiver), thread: x0 > plan.x + plan.w + 4,
     })
   }
@@ -165,13 +165,13 @@ export function routeLight(plan: WindowPlan, rows: readonly Row[], placeOf: Plac
       sleepers.push({ ...stand, flow: id, tint })
       const h0 = lightWidth(receiver.delivered, unit) / 2, from = edgeAt(plan, y - Math.min(h0, step / 2))
       beams.push({
-        key: `${id}>${key}`, flow: id, tint, keepers, end: key, x0: from, y0: y, bend: from, level: x + 2, x1: x + 4, y1: y, day: receiver.delivered, thread: false, dusk: 1, hint: false,
+        key: receiverKey(id, key), flow: id, tint, keepers, end: key, x0: from, y0: y, bend: from, level: x + 2, x1: x + 4, y1: y, day: receiver.delivered, thread: false, dusk: 1, hint: false,
         h0, h1: Math.min(size * 0.42, h0), strength: strengthOf(receiver, Math.min(0.9, step / Math.max(1, 2 * h0))), state: stateOf(receiver),
       })
       // Membership threads carry no claim about who received past deliveries.
       if (receiver.end.kind === 'group') for (const keeper of keepers) {
         const row = rowOf.get(keeper), out = x + stand.width + 8
-        if (row !== undefined) beams.push({ key: `${id}>${key}>${keeper}`, flow: id, tint, keepers: [keeper], end: null, x0: out, y0: y, bend: out + 12, level: levelBefore(row), x1: endOf(row), y1: row.cy, thread: true, h0: 1, h1: 1.4, day: 0, strength: 0.55, dusk: 1, hint: false, state: 'whole' })
+        if (row !== undefined) beams.push({ key: branchKey(id, key, keeper), flow: id, tint, keepers: [keeper], end: null, x0: out, y0: y, bend: out + 12, level: levelBefore(row), x1: endOf(row), y1: row.cy, thread: true, h0: 1, h1: 1.4, day: 0, strength: 0.55, dusk: 1, hint: false, state: 'whole' })
       }
     }
     for (const receiver of beside.folded) lead(flow, receiver, beside.foldedAt.y, beside.foldedAt.x + 50)

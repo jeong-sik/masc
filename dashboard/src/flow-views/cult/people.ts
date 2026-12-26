@@ -48,10 +48,3 @@ export function homesOf(flows: readonly SceneFlow[]): ReadonlyMap<string, SceneF
   for (const flow of flows) for (const line of flow.lines) for (const keeper of [...line.from.keepers, ...line.to.keepers]) if (!homes.has(keeper)) homes.set(keeper, flow)
   return homes
 }
-
-/** The one module all lines of a flow come from. */
-export function sourceOf(flow: SceneFlow): { readonly key: string; readonly title: string; readonly isKeeper: boolean } | null {
-  const first = flow.lines[0]?.from
-  if (first === undefined || flow.lines.some((l) => l.from.key !== first.key)) return null
-  return { key: first.key, title: first.title, isKeeper: first.kind === 'keeper' }
-}

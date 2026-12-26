@@ -7,7 +7,7 @@ import { hold, whoStays } from '../kit/places'
 import { spanOf, sumOf } from '../kit/words'
 import type { Candle } from '../candle'
 import type { Thing } from '../look'
-import { DAY_SLOTS, directKeeper, isGone, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
+import { DAY_SLOTS, directKeeper, isGone, onlySource, type FlowScene, type SceneFlow, type SceneKeeper } from '../scene'
 import { drawCreature, drawSmall } from '../kit/pixels/creature'
 import { digitsWide, penAt, wordDots, type Dots, type FontOf } from '../kit/pixels/dots'
 import { KOREAN, clamp, type Rect } from './type'
@@ -179,7 +179,7 @@ function flowScreen(dots: Dots, flow: SceneFlow, { tick, candle }: Talk): void {
   const w = sayFitting(dots, flow.name, 4, 23, right - 14 - space, [24, 21, 18, 16], LARGE)
   if (total !== '') dots.digits(total, w + 14, 4, 11, 19, 3)
   if (flow.day !== null) bars(dots, flow.day, right, down - 2, down - 6, wide)
-  const { keepers, others: [other, ...further] } = reachedBy(flow), from = flow.lines[0]?.from
+  const { keepers, others: [other, ...further] } = reachedBy(flow), from = onlySource(flow)
   if (flow.lost !== null || !flow.on) { sayFitting(dots, flow.lost === null ? '꺼져 있습니다' : `못 받음 · ${flow.lost.why}`, 4, down - 9, right - 14, [15, 13], PLAIN); return }
   let x = 4
   const sender = from === undefined ? undefined : directKeeper(from)
@@ -216,7 +216,7 @@ function keeperScreen(dots: Dots, k: SceneKeeper, { scene, unix, tick, candle }:
   if (k.contextPct !== null) right -= dots.say(`컨텍스트 ${k.contextPct}%`, right, 18, 14, PLAIN, 'right') + 12
   sayFitting(dots, k.name, 62, 20, right - 62, [21, 19, 17, 15], LARGE)
   sayFitting(dots, doingOf(k, unix, scene.asks?.some((a) => a.keeper === k.name) === true), 62, Math.round(down * 0.63), across - 68, [15], PLAIN)
-  const words = (k.tail ?? k.task ?? '').replace(/[`*#_]+/g, '').replace(/\s+/g, ' ').trim()
+  const words = (k.tail ?? k.task ?? '').replace(/\s+/g, ' ').trim()
   if (words !== '') sayFitting(dots, words, 62, down - 5, across - 68, [14], PLAIN)
   else if (k.turns !== null) bars(dots, k.turns, across - DAY_SLOTS * 4 - 4, down - 3, down - 28, 4)
 }

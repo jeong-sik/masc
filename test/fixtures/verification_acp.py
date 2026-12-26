@@ -64,7 +64,7 @@ for line in sys.stdin:
         elif scenario == 'active-alias':
             result['models'] = dict(currentModelId='qualified')
             result['configOptions'] = [dict(id='model', category='model', currentValue='chosen')]
-        elif scenario in ('options', 'empty', 'accepted', 'declined', 'revoked'):
+        elif scenario in ('options', 'empty', 'accepted', 'declined', 'revoked', 'refresh-after-ack'):
             result['configOptions'] = [dict(id='model', category='model', currentValue='served',
                                             options=[dict(value=name) for name in choices])]
         else:
@@ -82,6 +82,20 @@ for line in sys.stdin:
                configOptions=[dict(id='model', category='model', currentValue=current,
                                    options=[dict(value=name) for name in choices])])
         result = dict(configOptions=[])
+    elif method == 'session/set_config_option' and scenario == 'refresh-after-ack':
+        assert message['params']['configId'] == 'model'
+        assert message['params']['value'] == 'chosen'
+        def option(current):
+            return [dict(id='model', category='model', currentValue=current,
+                         options=[dict(value=name) for name in choices])]
+        ack = dict(jsonrpc='2.0', id=message['id'], result=dict(configOptions=option('chosen')))
+        changed = dict(jsonrpc='2.0', method='session/update',
+                       params=dict(sessionId='probe',
+                                   update=dict(sessionUpdate='config_option_update',
+                                               configOptions=option('served'))))
+        sys.stdout.write(json.dumps(ack) + '\n' + json.dumps(changed) + '\n')
+        sys.stdout.flush()
+        continue
     elif method == 'session/set_config_option' and scenario.startswith('effort-'):
         if message['params']['configId'] == 'model':
             assert message['params']['value'] == 'chosen'

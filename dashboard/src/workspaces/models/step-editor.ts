@@ -13,7 +13,7 @@ import { AlsoChanged } from './also-changed'
 import { ContextDrops } from './context-drop'
 import { isHeldBy, type Edit } from './edit'
 import { ModelPicker } from './model-picker'
-import { servicesOf, useOf, type Caller, type StepUse } from './model-types'
+import { servicesOf, useOf, type Caller } from './model-types'
 import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
@@ -32,14 +32,12 @@ export interface StepEditorProps {
   readonly from?: number
   /**
    * What saving this changes for whom, in one sentence, `null` when there is nothing to add. `at` counts from 0 within the
-   * drafts, `isShared` says that the model itself changes for others too, and `edit` is the change that saving makes.
+   * drafts, and `isShared` says that the model itself changes for others too.
    */
-  readonly reach: (at: number, isShared: boolean, edit: Edit | null) => string | null
+  readonly reach: (at: number, isShared: boolean) => string | null
   readonly saveLabel: string
   /** Where the steps stand. The list is narrowed to the models that can do what they are called for there. */
   readonly caller: Caller
-  /** What the model is wanted for, where that is more than the caller says. */
-  readonly uses?: readonly StepUse[]
   readonly head?: ReactNode
   readonly foot?: ReactNode
   /** What else can be done with what is edited. */
@@ -96,7 +94,7 @@ export function Misfit({ reason }: { readonly reason: string }) {
 
 export function StepEditor(props: StepEditorProps) {
   const { many, from = 0, isReady = true } = props
-  const uses = props.uses ?? [useOf(props.caller)]
+  const uses = [useOf(props.caller)]
   const { stored } = useModels()
   const saving = useSaving()
   const [begun] = useState(props.first)
@@ -140,7 +138,7 @@ export function StepEditor(props: StepEditorProps) {
   // What moves a step, or takes it out, is saved with the press: there is nothing to save or to cancel while the settings
   // have what is chosen. What a person has begun to say of a model is not in it until all of it is said.
   const isUntouched = !many && (drafts === begun || unfinished.length === 0) && (edit === null || isHeldBy(stored, edit))
-  const reach = readyDraft && props.reach(at, alsoChanged(stored, readyDraft, props.caller).length > 0, edit)
+  const reach = readyDraft && props.reach(at, alsoChanged(stored, readyDraft, props.caller).length > 0)
   const isSaid = saving.unsaved?.why.kind === 'gone' && resolveCopy(saving.unsaved.edit.gone ?? GONE) === reach
   const lost = many || !draft ? null : mannerLost(asked, draft)
   const leftBehind = many ? [] : props.first.flatMap((entry) => (draft && entry.service !== draft.service ? entry.request : []))

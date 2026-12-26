@@ -119,26 +119,6 @@ function toGqlRuntime(
   const credentialState = upperEnum(r.credentialState ?? r.credential_state, 'CONFIGURED')
   const model = String(r.model ?? '')
   const declaredReasoningEffort = (r.declaredReasoningEffort ?? r.declared_reasoning_effort ?? null) as string | null
-  const reviewRaw =
-    r.reviewModel && typeof r.reviewModel === 'object'
-      ? asRecord(r.reviewModel)
-      : r.review_model && typeof r.review_model === 'object'
-        ? asRecord(r.review_model)
-        : null
-  const trimmedModel = model.trim()
-  const lowerModel = trimmedModel.toLowerCase()
-  const defaultReviewModel = {
-    modelIdentity: lowerModel,
-    displayLabel: declaredReasoningEffort ? `${trimmedModel} ${declaredReasoningEffort}` : trimmedModel,
-    status: !trimmedModel || lowerModel === 'default' || lowerModel === 'auto' ? 'MODEL_UNSPECIFIED' : 'ELIGIBLE',
-  }
-  const reviewModel = reviewRaw
-    ? {
-        modelIdentity: String(reviewRaw.modelIdentity ?? reviewRaw.model_identity ?? defaultReviewModel.modelIdentity),
-        displayLabel: String(reviewRaw.displayLabel ?? reviewRaw.display_label ?? defaultReviewModel.displayLabel),
-        status: upperEnum(reviewRaw.status, defaultReviewModel.status),
-      }
-    : defaultReviewModel
 
   return {
     runtimeId,
@@ -154,7 +134,6 @@ function toGqlRuntime(
     maxOutputTokens: r.maxOutputTokens ?? r.max_output_tokens ?? null,
     isLocal: Boolean(r.isLocal ?? r.is_local ?? false),
     credentialState,
-    reviewModel,
     supportsImageInput,
     supportsImageOutput,
     lastAnsweredAt,
@@ -241,25 +220,6 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
     }
   })
 
-  const catalogRaw = asRecord(fixture.reviewModelCatalog ?? fixture.review_model_catalog)
-  const rawFamilies = Array.isArray(catalogRaw.families) ? catalogRaw.families : []
-  const families = rawFamilies.map((f) => {
-    const rec = asRecord(f)
-    return {
-      modelIdentity: String(rec.modelIdentity ?? rec.model_identity ?? ''),
-      variantModelIds: Array.isArray(rec.variantModelIds)
-        ? rec.variantModelIds
-        : Array.isArray(rec.variant_model_ids)
-          ? rec.variant_model_ids
-          : [],
-    }
-  })
-  const unspecifiedModels = Array.isArray(catalogRaw.unspecifiedModels)
-    ? catalogRaw.unspecifiedModels
-    : Array.isArray(catalogRaw.unspecified_models)
-      ? catalogRaw.unspecified_models
-      : ['default', 'auto']
-
   return {
     data: {
       runtimeResolved: {
@@ -270,10 +230,6 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
         lanes,
         exactLanes,
         assignments,
-        reviewModelCatalog: {
-          families,
-          unspecifiedModels,
-        },
       },
     },
   }

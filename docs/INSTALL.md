@@ -802,6 +802,18 @@ Delete or rewrite them before the new server starts. Otherwise the boot log
 reports the file as undecodable, and the surface that reads it (Keeper
 profiles, Goals) stays empty or returns that error until you do.
 
+If a Lane Add-on sends `route_guard` in an exact-output request, update the
+Add-on to omit that field before upgrading. One such request causes the server
+to reject the entire list. For requests already stored on disk, stop the
+server, back up the workspace and run the new release's preflight helper with
+`validate-stores --base-path <base-path>`.
+
+If `lane-addon exact requests` reports a refusal for `route_guard`,
+[review the files](guides/DURABLE-STORE-HARD-CUT.md#lane-add-on-exact-requests)
+named on that record's `fresh state:` line. Removing them discards the request,
+its execution proof and its slot observations. Remove only those files and
+run `validate-stores` again before starting the new server.
+
 Before upgrading to `v0.81.0` or later, remove any `absorb_gate = ...` key
 from `[typesafeai]` in `runtime.toml`: `[typesafeai]` fails closed on unknown
 keys (`#54451`), so leaving the removed key in place prevents the server from

@@ -128,7 +128,7 @@ import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
 
-const AddonRolePatch = lazy(async () => ({ default: (await import('./addon-role-panel')).AddonRolePatch }))
+const AddonPatchTargets = lazy(async () => ({ default: (await import('./addon-patch-targets')).AddonPatchTargets }))
 
 function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
   const ctx = 'GET /api/v1/lane-addons/package-catalog'
@@ -2011,10 +2011,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
           refresh=${() => void loadAddons('manual')} showSettings=${showSettings} />
       `}
       ${canAdminAddons && detailVisible && selectionMatches && selectedModule?.installationId && selectedModule.live
-        && selectedModule.wiring?.ok && (selectedModule.wiring.value.exactOutputs.length > 0
-          || selectedModule.wiring.value.outputs.length > 0 || selectedModule.webhookOutputs.length > 0) && html`
+        && selectedModule.wiring?.ok
+        && (selectedModule.wiring.value.outputs.length > 0 || selectedModule.webhookOutputs.length > 0) && html`
         <${Suspense} fallback=${null}>
-          <${AddonRolePatch} module=${selectedModule} epoch=${epoch} expanded=${settingsFirst} />
+          <${AddonPatchTargets} module=${selectedModule} />
         <//>
       `}
       ${settingsFirst && preferences}

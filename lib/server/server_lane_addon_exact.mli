@@ -13,16 +13,6 @@
     configuration refusal. A future event can retry the original request
     through a newly configured target.
 
-    A [route_guard] compares the API model of every frozen target, and the
-    ordered admitted slots when it names them, before measurement or
-    generation. A mismatch yields [No_admitted_slots] under the request's
-    unconfigured policy.
-    When every slot fails explicit model selection or reports a different
-    model, a guarded request that opted into refusal ends with
-    [Guarded_model_unavailable]. Mixed failures keep their retry semantics.
-    A reroute of an already dispatched guarded turn ends the request with
-    [Guarded_turn_rerouted] without trying another connection.
-
     How the call ends:
     - a slot's answer matches the schema: [answered];
     - any slot failed in a way that may pass without changing the input
@@ -56,11 +46,5 @@ module For_testing : sig
   val runner_with_images :
     base_path:string ->
     cli_runner:(images:Fusion_official_client.image_input list -> Keeper_lane_cli_oneshot.runner) ->
-    Lane_addon_exact.runner
-  val runner_with_selection :
-    base_path:string ->
-    cli_runner:(images:Fusion_official_client.image_input list ->
-                on_refusal:(string -> Fusion_official_client.model_refusal -> unit) ->
-                Keeper_lane_cli_oneshot.runner) ->
     Lane_addon_exact.runner
 end

@@ -22,17 +22,6 @@ type rpc_response =
   | Rpc_err of int * string * Yojson.Safe.t option
   | Rpc_closed of string
 
-type selection_phase =
-  | Initial_menu of Runtime_acp_protocol.session_info * (string * string option) option
-  | Awaiting_prompt
-  | Selection_changed
-
-type selection_watch =
-  { advance : selection_phase -> Runtime_acp_protocol.config_option list -> selection_phase
-  ; mutable phase : selection_phase
-  ; refuse : unit -> unit
-  }
-
 type usage_journal =
   | No_usage_journal
   | Muse_usage_journal of
@@ -84,7 +73,6 @@ type t =
   ; state_mutex : Stdlib.Mutex.t
   ; mutable next_id : int
   ; pending : (int, rpc_response Eio.Promise.u * (Yojson.Safe.t -> unit) option) Hashtbl.t
-  ; selection_watches : (string, selection_watch) Hashtbl.t
   ; mutable active_turn : active_turn_hooks option
   ; session_observers : (string, Runtime_acp_protocol.stream_event -> unit) Hashtbl.t
   ; session_context : (string, session_context) Hashtbl.t

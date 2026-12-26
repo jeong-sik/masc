@@ -210,8 +210,6 @@ let stop_detail
       Exact_lane_slots.stop
     -> string
   = function
-  | Exact_lane_slots.Cli_rerouted { runtime_id; _ } ->
-    runtime_id ^ ": the client rerouted the requested turn"
   | Exact_lane_slots.Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
   | Exact_lane_slots.Http_stopped
       { slot_id; error = Exact.Flow_execution_terminal { cause; prior_rejections = _ } } ->

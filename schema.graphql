@@ -5454,7 +5454,6 @@ type ModelAccount {
   accountFactNotedAt: Float
   usage: [ModelUsage!]!
   maxConcurrent: Int
-  takesJobs: Boolean!
   listsModels: Boolean!
 }
 
@@ -7692,7 +7691,6 @@ type RuntimeResolved {
   lanes: [RuntimeResolvedLane!]!
   exactLanes: RuntimeExactLanesResult!
   assignments: [RuntimeKeeperAssignment!]!
-  reviewModelCatalog: RuntimeReviewModelCatalog!
 }
 
 type RuntimeResolvedLane {
@@ -7710,7 +7708,6 @@ type RuntimeResolvedRuntime {
   exactSlotKind: ExactSlotKind!
   isLocal: Boolean!
   credentialState: RuntimeCredentialState!
-  reviewModel: RuntimeReviewModel!
   supportsImageInput: Boolean!
   supportsImageOutput: Boolean!
   standing: RuntimeStanding!
@@ -7721,29 +7718,6 @@ type RuntimeResolvedRuntime {
   lastAnsweredAt: Float
   quotaRest: RuntimeQuotaRest
   failedAttempt: RuntimeFailedAttempt
-}
-
-type RuntimeReviewModel {
-  modelIdentity: String!
-  displayLabel: String!
-  status: RuntimeReviewModelStatus!
-}
-
-type RuntimeReviewModelCatalog {
-  families: [RuntimeReviewModelFamily!]!
-  unspecifiedModels: [String!]!
-}
-
-type RuntimeReviewModelFamily {
-  modelIdentity: String!
-  variantModelIds: [String!]!
-}
-
-enum RuntimeReviewModelStatus {
-  ELIGIBLE
-  MODEL_UNSPECIFIED
-  MODEL_UNSUPPORTED
-  EFFORT_INVALID
 }
 
 type RuntimeStanding {

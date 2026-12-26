@@ -266,60 +266,6 @@ let test_typed_tool_call_classification_and_schema_boundary () =
        = Runtime_acp_driver.Effort_in_session { config_id = "thought_level" }))
 ;;
 
-let test_antigravity_model_identity () =
-  let keeps ?(advertised = true) ?menu ?(level_id = "thought_level") ~driver ~selected ~short ~level () =
-    let model = Runtime_acp_driver.model_selection_of_string selected in
-    let options = match menu with
-      | None -> []
-      | Some value -> [{ Runtime_acp_protocol.id = "model"; category = Some "model"; current_value = value;
-                         available_values = []; name = "Model" }]
-    in
-    let info : Runtime_acp_protocol.session_info =
-      { session_id = "guard"; current_mode_id = None; available_modes = [];
-        current_model_id = Some selected; reported_model_id = Some short; reported_effort = None;
-        available_models = (if advertised then [selected] else []); antigravity_tier = None;
-        replayed_context_size = None; replayed_context_used = None;
-        config_options = options @ [
-          { id = level_id; category = Some "thought_level";
-            current_value = level; available_values = []; name = "Thought" }] }
-    in
-    Runtime_acp_session.keeps_named_model ~driver ~model info
-  in
-  let carbon = keeps ~driver:Runtime_acp_driver.Antigravity ~selected:"gemini-4-carbon-high" in
-  check bool "Carbon high is reported separately" true
-    (carbon ~short:"gemini-4-carbon" ~level:"high" ~menu:"gemini-4-carbon" ());
-  check bool "same family at a different effort" false
-    (carbon ~short:"gemini-4-carbon" ~level:"low" ());
-  check bool "same effort at a different model" false
-    (carbon ~short:"gemini-4-neon" ~level:"high" ());
-  check bool "session and option name different models" false
-    (carbon ~short:"gemini-4-carbon-high" ~menu:"gemini-4-neon" ~level:"high" ());
-  check bool "option explicitly cleared despite protocol ID" false
-    (carbon ~short:"gemini-4-carbon-high" ~menu:"" ~level:"high" ());
-  check bool "an unadvertised full ID does not authorize a short alias" false
-    (carbon ~short:"gemini-4-carbon" ~advertised:false ~level:"high" ());
-  check bool "explicit lower effort without an advertised model list" false
-    (carbon ~short:"gemini-4-carbon-high" ~advertised:false ~level:"low" ());
-  check bool "accept the category under another option ID for effort checks" false
-    (carbon ~short:"gemini-4-carbon-high" ~level_id:"reasoning_effort" ~level:"low" ());
-  let opus = keeps ~driver:Runtime_acp_driver.Antigravity ~selected:"claude-opus-5-5-high" in
-  check bool "Claude Opus high is reported separately on Antigravity" true
-    (opus ~short:"claude-opus-5-5" ~level:"high" ~menu:"claude-opus-5-5" ());
-  check bool "Claude Opus rejects mismatched effort on Antigravity" false
-    (opus ~short:"claude-opus-5-5" ~level:"low" ());
-  check bool "Claude Opus rejects mismatched effort without advertised models" false
-    (opus ~short:"claude-opus-5-5-high" ~advertised:false ~level:"low" ());
-  check bool "Claude Opus rejects a different model at the same effort" false
-    (opus ~short:"claude-sonnet-5-5" ~level:"high" ());
-  let sonnet = keeps ~driver:Runtime_acp_driver.Antigravity ~selected:"claude-sonnet-5-5-high" in
-  check bool "Claude Sonnet high is reported separately on Antigravity" true
-    (sonnet ~short:"claude-sonnet-5-5" ~level:"high" ~menu:"claude-sonnet-5-5" ());
-  check bool "Claude Sonnet rejects mismatched effort on Antigravity" false
-    (sonnet ~short:"claude-sonnet-5-5" ~level:"low" ());
-  check bool "no short IDs from other drivers" false
-    (keeps ~driver:Runtime_acp_driver.Kimi_code ~selected:"gemini-4-carbon-high" ~short:"gemini-4-carbon" ~level:"high" ())
-;;
-
 let test_set_model_toolcall_correlation_and_quiet_agent () =
   let tmp = Filename.temp_dir "acp-proto-hardening-" "" in
   let log_file = Filename.concat tmp "mock_events.json" in
@@ -1203,8 +1149,6 @@ let suites =
   [ ( "protocol"
     , [ test_case "typed tool_call_identity, schema boundary & acp_settings_json" `Quick
             test_typed_tool_call_classification_and_schema_boundary
-      ; test_case "a named model checks Antigravity family and reported effort" `Quick
-            test_antigravity_model_identity
       ; test_case "session/set_model, toolCallId permission correlation & a quiet agent is not failed" `Quick
             test_set_model_toolcall_correlation_and_quiet_agent
       ; test_case "a process exit ends the prompt with the agent's last activity" `Quick

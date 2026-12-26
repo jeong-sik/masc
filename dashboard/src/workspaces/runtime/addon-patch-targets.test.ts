@@ -30,7 +30,6 @@ const installed: LaneAddonsPayload = {
   }],
 }
 const module = modulesOf(rackOf(installed, []))[0]!
-const labels = new Map([['draft', '초안 검토'], ['filed', '기록 완료']])
 const draft = 'addon:desk/atlas.out.draft'
 const filed = 'addon:desk/atlas.out.filed'
 const team = 'group:review.in.dispatch_one'
@@ -72,7 +71,7 @@ function setup(initial = snapshot) {
   const viewDraft = vi.fn<NonNullable<PatchbayTransport['viewDraft']>>()
   const savePatch = vi.fn<PatchbayTransport['savePatch']>()
   const transport = { loadSnapshot, viewDraft, savePatch }
-  const screen = render(html`<${AddonPatchTargets} module=${module} outputLabels=${labels} transport=${transport} />`)
+  const screen = render(html`<${AddonPatchTargets} module=${module} transport=${transport} />`)
   const open = async () => {
     fireEvent.click(screen.getByRole('button', { name: /담당자 연결/ }))
     await screen.findByLabelText('추가할 신호')
@@ -113,8 +112,8 @@ it('leaves a read-only route intact and lets the reader switch to an editable pa
   expect(picker).toHaveProperty('value', foreign.id)
   expect(picker).toHaveProperty('disabled', false)
   expect(document.getElementById(picker.getAttribute('aria-describedby')!)).toBe(t.screen.getByRole('note'))
-  expect(t.screen.getByLabelText('초안 검토 담당자').closest('fieldset')).toHaveProperty('disabled', true)
-  t.choose('초안 검토 담당자', solo)
+  expect(t.screen.getByLabelText('draft 담당자').closest('fieldset')).toHaveProperty('disabled', true)
+  t.choose('draft 담당자', solo)
   t.save()
   expect(t.viewDraft).not.toHaveBeenCalled()
   expect(t.savePatch).not.toHaveBeenCalled()
@@ -122,8 +121,8 @@ it('leaves a read-only route intact and lets the reader switch to an editable pa
   t.choose('편집할 Patch', editable.id)
   expect(picker.hasAttribute('aria-describedby')).toBe(false)
   expect(t.screen.queryByRole('note')).toBeNull()
-  expect(t.screen.getByLabelText('초안 검토 담당자').closest('fieldset')).toHaveProperty('disabled', false)
-  t.choose('초안 검토 담당자', solo)
+  expect(t.screen.getByLabelText('draft 담당자').closest('fieldset')).toHaveProperty('disabled', false)
+  t.choose('draft 담당자', solo)
   t.accept(changed)
   t.save()
   await t.screen.findByRole('status')
@@ -135,11 +134,11 @@ it('retargets one event and adds a team on another, preserving the conditions, w
   expect(t.loadSnapshot).not.toHaveBeenCalled()
   await t.open()
   const choices = t.screen.getByLabelText('추가할 신호')
-  expect(choices.textContent).toContain('기록 완료')
+  expect(choices.textContent).toContain('filed')
   expect(choices.textContent).not.toMatch(/quiet|judgment|other/)
   expect(t.screen.getByLabelText('편집할 Patch').textContent).not.toContain('다른 설치')
   expect(t.screen.queryByText(/알림 전담자/)).toBeNull()
-  t.choose('초안 검토 담당자', solo)
+  t.choose('draft 담당자', solo)
   expect(t.screen.getByText(/알림 전담자/)).toBeTruthy()
   t.choose('추가할 신호', filed)
   t.choose('추가할 담당자', team)
@@ -152,7 +151,7 @@ it('retargets one event and adds a team on another, preserving the conditions, w
   expect(t.viewDraft).toHaveBeenCalledWith('inbox', candidate.toml, expect.anything())
   expect(t.savePatch).toHaveBeenCalledWith('inbox', candidate.toml, false, patch.revision)
   expect(t.loadSnapshot).toHaveBeenCalledTimes(3)
-  expect(t.screen.getByLabelText('기록 완료 담당자')).toHaveProperty('value', team)
+  expect(t.screen.getByLabelText('filed 담당자')).toHaveProperty('value', team)
 })
 
 it('keeps the connector review and outside-text rules when changing an Add-on recipient', async () => {
@@ -164,7 +163,7 @@ it('keeps the connector review and outside-text rules when changing an Add-on re
   })
   const t = setup({ ...snapshot, patches: [original] })
   await t.open()
-  t.choose('초안 검토 담당자', solo)
+  t.choose('draft 담당자', solo)
   const candidate = doc({ ...original, cables: [{ ...primary, toJack: solo }, inbound, reply] })
   t.accept(candidate)
   t.save()
@@ -176,7 +175,7 @@ it('keeps the connector review and outside-text rules when changing an Add-on re
 it('never turns a missing initial revision into an unconditional replacement', async () => {
   const t = setup({ ...snapshot, patches: [{ ...patch, revision: undefined }] })
   await t.open()
-  t.choose('초안 검토 담당자', solo)
+  t.choose('draft 담당자', solo)
   t.accept(reassigned)
   t.loadSnapshot.mockResolvedValue(ok(snapshot))
   t.save()
@@ -191,7 +190,7 @@ it('creates a switched-off patch without replacing existing files and supports t
     t.choose('추가할 신호', draft)
     t.choose('추가할 담당자', target)
   }
-  expect(t.screen.getAllByLabelText('초안 검토 담당자')).toHaveLength(2)
+  expect(t.screen.getAllByLabelText('draft 담당자')).toHaveLength(2)
   const first = newCable([], draft, team)
   const candidate = doc({ ...createEmptyPatch('atlas-1', '자료실 담당자'), cables: [first, newCable([first], draft, solo)] })
   t.accept(candidate)
@@ -261,7 +260,7 @@ it('reloads the same patch by ID after losing edit access, even when another ena
   const t = setup({ ...snapshot, patches: [first, patch] })
   await t.open()
   t.choose('편집할 Patch', patch.id)
-  t.choose('초안 검토 담당자', solo)
+  t.choose('draft 담당자', solo)
   t.accept(reassigned)
   t.loadSnapshot.mockResolvedValue(ok({
     ...snapshot, patches: [first, { ...patch, access: { editable: false, deletable: false, owner: null } }],
@@ -269,10 +268,10 @@ it('reloads the same patch by ID after losing edit access, even when another ena
   t.save()
   await t.screen.findByRole('alert')
   expect(t.savePatch).not.toHaveBeenCalled()
-  expect(t.screen.getByLabelText('초안 검토 담당자')).toHaveProperty('value', solo)
+  expect(t.screen.getByLabelText('draft 담당자')).toHaveProperty('value', solo)
   expect(t.screen.queryByRole('button', { name: '연결 저장' })).toBeNull()
   fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
-  const saved = await t.screen.findByLabelText('초안 검토 담당자')
+  const saved = await t.screen.findByLabelText('draft 담당자')
   expect(saved).toHaveProperty('value', team)
   expect(saved.closest('fieldset')).toHaveProperty('disabled', true)
   expect(t.screen.getByLabelText('편집할 Patch')).toHaveProperty('value', patch.id)
@@ -287,7 +286,7 @@ it.each(['no patches', 'no outputs'] as const)('opens a newly available connecti
   t.loadSnapshot.mockResolvedValue(ok(snapshot))
   fireEvent.click(retry)
   expect(await t.screen.findByLabelText('편집할 Patch')).toHaveProperty('value', patch.id)
-  expect(t.screen.getByLabelText('초안 검토 담당자')).toHaveProperty('value', team)
+  expect(t.screen.getByLabelText('draft 담당자')).toHaveProperty('value', team)
   expect(t.savePatch).not.toHaveBeenCalled()
 })
 
@@ -298,7 +297,7 @@ it('keeps the new draft after the reader starts editing it in an empty installat
   t.loadSnapshot.mockResolvedValue(ok(snapshot))
   fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
   expect(await t.screen.findByLabelText('편집할 Patch')).toHaveProperty('value', '')
-  expect(t.screen.queryByLabelText('초안 검토 담당자')).toBeNull()
+  expect(t.screen.queryByLabelText('draft 담당자')).toBeNull()
   expect(t.savePatch).not.toHaveBeenCalled()
 })
 
@@ -308,7 +307,7 @@ it('keeps the new-patch choice on reload even with an enabled patch on the insta
   t.choose('편집할 Patch', '')
   fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
   expect(await t.screen.findByLabelText('편집할 Patch')).toHaveProperty('value', '')
-  expect(t.screen.queryByLabelText('초안 검토 담당자')).toBeNull()
+  expect(t.screen.queryByLabelText('draft 담당자')).toBeNull()
   expect(t.savePatch).not.toHaveBeenCalled()
 })
 
@@ -332,7 +331,7 @@ it('reads back the submitted ID after a lost create response without sending a s
   expect(t.savePatch).toHaveBeenCalledWith(candidate.id, candidate.toml, true)
   fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
   expect(await t.screen.findByLabelText('편집할 Patch')).toHaveProperty('value', candidate.id)
-  expect(t.screen.getByLabelText('기록 완료 담당자')).toHaveProperty('value', solo)
+  expect(t.screen.getByLabelText('filed 담당자')).toHaveProperty('value', solo)
   expect(t.savePatch).toHaveBeenCalledTimes(1)
 })
 
@@ -350,7 +349,7 @@ it('keeps the selected ID through a failed read and checks fresh permissions on 
   await t.screen.findByRole('alert')
   retry()
   expect(await t.screen.findByLabelText('편집할 Patch')).toHaveProperty('value', second.id)
-  expect(t.screen.getByLabelText('초안 검토 담당자').closest('fieldset')).toHaveProperty('disabled', true)
+  expect(t.screen.getByLabelText('draft 담당자').closest('fieldset')).toHaveProperty('disabled', true)
   expect(t.savePatch).not.toHaveBeenCalled()
 })
 
@@ -361,7 +360,7 @@ it('does not open a different patch on its own when the selected one disappears'
   t.loadSnapshot.mockResolvedValue(ok({ ...snapshot, patches: [replacement] }))
   fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
   await t.screen.findByRole('alert')
-  expect(t.screen.queryByLabelText('초안 검토 담당자')).toBeNull()
+  expect(t.screen.queryByLabelText('draft 담당자')).toBeNull()
   expect(t.screen.queryByRole('link')).toBeNull()
   expect(t.screen.queryByRole('button', { name: '연결 저장' })).toBeNull()
   fireEvent.click(t.screen.getByRole('button', { name: '목록 열기' }))
@@ -378,7 +377,7 @@ it('links to the stored patch if the last disconnection was saved but its reply 
     t.loadSnapshot.mockResolvedValue(ok({ ...snapshot, patches: [disconnected] }))
     throw new Error('lost reply')
   })
-  fireEvent.click(t.screen.getByRole('button', { name: '초안 검토 연결 해제' }))
+  fireEvent.click(t.screen.getByRole('button', { name: 'draft 연결 해제' }))
   t.save()
   await t.screen.findByRole('alert')
   fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
@@ -393,19 +392,19 @@ it('keeps the saved patch selected when the reader removes its last route for th
   await t.open()
   const disconnected = doc({ ...patch, cables: [other] })
   t.accept(disconnected)
-  fireEvent.click(t.screen.getByRole('button', { name: '초안 검토 연결 해제' }))
+  fireEvent.click(t.screen.getByRole('button', { name: 'draft 연결 해제' }))
   t.save()
   await t.screen.findByRole('status')
   expect(t.savePatch).toHaveBeenCalledWith(patch.id, disconnected.toml, false, patch.revision)
   expect(t.screen.getByLabelText('편집할 Patch')).toHaveProperty('value', patch.id)
-  expect(t.screen.queryByLabelText('초안 검토 담당자')).toBeNull()
+  expect(t.screen.queryByLabelText('draft 담당자')).toBeNull()
 })
 
 it.each(['changed patch', 'changed instance', 'incomplete config', 'output stopped', 'missing recipient', 'open draft'] as const)(
   'does not overwrite a stale %s', async condition => {
     const t = setup()
     await t.open()
-    t.choose('초안 검토 담당자', solo)
+    t.choose('draft 담당자', solo)
     t.accept(reassigned)
     switch (condition) {
       case 'changed patch':
@@ -439,7 +438,7 @@ it('keeps a removed cable id out of new delivery history', async () => {
   const original = doc({ ...patch, cables: [old, other] })
   const t = setup({ ...snapshot, patches: [original] })
   await t.open()
-  fireEvent.click(t.screen.getByRole('button', { name: '초안 검토 연결 해제' }))
+  fireEvent.click(t.screen.getByRole('button', { name: 'draft 연결 해제' }))
   t.choose('추가할 신호', filed)
   t.choose('추가할 담당자', team)
   const candidate = doc({ ...patch, cables: [other, newCable(original.cables, filed, team)] })
@@ -466,7 +465,7 @@ it('refuses a new route after team membership changes', async () => {
 it('refuses a self-running server draft before sending the save', async () => {
   const t = setup()
   await t.open()
-  t.choose('초안 검토 담당자', solo)
+  t.choose('draft 담당자', solo)
   t.viewDraft.mockResolvedValue(ok({ kind: 'viewed', patch: { ...reassigned, selfRunningLoop: [
     { patchId: patch.id, cableId: primary.id, keeperName: 'lee' },
   ] } }))
@@ -479,16 +478,16 @@ it('keeps a direct turn on its Keeper and blocks an invalid wake change', async 
   const steer = { ...primary, toJack: solo, wake: 'STEER' as const }
   const t = setup({ ...snapshot, patches: [doc({ ...patch, cables: [steer] })] })
   await t.open()
-  expect(t.screen.getByLabelText('초안 검토 담당자').querySelector(`option[value="${team}"]`)).toHaveProperty('disabled', true)
-  t.choose('초안 검토 담당자', team)
-  expect(t.screen.getByLabelText('초안 검토 담당자')).toHaveProperty('value', solo)
+  expect(t.screen.getByLabelText('draft 담당자').querySelector(`option[value="${team}"]`)).toHaveProperty('disabled', true)
+  t.choose('draft 담당자', team)
+  expect(t.screen.getByLabelText('draft 담당자')).toHaveProperty('value', solo)
   expect(t.savePatch).not.toHaveBeenCalled()
 })
 
 it('stops an in-flight edit when the locked server comparison fails', async () => {
   const t = setup()
   await t.open()
-  t.choose('초안 검토 담당자', solo)
+  t.choose('draft 담당자', solo)
   t.accept(reassigned)
   t.savePatch.mockResolvedValueOnce(ok({ kind: 'validation_failure', reason: 'Patch가 변경되었습니다.' }))
   t.save()
@@ -533,12 +532,12 @@ it.each(['member', 'group', 'output', 'installation'] as const)('marks an acknow
 it('retains edits on authority denial and asks to read back an unconfirmed write', async () => {
   const t = setup()
   await t.open()
-  t.choose('초안 검토 담당자', solo)
+  t.choose('draft 담당자', solo)
   t.accept(reassigned)
   t.savePatch.mockResolvedValueOnce(ok({ kind: 'authority_denied', reason: 'private' }))
   t.save()
   await t.screen.findByRole('alert')
-  expect(t.screen.getByLabelText('초안 검토 담당자')).toHaveProperty('value', solo)
+  expect(t.screen.getByLabelText('draft 담당자')).toHaveProperty('value', solo)
   t.savePatch.mockResolvedValueOnce(ok({ kind: 'saved', patch: reassigned }))
   t.save()
   await t.screen.findByRole('button', { name: '다시 읽기' })
@@ -549,7 +548,7 @@ it('retains edits on authority denial and asks to read back an unconfirmed write
 it('discards a late validation from a different session', async () => {
   const t = setup()
   await t.open()
-  t.choose('초안 검토 담당자', solo)
+  t.choose('draft 담당자', solo)
   t.viewDraft.mockImplementation(async () => {
     sessionEpoch.value += 1
     return ok({ kind: 'viewed', patch: reassigned })

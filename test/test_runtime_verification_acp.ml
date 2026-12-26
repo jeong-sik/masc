@@ -72,6 +72,8 @@ max-context = 65536
     (accepted.failure = None && accepted.observed_model = Some "chosen");
   refused (probe "chosen" "declined");
   refused (probe "chosen" "revoked");
+  (* A refresh written right after the acknowledgement must overwrite it. *)
+  refused (probe "chosen" "refresh-after-ack");
   let check_effort = probe ~effort:{|, effort = "high"|} "chosen" in
   let stable = check_effort "effort-kept" in
   check bool "effort kept the selected choice" true

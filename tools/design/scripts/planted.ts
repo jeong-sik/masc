@@ -31,7 +31,7 @@ import { elements } from '../src/nodes.ts'
 import { openHand } from '../src/studio.ts'
 import { verdictOf } from '../src/verdict.ts'
 import { wantedBy } from '../src/wanted.ts'
-import { markOf, type Plant, type Right, type Width } from './planting.ts'
+import { markOf, type Plant, type Planted, type Right, type Width } from './planting.ts'
 import { PLANTS } from './plants.ts'
 
 const { values, positionals } = parseArgs({
@@ -99,15 +99,15 @@ const keyOf = ({ check, say }: Told) => `${check} ${say.match(MARK)?.[0] ?? ''}`
 interface Shot { readonly seen: Seen; readonly picture: Buffer }
 
 /** Whether the damage came out where it was put, and can be seen. */
-const took = (mark: string, after: string | undefined, { seen, picture }: Shot, before: Shot): boolean => {
+const took = (mark: string, { after, whole }: Planted, { seen, picture }: Shot, before: Shot): boolean => {
   const it = seen.nodes.find(n => n.mark === mark), above = seen.nodes.find(n => n.mark === after)
-  return !!it && !picture.equals(before.picture) && (!above || it.y + 1 > above.y + above.h || it.x + 1 > above.x + above.w)
+  return !picture.equals(before.picture) && (!!whole || (!!it && (!above || it.y + 1 > above.y + above.h || it.x + 1 > above.x + above.w)))
 }
 
 function compare(plant: Plant, right: Right, html: string, mark: string, shows: readonly Width[], { seen }: Shot, { seen: before }: Shot): At {
-  const all = elements(html), here = all.find(e => e.mark === mark)!, more = all.length - elements(right.html).length, first = Number(mark.slice(1))
+  const all = elements(html), here = all.find(e => e.mark === mark), more = all.length - elements(right.html).length, first = here ? Number(mark.slice(1)) : Infinity
   // It is found when what holds it, or what it holds, is named, or when the page is told of as a whole.
-  const near = new Set(all.filter(e => (e.from >= here.from && e.to <= here.to) || (e.from <= here.from && e.to >= here.to)).map(e => e.mark))
+  const near = new Set(all.filter(e => !here || (e.from >= here.from && e.to <= here.to) || (e.from <= here.from && e.to >= here.to)).map(e => e.mark)).add(mark)
   // Marks behind something new have moved on.
   const back = (say: string) => say.replace(MARK, (whole, k: string) => (Number(k) < first ? whole : Number(k) < first + more ? 'new' : `e${Number(k) - more}`))
   const known = new Set(told(before).map(keyOf)), now = told(seen).filter(t => !known.has(keyOf({ ...t, say: back(t.say) })))
@@ -157,12 +157,12 @@ async function run(): Promise<string> {
       const asPoster = () => posters ??= draw(name, html, ends)
       if (wanted.some(p => p.poster)) await know(AS_A_POSTER, name, html, async () => asIs(AS_A_POSTER, name, await asPoster()))
       for (const plant of wanted) {
-        const planted = plant.plant(right), mark = planted && markOf(planted.html), shows = planted?.at ?? [390, 1440]
+        const planted = plant.plant(right), mark = planted && markOf(planted), shows = planted?.at ?? [390, 1440]
         await know(plant.kind, name, planted?.html ?? '', async () => {
           if (!planted || !mark) return { mark: null, at: [] }
           const before = plant.poster ? await asPoster() : [narrow, wide], after = await draw(name, planted.html, plant.poster ? ends : [NARROW, WIDE])
           const pairs = after.flatMap((shot, i) => { const was = before[i]; return was ? [{ shot, was }] : [] })
-          if (!pairs.every(({ shot, was }) => !shows.some(w => w === shot.seen.frame.width) || took(mark, planted.after, shot, was))) return { mark: null, at: [] }
+          if (!pairs.every(({ shot, was }) => !shows.some(w => w === shot.seen.frame.width) || took(mark, planted, shot, was))) return { mark: null, at: [] }
           const found = pairs.map(({ shot, was }) => ({ shot, is: compare(plant, right, planted.html, mark, shows, shot, was) }))
           for (const { shot, is } of found) if ((is.shows && is.caught === null) || is.others.length) await keep(plant.kind, name, shot)
           return { mark, at: found.map(f => f.is) }

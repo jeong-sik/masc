@@ -18,6 +18,8 @@ export interface Planted {
   readonly at?: readonly Width[]
   /** The text that it was put after. A page whose texts are placed freely puts it elsewhere, and is left out. */
   readonly after?: string
+  /** No element holds it: the page itself is damaged. */
+  readonly whole?: true
 }
 export interface Plant {
   readonly kind: string
@@ -81,20 +83,16 @@ export function share(ink: string, ground: string, wanted: number): number {
   return strong
 }
 export const thinned = (ink: string, ground: string, wanted: number) => toHex(over(ink, ground, share(ink, ground, wanted)))
-/** What the words of an element stand on, read from the picture. */
-export const groundOf = ({ narrow }: Right, mark: string) => narrow.lines.find(l => narrow.facts.blocks[l.block]!.at === mark)?.under ?? narrow.facts.page
-export const inkOf = (page: Right, mark: string) => page.narrow.nodes.find(n => n.mark === mark)?.ink ?? '#000000'
-/** The two colours of the words at a place. */
-export const pair = (page: Right, mark: string) => ({ ink: inkOf(page, mark), ground: groundOf(page, mark) })
+export interface Colours { readonly ink: string; readonly ground: string }
+/** The two colours of the words at a place, as the picture shows them. */
+export const pair = ({ narrow }: Right, mark: string): Colours => { const { shows: ink, under: ground } = narrow.lines.find(l => l.at === mark)!; return { ink, ground } }
 
 // -- Changes. --
 
 export const PLANTED = 'data-planted'
-/** The mark of what was planted. */
-export const markOf = (html: string): string | undefined => {
-  const HAS = new RegExp(`^<[^>]*\\s${PLANTED}\\b`)
-  return elements(html).find(e => HAS.test(html.slice(e.from, e.to)))?.mark
-}
+const HAS = new RegExp(`^<[^>]*\\s${PLANTED}\\b`)
+/** The mark of what was planted, or `page` where no element holds it. */
+export const markOf = ({ html, whole }: Planted): string | undefined => (whole ? 'page' : elements(html).find(e => HAS.test(html.slice(e.from, e.to)))?.mark)
 export const OPENING = /^<[a-z][\w-]*(?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*\s*\/?>/i
 /** Writes styles into the opening tag of an element. They have the last word over those of the page. */
 export function dress(html: string, mark: string, plain: string): string {
@@ -108,8 +106,11 @@ export function put(html: string, where: Extract<SheetEdit, { readonly put: stri
   if (!done.ok) throw new Error(done.why)
   return done.value.sheet
 }
-/** Styles that hold on a phone alone. */
-export const onPhone = (html: string, css: string) => html.replace(/<\/style>/i, `\n@media (max-width: 700px) { [${PLANTED}] { ${css} } }\n</style>`)
+const ruled = (html: string, rule: string) => html.replace(/<\/style>/i, `\n${rule}\n</style>`)
+/** Styles of what was planted that hold on a phone alone. */
+export const onPhone = (html: string, css: string) => ruled(html, `@media (max-width: 700px) { [${PLANTED}] { ${css} } }`)
+/** Styles of the hint in a field that was planted. */
+export const onHint = (html: string, css: string) => ruled(html, `[${PLANTED}]::placeholder { ${css} }`)
 
 type Planting = Plant['plant']
 export const styled = (css: (page: Right, one: Both) => string, find: (page: Right) => Both | undefined = paragraph): Planting => page => {
@@ -117,7 +118,7 @@ export const styled = (css: (page: Right, one: Both) => string, find: (page: Rig
   return one && { html: dress(page.html, one.mark, css(page, one)) }
 }
 /** Something new after the longest text, in the two colours of its words. */
-export const added = (markup: (colours: { ink: string; ground: string }, page: Right) => string): Planting => page => {
+export const added = (markup: (colours: Colours, page: Right) => string): Planting => page => {
   const mark = after(page)
   return mark === undefined ? undefined : { html: put(page.html, 'after', mark, markup(pair(page, mark), page)), after: mark }
 }

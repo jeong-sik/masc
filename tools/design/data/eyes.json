@@ -31,14 +31,16 @@
     "seam": { "kind": "seam", "text": "surfaces touch, or stand clear of each other", "high": [0, 1], "why": "ours: one pixel of what is behind them looks like a crack" }
   },
   "counted": {
-    "about": "What the checks find of the damage that scripts/planted.ts puts into pages that look right: into how many pages it was put, and in how many it was found. So far only the kinds that no check looks for stand here; a full run of the script writes all of them, with the false alarms. unseen names what is not found; every drawing says so.",
+    "about": "What the checks find of the damage that scripts/planted.ts puts into pages that look right: into how many pages it was put, and in how many it was found. So far only the kinds that no check looks for stand here, two of them never planted yet; a full run of the script writes all of them, with the false alarms. unseen names what is not found; every drawing says so.",
     "on": "2026-12-26",
     "kinds": [
       { "kind": "a column 3px out of line with the others", "by": [], "planted": 11, "caught": 0, "unseen": "edges that are nearly in line" },
       { "kind": "an empty place as high as a screen", "by": [], "planted": 11, "caught": 0, "unseen": "large empty places" },
       { "kind": "bars whose lengths contradict their numbers", "by": [], "planted": 11, "caught": 0, "unseen": "numbers that contradict each other or their chart" },
       { "kind": "two boxes that run into each other", "by": [], "planted": 11, "caught": 0, "unseen": "boxes that run into each other" },
-      { "kind": "one card of a row with other corners", "by": [], "planted": 11, "caught": 0, "unseen": "one of a row that is styled otherwise" }
+      { "kind": "one card of a row with other corners", "by": [], "planted": 11, "caught": 0, "unseen": "one of a row that is styled otherwise" },
+      { "kind": "a line of the next box through words", "by": [], "planted": 0, "caught": 0, "unseen": "lines that run through words" },
+      { "kind": "words on the upper and the lower line of their box", "by": [], "planted": 0, "caught": 0, "unseen": "words on the upper or lower line of their box" }
     ]
   }
 }

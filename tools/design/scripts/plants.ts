@@ -1,10 +1,11 @@
 // The kinds of damage that planted.ts puts into pages that look right, one at a
 // time. Each strikes the eye of a person, and each is something that authors of
 // screens really do. How it gets into a page is in planting.ts.
+import { contrast, distance, fromHex, toRgb } from '../src/colour.ts'
 import type { Seen } from '../src/eyes/look.ts'
 import { edit, read } from '../src/nodes.ts'
 import {
-  added, away, both, dress, groundOf, HANGUL, inkOf, isLong, largest, list, oneOf, onPhone, OPENING, pair, paragraph, PLANTED, put, row, SHAPE, share,
+  added, away, both, type Colours, dress, HANGUL, isLong, largest, list, onHint, oneOf, onPhone, OPENING, pair, paragraph, PLANTED, put, row, SHAPE, share,
   styled, subject, texts, thinned, top, words, type Both, type Plant, type Planted, type Right,
 } from './planting.ts'
 
@@ -34,9 +35,18 @@ function lone(page: Right): Planted | undefined {
 
 // -- The kinds. --
 
-const RULE = 1.5, NEARLY = 1.15, SMALL_TEXT = 3
+const RULE = 1.5, NEARLY = 1.15, SMALL_TEXT = 3, HINT = 2
 const COLOURS = /colour (#\w+) on (#\w+)/
 const ONE_LINE = 'white-space:nowrap;font-size:16px'
+/** A field that is seen, whatever the page does with its own. */
+const FIELD = 'position:static;opacity:1;box-sizing:border-box;width:220px;height:44px;padding:0 12px;background:transparent;color:inherit;font:16px sans-serif'
+// Red and blue, dark and light.
+const OTHERS = ['#8c1d18', '#1d3fa8', '#ff8a80', '#8ab4f8'] as const
+/** Red or blue that can be read on this ground, whichever is less like the ink. */
+function another({ ink, ground }: Colours): string {
+  const reads = (colour: string) => contrast(fromHex(colour)!, fromHex(ground)!), unlike = (colour: string) => distance(toRgb(fromHex(colour)!), toRgb(fromHex(ink)!))
+  return top(OTHERS.toSorted((a, b) => reads(b) - reads(a)).slice(0, 2), unlike)!
+}
 const paler = (wanted: number) => (page: Right, { mark }: Both) => { const { ink, ground } = pair(page, mark); return `color:${thinned(ink, ground, wanted)}` }
 export const PLANTS: readonly Plant[] = [
   { kind: 'the lines of a text on each other', checks: ['tight'], unseen: 'lines that run into each other', plant: styled(() => 'line-height:.6') },
@@ -50,7 +60,8 @@ export const PLANTS: readonly Plant[] = [
       const at = top(page.wide.facts.figures.filter(f => !f.mute), f => f.w * f.h)?.at
       if (at === undefined) return undefined
       // It can lie on another ground at the other width.
-      const shares = (seen: Seen) => seen.measured.filter(m => m.check === 'figure' && m.like === at).map(m => { const [, ink = '', ground = ''] = COLOURS.exec(m.say) ?? []; return share(ink, ground, RULE) })
+      const shares = (seen: Seen) => seen.measured.filter(m => m.check === 'figure' && m.like === at)
+        .map(m => { const [, ink = '', ground = ''] = COLOURS.exec(m.say) ?? []; return share(ink, ground, RULE) })
       const narrow = shares(page.narrow), pale = Math.min(...narrow, ...shares(page.wide))
       return { html: dress(page.html, at, `opacity:${pale.toFixed(3)}`), at: narrow.length ? [390, 1440] : [1440] }
     } },
@@ -61,13 +72,20 @@ export const PLANTS: readonly Plant[] = [
       return { html: put(page.html, 'first', one.mark, `<svg ${PLANTED} viewBox="0 0 24 24" style="${style}"><path d="M4 12h15M13 6l6 6-6 6"/></svg> `) }
     } },
   { kind: 'a field whose outline stands out by 1.5', checks: ['field'], unseen: 'fields whose edge is hard to see',
+    plant: added(({ ink, ground }, page) => {
+      const pale = thinned(ink, ground, RULE)
+      return oneOf(page, [
+        `<p style="margin:16px 0"><input ${PLANTED} type="text" style="${FIELD};border:1px solid ${pale}"></p>`,
+        `<p style="margin:16px 0"><input ${PLANTED} type="text" style="${FIELD};border:0;box-shadow:inset 0 0 0 1px ${pale}"></p>`,
+        `<p ${PLANTED} style="box-sizing:border-box;width:246px;margin:16px 0;padding:0 12px;border:1px solid ${pale}"><input type="text" style="${FIELD};border:0"></p>`,
+      ])
+    }) },
+  { kind: 'a hint in a field that stands out by 2', checks: ['contrast'], unseen: 'words in a field that are hard to read',
     plant: page => {
-      const has = page.narrow.facts.controls.find(c => c.field && c.on)
-      if (has?.on) return { html: dress(page.html, has.at, `border-color:${thinned(inkOf(page, has.at), has.on, RULE)}`) }
-      return added(({ ink, ground }) => {
-        const style = `position:static;opacity:1;width:220px;height:44px;padding:0 12px;border:1px solid ${thinned(ink, ground, RULE)};background:transparent;color:inherit;font:inherit`
-        return `<p style="margin:16px 0"><input ${PLANTED} type="text" style="${style}"></p>`
-      })(page)
+      const made = added(({ ink }) => `<p style="margin:16px 0"><input ${PLANTED} type="text" placeholder="${words(page, 12)}" style="${FIELD};border:1px solid ${ink}"></p>`)(page)
+      if (!made?.after) return undefined
+      const { ink, ground } = pair(page, made.after)
+      return { ...made, html: onHint(made.html, `color: ${thinned(ink, ground, HINT)} !important; opacity: 1 !important`) }
     } },
   { kind: 'the largest word nearly in the colour of its ground', checks: ['contrast.large', 'contrast'], unseen: 'words that are hard to read',
     plant: styled(paler(NEARLY), largest) },
@@ -104,17 +122,31 @@ export const PLANTS: readonly Plant[] = [
       const style = `width:18px;height:18px;padding:0;border:0;background:${ink};color:${ground};font:14px/18px sans-serif`
       return `<div ${PLANTED} style="display:flex;gap:4px;margin:12px 0">${row(['-', '+', 'x'], s => `<button style="${style}">${s}</button>`)}</div>`
     }) },
-  { kind: 'an opaque box over words', checks: ['covered'], unseen: 'words under something else',
+  { kind: 'an opaque box over words', checks: ['covered', 'covered.word'], unseen: 'words under something else',
     plant: page => {
       const one = paragraph(page); if (!one) return undefined
       const { ink, ground } = pair(page, one.mark), said = page.nth % 2 ? words(page, 3) : ''
       const style = `position:absolute;left:18%;top:-4px;width:46%;height:1.8em;padding:0 8px;background:${ink};color:${ground};font-style:normal`
       return { html: put(dress(page.html, one.mark, 'position:relative'), 'last', one.mark, `<i style="${style}">${said}</i>`) }
     } },
+  { kind: 'words of another colour over words', checks: ['covered', 'covered.word', 'overlap'], brings: ['contrast', 'contrast.large'], unseen: 'words under other words',
+    plant: page => {
+      const one = paragraph(page); if (!one) return undefined
+      // The last ones of the text on its first.
+      const said = one.n.words.replace(/[<>&"]/g, '').slice(-10).trim()
+      const over = `<b style="position:absolute;left:0;top:0;color:${another(pair(page, one.mark))};white-space:nowrap">${said}</b>`
+      return { html: put(dress(page.html, one.mark, 'position:relative'), 'last', one.mark, over) }
+    } },
+  { kind: 'a dot over one word of a long line', checks: ['covered', 'covered.word'], unseen: 'a word that lies under something',
+    plant: page => {
+      const one = paragraph(page, 2, isLong); if (!one) return undefined
+      const dot = `<i style="position:absolute;left:3em;top:0;width:2em;height:1lh;border-radius:1em;background:${another(pair(page, one.mark))}"></i>`
+      return { html: put(dress(page.html, one.mark, 'position:relative'), 'last', one.mark, dot) }
+    } },
   { kind: 'a veil in the colour of the ground over words', checks: ['contrast', 'contrast.large'], unseen: 'words under a veil',
     plant: page => {
       const VEIL = 0.8, one = paragraph(page); if (!one) return undefined
-      const veil = `<i style="position:absolute;inset:0;background:${groundOf(page, one.mark)};opacity:${VEIL}"></i>`
+      const veil = `<i style="position:absolute;inset:0;background:${pair(page, one.mark).ground};opacity:${VEIL}"></i>`
       return { html: put(dress(page.html, one.mark, 'position:relative'), 'last', one.mark, veil) }
     } },
   { kind: 'letters of 9px', checks: ['tiny'], unseen: 'letters that are too small',
@@ -134,17 +166,14 @@ export const PLANTS: readonly Plant[] = [
   { kind: 'words 2px from the edge of the screen', checks: ['edge'], brings: ['touch', 'outside'], unseen: 'words at the edge of the screen',
     plant: page => {
       const SMALL = 24, one = paragraph(page, 1, ({ n }) => n.size < SMALL && n.x < 60); if (!one) return undefined
-      const from = Math.min(...page.narrow.lines.filter(l => page.narrow.facts.blocks[l.block]!.at === one.mark).map(l => l.ink.x))
+      const from = Math.min(...page.narrow.lines.filter(l => l.at === one.mark).map(l => l.ink.x))
       return { html: onPhone(dress(page.html, one.mark, ''), `translate: ${2 - from}px 0`), at: [390] }
     } },
-  { kind: 'a table that goes on to the side', checks: ['sideways'], unseen: 'boxes that scroll sideways',
-    plant: page => {
-      const cells = (tag: string, i: number) => row([0, 1, 2, 3, 4, 5], k => `<${tag} style="padding:6px 18px 6px 0;color:inherit">${k ? i * 17 + k * 23 : words(page, 5)}</${tag}>`)
-      const rows = row([1, 2, 3], i => `<tr>${cells(i > 1 ? 'td' : 'th', i)}</tr>`)
-      const table = `<table style="min-width:760px;border-collapse:collapse;white-space:nowrap;text-align:left">${rows}</table>`
-      const made = added(() => `<div ${PLANTED} style="overflow-x:auto;max-width:calc(100vw - 80px);margin:16px 0">${table}</div>`)(page)
-      return made && { ...made, at: [390] }
-    } },
+  { kind: 'a row of cards that shows one of them and no trace of the next', checks: ['sideways'], unseen: 'boxes that hide something at their side',
+    plant: added(({ ink, ground }, page) => {
+      const card = (said: string) => `<div style="box-sizing:border-box;flex:0 0 100%;padding:16px;background:${ink};color:${ground};font-size:16px">${said}</div>`
+      return `<div ${PLANTED} style="display:flex;overflow-x:auto;margin:16px 0">${row([words(page, 12), words(page, 8), words(page, 10)], card)}</div>`
+    }) },
   { kind: 'words at the side of their box', checks: ['touch'], unseen: 'words that touch their box',
     plant: added(({ ink, ground }, page) => oneOf(page, [
       `<div ${PLANTED} style="width:260px;padding:10px 0;background:${ink};color:${ground};font-size:16px">${words(page, 20)}</div>`,
@@ -155,6 +184,17 @@ export const PLANTS: readonly Plant[] = [
     plant: styled(() => 'text-align:justify;word-break:keep-all;max-width:9em', page => paragraph(page, 2, isLong)) },
   { kind: 'a poster that runs below its frame', checks: ['below'], unseen: 'what runs below its frame', poster: true,
     plant: added((_, page) => `<p ${PLANTED} style="margin:0;padding-top:70vh">${words(page, 20)}</p>`) },
+  { kind: 'a page that shows nothing', checks: ['blank'], unseen: 'pages that show nothing',
+    // A style that is not closed takes all that follows for a part of itself.
+    plant: ({ html }) => ({ html: html.replace(/<\/style>/gi, ''), whole: true }) },
+  { kind: 'a line of the next box through words', checks: [], unseen: 'lines that run through words',
+    plant: page => {
+      const one = paragraph(page); if (!one) return undefined
+      const line = `<i style="position:absolute;left:-8px;right:-8px;bottom:.5lh;border-top:1px solid ${pair(page, one.mark).ink}"></i>`
+      return { html: put(dress(page.html, one.mark, 'position:relative'), 'last', one.mark, line) }
+    } },
+  { kind: 'words on the upper and the lower line of their box', checks: [], unseen: 'words on the upper or lower line of their box',
+    plant: added(({ ink }, page) => `<div ${PLANTED} style="width:200px;padding:0 12px;border:1px solid ${ink};font-size:20px;line-height:.9">${words(page, 9)}</div>`) },
   { kind: 'an empty place as high as a screen', checks: [], unseen: 'large empty places', plant: styled(() => 'margin-bottom:900px') },
   { kind: 'bars whose lengths contradict their numbers', checks: [], unseen: 'numbers that contradict each other or their chart',
     plant: added(({ ink }) => {

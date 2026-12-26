@@ -22,6 +22,7 @@ type addon_package_catalog = {
 }
 
 type addon_package_preview = {
+  impact : Wire_addon_impact.t;
   manifest_path : string;
   id : string;
   revision : string;

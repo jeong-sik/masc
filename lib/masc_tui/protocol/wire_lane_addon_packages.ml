@@ -27,6 +27,7 @@ type addon_package_catalog = {
 }
 
 type addon_package_preview = {
+  impact : Wire_addon_impact.t;
   manifest_path : string;
   id : string;
   revision : string;
@@ -80,6 +81,8 @@ let decode_addon_package_catalog json =
 let decode_addon_package_preview json =
   let* _, body = unwrap_v2_or_raw json in
   let* manifest_path = required_nonblank_string body "manifest_path" in
+  let* impact = required_object_field body "impact" in
+  let* impact = Wire_addon_impact.decode impact in
   let* pkg = required_object_field body "package" in
   let* id = required_nonblank_string pkg "id" in
   let* revision =
@@ -143,6 +146,7 @@ let decode_addon_package_preview json =
   in
   Ok
     {
+      impact;
       manifest_path;
       id;
       revision;

@@ -9,7 +9,7 @@
  (name radio_store_driver)
  (modules radio_store_driver radio_shift_requests radio_signal_requests radio_panel_requests
   radio_listener_requests radio_news_requests radio_script_requests radio_report_requests
-  radio_audience_requests radio_find_requests radio_link_requests
+  radio_audience_requests radio_find_requests radio_link_requests radio_player_requests
   radio_ask_requests radio_outside_requests radio_edit_requests
   radio_brief_requests radio_sound_requests radio_call_requests radio_voice_requests
   radio_desk_requests radio_bulletin_requests radio_theme_requests

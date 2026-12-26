@@ -1,0 +1,13 @@
+From MascRadioPlayer Require Import RadioPlayerLaws.
+
+Print Assumptions no_link_or_read_error_is_accepted.
+Print Assumptions only_the_cache_can_be_absent.
+Print Assumptions only_a_private_folder_can_hold_the_pairing.
+Print Assumptions only_an_owner_controlled_program_can_run.
+Print Assumptions neither_working_directory_can_be_changed_by_others.
+Print Assumptions another_service_never_interrupts_the_player.
+Print Assumptions only_the_same_live_attempt_continues.
+Print Assumptions a_live_player_must_be_stopped_before_a_new_start.
+Print Assumptions a_restart_replaces_the_live_player.
+Print Assumptions an_exit_is_reported_for_exactly_the_attempt_that_ended.
+Print Assumptions an_ended_song_starts_again.

@@ -554,6 +554,17 @@ class VoicesInOcaml(unittest.TestCase):
                 # A tone with a tag is refused before anybody cuts it.
                 self.make_tones(name, sound, question, [] if name == "tagged" else lengths)
 
+    def test_music_that_others_could_change_is_not_kept(self) -> None:
+        sound, ffmpeg, folder = (self.folder / name for name in ("sound", "ffmpeg", "open"))
+        sound.write_bytes(frame(random.Random(63_400), LIVE) * 40)
+        ffmpeg.write_text(f'#!/bin/sh\ncat "{sound}"\n', encoding="utf-8")
+        ffmpeg.chmod(0o700)
+        folder.mkdir()
+        folder.chmod(0o777)
+        # The Python station plays from such a folder. This one reads none of its files.
+        _, said = self.driver.ask(["tones", str(folder), str(ffmpeg), "앞 질문", [1.0]])["ok"]
+        self.assertEqual(list(said), ["refused"])
+
     def make_tones(self, name: str, sound: bytes, question: str, lengths: list[float]) -> None:
         said, answers = [], []
         (self.folder / name).write_bytes(sound)

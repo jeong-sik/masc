@@ -22,7 +22,8 @@ val handover : Eio_unix.Stdenv.base -> ffmpeg:string -> (string, string) result
 (** An MP3 file of twelve seconds. {!Radio_sounds.Mp3.beginning} cuts it. *)
 
 val keep_handover : folder:string -> string -> (Radio_sounds.Voice.t, string) result
-(** Saves such a beginning under a name that says what is in it. *)
+(** Saves such a beginning under a name that says what is in it. Afterwards
+    {!is_handover} is true. *)
 
 val is_handover : folder:string -> Radio_sounds.Voice.t -> bool
 (** Whether it is there and still has the contents that its name says. This reads

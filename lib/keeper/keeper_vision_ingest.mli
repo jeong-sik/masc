@@ -5,9 +5,9 @@
     read the pixels later with [keeper_analyze_image]. The placeholder names the
     format of the bytes, not the type that the block declared.
 
-    - {!fallback_projector} projects the content of one request while a lane is
-      walked. [Eager] input runs at most one bounded [analyze_image] vision
-      sub-call per walk and embeds the reading in the placeholder.
+    - {!fallback_projector} reads each distinct eligible [Eager] image for
+      the current attempt. A failed reading leaves that image's handle
+      available and does not suppress the other readings.
     - {!evict_tool_result_images} does the same for an official-client tool
       result, without a provider call. *)
 
@@ -53,19 +53,17 @@ val fallback_projector
   -> mode:mode
   -> Agent_core.Types.content_block list
   -> image_projection
-(** One projector per lane walk. Unsupported inline images become durable
+(** One projector per candidate attempt. Unsupported inline images become durable
     artifact/read placeholders, including images nested in tool results.
-    Repeated candidates reuse the same result instead of calling vision again.
+    Repeated occurrences of a source in the same mode reuse the result.
     URL and file-id carriers become explicit unread reference text; this does
     not fetch them or claim that the artifact-only analyze_image tool can.
     Project the current goal with [Eager] before historical [Store_only] input.
     The original blocks remain available to later image-capable candidates.
 
     [exclude_runtime_ids] reaches {!Keeper_vision_tool.run_vision} unchanged.
-    One projector serves one lane walk, so the set is the walk's own candidates
-    and is fixed when the projector is built: every one of them has either
-    already been dispatched to or is about to be by this same walk, and a
-    delegation to either is work the walk is doing anyway (#34829). *)
+    The driver excludes the current candidate and the ones already tried.
+    A later candidate may still be available for vision. *)
 
 val error_reasons : string list
 (** Every reason an image eviction can fail with. Closed by construction —

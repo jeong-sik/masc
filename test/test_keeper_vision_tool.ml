@@ -1736,10 +1736,7 @@ let test_fallback_projection_preserves_artifacts_and_caches_each_mode () =
       (Runtime_agent.For_testing.required_modalities_of_content_blocks original
        = [ "image" ]))
 
-(* The projector is built once per lane walk and carries that walk's spent
-   accounts. A projector that dropped them would send the delegation back to
-   the runtimes the walk just tried (#34829). One eager read per turn is the
-   budget ([max_eager_reads_per_turn]), so the boundary is observed once. *)
+(* Each delegation must avoid the candidates this walk already tried (#34829). *)
 let test_fallback_read_receives_the_walks_excluded_runtimes () =
   with_temp_base (fun _ ->
     let keeper_name = "vision-fallback-exclusion" in
@@ -1802,6 +1799,44 @@ let test_fallback_semantic_read_is_cached_after_completion () =
        assert (String_util.contains_substring reference "artifact:");
        assert (not (String_util.contains_substring reference "image read:"))
      | _ -> failwith "checkpoint projection must preserve an unread artifact"))
+
+let test_failed_read_keeps_its_artifact_and_the_next_image_is_read () =
+  with_temp_base (fun _ ->
+    let keeper_name = "vision-independent-readings" in
+    let before = "\x89PNG\r\n\x1a\nbefore" and after = "\x89PNG\r\n\x1a\nafter" in
+    let image bytes =
+      let media_type = "image/png" in
+      Agent_core.Types.image_block ~media_type ~source:(stored_source ~media_type bytes)
+    in
+    let reads = ref [] in
+    let excluded = [ "primary.text_model" ] in
+    let observation = "After: build 412 is running." in
+    let read ~exclude_runtime_ids (source : Vt.readable_image) =
+      assert (exclude_runtime_ids = excluded);
+      reads := source.bytes :: !reads;
+      if String.equal source.bytes before then Some (Error "eager_timeout")
+      else Some (Ok observation)
+    in
+    let project = Vi.For_testing.fallback_projector ~media_store:test_media_store
+        ~exclude_runtime_ids:excluded ~read ~keeper_name () in
+    let subject = [image before; image after; image before] in
+    let result = project ~mode:Vi.Eager subject in
+    assert (project ~mode:Vi.Eager subject = result);
+    assert (List.rev !reads = [before; after]);
+    let original text =
+      let handle = artifact_handle_of_placeholder text |> Store.of_string in
+      match Vt.load_artifact ~dir:(Vt.vision_store_dir ~keeper_name ()) handle with
+      | Ok bytes -> bytes
+      | Error error -> failwith (Store.load_error_to_string error)
+    in
+    match result.blocks with
+    | [Agent_core.Types.Text failed; Agent_core.Types.Text read; repeated] ->
+      assert (String.equal (original failed) before);
+      assert (String.equal (original read) after);
+      assert (String_util.contains_substring read observation);
+      assert (not (String_util.contains_substring failed observation));
+      assert (repeated = Agent_core.Types.Text failed)
+    | _ -> failwith "one unread image suppressed the other image or lost its reference")
 
 let test_cancelled_fallback_read_can_retry_without_cached_failure () =
   with_temp_base (fun _ ->
@@ -3226,6 +3261,7 @@ let run_all () =
   test_fallback_projection_preserves_artifacts_and_caches_each_mode ();
   test_fallback_reference_projection_is_explicitly_unread ();
   test_fallback_semantic_read_is_cached_after_completion ();
+  test_failed_read_keeps_its_artifact_and_the_next_image_is_read ();
   test_fallback_read_receives_the_walks_excluded_runtimes ();
   test_cancelled_fallback_read_can_retry_without_cached_failure ();
   test_vision_candidate_cancellation_does_not_failover ();

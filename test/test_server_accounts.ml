@@ -1275,7 +1275,7 @@ let dashboard_directives =
   [ "base-uri 'none'"
   ; "connect-src 'self'"
   ; "default-src 'none'"
-  ; "font-src 'self'"
+  ; "font-src 'self' data:"
   ; "form-action 'none'"
   ; "frame-ancestors 'none'"
   ; "img-src 'self' data: blob:"

@@ -11,14 +11,16 @@ let dashboard_bundle_page = Server_dashboard_bundle_health.page
 let dashboard_bundle_assets = "assets/"
 
 (* The dashboard fetches an attachment with the session cookie and draws it
-   from a [blob:] URL, so images and media may come from one. The music player
+   from a [blob:] URL, so images and media may come from one. An artifact
+   preview runs under this policy, too, and a document that carries its
+   pictures and its fonts has them in [data:] URLs. The music player
    compiles its WebAssembly in the audio thread, which runs under the policy of
    the page; ['wasm-unsafe-eval'] lets that in and still refuses [eval]. *)
 let policy_with_style_src style_src =
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; script-src-attr 'none'; style-src "
   ^ style_src
   ^ "; style-src-attr 'unsafe-inline'; object-src 'none'; img-src 'self' data: blob:; \
-     media-src 'self' blob:; font-src 'self'; connect-src 'self'; "
+     media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; "
   ^ Account_page.formless_limits
 ;;
 

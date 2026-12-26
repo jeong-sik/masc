@@ -22,8 +22,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, what: difference }
-          - { os: macos-26, what: difference }
+          - { os: ubuntu-24.04, what: text }
+          - { os: macos-26, what: text }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

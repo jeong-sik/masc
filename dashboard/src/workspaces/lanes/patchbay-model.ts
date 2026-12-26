@@ -6,11 +6,7 @@
  * without relying on unsafe wire casts or silent unknown-value fallbacks.
  */
 
-import {
-  normalizeLaneCover,
-  parseLaneArchetype,
-  type LaneArchetype,
-} from './lane-identity'
+import type { LaneArchetype } from './lane-identity'
 import { writerFilterLabel } from '../../lib/patchbay-channel-writers'
 import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames } from './patchbay-channel-filter'
 import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
@@ -1502,8 +1498,8 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     ...(patch.clearedJudges && patch.judges?.length === 0 && (stored?.judges?.length ?? 0) > 0 ? ['judges = []'] : []),
   ]
   const effectiveAuthority = patchRequiresOperatorAuthority(patch)
-  const archetype = parseLaneArchetype(patch.archetype ?? null)
-  const cover = normalizeLaneCover(patch.cover ?? null)
+  const archetype = patch.archetype ?? null
+  const cover = patch.cover ?? null
   const lines: string[] = [
     ...(cleared.length > 0 ? [...cleared, ''] : []),
     '[patch]',

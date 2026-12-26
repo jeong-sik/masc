@@ -55,4 +55,10 @@ describe('decodePackagePreview', () => {
     expect(() => decodePackagePreview(preview('{"type":"object"}'))).toThrow(/binding_schema/)
     expect(() => decodePackagePreview(preview(undefined))).toThrow(/binding_schema/)
   })
+
+  it('refuses an image state it does not know, and names it', () => {
+    const answer = preview(null)
+    const execution = { ...answer.execution, image: { state: 'pulling' } }
+    expect(() => decodePackagePreview({ ...answer, execution })).toThrow(/pulling/)
+  })
 })

@@ -20,29 +20,29 @@ export function expectWireRecord(raw: unknown, context: string): Record<string, 
   return raw
 }
 
-export function expectOptionalArrayField<T>(
+export function expectOptionalArrayField(
   record: Record<string, unknown>,
   field: string,
   context: string,
-): readonly T[] {
+): readonly unknown[] {
   const value = record[field]
   if (value === undefined) return []
   if (!Array.isArray(value)) {
     throw new Error(`${context}: "${field}" 필드는 배열이어야 합니다 (${describeWireType(value)} 수신).`)
   }
-  return value as readonly T[]
+  return value
 }
 
-export function expectRequiredArrayField<T>(
+export function expectRequiredArrayField(
   record: Record<string, unknown>,
   field: string,
   context: string,
-): readonly T[] {
+): readonly unknown[] {
   const value = record[field]
   if (!Array.isArray(value)) {
     throw new Error(`${context}: "${field}" 필드는 필수 배열입니다 (${describeWireType(value)} 수신).`)
   }
-  return value as readonly T[]
+  return value
 }
 
 export function expectRequiredRecordField(
@@ -95,18 +95,17 @@ export function expectNullableStringField(
   return value
 }
 
-export function expectRecordElements<T>(
+export function expectRecordElements(
   items: readonly unknown[],
   field: string,
   context: string,
-): readonly T[] {
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i]
+): readonly Record<string, unknown>[] {
+  return items.map((item, i) => {
     if (!isRecord(item)) {
       throw new Error(`${context}: "${field}[${i}]" 항목은 객체여야 합니다 (${describeWireType(item)} 수신).`)
     }
-  }
-  return items as readonly T[]
+    return item
+  })
 }
 
 export function expectStringElements(
@@ -123,12 +122,12 @@ export function expectStringElements(
   return items as readonly string[]
 }
 
-export function expectOptionalRecordArrayField<T>(
+export function expectOptionalRecordArrayField(
   record: Record<string, unknown>,
   field: string,
   context: string,
-): readonly T[] {
-  return expectRecordElements<T>(expectOptionalArrayField<unknown>(record, field, context), field, context)
+): readonly Record<string, unknown>[] {
+  return expectRecordElements(expectOptionalArrayField(record, field, context), field, context)
 }
 
 export function expectOptionalStringArrayField(
@@ -136,7 +135,7 @@ export function expectOptionalStringArrayField(
   field: string,
   context: string,
 ): readonly string[] {
-  return expectStringElements(expectOptionalArrayField<unknown>(record, field, context), field, context)
+  return expectStringElements(expectOptionalArrayField(record, field, context), field, context)
 }
 
 /** A code the server sent, read against the codes this build knows. */

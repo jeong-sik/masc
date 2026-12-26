@@ -68,6 +68,14 @@ let official_client_slot = function
   | Registry.Http (_ : Registry.selected_slot) -> false
 ;;
 
+(* The Gate leaves the place in the row, beside the turn that made the call. *)
+let tells_place (entry : pending_approval) =
+  Option.bind
+    entry.request_context
+    (Json_util.assoc_member_opt Keeper_gate_types.destination_key)
+  |> Option.is_some
+;;
+
 let prepare_flow
       ~(entry : pending_approval)
   =
@@ -76,7 +84,7 @@ let prepare_flow
     |> Lane_addon_action.canonical
   in
   let* system_prompt =
-    system_prompt ()
+    system_prompt ~tells_place:(tells_place entry)
     |> Result.map_error (fun detail ->
       "HITL Gate judgment prompt unavailable: " ^ detail)
   in
@@ -95,7 +103,8 @@ let prepare_flow
 ;;
 
 let snapshot_topology_readiness () =
-  let* system_prompt = system_prompt () in
+  (* The longer of the two texts, so that none is missing when a call needs it. *)
+  let* system_prompt = system_prompt ~tells_place:true in
   let* registry = Registry.current () |> Result.map_error registry_error in
   let* resolved =
     Registry.resolve_lane registry ~lane_id

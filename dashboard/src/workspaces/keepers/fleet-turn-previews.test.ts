@@ -117,30 +117,23 @@ describe('a turn preview read from a shared Observer frame', () => {
   const frame = (more: object) => ({ type: 'keeper_turn_preview_changed', name: 'alpha', ...more })
 
   it('carries the Keeper and the turn it belongs to', () => {
-    const event = parseKeeperTurnPreviewEvent('message', frame({ observation: { owner_key: 'A', preview: wire } }))
+    const event = parseKeeperTurnPreviewEvent(frame({ observation: { owner_key: 'A', preview: wire } }))
     expect(event).toMatchObject({ keeperName: 'alpha', ownerKey: 'A', preview: { status_text: 'rt · tool', revision: 4 } })
-  })
-
-  it('is read from a JSON-RPC envelope too', () => {
-    const event = parseKeeperTurnPreviewEvent('message', {
-      jsonrpc: '2.0', params: frame({ observation: { owner_key: 'A', preview: wire } }),
-    })
-    expect(event?.keeperName).toBe('alpha')
   })
 
   it('reads why an attempt failed, and takes a blank reason for none', () => {
     const failure = (last_failure: unknown) =>
-      parseKeeperTurnPreviewEvent('message', frame({ observation: { owner_key: 'A', preview: { ...wire, last_failure } } }))?.preview.last_failure
+      parseKeeperTurnPreviewEvent(frame({ observation: { owner_key: 'A', preview: { ...wire, last_failure } } }))?.preview.last_failure
     expect(failure('429 from provider')).toBe('429 from provider')
     expect(failure('  ')).toBeNull()
     expect(failure(null)).toBeNull()
     // A server from before the field.
-    expect(parseKeeperTurnPreviewEvent('message', frame({ observation: { owner_key: 'A', preview: wire } }))?.preview.last_failure).toBeNull()
+    expect(parseKeeperTurnPreviewEvent(frame({ observation: { owner_key: 'A', preview: wire } }))?.preview.last_failure).toBeNull()
   })
 
   it('reads the runtime of the latest candidate, and none from a server before the field', () => {
     const runtimeOf = (preview: object) =>
-      parseKeeperTurnPreviewEvent('message', frame({ observation: { owner_key: 'A', preview } }))?.preview.runtime_id
+      parseKeeperTurnPreviewEvent(frame({ observation: { owner_key: 'A', preview } }))?.preview.runtime_id
     expect(runtimeOf({ ...wire, runtime_id: 'cc.opus' })).toBe('cc.opus')
     expect(runtimeOf({ ...wire, runtime_id: null })).toBeNull()
     expect(runtimeOf(wire)).toBeNull()
@@ -154,7 +147,7 @@ describe('a turn preview read from a shared Observer frame', () => {
     ['another event of the same Keeper', { type: 'keeper_turn_changed', name: 'alpha' }],
     ['something that is not a frame', 'keeper_turn_preview_changed'],
   ])('is nothing for %s', (_what, data) => {
-    expect(parseKeeperTurnPreviewEvent('message', data)).toBeNull()
+    expect(parseKeeperTurnPreviewEvent(data)).toBeNull()
   })
 })
 

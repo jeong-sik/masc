@@ -3,7 +3,6 @@ import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import {
   decodeRepositoryAdvance,
   discoverRepositories,
-  normalizeRepositoryGitStatus,
   removeRepository,
   repositoryAdvanceSummary,
   type RepositoryAdvanceOutcome,
@@ -60,30 +59,17 @@ describe('repositories API', () => {
       .toThrow('Malformed repository sync response')
   })
 
-  it('does not silently coerce malformed git_status to a clean tree', () => {
-    expect(normalizeRepositoryGitStatus({
-      state: 'available',
-      dirty: true,
-      changed_files: '3',
-    })).toEqual({
-      state: 'unavailable',
-      source: '',
-      error: 'malformed repository git_status payload',
-    })
-  })
-
-  it('discoverRepositories registers discovered repositories through the backend', async () => {
-    stubFetch({
-      repositories: [{ id: 'ws', name: 'ws', local_path: '/Users/worker/ws', status: 'active' }],
-      discovered: true,
-      registered: true,
-    })
-
-    const repos = await discoverRepositories()
+  it('discoverRepositories answers how many repositories the server registered', async () => {
+    stubFetch({ repositories: [], total: 2, discovered: true, registered: true })
+    expect(await discoverRepositories()).toBe(2)
     const call = mockFetch.mock.calls[0]!
     expect(call[0]).toBe('/api/v1/repositories/discover')
     expect((call[1] as RequestInit).method).toBe('POST')
-    expect(repos).toHaveLength(1)
+  })
+
+  it('does not read an unknown scan answer as nothing found', async () => {
+    stubFetch({ ok: true })
+    await expect(discoverRepositories()).rejects.toThrow('Malformed repository scan response')
   })
 
   it('removeRepository deletes by URL-encoded id', async () => {

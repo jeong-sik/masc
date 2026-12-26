@@ -359,7 +359,15 @@ let open_request (request : request) =
     ()
 ;;
 
-let submit ?observation ?cable_handover request =
+(* The judge of a waiting call reads its row, and finds the place of the call
+   beside the turn that made it. *)
+let request_context ?destination (context : causal_context) =
+  match context.snapshot, destination with
+  | `Assoc turn, Some place -> `Assoc (turn @ [ destination_key, place ])
+  | snapshot, (Some _ | None) -> snapshot
+;;
+
+let submit ?observation ?cable_handover ?destination request =
   Keeper_approval_queue.submit_pending
     ~origin:(request_origin request)
     ~keeper_name:request.keeper_name
@@ -368,7 +376,7 @@ let submit ?observation ?cable_handover request =
     ~call_summary:request.call_summary
     ~base_path:request.base_path
     ?turn_id:(request_turn_id request)
-    ?request_context:(Option.map (fun context -> context.snapshot) request.causal_context)
+    ?request_context:(Option.map (request_context ?destination) request.causal_context)
     ?observation
     ?cable_handover
     ?task_id:request.task_id

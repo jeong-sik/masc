@@ -383,10 +383,6 @@ let default_runtime_ids ~default_runtime_id ~lanes =
   | Some lane -> Runtime_lane.ordered_candidates lane
 ;;
 
-let initial_runtime_id ~default_runtime_id ~lanes =
-  List.nth_opt (default_runtime_ids ~default_runtime_id ~lanes) 0
-;;
-
 (* A refused verification names its cause: a 429 the operator only waits out,
    a spent quota and a refused key need different answers. The cause is read
    from the typed error each transport already produces, never from its

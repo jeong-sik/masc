@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<4f63da2c6e29171890123613a842495b>>
- * @relayHash 2df046fb3bee5f29b08db42b2f054abc
+ * @generated SignedSource<<1d2d47439c14db6aad02e93fabe4692b>>
+ * @relayHash d8bb071a18248cee01d34b6d6a859d9b
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID cb9465be6bbe742e3961a8ee93b677144f226ef9b3a5c58de9c9bc0a1ae9b2c2
+// @relayRequestID 91190ef2eb7148d1ee82d299d64657cd589ceeee9e967e4059c588c2db9578fe
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -279,12 +279,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "2df046fb3bee5f29b08db42b2f054abc",
-    "id": "cb9465be6bbe742e3961a8ee93b677144f226ef9b3a5c58de9c9bc0a1ae9b2c2",
+    "cacheID": "d8bb071a18248cee01d34b6d6a859d9b",
+    "id": "91190ef2eb7148d1ee82d299d64657cd589ceeee9e967e4059c588c2db9578fe",
     "metadata": {},
     "name": "pulseTaskLoopQuery",
     "operationKind": "query",
-    "text": "query pulseTaskLoopQuery(\n  $window: TaskLoopWindow!\n) {\n  taskLoop(window: $window) {\n    __typename\n    ...pulseTaskLoopResult_result\n  }\n}\n\nfragment pulseTaskLoopDetails_snapshot on TaskLoopSnapshot {\n  verdictsWithoutSubmission\n  unreadableRows\n  rejectionToNextMove {\n    samples\n    p50Seconds\n    p90Seconds\n  }\n  rejectionToResubmission {\n    samples\n    p50Seconds\n    p90Seconds\n  }\n  afterRejection {\n    resubmitted\n    released\n    cancelled\n    completed\n    unanswered\n  }\n}\n\nfragment pulseTaskLoopPrimary_snapshot on TaskLoopSnapshot {\n  approved\n  rejected\n  submitToVerdict {\n    samples\n    p50Seconds\n    p90Seconds\n  }\n}\n\nfragment pulseTaskLoopResult_result on TaskLoopResult {\n  __isTaskLoopResult: __typename\n  __typename\n  ... on TaskLoopSnapshot {\n    windowDays\n    generatedAt\n    windowStart\n    windowEnd\n    approved\n    rejected\n    unreadableRows\n    ...pulseTaskLoopPrimary_snapshot\n    ...pulseTaskLoopDetails_snapshot\n  }\n  ... on TaskLoopUnreadable {\n    windowDays\n    generatedAt\n    error\n  }\n}\n"
+    "text": "query pulseTaskLoopQuery(\n  $window: TaskLoopWindow!\n) {\n  taskLoop(window: $window) {\n    __typename\n    ...pulseTaskLoopResult_result\n  }\n}\n\nfragment pulseTaskLoopDetails_snapshot on TaskLoopSnapshot {\n  verdictsWithoutSubmission\n  rejectionToNextMove {\n    samples\n    p50Seconds\n    p90Seconds\n  }\n  rejectionToResubmission {\n    samples\n    p50Seconds\n    p90Seconds\n  }\n  afterRejection {\n    resubmitted\n    released\n    cancelled\n    completed\n    unanswered\n  }\n}\n\nfragment pulseTaskLoopPrimary_snapshot on TaskLoopSnapshot {\n  approved\n  rejected\n  submitToVerdict {\n    samples\n    p50Seconds\n    p90Seconds\n  }\n}\n\nfragment pulseTaskLoopResult_result on TaskLoopResult {\n  __isTaskLoopResult: __typename\n  __typename\n  ... on TaskLoopSnapshot {\n    windowDays\n    generatedAt\n    windowStart\n    windowEnd\n    approved\n    rejected\n    unreadableRows\n    ...pulseTaskLoopPrimary_snapshot\n    ...pulseTaskLoopDetails_snapshot\n  }\n  ... on TaskLoopUnreadable {\n    windowDays\n    generatedAt\n    error\n  }\n}\n"
   }
 };
 })();

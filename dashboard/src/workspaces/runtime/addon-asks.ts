@@ -44,7 +44,7 @@ function decodeQuestion(raw: unknown, context: string): AskQuestionItem {
     freeTextHint: freeText.hint === undefined
       ? null
       : asNonEmptyString(expectNullableStringField(freeText, 'hint', `${context}.free_text`)),
-    choices: expectRequiredArrayField<unknown>(question, 'choices', context)
+    choices: expectRequiredArrayField(question, 'choices', context)
       .map((choice, index) => decodeChoice(choice, `${context}.choices[${index}]`)),
   }
 }
@@ -70,7 +70,7 @@ export function decodeUntoldKeeper(raw: unknown): { readonly keeper: string; rea
 
 export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse {
   const route = 'GET /api/v1/lane-addons/asks'
-  const asks = expectRequiredArrayField<unknown>(expectWireRecord(raw, route), 'asks', route)
+  const asks = expectRequiredArrayField(expectWireRecord(raw, route), 'asks', route)
   return {
     asks: asks.map((row, index): LaneAddonAskRow => {
       const context = `${route} asks[${index}]`
@@ -81,7 +81,7 @@ export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse
         ask_id: expectRequiredStringField(ask, 'ask_id', context),
         context: expectNullableStringField(ask, 'context', context),
         keeper: decodeKeeper(ask.keeper, `${context}.keeper`),
-        questions: expectRequiredArrayField<unknown>(ask, 'questions', context)
+        questions: expectRequiredArrayField(ask, 'questions', context)
           .map((question, at) => decodeQuestion(question, `${context}.questions[${at}]`)),
       }
     }),

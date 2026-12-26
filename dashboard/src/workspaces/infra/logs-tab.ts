@@ -40,12 +40,11 @@ import {
 } from '../../core'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
-import { isRecord } from '../../lib/type-guards'
 import { LANE_ADDONS_CACHE_KEY } from '../runtime/types'
 import { readLaneAddons } from '../runtime/addon-address'
 import type { LaneAddonsPayload } from '../runtime/types'
 import { INSTALLATION_LOGS_LIMIT, installationIdsOf, trimmedInstallation } from './logs-installation'
-import { LOGS_SNAPSHOT_LIMIT, readLogsSnapshot } from './logs-read'
+import { decodeLogsFrame, LOGS_SNAPSHOT_LIMIT, readLogsSnapshot } from './logs-read'
 import { formatTimeHms, formatTimestampKo } from '../../lib/format-time'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
@@ -84,6 +83,19 @@ type SnapshotState =
   | { readonly kind: 'ready'; readonly observedAt: number }
   | { readonly kind: 'failed'; readonly message: string }
 
+/** How the live stream ended. A frame this screen cannot read is not a lost connection: the next
+ *  connection starts with the newest lines, and ends the same way while the unreadable one is among
+ *  them. So its reason is kept, for the person to read. */
+type StreamEnd =
+  | { readonly kind: 'lost' }
+  | { readonly kind: 'unreadable'; readonly reason: string }
+type StreamStatus = { readonly kind: 'connecting' } | { readonly kind: 'live' } | StreamEnd
+
+const STREAM_END_TEXT: Readonly<Record<StreamEnd['kind'], string>> = {
+  lost: '실시간 로그 스트림 연결이 끊겼습니다.',
+  unreadable: '읽을 수 없는 로그가 와서 실시간 로그를 멈췄습니다.',
+}
+
 interface PendingTimeline {
   readonly buffers: TimelineBuffers
   readonly resetLogs: boolean
@@ -94,44 +106,6 @@ const EMPTY_VIEW_TEXT: Readonly<Record<TimelineView, string>> = {
   LOGS: '표시할 로그가 없습니다.',
   EVENTS: '표시할 이벤트가 없습니다.',
   ALL: '표시할 로그 또는 이벤트가 없습니다.',
-}
-
-function normalizeLevel(raw: unknown): TimelineLevel {
-  const s = typeof raw === 'string' ? raw.toUpperCase() : 'INFO'
-  if (s === 'DEBUG' || s === 'WARN' || s === 'ERROR') return s
-  return 'INFO'
-}
-
-function parseLogEntriesFromPayload(raw: unknown): { reset: boolean; entries: TimelineEntry[] } {
-  if (!isRecord(raw) || !Array.isArray(raw.entries)) return { reset: false, entries: [] }
-  const reset = raw.reset === true
-  const out: TimelineEntry[] = []
-
-  for (const item of raw.entries) {
-    if (!item || typeof item !== 'object') continue
-    const e = item as Record<string, unknown>
-    const seq = typeof e.seq === 'number' ? e.seq : null
-    const ts = typeof e.ts === 'string' ? e.ts : new Date().toISOString()
-    const parsedMs = Date.parse(ts)
-    const tsUnix = Number.isFinite(parsedMs) ? parsedMs / 1000 : Date.now() / 1000
-    const details = e.details && typeof e.details === 'object' && !Array.isArray(e.details)
-      ? (e.details as Record<string, unknown>)
-      : {}
-    out.push({
-      id: seq === null ? `log:unknown:${ts}:${out.length}` : `log:${seq}`,
-      kind: 'LOG',
-      seq,
-      tsUnix,
-      level: normalizeLevel(e.level),
-      source: typeof e.source === 'string' ? e.source : 'structured',
-      module: typeof e.module === 'string' ? e.module : '',
-      keeper: typeof e.keeper_name === 'string' && e.keeper_name ? e.keeper_name : null,
-      turnId: typeof e.turn_id === 'number' ? e.turn_id : null,
-      message: typeof e.message === 'string' ? e.message : '',
-      details,
-    })
-  }
-  return { reset, entries: out }
 }
 
 export function levelColor(level: TimelineLevel): string {
@@ -281,7 +255,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
   const [selectedEntry, setSelectedEntry] = useState<TimelineEntry | null>(null)
   const [wrapLines, setWrapLines] = useState(false)
   const [expandedRowIds, setExpandedRowIds] = useState<ReadonlySet<string>>(() => new Set())
-  const [streamStatus, setStreamStatus] = useState<'connecting' | 'live' | 'error'>('connecting')
+  const [streamStatus, setStreamStatus] = useState<StreamStatus>({ kind: 'connecting' })
   const [streamAttempt, setStreamAttempt] = useState(0)
   const [snapshot, setSnapshot] = useState<SnapshotState>({ kind: 'loading' })
   const [pausedByUser, setPausedByUser] = useState(false)
@@ -443,13 +417,14 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     const handle = acquireViewStream('infra-logs', (signal) => {
       if (!canAccessAdmin(authSession.peek())) return
       streamLiveRef.current = false
-      setStreamStatus('connecting')
+      setStreamStatus({ kind: 'connecting' })
       const streamUrl = resolveWorkspaceUrl('/api/v1/dashboard/logs/stream?limit=200')
       const headers: Record<string, string> = {
         Accept: 'text/event-stream',
         [OBSERVER_INSTANCE_HEADER]: sseInstanceId,
       }
       void (async () => {
+        let end: StreamEnd = { kind: 'lost' }
         try {
           const res = await fetchWithTimeout(streamUrl, {
             credentials: 'same-origin',
@@ -466,23 +441,27 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
             || res.headers.get(OBSERVER_INSTANCE_HEADER) !== sseInstanceId
             || idleTimeoutMs === undefined) {
             void body?.cancel().catch(() => {})
-            setStreamStatus('error')
             return
           }
           let receivedInitial = false
           await readSse(body, (_event, data) => {
             if (signal.aborted || !isEpochCurrent(epoch)) return
-            const sample = parseLogEntriesFromPayload(JSON.parse(data))
-            if (!receivedInitial) {
-              if (!sample.reset) throw new Error('The log stream did not send its initial snapshot')
-              receivedInitial = true
-              streamObserved.current = true
-              streamLiveRef.current = true
-              setStreamStatus('live')
-            }
-            if (sample.entries.length > 0 || sample.reset) {
-              setSnapshot({ kind: 'ready', observedAt: Date.now() })
-              enqueueLiveEntries(sample.entries, sample.reset)
+            try {
+              const sample = decodeLogsFrame(JSON.parse(data))
+              if (!receivedInitial) {
+                if (!sample.reset) throw new Error('실시간 로그의 첫 묶음이 전체 목록이 아닙니다.')
+                receivedInitial = true
+                streamObserved.current = true
+                streamLiveRef.current = true
+                setStreamStatus({ kind: 'live' })
+              }
+              if (sample.entries.length > 0 || sample.reset) {
+                setSnapshot({ kind: 'ready', observedAt: Date.now() })
+                enqueueLiveEntries(sample.entries, sample.reset)
+              }
+            } catch (cause) {
+              end = { kind: 'unreadable', reason: cause instanceof Error ? cause.message : String(cause) }
+              throw cause
             }
           }, { signal, idleTimeoutMs })
         } catch {
@@ -490,7 +469,7 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
         } finally {
           // An aborted connection gave way to the next one, which says for itself.
           if (!signal.aborted) streamLiveRef.current = false
-          if (!signal.aborted && isEpochCurrent(epoch)) setStreamStatus('error')
+          if (!signal.aborted && isEpochCurrent(epoch)) setStreamStatus(end)
         }
       })()
     })
@@ -500,9 +479,11 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
     }
   }, [sseInstanceId, epoch, streamAttempt, enqueueLiveEntries])
 
-  const live = sseInstanceId !== null && streamStatus === 'live'
-  const connecting = sseInstanceId !== null && streamStatus === 'connecting'
-  const disconnected = sseInstanceId !== null && streamStatus === 'error'
+  const live = sseInstanceId !== null && streamStatus.kind === 'live'
+  const connecting = sseInstanceId !== null && streamStatus.kind === 'connecting'
+  const streamEnd = sseInstanceId !== null && (streamStatus.kind === 'lost' || streamStatus.kind === 'unreadable')
+    ? streamStatus
+    : null
   const paused = pausedByUser || pausedByVisibility
   const snapshotError = snapshot.kind === 'failed' ? snapshot.message : null
   const sourceLabel = !canReadLogs ? '○ ADMIN ONLY'
@@ -586,6 +567,9 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
   return html`
     <${Fragment}>
       ${snapshotError && html`<div className="ap-error" role="alert">로그 조회 실패: ${snapshotError}</div>`}
+      ${streamEnd?.kind === 'unreadable' && html`
+        <div className="ap-error" role="alert">${STREAM_END_TEXT.unreadable} ${streamEnd.reason}</div>
+      `}
 
       <section className="v2-logs-panel" style=${{ overflow: 'visible' }}>
         <div
@@ -614,15 +598,15 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
                 </time>
               `}
             </span>
-            ${disconnected && !pausedByVisibility && html`
+            ${streamEnd !== null && !pausedByVisibility && html`
               <button
                 type="button"
                 className="btn-ghost"
                 data-testid="logs-reconnect-btn"
-                aria-label="실시간 로그 스트림 연결이 끊겼습니다. 다시 연결"
-                title="실시간 로그 스트림 연결이 끊겼습니다. 클릭하여 다시 연결합니다."
+                aria-label=${`${STREAM_END_TEXT[streamEnd.kind]} 다시 연결`}
+                title=${`${STREAM_END_TEXT[streamEnd.kind]} 클릭하여 다시 연결합니다.`}
                 onClick=${() => {
-                  setStreamStatus('connecting')
+                  setStreamStatus({ kind: 'connecting' })
                   setStreamAttempt(attempt => attempt + 1)
                 }}
               >

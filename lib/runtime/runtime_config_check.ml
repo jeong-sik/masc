@@ -9,8 +9,8 @@ open Result.Syntax
 let fusion_table = Runtime_toml_namespace.(key Fusion)
 
 let judged_orders (config : Runtime_schema.config) =
-  let runtimes, _ = partition_bindings config config.bindings in
-  Runtime_order_admission.judge config runtimes
+  let runtimes, dropped = partition_bindings config config.bindings in
+  Runtime_order_admission.judge ~dropped config runtimes
 ;;
 
 (* The clients the jobs would start with no number to keep to. *)

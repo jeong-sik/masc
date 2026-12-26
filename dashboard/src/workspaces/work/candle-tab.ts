@@ -39,7 +39,7 @@ import { useFollowedReads } from '../../core/followed-reads'
 import { useLateRead } from '../../core/late-read'
 import { markViewSynced } from '../../core/observer'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
-import { observedAbsent, observedValue, resourceCache, type FetchReason } from '../../core/resource-cache'
+import { observedValue, resourceCache, type FetchReason } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
 import { isImeComposing } from '../../lib/keyboard'
@@ -136,12 +136,6 @@ interface GoalCandleObservation {
   readonly epoch: number
   readonly held: GoalCandleHeldIdentity | null
   readonly data: Record<string, unknown>
-}
-
-// GraphQL carries integer milli balances beyond Number.MAX_SAFE_INTEGER.
-// Keep the same precision for sorting that the cell formatter displays.
-function balanceSortValue(raw: string, amount: number): number | bigint {
-  return !Number.isSafeInteger(amount) && /^-?\d+$/.test(raw) ? BigInt(raw) : amount
 }
 
 const LEDGER_KEY = 'work:candle:ledger'
@@ -308,9 +302,9 @@ export function CandleTab(props: WorkspaceViewProps) {
 
   const decayRatioPct = useMemo(() => {
     if (!ledger) return null
-    const issued = ledger.supply.issuedMilli
-    const circ = ledger.supply.circulatingMilli
-    if (issued === null || circ === null || issued <= 0) return null
+    const issued = Number(ledger.supply.issuedMilli)
+    const circ = Number(ledger.supply.circulatingMilli)
+    if (issued === 0) return null
     return Math.max(0, Math.min(100, Math.round((circ / issued) * 100)))
   }, [ledger])
 
@@ -407,8 +401,8 @@ export function CandleTab(props: WorkspaceViewProps) {
       header: '감쇠 잔액 (Candle)',
       numeric: true,
       sortable: true,
-      sortValue: (r) => r.decayedMilli === null ? -1 : balanceSortValue(r.decayedMilliRaw, r.decayedMilli),
-      observed: (r) => r.decayedMilli === null ? observedAbsent() : observedValue(r.decayedMilliRaw),
+      sortValue: (r) => BigInt(r.decayedMilli),
+      observed: (r) => observedValue(r.decayedMilli),
       formatValue: (v) => formatMilliCandles(v),
     },
     {
@@ -416,8 +410,8 @@ export function CandleTab(props: WorkspaceViewProps) {
       header: '원장 잔액 (Candle)',
       numeric: true,
       sortable: true,
-      sortValue: (r) => balanceSortValue(r.balanceMilliRaw, r.balanceMilli),
-      observed: (r) => observedValue(r.balanceMilliRaw),
+      sortValue: (r) => BigInt(r.balanceMilli),
+      observed: (r) => observedValue(r.balanceMilli),
       formatValue: (v) => formatMilliCandles(v),
     },
     {
@@ -459,15 +453,15 @@ export function CandleTab(props: WorkspaceViewProps) {
         <div className="ov-kpis">
           <div className="ov-kpi">
             <div className="ov-kpi-k">유통량 (Circulating)</div>
-            <div className="ov-kpi-v volt">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.circulatingMilliRaw)}</div>
+            <div className="ov-kpi-v volt">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.circulatingMilli)}</div>
           </div>
           <div className="ov-kpi">
             <div className="ov-kpi-k">누적 발행 (Issued)</div>
-            <div className="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.issuedMilliRaw)}</div>
+            <div className="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.issuedMilli)}</div>
           </div>
           <div className="ov-kpi">
             <div className="ov-kpi-k">소각량 (Burned)</div>
-            <div className="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.burnedMilliRaw)}</div>
+            <div className="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.burnedMilli)}</div>
           </div>
           <div className="ov-kpi">
             <div className="ov-kpi-k">참여 Keeper</div>

@@ -132,6 +132,7 @@ val open_request :
 val submit :
   ?observation:Keeper_approval_queue_rules_types.observed_refusal ->
   ?cable_handover:Keeper_approval_queue_rules_types.cable_handover ->
+  ?destination:Yojson.Safe.t ->
   request ->
   (Keeper_approval_queue_result.pending_submission,
    Keeper_approval_queue_result.storage_error)

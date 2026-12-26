@@ -251,13 +251,6 @@ function names<T extends string>(what: string, allowed: readonly T[], raw: unkno
   })
 }
 
-function strings(what: string, raw: unknown): Result<readonly string[], string> {
-  if (!Array.isArray(raw) || !raw.every((item): item is string => typeof item === 'string')) {
-    return err(`${what} is not a list of names`)
-  }
-  return ok(raw)
-}
-
 /** One entry of `binding.sources`, of a worker record or of a declaration document alike. */
 export function decodeInput(raw: unknown): Result<RackInput, string> {
   if (!isRecord(raw)) return err('a binding source is not an object')
@@ -314,8 +307,7 @@ function decodeWiringFields(
   const records = each(rawRecords, decodeRecord)
   if (!records.ok) return records
   if (!isRecord(pkg.outputs)) return err('package.outputs is not an object')
-  const exportedTools = strings('package.exported_tools', pkg.exported_tools)
-  if (!exportedTools.ok) return exportedTools
+  if (!pkg.exported_tools) return err('package.exported_tools is not a list of names')
   const contributions = names('package.contributions', CONTRIBUTIONS, pkg.contributions)
   if (!contributions.ok) return contributions
   // A package that asks the host for no model answer leaves the field out.
@@ -339,7 +331,7 @@ function decodeWiringFields(
     inputs: inputs.value,
     records: records.value,
     outputs: Object.keys(pkg.outputs),
-    exportedTools: exportedTools.value,
+    exportedTools: pkg.exported_tools,
     contributions: contributions.value,
     exactOutputs: Object.keys(exact),
     refreshPolicy,

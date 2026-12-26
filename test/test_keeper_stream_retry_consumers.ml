@@ -93,7 +93,7 @@ let test_discord failure () =
   let posts = ref 0 in
   let diagnostics = ref 0 in
   let outcomes = consume fixture (fun events settle ->
-    Masc.Keeper_chat_discord.For_testing.adapter_loop ~events
+    Masc.Keeper_chat_discord_turn.run ~events
       ~post_message:(fun ~reply_to_message_id:_ ~nonce:_ ~content ->
         incr posts; delivered := Some content; Ok "reply-message")
       ~edit_message:(fun ~message_id:_ ~content -> delivered := Some content; Ok ())

@@ -46,7 +46,7 @@ export function isFollowedReplyId(entryId: string): boolean {
 
 export function followedOperation(
   operationId: string,
-  settled?: Partial<Pick<FollowedOperation, 'executionId' | 'completedAtHistorySeq' | 'shadowed'>>,
+  settled?: Pick<FollowedOperation, 'completedAtHistorySeq'>,
 ): FollowedOperation {
   return {
     operationId,

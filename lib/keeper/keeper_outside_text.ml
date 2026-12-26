@@ -557,9 +557,13 @@ let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
     | Unauthorized | Obsolete -> Gate.Ineligible
     | Verification_pending _ -> Gate.Unverified
   in
+  let destination =
+    Target.place ~config:turn.config ~meta:turn.meta ~continuation:turn.continuation
+      ~tool_name:review.tool_name ~input:review.input review.target
+  in
   let decide ?cycle_grant facts =
     match sender_status turn facts with
-    | Current _ -> Gate.decide_review ?cycle_grant ~authorize request
+    | Current _ -> Gate.decide_review ?cycle_grant ~destination ~authorize request
     | Changed -> Error Gate.Authority_changed
     | Pending _ -> Error Gate.Authority_unverified
   in

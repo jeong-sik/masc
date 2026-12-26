@@ -603,22 +603,7 @@ let handle_file_write_content_with_outcome
         ~class_:Tool_result.Policy_rejection
         (error_json (Keeper_tool_write_mode.rejection_message mode_raw))
     | Ok Patch ->
-      let old_string = Safe_ops.json_string ~default:"" "old_string" args in
-      let new_string = Safe_ops.json_string ~default:"" "new_string" args in
-      let replace_all = Safe_ops.json_bool ~default:false "replace_all" args in
-      (* A patch is one of two operations on the bytes read back. The Edit
-         tool sends a replace; the memo tool sends an insert above a line.
-         Neither present is the Edit caller's mistake the guidance names. *)
-      let insert_before_line = Safe_ops.json_int ~default:0 "insert_before_line" args in
-      let insert_text = Safe_ops.json_string ~default:"" "insert_text" args in
-      let operation =
-        if old_string <> ""
-        then Some (Keeper_tool_patch.Replace { old_string; new_string; replace_all })
-        else if insert_before_line > 0
-        then Some (Keeper_tool_patch.Insert_before_line { line = insert_before_line; text = insert_text })
-        else None
-      in
-      (match operation with
+      (match Keeper_tool_patch.operation_of_args args with
        | None ->
         Keeper_tool_execution.failure
           ~class_:Tool_result.Policy_rejection
@@ -647,24 +632,12 @@ let handle_file_write_content_with_outcome
                     write
                 =
                 let input =
-                  match operation with
-                  | Keeper_tool_patch.Replace { old_string; new_string; replace_all } ->
-                    file_write_gate_input
-                      ~effect_json:(Keeper_alerting_path.path_effect_to_yojson gate_effect)
-                      ~requested_target:target
-                      ~content:updated
-                      ~old_string
-                      ~new_string
-                      ~replace_all
-                      ()
-                  | Keeper_tool_patch.Insert_before_line { line; text } ->
-                    file_write_gate_input
-                      ~effect_json:(Keeper_alerting_path.path_effect_to_yojson gate_effect)
-                      ~requested_target:target
-                      ~content:updated
-                      ~insert_before_line:line
-                      ~insert_text:text
-                      ()
+                  file_write_gate_input
+                    ~effect_json:(Keeper_alerting_path.path_effect_to_yojson gate_effect)
+                    ~requested_target:target
+                    ~content:updated
+                    ~patch:operation
+                    ()
                 in
                 after_gate ~confined ~target ~input ~while_unchanged
                 @@ fun () ->
@@ -731,7 +704,9 @@ let handle_file_write_content_with_outcome
                     meta.name
                     target
                     (Keeper_tool_patch.operation_label operation)
-                    replace_all
+                    (match operation with
+                     | Keeper_tool_patch.Replace { replace_all; _ } -> replace_all
+                     | Keeper_tool_patch.Insert_before_line _ -> false)
                     occurrence_count
                     (String.length updated);
                   let file_change_evidence =
@@ -739,13 +714,6 @@ let handle_file_write_content_with_outcome
                     | Some occurrences -> Keeper_file_change_evidence.edited occurrences
                     | None ->
                       Keeper_file_change_evidence.edited_ranges_omitted ~occurrence_count
-                  in
-                  let operation_fields =
-                    match operation with
-                    | Keeper_tool_patch.Replace { replace_all; _ } ->
-                      [ "replace_all", `Bool replace_all ]
-                    | Keeper_tool_patch.Insert_before_line { line; text } ->
-                      [ "insert_before_line", `Int line; "inserted", `String text ]
                   in
                   Ok
                     (Write_succeeded
@@ -757,7 +725,7 @@ let handle_file_write_content_with_outcome
                                   ; "changed", `Bool true
                                   ; "edit_snapshots", store_edit_snapshots ~config ~keeper_name:meta.name ~before ~after:updated
                                   ]
-                                  @ operation_fields
+                                  @ Keeper_tool_patch.result_fields operation
                                   @ [ "occurrences", `Int occurrence_count
                                     ; "bytes_written", `Int (String.length updated)
                                     ]
@@ -806,8 +774,8 @@ let handle_file_write_content_with_outcome
                         ([ "ok", `Bool true; "changed", `Bool false
                          ; "path", `String (visible_path confined); "mode", `String "patch"
                          ; "occurrences", `Int application.occurrence_count
-                         ; "replace_all", `Bool replace_all
-                         ; "bytes_written", `Int 0 ] @ via_field)
+                         ; "bytes_written", `Int 0 ]
+                         @ Keeper_tool_patch.result_fields operation @ via_field)
                     ; file_target = Keeper_file_target.changed confined None })
                 else
                 let* projection =

@@ -21,7 +21,7 @@ import {
   retireAttempt,
 } from './chat-reply-owner'
 
-export function decodeResponseOwner(raw: unknown): ResponseOwner | null {
+function decodeResponseOwner(raw: unknown): ResponseOwner | null {
   if (!isRecord(raw)) return null
   const contentGeneration = asFiniteNumber(raw.content_generation)
   const streamScope = asFiniteNumber(raw.stream_scope)

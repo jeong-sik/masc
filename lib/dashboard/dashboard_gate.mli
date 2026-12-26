@@ -9,8 +9,8 @@ val scoped_json :
   window_minutes:int ->
   Yojson.Safe.t
 (** The Gate queue and the decisions of the last [window_minutes], capped at
-    [limit] rows, of [keepers]: the Keepers the caller may read. Workspace
-    rules, judge configuration and storage diagnostics are left out. Every row
+    [limit] rows, of [keepers]: the Keepers the caller may read. A part that
+    could not be read is [null]; storage diagnostics are left out. Every row
     holds the masked input. It holds the original only when [decides] says of
     its Keeper that the caller may decide its requests.
     [principal] names whom each Keeper acts as, for the identity labels in

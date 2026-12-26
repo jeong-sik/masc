@@ -178,7 +178,7 @@ let test_duplicate_fields_never_enter_blobstore () = with_base (fun base ->
     check bool "ambiguity cannot publish a retained reference" true
       (Result.is_error (Observation.retain ~base_path:base ~view:Content result)))
     (nested :: ambiguous);
-  let blobs = Tool_blob_store.list_all_result (Tool_blob_store.create ~base_path:base)
+  let blobs = Tool_blob_store.list_all (Tool_blob_store.create ~base_path:base)
     |> Result.map_error (fun _ -> "blob listing failed") |> ok in
   check int "ambiguous data creates no blob" 0 (List.length blobs))
 
@@ -238,7 +238,7 @@ let test_external_read_creates_no_hidden_blob () = with_base (fun base ->
           ~keeper_entry:None ~tool_name:"masc_browser_read" ~arguments:args ~start_time:(Tool_timing.start ()) result in
       check bool "external observation succeeds" true (Tool_result.is_success result);
       check int "no hidden reference" 0 (List.length (Tool_result.retained_artifacts result));
-      let blobs = Tool_blob_store.list_all_result (Tool_blob_store.create ~base_path:base)
+      let blobs = Tool_blob_store.list_all (Tool_blob_store.create ~base_path:base)
           |> Result.map_error (fun _ -> "blob listing failed") |> ok in
       check int "external read creates no unrooted blob" 0 (List.length blobs))))
 

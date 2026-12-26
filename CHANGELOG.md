@@ -6,7 +6,6 @@
 
 - 0.91.0에서 올리기 전에 [0.92.0 업그레이드 안내서](docs/guides/upgrade-0.91-to-0.92.ko.md)에서 설정 변경과 되돌리기 절차를 확인하세요. (#62986)
 - Muse를 새로 띄울 때 연결 기록이 가리키지 않는 옛 세션을 정리합니다. 보관할 세션은 업그레이드 전에 따로 백업하세요. (#63091)
-
 - Install the new TUI together with the server: it asks for `ModelJob.description`, which an older server does not have (#62885).
 - The prompt `exec_policy.cwd_existing_siblings_hint` is gone. A saved edit of it is not applied any more: the server logs that at every start, and the dashboard lists the edit above the shared prompts until an admin clears it there (#62886).
 - Install the new TUI together with the server: it asks for `ModelMediaSeat.picked`, which an older server does not have (#62903).
@@ -33,16 +32,6 @@
   answers have ended, and wait until `cable_handover` is in neither `.masc/gate/pending.json` nor
   `.masc/gate/pending.log.jsonl`. An answered approval leaves the store when a server starts. Its
   old lines leave the two files as new approvals come, or at once when no approval is left.
-- 0.91.0 and earlier do not know the `owner_account` mark that messages of a Keeper's owner get from
-  Slack, nor the `request_sent_again` mark of a request that went on after an approval. After going
-  back to one of them, a Keeper with such a message still runs its turns, but without the turns in its
-  turn store (`canonical turn store hydration skipped` in the log), so what was said on another model
-  can be missing from what the model reads. Upgrading again does not bring all of it back. A build
-  with #63175 but without this change keeps those turns and takes such a message for one of an unknown
-  sender.
-- If you changed the text of `judge.effect` or `judge.tool_call` in the prompt settings, your text
-  stays as it is and does not say what the marks mean. Put `{{input_speaker}}` in it where the judge
-  should read that.
 - Before stopping the old server, run the new `masc-deployment-preflight-helper validate-keeper-names --base-path <workspace>`. It lists refused names from declarations, metadata and Keeper directories without changing any of them. If it cannot list the workspace, it exits with an error and gives no list. Check patch references separately.
 - Some names are no longer taken for a Keeper: `docker`, `base`, `webhook-keepers`, `lane-webhooks`, `tenants`, `corps`, a name longer than 64 bytes (128 before), a name that starts with a dot, and one that reads as a file of another Keeper, such as `foo.json`. A Keeper with such a name is not listed and does not run, and the server does not start while the folder that records the work sent to it is still there. Before you update, follow `docs/guides/upgrade-0.91-to-0.92.ko.md`. It has a command that lists these Keepers, and says what to do while the old version runs.
 - Do not delete such a Keeper in the dashboard of the old version: the folder of its name can also hold files of others. Take the logins off it before the update, because the new version refuses the name there too.
@@ -185,6 +174,59 @@
 - Goals that masc cannot read: in `goals.json`, put a text where a `title` or a `procedure` holds only blanks. When every measurement is refused, take the blank away from the end of `evidence` in the `payload` of a row in `pending_events`.
 - Goal proofs that masc cannot read: in `goal_verifications.json`, the `sha256` of a `collaboration` item in `submitted_evidence` has to be the SHA-256 of the `content` next to it.
 - A Keeper queue that masc cannot read keeps the server from starting. In `keepers/<name>/event-queue-v19.json`, put a text where a `reason` holds only blanks. `--accept-store-quarantine` moves the queue aside instead, and the work that waited in it is not carried over.
+- The dashboard page is sent without an `ETag`. A script that asks for it with `If-None-Match` gets the whole page and no longer a 304. Browsers are not affected, because the page tells them to keep no copy.
+- If you changed the text of `judge.effect` or `judge.tool_call` in the prompt settings, your text
+  stays as it is and does not say what the places mean. Put `{{destination}}` in it, on a line that
+  was blank. For a call whose place is not told, that line stays blank.
+- To find out who can read a Slack conversation, a Keeper's Slack app needs `channels:read`,
+  `groups:read`, `im:read` and `mpim:read`. The manifest in the Slack app guide asks for them. With
+  an app that has fewer, the model decides as before, and the server log says why Slack refused.
+- 0.91.0 and earlier do not know the `owner_account` mark that messages of a Keeper's owner get from
+  Slack, nor the `request_sent_again` mark of a request that went on after an approval. After going
+  back to one of them, a Keeper with such a message still runs its turns, but without the turns in its
+  turn store (`canonical turn store hydration skipped` in the log), so what was said on another model
+  can be missing from what the model reads. Upgrading again does not bring all of it back. To keep
+  it, stop the server before you go back, and copy
+  `<base-path>/.masc/config/keepers/<keeper>.canonical-turns.db` with its `-wal` and `-shm` files. A
+  build with #63175 but without this change keeps those turns and takes such a message for one of an
+  unknown sender.
+- If you changed the text of `judge.effect` or `judge.tool_call` in the prompt settings, your text
+  stays as it is and does not say what the marks mean. Put `{{input_speaker}}` in it where the judge
+  should read that.
+- Kimi and Vibe continue to use the client login when an absolute credential
+  file is configured. The server log and `masc doctor` identify the unused
+  setting. Muse and Grok accounts with declared credentials are passed over.
+  Remove those declarations before updating if an order relies on those accounts.
+- `masc-exec-ssh-bootstrap --corporation` is refused when neither `--tenant` nor
+  the endpoint names a tenant. An earlier run of that kind made the folders of
+  its Keepers under `corps/` in the endpoint's `remote_root`, where no server
+  looks. With `--github-token-file` the GitHub login of the Keeper is there too.
+  Delete them.
+- An order cannot get a new name that begins or ends with a space. An order that
+  has one in the file goes on working. A script that puts a Keeper on an order
+  with `POST /api/v1/config/patch` has to send the name as the file has it: spaces
+  around it are no longer taken off.
+- For a file that a server starts on, `masc doctor --json` gives the check
+  `runtime_configuration` as `satisfied` even when the server goes past a step in
+  it. A script that looks for such steps reads the `message` of that check, or
+  `steps_passed_over` in `/health`.
+- `masc runtime-verify` checks a runtime although another step of the file cannot
+  be used. When the server goes past the step of the runtime itself, the code is
+  `runtime_not_configured` with the reason in `detail`. For a runtime whose key
+  file cannot be read it is `invalid_credential`. Both were
+  `invalid_configuration`.
+- 메모 기록을 읽을 수 없으면 예약 번호가 비어 있는지 확인할 수 없어 새 예약을 저장하지 않습니다.
+  예약 원본을 읽지 못해 복구용 사본만 보이는 경우에는 도구로 메모를 열 수 없습니다.
+- Reload the dashboard tabs that were open before the upgrade. Until then the connector timeline of
+  such a tab says 「Gate · 기록을 불러오지 못했습니다.」 and shows no Gate request and no Gate decision.
+- If the connector timeline finds nothing for a filter named 「프로젝트 · 목록 밖 1」, remove that filter
+  and choose the repository again. A GitHub repository chosen before v0.83.65 was saved with the
+  capital letters of its name. The records carry the name in small letters, and the timeline no
+  longer changes the saved one to match them.
+- `GET /api/v1/external-activity/gate` and `GET /api/v1/external-activity/mine/gate`, which answer
+  only a signed-in session, no longer send `generated_at`, `note`, `approval_queue_state`,
+  `recent_resolved_state`, `approval_rules`, `approval_rules_state` and `hitl`. A queue or a history
+  that the server could not read is `null`, as before. The Gate modes are in `Query.dashboardGate`.
 
 ### Fresh state required
 
@@ -254,6 +296,7 @@
 - The TUI now accepts optional multiline instructions when you create a personal
   Keeper. Leave the field blank to use the server default. If the server refuses
   the request or the connection drops, retry from the same form.
+- 대시보드 예약 상세에서 메모를 남기고 이전 메모를 읽을 수 있습니다. 메모는 예약을 바꿔도 남습니다. Keeper에게는 자동으로 전달되지 않습니다.
 
 ### Changed
 
@@ -432,6 +475,7 @@
   sandbox image, the dashboard and the terminal now say why, and the dashboard
   lists it among the Keepers that need attention. Until now such a Keeper looked
   the same as one that is turned off on purpose.
+- 배포 전 저장소 검사(`validate-stores`)가 읽지 못한 폴더를 빈 저장소로 세지 않고, 그 폴더 이름과 이유를 적고 실패해요. Keeper 상태 파일, provider 입력, 턴 기록, 출처 기억 네 곳이 그랬어요.
 
 ### Removed
 
@@ -650,20 +694,6 @@
 - WebFetch reads a page in the encoding that the server or the page names: EUC-KR, GBK, Big5, Shift_JIS, UTF-16 or one of one byte a letter, such as windows-1252, besides UTF-8. Before, the Korean, Chinese or Japanese on such a page came back as `�` in an answer that said it had succeeded. A page in another encoding now fails, and the answer names the encoding.
 - A Keeper-management call or a file write that the Gate holds back says that it had no effect. It
   said that the effect was unknown, which could end the whole turn for the former.
-- The model that decides on an approval and the judge that a patch puts before tool calls are told
-  who sent the message that opened the turn, as they already were for the earlier messages, and what
-  each kind of sender means. A request made in this very turn no longer reads as a message of an
-  unknown sender.
-- A message that a Keeper's owner sends from their registered Slack account is marked as the owner's
-  (`owner_account`), and so is their answer to the Keeper's question there. It had the same mark as
-  an account that nobody checked (`external`), so a judge, and the Keeper itself, could not tell that
-  the owner had asked.
-- A request that goes on after an approval is stored as the host's text (`request_sent_again`) with
-  who had asked, because the host sends it again with the outcome of the approval after it. It was
-  stored as the message of the person who had asked, so a judge of a later turn could take the outcome
-  for their words. The judges now see the original request and the host's outcome separately.
-  Compaction uses only the verified request. If its boundary is absent or the text has changed,
-  the replay supplies no user intent.
 - A Keeper can no longer have the name of a folder that others use. One called `docker` had the work folders of other Keepers for its own, and deleting it deleted them.
 - `masc_keeper_sandbox_stop` with an empty name no longer stops the containers of every Keeper.
 - A Keeper can no longer be made with a name under which every Task claim and every Board post is refused.
@@ -1098,6 +1128,76 @@
 - A server that stops while it saves a cancellation whose reason holds a control character opens that Keeper's queue again. The journal and the snapshot held different words, and the queue stayed closed.
 - An `operator_operation_id` that masc cannot store as it is gets refused before anything is saved. Such an id closed the queue of the Keeper, or left a receipt that no retry could finish.
 - Terminal UI: on the Work tab, the Candle ledger and the details of a Goal or a Task now scroll to their last line at every terminal size, and a click focuses the pane that is under the mouse.
+- When a Keeper's turn stops at a checkpoint and has written no text, the conversation says that the turn stopped and goes on later. Before, it showed a notice without words.
+- A piece of a Keeper's answer that the dashboard cannot read is shown in the answer as a stream error (`스트림 오류`) that names the piece and the field. Before, most of these disappeared without a word. Some were filled in: a call without a name was shown as `tool`, and a tool that the provider runs itself as completed when its end could not be read.
+- The answer to an approval of a tool call without an id settles the card of that approval. Before, it settled the latest card that was waiting.
+- In the list of files that Keepers wrote, a refused write to the repository's own folder is named `./`. Before, the list said that the path was not reported.
+- The Add-on screens name a kind of package or a state of an image that they do not know. Before, such a package was left out of the list, or offered as ready to attach.
+- The model that decides on an approval is told where a message, a reaction, a new thread, a
+  question, a published document or a text said aloud goes, and who can read or hear it there. The
+  judge that a patch puts before tool calls is told the same of Slack, Discord and speech. The call
+  itself names a channel by its ID or not at all, so they could not tell a message to the Keeper's
+  owner from one that a whole workspace reads, and stopped messages that the owner had asked for.
+  For Slack the server asks which kind of conversation it is, how many accounts are in it and
+  whether another organization reads it. What Slack does not say is left out and is not told as a
+  "no". If Slack does not answer or refuses, no place is told. MASC does not know who can read a
+  Discord channel, so it tells only the names of the Discord server and the channel.
+- The model that decides on an approval and the judge that a patch puts before tool calls are told
+  who sent the message that opened the turn, as they already were for the earlier messages, and what
+  each kind of sender means. A request made in this very turn no longer reads as a message of an
+  unknown sender.
+- A message that a Keeper's owner sends from their registered Slack account is marked as the owner's
+  (`owner_account`), and so is their answer to the Keeper's question there. It had the same mark as
+  an account that nobody checked (`external`), so a judge, and the Keeper itself, could not tell that
+  the owner had asked.
+- A request that goes on after an approval is stored as the host's text (`request_sent_again`) with
+  who had asked, because the host sends it again with the outcome of the approval after it. It was
+  stored as the message of the person who had asked, so a judge of a later turn could take the outcome
+  for their words. The judges now see the original request and the host's outcome separately.
+  Compaction uses only the verified request. If its boundary is absent or the text has changed,
+  the replay supplies no user intent.
+- A Keeper whose files are on another machine (SSH or a microVM) can leave a memo in a file. `keeper_ide_annotate` was always refused there with a request for `old_string`, a word the tool does not take.
+- A Board post still reaches every Keeper it addresses when its writer's request is cancelled while the server lists the stored Keepers, before the first of them is reached. A Keeper that resumes while a post is being queued for it is woken at once instead of at its next tick.
+- The dashboard's tool quality panel gives one answer per request when the tool-call ledger cannot be read. The ledger used to be read a second time, and the two reads could disagree.
+- One account that cannot be called no longer keeps the server from starting. A
+  setting its protocol does not take, or a row that a newer built-in catalog
+  brings for it, ended an update with "Model setup required" and every Keeper
+  stopped, and it refused every other change to the file. The server goes past
+  the step, or past the one account when another account of the step answers. The
+  log and `steps_passed_over` in `/health` say which. A change that adds such a
+  call is refused at the step, with the account and the reason.
+- An internal job, or the model chosen to read or make images, no longer keeps
+  the server from starting when its account cannot be called. Only that job is
+  off until the file is mended, or reading images for the models that cannot see
+  them. To make images, masc picks another model that can.
+- A model written by another of its names in the catalog no longer stops the
+  whole file at start.
+- A `vertex-gemini` account without `catalog-provider` takes the window and the
+  list of models from the catalog's Gemini. The file was refused until somebody
+  copied the window into it, and the list was empty.
+- `masc`, `masc doctor`, the last check of `masc setup` and `masc runtime-verify`
+  judge `runtime.toml` as the server does. They took one step that cannot be used
+  for a broken file, so `masc` opened the setup journey beside running Keepers.
+  They say now what the server goes past, and at which key.
+- `masc-lane-cli-probe` and `masc-keeper-capability-probe` run on a file with a
+  step that cannot be used, as the server does.
+- The usage of Kimi and Vibe is no longer booked under a login file that they
+  never read. masc took such an account for a login of its own, and called it
+  after the login of the computer was used up.
+- A Keeper on an order whose name begins or ends with a space answers, and its
+  settings can be saved.
+- When `runtime.toml` cannot be read, the settings of a Keeper in `masc-tui` and
+  the form for a new Keeper in the dashboard say why no order can be chosen. The
+  settings showed a Keeper without an order, and the form took a choice that the
+  server then refused.
+- `masc-exec-ssh-bootstrap --tenant` ends with the lines to add to
+  `runtime.toml` when the endpoint declares no tenant. It reported success, and
+  the server went on without the tenant.
+- The terminal's Models screen counts a missing client program as one place that needs a person, as the dashboard does, however many accounts go by it. `f` stopped at each of them.
+- 실행 기록을 정리해도 메모가 남은 예약 번호는 새 예약에 쓸 수 없습니다.
+  기존 예약을 고치거나 취소하면 메모는 그대로 남습니다.
+  메모를 읽거나 쓰는 도중 예약이 교체되면 다시 확인하도록 안내합니다.
+- Dashboard windows stay open when a text selection that began in them ends beside them. Such a selection closed the window, and what was written in it was gone: a new Keeper, a schedule, a connection.
 
 ### Performance
 
@@ -1144,6 +1244,10 @@
 - A signed-in GET no longer decodes and rebuilds its whole query to drop a token from it. TUI requests that carry a long GraphQL document in the address are lighter on the main domain.
 - When a tool call puts writers on the Keeper's session record, one worker job takes the record's lock, reads the lines and appends. The main domain no longer opens the lock file or decodes the lines for it.
 - The server builds its GraphQL usage report, the answers of the sandbox and Keeper cost reads, and the signature check of a webhook delivery on a worker. Each report used to hold the main domain for 21 to 58 ms.
+- A Keeper's raw traces, Item account, received Child snapshots, native tasks, working context, memory facts, memory journal and memory internals are read and written out on a worker, so opening one of them no longer holds the server's main domain while files are parsed.
+- The tool call log and the prompt captures write out and read back each row on a worker, before the append that puts it in the file.
+- A provider request and its answer check the conversation against the same few messages in many places. Each of those messages is now encoded and hashed once per request, on a worker, instead of again at every check on the main domain.
+- A long HTTPS answer is encrypted one TLS record (16 KiB) at a time. The server used to encrypt all that a connection had ready in one run, and nothing else on the main domain ran until it was done. The request body to a model provider is encrypted in the same steps instead of 64 KiB ones. The bound on a stalled HTTPS peer now counts records: a peer that stops reading is still cut after the same time, and one that keeps taking a record within that time is not.
 
 ### Documentation
 
@@ -1234,6 +1338,11 @@
 - The run of a Task review has a shorter name. Reviews started before and old verdicts are still read.
 - Discord, Slack, the TUI, World Memory and a Keeper's memory index count and cut characters with the same functions.
 - The OCaml radio core can report hourly listener counts with the station's local offsets. A limited reply keeps the newest whole hours that fit in the encoded frame. The Python worker still handles on-air requests.
+- One function says which catalog provider describes an account. The request, the
+  admission of the orders, the list of models and the recommended temperature ask
+  it.
+- What a server goes past in `runtime.toml` is logged by the process that comes up
+  on the file, and not by each one that reads it.
 
 ## [0.91.0] - 2026-12-25
 

@@ -45,6 +45,7 @@ let write ~base_path ?(file = patch_id ^ ".toml") text =
 
 type heard =
   { mutable judged : (string * string) list
+  ; mutable tells_place : bool list
   ; mutable ends : string list
   }
 
@@ -72,13 +73,15 @@ let end_name (ended : Masc.Keeper_gate_cable.ended) =
 ;;
 
 let with_host ?(closed = fun () -> None) judge f =
-  let heard = { judged = []; ends = [] } in
+  let heard = { judged = []; tells_place = []; ends = [] } in
   let remove =
     Masc.Keeper_gate_cable.install
       { closed = (fun ~base_path:_ ~keeper_name:_ (_ : Patchbay_tool_path.t) -> closed ())
       ; judge =
-          (fun ~base_path:_ ~keeper_name:_ ~patch_id:_ ~judge:_ ~call_id:_ ~turn ~call ->
+          (fun ~base_path:_ ~keeper_name:_ ~patch_id:_ ~judge:_ ~call_id:_ ~tells_place ~turn
+               ~call ->
             heard.judged <- (turn, call) :: heard.judged;
+            heard.tells_place <- tells_place :: heard.tells_place;
             judge ())
       ; record =
           (fun ~base_path:_ ~keeper_name:_ (_ : Masc.Keeper_gate_cable.cable) _ ended ->

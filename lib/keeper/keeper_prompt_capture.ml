@@ -566,7 +566,9 @@ let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~blocks 
       ; row_system_prompt_partition = system_prompt_partition
       }
     in
-    Dated_jsonl.append store (row_to_json row)
+    Dated_jsonl.append_row store
+      (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+         Dated_jsonl.row (row_to_json row)))
   in
   match write_inner () with
   | () -> ()

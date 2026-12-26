@@ -52,7 +52,7 @@ runs it, at each due time."""
 [[params]]
 name = "schedule_id"
 type = "string"
-description = "Optional stable schedule id."
+description = "Optional stable schedule id. Retained notes reserve the id even after pruning. Omit it to generate a new id."
 
 [[params]]
 name = "requested_at_unix"

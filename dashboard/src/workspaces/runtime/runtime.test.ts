@@ -232,13 +232,13 @@ function followResync(): () => void {
 describe('Models metrics cache-pair decoding', () => {
   it('conserves model outcomes by bucket, including rested turns and ledger-only rows', () => {
     const window = { windowMinutes: 1440, bucketMinutes: 60 }
-    const count = { entry_count: 2, error_count: 0, success_count: 1 }
+    const count = { entry_count: 2, error_count: 0, success_count: 1, total_cost_usd: null }
     const first = { ts_start: 3600, ...count }
-    const usage = { ts_start: 7200, entry_count: 0, error_count: 0, success_count: 0 }
+    const usage = { ts_start: 7200, entry_count: 0, error_count: 0, success_count: 0, total_cost_usd: null }
     function accepts(buckets: unknown[]) {
       const payload = decodeModelsMetricsPayload({
         window_minutes: 1440, bucket_minutes: 60, total_entries: 2, total_error_entries: 0,
-        models: [{ model_id: 'lane-a', ...count, buckets }],
+        models: [{ ...count, buckets }],
       })
       return matchesModelWindow(payload, window)
     }
@@ -252,17 +252,18 @@ describe('Models metrics cache-pair decoding', () => {
   })
 
   it('applies one paired-cache contract to model and bucket rows', () => {
-    const result = decodeModelsMetricsPayload({ models: [
+    const none = { entry_count: 0, error_count: 0, success_count: 0, total_cost_usd: null }
+    const result = decodeModelsMetricsPayload({ window_minutes: 1440, bucket_minutes: 60, total_entries: 0, total_error_entries: 0, models: [
       {
-        model_id: 'lane-a',
+        ...none,
         cached_input: { input_tokens: 100, cache_read_tokens: 0, sample_count: 2 },
         buckets: [
-          { ts_start: 1, cached_input: { input_tokens: 100, cache_read_tokens: 80, sample_count: 3 } },
-          { ts_start: 2, cached_input: { input_tokens: 10.5, cache_read_tokens: 5, sample_count: 1 } },
-          { ts_start: 3, cached_input: { input_tokens: 10, cache_read_tokens: 11, sample_count: 1 } },
-          { ts_start: 4, cached_input: { input_tokens: 10, cache_read_tokens: 5, sample_count: 0 } },
-          { ts_start: 5, cached_input: null },
-          { ts_start: 6 },
+          { ...none, ts_start: 1, cached_input: { input_tokens: 100, cache_read_tokens: 80, sample_count: 3 } },
+          { ...none, ts_start: 2, cached_input: { input_tokens: 10.5, cache_read_tokens: 5, sample_count: 1 } },
+          { ...none, ts_start: 3, cached_input: { input_tokens: 10, cache_read_tokens: 11, sample_count: 1 } },
+          { ...none, ts_start: 4, cached_input: { input_tokens: 10, cache_read_tokens: 5, sample_count: 0 } },
+          { ...none, ts_start: 5, cached_input: null },
+          { ...none, ts_start: 6 },
         ],
       },
     ] })
@@ -289,7 +290,6 @@ describe('Usage coverage aggregation', () => {
     p95_latency_ms: null,
     error_rate: 0,
     total_cost_usd: 1,
-    cache_hit_ratio: 0.5,
     cached_input: { input_tokens: 100, cache_read_tokens: 50, sample_count: 1 },
     ...overrides,
   })
@@ -326,7 +326,6 @@ describe('Usage coverage aggregation', () => {
       cacheHitPct: 50,
       cacheReportedSamples: 1,
       cacheExpectedSamples: 20,
-      cacheSource: 'paired',
     }])
   })
 
@@ -341,40 +340,23 @@ describe('Usage coverage aggregation', () => {
       model(),
       model({ model_id: 'lane-b', buckets: [bucket({
         cached_input: { input_tokens: 900, cache_read_tokens: 810, sample_count: 3 },
-        cache_hit_ratio: 0.99,
       })] }),
     ] } as never)
     expect(aggregate[0]).toMatchObject({
       cacheHitPct: 86,
       cacheReportedSamples: 4,
       cacheExpectedSamples: 20,
-      cacheSource: 'paired',
     })
-  })
-
-  it('uses a single legacy bucket ratio but withholds multi-model legacy ratios', () => {
-    const single = aggregateModelBuckets({ models: [
-      model({ buckets: [bucket({ cached_input: null, cache_hit_ratio: 0.25 })] }),
-    ] } as never)
-    expect(single[0]).toMatchObject({ cacheHitPct: 25, cacheSource: 'legacy_single_model' })
-    expect(single[0]?.cacheReportedSamples).toBeNull()
-
-    const multiple = aggregateModelBuckets({ models: [
-      model({ buckets: [bucket({ cached_input: null })] }),
-      model({ model_id: 'lane-b', buckets: [bucket({ cached_input: null, cache_hit_ratio: 0.9 })] }),
-    ] } as never)
-    expect(multiple[0]?.cacheHitPct).toBeNull()
-    expect(multiple[0]?.cacheSource).toBe('unreported')
   })
 
   it('limits cache sample coverage text to intervals with paired reports', () => {
     const buckets = aggregateModelBuckets({ models: [
       model({ buckets: [
         bucket({ ts_start: 100 }),
-        bucket({ ts_start: 200, cached_input: null, cache_hit_ratio: null }),
+        bucket({ ts_start: 200, cached_input: null }),
       ] }),
     ] } as never)
-    expect(buckets.map((row) => row.cacheSource)).toEqual(['paired', 'unreported'])
+    expect(buckets.map((row) => row.cacheHitPct)).toEqual([50, null])
     expect(cacheBucketCoverageLabel(buckets)).toBe('샘플 1/10')
   })
 
@@ -382,7 +364,6 @@ describe('Usage coverage aggregation', () => {
     expect(aggregateModelBuckets({ models: [
       model({ buckets: [bucket({
         total_cost_usd: 0,
-        cache_hit_ratio: 0.25,
         cached_input: { input_tokens: 100, cache_read_tokens: 25, sample_count: 1 },
       })] }),
     ] } as never)).toEqual([{
@@ -393,7 +374,6 @@ describe('Usage coverage aggregation', () => {
       cacheHitPct: 25,
       cacheReportedSamples: 1,
       cacheExpectedSamples: 10,
-      cacheSource: 'paired',
     }])
   })
 
@@ -5373,7 +5353,6 @@ describe('workspaces/runtime', () => {
                   keeperName: 'sangsu',
                   keeperId: 'k-1',
                   status: 'BUSY',
-                  source: 'AGENT_RECORD',
                   currentTask: 'task-99',
                   sessionBoundAt: '2026-12-07T10:50:00Z',
                   lastSeen: '2026-12-07T10:59:00Z',
@@ -5425,7 +5404,6 @@ describe('workspaces/runtime', () => {
               keeperName: overrides?.keeperName === undefined ? 'sangsu' : overrides.keeperName,
               keeperId: 'k-1',
               status: overrides?.status ?? 'BUSY',
-              source: 'AGENT_RECORD',
               currentTask: 'task-99',
               sessionBoundAt: '2026-12-07T10:50:00Z',
               lastSeen: '2026-12-07T10:59:00Z',

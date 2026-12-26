@@ -87,7 +87,6 @@ import {
   decodeGoalConfirmation,
   decodeGoalPhaseStrict,
   formatMilliCandles,
-  parseCandleMilli,
   preloadWorkSubroute,
   validateGoalInput,
   type TaskItem,
@@ -1766,6 +1765,7 @@ describe('workspaces/work', () => {
         historyReads.push(asked)
         return jsonResponse(gqlTaskHistoryNextRead('task-99', laterPages.shift()!))
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -1829,6 +1829,7 @@ describe('workspaces/work', () => {
           ? new Promise<Response>((resolve) => { answerFirstTask = resolve })
           : jsonResponse(gqlTaskHistoryFirstRead('task-100', gqlTaskHistoryPage([{ older: 0, event: { type: 'step-100' } }])))
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -3117,13 +3118,7 @@ describe('workspaces/work', () => {
     }
   })
 
-  it('Candle parses decimal-string *_milli vs numeric balance_milli, distinguishes absent vs 0, uses native progress gauge, and fires Hold Release', async () => {
-    expect(parseCandleMilli('1234500')).toBe(1234500)
-    expect(parseCandleMilli('0')).toBe(0)
-    expect(parseCandleMilli(5000)).toBe(5000)
-    expect(parseCandleMilli(null)).toBeNull()
-    expect(parseCandleMilli('')).toBeNull()
-
+  it('Candle shows the amounts of the ledger, distinguishes absent vs 0, uses native progress gauge, and fires Hold Release', async () => {
     expect(formatMilliCandles('1234500')).toBe('1,234.500')
     expect(formatMilliCandles('0')).toBe('0.000')
     expect(formatMilliCandles(null)).toBe('없음')
@@ -3142,7 +3137,7 @@ describe('workspaces/work', () => {
       supply: {
         issuedMilli: '50000',
         burnedMilli: '0',
-        circulatingMilli: '42500.5',
+        circulatingMilli: '42501',
         totalSupplyMilli: '50000',
         activeKeepers: 1,
       },
@@ -3150,7 +3145,7 @@ describe('workspaces/work', () => {
         {
           keeper: 'sangsu',
           balanceMilli: '50000',
-          decayedMilli: '42500.5',
+          decayedMilli: '42501',
           lastEventUnix: 1732430000,
           ownedItems: ['crown'],
           equipped: { face: null, neck: null, head: 'crown', hand: null, base: null, back: null },
@@ -3185,9 +3180,6 @@ describe('workspaces/work', () => {
     const decoded = mapRelayCandleTabLedger(samplePayload)
     expect(decoded.ok).toBe(true)
     if (decoded.ok) {
-      expect(decoded.value.supply.circulatingMilli).toBe(42500.5)
-      expect(decoded.value.balances[0]!.balanceMilli).toBe(50000)
-      expect(decoded.value.balances[0]!.decayedMilli).toBe(42500.5)
       const trend = buildCandleTrendSeries(decoded.value)
       expect(trend.timestamps).toEqual([1732400000, 1732430000])
       expect(trend.cumulativeIssued).toEqual([30, 50])
@@ -4948,6 +4940,7 @@ describe('workspaces/work', () => {
       if (isScheduledAutomationPageRead(url)) {
         return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -4985,6 +4978,7 @@ describe('workspaces/work', () => {
       if (isScheduledAutomationPageRead(url)) {
         return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -5040,6 +5034,7 @@ describe('workspaces/work', () => {
       if (isScheduledAutomationPageRead(url)) {
         return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch

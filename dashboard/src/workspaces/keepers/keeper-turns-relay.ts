@@ -20,7 +20,6 @@ import type {
   KeeperWaitingUnavailable,
   TurnActivity,
 } from './types'
-import { isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 
 export interface TurnListItem {
@@ -306,8 +305,6 @@ function mapRelayTurnPreview(raw: RelayTurnPreview | null | undefined): Result<K
   if (!raw) return ok(null)
   const activityRes = mapRelayTurnActivity(raw.activity)
   if (!activityRes.ok) return activityRes
-  const updatedAt = asFiniteNumber(raw.updatedAtUnix)
-  if (typeof raw.statusText !== 'string' || updatedAt === null) return ok(null)
 
   const openWire: Record<string, unknown>[] = []
   for (const entry of raw.openActivities) {
@@ -414,22 +411,19 @@ function mapRelayTurnPreview(raw: RelayTurnPreview | null | undefined): Result<K
     open_activities: decodeOpenActivities(openWire),
     preparation,
     work_context: workContext,
-    text_tail: typeof raw.textTail === 'string' ? raw.textTail : '',
+    text_tail: raw.textTail,
     last_tool: asNonEmptyString(raw.lastTool),
     last_failure: asNonEmptyString(raw.lastFailure),
     runtime_id: asNonEmptyString(raw.runtimeId),
-    updated_at_unix: updatedAt,
+    updated_at_unix: raw.updatedAtUnix,
     revision: revision !== null && Number.isInteger(revision) && revision >= 1 ? revision : null,
   })
 }
 
 export function mapRelayKeeperTurnsSnapshot(
-  snapshot: KeeperTurnsRelayQuery$data['keeperTurns'] | null | undefined,
+  snapshot: KeeperTurnsRelayQuery$data['keeperTurns'],
   readOrder: number,
 ): Result<KeeperTurns, ApiError> {
-  if (!snapshot || !Array.isArray(snapshot.keepers as unknown) || !Array.isArray(snapshot.waitingErrors as unknown)) {
-    return err(decodeFailed('Query.keeperTurns 응답 형식이 잘못되었습니다.', 'invalid_keeper_turns'))
-  }
   const waitingUnavailable = decodeWaitingUnavailable(
     snapshot.waitingErrors.map((entry) => ({
       source: entry.source,
@@ -441,13 +435,9 @@ export function mapRelayKeeperTurnsSnapshot(
   )
   const map = new Map<string, TurnListItem>()
   for (const row of snapshot.keepers) {
-    if (!isRecord(row)) {
-      return err(decodeFailed('Query.keeperTurns: Keeper 턴 행 형식이 잘못되었습니다.', 'invalid_keeper_turns'))
-    }
     switch (row.__typename) {
       case 'KeeperTurnReady': {
-        const name = asNonEmptyString(row.keeperName)
-        if (!name) continue
+        const name = row.keeperName
         let active: KeeperActiveTurn | null = null
         let autonomousInterruptToken: string | null = null
         if (row.turn) {
@@ -459,8 +449,8 @@ export function mapRelayKeeperTurnsSnapshot(
             lane: laneRes.value,
             turn_ref: asNonEmptyString(row.turn.turnRef),
             owner_key: asNonEmptyString(row.turn.ownerKey),
-            preview_observed_through: asFiniteNumber(row.turn.previewObservedThrough),
-            started_at_unix: asFiniteNumber(row.turn.startedAtUnix) ?? 0,
+            preview_observed_through: row.turn.previewObservedThrough,
+            started_at_unix: row.turn.startedAtUnix,
             preview: previewRes.value,
           }
           if (laneRes.value === 'autonomous') {
@@ -482,8 +472,7 @@ export function mapRelayKeeperTurnsSnapshot(
         break
       }
       case 'KeeperTurnUnavailable': {
-        const name = asNonEmptyString(row.keeperName)
-        if (!name) continue
+        const name = row.keeperName
         const waitingRes = waitingUnavailable
           ? ok(waitingUnavailable)
           : mapRelayTurnWaiting(row.waiting)

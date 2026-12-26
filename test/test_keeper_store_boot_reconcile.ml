@@ -791,41 +791,55 @@ let test_preflight_names_the_transcript_line_appends_refuse () =
    | Error detail -> failf "scan failed: %s" detail)
 ;;
 
-let test_transcript_inventory_failure_is_not_empty () =
-  with_workspace
-  @@ fun config ->
-  let base_path = config.Workspace.base_path in
-  let dir = Keeper_chat_store.chat_dir base_path in
-  let scan =
-    match D.reader D.Id.Keeper_chat_transcripts with
-    | D.Preflight_only scan -> scan
-    | D.Refuse_boot _ | D.Degrade_typed _ -> fail "transcripts require preflight"
+(* A deploy check that reports no rows for a folder it could not list passes
+   without having read the store. *)
+let test_a_folder_that_cannot_be_listed_is_not_an_empty_store () =
+  let keeper_folder store base_path =
+    Filename.concat
+      (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) "keeper")
+      (Common.keeper_runtime_store_dirname store)
   in
-  (match D.run scan ~base_path with
-   | Ok { D.rows = 0; refused = 0; _ } -> ()
-   | Ok report -> failf "absent transcripts returned %d rows" report.D.rows
-   | Error detail -> failf "absent transcripts failed inventory: %s" detail);
-  write_bytes dir "this path is a file";
-  (match D.run scan ~base_path with
-   | Error detail ->
-     check bool "non-directory inventory error names the chat path" true
-       (String.starts_with ~prefix:(dir ^ ": ") detail);
-     check bool "non-directory inventory error gives its reason" true
-       (String_util.contains_substring detail "not a directory")
-   | Ok _ -> fail "a transcript path that is a file passed as an empty store");
-  Unix.unlink dir;
-  Unix.mkdir dir 0o700;
-  Fun.protect
-    ~finally:(fun () -> Unix.chmod dir 0o700)
-    (fun () ->
-       Unix.chmod dir 0o000;
-       if Unix.geteuid () <> 0
-       then
-         match D.run scan ~base_path with
-         | Error detail ->
-           check bool "unreadable directory error names the chat path" true
-             (String.starts_with ~prefix:(dir ^ ": ") detail)
-         | Ok _ -> fail "unreadable transcript directory passed as an empty store")
+  let memory_folder base_path = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let names dir = function
+    | Error detail -> String.starts_with ~prefix:(dir ^ ": ") detail
+    | Ok (_ : D.report) -> false
+  in
+  List.iter
+    (fun (id, folder) ->
+       with_workspace
+       @@ fun config ->
+       let base_path = config.Workspace.base_path in
+       let dir = folder base_path in
+       let label case = D.name id ^ ": " ^ case in
+       let scan () =
+         match D.preflight_scan id with
+         | Some scan -> D.run scan ~base_path
+         | None -> failf "%s has no preflight scan" (D.name id)
+       in
+       if Sys.file_exists dir then Fs_compat.remove_tree dir;
+       (match scan () with
+        | Ok report -> check int (label "an absent folder has no rows") 0 report.D.rows
+        | Error detail -> failf "%s" (label detail));
+       write_bytes dir "a file is not a folder";
+       check bool (label "a file in its place is named") true (names dir (scan ()));
+       Unix.unlink dir;
+       Unix.mkdir dir 0o000;
+       Fun.protect
+         ~finally:(fun () -> Unix.chmod dir 0o700)
+         (fun () ->
+            if Unix.geteuid () <> 0
+            then
+              check bool (label "a folder that may not be read is named") true
+                (names dir (scan ()))))
+    [ D.Id.Keeper_meta, (fun base_path -> Common.keepers_runtime_dir_of_base ~base_path)
+    ; D.Id.Provider_inputs, keeper_folder Common.Keeper_provider_inputs
+    ; D.Id.Turn_records, keeper_folder Common.Keeper_turn_records
+    ; D.Id.Memory_current, memory_folder
+    ; D.Id.Memory_source_current, memory_folder
+    ; D.Id.Keeper_chat_transcripts, Keeper_chat_store.chat_dir
+    ; ( D.Id.Board_attention_partitions
+      , fun base_path -> Keeper_board_attention_partition.directory ~base_path )
+    ]
 ;;
 
 (* 2026-10-22 (#45075): #44905 moved the chat operation journal to
@@ -2416,18 +2430,6 @@ let test_board_partition_preflight_uses_production_replay ~keeper_name () =
       ])
 ;;
 
-let test_board_partition_preflight_refuses_failed_inventory () =
-  with_workspace (fun config ->
-    let base_path = config.Workspace.base_path in
-    let directory = Keeper_board_attention_partition.directory ~base_path in
-    write_bytes directory "a file is not a partition inventory";
-    match D.preflight_scan D.Id.Board_attention_partitions with
-    | None -> fail "partitions must have a preflight scan"
-    | Some scan -> match D.run scan ~base_path with
-      | Error _ -> ()
-      | Ok _ -> fail "failed partition inventory was accepted as empty")
-;;
-
 let () =
   run
     "keeper store boot reconcile"
@@ -2498,12 +2500,10 @@ let () =
         ; test_case "partition preflight preserves noncanonical Keeper identity" `Quick
             (test_board_partition_preflight_uses_production_replay
                ~keeper_name:"Foo.Bar")
-        ; test_case "partition preflight refuses failed inventory" `Quick
-            test_board_partition_preflight_refuses_failed_inventory
         ; test_case "the preflight names the transcript line appends refuse" `Quick
             test_preflight_names_the_transcript_line_appends_refuse
-        ; test_case "transcript inventory failures cannot pass as empty" `Quick
-            test_transcript_inventory_failure_is_not_empty
+        ; test_case "a folder that cannot be listed is not an empty store" `Quick
+            test_a_folder_that_cannot_be_listed_is_not_an_empty_store
         ; test_case "the preflight refuses an older chat operation journal" `Quick
             test_preflight_refuses_an_older_chat_operation_journal
         ; test_case "the preflight refuses a World store with synthesis rows" `Quick

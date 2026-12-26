@@ -1,16 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
+import { runFinished } from '../../test-support/keeper-run-frames'
 import {
   acceptedReplyState,
   appendStreamNotice,
-  chatProviderRetry,
   providerRetryLabel,
   runtimeAttemptLabel,
 } from './chat-stream-notices'
-import { dispatchContractNotice, type StreamKeeperChatCallbacks } from './chat-stream-frames'
+import { createChatStreamFrameDispatcher, type StreamKeeperChatCallbacks } from './chat-stream-frames'
 
-const custom = (name: string, value: unknown) => ({
-  type: 'CUSTOM', timestamp: 1, name, value, metadata: { masc: { threadId: 'keeper:wkbl-growth' } },
-})
+const dispatch = (callbacks: StreamKeeperChatCallbacks, name: string, value: unknown) =>
+  createChatStreamFrameDispatcher({ operationId: 'op-1', startEpoch: 1, callbacks }).dispatch({
+    type: 'CUSTOM', timestamp: 1, name, value, metadata: { masc: { threadId: 'keeper:wkbl-growth' } },
+  })
 
 const retryValue = {
   attempt: { routing_run_id: 'run-1', runtime_id: 'glm-coding.glm-5.3-flash', lane_attempt_index: 2 },
@@ -26,27 +27,19 @@ describe('keeper chat stream notices', () => {
     expect(acceptedReplyState('Succeeded')).toEqual({ delivery: 'Delivered', detail: null })
   })
 
-  it('does not call an unrecognized operation state delivered', () => {
-    expect(acceptedReplyState('FutureState')).toEqual({
-      delivery: 'Failed',
-      detail: '알 수 없는 상태입니다: FutureState',
-    })
-    expect(acceptedReplyState('').delivery).toBe('Failed')
-  })
-
   it('reads a provider retry through the stream contract', () => {
     const onProviderRetry = vi.fn()
-    dispatchContractNotice('masc.KEEPER_PROVIDER_RETRY', custom('masc.KEEPER_PROVIDER_RETRY', retryValue), { onProviderRetry })
-    expect(onProviderRetry).toHaveBeenCalledWith(retryValue)
-    expect(providerRetryLabel(chatProviderRetry(retryValue), null))
+    dispatch({ onProviderRetry }, 'masc.KEEPER_PROVIDER_RETRY', retryValue)
+    const retry = { runtimeId: 'glm-coding.glm-5.3-flash', attempt: 2, maxRetries: 5, delayMs: 4000, errorStatus: 529 }
+    expect(onProviderRetry).toHaveBeenCalledWith(retry)
+    expect(providerRetryLabel(retry, null))
       .toBe('공급자 재시도 2/5 · HTTP 529 · 4초 뒤 · glm-coding.glm-5.3-flash')
   })
 
   it('says which runtime streams and that a later attempt replaced the earlier text', () => {
     const onAttemptStarted = vi.fn()
-    dispatchContractNotice('masc.KEEPER_RUNTIME_ATTEMPT_STARTED',
-      custom('masc.KEEPER_RUNTIME_ATTEMPT_STARTED', { runtime_id: 'glm-coding.glm-5.3-flash', attempt_index: 2 }),
-      { onAttemptStarted })
+    dispatch({ onAttemptStarted }, 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED',
+      { runtime_id: 'glm-coding.glm-5.3-flash', attempt_index: 2 })
     expect(onAttemptStarted).toHaveBeenCalledWith({ runtimeId: 'glm-coding.glm-5.3-flash', attemptIndex: 2 })
     expect(runtimeAttemptLabel({ runtimeId: 'glm-coding.glm-5.3-flash', attemptIndex: 2 }, null))
       .toBe('glm-coding.glm-5.3-flash · 다시 시도 #2')
@@ -56,10 +49,10 @@ describe('keeper chat stream notices', () => {
 
   it('names the quarantined tool occurrence of a protocol error', () => {
     const onStreamProtocolError = vi.fn()
-    dispatchContractNotice('masc.KEEPER_STREAM_PROTOCOL_ERROR', custom('masc.KEEPER_STREAM_PROTOCOL_ERROR', {
+    dispatch({ onStreamProtocolError }, 'masc.KEEPER_STREAM_PROTOCOL_ERROR', {
       kind: 'tool_args_without_start', reason: 'unterminated string',
       quarantined_occurrence: { toolStreamScope: 3, toolCallBlockIndex: 1 },
-    }), { onStreamProtocolError })
+    })
     expect(onStreamProtocolError).toHaveBeenCalledWith({
       message: 'tool_args_without_start · unterminated string',
       quarantinedStreamKey: 'occ:3:1',
@@ -72,19 +65,41 @@ describe('keeper chat stream notices', () => {
       onProviderRetry: vi.fn(),
       onStreamProtocolError: vi.fn(),
     }
-    dispatchContractNotice('masc.KEEPER_PROVIDER_RETRY', custom('masc.KEEPER_PROVIDER_RETRY', { attempt: {} }), callbacks)
+    dispatch(callbacks, 'masc.KEEPER_PROVIDER_RETRY', { attempt: {} })
     expect(callbacks.onProviderRetry).not.toHaveBeenCalled()
     expect(callbacks.onStreamProtocolError).toHaveBeenCalledTimes(1)
-    dispatchContractNotice('masc.KEEPER_RUNTIME_ATTEMPT_STARTED',
-      custom('masc.KEEPER_RUNTIME_ATTEMPT_STARTED', { attempt_index: 'two' }), callbacks)
+    dispatch(callbacks, 'masc.KEEPER_RUNTIME_ATTEMPT_STARTED', { attempt_index: 'two' })
     expect(callbacks.onAttemptStarted).toHaveBeenCalledWith(null)
+  })
+
+  it('goes on with the reply after a frame that it cannot read', () => {
+    const heard: string[] = []
+    const reply = createChatStreamFrameDispatcher({
+      operationId: 'op-1',
+      startEpoch: 1,
+      callbacks: {
+        onTextDelta: (delta) => heard.push(delta),
+        onToolStart: (name) => heard.push(`tool ${name}`),
+        onStreamProtocolError: () => heard.push('notice'),
+        onFinished: () => heard.push('finished'),
+        onError: () => heard.push('error'),
+      },
+    })
+    reply.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'before' })
+    // The call has no name.
+    reply.dispatch({ type: 'TOOL_CALL_START', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
+    reply.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'after' })
+    reply.dispatch(runFinished())
+    expect(heard).toEqual(['before', 'notice', 'after', 'finished'])
   })
 
   it('reads a continuation checkpoint message', () => {
     const onContinuationCheckpoint = vi.fn()
-    dispatchContractNotice('masc.KEEPER_CONTINUATION_CHECKPOINT',
-      custom('masc.KEEPER_CONTINUATION_CHECKPOINT', { message: 'paused at step 4' }), { onContinuationCheckpoint })
+    dispatch({ onContinuationCheckpoint }, 'masc.KEEPER_CONTINUATION_CHECKPOINT', { message: 'paused at step 4' })
     expect(onContinuationCheckpoint).toHaveBeenCalledWith('paused at step 4')
+    // The server sends a blank one when it has nothing to add: the chat then says its own sentence.
+    dispatch({ onContinuationCheckpoint }, 'masc.KEEPER_CONTINUATION_CHECKPOINT', { message: '' })
+    expect(onContinuationCheckpoint).toHaveBeenLastCalledWith(undefined)
   })
 
   it('keeps one copy of a notice repeated back to back', () => {

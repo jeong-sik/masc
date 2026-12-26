@@ -1,7 +1,6 @@
 /** Draws the replies of operations another window started, from the observer's copy of their events. */
 
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { isRecord } from '../../lib/type-guards'
 import { createAssistantStream, type AssistantStreamHost, type EntryUpdate } from './chat-assistant-stream'
 import { hasSettledOperation } from './chat-blocks'
 import {
@@ -27,13 +26,6 @@ function isSettledIn(entries: readonly ChatTranscriptEntry[], operationId: strin
       && (entry.operationId === operationId || entry.replyOperationId === operationId)
       && (entry.deliveryState === 'Delivered' || entry.deliveryState === 'Cut_recovered'),
   )
-}
-
-/** The execution a batch event binds its operation to. */
-function boundExecution(event: Record<string, unknown>): string | null {
-  if (event.type !== 'CUSTOM' || event.name !== 'masc.KEEPER_CHAT_BATCH_BOUND' || !isRecord(event.value)) return null
-  const id = event.value.execution_id
-  return typeof id === 'string' && id.trim() !== '' ? id.trim() : null
 }
 
 export function createObserverFollower(chat: {
@@ -147,13 +139,6 @@ export function createObserverFollower(chat: {
       if (agUiEvent.type === 'RUN_FINISHED') {
         begin(followedOperation(operationId, { completedAtHistorySeq: operations.historyReads() }))
         refresh('history', 'queue', 'waiting')
-        return
-      }
-      const executionId = boundExecution(agUiEvent)
-      if (executionId && isDrawnElsewhere(executionId, operationId)) {
-        begin(followedOperation(operationId, {
-          executionId, completedAtHistorySeq: operations.historyReads(), shadowed: true,
-        }))
         return
       }
       followed = begin(startFollowing(operationId))

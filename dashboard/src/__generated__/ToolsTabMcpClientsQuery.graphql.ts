@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<bc86401064ca0f2f293e93d3cf7138ac>>
- * @relayHash 27749be37edaac2613755283d947a49b
+ * @generated SignedSource<<5c726225ccf8e1c71ae7fda09bb0009e>>
+ * @relayHash 7442b2f3df090677c009e805ba24a703
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 3a6616f360b992af315bcfcd236f5bc02e854fa26755387c9ee6519862f945d8
+// @relayRequestID 6d7c3313e74ed89e1ec7c1f7ce181d233fb9186630cbdd8b1462163d71c01478
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -132,13 +132,6 @@ const node: ConcreteRequest = {
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
-                "name": "source",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
                 "name": "currentTask",
                 "storageKey": null
               },
@@ -172,12 +165,12 @@ const node: ConcreteRequest = {
     ]
   },
   "params": {
-    "cacheID": "27749be37edaac2613755283d947a49b",
-    "id": "3a6616f360b992af315bcfcd236f5bc02e854fa26755387c9ee6519862f945d8",
+    "cacheID": "7442b2f3df090677c009e805ba24a703",
+    "id": "6d7c3313e74ed89e1ec7c1f7ce181d233fb9186630cbdd8b1462163d71c01478",
     "metadata": {},
     "name": "ToolsTabMcpClientsQuery",
     "operationKind": "query",
-    "text": "query ToolsTabMcpClientsQuery {\n  mcpClients {\n    ...ToolsTabMcpClients_snapshot\n  }\n}\n\nfragment ToolsTabMcpClientRow_client on McpClient {\n  id\n  name\n  agentType\n  keeperName\n  keeperId\n  status\n  source\n  currentTask\n  sessionBoundAt\n  lastSeen\n  capabilities\n}\n\nfragment ToolsTabMcpClients_snapshot on McpClientsSnapshot {\n  generatedAt\n  readFailures\n  clients {\n    id\n    name\n    ...ToolsTabMcpClientRow_client\n  }\n}\n"
+    "text": "query ToolsTabMcpClientsQuery {\n  mcpClients {\n    ...ToolsTabMcpClients_snapshot\n  }\n}\n\nfragment ToolsTabMcpClientRow_client on McpClient {\n  id\n  name\n  agentType\n  keeperName\n  keeperId\n  status\n  currentTask\n  sessionBoundAt\n  lastSeen\n  capabilities\n}\n\nfragment ToolsTabMcpClients_snapshot on McpClientsSnapshot {\n  generatedAt\n  readFailures\n  clients {\n    id\n    name\n    ...ToolsTabMcpClientRow_client\n  }\n}\n"
   }
 };
 

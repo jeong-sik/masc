@@ -19,7 +19,7 @@ const request = {
   continuation_channel: { kind: 'keeper', keeper_name: 'studio' },
 }
 
-function mountCards({ queue = [], identity = [], input = '{}', original, owners = readers, personal = false, role = 'admin', asks = [], approvals = [], approvalError }: {
+function mountCards({ queue = [], identity = [], input = '{}', original, owners = readers, personal = false, role = 'admin', asks = [], approvals = [], approvalError, historyPage }: {
   queue?: unknown[]
   identity?: unknown[]
   input?: string
@@ -30,21 +30,15 @@ function mountCards({ queue = [], identity = [], input = '{}', original, owners 
   asks?: unknown[]
   approvals?: unknown[]
   approvalError?: { status: number; code: string }
+  historyPage?: unknown
 }) {
   const paths: string[] = []
   const gate = JSON.stringify({
     identity_operations: identity,
-    approval_queue: queue, approval_queue_state: { state: 'ready' },
-    recent_resolved: [], recent_resolved_state: { state: 'ready' },
-    recent_resolved_page: {
+    approval_queue: queue, recent_resolved: [],
+    recent_resolved_page: historyPage === undefined ? {
       returned: 0, matched: 0, limit: 20, window_minutes: 1440, truncated: false, scan_exhausted: false,
-    },
-    approval_rules: [], approval_rules_state: { state: 'unavailable', error: 'Workspace rules are not part of this timeline.' },
-    hitl: {
-      gate_mode: { mode: 'manual', configured: true, state: 'ready' },
-      external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
-      judge_lane: { status: 'unavailable', lane_id: 'gate-judge', reason: 'Judge configuration is not part of this timeline.' },
-    },
+    } : historyPage,
   }).replace('"RAW_INPUT"', () => input).replace('"RAW_ORIGINAL"', () => original ?? 'null')
   authSession.value = makeSignedInSession({ role })
   vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
@@ -276,6 +270,16 @@ describe('connector timeline Gate decisions', () => {
     const judging = within(view.getByRole('article', { name: 'gate-2' }))
     expect(judging.queryByRole('button', { name: '이번만 승인' })).toBeNull()
     expect(judging.queryByRole('textbox')).toBeNull()
+  })
+
+  it('keeps a queued request actionable when the recent decision page is malformed', async () => {
+    const view = mountCards({
+      queue: [{ ...request, input: {}, input_preview: '{}', input_masked: false, original_input: null }],
+      historyPage: { window_minutes: 'invalid', truncated: false, scan_exhausted: false },
+    })
+    const manual = within(await view.findByRole('article', { name: request.id }))
+    expect(manual.getByRole('button', { name: '이번만 승인' }).hasAttribute('disabled')).toBe(false)
+    expect((await view.findByRole('alert')).textContent).toContain('일부 기록 누락')
   })
 
   it('never approves a row with only a preview or no input', async () => {

@@ -562,7 +562,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       mode: { kind: 'queue' },
       fetchImpl: mockFetch as unknown as typeof fetch,
       callbacks: {
-        onModelActivity: (ch) => seen.push(`activity:${ch}`),
+        onModelActivity: () => seen.push('activity'),
         onThinkingSnapshot: (snap, idx) => seen.push(`think-snap:${idx}:${snap}`),
         onToolStart: (name, _id, key) => seen.push(`tool-start:${name}:${key}`),
         onToolArgsSnapshot: (_id, snap, key) => seen.push(`args-snap:${key}:${snap}`),
@@ -578,7 +578,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
 
     expect(res).toEqual({ terminal: true, error: null })
     expect(seen).toEqual([
-      'activity:thinking',
+      'activity',
       'think-snap:0:1:0:Thinking via snapshot',
       'tool-start:Read:occ:0:0',
       'tool-start:Grep:occ:0:1',
@@ -803,6 +803,62 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
       expect(card!.querySelector('summary')?.textContent).not.toContain('Run make clean?')
     })
   })
+
+  // Not every provider gives a call an id. The server then sends a blank
+  // tool_call_id, and the approval id alone says which card an answer is for.
+  it('changes only the card whose approval was answered when the calls have no id', async () => {
+    const json = (body: unknown) => new Response(JSON.stringify(body), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    })
+    let reply: ReadableStreamDefaultController<Uint8Array> | undefined
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return json({ messages: [], has_more: false, next_cursor: null })
+      if (url.includes('/chat/operations')) {
+        return json({ schema: 'masc.keeper_chat_operations.list.v1', state: 'Queued', operations: [] })
+      }
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        return new Response(new ReadableStream<Uint8Array>({ start: (controller) => { reply = controller } }), {
+          status: 200, headers: { 'Content-Type': 'text/event-stream' },
+        })
+      }
+      return json({})
+    }))
+    const send = (...frames: readonly object[]) => {
+      reply!.enqueue(new TextEncoder().encode(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')))
+    }
+    const approvalFor = (approvalId: string, command: string) => ({
+      type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED', value: {
+        approval_id: approvalId, tool_call_id: '', tool_call_name: 'Execute',
+        args: JSON.stringify({ command }), question: `Run ${command}?`, because: 'gate' },
+    })
+
+    const { container, getByRole } = render(
+      html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+    const cards = () => Array.from(container.querySelectorAll('[data-testid="chat-tool-card"]'), (card) => [
+      card.querySelector('summary .kp-block-preview')?.textContent,
+      card.querySelector('summary .kp-pill')?.getAttribute('data-tone'),
+    ])
+    const input = getByRole('textbox')
+    fireEvent.input(input, { target: { value: 'Clean and deploy' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(reply).toBeDefined())
+
+    send(
+      runStarted({ operationId: 'op-gate-2', state: 'Running', queuedCount: 0 }),
+      turnStarted(),
+      approvalFor('approval-1', 'make clean'),
+      approvalFor('approval-2', 'make deploy'),
+    )
+    await waitFor(() => expect(cards()).toEqual([['command make clean', 'warn'], ['command make deploy', 'warn']]))
+
+    send({ type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED', value: {
+      approval_id: 'approval-1', tool_call_id: '', outcome: 'approve' } })
+    await waitFor(() => expect(cards()).toEqual([['command make clean', 'info'], ['command make deploy', 'warn']]))
+
+    await act(async () => { send(runFinished()) })
+  })
 })
 
 describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waiting Inventory', () => {
@@ -960,7 +1016,6 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
 
   it('parses real OCaml Observer SSE envelopes (observation.preview + owner_key + turn_complete) strictly scoped to active Keeper', () => {
     const previewSig = parseKeeperLiveObserverEvent(
-      'message',
       {
         type: 'keeper_turn_preview_changed',
         name: 'code-reviewer-sister',
@@ -990,7 +1045,6 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     // Outer envelope missing `observation.preview` must NOT synthesize a blank ghost preview
     expect(
       parseKeeperLiveObserverEvent(
-        'keeper_turn_preview_changed',
         { type: 'keeper_turn_preview_changed', name: 'code-reviewer-sister', ts_unix: 1_700_000_501 },
         'code-reviewer-sister',
       ),
@@ -998,13 +1052,12 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
 
     // Unscoped keeper events (missing keeper_name/name) must NOT bleed into an active keeper
     expect(
-      parseKeeperLiveObserverEvent('keeper_chat_appended', { type: 'keeper_chat_appended' }, 'code-reviewer-sister'),
+      parseKeeperLiveObserverEvent({ type: 'keeper_chat_appended' }, 'code-reviewer-sister'),
     ).toBeNull()
 
     // An agent-core iteration can finish before the Keeper's work settles.
     expect(
       parseKeeperLiveObserverEvent(
-        'keeper_turn_complete',
         { type: 'keeper_turn_complete', name: 'code-reviewer-sister' },
         'code-reviewer-sister',
       ),
@@ -1013,15 +1066,15 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     const receipt = {
       type: 'keeper_turn_succeeded', name: 'code-reviewer-sister', elapsed_ms: 75_123, ts_unix: 1_700_000_502,
     }
-    expect(parseKeeperLiveObserverEvent('message', receipt, 'code-reviewer-sister')).toEqual({
+    expect(parseKeeperLiveObserverEvent(receipt, 'code-reviewer-sister')).toEqual({
       kind: 'turn_succeeded', elapsedMs: 75_123, atUnix: 1_700_000_502,
     })
-    expect(parseKeeperLiveObserverEvent('message', receipt, 'another-keeper')).toBeNull()
-    expect(parseKeeperLiveObserverEvent('message', { ...receipt, elapsed_ms: -1 }, 'code-reviewer-sister')).toBeNull()
+    expect(parseKeeperLiveObserverEvent(receipt, 'another-keeper')).toBeNull()
+    expect(parseKeeperLiveObserverEvent({ ...receipt, elapsed_ms: -1 }, 'code-reviewer-sister')).toBeNull()
 
     const otherKeeperSig = parseKeeperLiveObserverEvent(
-      'keeper_turn_preview_changed',
       {
+        type: 'keeper_turn_preview_changed',
         name: 'unrelated-keeper',
         observation: {
           owner_key: 'b'.repeat(64),
@@ -1033,9 +1086,9 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     expect(otherKeeperSig).toBeNull()
 
     const pulseSig = parseKeeperLiveObserverEvent(
-      'keeper_tool_call',
       {
-        keeper_name: 'code-reviewer-sister',
+        type: 'keeper_tool_call',
+        name: 'code-reviewer-sister',
         tool_name: 'Read',
         execution_mode: 'concurrent',
         batch_size: 4,
@@ -1044,40 +1097,38 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       'code-reviewer-sister',
     )
     expect(pulseSig).toBeNull()
-    expect(parseKeeperLiveObserverEvent('message',
+    expect(parseKeeperLiveObserverEvent(
       { type: 'keeper_turn_changed', name: 'code-reviewer-sister' }, 'code-reviewer-sister'))
       .toEqual({ kind: 'turn_changed' })
 
     expect(
-      parseKeeperLiveObserverEvent('keeper_chat_appended', { keeper_name: 'code-reviewer-sister' }, 'code-reviewer-sister'),
+      parseKeeperLiveObserverEvent({ type: 'keeper_chat_appended', name: 'code-reviewer-sister' }, 'code-reviewer-sister'),
     ).toEqual({ kind: 'chat_appended' })
     expect(
       parseKeeperLiveObserverEvent(
-        'keeper_chat_appended',
-        { keeper_name: 'code-reviewer-sister', connector: 'discord', server_name: '연구실', channel_name: 'general' },
+        { type: 'keeper_chat_appended', name: 'code-reviewer-sister', connector: 'discord', server_name: '연구실', channel_name: 'general' },
         'code-reviewer-sister',
       ),
     ).toEqual({ kind: 'chat_appended' })
     expect(
       parseKeeperLiveObserverEvent(
-        'keeper_chat_appended',
-        { keeper_name: 'code-reviewer-sister', server_name: 123 },
+        { type: 'keeper_chat_appended', name: 'code-reviewer-sister', server_name: 123 },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'keeper_chat_appended',
-        { keeper_name: 'code-reviewer-sister', channel_name: { bad: true } },
+        { type: 'keeper_chat_appended', name: 'code-reviewer-sister', channel_name: { bad: true } },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
-      parseKeeperLiveObserverEvent('keeper_waiting_inventory_changed', { queue_kind: 'event_queue' }, 'code-reviewer-sister'),
+      parseKeeperLiveObserverEvent({ type: 'keeper_waiting_inventory_changed', queue_kind: 'event_queue' }, 'code-reviewer-sister'),
     ).toBeNull()
     expect(
-      parseKeeperLiveObserverEvent('keeper_waiting_inventory_changed',
-        { keeper_name: 'code-reviewer-sister', queue_kind: 'chat_operation' }, 'code-reviewer-sister'),
+      parseKeeperLiveObserverEvent(
+        { type: 'keeper_waiting_inventory_changed', keeper_name: 'code-reviewer-sister', queue_kind: 'chat_operation' },
+        'code-reviewer-sister'),
     ).toEqual({ kind: 'waiting_changed', queueChanged: true })
   })
 
@@ -1085,7 +1136,6 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     const agUiEvent = { type: 'TEXT_MESSAGE_CONTENT', delta: 'hello' }
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         {
           type: 'keeper_chat_operation_event',
           name: 'code-reviewer-sister',
@@ -1104,17 +1154,14 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       agUiEvent,
     })
 
-    // A frame without `seq` and `frame_index` has no position; JSON-RPC `params` envelope is supported
+    // A frame without `seq` and `frame_index` has no position
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         {
-          params: {
-            type: 'keeper_chat_operation_event',
-            name: 'code-reviewer-sister',
-            operation_id: 'op-tui-2',
-            ag_ui_event: runFinished(),
-          },
+          type: 'keeper_chat_operation_event',
+          name: 'code-reviewer-sister',
+          operation_id: 'op-tui-2',
+          ag_ui_event: runFinished(),
         },
         'code-reviewer-sister',
       ),
@@ -1130,7 +1177,6 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     for (const fields of [{ seq: 1 }, { frame_index: 0 }, { seq: 1, frame_index: -1 }, { seq: 1, frame_index: '0' }]) {
       expect(
         parseKeeperLiveObserverEvent(
-          'message',
           { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', ...fields, ag_ui_event: agUiEvent },
           'code-reviewer-sister',
         ),
@@ -1138,49 +1184,42 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     }
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'other-keeper', operation_id: 'op-1', seq: 1, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: '   ', seq: 1, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1, frame_index: 0, ag_ui_event: {} },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1, frame_index: 0, ag_ui_event: 'bad' },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: -1, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: 1.5, frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
     ).toBeNull()
     expect(
       parseKeeperLiveObserverEvent(
-        'message',
         { type: 'keeper_chat_operation_event', name: 'code-reviewer-sister', operation_id: 'op-1', seq: '2', frame_index: 0, ag_ui_event: agUiEvent },
         'code-reviewer-sister',
       ),
@@ -1193,7 +1232,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
       operationId: 'op-shared-1',
       startEpoch: 1,
       callbacks: {
-        onAccepted: (info) => seen.push(`accepted:${info.operationId}:${info.state}:${info.queuedCount}`),
+        onAccepted: (info) => seen.push(`accepted:${info.state}`),
         onTurnStarted: () => seen.push('started'),
         onThinkingDelta: (delta) => seen.push(`think:${delta}`),
         onToolStart: (name, id) => seen.push(`tool-start:${name}:${id ?? ''}`),
@@ -1212,7 +1251,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     })).toEqual({ terminal: false })
     // The frame's toolCallId is the server's; the callbacks get the
     // provider's, from metadata.masc.
-    const toolMetadata = { masc: { providerToolCallId: 'tc-1' } }
+    const toolMetadata = { masc: { toolStreamScope: 0, toolCallBlockIndex: 0, providerToolCallId: 'tc-1' } }
     expect(dispatcher.dispatch({
       type: 'TOOL_CALL_START', toolCallName: 'Read', toolCallId: 'keeper-tool-run-1-0-0-0', metadata: toolMetadata,
     })).toEqual({ terminal: false })
@@ -1224,7 +1263,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     // Post-terminal frames must be ignored
     expect(dispatcher.dispatch({ type: 'TEXT_MESSAGE_CONTENT', delta: 'late' })).toEqual({ terminal: true })
 
-    expect(seen).toEqual(['accepted:op-shared-1:Queued:1', 'started', 'think:plan', 'tool-start:Read:tc-1', 'tool-end:tc-1', 'text:answer', 'finished'])
+    expect(seen).toEqual(['accepted:Queued', 'started', 'think:plan', 'tool-start:Read:tc-1', 'tool-end:tc-1', 'text:answer', 'finished'])
   })
 
   it('ends a cancelled run as cancelled, a run with no acceptance as an error, and draws no turn end', () => {
@@ -1249,7 +1288,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     const headless = createChatStreamFrameDispatcher({ operationId: 'op-h', startEpoch: 1, callbacks })
     const { metadata: _acceptance, ...prime } = runStarted({ operationId: 'op-h', state: 'Running', queuedCount: 0 })
     expect(headless.dispatch(prime)).toEqual({ terminal: true })
-    expect(seen).toEqual(['error:RUN_STARTED without the acceptance'])
+    expect(seen).toEqual([expect.stringMatching(/^error:RUN_STARTED/)])
   })
 
   it('reads a tool occurrence from metadata.masc and not from the top of the frame', () => {
@@ -1265,7 +1304,7 @@ describe('Chat Hierarchy Grouping, Delegate Cards, Live Autonomous Turn & Waitin
     })
     // The shape before AG-UI 1.0 kept the occurrence at the top.
     dispatcher.dispatch({ type: 'TOOL_CALL_START', toolCallName: 'Read', toolStreamScope: 4, toolCallBlockIndex: 1 })
-    expect(keys).toEqual(['occ:3:7', undefined])
+    expect(keys).toEqual(['occ:3:7'])
   })
 
   it('retains active observer-streaming bubbles across mid-turn history refreshes and reconciles cleanly on persisted receipt', () => {

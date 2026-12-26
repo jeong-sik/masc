@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e0411acbe2f533491ba69cca8808cf6e>>
+ * @generated SignedSource<<cdfc691c7896baf1d4d64339ab523024>>
  * @lightSyntaxTransform
  */
 
@@ -27,7 +27,6 @@ export type pulseTaskLoopDetails_snapshot$data = {
     readonly p90Seconds: number;
     readonly samples: number;
   } | null | undefined;
-  readonly unreadableRows: number;
   readonly verdictsWithoutSubmission: number;
   readonly " $fragmentType": "pulseTaskLoopDetails_snapshot";
 };
@@ -71,13 +70,6 @@ return {
       "args": null,
       "kind": "ScalarField",
       "name": "verdictsWithoutSubmission",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "unreadableRows",
       "storageKey": null
     },
     {
@@ -152,6 +144,6 @@ return {
 };
 })();
 
-(node as any).hash = "e3efd06f72bf4662052ed6ab5d1b94f5";
+(node as any).hash = "70eaf553edaf1bca9426cecedc0b3b09";
 
 export default node;

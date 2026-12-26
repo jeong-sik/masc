@@ -265,9 +265,9 @@ describe('Relay schema, artifacts, and transport contract', () => {
       state: 'execution_pending',
       detail: null,
     })
-    expect(mapRelayCriterionVerdict({ __typename: '%future added value' })).toEqual({
+    expect(mapRelayCriterionVerdict({ __typename: '%other' })).toEqual({
       kind: 'unavailable',
-      detail: '알 수 없는 기준 검토 상태: %future added value',
+      detail: '알 수 없는 기준 검토 상태: %other',
     })
   })
 

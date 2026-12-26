@@ -71,16 +71,6 @@ export type BuiltInCoverSlug = (typeof BUILT_IN_COVER_SLUGS)[number]
 
 const BUILT_IN_COVER_SET: ReadonlySet<string> = new Set(BUILT_IN_COVER_SLUGS)
 
-export function isLaneArchetype(raw: string): raw is LaneArchetype {
-  return raw === 'goal' || raw === 'pipeline' || raw === 'watch' || raw === 'solo'
-}
-
-export function parseLaneArchetype(raw: string | null | undefined): LaneArchetype | null {
-  if (typeof raw !== 'string') return null
-  const normalized = raw.trim().toLowerCase()
-  return isLaneArchetype(normalized) ? normalized : null
-}
-
 export function isBuiltInCoverSlug(raw: string): raw is BuiltInCoverSlug {
   return BUILT_IN_COVER_SET.has(raw)
 }
@@ -136,13 +126,6 @@ export function isValidLaneCover(raw: string): boolean {
   return COVER_SLUG_RE.test(raw)
 }
 
-export function normalizeLaneCover(raw: string | null | undefined): string | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (trimmed.length === 0) return null
-  return isValidLaneCover(trimmed) ? trimmed : null
-}
-
 /** Deterministic unsigned 32-bit FNV-1a hash for visual variety across sibling lanes. */
 export function hashLaneSeed(seed: string): number {
   let h = 0x811c9dc5
@@ -176,5 +159,5 @@ export interface ResolvedPatchIdentity {
 }
 
 export function resolvePatchIdentity(patch: PatchbayPatch): ResolvedPatchIdentity {
-  return { archetype: parseLaneArchetype(patch.archetype ?? null), cover: normalizeLaneCover(patch.cover ?? null) }
+  return { archetype: patch.archetype ?? null, cover: patch.cover ?? null }
 }

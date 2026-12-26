@@ -39,7 +39,7 @@ import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
 import { canAccessKeeperPrivateContent, isSignedInAccountMember } from './keeper-access'
-import { keeperRowName, parseKeeperTurnPreviewEvent } from './keeper-observer-events'
+import { keeperEvent, parseKeeperTurnPreviewEvent } from './keeper-observer-events'
 import type { SavedKeeperGroup } from './keeper-group-moves'
 import { sameKeeperListingScope } from './keeper-roster-pages'
 import {
@@ -472,7 +472,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     const unsub = subscribeObserverFrames((frame) => {
       const topics = extractObserverTopics(frame)
       if (topics.includes(keeperRosterSources.listing)) list()
-      else if (topics.includes('keeper_row_changed')) list(keeperRowName(frame.data))
+      else if (topics.includes('keeper_row_changed')) list(keeperEvent(frame.data)?.keeper)
       if (topics.includes(keeperRosterSources.turns)) turns()
     })
     const unsubResync = subscribeObserverResync(refreshMembership)
@@ -494,7 +494,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     // A preview belongs to the session that received it.
     fleetTurnPreviews.value = NO_FLEET_TURN_PREVIEWS
     return subscribeObserverFrames((frame) => {
-      const event = parseKeeperTurnPreviewEvent(frame.event, frame.data)
+      const event = parseKeeperTurnPreviewEvent(frame.data)
       if (!event) return
       fleetTurnPreviews.value = retainFleetTurnPreview(fleetTurnPreviews.peek(), event.keeperName, {
         ownerKey: event.ownerKey,

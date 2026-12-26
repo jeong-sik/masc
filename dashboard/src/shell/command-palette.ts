@@ -7,6 +7,7 @@
 
 import { html } from '../lib/html'
 import { connectorSetupPath, connectorTimelineTarget, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH, settingsSearchPath } from '../routes/paths'
+import { useBackdropPress } from '../lib/backdrop-press'
 import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, type BilingualCopy } from '../lib/copy'
 import { SETTINGS_PAGES, settingsPagePath } from '../workspaces/settings/settings-catalog'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
@@ -589,6 +590,7 @@ export function CommandPalette(): ReactElement | null {
     selectedEl?.scrollIntoView?.({ block: 'nearest' })
   }, [selectedIdx, open, query])
 
+  const backdrop = useBackdropPress(closeCommandPalette)
   if (!open) return null
 
   const execute = (cmd: PaletteCommand | undefined) => {
@@ -620,9 +622,7 @@ export function CommandPalette(): ReactElement | null {
       className="cmdk-backdrop"
       role="presentation"
       data-testid="command-palette-backdrop"
-      onClick=${(event: ReactMouseEvent) => {
-        if (event.target === event.currentTarget) closeCommandPalette()
-      }}
+      ...${backdrop}
     >
       <div
         ref=${dialogRef}

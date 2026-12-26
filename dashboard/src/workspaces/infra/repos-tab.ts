@@ -204,11 +204,11 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
     const startEpoch = currentSessionEpoch()
     setScanning(true)
     try {
-      const discovered = await discoverRepositories()
+      const registered = await discoverRepositories()
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       await Promise.all([loadRepos('manual'), loadPulls('manual')])
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      pushShellToast(discovered.length > 0 ? `작업공간에서 저장소 ${discovered.length}개를 찾아 등록했습니다.` : '작업공간에 새로 등록할 저장소가 없습니다.', 'success')
+      pushShellToast(registered > 0 ? `작업공간에서 저장소 ${registered}개를 찾아 등록했습니다.` : '작업공간에 새로 등록할 저장소가 없습니다.', 'success')
     } catch (err) {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       const msg = err instanceof Error ? err.message : String(err)

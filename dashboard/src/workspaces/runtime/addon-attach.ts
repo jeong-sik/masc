@@ -30,6 +30,15 @@ export interface PackagePreview {
 
 const PREVIEW_CONTEXT = 'GET /api/v1/lane-addons/package-preview'
 
+/** Why the engine could not confirm a package's pinned image: null when it did, or when the package runs no image. */
+export function decodeImageIssue(raw: unknown, context: string): string | null {
+  if (raw === undefined) return null
+  const image = expectWireRecord(raw, context)
+  if (image.state === 'available') return null
+  if (image.state === 'unverified') return expectRequiredStringField(image, 'detail', context)
+  throw new Error(`${context}: 알 수 없는 이미지 상태 "${String(image.state)}"입니다.`)
+}
+
 export function decodePackagePreview(raw: unknown): PackagePreview {
   const record = expectWireRecord(raw, PREVIEW_CONTEXT)
   const pkg = expectRequiredRecordField(record, 'package', PREVIEW_CONTEXT)
@@ -38,10 +47,6 @@ export function decodePackagePreview(raw: unknown): PackagePreview {
   if (schema !== null && !isRecord(schema)) {
     throw new Error(`${PREVIEW_CONTEXT}: "package.binding_schema" 필드는 객체나 null 이어야 합니다 (${describeWireType(schema)} 수신).`)
   }
-  const image = execution.image
-  const imageIssue = isRecord(image) && image.state === 'unverified'
-    ? expectRequiredStringField(image, 'detail', `${PREVIEW_CONTEXT} execution.image`)
-    : null
   return {
     manifest_path: expectRequiredStringField(record, 'manifest_path', PREVIEW_CONTEXT),
     execution_revision: expectRequiredStringField(record, 'execution_revision', PREVIEW_CONTEXT),
@@ -51,7 +56,10 @@ export function decodePackagePreview(raw: unknown): PackagePreview {
       title: expectRequiredStringField(pkg, 'title', `${PREVIEW_CONTEXT} package`),
       binding_schema: schema,
     },
-    execution: { kind: expectRequiredStringField(execution, 'kind', `${PREVIEW_CONTEXT} execution`), imageIssue },
+    execution: {
+      kind: expectRequiredStringField(execution, 'kind', `${PREVIEW_CONTEXT} execution`),
+      imageIssue: decodeImageIssue(execution.image, `${PREVIEW_CONTEXT} execution.image`),
+    },
   }
 }
 

@@ -157,12 +157,7 @@ let keeper_tenant_root ~remote_base_root ~tenant_id ~corporation_id ~keeper_id =
       (match validate_slug ~label:"keeper_id" keeper_id with
        | Error _ as err -> err
        | Ok keeper ->
-           let tenant_res =
-             match tenant_id with
-             | None -> Ok None
-             | Some raw ->
-                 Result.map (fun v -> Some v) (validate_slug ~label:"tenant_id" raw)
-           in
+           let tenant_res = validate_slug ~label:"tenant_id" tenant_id in
            let corp_res =
              match corporation_id with
              | None -> Ok None
@@ -174,16 +169,11 @@ let keeper_tenant_root ~remote_base_root ~tenant_id ~corporation_id ~keeper_id =
            (match (tenant_res, corp_res) with
             | Error _ as err, _ -> err
             | _, (Error _ as err) -> err
-            | Ok None, Ok None -> Ok (Filename.concat base keeper)
-            | Ok (Some tenant), Ok None ->
+            | Ok tenant, Ok None ->
                 Ok
                   (Printf.sprintf "%s/%s/%s/keepers/%s" base tenants_dirname tenant
                      keeper)
-            | Ok None, Ok (Some corp) ->
-                Ok
-                  (Printf.sprintf "%s/%s/%s/keepers/%s" base corporations_dirname
-                     corp keeper)
-            | Ok (Some tenant), Ok (Some corp) ->
+            | Ok tenant, Ok (Some corp) ->
                 Ok
                   (Printf.sprintf
                      "%s/%s/%s/%s/%s/keepers/%s"

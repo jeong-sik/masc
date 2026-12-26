@@ -5,7 +5,7 @@
  * same facts (lib/masc_tui/store/fleet_chat_stream.ml, keeper_live_turn_rows.ml).
  */
 
-import type { KeeperProviderRetry } from '../../lib/keeper-chat-stream-contract'
+import type { KeeperOperationState } from '../../lib/keeper-chat-stream-contract'
 import { callWords, type CallNames } from '../runtime/call-words'
 import type {
   ChatDeliveryState,
@@ -15,12 +15,8 @@ import type {
 } from './types'
 
 /** The reply's delivery state once the server has accepted the operation.
- *  A terminal failure or cancellation is not a delivery. The server's
- *  operation states are the closed set in `operation_state`
- *  (keeper_chat_wire.atd): only `Succeeded` is a delivery. Any other word
- *  -- a state this build does not know, or a missing one -- is reported as
- *  a failure carrying the raw word instead of reading as delivered. */
-export function acceptedReplyState(state: string): { readonly delivery: ChatDeliveryState; readonly detail: string | null } {
+ *  A terminal failure or cancellation is not a delivery. */
+export function acceptedReplyState(state: KeeperOperationState): { readonly delivery: ChatDeliveryState; readonly detail: string | null } {
   switch (state) {
     case 'Queued':
       return { delivery: 'Queued', detail: null }
@@ -32,18 +28,6 @@ export function acceptedReplyState(state: string): { readonly delivery: ChatDeli
       return { delivery: 'Failed', detail: '작업이 실패로 끝났습니다.' }
     case 'Cancelled':
       return { delivery: 'Failed', detail: '작업이 취소되었습니다.' }
-    default:
-      return { delivery: 'Failed', detail: `알 수 없는 상태입니다: ${state}` }
-  }
-}
-
-export function chatProviderRetry(retry: KeeperProviderRetry): ChatProviderRetry {
-  return {
-    runtimeId: retry.attempt.runtime_id,
-    attempt: retry.retry.attempt,
-    maxRetries: retry.retry.max_retries,
-    delayMs: retry.retry.retry_delay_ms,
-    errorStatus: retry.retry.error_status,
   }
 }
 

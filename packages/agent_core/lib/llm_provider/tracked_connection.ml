@@ -4,13 +4,15 @@
    suspending: one request held its domain for the whole encryption (64-125 ms
    at a time on a live server). A write is passed down this many bytes at a
    time, and the flusher yields between slices so the other fibers on the
-   domain run. The bytes on the wire and their order are unchanged.
+   domain run. The bytes on the wire and their order are unchanged. This is
+   the most plaintext a TLS record carries (RFC 8446 §5.1), so a slice is
+   encrypted as one record and a smaller one would only make more of them.
 
    The slicing sits in the flusher, not in the body source. cohttp-eio closes
    the write buffer as soon as it has read the response head, and the fiber
    copying the body would then write to a closed buffer if it had suspended
    mid-copy. The flusher drains what is buffered after the close. *)
-let request_slice_bytes = 65_536
+let request_slice_bytes = 16_384
 
 (* The leading [limit] bytes of [buffers]; [limit] is positive. *)
 let rec leading_bytes limit = function

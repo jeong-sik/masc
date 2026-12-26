@@ -890,8 +890,8 @@ let tool_quality_query_field =
         Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"toolQuality"
       with
       | Error msg -> Error msg
-      | Ok _live ->
-          Graphql_tool_quality.read_tool_quality
+      | Ok live ->
+          live.Graphql_request_context.tool_quality
             (Tool_quality.bounded_sampling ?n ?window_hours ()))
 
 let tool_series_query_field =

@@ -606,7 +606,7 @@ export type { PortraitSlot }
 
 export interface CandleBalanceRow {
   readonly keeper: string
-  readonly balance_milli: string | null
+  readonly balance_milli: string
   readonly decayed_milli: string
   readonly last_event_unix: number | null
   readonly owned_items: readonly string[]

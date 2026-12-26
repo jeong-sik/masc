@@ -2170,7 +2170,7 @@ let run ~base_path ~scope ~mode =
   in
   let* previous_candidates = load_candidate_snapshot ~base_path in
   let* blob_list =
-    match Tool_blob_store.list_all_result store with
+    match Tool_blob_store.list_all store with
     | Ok blobs -> Ok blobs
     | Error error -> Error (Blob_listing_failed error)
   in

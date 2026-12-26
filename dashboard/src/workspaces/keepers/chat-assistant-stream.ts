@@ -5,7 +5,7 @@
  */
 
 import { dedupeAttachments } from '../../api/attachments'
-import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { findToolCallIndex, toolStatusMeta } from './chat-blocks'
 import {
   nativeToolEnded,
@@ -21,17 +21,15 @@ import {
   toolCallSent,
   toolQuarantined,
   toolResultReady,
-  toolResultReceived,
   toolStarted,
 } from './chat-live-tools'
-import { acceptedReplyState, appendStreamNotice, chatProviderRetry } from './chat-stream-notices'
+import { acceptedReplyState, appendStreamNotice } from './chat-stream-notices'
 import { executionKey, readOnOpen, toolCardKey, turnToolsKey } from './chat-tool-reading'
 import { connectorTemplate } from './connector-results'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { TranscriptExpansion } from './keeper-chat-expansion'
 import type { ToolResults } from './keeper-chat-tool-results'
 import type { StreamKeeperChatCallbacks } from './chat-stream-frames'
-import { mayHaveToolImages } from './tool-result-presentation'
 import type { ChatDeliveryState, ChatToolBlock, ChatTranscriptEntry, KeeperOwnership } from './types'
 
 export type EntryUpdate = (cur: ChatTranscriptEntry) => ChatTranscriptEntry
@@ -165,10 +163,8 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
       // READY can precede the enclosing turn and carries no image hint.
       // Finish only reads already requested for an open, unknown tool.
       const opened = explicit ?? (mode === 'full')
-      const native = canAccessAdmin(authSession.peek())
-        && (mayHaveToolImages(tool.result) || (opened && prior && !tool.result))
       const requested = (explicit === true || (opened && !!prior)) && readOnOpen(tool)
-      if (requested || native || (!tool.result && connectorTemplate(tool.name))) {
+      if (requested || connectorTemplate(tool.name)) {
         void toolResults.request(id, 'settled')
       }
     })
@@ -229,10 +225,9 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
         deliveryState: 'Streaming',
       }), 'Streaming')
     },
-    onProviderRetry: (retry) => {
-      const projected = chatProviderRetry(retry)
+    onProviderRetry: (providerRetry) => {
       updateAssistant((m) => (m.content === ''
-        ? { ...m, providerRetry: projected, deliveryState: promoteStreaming(m.deliveryState) }
+        ? { ...m, providerRetry, deliveryState: promoteStreaming(m.deliveryState) }
         : m), 'Streaming')
     },
     onStreamProtocolError: ({ message, quarantinedStreamKey }) => {
@@ -266,13 +261,13 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
       pendingTextDelta += delta
       scheduleDeltaFlush()
     },
-    onThinkingDelta: (delta, blockKey = '0:0:0') => {
+    onThinkingDelta: (delta, blockKey) => {
       markUserDelivered()
       thinkingByBlock.set(blockKey, (thinkingByBlock.get(blockKey) ?? '') + delta)
       pendingThinkingDirty = true
       scheduleDeltaFlush()
     },
-    onThinkingSnapshot: (snapshot, blockKey = '0:0:0') => {
+    onThinkingSnapshot: (snapshot, blockKey) => {
       markUserDelivered()
       thinkingByBlock.set(blockKey, snapshot)
       pendingThinkingDirty = false
@@ -320,7 +315,7 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
       const before = liveTools[index]
       liveTools = toolAdmitted(liveTools, toolName, toolCallId, streamKey)
       // The card was drawn under its position; from here on it has the stream's key.
-      if (before && !before.streamKey && streamKey) {
+      if (before && !before.streamKey) {
         const wasOpen = expansion.currentCards()[toolCardKey(assistantId, before, index)]
         if (wasOpen !== undefined) expansion.setCard(toolCardKey(assistantId, { streamKey }, index), wasOpen)
       }
@@ -341,10 +336,8 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
     onToolResultReady: (info) => {
       const { executionId, toolCallId, streamKey } = info
       liveTools = toolResultReady(liveTools, info)
-      const matched = findToolCallIndex(liveTools, { toolCallId, streamKey })
-      const index = matched >= 0 ? matched : Math.max(0, liveTools.length - 1)
-      const tool = liveTools[index]
-      const cardKey = toolCardKey(assistantId, tool, index)
+      const index = findToolCallIndex(liveTools, { toolCallId, streamKey })
+      const cardKey = toolCardKey(assistantId, liveTools[index], index)
       const explicitOpen = expansion.currentCards()[cardKey]
       const isCardOpen = explicitOpen ?? expansion.currentPrefs().tools === 'full'
       if (explicitOpen !== undefined) expansion.setCard(cardKey, explicitOpen, executionId)
@@ -354,14 +347,9 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
         && expansion.currentPrefs().tools !== 'hidden'
         && expansion.currentCards()[groupKey] !== false
         && isCardOpen
-        && (!tool?.result || (explicitOpen === true && readOnOpen(tool)))
       ) {
         void toolResults.request(executionId)
       }
-    },
-    onToolResult: (toolCallId, content, streamKey) => {
-      liveTools = toolResultReceived(liveTools, toolCallId, content, streamKey)
-      showTools()
     },
     onNativeToolProgress: (info) => {
       liveTools = nativeToolProgressed(liveTools, info)
@@ -394,7 +382,7 @@ export function createAssistantStream(host: AssistantStreamHost, opts: {
       updateAssistant((m) => ({
         ...m,
         content: discardsProse ? m.content : (reply || m.content),
-        turnRef: turnRef ?? m.turnRef,
+        turnRef,
       }), 'Streaming')
     },
     onError: (msg) => {

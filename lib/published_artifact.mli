@@ -60,6 +60,10 @@ val required : string -> (string * Yojson.Safe.t) list -> (string, string) resul
 (** The text of the field of that name. A field that is omitted, blank, not
     valid UTF-8 or another JSON kind is an error. *)
 
+val update_of_fields : (string * Yojson.Safe.t) list -> (update, string) result
+(** Whether the fields of a request publish a new document or a new version of
+    the one they name. The rest of the request is not read. *)
+
 val request_of_json : Yojson.Safe.t -> (request, string) result
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result

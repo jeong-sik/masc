@@ -10,8 +10,10 @@ import { graphql } from 'relay-runtime'
 import { fetchRelayQuery, RelayTransportError } from '../core/relay-environment'
 import type { AbortableRequestOptions } from './core'
 import type {
+  CompletionAuthorityKind,
   DashboardVerificationRunsQuery,
   DashboardVerificationRunsQuery$data,
+  HarnessEvaluationGate,
 } from '../__generated__/DashboardVerificationRunsQuery.graphql'
 import { decodeFailed } from '../core/transport'
 
@@ -149,57 +151,38 @@ export interface DashboardVerificationRunsResponse {
   generatedAt: string
 }
 
-export interface RelayVerificationToolObservationShape {
-  readonly toolName: string
-  readonly inputJson: string
-  readonly disposition: 'COMPLETED' | 'DEFERRED' | 'FAILED' | '%future added value'
-  readonly outputExcerpt: string
-  readonly outputTruncated: boolean
-  readonly durationMs: number
-  readonly finishedAt: number
-}
-
 function protocolError(message: string): never {
   throw new RelayTransportError(decodeFailed(`Invalid verification runs response: ${message}`, 'invalid_verification_runs'))
 }
 
-function nonEmptyString(value: unknown, context: string): string {
-  if (typeof value !== 'string' || value.trim().length === 0) {
+function nonEmptyString(value: string, context: string): string {
+  if (value.trim().length === 0) {
     protocolError(`${context} must be a non-empty string`)
   }
   return value
 }
 
-function authorityKindOf(value: unknown, context: string): VerificationRunRecord['authorityKind'] {
-  const kind = nonEmptyString(value, context)
+function authorityKindOf(kind: CompletionAuthorityKind, context: string): VerificationRunRecord['authorityKind'] {
   if (kind === 'SYSTEM_LLM_AGENT' || kind === 'HUMAN_OPERATOR') return kind
   return protocolError(`${context} must be SYSTEM_LLM_AGENT or HUMAN_OPERATOR`)
 }
 
-function gateOf(value: unknown, context: string): NonNullable<VerificationRunRecord['gate']> {
-  const gate = nonEmptyString(value, context)
+function gateOf(gate: HarnessEvaluationGate, context: string): NonNullable<VerificationRunRecord['gate']> {
   if (gate === 'STRUCTURED_TOOL' || gate === 'INVALID_VERDICT' || gate === 'EVALUATOR_UNAVAILABLE') {
     return gate
   }
   return protocolError(`${context} must be a known gate`)
 }
 
-function stringValue(value: unknown, context: string): string {
-  if (typeof value !== 'string') {
-    protocolError(`${context} must be a string`)
-  }
-  return value
-}
-
-function finiteNonNegative(value: unknown, context: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+function finiteNonNegative(value: number, context: string): number {
+  if (!Number.isFinite(value) || value < 0) {
     protocolError(`${context} must be a finite non-negative number`)
   }
   return value
 }
 
 function mapToolDisposition(
-  raw: RelayVerificationToolObservationShape['disposition'],
+  raw: RelayVerificationTool['disposition'],
   context: string,
 ): VerificationToolDisposition {
   switch (raw) {
@@ -228,27 +211,18 @@ function mapInfrastructureStage(
   }
 }
 
-export function mapRelayVerificationToolObservation(
-  raw: RelayVerificationToolObservationShape,
-  context: string,
-): VerificationToolObservation {
-  if (typeof raw.inputJson !== 'string') {
-    protocolError(`${context}.inputJson must be a string`)
-  }
+function mapToolObservation(raw: RelayVerificationTool, context: string): VerificationToolObservation {
   let input: unknown
   try {
     input = JSON.parse(raw.inputJson)
   } catch {
     protocolError(`${context}.inputJson is not valid JSON`)
   }
-  if (typeof raw.outputTruncated !== 'boolean') {
-    protocolError(`${context}.outputTruncated must be a boolean`)
-  }
   return {
     toolName: nonEmptyString(raw.toolName, `${context}.toolName`),
     input,
     disposition: mapToolDisposition(raw.disposition, context),
-    outputExcerpt: stringValue(raw.outputExcerpt, `${context}.outputExcerpt`),
+    outputExcerpt: raw.outputExcerpt,
     outputTruncated: raw.outputTruncated,
     durationMs: finiteNonNegative(raw.durationMs, `${context}.durationMs`),
     finishedAt: finiteNonNegative(raw.finishedAt, `${context}.finishedAt`),
@@ -259,6 +233,11 @@ type RelayVerificationRun = Extract<
   DashboardVerificationRunsQuery$data['verificationRuns'],
   { readonly __typename: 'VerificationRunsSnapshot' }
 >['runs'][number]
+
+type RelayVerificationTool = Extract<
+  RelayVerificationRun['state'],
+  { readonly __typename: 'VerificationRunCompleted' }
+>['tools'][number]
 
 function mapRun(raw: RelayVerificationRun, index: number): VerificationRunRecord {
   const context = `runs[${index}]`
@@ -290,7 +269,7 @@ function mapRun(raw: RelayVerificationRun, index: number): VerificationRunRecord
           ? undefined
           : nonEmptyString(state.evaluatorRuntime, `${context}.state.evaluatorRuntime`)
       const tools = state.tools.map((tool, toolIndex) =>
-        mapRelayVerificationToolObservation(tool, `${context}.state.tools[${toolIndex}]`),
+        mapToolObservation(tool, `${context}.state.tools[${toolIndex}]`),
       )
       const outcome = state.outcome
       switch (outcome.__typename) {
@@ -300,7 +279,7 @@ function mapRun(raw: RelayVerificationRun, index: number): VerificationRunRecord
             status: 'approved',
             elapsedSeconds,
             evaluatorRuntime,
-            cause: stringValue(outcome.reason, `${context}.state.outcome.reason`),
+            cause: outcome.reason,
             gate: undefined,
             infrastructureStage: undefined,
             tools,

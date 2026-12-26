@@ -728,8 +728,12 @@ let judged_request config keeper_name =
     operation = Gate.scoped_review_operation Judge_first }
 ;;
 
-let park (call : Gate.request) =
-  match Gate.decide_review ~authorize:(fun ~answer:_ ~approved:_ -> Gate.Ineligible) call with
+let park ?destination (call : Gate.request) =
+  match
+    Gate.decide_review ?destination
+      ~authorize:(fun ~answer:_ ~approved:_ -> Gate.Ineligible)
+      call
+  with
   | Ok (Gate.Deferred { approval_id; _ }) -> approval_id
   | Ok (Unavailable why) -> Alcotest.fail (Gate.unavailable_reason_to_string why)
   | Ok (Allow _ | Refused _) | Error _ -> Alcotest.fail "the review needs an answer"
@@ -791,6 +795,104 @@ let test_mode_change_moves_the_waiting_row () =
     let entry = pending ~base_path id in
     Alcotest.(check bool) "Always Allow asks the judge" true (reached_the_judge entry);
     check_waits_for_person ~base_path "a judge that cannot start leaves a person" entry)
+;;
+
+(* Finding out where a call leaves its words can cost a request to a service. The
+   Gate asks when a judge will read the answer, and leaves it in the row beside the
+   turn, where the judge looks. *)
+let place = `Assoc [ "place", `String "masc" ]
+
+let looked_at f =
+  let looks = ref 0 in
+  let result =
+    f (fun () ->
+      incr looks;
+      Some place)
+  in
+  result, !looks
+;;
+
+let in_a_turn (call : Gate.request) =
+  { call with
+    causal_context =
+      Some
+        { Gate.turn_id = Some 1
+        ; origin = Keeper_approval_origin.unavailable
+        ; snapshot = `Assoc [ "user_message", `String "tell the others" ]
+        }
+  }
+;;
+
+let check_row ~base_path label ~told id =
+  let json = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal in
+  let turn = [ "user_message", `String "tell the others" ] in
+  Alcotest.(check (option json)) label
+    (Some (`Assoc (if told then turn @ [ "destination", place ] else turn)))
+    (pending ~base_path id).request_context
+;;
+
+let test_only_a_judge_is_told_the_place () =
+  let asks mode label ~told ask =
+    with_workspace (fun config keeper_name ->
+      ignore (Mode.set config ~actor:"operator" mode |> get Fun.id);
+      let base_path = config.Masc.Workspace.base_path in
+      let id, looks = looked_at (ask config keeper_name) in
+      Alcotest.(check int) (label ^ ": looked at") (if told then 1 else 0) looks;
+      check_row ~base_path label ~told id;
+      let again, looks = looked_at (ask config keeper_name) in
+      Alcotest.(check string) (label ^ ": still one question") id again;
+      Alcotest.(check int) (label ^ ": nobody looks for the same call again") 0 looks)
+  in
+  let call config keeper_name destination =
+    let base_path = config.Masc.Workspace.base_path in
+    Gate.decide ~destination ~intent:Masc.Keeper_tool_execute_typed_input.Request_effect
+      ~keeper_always_allow:false
+      (in_a_turn (workspace_write ~base_path ~keeper_name))
+    |> deferred_id "a call"
+  in
+  let review request config keeper_name destination =
+    park ~destination (in_a_turn (request config keeper_name))
+  in
+  asks Mode.Auto_judge "a call the judge decides" ~told:true call;
+  asks Mode.Manual "a call a person decides" ~told:false call;
+  asks Mode.Auto_judge "a review the judge may answer" ~told:true (review judged_request);
+  asks Mode.Auto_judge "a review only a person answers" ~told:false (review human_request);
+  with_workspace (fun config keeper_name ->
+    ignore (Mode.set config ~actor:"operator" Mode.Always_allow |> get Fun.id);
+    let base_path = config.Masc.Workspace.base_path in
+    match
+      looked_at (fun destination ->
+        Gate.decide ~destination ~keeper_always_allow:false
+          (workspace_write ~base_path ~keeper_name))
+    with
+    | Gate.Allow _, looks -> Alcotest.(check int) "a call nobody decides" 0 looks
+    | (Gate.Deferred _ | Gate.Refused _ | Gate.Unavailable _), _ ->
+      Alcotest.fail "Always Allow asked about a call")
+;;
+
+(* An answer that counts no more is spent, and the judge is asked again. *)
+let test_a_review_asked_again_tells_the_place () =
+  with_workspace (fun config keeper_name ->
+    ignore (Mode.set config ~actor:"operator" Mode.Auto_judge |> get Fun.id);
+    let call = in_a_turn (judged_request config keeper_name) in
+    let base_path = call.base_path in
+    let first = park ~destination:(fun () -> Some place) call in
+    judge_approves ~base_path first;
+    let answered () =
+      Grant.approved_resolution_request ~base_path ~id:first
+      |> get Masc.Keeper_approval_queue_result.grant_error_to_string
+      |> Option.is_some
+    in
+    let looks = ref [] in
+    let again =
+      park call ~destination:(fun () ->
+        looks := answered () :: !looks;
+        Some place)
+    in
+    Alcotest.(check bool) "a new question" false (String.equal first again);
+    Alcotest.(check bool) "the first answer is spent" false (answered ());
+    Alcotest.(check (list bool)) "looked at once, before that" [ true ] !looks;
+    check_row ~base_path "the new row" ~told:true again)
 ;;
 
 let test_history_names_the_held_tool () =
@@ -933,6 +1035,10 @@ let () =
             test_judge_is_asked_where_the_mode_lets_it
         ; Alcotest.test_case "a mode change moves the row that waits" `Quick
             test_mode_change_moves_the_waiting_row
+        ; Alcotest.test_case "only a judge is told where a call goes" `Quick
+            test_only_a_judge_is_told_the_place
+        ; Alcotest.test_case "a review asked again tells it too" `Quick
+            test_a_review_asked_again_tells_the_place
         ; Alcotest.test_case "the judge's answer runs one call" `Quick test_judge_answer_runs_once
         ; Alcotest.test_case "the history names the held tool" `Quick
             test_history_names_the_held_tool

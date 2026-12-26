@@ -1,7 +1,7 @@
-import { buildWorldAtlasPacket, type WorldAtlasJob } from './world-memory-atlas-packet'
+import { buildWorldAtlasPacket, type WorldAtlasJob, type WorldAtlasPacket } from './world-memory-atlas-packet'
 
 interface AtlasWorkerScope {
-  postMessage(data: unknown, transfer: Transferable[]): void
+  postMessage(data: WorldAtlasPacket, transfer: Transferable[]): void
 }
 
 self.addEventListener('message', ({ data }: MessageEvent<WorldAtlasJob>) => {

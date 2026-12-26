@@ -22,7 +22,15 @@ import {
 } from '../../core'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
-import { expectOptionalRecordArrayField, expectWireRecord } from '../../lib/wire-decode'
+import {
+  expectNullableStringField,
+  expectRecordElements,
+  expectRequiredArrayField,
+  expectRequiredNumberField,
+  expectRequiredRecordField,
+  expectRequiredStringField,
+  expectWireRecord,
+} from '../../lib/wire-decode'
 import type { ReposReadsRepositoriesQuery } from '../../__generated__/ReposReadsRepositoriesQuery.graphql'
 import type { ReposReadsRepositoryPullsQuery } from '../../__generated__/ReposReadsRepositoryPullsQuery.graphql'
 import { decodeGitStatus, type RepoGitState } from './repos-git-model'
@@ -41,7 +49,7 @@ import type {
   RepoPullsState,
   TokenFileError,
 } from './repos-pulls-model'
-import type { InfraRepository, RepoActivityChange, RepoActivityData } from './types'
+import type { FileChange, InfraRepository, RepoActivityChange, RepoActivityData } from './types'
 import { asCount } from '../../lib/json-coerce'
 
 const reposReadsRepositoriesQuery = graphql`
@@ -491,17 +499,55 @@ function unread<T>(key: string): Promise<Observed<T>> {
   return Promise.resolve(resourceCache.observe<T>(key).peek())
 }
 
-/** `changes` left out reads as none; `changes` that is not a list of objects
- *  fails the read. */
+function decodeFileChange(change: Record<string, unknown>, where: string): FileChange {
+  const kind = expectRequiredStringField(change, 'kind', where)
+  switch (kind) {
+    case 'edit':
+      return {
+        kind,
+        before: expectRequiredStringField(change, 'before', where),
+        after: expectRequiredStringField(change, 'after', where),
+      }
+    case 'write':
+      return { kind, content: expectRequiredStringField(change, 'content', where) }
+    case 'insert':
+      return {
+        kind,
+        line: expectRequiredNumberField(change, 'line', where),
+        text: expectRequiredStringField(change, 'text', where),
+      }
+    case 'from_host':
+      return { kind }
+    case 'materialize':
+      return { kind, sha256: expectRequiredStringField(change, 'sha256', where) }
+    default:
+      throw new Error(`${where}: unknown file change "${kind}"`)
+  }
+}
+
+function decodeRepoActivityChange(row: Record<string, unknown>, where: string): RepoActivityChange {
+  if (typeof row.succeeded !== 'boolean') throw new Error(`${where}: succeeded is not a boolean`)
+  const path = expectRequiredStringField(expectRequiredRecordField(row, 'location', where), 'path', where)
+  return {
+    at: expectRequiredNumberField(row, 'at', where),
+    keeper: expectRequiredStringField(row, 'keeper', where),
+    turn: row.turn === null ? null : expectRequiredNumberField(row, 'turn', where),
+    task_id: expectNullableStringField(row, 'task_id', where),
+    // A Keeper that tried to write the repository's own folder: the path inside the repository is empty.
+    path: path === '' ? './' : path,
+    change: decodeFileChange(expectRequiredRecordField(row, 'change', where), where),
+    succeeded: row.succeeded,
+  }
+}
+
 function decodeRepoActivityData(raw: unknown): RepoActivityData {
   const ctx = 'GET /api/v1/ide/repository-activity'
   const rec = expectWireRecord(raw, ctx)
-  const changes = expectOptionalRecordArrayField<RepoActivityChange>(rec, 'changes', ctx)
+  const changes = expectRecordElements(expectRequiredArrayField(rec, 'changes', ctx), 'changes', ctx)
+    .map((row, index) => decodeRepoActivityChange(row, `${ctx} changes[${index}]`))
   return {
-    repo_id: typeof rec.repo_id === 'string' ? rec.repo_id : '',
-    window_hours: typeof rec.window_hours === 'number' ? rec.window_hours : 24,
-    incomplete: typeof rec.incomplete === 'number' ? rec.incomplete : 0,
-    unattributed: typeof rec.unattributed === 'number' ? rec.unattributed : 0,
+    incomplete: expectRequiredNumberField(rec, 'incomplete', ctx),
+    unattributed: expectRequiredNumberField(rec, 'unattributed', ctx),
     changes,
   }
 }

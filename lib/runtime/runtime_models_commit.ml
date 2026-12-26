@@ -34,10 +34,11 @@ let refused_once_an_account ~account ~refusal lacking =
    point at it: a step with its fault, an order with nobody left, or an account
    that does not say what a job needs of it. The commit judges the rest. *)
 let admit_change ~on_disk ~order_names (config : Runtime_schema.config) =
-  let runtimes, _ = partition_bindings config config.bindings in
+  let runtimes, dropped = partition_bindings config config.bindings in
   let* (passed : Runtime_order_admission.passed) =
     Runtime_order_admission.check_change
       ~on_disk:(fun () -> Runtime_order_admission.under_names order_names (Runtime_config_check.judged_orders on_disk))
+      ~dropped
       config
       runtimes
     |> Result.map_error (fun (stop : Runtime_order_admission.stop) ->
@@ -99,14 +100,14 @@ let runtime_of_step ~content config step =
   let* account, alone =
     Runtime_models_edit.trial ~content config step |> Result.map_error refused
   in
-  let runtimes, _ = partition_bindings alone alone.bindings in
+  let runtimes, dropped = partition_bindings alone alone.bindings in
   let* () =
     match List.find_map Runtime_instance.unread runtimes with
     | None -> Ok ()
     | Some why -> Error (Account_unread { account; why })
   in
   let* () =
-    Runtime_order_admission.check alone runtimes
+    Runtime_order_admission.check ~dropped alone runtimes
     |> Result.map_error (fun refusals ->
       refused (List.map (fun refusal -> Runtime_models_edit.Step_at_fault refusal) refusals))
   in

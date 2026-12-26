@@ -135,3 +135,21 @@ val load_file :
 val load_observation :
   Runtime_config_projection.config_observation -> purpose:purpose ->
   (Runtime_config_projection.config_observation * (materialized_config * Runtime_schema.exact_output_lane_decl list), Runtime_config_error.load_failure) result
+
+type as_server =
+  { loaded : materialized_config
+  ; goes_past : Runtime_toml.parse_error list
+      (** What its health names: the accounts it calls, the steps, the service
+          tables and the calls of the jobs that it cannot use, each at the key to
+          repair. *)
+  }
+
+val load_as_server : config_path:string -> (as_server, Runtime_config_error.load_failure) result
+(** The file as a server that comes up on it has it ([Boot]), for a process that
+    tells a person what the server does with the file. Nothing is published. *)
+
+val goes_past_text : as_server -> string option
+(** What a person reads of [goes_past]; [None] when there is nothing. *)
+
+val ignored_acp_file_credential_warnings : materialized_config -> string list
+(** Diagnostics for accepted ACP declarations whose clients use their own login. *)

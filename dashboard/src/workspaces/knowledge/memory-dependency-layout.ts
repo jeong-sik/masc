@@ -145,7 +145,7 @@ export function placeWorldTerritories<Node extends WorldAtlasPlacementNode>(
   // can overflow the row target without stretching the rows of shorter groups.
   const targetWidth = Math.max(Math.sqrt(area * (compact ? 0.58 : 2)),
     compact ? typicalWidth : 2 * typicalWidth + TERRITORY_COLUMN_GAP)
-  const nodes: (Node & Pick<GraphNodeBox, 'x' | 'y' | 'w' | 'h'>)[] = []
+  const nodes: (Node & Pick<GraphNodeBox, 'x' | 'y' | 'w' | 'h'> & { readonly clusterId: string })[] = []
   const clusters: GraphClusterBox[] = []
   let width = 0
   let rowX = 0

@@ -139,7 +139,6 @@ const toolsTabMcpClientRowFragment = graphql`
     keeperName
     keeperId
     status
-    source
     currentTask
     sessionBoundAt
     lastSeen
@@ -147,22 +146,10 @@ const toolsTabMcpClientRowFragment = graphql`
   }
 `
 
-function validateMcpClientSource(source: string): void {
-  switch (source) {
-    case 'AGENT_RECORD':
-    case 'WORKSPACE_STATE':
-    case 'KEEPER_REGISTRY':
-      return
-    default:
-      throw new Error(`알 수 없는 McpClientSource 값: ${source}`)
-  }
-}
-
 function ToolsTabMcpClientRow(props: {
   readonly clientRef: ToolsTabMcpClientRow_client$key
 }) {
   const client = useFragment(toolsTabMcpClientRowFragment, props.clientRef)
-  validateMcpClientSource(client.source)
   const status = mapRelayAgentStatus(client.status)
 
   return html`

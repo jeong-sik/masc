@@ -379,7 +379,7 @@ export function buildAttentionQueue(params: {
   if (notLoaded) {
     items.push({
       id: 'model-settings',
-      kind: 'keeper_failure',
+      kind: 'model_settings',
       severity: 'critical',
       keeper: null,
       title: '쓸 수 있는 모델 설정 없음',
@@ -404,7 +404,7 @@ export function buildAttentionQueue(params: {
       items.push({
         id: `keeper:${k.name}`,
         kind: 'keeper_failure',
-        severity: k.health.toLowerCase() === 'degraded' ? 'warn' : 'critical',
+        severity: 'critical',
         keeper: k.name,
         title: `${k.name} · ${k.directory_issue ? '설정 오류' : k.health}`,
         detail,

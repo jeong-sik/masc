@@ -51,7 +51,7 @@ import {
 import { prepareMemoryGraph } from './memory-graph-scene'
 import { rememberWorldMemoryBundles } from './world-memory-bundles'
 import {
-  hydrateWorldAtlasLayout, isWorldAtlasPacket, packWorldAtlasRequest, unpackWorldAtlasBundles, type WorldAtlasPacket,
+  hydrateWorldAtlasLayout, packWorldAtlasRequest, unpackWorldAtlasBundles, type WorldAtlasPacket,
 } from './world-memory-atlas-packet'
 import { GraphPageControls, MemoryRelationshipFlow, OffscreenMemoryRelations, type ReplacementRecords } from './memory-graph-relations'
 import type { WorldMemoryScope } from './world-memory-scope'
@@ -555,13 +555,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     } | undefined
     const advance = () => {
       if (!captured) return false
-      try {
-        const step = captured.hydration.next()
-        if (!step.done) return true
-        const bundles = unpackWorldAtlasBundles(captured.snapshot, captured.packet)
-        rememberWorldMemoryBundles(primaryLayout, bundles)
-        map = step.value
-      } catch { /* The direct map remains available if the worker's packet cannot be joined. */ }
+      const step = captured.hydration.next()
+      if (!step.done) return true
+      const bundles = unpackWorldAtlasBundles(captured.snapshot, captured.packet)
+      rememberWorldMemoryBundles(primaryLayout, bundles)
+      map = step.value
       captured = undefined
       return false
     }
@@ -585,8 +583,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         }
         return false
       },
-      accept: (snapshot: WorldRelationSnapshot, packet: unknown) => {
-        if (map === undefined && isWorldAtlasPacket(packet, snapshot)) {
+      accept: (snapshot: WorldRelationSnapshot, packet: WorldAtlasPacket) => {
+        if (map === undefined) {
           captured = { snapshot, packet, hydration: hydrateWorldAtlasLayout(snapshot, primaryLayout, packet) }
           return true
         }
@@ -645,16 +643,16 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         try {
           const worker = new Worker(new URL('./world-memory-atlas-worker.ts', import.meta.url), { type: 'module' })
           pendingAtlasWork.current = worker
-          const settle = (result?: unknown) => {
+          const settle = (packet?: WorldAtlasPacket) => {
             if (pendingAtlasWork.current !== worker) return
             pendingAtlasWork.current = null
             worker.terminate()
-            if (activeTab.current === 'chronology' && result !== undefined
-              && measuredCompactMode() === compactAtlas && primaryMap.accept(worldAtlasSnapshot, result)) {
+            if (activeTab.current === 'chronology' && packet !== undefined
+              && measuredCompactMode() === compactAtlas && primaryMap.accept(worldAtlasSnapshot, packet)) {
               scheduleOnChronology(warmAtlas)
             }
           }
-          worker.onmessage = ({ data }: MessageEvent<unknown>) => settle(data)
+          worker.onmessage = ({ data }: MessageEvent<WorldAtlasPacket>) => settle(data)
           worker.onerror = () => settle()
           worker.onmessageerror = () => settle()
           const request = packWorldAtlasRequest(worldAtlasSnapshot, compactAtlas)

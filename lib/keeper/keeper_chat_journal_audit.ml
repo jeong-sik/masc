@@ -708,22 +708,35 @@ type candidate =
   ; path : string
   }
 
+type unlisted_folder =
+  { folder : string
+  ; reason : string
+  }
+
+(* A folder removed since its parent was listed, or a plain file beside the
+   folders, holds no journals. Any other refusal is not an empty folder. *)
+let folder_names folder =
+  let unlisted code = Error { folder; reason = Unix.error_message code } in
+  match Unix.opendir folder with
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Ok []
+  | exception Unix.Unix_error (code, _, _) -> unlisted code
+  | handle ->
+    let rec read names =
+      match Unix.readdir handle with
+      | exception End_of_file -> Ok names
+      | exception Unix.Unix_error (code, _, _) -> unlisted code
+      | "." | ".." -> read names
+      | name -> read (name :: names)
+    in
+    Fun.protect ~finally:(fun () -> Unix.closedir handle) (fun () -> read [])
+;;
+
 let candidates ~base_dir ~lookback_sec ~audited =
   let root = Journal.events_dir ~base_dir in
-  if not (Sys.file_exists root)
-  then []
-  else begin
+  match folder_names root with
+  | Error root -> [], [ root ]
+  | Ok keeper_names ->
     let now = Unix.gettimeofday () in
-    let keeper_names =
-      try
-        Sys.readdir root
-        |> Array.to_list
-        |> List.filter (fun name ->
-             try Sys.is_directory (Filename.concat root name) with
-             | Sys_error _ -> false)
-      with
-      | Sys_error _ -> []
-    in
     (* The lookback selects files, never verdicts: [audited] lives in process
        memory, so without it the first pass after a restart would re-read
        every journal under retention (days of reasoning text). A file whose
@@ -732,33 +745,36 @@ let candidates ~base_dir ~lookback_sec ~audited =
        Whether a turn may still append is the registry's answer, [liveness],
        never the file's age. *)
     let within_lookback path =
-      try now -. (Unix.stat path).st_mtime <= lookback_sec with
-      | Unix.Unix_error _ -> false
+      match Unix.stat path with
+      | { Unix.st_mtime; _ } -> now -. st_mtime <= lookback_sec
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+      (* Its age is unknown; reading it says why. *)
+      | exception Unix.Unix_error _ -> true
     in
-    List.concat_map
-      (fun keeper_name ->
-         let dir = Filename.concat root keeper_name in
-         let files =
-           try Array.to_list (Sys.readdir dir) with
-           | Sys_error _ -> []
-         in
-         List.filter_map
-           (fun file ->
-              let operation_id = Filename.remove_extension file in
-              let path = Filename.concat dir file in
-              (* [sanitize_namespace_segment] is not idempotent for
-                 non-canonical stems (a second pass appends another digest),
-                 so the filename stem cannot be re-derived into a path.
-                 Non-canonical ids are outside the audit. *)
-              if (not (Filename.check_suffix file ".jsonl"))
-                 || (not (stem_is_canonical operation_id))
-                 || Audited.mem (keeper_name, operation_id) audited
-                 || not (within_lookback path)
-              then None
-              else Some { keeper_name; operation_id; path })
-           files)
-      keeper_names
-  end
+    let candidate ~keeper_name ~dir file =
+      let operation_id = Filename.remove_extension file in
+      let path = Filename.concat dir file in
+      (* [sanitize_namespace_segment] is not idempotent for
+         non-canonical stems (a second pass appends another digest),
+         so the filename stem cannot be re-derived into a path.
+         Non-canonical ids are outside the audit. *)
+      if (not (Filename.check_suffix file ".jsonl"))
+         || (not (stem_is_canonical operation_id))
+         || Audited.mem (keeper_name, operation_id) audited
+         || not (within_lookback path)
+      then None
+      else Some { keeper_name; operation_id; path }
+    in
+    let candidates, unlisted =
+      List.partition_map
+        (fun keeper_name ->
+           let dir = Filename.concat root keeper_name in
+           match folder_names dir with
+           | Ok files -> Either.Left (List.filter_map (candidate ~keeper_name ~dir) files)
+           | Error unlisted -> Either.Right unlisted)
+        keeper_names
+    in
+    List.concat candidates, unlisted
 ;;
 
 module Keeper_store_map = Map.Make (String)
@@ -815,8 +831,14 @@ let audit_answered ~base_dir ~audited answered =
    it consults is not shown to be safe from a pool worker. An answer is a
    point-in-time reading either way: a settled operation stays settled, and a
    running one is left for a later pass. *)
+type pass =
+  { verdicts : (string * string * verdict) list
+  ; unlisted : unlisted_folder list
+  ; audited : Audited.t
+  }
+
 let sweep ~base_dir ~lookback_sec ~liveness ~audited () =
-  let candidates =
+  let candidates, unlisted =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       candidates ~base_dir ~lookback_sec ~audited)
   in
@@ -826,6 +848,9 @@ let sweep ~base_dir ~lookback_sec ~liveness ~audited () =
          candidate, liveness ~keeper_name ~operation_id)
       candidates
   in
-  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    audit_answered ~base_dir ~audited answered)
+  let verdicts, audited =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      audit_answered ~base_dir ~audited answered)
+  in
+  { verdicts; unlisted; audited }
 ;;

@@ -1,7 +1,7 @@
 open Agent_core_test_deps
 open Llm_provider
 
-let slice_bytes = 65_536
+let slice_bytes = 16_384
 
 (* A fiber that only yields takes one turn each time the fiber beside it
    yields, so its turn count is the other fiber's yield count. *)

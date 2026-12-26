@@ -43,7 +43,7 @@ type request_handler = Httpun.Request.t -> Http_reqd.t -> unit
 
 (** Status / body / streaming response writers over the
     [httpun] streaming API.  Every helper closes the response
-    body except the 304 path in [html_cached]. *)
+    body. *)
 module Response : sig
   val with_scoped_headers : (string * string) list -> (unit -> 'a) -> 'a
   (** Bind additional JSON and {!bytes} response headers to this request fiber
@@ -113,19 +113,15 @@ module Response : sig
       other status. *)
   val empty : ?status:Httpun.Status.t -> Http_reqd.t -> unit
 
-  val etag_hex_chars : int
-  (** Hex digest characters kept in an entity tag. A tag only has to
-      distinguish this body from the previous body of the same resource, so it
-      is truncated rather than carrying a full digest. *)
-
   val etag_of_digest : Digest.t -> string
-  (** Entity tag derived from an already-computed {!Digest.t}, truncated to
-      {!etag_hex_chars}. *)
+  (** Entity tag derived from an already-computed {!Digest.t}: the start of its
+      hex form. A tag only has to distinguish this body from the previous body
+      of the same resource, so it is truncated rather than carrying a full
+      digest. *)
 
   val etag_of_body : string -> string
-  (** Entity tag for a response body: a hex digest truncated to
-      {!etag_hex_chars}. One policy for every response that carries a tag,
-      {!json} and {!html_cached} alike. *)
+  (** Entity tag for a response body: {!etag_of_digest} of its digest. One
+      policy for every response that carries a tag. *)
 
   val weak_etag_of_digest : Digest.t -> string
   (** Weak ETag value formatted as [W/"<hash>"] derived from an
@@ -240,21 +236,6 @@ module Response : sig
     -> ?extra_headers:(string * string) list
     -> ?request:Httpun.Request.t
     -> (Httpun.Status.t * Yojson.Safe.t) Pool_work.t
-    -> Http_reqd.t
-    -> unit
-
-  (** HTML response with ETag + conditional 304 support.  When
-      the request If-None-Match header matches the quoted etag
-      value, returns [`Not_modified] with no body; otherwise
-      serves the full response with ETag and negotiated compression on the
-      shared CPU pool, with the same inline cases as [json]. Used for static
-      dashboard
-      HTML. *)
-  val html_cached
-    :  ?status:Httpun.Status.t
-    -> etag:string
-    -> request:Httpun.Request.t
-    -> string
     -> Http_reqd.t
     -> unit
 

@@ -1,7 +1,6 @@
 /** How each tool event of a live reply changes the reply's list of tool calls. */
 
 import { dedupeAttachments, type AttachmentRef } from '../../api/attachments'
-import { randomUuid } from '../../lib/uuid'
 import { upsertStreamToolCall } from './chat-blocks'
 import type { StreamKeeperChatCallbacks } from './chat-stream-frames'
 import type { ChatToolBlock } from './types'
@@ -33,7 +32,7 @@ export function settleToolAtRunError(tool: ChatToolBlock): ChatToolBlock {
   return isToolInFlight(tool) ? { ...tool, status: 'error' } : tool
 }
 
-export function toolStarted(tools: Tools, name: string, toolCallId?: string, streamKey?: string): Tools {
+export function toolStarted(tools: Tools, name: string, toolCallId: string | undefined, streamKey: string): Tools {
   return upsertStreamToolCall(
     tools,
     { toolCallId, streamKey },
@@ -41,14 +40,14 @@ export function toolStarted(tools: Tools, name: string, toolCallId?: string, str
       ...cur,
       id: toolCallId ?? cur.id,
       streamKey: cur.streamKey ?? streamKey,
-      name: name || cur.name,
+      name,
       status: 'running',
     }),
     () => ({ id: toolCallId, streamKey, name, status: 'running' }),
   )
 }
 
-export function toolAdmitted(tools: Tools, name: string, toolCallId?: string, streamKey?: string): Tools {
+export function toolAdmitted(tools: Tools, name: string, toolCallId: string | undefined, streamKey: string): Tools {
   return upsertStreamToolCall(
     tools,
     { toolCallId, streamKey },
@@ -61,15 +60,15 @@ export function toolAdmitted(tools: Tools, name: string, toolCallId?: string, st
   )
 }
 
-export function toolArgsAppended(tools: Tools, toolCallId: string, delta: string, streamKey?: string): Tools {
+export function toolArgsAppended(tools: Tools, toolCallId: string | undefined, delta: string, streamKey: string): Tools {
   return upsertStreamToolCall(tools, { toolCallId, streamKey }, (cur) => ({ ...cur, args: (cur.args ?? '') + delta }))
 }
 
-export function toolArgsReplaced(tools: Tools, toolCallId: string, args: string, streamKey?: string): Tools {
+export function toolArgsReplaced(tools: Tools, toolCallId: string | undefined, args: string, streamKey: string): Tools {
   return upsertStreamToolCall(tools, { toolCallId, streamKey }, (cur) => ({ ...cur, args }))
 }
 
-export function toolCallSent(tools: Tools, toolCallId?: string, streamKey?: string): Tools {
+export function toolCallSent(tools: Tools, toolCallId: string | undefined, streamKey: string): Tools {
   return upsertStreamToolCall(
     tools,
     { toolCallId, streamKey },
@@ -91,15 +90,6 @@ export function toolResultReady(
     { toolCallId, streamKey },
     (cur) => ({ ...cur, executionId, status: cur.status === 'error' ? 'error' : status }),
     () => ({ id: toolCallId, streamKey, executionId, name: 'tool', status }),
-  )
-}
-
-export function toolResultReceived(tools: Tools, toolCallId: string, result: string, streamKey?: string): Tools {
-  return upsertStreamToolCall(
-    tools,
-    { toolCallId, streamKey },
-    (cur) => ({ ...cur, result, status: cur.status === 'error' ? 'error' : 'completed' }),
-    () => ({ id: toolCallId || undefined, streamKey, name: 'tool', result, status: 'completed' }),
   )
 }
 
@@ -144,49 +134,32 @@ export function nativeToolEnded(
   )
 }
 
-export function toolApprovalRequested(
-  tools: Tools,
-  { toolCallId, toolName, args, question, because }: EventInfo<'onToolApprovalRequested'>,
-): Tools {
+/** The row of an approval: the call's own, or for a call without an id a row
+ *  that the approval names. */
+function approvalRow({ approvalId, toolCallId }: { readonly approvalId: string; readonly toolCallId?: string }) {
+  return toolCallId ? { toolCallId } : { streamKey: `approval:${approvalId}` }
+}
+
+export function toolApprovalRequested(tools: Tools, request: EventInfo<'onToolApprovalRequested'>): Tools {
+  const { toolCallId, toolName, args, question, because } = request
   const progressLabel = question ?? because ?? '운영자 승인 대기 중'
-  const id = toolCallId.trim()
-  // A request without a call id gets a card of its own.
-  const streamKey = id ? undefined : `approval:${randomUuid()}`
+  const row = approvalRow(request)
   return upsertStreamToolCall(
     tools,
-    id ? { toolCallId: id } : { streamKey },
+    row,
     (cur) => ({
       ...cur,
-      name: toolName || cur.name,
+      name: toolName,
       args: args ?? cur.args,
       status: 'awaiting_approval',
       progressLabel,
     }),
-    () => ({ id: id || undefined, streamKey, name: toolName, args, status: 'awaiting_approval', progressLabel }),
+    () => ({ id: toolCallId, streamKey: row.streamKey, name: toolName, args, status: 'awaiting_approval', progressLabel }),
   )
 }
 
-/** The latest waiting call by that name, else the latest waiting call. */
-function awaitingApprovalIndex(tools: Tools, toolName: string | undefined): number {
-  let latest = -1
-  for (let i = tools.length - 1; i >= 0; i -= 1) {
-    const cur = tools[i]!
-    if (cur.status !== 'awaiting_approval') continue
-    if (!toolName || cur.name === toolName) return i
-    if (latest < 0) latest = i
-  }
-  return latest
-}
-
-export function toolApprovalSettled(
-  tools: Tools,
-  { toolCallId, toolName, outcome }: EventInfo<'onToolApprovalSettled'>,
-): Tools {
-  const word = outcome.trim().toLowerCase()
-  const status = word === 'approve' || word === 'remembered_approve' ? 'running' : 'error'
-  const settle = (cur: ChatToolBlock): ChatToolBlock => ({ ...cur, status, progressLabel: outcome })
-  const id = toolCallId.trim()
-  if (id) return upsertStreamToolCall(tools, { toolCallId: id }, settle)
-  const index = awaitingApprovalIndex(tools, toolName)
-  return index < 0 ? tools : tools.map((tool, i) => (i === index ? settle(tool) : tool))
+export function toolApprovalSettled(tools: Tools, settled: EventInfo<'onToolApprovalSettled'>): Tools {
+  const { outcome } = settled
+  const status = outcome === 'approve' || outcome === 'remembered_approve' ? 'running' : 'error'
+  return upsertStreamToolCall(tools, approvalRow(settled), (cur) => ({ ...cur, status, progressLabel: outcome }))
 }

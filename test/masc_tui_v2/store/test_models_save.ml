@@ -441,6 +441,7 @@ let test_changes_wait_for_each_other () =
 type event =
   | Cap of int  (** The person chooses another size. *)
   | Undo_key
+  | Redo_key
   | Saved  (** The server saves what is out, and the settings are read. *)
   | Changed_nothing  (** They were like that already. *)
   | Declined

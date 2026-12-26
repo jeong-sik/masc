@@ -122,7 +122,12 @@ function Download({ shelf, tar, name }: { shelf: Shelf; tar: string; name: strin
     shelf.retry()
     return drop
   }, [shelf, tar, tries])
-  useEffect(() => { if (tries > 0 && here) link.current?.click() }, [tries, here])
+  useEffect(() => {
+    if (tries === 0 || !here) return
+    // The button that asked for it is gone, and the focus with it.
+    if (document.activeElement === document.body) link.current?.focus({ preventScroll: true })
+    link.current?.click()
+  }, [tries, here])
 
   if (here) return html`<a ref=${link} className="db-key" href=${file.url} download=${name}>내려받기</a>`
   const coming = tries > 0 && file.kind === 'coming'

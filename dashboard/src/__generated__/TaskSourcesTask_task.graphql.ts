@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<9d70ea6755257fab8b4cd20d80cb4431>>
+ * @generated SignedSource<<7e23ecac21220f6e11cc10540ac1995e>>
  * @lightSyntaxTransform
  */
 
@@ -12,6 +12,10 @@ export type CompletionAuthorityKind = "HUMAN_OPERATOR" | "SYSTEM_LLM_AGENT" | "%
 export type TaskRejectionDelivery = "AWAITING_DELIVERY" | "DELIVERED" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type TaskSourcesTask_task$data = {
+  readonly contract: {
+    readonly completionContract: ReadonlyArray<string>;
+    readonly requiredEvidence: ReadonlyArray<string>;
+  } | null | undefined;
   readonly createdAt: string;
   readonly description: string;
   readonly flawRejections: ReadonlyArray<{
@@ -104,6 +108,6 @@ const node: ReaderInlineDataFragment = {
   "name": "TaskSourcesTask_task"
 };
 
-(node as any).hash = "d277199d3720d069b109adc549db7576";
+(node as any).hash = "70bf6c44bd1a5ec8affe37eeeb091002";
 
 export default node;

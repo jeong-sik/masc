@@ -524,8 +524,8 @@ let footer_of_field grid ~lang ~theme (field : Form.field) schema_field : Form.f
         Say.make ~ko:"[←→/Enter] 테마 즉시 적용" ~en:"[←→/Enter] Apply theme immediately"
     | None, None ->
         Say.make
-          ~ko:"[←→] 값 변경 · [Enter] 편집 · [d] Dry-run · [Ctrl+S] 저장 · [Alt+M] 보기 · [Tab] 트리"
-          ~en:"[←→] Cycle · [Enter] Edit · [d] Dry-run · [Ctrl+S] Save · [Alt+M] View · [Tab] Tree"
+          ~ko:"[←→] 값 변경 · [Enter] 편집 · [Tab] 트리 · [d] Dry-run · [Alt+M] 보기"
+          ~en:"[←→] Cycle · [Enter] Edit · [Tab] Tree · [d] Dry-run · [Alt+M] View"
   in
   {
     note;

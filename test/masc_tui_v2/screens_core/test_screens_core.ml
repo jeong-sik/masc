@@ -1443,7 +1443,6 @@ let test_incident_prefixed_and_truncated_redaction () =
       assert_not_contains ~label:"prefixed_nested" ~needle:"ghp_NESTEDSECRET77" txt;
       assert_contains ~label:"prefixed_redacted" ~needle:"[redacted]" txt)
 
-(* The lowest of these windows shows the list alone, without the detail. *)
 let press_times n key m =
   List.fold_left
     (fun m _ -> fst (Update_nav_move.apply_move m key))
@@ -1459,6 +1458,7 @@ let names_in_overlay ~count ~name (m : Model.t) =
   let text = grid_all_text grid in
   List.filter (fun i -> has_substring ~needle:(name i) text) (List.init count Fun.id)
 
+(* The lowest of these windows shows the list alone, without the detail. *)
 let overlay_sizes = [ (80, 14); (80, 24); (140, 40) ]
 
 (* The window gets lower with the last row of the list selected. *)

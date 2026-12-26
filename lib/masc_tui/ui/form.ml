@@ -655,51 +655,26 @@ let draw_footer ~pad_x ~above ~below grid ~(rect : Rect.t) ~(theme : Theme.t) ~l
 
 let clamp_utf8_cursor = Masc_tui_core.Text_util.clamp_utf8_cursor
 
-(* Compute horizontally scrolled before/after slices keeping the 1-column
-   editing cursor inside [max_w] display columns (reserving 1 column for the
-   cursor glyph and 1 column for ["‹"] when scrolled past column 0). *)
+(* The text on each side of the one-column cursor, within [max_w] columns. When
+   the text before the cursor does not fit, it loses its start to ["‹"] and
+   leaves up to a third of the row to the text after the cursor. *)
 let slice_editing_value ~max_w ~cursor_byte raw =
   if max_w <= 1 then ("", "")
   else
-    let len = String.length raw in
     let c = clamp_utf8_cursor raw cursor_byte in
     let before = String.sub raw 0 c in
-    let after = String.sub raw c (len - c) in
-    let before_w = Grapheme.display_width before in
+    let after = String.sub raw c (String.length raw - c) in
     let avail = max_w - 1 in
-    if before_w <= avail then
-      let rem_w = avail - before_w in
-      let vis_after =
-        if rem_w > 0 then Grapheme.truncate_to_width ~max_width:rem_w after
-        else ""
-      in
-      (before, vis_after)
-    else
-      let ind = "‹" in
-      let ind_w = Grapheme.display_width ind in
-      if avail <= ind_w then (ind, "")
+    let kept_after = Int.min (Grapheme.display_width after) (avail / 3) in
+    let before =
+      if Grapheme.display_width before <= avail - kept_after then before
       else
-        let tail_budget = avail - ind_w in
-        (* Walk UTF-8 boundaries in [before] until suffix fits in [tail_budget]. *)
-        let rec drop_from i =
-          if i >= c then c
-          else
-            let sub = String.sub before i (c - i) in
-            if Grapheme.display_width sub <= tail_budget then i
-            else
-              let d = String.get_utf_8_uchar before i in
-              drop_from (i + Int.max 1 (Uchar.utf_decode_length d))
-        in
-        let start = drop_from 0 in
-        let visible_before = String.sub before start (c - start) in
-        let rem_w =
-          Int.max 0 (tail_budget - Grapheme.display_width visible_before)
-        in
-        let visible_after =
-          if rem_w > 0 then Grapheme.truncate_to_width ~max_width:rem_w after
-          else ""
-        in
-        (ind ^ visible_before, visible_after)
+        let more = "‹" in
+        let limit = avail - kept_after - Grapheme.display_width more in
+        more ^ Grapheme.suffix_within_width ~limit before
+    in
+    let max_width = avail - Grapheme.display_width before in
+    (before, Grapheme.truncate_to_width ~max_width after)
 
 let inline_text_rows text =
   let rec count from rows =

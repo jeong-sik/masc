@@ -64,3 +64,66 @@ export async function side(browser: Browser, cells: readonly Cell[]): Promise<Si
     figcaption { height: ${labels}px; font: 600 ${Math.round(20 / scale)}px/${labels}px system-ui; color: #111; white-space: nowrap; overflow: hidden; }`
   return shoot(browser, `<!doctype html><style>${style}</style><body>${figures.join('')}</body>`, wide, high + labels + GAP * 2, scale)
 }
+
+/** A picture, or the top of one, as it is or blurred. */
+interface Glimpse extends Cell {
+  /** How many times as high the whole picture is. */
+  readonly tall?: number
+  readonly blur?: number
+}
+
+export interface Sheet extends Sized {
+  /** At how much of its size the smallest of the pictures is shown, and the largest. */
+  readonly shown: readonly [least: number, most: number]
+}
+
+/**
+ * Pictures in sets, such as one before something happened and one after it. As
+ * many of these sets stand in a row as find room. One that finds none in a row
+ * of its own is made smaller, and all of them are where there are too many.
+ */
+export async function sets(browser: Browser, all: readonly (readonly Glimpse[])[]): Promise<Sheet> {
+  // No label is wider than two of its heights, or it has the room of both.
+  const NEAR = 8, STEP = 0.95, NAMED = LABEL * 2
+  const fitted = all.map(set => {
+    const between = NEAR * (set.length - 1), wide = set.reduce((sum, { width }) => sum + width, 0)
+    return { set, between, fits: Math.min(1, (EDGE - 2 * GAP - between) / wide) }
+  })
+  const lay = (scale: number) => {
+    let x = GAP, y = GAP, high = 0, width = 0
+    const cells = fitted.flatMap(({ set, between, fits }) => {
+      const drawn = set.map(({ picture, label, width, height, tall = 1, blur = 0 }) => ({ picture, label, tall, blur: blur * fits * scale, w: Math.max(1, Math.floor(width * fits * scale)), h: Math.max(1, Math.floor(height * fits * scale)) }))
+      const wide = drawn.reduce((sum, { w }) => sum + Math.max(w, NAMED), between)
+      if (x > GAP && x + wide > EDGE - GAP) { x = GAP; y += high + GAP; high = 0 }
+      const placed = drawn.map(one => { const at = { ...one, x, y }; x += Math.max(one.w, NAMED) + NEAR; return at })
+      x += GAP - NEAR
+      width = Math.max(width, x)
+      high = Math.max(high, ...drawn.map(({ h }) => LABEL + h))
+      return placed
+    })
+    return { cells, width, height: y + high + GAP }
+  }
+  let scale = 1, sheet = lay(scale)
+  while (sheet.height > EDGE || sheet.width * sheet.height > PIXELS) { scale *= STEP; sheet = lay(scale) }
+  const { cells, width, height } = sheet, sizes = fitted.map(({ fits }) => fits * scale)
+  // What is seen through a blurred pane keeps its edges. A picture that is blurred itself mixes there with what is around it.
+  const figures = cells.map(({ picture, label, tall, blur, x, y, w, h }) => `<figure style="left:${x}px;top:${y}px"><figcaption>${escaped(label)}</figcaption>` +
+    `<div style="width:${w}px;height:${h}px;background:url(${url(picture)}) 0 0/100% ${tall * 100}%">${blur ? `<div style="height:100%;backdrop-filter:blur(${blur}px)"></div>` : ''}</div></figure>`)
+  const style = `body { margin: 0; background: #c8c8c8; } figure { position: absolute; margin: 0; }
+    figcaption { height: ${LABEL}px; font: 600 20px/${LABEL}px system-ui; color: #111; white-space: nowrap; }`
+  return { ...(await shoot(browser, `<!doctype html><style>${style}</style><body>${figures.join('')}</body>`, width, height, 1)), shown: [Math.min(...sizes), Math.max(...sizes)] }
+}
+
+/**
+ * What is seen of drawings first. Each is there twice: the part of it that a
+ * screen shows, small, as from across a room, and the same blurred until only
+ * its masses are left, as to eyes that are half closed.
+ */
+export function afar(browser: Browser, all: readonly (Cell & { readonly screen: number })[]): Promise<Sized> {
+  const WIDE = 480, HIGH = 360, SQUINT = 1 / 40
+  return sets(browser, all.map(({ picture, label, width, height, screen }) => {
+    const shown = Math.min(height, screen), scale = Math.min(1, WIDE / width, HIGH / shown)
+    const small: Glimpse = { picture, label, width: width * scale, height: shown * scale, tall: height / shown }
+    return [small, { ...small, label: '', blur: small.width * SQUINT }]
+  }))
+}

@@ -14,10 +14,13 @@ import { ground } from './ground.ts'
 import { type Habit, habitsOf, type Shared, usualOf } from './habits.ts'
 import { house } from './house.ts'
 import { lettersOf } from './letters.ts'
+import { atMoments, type Still, type Strip, type Timed } from './moments.ts'
 import { unnamed, unused } from './names.ts'
 import { hold } from './promises.ts'
 import type { Bound } from './protocol.ts'
+import { type Asked, inState, type Nothing, type Stage, type States } from './states.ts'
 import { type Stray, strays } from './stray.ts'
+import { type Other, type Stressed, type Unchanged, under } from './stress.ts'
 import type { Values } from './values.ts'
 
 export interface Job {
@@ -79,6 +82,12 @@ export interface Hand {
   make(job: Job): Promise<Made>
   /** An element of a sheet, by a selector, or the whole of it, at the scale that is asked for or at the largest that a picture has room for. None when it is not drawn there. */
   look(job: Job, frame: Frame, where: string | undefined, scale: number): Promise<Scaled | undefined>
+  /** What comes of elements of a sheet in a state, such as under a pointer. */
+  during(job: Job, frame: Frame, asked: Asked): Promise<States | Nothing>
+  /** What comes of other content in a sheet, such as longer names. */
+  under(job: Job, frame: Frame, asked: Other): Promise<Stressed | Unchanged>
+  /** A sheet at instants after it has opened, until it stands still. */
+  after(job: Job, frame: Frame, asked: Timed): Promise<Strip | Still>
 }
 
 // A page for a phone is looked at larger than it is, so its picture has more pixels than the page.
@@ -99,16 +108,16 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
   const written = (job: Job) => [css(job), job.html, ...job.parts.map(p => p.html)].join('\n')
 
   /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames, which are only seen. */
-  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>, more?: (first: Seen) => { readonly frames: readonly Frame[]; readonly glimpsed: (seen: Seen) => void }): Promise<R> => {
+  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen, dress: (frame: Frame) => Promise<void>) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>, more?: (first: Seen) => { readonly frames: readonly Frame[]; readonly glimpsed: (seen: Seen) => void }): Promise<R> => {
     const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
     try {
       const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
       const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), asked = new Set<string>()
-      const see = async (frame: Frame): Promise<Seen> => {
+      const dress = async (frame: Frame): Promise<void> => {
         // Lines that are set in another font can end elsewhere and ask for more.
         for (;;) {
           const wanted = (await drawing.wants(frame)).filter(u => !asked.has(JSON.stringify(u)))
-          if (!wanted.length) break
+          if (!wanted.length) return
           const before = cuts.size
           for (const used of wanted) {
             asked.add(JSON.stringify(used))
@@ -117,20 +126,24 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             for (const u of worn.unfetched) unfetched.set(u.family, u)
             for (const l of worn.lacking) lacking.set(l.family, l)
           }
-          if (cuts.size === before) break
+          if (cuts.size === before) return
           await drawing.carry(rules([...cuts.values()], false))
         }
-        return drawing.see(frame)
       }
+      const see = async (frame: Frame): Promise<Seen> => { await dress(frame); return drawing.see(frame) }
       for (const [i, frame] of job.frames.entries()) {
         const seen = await see(frame), also = i ? undefined : more?.(seen)
-        all.push(await at(drawing, seen))
+        all.push(await at(drawing, seen, dress))
         // The frame that was asked for last stays the last one, since the fonts are read from it.
         for (const other of also?.frames ?? []) also!.glimpsed(await see(other))
       }
       return await end(drawing, composed, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()] })
     } finally { await drawing.close() }
   }
+
+  /** Lays it out at one frame, and hands it to whoever does something to it there. */
+  const once = <T>(job: Job, frame: Frame, work: (stage: Stage) => Promise<T>): Promise<T> => drawn({ ...job, frames: [frame] },
+    (drawing, seen, dress) => work({ browser, drawing, seen, dress, values: job.foundation?.values ?? new Map(), lang: job.lang }), async (_drawing, _composed, [came]) => came!)
 
   return {
     make: job => {
@@ -175,6 +188,9 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         return { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale), scale }
       },
       async (_drawing, _composed, [seen]) => seen),
+    during: (job, frame, asked) => once(job, frame, stage => inState(stage, asked)),
+    under: (job, frame, asked) => once(job, frame, stage => under(stage, asked)),
+    after: (job, frame, asked) => once(job, frame, stage => atMoments(stage, asked)),
   }
 }
 

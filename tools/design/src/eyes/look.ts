@@ -13,8 +13,9 @@ import { type Placed, readNodes } from './nodes.ts'
 import { type Facts, readPage } from './page.ts'
 import { type Patch, patches, type Tally, tally } from './palette.ts'
 import { ownColours, PHOTOGRAPH } from './photographs.ts'
-import { readPng } from './png.ts'
+import { type Pixels, readPng } from './png.ts'
 import { type Prints, prints } from './prints.ts'
+import { rest, settleAll } from './rest.ts'
 import { largestRoom, type Room } from './room.ts'
 import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
 import { readStyles, type Written } from './styles.ts'
@@ -69,6 +70,14 @@ export interface Drawing {
   see(frame: Frame): Promise<Seen>
   /** The picture of the frame that was seen last. */
   picture(region?: Region, scale?: number): Promise<Buffer>
+  /** The same, point by point. */
+  pixels(region?: Region, scale?: number): Promise<Pixels>
+  /** Brings all that moves to its end. */
+  settle(): Promise<void>
+  /** Runs a function in the page as it is laid out now. */
+  readonly run: Page['run']
+  /** Asks the browser itself something about the page. */
+  readonly call: Page['call']
   /** Where an element of the last frame lies on the page. */
   find(selector: string): Promise<Region | undefined>
   fonts(): Promise<Drawn[]>
@@ -83,19 +92,6 @@ const HALF = 0.5         // Areas of colour are read from a picture half as wide
 // A drawing from close by, with so much around it in px. The lines of an icon can be half a pixel thin, those of something larger are not.
 const ICON = 48, CLOSER = 4, CLOSE = 2, EDGE = 4
 export const QUALITY = 86
-
-// Entrances are drawn as they end. What never ends is drawn in the first quarter of its round in which it shows most.
-function settle(): void {
-  for (const a of document.getAnimations()) {
-    try { a.finish() } catch {
-      const { effect } = a, { delay = 0, duration } = effect?.getTiming() ?? {}, round = typeof duration === 'number' ? duration : 0
-      const go = (quarter: number) => { a.currentTime = delay + (round * quarter) / 4 }
-      const shows = (quarter: number) => { go(quarter); return effect instanceof KeyframeEffect && effect.target ? Number(getComputedStyle(effect.target, effect.pseudoElement).opacity) : 1 }
-      a.pause()
-      go([1, 2, 3].reduce((best, quarter) => (shows(quarter) > shows(best) ? quarter : best), 0))
-    }
-  }
-}
 
 // Far down a page a browser leaves such boxes empty until somebody scrolls there, and a picture is taken without scrolling.
 // This sheet does not come with the page that is given out.
@@ -148,7 +144,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   const lay = async ({ width, height, dark }: Frame) => {
     await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
     await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
-    await page.run(settle)
+    await page.run(rest)
     // Another width can need letters that no earlier one did.
     await page.run(async () => { await document.fonts.ready })
   }
@@ -183,7 +179,9 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 
   return {
-    refused,
+    refused, run: page.run, call: page.call,
+    settle: () => page.run(rest),
+    pixels: async (region = whole, scale = 1) => readPng(await shoot(region, scale, { format: 'png', optimizeForSpeed: true })),
     async wants(frame) { await lay(frame); return page.run(readCuts) },
     async carry(rules) {
       await page.run((text: string) => { document.querySelector('style[data-from="fonts"]')!.textContent = text }, rules)
@@ -215,7 +213,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       const drawn = { shot, bare, shade, painted: await painted(loud), loud, scale: HALF }
       await page.run(showLetters)
       // Letters that fade in would otherwise be fading when the picture is taken.
-      await page.run(settle)
+      await page.run(settleAll)
       // On a page a third of the screen across and two thirds down. A poster is seen as a whole.
       const room = frame.fixed ? undefined : largestRoom(shot, { width: (frame.width * HALF) / 3, height: (frame.height * HALF * 2) / 3 })
       const lines = facts.lines.map(l => letters(l, drawn)), typed = facts.typed.map(t => letters(t, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))

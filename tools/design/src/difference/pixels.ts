@@ -7,7 +7,7 @@ import type { Laid, One, Thing } from './laid.ts'
 import { bounded } from './edges.ts'
 import { between, called, listed, px, sized } from './say.ts'
 
-interface Box { readonly x: number; readonly y: number; readonly right: number; readonly bottom: number }
+export interface Box { readonly x: number; readonly y: number; readonly right: number; readonly bottom: number }
 type Tile = readonly [column: number, row: number]
 
 /** Tiles that differ. The last row of a picture that is higher or lower now is cut elsewhere and says nothing. */
@@ -44,7 +44,7 @@ const lengths = (value = ''): number => (value.match(/[\d.]+(?=px)/g) ?? []).red
 const FIELDS = new Set(['input', 'select', 'textarea', 'iframe'])
 
 /** Where something can be painted that is known to be other: the box, with room for shadows and for letters that reach out of it. */
-function reached(one: One, whole: boolean): Box | undefined {
+export function reached(one: One, whole: boolean): Box | undefined {
   const { node, dress: { style, before, after } } = one
   if (!node || !(whole || bounded(one) || FIELDS.has(node.tag) || node.words || before || after)) return undefined
   // A filter blurs by a standard deviation, which is seen three times as far.

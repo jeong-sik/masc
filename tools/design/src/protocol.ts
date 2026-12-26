@@ -121,7 +121,7 @@ export type State = 'hover' | 'focus' | 'pressed' | 'open' | 'checked' | 'disabl
 /** What a page looks like with content that its author did not think of. */
 export type Stress = 'long' | 'short' | 'empty' | 'many' | 'large'
 
-/** A drawing, or a part of it at its own size or larger. */
+/** A drawing, or a part of it at its own size or larger. Of `state`, `stress` and `moments` one at a time. */
 export interface Look {
   readonly ask: 'look'
   readonly draft: Draft
@@ -129,14 +129,30 @@ export interface Look {
   /** An element such as e12. Left out for the whole drawing. */
   readonly at?: string
   readonly scale: 1 | 2
+  /** Puts the element into the state, or what in it can be so. Without one, an element of each kind on the page. */
   readonly state?: State
+  /** Puts other content into the element, or into the whole page. */
   readonly stress?: Stress
-  /** Milliseconds after the page has opened. Several make a strip. Left out for the page at rest. */
+  /** Up to 12 instants, in ms after the page has opened: how it stands at each of them, or how the element does. */
   readonly moments?: readonly number[]
 }
 
-/** Drawings beside each other in one picture. */
-export interface Beside { readonly ask: 'beside'; readonly cells: readonly { readonly label: string; readonly picture: Sha; readonly width: number; readonly height: number }[] }
+/**
+ * Drawings beside each other in one picture. From `far` each is there twice: what a
+ * screen shows of it, small, and the same blurred until only its masses are left.
+ */
+export interface Beside {
+  readonly ask: 'beside'
+  readonly cells: readonly {
+    readonly label: string
+    readonly picture: Sha
+    readonly width: number
+    readonly height: number
+    /** What it was drawn at, such as "390". `far` needs it, since a screen shows only so much of a page. */
+    readonly frame?: string
+  }[]
+  readonly far?: boolean
+}
 
 /** The files of a release, in one tar. */
 export interface Carry {

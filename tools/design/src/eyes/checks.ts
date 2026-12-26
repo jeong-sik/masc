@@ -30,6 +30,8 @@ export interface Measured {
   readonly value: Share
   /** For the author, should it lie outside the bound of the check. */
   readonly say: string
+  /** The place that this names. */
+  readonly at?: string
   /** What makes it the same thing at another size of screen: its place, or the colours of its words. */
   readonly like?: string
   /** Why the author wants it so. */

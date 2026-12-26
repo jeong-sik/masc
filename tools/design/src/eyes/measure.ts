@@ -12,7 +12,7 @@ export function measure(sight: Sight): Measured[] {
   const meantAt = (check: Check, place: string) => whyMeant(check, facts.meant[place])
   const note: Notes = Object.assign((check: Check, value: Share, say: string, place: string | undefined, like: string | undefined = place) => {
     const meant = place === undefined ? undefined : meantAt(check, place)
-    found.push({ check, value, say, ...(like === undefined ? {} : { like }), ...(meant === undefined ? {} : { meant }) })
+    found.push({ check, value, say, ...(place === undefined ? {} : { at: place }), ...(like === undefined ? {} : { like }), ...(meant === undefined ? {} : { meant }) })
   }, { meantAt })
   note('blank', [blank ? 1 : 0, 1], 'nothing is to be seen: the picture has one colour from edge to edge', undefined)
   const MOST = 3, [widest = 'body'] = facts.spilling

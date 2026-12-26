@@ -158,7 +158,8 @@ function phrased(said: Line['said'], frames: number): string {
 
 const plural = (text: string) => text.replace(/^(is|was|says|has)\b/, verb => ({ is: 'are', was: 'were', says: 'say', has: 'have' })[verb] ?? verb)
 
-export function lines(frames: readonly Framed[]): Changed[] {
+/** What is said of the element `of` alone does not name it: that is for whoever tells of nothing but it. */
+export function lines(frames: readonly Framed[], of?: string): Changed[] {
   const found = new Map<string, Line>(), speaks = new Map<string, Line>(), [one] = frames, order = new Map(one?.laid.things.map((t, i) => [t.mark, i]))
   /** The order of the text before. In it stand those that are gone. */
   const then = new Map(Object.keys(one?.laid.before.worn.looks ?? {}).map((mark, i) => [mark, i])), groups = groupsOf(frames, order)
@@ -178,7 +179,7 @@ export function lines(frames: readonly Framed[]): Changed[] {
   for (const { frame, findings } of frames) for (const { shows = [], thing } of findings) for (const name of shows) if (thing) speaks.get(`${frame} ${name}`)?.shown.add(thing.mark)
 
   const named = (things: readonly Thing[]): string => {
-    if (things.length === 1) return called(things[0]!)
+    if (things.length === 1) return things[0]!.mark === of ? '' : called(things[0]!)
     const gone = things.every(t => !t.is), names = things.map(t => (gone ? t.was!.mark : t.mark))
     const told = marks(names, gone ? then : order)
     return /^\S+ to \S+$/.test(told) && !gone ? `${things.length} elements from ${told}` : `${things.length} elements (${told}${gone ? ' before' : ''})`

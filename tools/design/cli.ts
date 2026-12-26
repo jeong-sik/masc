@@ -8,15 +8,20 @@
 //   node tools/design/cli.ts edit page.html '[{"in":"e12","old":"a","new":"b"}]'
 //   node tools/design/cli.ts differ page.html '[{"remove":"e12"}]'     what would come of an edit
 //   node tools/design/cli.ts differ page.html new.html --after g.txt  or of a page typed anew and another foundation
+//   node tools/design/cli.ts look page.html --state focus --at e12    what comes of an element, or of all, in a state
+//   node tools/design/cli.ts look page.html --stress long             or with longer names, longer lists or none, larger letters
+//   node tools/design/cli.ts look page.html --moments 0,200,400       or so many ms after it has opened
+//   node tools/design/cli.ts look page.html --far                     what is seen of it first
 //
 // It ends with 1 when it could not do what was asked. A promise that a drawing
 // breaks is told, and is no failure.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { afar } from './src/board.ts'
 import { carry, NAME, type Release, VERSION } from './src/carry/carry.ts'
 import { tar } from './src/carry/tar.ts'
-import { startBrowser } from './src/eyes/browser.ts'
+import { type Browser, startBrowser } from './src/eyes/browser.ts'
 import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
 import { differ } from './src/difference/differ.ts'
@@ -30,13 +35,16 @@ import { nameOf, readFrame } from './src/frames.ts'
 import { orderOf } from './src/order.ts'
 import { edit, read as readElement } from './src/nodes.ts'
 import { outline } from './src/outline.ts'
-import type { Answers } from './src/protocol.ts'
+import type { Answers, State, Stress } from './src/protocol.ts'
 import { remember } from './src/remember.ts'
-import { type Job, type Made, openHand } from './src/studio.ts'
+import { type Hand, type Job, type Made, openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
+import { tellMoments, tellStill } from './src/tell-moments.ts'
+import { tellNothing, tellStates } from './src/tell-states.ts'
+import { tellStress, tellUnchanged } from './src/tell-stress.ts'
 import type { Asset } from './src/compose.ts'
 import type { Part } from './src/expand.ts'
-import { readEdits } from './src/serve/questions.ts'
+import { readEdits, readMoments, readState, readStress } from './src/serve/questions.ts'
 import { Refused } from './src/serve/refused.ts'
 import { settle, type Values } from './src/values.ts'
 import { wantedBy } from './src/wanted.ts'
@@ -46,7 +54,7 @@ const { positionals, values } = parseArgs({
   options: {
     foundation: { type: 'string' }, after: { type: 'string' }, parts: { type: 'string' }, assets: { type: 'string' }, frames: { type: 'string', default: '390,1440' },
     out: { type: 'string', default: 'drawn' }, browser: { type: 'string' }, fonts: { type: 'string', default: join(process.env['TMPDIR'] ?? '/tmp', 'design-fonts') },
-    lang: { type: 'string', default: 'ko' }, name: { type: 'string', default: 'crossed' },
+    lang: { type: 'string', default: 'ko' }, name: { type: 'string', default: 'crossed' }, state: { type: 'string' }, stress: { type: 'string' }, moments: { type: 'string' }, at: { type: 'string' }, far: { type: 'boolean', default: false },
     colour: { type: 'string' }, type: { type: 'string' }, scale: { type: 'string' }, space: { type: 'string' }, shape: { type: 'string' }, motion: { type: 'string' },
   },
 })
@@ -82,10 +90,12 @@ async function pictures(): Promise<Map<string, Asset>> {
   return found
 }
 
-function editsIn(text: string) {
-  try { return readEdits(JSON.parse(text)) }
+/** Something that was typed, read as the add-on's questions are. */
+function typed<T>(read: () => T): T {
+  try { return read() }
   catch (problem) { if (problem instanceof Refused || problem instanceof SyntaxError) return stop(problem.message); throw problem }
 }
+const editsIn = (text: string) => typed(() => readEdits(JSON.parse(text)))
 
 /** A page with the parts and the values that it is drawn with. */
 type Draft = Pick<Job, 'html' | 'parts' | 'foundation'>
@@ -99,17 +109,17 @@ const draftAt = async (sheet: string): Promise<Draft> =>
   ({ html: await readFile(sheet, 'utf8'), parts: values.parts ? await partsIn(values.parts) : [], foundation: values.foundation ? await decidedAt(values.foundation) : undefined })
 
 /** Does its work with one browser, which draws a page after the other. */
-async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>) => Promise<T>): Promise<T> {
+async function drawing<T>(work: (make: (draft: Draft) => Promise<Made>, hand: Hand, jobOf: (draft: Draft) => Promise<Job>, browser: Browser) => Promise<T>): Promise<T> {
   const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
   const program = await findBrowser(values.browser) ?? stop('no Chromium was found; name one with --browser')
   const assets = await pictures(), fonts = openFonts(values.fonts), fetcher = openFetcher(fonts)
   const browser = await startBrowser(program)
   try {
-    const hand = openHand(browser, fonts)
-    return await work(async ({ html, parts, foundation }) => {
+    const hand = openHand(browser, fonts), jobOf = async ({ html, parts, foundation }: Draft): Promise<Job> => {
       await fetcher.bring(wantedBy([html, ...parts.map(p => p.html)], foundation?.values ?? new Map()))
-      return hand.make({ html, lang: values.lang, foundation, parts, assets, frames })
-    })
+      return { html, lang: values.lang, foundation, parts, assets, frames }
+    }
+    return await work(async draft => hand.make(await jobOf(draft)), hand, jobOf, browser)
   } finally { await browser.close() }
 }
 
@@ -163,13 +173,65 @@ async function compare(sheet: string, change: string): Promise<void> {
   say(parts.filter(([, all]) => all.length).map(([part, all]) => [part, ...all.map(line => `  ${line}`)].join('\n')).join('\n\n'))
 }
 
+/** Tells for each frame what comes of a state or of other content, or how the page opens, and keeps the picture of it. */
+async function look(sheet: string): Promise<void> {
+  const { at, stress, moments } = values, scale = 1, draft = await draftAt(sheet)
+  const asked: { readonly moments: readonly number[] } | { readonly stress: Stress } | { readonly state: State } =
+    moments !== undefined ? { moments: typed(() => readMoments(moments.split(',').map(Number))) } : stress !== undefined ? { stress: typed(() => readStress(stress)) } : { state: typed(() => readState(values.state)) }
+  /** A picture and what is told of it, or why there is none. */
+  const see = async (hand: Hand, job: Job, frame: Job['frames'][number], name: string): Promise<{ readonly picture: Buffer; readonly told: readonly string[] } | string> => {
+    if ('state' in asked) {
+      const { state } = asked, came = await hand.during(job, frame, { state, at, scale })
+      return 'tried' in came ? { picture: came.picture.picture, told: tellStates(state, name, came) } : tellNothing(state, name, at, came)
+    }
+    if ('moments' in asked) {
+      const came = await hand.after(job, frame, { ...asked, at, scale })
+      return 'moves' in came ? { picture: came.picture.picture, told: tellMoments(name, at, came) } : tellStill(name, at, came)
+    }
+    const { stress } = asked, came = await hand.under(job, frame, { stress, at, scale })
+    return 'done' in came ? { picture: came.picture.picture, told: tellStress(name, at, came) } : tellUnchanged(stress, name, at, came)
+  }
+  await mkdir(values.out, { recursive: true })
+  await drawing(async (_make, hand, jobOf) => {
+    const job = await jobOf(draft)
+    for (const frame of job.frames) {
+      const name = nameOf(frame), seen = await see(hand, job, frame, name)
+      if (typeof seen === 'string') { say(seen); process.exitCode = 1; continue }
+      const path = join(values.out, `${[basename(sheet, extname(sheet)), name.replace(' ', '-'), ...(at ? [at.replaceAll('/', '-')] : []), 'moments' in asked ? 'moments' : Object.values(asked)[0]].join('.')}.webp`)
+      await writeFile(path, seen.picture)
+      say(`${seen.told.join('\n')}\n${path}\n`)
+    }
+  })
+}
+
+/** Keeps one picture of the page at each frame, from far away. */
+async function lookFrom(sheet: string): Promise<void> {
+  const draft = await draftAt(sheet), path = join(values.out, `${basename(sheet, extname(sheet))}.far.webp`)
+  await mkdir(values.out, { recursive: true })
+  await drawing(async (_make, hand, jobOf, browser) => {
+    const job = await jobOf(draft), seen = []
+    for (const frame of job.frames) {
+      const whole = await hand.look(job, frame, undefined, 1)
+      if (whole) seen.push({ ...whole, label: nameOf(frame), screen: frame.height * whole.scale })
+    }
+    await writeFile(path, (await afar(browser, seen)).picture)
+  })
+  say(path)
+}
+
 const [verb, file, more] = positionals
-if (!file) stop('usage: cli.ts draw page.html | carry page.html name@1.0.0 | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
+if (!file) stop('usage: cli.ts draw page.html | carry page.html name@1.0.0 | look page.html --state focus | look page.html --stress long | look page.html --moments 0,200,400 | look page.html --far | differ page.html edits | values foundation.txt | cross foundation.txt --colour other.txt | read page.html e12 | edit page.html edits')
 else switch (verb) {
   case 'draw': await draw(file); break
   case 'carry': {
     const [, name = '', version = ''] = /^(.*)@(.*)$/.exec(more ?? '') ?? []
     await (NAME.test(name) && VERSION.test(version) ? draw(file, { name, version }) : stop('say what the release is called and which version it is, such as slow-bread@1.0.0'))
+    break
+  }
+  case 'look': {
+    const { state, stress, moments, far, at } = values
+    if ([state, stress, moments, far].filter(Boolean).length > 1 || (far && at)) stop('look at a state, at other content, at moments or from afar, one at a time, and from afar at the whole page')
+    await (far ? lookFrom(file) : look(file))
     break
   }
   case 'differ': await compare(file, more ?? '[]'); break

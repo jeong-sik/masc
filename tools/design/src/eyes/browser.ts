@@ -49,6 +49,9 @@ const FLAGS = [
   // A frame with a sandbox lives in the process of its page, so that what is switched off for the page is off in there.
   // In a process of its own such a frame ran its scripts, and one that was written out in its page ended the browser.
   '--disable-features=IsolateSandboxedIframes',
+  // It has a mouse, wherever it runs. Without being told, a headless browser on a machine that has none passes over what a page keeps for `(hover: hover)`.
+  // The last of these keeps a picture that moves, such as a GIF, at its first frame.
+  '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4,imageAnimationPolicy=2',
   // One picture of one drawing is the same on every run.
   '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster',
   // A box that scrolls is drawn as a layer of its own, and a picture that does

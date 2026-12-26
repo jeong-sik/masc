@@ -544,10 +544,66 @@ let test_a_workspace_that_left_is_known_until_it_returns () =
                (run [] ~script:(Scripts.volume_workspaces_read_script_with ~marker)))))
 ;;
 
-let remove machine =
-  ok
-    (Masc.Keeper_turn_sandbox_runtime.remove_apple_keeper_volumes_for_workspace_with
-       ~run:(run machine) ~timeout_sec:5.0 ~base_path:machine.base_path ~keeper_name ())
+let try_remove ?sandbox_image ~run machine =
+  Masc.Keeper_turn_sandbox_runtime.remove_apple_keeper_volumes_for_workspace_with
+    ~run ~timeout_sec:5.0 ~base_path:machine.base_path ~keeper_name ?sandbox_image ()
+;;
+
+let remove machine = ok (try_remove ~run:(run machine) machine)
+
+let test_removal_needs_the_marked_record () =
+  with_machine ~volumes:[] (fun machine ->
+    let base_path = machine.base_path in
+    let original = own ~base_path in
+    let current = ok (Microvm.numbered_work_volume_name ~base_path ~keeper_name ~number:1) in
+    machine.volumes <- [ original; current ];
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:original);
+    ok
+      (Record.update ~base_path ~keeper_name (fun record ->
+         Some
+           (Record.starting_empty ~base_path ~created_at ~source:(Some original) ~volume:current
+              ~legacy_work:legacy ~at:copied_at record)));
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:current);
+    let path = Record.path ~base_path ~keeper_name in
+    let saved = read path in
+    let refused label result =
+      Alcotest.(check bool) label true (Result.is_error result);
+      Alcotest.(check (list string)) "neither volume was removed" [] machine.deleted;
+      Alcotest.(check (list string)) "both are still there" [ original; current ] machine.volumes
+    in
+    write path "{";
+    refused "teardown cannot continue past a failed mark"
+      (Masc.Keeper_shutdown_finalize.For_testing.remove_volumes_after_teardown
+         ~base_path ~keeper_name ~teardown:(Ok ())
+         ~remove:(fun () -> Alcotest.fail "the unmarked cleanup was called"));
+    refused "the direct removal reports the unreadable record" (try_remove ~run:(run machine) machine);
+    write path saved;
+    let lose_mark ~timeout_sec argv =
+      let answer = run machine ~timeout_sec argv in
+      (match argv with
+       | [ "container"; "volume"; "list"; "--format"; "json" ] -> Sys.remove path
+       | _ -> ());
+      answer
+    in
+    refused "the mark disappeared during the listing" (try_remove ~run:lose_mark machine);
+    write path saved;
+    remove machine;
+    Alcotest.(check (list string)) "the restored record selects the new volume" [ current ]
+      machine.deleted;
+    Alcotest.(check (list string)) "the set-aside original remains" [ original ] machine.volumes);
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:legacy);
+    let second = Record.path ~base_path ~keeper_name ^ ".kept" in
+    Sys.remove second;
+    Unix.mkdir second 0o700;
+    let no_release ~timeout_sec = function
+      | "container" :: "run" :: _ -> Alcotest.fail "the claim helper was started"
+      | argv -> run machine ~timeout_sec argv
+    in
+    Alcotest.(check bool) "a mark that cannot be saved stops removal" true
+      (Result.is_error (try_remove ~sandbox_image:"image" ~run:no_release machine));
+    Alcotest.(check (list string)) "the claim was not released" [] machine.told)
 ;;
 
 let test_removal_deletes_the_copies_and_not_the_original () =
@@ -683,6 +739,8 @@ let () =
             test_nothing_is_written_when_it_cannot_start
         ; Alcotest.test_case "a guest elsewhere does not hold a volume with a workspace" `Quick
             test_a_guest_elsewhere_does_not_hold_a_volume_with_a_workspace
+        ; Alcotest.test_case "removal needs a readable and durable mark" `Quick
+            test_removal_needs_the_marked_record
         ; Alcotest.test_case "removal deletes the copies and not the original" `Quick
             test_removal_deletes_the_copies_and_not_the_original
         ; Alcotest.test_case "removal leaves the copy of a workspace at the old path" `Quick

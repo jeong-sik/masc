@@ -12,7 +12,7 @@ import { haltOf, orderNamed, serviceNamed, walksAnOrder, type ModelKeeper, type 
 import { useModels } from './models-view'
 import { standingIn, stepState, toneOf, type Outlook } from './standing-words'
 import { outlookAt, outlookOfTurn, walkOf, type Place, type WalkedStep } from './walk'
-import { accountName, clockWords, modelWords, say } from './words'
+import { accountName, backWords, clockWords, modelWords, say } from './words'
 
 interface PassedStep extends WalkedStep {
   /** The accounts that were passed over, or what keeps the step as a whole from being called. */
@@ -100,10 +100,7 @@ function Passed({ keeper, passed }: { readonly keeper: ModelKeeper; readonly pas
 /** Nobody answers, and what changes that: time, where a provider has said when, or else a person. */
 function stuckWords(resumesAt: number | null | undefined, hasReasons: boolean, now: number): string {
   const nobody = say('지금은 답할 수 있는 계정이 없습니다.', 'No account can answer right now.')
-  if (typeof resumesAt === 'number') {
-    const back = clockWords(resumesAt, now)
-    return `${nobody} ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}`
-  }
+  if (typeof resumesAt === 'number') return `${nobody} ${resolveCopy(backWords(resumesAt, now))}.`
   return hasReasons ? say('지금은 답하지 못합니다. 아래를 손봐야 다시 답합니다.', 'It cannot be answered right now. What is below needs you first.') : nobody
 }
 

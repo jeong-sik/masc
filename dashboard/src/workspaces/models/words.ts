@@ -304,6 +304,12 @@ export function clockWords(at: number, now: number): BilingualCopy {
   }
 }
 
+/** When an account that rests is called again, `at` in Unix seconds. */
+export function backWords(at: number, now: number): BilingualCopy {
+  const when = clockWords(at, now)
+  return { ko: `${when.ko}에 다시 사용 가능합니다`, en: `Available again ${when.en}` }
+}
+
 const AGO = { ko: new Intl.RelativeTimeFormat('ko'), en: new Intl.RelativeTimeFormat('en') }
 
 /** How long before `now` something was, both in Unix seconds: `6분 전`, `3시간 전`. `null` within the last minute. */

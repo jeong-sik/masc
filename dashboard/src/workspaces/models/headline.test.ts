@@ -59,6 +59,13 @@ it('names the one account that waits for a person, as another service can have o
   expect(said('KEY_MISSING', 'Muse')).toContain('키')
 })
 
+it('tells an account without a key from one whose key was refused', () => {
+  const said = (cause: 'CREDENTIAL' | 'KEY_MISSING') => headlineOf({ services: [
+    makeService('glm', [makeAccount('glm', 0, { billing: 'API_KEY', standing: { state: 'BLOCKED_ACCOUNT', cause, until: null } })], { kind: 'API' }),
+  ] })
+  expect(said('KEY_MISSING')).not.toBe(said('CREDENTIAL'))
+})
+
 it('names the order whose first model is passed over, and none that no Keeper waits for', () => {
   const [away, ready] = [makeCall('a', { state: 'DEFERRED', cause: 'RATE', until: null }), makeCall('b', { state: 'VERIFIED', cause: null, until: null })]
   const passing = (name: string) => makeOrder(name, [

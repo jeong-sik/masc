@@ -50,7 +50,7 @@ export function useForEverybody(before: ModelSettings, name: string): Edit {
   return {
     target: { kind: 'default' },
     also: [{ kind: 'set_apart' }],
-    title: { ko: `모든 Keeper가 「${name}」 순서 쓰기`, en: `Use “${name}” for every Keeper` },
+    title: { ko: `모든 Keeper에 「${name}」 순서 적용`, en: `Apply “${name}” to all Keepers` },
     says: everybodyWords(before, name),
     deed: { ko: `모든 Keeper를 「${name}」 순서로 옮긴 것`, en: `moving every Keeper to “${name}”` },
     draw: (settings) => (orderNamed(settings, name) ? everybodyOn(settings, name) : null),

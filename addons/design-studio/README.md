@@ -45,8 +45,8 @@ warning, where Node.js 22.18 or pnpm is missing.
 | `design_edit` | Makes a new draft out of an old one: by exact edits of the page, by lines of its foundation, or with the colours, letters or sizes of another draft. It answers with what changed, what followed from that, what nobody asked for, and what stayed. |
 | `design_look` | Shows a draft, an element of it, or up to six drafts beside each other. |
 
-A design belongs to the Keeper that made it. Other Keepers come in when the
-operator lets them.
+A design belongs to the Keeper that made it, and no other Keeper reads or
+changes it.
 
 The same call from the same Keeper makes one draft, however often it comes, so
 a call whose answer was lost can be sent again. A refused call has kept nothing.

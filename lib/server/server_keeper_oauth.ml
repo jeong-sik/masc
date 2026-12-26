@@ -664,14 +664,21 @@ let keywords_json (provider : Provider.t) =
 ;;
 
 (* Every login of the service that Keepers can share, also one that this
-   Keeper does not use: it may join it, and one that nobody uses can be deleted. *)
-let shared_logins_field ~base_path (provider : Provider.t) =
+   Keeper does not use: it may join it, and one that nobody uses can be deleted.
+   Of the Keepers that use it, those the reader may read. *)
+let shared_logins_field ~base_path ~reads_keeper (provider : Provider.t) =
   let provider_id = provider.id in
   let row account =
+    let name = Keeper_oauth_account.to_string account in
     let users =
       match Keeper_shared_login.users ~base_path ~provider_id ~account with
-      | Ok keepers -> "keepers", Json_encode.string_list keepers
-      | Error problem -> "problem", `String problem
+      | Ok keepers -> "keepers", Json_encode.string_list (List.filter reads_keeper keepers)
+      (* The problem holds the path of the record that does not read, and the
+         folder there is named after a Keeper the reader may not read. *)
+      | Error problem ->
+        Log.Server.warn "who uses the shared login %s of %s cannot be read: %s" name provider_id
+          problem;
+        "problem", `String "who uses this login cannot be read; the server's log says why"
     in
     let ended =
       match
@@ -681,14 +688,14 @@ let shared_logins_field ~base_path (provider : Provider.t) =
       | None -> []
       | Some at -> [ "login_ended_at", `Float at ]
     in
-    `Assoc ([ "account", `String (Keeper_oauth_account.to_string account); users ] @ ended)
+    `Assoc ([ "account", `String name; users ] @ ended)
   in
   match Keeper_shared_login.accounts ~base_path ~provider_id with
   | Ok accounts -> "shared_logins", `List (List.map row accounts)
   | Error problem -> "shared_logins_problem", `String problem
 ;;
 
-let attached_tools_json ?request_authority ~base_path ~keeper () =
+let attached_tools_json ?request_authority ~base_path ~reads_keeper ~keeper () =
   (* Read once for the listing. The screen this feeds carries the on/off
      switch, so what it shows must be the store's answer — an unreadable
      store is shown as a problem on each attached row, never as "on". *)
@@ -773,7 +780,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
              ; accounts
              ; "several_accounts", `Bool (Provider.takes_several_accounts provider)
              ; "login_kept_here", `Bool (login_kept_here provider)
-             ; shared_logins_field ~base_path provider
+             ; shared_logins_field ~base_path ~reads_keeper provider
              ]
              (* A gh login is made before the service is attached, so a screen
                 has to know that the service uses one, and at which host. *)
@@ -781,6 +788,13 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                 | Provider.Github_cli { hostname } -> [ "gh_hostname", `String hostname ]
                 | Provider.Oauth_exchange | Provider.No_credential | Provider.Operator_bearer -> [])
              @ apps_fields ~base_path ~provider
+           in
+           let also_on () =
+             ( "also_on"
+             , Json_encode.string_list
+                 (List.filter reads_keeper
+                    (Keeper_identity_tools.keepers_with ~base_path
+                       ~provider_id:provider.Provider.id ~excluding:keeper)) )
            in
            (match
               Keeper_identity_tools.load ~base_path ~keeper_name:keeper
@@ -809,14 +823,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
                  @ (if held_by_another then switch_fields provider.Provider.id else [])
-                 @ [ ( "also_on"
-                  , `List
-                      (List.map
-                         (fun name -> `String name)
-                         (Keeper_identity_tools.keepers_with ~base_path
-                            ~provider_id:provider.Provider.id
-                            ~excluding:keeper)) )
-                   ])
+                 @ [ also_on () ])
             | Ok (Some catalog) ->
               `Assoc
                 ([ "provider", `String id
@@ -829,13 +836,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
                  @ switch_fields provider.Provider.id
-                 @ [ ( "also_on"
-                     , `List
-                         (List.map
-                            (fun name -> `String name)
-                            (Keeper_identity_tools.keepers_with ~base_path
-                               ~provider_id:provider.Provider.id
-                               ~excluding:keeper)) )
+                 @ [ also_on ()
                    ; ( "discovered_at"
                      , `Float catalog.Keeper_identity_tools.discovered_at )
                    ; ( "tools"

@@ -274,6 +274,9 @@ Slack, Discord, Telegram, iMessage 연결은 그대로 됩니다.
 운영 Keeper가 남긴 문장을 읽지 못합니다. 계정 기록에 없는 Keeper가 남긴 문장은 관리자에게도 보이지 않습니다. 위
 명령으로 기록에 올리면 다시 보입니다.
 
+**`GET /api/v1/dashboard/keeper-memory-health`와 `GET /api/v1/keepers/oauth/attached-tools`도 읽을 수 있는 Keeper만
+답합니다.** 읽을 수 없는 이름을 적으면 403을 받고, 전체 답에는 그 Keeper가 나오지 않습니다.
+
 ## 라디오 방송국
 
 라디오 Add-on을 쓰지 않으면 이 절은 건너뜁니다. 지금 도는 방송은 라디오를 새로 게시할 때 바뀝니다. **게시하기

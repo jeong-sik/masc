@@ -249,19 +249,33 @@ let add_routes ~sw ~clock router =
             one Keeper's row moved reads that row instead of the fleet. *)
          match Option.map String.trim (Server_utils.query_param req "keeper") with
          | None ->
+           (* Asked here, because the pool job runs off the request's fiber. *)
+           let reads_keeper =
+             match Server_auth_context.current () with
+             | None -> fun (_ : string) -> false
+             | Some { Server_auth_context.caller; state } ->
+               fun keeper -> Server_auth_context.can_read_keeper_private ~state caller ~keeper
+           in
+           let readable (row : Keeper_memory_health.row) = reads_keeper row.health.keeper_id in
            Http.Response.json_value_of_work ~request:req
              (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                `OK, Keeper_memory_health.(read_fleet ~base_path |> fleet_to_json)))
+                let reading = Keeper_memory_health.read_fleet ~base_path in
+                (* The totals are counted from the rows that stay. *)
+                ( `OK
+                , Keeper_memory_health.fleet_to_json
+                    { reading with rows = List.filter readable reading.rows } )))
              reqd
          | Some "" ->
            respond_json_value_with_cors ~status:`Bad_request req reqd
              (`Assoc [ "error", `String "keeper is empty" ])
          | Some keeper ->
-           Http.Response.json_value ~compress:true ~request:req
-             (Pool_work.submit
-                (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                   Keeper_memory_health.(read_row ~base_path ~keeper |> row_to_json))))
-             reqd)
+           Server_auth_gate_wrappers.with_keeper_access reqd
+             ~scope:Server_auth_context.Private_read ~keeper (fun () ->
+             Http.Response.json_value ~compress:true ~request:req
+               (Pool_work.submit
+                  (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+                     Keeper_memory_health.(read_row ~base_path ~keeper |> row_to_json))))
+               reqd))
   |> Server_routes_http_routes_keeper_gate.add_routes
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/schedule/prune" (fun state operator_name request reqd ->
            let config = Mcp_server.workspace_config state in

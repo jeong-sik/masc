@@ -20,6 +20,7 @@ let guild_id = "900000000000000003"
 let message_id = "900000000000000004"
 let personal_path = "/api/v1/keepers/" ^ keeper_name ^ "/memory/personal"
 let facts_path = "/api/v1/keepers/" ^ keeper_name ^ "/memory-facts"
+let health_path = "/api/v1/dashboard/keeper-memory-health"
 
 let require_ok error = function
   | Ok value -> value
@@ -227,6 +228,57 @@ let test_only_an_admin_token_reads () =
     ; "admin PAT", Masc_test_rbac_fixture.pat_headers fx.admin_pat, 403
     ; "player credential", Masc_test_rbac_fixture.player_credential_headers fx.player_credential, 403
     ]
+;;
+
+(* The fleet has one Keeper of each kind, so each of the two readers may read
+   one and not the other. *)
+let test_memory_health_goes_to_the_keepers_readers () =
+  with_fixture @@ fun ~base_path ~router ~fx ~admin ~worker:_ ->
+  let previous_startup = Server_startup_state.snapshot () in
+  Fun.protect
+    ~finally:(fun () -> Server_startup_state.For_testing.restore previous_startup)
+  @@ fun () ->
+  (* The route answers 503 until the server says it is ready. *)
+  require_ok Server_startup_state.state_ready_error_to_string
+    (Server_startup_state.mark_state_ready ());
+  Eio.Switch.run @@ fun sw ->
+  let config = Workspace.default_config base_path in
+  let person = "member-notebook" in
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"member-notebook-id" ~engine_name:person;
+  Masc_test_deps.ensure_memory_writer ~sw ~config person;
+  seed ~name:person config;
+  let owner = Masc_test_rbac_fixture.worker_headers fx in
+  let open Yojson.Safe.Util in
+  List.iter
+    (fun (reader, headers, own, other) ->
+       let read target =
+         let status, raw = get ~router ~headers target in
+         status, body_text raw
+       in
+       let status, body = read health_path in
+       check int (reader ^ " reads the fleet") 200 status;
+       check bool (reader ^ " does not hear of the other Keeper") false
+         (contains ~needle:other body);
+       let fleet = Yojson.Safe.from_string body in
+       (match fleet |> member "keepers" |> to_list with
+        | [ row ] ->
+          check string (reader ^ " gets its Keeper's row") own
+            (row |> member "keeper_id" |> to_string);
+          let facts = row |> member "facts" |> to_int in
+          check bool (reader ^ "'s Keeper remembers something") true (facts > 0);
+          check int (reader ^ "'s total counts that row alone") facts
+            (fleet |> member "totals" |> member "facts" |> to_int)
+        | rows -> failf "%s gets %d rows instead of one" reader (List.length rows));
+       let status, body = read (health_path ^ "?keeper=" ^ own) in
+       check int (reader ^ " asks for its Keeper by name") 200 status;
+       check string (reader ^ " gets that Keeper alone") own
+         (Yojson.Safe.from_string body |> member "keeper" |> member "keeper_id" |> to_string);
+       let refused = read (health_path ^ "?keeper=" ^ other) in
+       check int (reader ^ " is refused the other Keeper") 403 (fst refused);
+       check (pair int string) (reader ^ " is told no more than of a name nobody has")
+         (read (health_path ^ "?keeper=nobody")) refused)
+    [ "the Admin", admin, keeper_name, person; "the owner", owner, person, keeper_name ]
 ;;
 
 let test_forks_are_operator_only () =
@@ -2445,6 +2497,8 @@ let () =
         ; test_case "exact searched turns and private query" `Quick test_searches_join_the_turn_that_returned_each_fact
         ; test_case "fork timeline requires the operator session" `Quick test_forks_are_operator_only
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
+        ; test_case "a Keeper's memory health goes to its readers" `Quick
+            test_memory_health_goes_to_the_keepers_readers
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused
         ; test_case "exact reply request evidence" `Quick test_exact_reply_request_evidence

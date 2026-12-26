@@ -377,7 +377,9 @@ let test_the_service_row_has_each_account () =
   Unix.mkdir (Filename.dirname broken) 0o700;
   Out_channel.with_open_bin broken (fun channel -> Out_channel.output_string channel "{ not");
   let row () =
-    match Server_keeper_oauth.attached_tools_json ~base_path ~keeper () with
+    match
+      Server_keeper_oauth.attached_tools_json ~base_path ~reads_keeper:(Fun.const true) ~keeper ()
+    with
     | `List rows ->
       (match
          List.find_opt

@@ -41,6 +41,8 @@ export interface Line {
   readonly drawn: boolean
   /** Part of a control that cannot be used. */
   readonly idle: boolean
+  /** It never stops moving, so the place where it stands says nothing. */
+  readonly rolls: boolean
   /** The line ends inside a Hangul word. */
   readonly cut: boolean
   /** How far it runs past where anything can be seen, in px: under the side of a box that cannot be scrolled, or off such a page. */
@@ -85,6 +87,7 @@ export function readWords(tools: Inside): Words {
   const { tenth, paint, hex, style, shown, hidden, under, onPage, both, extent, viewIn, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, through, isFilled } = setting(tools)
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
   const MOST_LINES = 6000
+  const FAR = /^-\d{3,}(\.\d+)?px|^[1-9]\d{2,}(\.\d+)?%/   // Words that a picture stands for are moved out of its box by their indent.
 
   /** The nearest box around the words whose sides can be seen, as long as nothing between them was placed freely. */
   const frames = new Map<Element, Element | null>()
@@ -113,6 +116,7 @@ export function readWords(tools: Inside): Words {
     const text = node.data, e = node.parentElement
     if (!e || !text.trim() || e.closest('script,style,noscript,template,title,desc') || !shown(e) || hidden(e)) continue
     const s = style(e)
+    if (FAR.test(s.textIndent)) continue
     let host: Element = e
     while (host.parentElement && host !== document.body && style(host).display.startsWith('inline') && !style(host).display.includes('block')) host = host.parentElement
     // `at` is where the last letter begins.
@@ -140,7 +144,7 @@ export function readWords(tools: Inside): Words {
     if (HANGUL.test(text)) first.hangul ??= e
     if (/[A-Za-z0-9]/.test(text) || !HANGUL.test(text)) first.plain ??= e
     families.set(family, first)
-    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)], { shut, open } = viewIn(e), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
+    const { fill, outline } = inkOf(e), tints: Line['tints'] = outline ? [through(e, fill), through(e, outline)] : [through(e, fill)], { shut, open, rolls } = viewIn(e), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
     const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), filled = fill[3] < 1 && isFilled(e), idle = !!e.closest(':disabled, [aria-disabled="true"]')
@@ -157,7 +161,7 @@ export function readWords(tools: Inside): Words {
         track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
         upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
         view: { x: tenth(view.left), y: tenth(view.top), w: tenth(Math.max(0, view.right - view.left)), h: tenth(Math.max(0, view.bottom - view.top)) },
-        filled, cast: s.textShadow !== 'none', drawn, idle,
+        filled, cast: s.textShadow !== 'none', drawn, idle, rolls,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
         cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
         lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),

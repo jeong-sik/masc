@@ -46,6 +46,11 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     `<p style="width:200px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden">${TEXT}</p>`],
   ['a word whose upper half is cut off, below a line that it would lie on', ['clipped'],
     `<p style="margin:0;line-height:1">A line above</p><div style="overflow:hidden;height:40px"><b style="display:block;margin-top:-24px;font-size:30px">Cut here</b></div>`],
+  ['words that wait outside of their box until somebody asks for them, and the name of a picture', [], `<div style="position:relative;overflow:hidden;height:90px">
+    <p style="position:absolute;inset:0;transform:translateX(100%)">Words of a drawer</p><p style="position:absolute;top:100%;transition:top .3s">Words of a caption</p></div>
+    <a href="#" style="display:block;width:90px;height:40px;overflow:hidden;background:${DARK};text-indent:-9999px">Slow Bread</a>`],
+  ['a band of words that never stops, from one edge of the screen to the other', [], `<style>@keyframes run { to { transform: translateX(-50%) } }</style>
+    <div style="overflow:hidden;margin:0 -20px"><p style="display:inline-block;margin:0;white-space:nowrap;animation:run 20s linear infinite">${TEXT}</p></div>`],
   ['a count on the last letter of a word', [], `<b style="position:relative;display:inline-block;margin-top:20px">Shopping cart
     <i style="position:absolute;right:-4px;top:-5px;width:18px;border-radius:9px;background:#b3261e;color:#fff;font:11px/18px sans-serif;text-align:center">3</i></b>`],
   ['pale words on a grey card that is half clear on black', ['contrast'],

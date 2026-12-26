@@ -108,7 +108,7 @@ function ownOf(line: Line, drawn: Thrice): Is {
 export function bothShow({ upper, lower, ofUpper, ofLower }: Meeting, lines: readonly Line[], drawn: Thrice): boolean {
   const show = (line: Line | undefined, points: readonly Point[]) => {
     const spots = spotsOf(points, drawn)
-    return !!line && spots.filter(around(drawn, ownOf(line, drawn))).length * 2 > spots.length
+    return !!line && !line.rolls && spots.filter(around(drawn, ownOf(line, drawn))).length * 2 > spots.length
   }
   return show(lines[upper], ofUpper) && show(lines[lower], ofLower)
 }
@@ -131,7 +131,7 @@ export function letters(line: Line, drawn: Thrice): Lettered {
 function coverOf(line: Line, drawn: Thrice): { readonly seen: readonly Spot[]; readonly gone: number | null; readonly covered: number | null } {
   const isLetter = letterIn(drawn), own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
   const inked = own.filter(around(drawn, isLetter))
-  if (own.length < FEWEST || between.filter(isLetter).length > between.length * ASTRAY) return { seen: inked, gone: null, covered: null }
+  if (line.rolls || own.length < FEWEST || between.filter(isLetter).length > between.length * ASTRAY) return { seen: inked, gone: null, covered: null }
   // What cannot be told apart from another line is as its surroundings are.
   const away = (some: readonly Spot[], [x, y]: Spot) => Math.min(...some.map(([a, b]) => Math.hypot(a - x, b - y)))
   const share = (seen: readonly Spot[]) => {

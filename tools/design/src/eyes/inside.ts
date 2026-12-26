@@ -73,9 +73,21 @@ export function inside(mark: string) {
   /** What two boxes share, and how much that is. */
   const both = (a: Rect, b: Rect): Rect => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) })
   const extent = (r: Rect) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top)
-  interface View { /** Past it nothing is ever seen. */ readonly shut: Rect; /** Past it something has to be scrolled first. */ readonly open: Rect }
+  interface View {
+    /** Past it nothing is ever seen. */ readonly shut: Rect; /** Past it something has to be scrolled first. */ readonly open: Rect
+    /** Something moves it within the box that cuts it off, or can. */ readonly shifts: boolean
+    /** It never stops moving through that box. */ readonly rolls: boolean
+  }
+  const SHIFTS = /transform|translate|left|top|right|bottom|inset|margin/i
+  const isShifted = (s: CSSStyleDeclaration) => !/^(none|matrix\(.*, 0, 0\))$/.test(s.transform) || !/^(none|0px( 0px)*)$/.test(s.translate) ||
+    (/[1-9]/.test(s.transitionDuration) && (/\ball\b/.test(s.transitionProperty) || SHIFTS.test(s.transitionProperty)))
+  const endless = new Set<Element>()
+  for (const { effect } of document.getAnimations()) {
+    if (effect instanceof KeyframeEffect && effect.target && !effect.pseudoElement && effect.getTiming().iterations === Infinity && effect.getKeyframes().some(k => Object.keys(k).some(p => SHIFTS.test(p)))) endless.add(effect.target)
+  }
   const stays = [root, document.body].some(e => /hidden|clip/.test(style(e).overflowX))
-  const all: View = { shut: { left: 0, top: 0, right: stays ? width : Infinity, bottom: Infinity }, open: { left: 0, top: 0, right: width, bottom: Infinity } }
+  const EVERYWHERE: Rect = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
+  const all: View = { shut: { left: 0, top: 0, right: stays ? width : Infinity, bottom: Infinity }, open: { left: 0, top: 0, right: width, bottom: Infinity }, shifts: false, rolls: false }
   const views = new Map<Element, View>()
   const cutTo = (view: Rect, r: Rect, wide: boolean, high: boolean): Rect =>
     both(view, { left: wide ? r.left : -Infinity, right: wide ? r.right : Infinity, top: high ? r.top : -Infinity, bottom: high ? r.bottom : Infinity })
@@ -89,10 +101,15 @@ export function inside(mark: string) {
       // An ellipsis tells that there is more. It stands in the place of the last letters, two at most.
       const more = (dots && e.scrollWidth > e.clientWidth) || (clamped && e.scrollHeight > e.clientHeight), LETTERS = 2
       const end = more ? r.right - parseFloat(s.borderRightWidth) - parseFloat(s.paddingRight) - LETTERS * parseFloat(s.fontSize) : Infinity
-      const cut = cutTo(around.shut, r, wide, high), shut = { ...cut, right: dots ? Infinity : cut.right, bottom: clamped ? Infinity : cut.bottom }, open = cutTo(around.open, r, wide, high)
+      // What stands outside of the box that cuts it off, and is moved or can be, comes into view when somebody asks for it: a drawer,
+      // a caption, the next picture. So does all of a band that is as long as its window and never stops.
+      const { shut: hole } = around, shifts = around.shifts || isShifted(s), out = extent(r) > 0 && extent(both(hole, r)) < 1
+      const rolls = around.rolls || (endless.has(e) && (r.right - r.left > hole.right - hole.left - 1 || r.bottom - r.top > hole.bottom - hole.top - 1))
+      const cut = cutTo(rolls || (shifts && out) ? EVERYWHERE : hole, r, wide, high), open = cutTo(around.open, r, wide, high)
+      const shut = { ...cut, right: dots ? Infinity : cut.right, bottom: clamped ? Infinity : cut.bottom }
       // What can be scrolled comes into view from as far away as there is something to scroll, in a conversation from above.
       const x = scrolls.test(s.overflowX) ? e.scrollWidth - e.clientWidth : 0, y = scrolls.test(s.overflowY) ? e.scrollHeight - e.clientHeight : 0
-      is = { shut: { left: shut.left - x, top: shut.top - y, right: shut.right + x, bottom: shut.bottom + y }, open: { ...open, right: Math.min(open.right, end) } }
+      is = { shut: { left: shut.left - x, top: shut.top - y, right: shut.right + x, bottom: shut.bottom + y }, open: { ...open, right: Math.min(open.right, end) }, shifts: shifts && !wide && !high, rolls }
       views.set(e, is)
     }
     return is

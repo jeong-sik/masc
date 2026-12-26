@@ -72,7 +72,7 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
     }
     if (well) note(check, [0, 1], '', undefined)
   }
-  each('clipped', lines, l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
+  each('clipped', lines.filter(l => !l.drawn), l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
   const seen = lines.filter(l => l.shown && !l.drawn && isInked(l))
   each('covered', seen, l => l.covered, HUNDREDTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.round(by * 100)}% of it`)
   each('outside', seen, l => (l.out?.by ?? 0) / l.size, HUNDREDTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
@@ -120,9 +120,9 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   }
 
   // A headline may be set to the side of the screen, or past it, on purpose.
-  const aside = words.filter(l => l.shown && l.size < LARGE && l.chars > 3).map(l => ({ l, gap: Math.min(l.ink.x, facts.width - l.ink.x - l.ink.w) })).filter(({ gap }) => gap >= 0)
+  const aside = words.filter(l => l.shown && !l.rolls && l.size < LARGE && l.chars > 3).map(l => ({ l, gap: Math.min(l.ink.x, facts.width - l.ink.x - l.ink.w) })).filter(({ gap }) => gap >= 0)
   if (aside.length) { const { l, gap } = most(aside, one => -one.gap); note('edge', inParts(gap, HUNDREDTHS), `"${l.text}" is ${gap < 1 ? 'at' : `${Math.round(gap)}px from`} the edge of the screen at ${at(l)}`, at(l)) }
-  const touching = Map.groupBy(words.filter(l => l.within === 1).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] }), t => t.box)
+  const touching = Map.groupBy(words.filter(l => l.within === 1 && !l.rolls).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] }), t => t.box)
   for (const [box, [first, ...more]] of touching) note('touch', [more.length + 1, words.length], `"${first!.l.text}" touches the side of ${box.at}${more.length ? `, and ${more.length} more there` : ''}`, at(first!.l))
   if (words.length) note('touch', [0, 1], '', undefined)
 

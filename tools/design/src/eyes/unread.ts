@@ -5,9 +5,9 @@ import type { Inside } from './inside.ts'
 import { isInked } from './reading.ts'
 
 const SAYS = [
-  ['over', 'whether anything lies over words that run downwards, along a path, or unlike a canvas sets them'],
+  ['over', 'whether anything lies over words that run downwards or along a path, that never stop moving, or that a canvas sets in another way'],
   ['filled', 'the contrast of words that are filled with a gradient or a picture'],
-  ['scrolled', 'words that come into view when something is scrolled'],
+  ['scrolled', 'words that come into view when something is scrolled or moved'],
   ['written', 'words that a style writes'],
   ['framed', 'what a frame shows'],
   ['rest', 'the words after the first 6000 lines'],

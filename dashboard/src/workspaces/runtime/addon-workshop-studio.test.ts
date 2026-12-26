@@ -148,6 +148,27 @@ it('carries the selected audience, an alternative plan request and the reference
   expect(screen.getByRole('button', { name: '수정 요청' })).toBeDefined()
 })
 
+it('lets the operator revise a matched published receipt after the work leaves the recent list', async () => {
+  const ref = { schema: briefSchema, revision, mode: 'delegate' }
+  const saved = { ...run.fields, stage: 'filed', status: 'ok', reused: true, publication: 'published', workshop: {
+    ...progress, brief: ref, public_url: 'https://example.invalid/page',
+    delivery: { ...delivery, upload: 'uploaded', publication: 'published' },
+  } }
+  post.mockImplementationOnce(async (_url, req) => Response.json({ ...JSON.parse(String(req.body)),
+    incarnation: 'studio', state: 'confirmed', result: saved }))
+  render(mount([options]))
+  fireEvent.input(screen.getByLabelText('그림 질문'), { target: { value: run.fields.topic } })
+  click(/의뢰 내용 확인/)
+  click(/동의하고 의뢰/)
+  await screen.findByRole('button', { name: '수정 요청' })
+  expect(screen.getByRole('link', { name: /공개 페이지 열기/ }).getAttribute('href')).toBe(saved.workshop.public_url)
+  click(/^수정 요청$/)
+  expect(post).toHaveBeenCalledTimes(1)
+  const request = JSON.parse(String(post.mock.calls[0]![1].body))
+  const unmatched = { ...saved, topic: undefined }
+  expect(readReceipt({ ...request, incarnation: 'studio', state: 'confirmed', result: unmatched }, request).state).toBe('unverified')
+})
+
 it('does not silently rebind a reviewed brief to another catalogue or worker', () => {
   const view = render(mount([options]))
   fireEvent.input(screen.getByLabelText('그림 질문'), { target: { value: run.fields.topic } })

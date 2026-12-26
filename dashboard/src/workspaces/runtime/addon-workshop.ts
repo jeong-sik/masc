@@ -320,6 +320,8 @@ function WorkshopSession(props: Props) {
     (current.progress.deliveryUnreadable || current.progress.deliveryConflict)
   const progress = conflict && !localOnly ? null : current?.progress ?? (receipt?.state === 'confirmed' ? receipt.archived : null)
   const ended = progress?.kind === 'closed'
+  const recovered = receipt?.state === 'confirmed' && receipt.reused && receipt.ended
+    && receipt.archived?.kind === 'closed' && !!receipt.archived.brief && !!receipt.archived.controls
   const editing = !attempt && !reviewing
   const browsing = page === 'library'
   const sources = props.coverage?.filter(item => item.incarnation === library?.origin)
@@ -502,7 +504,7 @@ function WorkshopSession(props: Props) {
           <div role="status" aria-atomic="true">
             ${message && html`<p>${message}</p>`}
           </div>
-          ${progress && html`<${ProgressCard} progress=${progress} target=${workshop} run=${current && !conflict ? runId : null} />`}
+          ${progress && html`<${ProgressCard} progress=${progress} target=${workshop} run=${(current || recovered) && !conflict ? runId : null} />`}
           <details><summary>요청 번호 확인</summary><code>${attempt.request.request_id}</code>
             ${runId && html`<div>작업 <code>${runId}</code></div>`}
           </details>

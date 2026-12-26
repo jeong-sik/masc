@@ -374,6 +374,7 @@ export function readReceipt(raw: unknown, request: QuestionRequest): QuestionRec
       : isRecord(result.workshop) && 'delivery' in result.workshop
     const reported = archived ? archived.scope : reportedScope(result)
     if (unreadable || (archived && !sameBrief(archived.brief, request.action.brief)) ||
+        (archived?.brief && typeof result.topic !== 'string') ||
         (reported && reported !== request.action.confirm) ||
         ('topic' in result && (typeof result.topic !== 'string' || !sameTopic(result.topic, request.action.topic)))) return unverified
   }

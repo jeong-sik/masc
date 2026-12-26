@@ -1252,17 +1252,36 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
    still waiting on a read from an earlier epoch, whose reply is dropped. A
    read of this epoch still out stays. *)
 let reserve_first_reads ~now (m : Model.t) flat_cmds =
+  let module Memory = Knowledge_memory_store in
   let reserve (m : Model.t) cmd =
     (match cmd with
      | Cmd.Http_get { epoch; req } when Epoch.equal epoch m.epoch -> (
          let read = Cmd.read_of_get ~epoch ~now req in
          let wait slot set = set (Observed.reserve read slot) in
+         (* A notice for a Keeper can arrive after the user switched to a
+            different Keeper or window. Reserve the slot the reply will fill
+            so the notice survives even when no value has arrived yet. *)
+         let memory get put =
+           wait (get m.knowledge) (fun slot -> { m with knowledge = put slot m.knowledge })
+         in
          match req with
          | Cmd.Get_dashboard_shell ->
              wait m.fleet.shell (fun shell -> { m with fleet = { m.fleet with shell } })
          | Cmd.Get_keepers_roster ->
              wait m.fleet.keepers (fun keepers ->
                  { m with fleet = { m.fleet with keepers } })
+         | Cmd.Get_memory_diff { keeper; window } ->
+             memory (Memory.memory_diff_for ~keeper ~window)
+               (Memory.set_memory_diff ~keeper ~window)
+         | Cmd.Get_keeper_memory_activity { keeper; _ } ->
+             memory (Memory.keeper_memory_activity_for ~keeper)
+               (Memory.set_keeper_memory_activity ~keeper)
+         | Cmd.Get_keeper_memory_facts { keeper } ->
+             memory (Memory.keeper_memory_facts_for ~keeper)
+               (Memory.set_keeper_memory_facts ~keeper)
+         | Cmd.Get_keeper_memory_os_internals { keeper } ->
+             memory (Memory.memory_os_internals_for ~keeper)
+               (Memory.set_memory_os_internals ~keeper)
          | Cmd.Get_config_schema target
            when Config_store.equal_config_target target m.config.target ->
              wait m.config.schema (fun schema ->

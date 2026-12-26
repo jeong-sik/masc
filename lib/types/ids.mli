@@ -1,25 +1,13 @@
 (** MASC MCP Types — newtype IDs that prevent accidental string mixups.
 
     Each module wraps [string] in an abstract type so the type system
-    rejects passing an [Agent_id.t] where a [Task_id.t] is expected
+    rejects passing an [Agent_id.t] where a [Keeper_id.t] is expected
     (and vice versa). All modules expose [of_string]/[to_string] and
     [Yojson] round-trips so JSON boundaries can lift/lower without
     leaking the underlying representation. *)
 
 (** Agent identifier — random UUIDv4. *)
 module Agent_id : sig
-  type t
-  val of_string : string -> t
-  val to_string : t -> string
-  val equal : t -> t -> bool
-  val pp : Format.formatter -> t -> unit
-  val generate : unit -> t
-  val to_yojson : t -> Yojson.Safe.t
-  val of_yojson : Yojson.Safe.t -> (t, string) result
-end
-
-(** Task identifier — timestamp-prefixed sequence. *)
-module Task_id : sig
   type t
   val of_string : string -> t
   val to_string : t -> string
@@ -55,18 +43,6 @@ end
     returns [None] on malformed input rather than repairing it. Distinct
     from {!Turn_id}. *)
 module Turn_ref = Shared_types.Turn_ref
-
-(** Conversation thread identifier — timestamp-prefixed sequence. *)
-module Thread_id : sig
-  type t
-  val of_string : string -> t
-  val to_string : t -> string
-  val equal : t -> t -> bool
-  val pp : Format.formatter -> t -> unit
-  val generate : unit -> t
-  val to_yojson : t -> Yojson.Safe.t
-  val of_yojson : Yojson.Safe.t -> (t, string) result
-end
 
 (** Turn identifier — individual turn within a thread. *)
 module Turn_id : sig

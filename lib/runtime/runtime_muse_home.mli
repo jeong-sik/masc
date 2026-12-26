@@ -93,6 +93,35 @@ val share_unpacked : home:string -> config_dir:string -> (unit, string) result
     operation fails. [home] then has neither link, so the host unpacks its own
     copy of both; a link that could not be removed is named in the error. *)
 
+type session_cleanup =
+  | Resume_folder_missing
+  | Listing_failed of string * string
+  | Cleaned of { removed : int; kept : int; failures : (string * string) list }
+
+val remove_unnamed_sessions
+  :  home:string
+  -> named:string list
+  -> resumed_session:string option
+  -> session_cleanup
+(** Remove every session saved in [home] whose id is not in [named], with what
+    muse makes from its sessions and makes again: the session index, the logs
+    that name it and the view folders. [home] is a Keeper's kept home with no
+    host in it.
+
+    muse saves each session it opens and removes none: a host of 1.5.5 offers
+    no ACP request for that, and its own [session_retention_days] setting
+    removed nothing at an ACP start.
+
+    A saved session is a folder at [sessions/YYYY/MM/DD/<session id>] in muse's
+    data folder, [.local/share/muse], its id a UUID. Nothing else is taken for
+    one, no link is followed, and nothing at all is removed when [named] holds
+    every saved session.
+
+    When this turn resumes a session, keep it. If its folder is missing
+    or listing fails, leave all sessions, indexes and views untouched.
+    A fresh start has [resumed_session = None]. Counts cover session
+    folders alone. Failures include index and view paths too. *)
+
 val variables_left_out : string list
 (** [XDG_CONFIG_HOME], [XDG_DATA_HOME], [XDG_STATE_HOME], [CODEX_HOME],
     [CLAUDE_CONFIG_DIR] and [TBH_USER_SKILLS_HOME]: the variables muse 1.4.25

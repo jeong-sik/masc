@@ -10,6 +10,8 @@ let auth_file = "auth.json"
 let auth_lock_file = ".auth.json.lock"
 let host_settings_folder = Filename.concat ".config" muse_folder
 let settings_relative_path = Filename.concat host_settings_folder "settings.json"
+let data_relative_path = Filename.concat (Filename.concat ".local" "share") muse_folder
+let sessions_relative_path = Filename.concat data_relative_path "sessions"
 
 (* The version of muse's settings file format, at the top and in the
    permissions table, as the operator's own file carries it (muse 1.4.25). *)
@@ -263,9 +265,8 @@ let prepare ~home sign_in =
    the same busy machine the session opened after 14.0 s with an empty HOME and after
    4.3 to 5.4 s with these two folders shared. *)
 let unpacked_folders =
-  let data = Filename.concat (Filename.concat ".local" "share") muse_folder in
-  [ List.fold_left Filename.concat data [ "plugins"; "cache"; "builtin" ], "plugins"
-  ; List.fold_left Filename.concat data [ "skills"; "bundled" ], "skills"
+  [ List.fold_left Filename.concat data_relative_path [ "plugins"; "cache"; "builtin" ], "plugins"
+  ; List.fold_left Filename.concat data_relative_path [ "skills"; "bundled" ], "skills"
   ]
 ;;
 
@@ -323,6 +324,106 @@ let share_unpacked ~home ~config_dir =
   | exception Unix.Unix_error (error, fn, arg) ->
     failed (Printf.sprintf "%s: %s %s" (Unix.error_message error) fn arg)
   | exception Sys_error detail -> failed detail
+;;
+
+(* Whether [relative] is a folder below [home] that no link leads to. A link on
+   the way could lead to the operator's own sessions. *)
+let is_folder_below ~home relative =
+  let rec reaches folder = function
+    | [] -> true
+    | name :: rest ->
+      let folder = Filename.concat folder name in
+      is_folder folder && reaches folder rest
+  in
+  is_folder home && reaches home (String.split_on_char '/' relative)
+;;
+
+let folders_in folder =
+  Sys.readdir folder
+  |> Array.to_list
+  |> List.map (Filename.concat folder)
+  |> List.filter is_folder
+;;
+
+(* muse saves a session at [sessions/YYYY/MM/DD/<session id>], under the
+   day it was opened. Other folders are not candidates for removal. *)
+let saved_sessions sessions =
+  let folders ~where folder =
+    List.filter (fun path -> where (Filename.basename path)) (folders_in folder)
+  in
+  let number ~digits name =
+    String.length name = digits
+    && String.for_all (function '0' .. '9' -> true | _ -> false) name
+  in
+  let uuid name =
+    match Uuidm.of_string name with
+    | Some id -> String.equal name (Uuidm.to_string id)
+    | None -> false
+  in
+  folders ~where:(number ~digits:4) sessions
+  |> List.concat_map (folders ~where:(number ~digits:2))
+  |> List.concat_map (folders ~where:(number ~digits:2))
+  |> List.concat_map (folders ~where:uuid)
+;;
+
+(* What muse makes from its saved sessions: the index beside [sessions], the
+   logs that name that index, and the view folders in [sessions]. Without them
+   and without the other sessions, muse 1.5.5 resumed a saved session and
+   answered in it (echo provider, 2026-12-25). *)
+let made_from_sessions sessions =
+  List.map
+    (Filename.concat (Filename.dirname sessions))
+    [ "session-index.db"
+    ; "session-index.db-journal"
+    ; "session-index.db-wal"
+    ; "session-index.db-shm"
+    ; "rewind-progress-v2"
+    ]
+  @ List.filter
+      (fun path -> String.starts_with ~prefix:".msp-view-" (Filename.basename path))
+      (folders_in sessions)
+;;
+
+type session_cleanup =
+  | Resume_folder_missing
+  | Listing_failed of string * string
+  | Cleaned of { removed : int; kept : int; failures : (string * string) list }
+
+let remove_unnamed_sessions ~home ~named ~resumed_session =
+  let sessions = Filename.concat home sessions_relative_path in
+  let plan () =
+    let saved =
+      if is_folder_below ~home sessions_relative_path then saved_sessions sessions else []
+    in
+    let matches id path = String.equal id (Filename.basename path) in
+    match resumed_session with
+    | Some id when not (List.exists (matches id) saved) -> None
+    | Some _ | None ->
+      let keep path =
+        Option.exists (fun id -> matches id path) resumed_session
+        || List.mem (Filename.basename path) named
+      in
+      let unnamed = List.filter (fun path -> not (keep path)) saved in
+      let derived = match unnamed with [] -> [] | _ :: _ -> made_from_sessions sessions in
+      Some (List.length saved, derived, unnamed)
+  in
+  let left path =
+    match Fs_compat.remove_tree path with
+    | () -> None
+    | exception Unix.Unix_error (error, _, _) -> Some (path, Unix.error_message error)
+    | exception Sys_error detail -> Some (path, detail)
+  in
+  match plan () with
+  | None -> Resume_folder_missing
+  | Some (total, derived, unnamed) ->
+    (* Remove the sessions last so an interrupted cleanup can be retried.
+       Index and view files are not sessions. *)
+    let derived_failures = List.filter_map left derived in
+    let failures = List.filter_map left unnamed in
+    let removed = List.length unnamed - List.length failures in
+    Cleaned { removed; kept = total - removed; failures = derived_failures @ failures }
+  | exception Unix.Unix_error (error, _, path) -> Listing_failed (path, Unix.error_message error)
+  | exception Sys_error detail -> Listing_failed (sessions, detail)
 ;;
 
 let host_environment ~home env =

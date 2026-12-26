@@ -1,7 +1,7 @@
 /**
  * Where a key is pasted: for a service, for another key of an account, and beside the address of a server of one's own.
  * The field is the only place that holds a key, and it is emptied as the key is sent. One that was not taken comes back
- * to it where the form is told so.
+ * to it.
  */
 
 import { useEffect, useId, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
@@ -38,6 +38,13 @@ function takeKey(input: HTMLInputElement | null): string {
   return key
 }
 
+/** Another one that is pasted takes its place. To select it would take the cursor along, which can be somewhere else. */
+function giveKeyBack(input: HTMLInputElement | null, key: string): void {
+  if (!input) return
+  input.value = key
+  if (document.activeElement === input) input.select()
+}
+
 /** Puts the cursor where the person can put it right, unless they are at something else by now. */
 function comeBack(form: HTMLElement | null, field: HTMLElement | null): void {
   if (form && (isFocusLost(form) || form.contains(document.activeElement))) field?.focus()
@@ -54,7 +61,7 @@ export interface KeyFormProps {
   /** The words of the button while the key is out. */
   readonly waits: string
   /** With `false` the key comes back to the field, to be sent once more. */
-  readonly onKey: (key: string) => Promise<boolean> | void
+  readonly onKey: (key: string) => Promise<boolean>
 }
 
 export function KeyForm({ label, outcome, isWaiting, page, press, waits, onKey }: KeyFormProps) {
@@ -69,10 +76,7 @@ export function KeyForm({ label, outcome, isWaiting, page, press, waits, onKey }
   // The key went with the request, so whatever came of it, the next one goes into the same field.
   useEffect(() => { if (outcome !== null) comeBack(form.current, input.current) }, [outcome])
   const send = async (key: string) => {
-    if (await onKey(key) !== false || !input.current) return
-    input.current.value = key
-    // Another one that is pasted takes its place.
-    input.current.select()
+    if (!await onKey(key)) giveKeyBack(input.current, key)
   }
   return html`
     <form
@@ -120,7 +124,8 @@ const isOfTheAddress = (outcome: RowOutcome): boolean => outcome.kind === 'undon
 export function AddressForm({ outcome, isWaiting, onServer }: {
   readonly outcome: RowOutcome | null
   readonly isWaiting: boolean
-  readonly onServer: (server: { readonly address: string; readonly key: string | null }, label: string) => void
+  /** With `false` the key comes back to its field, to be sent once more. */
+  readonly onServer: (server: { readonly address: string; readonly key: string | null }, label: string) => Promise<boolean>
 }) {
   const { canChange } = useModels()
   const [address, setAddress] = useState('')
@@ -136,6 +141,10 @@ export function AddressForm({ outcome, isWaiting, onServer }: {
   useEffect(() => {
     if (outcome !== null) comeBack(form.current, isOfTheAddress(outcome) ? addressField.current : keyField.current)
   }, [outcome])
+  const send = async (label: string) => {
+    const key = takeKey(keyField.current)
+    if (!await onServer({ address: address.trim(), key: key === '' ? null : key }, label)) giveKeyBack(keyField.current, key)
+  }
   return html`
     <form
       ref=${form} className="mdl-address-form" autoComplete="off"
@@ -147,8 +156,7 @@ export function AddressForm({ outcome, isWaiting, onServer }: {
           return addressField.current?.focus()
         }
         setTrouble(null)
-        const key = takeKey(keyField.current)
-        onServer({ address: address.trim(), key: key === '' ? null : key }, name.trim() || read.host)
+        void send(name.trim() || read.host)
       }}
     >
       <label className="mdl-label" htmlFor=${`${id}-address`}>${say('주소', 'Address')}</label>

@@ -122,7 +122,8 @@ it('asks whose a new account is when the answer was lost, and says nothing of it
       settings.now = AFTER
       return answer
     }])
-    await flow.connect(ROW, BY_KEY)
+    // What may be connected already is not to be sent once more.
+    expect(await flow.connect(ROW, BY_KEY)).toBe(isAsked)
 
     expect(row()).toMatchObject({ account: null, outcome: isAsked ? { kind: 'perhaps', account: 'glm-2' } : { kind: 'undone', act: 'connect', why: answer } })
     expect(server.check).not.toHaveBeenCalled()

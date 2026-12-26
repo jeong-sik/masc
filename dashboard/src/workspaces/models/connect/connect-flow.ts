@@ -46,7 +46,8 @@ export interface FlowEvents {
 
 export interface ConnectFlow {
   readonly rows: ReadonlySignal<ReadonlyMap<string, RowState>>
-  connect(row: string, what: ToConnect): Promise<void>
+  /** `false` when nothing was connected. What it was to be connected by is not sent again by itself. */
+  connect(row: string, what: ToConnect): Promise<boolean>
   /** A new login, and once it is done, the account it connects. One that was done before and connected none is used first. */
   signIn(row: string, service: string, what: Omit<ToConnect, 'connecting'>): Promise<void>
   /** The login the row was to go on from is removed, connected elsewhere, or not wanted: the next one is new. */
@@ -135,7 +136,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     say(end.kind === 'not_asked' ? { kind: 'unasked', message: end.message } : CUT)
   }
 
-  async function connect(row: string, { connecting, plan, first }: ToConnect): Promise<void> {
+  async function connect(row: string, { connecting, plan, first }: ToConnect): Promise<boolean> {
     const attempt = begin(row, { phase: { kind: 'busy', act: 'connect' }, account: null, finishedLogin: null })
     let sentOn: ModelSettings | null = null
     let put: Put = null
@@ -151,14 +152,17 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     if (done.kind !== 'done') {
       attempt.put({ finishedLogin: loginLeft(connecting, done.kind === 'refused' ? done.refusals : []) })
       if (!isClosed) onFailed()
-      return fail(row, attempt, 'connect', done)
+      fail(row, attempt, 'connect', done)
+      return false
     }
     if ('perhaps' in done.value) {
       attempt.put({ finishedLogin: loginLeft(connecting) })
-      return tell(row, attempt, { kind: 'perhaps', account: done.value.perhaps, put, first })
+      tell(row, attempt, { kind: 'perhaps', account: done.value.perhaps, put, first })
+      return true
     }
     if (!isClosed) onChanged(row)
     await ask(attempt, { name: done.value.account, connected: done.value, put, first, check: ASKING })
+    return true
   }
 
   /** Runs a login of the row to its end, and says so unless it signed in. */
@@ -215,7 +219,10 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     },
     async signIn(row, service, what) {
       const { finishedLogin } = stateOf(row)
-      if (finishedLogin !== null) return connect(row, { ...what, connecting: { service, with: { login: finishedLogin } } })
+      if (finishedLogin !== null) {
+        await connect(row, { ...what, connecting: { service, with: { login: finishedLogin } } })
+        return
+      }
       const attempt = begin(row, { phase: { kind: 'signing_in', login: STARTING }, account: null })
       const end = await runLogin(row, { service }, attempt)
       if (end.kind === 'done') await connect(row, { ...what, connecting: { service, with: { login: end.id } } })

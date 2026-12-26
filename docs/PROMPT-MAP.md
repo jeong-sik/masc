@@ -88,7 +88,7 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `judge.md ### board` | `keeper/keeper_board_attention_exact_flow.ml` | system |
 | `judge.md ### tool_call` | `patchbay_judgment.ml` — 패치의 심판이 도구 호출 하나를 판정 | system / user. 기준은 패치의 `[[judges]]` 가 적음. `effect` 와 같은 `input_speaker`, `destination` 슬롯을 공유. `destination` 은 호출이 가는 곳을 심판에게 알려 줄 때만 끼워짐 |
 | `goal_verification.md` | `goal_verification_agent.ml` — metric 이 target 에 닿았나 | system. `lookup` 이 `proof` 안에 끼워짐 |
-| `fusion.judge.md` | `fusion/fusion_judge.ml` — 패널 답을 읽는 심판과, 앞 심판의 종합도 읽는 메타 심판 | system. 둘이 같은 `output` 슬롯을 공유 |
+| `fusion.judge.md` | `fusion/fusion_judge.ml` — Patchbay에서 질문과 패널 답, 연결된 심판의 판단을 전달 | user. 두 서식이 `output`을 공유한다. system 지시문은 패치의 `[[utilities]]`에 자리별로 적는다. |
 | `candle_appraiser_grade.md`, `candle_appraiser_relation.md`, `candle_appraiser_weights.md` | Candle 보상의 기여 평가 | system / user |
 | `subset_rewrite.md` | Shell IR 재작성 | system |
 | `agent_core.md` | agent core 기본 프롬프트 슬롯 | system |

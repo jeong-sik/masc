@@ -76,11 +76,12 @@ const GROUPS: readonly PromptGroupSpec[] = [
     ],
   },
   {
-    title: { ko: 'Patchbay 패널 심의', en: 'Patchbay panel deliberation' },
+    title: { ko: 'Patchbay 패널 공통 서식', en: 'Shared Patchbay panel templates' },
+    usedFrom: '심판을 부를 때 모든 패치가 함께 쓰는 서식입니다. 자리별 지시문은 Patchbay의 「패널과 심판」에서 바꿉니다.',
     prompts: [
-      ['fusion.judge', '답을 모으는 심판', '여러 모델의 답을 하나로 모읍니다.'],
-      ['fusion.judge.meta', '심판들의 답을 모으는 심판', '심판이 여럿일 때 심판들의 답을 다시 하나로 모읍니다.'],
-      ['fusion.judge.output', '심판의 기준과 출력 형식', '무엇을 근거로 고를지, 어떤 형식으로 답할지 정합니다.'],
+      ['fusion.judge', '질문과 패널 답', '심판에게 질문과 패널 답을 어떻게 보여 줄지 정합니다.'],
+      ['fusion.judge.meta', '앞선 심판들의 판단', '앞선 심판의 판단을 다음 심판에게 전달할 때 씁니다.'],
+      ['fusion.judge.output', '판단 기준과 응답 형식', '심판이 근거를 살피는 기준과 JSON으로 답하는 방법을 정합니다.'],
     ],
   },
   {

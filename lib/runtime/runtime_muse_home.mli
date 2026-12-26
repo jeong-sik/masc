@@ -93,7 +93,16 @@ val share_unpacked : home:string -> config_dir:string -> (unit, string) result
     operation fails. [home] then has neither link, so the host unpacks its own
     copy of both; a link that could not be removed is named in the error. *)
 
-val remove_unnamed_sessions : home:string -> named:string list -> (string * string) list
+type session_cleanup =
+  | Resume_folder_missing
+  | Listing_failed of string * string
+  | Cleaned of { removed : int; kept : int; failures : (string * string) list }
+
+val remove_unnamed_sessions
+  :  home:string
+  -> named:string list
+  -> resumed_session:string option
+  -> session_cleanup
 (** Remove every session saved in [home] whose id is not in [named], with what
     muse makes from its sessions and makes again: the session index, the logs
     that name it and the view folders. [home] is a Keeper's kept home with no
@@ -108,9 +117,10 @@ val remove_unnamed_sessions : home:string -> named:string list -> (string * stri
     one, no link is followed, and nothing at all is removed when [named] holds
     every saved session.
 
-    Returns each path that could not be removed or read, and why. A removal
-    that fails does not stop the others; when the sessions cannot be listed,
-    none is removed. *)
+    When this turn resumes a session, keep it. If its folder is missing
+    or listing fails, leave all sessions, indexes and views untouched.
+    A fresh start has [resumed_session = None]. Counts cover session
+    folders alone. Failures include index and view paths too. *)
 
 val variables_left_out : string list
 (** [XDG_CONFIG_HOME], [XDG_DATA_HOME], [XDG_STATE_HOME], [CODEX_HOME],

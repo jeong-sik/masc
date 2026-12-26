@@ -669,6 +669,7 @@ let run_without_lifecycle
     ; git_author_environment
     ; kept_home
     ; keeps_session
+    ; resumed_session
     }
   in
   let blocks_of_prompt text =

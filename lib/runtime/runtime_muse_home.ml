@@ -345,10 +345,8 @@ let folders_in folder =
   |> List.filter is_folder
 ;;
 
-(* muse names a session by a UUID and saves it at
-   [sessions/YYYY/MM/DD/<session id>], under the day it was opened. Any other
-   folder stays, so a muse that names them another way loses none that it has
-   to resume. *)
+(* muse saves a session at [sessions/YYYY/MM/DD/<session id>], under the
+   day it was opened. Other folders are not candidates for removal. *)
 let saved_sessions sessions =
   let folders ~where folder =
     List.filter (fun path -> where (Filename.basename path)) (folders_in folder)
@@ -386,33 +384,46 @@ let made_from_sessions sessions =
       (folders_in sessions)
 ;;
 
-(* The sessions go last: after a removal that was cut short, the next start
-   still finds one of them and removes the rest. *)
-let paths_of_unnamed_sessions ~home ~named =
-  if not (is_folder_below ~home sessions_relative_path)
-  then []
-  else (
-    let sessions = Filename.concat home sessions_relative_path in
-    match
-      List.filter
-        (fun path -> not (List.mem (Filename.basename path) named))
-        (saved_sessions sessions)
-    with
-    | [] -> []
-    | _ :: _ as unnamed -> made_from_sessions sessions @ unnamed)
-;;
+type session_cleanup =
+  | Resume_folder_missing
+  | Listing_failed of string * string
+  | Cleaned of { removed : int; kept : int; failures : (string * string) list }
 
-let remove_unnamed_sessions ~home ~named =
+let remove_unnamed_sessions ~home ~named ~resumed_session =
+  let sessions = Filename.concat home sessions_relative_path in
+  let plan () =
+    let saved =
+      if is_folder_below ~home sessions_relative_path then saved_sessions sessions else []
+    in
+    let matches id path = String.equal id (Filename.basename path) in
+    match resumed_session with
+    | Some id when not (List.exists (matches id) saved) -> None
+    | Some _ | None ->
+      let keep path =
+        Option.exists (fun id -> matches id path) resumed_session
+        || List.mem (Filename.basename path) named
+      in
+      let unnamed = List.filter (fun path -> not (keep path)) saved in
+      let derived = match unnamed with [] -> [] | _ :: _ -> made_from_sessions sessions in
+      Some (List.length saved, derived, unnamed)
+  in
   let left path =
     match Fs_compat.remove_tree path with
     | () -> None
     | exception Unix.Unix_error (error, _, _) -> Some (path, Unix.error_message error)
     | exception Sys_error detail -> Some (path, detail)
   in
-  match paths_of_unnamed_sessions ~home ~named with
-  | paths -> List.filter_map left paths
-  | exception Unix.Unix_error (error, _, path) -> [ path, Unix.error_message error ]
-  | exception Sys_error detail -> [ Filename.concat home sessions_relative_path, detail ]
+  match plan () with
+  | None -> Resume_folder_missing
+  | Some (total, derived, unnamed) ->
+    (* Remove the sessions last so an interrupted cleanup can be retried.
+       Index and view files are not sessions. *)
+    let derived_failures = List.filter_map left derived in
+    let failures = List.filter_map left unnamed in
+    let removed = List.length unnamed - List.length failures in
+    Cleaned { removed; kept = total - removed; failures = derived_failures @ failures }
+  | exception Unix.Unix_error (error, _, path) -> Listing_failed (path, Unix.error_message error)
+  | exception Sys_error detail -> Listing_failed (sessions, detail)
 ;;
 
 let host_environment ~home env =

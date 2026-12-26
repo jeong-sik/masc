@@ -422,6 +422,7 @@ type launch =
   ; git_author_environment : (string * string) list
   ; kept_home : string option
   ; keeps_session : bool
+  ; resumed_session : string option
   }
 
 let skips_permissions : Runtime_native_tools.posture -> bool = function
@@ -601,7 +602,7 @@ let spawn_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock ~
    stored binding names. The claim of the turn that starts this host is stored by
    now: it names the session the turn may resume, and it keeps every other turn
    of the Keeper from starting a host in the home. *)
-let remove_unnamed_muse_sessions ~base_path ~keeper_name ~home =
+let remove_unnamed_muse_sessions ~base_path ~keeper_name ~home ~resumed_session =
   if Hashtbl.mem occupied_homes home
   then
     Log.Keeper.info
@@ -624,13 +625,21 @@ let remove_unnamed_muse_sessions ~base_path ~keeper_name ~home =
     | Ok named ->
       (match
          Eio_guard.run_in_systhread ~label:"muse-unnamed-sessions" (fun () ->
-           Runtime_muse_home.remove_unnamed_sessions ~home ~named)
+           Runtime_muse_home.remove_unnamed_sessions ~home ~named ~resumed_session)
        with
-       | [] -> ()
-       | (path, reason) :: rest ->
+       | Runtime_muse_home.Resume_folder_missing ->
+         Log.Keeper.warn ~keeper_name
+           "keeping all Muse sessions in %s: the session to resume has no matching folder" home
+       | Listing_failed (path, reason) ->
+         Log.Keeper.warn ~keeper_name "keeping all Muse sessions: cannot list %s: %s" path reason
+       | Cleaned { removed; kept; failures = [] } ->
+         Log.Keeper.info ~keeper_name "Muse session folders: removed %d, kept %d" removed kept
+       | Cleaned { removed; kept; failures = (path, reason) :: rest } ->
          Log.Keeper.warn
            ~keeper_name
-           "%d paths of Muse sessions no binding names could not be removed, the first %s: %s"
+           "Muse session folders: removed %d, kept %d. Failed to remove %d paths, first %s: %s"
+           removed
+           kept
            (1 + List.length rest)
            path
            reason))
@@ -665,7 +674,8 @@ let acquire_persistent_entry ~on_initialize_error ~root_sw ~env ~proc_mgr ~clock
            ~close:release_pool_entry;
          match launch.config.driver with
          | Runtime_acp_driver.Muse_code ->
-           remove_unnamed_muse_sessions ~base_path:launch.base_path ~keeper_name:launch.keeper_name ~home
+           remove_unnamed_muse_sessions ~base_path:launch.base_path
+             ~keeper_name:launch.keeper_name ~home ~resumed_session:launch.resumed_session
          | Runtime_acp_driver.Antigravity | Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Grok_build -> ())
       launch.kept_home;
     let+ fresh =

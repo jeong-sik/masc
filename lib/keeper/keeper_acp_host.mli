@@ -81,6 +81,7 @@ type launch =
   ; git_author_environment : (string * string) list
   ; kept_home : string option
   ; keeps_session : bool
+  ; resumed_session : string option  (** The session this turn will try to resume. *)
   }
 (** What a Keeper's host is started as. A running host serves another turn
     only when that turn's launch has the same {!Keeper_acp_pool.key}. *)
@@ -101,8 +102,9 @@ val acquire_persistent_entry
     starts in [kept_home], the Keeper's pooled host of the same driver is closed,
     and a [kept_home] of Muse Code loses the saved sessions that no binding
     stored under [base_path] names ({!Runtime_muse_home.remove_unnamed_sessions}).
-    All of them stay when a binding cannot be read, or when a host closed earlier
-    is still in the home. Call it with the turn's session claim stored: the claim
+    All stay when the folder of [resumed_session] is missing, a binding cannot
+    be read, or a host closed earlier is still in the home.
+    Call it with the turn's session claim stored: the claim
     names the session the new host may resume. *)
 
 (** The host one turn runs on. *)

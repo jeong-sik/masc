@@ -276,7 +276,10 @@ let task_link_json (entry : pending_approval) =
     in
     let linked_goals =
       match Workspace_goal_index.read_task_goal_map_r config with
-      | Error detail -> [ "linked_goal_ids", `Null; "goal_links_unread", `String detail ]
+      | Error detail ->
+        Log.Keeper.warn ~keeper_name:entry.keeper_name
+          "could not read Goal links for approval evidence. See task_link.goal_links_unread";
+        [ "linked_goal_ids", `Null; "goal_links_unread", `String detail ]
       | Ok goals_by_task ->
         let goal_ids =
           Option.to_list entry.task_id @ active_task_ids

@@ -131,7 +131,11 @@ let claimed_task_goal_fields config task_id =
       , Json_encode.string_opt
           (List.nth_opt (Workspace_goal_index.goals_for_task goals_by_task ~task_id) 0) )
     ]
-  | Error detail -> [ "goal_id", `Null; "goal_links_unread", `String detail ]
+  | Error detail ->
+    Log.Keeper.warn
+      "could not read Goal links for claimed Task %s. See claimed_task.goal_links_unread"
+      task_id;
+    [ "goal_id", `Null; "goal_links_unread", `String detail ]
 ;;
 
 let sync_keeper_meta_current_task

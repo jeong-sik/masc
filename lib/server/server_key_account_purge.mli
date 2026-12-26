@@ -55,9 +55,9 @@ val remove
     server that serves the routes of the persons. The key is a secret, so a
     pending removal does not wait for its owner to ask again.
 
-    An account whose removal went through and whose files a restore brought
-    back is removed again, and the system maintenance records its end once
-    more (design 8.5-6).
+    An account whose removal went through and whose keys or home are there,
+    as a restore brings them back, is removed again, and the system
+    maintenance records its end once more (design 8.5-6).
 
     A removal that failed waits for its owner to ask again, and so does one
     whose start the zone gave up: the log holds no record of it to end. A
@@ -81,11 +81,9 @@ val resume : zone:Authz_zone.t -> base_path:string -> unit
     of another person is answered [Not_a_key_account] or [Not_found] and
     nothing is removed. The call is not tied to [id] by its type: the
     caller hands the witness of the call of that account. [Account_busy] is
-    not answered. [?home] overrides the workspace config lookup when the
-    caller already resolved {!Runtime_key_account_files.home_kind}. *)
+    not answered. *)
 val remove_in_call
-  :  ?home:Runtime_key_account_files.home_kind
-  -> Runtime_account_call.t
+  :  Runtime_account_call.t
   -> person:Server_setup_account_login.person
   -> base_path:string
   -> Authz_types.Provider_account_id.t

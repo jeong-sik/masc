@@ -611,9 +611,12 @@ let owned person id =
     |> Result.map_error (fun (status, message) -> Refused (status, message)) in
   Result.map (fun (_ : Authz_provider_account_state.account) -> ()) (own_account person state id)
 
-let key_account_home_kind (config : Runtime_schema.config) ~integration_id =
+let key_account_home_kind_at ~base_path ~integration_id =
   match
-    Runtime_schema.provider_of_id config (Authz_types.Integration_id.to_string integration_id)
+    Option.bind
+      (Result.to_option (Server_runtime_setup_actions.config ~base_path))
+      (fun config ->
+        Runtime_schema.provider_of_id config (Authz_types.Integration_id.to_string integration_id))
   with
   | Some
       { Runtime_schema.api_format =
@@ -634,11 +637,6 @@ let key_account_home_kind (config : Runtime_schema.config) ~integration_id =
       ; _
       }
   | None -> Runtime_key_account_files.Claude_home
-
-let key_account_home_kind_at ~base_path ~integration_id =
-  match Server_runtime_setup_actions.config ~base_path with
-  | Ok config -> key_account_home_kind config ~integration_id
-  | Error (_ : Server_runtime_setup_actions.error) -> Runtime_key_account_files.Claude_home
 
 let account_template (account : Authz_provider_account_state.account) =
   match account.kind with

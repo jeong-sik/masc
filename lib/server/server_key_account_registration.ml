@@ -94,7 +94,7 @@ let register ?(home = Files.Claude_home) ~(person : Login.person) ~base_path ~in
       | Ok () -> Ok id
       | Error detail ->
         logged id "its files were not all made, and its removal starts" detail;
-        (match Purge.remove_in_call ~home in_call ~person ~base_path id with
+        (match Purge.remove_in_call in_call ~person ~base_path id with
          | Ok () -> Error Files_not_made
          | Error removal -> Error (Account_stays { provider_account_id = id; removal })))
 ;;

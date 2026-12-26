@@ -173,7 +173,7 @@ let remove_keys ~runtime_root ~account_id =
   if there then changing_a_key (fun () -> keys_removed ~runtime_root ~account_id) else Ok ()
 ;;
 
-let remove_for ~home ~runtime_root ~account_id =
+let remove ~runtime_root ~account_id =
   match root_there ~runtime_root with
   | Error detail -> Error (Key_not_removed detail)
   | Ok false -> Ok ()
@@ -181,35 +181,25 @@ let remove_for ~home ~runtime_root ~account_id =
     (match changing_a_key (fun () -> keys_removed ~runtime_root ~account_id) with
      | Error detail -> Error (Key_not_removed detail)
      | Ok () ->
-       (match home with
-        | No_home -> Ok ()
-        | Claude_home ->
-          (match
-             let* account_home = home_of ~runtime_root ~account_id in
-             removed account_home
-           with
-           | Error detail -> Error (Home_not_removed detail)
-           | Ok () -> Ok ())))
+       (match
+          let* account_home = home_of ~runtime_root ~account_id in
+          removed account_home
+        with
+        | Error detail -> Error (Home_not_removed detail)
+        | Ok () -> Ok ()))
 ;;
 
-let remove ~runtime_root ~account_id = remove_for ~home:Claude_home ~runtime_root ~account_id
-
-let present_for ~home ~runtime_root ~account_id =
+let present ~runtime_root ~account_id =
   let* there = root_there ~runtime_root in
   if not there
   then Ok false
   else
     let* keys = Layout.key_dir ~runtime_root ~account_id in
-    match home with
-    | No_home -> Fs_compat.Systhread_host.run ~label:thread_label (fun () -> named keys)
-    | Claude_home ->
-      let* account_home = home_of ~runtime_root ~account_id in
-      Fs_compat.Systhread_host.run ~label:thread_label (fun () ->
-        let* keys_there = named keys in
-        if keys_there then Ok true else named account_home)
+    let* account_home = home_of ~runtime_root ~account_id in
+    Fs_compat.Systhread_host.run ~label:thread_label (fun () ->
+      let* keys_there = named keys in
+      if keys_there then Ok true else named account_home)
 ;;
-
-let present ~runtime_root ~account_id = present_for ~home:Claude_home ~runtime_root ~account_id
 
 type key_state =
   | Key_readable

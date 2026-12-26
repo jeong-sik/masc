@@ -1574,14 +1574,10 @@ streaming = true
        let kf = get_text (Layout.key_file ~runtime_root ~account_id:account ~generation) in
        Alcotest.(check string) "rotated key persists after start sweep" ("key:" ^ rotated) (read_name kf)
      | _ -> Alcotest.fail "missing rotated HTTP key account");
-    (match Files.present_for ~home:Files.No_home ~runtime_root ~account_id:account with
-     | Ok there -> Alcotest.(check bool) "HTTP key files present before purge" true there
-     | Error detail -> Alcotest.failf "present_for before purge: %s" detail);
+    files_there "HTTP key files present before purge" ~runtime_root account true;
     let remove_reply = Server_key_account.remove ~person:alice ~base_path ~provider_account_id:account_str in
     answered "HTTP provider key purge succeeds" remove_reply ~status:200 ~code:None;
-    match Files.present_for ~home:Files.No_home ~runtime_root ~account_id:account with
-    | Ok there -> Alcotest.(check bool) "HTTP key files removed after purge" false there
-    | Error detail -> Alcotest.failf "present_for after purge: %s" detail)
+    files_there "HTTP key files removed after purge" ~runtime_root account false)
 ;;
 
 let () =

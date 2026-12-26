@@ -7,7 +7,7 @@ open Test_store_fixture
 let test_selected_task_uses_filtered_row_order () =
   let row id title status goal_link : Wire_tasks.task =
     { id; title; status; goal_link; description = None; priority = 1;
-      created_at = None; updated_at = None;
+      contract = None; created_at = None; updated_at = None;
       unanswered_rejection = None } in
   let rows = Wire_tasks.[
     row "FIRST" "작업 011" Todo Unlinked;
@@ -74,6 +74,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
       priority = 1;
       status;
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -577,6 +578,7 @@ let test_work_and_board_crud_requests_and_guards () =
       priority = 2;
       status = Wire_tasks.Todo;
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -590,6 +592,7 @@ let test_work_and_board_crud_requests_and_guards () =
       priority = 2;
       status = Wire_tasks.Claimed { assignee = "alpha"; claimed_at = "2026-11-24T00:00:00Z" };
       goal_link = Wire_tasks.Linked "g-1";
+      contract = None;
       created_at = None;
       updated_at = None;
       unanswered_rejection = None;
@@ -1040,6 +1043,7 @@ let suites =
               let task id goal_link status : Wire_tasks.task =
                 { id; title = id; description = None; priority = 1; status;
                   goal_link = Wire_tasks.Linked goal_link;
+                  contract = None;
                   created_at = None; updated_at = None;
                   unanswered_rejection = None }
               in
@@ -1167,6 +1171,7 @@ let suites =
                     Wire_tasks.InProgress
                       { assignee = "alpha"; started_at = "2026-11-25T10:00:00Z" };
                   goal_link = Wire_tasks.Linked "w3-g1";
+                  contract = None;
                   created_at = Some "2026-11-25T09:00:00Z";
                   updated_at = Some "2026-11-25T10:00:00Z";
                   unanswered_rejection = None;

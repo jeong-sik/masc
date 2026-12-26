@@ -44,6 +44,7 @@ let task ?(description = long_text) status : Wire_tasks.task =
     priority = 1;
     status;
     goal_link = Wire_tasks.Linked "goal";
+    contract = None;
     created_at = None;
     updated_at = None;
     unanswered_rejection = None;

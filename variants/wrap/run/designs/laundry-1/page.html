@@ -1,0 +1,236 @@
+<style>
+/* the ground: a red quilt that hangs like a curtain. Channels 54px wide, a running stitch in every seam */
+.poster{position:relative;width:1080px;height:1350px;overflow:hidden;color:var(--ink);
+  background:
+    conic-gradient(from 270deg at 3px 9px,var(--seam) 90deg,transparent 0) 26px 0/54px 16px,
+    repeating-linear-gradient(90deg,var(--puff) 0,var(--paper) 12px,var(--dent) 26px,var(--dent) 29px,var(--paper) 42px,var(--puff) 54px)}
+.poster p,.poster h1,.poster ol,.poster li{margin:0;padding:0}
+.poster ol{list-style:none}
+
+.what{position:absolute;left:var(--edge);right:var(--edge);top:36px;display:flex;justify-content:space-between;font-size:var(--note-size);line-height:1.3;white-space:nowrap}
+.what p:first-child{font-weight:var(--head-weight)}
+
+.field{position:absolute;left:0;top:84px;width:1080px;height:862px}
+.field svg{display:block;width:1080px;height:862px;overflow:visible}
+
+/* laundry */
+.cloth{filter:drop-shadow(3px 8px 0 var(--shade))}
+.cotton{fill:var(--cotton)}.rib{fill:var(--rib)}.denim{fill:var(--denim)}.sky{fill:var(--sky)}.pink{fill:var(--pink)}.blue{fill:var(--blue)}.rose{fill:var(--rose)}.lone{fill:var(--accent)}.moss{fill:var(--moss)}
+.ln{fill:none;stroke:var(--blue);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.ln.r{stroke:var(--rose)}.ln.w{stroke:var(--cotton)}.ln.m{stroke:var(--moss)}
+.sew{stroke-dasharray:8 7}
+.hair{fill:none;stroke-width:2.2;stroke-linecap:round}.hl{stroke:var(--lint)}.hc{stroke:var(--cotton)}.hd{stroke:var(--denim)}.hp{stroke:var(--pink)}
+
+.tell{position:absolute;left:var(--edge);top:956px;width:984px;display:grid;grid-template-columns:508px 1fr;font-size:var(--note-size);line-height:1.35}
+.poster .price{font-family:var(--title-face);font-size:var(--lead-size);line-height:1;padding-bottom:var(--gap-tight);white-space:nowrap}
+.when,.where{font-size:var(--head-size);font-weight:var(--head-weight);line-height:1.28;white-space:nowrap}
+
+/* one row is the 45 minutes of the drying: 45 columns, one stitch each */
+.rows{position:absolute;left:var(--edge);top:1128px;width:984px;display:grid;row-gap:var(--gap-tight)}
+.rows>li{display:grid;grid-template-columns:129px repeat(45,var(--minute));align-items:end}
+.hour{font-size:var(--head-size);font-weight:var(--head-weight);line-height:1;align-self:center;white-space:nowrap}
+.hour small{display:block;font-size:var(--note-size);font-weight:var(--text-weight);line-height:1.2}
+film-seam{display:contents}
+.film{display:block;white-space:nowrap}
+.film b{display:block;font-size:var(--text-size);font-weight:var(--head-weight);line-height:1.2}
+.film i{display:block;height:7px;margin:4px 0 3px;background:repeating-linear-gradient(90deg,var(--yarn) 0 13px,transparent 13px var(--minute))}
+.film span{display:block;font-size:var(--note-size);line-height:1.15}
+</style>
+<div class="poster">
+<div class="what">
+  <p>빨래방에서 하는 영화제</p>
+  <p>빨래가 마르는 45분 안에 볼 수 있는 짧은 영화만 틀어요</p>
+</div>
+
+<h1 class="field">
+<svg viewBox="0 84 1080 862" role="img" aria-label="건조 45분">
+<defs>
+  <pattern id="waffle" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="10" class="sky"/><path d="M0 1.2H10M1.2 0V10" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="2.4"/></pattern>
+  <pattern id="check" width="28" height="28" patternUnits="userSpaceOnUse" y="446"><rect width="28" height="28" class="cotton"/><rect width="14" height="28" class="denim" opacity=".5"/><rect width="28" height="14" class="denim" opacity=".5"/></pattern>
+  <pattern id="knit" width="9" height="9" patternUnits="userSpaceOnUse"><rect width="9" height="9" class="rib"/><rect width="4" height="9" class="cotton"/></pattern>
+  <pattern id="sleeve" width="20" height="20" patternUnits="userSpaceOnUse" x="841"><rect width="20" height="20" class="sky"/><rect x="-4" width="8" height="20" class="cotton"/><rect x="16" width="8" height="20" class="cotton"/></pattern>
+  <pattern id="body" width="20" height="20" patternUnits="userSpaceOnUse" y="752"><rect width="20" height="20" class="sky"/><rect width="20" height="8" class="cotton"/></pattern>
+  <clipPath id="sock-a"><path d="M0 4Q0 0 4 0L82 0Q86 0 86 4L86 112C86 130 96 140 114 140L230 140C256 140 272 158 272 183C272 208 256 226 230 226L44 228C14 228 -6 208 -5 178L0 120Z"/></clipPath>
+  <clipPath id="sock-b"><path d="M0 4Q0 0 4 0L82 0Q86 0 86 4L86 58C86 76 96 86 114 86L314 86C340 86 356 104 356 129C356 154 340 172 314 172L44 174C14 174 -6 154 -5 124L0 66Z"/></clipPath>
+  <clipPath id="sock-c"><path d="M0 4Q0 0 4 0L70 0Q74 0 74 4L74 36C74 50 82 58 98 58L284 58C306 58 320 74 320 95C320 116 306 132 284 132L40 134C12 134 -6 116 -5 90L0 50Z"/></clipPath>
+</defs>
+
+<!-- 건: a pair of socks head to toe, a towel, and the ball of lint that sticks to it -->
+<g transform="translate(0 -8)">
+  <g class="cloth"><g transform="translate(320 330) rotate(180)">
+    <g clip-path="url(#sock-a)">
+      <rect class="cotton" x="-10" y="-2" width="290" height="236"/>
+      <rect class="denim" x="220" y="130" width="60" height="104"/>
+      <circle class="denim" cx="0" cy="228" r="64"/>
+      <rect class="blue" x="-8" y="46" width="100" height="8"/>
+      <rect class="denim" x="-8" y="61" width="100" height="16"/>
+      <rect class="blue" x="-8" y="84" width="100" height="8"/>
+    </g>
+    <path class="ln" d="M12 6V32M24.500 6V32M37 6V32M49.500 6V32M62 6V32M74 6V32"/>
+    <path class="ln sew" d="M220 144V222M0 165A64 64 0 0 1 63 225"/>
+  </g></g>
+  <g class="cloth"><g transform="translate(112 332)">
+    <g clip-path="url(#sock-b)">
+      <rect class="cotton" x="-10" y="-2" width="376" height="186"/>
+      <rect class="denim" x="304" y="76" width="60" height="104"/>
+      <circle class="denim" cx="0" cy="174" r="64"/>
+      <rect class="blue" x="-8" y="38" width="100" height="8"/>
+      <rect class="denim" x="-8" y="52" width="100" height="16"/>
+      <rect class="blue" x="-8" y="75" width="100" height="8"/>
+    </g>
+    <path class="ln" d="M12 6V26M24.500 6V26M37 6V26M49.500 6V26M62 6V26M74 6V26"/>
+    <path class="ln sew" d="M304 90V168M0 111A64 64 0 0 1 63 171"/>
+  </g></g>
+  <g class="cloth">
+    <rect x="418" y="104" width="90" height="280" rx="8" fill="url(#waffle)"/>
+    <path class="cotton" d="M418 130h90v12h-90zM418 148h90v5h-90zM418 335h90v12h-90zM418 324h90v5h-90z"/>
+    <path class="ln sew" d="M426 115H500M426 373H500"/>
+  </g>
+  <g class="cloth">
+    <circle cx="374" cy="222" r="34" fill="var(--lint)"/>
+    <path class="hair hl" d="M372 239Q393 236 398 255M373 229Q369 243 380 268M390 241Q382 261 385 259M387 229Q401 231 407 258M379 193Q356 187 354 191M354 239Q331 229 330 234M382 203Q406 203 393 191M362 238Q377 257 384 264M352 235Q359 247 358 261M389 209Q390 187 373 174M371 233Q361 241 388 264M390 234Q398 239 403 251M360 248Q350 255 344 253M377 226Q375 244 364 269M380 195Q373 189 354 190M393 233Q407 244 398 257M381 210Q401 203 388 183M391 230Q400 238 396 262M381 216Q402 222 415 226M366 204Q379 181 384 178M369 219Q355 216 363 184M364 213Q364 184 350 181M381 210Q378 182 363 177M389 211Q391 199 406 187M372 216Q365 203 364 182M373 201Q379 188 380 175M391 234Q379 261 401 258M369 193Q383 180 378 182M369 216Q371 195 349 190M371 225Q379 253 368 265M363 229Q355 247 339 249M391 204Q397 197 412 218M397 238Q388 261 401 255M367 223Q349 229 336 201M348 219Q364 196 351 192M354 219Q353 199 337 202M371 219Q351 203 326 225M352 222Q346 235 334 233M399 213Q414 228 410 213M355 200Q363 187 363 179M366 226Q358 245 357 255M402 220Q413 231 407 205M358 239Q341 231 332 223M387 204Q386 200 412 218M385 218Q389 209 390 187M366 213Q346 230 337 223M375 238Q380 263 385 270M364 213Q368 201 353 192M358 226Q346 222 331 207M382 212Q390 201 413 218M372 232Q380 258 353 263M396 221Q408 206 415 203M373 228Q371 249 391 267M364 225Q357 241 339 239M391 240Q389 263 414 243M383 207Q390 195 393 191M360 244Q348 247 334 246M379 195Q365 183 381 176M387 209Q374 183 382 179M384 240Q403 245 417 240M346 231Q337 216 339 249M371 225Q349 239 345 255M382 215Q411 216 417 200M366 209Q387 193 383 176M396 202Q409 204 423 225M379 221Q395 232 412 251M357 238Q341 249 327 222M358 222Q348 202 347 194M357 245Q343 235 335 231M382 230Q404 219 420 228"/>
+    <path class="hair hc" d="M383 207Q389 193 402 197M380 221Q383 206 397 190M375 204Q392 196 388 188M381 226Q400 239 409 239M360 225Q365 244 348 248M384 239Q387 252 394 258M392 222Q407 232 408 240M392 200Q408 198 381 176M399 230Q407 231 408 253M366 211Q377 193 351 183M392 207Q406 229 408 220M363 239Q351 241 381 266M370 219Q363 206 348 198M396 235Q407 227 402 255M353 218Q341 202 351 186M376 240Q363 244 349 255M384 209Q398 202 404 202M379 206Q404 200 382 183M364 220Q342 228 342 202M352 239Q345 250 370 267M395 231Q382 247 386 254M380 204Q399 209 411 202M371 231Q365 240 379 258M370 223Q356 221 342 206M357 244Q361 259 330 237M374 230Q389 238 402 250M383 224Q399 237 391 257M367 235Q378 258 357 258M385 202Q384 182 415 202M363 239Q361 245 342 233M370 246Q388 259 357 267M374 235Q365 260 403 257M399 224Q403 224 397 251M352 236Q347 218 338 221M391 204Q412 209 390 184M357 232Q354 243 327 222M369 230Q360 240 338 230M378 201Q358 190 373 185M380 218Q400 209 408 227M402 227Q398 240 411 233M366 222Q348 231 338 245M385 210Q364 187 373 182M374 238Q381 256 403 255M384 249Q379 256 366 258"/>
+    <path class="hair hd" d="M377 226Q391 245 407 226M379 225Q386 238 412 222M392 212Q382 196 389 188M365 231Q361 240 368 257M368 219Q359 224 338 221M380 233Q382 239 365 252M370 242Q373 256 373 253M367 203Q349 192 337 199M370 211Q356 202 377 185M387 219Q390 238 409 241M380 198Q383 187 380 185M369 240Q363 239 376 253M385 242Q366 247 367 261M383 237Q390 242 364 263M389 219Q405 211 417 234M370 209Q378 198 383 186"/>
+    <path class="hair hp" d="M363 212Q375 191 356 183M356 230Q339 231 336 234M376 226Q393 231 399 242M396 223Q410 213 401 243M374 202Q396 202 403 189M380 216Q379 200 394 192M384 214Q390 213 382 191M373 199Q364 186 375 177M362 221Q354 243 338 236M376 217Q383 205 388 194M366 204Q356 197 392 182M364 220Q355 216 343 237M353 219Q347 204 331 217M380 234Q385 251 395 256M374 227Q376 251 362 265M377 211Q372 197 402 188"/>
+  </g>
+</g>
+
+<!-- 조: long johns with the arms out behind an ironing board. Together: a person who irons -->
+<g transform="translate(0 -8)">
+  <g class="cloth">
+    <path class="pink" d="M824 110L1014 118Q1020 118 1020 124L1022 190Q1022 196 1016 196L876 199Q858 199 868 221L982.800 321L929.200 383L806 276Q794 262 782 276L658.800 383L605.200 321L720 221Q730 199 712 199L572 196Q566 196 566 190L568 124Q568 118 574 118L764 110Q794 140 824 110Z"/>
+    <path class="cotton" d="M992 117L1014 118Q1020 118 1020 124L1022 190Q1022 196 1016 196L992 196.500ZM596 117L574 118Q568 118 568 124L566 190Q566 196 572 196L596 196.500ZM959.300 300.700L982.800 321L929.200 383L905.700 362.700ZM628.700 300.700L605.200 321L658.800 383L682.300 362.700Z"/>
+    <path class="ln r" d="M1001 120V193M1011 121V193M587 120V193M577 121V193M969 310L915 372M977 317L923 379M619 310L673 372M611 317L665 379"/>
+    <path d="M762 110Q794 145 826 110" fill="none" stroke="var(--cotton)" stroke-width="11"/>
+    <path class="ln r" d="M758 117Q794 158 830 117"/>
+    <path class="ln r" d="M785 141V232Q794 240 803 232V141"/>
+    <path class="ln r sew" d="M794 262V240M872 206Q884 214 900 212M716 206Q704 214 688 212M862 232Q872 250 890 256M726 232Q716 250 698 256"/>
+    <g class="cotton"><circle cx="794" cy="157" r="5"/><circle cx="794" cy="179" r="5"/><circle cx="794" cy="201" r="5"/><circle cx="794" cy="223" r="5"/></g>
+  </g>
+  <g class="cloth">
+    <path d="M644 448L1008 448Q1022 448 1022 462L1022 490Q1022 504 1008 504L644 504C602 504 566 495 566 476C566 457 602 448 644 448Z" fill="url(#check)"/>
+    <path class="ln sew" d="M1012 495H644C612 495 584 490 577 478"/>
+  </g>
+  <g class="cloth">
+    <path d="M785 398C780 368 790 349 812 347L842 345C858 345 861 356 857 369L850 396" fill="none" stroke="var(--sky)" stroke-width="16" stroke-linecap="round"/>
+    <path class="cotton" d="M737 438C748 408 778 391 812 389L848 389Q857 389 858 398L862 438Z"/>
+    <path class="rib" d="M724 449Q730 436 744 436L862 436L864 449Z"/>
+    <path class="ln" d="M744 436H862"/>
+    <circle class="rose" cx="826" cy="412" r="9"/>
+    <path class="ln" d="M776 412Q790 402 806 401"/>
+  </g>
+</g>
+
+<!-- 4: jeans with one leg crossed over the other, and the receipt that stayed in the pocket -->
+<g transform="translate(48 532)">
+  <g class="cloth">
+    <path class="denim" d="M160 26L258 26L264 84C262 130 253 160 252 200L252 392Q252 400 244 400L176 400Q168 400 168 392L168 110Z"/>
+    <path class="sky" d="M165 374H255V396Q255 402 249 402H171Q165 402 165 396Z"/>
+    <path class="ln w sew" d="M243 210V366"/>
+    <path class="ln" d="M165 374H255"/>
+  </g>
+  <g class="cloth">
+    <path class="denim" d="M122 26L9 257C-6 288 12 318 48 318L296 318Q304 318 304 310L304 242Q304 234 296 234L122 234Q108 234 114 222L168 123L214 26Z"/>
+    <path class="sky" d="M278 231H301Q307 231 307 237V315Q307 321 301 321H278Z"/>
+    <path class="ln" d="M278 231V321"/>
+    <path class="ln w sew" d="M129 38L20 260C10 284 22 307 48 307H270"/>
+    <path class="ln" d="M58 262Q74 262 86 252M54 280Q78 282 98 264"/>
+  </g>
+  <g>
+    <path class="ln" d="M204 34L172 104Q168 116 170 122"/>
+    <path class="ln w sew" d="M216 36L188 98Q180 112 171 112"/>
+    <path class="denim" d="M118 4Q118 0 122 0L256 0Q260 0 260 4L261 34L115 34Z"/>
+    <path class="ln" d="M116 34H261"/>
+    <path class="ln w sew" d="M124 8H254M122 27H256"/>
+    <path class="denim" stroke="var(--blue)" stroke-width="2.500" d="M134 -4h11v42h-11zM232 -4h11v42h-11z"/>
+    <circle class="cotton" cx="196" cy="17" r="8"/><circle class="blue" cx="196" cy="17" r="3"/>
+  </g>
+  <g class="cloth">
+    <g transform="translate(246 74) rotate(30)">
+      <path class="cotton" d="M-20 30V-84L-15 -78L-10 -84L-5 -78L0 -84L5 -78L10 -84L15 -78L20 -84V30Z"/>
+      <path class="ln" stroke-width="2.500" d="M-12 -64H4M-12 -54H12M-12 -44H8M-12 -34H12M-12 -24H2"/>
+    </g>
+  </g>
+  <path class="denim" d="M226 35C228 62 242 78 264 86L261 118L204 118L204 48Z"/>
+  <path class="ln" d="M226 35C228 62 242 78 264 86"/>
+  <path class="ln w sew" d="M217 38C219 68 236 87 261 96"/>
+</g>
+
+<!-- 5: a knitted scarf, folded once -->
+<g transform="translate(376 532)">
+  <g class="cloth">
+    <path d="M238 8h25M239 19h26M239 31h25M239 43h27M239 55h25M239 67h26M238 78h25" fill="none" stroke="var(--pink)" stroke-width="5" stroke-linecap="round"/>
+    <g fill="none" stroke-width="82" stroke-linejoin="miter">
+      <path stroke="var(--cotton)" d="M242 43L56 43L49 200"/>
+      <path stroke="var(--pink)" stroke-dasharray="34 30" d="M242 43L56 43L49 200"/>
+      <path stroke="var(--rose)" stroke-dasharray="5 59" stroke-dashoffset="-46.500" d="M242 43L56 43L49 200"/>
+    </g>
+  </g>
+  <g class="cloth">
+    <path d="M55 302l-17 -16M46 312l-18 -16M37 321l-17 -15M29 331l-18 -16M20 340l-17 -15M11 350l-17 -16M3 358l-17 -15" fill="none" stroke="var(--pink)" stroke-width="5" stroke-linecap="round"/>
+    <g fill="none" stroke-width="82">
+      <path stroke="var(--cotton)" d="M50 204C72 176 100 163 130 163C178 163 207 204 207 260C207 320 168 359 112 359C80 359 52 350 29 329"/>
+      <path stroke="var(--pink)" stroke-dasharray="34 30" d="M50 204C72 176 100 163 130 163C178 163 207 204 207 260C207 320 168 359 112 359C80 359 52 350 29 329"/>
+      <path stroke="var(--rose)" stroke-dasharray="5 59" stroke-dashoffset="-46.500" d="M50 204C72 176 100 163 130 163C178 163 207 204 207 260C207 320 168 359 112 359C80 359 52 350 29 329"/>
+    </g>
+  </g>
+</g>
+
+<!-- 분: a ribbed undershirt, a child's shirt with the sleeves out, and the sock without a mate -->
+<g transform="translate(0 -12)">
+  <g class="cloth">
+    <path class="cotton" d="M728 544L774 544Q778 544 778 548C780 602 802 632 841 632C880 632 902 602 904 548Q904 544 908 544L954 544Q958 544 958 548C956 592 962 616 976 628L974 706Q974 718 962 718L720 718Q708 718 708 706L706 628C720 616 726 592 724 548Q724 544 728 544Z"/>
+    <path d="M744 656H938V694H744Z" fill="url(#knit)"/>
+    <path class="ln" d="M766 546C769 612 796 644 841 644C886 644 913 612 916 546M734 546C736 596 730 622 716 635M948 546C946 596 952 622 966 635"/>
+    <path class="ln sew" d="M714 706H968"/>
+  </g>
+  <g class="cloth">
+    <path d="M790 727L657 734Q650 734 650 741L650 787Q650 794 657 794L780 796L780 730Z" fill="url(#sleeve)"/>
+    <path d="M892 727L1025 734Q1032 734 1032 741L1032 787Q1032 794 1025 794L902 796L902 730Z" fill="url(#sleeve)"/>
+    <path d="M790 727L814 726Q841 752 868 726L892 727L904 734L903 842Q903 851 894 851L788 851Q779 851 779 842L778 734Z" fill="url(#body)"/>
+    <path class="cotton" d="M650 741Q650 734 657 734L668 733.500V794.200L657 794Q650 794 650 787ZM1032 741Q1032 734 1025 734L1014 733.500V794.200L1025 794Q1032 794 1032 787Z"/>
+    <path d="M812 726Q841 756 870 726" fill="none" stroke="var(--cotton)" stroke-width="10"/>
+    <path class="ln" d="M806 727Q841 767 876 727M668 734V794M1014 734V794M779 796V738M903 796V738"/>
+    <path class="ln sew" d="M784 842H898"/>
+  </g>
+  <g class="cloth"><g transform="translate(694 812)">
+    <g clip-path="url(#sock-c)">
+      <rect class="lone" x="-10" y="-2" width="340" height="144"/>
+      <rect class="cotton" x="272" y="50" width="60" height="90"/>
+      <circle class="cotton" cx="0" cy="134" r="56"/>
+      <g class="cotton"><circle cx="92" cy="86" r="6"/><circle cx="118" cy="112" r="6"/><circle cx="144" cy="84" r="6"/><circle cx="170" cy="112" r="6"/><circle cx="196" cy="84" r="6"/><circle cx="222" cy="112" r="6"/><circle cx="248" cy="84" r="6"/><circle cx="50" cy="48" r="6"/><circle cx="22" cy="62" r="6"/></g>
+    </g>
+    <path class="ln m" d="M11 6V25M22 6V25M33 6V25M44 6V25M55 6V25M65 6V25M2 32H73"/>
+    <path class="ln m sew" d="M272 63V128M0 79A56 56 0 0 1 55 131"/>
+  </g></g>
+</g>
+</svg>
+</h1>
+<div class="tell">
+  <div>
+    <p class="price">표값은 빨래 한 통</p>
+    <p>빨랫감을 들고 오시면 그게 입장권이에요.</p>
+    <p>건조기 값은 저희가 냅니다.</p>
+  </div>
+  <div>
+    <p class="when">1월 16일 토요일, 17일 일요일</p>
+    <p class="where">우물길 12, 빨래방 「물마루」</p>
+    <p>건조기 앞 의자에서 봐요.</p>
+  </div>
+</div>
+<ol class="rows">
+  <li>
+    <p class="hour"><small>저녁</small>7시</p>
+    <film-seam minutes="7" yarn="lint">보풀</film-seam>
+    <film-seam minutes="9" yarn="accent">양말 한 짝</film-seam>
+    <film-seam minutes="21" yarn="denim">주머니 속 영수증</film-seam>
+    <div class="film rest" style="grid-column:span 8;--yarn:var(--thread)"><i></i><span>&nbsp;</span></div>
+  </li>
+  <li>
+    <p class="hour"><small>저녁</small>8시 반</p>
+    <film-seam minutes="12" yarn="quilt">이불</film-seam>
+    <film-seam minutes="24" yarn="pink">다림질하는 사람</film-seam>
+    <div class="film rest" style="grid-column:span 9;--yarn:var(--thread)"><i></i><span>&nbsp;</span></div>
+  </li>
+</ol>
+</div>

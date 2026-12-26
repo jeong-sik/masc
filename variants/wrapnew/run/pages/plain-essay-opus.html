@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>네모를 벗어난 글자들</title>
+<style>
+:root {
+  --ink: #1b1a17;
+  --soft: #5b5850;
+  --paper: #fdfdfb;
+  --yellow: #f3c52f;
+  --mark: #855600;
+  --serif: "Noto Serif KR", "Noto Serif CJK KR", "Nanum Myeongjo", AppleMyungjo, Batang, serif;
+  --sans: Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", sans-serif;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 19px;
+  line-height: 1.9;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+.wrap { width: min(1120px, 100% - 48px); margin-inline: auto; }
+
+header { background: var(--yellow); padding: 104px 0 56px; }
+.line { border-top: 2px solid var(--ink); }
+h1 { margin: 0; line-height: 0; }
+h1 svg { display: block; width: 100%; height: auto; }
+h1 path, h1 circle { fill: none; stroke: var(--ink); stroke-width: 9; }
+.hidden {
+  position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.deck {
+  margin: 64px 0 0;
+  font-family: var(--sans);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+article {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 660px) 60px 240px;
+  padding: 88px 0 136px;
+}
+article > p { grid-column: 2; margin: 0 0 1.7em; }
+article > p.last { margin-bottom: 0; }
+
+.ref {
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 0;
+  vertical-align: 0.5em;
+  padding: 0 3px;
+  color: var(--mark);
+  text-decoration: none;
+}
+.ref:hover, .note a:hover { text-decoration: underline; }
+a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+.note {
+  grid-column: 4;
+  align-self: start;
+  margin: 6px 0 32px;
+  font-family: var(--sans);
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--soft);
+}
+.note a { color: var(--mark); font-weight: 700; text-decoration: none; margin-right: 4px; }
+.note:target { color: var(--ink); background: #fbedb9; box-shadow: 0 0 0 10px #fbedb9; }
+
+blockquote { grid-column: 1 / 4; margin: 48px 0 72px; }
+blockquote p {
+  margin: 0;
+  font-size: 38px;
+  line-height: 1.5;
+  letter-spacing: -0.02em;
+}
+blockquote footer {
+  margin-top: 18px;
+  font-family: var(--sans);
+  font-size: 15px;
+  color: var(--soft);
+}
+
+figure { margin: 40px 0 72px; }
+.fig-a { grid-column: 1 / 3; }
+.fig-b { grid-column: 2 / 5; }
+.slot {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #e9e8e2;
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.6;
+  text-align: center;
+  color: var(--soft);
+}
+.fig-a .slot { aspect-ratio: 3 / 2; }
+.fig-b .slot { aspect-ratio: 2 / 1; }
+figcaption {
+  max-width: 620px;
+  margin-top: 14px;
+  font-family: var(--sans);
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--soft);
+}
+
+@media (max-width: 1100px) {
+  article { grid-template-columns: minmax(0, 660px); justify-content: center; padding: 56px 0 88px; }
+  article > p, article > .note, article > blockquote, article > figure { grid-column: 1; }
+  .note { margin: -8px 0 36px; padding-left: 24px; }
+  header { padding: 64px 0 40px; }
+  .deck { margin-top: 36px; font-size: 18px; }
+}
+@media (max-width: 600px) {
+  body { font-size: 17px; }
+  blockquote p { font-size: 27px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="line">
+    <div class="wrap">
+      <h1>
+        <span class="hidden">네모를 벗어난 글자들</span>
+        <svg viewBox="-5 -4.5 752 126" aria-hidden="true" focusable="false">
+          <defs>
+            <path id="g" d="M0 0H40V40"/>
+            <path id="n" d="M0 0V40H40"/>
+            <path id="d" d="M40 0H0V40H40"/>
+            <path id="r" d="M0 0H40V20H0V40H40"/>
+            <path id="m" d="M0 0H40V40H0Z"/>
+            <path id="b" d="M0 -4.5V40H40V-4.5M0 18H40"/>
+            <path id="s" d="M0 42L20 0L40 42" stroke-linejoin="bevel"/>
+            <circle id="o" cx="20" cy="20" r="20"/>
+            <path id="j" d="M-4 0H44M0 42L20 0L40 42" stroke-linejoin="bevel"/>
+            <path id="a" d="M56 -4.5V44.5M56 20H70"/>
+            <path id="eo" d="M64 -4.5V44.5M64 20H50"/>
+            <path id="e" d="M62 -4.5V44.5M78 -4.5V44.5M62 20H49"/>
+            <path id="eu" d="M-4 58H44"/>
+            <path id="oh" d="M-4 66H44M20 66V51"/>
+          </defs>
+          <g><use href="#n"/><use href="#e"/></g>
+          <g transform="translate(100)"><use href="#m"/><use href="#oh"/></g>
+          <g transform="translate(162)"><use href="#r"/><use href="#eu"/><use href="#r" y="76"/></g>
+          <g transform="translate(254)"><use href="#b"/><use href="#eo"/><use href="#s" y="60"/></g>
+          <g transform="translate(340)"><use href="#o"/><use href="#eo"/></g>
+          <g transform="translate(426)"><use href="#n"/><use href="#a"/><use href="#n" y="60"/></g>
+          <g transform="translate(548)"><use href="#g"/><use href="#eu"/><use href="#r" y="76"/></g>
+          <g transform="translate(610)"><use href="#j"/><use href="#a"/></g>
+          <g transform="translate(702)"><use href="#d"/><use href="#eu"/><use href="#r" y="76"/></g>
+        </svg>
+      </h1>
+      <p class="deck">세벌식 타자기에서 탈네모틀 글꼴까지</p>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+<article>
+
+  <p>한글은 낱자를 옆으로 늘어놓지 않고 한 음절씩 모아 쓴다. 그래서 오랫동안 글자 하나는 네모 한 칸이었다. 받침이 없는 ‘그’도, 받침이 있는 ‘글’도 같은 크기의 칸에 들어간다. 칸을 고르게 채우려면 낱자가 모양을 바꾸어야 한다. ‘가’의 기역은 세로로 길고, ‘고’의 기역은 납작하며, ‘국’의 두 기역은 서로 높이를 나누어 갖는다. 붓으로 쓸 때는 손이 알아서 하던 일이다. 그러나 활자를 만드는 사람에게는 음절마다 새로 그려야 할 글자가 하나씩 늘어난다는 뜻이었다.</p>
+
+  <p>이 셈을 견디지 못한 기계가 타자기였다. 수천 개의 음절을 자판에 올릴 수는 없으니 글자를 쪼개야 했다. 안과 의사 공병우가 1949년 무렵 내놓은 타자기는 첫소리, 가운뎃소리, 끝소리를 한 벌씩 따로 두었다.<a class="ref" id="ref1" href="#note1" aria-label="각주 1">1</a> 치는 순서가 글자를 이루는 순서와 같아 손이 빨랐다. 대신 종이에 찍힌 모양은 낯설었다. 첫소리의 크기는 받침이 있든 없든 그대로였고, 받침은 그 아래에 매달렸다. 글줄의 위쪽은 가지런한데 아래쪽은 들쭉날쭉했다.</p>
+  <aside class="note" id="note1" role="note"><a href="#ref1" aria-label="각주 1, 본문으로 돌아가기">1</a>‘벌’은 한 묶음을 세는 말이다. 세벌식은 첫소리·가운뎃소리·끝소리 세 묶음을, 두벌식은 닿소리·홀소리 두 묶음을 쓴다.</aside>
+
+  <figure class="fig-a">
+    <div class="slot">그림 자리 1<br>세벌식 타자기의 자판과 활자대, 가로 사진 3:2</div>
+    <figcaption>그림 1. 세벌식 타자기. 첫소리와 끝소리에 서로 다른 글쇠를 쓴다.</figcaption>
+  </figure>
+
+  <p>많은 사람이 그 모양을 결함으로 보았다. 공문서와 편지에 어울리는 글자는 역시 네모반듯해야 한다는 생각이 강했다. 받침이 있을 때와 없을 때 다른 홀소리를 쓰는 방식은 글쇠를 더 많이 가려 쳐야 했지만, 찍힌 글자는 네모에 더 가까웠다. 1969년 정부가 타자기 표준으로 정한 것도 네벌식이었다. 1980년대에 컴퓨터 자판의 표준은 두벌식이 되었다. 어느 닿소리가 첫소리이고 받침인지는 이제 기계가 가려 주었고, 세벌식은 표준 바깥에서 쓰는 사람들의 자판으로 남았다.</p>
+
+  <blockquote>
+    <p>무릇 글자는 반드시 어울려야 소리를 이룬다.</p>
+    <footer>『훈민정음』 예의, “凡字必合而成音”</footer>
+  </blockquote>
+
+  <p>자판이 바뀌는 동안에도 책과 신문의 글자는 네모 안에 있었다. 최정호와 최정순 같은 이들이 자와 붓으로 그린 원도는 납활자와 사진식자를 거치며 오늘날 바탕체와 돋움체의 뼈대가 되었다. 네모 칸 안에서 획의 굵기와 속공간을 한 자 한 자 맞춘 결과다. 품도 그만큼 들었다. 디지털 글꼴로 넘어온 뒤에도 네모틀 글꼴 한 벌을 만들려면 적어도 이천 자가 넘는 음절을 살펴야 했다.<a class="ref" id="ref2" href="#note2" aria-label="각주 2">2</a> 글꼴을 만드는 일은 여럿이 여러 해 매달리는 일이었다.</p>
+  <aside class="note" id="note2" role="note"><a href="#ref2" aria-label="각주 2, 본문으로 돌아가기">2</a>1987년의 완성형 표준 KS C 5601은 한글 2,350자를 담았다. 현대 한글로 만들 수 있는 음절은 첫소리 19, 가운뎃소리 21, 받침 27에 받침 없는 경우를 더해 19×21×28, 모두 11,172자다.</aside>
+
+  <p>1980년대의 디자이너들은 타자기가 남긴 들쭉날쭉한 글줄을 다시 보았다. 1984년 창간한 잡지 『샘이깊은물』의 제호는 받침의 유무에 따라 글자 길이가 달랐다. 이듬해 나온 안상수체는 이 생각을 규칙으로 밀고 나갔다. 닿소리는 어디에 놓이든 같은 꼴이고, 받침은 첫소리 아래로 그대로 내려온다. 공병우와 한재준이 함께 만든 공한체는 세벌식 타자기의 원리를 글꼴로 곧장 옮긴 것이었다. 네모 칸을 채우는 의무를 내려놓자 수천 자를 그리는 대신 낱자 몇십 개와 그것을 놓는 자리를 설계하면 되었다. 이런 글꼴을 탈네모틀이라 부르게 되었다.<a class="ref" id="ref3" href="#note3" aria-label="각주 3">3</a></p>
+  <aside class="note" id="note3" role="note"><a href="#ref3" aria-label="각주 3, 본문으로 돌아가기">3</a>글줄 위쪽에 맞춰 글자가 매달린 모습 때문에 ‘빨랫줄 글꼴’이라고도 한다. 이 글의 제목도 같은 방식으로, 낱자의 꼴을 바꾸지 않고 짜 맞추었다.</aside>
+
+  <figure class="fig-b">
+    <div class="slot">그림 자리 2<br>네모틀 글꼴과 탈네모틀 글꼴로 같은 낱말을 짠 비교 도판, 2:1</div>
+    <figcaption>그림 2. 같은 낱말을 두 방식으로 짠 모습. 네모틀은 글자의 바깥 크기가 같고, 탈네모틀은 낱자의 크기가 같다.</figcaption>
+  </figure>
+
+  <p class="last">탈네모틀이 네모틀을 밀어낸 것은 아니다. 긴 글을 읽는 자리에서는 지금도 네모틀 글꼴이 훨씬 많고, 이 본문도 그렇다. 눈에 익은 정도의 차이인지, 글줄의 아래쪽이 고른 편이 실제로 읽기 쉬운 것인지는 쉽게 가를 수 없다. 다만 간판과 포스터, 책 표지와 화면에서 받침이 아래로 길게 내려온 글자를 보고 잘못 찍혔다고 여기는 사람은 이제 드물다. 타자기의 흠으로 꼽히던 모양을 지금은 글꼴을 만드는 사람이 일부러 고른다. 네모는 한글이 꼭 지켜야 할 틀에서, 고를 수 있는 여러 틀 가운데 하나가 되었다.</p>
+
+</article>
+</main>
+
+</body>
+</html>

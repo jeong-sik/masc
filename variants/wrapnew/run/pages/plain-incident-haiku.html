@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1440">
+<title>장애 관리 메인 | 당번 대시보드</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0f1419;
+    --panel: #171e26;
+    --panel-2: #1e2731;
+    --line: #2a3441;
+    --text: #e6edf3;
+    --muted: #8b98a7;
+    --crit: #ff4d4f;
+    --major: #ff9f1a;
+    --warn: #f5d547;
+    --ok: #3fb950;
+    --info: #4c9aff;
+  }
+  html, body { background: var(--bg); color: var(--text); font-family: "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif; }
+  body { width: 1440px; min-height: 900px; padding: 24px 32px; font-size: 14px; line-height: 1.45; }
+
+  /* Header */
+  header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .title h1 { font-size: 22px; font-weight: 700; }
+  .title p { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .header-right { display: flex; align-items: center; gap: 16px; }
+  .clock { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+  .btn { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); padding: 8px 14px; border-radius: 6px; font-size: 13px; }
+  .btn.primary { background: var(--crit); border-color: var(--crit); color: #fff; font-weight: 600; }
+
+  /* Alert banner */
+  .banner { margin-top: 16px; padding: 12px 16px; border-radius: 8px; background: rgba(255, 77, 79, 0.12); border: 1px solid rgba(255, 77, 79, 0.5); display: flex; align-items: center; gap: 12px; }
+  .banner .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--crit); box-shadow: 0 0 0 4px rgba(255,77,79,0.25); }
+  .banner strong { color: #ffb3b4; font-weight: 700; }
+  .banner span { color: var(--text); }
+
+  /* KPI row */
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 16px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; }
+  .kpi .label { color: var(--muted); font-size: 13px; }
+  .kpi .value { font-size: 36px; font-weight: 800; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .kpi .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .kpi.crit .value { color: var(--crit); }
+  .kpi.warn .value { color: var(--major); }
+  .kpi.ok .value { color: var(--ok); }
+
+  /* Layout */
+  .grid { display: grid; grid-template-columns: 1fr 440px; gap: 16px; margin-top: 16px; }
+  .stack { display: flex; flex-direction: column; gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 20px; }
+  .card h2 { font-size: 16px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .card h2 .meta { color: var(--muted); font-size: 12px; font-weight: 400; }
+
+  /* Active incidents table */
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; background: var(--panel-2); }
+  tr:last-child td { border-bottom: none; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .sev { display: inline-block; min-width: 36px; text-align: center; padding: 3px 6px; border-radius: 4px; font-size: 12px; font-weight: 700; color: #fff; }
+  .sev.s1 { background: var(--crit); }
+  .sev.s2 { background: var(--major); color: #1a1100; }
+  .sev.s3 { background: var(--warn); color: #1a1500; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
+  .tag.ack { color: var(--info); border-color: rgba(76,154,255,0.5); }
+  .tag.new { color: var(--crit); border-color: rgba(255,77,79,0.5); }
+  .title-cell strong { font-weight: 600; }
+  .title-cell small { display: block; color: var(--muted); font-size: 12px; }
+
+  /* Weekly chart */
+  .chart { display: flex; align-items: flex-end; gap: 14px; height: 180px; padding: 8px 4px 0; border-bottom: 1px solid var(--line); }
+  .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+  .col .n { font-weight: 700; font-size: 13px; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+  .col .bar { width: 100%; max-width: 48px; background: var(--info); border-radius: 4px 4px 0 0; }
+  .col .bar.hi { background: var(--major); }
+  .col .d { color: var(--muted); font-size: 12px; margin-top: 6px; padding-bottom: 2px; }
+  .chart-foot { display: flex; justify-content: space-between; margin-top: 10px; color: var(--muted); font-size: 12px; }
+
+  /* On-call */
+  .oncall td .who { font-weight: 600; }
+  .oncall td small { color: var(--muted); font-size: 12px; }
+  .role { font-size: 12px; color: var(--muted); }
+  .me { background: rgba(255, 159, 26, 0.10); }
+  .me td:first-child { box-shadow: inset 3px 0 0 var(--major); }
+
+  /* Services */
+  .svc-summary { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin-bottom: 12px; }
+  .svc-summary b { color: var(--text); }
+  .svc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .svc { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .svc .name { font-weight: 600; font-size: 13px; }
+  .svc .st { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .svc .st i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .svc.down { border-color: rgba(255,77,79,0.6); background: rgba(255,77,79,0.10); }
+  .svc.down .st { color: #ffb3b4; }
+  .svc.down .st i { background: var(--crit); }
+  .svc.degraded { border-color: rgba(255,159,26,0.6); background: rgba(255,159,26,0.08); }
+  .svc.degraded .st { color: #ffd08a; }
+  .svc.degraded .st i { background: var(--major); }
+  .svc.ok .st i { background: var(--ok); }
+
+  .legend { display: flex; gap: 14px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+  .legend span i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  .footer { margin-top: 16px; color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title">
+    <h1>장애 관리 메인</h1>
+    <p>서버 장애 현황 · 당번 대응 화면</p>
+  </div>
+  <div class="header-right">
+    <span class="clock">기준 시각 2026-12-25 03:12 (KST)</span>
+    <button class="btn">새로고침</button>
+    <button class="btn primary">장애 선언</button>
+  </div>
+</header>
+
+<div class="banner">
+  <div class="dot"></div>
+  <strong>S1 장애 진행 중</strong>
+  <span>결제 API 응답 실패율 18%. 당번 대응 필요. 최초 감지 02:41 · 경과 31분</span>
+</div>
+
+<section class="kpis">
+  <div class="kpi crit">
+    <div class="label">진행 중 장애</div>
+    <div class="value">3</div>
+    <div class="sub">S1 1 · S2 1 · S3 1</div>
+  </div>
+  <div class="kpi warn">
+    <div class="label">최근 7일 장애</div>
+    <div class="value">21</div>
+    <div class="sub">일평균 3.0건 · 전주 대비 +4</div>
+  </div>
+  <div class="kpi ok">
+    <div class="label">서비스 정상</div>
+    <div class="value">11<span style="font-size:20px;color:var(--muted)"> / 14</span></div>
+    <div class="sub">저하 1 · 장애 2</div>
+  </div>
+  <div class="kpi">
+    <div class="label">이번 주 당번</div>
+    <div class="value" style="font-size:24px;margin-top:10px">김도윤</div>
+    <div class="sub">백업 이수진 · 다음 교대 09:00</div>
+  </div>
+</section>
+
+<div class="grid">
+  <!-- Left column -->
+  <div class="stack">
+    <section class="card">
+      <h2>진행 중 장애 <span class="meta">3건 · 정렬: 심각도순</span></h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:70px">심각도</th>
+            <th>장애</th>
+            <th style="width:140px">영향 서비스</th>
+            <th style="width:90px">시작</th>
+            <th style="width:80px">경과</th>
+            <th style="width:110px">담당</th>
+            <th style="width:90px">상태</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="sev s1">S1</span></td>
+            <td class="title-cell"><strong>결제 승인 응답 실패 급증</strong><small>DB 커넥션 풀 고갈 추정, 롤백 검토 중</small></td>
+            <td>결제 API</td>
+            <td class="num">02:41</td>
+            <td class="num" style="color:var(--crit);font-weight:700">31분</td>
+            <td>김도윤</td>
+            <td><span class="tag new">대응 중</span></td>
+          </tr>
+          <tr>
+            <td><span class="sev s2">S2</span></td>
+            <td class="title-cell"><strong>알림 발송 지연 (푸시)</strong><small>메시지 큐 적체 4만 건, 워커 재기동 진행</small></td>
+            <td>알림 발송</td>
+            <td class="num">01:58</td>
+            <td class="num" style="color:var(--major);font-weight:700">1시간 14분</td>
+            <td>이수진</td>
+            <td><span class="tag ack">확인됨</span></td>
+          </tr>
+          <tr>
+            <td><span class="sev s3">S3</span></td>
+            <td class="title-cell"><strong>검색 응답 시간 증가</strong><small>p95 1.8초, 인덱스 리빌드 예약 완료</small></td>
+            <td>검색</td>
+            <td class="num">00:20</td>
+            <td class="num">2시간 52분</td>
+            <td>박준호</td>
+            <td><span class="tag ack">모니터링</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>최근 7일 장애 추이 <span class="meta">12-19 ~ 12-25 · 합계 21건</span></h2>
+      <div class="chart">
+        <div class="col"><div class="n">2</div><div class="bar" style="height:40px"></div><div class="d">12-19 금</div></div>
+        <div class="col"><div class="n">4</div><div class="bar hi" style="height:80px"></div><div class="d">12-20 토</div></div>
+        <div class="col"><div class="n">1</div><div class="bar" style="height:20px"></div><div class="d">12-21 일</div></div>
+        <div class="col"><div class="n">3</div><div class="bar" style="height:60px"></div><div class="d">12-22 월</div></div>
+        <div class="col"><div class="n">5</div><div class="bar hi" style="height:100px"></div><div class="d">12-23 화</div></div>
+        <div class="col"><div class="n">2</div><div class="bar" style="height:40px"></div><div class="d">12-24 수</div></div>
+        <div class="col"><div class="n">4</div><div class="bar hi" style="height:80px"></div><div class="d">12-25 목</div></div>
+      </div>
+      <div class="chart-foot">
+        <span>S1 2건 · S2 6건 · S3 13건</span>
+        <span>평균 복구 시간 MTTR 47분 (목표 60분 이내)</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>서비스 상태 <span class="meta">14개 서비스</span></h2>
+      <div class="svc-summary">
+        <span>정상 <b>11</b></span>
+        <span>저하 <b>1</b></span>
+        <span>장애 <b>2</b></span>
+      </div>
+      <div class="svc-grid">
+        <div class="svc down"><div class="name">결제 API</div><div class="st"><i></i>장애 · S1</div></div>
+        <div class="svc down"><div class="name">알림 발송</div><div class="st"><i></i>장애 · S2</div></div>
+        <div class="svc degraded"><div class="name">검색</div><div class="st"><i></i>저하 · S3</div></div>
+        <div class="svc ok"><div class="name">회원 인증</div><div class="st"><i></i>정상</div></div>
+        <div class="svc ok"><div class="name">주문 관리</div><div class="st"><i></i>정상</div></div>
+        <div class="svc ok"><div class="name">상품 카탈로그</div><div class="st"><i></i>정상</div></div>
+        <div class="svc ok"><div class="name">재고</div><div class="st"><i></i>정상</div></div>
+        <div class="svc ok"><div class="name">배송 추적</div><div class="st"><i></i>정상</div></div>
+        <div class="svc ok"><div class="name">API 게이트웨이</div><div class="st"><i></i>정상</div></div>
+        <div class="svc ok"><div class="name">파일 저장소</div><div class="st"><i></i>정상</div></div>
+        <div class="svc ok"><div class="name">로그 수집</div><div class="st"><i></i>정상</div></div>
+        <div class="svc ok"><div class="name">사용자 프로필</div><div class="st"><i></i>정상</div></div>
+        <div class="svc ok"><div class="name">쿠폰</div><div class="st"><i></i>정상</div></div>
+        <div class="svc ok"><div class="name">관리자 콘솔</div><div class="st"><i></i>정상</div></div>
+      </div>
+      <div class="legend">
+        <span><i style="background:var(--ok)"></i>정상</span>
+        <span><i style="background:var(--major)"></i>저하</span>
+        <span><i style="background:var(--crit)"></i>장애</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- Right column -->
+  <div class="stack">
+    <section class="card">
+      <h2>당번 표 <span class="meta">2026-12-25 주간</span></h2>
+      <table class="oncall">
+        <thead>
+          <tr>
+            <th style="width:90px">역할</th>
+            <th>담당자</th>
+            <th>연락처</th>
+            <th style="width:90px">교대</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="me">
+            <td><span class="role">1차 당번</span></td>
+            <td><span class="who">김도윤</span><br><small>플랫폼 백엔드 · 지금 대응 중</small></td>
+            <td class="num">010-1234-5678</td>
+            <td class="num">09:00</td>
+          </tr>
+          <tr>
+            <td><span class="role">2차 백업</span></td>
+            <td><span class="who">이수진</span><br><small>알림 · 인프라</small></td>
+            <td class="num">010-2345-6789</td>
+            <td class="num">09:00</td>
+          </tr>
+          <tr>
+            <td><span class="role">DB 담당</span></td>
+            <td><span class="who">최민재</span><br><small>데이터베이스 운영</small></td>
+            <td class="num">010-3456-7890</td>
+            <td class="num">대기</td>
+          </tr>
+          <tr>
+            <td><span class="role">네트워크</span></td>
+            <td><span class="who">박준호</span><br><small>네트워크 · 검색</small></td>
+            <td class="num">010-4567-8901</td>
+            <td class="num">대기</td>
+          </tr>
+          <tr>
+            <td><span class="role">장애 관리자</span></td>
+            <td><span class="who">정하은</span><br><small>에스컬레이션 대상</small></td>
+            <td class="num">010-5678-9012</td>
+            <td class="num">대기</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>빠른 조치</h2>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <button class="btn" style="padding:12px;text-align:left">📋 런북 열기</button>
+        <button class="btn" style="padding:12px;text-align:left">🔁 직전 배포 롤백</button>
+        <button class="btn" style="padding:12px;text-align:left">📣 상태 페이지 공지</button>
+        <button class="btn" style="padding:12px;text-align:left">📞 에스컬레이션 호출</button>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="footer">
+  <span>데이터는 03:12 기준 샘플 값입니다. 실제 연동 시 장애 시스템 API에서 갱신합니다.</span>
+  <span>장애 관리 도구 · 메인</span>
+</div>
+
+</body>
+</html>

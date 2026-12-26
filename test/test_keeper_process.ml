@@ -1,0 +1,336 @@
+(* Two Keepers, each in an OS process of its own, against one server.
+
+   The processes are the built [masc]. This test is the server they speak to: it
+   hosts them, owns the Board, and answers their model requests over HTTP. *)
+open Masc
+
+module Host = Server_keeper_process_host
+module Wire = Keeper_process_wire
+module Fixture = Exact_output_fixture
+
+let get render = function
+  | Ok value -> value
+  | Error error -> Alcotest.fail (render error)
+;;
+
+let model_id = "deepseek-v4.1-flash"
+
+let save path text =
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Fs_compat.save_file path text
+;;
+
+let configure ~base_path ~endpoint ~keepers =
+  let config = Common.masc_dir_from_base_path ~base_path ^ "/config" in
+  let off lane = Printf.sprintf "[runtime.exact_output_lanes.%s]\nenabled = false\n" lane in
+  save (config ^ "/runtime.toml")
+    (Printf.sprintf
+       {|[runtime]
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "ollama_cloud", model = %S }]
+[providers.ollama_cloud]
+protocol = "openai-compatible-http"
+endpoint = "%s/v1"
+exact-body-timeout-s = 1200.0
+[providers.ollama_cloud.credentials]
+type = "inline"
+value = "loopback"
+[runtime.services.ollama_cloud.models.%S]
+max-context = 32768
+tools-support = true
+streaming = true
+%s|}
+       model_id endpoint model_id
+       (String.concat ""
+          (List.map off
+             [ "librarian_exact"; "verifier_exact"; "candle_appraiser"
+             ; "workspace_memory_curator" ])));
+  (* No turn here runs a command, so the image is only named. *)
+  save (config ^ "/sandbox-image-builds.toml")
+    "[images.base.docker]\nreference = \"masc-test-image:none\"\n";
+  List.iter
+    (fun keeper ->
+      save
+        (Printf.sprintf "%s/keepers/%s.toml" config keeper)
+        "[keeper]\n\
+         sandbox_profile = \"docker\"\n\
+         sandbox_image = \"base\"\n\
+         network_mode = \"none\"\n\
+         activation_mode = \"on_demand\"\n\
+         instructions = \"Post what you are asked to post.\"\n")
+    keepers
+;;
+
+(* {1 The model}
+
+   It posts what it was asked to post, then says so. A Keeper asks for the
+   Board tool by name first when its request does not offer it. *)
+
+let board_post = Tool_name.Board_name.(to_string Board_post)
+
+let stream ~finish delta =
+  let chunk choice extra =
+    `Assoc
+      ([ "id", `String "fixture"; "object", `String "chat.completion.chunk"
+       ; "model", `String model_id; "choices", `List [ `Assoc (("index", `Int 0) :: choice) ]
+       ]
+       @ extra)
+    |> Yojson.Safe.to_string
+    |> Printf.sprintf "data: %s\n\n"
+  in
+  chunk [ "delta", `Assoc (("role", `String "assistant") :: delta) ] []
+  ^ chunk
+      [ "delta", `Assoc []; "finish_reason", `String finish ]
+      [ ( "usage"
+        , `Assoc
+            [ "prompt_tokens", `Int 1; "completion_tokens", `Int 1; "total_tokens", `Int 2 ] )
+      ]
+  ^ "data: [DONE]\n\n"
+;;
+
+let call ~id name arguments =
+  stream ~finish:"tool_calls"
+    [ ( "tool_calls"
+      , `List
+          [ `Assoc
+              [ "index", `Int 0; "id", `String id; "type", `String "function"
+              ; ( "function"
+                , `Assoc
+                    [ "name", `String name
+                    ; "arguments", `String (Yojson.Safe.to_string (`Assoc arguments))
+                    ] )
+              ]
+          ] )
+    ]
+;;
+
+let answer_model ~before_post ~tasks body =
+  let request = Yojson.Safe.from_string body in
+  let open Yojson.Safe.Util in
+  let answered id =
+    List.exists
+      (fun message -> member "tool_call_id" message = `String id)
+      (to_list (member "messages" request))
+  in
+  let offered =
+    List.map
+      (fun tool -> to_string (member "name" (member "function" tool)))
+      (to_list (member "tools" request))
+  in
+  let asked =
+    List.filter (fun task -> Astring.String.is_infix ~affix:task body) tasks |> List.rev |> List.hd
+  in
+  let post_call = "post-" ^ asked in
+  if answered post_call
+  then stream ~finish:"stop" [ "content", `String ("Posted " ^ asked) ]
+  else if List.mem board_post offered
+  then (
+    before_post asked;
+    call ~id:post_call board_post [ "title", `String asked; "content", `String asked ])
+  else call ~id:("find-" ^ asked) "keeper_tool_search" [ "names", `List [ `String board_post ] ]
+;;
+
+(* {1 The case} *)
+
+let chat ~host ~keeper ~id text =
+  let source =
+    let thread_id = "keeper:" ^ keeper in
+    Keeper_chat_operation_payload.source_to_json ~submitted_by:"operator" ~thread_id
+      ~continuation_channel:(Keeper_continuation_channel.dashboard ~thread_id |> get Fun.id)
+      ~surface:(Surface_ref.Dashboard { session_id = None })
+      ~channel:"" ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
+      ~conversation_id:None ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
+      ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
+    |> get Fun.id
+  in
+  Host.submit_operation host
+    ~operation_id:(Keeper_chat_operation.Operation_id.of_string id |> get Fun.id)
+    ~source
+    ~input:
+      (Keeper_chat_operation_payload.input_to_json ~message:text ~user_blocks:[]
+         ~turn_instructions:None ~surface_context:None ~attachments:[])
+;;
+
+let schedule ~keeper message =
+  let due_at = Time_compat.now () in
+  let payload =
+    `Assoc
+      [ "kind", `String Schedule_supported_kinds.keeper_wake
+      ; ( "body"
+        , `Assoc
+            [ "keeper_name", `String keeper; "message", `String message
+            ; "urgency", `String "immediate"
+            ] )
+      ]
+  in
+  let actor : Schedule_domain.actor = { id = "test"; kind = System; display_name = None } in
+  let request =
+    Schedule_domain.create_request ~schedule_id:"test-schedule" ~requested_by:actor
+      ~scheduled_by:actor ~requested_at:due_at ~due_at ~payload ~source:System_request ()
+    |> get Fun.id
+  in
+  let occurrence_id =
+    Schedule_occurrence_id.make ~schedule_id:"test-schedule"
+      ~schedule_instance_id:request.schedule_instance_id ~due_at
+      ~payload_digest:(Schedule_domain.payload_digest request.payload)
+    |> Schedule_occurrence_id.to_string
+  in
+  let (_ : string), stimulus =
+    Keeper_schedule_input.for_occurrence ~request ~occurrence_id ~due_at ~arrived_at:due_at
+    |> get Fun.id
+  in
+  stimulus
+;;
+
+let await clock what promise =
+  match
+    Eio.Time.with_timeout clock 120. (fun () -> Ok (Eio.Promise.await promise))
+  with
+  | Ok value -> value
+  | Error `Timeout -> Alcotest.failf "still waiting for %s" what
+;;
+
+let await_until clock what holds =
+  let rec wait () =
+    if not (holds ())
+    then (
+      Eio.Time.sleep clock 0.05;
+      wait ())
+  in
+  match Eio.Time.with_timeout clock 120. (fun () -> Ok (wait ())) with
+  | Ok () -> ()
+  | Error `Timeout -> Alcotest.failf "still waiting for %s" what
+;;
+
+let state = Alcotest.testable (Fmt.of_to_string (fun state ->
+  Yojson.Safe.to_string (Wire.operation_state_to_yojson state))) ( = )
+
+let succeeded what : Wire.operation_state -> unit = function
+  | Succeeded _ -> ()
+  | (Queued | Running _ | Failed _ | Cancelled _) as other ->
+    Alcotest.failf "%s ended as %a" what (Alcotest.pp state) other
+;;
+
+let posts_of keeper =
+  Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator
+    ~author_filter:keeper ()
+  |> List.map (fun (post : Board.post) -> post.title)
+;;
+
+let test_a_killed_keeper_leaves_the_rest () =
+  let executable = Unix.realpath Sys.argv.(1) in
+  let base_path = Unix.realpath (Filename.temp_dir "masc-keeper-process" "") in
+  let first = "alder" and second = "birch" in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Fs_compat.set_fs env#fs;
+  Masc_test_deps.init_eio_clock ~sw env;
+  Masc_test_deps.ensure_rng_initialized ();
+  let clock = env#clock in
+  let first_asked, tell_first = Eio.Promise.create () in
+  let second_asked, tell_second = Eio.Promise.create () in
+  let release, let_go = Eio.Promise.create () in
+  let hold tell =
+    ignore (Eio.Promise.try_resolve tell () : bool);
+    Eio.Promise.await release
+  in
+  let before_post = function
+    | "first-two" -> hold tell_first
+    | "second-one" -> hold tell_second
+    | _ -> ()
+  in
+  let provider =
+    Fixture.start_server ~sw ~net:env#net ~clock
+      (Fixture.Stream_reply_with
+         (answer_model ~before_post ~tasks:[ "first-one"; "first-two"; "second-one"; "second-two"; "second-three" ]))
+  in
+  configure ~base_path ~endpoint:provider.base_url ~keepers:[ first; second ];
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None : string);
+  Config_dir_resolver.reset ();
+  ignore
+    (Managed_asset_sync.sync ~domain:Managed_asset_sync.Prompts
+       ~edit_layer:
+         (Managed_asset_sync.Prompt_overrides (Prompt_registry.promote_file_edit ~base_path))
+       ~read:Embedded_config.read ~files:Embedded_config.file_list
+       ~dest_dir:(Config_dir_resolver.prompts_dir_for_base_path ~base_path) ()
+     : Managed_asset_sync.sync_result);
+  Board_dispatch.init_jsonl ~base_path
+    ~recipient_lookup:(Keeper_board_recipient_lookup.make ~config) ()
+  |> get (fun _ -> "the Board did not start");
+  (* A Keeper that was created before: creating one asks the host for Docker. *)
+  List.iter
+    (fun name ->
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String name; "trace_id", `String ("trace-" ^ name) ])
+      |> get Fun.id
+      |> Keeper_meta_store.replace_snapshot config
+      |> get Fun.id)
+    [ first; second ];
+  let start ~server keeper_name =
+    Host.start ~sw:server ~clock ~net:env#net ~executable ~config ~keeper_name
+  in
+  let left_running =
+    Eio.Switch.run ~name:"first-server" @@ fun server ->
+  let alder = start ~server first and birch = start ~server second in
+  let first_one = chat ~host:alder ~keeper:first ~id:"chat-first-one" "Post first-one" in
+  succeeded "alder's first chat" (await clock "alder's first chat" first_one.ended);
+  Alcotest.(check (list string)) "alder posted through the server" [ "first-one" ] (posts_of first);
+  (* Both are inside a turn when alder's process is killed. *)
+  let first_two = chat ~host:alder ~keeper:first ~id:"chat-first-two" "Post first-two" in
+  let second_one = chat ~host:birch ~keeper:second ~id:"chat-second-one" "Post second-one" in
+  await clock "alder's model request" first_asked;
+  await clock "birch's model request" second_asked;
+  let killed = Option.get (Host.pid alder) and working = Option.get (Host.pid birch) in
+  Alcotest.(check bool) "each Keeper has a process of its own" true (killed <> working);
+  Unix.kill killed Sys.sigkill;
+  await_until clock "alder's next process" (fun () ->
+    match Host.pid alder with
+    | Some pid -> pid <> killed
+    | None -> false);
+  Eio.Promise.resolve let_go ();
+  succeeded "birch's chat" (await clock "birch's chat" second_one.ended);
+  Alcotest.(check (option int)) "birch's process is the same one" (Some working) (Host.pid birch);
+  succeeded "alder's cut chat" (await clock "alder's cut chat" first_two.ended);
+  Alcotest.(check (list string)) "alder posted once each" [ "first-one"; "first-two" ]
+    (List.sort String.compare (posts_of first));
+  (match Host.deliver_stimulus birch (schedule ~keeper:second "Post second-two") with
+   | Stimulus_queued -> ()
+   | (Stimulus_already_present | Stimulus_shutdown_reserved _ | Stimulus_storage_error _) as other ->
+     Alcotest.failf "the stimulus was not queued: %s"
+       (Yojson.Safe.to_string (Wire.stimulus_outcome_to_yojson other)));
+  await_until clock "birch's scheduled post" (fun () -> List.mem "second-two" (posts_of second));
+  Alcotest.(check (list string)) "birch posted once each" [ "second-one"; "second-two" ]
+    (List.sort String.compare (posts_of second));
+  Host.stop alder;
+  Option.get (Host.pid birch)
+  in
+  (* The first server is gone. The next one goes on with birch's process. *)
+  (Eio.Switch.run ~name:"next-server" @@ fun server ->
+   let birch = start ~server second in
+   await_until clock "birch's process" (fun () -> Option.is_some (Host.pid birch));
+   Alcotest.(check (option int)) "the next server took birch over" (Some left_running)
+     (Host.pid birch);
+   let second_three = chat ~host:birch ~keeper:second ~id:"chat-second-three" "Post second-three" in
+   succeeded "birch's chat with the next server"
+     (await clock "birch's chat with the next server" second_three.ended));
+  (* A server for which birch is not the operator's ends the process. *)
+  let lease =
+    Server_keeper_process_paths.lease ~base_path:config.Workspace.base_path ~keeper_name:second
+  in
+  let held () = Option.is_some (get Fun.id (Keeper_process_lease.owner ~path:lease)) in
+  Alcotest.(check bool) "birch's process outlives the server" true (held ());
+  Runtime_account_access.(For_testing.with_published (Host_tool { base_path = config.base_path }))
+    (fun () ->
+       Eio.Switch.run ~name:"server-without-birch" @@ fun server ->
+       let (_ : Host.t) = start ~server second in
+       await_until clock "the end of birch's process" (fun () -> not (held ())))
+;;
+
+let () =
+  test_a_killed_keeper_leaves_the_rest ();
+  print_endline
+    "ok: a killed Keeper process leaves the server and the other Keeper working, and its cut \
+     turn goes on in the next process; a new server takes a running process over"
+;;

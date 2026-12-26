@@ -31,6 +31,7 @@ type question =
           would use a volume of that name. *)
   | Copy_unfinished of
       { source : string
+      ; copy : string  (** The one destination the operator is being asked about. *)
       ; source_present : bool
       ; can_keep : bool
       }

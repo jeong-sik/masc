@@ -67,9 +67,9 @@ let decision_to_string = function
   | Choice.Ask (Choice.Moved { volume; from }) -> Printf.sprintf "moved %s from %s" volume from
   | Choice.Ask (Choice.Removed_keeper { volume; must_copy }) ->
     Printf.sprintf "removed keeper's %s, must copy %b" volume must_copy
-  | Choice.Ask (Choice.Copy_unfinished { source; source_present; can_keep }) ->
-    Printf.sprintf "copy of %s unfinished, present %b, can keep %b" source source_present
-      can_keep
+  | Choice.Ask (Choice.Copy_unfinished { source; copy; source_present; can_keep }) ->
+    Printf.sprintf "copy of %s to %s unfinished, present %b, can keep %b" source copy
+      source_present can_keep
 ;;
 
 let no_claims () = Alcotest.fail "the marker was read when nothing depends on it"
@@ -168,7 +168,7 @@ let test_an_unfinished_copy_or_a_new_volume () =
     let own = own ~base_path:here and copy = copy ~base_path:here 1 in
     let copying = record ?used:(used legacy) ~copying_to:copy here in
     let unfinished ~source_present =
-      Choice.Ask (Choice.Copy_unfinished { source = legacy; source_present; can_keep = true })
+      Choice.Ask (Choice.Copy_unfinished { source = legacy; copy; source_present; can_keep = true })
     in
     check ~here ~record:copying ~listed:[ legacy; copy ] "a copy is not started on by being there"
       (unfinished ~source_present:true);
@@ -237,7 +237,8 @@ let test_the_answers_that_are_offered () =
   check "a removed Keeper's volume here" [ Record.Keep; Record.Start_empty ]
     (Choice.Removed_keeper { volume = legacy; must_copy = false });
   check "without the original only an empty volume is left" [ Record.Start_empty ]
-    (Choice.Copy_unfinished { source = legacy; source_present = false; can_keep = true })
+    (Choice.Copy_unfinished
+       { source = legacy; copy = copy ~base_path:"/here" 1; source_present = false; can_keep = true })
 ;;
 
 (* A server of the version before writes and reads this file too. *)

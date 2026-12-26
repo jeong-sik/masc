@@ -109,12 +109,16 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   if (again.some(l => blocks[l.block]!.rows.length > 1)) note('tight', [0, 1], '', undefined)
 
   // Words in the same colours are told once, by the ones that take the most room. WCAG leaves out what cannot be used.
-  const read = seen.filter(l => !isCovered(l) && !l.idle && !EMOJI.test(l.text)), room = (l: Line) => l.size * l.size * l.chars
-  for (const same of Map.groupBy(read, l => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', l.by)])).values()) {
-    const l = most(same, room), have = ratio(l.shows, l.under), check = isLarge(l) ? 'contrast.large' : 'contrast', more = same.length > 1 ? ` and ${same.length - 1} more lines` : ''
+  const read = seen.filter(l => !isCovered(l) && !l.idle && !EMOJI.test(l.text)), room = (l: Line) => l.size * l.size * l.chars, reads = (l: Lettered) => ratio(l.shows, l.under)
+  // Over a gradient or a picture each line has a ground of its own, so the worst one speaks for its element.
+  const texts = [...Map.groupBy(read, l => l.by).values()].map(all => ({ all, l: most(all, one => -reads(one)) }))
+  for (const same of Map.groupBy(texts, ({ l }) => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', l.by)])).values()) {
+    const l = most(same.map(s => s.l), room), have = reads(l), check = isLarge(l) ? 'contrast.large' : 'contrast'
+    const others = same.flatMap(s => s.all).filter(one => reads(one) < boundOf(check)).length - 1, more = others > 0 ? ` and ${others} more lines` : ''
     const ink = l.veiled ? `${l.shows} (written in ${l.colour}; a veil or a filter weakens it)` : l.shows
     const say = `contrast ${cutTo(have, 2)}, needs ${boundOf(check)}: ${ink} on ${l.under}, "${l.text}" at ${at(l)}${more}`
-    note(check, inParts(have, MILLIONTHS), say, l.by, `${l.shows} on ${l.under}`)
+    // Such a ground is another one at another width.
+    note(check, inParts(have, MILLIONTHS), say, l.by, l.plain ? `${l.shows} on ${l.under}` : l.by)
   }
 
   const own = lines.filter(l => !l.drawn), words = own.filter(l => l.chars > 1)

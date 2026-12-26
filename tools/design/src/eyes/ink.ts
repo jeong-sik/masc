@@ -26,6 +26,8 @@ export interface Lettered extends Line {
   readonly under: string
   /** The colour that its letters come out in there. */
   readonly shows: string
+  /** All of its letters stand on one colour. */
+  readonly plain: boolean
   /** It is on the picture, and not past its end or scrolled away in a box. */
   readonly shown: boolean
   /** How much of its letters lies under something, from 0 to 1. Null where that cannot be told. */
@@ -120,7 +122,7 @@ export function bothShow({ upper, lower, ofUpper, ofLower }: Meeting, lines: rea
 
 export function letters(line: Line, drawn: Thrice): Lettered {
   const box = pixelsIn(line.view, drawn)
-  if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, shown: false, covered: null, hidden: null, veiled: false }
+  if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, plain: true, shown: false, covered: null, hidden: null, veiled: false }
   const along = line.ink.w >= line.ink.h ? 0 : 1, wide = line.size * STRETCH * drawn.scale
   const { seen, gone, covered, hidden } = coverOf(line, drawn, along, wide), whole = spotsOf(line.points, drawn).length === line.points.length
   // An outline changes the picture too, beside the letters that were counted.
@@ -128,7 +130,7 @@ export function letters(line: Line, drawn: Thrice): Lettered {
   // A line that could not be set again is read wherever a letter stands in its box, and one without a letter by the box.
   const inked = () => { const spots = box.filter(letterIn(drawn)); return spots.length >= FEWEST ? spots : box }
   const tints = veiled ? line.tints.map(({ colour, strength }) => ({ colour, strength: strength * part })) : line.tints
-  const read = hardest(tints, seen.length >= FEWEST ? seen : inked(), drawn.bare, along, wide) ?? { under: line.colour, shows: line.colour }
+  const read = hardest(tints, seen.length >= FEWEST ? seen : inked(), drawn.bare, along, wide) ?? { under: line.colour, shows: line.colour, plain: true }
   return { ...line, ...read, shown: true, covered, hidden, veiled }
 }
 
@@ -172,7 +174,7 @@ function comesOut(line: Line, seen: readonly Spot[], covered: number, drawn: Thr
 
 /** What is behind the letters in the stretch of a line that is hardest to read, and what they come out in there. Letters
  *  in the colour of their ground are read by their outline. */
-function hardest(tints: readonly Tint[], spots: readonly Spot[], bare: Pixels, along: 0 | 1, wide: number): { readonly under: string; readonly shows: string } | undefined {
+function hardest(tints: readonly Tint[], spots: readonly Spot[], bare: Pixels, along: 0 | 1, wide: number): Pick<Lettered, 'under' | 'shows' | 'plain'> | undefined {
   const inks = tints.map(({ colour, strength }) => ({ ink: toRgb(fromHex(colour)!), strength })), known = new Map<string, { under: string; shows: string; reads: number }>()
   const behind = (spot: Spot) => {
     const ground = colourAt(bare, spot), under = toHex(fromRgb(ground))
@@ -187,5 +189,6 @@ function hardest(tints: readonly Tint[], spots: readonly Spot[], bare: Pixels, a
   const all = spots.map(s => ({ at: s[along], ...behind(s) }))
   if (!all.length) return undefined
   const weak = (some: typeof all) => some.toSorted((a, b) => a.reads - b.reads)[Math.floor(some.length * LOST)]!
-  return [all, ...stretches(all, wide)].map(weak).reduce((a, b) => (b.reads < a.reads ? b : a))
+  const { under, shows } = [all, ...stretches(all, wide)].map(weak).reduce((a, b) => (b.reads < a.reads ? b : a))
+  return { under, shows, plain: known.size === 1 }
 }

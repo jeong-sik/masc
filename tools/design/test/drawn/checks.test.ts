@@ -154,3 +154,11 @@ test('what an author means holds for a part of a line too, and beside what a box
     assert.ok(unread.some(u => u.why === 'meant'))
   } finally { await browser.close() }
 })
+
+test('a pale text over a gradient is one fault, however many lines it has', { skip: !program }, async () => {
+  const browser = await startBrowser(program!)
+  try {
+    const { measured } = await see(browser, `<p style="width:12em;color:#cfc6ba;background:linear-gradient(${PALE}, #d9d0c4)">${TEXT}</p>`)
+    assert.equal(measured.filter(m => m.check === 'contrast').length, 1)
+  } finally { await browser.close() }
+})

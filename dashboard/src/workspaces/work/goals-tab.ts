@@ -776,6 +776,7 @@ export function GoalsTab(props: GoalsTabProps) {
                 <button
                   type="button"
                   className="wk-row-btn wk-goal-row"
+                  data-opens-detail
                   data-selected=${selectedGoal?.id === g.id ? 'true' : 'false'}
                   onClick=${() => setSelectedGoalId(g.id)}
                 >

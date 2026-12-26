@@ -390,6 +390,12 @@ try {
         step('remove-attachment')
         await chip.getByRole('button', { name: 'board-probe.png 첨부 제거', exact: true }).click()
         await chip.waitFor({ state: 'detached' })
+        row.removed = await geometry()
+        row.stayed = await send.isVisible()
+        assert.equal(row.stayed, true)
+        assert.equal(await body.inputValue(), next)
+        assert.equal(await send.isEnabled(), true)
+        await p.screenshot({ path: output + '/board-' + width + '-removed.png' })
         step('held-refusal')
         const second = await hold('fixture-refusal')
         assert.equal(second.body, next)
@@ -423,6 +429,9 @@ try {
         step('comment-picker')
         await cancel.click()
         await posted.click()
+        const opened = p.getByRole('heading', { level: 2, name: savedTitle, exact: true })
+        await opened.waitFor()
+        row.clicked = true
         const commentPicker = p.getByRole('button', { name: /댓글 파일 첨부/ })
         await commentPicker.waitFor()
         const commentZone = p.getByTestId('attachment-composer').filter({ has: commentPicker })
@@ -439,6 +448,17 @@ try {
         assert.equal(row.pickers, 2)
         assert.equal(row.uploads.length, 1)
         await p.screenshot({ path: output + '/board-' + width + '-comment.png' })
+        row.keys = []
+        for (const key of ['Enter', 'Space']) {
+          step('return-for-' + key)
+          await commentPicker.press('Escape')
+          await posted.and(p.locator(':focus')).waitFor()
+          step('open-with-' + key)
+          await p.keyboard.press(key)
+          await opened.waitFor()
+          await p.getByRole('region', { name: '게시글 상세', exact: true }).and(p.locator(':focus')).waitFor()
+          row.keys.push(key)
+        }
         row.passed = true
       } catch (error) {
         row.error = error.name

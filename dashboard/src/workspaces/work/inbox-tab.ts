@@ -1432,6 +1432,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             <button
               type="button"
               className="wk-row-btn"
+              data-opens-detail
               data-selected=${selectedKey === entry.key ? 'true' : 'false'}
               onClick=${() => pick(entry)}
             >

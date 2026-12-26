@@ -25,7 +25,7 @@ vi.mock('uplot', () => {
   return { default: MockUPlot }
 })
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { inboxItemPath } from '../../routes/paths'
+import { ROUTE, inboxItemPath } from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { READ_LATE_AFTER_MS } from '../../core/late-read'
@@ -3981,9 +3981,15 @@ describe('workspaces/work', () => {
   })
 
   it('opens the request the viewer left, and puts no other in place of one answered elsewhere', async () => {
+    const clock = stillClock()
     let waiting = ['tool-a', 'tool-b', 'tool-c']
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (init?.method === 'POST' && url === '/api/v1/keepers/tool-approval') {
+        const answered = (JSON.parse(String(init.body)) as Record<string, unknown>).approval_id
+        waiting = waiting.filter((id) => id !== answered)
+        return jsonResponse({ settled: true })
+      }
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse({
           data: keeperToolApprovalsData(waiting.map((id) => ({
@@ -3995,8 +4001,10 @@ describe('workspaces/work', () => {
       if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
       return jsonResponse({ goals: [] })
     }) as typeof fetch
-    const open = async () => {
-      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const open = async (path: string = ROUTE.workInbox) => {
+      navigate(path)
+      const { entityId } = currentRoute.value
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" entityId=${entityId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await flushUi()
     }
     const reread = async (left: string[]) => {
@@ -4009,7 +4017,7 @@ describe('workspaces/work', () => {
     }
     const heading = () => container.querySelector('.md-detail .wk-heading')?.textContent ?? null
     const gone = () => container.querySelector('[data-testid="inbox-request-gone"]')?.textContent ?? null
-    const approve = () => [...container.querySelectorAll('.md-detail button')].find((button) => button.textContent?.includes('승인 (Approve)'))
+    const approve = () => [...container.querySelectorAll<HTMLButtonElement>('.md-detail button')].find((button) => button.textContent?.includes('승인 (Approve)'))
 
     await open()
     expect(heading()).toBe('tool-a')
@@ -4017,6 +4025,28 @@ describe('workspaces/work', () => {
     render(null, { container })
     await open()
     expect(heading()).toBe('tool-b')
+
+    // A link opens another request, and that is the one to come back to.
+    render(null, { container })
+    await open(inboxItemPath('tool_approval', 'tool-c'))
+    expect(heading()).toBe('tool-c')
+    await open()
+    expect(heading()).toBe('tool-c')
+    await open(inboxItemPath('tool_approval', 'tool-c'))
+    render(null, { container })
+    await open()
+    expect(heading()).toBe('tool-c')
+
+    await open(inboxItemPath('tool_approval', 'tool-c'))
+    await reread(['tool-a', 'tool-b'])
+    expect(heading()).toBeNull()
+    render(null, { container })
+    await open()
+    expect(heading()).toBeNull()
+    expect(gone()).not.toBeNull()
+
+    await reread(['tool-a', 'tool-b', 'tool-c'])
+    await pick('tool-b')
 
     // Somebody else answers it while it is open.
     await reread(['tool-a', 'tool-c'])
@@ -4027,7 +4057,22 @@ describe('workspaces/work', () => {
     expect(gone()).toBeNull()
     expect(heading()).toBe('tool-c')
 
+    // A request answered from a link can return under the same key.
+    await open(inboxItemPath('tool_approval', 'tool-c'))
+    clock.pass(500)
+    approve()!.click()
+    await vi.waitFor(() => expect(heading()).toBeNull())
+    await reread(['tool-a', 'tool-c'])
+    expect(heading()).toBe('tool-c')
+    await open()
+    expect(heading()).toBe('tool-c')
+    await reread(['tool-a'])
+    expect(heading()).toBeNull()
+    expect(gone()).not.toBeNull()
+
     // The same while the Inbox is closed.
+    await reread(['tool-a', 'tool-c'])
+    expect(heading()).toBe('tool-c')
     render(null, { container })
     waiting = ['tool-a']
     resourceCache.clearAll()

@@ -1077,15 +1077,27 @@ export function InboxTab(props: WorkspaceViewProps) {
         return filteredEntries[0]?.key ?? null
       })
     }
+    // A request that returns under the same key after leaving the queue is a new request.
+    if (answeredKey !== null && !entries.some((e) => e.key === answeredKey)) {
+      if (linkedKey === answeredKey) setSelectedKey((previous) => previous === answeredKey ? null : previous)
+      setAnsweredKey(null)
+    }
   }, [filter, entries, filteredEntries, linkedKey, answeredKey])
-  useEffect(() => {
-    lastInboxRequest.value = listSelection === null || listSelection === answeredKey ? null : { key: listSelection, epoch }
-  }, [listSelection, answeredKey, epoch])
 
   const selectedEntry = useMemo(
     () => filteredEntries.find((e) => e.key === selectedKey) ?? null,
     [filteredEntries, selectedKey],
   )
+  const openKey = linkedKey ?? listSelection
+  const linkedRequestMissing = linkedKey !== null && selectedEntry === null
+  useEffect(() => {
+    // Keep the last request read when a linked request disappears or has yet to load.
+    if (linkedRequestMissing && openKey !== answeredKey) return
+    if (linkedKey !== null && !linkedRequestMissing && (requestedFilter === 'all' || requestedFilter === linkedSource)) {
+      setSelectedKey(linkedKey)
+    }
+    lastInboxRequest.value = openKey === null || openKey === answeredKey ? null : { key: openKey, epoch }
+  }, [openKey, linkedKey, linkedSource, linkedRequestMissing, requestedFilter, answeredKey, epoch])
   const askOnScreen = detailVisible && selectedEntry?.kind === 'keeper_ask' ? selectedEntry.item.askId : null
   useEffect(() => {
     if (askOnScreen === null) return

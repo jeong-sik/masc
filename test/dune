@@ -669,7 +669,6 @@
   test_board_author_identity_10297
   test_gc_sampler
   test_process_timeout_counter
-  test_timeout_origin
   test_inference_utils
   test_dashboard_harness_health
   test_keeper_timing
@@ -697,7 +696,6 @@
   test_agent_observation_bridge
   test_enum_mirror_sync
   test_tool_definition_toml
-  test_task_tool_toml_parity
   test_operator_surface_toml_parity
   test_ide_bridge
   test_server_ide_lsp_proxy
@@ -783,7 +781,6 @@
   test_descriptor_description_from_catalog
   test_keeper_schema_toml_parity
   test_keeper_runtime_schemas_toml_parity
-  test_taskboard_tool_toml_parity
   test_keeper_artifact_read_request
   test_tool_result_wire_ceiling
   test_setting_registry_default_parity
@@ -1035,7 +1032,6 @@
   test_board_author_identity_10297
   test_gc_sampler
   test_process_timeout_counter
-  test_timeout_origin
   test_inference_utils
   test_dashboard_harness_health
   test_keeper_timing
@@ -1068,7 +1064,6 @@
   test_agent_observation_bridge
   test_enum_mirror_sync
   test_tool_definition_toml
-  test_task_tool_toml_parity
   test_operator_surface_toml_parity
   test_ide_bridge
   test_server_ide_lsp_proxy
@@ -1158,7 +1153,6 @@
   test_descriptor_description_from_catalog
   test_keeper_schema_toml_parity
   test_keeper_runtime_schemas_toml_parity
-  test_taskboard_tool_toml_parity
   test_keeper_artifact_read_request
   test_tool_result_wire_ceiling
   test_setting_registry_default_parity

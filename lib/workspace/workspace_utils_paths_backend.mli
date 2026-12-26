@@ -1,7 +1,7 @@
 (** Workspace paths + backend dispatch.
 
     Resolves the canonical [.masc/] directory layout,
-    and dispatches CRUD/lock/pubsub calls to
+    and dispatches CRUD and lock calls to
     the active [Backend] implementation (Memory / FileSystem). *)
 
 open Workspace_utils_backend_setup
@@ -60,10 +60,6 @@ val task_ledger : config -> Dated_jsonl.Store.location
 (** [.masc/events], where [Workspace_utils_ops.log_event] records what
     happened to each Task. *)
 
-(** Project-scoped key prefix for backend keys (e.g.
-    ["proj:default"]). Used by broadcast/pubsub channel naming. *)
-val project_prefix : config -> string
-
 (** {1 Backend dispatch} *)
 
 val backend_get :
@@ -103,23 +99,9 @@ val backend_commit_under_lease :
   config -> key:string -> ttl_seconds:int -> owner:string -> (unit -> 'a) ->
   (('a, Backend.FileSystem.lease_lost) result, Backend_types.error) result
 
-(** Returns [Ok n] where [n] is the number of subscribers notified
-    (forwarded from [Pubsub_mem.publish]). *)
-val backend_publish :
-  config -> channel:string -> message:string ->
-  (int, Backend_types.error) result
-
-val backend_subscribe :
-  config -> channel:string -> callback:(string -> unit) ->
-  (unit, Backend_types.error) result
-
 (** [true] iff the backend mirrors keys to local-filesystem
     directories (FileSystem backend). *)
 val backend_supports_local_dir : storage_backend -> bool
-
-val backend_cleanup_pubsub :
-  config -> days:int -> max_messages:int ->
-  (int, Backend_types.error) result
 
 (** {1 Path / key conversion} *)
 

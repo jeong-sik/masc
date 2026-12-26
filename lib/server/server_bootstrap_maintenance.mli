@@ -42,8 +42,7 @@ val run_periodic_task_gc : Workspace.config -> days:int -> unit
     run by the maintenance loop: first due at startup, then every
     24h of uptime, independent of the JSONL-prune outcome. Terminal tasks
     older than [days] move to [tasks-archive.json]; non-terminal tasks are
-    never archived, and old workspace messages and backend pubsub are never
-    touched. Failures are logged here and never propagate to the cleanup
+    never archived, and old workspace messages are never touched. Failures are logged here and never propagate to the cleanup
     loop. *)
 
 val recover_keeper_msg_requests_on_startup :

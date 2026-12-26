@@ -52,32 +52,3 @@ let generate_node_id () =
   let pid = Unix.getpid () in
   Printf.sprintf "%s-%d-%s" hostname pid (Random_id.hex ~bytes:node_id_suffix_bytes)
 ;;
-
-(* ============================================ *)
-(* In-Memory Pub/Sub (shared by Memory + FS)    *)
-(* ============================================ *)
-
-module Pubsub_mem = struct
-  type t = {
-    subscribers: (string, (string -> unit) list) Hashtbl.t;
-  }
-
-  let create () = { subscribers = Hashtbl.create 16 }
-
-  let publish t ~channel ~message =
-    match Hashtbl.find_opt t.subscribers channel with
-    | None -> Ok 0
-    | Some callbacks ->
-        List.iter (fun cb ->
-          try cb message with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
-            Log.Backend.warn "subscriber callback failed: %s" (Printexc.to_string exn)
-        ) callbacks;
-        Ok (List.length callbacks)
-
-  let subscribe t ~channel ~callback =
-    let existing = match Hashtbl.find_opt t.subscribers channel with
-      | Some cbs -> cbs | None -> []
-    in
-    Hashtbl.replace t.subscribers channel (callback :: existing);
-    Ok ()
-end

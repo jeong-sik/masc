@@ -37,22 +37,3 @@ val node_id_suffix_bytes : int
     states the width against this value instead of copying the number. *)
 
 val generate_node_id : unit -> string
-
-(** {1 In-Memory Pub/Sub}
-
-    Shared by the Memory and FileSystem backends. *)
-module Pubsub_mem : sig
-  type t
-
-  val create : unit -> t
-
-  (** [publish t ~channel ~message] invokes every subscriber callback on
-      [channel] with [message]. Returns the number of subscribers notified
-      ([Ok 0] when no subscribers). Subscriber exceptions are logged;
-      [Eio.Cancel.Cancelled] is re-raised. *)
-  val publish : t -> channel:string -> message:string -> int result
-
-  (** Append [callback] to the subscriber list for [channel]. *)
-  val subscribe :
-    t -> channel:string -> callback:(string -> unit) -> unit result
-end

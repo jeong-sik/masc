@@ -99,10 +99,6 @@ let dated_store_root config = Dated_jsonl.Store.root_of_base_path ~base_path:con
 
 let task_ledger config = Dated_jsonl.Store.at (dated_store_root config) Events
 
-(** Shared in-memory pubsub for FileSystem and Memory backends.
-    All supported backends now share the same in-memory pubsub. *)
-let shared_pubsub = Backend_types.Pubsub_mem.create ()
-
 (** Adapt Backend get (returns Ok string | Error NotFound) to
     the (string option, error) result shape used by all callers. *)
 let backend_get config ~key =
@@ -166,23 +162,9 @@ let backend_commit_under_lease config ~key ~ttl_seconds ~owner publish =
   | FileSystem t ->
       Backend.FileSystem.commit_under_lease t ~key ~owner ~ttl_seconds publish
 
-let backend_publish config ~channel ~message =
-  match config.backend with
-  | Memory _ | FileSystem _ ->
-      Backend_types.Pubsub_mem.publish (shared_pubsub) ~channel ~message
-
-let backend_subscribe config ~channel ~callback =
-  match config.backend with
-  | Memory _ | FileSystem _ ->
-      Backend_types.Pubsub_mem.subscribe (shared_pubsub) ~channel ~callback
-
 let backend_supports_local_dir = function
   | FileSystem _ -> true
   | Memory _ -> false
-
-let backend_cleanup_pubsub config ~days ~max_messages =
-  let _ = config, days, max_messages in
-  Ok 0
 
 (* ============================================ *)
 (* Key/path conversion                          *)

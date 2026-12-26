@@ -847,7 +847,7 @@ not read them.
   none: the turn then runs at ordinary speed, and is not refused. The log line `Codex
   speed` of a Keeper's turn says what was asked and what it ran at. The speed is of that
   turn alone, so a step that no longer says one is back at ordinary speed with its next
-  turn. It takes codex-cli 0.151.0 or later; an older one ignores it.
+  turn.
 - Two steps that ask for the same thing share their calls. A walk calls each
   account with one model and one set of values once: a later step that comes to
   the same call goes past it.

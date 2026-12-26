@@ -32,8 +32,7 @@ type listed_model = {
   id : string; model : string; is_default : bool;
   supported_reasoning_efforts : string list;
   service_tiers : string list;
-  (* The ids of the speeds this account lists for the model. Empty when Codex
-     lists none or is too old to. *)
+  (* The ids of the speeds this account lists for the model. *)
 }
 
 val service_tier : Runtime_speed.t -> string

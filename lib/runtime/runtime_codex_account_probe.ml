@@ -75,8 +75,8 @@ let read_model_pages io ~request_id =
         Ok (List.rev reversed)
       | _ -> Runtime_codex_error.protocol_error stage "missing or invalid reasoning efforts"
     in
-    (* Read for a step that says a speed, so a list without them, as an older
-       Codex sends it, refuses no turn. *)
+    (* Read for a step that says a speed, so a model without them refuses no
+       turn. *)
     let service_tiers =
       match List.assoc_opt "serviceTiers" fields with
       | Some (`List tiers) ->

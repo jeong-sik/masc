@@ -155,6 +155,18 @@ test('words of an author stay words in the guide', async () => {
   assert.doesNotMatch(guide, /^# (?!slow-bread$)/m)
 })
 
+test('whoever does what the guide says loads files that are there, each after what it stands on', async () => {
+  // Two of them are shorter in the page than the row of a day, and no page without a framework can have them.
+  const parts = [
+    { name: 'a-b', html: '<tr><td>1</td></tr>' }, { name: 'day-row', html: '<style>.day { color: red }</style><p class="day"><slot></slot><b-c></b-c></p>' },
+    { name: 'b-c', html: '<style>.c { color: red }</style><i class="c">!</i>' }, { name: 'page', html: '<style>.a { color: red }</style><p class="a">1</p>' },
+  ]
+  const { held, text } = await carried({ parts, sheet: '<style>.b { color: red }</style><table><tbody><a-b></a-b></tbody></table><day-row>Thursday</day-row><page></page>' })
+  const asked = [...text('DESIGN.md').matchAll(/(?:href="|src="|import '\.\/|from '\.\/)slow-bread\/([^"']+)/g)].map(m => m[1]!), first = ['ground.css', 'foundation.css', 'components/day-row.css', 'components/b-c.css']
+  assert.deepEqual(asked, [...first, 'components/day-row.js', 'components/b-c.js', ...first, 'components/page.css', 'components/Page_.css', 'components/Page_'])
+  assert.deepEqual(asked.filter(file => !held.has(file) && !held.has(`${file}.tsx`)), [])
+})
+
 test('the guide names what the styles of the parts can share with a site', async () => {
   const css = `/* It isn't .old */ .card, .a:not(.b) > h3 { content: 'x' } ul li, .day a[href$=".pdf"] { margin: 0.5em } @keyframes rise { 0.5% { top: 0 } }`
   const { text } = await carried({ sheet: '<day-row></day-row>', parts: [{ name: 'day-row', html: `<style>${css}</style><p class="card"></p>` }] }), told = new Set([...text('DESIGN.md').matchAll(/`([^`]+)`/g)].map(m => m[1]))

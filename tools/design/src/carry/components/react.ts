@@ -224,7 +224,7 @@ export function reactFiles(components: Components, design: string, pictures: Rea
     return { file, text: [
       ...(name === PAGE
         ? [`// The page of ${design}.${css ? ` Its styles are in ${inReact}.css, which a site loads after the others.` : ''}`]
-        : [`// ${onOneLine(`The part ${name} of ${design}.`)}${css ? ` Its styles are in ${name}.css, which a page takes once.` : ''}`]),
+        : [`// ${onOneLine(`The part ${name} of ${design}.`)}${css ? ` Its styles are in ${name}.css, which a site loads once.` : ''}`]),
       ...(inside[0] === SPACE || inside.at(-1) === SPACE ? ['// The space beside it is in the drawings too, as between two words.'] : []),
       ...(types.size ? [`import type { ${[...types].sort().join(', ')} } from 'react'`] : []),
       ...[...needs].map(n => `import { ${called.get(n)} } from './${called.get(n)}'`),

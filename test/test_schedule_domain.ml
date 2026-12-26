@@ -136,7 +136,7 @@ let test_calendar_uses_ledger_text () =
     "2026-12-28T00:00:00Z"
 ;;
 
-let test_daily_recurrence_next_due_uses_fixed_offset_alias () =
+let test_daily_recurrence_next_due_in_seoul () =
   let req =
     request
       ~recurrence:
@@ -160,20 +160,68 @@ let test_daily_recurrence_next_due_accepts_explicit_fixed_offset () =
   | Some due_at -> check (float 0.001) "next +09:00 09:00" 86400.0 due_at
 ;;
 
-let test_daily_recurrence_rejects_dst_iana_timezone () =
-  match
-    create_request ~schedule_id:"sched-1" ~requested_by:(human "requester")
-      ~scheduled_by:(human "scheduler") ~requested_at:100.0 ~due_at:200.0
-      ~payload:(payload_json ()) ~source:Operator_request
-      ~recurrence:
-        (Daily { hour = 9; minute = 0; second = 0; timezone = "America/New_York" })
-      ()
-  with
-  | Ok _ -> fail "expected DST-aware IANA timezone rejection"
-  | Error msg ->
-    check string "timezone error"
-      "recurrence.timezone must be UTC, Asia/Seoul, KST, or a fixed offset like +09:00; DST-aware IANA zones are not supported"
-      msg
+let test_local_calendar () =
+  let ny = "America/New_York" in
+  let daily timezone hour minute second = Daily { timezone; hour; minute; second } in
+  let cron expression = Cron { timezone = ny; expression } in
+  let check_next (recurrence, now, expected) =
+    let request = request ~recurrence () in
+    let stored =
+      match schedule_request_of_yojson (schedule_request_to_yojson request) with
+      | Ok row -> row
+      | Error reason -> fail reason
+    in
+    check (option (float 0.)) (recurrence_summary recurrence ^ " after " ^ now)
+      (Some (timestamp expected)) (next_due_after ~now:(timestamp now) stored)
+  in
+  List.iter check_next
+    [ daily ny 9 0 7, "2024-03-09T14:00:07Z", "2024-03-10T13:00:07Z"
+    ; daily ny 9 0 7, "2024-11-02T13:00:07Z", "2024-11-03T14:00:07Z"
+    ; daily "-05:00" 9 0 7, "2024-03-09T14:00:07Z", "2024-03-10T14:00:07Z"
+    ; daily ny 2 30 0, "2024-03-10T05:00:00Z", "2024-03-11T06:30:00Z"
+    ; cron "30 2,3 * * *", "2024-03-10T05:00:00Z", "2024-03-10T07:30:00Z"
+    ; daily ny 1 30 0, "2024-11-03T05:29:59Z", "2024-11-03T05:30:00Z"
+    ; daily ny 1 30 0, "2024-11-03T05:30:00Z", "2024-11-04T06:30:00Z"
+    ; cron "30 1 * * *", "2024-11-03T06:00:00Z", "2024-11-04T06:30:00Z"
+    ; cron "30 1,2 * * *", "2024-11-03T06:15:00Z", "2024-11-03T07:30:00Z"
+    ; cron "0 9 * * 1-5", "2024-03-08T14:00:00Z", "2024-03-11T13:00:00Z"
+    ; daily "Australia/Lord_Howe" 2 15 0, "2024-10-05T13:30:00Z", "2024-10-06T15:15:00Z"
+    ; daily "Pacific/Apia" 9 0 0, "2011-12-29T19:00:00Z", "2011-12-30T19:00:00Z"
+    ; daily "Asia/Seoul" 9 0 0, "1987-05-10T00:30:00Z", "1987-05-10T23:00:00Z"
+    ]
+;;
+
+let test_calendar_refusals () =
+  let now = timestamp "2024-01-01T00:00:00Z" in
+  let reject recurrence =
+    match
+      create_request ~schedule_id:"zone" ~requested_by:(human "requester")
+        ~scheduled_by:(human "scheduler") ~requested_at:now ~due_at:(now +. 60.)
+        ~payload:(payload_json ()) ~source:Operator_request ~recurrence ()
+    with
+    | Ok _ -> failf "admitted %s" (recurrence_summary recurrence)
+    | Error _ -> ()
+  in
+  List.iter
+    (fun timezone -> reject (Daily { hour = 9; minute = 0; second = 0; timezone }))
+    [ "Unknown/City"; "localtime"; "right/America/New_York"; "posix/UTC"; "Asia/../Seoul"
+    ; "+-1:00"; "UTC+05:-1"; "+09:6_"; "+24:00" ];
+  let gaps = Cron { expression = "0 2 8-14 3 */7"; timezone = "America/New_York" } in
+  check (option (float 0.)) "second Sunday at 02:00 never occurs" None
+    (first_due_after ~now gaps);
+  reject gaps
+;;
+
+let test_missing_zone_does_not_lose_a_row () =
+  let recurrence = Daily { timezone = "Missing/Zone"; hour = 9; minute = 0; second = 0 } in
+  let stored = { (request ()) with status = Due; recurrence } in
+  match schedule_request_of_yojson (schedule_request_to_yojson stored) with
+  | Error reason -> fail reason
+  | Ok row ->
+    check bool "the saved region is preserved" true (row.recurrence = recurrence);
+    match reschedule_after_due_signal ~now:row.due_at row with
+    | Some next -> check_status "no repeat delivery and no silent completion" Failed next.status
+    | None -> fail "the occurrence was left due"
 ;;
 
 let test_cron_recurrence_next_due_weekdays () =
@@ -712,12 +760,14 @@ let () =
             test_interval_recurrence_next_due;
           test_case "calendar rules use the text the ledger will store" `Quick
             test_calendar_uses_ledger_text;
-          test_case "daily recurrence next due uses fixed-offset alias" `Quick
-            test_daily_recurrence_next_due_uses_fixed_offset_alias;
+          test_case "daily recurrence next due in Seoul" `Quick
+            test_daily_recurrence_next_due_in_seoul;
           test_case "daily recurrence next due accepts explicit fixed offset" `Quick
             test_daily_recurrence_next_due_accepts_explicit_fixed_offset;
-          test_case "daily recurrence rejects DST IANA timezone" `Quick
-            test_daily_recurrence_rejects_dst_iana_timezone;
+          test_case "daily and cron follow the local calendar" `Quick test_local_calendar;
+          test_case "unknown clocks and rules that only name gaps" `Quick test_calendar_refusals;
+          test_case "a missing zone keeps the stored row readable" `Quick
+            test_missing_zone_does_not_lose_a_row;
           test_case "cron recurrence next due weekdays" `Quick
             test_cron_recurrence_next_due_weekdays;
           test_case "cron recurrence supports steps ranges and Sunday alias" `Quick

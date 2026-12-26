@@ -3,7 +3,7 @@
 // flashes, and movement that goes on for whoever asked for less of it. The draft
 // stays as it is.
 import { type Cell, sets, type Sheet } from './board.ts'
-import { type Drawing, type Region, type Seen, TALLEST } from './eyes/look.ts'
+import { allOf, type Drawing, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { type Move, type Opening, readOpening, stopAt } from './eyes/opening.ts'
 import type { Pixels } from './eyes/png.ts'
 import { MARK } from './expand.ts'
@@ -54,8 +54,8 @@ const isMovement = ({ changes, when, duration, rounds }: Move): boolean => chang
 const PICTURES = 60, SHARE = 1 / 8, MOST_SECONDS = 3
 
 /** Looks at the seconds in which something changes often, each on the screen that has it in its middle, and with it at all that does so there. */
-async function lightsIn(drawing: Drawing, { frame, whole }: Seen, moves: readonly Move[]): Promise<Lights> {
-  const all = bursts(moves), left = new Set(all), flashes: Lights['flashes'][number][] = [], height = Math.min(frame.height, whole.height)
+async function lightsIn(drawing: Drawing, seen: Seen, moves: readonly Move[]): Promise<Lights> {
+  const { frame } = seen, whole = allOf(seen), all = bursts(moves), left = new Set(all), flashes: Lights['flashes'][number][] = [], height = Math.min(frame.height, whole.height)
   for (let looked = 0; looked < MOST_SECONDS; looked++) {
     const [first] = left
     if (!first) break
@@ -77,7 +77,7 @@ async function lightsIn(drawing: Drawing, { frame, whole }: Seen, moves: readonl
 }
 
 export async function atMoments({ browser, drawing, seen, values }: Stage, { moments: asked, at, scale: wanted }: Timed): Promise<Strip | Still> {
-  const { frame, whole } = seen, moments = [...new Set(asked)].sort((a, b) => a - b)
+  const { frame } = seen, whole = allOf(seen), moments = [...new Set(asked)].sort((a, b) => a - b)
   // Without a word a browser takes what the machine is set to.
   const prefer = (motion: 'no-preference' | 'reduce') =>
     drawing.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: frame.dark ? 'dark' : 'light' }, { name: 'prefers-reduced-motion', value: motion }] })

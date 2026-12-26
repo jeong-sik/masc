@@ -4,7 +4,7 @@
 import { fold, type Sized } from './board.ts'
 import type { Check, Measured } from './eyes/checks.ts'
 import { type Emptied, empty, enlarge, type Grown, grow, placeAround, texts } from './eyes/content.ts'
-import { type Drawing, type Seen, TALLEST } from './eyes/look.ts'
+import { allOf, type Drawing, type Seen, TALLEST } from './eyes/look.ts'
 import { PHOTOGRAPH } from './eyes/photographs.ts'
 import { KEPT_WHOLE } from './eyes/reading.ts'
 import { MARK, OF } from './expand.ts'
@@ -95,7 +95,7 @@ export async function under({ browser, drawing, seen, dress, lang }: Stage, { st
   await dress(seen.frame)
   await drawing.settle()
   const then = await drawing.see(seen.frame), done: Done = changed.stress === 'empty' ? { ...changed, lists: answered(changed.lists, came(seen, then)) } : changed
-  const place = at === undefined ? undefined : await drawing.run(placeAround, MARK, at), region = place ? clipped(place, then.whole) : then.whole
+  const place = at === undefined ? undefined : await drawing.run(placeAround, MARK, at), all = allOf(then), region = place ? clipped(place, all) : all
   const scale = Math.min(wanted, TALLEST / Math.max(region.width, region.height)), size = { width: Math.round(region.width * scale), height: Math.round(region.height * scale) }
   const picture = await fold(browser, { ...size, picture: await drawing.picture(region, scale) })
   return { done, flaws: fresh(seen.measured, then.measured, anywhere).filter(m => !ours(stress, m)), shown: place?.at, picture: { ...picture, scale: picture.scale * scale } }

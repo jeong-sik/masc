@@ -87,7 +87,9 @@ export interface Drawing {
   close(): Promise<void>
 }
 
-export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromium.
+export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromium, and WebP has room for 16,383.
+/** All of a page, also what its own picture leaves out because it is too long. */
+export const allOf = ({ frame, whole, facts }: Pick<Seen, 'frame' | 'whole' | 'facts'>): Region => ({ ...whole, height: lengthOf(frame, facts.height) })
 const HALF = 0.5         // Areas of colour are read from a picture half as wide.
 // A drawing from close by, with so much around it in px. The lines of an icon can be half a pixel thin, those of something larger are not.
 const ICON = 48, CLOSER = 4, CLOSE = 2, EDGE = 4
@@ -203,8 +205,9 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
         const far = figured(f, bare, HALF)
         if (!far) continue
         if (far.strongest >= FAINT) { figures.push(far); continue }
-        const x = Math.max(0, f.x - EDGE), y = Math.max(0, f.y - EDGE), scale = Math.max(f.w, f.h) > ICON ? CLOSE : CLOSER
-        const near = await pixels({ x, y, width: f.w + 2 * EDGE, height: f.h + 2 * EDGE }, scale)
+        const x = Math.max(0, f.x - EDGE), y = Math.max(0, f.y - EDGE), width = f.w + 2 * EDGE, height = f.h + 2 * EDGE
+        const scale = Math.min(Math.max(f.w, f.h) > ICON ? CLOSE : CLOSER, TALLEST / Math.max(width, height))
+        const near = await pixels({ x, y, width, height }, scale)
         figures.push(figured({ ...f, x: f.x - x, y: f.y - y }, near, scale) ?? far)
       }
       // Over a picture or a gradient no style tells what is around a field.

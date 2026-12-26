@@ -1,6 +1,6 @@
 // Draws a sheet and tells its author what came of it.
 import type { Browser } from './eyes/browser.ts'
-import { asWritten, draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
+import { allOf, asWritten, draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { between } from './between.ts'
 import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
 import { toCss } from './css.ts'
@@ -76,7 +76,11 @@ const same = (asked: string, drew: string) => {
   return plain(drew).startsWith(plain(asked)) || plain(asked).startsWith(plain(drew))
 }
 
-export interface Scaled extends Sized { readonly scale: number }
+export interface Scaled extends Sized {
+  readonly scale: number
+  /** What of the page is on it. */
+  readonly region: Region
+}
 
 export interface Hand {
   make(job: Job): Promise<Made>
@@ -181,11 +185,11 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         })
     },
     look: (job, frame, where, asked) => drawn({ ...job, frames: [frame] },
-      async (drawing, { whole }): Promise<Scaled | undefined> => {
-        const region: Region | undefined = where === undefined ? whole : await drawing.find(where)
+      async (drawing, seen): Promise<Scaled | undefined> => {
+        const region = where === undefined ? allOf(seen) : await drawing.find(where)
         if (!region?.width || !region.height) return undefined
         const scale = Math.min(asked, TALLEST / Math.max(region.width, region.height))
-        return { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale), scale }
+        return { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale), scale, region }
       },
       async (_drawing, _composed, [seen]) => seen),
     during: (job, frame, asked) => once(job, frame, stage => inState(stage, asked)),

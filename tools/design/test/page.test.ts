@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { startBrowser } from '../src/eyes/browser.ts'
-import { draw } from '../src/eyes/look.ts'
+import { allOf, draw, TALLEST } from '../src/eyes/look.ts'
 import { readPage } from '../src/eyes/page.ts'
+import { patches, tally } from '../src/eyes/palette.ts'
 import { LOST, MARK } from '../src/expand.ts'
 import { ground } from '../src/ground.ts'
+import { toNumber } from '../src/share.ts'
 import { browser, drawing, start } from './program.ts'
 
 test('a page whose names hide those of its document is read like any other', { ...drawing, timeout: 300_000 }, async t => {
@@ -36,12 +38,29 @@ test('every font that a page writes with is asked for, also where no text stands
 test('a page that is too long for twice its size is shown as large as a picture can be', { ...drawing, timeout: 300_000 }, async t => {
   const { hello, told, draft } = await start(t)
   await hello()
-  const { say } = await told({ ask: 'look', draft: await draft('<style>body,p{margin:0}</style><p style="height:12000px">느린빵</p>'), frame: '390', scale: 2 })
-  assert.match(say[0]!, /^the whole page at 390, 390x12000px, /)
+  // The second one is longer than a picture can be at all.
+  for (const long of [12_000, 20_000]) {
+    const { say } = await told({ ask: 'look', draft: await draft(`<style>body,p{margin:0}</style><p style="height:${long}px">느린빵</p>`), frame: '390', scale: 2 })
+    assert.match(say[0]!, new RegExp(`^the whole page at 390, 390x${long}px, `))
+  }
 })
 
 const PHONE = { width: 390, height: 844, fixed: false, dark: false }, DESK = { ...PHONE, width: 1440, height: 900 }
 const LOAF = '#b5532a'
+
+test('a page that is longer than a picture can be is seen to its end, and so is a drawing on it', { ...drawing, timeout: 300_000 }, async t => {
+  const eyes = await startBrowser(browser!), LONG = 20_000, END = 1000, LINE = LONG - END
+  t.after(() => eyes.close())
+  const page = await draw(eyes, `<!doctype html><style>body{margin:0;background:#fff} svg,i{display:block} svg{margin-left:40px} i{height:${END}px;background:${LOAF}}</style>
+    <svg width="100" height="${LINE}"><path d="M20 0V${LINE}" stroke="#ddd" stroke-width="4"/></svg><i></i>`)
+  const seen = await page.see(PHONE), all = allOf(seen), shown = patches(tally(await page.pixels(all, TALLEST / all.height)))
+  await page.close()
+  assert.equal(all.height, LONG)
+  assert.ok(Math.abs((shown.find(p => p.hex === LOAF)?.share ?? 0) - END / LONG) < 0.01)
+  // The line is so pale that it is looked at from close by, as far as a picture has room. This is its contrast.
+  const [pale = 0] = seen.measured.filter(m => m.check === 'figure').map(m => toNumber(m.value))
+  assert.ok(Math.abs(pale - 1.36) < 0.1, String(pale))
+})
 
 test('a page that begins at its right side is pictured like one that begins at its left', { ...drawing, timeout: 300_000 }, async t => {
   const eyes = await startBrowser(browser!)

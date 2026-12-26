@@ -480,6 +480,23 @@ let with_voice_config_file contents f =
 
 let broken_config_json = "{ this is not json"
 
+let rejected_voice_host = "private-fixture.invalid"
+
+let test_invalid_voice_toml_omits_rejected_values () =
+  let refused ~reason text =
+    match Voice_config.parse_runtime_toml_text text with
+    | Ok _ -> fail "the malformed voice configuration loaded"
+    | Error message ->
+      check bool "the error identifies the problem" true
+        (String_util.string_contains_substring ~needle:reason message);
+      check bool "the error omits the rejected address" false
+        (String_util.string_contains_substring ~needle:rejected_voice_host message)
+  in
+  let start = "[voice.stt]\nendpoints = { base_url = \"https://" ^ rejected_voice_host in
+  refused ~reason:"runtime.toml parse error" start;
+  refused ~reason:"stt.endpoints" (start ^ "\" }\n")
+;;
+
 (* A speak under a voice config that exists and does not parse. The Gate is
    not asked: nothing can be played under that config, so a review would
    approve nothing and hide why. The tool answers with the loader's own
@@ -498,7 +515,9 @@ let test_keeper_voice_speak_under_an_invalid_config_is_refused_without_review ()
   let clock = Eio.Stdenv.clock env in
   let mono_clock = Eio.Stdenv.mono_clock env in
   Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
-    with_voice_config_file {|{ "capture": { "trigger_margin_db": "6" } }|} (fun () ->
+    let refused ~field ~rule contents =
+      with_voice_config_file contents
+      @@ fun () ->
       let config = test_config () in
       let meta = make_keeper_meta "voice-invalid-config-keeper" in
       let refuse_review ~operation ~input:_ ~call_summary:_ ~continue:_ =
@@ -519,11 +538,11 @@ let test_keeper_voice_speak_under_an_invalid_config_is_refused_without_review ()
         Yojson.Safe.Util.(member "status" json |> to_string);
       let message = Yojson.Safe.Util.(member "message" json |> to_string) in
       check bool "the refusal names the key that did not parse" true
-        (String_util.string_contains_substring
-           ~needle:"capture.trigger_margin_db"
-           message);
-      check bool "and the type it wanted" true
-        (String_util.string_contains_substring ~needle:"must be a number" message);
+        (String_util.string_contains_substring ~needle:field message);
+      check bool "the refusal describes the expected input" true
+        (String_util.string_contains_substring ~needle:rule message);
+      check bool "the rejected value is absent from the entire tool response" false
+        (String_util.string_contains_substring ~needle:rejected_voice_host raw);
       (* Exactly the loader's sentence, with nothing in front of it. The
          bridge answers "voice config load failed: <sentence>", so an exact
          match also pins that the refusal came from the tool's one read and
@@ -535,7 +554,33 @@ let test_keeper_voice_speak_under_an_invalid_config_is_refused_without_review ()
         | Ok _ -> fail "the fixture must not load"
       in
       check string "the message is the loader's sentence, unprefixed" loaders_sentence
-        message))
+        message
+    in
+    refused ~field:"capture.trigger_margin_db" ~rule:"must be a number"
+      {|{ "capture": { "trigger_margin_db": "6" } }|};
+    (* The endpoint itself is never parsed when a containing list or
+       section has the wrong shape. Its address must still stay private. *)
+    let address = `String ("https://" ^ rejected_voice_host ^ "/v1") in
+    let endpoint = `Assoc [ "base_url", address ] in
+    refused ~field:"root.tts" ~rule:"must be an object"
+      (Yojson.Safe.to_string (`Assoc [ "tts", `List [ endpoint ] ]));
+    refused ~field:"stt.endpoints" ~rule:"must be an array"
+      (Yojson.Safe.to_string (`Assoc [ "stt", `Assoc [ "endpoints", endpoint ] ]));
+    let session item =
+      Yojson.Safe.to_string
+        (`Assoc [ "session", `Assoc [ "endpoints", `List [ item ] ] ])
+    in
+    refused ~field:"session.endpoints[0]" ~rule:"must be an object"
+      (session (`List [ endpoint ]));
+    let malformed key =
+      session (`Assoc [ "id", `String "probe"; "kind", `String "voice_mcp"; key, endpoint ])
+    in
+    refused ~field:"session.endpoints[0].enabled" ~rule:"must be a boolean"
+      (malformed "enabled");
+    refused ~field:"session.endpoints[0].timeout_seconds" ~rule:"greater than zero"
+      (malformed "timeout_seconds");
+    refused ~field:"voice config" ~rule:"invalid"
+      (Printf.sprintf {|{ "stt": { "endpoints": %s } }|} rejected_voice_host))
 ;;
 
 (* Valid config whose TTS/STT endpoints all fail deterministically without
@@ -1034,6 +1079,10 @@ let () =
         ] )
     ; ( "voice_config_state"
       , [ test_case
+            "invalid voice TOML omits rejected values"
+            `Quick
+            test_invalid_voice_toml_omits_rejected_values
+        ; test_case
             "transcribe invalid config surfaces load failure"
             `Quick
             test_transcribe_invalid_config_surfaces_load_failure

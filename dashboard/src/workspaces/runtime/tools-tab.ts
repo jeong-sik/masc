@@ -490,8 +490,8 @@ async function fetchSkillsCatalog(signal: AbortSignal): Promise<Result<SkillsApi
 }
 
 /**
- * What became of a save (`POST /api/v1/skills/editor/save`). SKILL.md holds the text in all three. After
- * `saved_but_unpublished` the catalog that Keepers read does not hold it, and `reason` says why.
+ * What became of a save (`POST /api/v1/skills/editor/save`). After `saved_but_unpublished` the text was written
+ * to SKILL.md, but the catalog that Keepers read does not hold it, and `reason` says why.
  */
 const SkillSaveSchema = Schema.Union(
   Schema.Struct({ status: Schema.Literal('unchanged') }),
@@ -499,6 +499,16 @@ const SkillSaveSchema = Schema.Union(
   Schema.Struct({ status: Schema.Literal('saved_but_unpublished'), reason: Schema.String }),
 )
 const decodeSkillSave = Schema.decodeUnknownSync(SkillSaveSchema)
+
+/** A Skill whose last save is not live, with the server's reason. */
+interface UnpublishedSkill {
+  readonly key: string
+  readonly name: string
+  readonly reason: string
+}
+
+const withoutSkill = (key: string) => (skills: readonly UnpublishedSkill[]) =>
+  skills.filter((skill) => skill.key !== key)
 
 const toolsTabDashboardToolsQuery = graphql`
   query ToolsTabDashboardToolsQuery {
@@ -579,7 +589,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const sortedToolRowsRef = useRef<readonly DashboardToolRow[]>([])
   const lastToolRowsRef = useRef<readonly DashboardToolRow[] | null>(null)
   const pendingScrollToolNameRef = useRef<string | null>(null)
-  const [banner, setBanner] = useState<{ kind: 'err' | 'warn'; text: string } | null>(null)
+  /** What went wrong last, and the Skill it is about. */
+  const [banner, setBanner] = useState<{ skill: string; text: string } | null>(null)
 
   // Skills editor state
   const skillsSplitRef = useRef<HTMLDivElement>(null)
@@ -595,6 +606,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const [skillAccess, setSkillAccess] = useState<'read_only' | 'read_write'>('read_only')
   const [skillPreviewNote, setSkillPreviewNote] = useState<string | null>(null)
   const [skillBusy, setSkillBusy] = useState(false)
+  const [unpublishedSkills, setUnpublishedSkills] = useState<readonly UnpublishedSkill[]>([])
 
   const skillReadRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
@@ -615,6 +627,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     setSkillSource('')
     setSkillPreviewNote(null)
     setSkillBusy(false)
+    setUnpublishedSkills([])
   }, [canAdminTools])
 
   const toolsObs = resourceCache.observe<DashboardToolsCatalog>(TOOLS_CATALOG_KEY).value
@@ -837,13 +850,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     if (!mountedRef.current || ctrl.signal.aborted || sessionEpoch.peek() !== startEpoch || selectedSkillKeyRef.current !== targetKey) return
     setSkillBusy(false)
     if (!res.ok) {
-      setBanner({ kind: 'err', text: `SKILL.md 읽기 실패: ${res.error.message}` })
+      setBanner({ skill: targetKey, text: `SKILL.md 읽기 실패: ${res.error.message}` })
       setSkillSource('')
       return
     }
-    // The banner is about the Skill on screen, and the server opens a SKILL.md only while the catalog holds the
-    // same text: what opened is live.
-    setBanner(null)
+    // The server opens a SKILL.md only while the catalog holds the same text: what opened is live.
+    setUnpublishedSkills(withoutSkill(targetKey))
+    setBanner((cur) => (cur?.skill === targetKey ? null : cur))
     setSkillSource(res.value.source_text ?? '')
     setSkillAccess(res.value.access ?? 'read_only')
   }
@@ -889,7 +902,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     setSkillBusy(false)
     if (!res.ok) {
       setBanner({
-        kind: 'err',
+        skill: savedKey,
         text: res.error.kind === 'conflict_cas'
           ? '스킬 리비전 충돌 (409) — 스킬 목록을 새로고침 후 다시 편집하세요.'
           : res.error.kind === 'decode'
@@ -898,21 +911,22 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       })
       return
     }
+    setBanner(null)
     const save = res.value
     switch (save.status) {
       case 'unchanged':
-        setBanner(null)
+        setUnpublishedSkills(withoutSkill(savedKey))
         pushShellToast('SKILL.md에 이미 같은 내용이 있습니다.', 'success')
         break
       case 'saved_and_published':
-        setBanner(null)
+        setUnpublishedSkills(withoutSkill(savedKey))
         pushShellToast('SKILL.md를 저장했습니다.', 'success')
         break
       case 'saved_but_unpublished':
-        setBanner({
-          kind: 'warn',
-          text: `'${selectedSkill.identity.name}' 스킬을 파일에는 저장했지만 아직 적용되지 않았습니다. Keeper는 이 내용을 읽지 않습니다. 이유를 해결한 뒤 masc-tui에서 /skill refresh를 실행하고 스킬을 다시 여세요. 이유: ${save.reason}`,
-        })
+        setUnpublishedSkills((cur) => [
+          ...withoutSkill(savedKey)(cur),
+          { key: savedKey, name: selectedSkill.identity.name, reason: save.reason },
+        ])
         break
     }
     const refreshed = await resourceCache.fetch<SkillsApiPayload>(
@@ -1046,8 +1060,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         </div>
       </header>
 
+      ${unpublishedSkills.map(({ key, name, reason }) => html`
+        <div key=${key} role="alert" className="ap-error sev-warn">
+          ${`'${name}' 스킬을 파일에 저장했지만 아직 적용되지 않았습니다. Keeper는 이 내용을 읽지 않습니다. 원인을 해결하고 masc-tui에서 /skill refresh를 실행한 뒤 스킬을 다시 여세요. 그사이 파일이 바뀌었으면 바뀐 글이 열리니, 편집한 글을 먼저 복사해 두세요. 원인: ${reason}`}
+        </div>
+      `)}
       ${banner && html`
-        <div role="alert" className=${banner.kind === 'warn' ? 'ap-error sev-warn' : 'ap-error'}>
+        <div role="alert" className="ap-error">
           ${banner.text}
         </div>
       `}

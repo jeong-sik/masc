@@ -379,42 +379,33 @@ describe('ToolsTab keyboard & filter UX', () => {
     expect(drawer.textContent).toContain(activeOrder[0]!)
   })
 
-  it('says when a saved Skill is not live, and does not put the next save on top of a text nobody has seen', async () => {
+  it('says that a saved Skill is not live until it opens again, and does not put the next save on top of a text nobody has seen', async () => {
     resetShellStateForTests()
     installFetchMock()
     const others = globalThis.fetch
+    const reason = 'candidate revision was not present after publication'
     /** The revision each save was made on. */
     const savedOn: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/api/v1/skills/editor/save')) {
         savedOn.push(JSON.parse(String(init?.body)).reference.content_revision)
-        return jsonResponse({
-          status: 'saved_but_unpublished',
-          preview: { diagnostics: [] },
-          reason: 'candidate revision was not present after publication',
-          audit_status: 'audit_call_returned',
-        })
+        return savedOn.length === 1
+          ? jsonResponse({
+              status: 'saved_but_unpublished',
+              preview: { diagnostics: [] },
+              reason,
+              audit_status: 'audit_call_returned',
+            })
+          : jsonResponse({ ok: false, code: 'revision_conflict', error: 'SKILL.md changed' }, 409)
       }
-      // Another writer changed the file in between, and the catalog holds that text.
+      // Another writer changed alpha-skill in between, and the catalog holds that text.
       if (savedOn.length > 0 && parseGraphqlRequest(url, init)?.op === 'ToolsTabSkillsQuery') {
-        return jsonResponse({
-          data: {
-            skills: {
-              __typename: 'SkillCatalogReady',
-              snapshotRevision: 'rev-2',
-              surfaces: [{
-                __typename: 'SkillInstructionSurface',
-                reference: {
-                  identity: { sourceId: 'local', packageId: 'core', name: 'alpha-skill' },
-                  contentRevision: 'another-writer',
-                },
-                bodyBytes: 9,
-              }],
-              rejections: [],
-            },
-          },
-        })
+        const listed = await (await others(input, init)).json()
+        const alpha = listed.data.skills.surfaces[0]
+        alpha.reference.contentRevision = 'another-writer'
+        alpha.bodyBytes = 9
+        return jsonResponse(listed)
       }
       return others(input, init)
     }) as typeof fetch
@@ -429,23 +420,27 @@ describe('ToolsTab keyboard & filter UX', () => {
     fireEvent.click(skillButtons()[0]!)
     const saveButton = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
       .find((b) => b.textContent?.trim() === '저장')
+    const answered = () => waitFor(() => expect(saveButton()?.disabled).toBe(false))
     const save = async () => {
-      await waitFor(() => expect(saveButton()?.disabled).toBe(false))
+      await answered()
       fireEvent.click(saveButton()!)
-      await waitFor(() => expect(saveButton()?.disabled).toBe(false))
+      await answered()
     }
+    const notLive = () => Array.from(container.querySelectorAll('[role="alert"]'))
+      .find((alert) => alert.textContent?.includes(reason))?.textContent
 
     await save()
-    const said = container.querySelector('[role="alert"]')?.textContent
-    expect(said).toContain('alpha-skill')
-    expect(said).toContain('candidate revision was not present after publication')
+    expect(notLive()).toContain('alpha-skill')
     expect(shellToasts.value.filter((toast) => toast.tone === 'success')).toEqual([])
 
-    await waitFor(() => expect(skillButtons()).toHaveLength(1))
+    await waitFor(() => expect(skillButtons()[0]!.textContent).toContain('9B'))
     await save()
     expect(savedOn).toEqual(['r1', 'r1'])
 
-    // A Skill that opens again is live.
+    // Neither a refused save nor another Skill makes the saved text live. The Skill itself opens only when it is.
+    fireEvent.click(skillButtons()[1]!)
+    await answered()
+    expect(notLive()).toContain('alpha-skill')
     fireEvent.click(skillButtons()[0]!)
     await waitFor(() => expect(container.querySelector('[role="alert"]')).toBeNull())
   })

@@ -21,8 +21,8 @@ function ofPage(findings: readonly Finding[]): readonly Finding[] {
   return findings.map(f => (open(f) ? { ...f, hangs: [...f.hangs, PAGE] } : f))
 }
 
-export function inFrame(before: Remembered, after: Remembered, { to, typed: drawn }: Paired, told: ReadonlySet<string>): Framed {
-  const typed = drawn !== undefined, both = laid(before, after, to), wrote = wroteIn(both, typed), causes = causesOf(both, typed, wrote)
+export function inFrame(before: Remembered, after: Remembered, which: Paired, told: ReadonlySet<string>): Framed {
+  const { to, typed: drawn } = which, typed = drawn !== undefined, both = laid(before, after, which), wrote = wroteIn(both, typed), causes = causesOf(both, typed, wrote)
   const seen: Finding[] = [...dressed(both, causes, wrote.room), ...shifted(both, causes, wrote), ...lost(both, causes, wrote)]
   // The rules know what hangs on them when all else has asked for its causes.
   const findings = [...names(causes, told), ...rules(causes, typed), ...wrote.findings, ...seen]

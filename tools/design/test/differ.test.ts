@@ -190,6 +190,13 @@ test('only what is drawn counts as gone or new in a page typed anew', PATIENT, a
   assert.deepEqual(await counted(SHOP.replace('<aside>Since 1987</aside>', '<nav>Rye</nav><footer>Fig</footer>')), ['3', '4', '2'])
 })
 
+test('something new that is not drawn is told, unless it is written to be out of sight', PATIENT, async t => {
+  const { after } = await studio(t, { html: '<style>.note{display:none}</style><main><h1>Slow bread</h1><p>Open on Thursday</p></main>' }, ['390'])
+  const asked = async (put: string) => keys((await after({ edits: [{ put, where: 'after', of: 'e2' }] })).asked)
+  assert.deepEqual(await asked('<p class="note">Closed on Monday</p>'), ['e3'])
+  for (const put of ['<p hidden>Closed on Monday</p>', '<dialog><p>Closed on Monday</p></dialog>']) assert.deepEqual(await asked(put), [])
+})
+
 test('a line that speaks for several elements tells what each of them did', PATIENT, async t => {
   // One of them becomes higher, one wider, and two do both, each in a way of its own.
   const html = `<style>

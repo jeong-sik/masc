@@ -21,7 +21,7 @@ export interface One {
   readonly lined: Lined | undefined
 }
 
-/** An element that is in both texts or in one of them. It is drawn in one of the drawings at least, or holds something that is. */
+/** An element that is in both texts or in one of them. It is new, or drawn in one of the drawings at least, or holds something that is. */
 export interface Thing {
   /** Its mark after the change, or `was e12` when it is gone. */
   readonly mark: string
@@ -107,7 +107,7 @@ export function paired(before: readonly Remembered[], after: readonly Remembered
 
 const ROOTS = ['html', 'body'], SIDES = ['is', 'was'] as const
 
-export function laid(before: Remembered, after: Remembered, to: ReadonlyMap<string, string>): Laid {
+export function laid(before: Remembered, after: Remembered, { to, typed }: Paired): Laid {
   const side = ({ nodes, worn: { looks, dresses }, lined }: Remembered) => {
     const placed = new Map(nodes.map(n => [n.mark, n]))
     return new Map(Object.entries(looks).map(([mark, look]): [string, One] => {
@@ -122,7 +122,8 @@ export function laid(before: Remembered, after: Remembered, to: ReadonlyMap<stri
   ]
   const then = new Map(all.flatMap(t => (t.was ? [[t.was.mark, t]] : []))), now = new Map(all.flatMap(t => (t.is ? [[t.is.mark, t]] : [])))
   const up = (t: Thing, side: 'was' | 'is') => (side === 'is' ? now : then).get(t[side]?.within ?? '')
-  const kept = new Set(all.filter(t => t.was?.node ?? t.is?.node))
+  // Of a sheet that was typed anew nobody knows which elements are new, but for those that are drawn.
+  const kept = new Set(all.filter(t => t.was?.node ?? t.is?.node ?? (!typed && !t.was)))
   for (const t of kept) for (const side of SIDES) { const h = up(t, side); if (h) kept.add(h) }
   const things = all.filter(t => kept.has(t))
 

@@ -5,7 +5,7 @@ import type { Placed } from '../eyes/nodes.ts'
 import type { Look } from '../eyes/worn.ts'
 import { PAGE, partKey } from './causes.ts'
 import type { Finding } from './finding.ts'
-import type { Laid, Thing } from './laid.ts'
+import type { Laid, One, Thing } from './laid.ts'
 import { moved } from './order.ts'
 import { called, listed, pieces, px, quoted, sized } from './say.ts'
 
@@ -46,6 +46,10 @@ function words(was: string, is: string): string {
 
 /** Attributes that need no room themselves. What a class or a style asks for is followed through its declarations. */
 const UNFELT = /^(style|class|id|href|title|role|rel|target|name|for|alt|aria-.*|data-.*)$/
+
+/** Out of sight for good, or until somebody opens it. Whoever writes such an element knows that nothing of it is drawn. */
+const shut = ({ tag, look: { attributes } }: One): boolean =>
+  tag === 'datalist' || attributes['type'] === 'hidden' || 'hidden' in attributes || 'popover' in attributes || (/^(details|dialog|select)$/.test(tag) && !('open' in attributes))
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const wordsOf = (look: Look, node: Placed | undefined) => look.words ?? node?.words ?? ''
@@ -88,6 +92,7 @@ export function wroteIn({ before, things, page, text: { holder, inside } }: Laid
   }
   /** What came or went with it. What only got another holder is not counted. */
   const inIt = (t: Thing, side: 'was' | 'is') => { const n = heldBy(t, side).filter(o => !isBoth(o)).length; return n ? `, with ${n} element${n > 1 ? 's' : ''} in it` : '' }
+  const waits = (t: Thing | undefined): boolean => { for (let h = t; h; h = holder(h, 'is')) if (h.is && shut(h.is)) return true; return false }
   const movers = new Map<Thing, readonly Thing[]>()
   for (const [, all] of Map.groupBy(things.filter(isBoth), t => holderIn(t, 'is'))) {
     const stays = (t: Thing) => holderIn(t, 'was') === holderIn(t, 'is'), stayed = all.filter(stays)
@@ -104,8 +109,8 @@ export function wroteIn({ before, things, page, text: { holder, inside } }: Laid
     other.set(t, along ?? (by === PAGE ? t.mark : by))
     if (along !== undefined) findings.push({ key: t.mark, kind: 'wrote', thing: t, untold: true, hangs: [along], what: { text: '' } })
     else if (!is) findings.push({ ...told(t, by), what: { always: `is gone${inIt(t, 'was')}`, text: '' } })
-    else {
-      const at = is.node ? `${sized(is.node.w, is.node.h)} at x ${px(is.node.x)}, y ${px(is.node.y)}` : 'without a box'
+    else if (is.node || !waits(t)) {
+      const at = is.node ? `${sized(is.node.w, is.node.h)} at x ${px(is.node.x)}, y ${px(is.node.y)}` : heldBy(t, 'is').some(o => o.is?.node) ? 'without a box' : 'not drawn'
       findings.push({ ...told(t, by), what: { always: 'is new', text: `${at}${inIt(t, 'is')}` } })
     }
   }

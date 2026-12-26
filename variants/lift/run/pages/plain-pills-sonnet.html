@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘의 약</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #e9e6df; color: #161616; font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; word-break: keep-all; line-height: 1.35; }
+  main { width: 390px; min-height: 844px; margin: 0 auto; background: #fbfaf6; padding: 28px 20px; display: flex; flex-direction: column; gap: 16px; }
+
+  .date { font-size: 22px; font-weight: 600; color: #444; }
+  h1 { font-size: 34px; font-weight: 800; margin-top: 4px; }
+  h1 b { color: #0b4f9c; }
+
+  .row { border: 2px solid #c9c5bb; border-radius: 20px; padding: 16px 18px; background: #fff; display: flex; justify-content: space-between; align-items: center; }
+  .name { font-size: 28px; font-weight: 800; }
+  .count { font-size: 24px; font-weight: 600; margin-top: 2px; }
+  .state { font-size: 22px; font-weight: 800; white-space: nowrap; }
+  .done { background: #e4f2e6; border-color: #1f6b35; }
+  .done .state { color: #155227; }
+  .later .state { color: #4a4a4a; }
+
+  .now { border: 4px solid #0b4f9c; border-radius: 24px; background: #fff; padding: 20px 18px; }
+  .tag { display: inline-block; background: #0b4f9c; color: #fff; font-size: 20px; font-weight: 800; border-radius: 10px; padding: 5px 12px; }
+  .now .name { font-size: 36px; margin-top: 10px; }
+  .now .count { font-size: 30px; }
+  .pills { display: flex; gap: 10px; margin: 14px 0 18px; }
+  .pills i { width: 52px; height: 28px; border-radius: 14px; border: 3px solid #161616; background: linear-gradient(90deg, #ffc94a 50%, #fff 50%); }
+
+  .toggle { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .btn { display: flex; align-items: center; justify-content: center; min-height: 92px; border-radius: 20px; background: #0b4f9c; color: #fff; font-size: 30px; font-weight: 800; cursor: pointer; text-align: center; }
+  .toggle:focus-visible + .now .btn, .toggle:focus-visible + .now .undo { outline: 4px solid #e08a00; outline-offset: 3px; }
+
+  .after { display: none; }
+  .msg { font-size: 24px; font-weight: 700; color: #155227; margin: 10px 0 16px; }
+  .undo { display: flex; align-items: center; justify-content: center; min-height: 64px; border: 3px solid #555; border-radius: 16px; font-size: 22px; font-weight: 700; cursor: pointer; }
+
+  .toggle:checked + .now { background: #e4f2e6; border-color: #1f6b35; }
+  .toggle:checked + .now .tag { background: #155227; }
+  .toggle:checked + .now .before { display: none; }
+  .toggle:checked + .now .after { display: block; }
+  main:has(.toggle:checked) .left-before { display: none; }
+  .left-after { display: none; }
+  main:has(.toggle:checked) .left-after { display: inline; }
+
+  .family { margin-top: auto; border-radius: 18px; background: #f1eee5; padding: 16px 18px; font-size: 21px; font-weight: 600; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="date">12월 25일 금요일</p>
+    <h1>
+      <span class="left-before">남은 약 <b>4알</b></span>
+      <span class="left-after">남은 약 <b>3알</b></span>
+    </h1>
+  </header>
+
+  <section class="row done" aria-label="아침 약">
+    <div>
+      <p class="name">아침</p>
+      <p class="count">2알</p>
+    </div>
+    <p class="state">✓ 먹었어요</p>
+  </section>
+
+  <input class="toggle" type="checkbox" id="lunch">
+  <section class="now" aria-label="점심 약">
+    <span class="tag">
+      <span class="before">지금 드실 약</span>
+      <span class="after">✓ 먹었어요</span>
+    </span>
+    <p class="name">점심</p>
+    <p class="count">1알</p>
+    <div class="pills" aria-hidden="true"><i></i></div>
+
+    <div class="before">
+      <label class="btn" for="lunch">점심 약 먹었어요</label>
+    </div>
+    <div class="after">
+      <p class="msg" role="status">잘하셨어요.<br>자녀에게 알려 드려요.</p>
+      <label class="undo" for="lunch">잘못 눌렀어요</label>
+    </div>
+  </section>
+
+  <section class="row later" aria-label="저녁 약">
+    <div>
+      <p class="name">저녁</p>
+      <p class="count">3알</p>
+    </div>
+    <p class="state">아직 전이에요</p>
+  </section>
+
+  <p class="family">약을 드시고 버튼을 누르면<br>자녀에게 알림이 가요.</p>
+</main>
+</body>
+</html>

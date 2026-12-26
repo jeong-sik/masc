@@ -22,9 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, what: afar }
-          - { os: ubuntu-24.04, what: widths }
-          - { os: ubuntu-24.04, what: answers }
+          - { os: ubuntu-24.04, what: lift }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

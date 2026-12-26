@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>골목 책방</title>
+<link rel="stylesheet" href="https://example.invalid/fonts.css">
+<style>
+  @import url("https://example.invalid/more.css");
+  :root{
+    --bg:#f7f5ef;        /* 헌 종이 */
+    --fg:#22201b;
+    --muted:#6d675b;
+    --point:#1f5b46;     /* 간판 */
+    --line:#d9d3c4;
+    --serif:"Noto Serif KR","Nanum Myeongjo",serif;
+    --sans:"Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;
+    --unused:#ff00ff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:16px;line-height:1.75;word-break:keep-all}
+  .page{max-width:1080px;margin:0 auto;padding:0 40px}
+  .top{display:flex;justify-content:space-between;align-items:center;height:72px;border-bottom:1px solid var(--line)}
+  .top strong{font-family:var(--serif);font-size:22px;color:var(--point)}
+  .top a{color:var(--muted);text-decoration:none;font-size:14px;margin-left:24px}
+  .hero{padding:88px 0 72px}
+  .hero h1{font-family:var(--serif);font-size:56px;line-height:1.3;letter-spacing:-.03em;font-weight:700}
+  .hero p{margin-top:20px;font-size:19px;color:var(--muted);max-width:560px}
+  .books{display:grid;grid-template-columns:repeat(4,1fr);gap:24px;border-top:1px solid var(--line);padding:40px 0 88px}
+  .book .cover{height:240px;background:#e4dccb;border-radius:4px;display:flex;align-items:flex-end;padding:16px;font-family:var(--serif);font-weight:700;font-size:20px;line-height:1.4}
+  .book:nth-child(2) .cover{background:var(--point);color:#fff}
+  .book:nth-child(3) .cover{background:#c9843f}
+  .book h3{margin-top:14px;font-size:16px;font-weight:600}
+  .book span{font-size:14px;color:var(--muted)}
+  .visit{background:var(--point);color:#f7f5ef;padding:56px 0}
+  .visit .page{display:flex;justify-content:space-between;gap:40px}
+  .visit h2{font-family:var(--serif);font-size:32px;line-height:1.4}
+  .visit dl{display:grid;grid-template-columns:auto 1fr;gap:6px 20px;font-size:15px}
+  .visit dt{opacity:.7}
+  @media (max-width:720px){
+    .page{padding:0 20px}
+    .hero{padding:56px 0 40px}
+    .hero h1{font-size:36px}
+    .hero p{font-size:17px}
+    .books{grid-template-columns:repeat(2,1fr);gap:16px;padding:28px 0 56px}
+    .book .cover{height:180px;font-size:17px}
+    .visit .page{flex-direction:column}
+    .visit h2{font-size:26px}
+  }
+</style></head><body>
+<div class="page"><div class="top"><strong>골목 책방</strong><nav><a href="#">새로 온 책</a><a href="#">모임</a><a href="#">오시는 길</a></nav></div>
+<section class="hero"><h1>천천히 고르고,<br>오래 읽는 책</h1><p>서가는 작지만 한 권씩 직접 읽고 들여놓습니다. 비 오는 날에는 창가 자리에서 차를 내어 드려요.</p></section>
+<section class="books"><div class="book"><div class="cover">물가의 집</div><h3>물가의 집</h3><span>소설, 1만 4천 원</span></div><div class="book"><div class="cover">밤의 식물원</div><h3>밤의 식물원</h3><span>산문, 1만 6천 원</span></div><div class="book"><div class="cover">느린 걸음</div><h3>느린 걸음</h3><span>기행, 1만 5천 원</span></div><div class="book"><div class="cover">겨울 부엌</div><h3>겨울 부엌</h3><span>요리, 2만 2천 원</span></div></section></div>
+<section class="visit"><div class="page"><h2>골목 끝,<br>초록 대문</h2><dl><dt>여는 날</dt><dd>수요일부터 일요일까지</dd><dt>시간</dt><dd>낮 열두 시부터 저녁 여덟 시</dd><dt>찾아오기</dt><dd>우물 앞에서 오른쪽 골목으로 들어오세요</dd></dl></div></section>
+</body></html>

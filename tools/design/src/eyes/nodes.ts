@@ -1,5 +1,11 @@
 // Where each marked element came to lie, and how it is set. Runs inside the
-// laid-out page, so it holds everything it uses.
+// laid-out page, so it holds everything it uses or names it in `uses`.
+import type { Hex } from '../colour.ts'
+
+/** What fills something in the place of one colour. */
+export type Pattern = 'gradient' | 'picture'
+/** Of the images of a ground. A gradient over a picture is told as the picture. */
+export function patternOf(image: string): Pattern | undefined { return image === 'none' ? undefined : image.includes('url(') ? 'picture' : 'gradient' }
 
 export interface Placed {
   readonly mark: string
@@ -15,8 +21,11 @@ export interface Placed {
   readonly size: number
   readonly weight: number
   readonly family: string
-  readonly ink: string
-  readonly fill: string | undefined
+  /** What its letters are filled with. None where nothing fills them. */
+  readonly ink: Hex | Pattern | undefined
+  /** The colour of a line around each of its letters. */
+  readonly outlined: Hex | undefined
+  readonly fill: Hex | undefined
   /** It lies on a picture or gradient of its own. */
   readonly pictured: boolean
   /** What a picture says it shows. */
@@ -29,10 +38,21 @@ export function readNodes(MARK: string): Placed[] {
   const MOST_WORDS = 200
   const tenth = (n: number) => Math.round(n * 10) / 10
   const cell = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!
-  const hex = (css: string): string | undefined => {
+  const hex = (css: string): Hex | undefined => {
     cell.clearRect(0, 0, 1, 1); cell.fillStyle = '#000'; cell.fillStyle = css; cell.fillRect(0, 0, 1, 1)
     const [r = 0, g = 0, b = 0, a = 0] = cell.getImageData(0, 0, 1, 1).data
     return a < 5 ? undefined : `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`
+  }
+  // Letters that are clear themselves show a ground around them that is cut to its letters.
+  const isCut = ({ backgroundClip }: CSSStyleDeclaration) => backgroundClip.includes('text')
+  const inkOf = (letters: Element): Hex | Pattern | undefined => {
+    const own = getComputedStyle(letters), plain = hex(own.webkitTextFillColor || own.color)
+    if (plain) return plain
+    for (let e: Element | null = letters; e; e = e.parentElement) {
+      const s = getComputedStyle(e)
+      if (isCut(s)) return patternOf(s.backgroundImage) ?? hex(s.backgroundColor)
+    }
+    return undefined
   }
   const range = document.createRange(), placed = new Map<string, Placed>()
   for (const e of document.body.querySelectorAll(`[${MARK}]`)) {
@@ -58,8 +78,8 @@ export function readNodes(MARK: string): Placed[] {
       mark, tag: e.localName, within: around === mark ? undefined : around,
       x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height),
       words: words.trim().slice(0, MOST_WORDS), rows: bottoms.length, size: parseFloat(s.fontSize), weight: Number(s.fontWeight),
-      family: s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), ink: hex(s.webkitTextFillColor || s.color) ?? s.color, fill: hex(s.backgroundColor),
-      pictured: s.backgroundImage !== 'none', shows: label?.trim() || undefined, goes: e.getAttribute('href') ?? undefined,
+      family: s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), ink: inkOf(e), outlined: parseFloat(s.webkitTextStrokeWidth) > 0 ? hex(s.webkitTextStrokeColor) : undefined,
+      fill: isCut(s) ? undefined : hex(s.backgroundColor), pictured: s.backgroundImage !== 'none' && !isCut(s), shows: label?.trim() || undefined, goes: e.getAttribute('href') ?? undefined,
     }
     // A part whose markup begins with several elements is one thing on the page.
     const first = placed.get(mark)
@@ -69,3 +89,4 @@ export function readNodes(MARK: string): Placed[] {
   }
   return [...placed.values()]
 }
+readNodes.uses = [patternOf]

@@ -1,7 +1,7 @@
 // A drawing in words, for a reader who sees no picture or need not look at one:
 // what stands where, how large, in which of the foundation's names, and what it
 // says. One line an element, inside the element that holds it.
-import { fromHex, toHex, toRgb, distance } from './colour.ts'
+import { distance, fromHex, type Hex, toHex, toRgb } from './colour.ts'
 import type { Seen } from './eyes/look.ts'
 import type { Placed } from './eyes/nodes.ts'
 import type { Span } from './expression.ts'
@@ -13,7 +13,7 @@ export function at({ narrow, wide }: Span, screen: Span, width: number): number 
   return narrow + (wide - narrow) * along
 }
 
-interface Names { size(px: number): string | undefined; colour(hex: string): string | undefined; face(family: string): string | undefined }
+interface Names { size(px: number): string | undefined; colour(hex: Hex): string | undefined; face(family: string): string | undefined }
 
 /** The names of the foundation, by the values they have in this frame. */
 function namesAt(values: Values, width: number, dark: boolean): Names {
@@ -65,16 +65,24 @@ function arranged(inside: readonly Branch[]): string | undefined {
 }
 
 /** Two elements that differ in nothing but their words and their place. */
-const shapeOf = ({ node, inside }: Branch): string => [node.tag, node.size, node.weight, node.ink, node.fill ?? '', Math.round(node.w / 4), ...inside.map(shapeOf)].join('|')
+const shapeOf = ({ node, inside }: Branch): string => [node.tag, node.size, node.weight, node.ink, node.outlined, node.fill, Math.round(node.w / 4), ...inside.map(shapeOf)].join('|')
 
-export function outline(seen: Seen, values?: Values): string {
+/** What of a drawing its outline is made of. */
+export interface Told extends Pick<Seen, 'frame' | 'nodes'> { readonly whole: Pick<Seen['whole'], 'height'>; readonly facts: Pick<Seen['facts'], 'page'> }
+
+export function outline(seen: Told, values?: Values): string {
   const { width } = seen.frame, names = values ? namesAt(values, width, seen.frame.dark) : nothing
   // What most words have in common is told once, at the top.
   const most = (of: (n: Placed) => string) => {
     const counted = Map.groupBy(seen.nodes.filter(n => n.words), of)
     return [...counted].map(([key, all]) => [key, all.reduce((sum, n) => sum + n.words.length, 0)] as const).sort((a, b) => b[1] - a[1])[0]?.[0]
   }
-  const ink = (n: Placed) => names.colour(n.ink) ?? n.ink, size = (n: Placed) => names.size(n.size) ?? `${n.size}px`, face = (n: Placed) => names.face(n.family) ?? n.family
+  const named = (hex: Hex) => names.colour(hex) ?? hex
+  const ink = ({ ink: fill, outlined }: Placed) => [
+    ...(fill === undefined ? [] : [fill === 'gradient' || fill === 'picture' ? `filled with a ${fill}` : named(fill)]),
+    ...(outlined === undefined ? [] : [`outlined in ${named(outlined)}`]),
+  ].join(' ') || 'transparent'
+  const size = (n: Placed) => names.size(n.size) ?? `${n.size}px`, face = (n: Placed) => names.face(n.family) ?? n.family
   const usual = { size: most(size), ink: most(ink), face: most(face) }
   const share = (px: number) => Math.round((px / width) * 100)
   const lines: string[] = []
@@ -86,7 +94,7 @@ export function outline(seen: Seen, values?: Values): string {
       if (n.weight !== 400) look.push(String(n.weight))
       if (ink(n) !== usual.ink) look.push(ink(n))
     }
-    if (n.fill && n.fill !== seen.facts.page) look.push(`on ${names.colour(n.fill) ?? n.fill}`)
+    if (n.fill && n.fill !== seen.facts.page) look.push(`on ${named(n.fill)}`)
     if (n.pictured) look.push('on a picture')
     const how = arranged(inside)
     lines.push([
@@ -112,7 +120,7 @@ export function outline(seen: Seen, values?: Values): string {
   for (const branch of grown(seen.nodes)) tell(branch, 0)
   return [
     `${width}px wide, ${seen.whole.height}px high; x in % of the width, y in px`,
-    `on ${names.colour(seen.facts.page) ?? seen.facts.page}; words are ${[usual.size, usual.face, usual.ink].filter(Boolean).join(' ')} unless told`,
+    `on ${named(seen.facts.page)}; words are ${[usual.size, usual.face, usual.ink].filter(Boolean).join(' ')} unless told`,
     ...lines,
   ].join('\n')
 }

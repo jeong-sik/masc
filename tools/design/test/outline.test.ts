@@ -1,0 +1,60 @@
+// What an outline tells of a drawing.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Placed } from '../src/eyes/nodes.ts'
+import { needs, readFoundation } from '../src/foundation.ts'
+import { orderOf } from '../src/order.ts'
+import { outline } from '../src/outline.ts'
+import { settle } from '../src/values.ts'
+import { drawing, start } from './program.ts'
+
+const TEXT = `foundation a
+screen = 390px..1440px
+colour
+  paper  = #f3ead7
+  ink    = #2a1a10
+  accent = #b3401a
+scale
+  text.size = 16px`
+const read = readFoundation(TEXT)
+assert.ok(read.ok)
+const order = orderOf(needs(read.value))
+assert.ok(order.kind === 'ordered')
+const values = settle(read.value, order.names)
+assert.ok(values.ok)
+
+const PHONE = { width: 390, height: 844, fixed: false, dark: false }, WORDS = 'Three times a day, every day'
+const PLAIN: Placed = {
+  mark: 'e1', tag: 'p', within: undefined, x: 0, y: 0, w: 300, h: 20, words: WORDS, rows: 1, size: 16, weight: 400, family: 'Inter',
+  ink: '#2a1a10', outlined: undefined, fill: undefined, pictured: false, shows: undefined, goes: undefined,
+}
+/** How an element is told, up to its words. */
+const told = (text: string, starts: RegExp) => text.split('\n').find(line => starts.test(line))!.split('"')[0]!
+/** An element among others that are set in plain ink. */
+const one = (is: Partial<Placed>) => {
+  const others = [2, 3].map(n => ({ ...PLAIN, mark: `e${n}` }))
+  return told(outline({ frame: PHONE, whole: PHONE, facts: { page: '#f3ead7' }, nodes: [{ ...PLAIN, ...is }, ...others] }, values.value), /^e1 /)
+}
+
+test('letters are told by what is seen of them', () => {
+  assert.doesNotMatch(one({}), /\bink\b/)
+  assert.match(one({ ink: 'gradient' }), /gradient/)
+  assert.match(one({ ink: undefined, outlined: '#2a1a10' }), /\bink\b/)
+  assert.match(one({ ink: '#ffffff', outlined: '#b3401a' }), /#ffffff.*\baccent\b/)
+  assert.match(one({ ink: undefined }), /transparent/)
+})
+
+/** Styles that a browser writes down in its own way, by the words that are set in them. */
+const STYLES: readonly (readonly [words: string, style: string, is: RegExp])[] = [
+  ['Slow', 'color:transparent;background:linear-gradient(90deg,var(--accent),var(--ink));background-clip:text', /gradient/],
+  ['Bread', 'color:transparent;-webkit-text-stroke:1px var(--accent)', /\baccent\b/],
+]
+
+test('what a browser draws is told in the names of the foundation', { ...drawing, timeout: 300_000 }, async t => {
+  const { hello, told: answered, draft, drawn } = await start(t)
+  await hello()
+  const page = `<p>${WORDS}</p>${STYLES.map(([words, style]) => `<p style="${style}">${words}</p>`).join('')}`, foundation = await answered({ ask: 'read', text: TEXT })
+  const { frames: [frame] } = await answered({ ask: 'draw', draft: { ...await draft(page), foundation, order: order.names }, frames: ['390'], brief: '' })
+  const text = (await drawn.get(frame!.outline))!.toString('utf8')
+  for (const [words, style, is] of STYLES) assert.match(told(text, new RegExp(`"${words}"`)), is, style)
+})

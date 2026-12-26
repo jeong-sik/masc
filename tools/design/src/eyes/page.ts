@@ -1,5 +1,6 @@
 // What a drawing turned out to be, read from the laid-out page. Nothing of its
 // own runs there, and no timer does: it only reads.
+import type { Hex } from '../colour.ts'
 import { type Boxes, readBoxes } from './boxes.ts'
 import { inside, type Meant } from './inside.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
@@ -15,7 +16,7 @@ export interface Facts extends Boxes {
   readonly height: number
   /** How far the page runs past the right edge of the screen. */
   readonly spill: number
-  readonly page: string
+  readonly page: Hex
   readonly lines: readonly Line[]
   readonly meetings: readonly Meeting[]
   /** By the place that a fault names. */

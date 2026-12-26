@@ -7,13 +7,14 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { html } from '../../../lib/html'
 import { isUnmodifiedKeyDown } from '../../../lib/keyboard'
-import type { Box, Thing } from './look'
+import { ACTIVITY_WORD } from '../../../lib/keeper-activity'
+import type { Box, Thing } from '../../../flow-views/look'
 import { formatRelativeTimeKo } from '../patchbay-model'
-import { ACTIVITY_WORD } from './look-card-keeper'
 import { GONE, silentText } from './look-card-words'
 import { useEachFrame } from './look-hang'
-import { countedSpan, lengthText, type ReadUntil } from './look-parts'
-import { isGone, type LanesScene, type SceneAsk, type SceneFlow, type SceneKeeper } from './scene'
+import { lengthText } from '../../../flow-views/duration'
+import { countedSpan, type ReadUntil } from './look-parts'
+import { isGone, type FlowScene, type SceneAsk, type SceneFlow, type SceneKeeper } from '../../../flow-views/scene'
 
 interface Stop {
   readonly thing: Thing
@@ -47,7 +48,7 @@ const keeperText = (keeper: SceneKeeper, now: number) => said([
   keeper.scheduled !== null && keeper.scheduled > 0 && `예약 ${keeper.scheduled}`,
 ])
 
-function stopsOf(scene: LanesScene, now: number, until: ReadUntil): readonly { readonly name: string; readonly stops: readonly Stop[] }[] {
+function stopsOf(scene: FlowScene, now: number, until: ReadUntil): readonly { readonly name: string; readonly stops: readonly Stop[] }[] {
   return [
     { name: '질문', stops: (scene.asks ?? []).map((ask) => ({ thing: { kind: 'ask' as const, id: ask.id }, name: ask.keeper, text: askText(ask) })) },
     { name: '흐름', stops: (scene.flows ?? []).map((flow) => ({ thing: { kind: 'flow' as const, id: flow.id }, name: flow.name, text: flowText(flow, scene.dayStartsAt, until.flows, now) })) },
@@ -85,7 +86,7 @@ function typedStop(stops: readonly Stop[], from: number, typed: string): number 
 }
 
 export function LookWalk({ scene, now, until, onReach, onOpen }: {
-  readonly scene: LanesScene
+  readonly scene: FlowScene
   /** Unix seconds when the scene was built. The list is not read out again each second. */
   readonly now: number
   readonly until: ReadUntil

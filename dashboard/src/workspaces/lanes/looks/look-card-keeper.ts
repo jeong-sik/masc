@@ -3,20 +3,12 @@
 import type { ReadonlySignal } from '@preact/signals-react'
 import { html } from '../../../lib/html'
 import { keeperPath } from '../../../routes/paths'
-import type { LaneActivity } from '../lanes-model'
-import { digits, waitingText } from './look-card-words'
+import { ACTIVITY_WORD } from '../../../lib/keeper-activity'
+import { amount as digits } from '../../../flow-views/kit/words'
+import { waitingText } from '../../../flow-views/waiting'
 import { DayBars, Face, Running } from './look-parts'
-import type { Faces } from './open-stage'
-import { directKeeper, type LanesScene, type SceneKeeper } from './scene'
-
-/** In the words of the Keeper lamps (`module-lamps.ts`). */
-export const ACTIVITY_WORD: Readonly<Record<LaneActivity, string>> = {
-  turning: '턴 도는 중',
-  idle: '턴 없음',
-  resting: '모델 휴식',
-  down: '멈춤',
-  unobserved: '턴 안 보임',
-}
+import type { Faces } from '../../../flow-views/open-stage'
+import { directKeeper, type FlowScene, type SceneKeeper } from '../../../flow-views/scene'
 
 /** A queue that was not read is not an empty one. What waits for its time stands in the same queue. */
 const numbersOf = (keeper: SceneKeeper) => [
@@ -26,7 +18,7 @@ const numbersOf = (keeper: SceneKeeper) => [
 ]
 
 /** Where the work before a Keeper comes from: the flows that brought some of it, and one example of each kind there is. */
-function Waits({ keeper, scene, now }: { readonly keeper: SceneKeeper; readonly scene: LanesScene; readonly now: number }) {
+function Waits({ keeper, scene, now }: { readonly keeper: SceneKeeper; readonly scene: FlowScene; readonly now: number }) {
   const brought = (scene.flows ?? []).flatMap((flow) => {
     const receiver = flow.receivers.find(({ end }) => directKeeper(end) === keeper.name)
     const words = receiver === undefined || receiver.waiting === null ? null : waitingText(receiver, now)
@@ -45,7 +37,7 @@ function Waits({ keeper, scene, now }: { readonly keeper: SceneKeeper; readonly 
 
 export function KeeperCard({ keeper, scene, clock, until, faces }: {
   readonly keeper: SceneKeeper
-  readonly scene: LanesScene
+  readonly scene: FlowScene
   readonly clock: ReadonlySignal<number>
   /** Up to when the Keepers were read. Null while they follow the server. */
   readonly until: number | null

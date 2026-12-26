@@ -1,7 +1,7 @@
 /** Hangs a card beside the hand that opened it, or beside its thing: never over what was pressed, and then it stays. */
 
 import { useLayoutEffect, useRef, type RefObject } from 'react'
-import type { Box } from './look'
+import type { Box } from '../../../flow-views/look'
 
 export interface Point {
   readonly x: number

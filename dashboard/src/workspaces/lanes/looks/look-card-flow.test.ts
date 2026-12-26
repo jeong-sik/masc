@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { h } from '../../../lib/html'
 import type { LaneMoves } from './lane-moves'
 import { FlowCard } from './look-card-flow'
-import { flowWaitingText, lineWaitingText } from './look-card-words'
-import { DAY_SLOTS, type LanesScene, type SceneFlow, type SceneLine, type ScenePassage, type SceneWaiting } from './scene'
+import { flowWaitingText, lineWaitingText } from '../../../flow-views/waiting'
+import { DAY_SLOTS, type FlowScene, type SceneFlow, type SceneLine, type ScenePassage, type SceneWaiting } from '../../../flow-views/scene'
 
 const NOW = 1_800_000_000
 const passage = (over: Partial<ScenePassage> = {}): ScenePassage => ({
@@ -14,8 +14,8 @@ const passage = (over: Partial<ScenePassage> = {}): ScenePassage => ({
   waiting: { count: 0, oldestAt: null, takenBy: [] }, lost: null, ...over,
 })
 const line = (sender: string, keeper: string, over: Partial<ScenePassage> = {}): SceneLine => ({
-  id: `${sender}>${keeper}`, carries: ['새 글'], silent: [], wakes: ['NOW'], ...passage(over),
-  from: { key: sender, kind: 'domain', title: sender, keepers: [] },
+  id: `${sender}>${keeper}`, carries: ['새 글'], silent: [], ...passage(over),
+  from: { key: sender, kind: 'other', title: sender, keepers: [] },
   to: { key: `keeper:${keeper}`, kind: 'keeper', title: keeper, keepers: [keeper] },
 })
 const flow = (lines: readonly SceneLine[], over: Partial<SceneFlow> = {}): SceneFlow => ({
@@ -25,7 +25,7 @@ const flow = (lines: readonly SceneLine[], over: Partial<SceneFlow> = {}): Scene
 const waiting = (count: number, ago: number, takenBy: SceneWaiting['takenBy']) => ({ waiting: { count, oldestAt: NOW - ago, takenBy } })
 
 function show(shown: SceneFlow, canWrite = true) {
-  const scene: LanesScene = { dayStartsAt: 0, keepers: [], groups: [], flows: [shown], asks: [], diskPct: null, laying: [] }
+  const scene: FlowScene = { dayStartsAt: 0, keepers: [], groups: [], flows: [shown], asks: [], diskPct: null, laying: [] }
   const moves: LaneMoves = {
     laying: signal([]), question: signal(null), words: signal([]), switching: signal(new Map()), dismissWords: vi.fn(), refusal: () => null,
     connect: vi.fn(), move: vi.fn(), unplug: vi.fn(), switchFlow: vi.fn(),

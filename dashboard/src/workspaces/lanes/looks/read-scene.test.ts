@@ -5,11 +5,11 @@ import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types
 import type { PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from '../patchbay-model'
 import { undeliveredText } from '../patchbay-undelivered'
 import { readScene, type SceneInput } from './read-scene'
-import { reachOf } from './btop/reach'
-import { reachesOf } from './cult/people'
-import { broughtBy } from './machine/board'
-import { reachedBy } from './machine/display'
-import { DAY_SLOTS, HALF_HOUR_SEC, type LanesScene, type SceneFlow, type SceneKeeper } from './scene'
+import { reachOf } from '../../../flow-views/btop/reach'
+import { reachesOf } from '../../../flow-views/cult/people'
+import { broughtBy } from '../../../flow-views/machine/board'
+import { reachedBy } from '../../../flow-views/machine/display'
+import { DAY_SLOTS, HALF_HOUR_SEC, type FlowScene, type SceneFlow, type SceneKeeper } from '../../../flow-views/scene'
 
 const THIS_HALF_HOUR = 1_800_000_000
 const NOW_SEC = THIS_HALF_HOUR + 600
@@ -82,7 +82,7 @@ function patches(list: readonly PatchbayPatch[], over: Partial<PatchbaySnapshot>
   }
 }
 
-function read(over: Partial<SceneInput>, before: LanesScene | null = null): LanesScene {
+function read(over: Partial<SceneInput>, before: FlowScene | null = null): FlowScene {
   return readScene({
     keepers: [], turns: 'live', tasks: [], patches: null, asks: null, diskPct: null, tints: new Map(), laying: [],
     reader: 'u-1', nowSec: NOW_SEC, keepersUntil: null, flowsUntil: null, flowAgesHold: true, ...over,
@@ -101,7 +101,7 @@ function onlyFlow(over: Partial<SceneInput>): SceneFlow {
   return one
 }
 
-const flowIds = (scene: LanesScene) => scene.flows?.map((flow) => flow.id)
+const flowIds = (scene: FlowScene) => scene.flows?.map((flow) => flow.id)
 
 describe('a Keeper', () => {
   it('has turns only up to when the roster was read', () => {
@@ -165,7 +165,7 @@ describe('a flow', () => {
     expect(flow.lines).toHaveLength(2)
     const [tasks] = flow.lines
     expect(tasks?.carries).toHaveLength(2)
-    expect(tasks).toMatchObject({ wakes: ['NOW', 'CARRY'], delivered: 8, lastAt: 70, waiting: { count: 3, oldestAt: 30 } })
+    expect(tasks).toMatchObject({ delivered: 8, lastAt: 70, waiting: { count: 3, oldestAt: 30 } })
     expect(tasks?.day?.slice(-2)).toEqual([4, 4])
     expect(flow.receivers).toHaveLength(1)
     expect(flow.receivers[0]).toMatchObject({ end: { key: 'keeper:ember' }, waiting: { count: 8, oldestAt: 30 } })

@@ -13,7 +13,8 @@ import {
 import { html } from '../../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../../lib/keyboard'
 import { FIRST_LANES_PICTURE, LANES_LOOK_PREFS } from '../../../lib/user-prefs'
-import { LOOKS, type LookEntry, type LookId } from './catalogue'
+import { viewportWidth } from '../../../shell/shell-state'
+import { LOOKS, type LookEntry, type LookId } from '../../../flow-views/catalogue'
 import './look-frame.css'
 import './look-picker.css'
 
@@ -28,8 +29,8 @@ const GAP_PX = 12
 const EDGE_PX = 12
 
 /** As many side by side as the window has room for, and as many in each row as in the others. */
-function inARow(count: number): number {
-  const room = Math.max(1, Math.floor((window.innerWidth - 2 * EDGE_PX - GAP_PX) / (TILE_PX + GAP_PX)))
+function inARow(count: number, width: number): number {
+  const room = Math.max(1, Math.floor((width - 2 * EDGE_PX - GAP_PX) / (TILE_PX + GAP_PX)))
   return Math.ceil(count / Math.ceil(count / room))
 }
 
@@ -54,10 +55,11 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
   readonly failed: boolean
   readonly onChoose: (id: LookId) => void
 }) {
-  /** How many pictures stand in a row, and null while they are shut. */
-  const [across, setAcross] = useState<number | null>(null)
-  const open = across !== null
-  const shut = () => setAcross(null)
+  const [open, setOpen] = useState(false)
+  const width = open ? viewportWidth.value : 0
+  // CSS and arrow keys use the very same live column count.
+  const across = open ? inARow(IDS.length, width) : null
+  const shut = () => setOpen(false)
   const box = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -70,7 +72,10 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
     if (!open || panel.current === null) return
     // It hangs from the button, and moves to the left where the window ends.
     const from = box.current?.getBoundingClientRect().left ?? 0
-    panel.current.style.left = `${Math.min(0, window.innerWidth - EDGE_PX - from - panel.current.offsetWidth)}px`
+    panel.current.style.left = `${Math.min(0, width - EDGE_PX - from - panel.current.offsetWidth)}px`
+  }, [open, width, named])
+  useLayoutEffect(() => {
+    if (!open || panel.current === null) return
     const tiles = [...panel.current.querySelectorAll('button')]
     const at = tiles.find((tile) => tile.getAttribute('aria-pressed') === 'true') ?? tiles[0]
     at?.focus({ preventScroll: true })
@@ -78,7 +83,7 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
   useEffect(() => {
     if (!open) return undefined
     const onPress = (event: PointerEvent) => {
-      if (box.current !== null && !event.composedPath().includes(box.current)) setAcross(null)
+      if (box.current !== null && !event.composedPath().includes(box.current)) setOpen(false)
     }
     window.addEventListener('pointerdown', onPress, true)
     return () => window.removeEventListener('pointerdown', onPress, true)
@@ -119,7 +124,7 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
         aria-pressed=${worn}
         aria-expanded=${opens || open ? open : undefined}
         aria-controls=${open ? panelId : undefined}
-        onClick=${() => { if (open) shut(); else if (opens) setAcross(inARow(IDS.length)); else onChoose(named) }}
+        onClick=${() => { if (open) shut(); else if (opens) setOpen(true); else onChoose(named) }}
       >
         <span className="lk-swatch" style=${dressOf(LOOKS[named])} aria-hidden="true"><${Small} look=${LOOKS[named]} /></span>
         ${LOOKS[named].name}
@@ -132,7 +137,7 @@ export function LookPicker({ chosen, worn, failed, onChoose }: {
           className="lk-looks"
           role="group"
           aria-label="모습"
-          style=${{ '--lk-in-a-row': across, '--lk-tile': `${TILE_PX}px`, '--lk-gap': `${GAP_PX}px` }}
+          style=${{ '--lk-in-a-row': across, '--lk-tile': `${TILE_PX}px`, '--lk-gap': `${GAP_PX}px`, '--lk-edge': `${EDGE_PX}px` }}
         >
           ${IDS.map((id) => html`
             <button

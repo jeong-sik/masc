@@ -17,7 +17,7 @@ import { receiverOf, senderOf } from './jack-ends'
 import { deliveredOver, flowEvents, moduleTitle, offerBySender, offerEvents, sendersOf } from './lane-events'
 import { ALREADY, conditionLabel, flowRefusal, keeperInbox, lineRefusal, wakeLabel, type LaneFacts } from './lane-line'
 import type { MoveQuestion } from './lane-moves'
-import type { LineStart } from './look'
+import type { LineStart } from '../../../flow-views/look'
 
 export type AnswerKey = 'event' | 'flow' | 'manner' | 'lines'
 export type Answers = Partial<Readonly<Record<AnswerKey, readonly string[]>>>

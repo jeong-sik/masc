@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Box } from './look'
+import type { Box } from '../../../flow-views/look'
 import { cornerFor, placeByCard, placeOf, type Corner, type Point } from './look-hang'
 
 const ROOM = { width: 1304, height: 730 }

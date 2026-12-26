@@ -2,13 +2,10 @@ external darwin_start : int -> string option = "masc_process_start_time"
 
 (* starttime counts from boot, so the boot names it too. *)
 let linux_start pid =
-  match
-    ( Linux_proc_stat.parse (Linux_proc_stat.read pid)
-    , In_channel.with_open_bin "/proc/sys/kernel/random/boot_id" In_channel.input_all )
-  with
-  | exception (Unix.Unix_error (_, _, _) | Sys_error _) -> None
-  | Some line, boot -> Some (Printf.sprintf "proc:%s:%s" (String.trim boot) line.Linux_proc_stat.start)
-  | None, _ -> None
+  match Linux_proc_stat.parse (Linux_proc_stat.read pid), Kernel_boot.id () with
+  | exception Unix.Unix_error (_, _, _) -> None
+  | Some line, Some boot -> Some (Printf.sprintf "proc:%s:%s" boot line.Linux_proc_stat.start)
+  | Some _, None | None, (Some _ | None) -> None
 
 let process_start pid =
   match darwin_start pid with

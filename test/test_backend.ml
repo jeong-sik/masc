@@ -307,8 +307,93 @@ let test_legacy_lease_metadata () =
   let module Store = Backend.FileSystem in
   let json = {|{"owner":"a","acquired_at":"1.5","expires_at":2,"extension":true}|} in
   match Store.lock_info_of_json json with
-  | Some { owner = "a"; acquired_at = 1.5; expires_at = 2. } -> ()
+  | Some { owner = "a"; acquired_at = 1.5; expires_at = 2.; writer_tenure = None } -> ()
   | _ -> Alcotest.fail "lost a finite legacy record"
+
+(* A process has one tenure at a time. These cases play one server after the
+   other in this process, by beginning one tenure after the other. *)
+let lease_lock : Backend_writer_tenure.lease_lock = { boot = "boot"; device = 1; inode = 2 }
+let server ?(lease = lease_lock) process : Backend_writer_tenure.t = { process; lease }
+
+let end_tenure () =
+  match Backend_writer_tenure.current () with
+  | None -> ()
+  | Some { lease = { device; inode; boot = _ }; process = _ } ->
+    Backend_writer_tenure.end_under ~device ~inode
+
+let test_lease_left_behind_by_a_server () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  Fun.protect ~finally:end_tenure @@ fun () ->
+  let key = "job" in
+  let takes owner = require (Store.try_acquire_lock db ~key ~owner ~ttl_seconds:60) in
+  let check_counts label expected =
+    let { Store.held; expired; malformed } =
+      require (Store.observe_leases db ~now:(Unix.gettimeofday ()))
+    in
+    Alcotest.(check (triple int int int)) label expected (held, expired, malformed)
+  in
+  Backend_writer_tenure.begin_ (server "first");
+  Alcotest.(check bool) "the first server takes the lease" true (takes "a");
+  (* A holder renews its lease each time it publishes. *)
+  (match Store.commit_under_lease db ~key ~owner:"a" ~ttl_seconds:60 ignore with
+   | Ok (Ok ()) -> ()
+   | Ok (Error _) | Error _ -> Alcotest.fail "the holder could not publish");
+  Alcotest.(check bool) "nobody else in the first server gets it" false (takes "b");
+  check_counts "the first server sees it held" (1, 0, 0);
+  Backend_writer_tenure.begin_ (server "second");
+  check_counts "the next server sees nothing in its way" (0, 1, 0);
+  Alcotest.(check bool) "the next server gets it at the first attempt" true (takes "b");
+  Alcotest.(check bool) "the lease of the next server holds" false (takes "c")
+
+(* Nothing tells the reader that the writer has ended, so the record holds
+   until it expires. *)
+let test_lease_of_a_writer_that_may_live () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  Fun.protect ~finally:end_tenure @@ fun () ->
+  let play = function
+    | Some tenure -> Backend_writer_tenure.begin_ tenure
+    | None -> end_tenure ()
+  in
+  let under changed = Some (server ~lease:changed "second") in
+  List.iteri (fun index (name, writer, reader) ->
+    let key = Printf.sprintf "job-%d" index in
+    let takes owner = require (Store.try_acquire_lock db ~key ~owner ~ttl_seconds:60) in
+    play writer;
+    Alcotest.(check bool) (name ^ ": the writer takes it") true (takes "a");
+    play reader;
+    Alcotest.(check bool) name false (takes "b"))
+    [ "the reader is the writer", Some (server "first"), Some (server "first");
+      "the writer is no server", None, Some (server "second");
+      "the reader is no server", Some (server "first"), None;
+      "another lease file", Some (server "first"),
+        under { lease_lock with Backend_writer_tenure.inode = 3 };
+      "a lease file on another device", Some (server "first"),
+        under { lease_lock with Backend_writer_tenure.device = 4 };
+      "another kernel", Some (server "first"),
+        under { lease_lock with Backend_writer_tenure.boot = "another boot" } ]
+
+let test_lease_with_an_unreadable_tenure () =
+  let module Store = Backend.FileSystem in
+  with_eio_env @@ fun db ->
+  Fun.protect ~finally:end_tenure @@ fun () ->
+  Backend_writer_tenure.begin_ (server "second");
+  let key = "job" in
+  let takes_from tenure =
+    require (Store.set db (Backend_file_key.lease key)
+      (Printf.sprintf {|{"owner":"a","acquired_at":1,"expires_at":1e12,"writer_tenure":%s}|}
+        tenure));
+    require (Store.try_acquire_lock db ~key ~owner:"b" ~ttl_seconds:60)
+  in
+  List.iter (fun tenure -> Alcotest.(check bool) tenure false (takes_from tenure))
+    [ "null";
+      {|"first"|};
+      {|{"process":"first","kernel_boot":"boot","lease_device":1}|};
+      {|{"process":1,"kernel_boot":"boot","lease_device":1,"lease_inode":2}|};
+      {|{"process":"first","process":"third","kernel_boot":"boot","lease_device":1,"lease_inode":2}|} ];
+  Alcotest.(check bool) "a tenure that can be read" true
+    (takes_from {|{"process":"first","kernel_boot":"boot","lease_device":1,"lease_inode":2}|})
 
 let test_lease_observation () =
   let module Store = Backend.FileSystem in
@@ -856,6 +941,9 @@ let () =
       Alcotest.test_case "invalid leases cannot publish" `Quick test_invalid_lease_cannot_publish;
       Alcotest.test_case "nonfinite deadline recovery" `Quick test_nonfinite_lease_recovery;
       Alcotest.test_case "finite legacy lease" `Quick test_legacy_lease_metadata;
+      Alcotest.test_case "lease left behind by a server" `Quick test_lease_left_behind_by_a_server;
+      Alcotest.test_case "lease of a writer that may live" `Quick test_lease_of_a_writer_that_may_live;
+      Alcotest.test_case "lease with an unreadable tenure" `Quick test_lease_with_an_unreadable_tenure;
       Alcotest.test_case "stored lease observations" `Quick test_lease_observation;
       Alcotest.test_case "lease read faults and releases" `Quick test_lease_observation_read_failure;
       Alcotest.test_case "lease swap before open" `Quick test_lease_observation_raced_link;

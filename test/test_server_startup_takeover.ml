@@ -820,6 +820,59 @@ let test_only_the_held_lease_keeps_store_facts () =
             (says released_lease);
           Alcotest.(check string) "the held lease" "store facts kept" (says held_lease)))
 
+(* A tenure names the file of the lease it was begun with. It begins only
+   with a lease this process holds, and it ends when that lease is released
+   and not when another one is. *)
+let test_a_writer_tenure_lasts_as_long_as_its_lease () =
+  with_base_and_run "startup-takeover-writer-tenure" (fun ~base_path ~run_dir ->
+    with_temp_dir "startup-takeover-writer-tenure-other" (fun other_base_path ->
+      let acquire base_path =
+        match Server_startup_takeover.acquire_base_path_lock ~run_dir base_path with
+        | Server_startup_takeover.Base_path_acquired lease -> lease
+        | Server_startup_takeover.Base_path_already_owned _ ->
+          Alcotest.fail "fresh lease fixture was already owned"
+        | Server_startup_takeover.Base_path_rejected rejection ->
+          Alcotest.failf
+            "fresh lease fixture was rejected: %s"
+            (Server_startup_takeover.base_path_lock_rejection_to_string rejection)
+      in
+      let says lease =
+        match Server_startup_takeover.begin_writer_tenure lease with
+        | Server_startup_takeover.Writer_tenure_begun -> "begun"
+        | Server_startup_takeover.Writer_lease_not_held -> "lease not held"
+        | Server_startup_takeover.Kernel_boot_unnamed -> "no name for the boot"
+      in
+      let check_tenure label expected =
+        Alcotest.(check (option (pair int int)))
+          label
+          expected
+          (Option.map
+             (fun (tenure : Backend_writer_tenure.t) ->
+               tenure.lease.device, tenure.lease.inode)
+             (Backend_writer_tenure.current ()))
+      in
+      let released = acquire base_path in
+      Server_startup_takeover.release_base_path_lease released;
+      Alcotest.(check string) "a released lease" "lease not held" (says released);
+      check_tenure "a released lease begins nothing" None;
+      let other = acquire other_base_path in
+      let held = acquire base_path in
+      let lease_file =
+        let stat =
+          Unix.stat
+            (Server_startup_takeover.For_testing.lease_path
+               ~run_dir:(Unix.realpath run_dir)
+               ~canonical_base_path:(Unix.realpath base_path))
+        in
+        Some (stat.Unix.st_dev, stat.Unix.st_ino)
+      in
+      Alcotest.(check string) "the held lease" "begun" (says held);
+      check_tenure "it names the lease file" lease_file;
+      Server_startup_takeover.release_base_path_lease other;
+      check_tenure "another lease was released" lease_file;
+      Server_startup_takeover.release_base_path_lease held;
+      check_tenure "its own lease was released" None))
+
 let test_stale_lease_release_preserves_new_active_lease () =
   with_base_and_run "startup-takeover-stale-release"
     (fun ~base_path ~run_dir ->
@@ -2495,6 +2548,8 @@ let () =
             `Quick test_stale_lease_release_preserves_new_active_lease;
           Alcotest.test_case "only the held lease keeps store facts" `Quick
             test_only_the_held_lease_keeps_store_facts;
+          Alcotest.test_case "a writer tenure lasts as long as its lease" `Quick
+            test_a_writer_tenure_lasts_as_long_as_its_lease;
           Alcotest.test_case "linked runtime directory is rejected" `Quick
             test_base_path_lock_rejects_linked_runtime_directory;
           Alcotest.test_case "linked private lease directory is rejected" `Quick

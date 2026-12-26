@@ -107,16 +107,24 @@ let test_invalid_metadata_recovery () =
         fail (Printf.sprintf "lock metadata should be readable after invalid recovery: %s" (Backend.show_error e)))
 
 let test_lock_info_roundtrip () =
-  let expected : Backend.FileSystem.lock_info =
-    { owner = "keeper-qa"; acquired_at = 1700000000.0; expires_at = 1700000060.0 }
+  let server : Backend_writer_tenure.t =
+    { process = "server"; lease = { boot = "boot"; device = 16777234; inode = 9 } }
   in
-  let json = Backend.FileSystem.lock_info_to_json expected in
-  match Backend.FileSystem.lock_info_of_json json with
-  | Some parsed ->
-      check string "owner roundtrip" expected.owner parsed.owner;
-      check (float 0.001) "acquired_at roundtrip" expected.acquired_at parsed.acquired_at;
-      check (float 0.001) "expires_at roundtrip" expected.expires_at parsed.expires_at
-  | None -> fail "lock_info roundtrip should succeed"
+  List.iter
+    (fun writer_tenure ->
+      let expected : Backend.FileSystem.lock_info =
+        { owner = "keeper-qa"; acquired_at = 1700000000.0; expires_at = 1700000060.0;
+          writer_tenure }
+      in
+      let json = Backend.FileSystem.lock_info_to_json expected in
+      match Backend.FileSystem.lock_info_of_json json with
+      | Some parsed ->
+          check string "owner roundtrip" expected.owner parsed.owner;
+          check (float 0.001) "acquired_at roundtrip" expected.acquired_at parsed.acquired_at;
+          check (float 0.001) "expires_at roundtrip" expected.expires_at parsed.expires_at;
+          check bool "writer roundtrip" true (expected.writer_tenure = parsed.writer_tenure)
+      | None -> fail "lock_info roundtrip should succeed")
+    [ Some server; None ]
 
 (* {2 Lease fence}
 

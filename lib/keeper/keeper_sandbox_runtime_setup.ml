@@ -502,14 +502,14 @@ let docker_user_identity_mount_args ~base_path ~uid ~gid =
   let dir = docker_user_identity_dir ~base_path ~uid ~gid in
   let mount name content =
     let path = Filename.concat dir name in
+    let mounted = Ok [ "-v"; path ^ ":/etc/" ^ name ^ ":ro" ] in
     match Fs_compat.create_file_atomic_staged path content with
-    | Ok ()
-    | Error { Fs_compat.stage = Fs_compat.After_rename; _ }
+    | Ok () | Error { Fs_compat.stage = Fs_compat.After_rename; _ } -> mounted
     | Error
         { Fs_compat.stage = Fs_compat.Before_rename
-        ; exception_ = Unix.Unix_error (Unix.EEXIST, _, _)
+        ; exception_ = Unix.Unix_error (code, _, _)
         ; _
-        } -> Ok [ "-v"; path ^ ":/etc/" ^ name ^ ":ro" ]
+        } when code = Unix.EEXIST -> mounted
     | Error ({ Fs_compat.stage = Fs_compat.Before_rename; _ } as failure) ->
       Error
         (Printf.sprintf

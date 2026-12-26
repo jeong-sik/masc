@@ -380,10 +380,11 @@ requests below.
   `status`. An entry that is `removal_pending`, an invitation that is
   `revocation_pending` and a member whose `held` is not empty carry a
   change the log did not record: the store holds it, nobody joins or acts
-  through it, and making the same change again closes it (for a member,
-  `held` names which: `revoke`, `disable` or `delete`). With no session
-  the answer is 401; a session of a person who is not an Admin, or a
-  request from another origin, gets 403.
+  through it, and making the same change again closes it. For a member `held`
+  names which: `revoke`, `disable`, `delete`, or `policy_revoke`, a permission
+  set that was attached; attach one again, after a detach when the member has
+  one. With no session the answer is 401; a session of a person who is not an
+  Admin, or a request from another origin, gets 403.
 - **Roles.** A person is an Admin or a Member. An Admin invitation makes an
   Admin; an invitation for a Member and an allowlist entry make a Member.
   Account → Members in the dashboard makes an active Member an Admin

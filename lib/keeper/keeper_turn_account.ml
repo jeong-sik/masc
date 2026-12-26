@@ -4,6 +4,26 @@
    its host account (plan D3b). The refusal is masc's own,
    made before anything is sent, so it is the non-rotating local refusal of a
    provider_config_transform: no provider evidence names the candidate. *)
+(* What a turn stands on can be held by a revocation that the store gave up
+   (design 8.3). It is refused then as it is once the revocation holds. *)
+let account_refusal_of_held = function
+  | Authz_records.Subject.Credential _ | Authz_records.Subject.Runtime _ ->
+    Keeper_account_refusal.Provider_account_unavailable
+  | Authz_records.Subject.Grant _
+  | Authz_records.Subject.Policy _
+  | Authz_records.Subject.Permission_set _ -> Keeper_account_refusal.Scope_or_grant_refused
+  | Authz_records.Subject.Principal _
+  | Authz_records.Subject.Session _
+  | Authz_records.Subject.Pat _
+  | Authz_records.Subject.Service_credential _
+  | Authz_records.Subject.Player_credential _
+  | Authz_records.Subject.Invite _
+  | Authz_records.Subject.Registration _
+  | Authz_records.Subject.Keeper_conversation _
+  | Authz_records.Subject.Slack_link _
+  | Authz_records.Subject.Slack_guest_grant _ -> Keeper_account_refusal.Caller_not_authorized
+;;
+
 let account_refusal_of_authz_deny_reason = function
   | Authz_decision.Authorization_uncertain ->
     Keeper_account_refusal.Authorization_zone_uncertain
@@ -16,9 +36,9 @@ let account_refusal_of_authz_deny_reason = function
   | Authz_decision.Pat_scope_not_explicit -> Keeper_account_refusal.Pat_scope_not_explicit
   | Authz_decision.Channel_out_of_scope _ -> Keeper_account_refusal.Channel_not_allowed
   | Authz_decision.Runtime_unavailable _
-  | Authz_decision.Provider_account_unavailable _
-  | Authz_decision.Revocation_pending _ ->
+  | Authz_decision.Provider_account_unavailable _ ->
     Keeper_account_refusal.Provider_account_unavailable
+  | Authz_decision.Revocation_pending subject -> account_refusal_of_held subject
   | Authz_decision.Invocation_not_allowed
   | Authz_decision.Initiator_grant_not_current _
   | Authz_decision.Executor_grant_not_current _

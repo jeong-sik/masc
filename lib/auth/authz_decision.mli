@@ -24,8 +24,8 @@
     + the Runtime's owner is an active principal with a current membership;
     + the Runtime, the channel, and every requested effect are inside the
       intersection of all limits;
-    + no revocation is pending on a principal, grant, policy, Runtime, or
-      credential the decision stands on;
+    + no revocation is pending on a principal, grant, policy, permission set,
+      Runtime, or credential the decision stands on;
     + the chain the decision stands on is cleared.
 
     Design 6.2 does not list the PAT deadline, the PAT naming rule, the
@@ -90,12 +90,13 @@ type facts =
   ; runtime : Runtime_id.t -> Runtime_row.t lookup
   ; provider_account : Provider_account_id.t -> Resource_status.t lookup
   ; grant : Principal.t -> Runtime_id.t -> Runtime_grant.t lookup
-  ; initiator_permission_set : Principal.t -> Authorization_scope.t option lookup
-        (** The permission-set scope attached to the initiator while their
-            stored role is Member (RFC a-person-is-narrowed-inside-their-role
+  ; initiator_permission_set :
+      Principal.t -> (Permission_set_id.t * Authorization_scope.t) option lookup
+        (** The permission set attached to the initiator while their stored role
+            is Member, with its scope (RFC a-person-is-narrowed-inside-their-role
             2.2 and 2.3). [Found None] for an Admin, Player, service, or
-            unattached Member; [Found (Some scope)] for a Member holding a
-            set; [Absent] or [Unreadable] denies as {!Authorization_uncertain}. *)
+            unattached Member; [Found (Some _)] for a Member holding a set;
+            [Absent] or [Unreadable] denies as {!Authorization_uncertain}. *)
   ; revocation : Subject.t -> Revocation_state.t lookup
         (** [Absent] is not an answer and denies as uncertain. *)
   ; dependencies : Chain.t -> Dependency_state.t lookup

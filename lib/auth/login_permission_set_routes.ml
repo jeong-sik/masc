@@ -251,7 +251,7 @@ let scope_to_yojson scope =
       | Authz_body.Object _ ) -> Error "scope body shape changed unexpectedly"
 ;;
 
-let entry sets (permission_set_id, (set : Pss.permission_set)) =
+let entry state (permission_set_id, (set : Pss.permission_set)) =
   let* scope = scope_to_yojson set.definition.E.scope in
   let permissions =
     List.map
@@ -261,7 +261,7 @@ let entry sets (permission_set_id, (set : Pss.permission_set)) =
   let holders =
     List.map
       (fun user_id -> `String (Authz_types.User_id.to_string user_id))
-      (Pss.holders sets permission_set_id)
+      (Pss.holders state.S.permission_sets permission_set_id)
   in
   Ok
     (`Assoc
@@ -270,6 +270,8 @@ let entry sets (permission_set_id, (set : Pss.permission_set)) =
         ; "permissions", `List permissions
         ; "scope", scope
         ; "holders", `List holders
+        ; ( "revocation_pending"
+          , `Bool (S.is_held state (Authz_records.Subject.Permission_set permission_set_id)) )
         ; "created_at_ms", `Int set.created_at_ms
         ; "revised_at_ms", `Int set.revised_at_ms
         ])
@@ -296,14 +298,13 @@ let list (t : R.t) request =
   match R.admin_reading t request with
   | Error answer -> answer
   | Ok state ->
-    let sets = state.S.permission_sets in
     let rec entries acc = function
       | [] -> Ok (List.rev acc)
       | one :: rest ->
-        let* json = entry sets one in
+        let* json = entry state one in
         entries (json :: acc) rest
     in
-    (match entries [] (Pss.bindings sets) with
+    (match entries [] (Pss.bindings state.S.permission_sets) with
      | Error text -> refused R.Internal_error_500 ("a permission set is not shown: " ^ text)
      | Ok entries ->
        R.json

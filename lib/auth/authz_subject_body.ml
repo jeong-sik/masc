@@ -32,6 +32,7 @@ let to_body = function
   | Subject.Invite id -> id_object "invite" (Invite_id.to_string id)
   | Subject.Registration id -> id_object "registration" (Registration_id.to_string id)
   | Subject.Policy id -> id_object "policy" (Policy_id.to_string id)
+  | Subject.Permission_set id -> id_object "permission_set" (Permission_set_id.to_string id)
   | Subject.Keeper_conversation { owner; conversation_id } ->
     let* label = Authz_body.string "keeper_conversation" in
     let* owner = Authz_body.string (User_id.to_string owner) in
@@ -100,6 +101,8 @@ let of_body body =
   | Some ("registration", members) ->
     id_of Registration_id.of_string (fun id -> Subject.Registration id) members
   | Some ("policy", members) -> id_of Policy_id.of_string (fun id -> Subject.Policy id) members
+  | Some ("permission_set", members) ->
+    id_of Permission_set_id.of_string (fun id -> Subject.Permission_set id) members
   | Some ("keeper_conversation", members) -> keeper_conversation_of members
   | Some ("slack_link", members) -> id_of Slack_link_id.of_string (fun id -> Subject.Slack_link id) members
   | Some ("slack_guest_grant", members) ->

@@ -22,6 +22,7 @@ let account = get (Provider_account_id.of_string "pa-1")
 let ws = get (Workspace_id.of_string "ws-1")
 let other_ws = get (Workspace_id.of_string "ws-2")
 let policy_id = get (Policy_id.of_string "p-1")
+let set_id = get (Permission_set_id.of_string "set-1")
 let now = 1000.
 let found value = D.Found value
 
@@ -796,18 +797,18 @@ let permission_set_scope =
         ~f:
           (set_permission_set
              alice
-             (found (Some (scope ~runtimes:(runtimes_only [ other_rt ]) ()))))
+             (found (Some (set_id, scope ~runtimes:(runtimes_only [ other_rt ]) ()))))
         (deny "runtime_out_of_scope:permission_set")
     ; self
         "permission set names this runtime"
-        ~f:(set_permission_set alice (found (Some (scope ~runtimes:(runtimes_only [ rt ]) ()))))
+        ~f:(set_permission_set alice (found (Some (set_id, scope ~runtimes:(runtimes_only [ rt ]) ()))))
         allow_self
     ; self
         "permission set excludes effect"
         ~f:
           (set_permission_set
              alice
-             (found (Some (scope ~allowed_effects:(effects_only [ Effect.Invoke_model ]) ()))))
+             (found (Some (set_id, scope ~allowed_effects:(effects_only [ Effect.Invoke_model ]) ()))))
         ~r:(with_requested Effect.[ Invoke_model; Use_tool ])
         (deny "effects_out_of_scope:use_tool:permission_set")
     ; self
@@ -815,9 +816,16 @@ let permission_set_scope =
         ~f:
           (set_permission_set
              alice
-             (found (Some (scope ~runtimes:(runtimes_only [ other_rt ]) ()))))
+             (found (Some (set_id, scope ~runtimes:(runtimes_only [ other_rt ]) ()))))
         ~r:(with_pat (pat (scope ~runtimes:Runtime_scope.empty ())))
         (deny "runtime_out_of_scope:pat_scope,permission_set")
+    ; self
+        "a revision of the permission set is pending"
+        ~f:(fun facts ->
+          facts
+          |> set_permission_set alice (found (Some (set_id, scope ())))
+          |> set_revocation (Subject.Permission_set set_id) (found Revocation_state.Pending))
+        (deny "revocation_pending:permission_set:set-1")
     ]
 ;;
 

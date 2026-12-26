@@ -211,7 +211,7 @@ type refusal =
 | Is_settled of status
 
 type reply =
-| Turned_down of refusal
+| Not_booked of refusal
 | Has_it of shift
 | Booked_as of status * bool
 

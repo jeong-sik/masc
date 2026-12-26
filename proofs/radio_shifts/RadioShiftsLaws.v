@@ -1364,7 +1364,7 @@ Inductive refusal :=
 
 (** What comes of a request to book a programme for somebody. *)
 Inductive reply :=
-| Turned_down (why : refusal)
+| Not_booked (why : refusal)
 | Has_it (s : shift)
 | Booked_as (st : status) (continues : bool).
 
@@ -1395,14 +1395,14 @@ Definition booked_status (by_whom : option string) (p : string) (t : slot)
 (** What [who] is told of a confirmed shift when they ask for [p]. *)
 Definition finds (who p : string) (s : shift) : reply :=
   if String.eqb (sh_host s) p
-  then if String.eqb who p then Has_it s else Turned_down Is_confirmed
-  else Turned_down (Is_held (sh_host s)).
+  then if String.eqb who p then Has_it s else Not_booked Is_confirmed
+  else Not_booked (Is_held (sh_host s)).
 
 (** [on_air] presents the channel now. *)
 Definition late (who p : string) (t : slot) (now : nat)
   (on_air : option string) : option reply :=
   if (sl_start t <=? now) && negb (String.eqb who p && is_who on_air who)
-  then Some (Turned_down Is_under_way) else None.
+  then Some (Not_booked Is_under_way) else None.
 
 Definition was_let_go (who : string) (found : option shift)
   (before : list shift) : bool :=
@@ -1415,7 +1415,7 @@ Definition stopped (who p : string) (t : slot) (now : nat)
   (found : option shift) (before : list shift) (on_air : option string)
   : option reply :=
   if String.eqb who p && was_let_go who found before
-  then Some (Turned_down Was_let_go)
+  then Some (Not_booked Was_let_go)
   else match found with
        | Some s =>
            if holds (sh_status s) then Some (finds who p s)
@@ -1452,10 +1452,10 @@ Definition goes_on (st : status) (p : string) (found : microphone) : bool :=
 Definition if_free (by_whom : option string) (p : string) (st : status)
   (found : microphone) (busy : option string) : reply :=
   match busy with
-  | Some channel => Turned_down (Is_elsewhere channel)
+  | Some channel => Not_booked (Is_elsewhere channel)
   | None =>
       match planned_for by_whom (mc_host found) with
-      | Some q => Turned_down (Is_planned_for q)
+      | Some q => Not_booked (Is_planned_for q)
       | None => Booked_as st (goes_on st p found)
       end
   end.
@@ -1470,7 +1470,7 @@ Definition made (by_whom : option string) (p : string) (st : status)
 Definition to_book (by_whom : option string) (p : string) (t : slot)
   (now : nat) (found : microphone) (before : list shift)
   (on_air busy : option string) : reply :=
-  if sl_end t <=? now then Turned_down Is_over
+  if sl_end t <=? now then Not_booked Is_over
   else match objection by_whom p t now (mc_shift found) before on_air with
        | Some no => no
        | None => made by_whom p (booked_status by_whom p t now) found busy
@@ -1570,7 +1570,7 @@ Definition listed (til now : nat) (m : microphone) : option string :=
 
 Lemma who_is_late_is_turned_down :
   forall who p t now on_air no,
-    late who p t now on_air = Some no -> no = Turned_down Is_under_way.
+    late who p t now on_air = Some no -> no = Not_booked Is_under_way.
 Proof.
   intros who p t now on_air no Hn. unfold late in Hn.
   destruct ((sl_start t <=? now)

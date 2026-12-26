@@ -721,7 +721,7 @@ type refusal =
 | Is_settled of status
 
 type reply =
-| Turned_down of refusal
+| Not_booked of refusal
 | Has_it of shift
 | Booked_as of status * bool
 
@@ -760,15 +760,15 @@ let booked_status by_whom p t now =
 
 let finds who p s =
   if (=) s.sh_host p
-  then if (=) who p then Has_it s else Turned_down Is_confirmed
-  else Turned_down (Is_held s.sh_host)
+  then if (=) who p then Has_it s else Not_booked Is_confirmed
+  else Not_booked (Is_held s.sh_host)
 
 (** val late :
     string -> string -> slot -> int -> string option -> reply option **)
 
 let late who p t now on_air =
   if (&&) ((<=) t.sl_start now) (negb ((&&) ((=) who p) (is_who on_air who)))
-  then Some (Turned_down Is_under_way)
+  then Some (Not_booked Is_under_way)
   else None
 
 (** val was_let_go : string -> shift option -> shift list -> bool **)
@@ -784,7 +784,7 @@ let was_let_go who found before =
 
 let stopped who p t now found before on_air =
   if (&&) ((=) who p) (was_let_go who found before)
-  then Some (Turned_down Was_let_go)
+  then Some (Not_booked Was_let_go)
   else (match found with
         | Some s ->
           if holds s.sh_status
@@ -822,10 +822,10 @@ let goes_on st p found =
     string option -> string -> status -> microphone -> string option -> reply **)
 
 let if_free by_whom p st found = function
-| Some channel -> Turned_down (Is_elsewhere channel)
+| Some channel -> Not_booked (Is_elsewhere channel)
 | None ->
   (match planned_for by_whom found.mc_host with
-   | Some q -> Turned_down (Is_planned_for q)
+   | Some q -> Not_booked (Is_planned_for q)
    | None -> Booked_as (st, (goes_on st p found)))
 
 (** val made :
@@ -840,7 +840,7 @@ let made by_whom p st found busy =
 
 let to_book by_whom p t now found before on_air busy =
   if (<=) t.sl_end now
-  then Turned_down Is_over
+  then Not_booked Is_over
   else (match objection by_whom p t now found.mc_shift before on_air with
         | Some no -> no
         | None -> made by_whom p (booked_status by_whom p t now) found busy)

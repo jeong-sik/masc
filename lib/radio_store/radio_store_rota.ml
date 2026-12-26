@@ -205,7 +205,7 @@ let book db (station : Config.t) ~by ~mic ~returns ~now channel host index date 
     Laws.to_book by host (Presenters.place found) (Instant.second now) (microphone found) before on_air.presenter busy,
     found.shift
   with
-  | Turned_down why, _ -> turned_down why
+  | Not_booked why, _ -> turned_down why
   | Has_it _, Some kept -> Ok (one kept)
   | Has_it _, None -> Error (Failed "the shift was there a moment ago")
   | Booked_as (status, continues), _ ->

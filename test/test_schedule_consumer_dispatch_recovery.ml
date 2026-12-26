@@ -1017,8 +1017,6 @@ let test_startup_recovery_retries_before_admitting_dispatch () =
   check int "no ordinary tick succeeds while startup is pending" 0 failed.success_count;
   check bool "health's runner status is degraded" true
     (Schedule_runner_status.status ~now failed = Schedule_contract_values.Runner_degraded);
-  check bool "the page says startup failed" true
-    (page_runner_status (schedule_page config) = Schedule_contract_values.Runner_degraded);
   check bool "failed startup does not advance the other due control" true
     ((recovery_request config control).status = Schedule_domain.Scheduled);
   check int "failed startup creates no control dispatch receipt" 0
@@ -1039,8 +1037,6 @@ let test_startup_recovery_retries_before_admitting_dispatch () =
        wake.status = Schedule_contract_values.Wake_failed) recovered_wakes);
   check int "successful recovery enables the normal tick" 1
     (Schedule_runner_status.snapshot ()).success_count;
-  check bool "the page says the runner recovered" true
-    (page_runner_status (schedule_page config) = Schedule_contract_values.Runner_ok);
   (* A later Running occurrence belongs to this active loop. Do not recover
      it again simply because a normal cadence observes it. *)
   pause_recovery_keeper config "recovery-later";
@@ -1074,8 +1070,6 @@ let test_recovery_success_survives_a_normal_tick_crash () =
       ~state:Server_bootstrap_maintenance.initial_schedule_runner_state in
   check bool "the crash occurs after recovery committed Due" false !at_normal_tick;
   check int "normal tick crash is visible" 1 (Schedule_runner_status.snapshot ()).crash_count;
-  check bool "the page says the tick crashed" true
-    (page_runner_status (schedule_page config) = Schedule_contract_values.Runner_degraded);
   pause_recovery_keeper config "after-crash";
   let later = create_named_keeper_wake_schedule config
       ~schedule_id:"after-crash" ~keeper_name:"after-crash" in
@@ -1154,8 +1148,6 @@ let check_maintenance_retains_failed_settlement ~clock_failure =
   check int "canonical consumer retains its durable stimulus after acceptance error" 1
     (pending_count ());
   let pending_before = Yojson.Safe.to_string (Keeper_event_queue_state.to_yojson (queue_state ())) in
-  check bool "unsettled dispatch is visible as degraded" true
-    (page_runner_status (schedule_page config) = Schedule_contract_values.Runner_degraded);
   Unix.rmdir staging;
   (* A delayed cadence repairs only the returned Retry verdict. It must neither
      run startup recovery nor redispatch this occurrence in the same cadence. *)
@@ -1179,8 +1171,6 @@ let check_maintenance_retains_failed_settlement ~clock_failure =
        (Some (Schedule_domain.wake_attempt_id_to_string id)));
   check string "store-only replay does not mutate the consumer queue" pending_before
     (Yojson.Safe.to_string (Keeper_event_queue_state.to_yojson (queue_state ())));
-  check bool "the page says the settlement went through" true
-    (page_runner_status (schedule_page config) = Schedule_contract_values.Runner_ok);
   let repaired_progress = Schedule_runner_status.snapshot () in
   check int "repaired cadence clears pending progress" 0 repaired_progress.pending_settlement_count;
   check int "repaired cadence clears settlement errors" 0 (List.length repaired_progress.settlement_errors);

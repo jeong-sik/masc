@@ -10,7 +10,7 @@
       PAT mutation authorization is enforced before resolving that Keeper's
       effective surface. Each inventory entry answers [usage] by its
       [backendToolName]: a visible tool nobody called reports zero calls, and
-      a name with no observation has null usage. Latencies are null when
+      a name with no observation has null usage. [p95Ms] is null when
       [durationObservedCount] is zero.
     - [Query.providerUsageHistory] requires [CanAdmin], validates [days] in
       [{1, 7, 14}], and shares the server's incremental

@@ -31,11 +31,6 @@ type shut_guest_path_view = {
 }
 
 type goal_throughput_view = {
-  active_goal_count : int;
-  patched_group_count : int;
-  idle_voice_count : int;
-  busy_voice_count : int;
-  active_cable_count : int;
   linked_goal_ids : string list;
 }
 
@@ -57,10 +52,8 @@ type snapshot_view = {
   refused_templates : Graphql_refused_files.refused_file_view list;
   available_tools : Patchbay_offered_jacks.tool_port_view list;
   available_addons : Patchbay_offered_jacks.addon_port_view list;
-  refused_addons : Graphql_refused_files.refused_file_view list;
   out_jacks : Patchbay_offered_jacks.out_jack_view list;
   goal_throughput : goal_throughput_view;
-  goal_producer : Patchbay_goal_producer.stopped option;
   configured_keeper_names : string list;
   outside_text_readable : bool;
   outside_text_problems : string list;

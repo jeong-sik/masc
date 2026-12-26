@@ -33,13 +33,13 @@ type reading =
 val fields_of_reading : reading -> (string * Yojson.Safe.t) list
 (** The row fields {!context_fields} describes, written from one reading. *)
 
-(** The top-level values of {!fields_of_reading} and the [observed_at] and
-    [absolute_turn] of its nested ["context"] object. *)
+(** The numbers of {!fields_of_reading}, their provenance and the reason when
+    they are absent, with the [observed_at] and [absolute_turn] of its nested
+    ["context"] object. *)
 type view = {
   ratio : float option;
   tokens : int option;
   maximum : int option;
-  source : string option;
   view_provenance : context_provenance;
   view_estimated_ratio : float option;
   unavailable_reason : string option;

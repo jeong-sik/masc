@@ -100,8 +100,7 @@ let field name typ read =
 let required name typ read = field name (Schema.non_null typ) read
 let list_of typ = Schema.list (Schema.non_null typ)
 
-(* Byte counts exceed GraphQL's 32-bit Int, so they travel as decimal strings,
-   as [Query.hostDisk] sends them. *)
+(* Byte counts exceed GraphQL's 32-bit Int, so they travel as decimal strings. *)
 let bytes_of_kib = Option.map (fun kib -> string_of_int (kib * 1024))
 
 let result_typ ~step_enum =

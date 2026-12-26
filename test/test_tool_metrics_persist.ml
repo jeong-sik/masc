@@ -159,8 +159,8 @@ let test_restart_hydrates_without_duplicates () =
     Alcotest.(check int) "nothing pruned" 0 report.pruned_records;
     let alpha = Option.get (Tool_metrics.stats_for "alpha") in
     Alcotest.(check int) "alpha calls restored" 2 alpha.call_count;
-    Alcotest.(check int) "alpha completed restored" 1 alpha.success_count;
     Alcotest.(check int) "alpha deferred restored" 1 alpha.deferred_count;
+    Alcotest.(check int) "alpha completed is no failure" 0 alpha.failure_count;
     let beta = Option.get (Tool_metrics.stats_for "beta") in
     Alcotest.(check int) "beta failed restored" 1 beta.failure_count;
     let second =

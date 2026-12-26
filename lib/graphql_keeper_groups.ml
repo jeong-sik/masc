@@ -11,12 +11,6 @@ let keeper_group_typ =
             Graphql_node_ref.encode
               (Graphql_node_ref.Keeper_group
                  (Graphql_node_ref.Keeper_group_ref.of_group_name g.Graphql_request_context.group_name)))
-      ; Schema.field "groupId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (g : Graphql_request_context.keeper_group_row) ->
-            Graphql_node_ref.Keeper_group_ref.to_field
-              (Graphql_node_ref.Keeper_group_ref.of_group_name g.Graphql_request_context.group_name))
       ; Schema.field "name"
           ~typ:Schema.string
           ~args:Arg.[]

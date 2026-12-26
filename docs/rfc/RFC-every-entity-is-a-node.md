@@ -237,7 +237,7 @@ val decode : string -> node_ref option
 | LaneAddonDeclarationDocument | 선언 파일 하나를 `sourcePath` 로 읽은 것이다. `installationId` 가 nullable 이라(`schema.graphql:4515`) id 없는 파일도 있다. id 가 있으면 `declaration` 간선을 단다 |
 | KeeperCheckpointSummary | 요약값 |
 | KeeperSandboxFound | Keeper 와 1:1. `Keeper` 의 하위 필드가 된다 |
-| PersonalKeeper | 사람이 만든 Keeper 의 Authz 소유 기록이다. `keeperId` 는 주인마다 매기는 Authz id 다(`personal_keepers_view.mli:5-12`, `authz_keeper_state.mli:61`). 새 `Keeper.keeperId`(meta Uid)와 뜻이 다르다. 그래서 `Keeper` 와 합치지 않고 `keeper` 간선을 단다. 간선의 열쇠가 `engineName` 인지는 층 5 가 확인한다 |
+| PersonalKeeper | 사람이 만든 Keeper 의 Authz 소유 기록이다. `keeperId` 는 주인마다 매기는 Authz id 다(`personal_keepers_view.mli:5-12`, `authz_keeper_state.mli:61`). `Keeper` 의 meta Uid 와 뜻이 다르다. 그래서 `Keeper` 와 합치지 않고 `keeper` 간선을 단다. 간선의 열쇠가 `engineName` 인지는 층 5 가 확인한다 |
 
 ### 3.5 Keeper
 
@@ -245,7 +245,6 @@ val decode : string -> node_ref option
 
 - **id 는 이름이다**(`Keeper:<name>`). 모든 행에 이름이 있고, 다른 필드가 이름으로 가리킨다. Uid 는 선언만 있는 Keeper 에 없다.
   - 약점이 있다. 지우고 같은 이름으로 다시 만들면 같은 id 라서, Relay store 가 새 Keeper 를 옛 레코드에 합친다. 합친 레코드는 다시 읽을 때 응답 값으로 덮인다. 지운 Keeper 는 `node(id:)` 가 `null` 이다.
-  - Uid 는 `keeperId: String` 필드다. 시작한 Keeper 에만 값이 있다. `McpClient.keeperId` 와 같은 값이라 화면이 두 레코드를 견줄 수 있다.
 - **관측은 셋이다.** 시작함, 선언만 있음, 읽지 못함을 union 으로 가른다.
 - **진행 중인 턴**은 `reads_keeper` 판정을 따로 받는다. 서버에서는 `Query.keeperTurns` 의 `KeeperTurnReady.turn` 과 `.waiting` 이다. `active_turn`, `waiting_summary` 는 Dashboard 와 TUI 가 목록 행에 붙여 부르는 이름이다.
   - 판정이 거절하면 `null` 이 아니라 읽기 실패 union 멤버로 답한다. `null` 은 「진행 중인 턴이 없다」는 뜻이라서, 가려진 것과 섞으면 안 된다.
@@ -273,7 +272,6 @@ val decode : string -> node_ref option
 type Keeper implements Node {
   id: ID!
   name: String!
-  keeperId: String
   observation: KeeperRosterRow!
   activeTurn: KeeperTurnEntry    # 진행 중인 턴. reads_keeper 를 따로 받는다
 }
@@ -288,7 +286,6 @@ type KeeperRosterPage {
 - 행은 서버의 타입 있는 레코드에서 나온다. REST JSON 과 GraphQL 이 그 레코드를 읽는다. `roster_row_of_json` 은 지운다. 모르는 값은 기본값이 아니라 `KeeperRosterUnreadable` 이나 오류다.
 - 권한은 `Query.keepers` 를 따른다(`CanBroadcast`). 진행 중인 턴은 위 결정대로 `reads_keeper` 를 따로 받는다.
   - `activeTurn` 은 `keeperTurns` 의 union 을 그대로 쓴다. 이 union 에 `KeeperTurnRefused` 멤버를 더한다. `keeperTurns` 는 거절된 Keeper 를 빼므로 이 멤버를 내지 않는다.
-  - 나머지 두 멤버에는 `waitingErrors` 를 더한다. `waiting` 을 읽지 못한 까닭이다. `keeperTurns` 는 이 까닭을 목록 전체에 한 번 적지만, `activeTurn` 하나만 읽는 쪽은 그 목록을 보지 못한다.
   - 턴 census 는 한 요청의 페이지 하나나 `node(id:)` 하나가 많아야 한 번 읽는다. `activeTurn` 을 고르지 않으면 읽지 않고, 로스터 캐시에 두지 않는다. 요청 단위 값 공유(부모 RFC §3.7)가 생기면 그리로 옮긴다.
 - `chatControlToken` 은 §6 의 1번이다.
 
@@ -307,7 +304,7 @@ type KeeperRosterPage {
 
 층 2 의 첫 PR 이 115개를 이 두 갈래와 「빼는 필드」로 나눈 표를 PR 본문에 적는다. 표에는 이름을 비워야 하는 필드인지도 적는다. 간선은 Dashboard 가 읽는 것부터 묶어서 단다.
 
-1. Task 상태 넷의 `assignee`, `Goal.linkedKeeperNames`, `GoalActivityObserved.latestKeeperRef`
+1. Task 상태 넷의 `assignee`, `Goal.linkedKeeperNames`
 2. 그룹: `KeeperGroup.keepers`, `PatchbayGroupMember.name`, `GroupHasMembers.members`. 셋 다 Keeper 이름이고 선언만 있는 Keeper 도 든다(`graphql_patchbay.ml:2128-2156,2993-3016`). 12-09 RFC 열린 질문 5의 답이다. 이 묶음은 층 4 에서 ④ 와 함께 단다. 세 필드는 ④ 가 합치거나 함께 이름을 바꾸는 타입에 있어서, 층 2 에서 달면 같은 query 를 층 4 에서 다시 옮긴다(§3.2 표 아래).
 3. 승인과 질문: `KeeperToolApproval.keeper`, `KeeperAsk.keeper`, `McpClient.keeperName`, DashboardGate 넷
 4. 그 밖: Patchbay, Schedule, Candle, WorldMemory, Sandbox, Gate 커넥터, 저장소

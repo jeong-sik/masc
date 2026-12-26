@@ -374,21 +374,6 @@ let make_bundle (type ctx)
               List.map Wiki_lint_page.finding_view l.findings)
         ]
 
-  (* The wiki index reads through [Wiki_index_page.read]. Canonical page nodes,
-     their detail, keyset pages and facets all project that one analysis. *)
-  let wiki_unreadable_page_typ =
-    Schema.obj "WikiUnreadablePage"
-      ~fields:
-        [ Schema.field "file"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (u : Wiki_pages.unreadable_page) -> u.file)
-        ; Schema.field "reason"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (u : Wiki_pages.unreadable_page) -> u.reason)
-        ]
-
   (* ------------------------------------------------------------------------- *)
   (* One wiki page, read from Wiki_detail_page. The link and embed kinds are enums; the value a kind    *)
   (* carries sits in a nullable field beside it.                               *)
@@ -823,6 +808,8 @@ let make_bundle (type ctx)
             { wiki_base_path = base_path; wiki_value = Wiki_page_summary row }))
     |> Result.map_error Gql_field_error.failed
 
+  (* The wiki index reads through [Wiki_index_page.read]. Canonical page nodes,
+     their detail, keyset pages and facets all project that one analysis. *)
   type wiki_index_view =
     { wiki_index_base : string
     ; wiki_index : Wiki_index_page.t
@@ -911,12 +898,6 @@ let make_bundle (type ctx)
                    | Some facet_source -> Some { facet_source; facet_count = count }
                    | None -> None)
                 view.wiki_index.sources)
-        ; Schema.field "unreadablePages"
-            ~typ:
-              (Schema.non_null
-                 (Schema.list (Schema.non_null wiki_unreadable_page_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ view -> view.wiki_index.unreadable_pages)
         ; Schema.field "lint"
             ~typ:(Schema.non_null wiki_lint_typ)
             ~args:Arg.[]

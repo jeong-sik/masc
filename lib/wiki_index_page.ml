@@ -30,7 +30,6 @@ type t =
   ; pages_readable : int
   ; pages_unreadable : int
   ; pages : page_row list
-  ; unreadable_pages : unreadable_page list
   ; tags : (string * int) list
   ; sources : (string * int) list
   ; lint : Wiki_lint_page.t
@@ -106,13 +105,7 @@ let of_analysis ~base_path ?tag ?source ?(sort = Sort_title)
         | Loaded_unreadable _ -> None)
       pages
   in
-  let unreadable =
-    List.filter_map
-      (function
-        | Loaded_unreadable u -> Some u
-        | Loaded_readable _ -> None)
-      pages
-  in
+  let pages_unreadable = List.length pages - List.length readable in
   let duplicates = Wiki_lint_page.duplicate_titles_for_analysis ~base_path analysis in
   let tag_counts = Hashtbl.create 32 in
   let source_counts = Hashtbl.create 8 in
@@ -158,14 +151,13 @@ let of_analysis ~base_path ?tag ?source ?(sort = Sort_title)
   in
   { pages_total = List.length pages
   ; pages_readable = List.length readable
-  ; pages_unreadable = List.length unreadable
+  ; pages_unreadable
   ; pages = page_rows
-  ; unreadable_pages = unreadable
   ; tags
   ; sources
   ; lint =
       { Wiki_lint_page.pages_total = List.length pages
-      ; pages_unreadable = List.length unreadable
+      ; pages_unreadable
       ; log_hole_suppressed = Wiki_lint.log_hole_suppressed log
       ; log_unknown_action = log.unknown_action
       ; log_unreadable_line = log.unreadable_line

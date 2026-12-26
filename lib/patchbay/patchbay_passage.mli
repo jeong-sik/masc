@@ -143,8 +143,7 @@ type undelivered_count = {
 }
 
 type tally = {
-  delivered : int;  (** [Delivered] lines. *)
-  already_held : int;  (** [Already_held] lines. *)
+  total : int;  (** Every line, whatever its outcome. *)
   last_delivered : (float * string) option;
       (** The time and the subject of the newest [Delivered] line. *)
   undelivered : undelivered_count list;

@@ -4,16 +4,12 @@ module StringMap = Set_util.StringMap
 
 type latency = {
   observed_count : int;
-  p50_ms : float;
   p95_ms : float;
-  p99_ms : float;
-  mean_ms : float;
 }
 
 type tool_stats = {
   tool_name : string;
   call_count : int;
-  success_count : int;
   deferred_count : int;
   failure_count : int;
   latency : latency option;
@@ -148,7 +144,6 @@ type accumulator = {
   deferred : int;
   failures : int;
   durations : Duration_tree.t;
-  mean : float;
 }
 
 (** [metrics] is updated from the tool dispatch observer which runs on
@@ -195,7 +190,6 @@ let add_sample metrics (sample : sample) =
       ; deferred = 0
       ; failures = 0
       ; durations = Duration_tree.empty
-      ; mean = 0.0
       }
   in
   let acc =
@@ -207,13 +201,7 @@ let add_sample metrics (sample : sample) =
   let acc =
     let duration = sample.duration_ms in
     if not (Tool_measurement.valid_duration duration) then acc
-    else
-      let durations = Duration_tree.add duration acc.durations in
-      (* The difference of two non-negative finite measurements fits in a
-         float, even when their sum would overflow. *)
-      let n = Duration_tree.cardinality durations in
-      let mean = acc.mean +. ((duration -. acc.mean) /. Float.of_int n) in
-      { acc with durations; mean }
+    else { acc with durations = Duration_tree.add duration acc.durations }
   in
   StringMap.add sample.tool_name acc metrics
 
@@ -245,19 +233,13 @@ let replace_samples produce =
 let latency acc =
   let observed_count = Duration_tree.cardinality acc.durations in
   let open Option.Syntax in
-  let percentile p =
-    let* index = Tool_measurement.rank p ~count:observed_count in
-    Duration_tree.nth index acc.durations
-  in
-  let* p50_ms = percentile P50 in
-  let* p95_ms = percentile P95 in
-  let* p99_ms = percentile P99 in
-  Some { observed_count; p50_ms; p95_ms; p99_ms; mean_ms = acc.mean }
+  let* index = Tool_measurement.rank P95 ~count:observed_count in
+  let* p95_ms = Duration_tree.nth index acc.durations in
+  Some { observed_count; p95_ms }
 
 let compute_stats tool_name acc =
   { tool_name
   ; call_count = acc.successes + acc.deferred + acc.failures
-  ; success_count = acc.successes
   ; deferred_count = acc.deferred
   ; failure_count = acc.failures
   ; latency = latency acc
@@ -279,7 +261,6 @@ let all_stats () =
           (fun name acc list -> compute_stats name acc :: list)
           !metrics
           []
-        |> List.sort (fun a b -> Int.compare b.call_count a.call_count)
       in
       all_stats_cache := Some snapshot;
       snapshot)

@@ -5,9 +5,6 @@ type prompt_catalog = {
   pc_held_back : (Prompt_override_persistence.entry * string) list;
 }
 
-val prompt_source_typ :
-  (Graphql_request_context.ctx, Prompt_registry_types.prompt_source option) Gql_field_error.Schema.typ
-
 val prompt_catalog_typ :
   (Graphql_request_context.ctx, prompt_catalog option) Gql_field_error.Schema.typ
 

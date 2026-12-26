@@ -63,9 +63,9 @@ let external_signal_of_string_opt = function
   | "SIGINT" -> Some Sigint
   | _ -> None
 
-(** A closed diagnostic classification for entries a dashboard projection
-    re-reads by typed meaning instead of by log wording. Always persisted on
-    the JSONL wire under ["diagnostic_kind"] ([null] when [None]). *)
+(** A closed diagnostic classification, so a reader of the log goes by it and
+    not by the wording of the message. Always persisted on the JSONL wire under
+    ["diagnostic_kind"] ([null] when [None]). *)
 type diagnostic_kind =
   | External_signal of external_signal  (* set by the server signal handler *)
   | Agent_decode_failure                (* an agent record failed to decode (workspace paths) *)
@@ -336,7 +336,6 @@ module Ring = struct
     details : Yojson.Safe.t;
     category : category option;
     diagnostic_kind : diagnostic_kind option;
-    diagnostic_recorded : bool;
   }
 
   (** Live-window bounds of the ring: sequences in
@@ -387,7 +386,6 @@ module Ring = struct
       details = `Null;
       category = None;
       diagnostic_kind = None;
-      diagnostic_recorded = true;
     }
   (* Next sequence to hand out. A writer stores its entry in the slot first
      and raises [total] after, so a reader that sees [total = t] reads slots
@@ -536,8 +534,7 @@ module Ring = struct
   (* Typed encoder. Exhaustive match on [level] / [source] / [diagnostic_kind]
      means adding a new variant fails to compile here until the wire format is
      extended deliberately. ["diagnostic_kind"] is always emitted ([null] when
-     [None]) so live/post-upgrade rows are distinguishable on reload from
-     retained pre-upgrade JSONL rows that lack the key entirely. *)
+     [None]). *)
   let entry_to_json e =
     (* The dashboard schema requires a non-empty keeper_name string, so
        [None] encodes as "system". That is also a valid Keeper name: the
@@ -1023,14 +1020,13 @@ module Ring = struct
           | Some v -> v
           | None -> `Null
         in
-        let diagnostic_kind, diagnostic_recorded =
+        let diagnostic_kind =
           match raw.raw_diagnostic_kind with
-          | None -> (None, false)
+          | None -> None
           | Some other -> (
               match other with
-              | `Null -> (None, true)
-              | `Assoc diag_fields ->
-                  (Some (diagnostic_kind_of_assoc diag_fields), true)
+              | `Null -> None
+              | `Assoc diag_fields -> Some (diagnostic_kind_of_assoc diag_fields)
               | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
                   raise
                     (Entry_decode_error
@@ -1044,7 +1040,6 @@ module Ring = struct
           details;
           category;
           diagnostic_kind;
-          diagnostic_recorded;
         }
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
         raise
@@ -1307,7 +1302,6 @@ module Ring = struct
             details;
             category;
             diagnostic_kind;
-            diagnostic_recorded = true;
           } in
         buf.(idx) <- entry;
         Atomic.set total (seq + 1);

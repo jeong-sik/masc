@@ -398,13 +398,11 @@ let test_task_inspection () =
     (blank_ti |> member "data" |> member "taskInspection" |> member "__typename" |> to_string);
   let missing_ti =
     exec_api ~config ~caller:worker
-      "{ taskInspection(taskId: \"task-missing\") { __typename ... on TaskInspectionNotObserved { schema taskId } } }"
+      "{ taskInspection(taskId: \"task-missing\") { __typename ... on TaskInspectionNotObserved { taskId } } }"
   in
   let mti = missing_ti |> member "data" |> member "taskInspection" in
   Alcotest.(check string) "missing taskInspection typename" "TaskInspectionNotObserved"
     (mti |> member "__typename" |> to_string);
-  Alcotest.(check string) "missing schema" "masc.task-inspection/v1"
-    (mti |> member "schema" |> to_string);
   (* Add a real backlog task and inspect it *)
   let task_id =
     match
@@ -421,7 +419,6 @@ let test_task_inspection () =
              taskInspection(taskId: %S) {
                __typename
                ... on TaskInspectionBacklog {
-                 schema
                  taskId
                  task { id taskId title priority }
                }

@@ -128,20 +128,6 @@ let graphql_measure_direction_name = function
   | Gmd_at_least -> "AT_LEAST"
   | Gmd_at_most -> "AT_MOST"
 
-type goal_measurement_unavailable_reason =
-  | Gmur_source_unavailable
-  | Gmur_evidence_unresolvable
-[@@deriving enumerate]
-
-let goal_measurement_unavailable_reason_name = function
-  | Gmur_source_unavailable -> "SOURCE_UNAVAILABLE"
-  | Gmur_evidence_unresolvable -> "EVIDENCE_UNRESOLVABLE"
-
-type goal_measurement_unavailable_view = {
-  reason : goal_measurement_unavailable_reason;
-  detail : string;
-}
-
 let goal_phase_kind_typ =
   Schema.enum "GoalPhaseKind"
     ~values:
@@ -301,21 +287,10 @@ let goal_criterion_review_unchecked_as_review =
 let goal_criterion_review_deferred_typ =
   Schema.obj "GoalCriterionReviewDeferred"
     ~fields:
-      [ Schema.field "requestId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.request_id)
-      ; Schema.field "criterionRevision"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) ->
-            r.Graphql_goal_ledgers.criterion_revision)
-
-      ; Schema.field "detail"
+      [ Schema.field "detail"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.text)
-
+          ~resolve:(fun _ (detail : string option) -> detail)
       ]
 
 let goal_criterion_review_deferred_as_review =
@@ -325,21 +300,10 @@ let goal_criterion_review_deferred_as_review =
 let goal_criterion_review_dispatching_typ =
   Schema.obj "GoalCriterionReviewDispatching"
     ~fields:
-      [ Schema.field "requestId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.request_id)
-      ; Schema.field "criterionRevision"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) ->
-            r.Graphql_goal_ledgers.criterion_revision)
-
-      ; Schema.field "dispatching"
+      [ Schema.field "dispatching"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (_r : Graphql_goal_ledgers.criterion_review_payload) -> true)
-
+          ~resolve:(fun _ () -> true)
       ]
 
 let goal_criterion_review_dispatching_as_review =
@@ -349,21 +313,10 @@ let goal_criterion_review_dispatching_as_review =
 let goal_criterion_review_executionunknown_typ =
   Schema.obj "GoalCriterionReviewExecutionUnknown"
     ~fields:
-      [ Schema.field "requestId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.request_id)
-      ; Schema.field "criterionRevision"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) ->
-            r.Graphql_goal_ledgers.criterion_revision)
-
-      ; Schema.field "detail"
+      [ Schema.field "detail"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.text)
-
+          ~resolve:(fun _ (detail : string) -> Some detail)
       ]
 
 let goal_criterion_review_executionunknown_as_review =
@@ -373,21 +326,10 @@ let goal_criterion_review_executionunknown_as_review =
 let goal_criterion_review_judgmentpending_typ =
   Schema.obj "GoalCriterionReviewJudgmentPending"
     ~fields:
-      [ Schema.field "requestId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.request_id)
-      ; Schema.field "criterionRevision"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) ->
-            r.Graphql_goal_ledgers.criterion_revision)
-
-      ; Schema.field "judgmentPending"
+      [ Schema.field "judgmentPending"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (_r : Graphql_goal_ledgers.criterion_review_payload) -> true)
-
+          ~resolve:(fun _ () -> true)
       ]
 
 let goal_criterion_review_judgmentpending_as_review =
@@ -397,24 +339,10 @@ let goal_criterion_review_judgmentpending_as_review =
 let goal_criterion_review_needsrevision_typ =
   Schema.obj "GoalCriterionReviewNeedsRevision"
     ~fields:
-      [ Schema.field "requestId"
+      [ Schema.field "reason"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.request_id)
-      ; Schema.field "criterionRevision"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) ->
-            r.Graphql_goal_ledgers.criterion_revision)
-
-      ; Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) ->
-            match r.Graphql_goal_ledgers.text with
-            | Some text -> text
-            | None -> failwith "criterion review text missing for GoalCriterionReviewNeedsRevision")
-
+          ~resolve:(fun _ (reason : string) -> reason)
       ]
 
 let goal_criterion_review_needsrevision_as_review =
@@ -424,21 +352,10 @@ let goal_criterion_review_needsrevision_as_review =
 let goal_criterion_review_pending_typ =
   Schema.obj "GoalCriterionReviewPending"
     ~fields:
-      [ Schema.field "requestId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.request_id)
-      ; Schema.field "criterionRevision"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) ->
-            r.Graphql_goal_ledgers.criterion_revision)
-
-      ; Schema.field "detail"
+      [ Schema.field "detail"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.text)
-
+          ~resolve:(fun _ (detail : string option) -> detail)
       ]
 
 let goal_criterion_review_pending_as_review =
@@ -448,21 +365,10 @@ let goal_criterion_review_pending_as_review =
 let goal_criterion_review_superseded_typ =
   Schema.obj "GoalCriterionReviewSuperseded"
     ~fields:
-      [ Schema.field "requestId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.request_id)
-      ; Schema.field "criterionRevision"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) ->
-            r.Graphql_goal_ledgers.criterion_revision)
-
-      ; Schema.field "superseded"
+      [ Schema.field "superseded"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (_r : Graphql_goal_ledgers.criterion_review_payload) -> true)
-
+          ~resolve:(fun _ () -> true)
       ]
 
 let goal_criterion_review_superseded_as_review =
@@ -472,24 +378,10 @@ let goal_criterion_review_superseded_as_review =
 let goal_criterion_review_viable_typ =
   Schema.obj "GoalCriterionReviewViable"
     ~fields:
-      [ Schema.field "requestId"
+      [ Schema.field "reason"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) -> r.Graphql_goal_ledgers.request_id)
-      ; Schema.field "criterionRevision"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) ->
-            r.Graphql_goal_ledgers.criterion_revision)
-
-      ; Schema.field "reason"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Graphql_goal_ledgers.criterion_review_payload) ->
-            match r.Graphql_goal_ledgers.text with
-            | Some text -> text
-            | None -> failwith "criterion review text missing for GoalCriterionReviewViable")
-
+          ~resolve:(fun _ (reason : string) -> reason)
       ]
 
 let goal_criterion_review_viable_as_review =
@@ -501,21 +393,22 @@ let criterion_review_as_goal_criterion_review = function
       goal_criterion_review_unavailable_as_review detail
   | Graphql_goal_ledgers.Criterion_review_unchecked ->
       goal_criterion_review_unchecked_as_review ()
-  | Graphql_goal_ledgers.Criterion_review_pending r ->
-      goal_criterion_review_pending_as_review r
-  | Graphql_goal_ledgers.Criterion_review_dispatching r ->
-      goal_criterion_review_dispatching_as_review r
-  | Graphql_goal_ledgers.Criterion_review_execution_unknown r ->
-      goal_criterion_review_executionunknown_as_review r
-  | Graphql_goal_ledgers.Criterion_review_judgment_pending r ->
-      goal_criterion_review_judgmentpending_as_review r
-  | Graphql_goal_ledgers.Criterion_review_deferred r ->
-      goal_criterion_review_deferred_as_review r
-  | Graphql_goal_ledgers.Criterion_review_superseded r ->
-      goal_criterion_review_superseded_as_review r
-  | Graphql_goal_ledgers.Criterion_review_viable r -> goal_criterion_review_viable_as_review r
-  | Graphql_goal_ledgers.Criterion_review_needs_revision r ->
-      goal_criterion_review_needsrevision_as_review r
+  | Graphql_goal_ledgers.Criterion_review_pending detail ->
+      goal_criterion_review_pending_as_review detail
+  | Graphql_goal_ledgers.Criterion_review_dispatching ->
+      goal_criterion_review_dispatching_as_review ()
+  | Graphql_goal_ledgers.Criterion_review_execution_unknown detail ->
+      goal_criterion_review_executionunknown_as_review detail
+  | Graphql_goal_ledgers.Criterion_review_judgment_pending ->
+      goal_criterion_review_judgmentpending_as_review ()
+  | Graphql_goal_ledgers.Criterion_review_deferred detail ->
+      goal_criterion_review_deferred_as_review detail
+  | Graphql_goal_ledgers.Criterion_review_superseded ->
+      goal_criterion_review_superseded_as_review ()
+  | Graphql_goal_ledgers.Criterion_review_viable reason ->
+      goal_criterion_review_viable_as_review reason
+  | Graphql_goal_ledgers.Criterion_review_needs_revision reason ->
+      goal_criterion_review_needsrevision_as_review reason
 
 let completion_authority_kind_typ =
   Schema.enum "CompletionAuthorityKind"
@@ -637,27 +530,11 @@ let goal_linked_task_summary_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) -> s.Graphql_goal_ledgers.done_count)
-      ; Schema.field "open"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) -> s.Graphql_goal_ledgers.open_count)
-      ; Schema.field "terminal"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) -> s.Graphql_goal_ledgers.terminal)
       ; Schema.field "awaitingVerification"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) ->
             s.Graphql_goal_ledgers.awaiting_verification)
-      ; Schema.field "cancelled"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) -> s.Graphql_goal_ledgers.cancelled)
-      ; Schema.field "unassigned"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Graphql_goal_ledgers.goal_linked_task_summary_view) -> s.Graphql_goal_ledgers.unassigned)
       ]
 
 let goal_activity_source_typ =
@@ -684,16 +561,6 @@ let goal_activity_observed_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (a : goal_activity_observed_view) ->
             a.stagnation_seconds)
-      ; Schema.field "latestKeeperRef"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (a : goal_activity_observed_view) ->
-            a.latest_keeper_ref)
-      ; Schema.field "latestTurnRef"
-          ~typ:Schema.int
-          ~args:Arg.[]
-          ~resolve:(fun _ (a : goal_activity_observed_view) ->
-            a.latest_turn_ref)
       ]
 
 let goal_activity_unavailable_typ =
@@ -730,11 +597,7 @@ let measurement_as_reported =
   Schema.add_type goal_measurement_typ
     (Schema.obj "GoalMeasurementReported"
        ~fields:
-         [ Schema.field "measurementId"
-             ~typ:(Schema.non_null Schema.string)
-             ~args:Arg.[]
-             ~resolve:(fun _ (r : reported_measurement) -> r.rm_measurement.id)
-         ; Schema.field "criterionRevision"
+         [ Schema.field "criterionRevision"
              ~typ:(Schema.non_null Schema.string)
              ~args:Arg.[]
              ~resolve:(fun _ (r : reported_measurement) ->
@@ -773,46 +636,27 @@ let measurement_as_not_recorded =
                criterion_revision)
          ])
 
-let goal_measurement_unavailable_reason_typ =
-  Schema.enum "GoalMeasurementUnavailableReason"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (goal_measurement_unavailable_reason_name v)
-             ~value:v)
-         all_of_goal_measurement_unavailable_reason)
-
 let measurement_as_unavailable =
   Schema.add_type goal_measurement_typ
     (Schema.obj "GoalMeasurementUnavailable"
        ~fields:
-         [ Schema.field "reason"
-             ~typ:(Schema.non_null goal_measurement_unavailable_reason_typ)
-             ~args:Arg.[]
-             ~resolve:(fun _ (u : goal_measurement_unavailable_view) ->
-               u.reason)
-         ; Schema.field "detail"
+         [ Schema.field "detail"
              ~typ:(Schema.non_null Schema.string)
              ~args:Arg.[]
-             ~resolve:(fun _ (u : goal_measurement_unavailable_view) ->
-               u.detail)
+             ~resolve:(fun _ (detail : string) -> detail)
          ])
 
 (* The latest measurement under the Goal's current criterion revision. *)
 let goal_measurement_of lookup (g : Goal_store.goal) =
   match Goal_measurement.latest_for_goal lookup g with
-  | Error detail ->
-      measurement_as_unavailable
-        { reason = Gmur_source_unavailable; detail }
+  | Error detail -> measurement_as_unavailable detail
   | Ok None -> measurement_as_not_recorded g.criterion_revision
   | Ok (Some measurement) -> (
       match Graphql_evidence_references.classify_evidence_reference measurement.Goal_measurement.evidence with
       | Ok evidence ->
           measurement_as_reported
             { rm_measurement = measurement; rm_evidence = evidence }
-      | Error detail ->
-          measurement_as_unavailable
-            { reason = Gmur_evidence_unresolvable; detail })
+      | Error detail -> measurement_as_unavailable detail)
 
 let goal_unavailable_reason_kind_typ =
   Schema.enum "GoalUnavailableReasonKind"

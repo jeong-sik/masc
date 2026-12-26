@@ -139,7 +139,7 @@ def command_text(value: object) -> str | None:
 def percentile(sorted_values: list[float], fraction: float) -> float | None:
     """The sample at rank round((n - 1) * fraction), halves rounded up.
 
-    Tool_metrics.percentile and Tool_metrics_series use the same rule, so this
+    Tool_metrics and Tool_metrics_series use the same rule, so this
     report and the dashboard name the same call.
     """
     if not sorted_values:

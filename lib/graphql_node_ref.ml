@@ -44,6 +44,8 @@ module Keeper_group_ref = struct
     | Named of string
     | Ungrouped
 
+  (* The tag keeps a group literally named ["ungrouped"] apart from the
+     Keepers that declare no group. *)
   let named_tag = "named:"
   let ungrouped_field = "ungrouped"
 

@@ -140,9 +140,9 @@ let wake_enqueue_counts_of_dispatches dispatches =
 
 (* One tick of the schedule runner, from its start to the record of its outcome.
    It catches its own failures so a corrupt schedule row or a transient write
-   error cannot cancel the loop. Once the outcome is on record the change is
-   announced if a reader may now read something else: the schedule list reports
-   the runner's status and holds (#38411). *)
+   error cannot cancel the loop. The schedule list reports what the last
+   successful tick held (#38411), so a tick that changed that is announced once
+   it is on record. *)
 type active_schedule_runner =
   { held : Schedule_runner.held list
   ; pending_settlements : Schedule_runner.pending_settlement list
@@ -154,28 +154,12 @@ let initial_schedule_runner_state = Startup_pending
 
 let run_schedule_runner_tick ~clock (config : Workspace.config) ~state =
   let started_at = clock () in
-  (* What the list said of the runner before this tick, so a tick that left
-     it the same is not announced. A list read while the tick ran says
-     [running], and a reader answering an announcement made meanwhile (a
-     store write of this tick, say) read it then, so such a tick is announced
-     too. *)
-  let runner_view () =
-    let snapshot = Schedule_runner_status.snapshot () in
-    let held =
-      match snapshot.last_success with
-      | None | Some { held = []; _ } -> None
-      | Some { held; held_at; _ } -> Some (held_at, held)
-    in
-    Server_schedule_runner_policy.status ~now:(clock ()) snapshot, held
+  let reported_holds () =
+    match (Schedule_runner_status.snapshot ()).last_success with
+    | None | Some { held = []; _ } -> None
+    | Some { held; held_at; _ } -> Some (held_at, held)
   in
-  let view_before = runner_view () in
-  let announced_before = Server_schedule_invalidation.notices () in
-  let announce_if_changed () =
-    if not
-         (view_before = runner_view ()
-          && Server_schedule_invalidation.notices () = announced_before)
-    then Server_schedule_invalidation.announce ~base_path:config.base_path
-  in
+  let holds_before = reported_holds () in
   let last_observed_at = ref started_at in
   let observe_clock () =
     let observed = clock () in
@@ -230,7 +214,8 @@ let run_schedule_runner_tick ~clock (config : Workspace.config) ~state =
       record_schedule_runner_tick_outcome "ok";
       Schedule_runner_status.record_tick_ok ~wake_enqueue_counts
         ~started_at ~finished_at result;
-      announce_if_changed ()
+      if reported_holds () <> holds_before
+      then Server_schedule_invalidation.announce ~base_path:config.base_path
     | Error failure ->
       next_state := Active { previous with
         pending_settlements = failure.pending_settlements };
@@ -246,8 +231,7 @@ let run_schedule_runner_tick ~clock (config : Workspace.config) ~state =
           "error", Schedule_runner_status.record_tick_error in
       record_schedule_runner_tick_outcome outcome;
       Log.Server.warn "schedule_runner: tick %s: %s" outcome error;
-      record ~started_at ~finished_at error;
-      announce_if_changed ()
+      record ~started_at ~finished_at error
   in
   (try
      let active = match state with
@@ -266,19 +250,12 @@ let run_schedule_runner_tick ~clock (config : Workspace.config) ~state =
            record_schedule_runner_tick_outcome "error";
            Log.Server.warn "schedule_runner: %s" error;
            Schedule_runner_status.record_tick_error ~started_at ~finished_at error;
-           announce_if_changed ();
            None
      in
      match active with None -> () | Some previous -> run_active previous
    with
    | Eio.Cancel.Cancelled _ as exn -> raise exn
-   | exn ->
-     report_crash exn;
-     (* The announcement is an observation effect too. The crash is already
-        on record; a second observation failure cannot erase captured
-        progress. *)
-     Cancel_safe.protect ~on_exn:(fun _ -> ()) (fun () ->
-       announce_if_changed ()));
+   | exn -> report_crash exn);
   !next_state
 ;;
 
@@ -684,19 +661,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
         loop next_state
       in
       loop initial_schedule_runner_state);
-  (* The runner's status also turns, with nothing recorded, when its ticks
-     stop finishing; that moment is announced here. *)
-  fork_logged_fiber
-    ~sw
-    ~on_error:(log_server_fiber_crash "schedule_runner_staleness")
-    (fun () ->
-      Server_schedule_runner_staleness.watch ~clock
-        ~stale_after_sec:(Server_schedule_runner_policy.stale_after_sec_live ())
-        ~finished_at:(fun () ->
-          (Schedule_runner_status.snapshot ()).last_tick_finished_at)
-        ~on_deadline:(fun () ->
-          Server_schedule_invalidation.announce
-            ~base_path:(Mcp_server.workspace_config state).base_path));
   (* A schedule created with [until_github_run] becomes due when its GitHub
      run completes, and one created with [until_github_checks] when every
      check run of its commit has completed. This loop reads each watched run or

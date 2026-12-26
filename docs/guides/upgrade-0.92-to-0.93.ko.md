@@ -20,12 +20,14 @@
 ## masc 밖의 앱과 감시 도구
 
 아래 이름을 읽는 앱이나 스크립트가 있으면 고친 판을 준비한 뒤에 올립니다. `WATCHERS`에는 그 파일이 있는
-폴더를 적습니다. 아무것도 나오지 않으면 이 절은 끝입니다.
+폴더를 적습니다. 아무것도 나오지 않으면 이 절은 끝입니다. 쿼리를 다른 곳에 저장해 둔 앱은 이 검색에 나오지
+않으니 따로 봅니다.
 
 ```sh
 WATCHERS=/path/to/scripts
 grep -rnE \
   -e '(runtimeProbe|RuntimeProbe|runtime_probe)' \
+  -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
 
@@ -33,6 +35,41 @@ grep -rnE \
 이것을 묻는 쿼리는 거절됩니다. 대신할 값은 없습니다. 서버가 30초마다 모든 모델 서비스에 요청을 보내 만들던
 값인데, 0.90.0부터는 화면에도 보이지 않았습니다. 계정마다 지금 부를 수 있는지는 관리자가 `runtimeAccounts`의
 `standing`으로 봅니다.
+
+**GraphQL에서 타입 62개가 사라집니다** (#62929). 남는 타입에서도 필드 334개가 사라집니다.
+구버전 앱이나 직접 만든 쿼리가 사라진 필드를 하나라도 요청하면 쿼리 전체가 거절됩니다.
+위 명령에 `/graphql`이 나온 앱은 두 버전의 스키마를 비교해 사용하는 필드가 남는지 확인합니다.
+
+```sh
+for v in v0.92.0 v0.93.0; do
+  curl -fsSL -o "schema-$v.graphql" "https://raw.githubusercontent.com/jeong-sik/masc/$v/schema.graphql"
+done
+diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(@@|-)'
+```
+
+`@@` 줄의 끝에 타입이 나오고, 그 아래 `-` 줄이 그 타입에서 없어지는 것입니다. 위에서 말한 다른 변경도 함께
+나옵니다. 감시 도구가 읽을 만한 것은 이렇게 바꿉니다.
+
+| 없어지는 것 | 대신 읽을 것 |
+|---|---|
+| `goalVerificationRuns` | Goal의 `verificationRuns` |
+| Goal과 `tasks`의 `tasksConnection` | Goal의 `tasks`, `tasks`의 `currentTasks` |
+| `runsConnection`, `recentVerdictsConnection` | `runs`, `recentVerdicts` |
+| `dashboardTools`의 `usageByTool`, `neverCalled` | `tools`마다 있는 `usage` |
+| `gateConnectors`의 `connected` | `connection` |
+| `hostDisk`의 바이트 수 | `GET /health?full=1`의 `disk_observation` |
+| `dashboardShell`의 `paths`에 있던 진단 | `GET /health`의 `paths` |
+| `scheduledAutomation`의 `runnerStatus` | `GET /health`의 `schedule_runner` |
+| `runtimeObservables`에서 `stores`가 아닌 것 | OpenTelemetry로 내보내는 지표 |
+| `dashboardLogs`의 개수와 순서 번호 | `GET /api/v1/dashboard/logs` |
+| `Keeper`의 `keeperId` | `name` |
+| `KeeperRosterReady`, `KeeperRosterDeclared`, `KeeperRosterUnreadable`의 `name` | 그 바깥 `Keeper`의 `name` |
+| `KeeperGroup`의 `groupId` | `patchbay`의 `groups`에 있는 `id` |
+
+`setupInventory`가 계정마다 주던 요금제 이름(`SetupAccountRead.plan`)은 대체 필드가 없습니다.
+`dashboardLogs`에서는 로그 출처(`source`)와 설치 ID(`query.installation`)를 계속 읽을 수 있습니다.
+읽지 못한 줄 수(`query.unreadableRows`)는 실시간 로그에서 `null`입니다.
+설치별 로그 파일을 모두 읽으면 `0`입니다.
 
 ## 모델 계정의 `healthcheck`
 

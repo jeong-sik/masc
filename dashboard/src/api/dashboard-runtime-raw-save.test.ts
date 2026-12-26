@@ -21,7 +21,7 @@ function reply(body: unknown, status = 409) {
 
 function committedResponse(durability: 'durable' | 'unconfirmed' = 'durable') {
   const value = committedRuntimeTomlConfigFixture({
-    ok: true, path: saveOptions.expectedSourcePath, file_name: 'runtime.toml', source_text: '# saved',
+    ok: true, path: saveOptions.expectedSourcePath, source_text: '# saved',
   }, { durability, skills: {
     state: 'published', input_source_revision: revision, snapshot_revision: 'snapshot',
     catalog_revision: 'catalog', config_state: 'configured',

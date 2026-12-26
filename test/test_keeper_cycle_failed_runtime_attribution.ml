@@ -17,6 +17,7 @@ open Alcotest
 
 module Types = Masc.Keeper_unified_turn_types
 module Keeper_lane_walk = Masc.Keeper_lane_walk
+module Keeper_composed_request = Masc.Keeper_composed_request
 module Keeper_turn_driver = Masc.Keeper_turn_driver
 module Dispatch = Masc.Keeper_attempt_dispatch
 
@@ -240,7 +241,7 @@ let test_missing_tail_does_not_replace_the_dispatched_candidate () =
        attribution.Types.attempts)
 ;;
 
-(** The exhausted-lane overflow precedence of [attempt_runtime_candidates]:
+(** The exhausted-lane overflow precedence of [Keeper_lane_walk.run]:
     the first candidate overflowed, the fallback was rate-limited, and the
     lane returned the overflow. The last dispatched candidate and the
     candidate whose error the lane returned are then two different
@@ -264,7 +265,7 @@ let test_terminal_error_origin_can_differ_from_the_last_dispatched () =
         ; checkpoint_after = None
         ; lane_error = overflow
         ; failure_release_at = None
-        ; last_composed_request = Keeper_lane_walk.Not_composed
+        ; last_composed_request = Keeper_composed_request.Not_composed
         ; held = []
         ; stated_paths = []
         ; checked_waits = []

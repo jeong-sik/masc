@@ -108,7 +108,7 @@ type keeper_cycle_failed_runtime_attribution =
     such a cycle is keyed by the suffix's first runtime. Without one,
     [lane_runtime_id] (typically [execution.runtime_id]) names the assignment
     this cycle was budgeted under, not necessarily the concrete candidate
-    [attempt_runtime_candidates] actually dispatched: a lane keyed by one
+    [Keeper_lane_walk.run] actually dispatched: a lane keyed by one
     runtime id walks a different candidate first when the head rests or a
     deferred suffix starts elsewhere. The reported runtime is the last [Dispatched] entry of
     [runtime_attempt_errors]; with no dispatched entry it is

@@ -3,7 +3,7 @@ open Test_keeper_turn_driver_failover_fixture
 module Keeper_walk_owner = Masc.Keeper_walk_owner
 module Keeper_walk_order = Masc.Keeper_walk_order
 module Keeper_walk_rest = Masc.Keeper_walk_rest
-module Keeper_lane_walk = Masc.Keeper_lane_walk
+module Keeper_walk_deferral = Masc.Keeper_walk_deferral
 module Keeper_turn_driver = Masc.Keeper_turn_driver
 
 let failed_attempt_of runtime_id =
@@ -381,7 +381,7 @@ let test_a_403_with_spent_window_promotes_before_report_and_deferral () =
     let reported = ref None and release = ref None in
     let deferred = ref false in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane"
         ~runtime_id_of:Fun.id
@@ -393,7 +393,7 @@ let test_a_403_with_spent_window_promotes_before_report_and_deferral () =
           reported := Some err)
         ~tool_results_saved:(fun () -> true)
         ~retry_deferral:
-          { Keeper_lane_walk.continuation = resume_chat_operation
+          { Keeper_walk_deferral.continuation = resume_chat_operation
           ; on_deferred = (fun _ -> deferred := true)
           }
         ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->

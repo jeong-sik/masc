@@ -4,6 +4,7 @@ module Keeper_walk_owner = Masc.Keeper_walk_owner
 module Keeper_walk_order = Masc.Keeper_walk_order
 module Keeper_walk_rest = Masc.Keeper_walk_rest
 module Keeper_lane_walk = Masc.Keeper_lane_walk
+module Keeper_walk_deferral = Masc.Keeper_walk_deferral
 module Keeper_turn_driver = Masc.Keeper_turn_driver
 
 (* The error of a turn that [runtime_id] ended after it may have changed
@@ -200,7 +201,7 @@ let test_delayed_failure_release () =
           (Llm_provider.Error.HardQuota
              { provider = id; refusal = Llm_provider.Retry.Limit_spent
              ; retry_after = Some 5.; detail = "quota" }) in
-      let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      let result = Lane_walk_fixture.walk
           ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:assignment_id ~runtime_id_of:Fun.id
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -389,7 +390,7 @@ let test_rate_limit_candidate_survives_unchanged_reload_only () =
   with_runtime_config runtime_toml_quota_lane (fun () ->
     let old = Option.get (Runtime.get_runtime_by_id "shared_a.test_model") in
     let run_single runtime ~run_attempt =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+      Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"quota_lane" ~runtime_id_of:(fun (rt : Runtime_instance.t) -> rt.id)
         ~quota_scope_of:(fun rt -> Some (Runtime_instance.quota_scope_of_runtime rt))
         ~candidate_backpressure_of:(fun (rt : Runtime_instance.t) -> Some rt.candidate_backpressure)
@@ -885,7 +886,7 @@ let test_rate_limit_credential_rotation_under_same_reference () =
       let toml = runtime_toml_quota_lane_with_shared_credential key in
       with_runtime_config toml (fun () ->
         let old = Option.get (Runtime.get_runtime_by_id "shared_a.test_model") in
-        let result = Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+        let result = Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
           ~runtime_id:"quota_lane" ~runtime_id_of:(fun (rt : Runtime_instance.t) -> rt.id)
           ~quota_scope_of:(fun rt -> Some (Runtime_instance.quota_scope_of_runtime rt))
           ~candidate_backpressure_of:(fun (rt : Runtime_instance.t) -> Some rt.candidate_backpressure)
@@ -917,7 +918,7 @@ let test_attempt_quota_scope_survives_runtime_reload () =
          in
          let attempted_scope = Runtime_instance.quota_scope_of_runtime attempted_runtime in
          let result =
-           Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+           Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
              ~runtime_id:"quota_lane"
              ~runtime_id_of:(fun (runtime : Runtime_instance.t) -> runtime.id)
              ~quota_scope_of:(fun runtime ->
@@ -1012,9 +1013,9 @@ let test_checkpoint_denial_defers_exact_frozen_suffix_once () =
          { status = 500; message = "checkpoint-observed failure" })
   in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_walk_deferral.Restart_cycle deferred)
       ~runtime_id:"lane.frozen"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1050,7 +1051,7 @@ let test_checkpoint_denial_defers_exact_frozen_suffix_once () =
 let test_deferred_cycle_starts_at_supplied_successor_and_keeps_tail () =
   let attempts = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"runtime.b"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1078,9 +1079,9 @@ let test_deferred_cycle_starts_at_supplied_successor_and_keeps_tail () =
 let test_deferred_cycle_post_checkpoint_replaces_hint_with_tail () =
   let deferred = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_walk_deferral.Restart_cycle deferred)
       ~runtime_id:"runtime.b"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -1104,9 +1105,9 @@ let test_deferred_cycle_post_checkpoint_replaces_hint_with_tail () =
 let test_single_candidate_checkpoint_failure_has_no_hint () =
   let deferred = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_walk_deferral.Restart_cycle deferred)
       ~runtime_id:"runtime.only"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())

@@ -85,6 +85,12 @@ val delivers_masc_tools : walk_owner -> Keeper_masc_tools.t -> bool
 val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
 (** Converts an account authorization refusal to the non-rotating driver error. *)
 
+val recorder : walk_owner -> Runtime_candidate_backpressure.recorder option
+(** Who retries a candidate that failed in this walk: the Keeper the turn runs
+    for. A fork walk, a patch walk and a one-shot walk never walk again, so a
+    failed-attempt mark of theirs would have no one to retry it, and they
+    leave none. *)
+
 (** Whose walk orders the lane.
     [Fresh_walk_by recorder]: a fleet Keeper's turn without a deferred
     suffix. A failed attempt that Keeper recorded does not demote its

@@ -479,7 +479,7 @@ let handle_keeper_msg_admitted
        let failure_release_at = ref None in
        let last_checkpoint = ref None in
        let asked_to_start_over = ref false in
-       let operation_start : Keeper_lane_walk.operation_start =
+       let operation_start : Keeper_walk_deferral.operation_start =
          match resume with
          | Admitted_input ->
            From_admitted_input
@@ -564,8 +564,8 @@ let handle_keeper_msg_admitted
              ?model_choice
              ?deferred_runtime_lane:(Keeper_turn_resume.runtime_lane resume)
              ~runtime_retry_deferral:
-               { Keeper_lane_walk.continuation =
-                   Keeper_lane_walk.Resume_operation_checkpoint
+               { Keeper_walk_deferral.continuation =
+                   Keeper_walk_deferral.Resume_operation_checkpoint
                      { operation_id; start = operation_start }
                ; on_deferred = (fun lane -> deferred_lane := Some lane)
                }

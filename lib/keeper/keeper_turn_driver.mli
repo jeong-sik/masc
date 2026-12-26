@@ -16,7 +16,7 @@ type named_run_result =
   ; checkpoint_owner : Runtime_execution.checkpoint_owner
   ; lane_attempt_index : int
     (** Position of the winning candidate in this turn's lane walk
-        ([attempt_runtime_candidates]'s [idx], 0-based). 0 means the turn
+        ({!Keeper_lane_walk.run}'s [idx], 0-based). 0 means the turn
         settled on the first candidate; a later index means the lane
         rotated past one or more failed candidates before landing here.
         This is the truth source for the execution receipt's
@@ -195,7 +195,7 @@ val run_named :
   ?on_runtime_attempt:(runtime_attempt -> unit) ->
   ?on_request_observation:(Request_observation.t -> unit) ->
   ?on_request_execution_ready:(runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result) ->
-  ?runtime_retry_deferral:Keeper_lane_walk.runtime_retry_deferral ->
+  ?runtime_retry_deferral:Keeper_walk_deferral.t ->
   ?checkpoint_progress:
     Keeper_checkpoint_progress.t ->
   ?attempt_continuation:
@@ -397,92 +397,5 @@ module For_testing : sig
     (Runtime_agent.run_result, Agent_core.Error.t) result ->
     (named_run_result, Agent_core.Error.t) result
 
-  val attempt_runtime_candidates :
-    run_attempt:
-      (idx:int ->
-      runtime_id:string ->
-      'candidate ->
-      ('result, Agent_core.Error.t) result
-      * Agent_core.Checkpoint.t option
-      * Keeper_provider_attempt_effect.t
-      * Keeper_attempt_dispatch.t) ->
-    ?pre_tool_rejects:Keeper_official_client_host.rejected_tool_call list ref ->
-    ?allow_retry:
-      (runtime_id:string -> attempt:int -> Agent_core.Error.t -> bool) ->
-    ?allow_accept_no_progress_retry:
-      (runtime_id:string -> attempt:int -> Agent_core.Error.t -> bool) ->
-    ?retry_deferral:Keeper_lane_walk.runtime_retry_deferral ->
-    ?tool_results_saved:(unit -> bool) ->
-    ?attempt_continuation:
-      (dispatch:Keeper_attempt_dispatch.t -> Agent_core.Error.t -> Runtime_attempt_dispatch.continuation) ->
-    ?on_attempt_error:
-      (runtime_id:string ->
-      attempt:int ->
-      dispatch:Keeper_attempt_dispatch.t ->
-      Agent_core.Error.t ->
-      unit) ->
-    ?on_lane_terminal_error:(Keeper_lane_walk.lane_terminal_error -> unit) ->
-    ?composed_request_of:(attempt:int -> Keeper_lane_walk.composed_request) ->
-    ?provider_answered:('result -> bool) ->
-    ?quota_scope_of:('candidate -> Runtime_quota_window.scope option) ->
-    ?candidate_backpressure_of:('candidate -> Runtime_candidate_backpressure.candidate option) ->
-    ?candidate_dispatchable:('candidate -> bool) ->
-    ?read_usage_after_account_refusal:('candidate -> unit) ->
-    ?member_of:('candidate -> Keeper_walk_order.resumed_member) ->
-    ?on_attempt_context:(has_remaining_candidates:bool -> unit) ->
-    walk_owner:Keeper_walk_owner.walk_owner ->
-    runtime_id:string ->
-    runtime_id_of:('candidate -> string) ->
-    emit_runtime_manifest:
-      (?status:string ->
-      ?decision:Yojson.Safe.t ->
-      Keeper_runtime_manifest.event_kind ->
-      unit) ->
-    'candidate list ->
-    ('result, Agent_core.Error.t) result
-  (** [tool_results_saved] reads whether the attempt that just failed saved
-      tool results; without it the walk reads [false]. A [retry_deferral] with
-      [Resume_operation_checkpoint] defers a candidate to itself only when no
-      [Untried] candidate is left to defer to, it reads [true], and the
-      failure's route passes with time. A turn that started
-      [From_runtime_retry] also defers to itself when it reads [false] and
-      the connection did not open, or when a scope check alone learned
-      a provider wait. Neither sent the turn. An attempt fenced with
-      [Observation_unavailable] defers to itself on the same terms, even
-      with candidates left: the fence stops the hand-over, not the resume.
-      [member_of] says what each candidate
-      is to the chain of the hint the walk resumes; without it every
-      candidate is [Untried], as in a walk that resumes no hint. A walk that
-      stops before its last candidate, on a failure that candidate may not
-      share, defers the [Untried] candidates it did not reach, and defers no
-      suffix when it reached none. With [Restart_cycle] a fenced attempt defers
-      them too: the fence ends this turn, and the next one asks them first,
-      unless they rest. {!Runtime_walk_laws.next_step} says which of these ends
-      a failed attempt gets. *)
-
   val accept_no_progress_should_try_next : Agent_core.Error.t -> bool
-
-  val lane_should_retry :
-    dispatch:Keeper_attempt_dispatch.t ->
-    is_last:bool ->
-    allow_retry:bool ->
-    allow_accept_no_progress_retry:bool ->
-    Agent_core.Error.t ->
-    bool
-  (** The lane walk's whole advance decision after an attempt error: every
-      [should_try_next] predicate in its order, then the HTTP fallback through
-      [Runtime_attempt_fsm.should_try_next]. The route/walk agreement test
-      calls this instead of re-typing the predicate chain, so a predicate
-      added to the chain is part of the comparison without a test edit. *)
-
-  val past_input_limit_of_deferral :
-    Keeper_lane_walk.runtime_retry_deferral option ->
-    Keeper_turn_input_limit.past_input_limit
-  (** Whether a lane rolls over at the active binding's declared input limit
-      ({!Keeper_turn_input_limit.Rolls_over}) or runs to a provider
-      size refusal ({!Keeper_turn_input_limit.Runs_to_size_refusal}):
-      both heartbeat cycles ([Restart_cycle]) and message operations
-      ([Resume_operation_checkpoint]) roll over; runs with no lane continuation
-      ([None]) run to size refusal (#58097). *)
-
 end

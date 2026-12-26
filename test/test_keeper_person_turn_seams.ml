@@ -1188,13 +1188,10 @@ streaming = true
                 "key_refused"
                 (Krf.Failure_kind.to_wire (Krf.failure_kind failure_401));
               Alcotest.(check bool)
-                "lane_should_retry rotates past Person_api Key_refused"
+                "the walk goes past Person_api Key_refused"
                 true
-                (Keeper_turn_driver.For_testing.lane_should_retry
+                (Masc.Keeper_lane_walk.another_may_serve
                    ~dispatch:Masc.Keeper_attempt_dispatch.Dispatched
-                   ~is_last:false
-                   ~allow_retry:true
-                   ~allow_accept_no_progress_retry:true
                    err_401);
               let err_403 =
                 match
@@ -1232,7 +1229,7 @@ streaming = true
               in
               let tried_candidates = ref [] in
               let rotated_res =
-                Keeper_turn_driver.For_testing.attempt_runtime_candidates
+                Lane_walk_fixture.walk
                   ~walk_owner:
                     (Keeper_walk_owner.Person_keeper_turn
                        { owner = alice.user_id

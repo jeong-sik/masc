@@ -2700,11 +2700,11 @@ let test_model_group_preflight () =
   let walk ~on_check candidates =
     let sent = ref [] and waits = ref [] in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates
+      Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn { keeper_name = "model-group-test" })
         ~runtime_id:"usage_pool" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-        ~composed_request_of:(fun ~attempt:_ -> Keeper_lane_walk.Not_composed)
+        ~composed_request_of:(fun ~attempt:_ -> Keeper_composed_request.Not_composed)
         ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
           check bool "no request left the host" true
             (dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch);
@@ -2884,12 +2884,12 @@ pool-wait = "pool_lane"
   let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
   let deferred = ref None and terminal = ref None in
   let retry_deferral =
-    { Keeper_lane_walk.continuation =
-        Keeper_lane_walk.Resume_operation_checkpoint { operation_id; start = Keeper_lane_walk.From_runtime_retry }
+    { Keeper_walk_deferral.continuation =
+        Keeper_walk_deferral.Resume_operation_checkpoint { operation_id; start = Keeper_walk_deferral.From_runtime_retry }
     ; on_deferred = (fun lane -> deferred := Some lane) }
   in
   let err =
-    match Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    match Lane_walk_fixture.walk
         ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn { keeper_name })
         ~runtime_id:assignment_id ~runtime_id_of:Fun.id ~retry_deferral
         ~on_lane_terminal_error:(fun t -> terminal := Some t)

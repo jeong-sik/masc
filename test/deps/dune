@@ -79,6 +79,18 @@
   masc.tool_metrics_store
   yojson))
 
+; A lane walk over candidates a test names by id. It links no
+; masc_test_host_access either.
+(library
+ (name lane_walk_fixture)
+ (modules lane_walk_fixture)
+ (libraries
+  masc
+  masc.agent_core
+  masc.masc_types
+  masc.runtime
+  unix))
+
 (library
  (name masc_test_deps)
  (modules masc_test_deps)
@@ -88,6 +100,7 @@
  (libraries
   ; Linked, not re-exported: every test executable publishes the access.
   masc_test_host_access
+  (re_export lane_walk_fixture)
   (re_export masc_test_graphql)
   (re_export masc_test_rbac_fixture)
   (re_export masc.agent_core)

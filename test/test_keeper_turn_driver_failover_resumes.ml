@@ -3,7 +3,7 @@ open Test_keeper_turn_driver_failover_fixture
 module Keeper_walk_owner = Masc.Keeper_walk_owner
 module Keeper_walk_order = Masc.Keeper_walk_order
 module Keeper_walk_rest = Masc.Keeper_walk_rest
-module Keeper_lane_walk = Masc.Keeper_lane_walk
+module Keeper_walk_deferral = Masc.Keeper_walk_deferral
 module Keeper_turn_driver = Masc.Keeper_turn_driver
 
 module Progress = Masc.Keeper_checkpoint_progress
@@ -31,9 +31,9 @@ max-context = 400000
 let test_a_tools_own_failure_hands_nothing_to_the_next_cycle () =
   let deferred = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    Lane_walk_fixture.walk
       ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
-      ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+      ~retry_deferral:(collecting_deferral Keeper_walk_deferral.Restart_cycle deferred)
       ~runtime_id:"primary.test_model"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
@@ -62,7 +62,7 @@ let test_a_tools_own_failure_hands_nothing_to_the_next_cycle () =
 let check_fence_resumes_on_the_failed_path label effect_disposition ~resumed =
   let deferred = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    Lane_walk_fixture.walk
       ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
       ~tool_results_saved:(fun () -> true)
@@ -124,12 +124,12 @@ let check_stalled_turn_takes_one_way ~start ~label ~tool_results_saved ~error
   let start =
     match start with
     | Ran_admitted_input ->
-      Keeper_lane_walk.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) }
-    | Resumed_runtime_retry -> Keeper_lane_walk.From_runtime_retry
-    | Resumed_other_continuation -> Keeper_lane_walk.From_other_continuation
+      Keeper_walk_deferral.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) }
+    | Resumed_runtime_retry -> Keeper_walk_deferral.From_runtime_retry
+    | Resumed_other_continuation -> Keeper_walk_deferral.From_other_continuation
   in
   let continuation =
-    Keeper_lane_walk.Resume_operation_checkpoint
+    Keeper_walk_deferral.Resume_operation_checkpoint
       { operation_id =
           (match Keeper_operation_id.of_string "kmsg-walk-under-test" with
            | Ok operation_id -> operation_id
@@ -138,7 +138,7 @@ let check_stalled_turn_takes_one_way ~start ~label ~tool_results_saved ~error
       }
   in
   let _ =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates
+    Lane_walk_fixture.walk
       ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
       ~tool_results_saved:(fun () -> tool_results_saved)
@@ -450,9 +450,9 @@ let test_a_chain_of_resumed_walks_ends_when_its_untried_candidates_run_out () =
         let lane = Keeper_walk_order.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ()) hint in
         let attempted = ref [] and deferred = ref [] in
         let (_ : (unit, Agent_core.Error.t) result) =
-          Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:Keeper_walk_owner.One_shot_walk
+          Lane_walk_fixture.walk ~walk_owner:Keeper_walk_owner.One_shot_walk
             ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> false)
-            ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+            ~retry_deferral:(collecting_deferral Keeper_walk_deferral.Restart_cycle deferred)
             ~member_of:(Keeper_turn_driver.For_testing.resumed_member hint)
             ~runtime_id:"three_accounts"
             ~runtime_id_of:Fun.id
@@ -506,9 +506,9 @@ let test_a_resumed_walk_that_stops_on_a_tried_candidate_defers_only_its_untried_
   let walk ~retries candidates =
     let attempted = ref [] and deferred = ref [] in
     let (_ : (unit, Agent_core.Error.t) result) =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:Keeper_walk_owner.One_shot_walk
+      Lane_walk_fixture.walk ~walk_owner:Keeper_walk_owner.One_shot_walk
         ~allow_retry:(fun ~runtime_id ~attempt:_ _ -> List.mem runtime_id retries)
-        ~retry_deferral:(collecting_deferral Keeper_lane_walk.Restart_cycle deferred)
+        ~retry_deferral:(collecting_deferral Keeper_walk_deferral.Restart_cycle deferred)
         ~member_of:(Keeper_turn_driver.For_testing.resumed_member hint)
         ~runtime_id:"lane.resumed"
         ~runtime_id_of:Fun.id
@@ -561,7 +561,7 @@ let test_a_success_leaves_the_next_walk_declared () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     let events = ref [] in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
+      Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
         ~runtime_id:"resilient"
         ~runtime_id_of:(fun runtime_id -> runtime_id)
         ~emit_runtime_manifest:(emit_manifest_collector events)
@@ -607,7 +607,7 @@ let head_timeout () =
 let walk_resilient ~turn ~head_answers order =
   let attempts = ref [] in
   let result =
-    Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn turn)
+    Lane_walk_fixture.walk ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn turn)
       ~runtime_id:"resilient" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -726,7 +726,7 @@ let test_run_named_dispatches_the_recorders_marked_head_first () =
 let test_a_one_shot_walk_records_no_failure () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     let one_shot_walk ids =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:Keeper_walk_owner.One_shot_walk
+      Lane_walk_fixture.walk ~walk_owner:Keeper_walk_owner.One_shot_walk
         ~runtime_id:"resilient" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -757,7 +757,7 @@ let test_a_one_shot_walks_answer_clears_another_keepers_mark () =
       (head_recorded_by keeper_a);
     let one_shot_attempts = ref [] in
     let result =
-      Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:Keeper_walk_owner.One_shot_walk
+      Lane_walk_fixture.walk ~walk_owner:Keeper_walk_owner.One_shot_walk
         ~runtime_id:"resilient" ~runtime_id_of:Fun.id
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
@@ -969,7 +969,7 @@ let test_guarded_empty_max_tokens_still_requires_saved_operation_progress () =
         Agent_core.Agent.After_tool_results_appended, Wrote_nothing
     ; "tool-results write failed", resume_chat_operation,
         Agent_core.Agent.After_tool_results_appended, Write_failed
-    ; "a heartbeat cycle restarts", Keeper_lane_walk.Restart_cycle,
+    ; "a heartbeat cycle restarts", Keeper_walk_deferral.Restart_cycle,
         Agent_core.Agent.After_tool_results_appended, Wrote
     ]
 ;;
@@ -1103,7 +1103,7 @@ let test_no_same_path_hint_unless_every_condition_holds () =
           save Agent_core.Agent.After_tool_results_appended Wrote_nothing;
           bad_gateway )
     ; ( "a heartbeat cycle restarts"
-      , Keeper_lane_walk.Restart_cycle
+      , Keeper_walk_deferral.Restart_cycle
       , [ "only" ]
       , fun ~save _ ->
           save Agent_core.Agent.After_tool_results_appended Wrote;
@@ -1140,8 +1140,8 @@ let test_no_same_path_hint_unless_every_condition_holds () =
 let test_the_heartbeat_lane_restarts_its_cycle () =
   Alcotest.(check bool) "the autonomous lane restarts instead of resuming" true
     (match Masc.Keeper_unified_turn_execution.lane_retry_continuation with
-     | Keeper_lane_walk.Restart_cycle -> true
-     | Keeper_lane_walk.Resume_operation_checkpoint _ -> false)
+     | Keeper_walk_deferral.Restart_cycle -> true
+     | Keeper_walk_deferral.Resume_operation_checkpoint _ -> false)
 ;;
 
 let suites =

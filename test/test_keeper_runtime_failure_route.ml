@@ -321,29 +321,19 @@ let test_official_client_session_refusal_route_and_walk () =
        Alcotest.check route (label ^ " masc route") expected_route
          (route_of_masc_error err);
        Alcotest.(check bool) (label ^ " lane walk") expected_walk
-         (Masc.Keeper_turn_driver.For_testing.lane_should_retry
-            ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-            ~is_last:false ~allow_retry:true ~allow_accept_no_progress_retry:true err);
-       Alcotest.(check bool) (label ^ " stops on the last candidate") false
-         (Masc.Keeper_turn_driver.For_testing.lane_should_retry
-            ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
-            ~is_last:true ~allow_retry:true ~allow_accept_no_progress_retry:true err))
+         (Masc.Keeper_lane_walk.another_may_serve
+            ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch err))
     Refusal.all
 ;;
 
 let test_native_admission_route_and_walk () =
   let module Account = Keeper_account_refusal in
-  let module Driver = Masc.Keeper_turn_driver.For_testing in
   let module Dispatch = Masc.Keeper_attempt_dispatch in
   let check_walk label expected error =
-    List.iter (fun (dispatch, is_last, allow_retry, allowed) ->
-      Alcotest.(check bool) label (expected && allowed)
-        (Driver.lane_should_retry ~dispatch ~is_last ~allow_retry
-           ~allow_accept_no_progress_retry:true error))
-      [ Dispatch.Rejected_before_dispatch, false, true, true
-      ; Dispatch.Rejected_before_dispatch, true, true, false
-      ; Dispatch.Rejected_before_dispatch, false, false, false
-      ; Dispatch.Dispatched, false, true, false ]
+    List.iter (fun (dispatch, unsent) ->
+      Alcotest.(check bool) label (expected && unsent)
+        (Masc.Keeper_lane_walk.another_may_serve ~dispatch error))
+      [ Dispatch.Rejected_before_dispatch, true; Dispatch.Dispatched, false ]
   in
   List.iter (fun refusal ->
     let label = Account.to_wire refusal in
@@ -822,10 +812,9 @@ let test_route_resumes_on_same_path_per_class () =
    the Keeper walk predicates read the same judgment. This test calls both on
    one fixture per [Retry.api_error] constructor, so a change on either side
    shows up here instead of in a second hand-typed table. The walk side is the
-   lane's own decision, [Keeper_lane_walk.lane_should_retry] with every
-   gate open (not the last candidate, retry allowed): every predicate in its
-   chain plus the HTTP fallback, so a predicate added to the chain is compared
-   without editing this test.
+   lane's own decision, [Keeper_lane_walk.another_may_serve]: every predicate
+   in its chain plus the HTTP fallback, so a predicate added to the chain is
+   compared without editing this test.
    - [Rotate_now] must meet a walk that advances;
    - [Exhausted_visible_alive] must meet a walk that stops;
    - [Retry_after_observed] is exempt: the route reports a wait hint, and
@@ -839,11 +828,8 @@ let test_route_resumes_on_same_path_per_class () =
    has to grow. *)
 let test_candidate_fault_route_agreement () =
   let walk_advances api =
-    Masc.Keeper_turn_driver.For_testing.lane_should_retry
+    Masc.Keeper_lane_walk.another_may_serve
       ~dispatch:Masc.Keeper_attempt_dispatch.Dispatched
-      ~is_last:false
-      ~allow_retry:true
-      ~allow_accept_no_progress_retry:true
       (Agent_core.Error.Api api)
   in
   let label_of route = KFR.route_kind_label route ^ ":" ^ KFR.route_class_label route in

@@ -253,8 +253,8 @@ let run_turn
     Option.iter (fun callback -> callback error) on_runtime_lane_terminal_error in
   let runtime_retry_deferral =
     Option.map
-      (fun { Keeper_lane_walk.continuation; on_deferred } ->
-         { Keeper_lane_walk.continuation
+      (fun { Keeper_walk_deferral.continuation; on_deferred } ->
+         { Keeper_walk_deferral.continuation
          ; on_deferred =
              (fun hint ->
                 Keeper_run_facts.lane_deferred run_facts hint;
@@ -434,10 +434,10 @@ let run_turn
      restarts its cycle starts a new turn, so its turn's end closes. *)
   (match runtime_retry_deferral with
    | Some
-       { Keeper_lane_walk.continuation = Resume_operation_checkpoint _
+       { Keeper_walk_deferral.continuation = Resume_operation_checkpoint _
        ; on_deferred = _
        } -> Keeper_turn_log_turn.note_resumable_operation turn_log
-   | Some { Keeper_lane_walk.continuation = Restart_cycle; on_deferred = _ } | None -> ());
+   | Some { Keeper_walk_deferral.continuation = Restart_cycle; on_deferred = _ } | None -> ());
   let turn_start = Mtime_clock.now () in
   (match walk_owner with
    | Keeper_walk_owner.Fleet_keeper_turn _ -> Keeper_turn_log_turn.prepare_memory_read turn_log

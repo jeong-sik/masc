@@ -693,7 +693,7 @@ let codex_error_to_core_error ~runtime_id = function
          })
   (* Provider- and transport-side failures carry typed constructors so the
      lane rotation chain ([core_error_to_runtime_outcome] returns [None] for
-     [Internal _], which short-circuits [lane_should_retry]) can judge them.
+     [Internal _], which ends [Keeper_lane_walk.another_may_serve]) can judge them.
      Mirrors [claude_error_to_core_error] / [runtime_error_to_core_error]
      (antigravity). No catch-all: a new client error variant must decide
      its rotation class at compile time. *)

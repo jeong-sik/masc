@@ -56,6 +56,7 @@ type attempted =
   ; checkpoint_after : Agent_core.Checkpoint.t option
   ; effect_disposition : Keeper_provider_attempt_effect.t
   ; dispatch : Keeper_attempt_dispatch.t
+  ; composed : Keeper_composed_request.t
   ; returned_at : float option
   ; quota_reset_at : float option
   }
@@ -66,6 +67,7 @@ let refused_before_dispatch error =
   ; checkpoint_after = None
   ; effect_disposition = Keeper_provider_attempt_effect.No_effect_observed
   ; dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch
+  ; composed = Keeper_composed_request.Not_composed
   ; returned_at = None
   ; quota_reset_at = None
   }
@@ -73,7 +75,16 @@ let refused_before_dispatch error =
 
 (* Native recovery evidence can close the retry boundary, but cannot erase an
    effect already observed by the selected runtime adapter. *)
-let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~idx ~runtime_id candidate =
+let observe_native_attempt
+      ?on_request_observation
+      binding
+      run
+      ~ahead
+      ~on_model_retry
+      ~idx
+      ~runtime_id
+      candidate
+  =
   let observed = ref false in
   (* A single invocation journal includes all of its primary and retry
      requests. Keep its original owner and attribute each wire observation
@@ -88,8 +99,15 @@ let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~
     observed := true;
     observe {Request_observation.runtime_profile=runtime_id;attempt=idx;evidence})
     on_request_observation in
-  let { result; checkpoint_after; effect_disposition; dispatch; returned_at; quota_reset_at } =
-    run ?on_request_evidence ~on_retry_runtime ~active_id ~idx ~runtime_id candidate in
+  let { result
+      ; checkpoint_after
+      ; effect_disposition
+      ; dispatch
+      ; composed
+      ; returned_at
+      ; quota_reset_at
+      } =
+    run ?on_request_evidence ~ahead ~on_retry_runtime ~active_id ~idx ~runtime_id candidate in
   (* NDT-OK: local paths with no provider return are timed here before
      synthesizing missing request evidence or emitting a manifest. *)
   let observed_at = match returned_at with
@@ -111,7 +129,14 @@ let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~
     | Error _, None, _
     | Error _, Some _, (Keeper_provider_attempt_effect.Effect_attempted
               | Keeper_provider_attempt_effect.Observation_unavailable) -> effect_disposition in
-  (result, checkpoint_after, effect_disposition, dispatch), observed_at, quota_reset_at
+  { Keeper_lane_walk.result
+  ; checkpoint_after
+  ; effect_disposition
+  ; dispatch
+  ; composed
+  ; observed_at
+  ; quota_reset_at
+  }
 ;;
 
 (* The runtime that ran the native execution this turn goes on with. *)
@@ -511,7 +536,7 @@ let run_named
         ; context_injector
         ; context
         ; cooperative_yield_probe
-        ; past_input_limit = Keeper_lane_walk.past_input_limit_of_deferral runtime_retry_deferral
+        ; past_input_limit = Keeper_walk_deferral.past_input_limit runtime_retry_deferral
         ; on_request_execution_ready
         ; native_binding
         ; sw
@@ -546,73 +571,12 @@ let run_named
     ; on_reply_request
     }
   in
-  let current_has_remaining_candidates = ref false in
-  let current_has_callable_fallback = ref false in
-  (* Each walk attempt's last Keeper composition, by walk attempt index: the
-     lane's terminal error names the request its candidate composed last
-     (RFC-0521 §4.3). Only the Agent Core attempt below writes it. *)
-  let composition_by_attempt : (int, Keeper_lane_walk.composed_request) Hashtbl.t = Hashtbl.create 4 in
   (* Sequential candidate attempt loop. On failure we record a manifest row and
      move to the next candidate; on success we record completion and return. *)
-  Keeper_lane_walk.attempt_runtime_candidates
-    ~pre_tool_rejects
-    ~walk_owner
-    ?retry_deferral:runtime_retry_deferral
-    ~tool_results_saved:(fun () ->
-      Keeper_checkpoint_progress.can_resume_after_tools checkpoint_progress)
-    ?attempt_continuation
-    ?on_attempt_error:on_runtime_attempt_error
-    ?on_lane_terminal_error:on_runtime_lane_terminal_error
-    ~composed_request_of:(fun ~attempt ->
-      Option.value (Hashtbl.find_opt composition_by_attempt attempt) ~default:Keeper_lane_walk.Not_composed)
-    ~on_attempt_context:(fun ~has_remaining_candidates ->
-      current_has_remaining_candidates := has_remaining_candidates)
-    ~on_callable_fallback:(fun ~has_callable_fallback ->
-      current_has_callable_fallback := has_callable_fallback)
-    ~allow_retry:(fun ~runtime_id:attempt_runtime_id ~attempt error ->
-      let allowed =
-        Keeper_checkpoint_progress.same_run_retry_allowed
-          checkpoint_progress
-      in
-      if not allowed
-      then
-        Log.Keeper.info
-          ~keeper_name:keeper_name
-          "%s: runtime lane retry deferred after typed AGENT_CORE checkpoint stage \
-           (runtime_id=%s attempt=%d error_kind=%s); the next keeper cycle \
-           remains eligible"
-          keeper_name
-          attempt_runtime_id
-          attempt
-          Agent_core.Error.(category error |> category_label);
-      allowed)
-    ~runtime_id:assignment_id
-    ~runtime_id_of:(function
-      | Keeper_lane_walk.Resolved_runtime runtime -> runtime.Runtime_instance.id
-      | Keeper_lane_walk.Missing_runtime runtime_id -> runtime_id)
-    ~quota_scope_of:(function
-      | Keeper_lane_walk.Resolved_runtime runtime -> Some (Runtime_instance.quota_scope_of_runtime runtime)
-      | Keeper_lane_walk.Missing_runtime _ -> None)
-    ~candidate_backpressure_of:(function
-      | Keeper_lane_walk.Resolved_runtime runtime -> Some runtime.Runtime_instance.candidate_backpressure
-      | Keeper_lane_walk.Missing_runtime _ -> None)
-    ~read_usage_after_account_refusal:(function
-      | Keeper_lane_walk.Resolved_runtime runtime -> Keeper_lane_walk.read_runtime_usage_after_account_refusal runtime
-      | Keeper_lane_walk.Missing_runtime _ -> ())
-    ~candidate_dispatchable:(function
-      (* A materialized snapshot stays dispatchable even if a runtime.toml
-         reload removed its id from the current table; only a candidate that
-         never resolved is a dead head. *)
-      | Keeper_lane_walk.Resolved_runtime _ -> true
-      | Keeper_lane_walk.Missing_runtime _ -> false)
-    ~member_of:(function
-      | Keeper_lane_walk.Resolved_runtime runtime -> candidates.member_of runtime.Runtime_instance.id
-      | Keeper_lane_walk.Missing_runtime runtime_id -> candidates.member_of runtime_id)
-    ~provider_answered:(fun (named : named_run_result) -> run_result_answered named.run_result)
-    ~emit_runtime_manifest
-    ~run_attempt:(observe_native_attempt ?on_request_observation native_binding
-      (fun ?on_request_evidence ~on_retry_runtime ~active_id ~idx
-           ~runtime_id:attempt_runtime_id candidate ->
+  let run_attempt =
+    observe_native_attempt ?on_request_observation native_binding
+      (fun ?on_request_evidence ~(ahead : Keeper_walk_standing.ahead) ~on_retry_runtime
+           ~active_id ~idx ~runtime_id:attempt_runtime_id candidate ->
       Option.iter
         (fun entry ->
            Log.Keeper.info ~keeper_name
@@ -671,7 +635,7 @@ let run_named
       match
         Keeper_attempt_admission.check
           admission_turn
-          ~allow_fallback:!current_has_callable_fallback
+          ~allow_fallback:ahead.has_callable_fallback
           ~native_runtime
           surface
           runtime
@@ -679,7 +643,7 @@ let run_named
       | Error error -> refuse error
       | Ok () ->
       Keeper_walk_owner.with_walk_seat walk_owner ~runtime
-        ~has_remaining_candidates:!current_has_remaining_candidates
+        ~has_remaining_candidates:ahead.has_remaining_candidates
         ~on_busy:refuse
       @@ fun () ->
       (* Native continuation already owns its input in the checkpoint. Official
@@ -754,7 +718,7 @@ let run_named
             { Keeper_official_client_candidate.runtime
             ; routing_run_id
             ; lane_attempt_index = idx
-            ; has_remaining_candidates = !current_has_remaining_candidates
+            ; has_remaining_candidates = ahead.has_remaining_candidates
             ; accepts_image_input = surface.accepts_image_input
             ; tools = surface.tools
             ; loading_plan = surface.loading_plan
@@ -773,6 +737,7 @@ let run_named
         ; checkpoint_after = None
         ; effect_disposition = finished.effect_disposition
         ; dispatch = finished.dispatch
+        ; composed = Keeper_composed_request.Not_composed
         ; returned_at = Some finished.returned_at
         ; quota_reset_at = finished.quota_reset_at
         }
@@ -782,7 +747,7 @@ let run_named
           Keeper_agent_core_candidate.run sealed agent_core_turn
             { Keeper_agent_core_candidate.runtime
             ; lane_attempt_index = idx
-            ; has_remaining_candidates = !current_has_remaining_candidates
+            ; has_remaining_candidates = ahead.has_remaining_candidates
             ; surface
             ; hooks
             ; admit_input
@@ -795,12 +760,12 @@ let run_named
             ; effect_cell
             }
         in
-        Hashtbl.replace composition_by_attempt idx finished.composed;
         { result =
             selected_runtime_result finished.answered_by ~lane_attempt_index:idx finished.result
         ; checkpoint_after = finished.checkpoint_after
         ; effect_disposition = finished.effect_disposition
         ; dispatch = finished.dispatch
+        ; composed = finished.composed
         ; returned_at = finished.returned_at
         ; quota_reset_at = None
         }
@@ -812,7 +777,72 @@ let run_named
         run_official (Keeper_official_client_candidate.run_acp config)
       | Runtime_execution.Claude_code config ->
         run_official (Keeper_official_client_candidate.run_claude_code config)
-      | Runtime_execution.Agent_core sealed -> run_agent_core sealed))
+      | Runtime_execution.Agent_core sealed -> run_agent_core sealed)
+  in
+  Keeper_lane_walk.run
+    { lane_id = assignment_id
+    ; walk_owner
+    ; standing =
+        { runtime_id_of =
+            (function
+              | Keeper_lane_walk.Resolved_runtime runtime -> runtime.Runtime_instance.id
+              | Keeper_lane_walk.Missing_runtime runtime_id -> runtime_id)
+        ; quota_scope_of =
+            (function
+              | Keeper_lane_walk.Resolved_runtime runtime ->
+                Some (Runtime_instance.quota_scope_of_runtime runtime)
+              | Keeper_lane_walk.Missing_runtime _ -> None)
+        ; backpressure_of =
+            (function
+              | Keeper_lane_walk.Resolved_runtime runtime ->
+                Some runtime.Runtime_instance.candidate_backpressure
+              | Keeper_lane_walk.Missing_runtime _ -> None)
+        ; dispatchable =
+            (function
+              | Keeper_lane_walk.Resolved_runtime _ -> true
+              | Keeper_lane_walk.Missing_runtime _ -> false)
+        ; member_of =
+            (function
+              | Keeper_lane_walk.Resolved_runtime runtime ->
+                candidates.member_of runtime.Runtime_instance.id
+              | Keeper_lane_walk.Missing_runtime runtime_id -> candidates.member_of runtime_id)
+        }
+    ; read_usage_after_account_refusal =
+        (function
+          | Keeper_lane_walk.Resolved_runtime runtime ->
+            Keeper_lane_walk.read_runtime_usage_after_account_refusal runtime
+          | Keeper_lane_walk.Missing_runtime _ -> ())
+    ; run_attempt
+    ; provider_answered =
+        (fun (named : named_run_result) -> run_result_answered named.run_result)
+    ; pre_tool_reject_count = (fun () -> List.length !pre_tool_rejects)
+    ; attempt_continuation =
+        Option.value attempt_continuation ~default:(fun ~dispatch:_ _ ->
+          Runtime_attempt_dispatch.Next_may_dispatch)
+    ; allow_retry =
+        (fun ~runtime_id:attempt_runtime_id ~attempt error ->
+          let allowed = Keeper_checkpoint_progress.same_run_retry_allowed checkpoint_progress in
+          if not allowed
+          then
+            Log.Keeper.info
+              ~keeper_name:keeper_name
+              "%s: runtime lane retry deferred after typed AGENT_CORE checkpoint stage \
+               (runtime_id=%s attempt=%d error_kind=%s); the next keeper cycle \
+               remains eligible"
+              keeper_name
+              attempt_runtime_id
+              attempt
+              Agent_core.Error.(category error |> category_label);
+          allowed)
+    ; tool_results_saved =
+        (fun () -> Keeper_checkpoint_progress.can_resume_after_tools checkpoint_progress)
+    ; retry_deferral = runtime_retry_deferral
+    ; on_attempt_error =
+        Option.value on_runtime_attempt_error ~default:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ ->
+          ())
+    ; on_lane_terminal_error = Option.value on_runtime_lane_terminal_error ~default:ignore
+    ; emit_runtime_manifest
+    }
     candidates.in_order)
 ;;
 
@@ -900,17 +930,6 @@ module For_testing = struct
     Keeper_lane_walk.resolve_runtime_candidate_for_attempt
 
   let selected_runtime_result = selected_runtime_result
-  let attempt_runtime_candidates ~run_attempt =
-    Keeper_lane_walk.attempt_runtime_candidates
-      ~on_callable_fallback:(fun ~has_callable_fallback:_ -> ())
-      ~run_attempt:(fun ~on_model_retry:_ ~idx ~runtime_id candidate ->
-        let result = run_attempt ~idx ~runtime_id candidate in
-        result, Unix.gettimeofday (), None)
-
   let accept_no_progress_should_try_next =
     Keeper_turn_driver_try_runtime.accept_no_progress_should_try_next
-
-  let lane_should_retry = Keeper_lane_walk.lane_should_retry
-
-  let past_input_limit_of_deferral = Keeper_lane_walk.past_input_limit_of_deferral
 end

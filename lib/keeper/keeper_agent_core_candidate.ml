@@ -67,7 +67,7 @@ type finished =
   ; effect_disposition : Keeper_provider_attempt_effect.t
   ; dispatch : Keeper_attempt_dispatch.t
   ; returned_at : float option
-  ; composed : Keeper_lane_walk.composed_request
+  ; composed : Keeper_composed_request.t
   }
 
 (* Whether any request of this attempt reached a provider. The pre-dispatch
@@ -206,7 +206,7 @@ let refused_before_dispatch (candidate : candidate) error =
   ; effect_disposition = Keeper_provider_attempt_effect.No_effect_observed
   ; dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch
   ; returned_at = None
-  ; composed = Keeper_lane_walk.Not_composed
+  ; composed = Keeper_composed_request.Not_composed
   }
 ;;
 
@@ -219,7 +219,7 @@ let refuse turn candidate error =
 type progress =
   { returned_at : float option ref
   ; mutable request_serialized : bool
-  ; mutable composed : Keeper_lane_walk.composed_request
+  ; mutable composed : Keeper_composed_request.t
   }
 
 let temperature_of turn runtime =
@@ -353,7 +353,7 @@ let context turn (candidate : candidate) progress ~provider_config ~retry (input
         turn.on_reply_request
   ; on_request_composed =
       (fun ~transmitted_bytes ->
-        progress.composed <- Keeper_lane_walk.Composed { transmitted_bytes })
+        progress.composed <- Keeper_composed_request.Composed { transmitted_bytes })
   }
 ;;
 
@@ -448,7 +448,7 @@ let skipped turn (candidate : candidate) progress error =
   { (refused_before_dispatch candidate error) with
     dispatch = probe_dispatch error
   ; returned_at = !(progress.returned_at)
-  ; composed = Keeper_lane_walk.Scope_probe_only
+  ; composed = Keeper_composed_request.Scope_probe_only
   }
 ;;
 
@@ -466,7 +466,7 @@ let run sealed turn (candidate : candidate) =
     let progress =
       { returned_at = ref None
       ; request_serialized = false
-      ; composed = Keeper_lane_walk.Not_composed
+      ; composed = Keeper_composed_request.Not_composed
       }
     in
     let retry = model_retry turn candidate in

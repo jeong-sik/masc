@@ -618,6 +618,8 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
   | Keymap.Ask_select_choice _ ->
       Rbac.Workspace_write
   | Keymap.Account_login | Keymap.Poll_account_login -> Rbac.Provider_login
+  | Keymap.Open_addon_question
+  | Keymap.Open_study_review
   | Keymap.Open_settings
   | Keymap.Open_external_editor
   | Keymap.Probe_sandbox
@@ -1022,6 +1024,8 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Open_model_switcher
   | Keymap.Toggle_tool_details
   | Keymap.Open_queue_context
+  | Keymap.Open_addon_question
+  | Keymap.Open_study_review
   | Keymap.Toggle_thinking
   | Keymap.Cycle_origin_mode
   | Keymap.Composer_kill_word

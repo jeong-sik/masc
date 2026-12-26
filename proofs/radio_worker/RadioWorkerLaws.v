@@ -104,3 +104,22 @@ Theorem configuration_changes_are_private_and_observed :
   after_call Configure No_edit = Observe /\
   after_call Configure Save = Reload.
 Proof. split; [reflexivity|split; reflexivity]. Qed.
+
+(** A new file can be valid by itself and still conflict with the
+    station's pop-ups or timetables. Only status may show the last
+    accepted lineup. Its presence cannot establish that a read worked. *)
+Inductive settings_problem := File_problem | Lineup_problem | Records_problem.
+
+Definition for_status {A : Type} (issue : settings_problem) (active : option A) : option A :=
+  match issue with
+  | File_problem | Lineup_problem => active
+  | Records_problem => None
+  end.
+
+Theorem a_conflict_keeps_the_running_lineup :
+  forall (A : Type) (active : option A), for_status Lineup_problem active = active.
+Proof. reflexivity. Qed.
+
+Theorem failed_reads_never_show_a_stale_schedule :
+  forall (A : Type) (active : option A), for_status Records_problem active = None.
+Proof. reflexivity. Qed.

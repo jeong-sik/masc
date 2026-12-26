@@ -1,6 +1,7 @@
 module Command = Radio_store.Command
 module Config = Radio_station.Config
 module Document = Radio_station.Document
+module Laws = Radio_worker_laws
 module Mode = Radio_store.Mode
 module Presenters = Radio_store.Presenters
 
@@ -24,15 +25,18 @@ let spotify_available config =
    roster. The running station owns the last settings it accepted. Never
    use this fallback to authorize an edit. *)
 let selected config db load =
-  match load () with
-  | Ok base ->
-    let+ station = Radio_store.Channels.on_air db base in
-    station, `Null
-  | Error why ->
-    match config.active () with
+  let retain issue why =
+    match Laws.for_status issue (config.active ()) with
     | None -> Error why
     | Some station ->
-      Ok (station, `String "The station is retaining its last valid settings")
+      Ok (station, `String "The station is retaining its last valid settings") in
+  match load () with
+  | Error why -> retain File_problem why
+  | Ok base ->
+    match Radio_store.Channels.assemble db base with
+    | Ok station -> Ok (station, `Null)
+    | Error (Incompatible why) -> retain Lineup_problem why
+    | Error (Records why) -> retain Records_problem why
 
 let channel db station ~now (ch : Config.channel) =
   let+ place = Presenters.now db station ch ~at:now in

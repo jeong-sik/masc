@@ -7,3 +7,6 @@ Print Assumptions reload_only_after_a_save.
 Print Assumptions reads_do_not_hide_mutations.
 Print Assumptions refresh_exactly_the_possible_changes.
 Print Assumptions configuration_changes_are_private_and_observed.
+
+Print Assumptions a_conflict_keeps_the_running_lineup.
+Print Assumptions failed_reads_never_show_a_stale_schedule.

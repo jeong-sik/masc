@@ -27,5 +27,11 @@ val set_timetable :
 val clear_timetable : Radio_store_database.writing -> string -> (int, string) result
 (** How many programmes it had. *)
 
+type trouble = Records of string | Incompatible of string
+
+val assemble : Radio_store_database.t -> Radio_station.Config.t -> (Radio_station.Config.t, trouble) result
+(** Distinguish failure to read stored rows from an invalid combination
+    of those rows and the station file. *)
+
 val on_air : Radio_store_database.t -> Radio_station.Config.t -> (Radio_station.Config.t, string) result
 (** The station of a settings file with all of these. *)

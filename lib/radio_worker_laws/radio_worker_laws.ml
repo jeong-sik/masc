@@ -89,3 +89,16 @@ let refresh observe attempted =
   | Reads_only -> false
   | Observe -> false
   | Reload -> attempted
+
+type settings_problem =
+| File_problem
+| Lineup_problem
+| Records_problem
+
+(** val for_status : settings_problem -> 'a1 option -> 'a1 option **)
+
+let for_status issue active =
+  match issue with
+  | File_problem -> active
+  | Lineup_problem -> active
+  | Records_problem -> None

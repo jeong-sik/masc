@@ -6,13 +6,6 @@ type key_files =
       (** It does not: the account answers nothing until its file arrives, as
           when the file goes away after a save. *)
 
-val fusion_seats_on_no_order : string -> (string list, string) result
-(** What is wrong with each Fusion seat of a runtime.toml text that names no
-    order of it, one message a seat, whether or not [\[fusion\]] is on. Every
-    run of its preset fails there. A save judges only the seats it adds, so
-    {!Runtime_config_commit.validate_config_text} takes a text whose seats were broken on disk
-    already. *)
-
 val judged_orders : Runtime_schema.config -> Runtime_order_admission.judgement
 
 val undeclared_seats :

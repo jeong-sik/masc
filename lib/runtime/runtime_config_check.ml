@@ -1,12 +1,6 @@
-open Runtime_config_projection
-open Runtime_schema
 open Runtime_config_error
 open Runtime_instance
-open Runtime_config_text
 open Result.Syntax
-
-(* runtime.toml tables this module reads or edits, spelled once (#39539). *)
-let fusion_table = Runtime_toml_namespace.(key Fusion)
 
 let judged_orders (config : Runtime_schema.config) =
   let runtimes, dropped = partition_bindings config config.bindings in
@@ -37,7 +31,7 @@ let judged_orders_on_disk ?order_names ~config_path () =
 
 (* The runtime half of the save precondition: TOML parse, config
    materialization, and dispatch-cap validation, with no write and no
-   [set_loaded]. [validate_save_text] adds the [skills] and [fusion] halves.
+   [set_loaded]. [validate_save_text] also checks the Skill sources.
    [called] is what a refusal calls the file, here and in the checks of a save:
    an answer over HTTP holds no path of this computer. *)
 let parse_and_validate_config_text ~config_path ?(called = config_path) ?order_names content =
@@ -91,140 +85,15 @@ let validate_skill_change ~config_path ~called content =
     else Error (Skill_source_config.rejection_message ~config_path:called diagnostics)
 ;;
 
-(* A save must not change [fusion] into a table Fusion cannot load: one bad
-   save refuses every Fusion run until someone edits the file by hand. A save
-   that leaves [fusion] as the file on disk has it is not judged on it, so a
-   table that is already broken does not block a keeper purge or a credential
-   save. A file on disk that cannot be read or parsed counts as having no
-   [fusion], so any [fusion] in the new text is checked. *)
-let validate_fusion_change ~config_path content =
-  let* toml =
-    Result.map_error
-      (fun detail -> "runtime config parse failed: " ^ detail)
-      (Otoml.Parser.from_string_result content)
-  in
-  if has_table_of_disk ~config_path fusion_table toml
-  then Ok ()
-  else (
-    match Fusion_config.of_toml toml with
-    | Ok _ -> Ok ()
-    | Error errors ->
-      Error
-        ("fusion config invalid: "
-         ^ String.concat "; " (List.map Fusion_config.config_error_message errors)))
-;;
-
-let order_names_of ((loaded : Runtime_config_load.materialized_config), _) =
-  Runtime_schema.order_names loaded.Runtime_config_load.source_config.orders
-;;
-
-(* Two seats are the same seat when a run would read them the same: same
-   preset, same kind, same trimmed route. *)
-let same_seat (preset, seat, route) (preset', seat', route') =
-  String.equal preset preset'
-  && Fusion_policy.equal_seat_kind seat seat'
-  && String.equal (String.trim route) (String.trim route')
-;;
-
-(* The Fusion seats of [toml] on a name that is none of [orders], each once. *)
-let unknown_fusion_seats ~orders toml =
-  let add found ((_, _, route) as seat) =
-    if List.mem (String.trim route) orders || List.exists (same_seat seat) found
-    then found
-    else seat :: found
-  in
-  Fusion_config.seat_routes_of_toml toml
-  |> Result.map (fun seats -> List.rev (List.fold_left add [] seats))
-;;
-
-let unknown_seat_to_string ~orders (preset, seat, route) =
-  Printf.sprintf
-    "%s: %s"
-    (route_reference_to_string (Fusion_seat { preset; seat }))
-    (no_order ~orders route)
-;;
-
-let fusion_seats_on_no_order content =
-  let* toml = lane_edit_toml content in
-  let* (config : Runtime_schema.config) =
-    Runtime_toml.parse_string content |> Result.map_error Runtime_config_file.runtime_parse_errors_to_string
-  in
-  let orders = Runtime_schema.order_names config.orders in
-  unknown_fusion_seats ~orders toml
-  |> Result.map (List.map (unknown_seat_to_string ~orders))
-  |> Result.map_error Fusion_config.config_error_message
-;;
-
-(* A save must not leave a Fusion seat on a name no order has: every run of that
-   preset would fail there with [unknown_route]. Seats are checked whether or
-   not [fusion] is enabled. Every writer meets the seats here -- the models
-   screen, the raw endpoint -- so removing [\[runtime.orders.<id>\]] by hand is
-   refused the same as through the screen.
-
-   A seat that already did not resolve in the file on disk is not judged, the
-   way [validate_fusion_change] leaves an unchanged [fusion] alone, so a broken
-   seat does not block an unrelated save. Seats are matched by [same_seat],
-   so re-spacing a broken route is not a new break. The file on disk is read
-   only when the new text has a seat that does not resolve; a file that cannot
-   be read or does not load counts as resolving nothing, so every such seat is
-   judged.
-
-   Seats that cannot be read (a value of the wrong TOML type) pass here, and
-   that is not a gap: [Fusion_config.of_toml] reads every value the seat
-   reader does, so [validate_fusion_change] has already refused such a
-   [fusion] if this save changes it, and an unchanged one is the table on
-   disk. *)
-let validate_fusion_seats ~config_path ~validated content =
-  let* toml =
-    Result.map_error
-      (fun detail -> "runtime config parse failed: " ^ detail)
-      (Otoml.Parser.from_string_result content)
-  in
-  let orders = order_names_of validated in
-  match unknown_fusion_seats ~orders toml with
-  | Error _ | Ok [] -> Ok ()
-  | Ok unresolved ->
-    let on_disk =
-      match Runtime_config_file.load_file_result config_path with
-      | Error _ -> []
-      | Ok text ->
-        (match
-           ( Otoml.Parser.from_string_result text
-           , parse_and_validate_config_text ~config_path text )
-         with
-         | Ok previous_toml, Ok previous ->
-           Result.value
-             (unknown_fusion_seats ~orders:(order_names_of previous) previous_toml)
-             ~default:[]
-         | Error _, _ | _, Error _ -> [])
-    in
-    (match List.filter (fun seat -> not (List.exists (same_seat seat) on_disk)) unresolved with
-     | [] -> Ok ()
-     | _ :: _ as newly ->
-       Error (String.concat "; " (List.map (unknown_seat_to_string ~orders) newly)))
-;;
-
-(* The save precondition, shared by the writer and the preview endpoint, so a
-   [can_save] preview cannot diverge from what [commit_runtime_config_text]
-   enforces. Boot does not come through here: it loads through
-   [load_file], and a broken [fusion] must not stop every Keeper turn
-   with it; Fusion reports its own section per call. *)
 let exact_slot_body_deadline_gaps_of_validated
     ((loaded : Runtime_config_load.materialized_config), exact_output_lane_decls)
   =
   Runtime_config_load.exact_slot_body_deadline_gaps_of loaded.Runtime_config_load.runtimes exact_output_lane_decls
 ;;
 
-(* Rule 3 at save judges the change, as [validate_fusion_change] does: a gap
-   the file on disk already has does not block a keeper assignment, a
-   default-runtime change or a setup commit, because boot already keeps it as
-   degraded and says so. Only a gap this text adds -- a (lane, slot,
-   provider) the on-disk text does not have -- is refused, so an operator
-   editing lanes is told before the write rather than after the next
-   restart. A file on disk that cannot be read or does not validate offers
-   nothing to compare against, so every gap in the new text counts as added,
-   the same way [validate_fusion_change] judges a fusion table whose
-   previous text it cannot read. *)
+(* Boot reports missing deadlines as degraded. A save refuses only gaps it
+   adds, so a gap already on disk does not block unrelated edits. When the
+   file cannot be read or validated, each gap in the new text counts. *)
 let validate_exact_slot_body_deadline_change ~config_path ~validated =
   let on_disk_gaps =
     match Runtime_config_file.load_file_result config_path with
@@ -304,8 +173,7 @@ let validate_name_change ~config_path ~validated:((loaded : Runtime_config_load.
    writer of this file commits through here, so the text is judged once, as
    a strict reader would read it, before it replaces the file.
 
-   The change is judged, as rule 3 above does: a declaration the file on
-   disk already has is the operator's and does not block an unrelated save.
+   A declaration already on disk does not block an unrelated save.
    A file on disk that cannot be read offers nothing to compare against, so
    every declaration in the new text counts as added. *)
 let validate_table_redefinition_change ~config_path ~called content =
@@ -340,18 +208,17 @@ let validate_table_redefinition_change ~config_path ~called content =
             (String.concat "; " (List.map Toml_table_redefinition.to_string added))))
 ;;
 
+(* Preview and commit use the same save precondition. *)
 let validate_save_text ~config_path ?(called = config_path) ?order_names ?(key_files = Are_here) content =
   let* () = Keeper_runtime_config.validate_turn_timeouts content in
   let* () = validate_skill_change ~config_path ~called content in
   let* validated = parse_and_validate_config_text ~config_path ~called ?order_names content in
   let* () = validate_table_redefinition_change ~config_path ~called content in
-  let* () =
+  let+ () =
     (let* () = validate_name_change ~config_path ~validated in
      let* () = validate_account_change ~config_path ~key_files ~validated in
      validate_exact_slot_body_deadline_change ~config_path ~validated)
     |> Result.map_error (to_diagnostic_text ~config_path:called)
   in
-  let* () = validate_fusion_change ~config_path content in
-  let* () = validate_fusion_seats ~config_path ~validated content in
-  Ok validated
+  validated
 ;;

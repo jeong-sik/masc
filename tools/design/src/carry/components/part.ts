@@ -164,9 +164,10 @@ export function componentsOf(parts: readonly Part[], sheet: string): { readonly 
   // Nothing is given to the page, so a brace in it is a letter and a slot is an element like any other. What is taken out of it is told for sheet.html.
   const page = pageOf(sheet), tree = partOf('')
   still(page, asksIn(components))
-  const css = styled(page), body = bodyOf(page)
+  const css = styled(page), body = bodyOf(page), root = body.parentNode, head = root?.childNodes.find(n => n.nodeName === 'head')
   tree.childNodes = body.childNodes
-  for (const one of [body, body.parentNode]) for (const { name } of one && isElement(one) ? one.attrs : []) lost.push({ in: `components/${PAGE}`, what: `${name} of ${one?.nodeName}`, outcome: 'dropped', say: 'A component stands inside the body of a site, so this is for the site to say.' })
+  const around = [...(head && isElement(head) ? head.childNodes.filter(isElement).map(e => `${e.tagName} of head`) : []), ...[body, root].flatMap(e => (e && isElement(e) ? e.attrs.map(a => `${a.name} of ${e.tagName}`) : []))]
+  for (const what of new Set(around)) lost.push({ in: `components/${PAGE}`, what, outcome: 'dropped', say: 'A component stands inside the body of a site, so this is for the site to say.' })
   components.set(PAGE, { name: PAGE, about: [], tree, css, holes: new Map(), addresses: new Set(), slots: new Set(), needs: partsIn(tree), element: false })
   return { components, lost }
 }

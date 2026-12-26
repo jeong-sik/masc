@@ -96,13 +96,13 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
 })
 
 test('the page is there for React, also beside a part of the same name, and what a component cannot say is told', async () => {
-  const { files, lost, text } = await carried({ sheet: '<html lang="ko"><style>.b { background: url(asset:day.svg) }</style><body class="night"><page></page></body></html>', parts: [{ name: 'page', html: '<style>.a { color: red }</style><p class="a">inner</p>' }] })
+  const { files, lost, text } = await carried({ sheet: '<html lang="ko"><title>Rye</title><style>.b { background: url(asset:day.svg) }</style><body class="night"><page></page></body></html>', parts: [{ name: 'page', html: '<style>.a { color: red }</style><p class="a">inner</p>' }] })
   // Many disks take Page.css and page.css for one file, and a tar with both is refused.
   assert.ok(tar(files).length > 0)
   assert.match(text('components/Page.tsx'), /inner/)
   assert.match(text('components/Page_.tsx'), /<Page \/>/)
   assert.match(text('components/Page_.css'), /url\(\.\.\/pictures\/day\.svg\)/)
-  assert.deepEqual(lost.filter(l => l.in === 'components/Page').map(l => l.what), ['class of body', 'lang of html'])
+  assert.deepEqual(lost.filter(l => l.in === 'components/Page').map(l => l.what), ['title of head', 'class of body', 'lang of html'])
 })
 
 test('a part and a picture of a release run nothing either, and one that never did goes out as it came', async () => {

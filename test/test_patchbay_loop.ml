@@ -34,7 +34,7 @@ let cable ?(wake = "now") ?(filter = "any") ?(exclude_actor = false) from into
     =
   { from; into; wake; filter; exclude_actor }
 
-let read_patch ?(id = "row") ?(operator_authority = false) cables =
+let read_patch ?(id = "row") ?(operator_authority = false) ?(declarations = "") cables =
   let toml =
     String.concat "\n"
       (Printf.sprintf
@@ -44,6 +44,7 @@ let read_patch ?(id = "row") ?(operator_authority = false) cables =
           enabled = true\n\
           operator_authority = %b\n"
          operator_authority
+      :: declarations
       :: List.mapi
            (fun index row ->
              Printf.sprintf
@@ -101,10 +102,10 @@ let verdict ~members (doc : Patchbay_toml.patch_doc) =
   | None -> Saved
   | Some (_ : Patchbay_loop.step list) -> Refused
 
-let check_rows ?operator_authority rows =
+let check_rows ?operator_authority ?declarations rows =
   List.iter
     (fun (label, cables, when_apart, when_together) ->
-      let doc = read_patch ?operator_authority cables in
+      let doc = read_patch ?operator_authority ?declarations cables in
       Alcotest.(check string)
         (label ^ " / apart")
         (verdict_to_string when_apart)
@@ -281,6 +282,47 @@ let test_wake_filter_and_exclude_actor () =
         Refused );
     ]
 
+let panel_declarations =
+  {|
+[[utilities]]
+id = "question"
+kind = "fusion_input"
+preset = "r"
+
+[[utilities]]
+id = "speaker"
+kind = "fusion_panel"
+preset = "r"
+seat = "expert"
+instructions = "Answer the question."
+
+[[utilities]]
+id = "judge"
+kind = "fusion_final"
+preset = "r"
+instructions = "Assess the answer."
+
+[[utilities]]
+id = "answer"
+kind = "fusion_output"
+preset = "r"
+
+[[cables]]
+id = "ask"
+from = "utility:question.out.fire"
+to = "utility:speaker.in.trigger"
+
+[[cables]]
+id = "assess"
+from = "utility:speaker.out.fire"
+to = "utility:judge.in.trigger"
+
+[[cables]]
+id = "reply"
+from = "utility:judge.out.fire"
+to = "utility:answer.in.trigger"
+|}
+
 (* Through an add-on's action, its new reading and a Fusion. An action's
    completion and the output it committed follow the action, the output a
    new reading changed follows the reading, and a Fusion's end follows its
@@ -330,22 +372,6 @@ let test_through_addons_and_fusions () =
         [ cable a_ended go; cable ~filter:"has_ref:addon_output" went a ],
         Refused,
         Refused );
-      ( "go, its completion asks a Fusion, settled wakes a",
-        [
-          cable a_ended go;
-          cable went "fusion:r.in.deliberate";
-          cable "fusion:r.out.settled" a;
-        ],
-        Refused,
-        Refused );
-      ( "go, its output asks a Fusion, degraded wakes a",
-        [
-          cable a_ended go;
-          cable "addon:ops/x.out.y" "fusion:r.in.deliberate";
-          cable "fusion:r.out.degraded" a;
-        ],
-        Refused,
-        Refused );
       (* A new reading is a step as an action is: what it reads may be what
          the turn before it changed. *)
       ( "go, its completion refreshes another add-on whose output wakes a",
@@ -370,14 +396,6 @@ let test_through_addons_and_fusions () =
         [
           cable "group:g.out.all_idle" "addon:ops/x.in.refresh";
           cable "addon:ops/x.out.y" "group:g.in.broadcast";
-        ],
-        Refused,
-        Refused );
-      ( "a refresh, its output asks a Fusion, settled wakes a",
-        [
-          cable a_ended "addon:ops/x.in.refresh";
-          cable "addon:ops/x.out.y" "fusion:r.in.deliberate";
-          cable "fusion:r.out.settled" a;
         ],
         Refused,
         Refused );
@@ -414,6 +432,33 @@ let test_through_addons_and_fusions () =
         ],
         Saved,
         Saved );
+    ];
+  check_rows ~operator_authority:true ~declarations:panel_declarations
+    [
+      ( "go, its completion asks a Fusion, settled wakes a",
+        [
+          cable a_ended go;
+          cable went "fusion:r.in.deliberate";
+          cable "fusion:r.out.settled" a;
+        ],
+        Refused,
+        Refused );
+      ( "go, its output asks a Fusion, degraded wakes a",
+        [
+          cable a_ended go;
+          cable "addon:ops/x.out.y" "fusion:r.in.deliberate";
+          cable "fusion:r.out.degraded" a;
+        ],
+        Refused,
+        Refused );
+      ( "a refresh, its output asks a Fusion, settled wakes a",
+        [
+          cable a_ended "addon:ops/x.in.refresh";
+          cable "addon:ops/x.out.y" "fusion:r.in.deliberate";
+          cable "fusion:r.out.settled" a;
+        ],
+        Refused,
+        Refused );
       ( "a's turn_closed to a Fusion, settled wakes a",
         [ cable a_ended "fusion:r.in.deliberate"; cable "fusion:r.out.settled" a ],
         Saved,
@@ -806,9 +851,16 @@ let test_walk_scope_and_return () =
   check "switch accepts the failure" true [switch S.Filter_any];
   check "switch expects an absent reference" false [switch (S.Filter_has_ref FC.Task_ref)];
   let into_fusion = wire "judge" "walk:inspect.out.answered" "fusion:f.in.deliberate" in
+  let judged = wire "judged" "fusion:f.out.settled" "keeper:a.in.inbox" in
   check "the answer starts a Fusion that wakes the Keeper" true
-    [patch "p" [start; call; into_fusion;
-       wire "judged" "fusion:f.out.settled" "keeper:a.in.inbox"]];
+    [patch "p" [start; call; into_fusion; judged]];
+  check "the panel result cannot return through another patch" false
+    [patch "p" [start; call; into_fusion]; patch "q" [judged]];
+  let independent = wire "other" "addon:ops/y.out.action_completed:go" "fusion:f.in.deliberate" in
+  check "two independently triggered panels with the same name" false
+    [patch "p" [start; call; into_fusion]; patch "q" [independent; judged]];
+  check "a shared action can still run another patch's panel" true
+    [patch "p" [start]; patch "q" [call; into_fusion; judged]];
   check "the answer starts another walk that wakes the Keeper" true
     [patch "p" [start; call;
        wire "next" "walk:inspect.out.answered" "walk:review.in.run";

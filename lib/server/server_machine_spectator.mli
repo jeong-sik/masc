@@ -13,7 +13,9 @@ val start :
 (** Run the selected machine's time only while its observer stream is open.
     Streams open on one machine of a workspace share its time: one of them
     runs it, and the next goes on when that one closes.
-    Retry [Unavailable], but never replay [Outcome_unknown] or [Host_refusal]. *)
+    Retry [Unavailable]. A stream that meets [Outcome_unknown] or
+    [Host_refusal] calls the machine no more, and the next one goes on with a
+    call of its own. *)
 
 module For_testing : sig
   val with_step :

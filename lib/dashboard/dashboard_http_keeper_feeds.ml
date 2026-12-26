@@ -961,23 +961,27 @@ let refresh_workspace_costs_once ~(config : Workspace.config)
     [window_minutes] in memory. *)
 let keeper_costs ~(config : Workspace.config) ~(window_minutes : int)
   : (Keeper_cost_view.t, string) result =
+  let project { observed_at; readings } =
+    project_keeper_cost_view_cached
+      ~base_path:config.base_path ~window_minutes ~now_ts:observed_at readings
+  in
+  (* Whether the kept rows still stand is asked of every Keeper's files, and
+     the sums go over every kept row of the window. *)
   let warm =
-    match Atomic.get keeper_costs_refresh_hook with
-    | Some _ -> None
-    | None -> try_warm_workspace_costs ~config
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      match Atomic.get keeper_costs_refresh_hook with
+      | Some _ -> None
+      | None -> Option.map project (try_warm_workspace_costs ~config))
   in
   match warm with
-  | Some { observed_at; readings } ->
-      Ok
-        (project_keeper_cost_view_cached
-           ~base_path:config.base_path ~window_minutes ~now_ts:observed_at readings)
+  | Some view -> Ok view
   | None ->
       Single_flight.run keeper_costs_flights ~key:config.base_path
         ~submit:(Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__)
         (fun () -> refresh_workspace_costs_once ~config)
-      |> Result.map (fun { observed_at; readings } ->
-           project_keeper_cost_view_cached
-             ~base_path:config.base_path ~window_minutes ~now_ts:observed_at readings)
+      |> Result.map (fun readings ->
+           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+             project readings))
 ;;
 
 module For_testing = struct

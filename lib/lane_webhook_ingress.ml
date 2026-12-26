@@ -82,7 +82,10 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
   let connection = B.inbound_connection selected in
   let base_path = config.Workspace.base_path in
   let* authenticated =
-    match Lane_webhook_wire.authenticate_http ~inbound:selected ~now ~headers ~body with
+    match
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        Lane_webhook_wire.authenticate_http ~inbound:selected ~now ~headers ~body)
+    with
     | Ok value -> Ok value
     | Error Lane_webhook_wire.Invalid_authentication ->
         record_rejection ~base_path ~connection ~now ~http_status:401

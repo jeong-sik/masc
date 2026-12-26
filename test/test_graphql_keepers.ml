@@ -101,10 +101,10 @@ let with_workspace_clock f =
 let with_workspace f = with_workspace_clock (fun ~clock:_ -> f)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?models_metrics ?reads_keeper ?keeper_turn_census ?authz_state
+    ?keeper_costs ?models_metrics ?reads_keeper ?keeper_turn_census ?authz_state
     ?observer_instance_id ?variables_json query =
   let resp =
-    Masc_test_graphql.handle_query ~config ~caller ?models_metrics ?reads_keeper
+    Masc_test_graphql.handle_query ~config ~caller ?keeper_costs ?models_metrics ?reads_keeper
       ?keeper_turn_census
       ?authz_state
       ?observer_instance_id ?variables_json ~allow_mutations:false ~query ()
@@ -1398,6 +1398,51 @@ let test_screens_execute_on_the_pool () =
     (List.map (fun answer -> answer, 1) expected)
     (answers ())
 
+(* A fleet read may start a probe on the server's switch, which belongs to the
+   request's domain, and a cost read waits for one that other callers share. The
+   request makes both there, once, and the pool job builds the answer from them. *)
+let test_the_fleet_and_the_costs_are_read_before_the_pool_job () =
+  with_workspace_env @@ fun ~env ~base_path:_ ~config ->
+  let read_on = Atomic.make [] in
+  let rec note read =
+    let seen = Atomic.get read_on in
+    if not (Atomic.compare_and_set read_on seen (read :: seen)) then note read
+  in
+  let keeper_costs ~window_minutes =
+    note ("costs", Domain.self ());
+    Ok { Keeper_cost_view.keepers = []; window_minutes; generated_at = 100. }
+  in
+  Graphql_sandboxes.For_testing.with_server_fleet_reader
+    (Some
+       (fun ~base_path:_ ->
+         note ("fleet", Domain.self ());
+         Graphql_sandboxes.Server_unavailable "probe store down"))
+  @@ fun () ->
+  let run () =
+    Atomic.set read_on [];
+    let jobs = graphql_pool_jobs () in
+    let json =
+      exec_ok ~config ~keeper_costs
+        {|{ sandboxes { __typename ... on SandboxFleetUnavailable { message } }
+            again: sandboxes { __typename }
+            keeperCosts(windowMinutes: 60) { windowMinutes keepers { keeperName } } }|}
+    in
+    Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages json);
+    let read_on = List.sort compare (Atomic.get read_on) in
+    Alcotest.(check (list string)) "each is read once" [ "costs"; "fleet" ]
+      (List.map fst read_on);
+    Alcotest.(check bool) "on the caller's domain" true
+      (List.for_all (fun (_, domain) -> domain = Domain.self ()) read_on);
+    Yojson.Safe.to_string json, graphql_pool_jobs () - jobs
+  in
+  let expected, _ = run () in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  Alcotest.(check (pair string int)) "one pool job gives the same answer"
+    (expected, 1) (run ())
+
 let narrowed_caller ~role permissions =
   { (Masc_test_deps.operator_caller ()) with
     Auth_gate.role
@@ -1744,6 +1789,8 @@ let () =
             `Quick test_keeper_queries_execute_on_the_pool
         ; Alcotest.test_case "modelsMetrics is read before its pool job"
             `Quick test_models_metrics_are_read_before_the_pool_job
+        ; Alcotest.test_case "the fleet and the costs are read before their pool job"
+            `Quick test_the_fleet_and_the_costs_are_read_before_the_pool_job
         ; Alcotest.test_case "the other pool roots execute on the pool"
             `Quick test_other_roots_execute_on_the_pool
         ; Alcotest.test_case "Task holders and Goal.linkedKeepers are Keepers"

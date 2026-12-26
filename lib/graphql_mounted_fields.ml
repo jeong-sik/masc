@@ -405,6 +405,10 @@ let keepers_query_fields =
     ~authorize:(fun ctx ~parent ~field ->
       Result.map Graphql_request_context.keepers_reader (Graphql_field_permissions.authorize_entry ctx ~parent ~field))
 
+(* The request's own fiber reads the fleet: a stale fleet starts a probe on the
+   server's switch, which belongs to the main domain. The fleet is one lazy
+   value per request, so the fields below it take their values from that read on
+   a pool domain ([Graphql_execution.create]'s [read_first_fields]). *)
 let sandboxes_query_fields =
   Graphql_sandboxes.make_fields ~tool_series_stat_typ:tool_series_types.stat
     ~authorize:(fun ctx ~parent ~field ->

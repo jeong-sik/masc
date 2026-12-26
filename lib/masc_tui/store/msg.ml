@@ -1016,7 +1016,7 @@ type http_reply =
     }
   | Reply_lane_addon_declaration_saved of {
       file_name : string;
-      result : (Wire_lane_addons.addon_declaration_document, http_error) result;
+      result : (Wire_lane_addons.addon_declaration_receipt, http_error) result;
     }
   | Reply_lane_addon_action_receipt of
       (Wire_lane_addons.addon_action_receipt, http_error) result

@@ -23,7 +23,7 @@ let keeper_config_dry_run_max_scroll (m : Model.t) =
       if diff_h < 2 then 0
       else
         let body_h = max 1 (diff_h - 1) in
-        let n_rows = Update_key_settings.patch_response_diff_row_count resp in
+        let n_rows = List.length (Config_store.patch_diff_rows resp) in
         max 0 (n_rows - body_h)
   | ( Some _
     , ( Config_store.Dry_run_ready _

@@ -1027,8 +1027,18 @@ let make_populated_model ~cols ~rows ~lang =
            snapshot_id = None;
            snapshot_path = None;
            reload_scope = Wire_config.Hot_reload;
-           unified_diff = "-group = \"MASC Core Eng\"\n+group = \"MASC Platform\"";
-           diff_hunks = [];
+           diff_hunks =
+             [
+               {
+                 old_start = 1;
+                 old_count = 1;
+                 new_start = 1;
+                 new_count = 1;
+                 header = "@@ -1,1 +1,1 @@";
+                 lines =
+                   [ "-group = \"MASC Core Eng\""; "+group = \"MASC Platform\"" ];
+               };
+             ];
            validation_warnings = [];
          }
   in

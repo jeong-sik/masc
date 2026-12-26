@@ -110,7 +110,6 @@ type t = {
   popup_dismissed : bool;
 }
 
-val default_keeper_key : string
 val empty_keeper_draft : keeper_draft
 val empty : t
 

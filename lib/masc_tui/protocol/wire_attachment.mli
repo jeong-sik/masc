@@ -172,6 +172,11 @@ val resolve_local_media_file : string -> string option
     regular local file with a supported media extension (or sniffed media
     magic bytes). *)
 
+val audio_video_mime_of_file : string -> string option
+(** The MIME type of a local audio, MIDI or video file, from as much of its
+    content as says it. [None] for any other file and for one that cannot be
+    read. *)
+
 val pasted_media_files : string -> string list
 (** Every file a paste names. Each non-blank line is tried as one whole path,
     spaces included. When some line is not a file, the paste is cut at line

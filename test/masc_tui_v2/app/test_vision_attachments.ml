@@ -57,6 +57,25 @@ let with_temp_file ~suffix ~contents f =
       Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc contents);
       f path)
 
+(* A box of an MP4: its size, its name, what is in it. *)
+let mp4_box name contents =
+  let size = Bytes.create 4 in
+  Bytes.set_int32_be size 0 (Int32.of_int (8 + String.length contents));
+  String.concat "" [ Bytes.to_string size; name; contents ]
+
+(* A recording as a camera leaves it, under a brand that can hold sound alone.
+   The movie header comes behind the media, and the sample tables behind the
+   track's kind are long, so the kind is far from both ends of the file. *)
+let recorded_mp4 ~handler =
+  let long = String.make 300_000 '\000' in
+  mp4_box "ftyp" "isom\000\000\002\000mp42"
+  ^ mp4_box "mdat" long
+  ^ mp4_box "moov"
+      (mp4_box "trak"
+         (mp4_box "mdia"
+            (mp4_box "hdlr" (String.make 8 '\000' ^ handler)
+            ^ mp4_box "minf" long)))
+
 let sample_att_id = "att_" ^ String.make 64 'a'
 
 let sample_attachment : Wire_attachment.t =
@@ -116,11 +135,8 @@ let test_wire_attachment_sniff_and_paths () =
   let video_m4v = "\000\000\000\020ftypM4V \000\000\000\000isom" in
   check (option string) "sniff video/mp4 M4V brand" (Some "video/mp4")
     (Wire_attachment.sniff_mime video_m4v);
-  let video_mp4_hdlr =
-    "\000\000\000\020ftypisom\000\000\000\000mp42" ^ "hdlr\000\000\000\000\000\000\000\000vide"
-  in
   check (option string) "sniff video/mp4 with hdlr vide track" (Some "video/mp4")
-    (Wire_attachment.sniff_mime video_mp4_hdlr);
+    (Wire_attachment.sniff_mime (recorded_mp4 ~handler:"vide"));
   let video_mov = "\000\000\000\020ftypqt  \000\000\000\000qt  " in
   check (option string) "sniff video/quicktime (qt  )" (Some "video/quicktime")
     (Wire_attachment.sniff_mime video_mov);
@@ -2119,6 +2135,21 @@ let test_rich_media_pele_alphatex_and_playback () =
   in
   check bool "/play 2 emits Cmd.Play_media for 2nd newest (melody.mid)" true
     played_second;
+  let played_file handler =
+    with_temp_file ~suffix:".mp4" ~contents:(recorded_mp4 ~handler) (fun path ->
+        let _, cmds = submit_line m_chat ("/play " ^ path) in
+        List.find_map
+          (function
+            | Cmd.Play_media { source = `Local played; mime_type; _ }
+              when String.equal played path ->
+                mime_type
+            | _ -> None)
+          (Cmd.flatten cmds))
+  in
+  check (option string) "/play hands a recording with a picture on as a video"
+    (Some "video/mp4") (played_file "vide");
+  check (option string) "/play hands a recording of sound alone on as sound"
+    (Some "audio/mp4") (played_file "soun");
   let _, stop_cmds = submit_line m_chat "/stop" in
   let stopped =
     List.exists

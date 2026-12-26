@@ -176,19 +176,10 @@ let play ~now (m : Model.t) (arg_opt : string option) =
       let local_playable =
         match Wire_attachment.resolve_local_media_file trimmed with
         | None -> None
-        | Some local_path -> (
-            let head =
-              try
-                In_channel.with_open_bin local_path (fun ic ->
-                    let buf = Bytes.create 512 in
-                    let n = In_channel.input ic buf 0 512 in
-                    Bytes.sub_string buf 0 n)
-              with Sys_error _ | Unix.Unix_error _ -> ""
-            in
-            match Wire_attachment.sniff_mime head with
-            | Some mime when Wire_attachment.is_playable_media_mime mime ->
-                Some (local_path, mime)
-            | Some _ | None -> None)
+        | Some local_path ->
+            Option.map
+              (fun mime -> (local_path, mime))
+              (Wire_attachment.audio_video_mime_of_file local_path)
       in
       match local_playable with
       | Some (local_path, mime) ->

@@ -330,144 +330,6 @@ let starts_with_at ~offset ~prefix s =
   offset >= 0 && offset + plen <= String.length s
   && String.sub s offset plen = prefix
 
-let contains_sub_in_range ~needle ~haystack ~start ~stop =
-  let nlen = String.length needle in
-  let limit = Int.min stop (String.length haystack) in
-  if nlen = 0 || start < 0 || start + nlen > limit then false
-  else
-    let rec loop i =
-      if i + nlen > limit then false
-      else
-        let rec eq j =
-          if j >= nlen then true
-          else if Char.equal haystack.[i + j] needle.[j] then eq (j + 1)
-          else false
-        in
-        if eq 0 then true else loop (i + 1)
-    in
-    loop start
-
-let mp4_has_video_handler_in_range bytes ~start ~stop =
-  let limit = Int.min stop (String.length bytes) in
-  let rec loop i =
-    if i + 16 > limit then false
-    else if
-      bytes.[i] = 'h'
-      && bytes.[i + 1] = 'd'
-      && bytes.[i + 2] = 'l'
-      && bytes.[i + 3] = 'r'
-      && bytes.[i + 12] = 'v'
-      && bytes.[i + 13] = 'i'
-      && bytes.[i + 14] = 'd'
-      && bytes.[i + 15] = 'e'
-    then true
-    else loop (i + 1)
-  in
-  loop (Int.max 0 start)
-
-let is_ftyp_container bytes =
-  String.length bytes >= 12 && starts_with_at ~offset:4 ~prefix:"ftyp" bytes
-
-let sniff_ftyp_mime bytes =
-  let len = String.length bytes in
-  if not (is_ftyp_container bytes) then None
-  else
-    let box_size =
-      (Char.code bytes.[0] lsl 24)
-      lor (Char.code bytes.[1] lsl 16)
-      lor (Char.code bytes.[2] lsl 8)
-      lor Char.code bytes.[3]
-    in
-    if box_size < 12 || box_size > len || box_size mod 4 <> 0 then None
-    else
-      let is_qt_brand b = String.equal b "qt  " in
-      let is_audio_brand = function
-        | "M4A " | "M4B " | "mp42" | "isom" | "dash" -> true
-        | _ -> false
-      in
-      let is_iso_mp4_brand = function
-        | "M4A " | "M4B " | "mp41" | "mp42" | "isom" | "iso2" | "dash" -> true
-        | _ -> false
-      in
-      let is_video_brand = function
-        | "M4V " | "m4v " | "3gp4" | "3gp5" | "3gp6" | "3g2a"
-        | "avc1" | "hev1" | "hvc1" ->
-            true
-        | _ -> false
-      in
-      let major = String.sub bytes 8 4 in
-      let compat_limit = Int.min box_size 128 in
-      let rec scan_brands off has_qt has_audio has_iso has_video =
-        if off + 4 > compat_limit then (has_qt, has_audio, has_iso, has_video)
-        else
-          let brand = String.sub bytes off 4 in
-          scan_brands (off + 4)
-            (has_qt || is_qt_brand brand)
-            (has_audio || is_audio_brand brand)
-            (has_iso || is_iso_mp4_brand brand)
-            (has_video || is_video_brand brand)
-      in
-      let has_qt, has_audio, has_iso, has_video =
-        scan_brands 16 (is_qt_brand major) (is_audio_brand major)
-          (is_iso_mp4_brand major) (is_video_brand major)
-      in
-      if has_qt then Some "video/quicktime"
-      else if has_video then Some "video/mp4"
-      else if not has_iso then None
-      else
-        let has_vide_track =
-          if len <= 512 * 1024 then
-            mp4_has_video_handler_in_range bytes ~start:0 ~stop:len
-          else
-            mp4_has_video_handler_in_range bytes ~start:0 ~stop:(256 * 1024)
-            || mp4_has_video_handler_in_range bytes
-                 ~start:(len - (256 * 1024))
-                 ~stop:len
-        in
-        if has_vide_track then Some "video/mp4"
-        else if has_audio then Some "audio/mp4"
-        else None
-
-let is_ebml_webm_container bytes =
-  let len = String.length bytes in
-  len >= 16
-  && starts_with_at ~offset:0 ~prefix:"\x1a\x45\xdf\xa3" bytes
-  && contains_sub_in_range ~needle:"\x42\x82\x84webm" ~haystack:bytes ~start:4
-       ~stop:(Int.min len 128)
-
-let sniff_webm_mime bytes =
-  if not (is_ebml_webm_container bytes) then None
-  else
-    let scan_stop = Int.min (String.length bytes) 65536 in
-    let has_video =
-      contains_sub_in_range ~needle:"V_VP8" ~haystack:bytes ~start:4
-        ~stop:scan_stop
-      || contains_sub_in_range ~needle:"V_VP9" ~haystack:bytes ~start:4
-           ~stop:scan_stop
-      || contains_sub_in_range ~needle:"V_AV1" ~haystack:bytes ~start:4
-           ~stop:scan_stop
-      || contains_sub_in_range ~needle:"\x83\x81\x01" ~haystack:bytes ~start:4
-           ~stop:scan_stop
-    in
-    if has_video then Some "video/webm" else Some "audio/webm"
-
-let is_mpeg_audio_frame_sync bytes =
-  if String.length bytes < 4 then false
-  else
-    let b0 = Char.code bytes.[0] in
-    let b1 = Char.code bytes.[1] in
-    let b2 = Char.code bytes.[2] in
-    let version = (b1 lsr 3) land 0x03 in
-    let layer = (b1 lsr 1) land 0x03 in
-    let bitrate_idx = (b2 lsr 4) land 0x0F in
-    let sample_rate_idx = (b2 lsr 2) land 0x03 in
-    b0 = 0xFF
-    && (b1 land 0xE0) = 0xE0
-    && version <> 0x01
-    && layer <> 0x00
-    && bitrate_idx <> 0x0F
-    && sample_rate_idx <> 0x03
-
 let looks_like_forbidden_markup bytes =
   let len = Int.min 512 (String.length bytes) in
   let prefix = String.lowercase_ascii (String.trim (String.sub bytes 0 len)) in
@@ -483,31 +345,11 @@ type sniff_result =
   | Sniff_unsupported
 
 let sniff_non_document_magic bytes =
-  let len = String.length bytes in
   match Image_format.of_bytes bytes with
   | Some format -> Some (Image_format.wire_mime format)
   | None ->
-      if
-        len >= 12
-        && starts_with_at ~offset:0 ~prefix:"RIFF" bytes
-        && starts_with_at ~offset:8 ~prefix:"WAVE" bytes
-      then Some "audio/wav"
-      else if len >= 4 && starts_with_at ~offset:0 ~prefix:"OggS" bytes then
-        Some "audio/ogg"
-      else if len >= 4 && starts_with_at ~offset:0 ~prefix:"MThd" bytes then
-        Some "audio/midi"
-      else
-        match sniff_ftyp_mime bytes with
-        | Some _ as m -> m
-        | None -> (
-            match sniff_webm_mime bytes with
-            | Some _ as m -> m
-            | None ->
-                if
-                  (len >= 3 && starts_with_at ~offset:0 ~prefix:"ID3" bytes)
-                  || is_mpeg_audio_frame_sync bytes
-                then Some "audio/mpeg"
-                else None)
+      Option.map Audio_video_format.wire_mime
+        (Audio_video_format.of_bytes bytes)
 
 let sniff_attachment bytes =
   if String.length bytes = 0 then Sniff_unsupported
@@ -685,6 +527,21 @@ let resolve_local_media_file raw =
             match sniff_file_contents path ~file_size with
             | Some _ -> Some path
             | None -> None)
+
+let audio_video_mime_of_file path =
+  match
+    In_channel.with_open_bin path (fun ch ->
+        Audio_video_format.of_source
+          {
+            Audio_video_format.length = in_channel_length ch;
+            read =
+              (fun ~pos ~len ->
+                seek_in ch pos;
+                really_input_string ch len);
+          })
+  with
+  | format -> Option.map Audio_video_format.wire_mime format
+  | exception (Sys_error _ | End_of_file) -> None
 
 (* Splits a paste at line breaks and at the spaces a shell would split on: a
    space that is neither escaped nor inside quotes. Each word keeps its quotes

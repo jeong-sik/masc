@@ -135,7 +135,7 @@ let loaded_alphatex_sources (m : Model.t) : string list option =
               List.rev
                 (List.concat_map
                    (fun (msg : Wire_chat_history.chat_message) ->
-                     Masc_tui_ui.Markdown.alphatex_code_blocks msg.content)
+                     Masc_tui_ui.Markdown_source.alphatex_code_blocks msg.content)
                    page.messages)))
     (viewed_keeper_name m)
 

@@ -80,20 +80,18 @@ let edit_rows ~language text =
   if String.equal text "" then []
   else Code_lexer.rows_of_source ~language (expand_tabs text)
 
-let span style text : Markdown.styled_span = { text; style; hyperlink = None }
-
 let code_spans ~theme ~bg segments =
   List.map
     (fun (seg : Code_lexer.segment) ->
-      span (Code_lexer.style_of_token ~theme ~bg seg.kind) seg.text)
+      Markdown_line.span (Code_lexer.style_of_token ~theme ~bg seg.kind) seg.text)
     segments
 
 let display_lines ~(theme : Theme.t) ~width ~bg source =
   let gutter_style = Style.make ~fg:(Color.of_rgb theme.text_muted) ~bg () in
   let wrap ~gutter ~continuation segments =
-    Markdown.wrap_styled_spans ~width
-      ~prefix:[ span gutter_style gutter ]
-      ~continuation:[ span gutter_style continuation ]
+    Markdown_line.wrap ~width
+      ~prefix:[ Markdown_line.span gutter_style gutter ]
+      ~continuation:[ Markdown_line.span gutter_style continuation ]
       (code_spans ~theme ~bg segments)
   in
   match source with

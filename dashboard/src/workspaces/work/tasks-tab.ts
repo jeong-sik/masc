@@ -25,7 +25,6 @@ import {
   isEpochCurrent, isSharedWorkspaceReadOnly, sessionEpoch,
 } from '../../core/auth'
 import { graphql } from 'relay-runtime'
-import { fetchVerificationRuns, type VerificationRunRecord } from '../../api/dashboard-verification-runs'
 import { markViewSynced } from '../../core/observer'
 import type { ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -74,6 +73,7 @@ import { TaskFlawRejectionsSection } from './task-flaw-rejections'
 import { blankTask, taskArguments, TaskTextFields, type TaskDraft } from './task-draft'
 import { TaskHistorySection } from './task-history-section'
 import { TaskPlanSection } from './task-plan-section'
+import { TaskVerificationRuns } from './task-verification-runs'
 import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
@@ -478,13 +478,7 @@ export function TasksTab(props: TasksTabProps) {
   const [taskVerificationRead, setTaskVerificationRead] = useState<TaskVerificationRead | null>(null)
   const [verifRefreshTick, setVerifRefreshTick] = useState(0)
   const [verdictReasonByReq, setVerdictReasonByReq] = useState<Readonly<Record<string, string>>>({})
-  const [runsOpen, setRunsOpen] = useState(false)
-  const [runsLoading, setRunsLoading] = useState(false)
-  const [runsError, setRunsError] = useState<string | null>(null)
-  const [runsOwner, setRunsOwner] = useState<TaskReadOwner | null>(null)
-  const [taskRuns, setTaskRuns] = useState<readonly VerificationRunRecord[]>([])
 
-  const runsAbortRef = useRef<AbortController | null>(null)
   const selectedTaskKeyRef = useRef<string | null>(null)
 
   useWorkTaskSources(!props.readsOwnedByWorkspace)
@@ -567,19 +561,9 @@ export function TasksTab(props: TasksTabProps) {
   selectedTaskKeyRef.current = selectedTaskKey
 
   useEffect(() => {
-    runsAbortRef.current?.abort()
-    runsAbortRef.current = null
     setCancelReason('')
     setLinkGoalId('')
     setVerdictReasonByReq({})
-    setRunsOpen(false)
-    setRunsLoading(false)
-    setRunsError(null)
-    setRunsOwner(null)
-    setTaskRuns([])
-    return () => {
-      runsAbortRef.current?.abort()
-    }
     // By the chosen id: the task itself is missing for a moment when it leaves the list and is looked up.
   }, [selectedTaskId, chip, epoch])
 
@@ -605,29 +589,6 @@ export function TasksTab(props: TasksTabProps) {
       controller.abort()
     }
   }, [selectedTaskKey, verifRefreshTick, canReadTaskVerifications, epoch])
-
-  const handleLoadVerificationRuns = async (taskId: string) => {
-    runsAbortRef.current?.abort()
-    const controller = new AbortController()
-    runsAbortRef.current = controller
-    setRunsOpen(true)
-    setRunsLoading(true)
-    setRunsError(null)
-    try {
-      const res = await fetchVerificationRuns({ signal: controller.signal })
-      if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(epoch) || selectedTaskKeyRef.current !== taskId) return
-      setTaskRuns(res.runs.filter((run) => run.taskId === taskId))
-      setRunsOwner({ taskId, epoch })
-    } catch (err) {
-      if (controller.signal.aborted || !mountedRef.current || !isEpochCurrent(epoch) || selectedTaskKeyRef.current !== taskId) return
-      setRunsError(err instanceof Error ? err.message : '검증기 실행 기록 조회 실패')
-      setRunsOwner({ taskId, epoch })
-    } finally {
-      if (!controller.signal.aborted && mountedRef.current && runsAbortRef.current === controller) {
-        setRunsLoading(false)
-      }
-    }
-  }
 
   const handleInspectVerificationEvidence = async (req: VerificationRequestItem) => {
     if (!canManageWorkspaceContent(authSession.peek()) || busyAction !== null) return
@@ -1404,37 +1365,7 @@ export function TasksTab(props: TasksTabProps) {
                       </div>
                     `})}
                   </div>
-                  <div className="wk-mt-1" data-testid="task-verification-runs">
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      disabled=${runsLoading}
-                      onClick=${() => void handleLoadVerificationRuns(selectedTask.id)}
-                    >
-                      ${runsLoading ? '실행 기록 불러오는 중…' : (runsOpen ? '검증기 실행 기록 새로고침' : '검증기 실행 기록 조회')}
-                    </button>
-                    ${runsError !== null && runsOwner?.taskId === selectedTask.id && runsOwner.epoch === epoch && html`<div className="wk-notice wk-notice--err wk-mt-1" role="alert">${runsError}</div>`}
-                    ${runsOpen && !runsLoading && runsError === null && runsOwner?.taskId === selectedTask.id && runsOwner.epoch === epoch && (
-                      taskRuns.length === 0
-                        ? html`<p className="wk-muted-sm wk-mt-1">기록된 검증기 실행이 없습니다.</p>`
-                        : html`
-                            <div className="wk-stack-1 wk-mt-1">
-                              ${taskRuns.map((run) => html`
-                                <div key=${`${run.verificationId}:${run.startedAt}`} className="wk-kv">
-                                  <div className="wk-row-top">
-                                    <span className="mono wk-sub-id">${run.verificationId}</span>
-                                    <span className="wk-badge">${run.status}</span>
-                                  </div>
-                                  <div className="wk-muted-sm">
-                                    ${run.authorityActor}${run.evaluatorRuntime ? ` · ${run.evaluatorRuntime}` : ''}${run.gate ? ` · gate:${run.gate}` : ''}
-                                  </div>
-                                  ${run.cause && html`<div className="wk-body-pre">${run.cause}</div>`}
-                                </div>
-                              `)}
-                            </div>
-                          `
-                    )}
-                  </div>
+                  <${TaskVerificationRuns} key=${`runs:${epoch}:${selectedTask.id}`} taskId=${selectedTask.id} />
                 </section>
               `}
 

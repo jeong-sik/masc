@@ -6559,7 +6559,6 @@ type Query {
   planning: PlanningResult!
   goals: GoalsResult!
   keeperGroups: KeeperGroupsResult!
-  verificationRuns: VerificationRunsResult!
   graphqlHiveStatus: GraphqlHiveStatus!
   verificationRocq: VerificationRocqSnapshot!
   verificationEvidence(taskId: String!, verificationId: String!): VerificationEvidence!
@@ -8024,6 +8023,7 @@ type Task implements Node {
   flawRejections: [TaskFlawRejection!]!
   handoff: TaskHandoff
   history(after: String, first: Int!): TaskHistoryConnection!
+  verificationRuns(after: String, first: Int): VerificationRunConnection
 }
 
 type TaskAwaitingVerification {
@@ -8568,11 +8568,6 @@ enum VerificationEvidenceUnreadableCode {
   STORAGE_FAILED
 }
 
-enum VerificationInfrastructureStage {
-  REVIEW_PREPARATION
-  LOOKUP_SURFACE
-}
-
 union VerificationOutcome = VerificationOutcomeApproved | VerificationOutcomeCommitFailed | VerificationOutcomeExecutionPending | VerificationOutcomeExecutionRepairRequired | VerificationOutcomeInfrastructureUnavailable | VerificationOutcomeNotReviewed | VerificationOutcomeRaised | VerificationOutcomeRejected | VerificationOutcomeReviewCancelled | VerificationOutcomeSuperseded
 
 type VerificationOutcomeApproved {
@@ -8592,7 +8587,6 @@ type VerificationOutcomeExecutionRepairRequired {
 }
 
 type VerificationOutcomeInfrastructureUnavailable {
-  stage: VerificationInfrastructureStage!
   detail: String!
 }
 
@@ -8708,10 +8702,7 @@ type VerificationRun implements Node {
   id: ID!
   verificationId: String!
   taskId: String!
-  producer: String!
-  authorityKind: CompletionAuthorityKind!
   authorityActor: String!
-  startedAt: Float!
   state: VerificationRunState!
   task: Task
 }
@@ -8719,8 +8710,17 @@ type VerificationRun implements Node {
 type VerificationRunCompleted {
   outcome: VerificationOutcome!
   evaluatorRuntime: String
-  elapsedSeconds: Float!
-  tools: [VerificationToolObservation!]!
+}
+
+type VerificationRunConnection {
+  edges: [VerificationRunEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type VerificationRunEdge {
+  cursor: String!
+  node: VerificationRun!
 }
 
 union VerificationRunResult = VerificationRun | VerificationRunUnavailable
@@ -8737,17 +8737,6 @@ type VerificationRunUnavailable {
 
 enum VerificationRunUnavailableReason {
   ABSENT
-}
-
-union VerificationRunsResult = VerificationRunsSnapshot | VerificationRunsUnavailable
-
-type VerificationRunsSnapshot {
-  generatedAt: String!
-  runs: [VerificationRun!]!
-}
-
-type VerificationRunsUnavailable {
-  detail: String!
 }
 
 enum VerificationSubmittedFilesState {
@@ -8768,22 +8757,6 @@ union VerificationSummaryResult = VerificationSummary | VerificationSummaryUnava
 
 type VerificationSummaryUnavailable {
   detail: String!
-}
-
-enum VerificationToolDisposition {
-  COMPLETED
-  DEFERRED
-  FAILED
-}
-
-type VerificationToolObservation {
-  toolName: String!
-  inputJson: String
-  disposition: VerificationToolDisposition!
-  outputExcerpt: String
-  outputTruncated: Boolean!
-  durationMs: Float!
-  finishedAt: Float!
 }
 
 type VerificationUncomparedFile {

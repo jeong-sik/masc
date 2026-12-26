@@ -1417,13 +1417,13 @@ let test_screens_execute_on_the_pool () =
           currentTasks {
             taskId goalId goal { title }
             unansweredRejection { delivery }
+            verificationRuns { totalCount }
             lifecycle { ... on TaskClaimed { assignee { name } assigneeName } }
           } } } }|}
     ; {|{ dashboardShell { status { project } counts { tasks keepers } }
           hostDisk { status }
           planning { ... on PlanningSnapshot { taskBacklog { claimed done } goals { title } } }
           keeperGroups { ... on KeeperGroupsSnapshot { configuredKeeperNames } }
-          verificationRuns { ... on VerificationRunsSnapshot { runs { verificationId } } }
           verificationRocq { status }
           mcpClients { clients { name keeper { name } } }
           keeperToolApprovals { approvalId }

@@ -92,6 +92,7 @@ grep -rnE \
   -e 'transition[_-]audit|decision_audit|schedule_runner' \
   -e '(memory/diff|memoryDiff([^a-zA-Z]|$))' \
   -e 'worldMemory([^a-zA-Z]|$)' \
+  -e '[vV]erificationRuns([^a-zA-Z]|$)' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -179,6 +180,12 @@ grep -rnE \
 찾습니다. 기억을 제안한 Keeper는 `proposals` 대신 `supportingKeepers`에 있습니다. `indexCount`와 `digest`의
 `sha256`, `canonicalCount`, `artifactCount`, `resourceCount`도 없어집니다.
 
+**GraphQL `verificationRuns`가 없어지고, Task마다 자기 `verificationRuns(first:, after:)`가 생깁니다**
+(#64016). 전에는 모든 Task의 검증기 실행이 한꺼번에 나와서 `taskId`로 골라야 했습니다. 이제 그 Task의
+실행만 새것부터 나옵니다. 실행의 `producer`, `authorityKind`, `startedAt`, `elapsedSeconds`, `tools`와
+`VerificationOutcomeInfrastructureUnavailable`의 `stage`도 없어집니다. 관리자는 이것을 `laneRun(runId:)`에서
+읽습니다. `runId`에는 `verificationId`를 보냅니다.
+
 **GraphQL에서 타입 62개가 사라집니다** (#62929). 남는 타입에서도 필드 334개가 사라집니다.
 구버전 앱이나 직접 만든 쿼리가 사라진 필드를 하나라도 요청하면 쿼리 전체가 거절됩니다.
 위 명령에 `/graphql`이 나온 앱은 두 버전의 스키마를 비교해 사용하는 필드가 남는지 확인합니다.
@@ -241,13 +248,9 @@ diff -U0 -F '^[a-z]' schema-v0.92.0.graphql schema-v0.93.0.graphql | grep -E '^(
 토큰으로 `masc_operator_snapshot`이나 `masc_operator_digest`를 부르면 목록과 개수에서 빠집니다.
 `GET /api/v1/keepers/oauth/attached-tools`에 읽을 수 없는 Keeper를 지정하면 403을 받습니다 (#63527).
 
-**검증과 Patchbay의 검사 결과를 읽는 앱은 다음 네 칸에 `null`이 와도 실행 기록을 보여 줘야 합니다** (#63525).
-해당 Keeper를 읽을 수 없으면 도구가 받은 입력과 돌려준 글, 검사에 제출한 경로와 종료 문장이 가려집니다.
-
-| GraphQL 필드 | 값이 없을 때 |
-|---|---|
-| `VerificationToolObservation.inputJson`, `VerificationToolObservation.outputExcerpt` | 입력을 JSON으로 풀지 않고 출력도 생략합니다. 도구 이름과 결과는 남습니다. |
-| `PatchbayCheckRun.artifacts`, `PatchbayCheckRunEnded.sentence` | 경로와 문장을 생략합니다. 검사가 어떻게 끝났는지는 볼 수 있습니다. |
+**Patchbay의 검사 결과를 읽는 앱은 `PatchbayCheckRun.artifacts`와 `PatchbayCheckRunEnded.sentence`에
+`null`이 와도 실행 기록을 보여 줘야 합니다** (#63525). 해당 Keeper를 읽을 수 없으면 검사에 제출한 경로와 종료 문장이
+가려집니다. 검사가 어떻게 끝났는지는 볼 수 있습니다.
 
 ### 공유 기억과 예약
 

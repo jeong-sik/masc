@@ -117,7 +117,7 @@ jobs:
         src/api/dashboard-scheduled-automation.test.ts
         src/api/dashboard-turn-records.test.ts
         src/core/relay-artifacts.test.ts
-        src/api/dashboard-verification-runs.test.ts
+        src/workspaces/work/task-verification-runs.test.ts
         src/api/schemas/keeper-portrait.test.ts
         src/components/goals/goal-tree.test.ts
         src/components/keeper-lifecycle-timeline.test.ts

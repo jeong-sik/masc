@@ -368,6 +368,37 @@ let test_keeper_tool_exec_excludes_other_keeper () =
       check int "other keeper's execution is excluded" 0
         (summary_int json "tool_calls"))
 
+(* The log holds rows written with a call's arguments or its error in them, and
+   the timeline of a name that is no Keeper is read without asking who reads. *)
+let test_an_old_call_is_shown_without_its_words () =
+  with_config (fun config ->
+      let words = "meant for one person" in
+      let logged kind tool_name fields =
+        ignore
+          (Activity_graph.emit config ~kind
+             ~actor:(Activity_graph.entity ~kind:"agent" "scribe")
+             ~payload:
+               (`Assoc
+                 (("tool_name", `String tool_name) :: ("success", `Bool false) :: fields))
+             ())
+      in
+      logged "tool.called" "external_tool"
+        [ ("error", `String words); ("tool_args_preview", `String words) ];
+      logged "keeper.tool_exec" "in_turn_tool"
+        [ ( "typed_outcome",
+            Keeper_tool_outcome.to_json (Keeper_tool_outcome.Error { reason = words }) )
+        ];
+      let json = build config ~agent_name:"scribe" in
+      check (slist (pair string bool) compare) "both failed calls are there"
+        [ ("external_tool", false); ("in_turn_tool", false) ]
+        (List.map
+           (fun e ->
+             ( ev_detail_str e "tool_name",
+               Yojson.Safe.Util.(e |> member "detail" |> member "success" |> to_bool) ))
+           (tool_call_events_of json));
+      check bool "their words are not" false
+        (String_util.contains_substring (Yojson.Safe.to_string json) words))
+
 let () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -409,5 +440,7 @@ let () =
             test_tool_call_sources_merge;
           test_case "other keeper's execution excluded" `Quick
             test_keeper_tool_exec_excludes_other_keeper;
+          test_case "an old call is shown without its words" `Quick
+            test_an_old_call_is_shown_without_its_words;
         ] );
     ]

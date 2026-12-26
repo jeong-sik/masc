@@ -550,6 +550,8 @@ let needs_operator_broadcast = function
   | Disp_skipped -> false
 ;;
 
+(* Every signed-in reader is given this row, so the error's message and the path
+   of the sandbox are left out of it. The receipt keeps both. *)
 let operator_broadcast_payload (receipt : t) ~disposition ~reason =
   let terminal_reason_code = Keeper_terminal_reason.to_wire receipt.terminal_reason in
   let disposition_s = operator_disposition_kind_to_string disposition in
@@ -576,7 +578,6 @@ let operator_broadcast_payload (receipt : t) ~disposition ~reason =
     ; ( "sandbox"
       , `Assoc
           [ "kind", `String (Keeper_types_profile_sandbox.sandbox_profile_to_string receipt.sandbox_kind)
-          ; "sandbox_root", Json_encode.string_opt receipt.sandbox_root
           ; ( "network_mode"
             , `String (Keeper_types_profile_sandbox.network_mode_to_string receipt.network_mode) )
           ] )
@@ -588,7 +589,6 @@ let operator_broadcast_payload (receipt : t) ~disposition ~reason =
       , match receipt.error_kind with
         | Some v -> `String (error_kind_to_string v)
         | None -> `Null )
-    ; ( "error_message", Json_encode.string_opt receipt.error_message )
     ; "ended_at", `String receipt.ended_at
     ]
 ;;

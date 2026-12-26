@@ -175,54 +175,25 @@ type 'a projected_entry =
   | Projected_ok of 'a
   | Projected_content_error of string
 
-type 'a dir_snapshot =
-  { dir_version : File_version_cache.version
-  ; dir_ctime : float
-  ; write_generation : int
-  ; scanned_at : float
-  ; scan : 'a scan
-  }
-
-(* A listing keeps the projections one reader made, per file version, together
-   with the projection that made them, so every value it holds came from that
-   projection. File_version_cache asks a writer to drop the entry for the file
-   it wrote, so every listing made here is registered, and [save_request] and
-   [delete_request] drop the path they wrote from all of them and bump
-   [write_generation] so settled directory snapshots invalidate immediately. *)
+(* A listing keeps the projections one reader made, per file, together with the
+   projection that made them, so every value it holds came from that
+   projection. It keeps the whole walk per directory: a write replaces its
+   file, which changes the directory. *)
 type 'a listing =
-  { projections : 'a projected_entry File_version_cache.t
+  { projections : 'a projected_entry File_version_cache.Strict.t
+  ; walks : 'a scan File_version_cache.Strict.t
   ; project : verification_request -> ('a, string) result
   ; flights : (string, ('a scan, string) result) Single_flight.t
-  ; dir_snapshots : (string, 'a dir_snapshot) Hashtbl.t
-  ; dir_snapshots_mu : Stdlib.Mutex.t
   }
 
-let write_generation : int Atomic.t = Atomic.make 0
 let scan_hook : (base_path:string -> unit) option Atomic.t = Atomic.make None
-let dir_settle_s : float Atomic.t = Atomic.make 2.0
-let max_dir_snapshots = 64
-
-let listing_forgets : (string -> unit) list Atomic.t = Atomic.make []
 
 let listing ~project () =
-  let projections = File_version_cache.create () in
-  let forget path = File_version_cache.forget projections path in
-  let rec register () =
-    let registered = Atomic.get listing_forgets in
-    if not (Atomic.compare_and_set listing_forgets registered (forget :: registered))
-    then register ()
-  in
-  register ();
-  { projections
+  { projections = File_version_cache.Strict.create ~max_entries:max_int ()
+  ; walks = File_version_cache.Strict.create ~max_entries:64 ()
   ; project
   ; flights = Single_flight.create ()
-  ; dir_snapshots = Hashtbl.create 4
-  ; dir_snapshots_mu = Stdlib.Mutex.create ()
   }
-
-let forget_listed path =
-  Atomic.incr write_generation;
-  List.iter (fun forget -> forget path) (Atomic.get listing_forgets)
 
 (* Whether a write may have changed the file. Only a writer that knows it left
    the file as it was answers [Untouched]; a write that raises counts as
@@ -231,16 +202,14 @@ type write_effect =
   | Touched
   | Untouched
 
-(* A write that fails part way may already have replaced the file, so the
-   listings drop their entry for it however the write ends. Dashboard readers
-   are told after every write that may have changed the file, failed ones
-   included, and not after one that left it as it was. *)
-let forgetting_after ~base_path path write =
+(* Dashboard readers are told after every write that may have changed the file,
+   failed ones included, and not after one that left it as it was. *)
+let announcing_write ~base_path write =
   let notify () =
     Dashboard_observation_commit.written ~base_path
       ~scope:`Workspace `Verification_requests
   in
-  match Fun.protect ~finally:(fun () -> forget_listed path) write with
+  match write () with
   | result, Touched ->
     notify ();
     result
@@ -258,7 +227,7 @@ let save_request base_path req =
     Fs_compat.mkdir_p dir;
     let path = request_path base_path req.id in
     let* () =
-      forgetting_after ~base_path path (fun () ->
+      announcing_write ~base_path (fun () ->
         (Fs_compat.save_file_atomic path (Yojson.Safe.to_string json), Touched))
     in
     Workspace_dataset_event.announce Workspace_dataset_event.Verification_requests;
@@ -280,7 +249,7 @@ let delete_request base_path req_id =
   try
     let path = request_path base_path req_id in
     let removed =
-      forgetting_after ~base_path path (fun () ->
+      announcing_write ~base_path (fun () ->
         try
           Unix.unlink path;
           (true, Touched)
@@ -428,7 +397,7 @@ let scan_present_directory base_path ~load =
 let load_listed listing base_path id =
   let path = request_path base_path id in
   match
-    File_version_cache.load listing.projections path
+    File_version_cache.Strict.load_regular listing.projections path
       ~decode:(fun () ->
         let content_error detail =
           report_drop ~reason:Read_drop_reason.Entry_load_error ~path ~detail;
@@ -450,100 +419,35 @@ let load_listed listing base_path id =
   | Ok (Projected_content_error detail) -> Listed_content_error detail
   | Error detail -> Listed_io_error detail
 
-let stat_dir_signature dir =
-  match Unix.stat dir with
-  | stats ->
-    Some (File_version_cache.version_of_stats stats, stats.Unix.st_mtime, stats.Unix.st_ctime)
-  | exception Unix.Unix_error _ -> None
-  | exception exn ->
-    Llm_provider.Reserved_exn.reraise_if_reserved exn;
-    None
-
-let same_dir_signature (v1, m1, c1) (v2, m2, c2) =
-  File_version_cache.same_version v1 v2
-  && Float.equal m1 m2
-  && Float.equal c1 c2
-
-let try_cached_dir_snapshot listing dir =
-  let gen = Atomic.get write_generation in
-  let settle_s = Atomic.get dir_settle_s in
-  match Unix.stat dir with
-  | stats ->
-    let version = File_version_cache.version_of_stats stats in
-    let mtime = stats.Unix.st_mtime in
-    let ctime = stats.Unix.st_ctime in
-    Stdlib.Mutex.protect listing.dir_snapshots_mu (fun () ->
-      match Hashtbl.find_opt listing.dir_snapshots dir with
-      | Some snap
-        when snap.write_generation = gen
-             && File_version_cache.same_version snap.dir_version version
-             && Float.equal snap.dir_ctime ctime
-             && snap.scanned_at -. mtime >= settle_s
-             && snap.scanned_at -. ctime >= settle_s ->
-        Some (Ok snap.scan)
-      | Some _ | None -> None)
-  | exception Unix.Unix_error _ -> None
-  | exception exn ->
-    Llm_provider.Reserved_exn.reraise_if_reserved exn;
-    None
-
-let clear_dir_snapshot listing dir =
-  Stdlib.Mutex.protect listing.dir_snapshots_mu (fun () ->
-    Hashtbl.remove listing.dir_snapshots dir)
-
-let store_dir_snapshot listing dir snap =
-  Stdlib.Mutex.protect listing.dir_snapshots_mu (fun () ->
-    if not (Hashtbl.mem listing.dir_snapshots dir)
-       && Hashtbl.length listing.dir_snapshots >= max_dir_snapshots
-    then Hashtbl.clear listing.dir_snapshots;
-    Hashtbl.replace listing.dir_snapshots dir snap)
+type 'a unkept_walk =
+  | Walk_failed of string
+  | Partly_read of 'a scan
+      (** A file could not be opened or read, so the next walk tries it again. *)
 
 (* A request whose projection fails is reported unreadable with the reason, as
-   one the schema cannot read is. A settled directory snapshot avoids repeating
-   the full directory walk when nothing has changed; concurrent walks coalesce
-   via {!Single_flight} before entering the domain pool so cold restarts never
+   one the schema cannot read is. Concurrent walks coalesce via
+   {!Single_flight} before entering the domain pool, so cold restarts never
    saturate both read-pool workers scanning the same directory. *)
 let list_projected listing base_path =
   let dir = verifications_dir base_path in
-  match try_cached_dir_snapshot listing dir with
-  | Some result -> result
-  | None ->
+  let kept decode = File_version_cache.Strict.load_directory listing.walks dir ~decode in
+  match kept (fun () -> Error ()) with
+  | Ok scan -> Ok scan
+  | Error () ->
     Single_flight.run listing.flights ~key:dir
       ~submit:(Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__)
       (fun () ->
-        match try_cached_dir_snapshot listing dir with
-        | Some result -> result
-        | None ->
-          (* NDT-OK: wall-clock timestamp captured before [readdir] and compared
-             solely against POSIX directory mtime/ctime for same-tick settle
-             validation so a slow scan starting inside an unsettled tick cannot
-             appear settled when it finishes. *)
-          let scan_started_at = Unix.gettimeofday () in
-          let gen_before = Atomic.get write_generation in
-          let sig_before = stat_dir_signature dir in
-          (match
-             scan_present_directory base_path
-               ~load:(load_listed listing base_path)
-           with
-           | Error _ as err ->
-             clear_dir_snapshot listing dir;
-             err
-           | Ok (scan, has_io_error) ->
-             (match sig_before, stat_dir_signature dir with
-              | Some ((dir_version, _mtime, dir_ctime) as before), Some after
-                when (not has_io_error)
-                     && Atomic.get write_generation = gen_before
-                     && same_dir_signature before after ->
-                store_dir_snapshot listing dir
-                  { dir_version
-                  ; dir_ctime
-                  ; write_generation = gen_before
-                  ; scanned_at = scan_started_at
-                  ; scan
-                  }
-              | Some _, Some _ | Some _, None | None, Some _ | None, None ->
-                clear_dir_snapshot listing dir);
-             Ok scan))
+        match
+          kept (fun () ->
+            match
+              scan_present_directory base_path ~load:(load_listed listing base_path)
+            with
+            | Error detail -> Error (Walk_failed detail)
+            | Ok (scan, true) -> Error (Partly_read scan)
+            | Ok (scan, false) -> Ok scan)
+        with
+        | Ok scan | Error (Partly_read scan) -> Ok scan
+        | Error (Walk_failed detail) -> Error detail)
 
 type 'a named = {
   named : 'a scan;
@@ -642,8 +546,4 @@ module For_testing = struct
   let with_scan_hook hook f =
     let previous = Atomic.exchange scan_hook (Some hook) in
     Fun.protect ~finally:(fun () -> Atomic.set scan_hook previous) f
-
-  let with_dir_settle_s settle_s f =
-    let previous = Atomic.exchange dir_settle_s settle_s in
-    Fun.protect ~finally:(fun () -> Atomic.set dir_settle_s previous) f
 end

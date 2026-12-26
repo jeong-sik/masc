@@ -499,8 +499,8 @@ let build_sorted_snapshot (rows : listed list) : sorted_snapshot =
     (List.rev sorted);
   { raw = rows; sorted; total = !total; by_task_id }
 
-(* Warm [Verification.list_projected] calls return the same physical [readable]
-   list pointer from the settled directory snapshot; reuse its descending sort,
+(* While the request directory has not changed, [Verification.list_projected]
+   returns the same physical [readable] list; reuse its descending sort,
    total count, and per-task index instead of rescanning thousands of entries. *)
 let last_sorted_all : sorted_snapshot option Atomic.t = Atomic.make None
 

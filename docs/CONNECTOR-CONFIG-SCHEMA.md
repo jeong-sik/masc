@@ -398,6 +398,39 @@ Bindings work like every other connector:
 The channel id is the conversation's `chat_identifier`. For a one-to-one chat
 that is the other party's phone number or email address.
 
+#### Text messages from an iPhone (SMS, MMS, RCS)
+
+An iPhone can show its text messages on a Mac, and Messages.app then stores them
+in the same `chat.db`. The connector reads them like iMessages, so a Keeper gets
+the texts of every conversation bound to it. One binding covers both: a
+one-to-one chat has the bare phone number as its `chat_identifier` for iMessages
+and for texts.
+
+1. Sign in to the same Apple Account on the iPhone and on the Mac.
+2. On the iPhone open Settings → Apps → Messages → Text Message Forwarding and
+   turn on this Mac. With Messages in iCloud on, there is nothing to turn on.
+3. Bind the phone number of each person who may write to the Keeper.
+4. Set the reply mode to `source-chat`. In `self-chat` the answer goes to your
+   own note-to-self chat and the person gets nothing.
+
+Things to know before you bind a number:
+
+- The iPhone must be on and connected, because it carries the texts.
+- An answer is an ordinary text from your number. Your carrier may charge for
+  it, and a long one goes out as several texts or as a multimedia message.
+- The number shown on a text can be forged. The answer goes to the real owner of
+  that number, but the words may be someone else's. The Keeper sees the service
+  Messages.app stored for texts, such as `SMS` or `RCS`. An absent service
+  means iMessage or an unknown service.
+- If the same message arrives once as an iMessage and once as a text, the
+  connector processes both deliveries and may reply twice.
+- Pictures are not read.
+- Do not bind your own number.
+- Messages.app reports that it took a text, not that the network delivered it.
+
+The steps on the iPhone are Apple's:
+<https://support.apple.com/en-us/102545> (read 2026-12-26).
+
 #### Two things that surprise people
 
 **Replies do not go back to the sender by default.** `self-chat` answers in

@@ -405,9 +405,8 @@ let same_conversation a b =
   | Slack left, Slack right ->
     slack_location a = slack_location b
     && same_string_option left.registration right.registration
-  (* [chat_identifier] is the conversation and [chat_guid] is that same
-     conversation's Messages.app handle, so comparing the identifier alone is
-     exact rather than loose. [user_id] is the author, not the location. *)
+  (* Group follow-ups by [chat_identifier]. A number can have different
+     [chat_guid] reply routes for iMessage and SMS. [user_id] names the author. *)
   | ( Imessage { chat_identifier = left_chat; _ }
     , Imessage { chat_identifier = right_chat; _ } ) ->
     String.equal left_chat right_chat

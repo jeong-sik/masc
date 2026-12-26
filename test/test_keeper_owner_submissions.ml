@@ -1021,6 +1021,108 @@ let test_telegram_claim_pins_owner_across_cursor_failure () =
     check int "closed and reopened B store still has zero" 0 (count b.name))
 ;;
 
+(* A text that an iPhone forwarded to this Mac, handed over the way the poll
+   does it. The binding file, the gate and the Owner store are the real ones. *)
+let test_text_from_a_bound_number_is_one_owner_operation () =
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+    Masc_test_deps.with_workspace base_path @@ fun () ->
+    Eio.Switch.run @@ fun sw ->
+    let clock = Eio.Stdenv.clock env in
+    let config = Workspace.default_config base_path in
+    ignore (Workspace.init config ~agent_name:(Some "text-owner-test"));
+    let meta = make_meta "text-owner" in
+    (match Keeper_meta_store.replace_snapshot config meta with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    (match Owner_registry.install_from_store ~sw ~operation_runner:None config with
+     | Ok 1 -> ()
+     | Ok _ -> fail "one owner expected"
+     | Error error -> fail (Owner_registry.install_error_to_string error));
+    let bound_number = "+821012345678" in
+    (match
+       Channel_gate_imessage_state.bind ~channel_id:bound_number
+         ~keeper_name:meta.name ~actor_name:"fixture"
+     with
+     | Ok _ -> ()
+     | Error _ -> fail "the number was not bound");
+    let text ~rowid number : Imessage_chat_db.inbound_row =
+      { rowid
+      ; text = "The road is closed."
+      ; sent_at_unix = 978307200.
+      ; service = "SMS"
+      ; sender = number
+      ; chat_guid = "SMS;-;" ^ number
+      ; chat_identifier = number
+      ; display_name = ""
+      }
+    in
+    let hand_over label row =
+      match
+        Server_imessage_in_process_gateway.For_testing.handle_row
+          ~dispatch_for_delivery:(fun delivery ->
+            Gate_keeper_backend.accept_connector ~delivery ~clock ~config)
+          ~row
+      with
+      | Server_imessage_in_process_gateway.Consume -> ()
+      | Server_imessage_in_process_gateway.Retry detail -> failf "%s: %s" label detail
+    in
+    let operations () =
+      let path =
+        Keeper_chat_operation_store.path_for_keeper
+          ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config)
+          ~keeper_name:meta.name
+      in
+      match Keeper_chat_operation_inspection.inspect_durable_records ~path with
+      | Ok (Stored_durable_records { chat_operations; _ }) -> chat_operations
+      | Ok Missing_durable_store -> []
+      | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
+    in
+    hand_over "a number nobody bound" (text ~rowid:13 "+821099998888");
+    check int "a text from a number nobody bound is not stored" 0
+      (List.length (operations ()));
+    let from_bound_number = text ~rowid:14 bound_number in
+    hand_over "the bound number" from_bound_number;
+    hand_over "the same row after a lost cursor" from_bound_number;
+    (match operations () with
+    | [ operation ] ->
+      let source =
+        match Keeper_chat_operation_payload.source_of_json operation.source with
+        | Ok source -> source
+        | Error detail -> fail detail
+      in
+      (match source.continuation_channel with
+       | Keeper_continuation_channel.Imessage { chat_identifier; chat_guid; user_id } ->
+         check string "the conversation is the bound number" bound_number chat_identifier;
+         check (option string) "the answer goes back into the text conversation"
+           (Some from_bound_number.chat_guid) chat_guid;
+         check string "the sender is kept" bound_number user_id
+       | _ -> fail "a text must keep a Messages.app route");
+      (match source.surface with
+       | Surface_ref.Gate { address; label = _ } ->
+         check (option string) "the Keeper can see that it was a text" (Some "SMS")
+           (List.assoc_opt "service" address)
+       | _ -> fail "a text must keep its gate surface")
+    | stored -> failf "one operation expected, got %d" (List.length stored));
+    let imessage = { from_bound_number with
+      rowid = 15; service = "iMessage"; chat_guid = "iMessage;-;" ^ bound_number
+    } in
+    hand_over "an iMessage from the bound number" imessage;
+    let address = List.find_map (fun (operation : Keeper_chat_operation.t) ->
+      match Keeper_chat_operation_payload.source_of_json operation.source with
+      | Ok { surface = Surface_ref.Gate { address; _ }; _ }
+        when List.assoc_opt "external_message_id" address = Some "15" -> Some address
+      | _ -> None) (operations ()) in
+    let conversation_id =
+      Server_imessage_in_process_gateway.For_testing.conversation_id ~chat_identifier:bound_number
+    in
+    check (option (list (pair string string))) "iMessage keeps the pre-upgrade address"
+      (Some [ "connector", "imessage"; "conversation_id", conversation_id; "external_message_id", "15" ])
+      address)
+;;
+
 let suites =
   [ ( "delegates and connectors"
     , [ test_case
@@ -1043,5 +1145,7 @@ let suites =
             test_connector_submit_uses_owner_operation_idempotency
       ; test_case "Telegram poll receipt is a durable owner operation" `Quick test_telegram_poll_receipt_is_persisted_owner_operation
       ; test_case "Telegram claim pins Owner across cursor failure" `Quick test_telegram_claim_pins_owner_across_cursor_failure
+      ; test_case "a text from a bound number is one owner operation" `Quick
+            test_text_from_a_bound_number_is_one_owner_operation
       ] )
   ]

@@ -32,6 +32,9 @@ import type { GoalEvidenceMeasurement_goal$key } from '../../__generated__/GoalE
 import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/GoalVerificationRunsSection_goal.graphql'
 import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import { GoalLatestMeasurement } from './goal-evidence'
+import { GoalProofSources } from './goal-proof-sources'
+import { proofReceipt, type ProofRequest } from './goal-proof-request'
+import { useOneWrite } from '../../lib/use-request'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
 import {
@@ -376,9 +379,10 @@ function renderSyncPill(pill: SyncPillState | null) {
   `
 }
 
-function actionLabel(action: GoalAction): string {
+type PhaseAction = Exclude<GoalAction, 'request_complete'>
+
+function actionLabel(action: PhaseAction): string {
   switch (action) {
-    case 'request_complete': return '완료 검증 요청'
     case 'pause': return '일시정지'
     case 'resume': return '재개'
     case 'block': return '차단'
@@ -498,7 +502,9 @@ export function GoalsTab(props: GoalsTabProps) {
 
   // Transition & Confirmation state
   const [transitionNote, setTransitionNote] = useState('')
-  const [actionBusy, setActionBusy] = useState<string | null>(null)
+  const transition = useOneWrite<GoalAction>()
+  const [otherAction, setActionBusy] = useState<string | null>(null)
+  const actionBusy = transition.running ?? otherAction
   const [actionFeedback, setActionFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
 
   const [confirmationRead, setConfirmationRead] = useState<ConfirmationRead | null>(null)
@@ -726,40 +732,43 @@ export function GoalsTab(props: GoalsTabProps) {
     void loadData('manual')
   }
 
-  const handleTransition = async (goal: GoalItem, action: GoalAction) => {
+  const handleTransition = (goal: GoalItem, input: ProofRequest | { readonly action: PhaseAction }) => {
     if (!canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || !goalsCurrent || actionBusy !== null) return
-    setActionBusy(action)
-    setActionFeedback(null)
-    const wsRes = await readWorkspacePrecondition()
-    if (!isEpochCurrent(epoch)) return
-    if (resourceCache.peek(goalListKey) !== goalsRecorded || selectedGoalRef.current !== goal.id) {
-      setActionBusy(null)
-      setActionFeedback({ kind: 'err', message: '목표 정보가 변경되었습니다. 최신 상태를 확인한 뒤 다시 실행하세요.' })
-      return
-    }
-    if (!wsRes.ok) {
-      setActionBusy(null)
-      setActionFeedback({ kind: 'err', message: wsRes.error.message })
-      return
-    }
-    const body: Record<string, unknown> = {
-      goal_id: goal.id,
-      action,
-      expected_workspace: toExpectedWorkspaceBody(wsRes.value),
-    }
-    if (transitionNote.trim()) body.note = transitionNote.trim()
-    const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', body)
-    if (!isEpochCurrent(epoch)) return
-    setActionBusy(null)
-    if (!res.ok) {
-      setActionFeedback({ kind: 'err', message: `전이 실패 (${action}): ${res.error.message}` })
-      return
-    }
-    setTransitionNote('')
-    setActionFeedback(null)
-    pushShellToast(`${goal.id} → ${action} 전이 적용됨`, 'success')
-    resourceCache.invalidateTopic('goals')
-    void loadData('manual')
+    void transition.run(input.action, async wanted => {
+      setActionFeedback(null)
+      const wsRes = await readWorkspacePrecondition()
+      if (!wanted() || !canWriteWorkspaceContent(authSession.peek()) || selectedGoalRef.current !== goal.id) return
+      if (resourceCache.peek(goalListKey) !== goalsRecorded) {
+        setActionFeedback({ kind: 'err', message: '목표 정보가 변경되었습니다. 최신 상태를 확인한 뒤 다시 실행하세요.' })
+        return
+      }
+      if (!wsRes.ok) return setActionFeedback({ kind: 'err', message: wsRes.error.message })
+      const note = transitionNote.trim()
+      const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_goal_transition', {
+        goal_id: goal.id,
+        ...input,
+        ...(input.action !== 'request_complete' && note ? { note } : {}),
+        expected_workspace: toExpectedWorkspaceBody(wsRes.value),
+      })
+      if (!isEpochCurrent(epoch)) return
+      const here = wanted() && selectedGoalRef.current === goal.id
+      if (here && !res.ok) {
+        setActionFeedback({ kind: 'err', message: res.error.message })
+      } else if (here && res.ok) {
+        if (input.action === 'request_complete') {
+          const id = proofReceipt(res.value, goal.id, input)
+          if (id) pushShellToast(`${goal.title} · 완료 검증 요청을 보냈습니다.`, 'success')
+          else setActionFeedback({ kind: 'err', message: '검증 접수를 확인하지 못했습니다. 다시 보내기 전에 목표의 검증 기록을 확인해 주세요.' })
+        } else {
+          setTransitionNote('')
+          pushShellToast(`${goal.id} → ${input.action} 전이 적용됨`, 'success')
+        }
+      }
+      if (res.ok || input.action === 'request_complete') {
+        resourceCache.invalidateTopic('goals')
+        if (wanted()) void loadData('manual')
+      }
+    })
   }
 
   const handleConfirmCompletion = async () => {
@@ -1277,22 +1286,28 @@ export function GoalsTab(props: GoalsTabProps) {
 
           ${canWriteGoals && html`<section className="wk-section" aria-label="목표 단계 전환">
             <h3 className="wk-section-title">단계 전환</h3>
+            ${availableGoalActions(selectedGoal.phase).includes('request_complete') && html`
+              <${GoalProofSources} key=${JSON.stringify([epoch, selectedGoal.id])} goal=${selectedGoal}
+                busy=${actionBusy !== null} current=${goalsCurrent}
+                request=${(body: ProofRequest) => handleTransition(selectedGoal, body)} />
+            `}
             <input
               type="text"
               className="wk-input"
-              placeholder="전환 사유/메모 (선택)"
+              disabled=${actionBusy !== null}
+              placeholder="단계 전환 사유 (중단할 때 필수)"
               value=${transitionNote}
               onInput=${(e: SyntheticEvent) => setTransitionNote((e.target as HTMLInputElement).value)}
               aria-label="단계 전환 메모"
             />
             <div className="wk-actions">
-              ${availableGoalActions(selectedGoal.phase).map((act) => html`
+              ${availableGoalActions(selectedGoal.phase).filter(act => act !== 'request_complete').map((act) => html`
                 <button
                   key=${act}
                   type="button"
-                  className=${act === 'drop' || act === 'block' ? 'wk-btn-danger' : act === 'request_complete' ? 'btn-primary' : 'btn-ghost'}
+                  className=${act === 'drop' || act === 'block' ? 'wk-btn-danger' : 'btn-ghost'}
                   disabled=${actionBusy !== null || !goalsCurrent}
-                  onClick=${() => void handleTransition(selectedGoal, act)}
+                  onClick=${() => handleTransition(selectedGoal, { action: act })}
                 >
                   ${actionBusy === act ? '처리 중…' : actionLabel(act)}
                 </button>

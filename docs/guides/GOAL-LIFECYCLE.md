@@ -47,3 +47,20 @@ them using a version that supports suspension before rolling back.
 
 This implements the [D4 decision in #41014](https://github.com/jeong-sik/masc/issues/41014).
 Creation-time criterion feasibility appraisal (D3) remains separate work.
+
+## Submitting evidence from the dashboard
+
+Open an executing Goal under Work → Goals. Expand **검증 근거 선택** to
+enter public Board post IDs and Task IDs, one per line in the respective
+fields. You can also pick a linked Task. Review the list, then choose
+**완료 검증 요청**. The verifier gets the public post and comments or the
+Task record as they were when the server accepted the request. A Task
+record does not establish external acceptance.
+
+On another request for the same criterion, leaving the selection empty
+keeps the previous snapshot. Selecting sources replaces it. Choose
+**이번에는 이전 근거 제외** to submit without that earlier evidence.
+If the Goal criterion or previous request changes, check the updated
+Goal before selecting evidence again. When the server cannot read a
+source, correct the selection and submit again. A submitted request
+still requires a verdict and final operator confirmation.

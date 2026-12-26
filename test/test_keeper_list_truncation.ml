@@ -707,9 +707,8 @@ let test_health_is_a_health_word_not_a_surface_word () =
    the one value both vocabularies share. Publishing [status] under the
    [health] key passes every assertion above, and did, until the mutation was
    run. The two fields are told apart in test_keeper_surface_status
-   ([test_two_readers_of_one_diagnostic_differ_on_healthy]), which feeds one
-   diagnostic to both readers and pins that "healthy" survives one and
-   becomes "active" in the other. *)
+   ([test_health_and_status_differ_on_healthy]), which pins that a healthy
+   Keeper is "healthy" in one and "active" in the other. *)
 
 let test_absent_next_action_is_null_not_empty () =
   (* An action the diagnostic did not name is absent, not the empty string:

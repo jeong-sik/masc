@@ -1,7 +1,8 @@
 /**
  * A Keeper's health word, read against the closed set the server writes
  * (`Keeper_status_runtime.keeper_health_to_string`), and the word the
- * dashboard shows for it.
+ * dashboard shows for it. `unknown` is the dashboard's own word, for a row
+ * that carries no health.
  */
 
 const KEEPER_HEALTHS = ['healthy', 'idle', 'failing', 'offline', 'unknown'] as const

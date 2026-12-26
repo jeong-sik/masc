@@ -32,7 +32,10 @@
    [cd a || cd b || cd c && rm x] from [a] and [c], and
    [cd a || cd b || true && rm x] from [a] and [b] —
    this module only ever narrows what was previously never judged at
-   all, it does not newly reject commands the gate already ran. Every
+   all, it does not newly reject commands the gate already ran. One
+   reading asks for more than the shell does: [cd a || exit 1 && rm ../b]
+   is refused for the [../b] of the folder in front of the [cd], where
+   [exit] ends the line before the [rm]. Every
    destination it DOES name is judged by the caller's own whitelist
    function — the same one that already judges cwd and redirects — so
    there is exactly one judge and one set of error messages, never a

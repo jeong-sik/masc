@@ -138,6 +138,7 @@ let sample_goal ?(id = "g-1") ?(phase = Wire_goals.Awaiting_confirmation) () :
     Wire_goals.goal =
   {
     id;
+    node_id = "node-" ^ id;
     title = "Ship M2 Store";
     phase;
     priority = 1;

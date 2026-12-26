@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { designAskLink, entityPath, ROUTE } from '../../routes/paths'
@@ -7,7 +7,9 @@ import { resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { aDraft, aRound, designStudio } from '../../test-support/design-worker'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { isLaneAddonsRelayUrl } from '../../test-support/lane-addons-graphql'
+import { renderInShell } from '../../test-support/relay-shell'
 import { routed } from '../../test-support/routed-screen'
 import { InboxTab } from './inbox-tab'
 
@@ -30,6 +32,9 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (isLaneAddonsRelayUrl(url)) return Response.json(studio.addons())
+    if (parseGraphqlRequest(input, init)?.op === 'InboxGoalsQuery') {
+      return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+    }
     const reply = await studio.fetch(url, init)
     if (reply === undefined) return Response.json({})
     if (url !== '/api/v1/lane-addons/asks') return reply
@@ -49,7 +54,7 @@ afterEach(() => {
 
 it('leads from the question of a design studio to its board, and from another Add-on\'s to that Add-on', async () => {
   const onNavigate = vi.fn()
-  render(routed(InboxTab, { subroute: 'inbox', onNavigate, onInspect: vi.fn() }))
+  renderInShell(routed(InboxTab, { subroute: 'inbox', onNavigate, onInspect: vi.fn() }))
 
   const drafts = await screen.findByRole('link', { name: /^디자인 고르기/ })
   await waitFor(() => expect(drafts.textContent).toContain('그림 보고 고르기'))

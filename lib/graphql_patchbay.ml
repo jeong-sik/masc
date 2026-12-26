@@ -60,8 +60,10 @@ let make_fields (type ctx)
        ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_visibility.reader,
          Gql_field_error.t )
        result)
+    ~(patch_writer : ctx -> Patchbay_toml.caller option)
     ~(authorize_patch_delete :
        ctx -> (Workspace_utils.config * Patchbay_toml.caller, Gql_field_error.t) result)
+    ~(patch_deleter : ctx -> Patchbay_toml.caller option)
     ~(authorize_group_write : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_group_delete : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_check_harness_upload :
@@ -977,21 +979,14 @@ let make_fields (type ctx)
             ~resolve:(fun _ (j : Patchbay_judges.judge) -> j.instructions)
         ]
   in
-  (* The reader as savePatch sees them: [None] for a reader who cannot save a
-     patch. A patch is editable when savePatch would accept it back
-     unchanged from that reader. *)
-  let reader ctx =
-    match authorize_patch_write ctx with
-    | Ok ((_ : Workspace_utils.config), caller, (_ : Lane_addon_visibility.reader)) ->
-        Some caller
-    | Error (_ : Gql_field_error.t) -> None
-  in
+  (* A patch is editable when savePatch would accept it back unchanged from
+     its reader. *)
   let editable_field (doc_of : _ -> Patchbay_toml.patch_doc) =
     Schema.field "editable"
       ~typ:(Schema.non_null Schema.bool)
       ~args:Arg.[]
       ~resolve:(fun info source ->
-        match reader info.ctx with
+        match patch_writer info.ctx with
         | None -> false
         | Some caller ->
             let doc = doc_of source in
@@ -1005,9 +1000,9 @@ let make_fields (type ctx)
       ~typ:(Schema.non_null Schema.bool)
       ~args:Arg.[]
       ~resolve:(fun info source ->
-        match authorize_patch_delete info.ctx with
-        | Error (_ : Gql_field_error.t) -> false
-        | Ok ((_ : Workspace_utils.config), caller) ->
+        match patch_deleter info.ctx with
+        | None -> false
+        | Some caller ->
             Result.is_ok (Patchbay_toml.authorize_delete ~caller ~existing:(doc_of source)))
   in
   let authority_typ : (ctx, [ `PatchbayPatchAuthority ]) Schema.abstract_typ =
@@ -1045,7 +1040,7 @@ let make_fields (type ctx)
                ~typ:(Schema.non_null Schema.bool)
                ~args:Arg.[]
                ~resolve:(fun info ((owner : Patchbay_toml.Owner.t), (_ : Patchbay_toml.patch_doc)) ->
-                 match reader info.ctx with
+                 match patch_writer info.ctx with
                  | Some (Patchbay_toml.Operator me | Patchbay_toml.Person me) ->
                      Patchbay_toml.Owner.equal me owner
                  | Some Patchbay_toml.Service | None -> false)
@@ -2019,7 +2014,7 @@ let make_fields (type ctx)
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                    match
                      Graphql_patch_edits.view_draft ~config ~reader:lane_reader
-                       ~caller:(reader info.ctx)
+                       ~caller:(patch_writer info.ctx)
                        { Graphql_patchbay_dock.patch_id; toml }
                    with
                    | Ok patch -> draft_as_view patch
@@ -2048,7 +2043,7 @@ let make_fields (type ctx)
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                    match
                      Graphql_patch_edits.reseat_draft ~config ~reader:lane_reader
-                       ~caller:(reader info.ctx)
+                       ~caller:(patch_writer info.ctx)
                        ~seat ~occupant { Graphql_patchbay_dock.patch_id; toml }
                    with
                    | Ok patch -> draft_as_view patch

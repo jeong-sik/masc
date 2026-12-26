@@ -6,7 +6,6 @@ module Cfk = Shared_types.Config_field_kind
 
 type authorized =
   { config : Workspace.config
-  ; operator_id : string
   ; reads_keeper : string -> bool
   }
 
@@ -188,26 +187,6 @@ let classify_snapshot_file = function
     Ksk_not_read
 ;;
 
-type confirmation_authority_kind_enum =
-  | Cak_system_llm_agent
-  | Cak_human_operator
-[@@deriving enumerate]
-
-let confirmation_authority_kind_name = function
-  | Cak_system_llm_agent -> "SYSTEM_LLM_AGENT"
-  | Cak_human_operator -> "HUMAN_OPERATOR"
-;;
-
-type confirmation_verdict_outcome_enum =
-  | Cvo_proven
-  | Cvo_refuted
-[@@deriving enumerate]
-
-let confirmation_verdict_outcome_name = function
-  | Cvo_proven -> "PROVEN"
-  | Cvo_refuted -> "REFUTED"
-;;
-
 let config_category_kind_name = function
   | Csp.Cat_runtime_providers -> "RUNTIME_PROVIDERS"
   | Csp.Cat_routing_failover -> "ROUTING_FAILOVER"
@@ -329,44 +308,6 @@ type heat_incomplete_view =
   ; hi_unreadable_event_lines : int
   }
 
-type confirmation_pending_view =
-  { cp_request_id : string
-  ; cp_requested_at : string
-  ; cp_criterion_revision : string
-  }
-
-type confirmation_refuted_view =
-  { cr_verdict : Goal_verification.verdict
-  ; cr_reason : string
-  }
-
-type confirmation_human_confirmed_view =
-  { chc_verdict : Goal_verification.verdict
-  ; chc_operator_id : string
-  ; chc_confirmed_at : string
-  }
-
-type confirmation_stale_view =
-  { cs_historical_state : string
-  ; cs_historical_verdict : Goal_verification.verdict option
-  ; cs_historical_request_id : string option
-  ; cs_historical_requested_at : string option
-  ; cs_historical_operator_id : string option
-  ; cs_historical_confirmed_at : string option
-  }
-
-type confirmation_verification_view =
-  { cv_goal : Goal_store.goal
-  ; cv_record : Goal_verification.record
-  }
-
-type confirmation_ready_view =
-  { c_inspection_operator_id : string
-  ; c_runtime_instance_id : string
-  ; c_goal : Goal_store.goal
-  ; c_verification : confirmation_verification_view option
-  }
-
 type config_int_range_view =
   { cir_min_inclusive : int option
   ; cir_max_inclusive : int option
@@ -440,85 +381,6 @@ let parse_memory_diff_args ~reads_keeper ~scope ~keeper ~window ~from_rev ~to_re
   Ok (parsed_scope, parsed_range)
 ;;
 
-type goal_confirmation_outcome =
-  | Gco_ready of confirmation_ready_view
-  | Gco_rejected of string
-  | Gco_invalid_workspace of string
-  | Gco_workspace_mismatch of string
-  | Gco_store_unavailable of Goal_store.unavailable
-  | Gco_proof_backend_unavailable of Goal_verification.authority_backend_error
-
-let confirmation_outcome_of_write_error (error : Goal_store.write_error) =
-  match error with
-  | Goal_store.Store_unavailable unavailable -> Gco_store_unavailable unavailable
-  | ( Goal_store.Goal_not_found _
-    | Goal_store.Goal_identity_ambiguous _
-    | Goal_store.Rejected _
-    | Goal_store.Persist_failed _ ) as err ->
-    Gco_rejected (Goal_store.write_error_to_string err)
-;;
-
-let read_goal_confirmation ~(config : Workspace.config) ~operator_id ~goal_id
-    ~expected_base_path ~expected_masc_root =
-  let ws_check =
-    match expected_base_path, expected_masc_root with
-    | None, None -> Ok ()
-    | Some _, None | None, Some _ ->
-      Error
-        (Gco_invalid_workspace
-           "expected_base_path and expected_masc_root must each occur once")
-    | Some base, Some root ->
-      let args =
-        `Assoc
-          [ ( "expected_workspace"
-            , `Assoc [ "base_path", `String base; "masc_root", `String root ] )
-          ]
-      in
-      (match Workspace.validate_expected_workspace ~config args with
-       | Ok _ -> Ok ()
-       | Error Workspace.Invalid_workspace_precondition ->
-         Error
-           (Gco_invalid_workspace
-              "expected_base_path and expected_masc_root must each occur once")
-       | Error Workspace.Workspace_precondition_failed ->
-         Error (Gco_workspace_mismatch "workspace precondition failed"))
-  in
-  match ws_check with
-  | Error outcome -> outcome
-  | Ok () ->
-    let trimmed = String.trim goal_id in
-    if String.equal trimmed ""
-    then Gco_rejected "goal_id is required"
-    else (
-      let backend_check =
-        match Goal_verification.check_authority_backend config with
-        | Ok () -> Ok ()
-        | Error unavailable ->
-          (match Goal_store.transact_goal config ~goal_id:trimmed (fun g -> Ok (g, ())) with
-           | Ok _ -> Error (Gco_proof_backend_unavailable unavailable)
-           | Error err -> Error (confirmation_outcome_of_write_error err))
-      in
-      match backend_check with
-      | Error outcome -> outcome
-      | Ok () ->
-        (match
-           Goal_store.transact_goal config ~goal_id:trimmed (fun goal ->
-             Goal_verification.get_record_authoritative config ~goal_id:trimmed
-             |> Result.map (fun record_opt -> goal, (goal, record_opt)))
-         with
-         | Error err -> confirmation_outcome_of_write_error err
-         | Ok (_, (goal, record_opt)) ->
-           let c_verification =
-             Option.map (fun cv_record -> { cv_goal = goal; cv_record }) record_opt
-           in
-           Gco_ready
-             { c_inspection_operator_id = operator_id
-             ; c_runtime_instance_id = Build_identity.runtime_instance_id
-             ; c_goal = goal
-             ; c_verification
-             }))
-;;
-
 type task_inspection_outcome =
   | Tio_backlog of task_inspection_found_view
   | Tio_archive of task_inspection_found_view
@@ -562,18 +424,11 @@ let read_task_inspection ~(config : Workspace.config) ~task_id =
 (* GraphQL schema definitions (polymorphic in 'ctx)                          *)
 (* ------------------------------------------------------------------------- *)
 
-type 'ctx bundle =
-  { query_fields : ('ctx, unit) Schema.field list
-  ; pool_fields : ('ctx, unit) Schema.field list
-  }
-
-let make_bundle (type ctx)
+let make_fields (type ctx)
     ~(authorize :
         ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result)
-    ~(goal_typ : (ctx, Goal_store.goal option) Schema.typ)
-    ~(task_typ : (ctx, Masc_domain.task option) Schema.typ)
-    ~(goal_store_unavailable_typ : (ctx, Goal_store.unavailable option) Schema.typ) :
-    ctx bundle =
+    ~(task_typ : (ctx, Masc_domain.task option) Schema.typ) :
+    (ctx, unit) Schema.field list =
   (* ---- 1. Query.memoryDiff types ---- *)
   let memory_diff_scope_arg_typ =
     Arg.enum "MemoryDiffScope"
@@ -1254,283 +1109,7 @@ let make_bundle (type ctx)
     Schema.add_type memory_diff_result_typ memory_diff_unavailable_typ
   in
 
-  (* ---- 2. Query.goalConfirmation types ---- *)
-  let confirmation_authority_kind_typ =
-    Schema.enum "GoalConfirmationAuthorityKind"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (confirmation_authority_kind_name v) ~value:v)
-           all_of_confirmation_authority_kind_enum)
-  in
-  let confirmation_verdict_outcome_typ =
-    Schema.enum "GoalConfirmationVerdictOutcome"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (confirmation_verdict_outcome_name v) ~value:v)
-           all_of_confirmation_verdict_outcome_enum)
-  in
-  let confirmation_verdict_typ =
-    Schema.obj "GoalConfirmationVerdict"
-      ~fields:
-        [ Schema.field "outcome"
-            ~typ:(Schema.non_null confirmation_verdict_outcome_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (v : Goal_verification.verdict) ->
-              match v.outcome with
-              | Goal_verification.Proven -> Cvo_proven
-              | Goal_verification.Refuted _ -> Cvo_refuted)
-        ; Schema.field "reason" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (v : Goal_verification.verdict) ->
-              match v.outcome with
-              | Goal_verification.Proven -> None
-              | Goal_verification.Refuted { reason } -> Some reason)
-        ; Schema.field "requestId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (v : Goal_verification.verdict) -> v.request_id)
-        ; Schema.field "criterionRevision" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (v : Goal_verification.verdict) ->
-              let (Goal_store.Criterion { revision; _ }) = v.criterion in
-              revision)
-        ; Schema.field "verificationRunId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (v : Goal_verification.verdict) -> v.verification_run_id)
-        ; Schema.field "authorityKind"
-            ~typ:(Schema.non_null confirmation_authority_kind_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (v : Goal_verification.verdict) ->
-              match v.authority with
-              | Masc_domain.System_llm_agent _ -> Cak_system_llm_agent
-              | Masc_domain.Human_operator _ -> Cak_human_operator)
-        ; Schema.field "actor" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (v : Goal_verification.verdict) ->
-              match v.authority with
-              | Masc_domain.System_llm_agent { agent_run_id } -> agent_run_id
-              | Masc_domain.Human_operator { operator_id } -> operator_id)
-        ; Schema.field "evidence" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (v : Goal_verification.verdict) -> v.evidence)
-        ; Schema.field "recordedAt" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (v : Goal_verification.verdict) -> v.recorded_at)
-        ]
-  in
-  let confirmation_idle_typ =
-    Schema.obj "GoalConfirmationIdle"
-      ~fields:
-        [ Schema.field "state" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ () -> "idle")
-        ]
-  in
-  let confirmation_pending_typ =
-    Schema.obj "GoalConfirmationProofPending"
-      ~fields:
-        [ Schema.field "requestId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (p : confirmation_pending_view) -> p.cp_request_id)
-        ; Schema.field "requestedAt" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (p : confirmation_pending_view) -> p.cp_requested_at)
-        ; Schema.field "criterionRevision" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (p : confirmation_pending_view) -> p.cp_criterion_revision)
-        ]
-  in
-  let confirmation_proven_typ =
-    Schema.obj "GoalConfirmationProofProven"
-      ~fields:
-        [ Schema.field "verdict" ~typ:(Schema.non_null confirmation_verdict_typ) ~args:Arg.[]
-            ~resolve:(fun _ (v : Goal_verification.verdict) -> v)
-        ]
-  in
-  let confirmation_refuted_typ =
-    Schema.obj "GoalConfirmationProofRefuted"
-      ~fields:
-        [ Schema.field "verdict" ~typ:(Schema.non_null confirmation_verdict_typ) ~args:Arg.[]
-            ~resolve:(fun _ (r : confirmation_refuted_view) -> r.cr_verdict)
-        ; Schema.field "reason" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (r : confirmation_refuted_view) -> r.cr_reason)
-        ]
-  in
-  let confirmation_human_confirmed_typ =
-    Schema.obj "GoalConfirmationHumanConfirmed"
-      ~fields:
-        [ Schema.field "verdict" ~typ:(Schema.non_null confirmation_verdict_typ) ~args:Arg.[]
-            ~resolve:(fun _ (h : confirmation_human_confirmed_view) -> h.chc_verdict)
-        ; Schema.field "operatorId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (h : confirmation_human_confirmed_view) -> h.chc_operator_id)
-        ; Schema.field "confirmedAt" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (h : confirmation_human_confirmed_view) -> h.chc_confirmed_at)
-        ]
-  in
-  let confirmation_stale_typ =
-    Schema.obj "GoalConfirmationStaleCriterion"
-      ~fields:
-        [ Schema.field "historicalState" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (s : confirmation_stale_view) -> s.cs_historical_state)
-        ; Schema.field "historicalVerdict" ~typ:confirmation_verdict_typ ~args:Arg.[]
-            ~resolve:(fun _ (s : confirmation_stale_view) -> s.cs_historical_verdict)
-        ; Schema.field "historicalRequestId" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (s : confirmation_stale_view) -> s.cs_historical_request_id)
-        ; Schema.field "historicalRequestedAt" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (s : confirmation_stale_view) -> s.cs_historical_requested_at)
-        ; Schema.field "historicalOperatorId" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (s : confirmation_stale_view) -> s.cs_historical_operator_id)
-        ; Schema.field "historicalConfirmedAt" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (s : confirmation_stale_view) -> s.cs_historical_confirmed_at)
-        ]
-  in
-  let confirmation_completion_typ = Schema.union "GoalConfirmationCompletion" in
-  let comp_as_idle = Schema.add_type confirmation_completion_typ confirmation_idle_typ in
-  let comp_as_pending = Schema.add_type confirmation_completion_typ confirmation_pending_typ in
-  let comp_as_proven = Schema.add_type confirmation_completion_typ confirmation_proven_typ in
-  let comp_as_refuted = Schema.add_type confirmation_completion_typ confirmation_refuted_typ in
-  let comp_as_confirmed =
-    Schema.add_type confirmation_completion_typ confirmation_human_confirmed_typ
-  in
-  let comp_as_stale = Schema.add_type confirmation_completion_typ confirmation_stale_typ in
-  let wrap_confirmation_completion (v : confirmation_verification_view) =
-    match Goal_verification.relation_for_goal ~goal:v.cv_goal v.cv_record with
-    | Goal_verification.Stale_criterion ->
-      let stale =
-        match v.cv_record.completion with
-        | Goal_verification.Completion_idle ->
-          { cs_historical_state = "idle"
-          ; cs_historical_verdict = None
-          ; cs_historical_request_id = None
-          ; cs_historical_requested_at = None
-          ; cs_historical_operator_id = None
-          ; cs_historical_confirmed_at = None
-          }
-        | Goal_verification.Proof_pending { requested_at; request_id; criterion = _ } ->
-          { cs_historical_state = "proof_pending"
-          ; cs_historical_verdict = None
-          ; cs_historical_request_id = Some request_id
-          ; cs_historical_requested_at = Some requested_at
-          ; cs_historical_operator_id = None
-          ; cs_historical_confirmed_at = None
-          }
-        | Goal_verification.Proof_proven verdict ->
-          { cs_historical_state = "proof_proven"
-          ; cs_historical_verdict = Some verdict
-          ; cs_historical_request_id = Some verdict.request_id
-          ; cs_historical_requested_at = None
-          ; cs_historical_operator_id = None
-          ; cs_historical_confirmed_at = None
-          }
-        | Goal_verification.Proof_refuted verdict ->
-          { cs_historical_state = "proof_refuted"
-          ; cs_historical_verdict = Some verdict
-          ; cs_historical_request_id = Some verdict.request_id
-          ; cs_historical_requested_at = None
-          ; cs_historical_operator_id = None
-          ; cs_historical_confirmed_at = None
-          }
-        | Goal_verification.Human_confirmed (verdict, conf) ->
-          { cs_historical_state = "human_confirmed"
-          ; cs_historical_verdict = Some verdict
-          ; cs_historical_request_id = Some verdict.request_id
-          ; cs_historical_requested_at = None
-          ; cs_historical_operator_id = Some conf.operator_id
-          ; cs_historical_confirmed_at = Some conf.confirmed_at
-          }
-      in
-      comp_as_stale stale
-    | Goal_verification.Current ->
-      (match v.cv_record.completion with
-       | Goal_verification.Completion_idle -> comp_as_idle ()
-       | Goal_verification.Proof_pending { requested_at; request_id; criterion } ->
-         let (Goal_store.Criterion { revision; _ }) = criterion in
-         comp_as_pending
-           { cp_request_id = request_id
-           ; cp_requested_at = requested_at
-           ; cp_criterion_revision = revision
-           }
-       | Goal_verification.Proof_proven verdict -> comp_as_proven verdict
-       | Goal_verification.Proof_refuted verdict ->
-         let cr_reason =
-           match verdict.outcome with
-           | Goal_verification.Refuted { reason } -> reason
-           | Goal_verification.Proven -> ""
-         in
-         comp_as_refuted { cr_verdict = verdict; cr_reason }
-       | Goal_verification.Human_confirmed (verdict, conf) ->
-         comp_as_confirmed
-           { chc_verdict = verdict
-           ; chc_operator_id = conf.operator_id
-           ; chc_confirmed_at = conf.confirmed_at
-           })
-  in
-  let confirmation_verification_typ =
-    Schema.obj "GoalConfirmationVerification"
-      ~fields:
-        [ Schema.field "goalId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (v : confirmation_verification_view) -> v.cv_record.goal_id)
-        ; Schema.field "updatedAt" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (v : confirmation_verification_view) -> v.cv_record.updated_at)
-        ; Schema.field "submittedEvidenceCount" ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
-            ~resolve:(fun _ (v : confirmation_verification_view) ->
-              List.length v.cv_record.submitted_evidence)
-        ; Schema.field "completion"
-            ~typ:(Schema.non_null confirmation_completion_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (v : confirmation_verification_view) ->
-              wrap_confirmation_completion v)
-        ]
-  in
-  let confirmation_ready_typ =
-    Schema.obj "GoalConfirmationReady"
-      ~fields:
-        [ Schema.field "inspectionOperatorId" ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : confirmation_ready_view) -> r.c_inspection_operator_id)
-        ; Schema.field "runtimeInstanceId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (r : confirmation_ready_view) -> r.c_runtime_instance_id)
-        ; Schema.field "goal" ~typ:(Schema.non_null goal_typ) ~args:Arg.[]
-            ~resolve:(fun _ (r : confirmation_ready_view) -> r.c_goal)
-        ; Schema.field "verification" ~typ:confirmation_verification_typ ~args:Arg.[]
-            ~resolve:(fun _ (r : confirmation_ready_view) -> r.c_verification)
-        ]
-  in
-  let confirmation_rejected_typ =
-    Schema.obj "GoalConfirmationRejected"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let confirmation_invalid_workspace_typ =
-    Schema.obj "GoalConfirmationInvalidWorkspace"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let confirmation_workspace_mismatch_typ =
-    Schema.obj "GoalConfirmationWorkspaceMismatch"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let confirmation_proof_backend_unavailable_typ =
-    Schema.obj "GoalConfirmationProofBackendUnavailable"
-      ~fields:
-        [ Schema.field "detail" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let goal_confirmation_result_typ = Schema.union "GoalConfirmationResult" in
-  let gcr_as_ready = Schema.add_type goal_confirmation_result_typ confirmation_ready_typ in
-  let gcr_as_rejected =
-    Schema.add_type goal_confirmation_result_typ confirmation_rejected_typ
-  in
-  let gcr_as_invalid_ws =
-    Schema.add_type goal_confirmation_result_typ confirmation_invalid_workspace_typ
-  in
-  let gcr_as_mismatch_ws =
-    Schema.add_type goal_confirmation_result_typ confirmation_workspace_mismatch_typ
-  in
-  let gcr_as_store_unavailable =
-    Schema.add_type goal_confirmation_result_typ goal_store_unavailable_typ
-  in
-  let gcr_as_proof_backend =
-    Schema.add_type goal_confirmation_result_typ confirmation_proof_backend_unavailable_typ
-  in
-
-  (* ---- 3. Query.configSchema types ---- *)
+  (* ---- 2. Query.configSchema types ---- *)
   let config_category_kind_typ =
     Schema.enum "ConfigSchemaCategoryKind"
       ~values:
@@ -1828,7 +1407,7 @@ let make_bundle (type ctx)
     Schema.add_type config_schema_result_typ config_schema_unavailable_typ
   in
 
-  (* ---- 4. Query.taskInspection types ---- *)
+  (* ---- 3. Query.taskInspection types ---- *)
   let task_deletion_cleanup_typ =
     Schema.enum "TaskDeletionCleanupState"
       ~values:
@@ -1936,33 +1515,6 @@ let make_bundle (type ctx)
                 | Ok (Mdp.Keeper_diff kd) -> diff_as_keeper kd
                 | Error detail -> diff_as_unavailable detail)))
   in
-  let goal_confirmation_field =
-    Schema.io_field "goalConfirmation"
-      ~typ:(Schema.non_null goal_confirmation_result_typ)
-      ~args:
-        Arg.
-          [ Arg.arg "goalId" ~typ:(Arg.non_null Arg.string)
-          ; Arg.arg "expectedBasePath" ~typ:Arg.string
-          ; Arg.arg "expectedMascRoot" ~typ:Arg.string
-          ]
-      ~resolve:(fun info () goal_id expected_base_path expected_masc_root ->
-        match authorize info.ctx ~parent:"Query" ~field:"goalConfirmation" with
-        | Error err -> Error err
-        | Ok auth ->
-          let outcome =
-            read_goal_confirmation ~config:auth.config ~operator_id:auth.operator_id
-              ~goal_id ~expected_base_path ~expected_masc_root
-          in
-          Ok
-            (match outcome with
-             | Gco_ready ready -> gcr_as_ready ready
-             | Gco_rejected detail -> gcr_as_rejected detail
-             | Gco_invalid_workspace detail -> gcr_as_invalid_ws detail
-             | Gco_workspace_mismatch detail -> gcr_as_mismatch_ws detail
-             | Gco_store_unavailable u -> gcr_as_store_unavailable u
-             | Gco_proof_backend_unavailable err ->
-               gcr_as_proof_backend (Goal_verification.authority_backend_error_to_string err)))
-  in
   let config_schema_field =
     Schema.io_field "configSchema"
       ~typ:(Schema.non_null config_schema_result_typ)
@@ -2011,8 +1563,5 @@ let make_bundle (type ctx)
              | Tio_invalid_request detail -> ti_as_invalid_request detail
              | Tio_unavailable detail -> ti_as_unavailable detail))
   in
-  { query_fields =
-      [ memory_diff_field; goal_confirmation_field; config_schema_field; task_inspection_field ]
-  ; pool_fields = [ memory_diff_field; config_schema_field; task_inspection_field ]
-  }
+  [ memory_diff_field; config_schema_field; task_inspection_field ]
 ;;

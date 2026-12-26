@@ -95,6 +95,15 @@ button.pb-cable-passage-subject {
   flex-basis: 100%;
 }
 
+.pb-passage-selection details {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pb-passage-selection summary {
+  cursor: pointer;
+}
+
 .pb-passage-trace {
   grid-column: 1 / -1;
   padding-bottom: var(--sp-2);
@@ -116,6 +125,10 @@ button.pb-cable-passage-subject {
   grid-row: 2;
 }
 
-.ap-shell[data-mobile="true"] button.pb-cable-passage-subject {
+.ap-shell[data-mobile="true"] :is(button.pb-cable-passage-subject, .pb-passage-trace a) {
   min-height: 44px;
+}
+
+.ap-shell[data-mobile="true"] .pb-passage-selection summary {
+  line-height: 44px;
 }

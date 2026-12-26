@@ -27,7 +27,8 @@ min_length = 1
 description = """
 What the Keeper is told about its work, up to 12 KiB. Without it the Keeper is told to \
 answer your messages. For masc_my_keeper_turn and personal Keeper dashboard chats, \
-Claude Code applies these instructions. Codex uses its own client instructions."""
+Claude Code applies these instructions. The account server refuses Codex turns \
+there because its tools could read other people's accounts."""
 
 [[params]]
 name = "activation_mode"

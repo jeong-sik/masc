@@ -83,17 +83,20 @@ one. To give a Keeper from before a definition, make it again with the same
 name. A call that gives other instructions or another mode than the Keeper has
 is a 409 and the Keeper keeps its own; make a Keeper of another name for them.
 
-For `masc_my_keeper_turn` and the dashboard's **개인 Keeper** page, Claude
-Code applies the Keeper's saved instructions. The server reads the definition
-on each Claude Code turn and passes its instructions separately from your
-message, including when you resume a conversation. Codex uses its own
-client instructions. The conversation records your message as you wrote it.
+**Personal chat requires Claude Code.** This covers `masc_my_keeper_turn`
+and the dashboard's **개인 Keeper** page. The account server refuses Codex
+with `403 native_tools_refused` before it starts a thread because its native
+tools could read other people's accounts.
+
+The server reads the definition on each Claude Code turn and passes its
+instructions separately from your message, including when you resume a
+conversation. The conversation records your message as you wrote it.
 
 If the server cannot read the definition for a Claude Code turn, it returns `503 server_unavailable`
 before opening a conversation or saving your message. If creation stopped
 after recording the name, repeat `masc_my_keeper_create` with the same name,
-instructions and activation mode to write the missing definition. Ask the operator to check
-an unreadable file.
+instructions and activation mode to write the missing definition. Ask the
+operator to check an unreadable file.
 
 The server looks for new definitions every 30 seconds by default
 (`[supervisor]` in `runtime.toml`) and runs the Keeper in the Docker sandbox

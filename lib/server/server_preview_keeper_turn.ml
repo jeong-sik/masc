@@ -554,7 +554,9 @@ let run ~env ~(person : Login.person) ~pat ~base_path ~body =
                  |> Result.map_error (fun failure ->
                    logged ~keeper_id (Person_keeper_declaration.error_message failure);
                    E.Server_unavailable
-                     "The Keeper's instructions could not be read. If creation was interrupted, call masc_my_keeper_create again with the same name and instructions. Ask an operator to check an unreadable definition.")
+                     "The Keeper's instructions could not be read. If creation was interrupted, \
+                      call masc_my_keeper_create again with the same name, instructions and \
+                      activation mode. Ask an operator to check an unreadable definition.")
                in
                call_claude
                  ~env

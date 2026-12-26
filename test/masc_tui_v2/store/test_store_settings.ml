@@ -738,7 +738,7 @@ let config_result ~dry_run name : Wire_config.patch_response =
   { applied = not dry_run; dry_run; target = "keepers/" ^ name ^ ".toml";
     changed = true; before_sha256 = "before"; new_sha256 = "after";
     snapshot_id = None; snapshot_path = None; reload_scope = Wire_config.Next_turn;
-    unified_diff = ""; diff_hunks = []; validation_warnings = [] }
+    diff_hunks = []; validation_warnings = [] }
 
 let test_renamed_keeper_reply ~dry_run () =
   let sent, alpha = send_config ~dry_run (keeper_draft ()) in

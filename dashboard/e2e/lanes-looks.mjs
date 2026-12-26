@@ -730,15 +730,15 @@ async function reportIdentity(page, engine) {
       })
       sequence.push(observed)
       record({label:'caption-' + engine + '-' + id, title, target, ...observed})
-      if (observed.visible) await page.screenshot({ path:join(out,engine+'-caption-'+id+'.png') })
+      if (engine === 'chromium' && observed.visible) await page.screenshot({ path:join(out,engine+'-caption-'+id+'.png') })
       assert.ok(target.box && target.errors.length === 0, id + ' has no focus target')
     }
     try {
       assert.equal(sequence[0].visible, false, id + ' repeated a complete flow title')
-    assert.equal(sequence[2].visible, false, id + ' left a stale caption')
-    assert.equal(sequence[1].visible, true, id + ' omitted a clipped title')
-    assert.ok(sequence[1].text.includes('모두가전해준소식'.repeat(6)))
-    const {x,y,right,bottom,excess} = sequence[1]
+      assert.equal(sequence[2].visible, false, id + ' left a stale caption')
+      assert.equal(sequence[1].visible, true, id + ' omitted a clipped title')
+      assert.ok(sequence[1].text.includes('모두가전해준소식'.repeat(6)))
+      const {x,y,right,bottom,excess} = sequence[1]
       assert.ok(x >= 0 && y >= 0 && right <= width && bottom <= height && excess <= 1, id + ' caption outside')
     } catch (error) { report.failures.push(engine + ' ' + id + ' title: ' + error.message) }
   }
@@ -839,6 +839,20 @@ async function checkAmbient(page, id, engine) {
   assert.deepEqual(clicked.moves, [])
   assert.ok(after.requests.length && after.requests.every(active => !active))
   assert.equal(after.overflow, 0)
+  for (const [on, unread, value] of [[false, true, '—'], [true, true, '1+'], [true, false, '1'], [false, false, '0']]) {
+    const observation = await page.evaluate(async ([on, unread]) => {
+      window.measured = []
+      const before = window.probe.measure().frameTimes.length
+      await window.probe.observation(on, unread)
+      const after = window.probe.measure()
+      return { labels: window.measured, draws: after.frameTimes.length - before, boxes: after.boxes, moves: after.moves }
+    }, [on,unread])
+    record({label:id + '-' + engine + '-turns', on, unread, draws:observation.draws, labels:observation.labels})
+    assert.equal(observation.draws,1)
+    assert.deepEqual(observation.boxes, before.boxes)
+    assert.deepEqual(observation.moves, [])
+    assert.ok(observation.labels.some(m => m.word === '실행 ' + value + ' / 4명'))
+  }
 }
 
 const chrome = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })

@@ -139,6 +139,7 @@ let check draft ~material ~known =
           { Laws.words; way_to_answer; choices; key = draft.key; points = draft.rubric; quotes = draft.sources;
             asks_again = draft.reask_of } with
   | Laws.Fit _ when Json.is_blank draft.explanation -> Error "the explanation is blank"
+  | Laws.Fit [] -> Error "a question must cite at least one source"
   | Laws.Fit sources -> Ok { sources; reask = draft.reask_of }
   | Laws.Unfit fault -> Error (why_unfit fault)
 

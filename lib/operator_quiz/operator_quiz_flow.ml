@@ -132,7 +132,6 @@ let deliver_drafts store sessions (session : Session.t) ~request_id body questio
     Draft.check draft ~material:payload.material ~known in
   let look index draft = match check draft with
     | Error reason -> Course.Unfit reason
-    | Ok { sources = []; _ } -> Course.Unfit "a question must cite at least one source"
     | Ok { sources; reask } ->
       let item_id = match reask with Some item_id -> item_id | None -> Draft.item_id ~session_id ~index in
       Course.Fits (item_id, sources) in

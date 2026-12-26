@@ -29,7 +29,21 @@ let tools_list state =
   items (get "tools" !listed)
 
 let the_advertised_form_drives_a_real_first_read state =
-  let tool = List.find (fun tool -> get "name" tool = `String "lane_act") (tools_list state) in
+  let tools = tools_list state in
+  check_strings "the complete tool set"
+    [ "lane_act"; "lane_host_requests"; "lane_host_result"; "lane_observe" ]
+    (List.sort String.compare (List.map (fun tool -> str (get "name" tool)) tools));
+  List.iter (fun tool ->
+      let name = str (get "name" tool) and annotations = get "annotations" tool in
+      let hint key expected =
+        Alcotest.(check bool) (name ^ " " ^ key) true (get key annotations = `Bool expected) in
+      hint "readOnlyHint" (String.equal name "lane_host_requests");
+      hint "idempotentHint" true;
+      hint "destructiveHint" false;
+      hint "openWorldHint" false;
+      Alcotest.(check bool) (name ^ " declares an observation schema")
+        (String.equal name "lane_observe") (get "outputSchema" tool <> `Null)) tools;
+  let tool = List.find (fun tool -> get "name" tool = `String "lane_act") tools in
   let action = get "inputSchema" tool |> get "properties" |> get "action" in
   let fields = items (get "oneOf" action)
     |> List.map (get "properties")

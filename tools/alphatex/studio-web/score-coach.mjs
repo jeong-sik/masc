@@ -23,7 +23,7 @@ export function sectionConversation({ arrangements, access, revision, active }, 
     selected = key && { target, keeper }
     rows = threads.get(key) ?? []
   }
-  async function send(text) {
+  async function send(text, parent) {
     if (!selected || listening || !active()) return
     let row
     if (text === undefined) {
@@ -31,7 +31,10 @@ export function sectionConversation({ arrangements, access, revision, active }, 
       if (row?.state !== 'interrupted') return
     } else {
       if (!text.trim()) return
-      row = { request: { ...selected, requestId: 'music-question-' + crypto.randomUUID(), text: text.trim() } }
+      if (parent && (parent.state !== 'answered' || !rows.includes(parent))) return
+      const previous = parent && { question: parent.request.text, answer: parent.reply }
+      row = { request: { ...selected, requestId: 'music-question-' + crypto.randomUUID(), text: text.trim(),
+        ...(previous && { previous }) } }
       rows.push(row)
       threads.set(key, rows)
     }
@@ -84,6 +87,10 @@ export function scoreCoach(host, bridge) {
       </div>
       <ol aria-label="이 구간의 대화" data-coach="log" aria-live="polite"></ol>
       <div class="ms-coach-tools" data-coach="prompts"></div>
+      <div data-coach="quote" hidden>
+        <div class="ms-coach-tools">함께 보낼 문답<button type="button" data-coach="detach">인용 취소</button></div>
+        <blockquote data-coach="excerpt"></blockquote>
+      </div>
       <form>
         <textarea data-coach="input" rows="2" aria-label="선택 구간에 관해 질문하기" required
           placeholder="여기서 후렴으로 넘어갈 때, 어느 음을 길게 잡으면 좋을까?"></textarea>
@@ -99,7 +106,7 @@ export function scoreCoach(host, bridge) {
   const available = !!(bridge.access?.list && bridge.arrangements?.question && bridge.revision)
   const conversation = sectionConversation(bridge, draw)
   const drafts = new Map()
-  let target, project, dirty, busy, read, rosterError, destroyed = false
+  let target, project, dirty, busy, read, rosterError, parent, destroyed = false
   const enabled = () => !!(available && target && ui.keeper.value && !dirty && !busy && !read &&
     !conversation.listening() && !destroyed && bridge.active())
 
@@ -128,7 +135,15 @@ export function scoreCoach(host, bridge) {
     ui.status.parentElement.hidden = !ui.status.textContent && ui.stop.hidden && ui.retry.hidden
   }
 
+  function cite(row) {
+    parent = row
+    ui.quote.hidden = !row
+    ui.excerpt.textContent = row ? [row.request.text, row.reply].join('\n') : ''
+    ui.excerpt.scrollTop = 0
+  }
+
   function draw() {
+    if (parent && !conversation.rows().includes(parent)) cite()
     ui.log.replaceChildren(...conversation.rows().map(row => {
       const item = document.createElement('li'), question = document.createElement('p')
       question.textContent = row.request.text
@@ -147,6 +162,17 @@ export function scoreCoach(host, bridge) {
           }
           item.append(arrange)
         }
+        const more = document.createElement('button')
+        more.type = 'button'
+        more.dataset.follow = row.request.requestId
+        more.textContent = '이 답에 이어 묻기'
+        more.disabled = !enabled()
+        more.onclick = () => {
+          if (!enabled() || !conversation.rows().includes(row)) return
+          cite(row)
+          ui.input.focus()
+        }
+        item.append(more)
       } else if (row.state === 'failed' || row.state === 'interrupted') {
         const error = document.createElement('span')
         error.textContent = row.message
@@ -208,10 +234,12 @@ export function scoreCoach(host, bridge) {
   form.onsubmit = event => {
     event.preventDefault()
     if (!enabled() || !ui.input.value.trim()) return
-    const text = ui.input.value
+    const text = ui.input.value, quoted = parent
     ui.input.value = ''
-    void conversation.send(text)
+    cite()
+    void conversation.send(text, quoted)
   }
+  ui.detach.onclick = () => { cite(); ui.input.focus() }
   ui.input.oninput = () => controls()
   ui.input.onkeydown = event => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) {

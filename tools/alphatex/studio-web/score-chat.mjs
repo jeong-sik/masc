@@ -21,10 +21,16 @@ export function noteTarget(song, track, range) {
 
 // Each question names a distinct turn. Otherwise the Keeper queue can combine
 // unrelated questions with the same turn instructions into one answer.
-export function questionBody({ requestId, keeper, target, text }) {
+export function questionBody({ requestId, keeper, target, text, previous }) {
   const { project_id, revision, part_id, start_tick, end_tick } = target
+  // A quotation belongs to the musician's message, never to the Keeper's
+  // turn instructions. Include only the exchange explicitly chosen here.
+  const quote = value => value.split(/\r?\n/).map(line => '> ' + line).join('\n')
+  const message = previous ? [
+    '이 구간에서 앞서 나눈 문답입니다.', quote(previous.question), quote(previous.answer), '', text,
+  ].join('\n') : text
   return {
-    name: keeper, request_id: requestId, message: text,
+    name: keeper, request_id: requestId, message,
     surface_context: { label: 'Music Studio', fields: {
       music_read_notes: { project_id, revision, part_id, start_tick, end_tick },
     } },

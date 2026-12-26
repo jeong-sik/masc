@@ -63,6 +63,16 @@
 .ms-coach-body p:first-child {font-weight: 600; color: var(--fg-1)}
 .ms-coach-body p + p {padding-block: 5px; font-size: 13px; line-height: 1.6}
 .ms-coach-body li > span {color: var(--warn-fg)}
+.ms-coach-body li button + button {margin-inline-start: 5px}
+.ms-coach-body blockquote {
+  margin: 5px 0 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--selection-border);
+  max-height: 7em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 .ms-coach-body textarea {
   flex: 1 1 18rem;

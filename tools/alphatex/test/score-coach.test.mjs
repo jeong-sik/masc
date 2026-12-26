@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { bindArrangementPort } from '../studio-web/arrangement-port.mjs'
-import { noteTarget, readKeeperChat } from '../studio-web/score-chat.mjs'
+import { noteTarget, questionBody, readKeeperChat } from '../studio-web/score-chat.mjs'
 import { sectionConversation } from '../studio-web/score-coach.mjs'
 
 const frames = JSON.parse(readFileSync(new URL('../../../apps/fixtures/keeper_chat/agui_frames.json', import.meta.url), 'utf8'))
@@ -158,6 +158,32 @@ test('after a cut response the same operation retrieves the settled reply withou
   await chat.send()
   assert.deepEqual(music.sent[1], music.sent[0])
   assert.deepEqual(chat.rows().map(row => row.reply), [details.value.reply])
+})
+
+test('a follow-up quotes just the chosen answer, bound to its Keeper, saved song and passage', async () => {
+  const requests = [], replies = ['먼저 다이내믹을 바꿔 보세요.\n박은 그대로 두세요.', '쉼표를 넣어 보세요.', '짧게 끊어 보세요.']
+  const arrangements = { async question(request) { requests.push(request); return replies[requests.length - 1] } }
+  const chat = sectionConversation({ arrangements, active: () => true }, () => {})
+  chat.select(target, keeper)
+  await chat.send('처음 두 박은?')
+  const first = chat.rows()[0]
+  await chat.send('끝 박은?')
+  assert.equal(requests[1].previous, undefined)
+  await chat.send('얼마나?', first)
+  assert.deepEqual(requests[2].previous, { question: requests[0].text, answer: replies[0] })
+  const body = questionBody(requests[2])
+  assert.ok(body.message.endsWith(requests[2].text))
+  assert.ok(body.message.includes(requests[0].text) && replies[0].split('\n').every(line => body.message.includes(line)))
+  assert.ok(!body.message.includes(replies[1]))
+  assert.deepEqual(body.surface_context.fields, { music_read_notes: target })
+  assert.equal(body.turn_instructions, questionBody({ ...requests[2], previous: undefined }).turn_instructions)
+  chat.select(target, 'another')
+  await chat.send('다른 Keeper', first)
+  chat.select({ ...target, start_tick: 0 }, keeper)
+  await chat.send('다른 마디', first)
+  chat.select({ ...target, revision: 'r2' }, keeper)
+  await chat.send('다른 저장본', first)
+  assert.equal(requests.length, 3)
 })
 
 test('revisiting a passage reconnects its request without leaking late replies to a follow-up or another Keeper', async () => {

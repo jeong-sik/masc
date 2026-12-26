@@ -154,6 +154,13 @@ let of_the_withdrawal why result =
   | "already_answered" -> Ok None
   | other -> ended_as other
 
+(* [too_late] has the names of withdrawals that came after an answer. The host
+   looks here again as soon as it has said so, and stops at a request that it has
+   settled already. The answer comes when it looks the next time. *)
+type t = { store : Store.t; too_late : (string, unit) Hashtbl.t }
+
+let create store = { store; too_late = Hashtbl.create 1 }
+
 (* The name of a withdrawal comes right after the name of its question, so the
    host knows the question by then. *)
 let requests ((round : Rounds.t), asked) =
@@ -167,13 +174,15 @@ let requests ((round : Rounds.t), asked) =
     [ question; { id; asks; round; reads = of_the_withdrawal why } ]
   | Ended _ -> []
 
-let waiting store = Result.map (List.concat_map requests) (Store.read store Rounds.waiting)
+let waiting { store; too_late } =
+  let+ rounds = Store.read store Rounds.waiting in
+  List.filter (fun { id; _ } -> not (Hashtbl.mem too_late id)) (List.concat_map requests rounds)
 
 let most_on_a_page = 100
 
-let listing store ~after =
+let listing questions ~after =
   let is_further { id; _ } = Option.fold after ~none:true ~some:(fun after -> String.compare id after > 0) in
-  let+ waiting = waiting store in
+  let+ waiting = waiting questions in
   let in_order = List.sort (fun one other -> String.compare one.id other.id) (List.filter is_further waiting) in
   `Assoc [ "requests", `List (List.map (fun { asks; _ } -> asks) (List.take most_on_a_page in_order)) ]
 
@@ -183,8 +192,8 @@ let note_down (round : Rounds.t) = function
     prerr_endline (Printf.sprintf "Design Studio could not ask round %d of %s: %s" round.round round.design why)
   | Answered _ | Withdrawn _ -> ()
 
-let delivered store ~now id result =
-  let* waiting = waiting store in
+let delivered questions ~now id result =
+  let* waiting = waiting questions in
   let accepted taken : Yojson.Safe.t = `Assoc [ "accepted", `Bool taken ] in
   match List.find_opt (fun request -> String.equal request.id id) waiting with
   | None -> Ok (accepted false)
@@ -192,6 +201,6 @@ let delivered store ~now id result =
     let* ending = reads result in
     Option.iter (note_down round) ending;
     let+ () = match ending with
-      | Some ending -> Rounds.finish store round ending ~now
-      | None -> Ok () in
+      | Some ending -> Rounds.finish questions.store round ending ~now
+      | None -> Hashtbl.replace questions.too_late id (); Ok () in
     accepted true

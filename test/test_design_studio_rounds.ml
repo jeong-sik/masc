@@ -140,6 +140,8 @@ let a_design_has_one_open_question ~sw folder =
     | _ -> Alcotest.fail "the host hears of three things" in
   is "an answer that came first" true (delivers run (snd before) (ended "already_answered") = Some true);
   texts "is waited for" [ "open"; "taken back: 새 물음으로 바꿨습니다." ] (state run);
+  (* The host stops at a request that it finds again right after it has settled it. *)
+  texts "and the host does not hear of the withdrawal again" [ fst before; after ] (names run);
   let answer = match listed run with
     | Host.Ask { questions; _ } :: _ -> answered questions [ "which", chose "none"; "why", Skipped; "words", Skipped ]
     | _ -> Alcotest.fail "the first question is not listed" in

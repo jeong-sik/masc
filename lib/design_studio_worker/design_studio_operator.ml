@@ -3,11 +3,9 @@ module Bytes = Design_studio_bytes
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
-module Engine = Design_studio_engine
-module Jobs = Design_studio_jobs
 module Kit = Design_studio_kit
 module Pins = Design_studio_pins
-module Protocol = Design_studio_protocol
+module Places = Design_studio_places
 module Reply = Design_studio_reply
 module S = Mcp_protocol.Mcp_types
 module Store = Design_studio_store
@@ -114,51 +112,24 @@ let picture kit sha ~from : (Yojson.Safe.t, refusal) result =
 
 (* -- Words at a place of a picture. -- *)
 
-(* The host lets in one call at a time, so every Keeper waits as long. *)
-let seconds_a_person_waits = 1.
-
-(* The engine may be starting. *)
-let seconds_for_a_place = 120.
-
-(* The words are on the disk already. What lies there is written down beside
-   them when the engine has said it, also when the call has ended. *)
-let what_lies_there (kit : Kit.t) ({ place = { x; y; _ }; _ } as pin : Pins.t) (shown : Protocol.shown) =
-  let name = string_of_int pin.id in
-  let until = Engine.after kit.engine seconds_for_a_place in
-  let ask () = match Engine.ask kit.engine ~until (Protocol.place ~facts:shown.facts ~x ~y) with
-    | Error trouble ->
-      prerr_endline ("Design Studio could not ask what lies under a pin: " ^ Engine.words_of trouble);
-      None
-    | Ok (mark, words) ->
-      let there = { Pins.mark; words } in
-      (match Pins.lies_on kit.store pin there with
-       | Ok () -> Jobs.forget kit.places name
-       (* The store tells its own trouble. *)
-       | Error (_ : string) -> ());
-      Some there in
-  Option.join (Jobs.ask kit.places name ~until:(Engine.after kit.engine seconds_a_person_waits) ask)
-
-let picture_at (kit : Kit.t) (design : Designs.t) draft frame =
-  match Drawings.state kit.drawings { draft; brief = design.brief } with
-  | Drawings.Drawn drawn -> List.find_opt (fun (shown : Protocol.shown) -> String.equal shown.frame frame) drawn.shown
-  | Being_drawn | Not_drawn _ | Never_drawn -> None
+(* The board shows up to twenty of them in one answer, and the host takes none
+   that is longer than the package says. *)
+let longest_words = 10_000
 
 let pin (kit : Kit.t) name ({ draft; frame; x; y } as place : Pins.place) say =
+  let* () =
+    if String_util.utf8_length say <= longest_words then Ok ()
+    else refused Invalid (Printf.sprintf "말이 너무 깁니다. 한 번에 %d자까지 남길 수 있습니다." longest_words) in
   let* design = design_called kit name in
   let* draft = found kit (fun db -> Drafts.find db ~design:name draft) ~none:"그런 시안이 없습니다." in
-  let picture = picture_at kit design draft frame in
-  let is_on_it = match picture with
+  let is_on_it = match Places.picture kit design draft frame with
     | Some { width; height; _ } -> x < width && y < height
     (* What a person was shown stays before them, also when the drawing is gone. *)
     | None -> List.mem frame draft.frames in
   if not is_on_it then refused Missing "그런 자리가 없습니다."
   else
     let+ pin = was_written (Pins.put kit.store ~design:name place say ~now:(kit.now ())) in
-    let there = match pin.there, picture with
-      | Some there, _ -> Some there
-      | None, Some shown -> what_lies_there kit pin shown
-      | None, None -> None in
-    Board.pin { pin with there }
+    Board.pin (Places.of_one kit design pin)
 
 let unpin (kit : Kit.t) name id : (Yojson.Safe.t, refusal) result =
   let* was_there = was_written (Pins.take_away kit.store ~design:name id ~now:(kit.now ())) in

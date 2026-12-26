@@ -8,6 +8,7 @@ module Foundation = Design_studio_foundation
 module Judge = Design_studio_judge
 module Kit = Design_studio_kit
 module Pins = Design_studio_pins
+module Places = Design_studio_places
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 module Report = Design_studio_report
@@ -91,6 +92,7 @@ let of_design (kit : Kit.t) (design : Designs.t) ~from =
       let* pins = Pins.of_design db design.name in
       let+ readers = Designs.readers db design.name in
       drafts, rounds, pins, readers) in
+  let pins = Places.of_all kit design pins in
   let line draft =
     let about = Kit.address draft :: origin draft @ noted draft Address.quoted in
     Ok (Printf.sprintf "  %s: %s" (String.concat ", " about) (state_of kit design draft)) in
@@ -112,7 +114,7 @@ let pins kit (design : Designs.t) ~from =
   | [] -> only [ Printf.sprintf "Nobody left words at a place of a picture of %s." design.name ]
   | _ :: _ ->
     one_text (Printf.sprintf "What people said at places of the pictures of %s, %s" design.name where_words_lie)
-      (Said.pins pins) ~from ~call:(to_the_pins design.name)
+      (Said.pins (Places.of_all kit design pins)) ~from ~call:(to_the_pins design.name)
 
 (* The operator lets Keepers in to the drafts. What people were asked, and what
    they said, is open to everybody, as it is at the host. *)
@@ -199,7 +201,7 @@ let of_draft (kit : Kit.t) ~keeper (design : Designs.t) (draft : Drafts.t) =
   let* words = Kit.words kit draft in
   let* wearing = Kit.wearing kit ~keeper address in
   let* pins = Kit.records kit (fun db -> Pins.of_design db design.name) in
-  let pins = List.filter (fun (pin : Pins.t) -> pin.place.draft = draft.n) pins in
+  let pins = Places.of_all kit design (List.filter (fun (pin : Pins.t) -> pin.place.draft = draft.n) pins) in
   let* page = kept kit words.sheet "The page" in
   let+ parts = markup_of kit words.parts in
   let report = match Drawings.state kit.drawings { draft; brief = design.brief } with

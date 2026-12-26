@@ -17,10 +17,15 @@ val label : int -> string
 val facet_label : Foundation.facet -> string
 (** What the person sees for a reason. *)
 
-val listing : Store.t -> after:string option -> (Yojson.Safe.t, string) result
+type t
+(** The questions of a store as the host hears of them. *)
+
+val create : Store.t -> t
+
+val listing : t -> after:string option -> (Yojson.Safe.t, string) result
 (** What the host is to ask, and what it is to ask no longer: one page, in the
     order of the names. *)
 
-val delivered : Store.t -> now:float -> string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
+val delivered : t -> now:float -> string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** What came of the request with this name. An answer is on the disk before it
     is accepted. With an [Error] the host keeps it and brings it again. *)

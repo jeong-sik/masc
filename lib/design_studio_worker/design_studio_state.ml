@@ -10,9 +10,10 @@ module Shape = Argument_shape
 module Show = Design_studio_show
 module Tools = Design_studio_tools
 
-type t = { kit : unit -> Kit.t; guide : string; max_reply_bytes : int }
+type t = { kit : unit -> Kit.t; questions : Question.t; guide : string; max_reply_bytes : int }
 
-let create kit ~guide ~max_reply_bytes = { kit; guide; max_reply_bytes }
+let create kit ~guide ~max_reply_bytes =
+  { kit; questions = Question.create (kit ()).Kit.store; guide; max_reply_bytes }
 
 let for_a_keeper kit ~guide ~keeper = function
   | Tools.Draw (asked, sent) -> Make.draw kit ~keeper (asked, sent)
@@ -34,7 +35,7 @@ let called kit ~guide arguments = match Lane_addon_call_context.of_json argument
         | Keeper _, Error why -> wrong (why ^ ".")
         | Keeper keeper, Ok asked -> for_a_keeper kit ~guide ~keeper asked))
 
-let answer ?id { kit; guide; max_reply_bytes } name arguments =
+let answer ?id { kit; questions; guide; max_reply_bytes } name arguments =
   let kit = kit () and arguments = Option.value arguments ~default:(`Assoc []) in
   let of_the_host shape act = Reply.observed (Result.bind (Shape.read shape "arguments" arguments) act) in
   if String.equal name Lane_addon_call_context.effects_tool then
@@ -53,7 +54,7 @@ let answer ?id { kit; guide; max_reply_bytes } name arguments =
   else if String.equal name Tools.observe then
     of_the_host Tools.observation (fun () -> Lanes.observation kit.store)
   else if String.equal name Tools.host_requests then
-    of_the_host Tools.further (fun after -> Question.listing kit.store ~after)
+    of_the_host Tools.further (fun after -> Question.listing questions ~after)
   else if String.equal name Tools.host_result then
-    of_the_host Tools.delivery (fun (id, result) -> Question.delivered kit.store ~now:(kit.now ()) id result)
+    of_the_host Tools.delivery (fun (id, result) -> Question.delivered questions ~now:(kit.now ()) id result)
   else Reply.observed (Error (Printf.sprintf "the host calls %s through %s" name Lane_addon_call_context.tool_name))

@@ -329,7 +329,8 @@ let on_addon_action_settled ~base_path ~instance_id:_ ~request_id ~requester =
 let cabled_addon_outputs ~(config : Workspace.config) ~run_id ~installation_id
     output_ids =
   let owner = Patchbay_first_class.Mod_addon { run_id; installation_id } in
-  let patches = (Patchbay_routing.read_patches ~config_root:(Patchbay_routing.config_root_of config)).Patchbay_routing.enabled in
+  let config_root = Patchbay_routing.config_root_of config in
+  let patches = (Patchbay_routing.read_patches ~config_root ()).enabled in
   let listens output_id =
     let fact = Patchbay_signal.Addon_output_committed { output_id } in
     List.exists

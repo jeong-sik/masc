@@ -269,6 +269,79 @@ let test_panel_snapshot_and_replay () =
   check_rows "the other patch has the same panel name but receives neither answer"
     [] (queued_events ~config "beta")
 
+(* Recovery closes a run interrupted by a restart. A rejected patch can
+   be repaired, while a switched-off or deleted patch has no listener. *)
+let test_recovery_keeps_the_end_of_a_rejected_patch () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  let module FR = Patchbay_fusion_receipt in
+  let module Host = Masc.Patchbay_fusion_host in
+  let masc_dir = Workspace.masc_dir config in
+  let emit = Patchbay_routing.emit_for_panel ~config in
+  let put id text =
+    write_raw (Filename.concat (Filename.concat config_root "patches") (id ^ ".toml")) text
+  in
+  let start patch_id =
+    match FR.acquire_dispatch ~masc_dir ~patch_id ~cable_id:"c-fusion"
+            ~preset_slug:"council" ~subject_key:"task" ~event_id:"submitted" with
+    | Ok (FR.Admit_new_dispatch r) -> r.request_id
+    | Ok (FR.Skip_already_emitted _ | FR.Needs_signal_reemit _ | FR.Interrupted_during_prior_run _) ->
+        Alcotest.fail "an independent run must start in each patch"
+    | Error why -> Alcotest.fail why
+  in
+  let pending request_id =
+    match FR.read_receipt ~masc_dir ~request_id with
+    | Ok (Some receipt) ->
+        (match receipt.phase with
+         | FR.Terminal_pending_emit {port = FR.Emit_degraded; _} -> true
+         | FR.Emitted {port = FR.Emit_degraded; _} -> false
+         | FR.Dispatched
+         | FR.Terminal_pending_emit {port = FR.Emit_settled; _}
+         | FR.Emitted {port = FR.Emit_settled; _} ->
+             Alcotest.fail "recovery must record an interrupted outcome")
+    | Ok None -> Alcotest.fail "the receipt disappeared"
+    | Error why -> Alcotest.fail why
+  in
+  let review = panel_text ~instructions:"Summarize." ~receiver:"alpha" ^ {|
+[[cables]]
+id = "interrupted"
+from = "fusion:council.out.degraded"
+to = "keeper:alpha.in.inbox"
+wake = "carry"
+|} in
+  let patch = panel_patch ~id:"off" review in
+  let rejected = start "repair" in
+  let off = start "off" in
+  let deleted = start "gone" in
+  put "repair" {|[patch]
+name = "Review"
+operator_authority = true
+[[cables]]
+id = "c-fusion"
+from = "domain:tasks.out.task_submitted"
+to = "fusion:council.in.deliberate"
+|};
+  put "off" (Patchbay_toml.to_toml_string { patch with enabled = false });
+  Host.recover ~config ~emit;
+  Alcotest.(check bool) "missing seats keep the interrupted signal" true (pending rejected);
+  Alcotest.(check bool) "turning the patch off withdraws its listener" false (pending off);
+  Alcotest.(check bool) "deleting the patch withdraws its listener" false (pending deleted);
+  put "repair" (review ^ {|
+[[cables]]
+id = "bad"
+from = "domain:tasks.out.task_submitted"
+to = "walk:absent.in.run"
+|});
+  Host.publish_owed ~config ~emit;
+  Alcotest.(check bool) "a refused graph still owes the signal" true (pending rejected);
+  check_rows "no recipient before repair" [] (queued_events ~config "alpha");
+  put "unrelated" "[patch";
+  List.iter (fun id -> put id review) ["repair"; "off"; "gone"];
+  Host.publish_owed ~config ~emit;
+  Alcotest.(check bool) "only the original repair is needed" false (pending rejected);
+  Host.publish_owed ~config ~emit;
+  Alcotest.(check int) "one signal after repair, with no revival of withdrawn listeners" 1
+    (List.length (queued_events ~config "alpha"))
+
 (* A deliberation of a check run's end reads the run in the record of check
    runs: the sentence the Keeper that started it was told, and the files it
    checked. A run the record does not hold gives it nothing to judge, so none
@@ -473,6 +546,8 @@ let suites =
             `Quick test_a_cable_runs_one_deliberation_for_one_event
       ; Alcotest.test_case "edits and receipt replay stay with one panel"
           `Quick test_panel_snapshot_and_replay
+      ; Alcotest.test_case "a rejected patch keeps its signal until repaired after restart"
+          `Quick test_recovery_keeps_the_end_of_a_rejected_patch
       ; Alcotest.test_case
             "a deliberation of a check run's end reads the run" `Quick
             test_a_deliberation_of_a_check_end_reads_its_run

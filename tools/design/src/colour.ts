@@ -89,15 +89,16 @@ export function mix(one: Colour, other: Colour, share: number): Colour {
 
 const luminance = (rgb: Rgb) => 0.2126 * toLinear(rgb[0]) + 0.7152 * toLinear(rgb[1]) + 0.0722 * toLinear(rgb[2])
 
-/** The colour as a screen shows it: from the digits that CSS gets, and in 8 bits. */
-const seen = ({ l, c, h, a }: Colour): Rgb => {
-  const [r, g, b] = toRgb({ l: fine(l), c: fine(c), h: fine(h), a }), step = (v: number) => Math.round(v * 255) / 255
-  return [step(r), step(g), step(b)]
+/** The colour as a screen shows it: from the digits that CSS gets, and in 8 bits. What it lets through is its ground. */
+function seen({ l, c, h, a }: Colour, ground?: Colour): Rgb {
+  const [r, g, b] = toRgb({ l: fine(l), c: fine(c), h: fine(h), a }), under = ground && seen(ground)
+  const step = (own: number, below = own) => Math.round((own * a + below * (1 - a)) * 255) / 255
+  return [step(r, under?.[0]), step(g, under?.[1]), step(b, under?.[2])]
 }
 
-/** The contrast ratio of WCAG 2, from 1 to 21. */
-export function contrast(one: Colour, other: Colour): number {
-  const [low, high] = [luminance(seen(one)), luminance(seen(other))].sort((a, b) => a - b) as [number, number]
+/** The contrast ratio of WCAG 2, from 1 to 21, of a colour on its ground. The ground is one that lets nothing through. */
+export function contrast(colour: Colour, ground: Colour): number {
+  const [low, high] = [luminance(seen(colour, ground)), luminance(seen(ground))].sort((a, b) => a - b) as [number, number]
   return (high + 0.05) / (low + 0.05)
 }
 
@@ -108,20 +109,22 @@ const STEP = 1.015
 /**
  * The colour in the nearest lightness that reads on this ground with at least
  * this contrast; its hue stays. Where none does, the lightness that reads best.
+ * One that lets too much of the ground through to read becomes solid.
  */
 export function clear(colour: Colour, ground: Colour, least: number): Colour {
   if (contrast(colour, ground) >= least) return colour
-  const at = (l: number) => contrast({ ...colour, l }, ground), wanted = least * STEP
+  const solid = colour.a < 1 ? fromRgb(seen(colour, ground)) : colour
+  const at = (l: number) => contrast({ ...solid, l }, ground), wanted = least * STEP
   /** The first lightness from here to the end that reads, or undefined. */
   const towards = (end: 0 | 1): number | undefined => {
     if (at(end) < wanted) return undefined
-    let not = colour.l, does: number = end
+    let not = solid.l, does: number = end
     const STEPS = 24
     for (let i = 0; i < STEPS; i++) { const middle = (not + does) / 2; if (at(middle) >= wanted) does = middle; else not = middle }
     return does
   }
-  const [found] = [towards(0), towards(1)].filter(l => l !== undefined).sort((a, b) => Math.abs(a - colour.l) - Math.abs(b - colour.l))
-  return { ...colour, l: found ?? (at(0) > at(1) ? 0 : 1) }
+  const [found] = [towards(0), towards(1)].filter(l => l !== undefined).sort((a, b) => Math.abs(a - solid.l) - Math.abs(b - solid.l))
+  return { ...solid, l: found ?? (at(0) > at(1) ? 0 : 1) }
 }
 
 /** How far apart two colours look: the distance in OKLab. */

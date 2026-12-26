@@ -108,6 +108,19 @@ test('a colour survives the way to hex and back, and one outside the screen give
   assert.equal(Math.round(contrast(fromHex('#000')!, fromHex('#fff')!)), 21)
 })
 
+test('a colour that lets its ground through reads as what comes to be seen there', () => {
+  const colours = 'foundation a\ncolour\n  paper = #ffffff\n  ink = #000000\n  soft = alpha(ink, 35%)\n  dark.paper = #ffffff | dark: alpha(ink, 50%)\n  words = clear(soft, paper, 4.5)\n'
+  const { values } = settled(colours), colour = (name: string) => { const v = values.get(name)!.light; assert.ok(v.kind === 'colour'); return v.colour }
+  // Black at 35% on white is #a6a6a6.
+  assert.equal(contrast(colour('soft'), colour('paper')), contrast(fromHex('#a6a6a6')!, colour('paper')))
+  assert.ok(contrast(colour('words'), colour('paper')) >= 4.5)
+  // What lies below a ground, or below a patch, is written nowhere.
+  const read = readFoundation(`${colours}keep contrast(soft, paper) >= 2\nkeep contrast(paper, soft) >= 2\nkeep area(soft) <= 5%\nkeep contrast(ink, dark.paper) >= 7`)
+  assert.ok(read.ok)
+  const judged = settle(read.value, ['paper', 'ink', 'soft', 'dark.paper', 'words'])
+  assert.deepEqual(!judged.ok && judged.problems.map(p => p.line), [9, 10, 11])
+})
+
 test('a colour is moved to the nearest lightness that reads on its ground, and keeps its hue', () => {
   const { values } = settled(`foundation a
 colour

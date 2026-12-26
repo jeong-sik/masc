@@ -47,6 +47,8 @@ const asRatio = (value: Value): number => {
   return value.narrow >= 1 && value.narrow <= MOST_CONTRAST ? value.narrow : refuse(`a contrast runs from 1 to ${MOST_CONTRAST}`)
 }
 const asColour = (value: Value): Colour => (value.kind === 'colour' ? value.colour : refuse('expected a colour here'))
+const SOLID = 'a solid colour, such as mix(paper, ink, 8%)'
+const asGround = (value: Value): Colour => { const colour = asColour(value); return colour.a < 1 ? refuse(`this ground lets through what is below it, so what reads on it cannot be told. Give ${SOLID}`) : colour }
 const asLength = (value: Value): Span => (value.kind === 'number' && (value.unit === 'px' || (value.narrow === 0 && value.wide === 0)) ? { ...value, unit: 'px' } : refuse('expected a length in px here'))
 
 function compute(expression: Expression, look: (name: string) => Value): Value {
@@ -66,15 +68,18 @@ function compute(expression: Expression, look: (name: string) => Value): Value {
         case 'mix': return { kind: 'colour', colour: mix(asColour(first!), asColour(second!), asShare(third!)) }
         case 'alpha': return { kind: 'colour', colour: { ...asColour(first!), a: asShare(second!) } }
         case 'over': {
-          const ground = asColour(first!), one = asColour(second!), other = asColour(third!)
+          const ground = asGround(first!), one = asColour(second!), other = asColour(third!)
           return { kind: 'colour', colour: contrast(other, ground) > contrast(one, ground) ? other : one }
         }
-        case 'clear': return { kind: 'colour', colour: clear(asColour(first!), asColour(second!), asRatio(third!)) }
+        case 'clear': return { kind: 'colour', colour: clear(asColour(first!), asGround(second!), asRatio(third!)) }
         case 'shadow': return { kind: 'shadow', x: asLength(first!), y: asLength(second!), blur: asLength(third!), colour: asColour(fourth!) }
       }
     }
   }
 }
+
+/** Whether what is below it shows, on a light screen or on a dark one. */
+const sheer = ({ light, dark }: Settled) => [light, dark].some(value => value?.kind === 'colour' && value.colour.a < 1)
 
 /** Computes every value in this order, which names each one after what it needs. */
 export function settle(foundation: Foundation, names: readonly string[]): Read<Values> {
@@ -103,11 +108,14 @@ export function settle(foundation: Foundation, names: readonly string[]): Read<V
   if (screen && (screen.kind !== 'number' || screen.unit !== 'px' || screen.narrow >= screen.wide)) {
     problems.push({ line: written.get(SCREEN)!.line, why: 'screen runs from the narrowest screen to the widest, as in "390px..1440px"' })
   }
-  for (const p of foundation.promises) {
-    for (const wanted of p.of) {
+  for (const { line, measure, of } of foundation.promises) {
+    for (const [at, wanted] of of.entries()) {
       const value = values.get(wanted)
-      if (!value) problems.push({ line: p.line, why: `no line decides ${wanted}, which this promise names` })
-      else if (value.light.kind !== 'colour') problems.push({ line: p.line, why: `${wanted} is not a colour` })
+      if (!value) problems.push({ line, why: `no line decides ${wanted}, which this promise names` })
+      else if (value.light.kind !== 'colour') problems.push({ line, why: `${wanted} is not a colour` })
+      // The first colour of a contrast stands on the second. What lies below any other is written nowhere.
+      else if (sheer(value) && measure === 'area') problems.push({ line, why: `${wanted} lets through what is below it, so the picture shows other colours in its place. Decide ${SOLID}, and name that` })
+      else if (sheer(value) && at > 0) problems.push({ line, why: `the second name is the ground, and ${wanted} lets through what is below it. Name the ground there, or decide ${SOLID}, and name that` })
     }
   }
   return problems.length ? { ok: false, problems } : { ok: true, value: values }

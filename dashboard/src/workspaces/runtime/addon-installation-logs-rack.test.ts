@@ -10,6 +10,11 @@ import { RoutedScreen } from '../../test-support/routed-screen'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { AddonRoute } from './addon-route'
 
+function installation(id: string) {
+  return html`<${RoutedScreen} screen=${AddonRoute} subroute="addons" entityId=${id}
+    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`
+}
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -99,8 +104,7 @@ it('reads an explicitly selected manual worker by instance ID without looking up
     }
     return Response.json({})
   })
-  render(html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId="direct-two"
-    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  render(installation('direct-two'))
   const logs = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   expect(reads).toEqual([])
   logs.open = true
@@ -137,8 +141,7 @@ it.each([
     }
     return Response.json({})
   })
-  render(html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId="last-worker"
-    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  render(installation('last-worker'))
   const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   card.open = true
   await waitFor(() => expect(reads).toEqual([{ limit: 200, installation: logId }]))
@@ -172,15 +175,14 @@ it('retires an open log card when a missing link falls back to the previous inst
     }
     return Response.json({})
   })
-  const view = (id: string) => html`<${RoutedScreen} screen=${AddonRoute} subroute="addons" entityId=${id} onInspect=${vi.fn()} onNavigate=${vi.fn()} />`
-  const { container, rerender } = render(view('mix'))
+  const { container, rerender } = render(installation('mix'))
   const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   await act(async () => {
     card.open = true
     await new Promise(resolve => setTimeout(resolve, 0))
   })
   expect(reads).toEqual([{ limit: 200, installation: 'mix' }])
-  rerender(view('gone'))
+  rerender(installation('gone'))
   await screen.findByTestId('addon-address-missing')
   await act(async () => finish(Response.json({ data: logsReadData(
     [{ message: 'late mix', detailsJson: '{"installation_id":"mix"}' }],

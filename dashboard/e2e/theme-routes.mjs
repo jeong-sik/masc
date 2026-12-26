@@ -59,6 +59,9 @@ async function readBrowserTabs(page, main) {
   const client = 'client-' + index
   const worker = main.locator('[data-testid=addon-rack] button[data-instance-id="worker-' + client + '"]')
   await worker.click(wait)
+  const installed = main.getByTestId('addon-impact')
+  await installed.locator('.la-changes[data-mode=installed]').waitFor(wait)
+  assert.equal(await installed.locator('h3 bdi').textContent(), 'worker-' + client)
   const browser = main.locator('article[data-client-id="' + client + '"]')
   const [response] = await Promise.all([
     page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/dashboard/browser-lane/read'
@@ -246,6 +249,7 @@ export async function checkRoutes({ page, choose, size, directory, capture, erro
     } finally {
       finish()
     }
+    if (result.failedReads.length) errors.push(size + ' ' + id + ': ' + result.failedReads.join(', '))
     result.alerts = await page.locator('.ap-main [role=alert]:visible').allTextContents()
     console.info(size, id, path, Object.keys(result.themes), { alerts: result.alerts, failedReads: result.failedReads })
   }

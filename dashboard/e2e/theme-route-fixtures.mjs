@@ -1,5 +1,7 @@
 // Read examples for the gallery's route tour. Keep the same Relay envelopes and
 // decoders as each screen's tests. Unrecognised operations stay unserved.
+import { browserScheduleRack } from '../fixtures/browser-schedules/requests.ts'
+import { laneAddonsRelayData } from '../src/test-support/lane-addons-graphql.ts'
 import { gqlCandleLedgerReady } from '../src/test-support/candle-graphql.ts'
 import { gqlDashboardGateData } from '../src/test-support/gate-graphql.ts'
 import { logsReadData } from '../src/test-support/logs-read-graphql.ts'
@@ -24,12 +26,27 @@ const documentRow = {
   body: { _blob: { sha256: 'a'.repeat(64), bytes: Buffer.byteLength(page) } },
 }
 
+// The schedule demo includes undeclared workers. Give the route tour a
+// saved installation for each one, including the second one it opens.
+function installations() {
+  const rack = browserScheduleRack()
+  const declarations = rack.instances.map(instance => ({
+    ...rack.configuration.declarations[0],
+    id: instance.instance_id, instance_id: instance.instance_id, run_id: instance.run_id,
+    source_path: 'preview/' + instance.instance_id + '.toml',
+    application: { kind: 'applied', instance_id: instance.instance_id },
+    package: instance.package, binding: instance.binding, visibility: instance.visibility,
+  }))
+  return { ...rack, configuration: { ...rack.configuration, declarations } }
+}
+
 export function routeQuery(request) {
   if (!request) return null
   const { op, vars } = request
   const iso = new Date().toISOString()
   const data = fields => Response.json({ data: fields })
   switch (op) {
+    case 'LaneAddonsRelayQuery': return Response.json(laneAddonsRelayData(installations()))
     case 'GoalsTabGoalsQuery':
       return data({ goals: { __typename: 'GoalsSnapshot', goals: [] } })
     case 'GoalsTabReadsVerificationRequestsQuery':
@@ -114,6 +131,32 @@ export function routeResponse(url, init, instance) {
     issued_at_ms: now - hourMs, last_used_at_ms: now, expires_at_ms: now + hourMs,
   }
   switch (url.pathname) {
+    case '/api/v1/lane-addons/declaration': {
+      const path = url.searchParams.get('source_path')
+      const row = installations().configuration.declarations.find(d => d.source_path === path)
+      if (!row) return null
+      return Response.json({
+        file_name: row.id + '.toml', source_path: row.source_path, installation_id: row.id,
+        source_text: 'id = "' + row.id + '"\npackage = "browser-ego"\n',
+        source_revision: row.source_revision, desired_revision: row.desired_revision,
+        validation: { valid: true, messages: [] }, enabled: row.enabled,
+        run_id: row.run_id, binding: row.binding, webhook_ports: [],
+      })
+    }
+    case '/api/v1/lane-addons/impact': {
+      const id = url.searchParams.get('installation_id')
+      const row = installations().configuration.declarations.find(d => d.id === id)
+      if (!row) return null
+      return Response.json({
+        installation_id: row.id, source_revision: row.source_revision, desired_revision: row.desired_revision,
+        complete: true, items: row.package.exported_tools.map(name => ({
+          kind: 'tool', effect: 'provided', name, detail: '작업 공간에 열린 탭을 확인합니다.',
+        })),
+      })
+    }
+    case '/api/v1/lane-addons/webhooks': return Response.json({ complete: true, declarations: [] })
+    case '/api/v1/external-activity/latest':
+      return Response.json({ schema: 'masc.external_activity.latest.v1', entries: [], next: null })
     case scheduleFailuresPath:
       return Response.json({ schema: 'masc.dashboard.schedule_failures.v1', status: 'ok', schedule_store_known: true, requests: [] })
     case '/api/v1/auth/sessions':

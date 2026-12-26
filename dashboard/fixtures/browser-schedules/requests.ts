@@ -22,7 +22,7 @@ export function refreshWorkers() {
   workers.forEach((_, index) => observe(index))
 }
 
-function rack(): LaneAddonsPayload {
+export function browserScheduleRack(): LaneAddonsPayload {
   const instances = workers.map((worker, i) => ({ ...worker, observation_seq: observations[i]!.seq }))
   const first = instances[0]!
   return {
@@ -55,7 +55,7 @@ export const previewFetch: typeof fetch = async (input, init) => {
   const query = parseGraphqlRequest(input, init)
   if (query !== null) {
     switch (query.op) {
-      case 'LaneAddonsRelayQuery': return Response.json(laneAddonsRelayData(rack()))
+      case 'LaneAddonsRelayQuery': return Response.json(laneAddonsRelayData(browserScheduleRack()))
       case 'ScheduledAutomationPageQuery': return ledger.page(query.vars)
       case 'ScheduledAutomationDetailQuery': return ledger.detail(query.vars)
       default: return missing()

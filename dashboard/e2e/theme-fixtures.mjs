@@ -101,7 +101,6 @@ function query(url, init) {
     case 'FeedBoardPostsQuery':
     case 'BoardTabPostsQuery':
       return data({ boardPosts: { hasMore: false, filteredOutCount: 0, signalScanTruncated: false, posts: [] } })
-    case 'LaneAddonsRelayQuery':
     case 'ScheduledAutomationPageQuery':
     case 'ScheduledAutomationDetailQuery':
       return previewFetch(url, init)
@@ -197,6 +196,7 @@ export async function themeFixtures() {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   return {
+    missing,
     origin: `http://127.0.0.1:${server.address().port}`,
     close() {
       server.close()

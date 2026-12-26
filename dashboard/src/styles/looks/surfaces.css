@@ -65,6 +65,14 @@
   color: var(--brass-1);
 }
 
+/* A transparent button lets the pattern cross its label. Keep the fill on
+   the control so tinted status buttons still have their own background. */
+:root[data-dashboard-look] .btn-ghost {
+  --button-ghost-bg: var(--bg-2);
+  --button-ghost-bg-hover: var(--bg-3);
+  --button-ghost-bg-pressed: var(--selection-bg);
+}
+
 :root[data-dashboard-look] :is(.dl-heading h2, .ap-workspace-title, .ap-card-title) {
   font-family: var(--look-heading);
 }

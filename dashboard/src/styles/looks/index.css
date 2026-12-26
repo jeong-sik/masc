@@ -7,8 +7,8 @@
 @import './surfaces.css';
 @import './motion.css';
 
-/* Keep the asset URLs out of the Lanes scene chunks. The browser requests an
-   image only when a visible surface uses it, including a sample in the picker. */
+/* The browser requests an image only when a surface uses it, including a
+   sample in the picker. No workspace has to be loaded to show a theme. */
 :root[data-dashboard-look="glass"], [data-theme-option="glass"] {
   --look-panorama: url('./glass/panorama.svg?no-inline');
   --look-vignette: url('./glass/vignette.svg?no-inline');

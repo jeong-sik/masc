@@ -53,7 +53,7 @@
     <rect x="31" y="21" width="116" height="57" rx="10" fill="#261e17" stroke="#aba08c"/>
     <rect x="36" y="26" width="106" height="47" rx="6" fill="url(#lcd)"/>
 
-    <!-- A single Keeper, cut into the amber lattice. -->
+    <!-- A smiling pixel face on the amber display. -->
     <g transform="translate(90 30)" fill="#352412">
       <path d="M-2 0H2V4H4V8H6V12H4V14H2V16H10V12H14V36H-14V12H-10V16H-2V14H-4V12H-6V8H-4V6H-2Z"/>
       <path d="M0 4V8H-2V10H-4V12H4V8H2V4Z" fill="#ff5314"/>

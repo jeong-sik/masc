@@ -284,6 +284,7 @@ async function chooseDirectly(page, engine) {
   await toggle.click()
   await page.getByTestId('lanes-look-quiet').click()
   await page.locator('[data-look="quiet"] .lk-stage .scroll canvas').waitFor()
+  assert.equal(await page.getByTestId('lanes-look-line').count(),0)
   const gallery = page.locator('.lk-looks')
   await gallery.waitFor({state:'hidden'})
   if (engine === 'chromium') await page.screenshot({path:join(out,'direct-quiet.png')})
@@ -754,6 +755,7 @@ async function checkAmbient(page, id, engine) {
   }, id)
   const before = await page.evaluate(() => window.probe.measure())
   const person = before.boxes.find(b => b.thing.kind === 'keeper')
+  const ticks = await page.evaluate(() => window.probe.advanceClock())
   const { x, y, width: w, height: h } = person.box
   await page.evaluate(() => { window.measured = [] })
   await page.mouse.move(x+w/2,y+h/2)
@@ -772,9 +774,10 @@ async function checkAmbient(page, id, engine) {
   } else await page.screenshot({ path: focusPath })
   await page.mouse.click(x+w/2,y+h/2)
   const clicked = await page.evaluate(() => window.probe.measure())
-  const item = { label: id + '-' + engine + '-quiet', focus: after.pointed, initial: person.box, requests: after.requests,
+  const item = { label: id + '-' + engine + '-quiet', focus: after.pointed, initial: person.box, requests: after.requests, ticks,
     opened: clicked.opening, lines: lines.length, overlaps, outside, overflow: after.overflow, moves: clicked.moves }
   record(item)
+  assert.equal(ticks,0)
   assert.ok(lines.length > 0)
   assert.deepEqual(overlaps, [])
   assert.deepEqual(outside, [])

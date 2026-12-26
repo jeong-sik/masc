@@ -30,6 +30,7 @@ const now = Math.floor(Date.now() / 1000)
 const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } })
 const keepers = ['morning-editor', 'valley-editor', 'blue-reader'].map(name => ({
   name, group: transfer && name === 'morning-editor' ? 'press' : null,
+  ...(full ? {keepalive_running: true, paused: name === 'blue-reader'} : {}),
 }))
 const fetchAsset = window.fetch.bind(window)
 window.fetch = async (input, init) => {

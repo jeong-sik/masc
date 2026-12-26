@@ -11,11 +11,12 @@
 - `judge_reads_instructions_and_results` in `[approval]` defaults to off. Enabling it lets judges
   read additional calls and results. The approval judge also gets Keeper and group instructions
   and descriptions of tools with unknown effects. Turning it off restores the original call list
-  and omission count, even for approvals already waiting in the queue.
+  and omission count, even for approvals already waiting in the queue. An approval that waits
+  since before it was turned on holds no results, and the judge is told that they are missing.
 - They go to the provider of the judge's model, which can be another than the Keeper's. Stored
   secrets, texts that look like tokens and values behind the name of a secret (`DB_PASSWORD=x`,
   `password: x`, a field of JSON) are masked. A password in a sentence is not, nor one on another
-  line or in another field than its name.
+  line or in another field than its name, nor one behind a name that the mask does not know.
 - With it on, the model that decides on an approval reads the `instructions` in the Keeper's
   `keepers/<name>.toml` and those of its group. Without them it leaves a radio host's own programme,
   or a reply that the Keeper is told to write, to a person. The text is read when the model is

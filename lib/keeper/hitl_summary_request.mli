@@ -30,15 +30,16 @@ val instructions_told : Yojson.Safe.t -> Yojson.Safe.t option
 val request_context_told : Yojson.Safe.t -> Yojson.Safe.t option
 (** The turn shown to the judge, after selecting and redacting its evidence. *)
 
-val results_told : Yojson.Safe.t -> bool
-(** Whether the projected turn includes a result from a finished call. *)
+val results_told : reads_results:bool -> Yojson.Safe.t -> bool
+(** Whether a judge of the turn, as {!shown_to_judge} projects it, is told where to read what
+    the finished calls gave back: the judge may read it and each listed call holds it. *)
 
 val capture_context_bundle
   :  reads_results:bool
   -> entry:Keeper_approval_queue_rules_types.pending_approval
   -> Yojson.Safe.t * bool
-(** The masked bundle and whether its projection includes returned text or a
-    tool description. Compute the flag before masking can change the shape.
+(** The masked bundle and what {!results_told} says of its turn. Compute the flag
+    before masking can change the shape.
 
     Acquire the host-observed task/repository/execution facts and the Keeper's
     instructions, then the configured thinking retention when request context is

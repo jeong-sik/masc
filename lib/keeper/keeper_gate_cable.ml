@@ -140,7 +140,7 @@ let evidence ~reads_results ~destination (request : Keeper_gate_types.request) =
          @ Option.to_list
              (Option.map (fun place -> Keeper_gate_types.destination_key, place) destination))
     in
-    masked turn, masked call, Hitl_summary_request.results_told turn)
+    masked turn, masked call, Hitl_summary_request.results_told ~reads_results turn)
 ;;
 
 let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch_id ~judge =

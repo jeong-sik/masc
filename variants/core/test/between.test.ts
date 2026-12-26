@@ -37,7 +37,7 @@ test('a page that breaks only where nobody looked is told so', { ...drawing, tim
   await hello()
   const page = '<style>@media (min-width:900px){.row{display:flex} .row p{flex:none;width:400px}}</style><div class="row"><p>하나</p><p>둘</p><p>셋째 줄에는 긴 말이 들어 있습니다</p></div>'
   const { bounds, frames, notes } = await told({ ask: 'draw', draft: await draft(page), frames: ['390', '1440'], brief: '' })
-  assert.deepEqual(frames.map(f => f.name), ['390', '1440'])
+  assert.deepEqual(frames.map(f => f.frame), ['390', '1440'])
   assert.ok(notes.some(n => /measured without a picture too: 899, 900/.test(n)), notes.join('\n'))
   assert.ok(bounds.some(b => b.readings.some(r => r.say?.startsWith('900: '))), JSON.stringify(bounds.map(b => b.readings.map(r => r.say))))
 })

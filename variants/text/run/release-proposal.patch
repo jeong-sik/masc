@@ -1,0 +1,91 @@
+diff -ru tip/tools/design/src/carry/carry.ts rel/tools/design/src/carry/carry.ts
+--- tip/tools/design/src/carry/carry.ts	2026-12-26 17:48:44
++++ rel/tools/design/src/carry/carry.ts	2026-12-26 18:38:13
+@@ -80,7 +80,7 @@
+     files.set('fonts.css', `${worn.rules.join('\n')}\n`)
+   }
+ 
+-  const { components, lost: left } = componentsOf(parts), react = reactFiles(components, design, pictures, sheet)
++  const { components, lost: left } = componentsOf(parts), react = reactFiles(components, design, pictures, [sheet, ...[...components.values()].map(c => c.css)].join('\n'))
+   for (const part of parts) files.set(`parts/${part.name}.html`, part.html)
+   for (const component of components.values()) {
+     if (component.element) files.set(`components/${component.name}.js`, elementFile(component, components, design, pictures))
+diff -ru tip/tools/design/src/carry/components/part.ts rel/tools/design/src/carry/components/part.ts
+--- tip/tools/design/src/carry/components/part.ts	2026-12-26 17:48:44
++++ rel/tools/design/src/carry/components/part.ts	2026-12-26 18:38:45
+@@ -93,6 +93,11 @@
+     const [endless] = taken(tree, e => isPart(e) && (e.tagName === name || holds(e.tagName, name)))
+     if (endless) lost.push({ in: `components/${name}`, what: endless.tagName, outcome: 'dropped', say: 'It is built from this part itself and would never end, so it is left out there.' })
+     // Which attributes a part asks for is known when nothing is left in it that runs.
++    for (const node of nodesOf(tree)) if (isElement(node)) node.attrs = node.attrs.filter(a => {
++      const filled = a.name === 'srcdoc' && !isPart(node) && hasHole(a.value)
++      if (filled) lost.push({ in: `components/${name}`, what: 'srcdoc', outcome: 'dropped', say: 'Words that fill a frame are read as markup there, and could run in the site. A drawing takes out what runs, and a component cannot.' })
++      return !filled
++    })
+     const stilled = still(tree, isPart), css = taken(tree, e => isPlain(e) && e.tagName === 'style').map(stylesOf).join('\n')
+     return [name, { name, tree, css, stilled, holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])), needs: partsIn(tree) }]
+   }))
+diff -ru tip/tools/design/src/carry/components/react.ts rel/tools/design/src/carry/components/react.ts
+--- tip/tools/design/src/carry/components/react.ts	2026-12-26 17:48:44
++++ rel/tools/design/src/carry/components/react.ts	2026-12-26 18:38:13
+@@ -14,7 +14,7 @@
+ 
+ const WIDTH = 120
+ // White space beside a block and at the ends of what it holds is never drawn, as long as no style puts the block in a line.
+-const BLOCKS = new Set(('address article aside blockquote br caption center dd details dialog div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li main menu ' +
++const BLOCKS = new Set(('address article aside blockquote caption center dd details dialog div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li main menu ' +
+   'nav ol option p pre search section summary table tbody td tfoot th thead tr ul').split(' '))
+ // These hold no words of their own, so white space inside them is never drawn at all.
+ const WORDLESS = new Set('colgroup clipPath datalist defs filter g linearGradient marker mask optgroup pattern picture radialGradient select svg symbol table tbody tfoot thead tr video audio'.split(' '))
+@@ -31,13 +31,13 @@
+ const isLiteral = (text: string) => !/[{}<>&\\"]/.test(text) && escaped(text) === text
+ const indented = (text: string, by: string) => by + text.replaceAll('\n', `\n${by}`)
+ 
+-/** `around` is the sheet, whose styles can say that every space counts. */
++/** `around` is the sheet and the styles of every part, which can say that white space beside a block is drawn, or that every space counts. */
+ export function reactFiles(components: Components, design: string, pictures: ReadonlyMap<string, string>, around: string): { readonly files: readonly Written[]; /** What each part is called there. */ readonly called: ReadonlyMap<string, string>; readonly lost: readonly Loss[] } {
+   const propsOf = openProps(components), lost: Loss[] = [], taken = new Set<string>(), called = new Map([...components.keys()].map(name => [name, nameIn(taken, name, 'capital')]))
+   const files = [...components.values()].map((component): Written => {
+     const { name, css, needs, tree } = component, { given, slots } = propsOf(name), inReact = called.get(name)!, file = `${inReact}.tsx`, types = new Set<string>(), others = new Map<string, string>(), names = new Set(taken)
+     const lose = (what: string, outcome: Loss['outcome'], say: string) => { lost.push({ in: `components/${file}`, what: `${name}: ${what}`, outcome, say }) }
+-    const styles = [css, ...[...nodesOf(tree)].flatMap(n => (isElement(n) ? [attributeOf(n, 'style') ?? '', n.tagName === 'style' ? textIn(n) : ''] : []))].join('\n'), inLine = IN_LINE.test(styles), keeps = KEEPS_SPACE.test(styles + around)
++    const styles = [css, ...[...nodesOf(tree)].flatMap(n => (isElement(n) ? [attributeOf(n, 'style') ?? '', n.tagName === 'style' ? textIn(n) : ''] : []))].join('\n'), inLine = IN_LINE.test(styles + around), keeps = KEEPS_SPACE.test(styles + around)
+     let Pictures: string | undefined
+ 
+     // -- Values. --
+@@ -81,7 +81,10 @@
+         const [, property, value] = /^\s*(--[^\s:{]+|-?[a-z][a-z-]*)\s*:\s*([^]+?)\s*$/i.exec(declaration) ?? [], light = value?.replace(/\s*!\s*important$/i, '')
+         if (property && light) {
+           if (light !== value) lose(property, 'approximated', 'React has no !important in a style, so the value stands there without it.')
+-          said.set(property.startsWith('--') ? quoted(property) : property.toLowerCase().replace(/^-ms-/, 'ms-').replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()), words(light))
++          const key = property.startsWith('--') ? quoted(property) : property.toLowerCase().replace(/^-ms-/, 'ms-').replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
++          // Of two that say the same the last one counts, and what stands between them comes before it.
++          said.delete(key)
++          said.set(key, words(light))
+         } else if (declaration.trim()) lose('style', 'dropped', `React takes a style as names with values, and this is none: ${onOneLine(declaration.trim())}`)
+       }
+       return `{ ${[...said].map(([property, value]) => `${property}: ${value}`).join(', ')} } as CSSProperties`
+diff -ru tip/tools/design/src/carry/styles.ts rel/tools/design/src/carry/styles.ts
+--- tip/tools/design/src/carry/styles.ts	2026-12-26 17:48:44
++++ rel/tools/design/src/carry/styles.ts	2026-12-26 18:38:13
+@@ -48,7 +48,7 @@
+   const grows = `${light}${night}`.includes(ALONG)
+   const helpers = grows ? `  ${comment(`How far this screen is on the way from ${screen.narrow}px to ${screen.wide}px, from 0 to 1. What is multiplied by a size that grows itself goes the way that is weighed by that size, and so grows in a straight line, as it was drawn.`)}
+ ${lines([{ name: SCREEN_WIDTH, value: '100vw', note: '' }, { name: ALONG, value: along(screen), note: '' }, ...ways(false)], '  ')}\n` : ''
+-  const dark = [lines(ways(true), '    '), night].filter(Boolean).join('\n'), worn = `:root, [data-wear="${read.name}"]`
++  const dark = [lines(ways(true), '    '), night].filter(Boolean).join('\n'), corner = `[data-wear="${read.name}"]`, worn = `:root:where(:not(:has(${corner}))), ${corner}`
+   const css = [
+     comment(`${read.name}${read.about ? `, "${read.about}"` : ''}. Made from foundation.txt, and says the same. Write var(--name) in your styles, never the number.`),
+     ...faces,
+diff -ru tip/tools/design/src/carry/tailwind.ts rel/tools/design/src/carry/tailwind.ts
+--- tip/tools/design/src/carry/tailwind.ts	2026-12-26 17:48:44
++++ rel/tools/design/src/carry/tailwind.ts	2026-12-26 18:38:13
+@@ -58,7 +58,7 @@
+ 
+      @import "./ground.css";
+      @import "./foundation.css";
+-     @import "tailwindcss";
++     @import "tailwindcss/utilities.css" layer(utilities);
+      @import "./tailwind.css";
+ 
+    What the foundation does not decide has no class, so neither p-4 nor text-sm is there. A width at which the layout changes is written out, as in min-[700px]:flex. */

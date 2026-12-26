@@ -34,6 +34,14 @@ echo "######## as it is"
 both as-it-is
 echo "######## the outline of a part around a part"
 limited 120 node cli.ts draw run/cases/11-a-part-around-a-part/page.html --parts run/cases/11-a-part-around-a-part/parts --frames 390 --out "$out/11" --fonts /tmp/fonts 2>&1 | head -30
+echo "######## a release inside other sites"
+limited 300 node run/release.mjs /tmp/sites 2>&1 | tee "$out/release.txt" | cut -c1-700
+echo "######## the same with the proposal for the release"
+if patch -p3 < run/release-proposal.patch; then
+  node node_modules/typescript/bin/tsc -p . ; echo "types ended with $?"
+  node --test test/carry.test.ts test/components.test.ts test/elements.test.ts test/styles.test.ts test/release.test.ts test/unpacked.test.ts 2>&1 | tail -60 | cut -c1-300
+  limited 300 node run/release.mjs /tmp/sites-proposed 2>&1 | tee "$out/release-proposed.txt" | cut -c1-700
+fi
 echo "######## with the proposal"
 patch -p3 < run/proposal.patch || exit 0
 node node_modules/typescript/bin/tsc -p . ; echo "types ended with $?"

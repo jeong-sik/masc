@@ -10,6 +10,7 @@ let kind_label lang = function
   | Action -> word lang "실행" "Action"
   | Tool -> word lang "도구" "Tool"
   | Screen -> word lang "화면" "View"
+  | Page -> word lang "웹 페이지" "Web page"
   | Endpoint -> word lang "서버 주소" "Endpoint"
   | External -> word lang "외부 주소" "External URL"
   | Patch_in -> word lang "입력 잭" "Input jack"
@@ -110,17 +111,13 @@ let installation_lines ~width (m : Model.t) (d : Wire_lane_addons.addon_declarat
   let header = line ~width ~tone:Line_accent (d.title ^ " · " ^ d.id) in
   let same = Wire_addon_impact.equal_target (Wire_addon_impact.target d) in
   let read = match m.runtime.addon_view, m.runtime.addon_detail with
-    | Logs, Some (Journal (target, logs)) when same target && Rbac.is_allowed m.auth_session Rbac.Admin_only ->
-        observed ~width ~lang (log_lines ~width ~lang) logs
     | Installations, Some (Impact (target, items)) when same target ->
         observed ~width ~lang (impact_lines ~width ~lang) items
-    | (Installations | Logs | History | Browser | Catalog), _ ->
+    | (Installations | Logs _ | History | Browser | Catalog), _ ->
         line ~width (word lang "선택한 설치를 읽는 중" "Reading this installation")
   in
-  if m.runtime.addon_view = Logs then header @ read
-  else
-    let asks = Runtime_addons_store.selected_open_asks m.runtime in
-    header
+  let asks = Runtime_addons_store.selected_open_asks m.runtime in
+  header
     @ (if d.enabled then [] else line ~width ~tone:Line_warn
          (word lang "꺼짐 · 켜면 제공하는 기능입니다" "Disabled · these contributions require activation"))
     @ List.concat_map (line ~width ~tone:Line_error) d.application_messages
@@ -129,6 +126,22 @@ let installation_lines ~width (m : Model.t) (d : Wire_lane_addons.addon_declarat
     @ read
     @ Option.fold ~none:[] ~some:(worker_lines ~width m) instance
     @ line ~width d.source_path
+
+let journal_lines ~width (m : Model.t) =
+  let lang = m.lang in
+  match m.runtime.addon_detail, Runtime_addon_rows.log_target m.runtime with
+  | Some (Journal (target, logs)), Some selected
+    when target = selected && Rbac.is_allowed m.auth_session Rbac.Admin_only ->
+      let scope = match target with
+        | Registered _ -> word lang "설치" "Installation"
+        | Owned _ -> word lang "해당 설치의 모든 실행" "All runs of this installation"
+        | Manual _ -> word lang "수동 실행" "Manual run"
+      in
+      line ~width ~tone:Line_accent (scope ^ " · " ^ Wire_addon_impact.log_id target)
+      @ observed ~width ~lang (log_lines ~width ~lang) logs
+  | (Some (Impact _ | Journal _) | None), Some _ ->
+      line ~width (word lang "로그 읽는 중" "Reading logs")
+  | (Some (Impact _ | Journal _) | None), None -> []
 
 let preview_lines ~width ~lang (p : Wire_lane_addon_packages.addon_package_preview) =
   line ~width ~tone:Line_accent (p.title ^ " · " ^ p.id ^ " @ " ^ p.revision)
@@ -158,7 +171,8 @@ let lines ~width (m : Model.t) =
               | Observed.Failed error -> line ~width ~tone:Line_error error.reason
               | Observed.Unreported | Observed.Absent | Observed.Loading _ | Observed.Value _ ->
                   line ~width (word lang "[Enter] 미리보기" "[Enter] Preview"))
-  | Installations | History | Logs ->
+  | Logs _ -> journal_lines ~width m
+  | Installations | History ->
       match Runtime_addon_rows.selected rt with
       | None -> []
       | Some (Issue issue) ->

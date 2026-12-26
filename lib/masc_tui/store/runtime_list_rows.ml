@@ -41,7 +41,7 @@ let addons_browser ~pane (rt : Runtime_state.t) (m : Model.t) =
       (match rt.browser_right_focus with
        | `Clients -> rows inside.clients Runtime_table_columns.browser_clients
        | `Tabs -> rows inside.tabs Runtime_table_columns.browser_tabs)
-  | Installations | Logs | History | Browser ->
+  | Installations | Logs _ | History | Browser ->
       if pane = 0 then rows (Surface_frame.ui_card_inner panes.list) Runtime_table_columns.addon_instances
       else (card_content ~bp ~pane panes).h
 

@@ -455,7 +455,7 @@ let active_view_ssot_mode m =
                      | History -> observed_at_opt m.runtime.addon_history
                      | Catalog -> observed_at_opt m.runtime.addon_package_catalog
                      | Browser -> observed_at_opt m.runtime.browser_lane
-                     | Logs ->
+                     | Logs _ ->
                          match m.runtime.addon_detail with
                          | Some (Journal (_, slot)) -> observed_at_opt slot
                          | Some (Impact _) | None -> None);

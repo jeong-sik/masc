@@ -462,9 +462,10 @@ let active_focus_label m =
                     | History, true -> pane_prefix ~ko:"실행 기록" ~en:"Run"
                     | History, false -> pane_prefix ~ko:"지난 실행" ~en:"History"
                     | Browser, true -> pane_prefix ~ko:"브라우저" ~en:"Browser"
-                    | Logs, true -> pane_prefix ~ko:"설치별 로그" ~en:"Logs"
+                    | Logs _, true -> pane_prefix ~ko:"로그" ~en:"Logs"
                     | Installations, true -> pane_prefix ~ko:"등록과 해제" ~en:"Impact"
-                    | (Installations | Browser | Logs), false ->
+                    | Logs `History, false -> pane_prefix ~ko:"지난 실행" ~en:"History"
+                    | (Installations | Browser | Logs `Current), false ->
                         pane_prefix ~ko:"Add-on" ~en:"Add-ons")
             | Nav.Infra -> (
                 let zoomed = Model.is_zoomed_active m in

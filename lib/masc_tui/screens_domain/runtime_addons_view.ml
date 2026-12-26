@@ -60,7 +60,7 @@ let list_keys (model : Model.t) =
   let rt = model.runtime and lang = model.lang in
   match rt.addon_view with
   | History -> say lang "[D] 관측 기록" "[D] Observations"
-  | Browser | Logs -> say lang "[Esc] 설치 목록" "[Esc] Installations"
+  | Browser | Logs _ -> say lang "[Esc] 돌아가기" "[Esc] Back"
   | Catalog -> say lang "[n] 수동 연결 · [e] 등록" "[n] Attach · [e] Register"
   | Installations when Runtime_addons_store.selected_open_asks rt <> [] ->
       say lang "[c] 질문에 답하기" "[c] Answer"
@@ -79,7 +79,7 @@ let draw_inventory ~(model : Model.t) ~cache ~rect ~theme ~bp grid =
   let rt = model.runtime and lang = model.lang in
   let rows = Runtime_addon_rows.rows rt in
   let title =
-    if rt.addon_view = History then say lang "지난 실행" "Past runs"
+    if Runtime_state.without_logs rt.addon_view = History then say lang "지난 실행" "Past runs"
     else say lang "설치와 수동 실행" "Installations and manual runs"
   in
   let focused = Pane_focus.pane_focused model 0 in
@@ -99,7 +99,7 @@ let draw_inventory ~(model : Model.t) ~cache ~rect ~theme ~bp grid =
           H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp content) ~theme ~lang
             ~empty_msg ~filter_query:rt.filter_query observation
     in
-    if rt.addon_view = History then
+    if Runtime_state.without_logs rt.addon_view = History then
       render ~empty_msg:(Say.make ~ko:"지난 실행이 없습니다" ~en:"No past runs") rt.addon_history
     else
       render ~empty_msg:(Say.make ~ko:"[p]에서 패키지를 고르세요" ~en:"Choose a package with [p]") rt.lane_addons
@@ -140,12 +140,12 @@ let draw_detail ~(model : Model.t) ~cache ~rect ~theme ~bp grid =
   let rt = model.runtime and lang = model.lang in
   let title = match rt.addon_view with
     | History -> say lang "실행 기록" "Run details"
-    | Logs -> say lang "설치별 로그" "Installation logs"
+    | Logs _ -> say lang "Add-on 로그" "Add-on logs"
     | Catalog -> say lang "설치 전 미리보기" "Installation preview"
     | Installations | Browser -> say lang "등록과 해제" "Install and remove"
   in
   let hotkey = match rt.addon_view with
-    | Logs -> say lang "[r] 다시 읽기 · [Esc] 돌아가기" "[r] Refresh · [Esc] Back"
+    | Logs _ -> say lang "[r] 다시 읽기 · [Esc] 돌아가기" "[r] Refresh · [Esc] Back"
     | Installations | Catalog | History | Browser -> say lang "[Tab] 이동 · [↑↓] 스크롤" "[Tab] Focus · [↑↓] Scroll"
   in
   let content = Card.draw ~cache grid ~rect ~theme
@@ -185,7 +185,10 @@ let draw_bar ~(model : Model.t) ~rect ~theme grid =
       tab Catalog (say lang "[p] 패키지" "[p] Packages");
       tab History (say lang "[H] 지난 실행" "[H] History") ]
     @ (if Rbac.is_allowed model.auth_session Rbac.Admin_only then
-         [ tab Logs (say lang "[L] 로그" "[L] Logs") ] else [])
+         let active = match rt.addon_view with
+           | Logs _ -> true | Installations | Catalog | History | Browser -> false in
+         [ { H.label = say lang "[L] 로그" "[L] Logs"; active; tone = None; glyph = None } ]
+       else [])
     @ [ tab Browser (say lang "[t] 브라우저" "[t] Browser") ]
   in
   ignore (H.draw_pills ~grid ~rect ~theme tabs)

@@ -19,6 +19,9 @@ const JOINED: Readonly<Record<string, string>> = { economy_connectors: 'sandbox_
 /** The card between the model order and the schedules, which stand on the same screen. */
 export const SETTINGS_CARD_TITLE = { ko: '지시문 · 동작', en: 'Instructions & Behavior' }
 export const INSTRUCTIONS_FIELD = 'keeper.instructions'
+/** The tools a client such as Claude Code comes with, and the choice that lets it run commands and change files. */
+export const NATIVE_TOOLS_FIELD = 'keeper.tools.native'
+export const NATIVE_WITHOUT_LIMITS = 'full'
 
 const placeOf = (category: ConfigCategorySpec): number => {
   const place = CATEGORY_ORDER.indexOf(category.id)

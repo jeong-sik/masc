@@ -1,6 +1,6 @@
 ### Added
 
-- Keeper settings: whether a Keeper asks in its chat before it uses a tool is chosen under Approval in the chat (대화 중 승인). The dashboard only showed the choice, and the terminal was the one place to change it.
+- Keeper settings: whether a Keeper asks in its chat before it uses a tool is chosen under Approval in the chat (대화 중 승인). The dashboard only showed the choice, and the terminal was the one place to change it. A Keeper whose client may use its own tools without limits is told before the choice that not asking also lets those tools run commands and change files unasked.
 
 ### Fixed
 

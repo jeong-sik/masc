@@ -14,14 +14,12 @@ import { html } from '../../lib/html'
 import { openScreenLabel } from '../../routes/screen-name'
 import { SettingsLink } from '../settings/settings-link'
 import { reloadScopeNotice } from '../settings/types'
-import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy, SCREEN_FOR_ALL, SETTING_FOR_ALL } from './keeper-config-copy'
+import { INSTRUCTIONS_FIELD, keeperCategoryTitle, keeperFieldCopy, NATIVE_TOOLS_FIELD, NATIVE_WITHOUT_LIMITS, SCREEN_FOR_ALL, SETTING_FOR_ALL } from './keeper-config-copy'
 import { changedKeeperField, choiceFits, keeperValue, optionalKeeperScalar, usesAllowList, type KeeperFieldDraft, type KeeperFieldProblem } from './keeper-config-value'
 import { APPROVAL_WORDS } from './keeper-tool-approval-modes'
 import './keeper-config-sections.css'
 
 const TEXT_FIELD_ROWS = 8
-
-const NATIVE_TOOLS_FIELD = 'keeper.tools.native'
 
 /** What a person opens this page for, above the fold also while it is as it came. */
 const ALWAYS_SHOWN: ReadonlySet<string> = new Set([INSTRUCTIONS_FIELD, 'keeper.activation_mode'])
@@ -267,8 +265,8 @@ export function KeeperConfigSections({ categories, askedFor, broughtTo, drafts, 
           `}
           ${forAll && html`<${SettingsLink} page=${forAll.page} section=${forAll.section} newTab />`}
           ${screenForAll && html`<a href=${`#${screenForAll}`} target="_blank" rel="noopener">${openScreenLabel(screenForAll)} ↗</a>`}
-          ${key === NATIVE_TOOLS_FIELD && asksInChat && keeperValue(field, draft) === 'full' && html`
-            <div className="ap-error sev-warn" role="status" data-testid="keeper-native-held-back">지금은 「${configChoiceWord(key, 'read')}」으로 씁니다. 아래 「대화 중 승인」을 「${APPROVAL_WORDS.yolo}」으로 바꿔야 「${configChoiceWord(key, 'full')}」 씁니다.</div>
+          ${key === NATIVE_TOOLS_FIELD && asksInChat && keeperValue(field, draft) === NATIVE_WITHOUT_LIMITS && html`
+            <div className="ap-error sev-warn" role="status" data-testid="keeper-native-held-back">지금은 「${configChoiceWord(key, 'read')}」으로 씁니다. 아래 「대화 중 승인」을 「${APPROVAL_WORDS.yolo}」으로 바꿔야 「${configChoiceWord(key, NATIVE_WITHOUT_LIMITS)}」 쓰고, 그때는 승인 없이 명령을 실행하고 파일을 고칩니다.</div>
           `}
           ${sourceNote && html`<div className="kp-config-source">${sourceNote}</div>`}
           ${reloadNotice && html`

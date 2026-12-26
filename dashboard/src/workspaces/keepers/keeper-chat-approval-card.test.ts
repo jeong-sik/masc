@@ -5,7 +5,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
-import { ok } from '../../lib/result'
+import { err, ok } from '../../lib/result'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperChatApprovalCard } from './keeper-chat-approval-card'
 import { KeeperConfigSections } from './keeper-config-sections'
@@ -53,7 +53,7 @@ describe('whether a Keeper asks in its chat', () => {
       overrides = [{ keeper: 'alpha', mode: 'YOLO' }]
       return json({ keeper: 'alpha', mode: 'yolo' })
     }
-    const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" />`)
+    const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" clientToolsUnlimited=${false} />`)
     expect(select(view).value).toBe('auto')
     fireEvent.change(select(view), { target: { value: 'yolo' } })
     await waitFor(() => expect(select(view).value).toBe('yolo'))
@@ -63,11 +63,30 @@ describe('whether a Keeper asks in its chat', () => {
 
   it('keeps the choice in force and says why when the server refuses', async () => {
     answer = () => json({ error: { code: 'not_found', message: 'keeper not registered' } }, 404)
-    const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" />`)
+    const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" clientToolsUnlimited=${false} />`)
     fireEvent.change(select(view), { target: { value: 'yolo' } })
     await waitFor(() => expect(view.getByRole('alert')).toBeTruthy())
     expect(select(view).value).toBe('auto')
     expect(select(view).disabled).toBe(false)
+  })
+
+  it('says before the choice is made that it also frees the tools of the client', () => {
+    const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" clientToolsUnlimited=${false} />`)
+    expect(view.queryByTestId('keeper-chat-approval-frees-client-tools')).toBeNull()
+    view.rerender(html`<${KeeperChatApprovalCard} keeperName="alpha" clientToolsUnlimited=${true} />`)
+    expect(select(view).value).toBe('auto')
+    expect(view.getByTestId('keeper-chat-approval-frees-client-tools')).toBeTruthy()
+  })
+
+  it('says that the value on screen is an earlier one when it could not be read back', async () => {
+    answer = () => {
+      vi.mocked(fetchRelayQuery).mockResolvedValue(err({ kind: 'network', status: null, code: null, message: 'offline', retryable: true }) as never)
+      return json({ keeper: 'alpha', mode: 'yolo' })
+    }
+    const view = render(html`<${KeeperChatApprovalCard} keeperName="alpha" clientToolsUnlimited=${false} />`)
+    fireEvent.change(select(view), { target: { value: 'yolo' } })
+    await waitFor(() => expect(view.getByRole('alert')).toBeTruthy())
+    expect(view.getByTestId('read-again')).toBeTruthy()
   })
 
   it.each([

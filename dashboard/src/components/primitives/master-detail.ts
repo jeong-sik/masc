@@ -7,8 +7,8 @@
  *
  * Which pane a narrow container shows is the reader's call, with three things
  * decided for them when the screen says what is selected (`selectionKey`):
- * - a click on a row of the list, or on a control marked `data-opens-detail`,
- *   shows the detail, and a click on a control of the detail marked
+ * - a click on a control marked `data-opens-detail` shows the detail,
+ *   and a click on a control of the detail marked
  *   `data-opens-master` shows the list;
  * - with nothing selected the list is shown;
  * - a link to one item (`linkedKey`) shows the detail of that item once there
@@ -86,8 +86,9 @@ export interface MasterDetailProps {
 type Pane = 'master' | 'detail'
 type Key = string | number
 
-/** In the master pane: a row of its list, or a control that says it opens the detail. */
-const OPENER_SELECTOR = '[role="listitem"], [data-opens-detail]'
+/** Only the control that picks an item opens it. Other lists in the pane
+ * (such as attachments in a draft) have their own actions. */
+const OPENER_SELECTOR = '[data-opens-detail]'
 
 /** In the detail pane: a control that says it goes back to the list. */
 const CLOSER_SELECTOR = '[data-opens-master]'

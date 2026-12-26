@@ -66,7 +66,8 @@ function Screen(props: ScreenProps) {
     <div role="list">
       ${['a', 'b'].map((id) => html`
         <div key=${id} role="listitem">
-          <button type="button" data-test=${`row-${id}`} onClick=${() => setSelected(id)}>Row ${id}</button>
+          <button type="button" data-test=${`row-${id}`} data-opens-detail onClick=${() => setSelected(id)}>Row ${id}</button>
+          <button type="button" data-test=${`retry-${id}`}>Retry</button>
         </div>
       `)}
     </div>
@@ -547,8 +548,25 @@ describe('MasterDetail pane switch', () => {
     expect(switchButton('Row').disabled).toBe(false)
   })
 
-  it('does not take a row around the screen for a row of its list', async () => {
-    await act(() => { render(html`<div role="listitem"><${Screen} initial="a" /></div>`, { container }) })
+  it('opens only from the control that picks the item, even when it is already selected', async () => {
+    await mount({ initial: 'a' })
+    await click('retry-a')
+    expect(shownPane()).toBe('master')
+    await click('row-a')
+    expect(shownPane()).toBe('detail')
+  })
+
+  it('keeps the list when a link finishes loading while Space is held on a secondary action', async () => {
+    const handle: ScreenProps['handle'] = { current: null }
+    await mount({ loads: true, linked: 'b', handle })
+    await act(() => { button('retry-a').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })) })
+    await act(() => { handle.current!.load() })
+    expect(shownPane()).toBe('master')
+    expect(switchButton('Row').disabled).toBe(false)
+  })
+
+  it('ignores an opener outside the master pane', async () => {
+    await act(() => { render(html`<div data-opens-detail><${Screen} initial="a" /></div>`, { container }) })
     await click('filter')
 
     expect(shownPane()).toBe('master')

@@ -1057,6 +1057,7 @@ export function TasksTab(props: TasksTabProps) {
               type="button"
               className="wk-row-btn"
               title=${t.id}
+              data-opens-detail
               data-selected=${selectedTask?.id === t.id ? 'true' : 'false'}
               onClick=${() => setSelectedTaskId(t.id)}
             >

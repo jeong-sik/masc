@@ -468,6 +468,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
                         <button
                           type="button"
                           className="pr-row"
+                          data-opens-detail
                           data-prompt-key=${p.key}
                           aria-current=${p.key === selectedKey ? 'true' : undefined}
                           data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}

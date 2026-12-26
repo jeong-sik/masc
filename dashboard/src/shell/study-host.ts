@@ -1,0 +1,56 @@
+import { Suspense, useEffect } from 'react'
+import { addonAsks, addonAskKey, loadAddonAsks, watchAddonAsks } from '../api/addon-asks'
+import { authSession, canManageWorkspaceContent, sessionEpoch } from '../core/auth'
+import { html, lazy } from '../lib/html'
+import { inboxItemPath, ROUTE } from '../routes/paths'
+import { deferQuestion, deferredAsks, lastStudy, openFeedback, openQuestion, progressOf, studyWindow } from '../workspaces/runtime/study-session'
+import '../workspaces/runtime/study.css'
+
+const Dialog = lazy(async () => ({
+  default: (await import('../workspaces/runtime/study-dialog')).StudyDialog,
+}))
+
+/** A notice never takes focus or switches the active workspace. Opening
+ *  the dialog is a separate, deliberate click, even on a small screen. */
+export function StudyHost() {
+  const epoch = sessionEpoch.value
+  const operator = canManageWorkspaceContent(authSession.value)
+  useEffect(() => {
+    if (!operator) return
+    const stop = watchAddonAsks()
+    void loadAddonAsks('mount')
+    return stop
+  }, [epoch, operator])
+  if (!operator) return null
+  const read = addonAsks.value
+  const open = read.kind === 'value' ? read.data.asks : []
+  const waiting = open.filter((row) => !deferredAsks.value.has(addonAskKey(row)))
+  const ask = waiting.find((row) => row.study) ?? waiting[0]
+  const last = lastStudy.value
+  const fresh = read.kind === 'value' && !read.stale
+  return html`
+    ${ask ? html`
+      <div className="study-bar">
+        <span className="study-intro" role="status">
+          <b>${ask.title}</b> <span>${ask.questions.length}${ask.study ? '문제' : '개 질문'} · ${ask.questions[0]?.header}</span>
+        </span>
+        ${open.length > 1 && html`<a href=${`#${inboxItemPath('addon_ask', addonAskKey(ask))}`}>전체 ${open.length}</a>`}
+        <button type="button" className="btn-ghost" onClick=${() => deferQuestion(ask)}>나중에</button>
+        <button type="button" className="btn-primary" disabled=${!fresh} onClick=${() => openQuestion(ask)}>
+          ${progressOf(ask).draft.size > 0 ? '이어 풀기' : ask.study ? '바로 풀기' : '답하기'}
+        </button>
+      </div>
+    ` : last && html`
+      <div className="study-bar">
+        <span className="study-intro">${last.title} · 답을 기록했습니다</span>
+        <button type="button" className="btn-ghost" onClick=${() => { lastStudy.value = null }}>닫기</button>
+        <button type="button" className="btn-primary" onClick=${() => openFeedback(last)}>풀이와 점수</button>
+      </div>
+    `}
+    ${studyWindow.value && html`
+      <${Suspense} fallback=${html`<a className="study-bar" href=${`#${ROUTE.workInbox}`}>질문 읽는 중… 질문 목록 열기</a>`}>
+        <${Dialog} />
+      <//>
+    `}
+  `
+}

@@ -193,7 +193,10 @@ let list
     | Ok (Some { Record.leftovers; _ } as record) ->
       List.filter_map
         (fun { Record.left_volume = volume; kind; origin_gone } ->
-           if String.equal volume older_work_name || not (mem volume listed)
+           (* A copy from a removed Keeper's files names the source as both
+              retained and in use until the checked copy takes its place. *)
+           if String.equal volume older_work_name || used_here record ~volume
+              || not (mem volume listed)
            then None
            else (
              let kind =

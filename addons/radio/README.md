@@ -1376,13 +1376,17 @@ everything up again.
 
 `radio_song_notes` shows a Keeper who wrote, played and produced a song, the
 sections of the song's own Wikipedia article, and the performer's albums and
-article. A reviewer finds the same notes in `radio_scripts` beside the script,
+article. Every part names the page it came from. A reviewer finds the same notes in `radio_scripts` beside the script,
 and a guest finds those of the last two songs in `radio_inbox`.
 
 The station collects the notes for the first three songs of each search and for
 every song in a queue. Station tools answer one at a time, so reading never
 waits: `looking_up` means that more is on its way. MusicBrainz answers about one
-request a second, and a new song takes four or five of them.
+request a second, and a new song takes four or five of them. After
+`not_looked_up` a search starts the work. A search changes nothing after `none`
+(MusicBrainz does not know the recording), `no_number` (the station has no number
+to ask with) or `unreadable` (an answer had a shape the station does not know, or
+`song-notes.sqlite3` is damaged; the log says which).
 
 A song is found by its recording number and never by its title, because many
 songs share one. A recording without a number, a number that MusicBrainz does

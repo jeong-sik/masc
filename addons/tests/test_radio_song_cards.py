@@ -24,6 +24,14 @@ import test_radio_song_notes as notes  # noqa: E402
 LANGUAGES = ("ko", "en")
 
 
+class OddServices(notes.Services):
+    """MusicBrainz credits a performer in a way that the station does not know."""
+
+    def __call__(self, url: str):
+        answer = super().__call__(url)
+        return {"recordings": [{"artist-credit": ["The Jam"]}]} if "/ws/2/isrc/" in url else answer
+
+
 class SongCardTests(ScriptDeskCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -77,9 +85,12 @@ class SongCardTests(ScriptDeskCase):
         await self.looked_up(turns=1)
         card = await self.call("host-a", "radio_song_notes", track_id=self.track["id"])
         self.assertEqual((card["state"], card["artist"], card["title"]), ("ready", "The Jam", "Town Called Malice"))
-        self.assertEqual(card["made_by"], [
-            {"name": "Bruce Foxton", "parts": ["instrument (bass guitar)"]},
-            {"name": "Paul Weller", "parts": ["vocal", "writer"]}])
+        self.assertEqual(card["made_by"], {
+            "people": [{"name": "Bruce Foxton", "parts": ["instrument (bass guitar)"]},
+                       {"name": "Paul Weller", "parts": ["vocal", "writer"]}],
+            "sources": [f"https://musicbrainz.org/isrc/{notes.ISRC}", f"https://musicbrainz.org/work/{notes.WORK}"]})
+        self.assertEqual((len(card["performer"]["albums"]), card["performer"]["source"]),
+                         (2, f"https://musicbrainz.org/artist/{notes.ARTIST}"))
         self.assertEqual([one["text"] for one in card["song_article"]["sections"]],
                          ["A 1982 single.", "Weller wrote it about Woking.", "It opens a film."])
         self.assertEqual(card["performer"]["article"]["sections"][1]["text"], "Weller left in 1982.")
@@ -100,9 +111,19 @@ class SongCardTests(ScriptDeskCase):
         self.assertEqual((rests[0], rests[-2], rests[-1]), (2, 2, 4))
         self.assertEqual(self.cards.card(self.track["id"], self.now)["state"], CardState.LOOKING_UP)
 
+    async def test_an_answer_that_cannot_be_read_is_not_asked_again(self):
+        self.services = OddServices()
+        self.cards.look_for([self.track["id"]])
+        with self.assertLogs("radio.song_cards", "WARNING"):
+            rests = await self.looked_up(turns=song_cards.RETRY_SECONDS // song_cards.LOOK_SECONDS + 2)
+        self.assertEqual((rests[0], rests[-1]), (1, 1))
+        card = await self.call("host-a", "radio_song_notes", track_id=self.track["id"])
+        self.assertEqual(card["state"], CardState.UNREADABLE)
+
     async def test_a_song_without_a_known_number_says_so(self):
         plain = self.store.upsert_track(track_id="abcdefghijk", source=TrackSource.YOUTUBE, artist="A", title="B", seconds=100)
-        self.assertEqual((await self.call("host-a", "radio_song_notes", track_id=plain["id"]))["state"], CardState.NONE)
+        self.assertEqual((await self.call("host-a", "radio_song_notes", track_id=plain["id"]))["state"],
+                         CardState.NO_NUMBER)
         self.services.credits = []
         self.collect()
         self.assertEqual((await self.call("host-a", "radio_song_notes", track_id=self.track["id"]))["state"], CardState.NONE)
@@ -141,7 +162,7 @@ class SongCardTests(ScriptDeskCase):
         self.shelf.path.write_bytes(b"not a database")
         with self.assertLogs("radio.song_cards", "WARNING"):
             page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
-        self.assertEqual(page["song_notes"], {"state": CardState.NOT_LOOKED_UP})
+        self.assertEqual(page["song_notes"], {"state": CardState.UNREADABLE})
         await self.review(EDITOR, decision="approve", feedback="좋아요.", **ref)
 
     async def test_only_the_last_two_songs_of_the_hour_that_were_heard_count(self):

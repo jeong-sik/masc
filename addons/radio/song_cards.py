@@ -17,7 +17,7 @@ import re
 import sqlite3
 
 from song_notes import KEEP_SECONDS, SONG, SONG_TABLES, NotesShelf, Song, look_up
-from song_sources import Fetch, FetchPicture, Unanswered, fetch_json, fetch_picture, paced
+from song_sources import CATALOGUE, Fetch, FetchPicture, Unanswered, fetch_json, fetch_picture, paced
 
 LOG = logging.getLogger("radio.song_cards")
 
@@ -37,8 +37,12 @@ class CardState(StrEnum):
     LOOKING_UP = "looking_up"
     # Nothing outside the station knows this recording's number.
     NONE = "none"
-    # Nobody has searched for the song, or its answers could not be read.
+    # The station knows no recording number for the song, so it cannot ask.
+    NO_NUMBER = "no_number"
+    # Nobody has searched for the song.
     NOT_LOOKED_UP = "not_looked_up"
+    # An answer or the kept notes could not be read. Asking again changes nothing.
+    UNREADABLE = "unreadable"
 
 
 class SongCards:
@@ -90,37 +94,42 @@ class SongCards:
         song = self._songs([track]).get(track)
         if song is None:
             return None
+        if not song.isrc:
+            return {"state": CardState.NO_NUMBER}
         try:
-            made, story, artist, missing = self._kept(song, now)
+            made, story, artist, missing = self._kept(song.isrc, now)
         except (sqlite3.DatabaseError, json.JSONDecodeError) as error:
             # Speaking and reviewing go on without the notes.
             LOG.warning("Cannot read the song notes: %s", error)
-            return {"state": CardState.NOT_LOOKED_UP}
+            return {"state": CardState.UNREADABLE}
         card: dict = {}
-        if made_by := _merged(made["people"], story["people"] if story else []):
-            card["made_by"] = made_by
+        credits = {f"{CATALOGUE}/isrc/{song.isrc}": made["people"]}
+        if story:
+            credits[f"{CATALOGUE}/work/{made['work']}"] = story["people"]
+        if people := _merged(*credits.values()):
+            card["made_by"] = {"people": people, "sources": [page for page, found in credits.items() if found]}
         if story and story["article"]:
             card["song_article"] = story["article"]
         if artist:
-            card["performer"] = {"name": artist["name"], "albums": artist["albums"]}
+            card["performer"] = {"name": artist["name"], "albums": artist["albums"],
+                                 "source": f"{CATALOGUE}/artist/{made['artist']}"}
             if artist["article"] and (whole or "song_article" not in card):
                 card["performer"]["article"] = artist["article"]
-        if missing:
-            waiting = song in self.ahead(now) and self.settled.get(song, 0.0) != float("inf")
-            state = CardState.LOOKING_UP if waiting else CardState.NOT_LOOKED_UP
-        else:
+        if not missing:
             state = CardState.READY if card else CardState.NONE
+        elif song not in self.ahead(now):
+            state = CardState.NOT_LOOKED_UP
+        else:
+            settled = self.settled.get(song) == float("inf")
+            state = CardState.UNREADABLE if settled else CardState.LOOKING_UP
         return {"state": state, **card, "untrusted_content": True} if card else {"state": state}
 
-    def _kept(self, song: Song, now: float) -> tuple[dict, dict | None, dict | None, bool]:
+    def _kept(self, isrc: str, now: float) -> tuple[dict, dict | None, dict | None, bool]:
         """The recording, its song, its performer, and whether an answer is still missing."""
-        nothing = {"artist": None, "work": None, "people": []}
-        if not song.isrc:
-            return nothing, None, None, False
-        since, key = now - KEEP_SECONDS, f"recording:{song.isrc}"
+        since, key = now - KEEP_SECONDS, f"recording:{isrc}"
         made = self.shelf.answers([key], since).get(key)
         if made is None:
-            return nothing, None, None, True
+            return {"artist": None, "work": None, "people": []}, None, None, True
         keys = [f"{kind}:{made[of]}" if made[of] else None for kind, of in (("work", "work"), ("performer", "artist"))]
         kept = self.shelf.answers([one for one in keys if one], since)
         story, artist = (kept.get(one) if one else None for one in keys)

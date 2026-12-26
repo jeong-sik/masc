@@ -691,11 +691,13 @@ let install_from_store ~sw ~operation_runner config =
 (* Why a caller looks the inventory up. [begin_stopping_all] raises the stop
    flag before it asks each owner to stop, and from then on every [Admission]
    lookup fails with [Inventory_stopping]. An installed owner still drains its
-   running child while it stops. Core hands that cancelled child the native
-   call's terminal disposition under cancellation protection, and
-   [Native_call_receipt] lets the child read its native call and record that
-   checkpoint and terminal in the owner it runs under. When the child ends,
-   the owner settles the operation from that receipt. A child whose answer is
+   running child while it stops. A call the stop cuts keeps its journal open
+   and gets no terminal ([Keeper_owner_signals.is_server_stop]). A call that
+   ended just before the stop still has its last checkpoint and terminal to
+   record, and [Native_call_receipt] lets the child read its native call and
+   record both in the owner it runs under. When the child ends, the owner
+   settles the operation from that receipt, or leaves it Running when the call
+   is still open. A child whose answer is
    already delivered reads its own operation the same way, to report how it
    ended ([operation_of_draining_child]). The owner answers these
    commands while it stops and refuses new work on its own. *)

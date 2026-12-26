@@ -1,21 +1,17 @@
 (* A server stop fences the Owner inventory, then stops each Owner, which
-   cancels its running child. Core commits the cancelled native call's terminal
-   disposition under cancellation protection and hands it to the sink that
-   [Keeper_direct_native_continuation.prepare] built. That sink advances the
-   receipt to the call's last checkpoint and then records the terminal, both
-   through the inventory, and [reconcile_after_dispatch] reads the receipt back
-   the same way. This test runs a real Core execution through [prepare], with a
-   provider request that never completes, stops the inventory while that
-   request is open, and checks the receipt the cancelled child read back, what
-   the stopped Owner settled, which new calls it still refuses, and what the
-   next process finds. Assertions are on typed states, never on message
-   text. *)
+   cancels its running child. Core leaves the native call's journal open for
+   that cancellation, so the receipt stays [Active] at the last checkpoint the
+   call saved and the operation stays Running. This test runs a real Core
+   execution through [Keeper_direct_native_continuation.prepare], with a
+   provider request that never completes, stops the inventory while that request
+   is open, and checks the receipt the cancelled child read back, what the
+   stopped Owner left, which new calls it still refuses, and what the next
+   process finds. Assertions are on typed states, never on message text. *)
 open Alcotest
 open Masc
 module Native = Keeper_direct_native_continuation
 module Registry = Keeper_owner_registry
 module Agent = Agent_core.Agent
-module Identity = Keeper_chat_delivery_identity
 
 let keeper_name = "native-stop-receipt"
 let session_id = "native-stop-receipt-session"
@@ -38,18 +34,6 @@ type stop_observation =
   ; owner_bind : (unit, Keeper_owner_error.error) result
   }
 
-(* The recovery decides the settlement. *)
-let recovery_label (disposition : Agent.execution_terminal_disposition) =
-  match disposition.recovery with
-  | Agent.Retire -> "retire"
-  | Agent.Operator_repair_required Agent.Effect_outcome_unknown -> "operator repair"
-
-let outcome_label (disposition : Agent.execution_terminal_disposition) =
-  match disposition.outcome with
-  | Agent.Terminal_succeeded -> "succeeded"
-  | Agent.Terminal_failed -> "failed"
-  | Agent.Terminal_cancelled -> "cancelled"
-
 let late_call (operation : Keeper_chat_operation.t) =
   let seed_checkpoint =
     Keeper_checkpoint_ref.of_persisted
@@ -65,11 +49,13 @@ let late_call (operation : Keeper_chat_operation.t) =
     ~seed_checkpoint ~locator
   |> require "late call"
 
-let failed_kind (operation : Keeper_chat_operation.t) =
+let state_name (operation : Keeper_chat_operation.t) =
   match operation.state with
-  | Keeper_chat_operation.Failed {failure; _} -> Some failure.kind
-  | Keeper_chat_operation.Queued | Keeper_chat_operation.Running _
-  | Keeper_chat_operation.Succeeded _ | Keeper_chat_operation.Cancelled _ -> None
+  | Keeper_chat_operation.Queued -> "queued"
+  | Keeper_chat_operation.Running _ -> "running"
+  | Keeper_chat_operation.Succeeded _ -> "succeeded"
+  | Keeper_chat_operation.Failed _ -> "failed"
+  | Keeper_chat_operation.Cancelled _ -> "cancelled"
 
 let rec mkdir_p path =
   if not (Sys.file_exists path) then (mkdir_p (Filename.dirname path); Unix.mkdir path 0o700)
@@ -93,7 +79,7 @@ let context_for_operation () =
 
 (* Runs the operation through [prepare] until its provider request is open,
    then stops the inventory the way the server shutdown hook does. *)
-let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settled_tools =
+let stop_while_dispatching env ~root ~workspace ~session_dir ~settled_tools =
   Eio.Switch.run @@ fun sw ->
   let tool_calls = Atomic.make 0 in
   let second_request, resolve_second_request = Eio.Promise.create () in
@@ -145,11 +131,11 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
           (Registry.direct_native_call ~base_path:root ~keeper_name ~operation_id);
       if settled_tools then (
         let call = match !child_receipt with
-          | Some (Ok (Keeper_native_call.Terminal_unacknowledged (call, _))) -> call
-          | Some (Ok (No_native_call | Active _)) | Some (Error _) | None ->
+          | Some (Ok (Keeper_native_call.Active call)) -> call
+          | Some (Ok (No_native_call | Terminal_unacknowledged _)) | Some (Error _) | None ->
             fail "cancelled child lost its original native receipt" in
         let checkpoint = Keeper_checkpoint_store.load_retained_exact_snapshot
-            ~session_dir ~reference:call.checkpoint |> require "retained terminal checkpoint"
+            ~session_dir ~reference:call.checkpoint |> require "retained checkpoint"
           |> Keeper_checkpoint_store.exact_snapshot_checkpoint in
         let results = checkpoint.messages
           |> List.concat_map (fun (message : Agent_core.Types.message) -> message.content)
@@ -157,7 +143,7 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
             | Agent_core.Types.ToolResult {tool_use_id; content; _} -> Some (tool_use_id, content)
             | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolReference _
             | Image _ | Document _ | Audio _ -> None) in
-        check (list (pair string string)) "Owner's final checkpoint preserves both original results"
+        check (list (pair string string)) "the saved checkpoint holds both settled results"
           ["stop-effect-1", "original effect 1"; "stop-effect-2", "original effect 2"] results)) in
     match
       Native.reconcile_after_dispatch binding (fun () ->
@@ -200,74 +186,12 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
   Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
     (fun () -> Eio.Promise.await
       (if settled_tools then second_request else server.first_request_arrived));
-  let stop () =
-    match Registry.begin_stopping_all ~base_path:root with
-    | Ok results -> List.iter (require "Owner stop") results
-    | Error _ -> fail "the inventory did not stop" in
-  if not cancel_hook then
-    Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds stop
-  else (
-    let call = match Keeper_owner.direct_native_call owner ~operation_id
-        |> require "read original native call" with
-      | Keeper_native_call.Active call -> call
-      | No_native_call | Terminal_unacknowledged _ -> fail "original call is not active" in
-    let runtime = Runtime_agent_execution_runtime.get () |> Option.get in
-    let dir = Eio.Path.(env#fs / session_dir / "native-executions" / call.call_id) in
-    let hook_context, resolve_hook_context = Eio.Promise.create () in
-    let hook_done, resolve_hook_done = Eio.Promise.create () in
-    let hook_returned = ref false in
-    let owner_stop_completed = ref false in
-    (* Core can publish its terminal while its final checkpoint waits on this
-       real store lock. Cancel only the shutdown hook at that boundary; the
-       Owner itself is still alive. *)
-    Keeper_checkpoint_store.with_session_lock ~session_dir (fun _ ->
-      Shutdown_hooks.register_keeper_shutdown (fun () ->
-        stop ();
-        owner_stop_completed := true);
-      Eio.Fiber.fork ~sw (fun () ->
-        Fun.protect ~finally:(fun () ->
-          Shutdown_hooks.register_keeper_shutdown (fun () -> ())) (fun () ->
-          Masc_test_deps.with_workspace root @@ fun () ->
-          let cancelled =
-            try
-              Eio.Cancel.sub (fun context ->
-                Eio.Promise.resolve resolve_hook_context context;
-                Shutdown_hooks.run_all ~clock:env#clock
-                  ~cleanup_timeout_s:(fun () -> Exact_output_fixture.fixture_wait_seconds);
-                Eio.Fiber.check ());
-              false
-            with Eio.Cancel.Cancelled Eio.Time.Timeout -> true in
-          hook_returned := true;
-          Eio.Promise.resolve resolve_hook_done (cancelled, !owner_stop_completed)));
-      let context = Eio.Promise.await hook_context in
-      let rec terminal () =
-        let projection = Agent.open_execution_projection ~runtime ~dir call.locator
-          |> require "open canonical native journal" in
-        match Agent.read_execution_terminal projection |> require "read canonical terminal" with
-        | Some terminal -> terminal
-        | None -> Eio.Fiber.yield (); terminal () in
-      let terminal = Eio.Time.with_timeout_exn env#clock
-          Exact_output_fixture.fixture_wait_seconds terminal in
-      check bool "Core cancelled the exact original before the hook deadline" true
-        (terminal.disposition.outcome = Agent.Terminal_cancelled);
-      check int "canonical journal retains every original settled result"
-        (if settled_tools then 2 else 0) (List.length terminal.settled_tool_results);
-      check bool "the Owner receipt still waits on its final checkpoint" true
-        (match Keeper_owner.direct_native_call owner ~operation_id
-           |> require "read blocked receipt" with
-         | Keeper_native_call.Active current -> current.call_id = call.call_id
-         | No_native_call | Terminal_unacknowledged _ -> false);
-      Eio.Cancel.cancel context Eio.Time.Timeout;
-      Eio.Fiber.yield ();
-      check bool "hook cancellation cannot abandon the original Owner settlement"
-        false !hook_returned)
-    |> require "hold the final checkpoint boundary";
-    let cancelled, owner_stop_completed =
-      Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
-        (fun () -> Eio.Promise.await hook_done) in
-    check bool "the original hook cancellation remains observable" true cancelled;
-    check bool "the Owner stop completed before the hook returned" true
-      owner_stop_completed);
+  (match
+     Eio.Time.with_timeout_exn env#clock Exact_output_fixture.fixture_wait_seconds
+       (fun () -> Registry.begin_stopping_all ~base_path:root)
+   with
+   | Ok results -> List.iter (require "Owner stop") results
+   | Error _ -> fail "the inventory did not stop");
   check int "shutdown does not dispatch another provider request"
     (if settled_tools then 2 else 1) (Exact_output_fixture.post_count server);
   check int "shutdown does not repeat any settled tool effect"
@@ -283,8 +207,8 @@ let stop_while_dispatching env ~root ~workspace ~session_dir ~cancel_hook ~settl
       ~execution_digest:operation.execution_digest ~observed:native_call ~call in
   {child_receipt = !child_receipt; operation; native_call; registry_bind; owner_bind}
 
-(* The next process installs the inventory again; its Owner settles whatever
-   the stopped one left Running. No runner, so nothing claims a requeued row. *)
+(* The next process installs the inventory again; its Owner requeues what the
+   stopped one left Running. No runner, so nothing claims a requeued row. *)
 let after_restart ~root ~workspace =
   Eio.Switch.run @@ fun sw ->
   Registry.install_from_store ~sw ~operation_runner:None
@@ -295,27 +219,13 @@ let after_restart ~root ~workspace =
   Registry.exact_operation ~base_path:root ~keeper_name operation_id
   |> require "read restarted operation" |> Option.get
 
-let check_failure_projection ~root =
-  let request_id = Keeper_chat_operation.Operation_id.to_string operation_id
-    |> Identity.Request_id.of_string |> require "failure request ID" in
-  let key = Identity.Operation request_id in
-  let rows = Keeper_chat_store.load_result ~base_dir:root ~keeper_name
-    |> require "load failure transcript"
-    |> List.filter (fun (row : Keeper_chat_store.chat_message) ->
-      match row.delivery_provenance with
-      | Some provenance -> Identity.delivery_key_equal provenance.delivery_key key
-          && Identity.transcript_slot_equal provenance.transcript_slot Identity.Settled_failure
-      | None -> false) in
-  match rows with
-  | [row] ->
-    check bool "the operation has a failure transcript" true
-      (Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Request_failure);
-    check bool "the failure retains its dashboard route" true
-      (Option.fold ~none:false
-         ~some:(Surface_ref.equal (Surface_ref.Dashboard {session_id=None})) row.surface)
-  | [] | _::_::_ -> fail "failure transcript is missing or duplicated"
+let failure_transcripts ~root =
+  Keeper_chat_store.load_result ~base_dir:root ~keeper_name
+  |> require "load transcript"
+  |> List.filter (fun (row : Keeper_chat_store.chat_message) ->
+    Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Request_failure)
 
-let run_case ?(cancel_hook=false) ?(settled_tools=false) root =
+let run_case ~settled_tools root =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
@@ -335,10 +245,10 @@ let run_case ?(cancel_hook=false) ?(settled_tools=false) root =
       (Keeper_fs.session_store_path_for_runtime_root (Workspace.masc_dir workspace))
       session_id in
   mkdir_p session_dir;
-  let stopped = stop_while_dispatching env ~root ~workspace ~session_dir
-      ~cancel_hook ~settled_tools in
+  let stopped = stop_while_dispatching env ~root ~workspace ~session_dir ~settled_tools in
   let restarted = after_restart ~root ~workspace in
-  check_failure_projection ~root;
+  check int "no failure is written for a request that goes on" 0
+    (List.length (failure_transcripts ~root));
   stopped, restarted
 
 let with_root f =
@@ -395,31 +305,21 @@ let test_hook_cancellation_waits_for_callback () =
         check bool "the callback finished after cancellation" true !completed;
         check bool "the hook cancellation remains observable" true cancelled)))
 
-let test_stop_records_the_cancelled_terminal ?(cancel_hook=false) ?(settled_tools=false) () =
+let test_stop_keeps_the_call_open ~settled_tools () =
   with_root (fun root ->
-    let stopped, restarted = run_case ~cancel_hook ~settled_tools root in
-    let receipt = match stopped.child_receipt with
-      | Some (Ok (Keeper_native_call.Terminal_unacknowledged (call, disposition))) ->
-        Some (call, disposition)
-      | Some (Ok (Keeper_native_call.No_native_call | Keeper_native_call.Active _))
-      | Some (Error _) | None -> None in
-    check bool "the cancelled child read back a terminal receipt during the stop" true
-      (Option.is_some receipt);
-    check (option string) "the stop ended the provider call as cancelled"
-      (Some "cancelled")
-      (Option.map (fun (_, disposition) -> outcome_label disposition) receipt);
-    check (option string) "the receipt retires the call with no unsettled tool"
-      (Some "retire")
-      (Option.map (fun (_, disposition) -> recovery_label disposition) receipt);
-    check bool "the receipt advanced to the terminal checkpoint past the seed" true
-      (match receipt with
-       | Some (call, _) ->
-         not (Keeper_checkpoint_ref.equal call.Keeper_native_call.checkpoint call.seed_checkpoint)
-       | None -> false);
-    check bool "the stopped operation failed as interrupted by restart instead of staying Running" true
-      (failed_kind stopped.operation = Some Keeper_chat_operation.Interrupted_by_restart);
-    check bool "its settlement acknowledged the retired call" true
-      (Keeper_native_call.equal_state Keeper_native_call.No_native_call stopped.native_call);
+    let stopped, restarted = run_case ~settled_tools root in
+    let same_call = match stopped.child_receipt, stopped.native_call with
+      | Some (Ok (Keeper_native_call.Active _ as read)), (Keeper_native_call.Active _ as kept) ->
+        Keeper_native_call.equal_state read kept
+      | ( (Some (Ok (Keeper_native_call.No_native_call | Keeper_native_call.Active _
+                    | Keeper_native_call.Terminal_unacknowledged _))
+          | Some (Error _) | None)
+        , ( Keeper_native_call.No_native_call | Keeper_native_call.Active _
+          | Keeper_native_call.Terminal_unacknowledged _ ) ) -> false in
+    check bool "the cancelled child and the stopped Owner hold the same open call" true same_call;
+    check string "the stopped operation stays running" "running" (state_name stopped.operation);
+    check bool "the stopped operation keeps its input" true
+      (Option.is_some stopped.operation.input);
     check bool "the inventory refuses a new native call behind the stop fence" true
       (match stopped.registry_bind with
        | Error (Registry.Command_lookup_failed Registry.Inventory_stopping) -> true
@@ -434,18 +334,16 @@ let test_stop_records_the_cancelled_terminal ?(cancel_hook=false) ?(settled_tool
        | Error (Keeper_owner_error.Reducer_rejected _ | Keeper_owner_error.Operation_rejected _
                | Keeper_owner_error.Store_unavailable _ | Keeper_owner_error.Store_fenced _
                | Keeper_owner_error.Owner_closed) -> false);
-    check bool "the next process finds it settled, not requeued for a dead journal" true
-      (failed_kind restarted = Some Keeper_chat_operation.Interrupted_by_restart))
+    check string "the next process puts the operation back in the queue" "queued"
+      (state_name restarted);
+    check bool "the queued operation keeps its input" true (Option.is_some restarted.input))
 
 let () =
   run "native receipt during stop"
     ["owner stop", [
-       test_case "a stop records the cancelled call's terminal" `Quick
-         (fun () -> test_stop_records_the_cancelled_terminal ());
-       test_case "hook cancellation waits for the original native terminal" `Quick
-         (fun () -> test_stop_records_the_cancelled_terminal ~cancel_hook:true ());
-       test_case "hook cancellation preserves two settled effects without replay" `Quick
-         (fun () -> test_stop_records_the_cancelled_terminal
-           ~cancel_hook:true ~settled_tools:true ());
+       test_case "a stop keeps an open provider call for the next process" `Quick
+         (test_stop_keeps_the_call_open ~settled_tools:false);
+       test_case "a stop keeps two settled tool results" `Quick
+         (test_stop_keeps_the_call_open ~settled_tools:true);
        test_case "hook cancellation waits for a suspended callback" `Quick
          test_hook_cancellation_waits_for_callback]]

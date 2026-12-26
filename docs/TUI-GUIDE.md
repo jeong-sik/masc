@@ -1101,8 +1101,9 @@ from there. It retries for about 30 seconds (after 1, 2, 4, 8 and 15 s), and
 only while the server instance that accepted the message is still running.
 After that the message shows as failed; the finished reply still appears in
 Chat history once the Keeper's turn ends. A restarted server does not continue
-the reply: the TUI checks the message against Chat history and shows it as
-delivered or failed.
+the stream: the TUI checks the message against Chat history and shows it as
+delivered or failed. The Keeper can still go on with the request after the
+restart; its reply then appears in Chat history.
 
 **A field or card shows loading, unreported (`—`), or failed instead of `0`.**
 TUI v2.6 tracks every dataset with an explicit `Observed.t` state (`Loading`,

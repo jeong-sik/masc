@@ -63,7 +63,9 @@ let failed_without_turn kind detail =
    [returned] is what the runner had returned by then: [Eio.Switch.run] raises
    the stop even when its body has returned a value. *)
 let ended_by_exception ~returned = function
-  | Keeper_owner_signals.Stop_active_child ->
+  (* The same reading Core uses to leave the native journal open, so a journal
+     left for the next process and the settlement of its operation agree. *)
+  | exn when Keeper_owner_signals.is_server_stop exn ->
     (match returned with
      (* The turn ended before the stop reached it: its answer is
         delivered, or its continuation is committed. *)
@@ -132,9 +134,11 @@ let run_chat_child (a : Actor.t) runner ~interrupt_token ~observation =
              });
         (* Only the server shutdown hook stops an Owner
            ([begin_stopping_all]), so both stop branches name the
-           restart. A row whose process died without this commit
-           settles as the same kind at the next boot. Both look for
-           a stored answer first and succeed with it. *)
+           restart. The settlement leaves an operation with an open
+           native call Running, as a process death does, and the next
+           boot puts it back in the queue. Without an open call it
+           looks for a stored answer and succeeds with it, and
+           otherwise fails as interrupted. *)
         if (Handle.projection a.owner).Keeper_owner_reducer.stopping
         then (
           close_chat_claim a;

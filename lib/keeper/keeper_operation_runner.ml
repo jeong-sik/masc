@@ -54,8 +54,10 @@ let native_call_unknown_effect_success_detail =
 ;;
 
 (* An Active call has two futures. Leaving it lets the next process requeue the
-   operation and resume the same call from its checkpoint, which is right when
-   a restart is what ended the child: the Owner is stopping. Closing it is
+   operation and go on from the call's checkpoint, which is right when
+   a restart is what ended the child: the Owner is stopping. A server stop
+   leaves the call Active because Core does not close a journal the host
+   stopped ([Keeper_owner_signals.is_server_stop]). Closing it is
    permanent and records an unknown effect. Any other failure closes it: no
    restart is coming to resume the call in this process, and a Running row
    with no child would hold the Keeper's queue until one did. That holds

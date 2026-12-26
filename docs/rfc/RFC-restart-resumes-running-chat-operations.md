@@ -3,14 +3,14 @@ rfc: "restart-resumes-running-chat-operations"
 title: "A server restart resumes running chat operations from their last record instead of failing them"
 status: Draft
 created: 2026-11-16
-updated: 2026-11-17
+updated: 2026-12-26
 author: claude
 related: []
 ---
 
 # RFC: 서버를 다시 띄워도 돌던 채팅 작업은 마지막 기록부터 이어 한다
 
-- 상태: 초안. L1~L3 과 L4.1 의 코드는 main 에 있다(§9).
+- 상태: 초안. L1~L4.3 의 코드는 main 에 있다. L5 는 이 문서를 고친 커밋이 넣는다(§9). §3 과 표의 「지금」 칸은 L1 전의 동작이다.
 - 이슈: #46505(재시작이 Keeper 턴을 끊는다). 앞선 RFC: `uncollected-provider-turn-is-not-resumed`(#52359).
 - 결정(운영자, 2026-11-16): 정상 재기동과 비정상 종료 모두 돌던 채팅 작업을 이어 한다. #52359 §10 의 「끊긴 메시지를 이어 할지」에 대한 답이다.
 - 리뷰 보강(2026-11-16): #52453 리뷰의 보류 네 가지를 4.2·4.4·4.5·4.6·8 에 반영했다. 보강 부분의 코드는 `origin/main` `83461169d090` 에서 읽었다.
@@ -299,8 +299,8 @@ claim 이 native 호출을 열기 직전의 준비(`keeper_direct_native_continu
 
 - #52587 뒤로 main 은 비정상 종료로 Tool 실행 중 끊긴 호출을 이미 이어 한다(5.2). 서버를 죽인 Tool 을 모델이 다시 부르는 작업은 감시자(3.5) 아래에서 되풀이된다.
 - 작업이 claim 직후 서버를 죽이면 운영자가 끼어들 틈이 좁다.
-- L5 뒤에는 고리가 정상 종료로도 생긴다. `masc restart` 는 서버에 종료를 요청하고 다음 서버를 띄운다(`bin/masc_cli_restart.ml:361-388`). Keeper 의 Tool 이 이 명령을 부를 수 있는 환경이면, 비정상 종료 뒤에만 잇지 않는 규칙으로는 이 고리가 남는다.
-- 비정상 종료 뒤에도 이을지는 L5 에서 관측값을 보고 다시 정한다(§10).
+- L5 로 고리가 정상 종료로도 생긴다. `masc restart` 는 서버에 종료를 요청하고 다음 서버를 띄운다(`bin/masc_cli_restart.ml:361-388`). Keeper 의 Tool 이 이 명령을 부를 수 있는 환경이면, 비정상 종료 뒤에만 잇지 않는 규칙으로는 이 고리가 남는다.
+- 비정상 종료 뒤에도 이을지는 관측값을 보고 다시 정한다(§10). L5 는 운영자 결정(2026-11-16)대로 둘을 같게 잇는다.
 
 **기동마다 남기는 관측**
 
@@ -309,7 +309,7 @@ claim 이 native 호출을 열기 직전의 준비(`keeper_direct_native_continu
   - 기동 정리 명령이 끝낸 작업의 수와 다시 큐에 넣은 작업은 Owner 의 로그에 없다.
 - 다시 큐에 넣은 작업의 끝 상태는 작업 저장소가 가진다. 같은 id 가 다음 기동 로그에 또 나오면 다시 끊긴 작업이다.
 - 작업마다 이어 한 횟수는 저장하지 않는다.
-- 관측값으로 작업을 끝내지 않는다. 운영자의 판단과 L5 의 결정(§10)에 쓴다.
+- 관측값으로 작업을 끝내지 않는다. 운영자의 판단과 §10 의 결정에 쓴다.
 
 ### 4.7 「재기동 뒤」는 프로세스 이미지 단위로 증명한다
 
@@ -412,7 +412,7 @@ Keeper 하나, Agent API 레인, 채팅 작업 하나의 틱이다.
 - 오류 문구로 상태를 가르지 않는다.
 - 이어 한 횟수·시간·진전으로 작업을 끝내지 않는다(4.6).
 - 작업마다 이어 한 횟수를 저장하지 않는다. 기동 로그가 관측을 남긴다(4.6).
-- 정상 재기동과 비정상 종료를 가르는 저장 상태를 더하지 않는다. 가를지는 L5 에서 정한다(§10).
+- 정상 재기동과 비정상 종료를 가르는 저장 상태를 더하지 않는다. 가를지는 §10 에 둔다.
 - 공식 클라이언트 레인의 동작을 바꾸지 않는다(§10).
 - native 호출이 묶이기 전에 끊긴 행(3.2 의 「호출 없음, continuation 없음」)은 바꾸지 않는다. 11-16 에 1건이다.
 
@@ -482,20 +482,20 @@ masc:
 | L4.1 | masc: 끝난 이미지가 쓴 호출의 첫 claim 에 `Resume_after_writer_exit`(4.7, #52587) | L3 | 비정상 종료 뒤 Tool 이 끊긴 작업이 `Durability_failure` 대신 「결과 모름」으로 이어진다 |
 | L4.2 | masc 기동: 집합에 기동 정리 뒤 남은 `Active` 호출을 모두 넣는다(4.7). 다시 큐에 든 작업의 취소를 받는다. 큐 취소 transaction 이 `Active` 호출을 닫는다(4.6). 기록을 읽지 못한 호출을 실패로 끝낸다(4.8). 기동 관측(4.6) | L4.1 | 연속 재기동 뒤에도 이어 하기가 실패하지 않는다. 운영자가 다시 큐에 든 작업을 취소할 수 있다. 기록을 읽지 못한 작업이 Keeper 의 큐를 막지 않는다 |
 | L4.3 | masc Owner: 자식이 `Active` 호출을 둔 채 실패하면 닫는다(4.3). masc claim: retire 뒤 retained 체크포인트에서 새 호출(4.4). #52359 L2 다 | L1·L4.2 | 실패한 턴이 그 Keeper 의 큐를 다음 기동까지 막지 않는다. 비정상 종료 뒤 모으기 전에 끊긴 작업이 turn counter 불일치 대신 이어진다 |
-| L5 | masc Owner: 멈출 때 4.2 의 함수를 넘긴다(4.3) | L2·L3·L4.3 | 정상 재기동도 위 두 경로를 탄다 |
+| L5 | masc Owner: 멈출 때 4.2 의 함수를 넘긴다(4.3) | L2·L3·L4.3 | 정상 재기동도 위 두 경로를 탄다. 넘기는 함수는 `Keeper_owner_signals.is_server_stop` 이다 |
 
 - L3 은 운영 동작을 바꾸지 않는다. 「재기동 뒤」 근거(4.7)가 L4 에 생기므로, `Resume_after_writer_exit` 를 넘기는 일도 L4 다.
 - L4.2 가 L4.3 보다 먼저다. L4.3 과 L5 는 이어 하는 작업을 늘린다. 그 전에 운영자가 다시 큐에 든 작업을 취소할 수 있어야 하고, 연속 재기동이 이어 하기를 실패로 바꾸지 않아야 한다.
   - #52587 병합 뒤 main 은 5.2 경로를 이미 잇는다. 서버를 죽인 Tool 을 모델이 다시 부르는 작업은 지금 도는 중의 운영자 중단으로만 멈춘다(4.6).
 - L4.1 과 L4.3 은 비정상 종료 경로만 바꾼다. 지금 실패로 끝나는 작업을 잇는 쪽이다. L4.2 는 큐 취소(4.6)도 바꾸고, 지금 다시 큐에 넣는 읽지 못한 기록을 실패로 끝낸다(4.8).
-- L5 가 마지막이다. L5 를 L4.3 보다 먼저 넣으면 끊긴 provider 호출이 turn counter 불일치로 실패한다. 실패 종류만 바뀌고 일은 여전히 사라진다. 비정상 종료 뒤에도 이을지는 L5 에서 다시 정한다(§10).
+- L5 가 마지막이다. L5 를 L4.3 보다 먼저 넣으면 끊긴 provider 호출이 turn counter 불일치로 실패한다. 실패 종류만 바뀌고 일은 여전히 사라진다. 비정상 종료 뒤에도 이을지는 §10 에 남아 있다.
 - 층마다 거짓이 되는 문서·주석을 같은 층에서 고친다.
   - L2: `agent.mli:350-363`.
   - L3: `Agent.execution_store` 문서.
   - L4.2: `keeper_direct_native_continuation.ml:349-350` 주석. 미룬 작업이 같은 프로세스에서 호출을 잇는다고 적는데, 미루기는 `Active` 호출을 둔 채 못 한다(4.5).
   - L4.3: `packages/agent_core/lib/agent/agent.mli:353` 과 `agent_uncollected_turn.ml:24`. 닫는 때를 「restart settlement」라고 적는다. masc 에서 그 말은 기동 정리를 가리킨다.
   - L4.3: `keeper_owner.ml` 의 `active_native_call_policy` 주석. 불러온 호출을 열지 못하면(「a resumed call failed to load」) 호출을 남긴다고 적는다. #52359 §4.2 의 5 와 §10 의 둘째 항목, `a-keeper-takes-every-waiting-message-in-one-turn` 4.1 의 1 도 같은 동작을 적는다.
-  - L5: `keeper_owner_registry.ml:426-434`, `keeper_owner.ml:951-956`·1862-1868.
+  - L5: `keeper_owner_registry.ml` 의 `lookup_purpose`, `keeper_operation_runner.ml` 의 `active_native_call_policy`, `keeper_owner_slot.ml` 의 `ended_by_exception`·`run_chat_child`, `keeper_owner_signals.ml` 주석.
 
 ## 10. 정할 것
 
@@ -512,7 +512,7 @@ masc:
   - canonical 저장은 `turn_count` 만 견준다. 들어온 값이 작으면 저장하지 않고 경고만 남긴다(`keeper_checkpoint_store_save.ml:95-107`). sink 는 이 결과를 성공으로 넘긴다(`keeper_agent_run.ml:1451-1458`). 작지 않으면 head 를 통째로 바꾼다. 앞 head 를 잇는 계보인지는 보지 않는다(`keeper_checkpoint_store_save.ml:108-140`).
   - 그래서 이어 한 작업의 턴이 canonical 에 닿지 않거나, 먼저 돈 작업의 턴이 canonical 에서 빠질 수 있다. #52587 뒤로 main 의 5.2 경로도 같다.
   - 코드로 읽은 흐름이고 재현하지 않았다. 작업 사이에서 `turn_count` 가 어떻게 움직이는지와, 입력 체크포인트 쪽 검증이 이 저장을 먼저 막는지는 읽지 않았다. 재현한 뒤 정한다.
-- **비정상 종료 뒤에도 이을지**. 이 RFC 는 정상 재기동과 비정상 종료를 같게 잇는다(운영자 결정, 2026-11-16). 4.6 의 남는 위험 때문에 L5 에서 다시 정한다.
+- **비정상 종료 뒤에도 이을지**. 이 RFC 는 정상 재기동과 비정상 종료를 같게 잇는다(운영자 결정, 2026-11-16). 4.6 의 남는 위험 때문에 다시 정할 수 있다. L5 는 이 결정을 바꾸지 않았다. L5 를 넣을 때 기동 관측값은 보지 않았다.
   - 같게 잇는 쪽: 코드가 더 들지 않는다. 서버를 죽이는 작업은 운영자 취소로만 멈춘다.
   - 비정상 종료 뒤에는 실패로 끝내는 쪽: 돌던 작업이 프로세스를 직접 죽이는 고리가 한 번에 끝난다. 정상 종료로 생기는 고리(4.6)는 남는다. 멈춘 원인을 typed 로 남기는 저장 상태가 필요하다. 지금 `Child_stopped_by_owner` 는 일반 취소도 담고(`keeper_owner.ml:1915-1921`), 기동 정리 실패도 Owner 를 멈춘다(`keeper_owner_registry.ml:274-277`).
   - 판단에 쓸 값: 기동 관측(4.6)에서 비정상 종료 뒤 이어 한 작업의 수와 끝 상태.

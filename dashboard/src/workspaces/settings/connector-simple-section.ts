@@ -177,7 +177,7 @@ function renderSetupGuide(
                 아래 <strong>연결된 대화방 · Keeper 관리</strong>의 대화방 ID에는 <code>iMessage;-;</code> 접두사 없는 <strong><code>chat_identifier</code></strong>(예: <code>+821012345678</code>, Apple ID 이메일, 그룹은 <code>chat42</code>)를 입력하세요.
               </li>
               <li>
-                <strong>문자(SMS·MMS·RCS)도 받으려면</strong> iPhone에서 <strong>설정 → 앱 → 메시지 → 문자 메시지 전달</strong>을 열고 이 Mac을 켜세요. iPhone과 Mac은 같은 Apple 계정이어야 합니다. 보낸 사람에게 문자로 답하려면 <code>source-chat</code>으로 바꾸세요. 답장은 내 번호로 나가는 문자라서 통신사 요금이 붙을 수 있습니다.
+                <strong>문자(SMS·MMS·RCS)도 받으려면</strong> iPhone에서 <strong>설정 → 앱 → 메시지 → 문자 메시지 전달</strong>을 열고 이 Mac을 켜세요. iPhone과 Mac은 같은 Apple 계정이어야 합니다. 연결한 번호의 문자는 전달을 켜면 함께 들어옵니다. 문자에 보이는 번호는 보낸 사람을 증명하지 않습니다. 보낸 사람에게 문자로 답하려면 <code>source-chat</code>으로 바꾸세요. 답장은 내 번호로 나가는 문자라서 통신사 요금이 붙을 수 있습니다.
               </li>
             </ol>
             <div className="conn-row-actions" style=${{ marginTop: 'var(--sp-2)' }}>

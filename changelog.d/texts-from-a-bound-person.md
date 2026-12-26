@@ -9,4 +9,6 @@
 
 - If you bound a phone number to a Keeper, the texts that number sent after the
   last iMessage the connector read are handed over once after the upgrade.
-  Unbind the number first if its texts must not reach the Keeper.
+  A phone number displayed on a text does not verify who sent it. The
+  connector has no separate per-number switch for texts. Unbind the number
+  first if its texts must not reach the Keeper.

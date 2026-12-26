@@ -28,8 +28,8 @@ type inbound_row =
   ; sent_at_unix : float  (** Unix seconds, converted from Apple's epoch. *)
   ; service : string
         (** The word Messages.app stored for the way the message came:
-            ["iMessage"], ["SMS"], ["RCS"] or another one. Shown to the
-            Keeper, never compared. Empty when the row has none. *)
+            ["iMessage"], ["SMS"], ["RCS"] or another one. Empty when the row has
+            none. The Keeper sees this label on text messages. *)
   ; sender : string  (** [handle.id] — a phone number or an email address. *)
   ; chat_guid : string  (** Messages.app chat handle, used to address replies. *)
   ; chat_identifier : string  (** Stable per-conversation id, used for binding. *)

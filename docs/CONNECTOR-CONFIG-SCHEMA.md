@@ -422,6 +422,8 @@ Things to know before you bind a number:
   that number, but the words may be someone else's. The Keeper sees the service
   Messages.app stored for texts, such as `SMS` or `RCS`. An absent service
   means iMessage or an unknown service.
+- If the same message arrives once as an iMessage and once as a text, the
+  connector processes both deliveries and may reply twice.
 - Pictures are not read.
 - Do not bind your own number.
 - Messages.app reports that it took a text, not that the network delivered it.

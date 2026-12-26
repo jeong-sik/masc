@@ -1,7 +1,8 @@
 // What the engine does with a browser that is not as it should be. A small
 // program stands in for it, so that these need no Chromium.
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -13,6 +14,7 @@ import { start } from './program.ts'
 /** A browser that tells its version, or nothing when it has none, and ends with the first page it is asked for. */
 async function standIn(t: TestContext) {
   const folder = await mkdtemp(join(tmpdir(), 'design-stand-in-')), program = join(folder, 'browser'), version = join(folder, 'version')
+  const started = join(folder, 'started')
   t.after(() => rm(folder, { recursive: true, force: true }))
   await writeFile(program, `#!${process.execPath}
 const fs = require('node:fs'), out = fs.createWriteStream(null, { fd: 4 })
@@ -23,13 +25,29 @@ fs.createReadStream(null, { fd: 3 }).on('end', () => process.exit(0)).on('data',
   for (const { id, method } of all.map(JSON.parse)) {
     if (method !== 'Browser.getVersion') process.exit(0)
     const product = fs.readFileSync(${JSON.stringify(version)}, 'utf8')
-    if (product) out.write(JSON.stringify({ id, result: { product } }) + '\\0')
+    if (product === 'refuse') {
+      fs.writeFileSync(${JSON.stringify(started)}, JSON.stringify({ pid: process.pid, profile: process.env.HOME }))
+      out.write(JSON.stringify({ id, error: { message: 'version refused' } }) + '\\0')
+    } else if (product) out.write(JSON.stringify({ id, result: { product } }) + '\\0')
   }
 })
 `, { mode: 0o755 })
-  return { program, become: (product: string) => writeFile(version, product) }
+  return { program, started, become: (product: string) => writeFile(version, product) }
 }
 const refused = (why: string, words: RegExp) => (problem: unknown) => problem instanceof Refused && problem.why === why && words.test(problem.message)
+
+test('a refused version leaves no browser or profile, and the next request can start one', { timeout: 60_000 }, async t => {
+  const { program, started, become } = await standIn(t), ending = new AbortController()
+  const eyes = openEyes(program, ending.signal, () => undefined)
+  t.after(async () => { ending.abort(); await eyes.close() })
+  await become('refuse')
+  await assert.rejects(eyes.look(), refused('no_browser', /Browser\.getVersion: version refused/))
+  const { pid, profile }: { pid: number; profile: string } = JSON.parse(await readFile(started, 'utf8'))
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+  assert.equal(existsSync(profile), false)
+  await become('One/1')
+  assert.equal(await eyes.look(), 'One/1')
+})
 
 test('the engine ends by itself when another version has taken the place of its browser', { timeout: 60_000 }, async t => {
   const { program, become } = await standIn(t), { hello, ask, draft, ended } = await start(t)

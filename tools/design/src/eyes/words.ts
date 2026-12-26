@@ -176,9 +176,9 @@ export function readWords(tools: Inside): Words {
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
         out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,
       })
-      // A raised figure or a smaller word belongs to the row it overlaps, and the next line of a text never to an earlier one.
-      const y = q.top + scrollY
-      const row = before && q.top > before.top + 1 ? undefined : block.rows.find(o => Math.min(o.y + o.h, y + h) - Math.max(o.y, y) > Math.min(o.h, h) * 0.4)
+      // A raised figure or a smaller word goes on with the row before it. The next line of a text does not, nor does the next of its columns.
+      const y = q.top + scrollY, goes = before && Math.abs(q.top - before.top) > 1 ? undefined : block.rows.at(-1)
+      const row = goes && Math.min(goes.y + goes.h, y + h) - Math.max(goes.y, y) > Math.min(goes.h, h) * 0.4 ? goes : undefined
       if (row) { row.x = Math.min(row.x, q.left); row.right = Math.max(row.right, q.right); row.chars += words.length; row.h = Math.max(row.h, h) }
       else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length, wrapped: !(before ? /^pre/.test(s.whiteSpace) && text.slice(before.to, q.from).includes('\n') : broken) })
       block.chars += words.length

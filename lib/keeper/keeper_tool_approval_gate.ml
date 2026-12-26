@@ -74,7 +74,7 @@ let release_approved source ~recheck ~close ~stop =
      | _ -> Log.Keeper.warn "could not publish the interrupted approval");
     Printexc.raise_with_backtrace exn backtrace
 
-let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
+let create ~occurrence_for ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
     ~keeper_name ~timeout_sec =
   let slack_registration =
     match origin with Non_slack -> None | Slack { registration; _ } -> registration
@@ -216,7 +216,8 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
       in
       let requested =
         Keeper_chat_events.Tool_approval_requested
-           { tool_call_id
+           { occurrence = occurrence_for request.invocation
+           ; tool_call_id
            ; approval_id
            ; tool_call_name = request.tool_name
            ; args

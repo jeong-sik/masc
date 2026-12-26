@@ -52,6 +52,7 @@ val origin_of_channel : keeper_name:string -> Keeper_continuation_channel.t -> o
     configured approval timeout. A timeout here cannot create a late ask. *)
 
 val create :
+  occurrence_for:(Agent_core.Tool_contract.Invocation.t -> Keeper_chat_events.tool_stream_occurrence option) ->
   origin:origin ->
   registry:Keeper_tool_approval_registry.t ->
   late_approvals:Keeper_late_approval.t ->

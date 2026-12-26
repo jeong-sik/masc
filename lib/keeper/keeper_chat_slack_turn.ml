@@ -453,7 +453,7 @@ let on_event t (event : Events.keeper_chat_event) =
       (Events.stream_protocol_error_summary error);
     Reading
   | Tool_approval_requested
-      { tool_call_id; approval_id; tool_call_name; args; question; because } ->
+      { tool_call_id; approval_id; tool_call_name; args; question; because; _ } ->
     (* The journal also records attempts answered from memory. The adapter
        may read a request after cancellation, settlement or displacement. *)
     let waits () = Questions.waits t.questions ~tool_call_id ~approval_id in

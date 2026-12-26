@@ -467,7 +467,7 @@ streaming = false
       stop_for_review ~config ~session_dir root;
       Keeper_operation_runner.Operation_deferred)
     else
-    let gate = Keeper_tool_approval_gate.create ~origin:Keeper_tool_approval_gate.Non_slack
+    let gate = Keeper_tool_approval_gate.create ~occurrence_for:(Fun.const None) ~origin:Keeper_tool_approval_gate.Non_slack
         ~registry:(Keeper_tool_approval_registry.create ())
         ~late_approvals:(Keeper_late_approval.create ()) ~publish:(fun _ -> ())
         ~redact_text:Fun.id ~clock:env#clock ~base_path:root ~keeper_name

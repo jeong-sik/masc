@@ -141,23 +141,18 @@ export function nativeToolEnded(
   )
 }
 
-/** The row of an approval: the call's own, or for a call without an id a row
- *  that the approval names. */
-function approvalRow({ approvalId, toolCallId }: { readonly approvalId: string; readonly toolCallId?: string }) {
-  return toolCallId ? { toolCallId } : { streamKey: `approval:${approvalId}` }
-}
-
 export function toolApprovalRequested(tools: Tools, request: EventInfo<'onToolApprovalRequested'>): Tools {
   const { toolCallId, toolName, args, question, because } = request
   const approval = { id: request.approvalId }
   if (tools.some(tool => tool.approval?.id === approval.id)) return tools
   const progressLabel = question ?? because ?? '운영자 승인 대기 중'
-  const row = approvalRow(request)
-  // A provider may reuse a call id. Only an unclaimed call can adopt
-  // this question. A previous answer belongs to its original card.
+  // A provider may reuse a call id. Only the server's planned occurrence
+  // binds a question to an execution. An unbound question has its own key.
+  const ownKey = `approval:${approval.id}`
+  const row = { streamKey: request.streamKey ?? ownKey }
   const current = tools[findToolCallIndex(tools, row)]
   if (current && (current.approval || !isToolInFlight(current))) {
-    return [...tools, { id: toolCallId, name: toolName, args, approval,
+    return [...tools, { id: toolCallId, streamKey: ownKey, name: toolName, args, approval,
       status: 'awaiting_approval', progressLabel }]
   }
   return upsertStreamToolCall(

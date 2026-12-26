@@ -370,7 +370,7 @@ let check_chat_question ?(before_request = fun call -> call ())
       on_stop source why
     | _ -> ()
   in
-  let base = Gate.create ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some timeout_sec)
+  let base = Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some timeout_sec)
     ~late_approvals:(Keeper_late_approval.create ()) ~publish ~redact_text in
   let gate = Gate.attach base turn ~identity_tool_index and invocation = invocation () in
   let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
@@ -568,7 +568,7 @@ let check_auto ~origin ~clock ~(installation : F.t) ~turn ~other_task =
         respond answer
       | _ -> ()
     in
-    let base = Gate.create ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some 0.02)
+    let base = Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some 0.02)
       ~late_approvals ~publish ~redact_text:Fun.id in
     let gate = Gate.attach base turn ~identity_tool_index and invocation = invocation () in
     let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
@@ -1062,7 +1062,7 @@ let test_the_question_shows_no_password () =
   with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   ok (Record.enter place [L.Bot_app "B1"]);
   let base =
-    Gate.create ~origin:Gate.Non_slack ~registry:(Registry.create ())
+    Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry:(Registry.create ())
       ~base_path:installation.base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some 1.)
       ~late_approvals:(Keeper_late_approval.create ()) ~publish:ignore
       ~redact_text:Observability_redact.redact_text
@@ -1137,7 +1137,7 @@ let test_changed_review timing () =
       ok (Record.enter place [L.Web_domain "changed.example.org"])
     | _ -> ()
   in
-  let base = Gate.create ~origin:Gate.Non_slack ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> None)
+  let base = Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> None)
     ~late_approvals ~publish ~redact_text:Fun.id in
   let gate = Gate.attach base turn ~identity_tool_index in
   let call () =
@@ -1241,7 +1241,7 @@ let test_judge_releases_a_chat_call () =
   let before = Mode.resolve modes ~keeper_name in
   Fun.protect ~finally:(fun () -> set before) @@ fun () ->
   set Mode.Yolo;
-  let base = Gate.create ~origin:Gate.Non_slack ~registry:(Registry.create ()) ~base_path
+  let base = Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry:(Registry.create ()) ~base_path
     ~keeper_name ~clock ~timeout_sec:(fun () -> Some 1.) ~late_approvals:(Keeper_late_approval.create ())
     ~publish:(fun _ -> fail "nobody is asked in the chat") ~redact_text:Fun.id in
   let gate = Gate.attach base turn ~identity_tool_index in

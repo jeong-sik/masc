@@ -989,7 +989,7 @@ let test_local_media_delivery () =
          List.iter (E.publish events)
            [ started
            ; E.Tool_approval_requested
-               { tool_call_id = "tc"; approval_id = "ap-upload"; tool_call_name = "keeper_shell"
+               { occurrence = None; tool_call_id = "tc"; approval_id = "ap-upload"; tool_call_name = "keeper_shell"
                ; args = "{}"; question = "Allow?"; because = "policy" }
            ; made named; media_only; run_finished ];
          E.close events;

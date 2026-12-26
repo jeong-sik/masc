@@ -51,7 +51,7 @@ let with_gate f =
       let late = Late.create () in
       let events = Events.create () in
       let gate =
-        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry ~late_approvals:late
+        Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry ~late_approvals:late
           ~publish:(Events.publish events)
           ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.05)
       in
@@ -394,7 +394,7 @@ let test_slack_answer_requires_the_original_registration_after_restart () =
   with_slack_owner @@ fun ~bot:_ ~registration:original ~reviewer ->
   let replacement = String.make 64 'b' in
   let gate store origin =
-    Gate.create ~origin ~registry:(Registry.create ()) ~late_approvals:store
+    Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry:(Registry.create ()) ~late_approvals:store
       ~redact_text:Fun.id ~publish:(Events.publish events)
       ~clock ~base_path ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.01)
   in
@@ -540,7 +540,7 @@ let test_spent_decision ~phase ~answer () =
     end
   in
   let origin = Gate.Slack { registration = Some registration; authorize } in
-  let gate = Gate.create ~origin ~registry ~late_approvals:late ~redact_text:Fun.id
+  let gate = Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry ~late_approvals:late ~redact_text:Fun.id
       ~publish:(Events.publish events) ~clock ~base_path ~keeper_name:keeper
       ~timeout_sec:(fun () -> Some 0.05) in
   let run () = gate.tool_approval (request ~tool_call_id:"retry" ~tool_name ~input:args) in
@@ -624,7 +624,7 @@ let test_slack_permission_changes_during_approval () =
         end
       | _ -> ()
     in
-    let gate = Gate.create ~origin ~registry ~late_approvals:late ~redact_text:Fun.id ~publish
+    let gate = Gate.create ~occurrence_for:(Fun.const None) ~origin ~registry ~late_approvals:late ~redact_text:Fun.id ~publish
         ~clock ~base_path ~keeper_name:keeper ~timeout_sec:(fun () -> Some 0.05) in
     let call () = gate.tool_approval (request ~tool_call_id:"retry" ~tool_name ~input) in
     let reason =
@@ -784,7 +784,7 @@ let test_a_remembered_answer_does_not_cross_keepers () =
       (* Same store, another keeper's gate: the identity carries the keeper
          name, so the identical call from somebody else is asked about. *)
       let other_gate =
-        Gate.create ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry:(Registry.create ()) ~late_approvals:late
+        Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~redact_text:Fun.id ~registry:(Registry.create ()) ~late_approvals:late
           ~publish:(Events.publish (Events.create ()))
           ~clock ~base_path:workspace ~keeper_name:"keeper.two" ~timeout_sec:(fun () -> Some 0.05)
       in
@@ -1477,7 +1477,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
       let registry = Registry.create () in
       let attempted = Events.create () in
       let held_during_publication = ref [] in
-      let gate = Gate.create ~origin:Gate.Non_slack ~registry ~late_approvals:first ~redact_text:Fun.id
+      let gate = Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry ~late_approvals:first ~redact_text:Fun.id
         ~publish:(fun event ->
           Events.publish attempted event;
           held_during_publication :=
@@ -1509,7 +1509,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
       check (list string) "publication failure neither reinserts nor acknowledges the decision"
         ["note_timed_out"; "remember_late"; "consume"; "deliver"] ops;
       let events = Events.create () in
-      let retry_gate = Gate.create ~origin:Gate.Non_slack ~registry ~late_approvals:restored ~redact_text:Fun.id
+      let retry_gate = Gate.create ~occurrence_for:(Fun.const None) ~origin:Gate.Non_slack ~registry ~late_approvals:restored ~redact_text:Fun.id
         ~publish:(Events.publish events) ~clock ~base_path:workspace ~keeper_name:keeper
         ~timeout_sec:(fun () -> Some 0.05) in
       let retry = retry_gate.Gate.tool_approval

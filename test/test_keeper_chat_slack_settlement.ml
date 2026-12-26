@@ -601,7 +601,7 @@ let working_run picture =
   [ said 0 "Let me look. " ]
   @ tool_call 0 "Read"
   @ [ Masc.Keeper_chat_events.Tool_approval_requested
-        { tool_call_id = "tc-2"
+        { occurrence = None; tool_call_id = "tc-2"
         ; approval_id = "ap-release"
         ; tool_call_name = "keeper_shell"
         ; args = "{}"

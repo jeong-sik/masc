@@ -214,7 +214,8 @@ for it. GitHub as shipped is one, and so is Figma Desktop. To use an app of your
 own for GitHub, copy [its declaration](../config/identity/github.toml) to
 `.masc/config/identity-overrides/github.toml` and set
 `credential_source = "oauth_exchange"` in the copy. GitHub's row then has
-`앱 설정`.
+`앱 설정`. A Keeper that was already attached through `gh` has no login with your
+app yet: press `해제` on its GitHub row, then connect it again.
 
 **Nine Google Workspace services share one app per account.** File a web
 client once through Gmail, Drive, Docs, Sheets, Slides, Calendar, Chat,

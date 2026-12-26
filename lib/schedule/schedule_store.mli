@@ -390,8 +390,9 @@ val reschedule_due_recurring :
   schedule_ids:string list ->
   (state * int, store_error) result
 (** Advances matching recurring [Due] requests back to [Scheduled] after their
-    generic due signal has been durably recorded. One-shot requests are left
-    [Due] for a future consumer/terminal transition. *)
+    generic due signal has been durably recorded. The count includes only
+    requests with a new due time. A stopped recurrence is persisted as
+    [Failed]. One-shot requests remain [Due] for a future consumer. *)
 
 type running_attempt
 (** Opaque authority for one persisted identified wake in its originating

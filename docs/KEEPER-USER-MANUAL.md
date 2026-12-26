@@ -1691,6 +1691,33 @@ inputs settled, the loop can inspect the next queued request immediately.
 It still records no schedule completion. A replacement with the same ID
 retains its own queue position and requires a new turn.
 
+## Choose a local time for repeated work
+
+Open **Work → Schedules** to create or edit a daily or cron schedule.
+Choose the region where the work should happen. A daily report set for
+09:00 in `America/New_York` stays at 09:00 when the UTC offset changes.
+An optional start date belongs to that region. The server chooses the
+first matching time on or after that date that is still in the future.
+
+For the same schedule through `masc_schedule_create`, set
+`recurrence_kind=daily`, `recurrence_hour=9`, `recurrence_minute=0` and
+`recurrence_timezone=America/New_York`. Use `recurrence_start_date` in
+`YYYY-MM-DD` form if needed. Omit the explicit due time and delay when
+using a start date.
+
+The clock skips a time that does not exist. A repeated local minute runs
+only once. On the day New York turns its clocks back, a cron rule of
+`*/15 * * * *` moves from the first 01:45 to 02:00, 75 minutes later.
+For a fixed 15-minute gap use an interval of 900 seconds.
+
+The server needs system time zone files (`zoneinfo`) for named regions,
+including `Asia/Seoul`. Restart the server after updating the files.
+UTC, KST and signed offsets such as `+09:00` use fixed clocks. If a region
+is missing after moving a workspace, a delivery with an existing due time
+can still succeed. The schedule stops when the server cannot calculate
+the next time. Look up the schedule ID in the server log, restore the
+region data and create a new schedule for the remaining work.
+
 ## Scheduled work while a Keeper is busy
 
 A due Keeper wake waits in the queue until the running turn ends; the next

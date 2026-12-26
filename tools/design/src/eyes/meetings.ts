@@ -14,7 +14,7 @@ export interface Meeting {
   readonly deep: number
   /** How much of the letters of the smaller one lies on the other, from 0 to 1. */
   readonly part: number
-  /** Points around the place that belong to the letters of one alone, to see whether both show there. */
+  /** Points of the place that belong to the letters of one alone, to see whether both show there. */
   readonly ofUpper: readonly Point[]
   readonly ofLower: readonly Point[]
 }
@@ -84,7 +84,7 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
     const small = Math.min(a.size, b.size), area = { x, y, w: right - x, h: bottom - y }, scale = scaleOf(area, small)
     const first = setAgain(one, windows[upper]!, area, scale), second = setAgain(other, windows[lower]!, area, scale)
     const near = a.chars === 1 || b.chars === 1 ? setAgain(b.chars === 1 ? other : one, windows[b.chars === 1 ? lower : upper]!, area, scale, small * SPREAD) : undefined
-    const w = Math.ceil(area.w * scale), h = Math.ceil(area.h * scale), about = AROUND * scale
+    const w = Math.ceil(area.w * scale), h = Math.ceil(area.h * scale)
     let deep = 0, shared = 0, ofFirst = 0, ofSecond = 0
     const place = { left: w, top: h, right: 0, bottom: 0 }
     for (let c = 0; c < w; c++) {
@@ -100,11 +100,17 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
       if (low >= 0 && high >= 0) deep = Math.max(deep, low - high + 1)
     }
     if (!shared || deep <= small * TOUCH * scale) return
-    const isThere = (i: number) => { const c = i % w, r = Math.floor(i / w); return c >= place.left - about && c <= place.right + about && r >= place.top - about && r <= place.bottom + about }
-    meetings.push({
-      upper, lower, deep: Math.round((deep / scale + small * CLEAR) * 10) / 10, part: Math.min(1, shared / Math.max(1, Math.min(ofFirst, ofSecond))),
-      ofUpper: some(first, i => !!first[i] && !second[i] && isThere(i)).map(pointOf(area, scale)), ofLower: some(second, i => !!second[i] && !first[i] && isThere(i)).map(pointOf(area, scale)),
-    })
+    /** Points of the letters of one alone: in the place where they meet, or around it too where few are in there. */
+    const alone = (own: Uint8Array, other: Uint8Array): Point[] => {
+      const within = (by: number) => some(own, i => {
+        const c = i % w, r = Math.floor(i / w)
+        return !!own[i] && !other[i] && c >= place.left - by && c <= place.right + by && r >= place.top - by && r <= place.bottom + by
+      })
+      const here = within(0)
+      return (here.length * 2 < SOME ? within(AROUND * scale) : here).map(pointOf(area, scale))
+    }
+    const part = Math.min(1, shared / Math.max(1, Math.min(ofFirst, ofSecond)))
+    meetings.push({ upper, lower, deep: Math.round((deep / scale + small * CLEAR) * 10) / 10, part, ofUpper: alone(first, second), ofLower: alone(second, first) })
   }
   const down = lines.map((_, i) => i).sort((p, q) => lines[p]!.ink.y - lines[q]!.ink.y)
   down.forEach((upper, i) => {

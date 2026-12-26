@@ -116,56 +116,58 @@ let media ~base_path ~keeper (row : Chat.chat_message) =
   let store = lazy (Attachment_store.create ~base_path) in
   (* Use the redacted name from the accepted message. A failed read never
      authorizes a download or discloses a path, reference or raw error. *)
-  let entry ~id ~name ~mime_type ~size =
-    if not (Result.is_ok (Attachment_store.parse_id id)) then None
-    else
-      let store = Lazy.force store in
-      let unavailable status =
-        Some (id, Error (`Assoc ["name", `String name; "status", `String status]))
+  let entry ~sha256 ~name ~mime_type ~size =
+    let store = Lazy.force store in
+    let unavailable status =
+      sha256, Error (`Assoc ["name", `String name; "status", `String status])
+    in
+    let failed stage (error : Attachment_store.get_error) =
+      let category =
+        match error with
+        | Integrity_mismatch _ -> "integrity_mismatch"
+        | Corrupt_metadata _ -> "corrupt_metadata"
+        | Read_failed _ -> "read_failed"
       in
-      let failed stage (error : Attachment_store.get_error) =
-        let category =
-          match error with
-          | Invalid_id _ -> "invalid_id"
-          | Integrity_mismatch _ -> "integrity_mismatch"
-          | Corrupt_metadata _ -> "corrupt_metadata"
-          | Read_failed _ -> "read_failed"
-        in
-        Log.Keeper.warn "activity attachment unavailable keeper=%s stage=%s cause=%s"
-          keeper stage category;
-        unavailable "read_failed"
-      in
-      match Attachment_store.can_keeper_read store ~keeper ~id_or_sha256:id with
-      | Error error -> failed "access" error
-      | Ok false -> unavailable "unavailable"
-      | Ok true ->
-        match Attachment_store.get_meta store ~id with
-        | Error error -> failed "metadata" error
-        | Ok (Some meta) when meta.bytes = size && String.equal meta.mime_type mime_type ->
-          (* A zero-length range checks the blob without loading its bytes. *)
-          (match Attachment_store.get_byte_range store ~id ~start:0 ~length:0 with
-           | Error error -> failed "blob" error
-           | Ok None -> unavailable "unavailable"
-           | Ok (Some _) ->
-             Some (id, Ok (`Assoc [
-               "id", `String id; "name", `String name; "media_type", `String mime_type; "bytes", `Int size ])))
-        | Ok (Some _ | None) -> unavailable "unavailable"
+      Log.Keeper.warn "activity attachment unavailable keeper=%s stage=%s cause=%s"
+        keeper stage category;
+      unavailable "read_failed"
+    in
+    match Attachment_store.can_keeper_read store ~keeper ~sha256 with
+    | Error error -> failed "access" error
+    | Ok false -> unavailable "unavailable"
+    | Ok true ->
+      match Attachment_store.get_meta_by_sha256 store ~sha256 with
+      | Error error -> failed "metadata" error
+      | Ok (Some meta)
+        when meta.bytes = size
+             && String.equal (Attachment_store.mime_type_of_content meta.content) mime_type ->
+        (* A zero-length range checks the blob without loading its bytes. *)
+        (match Attachment_store.get_byte_range store ~sha256 ~start:0 ~length:0 with
+         | Error error -> failed "blob" error
+         | Ok None -> unavailable "unavailable"
+         | Ok (Some _) ->
+           sha256, Ok (`Assoc [
+             "id", `String meta.id; "name", `String name; "media_type", `String mime_type; "bytes", `Int size ]))
+      | Ok (Some _ | None) -> unavailable "unavailable"
   in
   let uploaded = Option.value row.attachments ~default:[]
     |> List.filter_map (fun (att : Chat.attachment) ->
-      entry ~id:att.id ~name:att.name ~mime_type:att.mime_type ~size:att.size) in
+      Attachment_store.parse_id att.id
+      |> Result.to_option
+      |> Option.map (fun sha256 ->
+        entry ~sha256 ~name:att.name ~mime_type:att.mime_type ~size:att.size)) in
   let posted = Option.value row.blocks ~default:[]
     |> List.filter_map (function
       | B.Attach { name; mime_type = Some mime_type; size_bytes = Some size; src = Some src; _ } ->
-        Option.bind (Attachment_store.id_of_reference src)
-          (fun id -> entry ~id ~name ~mime_type ~size)
+        Attachment_store.sha256_of_reference src
+        |> Option.map (fun sha256 -> entry ~sha256 ~name ~mime_type ~size)
       | Attach _ | Text _ | Heading _ | Table _ | Chart _ | Image _ | Link _ | Voice _
       | Code _ | Mermaid _ | Unordered_list _ | Callout _ | Svg _ | Status _ | Trace _
       | Thinking _ -> None) in
   let rec unique seen = function
     | [] -> []
-    | (id, _) :: rest when List.mem id seen -> unique seen rest
-    | (id, value) :: rest -> value :: unique (id :: seen) rest
+    | (sha256, _) :: rest when List.exists (Agent_core_sha256.equal sha256) seen -> unique seen rest
+    | (sha256, value) :: rest -> value :: unique (sha256 :: seen) rest
   in
   let available, unavailable =
     List.partition_map (function Ok file -> Either.Left file | Error issue -> Either.Right issue)

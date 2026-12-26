@@ -169,7 +169,8 @@ let hide_refs refs =
     List.concat_map (fun value ->
       let value = String.trim value in
       match Media_ref_scan.parse_attachment_reference value with
-      | Some reference -> [ value; Media_ref_scan.reference_sha256 reference ]
+      | Some reference ->
+        [ value; Agent_core_sha256.to_hex (Media_ref_scan.reference_sha256 reference) ]
       | None when value = "" -> []
       | None when Re.execp links value ->
         (* The same private URL can occur verbatim in text and already
@@ -193,7 +194,10 @@ let hide_id matched =
   | None -> value
 
 let text value =
-  let media = hide_refs (Media_ref_scan.extract_bare_media_digests value) in
+  let media =
+    hide_refs
+      (List.map Agent_core_sha256.to_hex (Media_ref_scan.extract_bare_media_digests value))
+  in
   value
   |> Re.replace links ~f:(fun group -> display (destination (Re.Group.get group 0)))
   |> Re.replace attachment ~f:hide_id

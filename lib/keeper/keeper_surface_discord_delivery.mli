@@ -21,7 +21,7 @@ type discord_delivery =
   | Presentation of
       Discord_document.t
       * Discord_rest_client.document
-      * (string * Discord_rest_client.upload) list
+      * (Agent_core_sha256.t * Discord_rest_client.upload) list
 
 val prepare_discord_delivery :
   base_path:string ->

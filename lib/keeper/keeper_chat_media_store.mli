@@ -22,7 +22,8 @@ val max_wire_bytes : unit -> int
     returns [(sha256, url)] where [url] is [/api/v1/attachments/att_<sha256>].
     The write is idempotent and atomic. *)
 val persist_result :
-  base_dir:string -> media_type:string -> data:string -> (string * string, string) result
+  base_dir:string -> media_type:string -> data:string ->
+  (Agent_core_sha256.t * string, string) result
 
 (** Human-readable error for logs. Does not include the media payload; callers
     exposing failures to clients should still mask [Write_failed] details because
@@ -45,4 +46,4 @@ val persist_media_source_result :
   base_dir:string ->
   media_type:string ->
   source:Llm_provider.Types.media_source ->
-  (string * string, persist_error) result
+  (Agent_core_sha256.t * string, persist_error) result

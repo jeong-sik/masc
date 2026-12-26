@@ -39,6 +39,10 @@ val direct_message :
   attachments:Keeper_chat_store.attachment list ->
   unit ->
   (direct_message, request_error) result
+(** [user_blocks] name every one of [attachments]: whoever reads them from a
+    request adds the blocks that are missing
+    ({!Keeper_multimodal_input.normalize_user_blocks}). An attachment that no
+    block names is not sent. *)
 
 val direct_message_with_keeper_name :
   direct_message -> string -> (direct_message, request_error) result

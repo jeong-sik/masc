@@ -1,35 +1,44 @@
 (* The stored attachments a Discord post carries, checked and made ready to
    send. The Keeper's post tool and the operator's reply both use it. *)
 
-let discord_upload_of_attachment ~approved ~index store id =
+let attachment_error sha256 detail =
+  Printf.sprintf "attachment %s: %s" (Attachment_store.id_of_sha256 sha256) detail
+
+let attachment_store_error sha256 error =
+  attachment_error sha256 (Attachment_store.get_error_to_string error)
+
+let discord_upload_of_attachment ~approved ~index store sha256 =
   let open Result.Syntax in
-  let* file = Keeper_post_uploads.load approved ~index store ~id in
+  let* file = Keeper_post_uploads.load approved ~index store ~sha256 in
   Discord_rest_client.upload ~filename:file.filename ~media_type:file.mime_type file.bytes
-  |> Result.map_error (Printf.sprintf "attachment %s: %s" id)
+  |> Result.map_error (attachment_error sha256)
 
 let map_files f (first, rest) =
   let open Result.Syntax in
   let* first = f ~index:1 first in
   let rec loop index acc = function
     | [] -> Ok (first, List.rev acc)
-    | id :: ids ->
-      let* upload = f ~index id in
-      loop (index + 1) (upload :: acc) ids
+    | sha256 :: files ->
+      let* upload = f ~index sha256 in
+      loop (index + 1) (upload :: acc) files
   in
   loop 2 [] rest
 ;;
 
-let stored_bytes store id =
-  match Attachment_store.get_bytes store ~id with
+let stored_bytes store sha256 =
+  match Attachment_store.get_bytes_by_sha256 store ~sha256 with
   | Ok (Some bytes) -> Ok bytes
-  | Ok None -> Error (Printf.sprintf "attachment %s is not in the attachment store" id)
-  | Error error ->
+  | Ok None ->
     Error
-      (Printf.sprintf "attachment %s: %s" id (Attachment_store.get_error_to_string error))
+      (Printf.sprintf
+         "attachment %s is not in the attachment store"
+         (Attachment_store.id_of_sha256 sha256))
+  | Error error -> Error (attachment_store_error sha256 error)
 
 (* A voice message is sound, so its source is read by what its bytes are,
    not by the name or type it was stored under. *)
-let voice_source_format id bytes =
+let voice_source_format sha256 bytes =
+  let id = Attachment_store.id_of_sha256 sha256 in
   match Attachment_store.sniff_mime bytes with
   | Some Attachment_store.Audio_mpeg -> Ok Discord_voice_clip.Mp3
   | Some Attachment_store.Audio_wav -> Ok Discord_voice_clip.Wav
@@ -61,12 +70,11 @@ let prepare ~approved ~base_path files =
   | Keeper_surface_post.Files (first, rest) ->
     let* first, rest = map_files (discord_upload_of_attachment ~approved store) (first, rest) in
     Ok (Some (Channel_gate_discord_state.Uploads (first, rest)))
-  | Keeper_surface_post.Voice_message id ->
-    let* bytes = stored_bytes store id in
-    let* format = voice_source_format id bytes in
+  | Keeper_surface_post.Voice_message sha256 ->
+    let* bytes = stored_bytes store sha256 in
+    let* format = voice_source_format sha256 bytes in
     let* clip =
-      Discord_voice_clip.of_audio format bytes
-      |> Result.map_error (Printf.sprintf "attachment %s: %s" id)
+      Discord_voice_clip.of_audio format bytes |> Result.map_error (attachment_error sha256)
     in
     Ok (Some (Channel_gate_discord_state.Voice clip))
 
@@ -101,38 +109,35 @@ let sent_files = function
   | Channel_gate_discord_state.Uploads (first, rest) -> first :: rest
   | Channel_gate_discord_state.Voice clip -> [ Discord_rest_client.voice_clip_upload clip ]
 
-let attachment_store_error id error =
-  Printf.sprintf "attachment %s: %s" id (Attachment_store.get_error_to_string error)
-
-let attachment_not_held id =
+let attachment_not_held sha256 =
   Printf.sprintf
     "attachment %s is not in this keeper's attachments (absent, or another \
      keeper's ephemeral file)"
-    id
+    (Attachment_store.id_of_sha256 sha256)
 
 (* A Keeper's unposted attachments share one temporary budget, and the store
    drops the oldest when a newer file overfills it, leaving a marker. Naming
    that tells the Keeper to make the file again rather than look for an
    ownership problem. *)
-let attachment_evicted id =
+let attachment_evicted sha256 =
   Printf.sprintf
     "attachment %s was dropped from temporary attachments because newer \
      files filled the %d-byte budget; make or attach it again right before \
      posting"
-    id Attachment_store.default_ephemeral_max_bytes
+    (Attachment_store.id_of_sha256 sha256)
+    Attachment_store.default_ephemeral_max_bytes
 
-let attachment_readable store ~keeper id =
-  match Attachment_store.can_keeper_read store ~keeper ~id_or_sha256:id with
-  | Error error -> Error (attachment_store_error id error)
+let attachment_readable store ~keeper sha256 =
+  match Attachment_store.can_keeper_read store ~keeper ~sha256 with
+  | Error error -> Error (attachment_store_error sha256 error)
   | Ok false ->
-    (match Attachment_store.parse_id_or_sha256 id with
-     | Ok sha256 when Attachment_store.evicted_marker_exists store ~sha256 ->
-       Error (attachment_evicted id)
-     | Ok _ | Error _ -> Error (attachment_not_held id))
+    if Attachment_store.evicted_marker_exists store ~sha256
+    then Error (attachment_evicted sha256)
+    else Error (attachment_not_held sha256)
   | Ok true -> Ok ()
 
-let each_attachment check ids =
-  List.fold_left (fun acc id -> Result.bind acc (fun () -> check id)) (Ok ()) ids
+let each_attachment check files =
+  List.fold_left (fun acc sha256 -> Result.bind acc (fun () -> check sha256)) (Ok ()) files
 
 (* Before approval: every named attachment must be one this Keeper may read,
    and a voice message's must be sound MASC can transcode. Checking changes
@@ -145,10 +150,10 @@ let held ~base_path ~keeper files =
   | Keeper_surface_post.Text_only -> Ok ()
   | Keeper_surface_post.Files (first, rest) ->
     each_attachment (attachment_readable store ~keeper) (first :: rest)
-  | Keeper_surface_post.Voice_message id ->
-    let* () = attachment_readable store ~keeper id in
-    let* bytes = stored_bytes store id in
-    let* (_ : Discord_voice_clip.source_format) = voice_source_format id bytes in
+  | Keeper_surface_post.Voice_message sha256 ->
+    let* () = attachment_readable store ~keeper sha256 in
+    let* bytes = stored_bytes store sha256 in
+    let* (_ : Discord_voice_clip.source_format) = voice_source_format sha256 bytes in
     Ok ()
 
 (* The last step before the post goes to the gate. An ephemeral attachment
@@ -159,20 +164,20 @@ let held ~base_path ~keeper files =
    pending gate record names them; attachment GC reads canonical ids anywhere
    in that tree. *)
 let promoted ~base_path ~keeper files =
-  let ids =
+  let digests =
     match files with
     | Keeper_surface_post.Text_only -> []
     | Keeper_surface_post.Files (first, rest) -> first :: rest
-    | Keeper_surface_post.Voice_message id -> [ id ]
+    | Keeper_surface_post.Voice_message sha256 -> [ sha256 ]
   in
   Attachment_store.promote_to_durable
     (Attachment_store.create ~base_path)
     ~readers:[ keeper ]
-    ~id:Fun.id
-    ids
+    digests
   |> Result.map_error (function
-    | Attachment_store.Not_readable id -> attachment_not_held id
-    | Attachment_store.Promote_failed { item = id; error } -> attachment_store_error id error)
+    | Attachment_store.Not_readable sha256 -> attachment_not_held sha256
+    | Attachment_store.Promote_failed { sha256; error } ->
+      attachment_store_error sha256 error)
 
 let validate_uploads ~approved ~base_path ~content ?reply_to_message_id ~mention_user_ids files =
   let open Result.Syntax in
@@ -182,14 +187,14 @@ let validate_uploads ~approved ~base_path ~content ?reply_to_message_id ~mention
     else Error "Discord content must be valid UTF-8"
   | Files (first, rest) ->
     let store = Attachment_store.create ~base_path in
-    let metadata ~index id =
-      match Attachment_store.get_meta store ~id with
-      | Error detail -> Error (attachment_store_error id detail)
-      | Ok None -> Error (attachment_not_held id)
+    let metadata ~index sha256 =
+      match Attachment_store.get_meta_by_sha256 store ~sha256 with
+      | Error detail -> Error (attachment_store_error sha256 detail)
+      | Ok None -> Error (attachment_not_held sha256)
       | Ok (Some meta) ->
         let* filename = Keeper_post_uploads.filename approved ~index meta in
         Discord_rest_client.upload_metadata ~filename
-          ~media_type:meta.mime_type meta.bytes
+          ~media_type:(Attachment_store.mime_type_of_content meta.content) meta.bytes
     in
     let* first, rest = map_files metadata (first, rest) in
     Channel_gate_discord_state.preflight_files ~content ?reply_to_message_id
@@ -199,39 +204,46 @@ let validate_uploads ~approved ~base_path ~content ?reply_to_message_id ~mention
 (* A component references a filename. Only the approved ID's position and
    format determine the wire name. The stored filename can change after
    approval and must not appear in the name or description. *)
-let document_uploads ~base_path document f =
+let document_uploads ~base_path files f =
   let store = Attachment_store.create ~base_path in
   let open Result.Syntax in
   let rec loop index acc = function
     | [] -> Ok (List.rev acc)
-    | id :: rest ->
-      let* meta = match Attachment_store.get_meta store ~id with
-        | Error detail -> Error (attachment_store_error id detail)
-        | Ok None -> Error (attachment_not_held id)
+    | sha256 :: rest ->
+      let* meta = match Attachment_store.get_meta_by_sha256 store ~sha256 with
+        | Error detail -> Error (attachment_store_error sha256 detail)
+        | Ok None -> Error (attachment_not_held sha256)
         | Ok (Some meta) -> Ok meta
       in
       let* filename = Keeper_post_uploads.filename Keeper_post_uploads.positional ~index meta in
-      let* item = f ~store ~id ~filename ~media_type:meta.mime_type ~byte_size:meta.bytes in
-      loop (index + 1) ((id, item) :: acc) rest
+      let media_type = Attachment_store.mime_type_of_content meta.content in
+      let* item = f ~store ~sha256 ~filename ~media_type ~byte_size:meta.bytes in
+      loop (index + 1) ((sha256, item) :: acc) rest
   in
-  loop 1 [] (Discord_document.attachment_ids document)
+  loop 1 [] (Keeper_post_uploads.discord_ids files)
 ;;
 
-let validate_document ~base_path ~channel_id ?reply_to_message_id document =
+(* The layout is JSON that names its files by id, so its uploads go by id. *)
+let uploads_by_id uploads =
+  List.map (fun (sha256, item) -> Attachment_store.id_of_sha256 sha256, item) uploads
+
+let validate_document ~base_path ~channel_id ?reply_to_message_id ~files document =
   let open Result.Syntax in
-  let* uploads = document_uploads ~base_path document
-    (fun ~store:_ ~id:_ ~filename ~media_type ~byte_size ->
+  let* uploads = document_uploads ~base_path files
+    (fun ~store:_ ~sha256:_ ~filename ~media_type ~byte_size ->
       Discord_rest_client.upload_metadata ~filename ~media_type byte_size) in
-  Discord_rest_client.preflight_document ~channel_id ?reply_to_message_id ~uploads document
+  Discord_rest_client.preflight_document ~channel_id ?reply_to_message_id
+    ~uploads:(uploads_by_id uploads) document
 ;;
 
-let prepare_document ~base_path ~channel_id ?reply_to_message_id document =
+let prepare_document ~base_path ~channel_id ?reply_to_message_id ~files document =
   let open Result.Syntax in
-  let* uploads = document_uploads ~base_path document
-    (fun ~store ~id ~filename ~media_type ~byte_size:_ ->
-      let* bytes = stored_bytes store id in
+  let* uploads = document_uploads ~base_path files
+    (fun ~store ~sha256 ~filename ~media_type ~byte_size:_ ->
+      let* bytes = stored_bytes store sha256 in
       Discord_rest_client.upload ~filename ~media_type bytes) in
   let* request =
-    Discord_rest_client.prepare_document ~channel_id ?reply_to_message_id ~uploads document in
+    Discord_rest_client.prepare_document ~channel_id ?reply_to_message_id
+      ~uploads:(uploads_by_id uploads) document in
   Ok (request, uploads)
 ;;

@@ -13,7 +13,7 @@ type t =
   ; calls : Calls.t
   ; child_journal : Child_journal.t
   ; task_journal : Task_journal.t
-  ; stored_attachments : Ids.Execution_id.t -> string list
+  ; stored_attachments : Ids.Execution_id.t -> Agent_core_sha256.t list
   ; publish_event : Events.keeper_chat_event -> unit
   ; mutex : Eio.Mutex.t
   ; mutable bridge : Bridge.state

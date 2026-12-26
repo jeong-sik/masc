@@ -1241,8 +1241,9 @@ let with_sent_files ?(attachment_ids = []) content = function
     let ids = Array.of_list attachment_ids in
     let reference index file =
       match file with
-      | Attach data when index < Array.length ids && Result.is_ok (Attachment_store.parse_id ids.(index)) ->
-        Attach { data with src = Some (Attachment_store.url_of_id ids.(index)) }
+      | Attach data when index < Array.length ids ->
+        let id = Attachment_store.id_of_sha256 ids.(index) in
+        Attach { data with src = Some (Attachment_store.url_of_id id) }
       | Attach _ | Image _ | Text _ | Heading _ | Unordered_list _ | Callout _ | Table _
       | Chart _ | Code _ | Mermaid _ | Link _ | Voice _ | Status _ | Svg _
       | Trace _ | Thinking _ -> file

@@ -41,7 +41,9 @@ let discord_document_of_args ~surface ~content ~mention_user_ids ~files
       | Keeper_surface_post.Voice_message _ ->
         Error "Discord voice messages cannot contain components"
       | Text_only | Files _ ->
-        let attachment_ids = Keeper_post_uploads.discord_ids files in
+        let attachment_ids =
+          List.map Attachment_store.id_of_sha256 (Keeper_post_uploads.discord_ids files)
+        in
         let decode = Discord_document.make ~content ~mention_user_ids ~attachment_ids in
         let* declared = decode components in
         let redacted = redact components in

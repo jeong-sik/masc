@@ -119,7 +119,7 @@ let data_of_worker_result_with_store ?persist_media (result : Mcp_protocol.Mcp_t
            persisted_metas := meta :: !persisted_metas;
            [ "attachment_id", `String meta.id
            ; "url", `String (Attachment_store.url_of_id meta.id)
-           ; "artifact", `String meta.sha256
+           ; "artifact", `String (Agent_core_sha256.to_hex meta.sha256)
            ; "bytes", `Int meta.bytes
            ])
     in
@@ -177,28 +177,17 @@ let data_of_worker_result (result : Mcp_protocol.Mcp_types.tool_result) =
    [content_blocks] shows a model only those. One text block names the
    handles, so a later [keeper_image_read] can be given the image this
    result returned. *)
-let stored_media_block data =
-  let handle = function
-    | `Assoc meta ->
-      (match List.assoc_opt "attachment_id" meta, List.assoc_opt "mime_type" meta with
-       | Some (`String id), Some (`String mime) -> Some (Printf.sprintf "%s (%s)" id mime)
-       | _ -> None)
-    | _ -> None
-  in
-  match data with
-  | `Assoc fields ->
-    (match List.assoc_opt "attachments" fields with
-     | Some (`List metas) ->
-       (match List.filter_map handle metas with
-        | [] -> []
-        | handles ->
-          [ Llm_provider.Types.Text
-              (Printf.sprintf
-                 "Stored media, readable later with keeper_image_read attachment_id: %s"
-                 (String.concat ", " handles))
-          ])
-     | _ -> [])
-  | _ -> []
+let stored_media_block = function
+  | [] -> []
+  | stored ->
+    let handle (meta : Attachment_store.meta) =
+      Printf.sprintf "%s (%s)" meta.id (Attachment_store.mime_type_of_content meta.content)
+    in
+    [ Llm_provider.Types.Text
+        (Printf.sprintf
+           "Stored media, readable later with keeper_image_read attachment_id: %s"
+           (String.concat ", " (List.map handle stored)))
+    ]
 
 let success_observer = Atomic.make (fun ~config:_ ~keeper_name:_ ~tool_name:_ _ -> None)
 
@@ -250,7 +239,7 @@ let complete ~config ~keeper_name ~tool_name ~start_time
             in
             Tool_result.make_ok ~tool_name ~start_time ~data
               ?metadata:result._meta
-              ~content_blocks:(List.map content_block result.content @ stored_media_block data) ()
+              ~content_blocks:(List.map content_block result.content @ stored_media_block stored) ()
             |> Keeper_tool_execution.of_tool_result ?already_observed_by
             |> Keeper_tool_execution.with_made_attachments stored
             |> Keeper_tool_execution.with_retained_artifacts files

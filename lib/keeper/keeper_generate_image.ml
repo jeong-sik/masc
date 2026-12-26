@@ -847,7 +847,7 @@ let handle_with_outcome_for_owner
                       | (first, _, _) :: _ ->
                         [ "attachment_id", `String first.id
                         ; "url", `String (Attachment_store.url_of_id first.id)
-                        ; "artifact", `String first.sha256
+                        ; "artifact", `String (Agent_core_sha256.to_hex first.sha256)
                         ]
                       | [] -> []
                     in
@@ -888,7 +888,7 @@ let handle_with_outcome_for_owner
                       List.map
                         (fun ((att : Attachment_store.meta), raw_bytes, _) ->
                            Llm_provider.Types.image_block
-                             ~media_type:att.mime_type
+                             ~media_type:(Attachment_store.mime_type_of_content att.content)
                              ~source:
                                (Llm_provider.Types.Base64
                                   (Base64.encode_string raw_bytes)))

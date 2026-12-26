@@ -129,9 +129,9 @@ val reply_to_message_id_of_args :
 
 type discord_files =
   | Text_only
-  | Files of string * string list
-      (** Canonical attachment ids uploaded with the text, in order. *)
-  | Voice_message of string
+  | Files of Agent_core_sha256.t * Agent_core_sha256.t list
+      (** Attachments uploaded with the text, in order. *)
+  | Voice_message of Agent_core_sha256.t
       (** One audio attachment sent as a Discord voice message after the
           text, which Discord does not allow on the voice message itself. *)
 
@@ -161,8 +161,8 @@ val discord_files_to_fields : discord_files -> (string * Yojson.Safe.t) list
 
 type slack_files =
   | Slack_text_only
-  | Slack_files of string * string list
-      (** Canonical attachment ids uploaded to Slack, in order. *)
+  | Slack_files of Agent_core_sha256.t * Agent_core_sha256.t list
+      (** Attachments uploaded to Slack, in order. *)
 
 val slack_files_of_fields :
   (string * Yojson.Safe.t) list -> (slack_files, string) result

@@ -44,33 +44,36 @@ let create ~keeper_name ?base_path ?base_url () =
 let blocks t = List.rev t.blocks
 let private_refs t = t.private_refs
 let add_block t block = t.blocks <- block :: t.blocks
-let keep_private t token = t.private_refs <- token :: t.private_refs
+let hide t reference = t.private_refs <- reference :: t.private_refs
+let keep_private t sha256 = hide t (Attachment_store.id_of_sha256 sha256)
 
-let add_file t ~token load =
-  keep_private t token;
+let add_file t reference load =
   let resolution =
     match t.base_path with
     | None -> Files.Unavailable "reply attachment store unavailable"
     | Some base_path -> load ~batch:t.files ~base_path
   in
-  t.files <- Files.collect t.files ~token resolution
+  t.files <- Files.collect t.files reference resolution
 ;;
 
-let attachment t ~title token =
-  add_file t ~token (fun ~batch ~base_path ->
-    Files.reply_attachment ~batch ~base_path ~keeper_name:t.keeper_name ~title token)
+let attachment t ~title sha256 =
+  keep_private t sha256;
+  add_file t (Files.Stored sha256) (fun ~batch ~base_path ->
+    Files.reply_attachment ~batch ~base_path ~keeper_name:t.keeper_name ~title sha256)
 ;;
 
 let voice t ~message_text token =
-  add_file t ~token (fun ~batch ~base_path ->
+  hide t token;
+  let reference = Files.audio_reference token in
+  add_file t reference (fun ~batch ~base_path ->
     Files.load_local_audio_clip ~batch ~base_path ~keeper_name:t.keeper_name ~message_text
-      token)
+      reference)
 ;;
 
 (* A file of this server is uploaded. Any other address can only be shown. *)
 let at_url t ~title ~external_block url =
   match Files.extract_local_media_token_from_url ?base_url:t.base_url url with
-  | Some token -> attachment t ~title token
+  | Some sha256 -> attachment t ~title sha256
   | None -> Option.iter (add_block t) (external_block ())
 ;;
 

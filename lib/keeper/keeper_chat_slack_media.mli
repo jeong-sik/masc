@@ -22,10 +22,10 @@ val image : t -> caption:string option -> string -> unit
 val generated : t -> media_type:string -> string -> unit
 (** Media of the open response, at its URL. *)
 
-val attachment : t -> title:string option -> string -> unit
+val attachment : t -> title:string option -> Agent_core_sha256.t -> unit
 val voice : t -> message_text:string -> string -> unit
 
-val keep_private : t -> string -> unit
+val keep_private : t -> Agent_core_sha256.t -> unit
 (** A stored file that the reply does not carry. A reviewer never sees the
     reference. *)
 

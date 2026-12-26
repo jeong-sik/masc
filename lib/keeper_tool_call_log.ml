@@ -230,7 +230,8 @@ let pending_mcp_view : Keeper_mcp_view.t Invocation_table.t =
   Invocation_table.create 8
 let pending_mcp_images : Tool_output.artifact_ref list Invocation_table.t =
   Invocation_table.create 8
-let pending_made_attachments : string list Invocation_table.t = Invocation_table.create 8
+let pending_made_attachments : Agent_core_sha256.t list Invocation_table.t =
+  Invocation_table.create 8
 let retained_artifacts_mu = Stdlib.Mutex.create ()
 let with_retained_artifacts_lock f =
   Stdlib.Mutex.lock retained_artifacts_mu;
@@ -254,7 +255,7 @@ let made_attachments_key = "made_attachments"
 
 let made_attachments_of_row row =
   let id = function
-    | `String raw -> Result.map (fun _sha256 -> raw) (Attachment_store.parse_id raw)
+    | `String raw -> Attachment_store.parse_id raw
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
       Error (made_attachments_key ^ " holds an entry that is not an attachment id")
   in
@@ -1256,7 +1257,13 @@ let log_call
       let made_attachments_field =
         match made_attachments with
         | [] -> []
-        | ids -> [ made_attachments_key, `List (List.map (fun id -> `String id) ids) ]
+        | made ->
+          [ ( made_attachments_key
+            , `List
+                (List.map
+                   (fun sha256 -> `String (Attachment_store.id_of_sha256 sha256))
+                   made) )
+          ]
       in
       (* Secret-bearing keys are masked before anything reads the evidence. It
          is stored with the same per-leaf bound as [input] (a receipt's detail

@@ -50,8 +50,8 @@ type t = private
   ; file_target : Keeper_file_target.t option
       (** The file a completed filesystem tool call named, fixed when it
           executed. [None] for every call that is not a filesystem tool. *)
-  ; made_attachments : string list
-      (** The attachment ids this call's result hands over, in the order the
+  ; made_attachments : Agent_core_sha256.t list
+      (** The attachments this call's result hands over, in the order the
           call stored them. Only {!with_made_attachments} adds one, from the
           store's own record of the write. A reader takes the files a tool
           made from here, never from ids that appear in its text. *)

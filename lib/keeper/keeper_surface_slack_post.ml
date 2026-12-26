@@ -83,9 +83,9 @@ let slack_post_blocks ~mention_user_ids ~content slack_files blocks =
       ^ ". content must fit one Slack message: shorten it, or send the whole text as a file \
          with attachment_ids")
 
-let slack_upload_of_attachment ~approved ~index store id =
+let slack_upload_of_attachment ~approved ~index store sha256 =
   let open Result.Syntax in
-  let* file = Keeper_post_uploads.load approved ~index store ~id in
+  let* file = Keeper_post_uploads.load approved ~index store ~sha256 in
   Ok
     { Slack_rest_client.filename = file.filename
     ; title = Some file.filename
@@ -99,8 +99,8 @@ let slack_files_prepare ~base_path ~approved = function
     let store = Attachment_store.create ~base_path in
     let rec collect index acc = function
       | [] -> Ok (List.rev acc)
-      | id :: more ->
-        Result.bind (slack_upload_of_attachment ~approved ~index store id) (fun spec ->
+      | sha256 :: more ->
+        Result.bind (slack_upload_of_attachment ~approved ~index store sha256) (fun spec ->
           collect (index + 1) (spec :: acc) more)
     in
     collect 1 [] (first :: rest)

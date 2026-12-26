@@ -5,32 +5,54 @@ type item =
   ; bytes : string }
 
 type pending =
-  { dedup_key : string
+  { sha256 : Agent_core_sha256.t
   ; filename : string option
   ; title : string option
   ; content_type : string
   ; bytes : string
   }
 
-module By_id = Map.Make (String)
+type reference =
+  | Stored of Agent_core_sha256.t
+  | Clip of string
+  | Unknown_clip of string
+
+let audio_reference token =
+  let token = String.trim token in
+  if Voice_bridge_core.is_audio_token token then Clip token
+  else
+    match Attachment_store.parse_id_or_sha256 token with
+    | Ok sha256 -> Stored sha256
+    | Error _ -> Unknown_clip token
+
+module By_id = Map.Make (struct
+    type t = reference
+
+    let compare a b =
+      match a, b with
+      | Stored a, Stored b -> Agent_core_sha256.compare a b
+      | Clip a, Clip b | Unknown_clip a, Unknown_clip b -> String.compare a b
+      | Stored _, (Clip _ | Unknown_clip _) | Clip _, Unknown_clip _ -> -1
+      | (Clip _ | Unknown_clip _), Stored _ | Unknown_clip _, Clip _ -> 1
+  end)
 
 type entry =
   | File of pending
-  | Alias of string
+  | Alias of Agent_core_sha256.t
   | Omitted
   | Missing of string
   | Over_limit
 
 type batch =
   { entries : entry By_id.t
-  ; order_rev : string list
+  ; order_rev : reference list
   ; total_bytes : int
   }
 
 let empty = { entries = By_id.empty; order_rev = []; total_bytes = 0 }
 
-let find_file batch key =
-  match By_id.find_opt key batch.entries with
+let find_file batch sha256 =
+  match By_id.find_opt (Stored sha256) batch.entries with
   | Some (File file) -> Some file
   | Some (Alias _ | Omitted | Missing _ | Over_limit) | None -> None
 
@@ -50,7 +72,7 @@ let ordered batch =
     | key :: rest ->
       let next = By_id.remove key remaining in
       match By_id.find_opt key remaining with
-      | Some (Alias id) -> visit next files failures (id :: rest)
+      | Some (Alias sha256) -> visit next files failures (Stored sha256 :: rest)
       | Some (File file) -> visit next (file :: files) failures rest
       | Some (Missing reason) -> visit next files (reason :: failures) rest
       | Some Over_limit ->
@@ -104,28 +126,22 @@ let record batch key entry =
   { batch with entries = By_id.add key entry batch.entries; order_rev }
 
 let add batch incoming =
-  let id = incoming.dedup_key in
-  match find_file batch id with
+  let key = Stored incoming.sha256 in
+  match find_file batch incoming.sha256 with
   | Some file ->
     (match file.title with
      | Some _ -> batch
-     | None -> record batch id (File { file with title = incoming.title }))
+     | None -> record batch key (File { file with title = incoming.title }))
   | None ->
     let size = String.length incoming.bytes in
     if size > Attachment_store.max_video_bytes () - batch.total_bytes then
-      record batch id Over_limit
+      record batch key Over_limit
     else
-      record { batch with total_bytes = batch.total_bytes + size } id (File incoming)
+      record { batch with total_bytes = batch.total_bytes + size } key (File incoming)
 
 type resolution = Ready of pending | Excluded | Unavailable of string
 
-let collect batch ~token resolution =
-  let reference =
-    let token = String.trim token in
-    match Attachment_store.parse_id_or_sha256 token with
-    | Ok sha -> sha
-    | Error _ -> "local:" ^ Agent_core_sha256.hex token
-  in
+let collect batch reference resolution =
   match resolution with
   | Excluded ->
     (match By_id.find_opt reference batch.entries with
@@ -136,14 +152,14 @@ let collect batch ~token resolution =
     else record batch reference (Missing reason)
   | Ready item ->
     let batch =
-      if String.equal reference item.dedup_key then batch
-      else record batch reference (Alias item.dedup_key)
+      match reference with
+      | Stored sha256 when Agent_core_sha256.equal sha256 item.sha256 -> batch
+      | Stored _ | Clip _ | Unknown_clip _ -> record batch reference (Alias item.sha256)
     in
     add batch item
 
 (* Why a file the reply could carry stays behind. *)
 type withheld =
-  | Not_an_attachment
   | Kept_for_explicit_post of Attachment_store.origin
   | Empty_file
   | Too_large of { bytes : int; limit : int }
@@ -159,7 +175,6 @@ let explain ~keeper_name = function
       keeper_name (Attachment_store.origin_to_string origin);
     Excluded
   | Not_readable_by_keeper -> Excluded
-  | Not_an_attachment -> Unavailable "invalid reply attachment id"
   | Empty_file -> Unavailable "empty reply attachment"
   | Too_large { bytes; limit } ->
     Log.Keeper.warn "keeper_chat_reply_media: %s skipped %d bytes over the %d byte reply limit"
@@ -263,25 +278,17 @@ let extract_local_media_token_from_url ?base_url raw_url =
             String.sub path (String.length prefix)
               (String.length path - String.length prefix)
           in
-          if String.contains rest '/' then None
-          else
-            let token = String.trim rest in
-            if String.equal token "" then None else Some token
+          if String.contains rest '/' then None else Some (String.trim rest)
         else None
       in
-      match strip_exact_segment Attachment_store.url_prefix with
-      | Some token when Result.is_ok (Attachment_store.parse_id token) ->
-        Some token
-      | Some _ | None ->
-        (match strip_exact_segment Media_ref_scan.media_path_prefix with
-         | Some token when Result.is_ok (Attachment_store.parse_id_or_sha256 token) ->
-           Some token
-         | Some _ | None -> None)
+      let named prefix parse =
+        Option.bind (strip_exact_segment prefix) (fun token -> Result.to_option (parse token))
+      in
+      match named Attachment_store.url_prefix Attachment_store.parse_id with
+      | Some _ as sha256 -> sha256
+      | None -> named Media_ref_scan.media_path_prefix Attachment_store.parse_id_or_sha256
 
-let load_local_attachment ~base_path ~keeper_name ~title token =
-  match Attachment_store.parse_id_or_sha256 (String.trim token) with
-  | Error _ -> Error Not_an_attachment
-  | Ok sha256 ->
+let load_local_attachment ~base_path ~keeper_name ~title sha256 =
     let store = Attachment_store.create ~base_path in
     (match Attachment_store.get_meta_by_sha256 store ~sha256 with
      | Ok (Some (meta : Attachment_store.meta)) ->
@@ -296,17 +303,16 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
           Error (Kept_for_explicit_post origin)
         | Attachment_store.Model_generated ->
           let limit =
-            match meta.kind with
+            match Attachment_store.media_kind_of_content meta.content with
             | Attachment_store.Video -> Attachment_store.max_video_bytes ()
             | Image | Audio | Document -> Attachment_store.max_bytes ()
           in
-          if not (Attachment_store.is_canonical_mime meta.mime_type) then Error Store_failed
-          else if meta.bytes <= 0 then Error Empty_file
+          if meta.bytes <= 0 then Error Empty_file
           else if meta.bytes > limit then Error (Too_large { bytes = meta.bytes; limit })
           else
             (match
                Attachment_store.can_keeper_read store ~keeper:keeper_name
-                 ~id_or_sha256:meta.sha256
+                 ~sha256:meta.sha256
              with
              | Error _ -> Error Store_failed
              | Ok false ->
@@ -333,45 +339,38 @@ let load_local_attachment ~base_path ~keeper_name ~title token =
                     | Some _ | None -> None
                   in
                   Ok
-                    { dedup_key = meta.sha256
+                    { sha256
                     ; filename
                     ; title
-                    ; content_type = meta.mime_type
+                    ; content_type = Attachment_store.mime_type_of_content meta.content
                     ; bytes
                     })))
      | Error _ -> Error Store_failed
      | Ok None -> Error Not_stored)
 
 (* Never copy a store path or a playback token into the delivery error. *)
-let read_attachment ~base_path ~keeper_name ~title token =
+let read_attachment ~base_path ~keeper_name ~title sha256 =
   match Systhread_host.run ~label:__FUNCTION__ (fun () ->
-    load_local_attachment ~base_path ~keeper_name ~title token) with
+    load_local_attachment ~base_path ~keeper_name ~title sha256) with
   | Ok item -> Ready item
   | Error withheld -> explain ~keeper_name withheld
 
 (* A provider can emit a media delta, a typed attachment and an image
    block for the same file. Reuse this attempt's authorized bytes. *)
-let reply_attachment ~batch ~base_path ~keeper_name ~title token =
-  let existing =
-    match Attachment_store.parse_id_or_sha256 (String.trim token) with
-    | Ok sha -> find_file batch sha
-    | Error _ -> None
-  in
-  match existing with
+let reply_attachment ~batch ~base_path ~keeper_name ~title sha256 =
+  match find_file batch sha256 with
   | Some found -> Ready { found with title }
-  | None -> read_attachment ~base_path ~keeper_name ~title token
+  | None -> read_attachment ~base_path ~keeper_name ~title sha256
 
-let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
-  let token = String.trim token in
+let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text reference =
   let title =
     let trimmed = String.trim message_text in
     if String.equal trimmed "" then None else Some trimmed
   in
-  if not (Voice_bridge_core.is_audio_token token) then
-    match Attachment_store.parse_id_or_sha256 token with
-    | Ok _ -> reply_attachment ~batch ~base_path ~keeper_name ~title token
-    | Error _ -> Unavailable "invalid voice clip reference"
-  else
+  match reference with
+  | Stored sha256 -> reply_attachment ~batch ~base_path ~keeper_name ~title sha256
+  | Unknown_clip _ -> Unavailable "invalid voice clip reference"
+  | Clip token ->
     let dir =
       Filename.concat
         (Common.masc_dir_from_base_path ~base_path)
@@ -386,9 +385,8 @@ let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
         | Some bytes ->
           (* The voice tool can also emit the same recording as an
              attachment. Use the store's content identity for both forms. *)
-          let dedup_key = Agent_core_sha256.hex bytes in
           Ready
-            { dedup_key
+            { sha256 = Agent_core_sha256.digest_string bytes
             ; filename = Some (Voice_bridge_core.clip_attachment_filename format)
             ; title
             ; content_type = Voice_bridge_core.clip_content_type format

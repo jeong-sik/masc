@@ -132,7 +132,7 @@ def read_gate_expectations(path, manifest_names):
 def read_parser_allowlist(path):
     """lib/installed_dashboard.ml closed parse_companions allowlist."""
     text = path.read_text(encoding='utf-8')
-    match = re.search(r'List\.mem name \[([^\]]*)\]', text)
+    match = re.search(r'let parse_companions json =\n.*?~optional:\[([^\]]*)\]', text, re.S)
     if match is None:
         raise AssertionError(f'{path}: no parse_companions allowlist found')
     return _checked(path, 'parse_companions allowlist', re.findall(r'"([^"]+)"', match.group(1)))

@@ -40,12 +40,12 @@ type write_error =
 
 let write_error_to_string = function
   | Directory_unusable { dir; detail } ->
-    Printf.sprintf "the auth directory %s cannot hold local operator files: %s" dir detail
+    Printf.sprintf "the auth directory %s cannot hold private files: %s" dir detail
   | Not_replaced { path; detail } ->
-    Printf.sprintf "the local operator file %s was not replaced: %s" path detail
+    Printf.sprintf "the private file %s was not replaced: %s" path detail
   | Replaced_but_not_durable { path; detail } ->
     Printf.sprintf
-      "the local operator file %s was replaced and is not known to be durable: %s"
+      "the private file %s was replaced and is not known to be durable: %s"
       path
       detail
 ;;

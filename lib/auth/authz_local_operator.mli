@@ -1,5 +1,6 @@
 (* Host-local credential files for the automatic bootstrap Local_operator
-   Admin principal (0600 files under <base_path>/.masc/auth/). *)
+   Admin principal (0600 files under <base_path>/.masc/auth/), and the reading
+   and writing of a private file of that directory. *)
 
 (** [<base_path>/.masc/auth]. *)
 val auth_dir : base_path:string -> string
@@ -34,6 +35,23 @@ type write_error =
       }
 
 val write_error_to_string : write_error -> string
+
+(** Atomically writes [filename] of {!auth_dir} with mode [0600] via
+    [Fs_compat.save_file_atomic_strict_staged], and gives its path. The
+    directory is made when it is not there. It is refused when another account
+    owns it or may write it. *)
+val write_private_file
+  :  base_path:string
+  -> filename:string
+  -> string
+  -> (string, write_error) result
+
+(** Reads [filename] of {!auth_dir}, or [None] when it is not there. A file or a
+    directory that another account owns or may open is an [Error]. *)
+val read_private_file
+  :  base_path:string
+  -> filename:string
+  -> (string option, string) result
 
 (** Atomically writes [local-operator.key] with mode [0600] via
     [Fs_compat.save_file_atomic_strict_staged]. *)

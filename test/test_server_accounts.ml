@@ -79,7 +79,7 @@ let refused (_ : Httpun.Request.t) reqd = Http_server_eio.Response.method_not_al
 let test_a_route_added_after_the_table_is_made () =
   let kept = ref None in
   let table =
-    Server_account_table.make (fun router ->
+    Server_account_table.make ~seen:ignore (fun router ->
       kept := Some router;
       Server_route.get Server_route.Always_public Server_health_paths.health answered router)
   in
@@ -110,6 +110,31 @@ let test_a_route_added_after_the_table_is_made () =
     "the route of the table that a later one would replace"
     (Some 200)
     (status_from_table table ~meth:"GET" ~path:Server_health_paths.health)
+;;
+
+(* The record of last uses rests on this: a request the table does not tell of
+   leaves a stranger's use out of the list. *)
+let test_each_request_is_told_before_it_is_answered () =
+  let told = ref [] in
+  let table =
+    Server_account_table.make
+      ~seen:(fun (request : Httpun.Request.t) -> told := request.target :: !told)
+      (Server_route.get
+         Server_route.Always_public
+         Server_health_paths.health
+         (fun request reqd ->
+           told := "answered" :: !told;
+           answered request reqd))
+  in
+  let status ~meth ~path = Option.get (status_from_table table ~meth ~path) in
+  let routed = status ~meth:"GET" ~path:Server_health_paths.health in
+  let other_method = status ~meth:"POST" ~path:Server_health_paths.health in
+  let unrouted = status ~meth:"GET" ~path:"/nothing" in
+  Alcotest.(check (list int)) "the answers" [ 200; 405; 404 ] [ routed; other_method; unrouted ];
+  Alcotest.(check (list string))
+    "what the table told, in order"
+    [ Server_health_paths.health; "answered"; Server_health_paths.health; "/nothing" ]
+    (List.rev !told)
 ;;
 
 (* ---- the server ---- *)
@@ -2139,6 +2164,10 @@ let () =
             "a route added after the table is made"
             `Quick
             test_a_route_added_after_the_table_is_made
+        ; Alcotest.test_case
+            "each request is told before it is answered"
+            `Quick
+            test_each_request_is_told_before_it_is_answered
         ; Alcotest.test_case
             "the boot stops on an HTTP mode outside its vocabulary"
             `Quick

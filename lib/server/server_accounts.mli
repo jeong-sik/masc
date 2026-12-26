@@ -26,7 +26,7 @@
     routes use [Server_auth_gate_wrappers] to call [Auth_gate.decide].
     Self-authenticated routes apply their own protocol checks in the handler.
     {!run} makes the table with {!Server_account_table.make} before it
-    listens.
+    listens, and the table tells {!Server_credential_use.note} of each request.
 
     The table holds the three health probes, the login routes
     ({!Server_login_http.add_routes}): the start and the callback of a

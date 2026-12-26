@@ -5543,6 +5543,7 @@
 (include stanzas/test_authz_permission_set_event.inc)
 (include stanzas/test_authz_service_credential_event.inc)
 (include stanzas/test_authz_credential_auth.inc)
+(include stanzas/test_server_credential_use.inc)
 (include stanzas/test_auth_gate.inc)
 (include stanzas/test_authz_credential_presentation.inc)
 (include stanzas/test_authz_principal_event.inc)

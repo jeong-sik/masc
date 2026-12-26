@@ -44,7 +44,7 @@
     returns [Judged_by_route]. *)
 
 (** What authenticated the request. *)
-type binding =
+type binding = Authz_credential_use.credential =
   | Session of Authz_types.Session_id.t
   | Pat of Authz_types.Pat_id.t
   | Service_credential of Authz_types.Service_credential_id.t
@@ -184,6 +184,12 @@ type request =
   ; origin : Authz_browser_request.origin
   ; csrf : string option
   }
+
+(** The credential of the request, when it works, whatever route the request is
+    for: [None] when it presents none, when {!decide} would refuse it, and for a
+    session whose unsafe request lacks the origin or the CSRF token it needs. It
+    allows nothing. {!Server_credential_use} records it. *)
+val credential : Authz_zone.trusted -> now_ms:int -> request -> binding option
 
 val decide
   :  Authz_zone.trusted

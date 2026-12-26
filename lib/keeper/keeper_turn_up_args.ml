@@ -214,45 +214,31 @@ let parse_max_context_override args =
            "max_context_override must be an integer or null (received %s)"
            (Json_util.kind_name other))
 
-(* The unknown-key contract, derived from the [parse] body below: every
-   top-level key the parser consumes, and nothing else. A consumed-but-
-   unlisted key would make the gate reject valid traffic; a listed-but-dead
-   key would certify exactly the silent drop this gate exists to kill
-   (R09: [turn_up_arg_unknown]). Keep exactly in sync with [parse]. *)
-(* Carries a value for each field rather than an empty one: a form whose own
-   defaults are refused teaches its requirements through a rejection.
-
-   [network_mode] is the exception, and carries the empty string. "none"
-   blocks the guest's network and "inherit" opens it; a form that suggests
-   either makes that choice for an operator who is not reading it, which is
-   how a keeper built to search the web was created unable to. [parse]
-   refuses the empty string by name, so the form teaches every accepted
-   spelling through the rejection rather than deciding for the reader.
-
-   [sandbox_image] follows the rule, not the exception (#37523): a docker
-   keeper is refused without one, and the line the operator reads in the
-   form is the choice on record. It names [base] from the image catalog,
-   which has no language toolchain; a keeper that builds code edits it.
-
-   [activation_mode] follows it too and names the default: a keeper that also
-   wakes with nothing to do calls its model then, and the person who fills in
-   the form sees that and can write [on_demand] or [manual]. *)
+(* An example name can address a real Keeper. An example role can replace
+   that Keeper's work. Leave those decisions to the operator along with
+   network access. Empty instructions let an update keep the saved role.
+   Show the actual image and activation defaults so either can be changed. *)
 let creation_stem =
   Printf.sprintf
     {json|{
-  "name": "new-keeper",
+  "name": "",
   "activation_mode": "%s",
   "sandbox_profile": "docker",
   "sandbox_image": "%s",
   "network_mode": "",
   "board_interests": [],
-  "instructions": "Replace this with what this keeper is for."
+  "instructions": ""
 }
 |json}
     (Keeper_activation_mode.to_string Keeper_activation_mode.default)
     Keeper_sandbox_image_version.(base_embedded.name)
 ;;
 
+(* The unknown-key contract, derived from the [parse] body below: every
+   top-level key the parser consumes, and nothing else. A consumed-but-
+   unlisted key would make the gate reject valid traffic; a listed-but-dead
+   key would certify exactly the silent drop this gate exists to kill
+   (R09: [turn_up_arg_unknown]). Keep exactly in sync with [parse]. *)
 let known_turn_up_args =
   [ "name"
   ; "runtime_id"

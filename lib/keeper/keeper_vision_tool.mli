@@ -212,12 +212,12 @@ val run_vision
   -> image:readable_image
   -> unit
   -> vision_outcome
-(** The one-shot vision sub-call core (runtime resolution + Provider-boundary
-    call + reply classification). Used by {!handle} and by eager ingestion.
+(** A standalone vision sub-call (runtime resolution + Provider-boundary
+    call + reply classification). It never shares {!reader_for_walk} results.
 
     Standalone vision candidates are derived automatically from configured
-    vision-capable runtimes (with optional [runtime.media.vision_reader]
-    pinned first); exact output lane slots do not implicitly join that fleet.
+    vision-capable runtimes. A configured [runtime.media.vision_reader]
+    selects only that runtime. Exact output lane slots do not implicitly join that fleet.
     Image-capable Codex and Claude clients use their native image and
     output-schema channels.
     [base_path] supplies their process working directory; it is unnecessary

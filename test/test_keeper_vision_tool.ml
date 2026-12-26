@@ -1865,6 +1865,206 @@ let test_cancelled_fallback_read_can_retry_without_cached_failure () =
     assert (project ~mode:Vi.Eager [ image ] = retried);
     assert (!calls = 2))
 
+let with_image_walk ?(settings = vision_failover_runtime_toml) f =
+  with_temp_runtime_toml settings @@ fun () ->
+  with_temp_base @@ fun base_path ->
+  Runtime_quota_window.reset_for_testing ();
+  Fun.protect ~finally:Runtime_quota_window.reset_for_testing @@ fun () ->
+  List.iter (fun id ->
+    let rt = vision_standing_runtime id in
+    Runtime_candidate_standing.observe
+      ~candidate:(Some rt.candidate_backpressure)
+      ~quota_scope:(Some (Runtime_instance.quota_scope_of_runtime rt))
+      (Runtime_candidate_standing.Answered { started_at = Some Float.infinity }))
+    ["p1.vision-a"; "p2.vision-b"];
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
+  Eio_context.with_test_env ~net ~clock ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
+    (fun () -> f ~base_path ~sw ~clock ~net)
+
+let walk_image n =
+  let media_type = "image/png" in
+  let bytes = Printf.sprintf "\x89PNG\r\n\x1a\nimage-%d" n in
+  Agent_core.Types.image_block ~media_type ~source:(stored_source ~media_type bytes)
+
+let test_answer_retries_share_only_this_walks_successes () =
+  with_image_walk @@ fun ~base_path ~sw:_ ~clock:_ ~net:_ ->
+  let calls = ref 0 in
+  let complete ~sw:_ ~clock:_ ~net:_ ~config:_ ~messages:_ ?tools:_ () =
+    incr calls;
+    Ok (ok_response (Printf.sprintf "observation %d" !calls))
+  in
+  let walk keeper_name =
+    Vi.projectors_for_walk ~base_path ~media_store:test_media_store ~keeper_name ~complete ()
+  in
+  let images = List.init 5 walk_image in
+  let first_attempt = ["text.a"] in
+  let retries = [["text.b"; "text.a"]; ["text.c"; "text.b"; "text.a"]] in
+  let exclusions = first_attempt :: retries in
+  let keeper = "image-walk" in
+  (* Control: each candidate owns a new reader, as before. *)
+  List.iter (fun exclude_runtime_ids ->
+    ignore (walk keeper ~exclude_runtime_ids ~mode:Vi.Eager images)) exclusions;
+  Alcotest.(check int) "independent readers each read every image"
+    (List.length images * List.length exclusions) !calls;
+  calls := 0;
+  let attempt = walk keeper in
+  let first = attempt ~exclude_runtime_ids:first_attempt ~mode:Vi.Eager images in
+  List.iter (fun exclude_runtime_ids ->
+    let retry = attempt ~exclude_runtime_ids ~mode:Vi.Eager (List.rev images) in
+    Alcotest.(check bool) "each reading follows its image after reordering"
+      true (retry.blocks = List.rev first.blocks)) retries;
+  let past = attempt ~exclude_runtime_ids:[] ~mode:Vi.Store_only images in
+  Alcotest.(check bool) "history gets references, never eager readings"
+    true (past.blocks <> first.blocks);
+  Alcotest.(check int) "one provider call per distinct current image"
+    (List.length images) !calls;
+  let next = walk keeper ~exclude_runtime_ids:[] ~mode:Vi.Eager images in
+  Alcotest.(check bool) "another turn acquires new readings" true (next.blocks <> first.blocks);
+  ignore (walk "another-keeper" ~exclude_runtime_ids:[] ~mode:Vi.Eager images);
+  Alcotest.(check int) "each turn and Keeper has its own reader"
+    (3 * List.length images) !calls
+
+let test_partial_walk_retries_unfinished_images () =
+  with_image_walk @@ fun ~base_path ~sw:_ ~clock:_ ~net:_ ->
+  let calls = ref 0 in
+  let complete ~sw:_ ~clock:_ ~net:_ ~config:_ ~messages:_ ?tools:_ () =
+    incr calls;
+    match !calls with
+    | 2 -> Ok { (ok_response "partial") with stop_reason = Agent_core.Types.MaxTokens }
+    | 3 -> raise (Eio.Cancel.Cancelled (Failure "cancelled read"))
+    | _ -> Ok (ok_response (Printf.sprintf "reading %d" !calls))
+  in
+  let walk = Vi.projectors_for_walk ~base_path ~media_store:test_media_store
+      ~keeper_name:"partial-walk" ~complete () in
+  let project () =
+    walk ~exclude_runtime_ids:["p2.vision-b"] ~mode:Vi.Eager [walk_image 0; walk_image 1]
+  in
+  let first = project () in
+  (match project () with
+   | exception Eio.Cancel.Cancelled _ -> ()
+   | _ -> Alcotest.fail "cancellation was swallowed");
+  let recovered = project () in
+  Alcotest.(check int) "a cut and then a cancelled read both retry" 4 !calls;
+  (match first.blocks, recovered.blocks with
+   | [a; failed], [same_a; b] ->
+     Alcotest.(check bool) "only the failed image is read again" true
+       (a = same_a && failed <> b)
+   | _ -> Alcotest.fail "a picture disappeared");
+  Alcotest.(check bool) "recovered readings survive the next retry" true
+    (project () = recovered);
+  Alcotest.(check int) "no further call after recovery" 4 !calls
+
+let test_reuse_respects_reader_choice_and_holds () =
+  with_image_walk @@ fun ~base_path ~sw ~clock ~net ->
+  let calls = ref [] in
+  let complete ~sw:_ ~clock:_ ~net:_ ~config ~messages:_ ?tools:_ () =
+    let model = config.Llm_provider.Provider_config.model_id in
+    calls := model :: !calls;
+    Ok (ok_response model)
+  in
+  let read = Vt.reader_for_walk ~base_path ~complete () in
+  let image = readable "\x89PNG\r\n\x1a\nchoice" in
+  let ask exclude_runtime_ids = read ~sw ~clock ~net ~query:"observe" ~image ~exclude_runtime_ids in
+  let expect runtime_id excluded =
+    match ask excluded with
+    | Vt.Vo_ok reading -> Alcotest.(check string) "chosen reader" runtime_id reading.runtime_id
+    | _ -> Alcotest.fail "eligible reader did not answer"
+  in
+  let a = "p1.vision-a" and b = "p2.vision-b" in
+  expect a [];
+  expect b [a];
+  (match Vt.run_vision ~base_path ~complete ~sw ~clock ~net ~runtime_id:a
+           ~query:"observe" ~image () with
+   | Vt.Vo_ok _ -> ()
+   | _ -> Alcotest.fail "standalone read was refused");
+  (match ask [a; b] with
+   | Vt.Vo_no_runtime _ -> ()
+   | _ -> Alcotest.fail "a spent reader supplied an answer");
+  let hold id =
+    Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused
+      ~scope:(Runtime_instance.quota_scope_of_runtime (vision_standing_runtime id))
+      ~resets_at:(Eio.Time.now clock +. 3600.)
+  in
+  hold a;
+  expect b [];
+  hold b;
+  (match ask [] with
+   | Vt.Vo_runtimes_held _ -> ()
+   | _ -> Alcotest.fail "a held reader supplied an answer");
+  Alcotest.(check (list string)) "eligible readers reuse only in their own walk"
+    ["vision-a"; "vision-b"; "vision-a"] (List.rev !calls)
+
+let test_failed_reader_still_precedes_saved_fallback () =
+  with_image_walk @@ fun ~base_path ~sw ~clock ~net ->
+  let calls = ref [] in
+  let complete ~sw:_ ~clock:_ ~net:_ ~config ~messages:_ ?tools:_ () =
+    let model = config.Llm_provider.Provider_config.model_id in
+    calls := model :: !calls;
+    if String.equal model "vision-a" then
+      Ok { (ok_response "partial") with stop_reason = Agent_core.Types.MaxTokens }
+    else Ok (ok_response "second reader")
+  in
+  let read = Vt.reader_for_walk ~base_path ~complete () in
+  let ask () =
+    match read ~sw ~clock ~net ~query:"observe" ~exclude_runtime_ids:[]
+            ~image:(readable "\x89PNG\r\n\x1a\nordered") with
+    | Vt.Vo_ok reading ->
+      Alcotest.(check string) "the fallback answered" "p2.vision-b" reading.runtime_id
+    | _ -> Alcotest.fail "fallback did not read"
+  in
+  ask ();
+  ask ();
+  Alcotest.(check (list string)) "the first reader retries before reuse of the second"
+    ["vision-a"; "vision-b"; "vision-a"] (List.rev !calls)
+
+let test_reuse_rechecks_pinned_account_and_prompt () =
+  let pinned = vision_failover_runtime_toml ^ {|
+[runtime.media]
+vision_reader = { service = "p1", model = "vision-a" }
+|} in
+  let settings = pinned ^ {|
+[providers.p1.credentials]
+type = "env"
+key = "MASC_TEST_VISION_WALK_KEY"
+|} in
+  with_env "MASC_TEST_VISION_WALK_KEY" "fixture-first" @@ fun () ->
+  with_image_walk ~settings @@ fun ~base_path ~sw ~clock ~net ->
+  let calls = ref [] in
+  let complete ~sw:_ ~clock:_ ~net:_ ~config ~messages:_ ?tools:_ () =
+    calls := config.Llm_provider.Provider_config.model_id :: !calls;
+    Ok (ok_response (string_of_int (List.length !calls)))
+  in
+  let read = Vt.reader_for_walk ~base_path ~complete () in
+  let image = readable "\x89PNG\r\n\x1a\naccount" in
+  let ask () = read ~sw ~clock ~net ~query:"observe" ~image ~exclude_runtime_ids:[] in
+  let answer () = match ask () with
+    | Vt.Vo_ok reading -> reading.text
+    | _ -> Alcotest.fail "pinned reader did not answer"
+  in
+  let first = answer () in
+  Alcotest.(check string) "same prompt and account" first (answer ());
+  with_managed_prompt Prompt_names.keeper_vision_request_header "changed instructions" (fun () ->
+    Alcotest.(check bool) "new guidance requires a new reading" true (answer () <> first));
+  with_env "MASC_TEST_VISION_WALK_KEY" "fixture-second" (fun () ->
+    reinit_vision_runtime_from_stack ();
+    Alcotest.(check bool) "same runtime id with a new account" true (answer () <> first));
+  let path = match !runtime_config_stack with
+    | path :: _ -> path | [] -> Alcotest.fail "missing fixture config" in
+  write_file path (pinned ^ {|
+[providers.p1.credentials]
+type = "file"
+path = "/nowhere/no-such-key"
+|});
+  (match Runtime.init_default_degraded_report ~config_path:path with
+   | Ok () -> () | Error detail -> Alcotest.fail detail);
+  (match ask () with
+   | Vt.Vo_no_runtime _ -> ()
+   | _ -> Alcotest.fail "a pinned reader without its key supplied an answer");
+  Alcotest.(check (list string)) "no old account result and no unchosen provider"
+    ["vision-a"; "vision-a"; "vision-a"] (List.rev !calls)
+
 let test_vision_candidate_cancellation_does_not_failover () =
   with_temp_runtime_toml vision_failover_runtime_toml (fun () ->
     let calls = ref 0 in
@@ -3269,6 +3469,11 @@ let run_all () =
   test_fallback_reference_projection_is_explicitly_unread ();
   test_fallback_semantic_read_is_cached_after_completion ();
   test_failed_read_keeps_its_artifact_and_the_next_image_is_read ();
+  test_answer_retries_share_only_this_walks_successes ();
+  test_partial_walk_retries_unfinished_images ();
+  test_reuse_respects_reader_choice_and_holds ();
+  test_failed_reader_still_precedes_saved_fallback ();
+  test_reuse_rechecks_pinned_account_and_prompt ();
   test_fallback_read_receives_the_walks_excluded_runtimes ();
   test_cancelled_fallback_read_can_retry_without_cached_failure ();
   test_vision_candidate_cancellation_does_not_failover ();

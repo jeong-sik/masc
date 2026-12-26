@@ -773,13 +773,14 @@ let official_failure_effect : Fusion_official_client.failure -> Tool_result.fail
 (* A second answer candidate still resolves its own readers, quota holds and
    account access. Only after that choice may an API reader supply its earlier
    answer. Official clients authorize inside their own dispatch, so they always
-   take that path. No key material or image bytes are kept in this table. *)
+   take that path. Compare the SDK's opaque binding identity and a digest of
+   the pixels that the provider would actually receive. *)
 type api_read =
   | Earlier of vision_reading
   | Invoke of (vision_reading -> unit) option
 
 let api_read_for_request ~readings ~revision ~injected ~(req : Va.request) ~prompt =
-  let image = lazy (Agent_core_sha256.hex req.image_bytes) in
+  let image = lazy (Agent_core_sha256.digest_string req.image_bytes) in
   fun ~runtime_id authorization ->
     match readings, authorization with
     | None, _ | Some _, Error _ -> Invoke None

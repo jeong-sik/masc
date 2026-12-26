@@ -154,8 +154,9 @@ describe('createPreloadableLazy', () => {
     /** From now on every stylesheet arrives. */
     function serveStylesheets() {
       const dispatch = HTMLLinkElement.prototype.dispatchEvent
-      vi.spyOn(HTMLLinkElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLLinkElement) {
-        return dispatch.call(this, new Event('load'))
+      vi.spyOn(HTMLLinkElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLLinkElement, event: Event) {
+        // The DOM of the tests calls this again for each step of the event it is given.
+        return dispatch.call(this, event.type === 'error' ? new Event('load') : event)
       })
     }
 

@@ -51,9 +51,12 @@ export function inside(mark: string) {
     return is
   }
 
-  // The canvas takes the colour of html, or else of body.
-  const canvas = [root, document.body].map(e => paint(style(e).backgroundColor)).find(c => c[3] > 0) ?? ([255, 255, 255, 1] as const)
-  const ground = over(canvas, [255, 255, 255, 1])
+  // The canvas takes the colour of html, or else of body. Below that a browser has one of its own, which is dark where a page says that it can be.
+  const probe = root.appendChild(document.createElement('i'))
+  probe.style.setProperty('color', 'Canvas', 'important')
+  const blank = paint(getComputedStyle(probe).color)
+  probe.remove()
+  const ground = over([root, document.body].map(e => paint(style(e).backgroundColor)).find(c => c[3] > 0) ?? blank, blank)
   /** The plain colour that an element lies on, or null over a picture or gradient. */
   const under = (e: Element | null): Paint | null => {
     const stack: Paint[] = []

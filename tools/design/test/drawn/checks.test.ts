@@ -72,6 +72,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     <div style="margin-top:20px;border:1px solid #6b7280;padding:16px"><input style="border:0;background:${PALE}"> <button>Go</button></div>`],
   ['a field on a gradient with a line that is nearly clear', ['field'], `<div style="padding:20px;background:linear-gradient(${DARK}, #3a2a20)">
     <input style="border:1px solid rgb(255 255 255 / .15);background:none"></div>`],
+  ['a field on a page that a browser makes dark', ['field'], `<style>:root { color-scheme: dark } body { background: none !important; color: #eee !important }</style>
+    <input style="border:1px solid #555;background:none">`],
   ['words of a button that cannot be pressed', [], '<button disabled style="border:0;padding:8px 16px;background:#e9e9e9;color:#8d8d8d">Order</button>'],
   ['thin lines in a strong colour, wherever they fall between the pixels', [], sparks],
   ['small icons with lines of a pixel or less, in a grey that stands out by 4.6', [], icons],

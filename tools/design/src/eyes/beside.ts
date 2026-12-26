@@ -20,19 +20,21 @@ const isSeen = (b: Box) => b.shadow || b.border.some(Boolean) || (b.fill !== nul
 const NEAR = 2          // In spaces between two words: with more between them nobody takes two columns for one.
 interface Pair { readonly a: Lettered; readonly b: Lettered; readonly gap: number; readonly space: number }
 /** Words that begin two columns and stand close in one row, while others hold the columns apart. */
-function mergedIn(words: readonly Lettered[], boxes: readonly Box[]): Pair[] {
+function mergedIn(words: readonly Lettered[], { blocks, boxes }: Sight['facts']): Pair[] {
   const FEWEST = 2
+  /** With what follows in the same row in letters of another kind, such as the unit of a price. */
+  const endOf = ({ block, row }: Lettered) => blocks[block]!.rows[row]!.right
   const inRow = ({ ink: a }: Lettered, { ink: b }: Lettered) => Math.min(foot(a), foot(b)) - Math.max(a.y, b.y) >= Math.min(a.h, b.h) / 2
   const spaceOf = (a: Lettered, b: Lettered) => Math.max(a.space, b.space)
-  return words.flatMap(a => words.filter(b => b.x >= end(a) - SAME && b.x < end(a) + NEAR * spaceOf(a, b) && b.block !== a.block && inRow(a, b)).flatMap(b => {
+  return words.flatMap(a => words.filter(b => b.x >= endOf(a) - SAME && b.x < endOf(a) + NEAR * spaceOf(a, b) && b.block !== a.block && inRow(a, b)).flatMap(b => {
     // A price and its unit belong together, and so does whatever else stands so in this row alone.
     const others = words.filter(o => inLine(o.x, b.x) && !inRow(o, b)).flatMap(o => {
-      const before = words.filter(l => inLine(l.x, a.x) && inRow(l, o) && end(l) <= o.x + SAME)
-      return before.length ? [o.x - Math.max(...before.map(end))] : []
+      const before = words.filter(l => inLine(l.x, a.x) && inRow(l, o) && endOf(l) <= o.x + SAME)
+      return before.length ? [o.x - Math.max(...before.map(endOf))] : []
     })
     const space = spaceOf(a, b), isColumn = others.length >= FEWEST && others.some(far => far > NEAR * space)
     // A side that can be seen between them keeps them apart.
-    return !isColumn || boxes.some(box => isSeen(box) && holds(box, a.ink) !== holds(box, b.ink)) ? [] : [{ a, b, gap: Math.max(0, b.x - end(a)), space }]
+    return !isColumn || boxes.some(box => isSeen(box) && holds(box, a.ink) !== holds(box, b.ink)) ? [] : [{ a, b, gap: Math.max(0, b.x - endOf(a)), space }]
   }))
 }
 
@@ -79,7 +81,7 @@ export function measureBeside(sight: Sight, note: Notes): void {
   /** Either of two can be meant to stand so. */
   const asked = (check: Check, one: string, other: string) => (note.meantAt(check, one) === undefined && note.meantAt(check, other) !== undefined ? other : one)
 
-  const merged = mergedIn(words, facts.boxes), closeness = ({ gap, space }: Pair) => gap / space
+  const merged = mergedIn(words, facts), closeness = ({ gap, space }: Pair) => gap / space
   for (const here of Map.groupBy(merged, ({ a, b }) => JSON.stringify([Math.round(a.x), Math.round(b.x), note.meantAt('columns', asked('columns', a.by, b.by))])).values()) {
     const worst = here.reduce((one, other) => (closeness(other) < closeness(one) ? other : one)), { a, b, gap, space } = worst
     const say = `"${a.text}" at ${a.at} and "${b.text}" at ${b.at} read as one line: their columns are ${tenth(gap)}px apart there, and two words ${tenth(space)}px`

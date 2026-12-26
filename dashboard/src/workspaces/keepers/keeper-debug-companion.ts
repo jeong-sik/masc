@@ -23,7 +23,7 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
-import { UnifiedDiffView } from '../../components/common/unified-diff'
+import { KeeperConfigComparison } from './keeper-config-comparison'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
@@ -40,14 +40,6 @@ import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-t
 import type { Result } from '../../lib/result'
 import { USAGE_SCOPE_LABELS } from '../../components/common/turn-usage-scope'
 import { turnContextWindow } from '../../lib/turn-context-window'
-import {
-  fetchConfigSchemaApi,
-  patchOpForField,
-  postConfigPatchApi,
-  type ConfigFieldKind,
-  type ConfigPatchResult,
-  type ConfigSchemaData,
-} from '../../api/config-schema'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { clearKeeperHistoryAction, resetKeeperAction } from './keeper-lifecycle-api'
 import { postKeeperMemoryAct } from './keeper-memory-actions-api'
@@ -226,29 +218,6 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
   return html`<${KeeperDebugCompanionView} key=${sessionEpoch.value} ...${props} />`
 }
 
-// A `text` value keeps its line breaks only in a `<textarea>`; an `<input>`
-// drops them. The field kind alone decides.
-function cfgValueIsMultiline(kind: ConfigFieldKind): boolean {
-  switch (kind.type) {
-    case 'text':
-      return true
-    case 'boolean':
-    case 'integer':
-    case 'float':
-    case 'string':
-    case 'enum':
-    case 'runtime_target':
-    case 'string_list':
-    case 'structured':
-    case 'secret':
-      return false
-    default: {
-      const unhandled: never = kind
-      return unhandled
-    }
-  }
-}
-
 function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const { keeperName, ownership } = props
   const ownershipKey = keeperOwnershipKey(ownership)
@@ -290,12 +259,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const [memActOffset, setMemActOffset] = useState('0')
   const [memActStatus, setMemActStatus] = useState<string | null>(null)
 
-  // Config Diff state
-  const [cfgSchema, setCfgSchema] = useState<ConfigSchemaData | null>(null)
-  const [cfgFieldKey, setCfgFieldKey] = useState('')
-  const [cfgFieldValue, setCfgFieldValue] = useState('')
-  const [cfgDiff, setCfgDiff] = useState<ConfigPatchResult | null>(null)
-  const [cfgError, setCfgError] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -307,13 +270,10 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const exactTurnSeqRef = useRef(0)
   const turnArtifactSeqRef = useRef(0)
   const memorySeqRef = useRef(0)
-  const cfgSeqRef = useRef(0)
   const mountedRef = useRef(true)
   const activeKeeperRef = useRef(keeperName)
-  const cfgFieldKeyRef = useRef(cfgFieldKey)
   const selectedTurnRefRef = useRef(selectedTurnRef)
   activeKeeperRef.current = keeperName
-  cfgFieldKeyRef.current = cfgFieldKey
   selectedTurnRefRef.current = selectedTurnRef
 
   useEffect(() => {
@@ -331,8 +291,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     contextSeqRef.current += 1
     turnArtifactSeqRef.current += 1
     memorySeqRef.current += 1
-    cfgSeqRef.current += 1
-    cfgFieldKeyRef.current = ''
     selectedTurnRefRef.current = null
     setTurns(null)
     setToolCalls(null)
@@ -353,11 +311,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     setMemJournal(null)
     setMemError(null)
     setMemActStatus(null)
-    setCfgSchema(null)
-    setCfgFieldKey('')
-    setCfgFieldValue('')
-    setCfgDiff(null)
-    setCfgError(null)
   }, [keeperName])
 
   const session = authSession.value
@@ -575,36 +528,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     if (errs.length > 0) setMemError(errs.join(' · '))
   }, [keeperName, ownershipKey])
 
-  const loadConfigSchema = useCallback(async () => {
-    if (!canAdminOperatorKeeper(ownership, authSession.peek())) return
-    const seq = ++cfgSeqRef.current
-    const startEpoch = currentSessionEpoch()
-    setCfgError(null)
-    const res = await fetchConfigSchemaApi(`keeper:${keeperName}`)
-    if (
-      !mountedRef.current
-      || seq !== cfgSeqRef.current
-      || activeKeeperRef.current !== keeperName
-      || !isEpochCurrent(startEpoch)
-      || !canAdminOperatorKeeper(ownership, authSession.peek())
-    ) return
-    if (!res.ok) {
-      setCfgError(res.error.message)
-      return
-    }
-    setCfgSchema(res.value)
-    const firstWritable = res.value.categories.flatMap((c) => c.fields).find((f) => f.writable && !f.secret)
-    if (firstWritable && !cfgFieldKeyRef.current) {
-      cfgFieldKeyRef.current = firstWritable.full_key
-      setCfgFieldKey(firstWritable.full_key)
-      setCfgFieldValue(
-        Array.isArray(firstWritable.current_value)
-          ? firstWritable.current_value.join(', ')
-          : String(firstWritable.current_value ?? ''),
-      )
-    }
-  }, [keeperName, ownershipKey])
-
   useEffect(() => {
     if (!canTokenReadDebug && !canAdminDebug) {
       selectedTurnRefRef.current = null
@@ -642,17 +565,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     else if (tab === 'context' && (canTokenReadDebug || canAdminDebug)) void loadContext()
     else if (tab === 'memory' && canAdminDebug) void loadMemory()
   }, [tab, canTokenReadDebug, canAdminDebug, loadTrace, loadContext, loadMemory])
-
-  useEffect(() => {
-    if (adminLocked) {
-      cfgSeqRef.current += 1
-      setCfgSchema(null)
-      setCfgDiff(null)
-      setCfgError(null)
-      return
-    }
-    if (tab === 'config-diff') void loadConfigSchema()
-  }, [tab, adminLocked, loadConfigSchema])
 
   const turnRecords = useMemo(
     () => (turns ? turns.entries.map((e) => e.record) : []),
@@ -786,32 +698,6 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     }
     setMemActStatus(`memory/act (${memActKind}) 적용 완료`)
     void loadMemory()
-  }
-
-  const handleDryRunConfigDiff = async () => {
-    if (adminLocked || !cfgSchema || !cfgFieldKey) return
-    const field = cfgSchema.categories.flatMap((c) => c.fields).find((f) => f.full_key === cfgFieldKey)
-    if (!field) return
-    const change = patchOpForField(field, cfgFieldValue, false, ',')
-    if (!change) {
-      setCfgError(`${field.full_key} (${field.kind.type})에 유효한 값을 입력하세요.`)
-      return
-    }
-    const targetKeeper = keeperName
-    const startEpoch = currentSessionEpoch()
-    setCfgError(null)
-    const res = await postConfigPatchApi({
-      target: `keeper:${targetKeeper}`,
-      expectedSha256: cfgSchema.file_sha256,
-      dryRun: true,
-      changes: [change],
-    })
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setCfgError(res.error.message)
-      return
-    }
-    setCfgDiff(res.value)
   }
 
   const cacheBarKnown = cacheSegs.total !== null
@@ -1292,72 +1178,15 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
           </div>
         `)}
 
-        ${tab === 'config-diff' && html`
-          <div className="kp-card">
-            <div className="kp-card-head">
-              <h3>빠른 설정 비교</h3>
-              ${!adminLocked && html`<span className="kp-pill">sha: ${cfgSchema?.file_sha256.slice(0, 8) || '없음'}</span>`}
-            </div>
-            ${adminLocked
-              ? html`<div className="kp-empty" data-testid="companion-config-diff-admin-locked" role="status">설정 비교 및 시뮬레이션은 관리자 전용입니다.</div>`
-              : html`
-                  ${cfgError && html`<div className="ap-error" role="alert">${cfgError}</div>`}
-                  ${cfgSchema && html`
-                    <select
-                      className="kp-input"
-                      aria-label="설정 필드 선택"
-                      value=${cfgFieldKey}
-                      onChange=${(e: SyntheticEvent) => {
-                        const nextKey = (e.currentTarget as HTMLSelectElement).value
-                        setCfgFieldKey(nextKey)
-                        setCfgDiff(null)
-                        const f = cfgSchema.categories.flatMap((c) => c.fields).find((x) => x.full_key === nextKey)
-                        setCfgFieldValue(
-                          f
-                            ? (Array.isArray(f.current_value) ? f.current_value.join(', ') : String(f.current_value ?? ''))
-                            : '',
-                        )
-                      }}
-                    >
-                      ${cfgSchema.categories.flatMap((c) => c.fields).filter((f) => f.writable && !f.secret).map((f) => html`
-                        <option key=${f.full_key} value=${f.full_key}>${f.full_key}</option>
-                      `)}
-                    </select>
-                    ${(() => {
-                      const selected = cfgSchema.categories.flatMap((c) => c.fields).find((f) => f.full_key === cfgFieldKey)
-                      return selected && cfgValueIsMultiline(selected.kind)
-                        ? html`
-                            <textarea
-                              className="kp-textarea"
-                              rows="6"
-                              aria-label="새 값"
-                              value=${cfgFieldValue}
-                              onInput=${(e: SyntheticEvent) => setCfgFieldValue((e.currentTarget as HTMLTextAreaElement).value)}
-                            />
-                          `
-                        : html`
-                            <input
-                              type="text"
-                              className="kp-input"
-                              aria-label="새 값"
-                              value=${cfgFieldValue}
-                              onInput=${(e: SyntheticEvent) => setCfgFieldValue((e.currentTarget as HTMLInputElement).value)}
-                            />
-                          `
-                    })()}
-                    <button type="button" className="btn-primary" onClick=${() => void handleDryRunConfigDiff()}>
-                      Dry-Run Diff 계산
-                    </button>
-                  `}
-                  ${cfgDiff && html`
-                    <div>
-                      <span className="kp-pill" data-tone="info">reload: ${cfgDiff.reload_scope}</span>
-                      <${UnifiedDiffView} diffText=${cfgDiff.unified_diff || '(변경 없음)'} inline=${true} />
-                    </div>
-                  `}
-                `}
-          </div>
-        `}
+        ${adminLocked
+          ? tab === 'config-diff' && html`
+              <div className="kp-empty" data-testid="companion-config-diff-admin-locked" role="status">설정 비교 및 시뮬레이션은 관리자 전용입니다.</div>
+            `
+          : html`<${KeeperConfigComparison}
+              key=${JSON.stringify([ownershipKey, keeperName])}
+              keeperName=${keeperName}
+              active=${tab === 'config-diff'}
+            />`}
       </div>
     </aside>
   `

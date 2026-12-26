@@ -116,8 +116,7 @@ let artifact_checks_as_unavailable =
              ~resolve:(fun _ (detail : string) -> detail)
          ])
 
-(* The request store, counted. [generatedAt] is read when the answer is built,
-   as [VerificationRunsSnapshot.generatedAt] is. *)
+(* The request store, counted. [generatedAt] is read when the answer is built. *)
 type verification_summary_snapshot = {
   vs_generated_at : string;
   vs_summary : Verification_summary.t;

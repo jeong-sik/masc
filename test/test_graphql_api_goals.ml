@@ -723,137 +723,71 @@ let test_keeper_groups_snapshot_semantics () =
     "deleted keeper name disappears immediately" false
     (List.mem "keeper-z" (decode_names after_delete))
 
-(* 14. Query.verificationRuns resolves running & completed runs and renders all
-       Tool_result.disposition and infrastructure_stage enum values as non-null
-       uppercase strings (catching graphql 0.14.0 physical-equality traps). *)
-let test_verification_runs_query () =
+(* 14. A Task's review run says whether it still runs, and how it ended. *)
+let test_verification_run_states () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let module Vrr = Masc.Verification_run_registry in
   let reg = Vrr.global () in
-  let make_tool name disposition : Vrr.tool_observation =
-    {
-      tool_name = name;
-      input = `Assoc [ ("arg", `String name) ];
-      disposition;
-      output_excerpt = "ok-" ^ name;
-      output_truncated = false;
-      duration_ms = 12.5;
-      finished_at = 1700000010.0;
-    }
+  let register verification_id ~started_at =
+    Vrr.register_running reg ~verification_id ~task_id:"task-of-run-states"
+      ~producer:"keeper-a" ~authority_kind:Vrr.System_llm_agent_kind
+      ~authority_actor:"verifier-1" ~started_at
   in
-  Vrr.register_running reg ~verification_id:"gql-vr-running"
-    ~task_id:"task-r" ~producer:"keeper-a" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
-    ~authority_actor:"verifier-1" ~started_at:1700000001.0;
-  Vrr.register_running reg ~verification_id:"gql-vr-infra-prep"
-    ~task_id:"task-p" ~producer:"keeper-b" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
-    ~authority_actor:"verifier-2" ~started_at:1700000002.0;
-  Vrr.mark_completed reg ~verification_id:"gql-vr-infra-prep"
+  register "gql-vr-running" ~started_at:1700000001.0;
+  register "gql-vr-infra" ~started_at:1700000002.0;
+  Vrr.mark_completed reg ~verification_id:"gql-vr-infra"
     ~outcome:
       (Vrr.Infrastructure_unavailable
          { stage = Vrr.Review_preparation; detail = "prep down" })
-    ~tools:
-      [ make_tool "t-completed" (Tool_result.Completed ())
-      ; make_tool "t-deferred" (Tool_result.Deferred ())
-      ; make_tool "t-failed" (Tool_result.Failed ())
-      ]
-    ~evaluator_runtime:"codex:gpt-5" ~elapsed_s:3.25 ();
-  Vrr.register_running reg ~verification_id:"gql-vr-infra-lookup"
-    ~task_id:"task-l" ~producer:"keeper-c" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
-    ~authority_actor:"verifier-3" ~started_at:1700000003.0;
-  Vrr.mark_completed reg ~verification_id:"gql-vr-infra-lookup"
+    ~tools:[] ~evaluator_runtime:"codex:gpt-5" ~elapsed_s:3.25 ();
+  register "gql-vr-not-reviewed" ~started_at:1700000003.0;
+  Vrr.mark_completed reg ~verification_id:"gql-vr-not-reviewed"
     ~outcome:
-      (Vrr.Infrastructure_unavailable
-         { stage = Vrr.Lookup_surface; detail = "lookup down" })
+      (Vrr.Not_reviewed
+         { gate = "evaluator_unavailable"; detail = "no runtime" })
     ~tools:[] ~elapsed_s:1.5 ();
   let query =
-    {|{
-        verificationRuns {
-          __typename
-          ... on VerificationRunsSnapshot {
-          generatedAt
-          runs {
-            verificationId
-            taskId
-            producer
-            authorityKind
-            authorityActor
-            startedAt
-            state {
-              __typename
-              ... on VerificationRunRunning { running }
-              ... on VerificationRunCompleted {
-                evaluatorRuntime
-                elapsedSeconds
-                tools {
-                  toolName
-                  inputJson
-                  disposition
-                  outputExcerpt
-                  outputTruncated
-                  durationMs
-                  finishedAt
-                }
-                outcome {
-                  __typename
-                  ... on VerificationOutcomeInfrastructureUnavailable {
-                    stage
-                    detail
-                  }
-                }
+    Printf.sprintf
+      {|{
+          running: node(id: %S) { ...RunState }
+          infra: node(id: %S) { ...RunState }
+          notReviewed: node(id: %S) { ...RunState }
+        }
+        fragment RunState on VerificationRun {
+          state {
+            __typename
+            ... on VerificationRunRunning { running }
+            ... on VerificationRunCompleted {
+              evaluatorRuntime
+              outcome {
+                __typename
+                ... on VerificationOutcomeInfrastructureUnavailable { detail }
+                ... on VerificationOutcomeNotReviewed { gate detail }
               }
             }
           }
-          }
-        }
-      }|}
+        }|}
+      Graphql_node_ref.(encode (Verification_run "gql-vr-running"))
+      Graphql_node_ref.(encode (Verification_run "gql-vr-infra"))
+      Graphql_node_ref.(encode (Verification_run "gql-vr-not-reviewed"))
   in
   let open Yojson.Safe.Util in
-  let snap =
-    exec_ok ~config ~reads_keeper:(Fun.const true) ~allow_mutations:false query
-    |> member "data" |> member "verificationRuns"
-  in
-  Alcotest.(check bool) "generatedAt non-empty" true
-    (String.length (snap |> member "generatedAt" |> to_string) > 0);
-  let runs = snap |> member "runs" |> to_list in
-  let find_run vid =
-    match
-      List.find_opt
-        (fun r -> String.equal (r |> member "verificationId" |> to_string) vid)
-        runs
-    with
-    | Some r -> r
-    | None -> Alcotest.failf "missing verification run %s" vid
-  in
-  let running_state = find_run "gql-vr-running" |> member "state" in
-  Alcotest.(check string) "running typename" "VerificationRunRunning"
-    (running_state |> member "__typename" |> to_string);
-  Alcotest.(check bool) "running flag" true
-    (running_state |> member "running" |> to_bool);
-  let prep_state = find_run "gql-vr-infra-prep" |> member "state" in
-  Alcotest.(check string) "completed typename" "VerificationRunCompleted"
-    (prep_state |> member "__typename" |> to_string);
-  Alcotest.(check (option string)) "evaluatorRuntime" (Some "codex:gpt-5")
-    (prep_state |> member "evaluatorRuntime" |> to_string_option);
-  let prep_outcome = prep_state |> member "outcome" in
-  Alcotest.(check string) "stage REVIEW_PREPARATION" "REVIEW_PREPARATION"
-    (prep_outcome |> member "stage" |> to_string);
-  let dispositions =
-    prep_state |> member "tools" |> to_list
-    |> List.map (fun t -> t |> member "disposition" |> to_string)
-  in
-  Alcotest.(check (list string)) "all 3 tool dispositions non-null uppercase"
-    [ "COMPLETED"; "DEFERRED"; "FAILED" ] dispositions;
-  let first_input_json =
-    prep_state |> member "tools" |> to_list |> List.hd |> member "inputJson"
-    |> to_string
-  in
-  Alcotest.(check string) "inputJson serialized"
-    {|{"arg":"t-completed"}|} first_input_json;
-  let lookup_outcome =
-    find_run "gql-vr-infra-lookup" |> member "state" |> member "outcome"
-  in
-  Alcotest.(check string) "stage LOOKUP_SURFACE" "LOOKUP_SURFACE"
-    (lookup_outcome |> member "stage" |> to_string)
+  let data = exec_ok ~config ~allow_mutations:false query |> member "data" in
+  let state alias = data |> member alias |> member "state" in
+  Alcotest.(check bool) "a running review" true
+    (state "running" |> member "running" |> to_bool);
+  Alcotest.(check (option string)) "the runtime that evaluated" (Some "codex:gpt-5")
+    (state "infra" |> member "evaluatorRuntime" |> to_string_option);
+  let outcome alias = state alias |> member "outcome" in
+  Alcotest.(check (pair string string)) "a review that could not start"
+    ("VerificationOutcomeInfrastructureUnavailable", "prep down")
+    ( outcome "infra" |> member "__typename" |> to_string
+    , outcome "infra" |> member "detail" |> to_string );
+  Alcotest.(check (triple string string string)) "a review without a verdict names its gate"
+    ("VerificationOutcomeNotReviewed", "EVALUATOR_UNAVAILABLE", "no runtime")
+    ( outcome "notReviewed" |> member "__typename" |> to_string
+    , outcome "notReviewed" |> member "gate" |> to_string
+    , outcome "notReviewed" |> member "detail" |> to_string )
 
 (* 15. A Goal's review run says how it ended and what the evaluator decided. *)
 let test_goal_verification_review_run_outcomes () =
@@ -928,75 +862,6 @@ let test_goal_verification_review_run_outcomes () =
   Alcotest.(check string) "deferred detail" "retry later"
     (rejected |> member "state" |> member "outcome" |> member "detail"
      |> to_string)
-
-(* 16. What the verifier of a Task asked a tool and what the tool answered quote
-       the files of the Keeper that did the work. *)
-let test_verifier_tool_words_go_to_their_readers () =
-  with_workspace @@ fun ~base_path:_ ~config ->
-  let module Vrr = Masc.Verification_run_registry in
-  let asked = "notes/heron-at-four.md" in
-  let answered = "the page says heron at four" in
-  let read : Vrr.tool_observation =
-    {
-      tool_name = "tool_read_file";
-      input = `Assoc [ ("path", `String asked) ];
-      disposition = Tool_result.Completed ();
-      output_excerpt = answered;
-      output_truncated = false;
-      duration_ms = 12.5;
-      finished_at = 1700000010.0;
-    }
-  in
-  let producer = "keeper-heron" in
-  Vrr.register_running (Vrr.global ()) ~verification_id:"gql-vr-words"
-    ~task_id:"task-words" ~producer ~authority_kind:Vrr.System_llm_agent_kind
-    ~authority_actor:"verifier-1" ~started_at:1700000001.0;
-  Vrr.mark_completed (Vrr.global ()) ~verification_id:"gql-vr-words"
-    ~outcome:(Vrr.Approved { reason = "" }) ~tools:[ read ]
-    ~elapsed_s:1.0 ();
-  let query =
-    {|{
-        verificationRuns {
-          ... on VerificationRunsSnapshot {
-            runs {
-              verificationId
-              state {
-                ... on VerificationRunCompleted {
-                  tools { toolName inputJson disposition outputExcerpt }
-                }
-              }
-            }
-          }
-        }
-      }|}
-  in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
-  let read_as caller reads_keeper =
-    exec_ok ~config ~caller ~reads_keeper ~allow_mutations:false query
-  in
-  List.iter
-    (fun (reader, caller, reads_keeper, quoted) ->
-      let answer = Yojson.Safe.to_string (read_as caller reads_keeper) in
-      Alcotest.(check (list bool)) reader [ quoted; quoted ]
-        (List.map (String_util.contains_substring answer) [ asked; answered ]))
-    [ ("a Member who may not read the producer", worker, Fun.const false, false)
-    ; ("a Member who may read the producer", worker, String.equal producer, true)
-    ; ("an Admin who may not read the producer", admin, Fun.const false, false)
-    ];
-  let open Yojson.Safe.Util in
-  let run =
-    read_as worker (Fun.const false)
-    |> member "data" |> member "verificationRuns" |> member "runs" |> to_list
-    |> List.find (fun row ->
-         row |> member "verificationId" |> to_string_option = Some "gql-vr-words")
-  in
-  let call = run |> member "state" |> member "tools" |> to_list |> List.hd in
-  Alcotest.(check (list (option string))) "the call itself still shows"
-    [ Some "tool_read_file"; Some "COMPLETED"; None; None ]
-    (List.map
-       (fun field -> call |> member field |> to_string_option)
-       [ "toolName"; "disposition"; "inputJson"; "outputExcerpt" ])
 
 let test_verification_summary_query () =
   let open Yojson.Safe.Util in
@@ -1333,12 +1198,10 @@ let suites =
             `Quick test_keeper_groups_ssot
       ] )
   ; ( "verificationRuns"
-    , [ test_case "running/completed runs and tool/stage enum serialization"
-            `Quick test_verification_runs_query
+    , [ test_case "a Task review run still runs, or ended with an outcome"
+            `Quick test_verification_run_states
       ; test_case "a Goal review run's outcome and evaluated verdict" `Quick
             test_goal_verification_review_run_outcomes
-      ; test_case "a verifier's tool calls quote a Keeper only to who may read it"
-            `Quick test_verifier_tool_words_go_to_their_readers
       ] )
   ; ( "verificationSummary"
     , [ test_case "counts the request store, refuses a Player"

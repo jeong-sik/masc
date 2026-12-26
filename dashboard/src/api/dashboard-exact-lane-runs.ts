@@ -15,7 +15,6 @@ import type {
   DashboardExactLaneRunDetailQuery$data,
 } from '../__generated__/DashboardExactLaneRunDetailQuery.graphql'
 import { parseSlotObservations, type SlotObservationState } from './exact-slot-observations'
-import type { VerificationRunStatusLabel } from './dashboard-verification-runs'
 
 export const dashboardExactLaneRunsPageQuery = graphql`
   query DashboardExactLaneRunsPageQuery(
@@ -242,9 +241,23 @@ interface VerifierLaneRunFields {
   selectedSlot?: string | null
 }
 
+// The statuses the Task verifier's standalone lane reports for a run.
+export type TaskVerificationRunStatus =
+  | 'running'
+  | 'approved'
+  | 'rejected'
+  | 'infrastructure_unavailable'
+  | 'not_reviewed'
+  | 'execution_pending'
+  | 'execution_repair_required'
+  | 'commit_failed'
+  | 'raised'
+  | 'review_cancelled'
+  | 'superseded_by'
+
 export interface TaskVerificationLaneRunSummary extends VerifierLaneRunFields {
   runKind: 'task_verification'
-  status: VerificationRunStatusLabel
+  status: TaskVerificationRunStatus
 }
 
 // The statuses the Goal verifier's standalone lane reports for a run.
@@ -282,7 +295,7 @@ export interface LaneRunsResponse<Run extends LaneRunSummary = LaneRunSummary> {
 // Records keyed by every label, so a label added to the type without a row
 // here fails to compile. Mirrors Verification_run_registry.outcome_label and
 // Goal_verification_run_registry.outcome_label plus "running".
-const TASK_VERIFICATION_STATUSES: Record<VerificationRunStatusLabel, true> = {
+const TASK_VERIFICATION_STATUSES: Record<TaskVerificationRunStatus, true> = {
   running: true,
   approved: true,
   rejected: true,
@@ -495,7 +508,7 @@ function mapGqlExactStatus(status: string, context: string): ExactLaneRunStatus 
   }
 }
 
-function mapGqlTaskVerificationStatus(status: string, context: string): VerificationRunStatusLabel {
+function mapGqlTaskVerificationStatus(status: string, context: string): TaskVerificationRunStatus {
   const lower = status.toLowerCase()
   return verifierStatus(TASK_VERIFICATION_STATUSES, lower, `${context}.status`)
 }
@@ -656,7 +669,7 @@ function mapGqlRunSummary(raw: GqlLaneRunNode, context: string): LaneRunSummary 
     selectedSlot,
   }
   if (runKind === 'task_verification') {
-    return { ...base, runKind: 'task_verification', status: status as VerificationRunStatusLabel }
+    return { ...base, runKind: 'task_verification', status: status as TaskVerificationRunStatus }
   }
   return { ...base, runKind: 'goal_verification', status: status as GoalVerificationRunStatus }
 }

@@ -245,5 +245,11 @@ type patch_response = {
   validation_warnings : string list;
 }
 
+val keeper_config_file : string -> string
+(** The file label in a Keeper patch response. *)
+
+val is_keeper_preview : name:string -> target:config_target -> patch_response -> bool
+(** The selected Keeper's dry run has a diff for the open configuration. *)
+
 val encode_patch_request : patch_request -> Yojson.Safe.t
 val decode_patch_response : Yojson.Safe.t -> (patch_response, string) result

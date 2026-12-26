@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import * as clipboard from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { decodeActivity, type ChatMessage } from './external-activity'
@@ -35,7 +37,7 @@ function body(message: Extract<ChatMessage, { status: 'shown' }>) {
   return render(html`<${MessageBody} message=${message} author="atelier" compact=${false} />`)
 }
 
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); resetAuthStateForTests() })
 
 describe('Connector message documents', () => {
   it('keeps unavailable attachments visible as text without offering a stale link', () => {
@@ -329,12 +331,78 @@ describe('Connector message documents', () => {
     expect(errors).not.toHaveBeenCalled()
   })
 
-  it('keeps same-size uploads distinct from the receipts with matching metadata', () => {
+  it('keeps same-size uploads distinct from the receipts with matching metadata', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
     const file = { media_type: 'audio/wav', bytes: 123, name: 'memo.wav' }
     const feed = rows(item(1, 'a', { media: [{ ...file, id: 'att_' + 'f'.repeat(64) }], attachments: [file, file] }))
     const page = render(html`<${ConnectorTimeline} sources=${[]} rows=${feed} sourcesReady renderResult=${() => null} />`)
     fireEvent.click(page.getByText('전송 기록의 첨부 파일 2개'))
+    await waitFor(() => expect(page.getByTestId('attachment-audio-card').querySelector('[role="alert"]')).not.toBeNull())
     expect(page.container.querySelectorAll('.ct-record-files .ct-file')).toHaveLength(2)
+  })
+
+  it('releases audio, video and poster together when a new session reads the same receipt', async () => {
+    authSession.value = makeSignedInSession()
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const created: string[] = []
+    const released: string[] = []
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() {
+        const url = 'blob:playback-' + created.length
+        created.push(url)
+        return url
+      }
+      static revokeObjectURL(url: string) { released.push(url) }
+    })
+    const audio = 'att_' + 'a'.repeat(64)
+    const video = 'att_' + 'b'.repeat(64)
+    let permitted = true
+    const fetchFile = vi.fn<typeof fetch>(async input => {
+      if (!permitted) return new Response(null, { status: 403 })
+      const url = new URL(String(input))
+      const type = url.searchParams.has('max_px') ? 'image/png'
+        : url.pathname.endsWith(audio) ? 'audio/mpeg' : 'video/mp4'
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': type } })
+    })
+    vi.stubGlobal('fetch', fetchFile)
+    const receipt = () => shown({ media: [
+      { id: audio, media_type: 'audio/mpeg', bytes: 3, name: 'call.mp3' },
+      { id: video, media_type: 'video/mp4', bytes: 3, name: 'demo.mp4' },
+    ] })
+    const page = body(receipt())
+    const refresh = () => page.rerender(html`<${MessageBody} message=${receipt()} author="atelier" compact=${false} />`)
+    await waitFor(() => {
+      expect(page.container.querySelector('audio[src]')).toBeTruthy()
+      expect(page.container.querySelector('video[src][poster]')).toBeTruthy()
+    })
+    const previous = page.container.querySelector('video')
+    const rate = page.getByTestId('video-rate-toggle')
+    fireEvent.click(rate)
+    refresh()
+    expect(page.container.querySelector('video')).toBe(previous)
+    expect(page.getByTestId('video-rate-toggle').textContent?.trim()).toBe('1.25x')
+    expect(fetchFile).toHaveBeenCalledTimes(3)
+    expect(released).toHaveLength(0)
+    permitted = false
+    act(() => { bumpSessionEpoch(); refresh() })
+    expect(page.container.querySelector('audio, video')).toBeNull()
+    await waitFor(() => expect(page.getAllByRole('alert')).toHaveLength(2))
+    expect(fetchFile).toHaveBeenCalledTimes(6)
+    expect(created).toHaveLength(3)
+    expect(released.slice().sort()).toEqual(created.slice().sort())
+    expect(page.container.querySelector('audio, video')).toBeNull()
+    permitted = true
+    for (const button of page.getAllByRole('button', { name: '다시 불러오기' })) fireEvent.click(button)
+    await waitFor(() => {
+      expect(page.container.querySelector('audio[src]')).toBeTruthy()
+      expect(page.container.querySelector('video[src][poster]')).toBeTruthy()
+    })
+    expect(page.getByTestId('video-rate-toggle').textContent?.trim()).toBe('1x')
+    expect(created).toHaveLength(6)
+    expect(released).not.toContain(page.container.querySelector('audio')!.getAttribute('src'))
+    page.unmount()
+    expect(released.slice().sort()).toEqual(created.slice().sort())
   })
 
   it('loads external pictures only after a deliberate choice', () => {

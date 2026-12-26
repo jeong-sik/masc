@@ -928,6 +928,33 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     expect(iframe?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin')
   })
 
+  it('does not keep a previous audio source behind an updated title when the next read fails', async () => {
+    authSession.value = makeSignedInSession()
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const release = vi.fn()
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() { return 'blob:original-source' }
+      static revokeObjectURL(url: string) { release(url) }
+    })
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async input =>
+      String(input).endsWith(ATT_URL_A)
+        ? new Response(new Uint8Array([1, 2]), { headers: { 'Content-Type': 'audio/mpeg' } })
+        : new Response(null, { status: 403 })))
+    const player = (id: string, url: string, filename: string) => html`
+      <${AudioAttachmentCard} attachment=${makeAttachmentRef({
+        id, attachment_id: id, sha256: id.slice(4), url, filename, kind: 'audio', mime_type: 'audio/mpeg',
+      })} />
+    `
+    const view = render(player(ATT_ID_A, ATT_URL_A, 'first.mp3'))
+    await waitFor(() => expect(view.container.querySelector('audio')?.getAttribute('src')).toBe('blob:original-source'))
+    view.rerender(player(ATT_ID_B, ATT_URL_B, 'second.mp3'))
+    expect(view.getByText('second.mp3')).toBeTruthy()
+    expect(view.container.querySelector('audio')).toBeNull()
+    expect(await view.findByRole('alert')).toBeTruthy()
+    expect(view.container.querySelector('audio')).toBeNull()
+    expect(release.mock.calls).toEqual([['blob:original-source']])
+  })
+
   it('cycles VideoAttachmentCard playback rate and renders AudioAttachmentCard waveform when OfflineAudioContext decodes PCM', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {

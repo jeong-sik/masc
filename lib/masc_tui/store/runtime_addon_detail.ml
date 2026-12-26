@@ -71,7 +71,8 @@ let log_lines ~width ~lang (logs : Wire_addon_impact.logs) =
 
 let observed ~width ~lang render = function
   | Observed.Value { data; freshness = Fresh; _ } -> render data
-  | Observed.Failed failure ->
+  | Observed.Failed failure
+  | Observed.Value { freshness = Stale; reading = Observed.Read_failed failure; _ } ->
       line ~width ~tone:Line_error (failure.reason ^ " · [r] " ^ word lang "다시 읽기" "Reload")
   | Observed.Value { freshness = Stale; _ } ->
       line ~width ~tone:Line_warn (word lang "정보가 바뀌었습니다 · [r] 다시 읽기" "Out of date · [r] Reload")
@@ -113,7 +114,7 @@ let installation_lines ~width (m : Model.t) (d : Wire_lane_addons.addon_declarat
   let read = match m.runtime.addon_view, m.runtime.addon_detail with
     | Installations, Some (Impact (target, items)) when same target ->
         observed ~width ~lang (impact_lines ~width ~lang) items
-    | (Installations | Logs _ | History | Browser | Catalog), _ ->
+    | (Installations | Logs _ | History | Browser | Catalog), (Some (Impact _ | Journal _) | None) ->
         line ~width (word lang "선택한 설치를 읽는 중" "Reading this installation")
   in
   let asks = Runtime_addons_store.selected_open_asks m.runtime in

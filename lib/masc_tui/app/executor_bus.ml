@@ -61,18 +61,11 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
     Some (base ^ suffix), Key_get (epoch, path ^ suffix)
   in
   match req with
-  (* Timestamped queue/status reads use their own request stamp so a
-     newer overlapping refresh can overtake a stalled older read; never merge
-     them under single-flight dedup. *)
-  | Cmd.Get_chat_queue _ | Cmd.Get_chat_status _ ->
+  (* A reopened inspector can ask about the same worker before the first
+     answer arrives. Only the later read's timestamp can fill its slot. *)
+  | Cmd.Get_chat_queue _ | Cmd.Get_chat_status _
+  | Cmd.Get_addon_impact _ | Cmd.Get_addon_logs _ ->
       None, Key_read (epoch, path, requested_at)
-  | Cmd.Get_addon_logs (Manual instance_id | Owned { instance_id; _ }) ->
-      scoped ("#worker=" ^ Wire_common.percent_encode instance_id)
-  | Cmd.Get_addon_impact target | Cmd.Get_addon_logs (Registered target) ->
-      (* The URL identifies the installation. A replacement must not join
-         an older read, even when both requests use the same URL. *)
-      scoped ("#addon=" ^ Wire_common.percent_encode target.source_revision
-              ^ "/" ^ Wire_common.percent_encode target.desired_revision)
   | Cmd.Get_auth_provider_accounts generation | Cmd.Get_auth_integrations generation ->
       scoped (Printf.sprintf "#account-read=%d" generation)
   | Cmd.Get_shop_receipts { generation; _ } -> scoped (Printf.sprintf "#receipts=%d" generation)

@@ -140,6 +140,7 @@ let set_view addon_view (t : Runtime_state.t) =
   { t with
     addon_view;
     addon_detail = None;
+    addon_history = (if changed_list then Observed.unreported else t.addon_history);
     addon_selected_index = (if changed_list then 0 else t.addon_selected_index);
     addon_scroll_offset = (if changed_list then 0 else t.addon_scroll_offset);
     addon_catalog_selected_index = 0;
@@ -191,16 +192,22 @@ let selected_addon_catalog_entry t =
   List.nth_opt xs (Text_util.clamp_index (List.length xs) t.Runtime_state.addon_catalog_selected_index)
 
 let selected_catalog_preview (t : Runtime_state.t) =
-  match t.addon_view, t.addon_package_catalog, t.addon_package_preview with
-  | Catalog, Observed.Value { freshness = Fresh; _ },
-    Observed.Value { data = (path, preview); freshness = Fresh; _ } -> (
-      match selected_addon_catalog_entry t with
-      | Some (Catalog_package { manifest_path; id; revision; carried; _ })
-        when String.equal path manifest_path && String.equal preview.manifest_path manifest_path
-             && String.equal preview.id id && String.equal preview.revision revision ->
-          Some (preview, carried)
-      | Some (Catalog_package _ | Catalog_issue _) | None -> None)
-  | Catalog, _, _ | (Installations | Browser | Logs _ | History), _, _ -> None
+  let fresh = function
+    | Observed.Value { freshness = Fresh; data; _ } -> Some data
+    | Observed.Value { freshness = Stale; _ } | Observed.Unreported | Observed.Loading _
+    | Observed.Absent | Observed.Failed _ -> None
+  in
+  if t.addon_view <> Catalog || Option.is_none (fresh t.addon_package_catalog) then None
+  else
+    match selected_addon_catalog_entry t with
+    | Some (Catalog_package { manifest_path; id; revision; carried; _ }) -> (
+        match fresh t.addon_package_preview with
+        | Some (path, preview)
+          when String.equal path manifest_path && String.equal preview.manifest_path manifest_path
+               && String.equal preview.id id && String.equal preview.revision revision ->
+            Some (preview, carried)
+        | Some _ | None -> None)
+    | Some (Catalog_issue _) | None -> None
 
 let apply_addon_declaration_doc ~observed_at ~source_path doc t =
   {

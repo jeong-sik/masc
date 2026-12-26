@@ -29,8 +29,9 @@ let requested ~force (m : Model.t) =
    the inventory's own reply. They all pass here before the command leaves. *)
 let follow ~now (m : Model.t) cmds =
   if not (visible m) then
-    if Option.is_none m.runtime.addon_detail then m, cmds
-    else { m with runtime = { m.runtime with addon_detail = None } }, cmds
+    let rt = m.runtime in
+    if Option.is_none rt.addon_detail && Runtime_state.without_logs rt.addon_view <> History then m, cmds
+    else { m with runtime = { rt with addon_detail = None; addon_history = Observed.unreported } }, cmds
   else
     let queued req =
       List.exists
@@ -46,14 +47,22 @@ let follow ~now (m : Model.t) cmds =
     let reserve (rt : Runtime_state.t) command =
       (match command with
       | Cmd.Http_get { epoch; req } when Epoch.equal epoch m.epoch ->
-          let start () = Observed.reserve (Cmd.read_of_get ~epoch ~now req) Observed.unreported in
+          let start slot = Observed.supersede (Cmd.read_of_get ~epoch ~now req) slot in
           (match req with
           | Cmd.Get_addon_history ->
               { rt with addon_history = Observed.reserve (Cmd.read_of_get ~epoch ~now req) rt.addon_history }
           | Cmd.Get_addon_impact target ->
-              { rt with addon_detail = Some (Impact (target, start ())) }
+              let hold = match rt.addon_detail with
+                | Some (Impact (held, slot)) when Wire_addon_impact.equal_target held target -> slot
+                | Some (Impact _ | Journal _) | None -> Observed.unreported
+              in
+              { rt with addon_detail = Some (Impact (target, start hold)) }
           | Cmd.Get_addon_logs target when Rbac.is_allowed m.auth_session Rbac.Admin_only ->
-              { rt with addon_detail = Some (Journal (target, start ())) }
+              let hold = match rt.addon_detail with
+                | Some (Journal (held, slot)) when held = target -> slot
+                | Some (Impact _ | Journal _) | None -> Observed.unreported
+              in
+              { rt with addon_detail = Some (Journal (target, start hold)) }
           | _ -> rt)
       | _ -> rt)
       [@warning "-4"]
@@ -88,8 +97,10 @@ let history ~now result (m : Model.t) =
 let current (m : Model.t) started_at slot =
   visible m
   && match slot with
-     | Observed.Loading read -> Clock.Mono.compare started_at read.since_ns >= 0
-     | Observed.Absent | Observed.Unreported | Observed.Value _ | Observed.Failed _ -> false
+     | Observed.Loading read | Observed.Value { reading = Observed.Reading read; _ } ->
+         Clock.Mono.compare started_at read.since_ns >= 0
+     | Observed.Absent | Observed.Unreported | Observed.Failed _
+     | Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ } -> false
 
 let settle ~now ~request result slot =
   let answer = match result with

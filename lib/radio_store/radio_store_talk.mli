@@ -8,6 +8,9 @@ type kept := Radio_store_ask.kept
 val close : Radio_store_database.writing -> channel:string -> (unit, string) result
 (** Nobody has the floor, and no decision that came before counts any more. *)
 
+val stopped_at : Radio_store_database.t -> channel:string -> (float option, string) result
+(** When the channel was stopped, while nothing has started since. *)
+
 (** {1 What may go on the air} *)
 
 val context_holds : Radio_store_database.t -> string -> now:float -> (bool, string) result

@@ -39,3 +39,16 @@ Print Assumptions crosses_minute_iff.
 Print Assumptions untimed_free_row_requires_overrun.
 Print Assumptions material_mismatch_iff.
 Print Assumptions material_compatible_iff.
+Print Assumptions the_projection_preserves_fit.
+Print Assumptions the_day_is_a_hard_limit.
+Print Assumptions the_answer_window_is_a_hard_limit.
+Print Assumptions the_first_deadline_owns_a_tie.
+Print Assumptions a_private_question_is_never_offered.
+Print Assumptions a_ready_answer_has_the_floor.
+Print Assumptions the_host_gets_no_extra_tick.
+Print Assumptions a_reading_is_not_held_for_a_listener.
+Print Assumptions request_time_is_half_open.
+Print Assumptions only_the_waiting_listener_can_reserve.
+Print Assumptions an_opening_waits_for_a_listener.
+Print Assumptions the_previous_sound_has_ended.
+Print Assumptions a_world_keeps_the_booking.

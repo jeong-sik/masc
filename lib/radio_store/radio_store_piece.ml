@@ -101,6 +101,10 @@ let found db where values =
 
 let find db id = Result.map (fun pieces -> List.nth_opt pieces 0) (found db "WHERE s.id = ?" [ Db.text id ])
 
+let playing db ~channel =
+  let* there = found db "WHERE s.channel = ? AND s.status = 'playing'" [ Db.text channel ] in
+  match there with [] -> Ok None | _ :: _ -> Result.map Option.some (Db.only there)
+
 let heard_in db ~channel ~thread ~words_only ~most =
   let* latest_first =
     found db

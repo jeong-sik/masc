@@ -87,7 +87,7 @@
 (test
  (name test_addon_inspector)
  (modules test_addon_inspector)
- (libraries masc_tui_core masc_tui_keymap masc_tui_protocol masc_tui_store yojson alcotest))
+ (libraries masc_tui_core masc_tui_keymap masc_tui_protocol masc_tui_store yojson otoml alcotest))
 
 (test
  (name test_store)

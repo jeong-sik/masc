@@ -202,9 +202,83 @@ let test_detach () =
     (Result.is_error (receipt "other" removed)
      && Result.is_error (receipt "selected" ["outcome", `String "removed"]))
 
+let package : Wire_lane_addon_packages.addon_package_preview =
+  { title = "Package"; id = "package"; revision = "1.4"; ui_category = None;
+    manifest_path = "/addons/a \"manifest\"/lane.toml"; execution = Host_process;
+    execution_revision = String.make 64 'a'; command = []; directory = None;
+    impact = { items = []; complete = true } }
+
+let catalog carried =
+  let loaded, _ = load (initial Rbac.admin_session) [disabled] in
+  let browsing, _ = press loaded "p" in
+  let row = Wire_lane_addon_packages.Catalog_package
+      { manifest_path = package.manifest_path; carried; id = package.id;
+        title = package.title; revision = package.revision; description = None; ui_category = None }
+  in
+  let listed, cmds = reply browsing (Reply_addon_package_catalog (Ok { root = "/addons"; entries = [row] })) in
+  Alcotest.(check bool) "preview requested for the selected path" true
+    (has listed (Get_addon_package_preview { manifest_path = package.manifest_path }) cmds);
+  listed
+
+let preview listed package_data =
+  fst (reply listed (Reply_addon_package_preview
+    { manifest_path = package.manifest_path; result = Ok package_data }))
+
+let modal (m : Model.t) =
+  match m.inline_modal with Some form -> form | None -> Alcotest.fail "expected an open form"
+
+let test_reviewed_attach () =
+  let listed = catalog None in
+  let changed = preview listed {package with revision = "2"} in
+  let wrong = preview listed {package with manifest_path = "/different"} in
+  List.iter (fun screen ->
+    let attach, _ = press screen "n" and register, _ = press screen "e" in
+    Alcotest.(check bool) "no form without a matching preview" true
+      (Option.is_none attach.inline_modal && Option.is_none register.inline_modal))
+    [listed; changed; wrong];
+  let opened, _ = press (preview listed package) "n" in
+  let refreshed = preview opened {package with execution_revision = String.make 64 'b'} in
+  let _, cmds = Update_nav_submit.submit_inline_modal ~now refreshed in
+  let read_revision =
+    List.find_map (function
+      | Cmd.Http_post { req = (Post_lane_addon_attach _ as req); _ } ->
+          Some Yojson.Safe.Util.(Cmd.post_request_body req |> member "expected_execution_revision" |> to_string)
+      | _ -> None) (Cmd.flatten cmds)
+  in
+  Alcotest.(check (option string)) "retain the reviewed execution revision" (Some package.execution_revision) read_revision;
+  let edited = Modal_form.modal_update_active_field (fun _ -> "/another") (modal opened) in
+  let blocked, cmds = Update_nav_submit.submit_inline_modal ~now {opened with inline_modal = Some edited} in
+  Alcotest.(check bool) "changing the path requires a new preview" true
+    (cmds = [] && Option.is_some (modal blocked).error)
+
+let test_declaration_draft () =
+  let check carried execution authority manifest =
+    let reviewed = preview (catalog carried) {package with execution} in
+    let opened, _ = press reviewed "e" in
+    let declaration = modal opened in
+    let filename = Modal_form.modal_field_value ~key:"file_name" declaration in
+    Alcotest.(check string) "an existing installation needs a new name" "package-2.toml" filename;
+    let body = Modal_form.modal_field_raw_value ~key:"source_text" declaration in
+    let doc = match Otoml.Parser.from_string_result body with
+      | Ok doc -> doc | Error reason -> Alcotest.fail reason
+    in
+    let field key = Otoml.find_opt doc Otoml.get_string [key] in
+    Alcotest.(check (option string)) "new id" (Some "package-2") (field "id");
+    Alcotest.(check (option string)) "carried reference" carried (field "package");
+    Alcotest.(check (option string)) "file reference" manifest (field "manifest_path");
+    Alcotest.(check bool) "operator authority only for host execution" true
+      (Otoml.find_opt doc Fun.id ["operator_authority"] = authority);
+    Alcotest.(check bool) "editable source binding" true
+      (Otoml.find_opt doc Fun.id ["binding"; "sources"] = Some (Otoml.TomlArray []))
+  in
+  check (Some "server-bundle") Host_process (Some (Otoml.TomlBoolean true)) None;
+  check None (Container {image = "local"; state = "present"}) None (Some package.manifest_path)
+
 let () =
   Alcotest.run "Add-on inspector"
-    [ "detach", [ Alcotest.test_case "declaration receipt" `Quick test_detach ];
+    [ "catalog", [ Alcotest.test_case "reviewed execution" `Quick test_reviewed_attach;
+                   Alcotest.test_case "editable declaration" `Quick test_declaration_draft ];
+      "detach", [ Alcotest.test_case "declaration receipt" `Quick test_detach ];
       "inventory", [ Alcotest.test_case "installation ownership" `Quick test_inventory;
                      Alcotest.test_case "explicit history and browser" `Quick test_history_and_browser ];
       "detail", [ Alcotest.test_case "permissions and response identity" `Quick test_detail;

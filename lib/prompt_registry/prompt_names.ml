@@ -7,6 +7,7 @@
 let keeper = "keeper"
 let judge_board = "judge.board"
 let judge_effect = "judge.effect"
+let judge_input_speaker = "judge.input_speaker"
 let judge_tool_call = "judge.tool_call"
 let judge_tool_call_message = "judge.tool_call.message"
 let verification_system = "verification.system"
@@ -723,9 +724,6 @@ let keeper_gate_replay_replay_effect_raised = "keeper.gate_replay.replay_effect_
 let keeper_gate_replay_background_start_not_authorized =
   "keeper.gate_replay.background_start_not_authorized"
 ;;
-
-(* exec_policy.* — the cwd sibling-dirs hint. *)
-let exec_policy_cwd_existing_siblings_hint = "exec_policy.cwd_existing_siblings_hint"
 
 (* subset_rewrite.* — the advice templates [Subset_rewrite.to_string]
    renders around the caller-supplied [because]. *)

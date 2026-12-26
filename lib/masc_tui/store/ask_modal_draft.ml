@@ -162,7 +162,19 @@ let ask_modal_for ?preselect_choice_1based (ask : Wire_approvals.ask_row) : Mode
     Model.error = None;
   }
 
-let ask_modal_for_lane_addon (row : Wire_lane_addons.lane_addon_ask_row) : Model.ask_modal =
+let lane_addon_answer_goes_to (asked_for : Wire_lane_addons.lane_addon_ask_keeper) =
+  let keeper = asked_for.keeper_name in
+  match asked_for.package_only with
+  | None ->
+      Say.make
+        ~ko:(Printf.sprintf "답하면 @%s 에게도 전합니다." keeper)
+        ~en:(Printf.sprintf "Your answer also goes to @%s." keeper)
+  | Some detail ->
+      Say.make
+        ~ko:(Printf.sprintf "@%s 대신 묻는 질문이지만 답은 Add-on 에만 갑니다: %s" keeper detail)
+        ~en:(Printf.sprintf "Asked for @%s, but your answer goes to the Add-on alone: %s" keeper detail)
+
+let ask_modal_for_lane_addon ~lang (row : Wire_lane_addons.lane_addon_ask_row) : Model.ask_modal =
   let label =
     if String.equal (String.trim row.title) "" then row.declaration_id
     else row.title
@@ -172,7 +184,15 @@ let ask_modal_for_lane_addon (row : Wire_lane_addons.lane_addon_ask_row) : Model
       ask_id = row.ask_id;
       keeper = label;
       asked_at = row.asked_at;
-      context = row.context;
+      context =
+        (match row.asked_for with
+        | None -> row.context
+        | Some asked_for ->
+            let goes_to = Say.resolve lang (lane_addon_answer_goes_to asked_for) in
+            Some
+              (match row.context with
+              | None -> goes_to
+              | Some context -> context ^ "\n\n" ^ goes_to));
       questions = row.questions;
       resolution = row.resolution;
       (* An Add-on's question is an Admin's to answer

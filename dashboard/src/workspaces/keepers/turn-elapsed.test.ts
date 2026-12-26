@@ -51,6 +51,18 @@ describe('KeeperTurnElapsed', () => {
     view.unmount()
   })
 
+  it('in minutes, leaves the seconds out from the first minute on', () => {
+    const shown = (seconds: number) => {
+      const view = render(h(KeeperTurnElapsed, { startedAt: 0, observedAt: seconds * 1000, live: false, inMinutes: true }))
+      const text = view.container.textContent
+      view.unmount()
+      return text
+    }
+    expect([59, 60, 119, 3599].map(shown)).toEqual(['59s', '1m', '1m', '59m'])
+    // An hour already has no seconds.
+    expect(shown(3660)).toBe('1h 01m')
+  })
+
   it('drawn stopped, shows the time at the read', () => {
     vi.useFakeTimers()
     vi.setSystemTime(1_000_000 + 90_000)

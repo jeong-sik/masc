@@ -1,6 +1,6 @@
 name = "masc_agent_timeline"
 domain = "keepers"
-description = "Unified timeline of an agent's activity in the currently selected workspace across tasks, messages, and joins."
+description = "Unified timeline of an agent's activity in the currently selected workspace: its session, tasks, broadcasts, tool calls, turns and chat."
 defer_loading = true
 
 [[params]]
@@ -25,11 +25,6 @@ type = "boolean"
 description = "Include task state changes (default: true)"
 
 [[params]]
-name = "include_board"
-type = "boolean"
-description = "Include board activity (default: false, reserved)"
-
-[[params]]
 name = "include_tool_calls"
 type = "boolean"
-description = "Include tool call events from Activity Graph (default: true)"
+description = "Include tool calls (default: true)"

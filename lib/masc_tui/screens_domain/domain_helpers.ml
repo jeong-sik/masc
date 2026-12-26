@@ -417,48 +417,6 @@ let draw_observed_placeholder ~grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?b
 
 let format_age = Format_val.format_age_short
 
-let utf8_prefix_bytes s cap =
-  if String.length s <= cap then s
-  else String.sub s 0 (Text_util.clamp_utf8_cursor s cap)
-
-let extract_hhmmss ts =
-  match String.index_opt ts 'T' with
-  | Some idx when idx + 9 <= String.length ts ->
-      let tail = String.sub ts (idx + 1) (String.length ts - idx - 1) in
-      utf8_prefix_bytes tail 8
-  | Some _ | None -> (
-      match String.index_opt ts ' ' with
-      | Some idx when idx + 9 <= String.length ts ->
-          let tail = String.sub ts (idx + 1) (String.length ts - idx - 1) in
-          utf8_prefix_bytes tail 8
-      | Some _ | None -> utf8_prefix_bytes ts 8)
-
-let format_local_hhmmss ~tz_offset_sec ts =
-  match Wire_common.parse_rfc3339_unix ts with
-  | Error _ -> extract_hhmmss ts
-  | Ok unix_ts ->
-      let shifted =
-        Int64.add (Int64.of_float (Float.floor unix_ts))
-          (Int64.of_int tz_offset_sec)
-      in
-      let rem = Int64.rem shifted 86400L in
-      let day_s =
-        Int64.to_int (if Int64.compare rem 0L < 0 then Int64.add rem 86400L else rem)
-      in
-      let h = day_s / 3600 in
-      let m = (day_s mod 3600) / 60 in
-      let s = day_s mod 60 in
-      let b = Bytes.create 8 in
-      Bytes.unsafe_set b 0 (Char.unsafe_chr (48 + (h / 10)));
-      Bytes.unsafe_set b 1 (Char.unsafe_chr (48 + (h mod 10)));
-      Bytes.unsafe_set b 2 ':';
-      Bytes.unsafe_set b 3 (Char.unsafe_chr (48 + (m / 10)));
-      Bytes.unsafe_set b 4 (Char.unsafe_chr (48 + (m mod 10)));
-      Bytes.unsafe_set b 5 ':';
-      Bytes.unsafe_set b 6 (Char.unsafe_chr (48 + (s / 10)));
-      Bytes.unsafe_set b 7 (Char.unsafe_chr (48 + (s mod 10)));
-      Bytes.unsafe_to_string b
-
 let format_local_datetime ~tz_offset_sec ts =
   match Wire_common.parse_rfc3339_unix ts with
   | Error _ -> ts
@@ -513,12 +471,6 @@ let json_kv_summary = function
 
 let redact_secrets_in_text s =
   Chat_secrets.scrub_secrets_in_text_with ~replacement:"[REDACTED]" s
-
-let log_level_badge = function
-  | Wire_infra.Log_error -> ("ERR", Theme.Status_critical)
-  | Wire_infra.Log_warn -> ("WRN", Theme.Status_attention)
-  | Wire_infra.Log_info -> ("INF", Theme.Status_ok)
-  | Wire_infra.Log_debug -> ("DBG", Theme.Status_historical)
 
 let event_tone ~usual = function
   | Infra_store.Activity_stream_gap -> Theme.Status_attention

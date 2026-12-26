@@ -460,7 +460,17 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
               context { provenance contextRatio }
               portrait {
                 __typename
-                ... on KeeperPortraitReady { equipment { face neck head hand base back } }
+                ... on KeeperPortraitReady {
+                  equipment { face neck head hand base back }
+                  style
+                  body {
+                    wax halfWidth halfHeight corner
+                    drips { x length width }
+                    flame flameSize flameLean twinFlame
+                    horns hornColour hornLength
+                    eyes mouth blush
+                  }
+                }
                 ... on KeeperPortraitUnavailable { reason }
               }
               candleBalanceMilli
@@ -529,6 +539,38 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
     (alpha |> member "ownership" |> member "kind" |> to_string);
   Alcotest.(check string) "alpha portrait typename" "KeeperPortraitReady"
     (alpha |> member "portrait" |> member "__typename" |> to_string);
+  let drawn = alpha |> member "portrait" |> member "body" in
+  let (body : Keeper_portrait_look.body) =
+    Keeper_portrait_look.body_of_name "alpha"
+  in
+  Alcotest.(check string) "alpha is painted in the style of its name"
+    (String.uppercase_ascii
+       (Keeper_portrait_style.to_string (Keeper_portrait_style.of_name "alpha")))
+    (alpha |> member "portrait" |> member "style" |> to_string);
+  let measures names json =
+    List.map (fun name -> json |> member name |> to_float) names
+  in
+  Alcotest.(check (list (float 0.)))
+    "alpha has the candle its portrait is drawn from"
+    [ body.half_width; body.half_height; body.corner; body.flame_size
+    ; body.flame_lean; body.horn_length
+    ]
+    (measures
+       [ "halfWidth"; "halfHeight"; "corner"; "flameSize"; "flameLean"
+       ; "hornLength"
+       ]
+       drawn);
+  Alcotest.(check (list (list (float 0.)))) "and every drip of it"
+    (List.map
+       (fun (drip : Keeper_portrait_look.drip) ->
+         [ drip.drip_x; drip.drip_length; drip.drip_width ])
+       body.drips)
+    (drawn |> member "drips" |> to_list
+     |> List.map (measures [ "x"; "length"; "width" ]));
+  Alcotest.(check (pair bool bool)) "with its wicks and its blush"
+    (body.twin_flame, body.blush)
+    ( drawn |> member "twinFlame" |> to_bool
+    , drawn |> member "blush" |> to_bool );
   let beta = find_row "beta" in
   Alcotest.(check string) "beta typename" "KeeperRosterReady"
     (beta |> member "__typename" |> to_string);
@@ -1268,12 +1310,8 @@ let seed_held_tasks ~base_path ~config =
   in
   let backlog = Workspace_backlog.read_backlog config in
   Workspace_backlog.write_backlog config { backlog with tasks };
-  List.iter
-    (fun (task : Masc_domain.task) ->
-      ok_or_fail ("link " ^ task.id)
-        (Workspace_goal_index.link_task_to_goal_result config ~goal_id:"goal-held"
-           ~task_id:task.id))
-    tasks
+  Masc_test_deps.write_goal_links config
+    [ "goal-held", List.map (fun (task : Masc_domain.task) -> task.id) tasks ]
 
 let held_tasks_query ~keeper_fields =
   Printf.sprintf
@@ -1377,6 +1415,14 @@ let test_screens_execute_on_the_pool () =
           mcpClients { clients { name keeper { name } } }
           keeperToolApprovals { approvalId }
           keeperToolApprovalModes { defaultMode } }|}
+    ; {|{ prompts { heldBack { key } }
+          gateConnectors { connectorId }
+          taskLoop(window: WEEK) { __typename }
+          keeperEfficiency { month }
+          keeperGatewaySpend(days: 1) { daysWithRows }
+          presets { presets { name } }
+          preset(name: "none") { __typename }
+          publishedArtifactChecks { __typename } }|}
     ]
   in
   let answers () =

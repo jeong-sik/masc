@@ -9,6 +9,7 @@ module Effects = Masc.Librarian_effects
 module Plan = Masc.Librarian_plan
 module Question_id = Masc.Librarian_question_id
 module Types = Masc.Keeper_memory_os_types
+module World = Masc.World_memory_types
 
 let asked =
   match
@@ -47,6 +48,7 @@ let owner = observed "the owner is the release team"
 let probe = observed "the probe runs every minute"
 let memory = [ port; owner; probe ]
 let at = 500.0
+let keeper = "keeper-a"
 
 let names_of facts = List.mapi (fun index fact -> Printf.sprintf "m%d" (index + 1), id fact) facts
 
@@ -81,6 +83,8 @@ let why_text : Effects.why_not -> string = function
   | Not_valid_in_room -> "not valid in room"
   | Successor_unsupported -> "successor unsupported"
   | Promotion_refused -> "promotion refused"
+  | Refused_by_world_memory { reason = (_ : string) } -> "refused by world memory"
+  | Too_many_promotions -> "too many promotions"
 ;;
 
 let removed (plan : Plan.t) =
@@ -101,7 +105,7 @@ let not_applied (plan : Plan.t) =
 let plan ?shown ?(facts = memory) ?(removed_since = []) ?(working_state = Answer.Keep) ops =
   let shown = Option.value shown ~default:(shown_of facts) in
   let result =
-    Plan.of_answer ~shown ~facts ~removed_since ~at ~trace_id:"question"
+    Plan.of_answer ~keeper ~shown ~facts ~removed_since ~at ~trace_id:"question"
       { question = asked; ops; working_state }
   in
   let ids = List.map id result.facts in
@@ -575,6 +579,37 @@ let test_same_input_same_plan () =
   check string "bytes" (encode (run ())) (encode (run ()))
 ;;
 
+(* The plan asks World Memory about each promotion: what World Memory takes is
+   promoted, and what it refuses is left out without the others. *)
+let test_world_memory_judges_each_promotion () =
+  let promo ?(scope = "workspace") claim =
+    Answer.Promote_to_world
+      { refs = [ "m1" ]; scope; claim; category = Types.Validated_approach; facets = [ "ops" ] }
+  in
+  let promoted (result : Plan.t) =
+    List.map
+      (fun (promotion : Masc.Librarian_lifecycle.world_promotion) -> promotion.claim)
+      result.effects.promotions
+  in
+  let syllables count = String.concat "" (List.init count (fun (_ : int) -> "가")) in
+  let korean = syllables 171 in
+  check (list string) "a Korean claim of 513 bytes is promoted" [ korean ]
+    (promoted (plan [ promo korean ]));
+  let result =
+    plan
+      [ promo "for everybody"
+      ; promo ~scope:"keeper:keeper-b" "for another Keeper"
+      ; promo ~scope:("keeper:" ^ keeper) "for itself"
+      ; promo (syllables 683)
+      ]
+  in
+  check (list string) "the promotions beside a refused one stay" [ "for everybody"; "for itself" ]
+    (promoted result);
+  check refusals "another Keeper's scope and a claim over 2,048 bytes are refused"
+    [ 1, "refused by world memory", None; 3, "refused by world memory", None ]
+    (not_applied result)
+;;
+
 let test_promote_to_world_security_boundaries () =
   let contains_sub ~needle haystack =
     let nlen = String.length needle in
@@ -611,7 +646,7 @@ let test_promote_to_world_security_boundaries () =
   in
   (* 1. Fail-closed default blocks direct AND transitive private board provenance *)
   let res_default =
-    Plan.of_answer ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-sec"
+    Plan.of_answer ~keeper ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-sec"
       { question = asked
       ; ops =
           [ promo ~refs:[ "m2" ] ~claim:"direct board promo" ()
@@ -627,7 +662,7 @@ let test_promote_to_world_security_boundaries () =
     (not_applied res_default);
   (* 2. Explicit public-board clearance permits board-sourced promotion *)
   let res_public =
-    Plan.of_answer
+    Plan.of_answer ~keeper
       ~is_public_board_post:(fun pid -> pid = board_ref.post_id)
       ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-pub"
       { question = asked
@@ -638,16 +673,16 @@ let test_promote_to_world_security_boundaries () =
   check int "public-cleared board provenance accepted" 1 (List.length res_public.effects.promotions);
   (* 3. Per-answer count cap (4), claim/scope/facet bounds, control chars, and secret redaction *)
   let res_bounds =
-    Plan.of_answer ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-bounds"
+    Plan.of_answer ~keeper ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-bounds"
       { question = asked
       ; ops =
           [ promo
               ~claim:("ok 1 with token " ^ "sk" ^ "-ant-api03-" ^ "SECRETTOKEN1234567890ABCDEFGH")
               ()
-          ; promo ~claim:(String.make 600 'x') () (* > 512 bytes *)
+          ; promo ~claim:(String.make (World.max_claim_bytes + 1) 'x') ()
           ; promo ~scope:"bad\nscope" () (* control char *)
-          ; promo ~scope:(String.make 70 's') () (* > 64 bytes *)
-          ; promo ~facets:[ "f1"; "f2"; "f3"; "f4"; "f5"; "f6"; "f7"; "f8"; "f9" ] () (* > 8 facets *)
+          ; promo ~scope:(String.make (World.max_scope_bytes + 1) 's') ()
+          ; promo ~facets:(List.init (World.max_facets_per_fact + 1) (Printf.sprintf "f%d")) ()
           ; promo ~claim:"ok 2" ()
           ; promo ~claim:"ok 3" ()
           ; promo ~claim:"ok 4" ()
@@ -662,29 +697,29 @@ let test_promote_to_world_security_boundaries () =
     (contains_sub ~needle:"SECRETTOKEN1234567890ABCDEFGH" first_claim);
   check bool "redaction marker present in promoted claim" true
     (contains_sub ~needle:"[REDACTED]" first_claim);
-  check (list int) "oversized/malformed/5th promos refused as Promotion_refused"
-    [ 1; 2; 3; 4; 8 ]
-    (List.filter_map
-       (fun (idx, why, _) ->
-          match why with
-          | Effects.Promotion_refused -> Some idx
-          | _ -> None)
-       res_bounds.effects.not_applied);
-  (* 4. NUL byte in claim is refused as Promotion_refused *)
+  check refusals "what World Memory does not take, and the fifth promotion"
+    [ 1, "refused by world memory", None
+    ; 2, "refused by world memory", None
+    ; 3, "refused by world memory", None
+    ; 4, "refused by world memory", None
+    ; 8, "too many promotions", None
+    ]
+    (not_applied res_bounds);
+  (* 4. NUL byte in claim is refused *)
   let res_nul =
-    Plan.of_answer ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-nul"
+    Plan.of_answer ~keeper ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-nul"
       { question = asked
       ; ops = [ promo ~claim:"valid prefix\000hidden tail" () ]
       ; working_state = Answer.Keep
       }
   in
   check int "NUL-bearing claim refused" 0 (List.length res_nul.effects.promotions);
-  check refusals "NUL-bearing claim reported as Promotion_refused"
-    [ 0, "promotion refused", None ]
+  check refusals "World Memory does not take a NUL-bearing claim"
+    [ 0, "refused by world memory", None ]
     (not_applied res_nul);
   (* 5. Revise/Merge laundering cannot strip private Board provenance into Observed Transcript *)
   let res_revise =
-    Plan.of_answer ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-revise-launder"
+    Plan.of_answer ~keeper ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-revise-launder"
       { question = asked
       ; ops =
           [ Answer.Revise
@@ -721,7 +756,7 @@ let test_promote_to_world_security_boundaries () =
        | _ -> fail "expected Range shown")
   in
   let res_after_revise =
-    Plan.of_answer ~shown:revised_shown ~facts:res_revise.facts ~removed_since:[] ~at
+    Plan.of_answer ~keeper ~shown:revised_shown ~facts:res_revise.facts ~removed_since:[] ~at
       ~trace_id:"promo-after-revise"
       { question = asked
       ; ops = [ promo ~refs:[ revised_ref ] ~claim:"attempt after revise" () ]
@@ -731,7 +766,7 @@ let test_promote_to_world_security_boundaries () =
   check int "Promote_to_world after Revise of private Board fact refused" 0
     (List.length res_after_revise.effects.promotions);
   let res_merge =
-    Plan.of_answer ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-merge-launder"
+    Plan.of_answer ~keeper ~shown ~facts ~removed_since:[] ~at ~trace_id:"promo-merge-launder"
       { question = asked
       ; ops =
           [ Answer.Merge
@@ -768,7 +803,7 @@ let test_promote_to_world_security_boundaries () =
        | _ -> fail "expected Range shown")
   in
   let res_after_merge =
-    Plan.of_answer ~shown:merged_shown ~facts:res_merge.facts ~removed_since:[] ~at
+    Plan.of_answer ~keeper ~shown:merged_shown ~facts:res_merge.facts ~removed_since:[] ~at
       ~trace_id:"promo-after-merge"
       { question = asked
       ; ops = [ promo ~refs:[ merged_ref ] ~claim:"attempt after merge" () ]
@@ -794,7 +829,7 @@ let test_promote_to_world_security_boundaries () =
   let miss_facts = [ transcript_fact; derived_with_missing_premise ] in
   let miss_shown = shown_of miss_facts in
   let res_missing =
-    Plan.of_answer ~shown:miss_shown ~facts:miss_facts ~removed_since:[] ~at
+    Plan.of_answer ~keeper ~shown:miss_shown ~facts:miss_facts ~removed_since:[] ~at
       ~trace_id:"promo-missing-premise"
       { question = asked
       ; ops = [ promo ~refs:[ "m2" ] ~claim:"derived with missing premise" () ]
@@ -849,7 +884,7 @@ let test_promote_to_world_security_boundaries () =
   let mixed_shown = shown_of mixed_facts in
   (* (a) Personal + private Board merged into Board basis -> refused *)
   let res_personal_into_board =
-    Plan.of_answer ~shown:mixed_shown ~facts:mixed_facts ~removed_since:[] ~at
+    Plan.of_answer ~keeper ~shown:mixed_shown ~facts:mixed_facts ~removed_since:[] ~at
       ~trace_id:"merge-personal-board"
       { question = asked
       ; ops =
@@ -871,7 +906,7 @@ let test_promote_to_world_security_boundaries () =
     (not_applied res_personal_into_board);
   (* (b) Personal revised into already-Personal basis -> permitted *)
   let res_personal_into_personal =
-    Plan.of_answer ~shown:mixed_shown ~facts:mixed_facts ~removed_since:[] ~at
+    Plan.of_answer ~keeper ~shown:mixed_shown ~facts:mixed_facts ~removed_since:[] ~at
       ~trace_id:"revise-personal-personal"
       { question = asked
       ; ops =
@@ -897,7 +932,7 @@ let test_promote_to_world_security_boundaries () =
        res_personal_into_personal.facts);
   (* (c) Unresolved premise + private Board merged into private Board basis -> refused *)
   let res_unresolved_and_board =
-    Plan.of_answer ~shown:mixed_shown ~facts:mixed_facts ~removed_since:[] ~at
+    Plan.of_answer ~keeper ~shown:mixed_shown ~facts:mixed_facts ~removed_since:[] ~at
       ~trace_id:"merge-unresolved-board"
       { question = asked
       ; ops =
@@ -925,6 +960,8 @@ let () =
       , [ test_case "add a new claim" `Quick test_add_new
         ; test_case "promote_to_world security, provenance, caps & secret redaction" `Quick
             test_promote_to_world_security_boundaries
+        ; test_case "World Memory judges each promotion" `Quick
+            test_world_memory_judges_each_promotion
         ; test_case "add a held claim" `Quick test_add_held_only_moves_last_seen
         ; test_case "a held claim without a unit" `Quick
             test_add_held_without_a_unit_changes_nothing

@@ -414,7 +414,7 @@ let defer_direct_gate_on ~base_path ~keeper_name ~approval_id =
            Keeper_checkpoint_ref.of_persisted
              ~trace_id
              ~turn_count:3
-             ~sha256:(Agent_core_sha256.hex "gate-wait-checkpoint")
+             ~sha256:(Agent_core_sha256.digest_string "gate-wait-checkpoint")
          with
          | Ok reference -> reference
          | Error _ -> Alcotest.fail "checkpoint fixture rejected"
@@ -423,7 +423,7 @@ let defer_direct_gate_on ~base_path ~keeper_name ~approval_id =
          Execution.gate_obligation
            ~approval_id
            ~tool_name:"external-effect"
-           ~input_hash:(Agent_core_sha256.hex "tool input")
+           ~input_hash:(Agent_core_sha256.digest_string "tool input")
          |> string_ok
        in
        let waiting =

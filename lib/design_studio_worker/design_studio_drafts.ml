@@ -85,22 +85,21 @@ let made_before db names ~design call =
   let* _, numbered = number db names ~design call in
   Ok (match numbered with Laws.Already n -> Some n | Next _ -> None)
 
-let keep store names ~design ~now call { came_from; took; wears; words; frames; note } =
-  Store.write store (fun db ->
-      let* last, numbered = number db names ~design call in
-      match numbered with
-      | Laws.Already _ -> Ok numbered
-      | Next n ->
-        let* () = Names.give_out names design { last with draft = n } in
-        let* () = Store.add db
-            "INSERT INTO drafts(design, n, parent, took, wears, words, frames, note, change, who, call, at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            [ Store.text design; Store.number n; Store.number_or_null (Option.map fst came_from);
-              Store.json (took_json took); Store.text_or_null wears; Store.text words; Store.texts frames;
-              Store.text note;
-              Store.text_or_null (Option.map (fun (_, change) -> Yojson.Safe.to_string (change_json change)) came_from);
-              Store.text call.who; Store.text call.hash; Store.real now ] in
-        Ok numbered)
+(* The number is given out last, so that a row that cannot be written uses none. *)
+let keep db names ~design ~now call { came_from; took; wears; words; frames; note } =
+  let* last, numbered = number db names ~design call in
+  match numbered with
+  | Laws.Already _ -> Ok numbered
+  | Next n ->
+    let* () = Store.add db
+        "INSERT INTO drafts(design, n, parent, took, wears, words, frames, note, change, who, call, at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        [ Store.text design; Store.number n; Store.number_or_null (Option.map fst came_from);
+          Store.json (took_json took); Store.text_or_null wears; Store.text words; Store.texts frames; Store.text note;
+          Store.text_or_null (Option.map (fun (_, change) -> Yojson.Safe.to_string (change_json change)) came_from);
+          Store.text call.who; Store.text call.hash; Store.real now ] in
+    let+ () = Names.give_out names design { last with draft = n } in
+    numbered
 
 (* -- Reading them. -- *)
 

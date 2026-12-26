@@ -20,7 +20,7 @@ export const LOCAL_OPERATOR_AUTHOR = { kind: 'local_operator' } as const
 export const SYSTEM_CRON_AUTHOR = { kind: 'system_cron' } as const
 export const SYSTEM_MAINTENANCE_AUTHOR = { kind: 'system_maintenance' } as const
 
-/** One change of each of the 19 kinds, in the order of `Authz_change_view.change`. */
+/** One change of each kind, in the order of `Authz_change_view.change`. */
 export const CHANGE_WIRE_BY_KIND: readonly Readonly<Record<string, unknown>>[] = [
   { kind: 'mode_changed', mode: 'fresh_bootstrap' },
   { kind: 'invite_issued', invite_id: 'inv-0001', role: 'member', expires_at_ms: BASE_AT_MS + WEEK_MS },
@@ -45,6 +45,8 @@ export const CHANGE_WIRE_BY_KIND: readonly Readonly<Record<string, unknown>>[] =
   { kind: 'permission_set_detached', user_id: 'u-member-0001' },
   { kind: 'permission_revoked', subject: { kind: 'session', id: 'sess-0001' } },
   { kind: 'block_cancelled', subject: { kind: 'keeper_conversation', owner: 'u-member-0001', id: 'conv-0001' } },
+  { kind: 'session_ended', session_id: 'sess-0002', user_id: 'u-member-0001' },
+  { kind: 'pat_revoked', pat_id: 'pat-0001', user_id: 'u-member-0001' },
   { kind: 'recovery_recorded' },
 ]
 
@@ -79,7 +81,7 @@ const AUTHOR_CYCLE = [
   SYSTEM_MAINTENANCE_AUTHOR,
 ] as const
 
-/** A page with one of each of the 19 kinds, newest first (seq 19 down to 1), written by the five author kinds in turn. */
+/** A page with one change of each kind, newest first (down to seq 1), written by the five author kinds in turn. */
 export function allKindsPage(): Record<string, unknown> {
   const total = CHANGE_WIRE_BY_KIND.length
   const entries = CHANGE_WIRE_BY_KIND.map((change, index) =>

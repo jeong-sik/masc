@@ -1,10 +1,6 @@
 (** Activity_graph — event storage. *)
 
-(* Re-export sub-modules *)
 include Activity_graph_types
-include Activity_graph_registry
-
-module StringSet = Set_util.StringSet
 
 type write_observer = { callback : base_path:string -> unit }
 let write_observers : write_observer list Atomic.t = Atomic.make []
@@ -38,10 +34,6 @@ let notify_written ~base_path =
 (* File storage paths                                               *)
 (* ================================================================ *)
 
-(* The directory this store occupies under [.masc]. Exposed so readers of the
-   same store name it from here instead of spelling the literal. *)
-let store_dirname = Dated_jsonl.Store.Root.(relative_path Activity_events)
-
 let location (config : Workspace_utils.config) =
   Dated_jsonl.Store.at
     (Workspace_utils.dated_store_root config)
@@ -49,38 +41,20 @@ let location (config : Workspace_utils.config) =
 
 let root_dir (config : Workspace_utils.config) = Dated_jsonl.Store.dir (location config)
 
-(* [Jsonl_writer] owns the YYYY-MM/DD.jsonl layout. This module used to spell
-   it out again, and it read the clock once for the month and once more for
-   the day, so a write that crossed midnight on the last of a month could put
-   the new day's file under the old month's directory (#27143). *)
 let day_path (config : Workspace_utils.config) =
   (Dated_jsonl.Store.dated_path_now (location config)).Dated_jsonl.Store.path
 
-let sequence_filename = "_seq"
-let stream_lock_key = "_stream"
-
-let root_entry_is_metadata name =
-  name = sequence_filename || name = File_lock_eio.lock_file_path stream_lock_key
-
 let seq_path (config : Workspace_utils.config) =
-  Filename.concat (root_dir config) sequence_filename
+  Filename.concat (root_dir config) Common.activity_sequence_filename
 
 let lock_path (config : Workspace_utils.config) =
-  Filename.concat (root_dir config) stream_lock_key
+  Filename.concat (root_dir config) Common.activity_lock_name
 
 (* A lock on the store's own sidecar, not the workspace's lease: a lease is a
    file made and removed again for each holder, in some twenty file calls. *)
 let with_store_lock config f =
   Workspace_utils.mkdir_p (root_dir config);
   File_lock_eio.with_lock (lock_path config) f
-
-let read_current_seq config =
-  match Safe_ops.read_file_safe (seq_path config) with
-  | Ok raw -> (
-      match int_of_string_opt (String.trim raw) with
-      | Some value -> value
-      | None -> 0)
-  | Error _ -> 0
 
 let write_current_seq config seq =
   match Fs_compat.save_file_atomic_strict (seq_path config) (string_of_int seq) with
@@ -161,726 +135,50 @@ let sanitize_event_traced (value : event) : event =
   end;
   sanitized
 
-
-let format_sse_event_data ~seq data =
-  Sse_wire.format_event ~id:seq ~event_type:"activity" data
-
-
 (* ================================================================ *)
 (* Event reading                                                    *)
 (* ================================================================ *)
 
-let parse_event_line line =
-  match Safe_ops.parse_json_safe ~context:"activity_graph:event_line" line with
-  | Ok json -> event_of_yojson json
-  | Error _ -> None
-
-let collect_event_files config =
-  let root = root_dir config in
-  if not (Sys.file_exists root) then
-    []
-  else
-    Sys.readdir root
-    |> Array.to_list
-    |> List.sort String.compare
-    |> List.filter_map (fun month ->
-           let month_path = Filename.concat root month in
-           if Fs_compat.is_directory month_path then
-             Some
-               (Sys.readdir month_path
-               |> Array.to_list
-               |> List.sort String.compare
-               |> List.filter_map (fun name ->
-                      if Filename.check_suffix name ".jsonl" then
-                        Some (Filename.concat month_path name)
-                      else
-                        None))
-           else
-             None)
-    |> List.flatten
-
-let repair_event_file_utf8_once config path =
-  let content = Fs_compat.load_file path in
-  if String.is_valid_utf_8 content then
-    content
-  else
-    with_store_lock config (fun () ->
-        let latest = Fs_compat.load_file path in
-        if String.is_valid_utf_8 latest then
-          latest
-        else
-          let repair =
-            Safe_ops.repair_utf8_text_with_stats ~surface:"activity_graph"
-              ~path:("event_file:" ^ path)
-              latest
-          in
-          if not repair.changed then
-            latest
-          else begin
-            (if String.equal path (day_path config) then
-               Log.Misc.warn
-                 "[activity_graph] UTF-8 repaired current event file in memory path=%s \
-                  invalid_bytes=%d action=read_only_current_day"
-                 path repair.invalid_bytes
-             else
-               match Fs_compat.save_file_atomic path repair.text with
-               | Ok () ->
-                   Log.Misc.warn
-                     "[activity_graph] UTF-8 repaired persisted event file path=%s \
-                      invalid_bytes=%d action=rewrite_once"
-                     path repair.invalid_bytes
-               | Error msg ->
-                   Log.Misc.warn
-                     "[activity_graph] UTF-8 repaired event file in memory path=%s \
-                      invalid_bytes=%d action=rewrite_failed error=%s"
-                     path repair.invalid_bytes msg);
-            repair.text
-          end)
-
-let parse_events_from_file config path =
-  let content = repair_event_file_utf8_once config path in
-  let lines = String.split_on_char '\n' content in
-  List.filter_map
-    (fun line ->
-      if String.trim line = "" then None else parse_event_line line)
-    lines
-
-(* Past-day file cache.
-
-   [read_all_events] historically full-scans every activity-events
-   JSONL file on every call.  With 15+ MB of historic data that
-   compute dominated the background refresh fiber.
-
-   Past-day files are immutable: once the calendar day rolls over,
-   no process appends to that JSONL again.  Cache the parsed event
-   list per full file fingerprint. On re-read, if device/inode/size/mtime/ctime
-   match the cached
-   entry, reuse the parsed list and skip [Fs_compat.load_file] +
-   line split + parse.  Only the current-day file (whose fingerprint
-   changes on append) is reparsed each refresh. *)
-module Past_day_path_map = Stdlib.Map.Make (String)
-
-type file_fingerprint =
-  { device : int
-  ; inode : int
-  ; size : int
-  ; mtime : float
-  ; ctime : float
+type newest =
+  { events : event list
+  ; unreadable_rows : int
   }
 
-let file_fingerprint path =
-  match Unix.stat path with
-  | st ->
-    Some
-      { device = st.Unix.st_dev
-      ; inode = st.Unix.st_ino
-      ; size = st.Unix.st_size
-      ; mtime = st.Unix.st_mtime
-      ; ctime = st.Unix.st_ctime
-      }
-  | exception (Unix.Unix_error _ | Sys_error _) -> None
-;;
+let event_of_row = function
+  | Dated_jsonl.Parsed json -> event_of_yojson json
+  | Dated_jsonl.Malformed_json _ -> None
 
-let same_file_identity left right =
-  left.device = right.device && left.inode = right.inode
-;;
-
-let same_file_fingerprint left right =
-  same_file_identity left right
-  && left.size = right.size
-  && Float.equal left.mtime right.mtime
-  && Float.equal left.ctime right.ctime
-;;
-
-let same_file_signature left right =
-  List.equal
-    (fun (left_path, left_fingerprint) (right_path, right_fingerprint) ->
-       String.equal left_path right_path
-       && Option.equal same_file_fingerprint left_fingerprint right_fingerprint)
-    left
-    right
-;;
-
-(* What the caches are holding, so an operator reads it instead of estimating
-   it. Sizing this from outside meant taking process RSS, reading [live_words]
-   off /health, and multiplying the on-disk JSONL by a guessed parse factor --
-   an estimate that lands within a factor of two and settles nothing. The
-   parsed record count is the number that matters: it is what a retention
-   change moves, and this design was sized against "15+ MB of historic
-   data" that is now an order of magnitude larger.
-
-   A read, not a gauge: this module has no metric dependency, and the caller
-   that already exports gauges decides how often to look. *)
-type cache_stats = {
-  past_day_files : int;  (** parsed day files held *)
-  past_day_records : int;  (** events across them *)
-}
-
-(* The parsed events of today's file. Every reader of [list_events_with_meta]
-   needs the whole day, and the file grows to tens of MB, so a read parses only
-   what was appended since the last one. Past days are kept whole by
-   [past_day_cache] above. *)
-type current_day_entry = {
-  cd_fingerprint : file_fingerprint;
-  cd_events : event list;  (* unsorted — callers always re-sort by [seq] *)
-  cd_parsed_to : int;
-      (** Byte offset the events above were parsed up to: the end of the last
-          newline-terminated line. *)
-  cd_prefix_digest : string;
-      (** Digest of the bytes below {!cd_parsed_to}. An append leaves them
-          alone and a rewrite does not, and no cheaper property tells the two
-          apart: a file rewritten in place keeps its inode, and one rewritten
-          to the same length keeps its size. Reading and digesting the prefix
-          costs 7.5 ms against 67.3 ms to parse it (5.3 MB current-day file,
-          measured 2026-09-05), so proving the prefix is nine times cheaper
-          than re-reading it. *)
-}
-
-type all_events_cache_entry =
-  { signature : (string * file_fingerprint option) list
-  ; events : event list
-  }
-
-type all_events_workspace_cache =
-  { root : string
-  ; mutex : Cross_context_mutex.t
-    (* Held for a whole read, and a read stats and reads the event files
-       through Eio, so the reading fiber suspends while it holds this. A
-       [Stdlib.Mutex] made the next fiber of the domain raise
-       [Sys_error "Mutex.lock: Resource deadlock avoided"] instead of
-       waiting (the cache gauge did, 2026-10-25). The cross-context lock
-       makes a fiber wait cooperatively. The serialization stays on purpose: a
-       cold read parses the whole store, and two readers must not both do it. *)
-  ; mutable entry : all_events_cache_entry option
-  ; (* The merged, seq-sorted events of every file EXCEPT the current day,
-       keyed on those files' own signature. [entry] above is keyed on every
-       file including today's, and today's grows on nearly every tick, so
-       [entry] misses almost always -- 2026-08-29 measured 6,072 of 440,068
-       retained events (1.4%) landing in the current-day file. Without this
-       the miss re-concatenated and re-sorted all 440,068 on every miss, for
-       a page of 500. Past files never change once the day rolls over, so
-       their merge is computed once and reused until a file is added,
-       rotated, or evicted. *)
-    mutable past_merged : all_events_cache_entry option
-  ; mutable past_day_cache :
-      (file_fingerprint * event list) Past_day_path_map.t
-  ; current_day_cache : (string, current_day_entry) Hashtbl.t
-  ; mutable last_used : int
-  ; mutable active_users : int
-  }
-
-(* The three default dashboard activity projections are built back-to-back.
-   Per-file caches avoid JSON parsing, but [read_all_events] still rebuilt and
-   sorted the complete retained event list independently for each projection.
-   Cache that immutable aggregate per workspace by a full file fingerprint so
-   unchanged readers share one sorted list without serializing other roots. *)
-let all_events_workspace_caches :
-    (string, all_events_workspace_cache) Hashtbl.t =
-  Hashtbl.create 4
-
-let all_events_workspace_caches_mu = Stdlib.Mutex.create ()
-let all_events_workspace_cache_limit = 16
-let all_events_workspace_use_counter = ref 0
-let all_events_rebuild_counter = Atomic.make 0
-
-(* Rebuilds of the past-day merge specifically. [all_events_rebuild_counter]
-   above counts aggregate misses, which happen on nearly every append; this
-   one has to stay flat across those, because the past files did not move. *)
-let past_merged_rebuild_counter = Atomic.make 0
-
-let evict_lru_idle_workspace_cache () =
-  let candidate =
-    Hashtbl.fold
-      (fun candidate_root candidate current ->
-         if candidate.active_users <> 0
-         then current
-         else
-           match current with
-           | None -> Some (candidate_root, candidate.last_used)
-           | Some (_, oldest) when candidate.last_used < oldest ->
-             Some (candidate_root, candidate.last_used)
-           | Some _ -> current)
-      all_events_workspace_caches
-      None
-  in
-  match candidate with
-  | None -> false
-  | Some (root, _) ->
-    Hashtbl.remove all_events_workspace_caches root;
-    true
-;;
-
-let acquire_all_events_workspace_cache root =
-  Stdlib.Mutex.protect all_events_workspace_caches_mu (fun () ->
-    incr all_events_workspace_use_counter;
-    let last_used = !all_events_workspace_use_counter in
-    match Hashtbl.find_opt all_events_workspace_caches root with
-    | Some cache ->
-      cache.last_used <- last_used;
-      cache.active_users <- cache.active_users + 1;
-      cache
-    | None ->
-      if Hashtbl.length all_events_workspace_caches >= all_events_workspace_cache_limit
-      (* See [evict_lru_idle_workspace_cache]: its boolean is diagnostic only. *)
-      then ignore (evict_lru_idle_workspace_cache ());
-      let cache =
-        { root
-        ; mutex = Cross_context_mutex.create ()
-        ; entry = None
-        ; past_merged = None
-        ; past_day_cache = Past_day_path_map.empty
-        ; current_day_cache = Hashtbl.create 1
-        ; last_used
-        ; active_users = 1
-        }
-      in
-      Hashtbl.add all_events_workspace_caches root cache;
-      cache)
-;;
-
-let release_all_events_workspace_cache cache =
-  Stdlib.Mutex.protect all_events_workspace_caches_mu (fun () ->
-    match Hashtbl.find_opt all_events_workspace_caches cache.root with
-    | Some current when current == cache ->
-      cache.active_users <- max 0 (cache.active_users - 1);
-      if Hashtbl.length all_events_workspace_caches > all_events_workspace_cache_limit
-      (* See [evict_lru_idle_workspace_cache]: release only needs its effect. *)
-      then ignore (evict_lru_idle_workspace_cache ())
-    | None | Some _ -> ())
-;;
-
-let reset_all_events_cache_for_testing () =
-  Stdlib.Mutex.protect all_events_workspace_caches_mu (fun () ->
-    Hashtbl.reset all_events_workspace_caches;
-    all_events_workspace_use_counter := 0);
-  Atomic.set all_events_rebuild_counter 0;
-  Atomic.set past_merged_rebuild_counter 0
-;;
-
-let current_day_rebuild_counter = Atomic.make 0
-
-let reset_past_day_cache_for_testing () =
-  let caches =
-    Stdlib.Mutex.protect all_events_workspace_caches_mu (fun () ->
-      Hashtbl.fold (fun _ cache acc -> cache :: acc) all_events_workspace_caches [])
-  in
-  List.iter
-    (fun cache ->
-       Cross_context_mutex.with_lock cache.mutex (fun () ->
-         cache.past_day_cache <- Past_day_path_map.empty;
-         cache.entry <- None))
-    caches
-;;
-
-let cache_stats () =
-  let caches =
-    Stdlib.Mutex.protect all_events_workspace_caches_mu (fun () ->
-      Hashtbl.fold (fun _ cache acc -> cache :: acc) all_events_workspace_caches [])
-  in
-  List.fold_left
-    (fun stats cache ->
-       let files, records =
-         Cross_context_mutex.with_lock cache.mutex (fun () ->
-           ( Past_day_path_map.cardinal cache.past_day_cache
-           , Past_day_path_map.fold
-               (fun _ (_, events) acc -> acc + List.length events)
-               cache.past_day_cache
-               0 ))
-       in
-       { past_day_files = stats.past_day_files + files
-       ; past_day_records = stats.past_day_records + records
-       })
-    { past_day_files = 0; past_day_records = 0 }
-    caches
-;;
-
-(* How often an append was read as an append rather than as a whole file.
-   Beside [current_day_rebuild_counter] so a test can say which path ran. *)
-let current_day_append_counter = Atomic.make 0
-
-let reset_current_day_cache_for_testing () =
-  reset_all_events_cache_for_testing ();
-  Atomic.set current_day_rebuild_counter 0;
-  Atomic.set current_day_append_counter 0
-
-(* The current-day file is mutable, and it changes constantly: it is the file
-   every event is appended to. Keying the cache on the whole fingerprint meant
-   size and mtime moved on each append, so each read re-parsed the file from
-   zero. Measured 2026-09-05 on a 5.4 MB current-day file growing ~4 KB per
-   ten seconds: this call site allocated 1.9 GB in twenty-five seconds, the
-   largest single source in an otherwise idle server, and the resulting minor
-   collections stalled the scheduler past a second.
-
-   Soundness is proved rather than assumed. Same inode and a size that only
-   grew is not enough -- a file rewritten in place keeps its inode, and one
-   rewritten to the same length keeps its size, and the tests below hold both
-   cases against this. What settles it is the prefix itself: its digest is
-   recorded, and a read that finds it unchanged knows the bytes it already
-   parsed are the bytes still there. Anything else takes the full reparse.
-   [fold_appended_lines] stops at the last newline, so a line still being
-   flushed is left for the next read rather than parsed in half.
-
-   UTF-8 is not lost by reading a slice: [parse_event_line] repairs per line
-   through [Safe_ops.parse_json_safe], and the whole-file pass this replaces
-   never rewrote the current day either -- it repaired in memory and said so. *)
-let parse_current_day_events_cached cache config path : event list =
-  let prefix_digest upto =
-    if upto <= 0 then Digest.string ""
-    else Digest.string (Fs_compat.read_slice ~path ~from:0 ~len:upto)
-  in
-  let record fingerprint events parsed_to =
-    (* Re-stat: a write between the read and here would make the recorded
-       offset describe bytes we did not see. Storing the fingerprint we read
-       under keeps the next call's comparison honest. *)
-    match file_fingerprint path with
-    | Some after when same_file_fingerprint fingerprint after ->
-      Hashtbl.replace cache.current_day_cache path
-        { cd_fingerprint = after
-        ; cd_events = events
-        ; cd_parsed_to = parsed_to
-        ; cd_prefix_digest = prefix_digest parsed_to
-        }
-    | None | Some _ -> ()
-  in
-  let full_reparse fingerprint =
-    let events = parse_events_from_file config path in
-    Atomic.incr current_day_rebuild_counter;
-    (* Everything up to the last newline is accounted for. Taking the file
-       size instead would claim a half-written trailing line was parsed. *)
-    let (), boundary =
-      Fs_compat.fold_appended_lines ~path ~from:0 ~init:() ~f:(fun () _ -> ())
-    in
-    record fingerprint events boundary;
-    events
-  in
-  match file_fingerprint path with
-  | None -> parse_events_from_file config path
-  | Some fingerprint ->
-    (match Hashtbl.find_opt cache.current_day_cache path with
-     | Some entry when same_file_fingerprint entry.cd_fingerprint fingerprint ->
-       entry.cd_events
-     | Some entry
-       when same_file_identity entry.cd_fingerprint fingerprint
-            && fingerprint.size >= entry.cd_parsed_to
-            && String.equal
-                 (prefix_digest entry.cd_parsed_to)
-                 entry.cd_prefix_digest ->
-       (* The bytes already parsed are still those bytes, so only what follows
-          them is read. *)
-       let appended, boundary =
-         Fs_compat.fold_appended_lines ~path ~from:entry.cd_parsed_to ~init:[]
-           ~f:(fun acc line ->
-             match parse_event_line line with
-             | Some event -> event :: acc
-             | None -> acc)
-       in
-       if boundary = entry.cd_parsed_to && appended = []
-       then (
-         (* Grown, but not yet by a whole line. The parsed set is unchanged;
-            the fingerprint is refreshed so the next call compares against
-            what is on disk now. *)
-         record fingerprint entry.cd_events entry.cd_parsed_to;
-         entry.cd_events)
-       else (
-         let events = entry.cd_events @ List.rev appended in
-         Atomic.incr current_day_append_counter;
-         record fingerprint events boundary;
-         events)
-     | None | Some _ -> full_reparse fingerprint)
-
-(* P0-4 item (2): [past_day_cache] never removed an entry once inserted, so
-   a file pruned from disk by the existing 24h
-   [maintenance.jsonl_retention_days] maintenance sweep
-   (server_bootstrap_maintenance.ml, same
-   activity-events directory, default 30 days) stayed cached forever —
-   unbounded growth over the process lifetime (report item (6)).
-   Reconcile both caches against the live file set on every
-   [read_all_events] call: entries whose path is no longer present are
-   dropped. This never evicts a file [collect_event_files] would still
-   touch, so it cannot regress the hit rate for anything still on disk —
-   it only reclaims memory for files that are gone and would never be
-   looked up again. Deliberately NOT a second, independent "keep last N
-   days" cap: that would require either (a) bounding [read_all_events]'s
-   scan itself, which would change [total_matching_events] /
-   [events_store_total] output for stores with low daily event volume (a
-   real behavior change, out of scope here), or (b) a second retention
-   constant parallel to [maintenance.jsonl_retention_days] that could drift from
-   it — the "Scattered Hardcoded Defaults" anti-pattern
-   software-development.md warns against. Mirroring the existing knob
-   instead of introducing a new one keeps a single retention SSOT. *)
-let evict_stale_cache_entries cache ~live_paths =
-  let live_set = StringSet.of_list live_paths in
-  cache.past_day_cache <-
-    Past_day_path_map.filter
-      (fun path _ -> StringSet.mem path live_set)
-      cache.past_day_cache;
-  Hashtbl.filter_map_inplace
-    (fun path entry -> if StringSet.mem path live_set then Some entry else None)
-    cache.current_day_cache
-
-(* One file, through whichever cache owns it. The caller holds [cache.mutex].
-   Extracted so the recent-only read below shares the exact parse and cache
-   behaviour of the full read -- two copies of this would drift, and the
-   drift would show up as a page that disagrees with itself. *)
-let parse_file_through_cache cache config ~current_day path =
-  if String.equal path current_day
-  then parse_current_day_events_cached cache config path
+(* The store grows by tens of MB a day, so a read starts at the last row and
+   ends as soon as it has its answer. *)
+let newest config ?since ~limit ~keep () =
+  if limit <= 0
+  then Ok { events = []; unreadable_rows = 0 }
   else (
-    match file_fingerprint path with
-    | None -> parse_events_from_file config path
-    | Some fingerprint ->
-      (match Past_day_path_map.find_opt path cache.past_day_cache with
-       | Some (cached_fingerprint, parsed)
-         when same_file_fingerprint cached_fingerprint fingerprint -> parsed
-       | None | Some _ ->
-         let parsed = parse_events_from_file config path in
-         cache.past_day_cache
-         <- Past_day_path_map.add path (fingerprint, parsed) cache.past_day_cache;
-         parsed))
-;;
-
-let read_all_events config =
-  let root = root_dir config in
-  let cache = acquire_all_events_workspace_cache root in
-  Fun.protect
-    ~finally:(fun () -> release_all_events_workspace_cache cache)
-    (fun () ->
-       Cross_context_mutex.with_lock cache.mutex (fun () ->
-         let current_day = day_path config in
-         let files = collect_event_files config in
-         evict_stale_cache_entries cache ~live_paths:files;
-         let signature_for paths =
-           List.map (fun path -> path, file_fingerprint path) paths
-         in
-         let signature = signature_for files in
-         match cache.entry with
-         | Some cached when same_file_signature cached.signature signature ->
-           cached.events
-         | None | Some _ ->
-           let by_seq (a : event) (b : event) = Int.compare a.seq b.seq in
-           let past_files =
-             List.filter (fun path -> not (String.equal path current_day)) files
-           in
-           let past_signature = signature_for past_files in
-           let past_events =
-             match cache.past_merged with
-             | Some cached
-               when same_file_signature cached.signature past_signature ->
-               cached.events
-             | None | Some _ ->
-               let merged =
-                 past_files
-                 |> List.fold_left
-                      (fun acc path ->
-                         let rows =
-                           parse_file_through_cache cache config ~current_day path
-                         in
-                         List.rev_append rows acc)
-                      []
-                 |> List.sort by_seq
-               in
-               Atomic.incr past_merged_rebuild_counter;
-               cache.past_merged <-
-                 Some { signature = past_signature; events = merged };
-               merged
-           in
-           let current_events =
-             if List.exists (fun path -> String.equal path current_day) files
-             then
-               parse_current_day_events_cached cache config current_day
-               |> List.sort by_seq
-             else []
-           in
-           (* Both sides are seq-sorted, so the join is a linear merge rather
-              than a sort of the concatenation. Sorting the whole retained
-              history was the cost this split removes. *)
-           let events = List.merge by_seq past_events current_events in
-           Atomic.incr all_events_rebuild_counter;
-           let files_after = collect_event_files config in
-           let signature_after = signature_for files_after in
-           if same_file_signature signature_after signature
-           then cache.entry <- Some { signature; events };
-           events))
-
-let max_event_seq events =
-  List.fold_left (fun acc (value : event) -> max acc value.seq) 0 events
-
-let matches_filters ?(kinds = []) (value : event) =
-  kinds = [] || List.mem value.kind kinds
-
-(** Returns [(page, total_matching, latest_store_seq, latest_matching_seq)].
-    [total_matching] and [latest_matching_seq] are computed before [limit].
-    [latest_store_seq] is the max of the persisted sequence counter and the
-    JSONL rows so a stale [_seq] file cannot make dashboard cursors move
-    backward. *)
-(* [keep] runs with the other filters, BEFORE [limit] pages the result, so
-   [limit] counts events the caller wanted. Applying it afterwards discards
-   part of the page and leaves the caller unable to say how wide a page it
-   needs — the read already loads the whole log, so a caller that filtered
-   later had to inflate [limit] and still lost its oldest events to a busier
-   agent. *)
-(* [keep] is optional so the unfiltered callers can say so. The three default
-   dashboard projections ask for the whole store with no kind, no cursor and
-   no time bound; running [List.filter] for them rebuilt the retained list,
-   cons by cons, to hand back the same events. With nothing to filter the
-   page is a suffix of the cached list and [List.drop] shares that list's
-   tail, so the rebuild is gone: [List.length] still walks but allocates
-   nothing, and [max_event_seq] reuses the value computed above because the
-   list is the same one.
-
-   Sizing this honestly: at 440,068 retained events the copy is roughly 10MB
-   of list cells, which is not where activity_events_default's 2,909MB comes
-   from. That figure is a cold parse -- the per-file parse caches are process
-   memory, so the first read after a restart re-parses the whole store, and
-   the warning lands exactly once per boot (measured across 8 consecutive
-   boots on 2026-08-29/30, 2,905MB to 2,920MB, one per boot). masc#31722
-   carries that. This removes a copy that had no reason to exist; it does not
-   remove the parse. *)
-(* Line counts per file, keyed on size, so [total] does not need the store
-   parsed. Counting bytes is not parsing: the whole 238MB store scans in a
-   fraction of what parsing 440,068 events costs, and after the first pass
-   only appended bytes are read.
-
-   [total] means "events matching the filters", and with no filters that is
-   every event in the store. Line count answers it only while every
-   non-empty line parses to an event -- measured 2026-08-30 on the live
-   store, 444,600 non-empty lines and 444,600 parsed events with an integer
-   seq, difference zero. A corrupt line would make this over-count, which
-   moves [has_more] toward true; the pinned test below is what catches the
-   assumption breaking. *)
-let line_count_cache : (string, int * int) Hashtbl.t = Hashtbl.create 64
-let line_count_cache_mu = Stdlib.Mutex.create ()
-
-let reset_line_count_cache_for_testing () =
-  Stdlib.Mutex.protect line_count_cache_mu (fun () -> Hashtbl.reset line_count_cache)
-;;
-
-let count_lines_cached path =
-  match Unix.stat path with
-  | exception (Unix.Unix_error _ | Sys_error _) -> 0
-  | st ->
-    let size = st.Unix.st_size in
-    let cached =
-      Stdlib.Mutex.protect line_count_cache_mu (fun () ->
-        Hashtbl.find_opt line_count_cache path)
+    let events = ref [] in
+    let kept = ref 0 in
+    let unreadable_rows = ref 0 in
+    let is_before_since (event : event) =
+      match since with
+      | None -> false
+      | Some since -> float_of_int event.ts_ms < since *. 1000.0
     in
-    let from, base =
-      match cached with
-      | Some (boundary, count) when boundary = size -> size, count
-      | Some (boundary, count) when boundary < size -> boundary, count
-      (* boundary past the size: the file shrank or rotated, so recount. *)
-      | Some _ | None -> 0, 0
+    let visit row =
+      match event_of_row row with
+      | None ->
+        incr unreadable_rows;
+        None
+      | Some event when is_before_since event -> Some ()
+      | Some event ->
+        if keep event
+        then (
+          events := event :: !events;
+          incr kept);
+        if !kept = limit then Some () else None
     in
-    if from = size && cached <> None
-    then base
-    else (
-      let count, boundary =
-        Fs_compat.fold_appended_lines ~path ~from ~init:base ~f:(fun acc line ->
-          if String.trim line = "" then acc else acc + 1)
-      in
-      Stdlib.Mutex.protect line_count_cache_mu (fun () ->
-        Hashtbl.replace line_count_cache path (boundary, count));
-      count)
+    Dated_jsonl.find_latest_entry_result (Dated_jsonl.open_store (location config)) visit
+    |> Result.map (fun (_ : unit option) ->
+      { events = !events; unreadable_rows = !unreadable_rows }))
 ;;
-
-let total_event_count config =
-  collect_event_files config
-  |> List.fold_left (fun acc path -> acc + count_lines_cached path) 0
-;;
-
-(* The newest [limit] events without parsing the ones before them.
-
-   Files are collected in month/day order and seq is bumped under the same
-   lock that appends the line, so a later file never holds a smaller seq than
-   an earlier one -- verified on the live store 2026-08-30: 31 files, zero
-   non-ascending seq inside a file and zero ordering violations across them.
-   Walking newest-first and stopping once [limit] is covered therefore yields
-   the same suffix the full read would.
-
-   One file past the stopping point is read anyway. That is the margin for
-   the one way the ordering could bend -- a clock that moves back would append
-   to an older file with a still-increasing seq -- and it costs one file's
-   parse rather than the store's. *)
-let read_recent_events config ~limit =
-  let root = root_dir config in
-  let cache = acquire_all_events_workspace_cache root in
-  Fun.protect
-    ~finally:(fun () -> release_all_events_workspace_cache cache)
-    (fun () ->
-       Cross_context_mutex.with_lock cache.mutex (fun () ->
-         let current_day = day_path config in
-         let files = collect_event_files config in
-         evict_stale_cache_entries cache ~live_paths:files;
-         let rec gather acc covered = function
-           | [] -> acc
-           | path :: rest ->
-             let rows = parse_file_through_cache cache config ~current_day path in
-             let acc = rows :: acc in
-             let covered = covered + List.length rows in
-             if covered >= limit
-             then (
-               match rest with
-               | [] -> acc
-               | margin :: _ ->
-                 parse_file_through_cache cache config ~current_day margin :: acc)
-             else gather acc covered rest
-         in
-         gather [] 0 (List.rev files)
-         |> List.concat
-         |> List.sort (fun (a : event) (b : event) -> Int.compare a.seq b.seq)))
-;;
-
-let list_events_with_meta config ?(kinds = []) ~after_seq ~limit ?keep () =
-  let filtered =
-    after_seq > 0
-    || kinds <> []
-    || Option.is_some keep
-  in
-  if not filtered
-  then (
-    (* The default events page lands here: the whole store, no kind, no
-       cursor, and a page of the newest 1000. Reading only the files that
-       cover it, and counting the rest rather than parsing them, is what
-       keeps the first read after a restart off the whole store. A
-       filtered read still needs everything, because a kind or a keep
-       predicate can match an event of any age. *)
-    let recent = read_recent_events config ~limit in
-    let recent_count = List.length recent in
-    let page =
-      if recent_count > limit
-      then List.drop (recent_count - limit) recent
-      else recent
-    in
-    let max_seq = max_event_seq recent in
-    let total = total_event_count config in
-    (page, total, max (read_current_seq config) max_seq, max_seq))
-  else (
-    let stored = read_all_events config in
-    let stored_max_seq = max_event_seq stored in
-    let latest_store_seq = max (read_current_seq config) stored_max_seq in
-    let all =
-      stored
-      |> List.filter (fun value ->
-             value.seq > after_seq
-             && matches_filters ~kinds value
-             && (match keep with None -> true | Some keep -> keep value))
-    in
-    let total = List.length all in
-    let page =
-      if after_seq > 0 then
-        List.take limit all
-      else
-        all |> List.drop (max 0 (total - limit))
-    in
-    (page, total, latest_store_seq, max_event_seq all))
-
-let list_events config ?(kinds = []) ~after_seq ~limit ~keep () =
-  let page, _total, _latest_store_seq, _latest_matching_seq =
-    list_events_with_meta config ~kinds ~after_seq ~limit ~keep ()
-  in
-  page
-
-let activity_events_store_path config = root_dir config
 
 (* ================================================================ *)
 (* Event emission                                                   *)
@@ -899,30 +197,32 @@ let next_seq config =
   match saved with
   | Some seq -> seq + 1
   | None ->
-    let highest_seq path =
-      let highest, (_ : int) =
-        Fs_compat.fold_appended_lines ~path ~from:0 ~init:0 ~f:(fun highest line ->
-          match parse_event_line line with
-          | Some (event : event) -> max highest event.seq
-          | None -> highest)
-      in
-      highest
+    let found = function
+      | Ok value -> value
+      | Error error -> raise (Sys_error (Dated_jsonl.read_error_to_string error))
+    in
+    let last_seq path =
+      found
+        (Dated_jsonl.find_latest_entry_in_file_result path (fun row ->
+           Option.map (fun (event : event) -> event.seq) (event_of_row row)))
     in
     (* The newest file that holds a row, and the one before it: a clock that
        moved back appends to an older file. *)
-    List.rev (collect_event_files config)
+    Dated_jsonl.open_store (location config)
+    |> Dated_jsonl.month_dir_paths_newest_first_result
+    |> found
     |> List.to_seq
-    |> Seq.map highest_seq
-    |> Seq.filter (fun seq -> seq > 0)
+    |> Seq.concat_map (fun month ->
+      List.to_seq (found (Dated_jsonl.day_file_paths_newest_first_result month)))
+    |> Seq.filter_map last_seq
     |> Seq.take 2
     |> Seq.fold_left max 0
     |> succ
 ;;
 
 let emit (config : Workspace_utils.config) ?actor ?subject ?(tags = []) ~kind ~payload () =
-  let value, json_line =
-    Fun.protect ~finally:(fun () -> notify_written ~base_path:config.base_path)
-      (fun () ->
+  Fun.protect ~finally:(fun () -> notify_written ~base_path:config.base_path)
+    (fun () ->
     (* The lock, the counter and the line are one job on a system thread. Each
        job waits its turn, and a Keeper's tool call waits for its event. *)
     Eio_guard.run_in_systhread ~label:"activity-event-append" (fun () ->
@@ -946,133 +246,5 @@ let emit (config : Workspace_utils.config) ?actor ?subject ?(tags = []) ~kind ~p
           }
           |> sanitize_event_traced
         in
-        let json_line = Yojson.Safe.to_string (event_to_yojson value) in
-        append_line day_file (json_line ^ "\n");
-        (value, json_line))))
-  in
-  let encoded = format_sse_event_data ~seq:value.seq json_line in
-  let snapshot =
-    with_registry_ro (fun () -> Hashtbl.fold (fun key client acc -> (key, client) :: acc) clients [])
-  in
-  let failed = ref [] in
-  List.iter
-    (fun (session_id, client) ->
-      if value.seq > client.last_seq && client_matches client value then
-        (try
-          client.push encoded;
-          client.last_seq <- value.seq
-        with
-        | Eio.Cancel.Cancelled _ as e -> raise e
-        | exn ->
-            Log.Misc.warn "SSE push failed for %s: %s" session_id (Printexc.to_string exn);
-            failed := session_id :: !failed))
-    snapshot;
-  List.iter unregister !failed;
-  value
-
-(* ================================================================ *)
-(* JSON response                                                    *)
-(* ================================================================ *)
-
-type projection_coverage = Full_history | Recent_window of int
-
-let coverage_fields = function
-  | Full_history -> [ "coverage", `String "full_history" ]
-  | Recent_window raw_limit ->
-    [ "coverage", `String "recent_window"; "raw_window_limit", `Int raw_limit ]
-
-let build_json_response config ~events ~total_matching ~latest_store_seq
-    ~latest_matching_seq ~after_seq ~limit ~kinds ~coverage =
-  let next_after_seq =
-    match List.rev events with
-    | last :: _ -> last.seq
-    | [] -> after_seq
-  in
-  `Assoc
-    ([
-      ("generated_at_iso", `String (Masc_domain.now_iso ()));
-      ("dashboard_surface", `String "/api/v1/activity/events");
-      ("source", `String "activity_graph_jsonl");
-      ( "retention",
-        `Assoc
-          [
-            ("scope", `String "activity_events");
-            ("workspace_root", `String (Workspace_utils.masc_dir config));
-            ("durable_store", `String (activity_events_store_path config));
-            ("file_pattern", `String "activity-events/YYYY-MM/DD.jsonl");
-            ("seq_counter", `String (seq_path config));
-            ( "cache_policy",
-              `String
-                "uncached; reads persisted JSONL rows; delta cursor via after_seq" );
-          ] );
-      ( "query",
-        `Assoc
-          [
-            ("after_seq", `Int after_seq);
-            ("limit", `Int limit);
-            ("kinds", `List (List.map (fun value -> `String value) kinds));
-          ] );
-      ("events", `List (List.map event_to_yojson events));
-      ("count", `Int (List.length events));
-      ("total_matching_events", Json_encode.int_opt total_matching);
-      ("after_seq", `Int after_seq);
-      ("next_after_seq", `Int next_after_seq);
-      ("limit", `Int limit);
-      ("kinds", `List (List.map (fun value -> `String value) kinds));
-      ("latest_seq", `Int latest_store_seq);
-      ("latest_matching_seq", Json_encode.int_opt latest_matching_seq);
-    ] @ coverage_fields coverage)
-;;
-
-let json_response config ?(kinds = []) ~after_seq ~limit ~keep () =
-  let events, total_matching, latest_store_seq, latest_matching_seq =
-    list_events_with_meta config ~kinds ~after_seq ~limit ~keep ()
-  in
-  build_json_response config ~events ~total_matching:(Some total_matching) ~latest_store_seq
-    ~latest_matching_seq:(Some latest_matching_seq) ~after_seq ~limit ~kinds ~coverage:Full_history
-;;
-
-let recent_json_response config ~raw_limit ~keep () =
-  (* Preserve the existing reverse-read window: checking historical private
-     rows must not cold-parse the whole retained store on every default poll. *)
-  let recent = read_recent_events config ~limit:raw_limit in
-  let latest_store_seq = max (read_current_seq config) (max_event_seq recent) in
-  let recent = List.drop (max 0 (List.length recent - raw_limit)) recent in
-  let events = List.filter keep recent in
-  build_json_response config ~events ~total_matching:None ~latest_store_seq
-    ~latest_matching_seq:None ~after_seq:0 ~limit:raw_limit ~kinds:[]
-    ~coverage:(Recent_window raw_limit)
-;;
-
-module For_testing = struct
-  let reset_current_day_cache_for_testing = reset_current_day_cache_for_testing
-  let reset_past_day_cache_for_testing = reset_past_day_cache_for_testing
-  let reset_line_count_cache_for_testing = reset_line_count_cache_for_testing
-  let current_day_rebuild_count () = Atomic.get current_day_rebuild_counter
-  let current_day_append_count () = Atomic.get current_day_append_counter
-  let all_events_rebuild_count () = Atomic.get all_events_rebuild_counter
-  let past_merged_rebuild_count () = Atomic.get past_merged_rebuild_counter
-  let touch_workspace_cache root =
-    let cache = acquire_all_events_workspace_cache root in
-    release_all_events_workspace_cache cache
-  ;;
-
-  let workspace_cache_count () =
-    Stdlib.Mutex.protect all_events_workspace_caches_mu (fun () ->
-      Hashtbl.length all_events_workspace_caches)
-  ;;
-
-  let workspace_cache_mem root =
-    Stdlib.Mutex.protect all_events_workspace_caches_mu (fun () ->
-      Hashtbl.mem all_events_workspace_caches root)
-  ;;
-
-  let past_day_cache_entry_count () =
-    (cache_stats ()).past_day_files
-  let current_day_path = day_path
-end
-
-(* For [Heap_roots]: walk the table under its own lock, so the diagnostic
-   never counts a bucket array another domain is resizing. Never called from
-   inside this module's critical sections; the lock is not reentrant. *)
-let heap_root walk = Stdlib.Mutex.protect all_events_workspace_caches_mu (fun () -> walk (Obj.repr all_events_workspace_caches))
+        append_line day_file (Yojson.Safe.to_string (event_to_yojson value) ^ "\n");
+        value)))

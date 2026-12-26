@@ -235,7 +235,7 @@ let test_a_rename_rewrites_fusion_seats () =
     let new_id = "arbiter.primary" in
     (match
        change path
-         [ Runtime_models_edit.Assign { keepers = [ keeper_name ]; order = Some order }
+         [ Runtime_models_edit.Assign { keepers = [ keeper_name ]; order }
          ; Runtime_models_edit.Set_default order
          ]
      with

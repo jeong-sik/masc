@@ -46,7 +46,6 @@ let expected_dir = function
   | Store.Keeper Prompt_captures -> "/ws/.masc/keepers/alice/prompt-captures"
   | Store.Keeper Memory_recall_artifacts ->
     "/ws/.masc/keepers/alice/memory-recall-artifacts"
-  | Store.Keeper Crash_events -> "/ws/.masc/keepers/alice/crash-events"
   | Store.Reaction_ledger -> "/ws/.masc/keepers/alice/reaction-ledger/v7"
   | Store.Decision_audit -> "/ws/.masc/decision_audit/alice"
 ;;
@@ -166,7 +165,6 @@ let expected_rule = function
   | Store.Keeper Provider_input_message_rows -> Window
   | Store.Keeper Prompt_captures -> Window
   | Store.Keeper Memory_recall_artifacts -> Window
-  | Store.Keeper Crash_events -> Window
   | Store.Reaction_ledger -> Window
   | Store.Decision_audit -> Window
 ;;
@@ -391,7 +389,7 @@ let test_keeper_pass_visits_keepers_directory_once () =
   let idle_fresh =
     List.init 8 (fun i ->
       let keeper = Printf.sprintf "idle-%02d" i in
-      write_future (Store.keeper root ~keeper Crash_events))
+      write_future (Store.keeper root ~keeper Prompt_captures))
   in
   let real_old =
     List.concat_map

@@ -93,8 +93,10 @@ let hold ~ground ~config ~keeper_name ~chat_writer ~operation_id ~message ~route
       | Ok Passes_cable ->
         Some
           (fun ~draft ->
+             (* Nobody decides on the text that is answered, so it is masked as a log is. *)
+             let event = Keeper_chat_review.text message |> Observability_redact.redact_text in
              Patchbay_connector_gate.follow_connector_answer ~writer ~ground ~config ~keeper_name
-               ~operation_id ~event:(Keeper_chat_review.text message) ~draft ~access
+               ~operation_id ~event ~draft ~access
              |> Result.map_error held_detail))
 ;;
 

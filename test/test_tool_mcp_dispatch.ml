@@ -7,13 +7,13 @@ let with_route name run =
     let schema : Masc_domain.tool_schema =
       { name; description = "selected"; input_schema = `Assoc ["type", `String "object"] } in
     D.publish ~schema ~tag:Mod_task ~binding:Tag_dispatch;
-    run (Result.get_ok (D.resolve ~name)))
+    run (Result.get_ok (D.resolve ~name)) schema.input_schema)
 
 type path = Endpoint_refused | Hook_refused | Declined | Handled
 
 let test_settlement path () =
   let name = "keeper_named_endpoint" in
-  with_route name @@ fun route ->
+  with_route name @@ fun route schema ->
   let raw = `Assoc ["task", `String "old"] in
   let prepared = `Assoc ["task", `String "new"] in
   let response = match path with
@@ -41,7 +41,7 @@ let test_settlement path () =
   let result = D.guarded_mcp_dispatch ~route ~args:raw ~before_arguments ~handler ~span_wrapper in
   check bool "endpoint refusal precedes any hook" true
     (!prepared_inputs =
-     (if path = Endpoint_refused then [] else [D.Host_schema (Some (D.route_schema route)), raw]));
+     (if path = Endpoint_refused then [] else [D.Host_schema schema, raw]));
   check bool "only admitted calls reach the tag with prepared arguments" true
     (!executions = (match path with
       | Endpoint_refused | Hook_refused -> []
@@ -61,7 +61,7 @@ let test_settlement path () =
 
 let test_snapshot () =
   let name = "masc_reentrant" in
-  with_route name @@ fun route ->
+  with_route name @@ fun route _ ->
   let record seen = D.register_dispatch_observer (fun _ _ -> incr seen) in
   let first = ref 0 and later = ref 0 in
   record first;
@@ -82,10 +82,11 @@ let test_snapshot () =
   call ();
   check (pair int int) "new observer starts at the next call" (1, 1) (!first, !later);
   D.set_span_wrapper span_wrapper;
-  let token = Result.get_ok (D.mint_token ~name) in
-  ignore (D.guarded_dispatch ~token ~args:(`Assoc []) ());
+  ignore (D.guarded_keeper_dispatch ~route ~args:(`Assoc []) ~before_handler:(fun ~name:_ -> None)
+    ~tag_handler:(fun ~name ~args ->
+      Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ~data:args ()));
   check (list (option string)) "identical name, distinct entry points"
-    [Some "internal"; Some "mcp"; Some "mcp"] !spans
+    [Some "keeper"; Some "mcp"; Some "mcp"] !spans
 
 let () =
   run "MCP dispatch" [

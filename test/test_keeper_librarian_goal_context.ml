@@ -43,7 +43,7 @@ let test_queue_pass_reads_current_task_goals () =
   with_workspace @@ fun config ->
   let first = goal "goal-first" "Write a report" in
   write_goals config [first];
-  Workspace_goal_index.write_goal_task_links config [first.id, ["task-first"]];
+  Masc_test_deps.write_goal_links config [first.id, ["task-first"]];
   (match queue_goal_context config (meta ~current_task_id:"task-first" ()) with
    | Keeper_librarian.Task_goals { task_id; criteria = Ok [id, _, criterion] } ->
      check string "queue pass names the current task" "task-first" task_id;

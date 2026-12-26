@@ -82,13 +82,7 @@ let test_validation_is_before_the_tool_effect () =
            ~internal_name:"internal" ~args () with
    | Error result -> require_pre_effect "internal" result
    | Ok _ -> Alcotest.fail "invalid descriptor input");
-  Tool_dispatch.clear_hooks ();
-  Fun.protect ~finally:Tool_dispatch.clear_hooks (fun () ->
-    Tool_input_validation.register_pre_hook ();
-    match Tool_dispatch.run_pre_hooks
-            ~schema:(Tool_dispatch.Host_schema (Some schema)) ~name:"internal" ~args with
-    | Some result, _ -> require_pre_effect "internal" result
-    | None, _ -> Alcotest.fail "invalid host input")
+  require_pre_effect "internal" (refusal ~schema ~tool_name:"internal" ~args)
 
 let test_required_missing () =
   let schema = make_schema ~required:["name"; "workspace"] [("name", "string"); ("workspace", "string")] in
@@ -527,24 +521,6 @@ let test_validation_telemetry_records_pass_and_fail_counters () =
        with
        | Error _ -> ()
        | Ok _ -> Alcotest.fail "expected invalid args failure");
-  let missing_tool = "__tool_input_validation_metric_missing_schema" in
-  check_validation_metric_increment
-    ~tool:missing_tool
-    ~result:"fail"
-    ~reason:"missing_schema"
-    (fun () ->
-       match
-         Tool_input_validation.validate_args
-           ~name:missing_tool
-           ~args:(`Assoc [ "count", `String "not-validated" ])
-           ()
-       with
-       | Error _ -> ()
-       | Ok forwarded ->
-         Alcotest.fail
-           (Printf.sprintf
-              "expected missing schema failure, got %s"
-              (Yojson.Safe.to_string forwarded)));
   let empty_tool = "__tool_input_validation_metric_empty_schema" in
   check_validation_metric_increment
     ~tool:empty_tool
@@ -735,7 +711,7 @@ let test_negated_required_group_is_a_conjunction () =
         "not", `Assoc ["required", `List [`String "a"; `String "b"]]]]] in
   List.iter (fun (names, expected) ->
     let args = `Assoc (List.map (fun name -> name, `String "present") names) in
-    let result = Tool_input_contract.check_arguments ~contract:Tool_input_contract.Host_tool ~schema:(Some schema)
+    let result = Tool_input_contract.check_arguments ~contract:Tool_input_contract.Host_tool ~schema
         ~name:"negated-field-group" ~args in
     Alcotest.(check bool) "not(required a,b) forbids their conjunction"
       expected (Result.is_ok result))
@@ -780,10 +756,7 @@ let test_selected_host_contract () =
     Alcotest.(check bool) "new call uses the tag implementation" true
       (Tool_result.is_success (call next (`String "new")));
     Alcotest.(check bool) "only selected handlers receive normalized host input" true
-      (List.rev !calls = ["direct", `Assoc ["value", `Int 1]; "tag", `Assoc ["value", `String "new"]]);
-    Alcotest.(check bool) "missing host schema stays missing even after registration" true
-      (Option.is_some (fst (D.run_pre_hooks ~schema:(Host_schema None) ~name
-        ~args:(`Assoc ["value", `String "new"])))))
+      (List.rev !calls = ["direct", `Assoc ["value", `Int 1]; "tag", `Assoc ["value", `String "new"]]))
 
 let suites =
   [ ( "registry"

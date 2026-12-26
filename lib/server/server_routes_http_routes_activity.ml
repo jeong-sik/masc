@@ -5,7 +5,6 @@ open Server_routes_http_common
 
 module Http = Http_server_eio
 module Mcp_eio = Mcp_server_eio
-module Server_activity_http = Server_activity_http
 module Common = Server_routes_http_common
 module Runtime = Server_routes_http_runtime
 
@@ -238,11 +237,6 @@ let respond_board_reaction_result request reqd = function
       (Server_board_reaction_http.error_json error)
 ;;
 
-let activity_http_deps : Server_activity_http.deps = { query_param; int_query_param }
-
-let activity_events_http_json ~state request =
-  Server_activity_http.events_http_json ~deps:activity_http_deps ~state request
-
 let json_upsert_string_field name value = function
   | `Assoc fields ->
       let fields = List.filter (fun (k, _) -> k <> name) fields in
@@ -334,67 +328,74 @@ let goal_transition_write ~state ~agent_name args =
      | Error detail -> Workspace_goals.refuse_unresolved_actor ~tool_name ~start_time detail)
     |> tool_result_answer ~success_status:`OK)
 
-let activity_events_http_cache_mu = Stdlib.Mutex.create ()
-type cached_activity_events_http = {
-  base_events : Yojson.Safe.t;
-  etag : string;
-  encoded : Http_response_payload.prepared;
-}
-let activity_events_http_cache : (int, cached_activity_events_http) Hashtbl.t = Hashtbl.create 8
-let activity_events_http_cache_max = 16
+(* The answer for each [limit], made once for a window. *)
+type encoded_activity_events =
+  { window : Activity_graph.newest
+  ; etag : string
+  ; encoded : Http_response_payload.prepared
+  }
+
+let encoded_activity_events_mu = Stdlib.Mutex.create ()
+let encoded_activity_events : (int, encoded_activity_events) Hashtbl.t = Hashtbl.create 8
+let encoded_activity_events_max = 16
+
+let activity_events_json (window : Activity_graph.newest) ~limit =
+  let events = List.drop (max 0 (List.length window.events - limit)) window.events in
+  `Assoc
+    [ "events", `List (List.map Activity_graph.event_to_yojson events)
+    ; "count", `Int (List.length events)
+    ; "limit", `Int limit
+    ; "unreadable_rows", `Int window.unreadable_rows
+    ]
+;;
+
+let encode_activity_events (window : Activity_graph.newest) ~limit =
+  let known =
+    Stdlib.Mutex.protect encoded_activity_events_mu (fun () ->
+      Hashtbl.find_opt encoded_activity_events limit)
+  in
+  match known with
+  | Some known when known.window == window -> known
+  | Some _ | None ->
+    let raw = Yojson.Safe.to_string (activity_events_json window ~limit) in
+    let made =
+      { window
+      ; etag = Http.Response.weak_etag_value raw
+      ; encoded = Http_response_payload.prepare raw
+      }
+    in
+    Stdlib.Mutex.protect encoded_activity_events_mu (fun () ->
+      if Hashtbl.length encoded_activity_events >= encoded_activity_events_max
+      then Hashtbl.clear encoded_activity_events;
+      Hashtbl.replace encoded_activity_events limit made);
+    made
+;;
 
 let respond_activity_events ~state req reqd =
-  let kinds =
-    let split raw =
-      raw |> String.split_on_char ',' |> List.map String.trim |> List.filter (fun v -> v <> "")
-    in
-    let a = match query_param req "kinds" with Some r -> split r | None -> [] in
-    let b = match query_param req "kind" with Some r -> split r | None -> [] in
-    a @ b
-  in
-  let after_seq = int_query_param req "after_seq" ~default:0 |> max 0 in
   let limit = int_query_param req "limit" ~default:200 |> Server_utils.clamp ~min_v:1 ~max_v:1000 in
-  if kinds = [] && after_seq = 0 then begin
-    let config = Mcp_server.workspace_config state in
-    let base_events =
-      match Public_activity_window.kept config with
-      | Some cached -> cached
-      | None ->
-        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          Public_activity_window.read config)
-    in
-    let entry =
-      match
-        Stdlib.Mutex.protect activity_events_http_cache_mu (fun () ->
-          match Hashtbl.find_opt activity_events_http_cache limit with
-          | Some cached when cached.base_events == base_events -> Some cached
-          | Some _ | None -> None)
-      with
-      | Some cached -> cached
-      | None ->
-        let sliced = Server_activity_http.slice_default_events_to_limit base_events ~limit in
-        let raw = Yojson.Safe.to_string sliced in
-        let etag = Http.Response.weak_etag_value raw in
-        let encoded = Http_response_payload.prepare raw in
-        let built = { base_events; etag; encoded } in
-        Stdlib.Mutex.protect activity_events_http_cache_mu (fun () ->
-          if Hashtbl.length activity_events_http_cache >= activity_events_http_cache_max then
-            Hashtbl.clear activity_events_http_cache;
-          Hashtbl.replace activity_events_http_cache limit built);
-        built
-    in
+  let config = Mcp_server.workspace_config state in
+  let window =
+    match Public_activity_window.kept config with
+    | Some window -> Ok window
+    | None ->
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Public_activity_window.read config)
+  in
+  match window with
+  | Error error ->
+    Log.Server.error "activity events were not read: %s" (Dated_jsonl.read_error_to_string error);
+    respond_json_value_with_cors ~status:`Internal_server_error req reqd
+      (activity_result_json ~ok:false ~message:"the activity events could not be read")
+  | Ok window ->
+    let answer = encode_activity_events window ~limit in
     let body, enc_headers =
       Http_response_payload.select_prepared
         ~accept_encoding:(Http_response_payload.accept_encoding_fields
           (Httpun.Headers.get_multi req.headers "accept-encoding"))
-        entry.encoded
+        answer.encoded
     in
-    Http.Response.json_lazy ~compress:false ~request:req ~etag:entry.etag
+    Http.Response.json_lazy ~compress:false ~request:req ~etag:answer.etag
       ~extra_headers:enc_headers (fun () -> body) reqd
-  end else begin
-    let json = activity_events_http_json ~state req in
-    Http.Response.json_value ~compress:true ~request:req json reqd
-  end
 
 let board_karma_ledger_json ~reader req =
   let agent = query_param req "agent" in

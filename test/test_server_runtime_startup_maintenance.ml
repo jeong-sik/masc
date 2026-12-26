@@ -1651,7 +1651,6 @@ let test_sweep_stale_temp_orphans_pid_and_age_safety () =
   let dead_review = Filename.concat temp_dir "masc-process-999991-completion-review-dead" in
   let live_review = Filename.concat temp_dir "masc-process-888888-completion-review-live" in
   let dead_claude = Filename.concat temp_dir "masc-claude-system-999991-dead.txt" in
-  let dead_stderr = Filename.concat temp_dir "masc_process_eio_stderr_999991_dead.tmp" in
   let no_process = Filename.concat temp_dir "masc-process-unknown-old" in
   let dead_home = Filename.concat temp_dir "masc-process-999991-account-verify-dead" in
   let live_home = Filename.concat temp_dir "masc-process-888888-account-verify-live" in
@@ -1663,7 +1662,6 @@ let test_sweep_stale_temp_orphans_pid_and_age_safety () =
   Fs_compat.save_file (Filename.concat dead_review "scratch.txt") "x";
   Fs_compat.mkdir_p live_review;
   Fs_compat.save_file dead_claude "prompt";
-  Fs_compat.save_file dead_stderr "err";
   Fs_compat.mkdir_p no_process;
   Unix.utimes no_process old_ts old_ts;
   (* A home made for one client holds links to the login, which stays. *)
@@ -1687,14 +1685,13 @@ let test_sweep_stale_temp_orphans_pid_and_age_safety () =
       ~now
       ()
   in
-  Alcotest.(check int) "2 dead-pid temp files removed" 2 report.removed_files;
+  Alcotest.(check int) "1 dead-pid temp file removed" 1 report.removed_files;
   Alcotest.(check int) "3 temp dirs removed (dead review + dead home + aged usage)" 3 report.removed_dirs;
   Alcotest.(check int) "3 live/fresh entries skipped (live review + live home + fresh usage)" 3 report.skipped_live;
   Alcotest.(check int) "0 failures" 0 report.failed;
   Alcotest.(check bool) "dead review dir removed" false (Sys.file_exists dead_review);
   Alcotest.(check bool) "live review dir kept" true (Sys.file_exists live_review);
   Alcotest.(check bool) "dead claude file removed" false (Sys.file_exists dead_claude);
-  Alcotest.(check bool) "dead stderr file removed" false (Sys.file_exists dead_stderr);
   Alcotest.(check bool) "a folder that names no process kept" true (Sys.file_exists no_process);
   Alcotest.(check bool) "dead-pid home removed" false (Sys.file_exists dead_home);
   Alcotest.(check bool) "live-pid home kept" true (Sys.file_exists live_home);

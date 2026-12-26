@@ -699,6 +699,32 @@ let test_the_first_read_since_start_tells_what_already_holds_once () =
   check int "nothing else is told" 0 (Eio.Stream.length told)
 ;;
 
+(* A person knows the account and its model by the names in the settings. *)
+let test_an_alert_goes_by_the_names_of_the_settings () =
+  with_runtime @@ fun ~config:_ ->
+  Runtime_credential_refusal.note_refused ~scope:(scope_of own_id) ~at:1. Credential_rejected;
+  let now = Unix.gettimeofday () in
+  let refused =
+    Server_runtime_alerts.accounts_needing_a_person
+      ~mac_login:(fun () -> Mac_login_session.Inside)
+      ~accounts:(Runtime_accounts_view.load ~now).accounts ~now
+  and nobody_answers =
+    Server_runtime_alerts.No_callable_candidate
+      { assignment_id = "main"; release_at = now; release_runtime_id = own_id; keepers = [ "alpha" ] }
+  in
+  let open Yojson.Safe.Util in
+  match
+    Server_runtime_alerts.to_json ~instance_id:"inst" (refused @ [ nobody_answers ])
+    |> member "alerts" |> to_list
+  with
+  | [ account; order ] ->
+    check (list string) "the account" [ "Own A" ]
+      (account |> member "accounts" |> to_list |> List.map to_string);
+    check string "the model that is back first" "wide-model (Own A)"
+      (order |> member "release_model" |> to_string)
+  | alerts -> failf "%d alerts in place of 2" (List.length alerts)
+;;
+
 let test_verifier_lane_blocked_wire_and_changes () =
   let blocked_no_release =
     Server_runtime_alerts.Verifier_lane_blocked
@@ -729,8 +755,8 @@ let test_verifier_lane_blocked_wire_and_changes () =
      check (option string) "kind" (Some "verifier_lane_blocked")
        (match List.assoc_opt "kind" fields with Some (`String s) -> Some s | _ -> None);
      check bool "release_at is null" true (List.assoc_opt "release_at" fields = Some `Null);
-     check bool "release_runtime_id is null" true
-       (List.assoc_opt "release_runtime_id" fields = Some `Null)
+     check bool "release_model is null" true
+       (List.assoc_opt "release_model" fields = Some `Null)
    | _ -> fail "expected single verifier_lane_blocked JSON alert");
   (match Server_runtime_alerts.changes ~before:[] ~after:[ blocked_no_release ] with
    | [ Server_runtime_alerts.Raised alert ] ->
@@ -867,6 +893,8 @@ let () =
             test_a_reasonless_refusal_holds_no_account_by_itself
         ; test_case "a payment refusal holds its account until an answer" `Quick
             test_a_payment_refusal_holds_its_account_until_an_answer
+        ; test_case "an alert goes by the names of the settings" `Quick
+            test_an_alert_goes_by_the_names_of_the_settings
         ; test_case "an alert outlives the program of its account" `Quick
             test_an_alert_outlives_the_program_of_its_account
         ; test_case "a server outside the Mac login says so in place of its accounts" `Quick

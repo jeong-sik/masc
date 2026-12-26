@@ -248,7 +248,7 @@ let published_completion config request_id : Patchbay_signal.trigger_envelope =
     ; fact = Patchbay_signal.Addon_action_completed { action_id = receipt.AC.action_id }
     ; refs = [ AC.make_action_completed_ref ~run_id:receipt.AC.run_id
                  ~installation_id:receipt.AC.installation_id ~action_id:receipt.AC.action_id
-                 ~revision_digest:result_revision_digest |> unwrap ]
+                 ~revision_digest:result_revision_digest ]
     ; actor = None }
   | Some _ | None -> fail "the request has no confirmed receipt that was published"
 
@@ -269,7 +269,7 @@ let rows_commit ~instance_id ~seq : Patchbay_signal.trigger_envelope =
        ; output_id = "rows"
        ; output_ref =
            AC.make_observation_output_ref ~run_id:"desk" ~installation_id:"composer" ~output_id:"rows"
-             ~revision_digest:(AC.observation_revision ~instance_id ~seq) |> unwrap })
+             ~revision_digest:(AC.observation_revision ~instance_id ~seq) })
 
 (* The commit the reader was told of. The reader's row carries only the event
    id, so the commit is the one of the live instance that this id names. *)
@@ -931,6 +931,27 @@ let test_a_receipt_whose_instance_records_were_removed_does_not_close_as_never_r
     check delivery "no completion is published" [] (told_reader config);
     check int "the worker ran the action once, and it is not sent again" 1 (List.length !(worker.calls)))
 
+(* An Add-on's ids and output names are free text, and a cable from [out.all]
+   listens to every output. An event's subject tells its output from every
+   other. *)
+let test_every_committed_output_is_published () =
+  let publish ~installation_id output_ids =
+    let events = ref [] in
+    Patchbay_addon_host.publish_outputs ~emit:(fun event -> events := event :: !events)
+      ~run_id:"home" ~installation_id ~instance_id:"instance-1" ~seq:1 ~output_ids;
+    List.rev !events in
+  let output_ids = ["rows"; "act:rows"; "pull.request"] in
+  let radio = publish ~installation_id:"kitchen:radio" output_ids in
+  check (list string) "each output is published" output_ids
+    (List.concat_map (fun (event : Patchbay_signal.trigger_envelope) ->
+         List.map Patchbay_first_class.out_port_to_string (Patchbay_signal.out_ports_of_fact event.fact))
+       radio);
+  let subjects =
+    List.map (fun (event : Patchbay_signal.trigger_envelope) -> event.subject_key)
+      (radio @ publish ~installation_id:"kitchen" ["rows"; "radio:rows"]) in
+  check (list string) "no two outputs share a subject"
+    (List.sort_uniq String.compare subjects) (List.sort String.compare subjects)
+
 let () =
   run "Patchbay_addon_act"
     [ ( "in.act",
@@ -965,4 +986,6 @@ let () =
             test_person_keeper_uses_only_its_bound_connection ] )
     ; ( "out.<output_id>",
         [ test_case "a committed observation reaches the cable from its output" `Quick
-            test_a_committed_observation_reaches_the_cable_from_its_output ] ) ]
+            test_a_committed_observation_reaches_the_cable_from_its_output
+        ; test_case "every committed output is published under its own subject" `Quick
+            test_every_committed_output_is_published ] ) ]

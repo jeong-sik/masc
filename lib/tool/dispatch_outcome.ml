@@ -6,39 +6,12 @@ type t =
   | No_handler
 [@@deriving show, eq]
 
-let to_law = function
-  | Handled -> Tool_dispatch_laws.Outcome_handled
-  | No_handler -> Tool_dispatch_laws.Outcome_no_handler
-;;
-
 let of_law = function
   | Tool_dispatch_laws.Outcome_handled -> Handled
   | Tool_dispatch_laws.Outcome_no_handler -> No_handler
 ;;
 
-let all_arms = List.map of_law Tool_dispatch_laws.all_dispatch_outcomes
-
-let () =
-  assert (List.length all_arms = 2);
-  assert (List.for_all (fun arm -> equal (of_law (to_law arm)) arm) all_arms);
-  assert (
-    List.for_all
-      (fun law -> to_law (of_law law) = law)
-      Tool_dispatch_laws.all_dispatch_outcomes)
-;;
-
-(* The dispatch paths all decide the outcome from the same thing: whether
-   the handler produced a result. Delegating to [Tool_dispatch_laws] keeps
-   that decision anchored in the verified Rocq proof suite. *)
-let of_result_option r = of_law (Tool_dispatch_laws.outcome_of_option r)
-
 let to_string = function
   | Handled -> "handled"
   | No_handler -> "no_handler"
-;;
-
-let of_string = function
-  | "handled" -> Some Handled
-  | "no_handler" -> Some No_handler
-  | _unknown -> None
 ;;

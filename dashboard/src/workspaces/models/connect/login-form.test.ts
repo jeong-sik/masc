@@ -53,12 +53,14 @@ const press = (name: string, more = {}) => act(async () => { fireEvent.keyDown(s
 
 afterEach(cleanup)
 
-it('takes a line from the start of a login, the next one once that has reached the program, and none after a device code', async () => {
+it('takes a line once the program has written something, the next one once that has reached the program, and none after a device code', async () => {
   const { say, sends, close } = begin()
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
   expect(field()).toBeNull()
 
   await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false })
+  // It has asked for nothing yet.
+  expect(field()).toBeNull()
   // The pipe of the program is cut anywhere, not at the end of a line.
   await sends('output', { stream: 'stdout', text: 'Opening the browser\nPaste the co' })
   await sends('output', { stream: 'stdout', text: 'de here > ' })
@@ -82,6 +84,7 @@ it('keeps a line that was not sent in its field, and says nothing of the kind on
   say.mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in' })) })
   await sends('started', { login_id: 'l1', integration_id: 'made-up', status: 'running', invocation_verified: false })
+  await sends('output', { stream: 'stdout', text: 'Paste the code here > ' })
 
   await write('made-up-code')
   await act(async () => { answers[0]?.('the server is busy') })

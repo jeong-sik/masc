@@ -359,6 +359,7 @@ let keeper_record ?(phase = "") ?recent_turns ?candle_balance_milli name runtime
           ; "lastFailure", `Null
           ; "runtimeBlockerSummary", `Null
           ; "runtimeBlockerSignature", `Null
+          ; "bootRefusal", `Null
           ; "attention", `Assoc [ "state", `String "CLEAR" ]
           ; "runtimeLaneObservationJson", `Null
           ; ( "runtimePathRest"

@@ -94,14 +94,14 @@ let declaration_error : string option =
 
 (* {1 argv to tool arguments} *)
 
-(* Every word literal, or nothing.  A word carrying an expansion or a
-   concat does not name a tool path — stdlib has no traverse for this. *)
+(* The text of every word, or nothing.  A word carrying an expansion does
+   not name a tool path — stdlib has no traverse for this. *)
 let rec literal_words = function
   | [] -> Some []
-  | Shell_ir.Lit (text, _) :: rest ->
-    Option.bind (literal_words rest) (fun rest -> Some (text :: rest))
-  | Shell_ir.Var _ :: _ | Shell_ir.Concat _ :: _ | Shell_ir.Subst _ :: _ ->
-    None
+  | arg :: rest ->
+    (match Shell_ir.word_text arg, literal_words rest with
+     | Some text, Some rest -> Some (text :: rest)
+     | None, _ | _, None -> None)
 
 (* Positional words land on the schema's required parameters, in the order
    the schema states them.  A schema with no [required] key states zero

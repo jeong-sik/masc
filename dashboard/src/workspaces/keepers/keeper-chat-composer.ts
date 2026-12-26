@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObject, type SyntheticEvent } from 'react'
-import { contextSeverityTone } from '../../api/keeper-diagnostics'
 import {
   AttachmentComposer,
   hasFailedAttachments,
@@ -14,6 +13,7 @@ import { isImeComposing } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { isMobileViewport } from '../../shell/shell-state'
 import type { LiveTurn } from './chat-live-turn'
+import { ContextGauge } from './context-gauge'
 import { KeeperChatApprovals, type KeeperChatApprovalsHandle } from './keeper-chat-approvals'
 import type { KeeperChatDraft } from './keeper-chat-draft'
 import { TurnProgressLine } from './keeper-chat-live-turn'
@@ -21,28 +21,13 @@ import type { SendIntent } from './keeper-chat-send'
 import { formatContextDetail, observeRosterContextPct } from './keeper-roster-view'
 import type { KeeperRosterItem } from './types'
 
-const RING_RADIUS = 8.5
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
-
 /** How full the Keeper's context is, as a ring and a number. */
 function ContextRing({ keeper, isLabelHidden }: { readonly keeper: KeeperRosterItem; readonly isLabelHidden: boolean }) {
   const observed = observeRosterContextPct(keeper)
-  const pct = observed.kind === 'value' ? observed.data : null
   const detail = formatContextDetail(keeper)
   return html`
     <span className="kp-ctx-ring" title=${detail.tooltip}>
-      <svg className="kp-ring-svg" viewBox="0 0 22 22" aria-hidden="true">
-        <circle className="kp-ring-track" cx="11" cy="11" r=${RING_RADIUS} />
-        <circle
-          className="kp-ring-fill"
-          data-tone=${contextSeverityTone(pct)}
-          cx="11"
-          cy="11"
-          r=${RING_RADIUS}
-          strokeDasharray=${RING_CIRCUMFERENCE.toFixed(2)}
-          strokeDashoffset=${(pct !== null ? RING_CIRCUMFERENCE * (1 - pct / 100) : RING_CIRCUMFERENCE).toFixed(2)}
-        />
-      </svg>
+      <${ContextGauge} pct=${observed.kind === 'value' ? observed.data : null} />
       <span className=${isLabelHidden ? 'sr-only' : undefined}>Ctx ${observed.kind === 'value' ? detail.label : formatObserved(observed, (v) => `${v}%`)}</span>
     </span>
   `

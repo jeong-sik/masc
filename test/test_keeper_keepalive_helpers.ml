@@ -850,6 +850,77 @@ let test_exact_mentions_deliver_and_wake_each_lane_independently () =
          [ "alpha"; "beta" ])
 ;;
 
+let two_lane_mention () =
+  persist_board_signal
+    { Board_dispatch.kind = Board_dispatch.Board_post_created
+    ; post_id = "post-two-lanes"
+    ; author = "external-author"
+    ; title = "addressed"
+    ; content = "@alpha @beta inspect in turn"
+    ; hearth = None
+    ; updated_at = Some 123.5
+    }
+;;
+
+(* Both lanes are paused when the delivery starts and resume once it has reached
+   one of them. The other is woken only when the delivery lets another fiber run
+   between two Keepers and then reads the lane again. *)
+let test_lane_resumed_between_two_deliveries_is_woken () =
+  Eio_main.run @@ fun _env ->
+  with_board_workspace @@ fun config ->
+  Fun.protect
+    ~finally:Keeper_registry.For_testing.clear
+    (fun () ->
+       let lanes = [ "alpha"; "beta" ] in
+       let send event name =
+         match Keeper_registry.dispatch_event ~base_path:config.base_path name event with
+         | Ok _ -> ()
+         | Error _ -> fail (name ^ " fixture refused a phase event")
+       in
+       List.iter
+         (fun name -> persist_and_register_board_lane config (make_board_resume_meta name))
+         lanes;
+       List.iter (send Keeper_state_machine.Operator_pause) lanes;
+       let signal = two_lane_mention () in
+       let finished = ref false in
+       Eio.Fiber.both
+         (fun () ->
+            KKS.wakeup_relevant_keeper_for_board_signal ~config signal;
+            finished := true)
+         (fun () ->
+            while
+              (not !finished)
+              && List.for_all (fun name -> board_queue_length config name = 0) lanes
+            do
+              Eio.Fiber.yield ()
+            done;
+            List.iter (send Keeper_state_machine.Operator_resume) lanes);
+       let woken name =
+         match Keeper_registry.get ~base_path:config.base_path name with
+         | Some entry -> Keeper_wake_flag.get entry.fiber_wakeup
+         | None -> fail (name ^ " registry entry missing")
+       in
+       check bool "a lane resumed on the way is woken" true (List.exists woken lanes))
+;;
+
+let test_cancelled_caller_still_reaches_every_lane () =
+  Eio_main.run @@ fun _env ->
+  with_board_workspace @@ fun config ->
+  Fun.protect
+    ~finally:Keeper_registry.For_testing.clear
+    (fun () ->
+       persist_and_register_board_lane config (make_board_resume_meta "alpha");
+       persist_and_register_board_lane config (make_board_resume_meta "beta");
+       let signal = two_lane_mention () in
+       (* The second fiber returns at once, which cancels the delivery the
+          first time it lets another fiber run. *)
+       Eio.Fiber.first
+         (fun () -> KKS.wakeup_relevant_keeper_for_board_signal ~config signal)
+         (fun () -> ());
+       check int "alpha durable queue" 1 (board_queue_length config "alpha");
+       check int "beta durable queue" 1 (board_queue_length config "beta"))
+;;
+
 let test_mixed_address_signal_is_dropped_at_routing () =
   Eio_main.run @@ fun _env ->
   with_board_workspace @@ fun config ->
@@ -2501,6 +2572,10 @@ let () =
             test_system_post_text_does_not_wake_the_named_lane
         ; test_case "exact mentions deliver and wake every lane" `Quick
             test_exact_mentions_deliver_and_wake_each_lane_independently
+        ; test_case "lane resumed between two deliveries is woken" `Quick
+            test_lane_resumed_between_two_deliveries_is_woken
+        ; test_case "cancelled caller still reaches every lane" `Quick
+            test_cancelled_caller_still_reaches_every_lane
         ; test_case "mixed address signal is dropped at routing" `Quick
             test_mixed_address_signal_is_dropped_at_routing
         ; test_case "paused exact mention is durable without wake" `Quick

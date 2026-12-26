@@ -339,15 +339,30 @@ let decode_lane_addons json =
   let* instances = decode_list "instances" decode_addon_instance inst_raw in
   Ok { configuration_complete; declarations; instances; issues }
 
+type lane_addon_ask_keeper = {
+  keeper_name : string;
+  package_only : string option;
+}
+
 type lane_addon_ask_row = {
   declaration_id : string;
   title : string;
   ask_id : string;
   asked_at : float;
   context : string option;
+  asked_for : lane_addon_ask_keeper option;
   questions : Wire_approvals.ask_question list;
   resolution : Wire_approvals.ask_resolution;
 }
+
+let decode_lane_addon_ask_keeper json =
+  let* keeper_name = required_nonblank_string json "name" in
+  let* called = required_bool_field json "called" in
+  let* package_only =
+    if called then Ok None
+    else Result.map Option.some (required_nonblank_string json "detail")
+  in
+  Ok { keeper_name; package_only }
 
 let decode_lane_addon_ask_row json =
   let* declaration_id = required_nonblank_string json "declaration_id" in
@@ -355,13 +370,29 @@ let decode_lane_addon_ask_row json =
   let* ask_id = required_nonblank_string json "ask_id" in
   let* asked_at = required_finite_float json "asked_at" in
   let* context = optional_nonblank_string json "context" in
+  let* keeper_json = optional_object_field json "keeper" in
+  let* asked_for =
+    match keeper_json with
+    | None -> Ok None
+    | Some keeper -> Result.map Option.some (decode_lane_addon_ask_keeper keeper)
+  in
   let* q_items = required_list_field json "questions" in
   let* questions =
     decode_list "questions" Wire_approvals.decode_ask_question q_items
   in
   let* res_json = required_object_field json "resolution" in
   let* resolution = Wire_approvals.decode_ask_resolution res_json in
-  Ok { declaration_id; title; ask_id; asked_at; context; questions; resolution }
+  Ok
+    {
+      declaration_id;
+      title;
+      ask_id;
+      asked_at;
+      context;
+      asked_for;
+      questions;
+      resolution;
+    }
 
 let decode_lane_addon_asks json =
   let* _, body = unwrap_v2_or_raw json in

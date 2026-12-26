@@ -211,7 +211,7 @@ let classify_before_judge ?shell_ir (request : request) =
       | Replay_code_query )
   | None ->
     Observation
-      (Keeper_gate_readonly.classify_request_with_shell_ir
+      (Keeper_gate_readonly.classify_request
          ~shell_ir
          ~operation:request.operation
          ~sandbox_profile:request.sandbox_profile

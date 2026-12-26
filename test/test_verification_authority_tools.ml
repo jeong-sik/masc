@@ -119,6 +119,8 @@ import sys, json, base64
 if any(arg.endswith("--probe") for arg in sys.argv[1:]):
     sys.stdout.write(%s)
     sys.exit(0)
+sys.stdout.write("ready\n")
+sys.stdout.flush()
 prefix = sys.stdin.buffer.read(8)
 length = int.from_bytes(prefix, "big")
 frame = prefix + sys.stdin.buffer.read(length)
@@ -1048,14 +1050,14 @@ let test_root_layout_reports_a_checkout_behind_its_tracking_ref () =
     let repository : Repo_manager_types.repository =
       { id = "masc"
       ; name = "masc"
-      ; url = "https://example.invalid/masc.git"
+      ; url = Result.get_ok (Repo_manager_types.Git_url.of_string "https://example.invalid/masc.git")
       ; local_path = checkout
       ; aliases = []
-      ; default_branch = "main"
+      ; default_branch = Repo_manager_types.Branch.main
       ; keepers = []
       ; status = Repo_manager_types.Active
       ; auto_sync = false
-      ; sync_interval = 0
+      ; sync_interval = Repo_manager_types.Sync_interval.zero
       ; created_at = Int64.zero
       ; updated_at = Int64.zero
       }
@@ -1303,6 +1305,40 @@ let test_web_fetch_refuses_a_private_target () =
     | Error _ -> ())
 ;;
 
+(* A lookup above the projection's ceiling is refused, not stored, so the judge
+   would get nothing of the page. Korean text takes three bytes a character: a
+   page of the most characters maxChars allows is above that ceiling. *)
+let test_a_korean_page_is_cut_to_what_the_judge_is_sent () =
+  with_surface (fun config surface ->
+    let page = String.concat "" (List.init 100_000 (fun _ -> "가")) in
+    Masc_test_deps.with_workspace config.base_path (fun () ->
+      Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+        (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ fetched ->
+          Ok
+            { Masc.Tool_misc_web_fetch.http_status = Some 200
+            ; final_url = fetched
+            ; redirect_count = 0
+            ; content_type = Some "text/plain"
+            ; downloaded_bytes = Some (String.length page)
+            ; body = page
+            })
+        (fun () ->
+          match
+            dispatch_text surface ~name:"masc_web_fetch"
+              ~args:(`Assoc [ "url", `String "https://example.com/korean-page"
+                            ; "extractMode", `String "text"
+                            ; "maxChars", `Int 100_000 ])
+          with
+          | Error reason -> Alcotest.failf "web fetch dispatch failed: %s" reason
+          | Ok output ->
+            Alcotest.(check bool) "the judge is sent the answer" true
+              (String.length output
+               <= Tool_output.inline_ceiling_bytes AR.lookup_result_projection);
+            Alcotest.(check bool) "it says that the page is cut" true
+              Yojson.Safe.Util.(
+                Yojson.Safe.from_string output |> member "truncated" = `Bool true))))
+;;
+
 (* The web fetch stores a long page and answers with a window around a marker.
    The judge reads the stored text through the artifact reader, and only
    through a sha256 its own surface's fetch was answered with: the blob store
@@ -1440,6 +1476,8 @@ import sys, json, base64
 if any(arg.endswith("--probe") for arg in sys.argv[1:]):
     sys.stdout.write(%s)
     sys.exit(0)
+sys.stdout.write("ready\n")
+sys.stdout.flush()
 prefix = sys.stdin.buffer.read(8)
 length = int.from_bytes(prefix, "big")
 request, _ = json.JSONDecoder().raw_decode(sys.stdin.buffer.read(length).decode())
@@ -1511,6 +1549,8 @@ import base64, json, sys
 if any(arg.endswith("--probe") for arg in sys.argv[1:]):
     sys.stdout.write(%s)
     sys.exit(0)
+sys.stdout.write("ready\n")
+sys.stdout.flush()
 stream = sys.stdin.buffer
 length = int.from_bytes(stream.read(8), "big")
 request, _ = json.JSONDecoder().raw_decode(stream.read(length).decode())
@@ -1880,6 +1920,8 @@ let () =
             test_web_fetch_is_offered_and_dispatches
         ; Alcotest.test_case "web fetch refuses a private target" `Quick
             test_web_fetch_refuses_a_private_target
+        ; Alcotest.test_case "a Korean page is cut to what the judge is sent" `Quick
+            test_a_korean_page_is_cut_to_what_the_judge_is_sent
         ; Alcotest.test_case "a stored web page is read only through its own fetch" `Quick
             test_stored_web_page_is_read_only_through_its_own_fetch
         ] )

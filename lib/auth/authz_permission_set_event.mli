@@ -22,21 +22,8 @@
     This module does not know who may write the record, nor whether the set
     exists ({!Authz_permission_set_state} decides). *)
 
-(** The name of a set, shown to people. Not empty, without spaces at either
-    end, and without ASCII control characters. *)
-module Name : sig
-  type t
-
-  type error =
-    | Empty
-    | Untrimmed  (** It starts or ends with white space. *)
-    | Control_character of { index : int }
-
-  val error_to_string : error -> string
-  val of_string : string -> (t, error) result
-  val to_string : t -> string
-  val equal : t -> t -> bool
-end
+(** The name of a set, shown to people. *)
+module Name = Authz_name
 
 (** The permissions a set keeps: each at most once, in the order of
     {!Masc_domain.all_of_permission}. *)

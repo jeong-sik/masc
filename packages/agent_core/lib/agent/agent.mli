@@ -89,7 +89,6 @@ type options = Agent_types.options =
   ; permit_wait : Llm_provider.Provider_admission.permit_wait Atomic.t option
   ; hooks : Hooks.hooks
   ; tracer : Tracing.t
-  ; trace_link : (string * string) option
   ; raw_trace : Raw_trace.t option
   ; context_injector : Hooks.context_injector option
   ; event_bus : Event_bus.t option

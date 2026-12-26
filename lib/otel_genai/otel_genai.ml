@@ -154,7 +154,7 @@ let with_keeper_turn_span
       f
   =
   if not (Otel_config.enabled ())
-  then f (fun () -> None)
+  then f ()
   else (
     let attrs =
       keeper_turn_attrs
@@ -178,5 +178,5 @@ let with_keeper_turn_span
          #20581). Tool dispatches already start their own trace, so this does
          not lose a parent/child link that previously existed. *)
       ~force_new_trace_id:true
-      (fun trace_link -> f trace_link))
+      (fun _span_context -> f ()))
 ;;

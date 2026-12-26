@@ -127,6 +127,7 @@ belongs in Git or in a message.
 | `local-operator.session` | The local operator's current session. The TUI and the CLI send it. |
 | `local-operator.pat` | The last PAT that `masc mcp-config` issued. |
 | `local-operator-link.html` | The page that `masc dashboard` opened last. Its link is dead once used or two minutes old. |
+| `credential-use.json` | When each session and token last worked, and the name the program gave itself. It holds no secret and lets nobody in. |
 
 ## When it does not work
 

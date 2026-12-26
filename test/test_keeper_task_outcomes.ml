@@ -708,7 +708,7 @@ let test_tasks_list_targeted_queries () =
                verification_id = "verification-h" } }
          ] in
        Workspace_backlog.write_backlog config { backlog with tasks };
-       Workspace_goal_index.write_goal_task_links config [ "goal-a", [ "a"; "b"; "d" ] ];
+       Masc_test_deps.write_goal_links config [ "goal-a", [ "a"; "b"; "d" ] ];
        let execute fields = Task.handle_keeper_task_tool_with_outcome
          ~config ~meta:(keeper_meta ()) ~name:"keeper_tasks_list" ~args:(`Assoc fields) in
        let page fields =
@@ -1667,11 +1667,11 @@ let with_release_fixture f =
        let call name args =
          Yojson.Safe.from_string (Task.handle_keeper_task_tool ~config ~meta ~name ~args)
        in
-       f call)
+       f config call)
 
 (* A Keeper that holds one task claims another, and releases either one. *)
 let test_keeper_claims_more_work_while_holding_a_task () =
-  with_release_fixture (fun call ->
+  with_release_fixture (fun _config call ->
     let claim task_id = call "keeper_task_claim" (`Assoc [ "task_id", `String task_id ]) in
     check bool "first claim succeeds" true (accepted (claim "task-001"));
     check bool "a second claim succeeds while the first is held" true
@@ -1685,9 +1685,26 @@ let test_keeper_claims_more_work_while_holding_a_task () =
               ; "summary", `String "blocked on a checkout this Keeper does not have"
               ]))))
 
+let test_claim_names_the_goal_or_says_it_was_not_read () =
+  with_release_fixture (fun config call ->
+    let claimed task_id =
+      let task =
+        call "keeper_task_claim" (`Assoc [ "task_id", `String task_id ]) |> U.member "claimed_task"
+      in
+      ( U.(member "goal_id" task |> to_string_option)
+      , U.(member "goal_links_unread" task |> to_option (fun _ -> ())) )
+    in
+    let answer = pair (option string) (option unit) in
+    Masc_test_deps.write_goal_links config [ "goal-a", [ "task-001" ] ];
+    check answer "the linked Goal" (Some "goal-a", None) (claimed "task-001");
+    Out_channel.with_open_text (Workspace_goal_index.goal_task_links_path config)
+      (fun out -> output_string out {|{"links":7}|});
+    check answer "links that cannot be read are not no Goal" (None, Some ())
+      (claimed "task-002"))
+
 (* A release without a summary hands the task back. *)
 let test_release_without_summary_hands_the_task_back () =
-  with_release_fixture (fun call ->
+  with_release_fixture (fun _config call ->
     check
       bool
       "claim succeeds"
@@ -1953,6 +1970,8 @@ let () =
         ; test_case
             "a Keeper claims more work while holding a task"
             `Quick test_keeper_claims_more_work_while_holding_a_task
+        ; test_case "a claim names the Goal, or says the links were not read" `Quick
+            test_claim_names_the_goal_or_says_it_was_not_read
         ; test_case
             "release without a summary hands the task back"
             `Quick test_release_without_summary_hands_the_task_back

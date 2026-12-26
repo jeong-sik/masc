@@ -2675,8 +2675,8 @@ describe('Keeper workspace connector timeline', () => {
 
   it('opens on demand on the feed, and the records join only visible connected Keepers and filter without another history read', async () => {
     const { calls, originals } = network()
+    resetRouterForTests(connectorTimelinePath())
     const view = renderInShell(html`<${route} />`)
-    fireEvent.click(await view.findByRole('button', { name: '커넥터 타임라인' }))
     const tab = await view.findByRole('link', { name: '기록' }, { timeout: 4500 })
     expect(calls).toEqual([])
     act(() => resetRouterForTests(tab.getAttribute('href')!.slice(1)))
@@ -2873,7 +2873,6 @@ describe('Keeper workspace connector timeline', () => {
       bumpSessionEpoch()
     })
     await waitFor(() => expect(view.queryByText('#1 · studio revision')).toBeNull())
-    expect(view.queryByRole('button', { name: '커넥터 타임라인' })).toBeNull()
     expect(calls).toHaveLength(before)
   })
 })

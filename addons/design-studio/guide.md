@@ -4,16 +4,19 @@ edit makes a new number, so nothing you try can spoil what is there.
 BEFORE THE PAGE
 1. Write down what only this subject has: the place, the material, the hours, what is counted, what the
    people who come are doing there. Nouns and numbers from the brief, not adjectives.
-2. Find the one that already has a shape. A wait is a length, sixty loaves are sixty things, a list that
-   somebody keeps on paper is a sheet. Build the page on it.
+2. Find the one that already has a shape. Low water in a harbour is the bottom of a curve, a choir stands
+   in four rows, a list that somebody keeps on paper is a sheet. Build the page on it. The shapes named
+   here are taken: yours is in the brief.
 3. Decide what is seen first, then what repeats and how densely, then what stands beside what on the
    wide screen. Colours and faces come last, from the thing itself: its material, its signs, its papers.
 4. Put the name of another shop of that kind in. If the page would still be right, go back to 1.
 
 THE PAGE is ordinary HTML: markup and one <style>. It lies on a plain ground without margins, headings
 have no look of their own, and Korean lines break between words. Scripts do not run and nothing outside
-is loaded. Pictures are SVG in the page, or <img src="asset:loaf.webp"> for a file sent in `pictures`.
-What repeats can be a part: <day-row day="목요일"></day-row>, with {day} and <slot> in its markup.
+is loaded. Pictures are SVG in the page, with its filters, or <img src="asset:loaf.webp"> for a file sent
+in `pictures`. What repeats can be a part: <day-row day="목요일"></day-row>, with {day} and <slot> in its
+markup. The tag itself goes: what its part is made of stands in its place, so a grid lays out the outer
+element of the part.
 
 THE FOUNDATION holds the decisions, one a line. The page uses them by name: title.size is
 var(--title-size). A page without one is drawn too, but cannot be mixed with others.
@@ -59,6 +62,5 @@ THEN
 - design_show puts one to five drafts before a person. Let them differ in what comes first and in how
   they are built; one page in three colours is one choice. The answer comes as that person's message.
   Then read the design: they may have left words at places of the pictures, too.
-- Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them.
-
-The skill design-studio goes further: finding directions, Korean type, cards, posters, slides, charts.
+- Leave out what you were not told: prices, hours, numbers, addresses, quotations. Ask for them. What you
+  were told is not decided yet, the page may say so.

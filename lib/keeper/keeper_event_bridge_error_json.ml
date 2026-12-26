@@ -331,7 +331,7 @@ let core_orchestration_error_fields = function
 ;;
 
 let stored_fields (stored : Agent_core.History.stored) =
-  [ "sha256", `String stored.sha256; "bytes", `Int stored.bytes ]
+  [ "sha256", `String (Agent_core_sha256.to_hex stored.sha256); "bytes", `Int stored.bytes ]
 ;;
 
 let core_media_error_fields : Agent_core.History.media_error -> _ = function

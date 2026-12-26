@@ -43,9 +43,10 @@ let identity label value =
   no_nul label value
 
 let sha256 label value =
-  match History.stored ~sha256:value ~bytes:0 with
+  match Agent_core_sha256.of_hex value with
   | Ok _ -> Ok ()
-  | Error error -> invalid (label ^ ": " ^ History.stored_error_to_string error)
+  | Error _ ->
+    invalid (Printf.sprintf "%s: sha256 %S is not 64 lowercase hex characters" label value)
 
 let absolute_path label value =
   let* () = identity label value in

@@ -11,8 +11,9 @@ let of_speaker ~keeper_name : Keeper_input_speaker.t -> Ids.Turn_ref.t option li
   | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper sender) ->
     of_keeper ~keeper_name sender
   | Keeper_input_speaker.Person
-      ( Keeper_input_speaker.Owner | Keeper_input_speaker.External _
-      | Keeper_input_speaker.Guest _ | Keeper_input_speaker.Agent_session _ )
+      ( Keeper_input_speaker.Owner | Keeper_input_speaker.Owner_account _
+      | Keeper_input_speaker.External _ | Keeper_input_speaker.Guest _
+      | Keeper_input_speaker.Agent_session _ )
   | Keeper_input_speaker.Host_prompt _ ->
     []
 ;;

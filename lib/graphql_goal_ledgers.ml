@@ -296,22 +296,18 @@ let project_goal_links config pending_approvals_lookup load_tasks =
       Error (Keeper_approval_queue_result.storage_error_to_string err)
   | Ok pending_approvals ->
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          match Workspace_goal_index.read_goal_task_links_authoritative_r config with
+          match Workspace_goal_index.read_task_goal_map_authoritative_r config with
           | Error detail -> Error detail
-          | Ok goal_task_links -> (
+          | Ok goals_by_task -> (
               match load_tasks () with
               | Error detail -> Error detail
               | Ok (mt : memoized_tasks) ->
                   let tasks = mt.mt_tasks in
-                  let task_goal_index =
-                    Workspace_goal_index.build_task_goal_index ~goal_task_links ()
-                  in
                   let tasks_by_goal_id =
                     List.fold_left
                       (fun acc (task : Masc_domain.task) ->
                         let goal_ids =
-                          Option.value ~default:[]
-                            (Hashtbl.find_opt task_goal_index task.id)
+                          Workspace_goal_index.goals_for_task goals_by_task ~task_id:task.id
                           |> StringSet.of_list
                         in
                         StringSet.fold

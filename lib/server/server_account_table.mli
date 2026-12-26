@@ -23,8 +23,14 @@ type t
 
 (** The table that [register] fills. [register] gets a new router and
     returns it with its routes, and the table is a copy of the router it
-    returns. *)
-val make : (Http_server_eio.Router.t -> Http_server_eio.Router.t) -> t
+    returns. [seen] is told each request that {!dispatch} answers, before the
+    request is answered: every HTTP request of the account server passes there,
+    so what has to know of all of them is told once and not in each route. It
+    runs on the fiber of the request and must not wait. *)
+val make
+  :  seen:(Httpun.Request.t -> unit)
+  -> (Http_server_eio.Router.t -> Http_server_eio.Router.t)
+  -> t
 
 val route_count : t -> int
 
@@ -35,6 +41,6 @@ val stays_with_connection : t -> Httpun.Request.t -> bool
     run beside the owner's. This read lets the ingress keep such a request
     on its connection domain without exposing the table's router. *)
 
-(** Answers the request from the table: the handler of its route, or the
-    404 or the 405 of the router. *)
+(** Tells [seen] of the request, then answers it from the table: the handler
+    of its route, or the 404 or the 405 of the router. *)
 val dispatch : t -> Httpun.Request.t -> Http_reqd.t -> unit

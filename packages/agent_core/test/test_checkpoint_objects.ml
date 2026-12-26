@@ -2,6 +2,8 @@
 open Agent_core
 module O = Checkpoint_objects
 
+let hex = Agent_core_sha256.to_hex
+
 let checkpoint messages : Checkpoint.t =
   { provider_binding = None
   ; version = Checkpoint.checkpoint_version
@@ -508,7 +510,7 @@ let test_digest_then_plan_upgrades_cache_and_shares_bytes () =
     | Error err -> Alcotest.fail (Agent_core.Error.to_string err)
   in
   let first = plan_ok (O.create_memo ()) O.Turn_continues cp in
-  Alcotest.(check string) "digest matches planned content" (digested :> string) (first.content :> string);
+  Alcotest.(check string) "digest matches planned content" (hex digested) (hex first.content);
   let second = plan_ok (O.create_memo ()) O.Turn_continues cp in
   Alcotest.(check bool) "upgraded encoded entry shares bytes" true
     (List.for_all2 ( == ) (message_bytes first) (message_bytes second))
@@ -543,7 +545,7 @@ let test_loaded_bytes_stay_in_the_load_memo () =
   same_messages "the other bytes load as the same messages" (messages ()) loaded;
   let digest cp =
     match O.content_digest (O.create_memo ()) cp with
-    | Ok digest -> (digest :> string)
+    | Ok digest -> hex digest
     | Error error -> Alcotest.fail (Error.to_string error)
   in
   Alcotest.(check string) "loaded or not, equal checkpoints have one digest"
@@ -559,12 +561,12 @@ let test_one_content_digest_for_every_layout () =
   in
   let digest_of_value cp =
     match O.content_digest (O.create_memo ()) cp with
-    | Ok digest -> (digest :> string)
+    | Ok digest -> hex digest
     | Error error -> Alcotest.fail (Error.to_string error)
   in
   let digest_of_head (plan : O.plan) =
     match O.head_of_string plan.head_bytes with
-    | Ok head -> (O.head_content_digest head :> string)
+    | Ok head -> hex (O.head_content_digest head)
     | Error error -> Alcotest.fail (O.load_error_to_string error)
   in
   let expected = digest_of_value value in
@@ -578,7 +580,7 @@ let test_one_content_digest_for_every_layout () =
   in
   List.iter
     (fun (label, (plan : O.plan)) ->
-       Alcotest.(check string) (label ^ ": the plan names the value's digest") expected (plan.content :> string);
+       Alcotest.(check string) (label ^ ": the plan names the value's digest") expected (hex plan.content);
        Alcotest.(check string) (label ^ ": the head gives the same digest") expected (digest_of_head plan))
     layouts;
   Alcotest.(check bool) "another header gives another digest" false
@@ -685,19 +687,19 @@ let test_a_rich_checkpoint_keeps_its_digest_and_bytes () =
   write store plan;
   let value_digest =
     match O.content_digest (O.create_memo ()) rich with
-    | Ok digest -> (digest :> string)
+    | Ok digest -> hex digest
     | Error error -> Alcotest.fail (Error.to_string error)
   in
   let head_digest =
     match O.head_of_string plan.head_bytes with
-    | Ok head -> (O.head_content_digest head :> string)
+    | Ok head -> hex (O.head_content_digest head)
     | Error error -> Alcotest.fail (O.load_error_to_string error)
   in
-  Alcotest.(check string) "the plan names the value's digest" value_digest (plan.content :> string);
+  Alcotest.(check string) "the plan names the value's digest" value_digest (hex plan.content);
   Alcotest.(check string) "the head gives the same digest" value_digest head_digest;
   let loaded = load_ok store plan in
   let again = plan_ok (O.create_memo ()) O.Turn_closes loaded in
-  Alcotest.(check string) "the loaded value names the same digest" value_digest (again.content :> string);
+  Alcotest.(check string) "the loaded value names the same digest" value_digest (hex again.content);
   Alcotest.(check (list (pair string string))) "and encodes to the same objects"
     (List.map (fun ((digest : O.digest), bytes) -> (digest :> string), bytes) plan.objects)
     (List.map (fun ((digest : O.digest), bytes) -> (digest :> string), bytes) again.objects);
@@ -716,7 +718,7 @@ let test_a_memo_gives_the_plan_a_fresh_memo_gives () =
   let fresh_plan ?previous boundary cp = plan_ok ?previous (O.create_memo ()) boundary cp in
   let same label (expected : O.plan) (actual : O.plan) =
     Alcotest.(check string) (label ^ ": head") expected.head_bytes actual.head_bytes;
-    Alcotest.(check string) (label ^ ": content") (expected.content :> string) (actual.content :> string);
+    Alcotest.(check string) (label ^ ": content") (hex expected.content) (hex actual.content);
     Alcotest.(check (list (pair string string))) (label ^ ": objects")
       (List.map (fun ((digest : O.digest), bytes) -> (digest :> string), bytes) expected.objects)
       (List.map (fun ((digest : O.digest), bytes) -> (digest :> string), bytes) actual.objects)
@@ -739,7 +741,7 @@ let test_a_memo_gives_the_plan_a_fresh_memo_gives () =
       (match O.content_digest memo cp with
        | Ok digest ->
          Alcotest.(check string) (Printf.sprintf "step %d: value digest" index)
-           (planned.content :> string) (digest :> string)
+           (hex planned.content) (hex digest)
        | Error error -> Alcotest.fail (Error.to_string error));
       write store planned;
       (* Every tenth step goes through a load, as a restart would. *)
@@ -1263,8 +1265,8 @@ let test_closing_the_open_turn_writes_what_a_closing_save_writes () =
        Alcotest.(check (list (pair string string))) (label "the objects")
          (digests saved.objects) (digests closing.closing_objects);
        Alcotest.(check string) (label "the content digest stays")
-         (O.head_content_digest open_plan.head :> string)
-         (O.head_content_digest closing.closing_head :> string);
+         (hex (O.head_content_digest open_plan.head))
+         (hex (O.head_content_digest closing.closing_head));
        Alcotest.(check int) (label "no message is open") 0
          (List.length closing.closing_head.history.open_messages);
        List.iter (fun (digest, bytes) -> Hashtbl.replace store (digest : O.digest :> string) bytes)
@@ -1362,8 +1364,8 @@ let check_onto_is_a_save ~label ~store ~onto proof boundary (cp : Checkpoint.t) 
   | Error error -> Alcotest.fail (label (O.onto_error_to_string error))
   | Ok (planned : O.plan) ->
     let saved = plan_ok ~previous:onto (O.create_memo ()) boundary cp in
-    Alcotest.(check string) (label "the content digest") (saved.content :> string)
-      (planned.content :> string);
+    Alcotest.(check string) (label "the content digest") (hex saved.content)
+      (hex planned.content);
     Alcotest.(check string) (label "the head bytes") saved.head_bytes planned.head_bytes;
     Alcotest.(check (list (pair string string))) (label "the objects") (digests saved.objects)
       (digests planned.objects);
@@ -1373,9 +1375,9 @@ let check_onto_is_a_save ~label ~store ~onto proof boundary (cp : Checkpoint.t) 
       (O.proof_encoding planned.written = O.proof_encoding proof);
     (match O.confirm_proof planned.written cp with
      | Ok (full, Some (_ : O.proof)) ->
-       Alcotest.(check string) (label "the plan's proof confirms its content") (planned.content :> string)
-         (full :> string)
-     | Ok ((_ : O.digest), None) -> Alcotest.fail (label "the plan's proof was not confirmed")
+       Alcotest.(check string) (label "the plan's proof confirms its content") (hex planned.content)
+         (hex full)
+     | Ok ((_ : Agent_core_sha256.t), None) -> Alcotest.fail (label "the plan's proof was not confirmed")
      | Error error -> Alcotest.fail (label (Error.to_string error)));
     planned
 ;;
@@ -1511,7 +1513,7 @@ let test_a_turn_closes_before_its_last_round () =
   same_messages "the head loads back every message" rolled (load_ok store plan);
   let whole = plan_ok (O.create_memo ()) O.Turn_closes (checkpoint rolled) in
   Alcotest.(check string) "the content is that of the same messages closed whole"
-    (whole.content :> string) (plan.content :> string);
+    (hex whole.content) (hex plan.content);
   let planned_over_first boundary =
     plan_ok ~previous:first.head (O.create_memo ()) boundary (checkpoint rolled)
   in
@@ -1588,20 +1590,20 @@ let test_onto_reads_only_the_open_turn_or_the_last_bundle () =
 
 let digest_ok label (cp : Checkpoint.t) =
   match O.content_digest (O.create_memo ()) cp with
-  | Ok digest -> (digest :> string)
+  | Ok digest -> hex digest
   | Error error -> Alcotest.fail (label ^ ": " ^ Error.to_string error)
 ;;
 
 let digest_onto_ok label proof (cp : Checkpoint.t) =
   match O.content_digest_onto proof cp with
-  | Ok digest -> (digest :> string)
+  | Ok digest -> hex digest
   | Error error -> Alcotest.fail (label ^ ": " ^ O.digest_onto_error_to_string error)
 ;;
 
 let confirm_ok label proof (cp : Checkpoint.t) =
   match O.confirm_proof proof cp with
-  | Ok (full, Some confirmed) -> (full :> string), confirmed
-  | Ok ((_ : O.digest), None) -> Alcotest.fail (label ^ ": not confirmed")
+  | Ok (full, Some confirmed) -> hex full, confirmed
+  | Ok ((_ : Agent_core_sha256.t), None) -> Alcotest.fail (label ^ ": not confirmed")
   | Error error -> Alcotest.fail (label ^ ": " ^ Error.to_string error)
 ;;
 
@@ -1620,7 +1622,7 @@ let test_digest_onto_is_the_content_digest () =
        let label what = Printf.sprintf "%d closed, %d open: %s" closed open_count what in
        (match O.content_digest_onto stored (checkpoint loaded.messages) with
         | Error O.Digest_proof_not_confirmed -> ()
-        | Ok (_ : O.digest) | Error (O.Digest_prefix_not_proven | O.Digest_unencodable _) ->
+        | Ok (_ : Agent_core_sha256.t) | Error (O.Digest_prefix_not_proven | O.Digest_unencodable _) ->
           Alcotest.fail (label "an unconfirmed load proof digested"));
        let full, proof = confirm_ok (label "confirming") stored (checkpoint loaded.messages) in
        Alcotest.(check string) (label "the confirmation's digest") (digest_ok (label "fresh") (checkpoint loaded.messages)) full;
@@ -1634,7 +1636,7 @@ let test_digest_onto_is_the_content_digest () =
          ];
        let saved = checkpoint (loaded.messages @ [ user "saved ask" ]) in
        let plan = plan_ok ~previous:onto (O.create_memo ()) O.Turn_closes saved in
-       Alcotest.(check string) (label "the plan's own proof") (plan.content :> string)
+       Alcotest.(check string) (label "the plan's own proof") (hex plan.content)
          (digest_onto_ok (label "the plan's own proof") plan.written saved);
        let next = checkpoint (saved.messages @ [ assistant "saved answer" ]) in
        Alcotest.(check string) (label "after the plan") (digest_ok (label "after the plan") next)
@@ -1660,7 +1662,7 @@ let test_digest_onto_refuses_what_its_proof_does_not_hold () =
     | Error O.Digest_prefix_not_proven -> ()
     | Error O.Digest_proof_not_confirmed -> Alcotest.fail (label ^ ": refused as unconfirmed")
     | Error (O.Digest_unencodable error) -> Alcotest.fail (label ^ ": " ^ Error.to_string error)
-    | Ok (_ : O.digest) -> Alcotest.fail (label ^ ": digested")
+    | Ok (_ : Agent_core_sha256.t) -> Alcotest.fail (label ^ ": digested")
   in
   refused "one message short" (first_n (List.length loaded.messages - 1) loaded.messages);
   refused "another value with the same text at a proven position"
@@ -1747,15 +1749,15 @@ let test_a_proof_over_other_bytes_is_not_confirmed () =
   same_messages "the respaced head loads the same messages" (turn 0 @ turn 1) loaded;
   let cp = checkpoint loaded.messages in
   Alcotest.(check bool) "the stored content digest is not a fresh encoding's" false
-    (String.equal (O.head_content_digest head :> string) (digest_ok "fresh" cp));
+    (String.equal (hex (O.head_content_digest head)) (digest_ok "fresh" cp));
   (match O.content_digest_onto stored cp with
    | Error O.Digest_proof_not_confirmed -> ()
-   | Ok (_ : O.digest) | Error (O.Digest_prefix_not_proven | O.Digest_unencodable _) ->
+   | Ok (_ : Agent_core_sha256.t) | Error (O.Digest_prefix_not_proven | O.Digest_unencodable _) ->
      Alcotest.fail "a digest onto the unconfirmed proof");
   (match O.confirm_proof stored cp with
    | Ok (full, None) ->
-     Alcotest.(check string) "the confirmation gives the fresh digest" (digest_ok "fresh" cp) (full :> string)
-   | Ok ((_ : O.digest), Some (_ : O.proof)) -> Alcotest.fail "a proof over other bytes was confirmed"
+     Alcotest.(check string) "the confirmation gives the fresh digest" (digest_ok "fresh" cp) (hex full)
+   | Ok ((_ : Agent_core_sha256.t), Some (_ : O.proof)) -> Alcotest.fail "a proof over other bytes was confirmed"
    | Error error -> Alcotest.fail (Error.to_string error));
   Alcotest.(check bool) "another head's confirmed proof does not confirm it" true
     (O.proof_encoding (O.with_encoding_of ~confirmed:plan.written stored) = O.Stored_bytes)
@@ -1772,18 +1774,18 @@ let test_a_save_reusing_loaded_bytes_needs_confirmation () =
   let next = checkpoint (loaded.messages @ [ assistant "appended" ]) in
   let saved = plan_ok memo ~previous:head O.Turn_continues next in
   let fresh = digest_ok "fresh encoding" next in
-  Alcotest.(check string) "the plan names its written head" (O.head_content_digest saved.head :> string)
-    (saved.content :> string);
+  Alcotest.(check string) "the plan names its written head" (hex (O.head_content_digest saved.head))
+    (hex saved.content);
   Alcotest.(check bool) "the saved chain still includes the respaced bytes" false
-    (String.equal fresh (saved.content :> string));
+    (String.equal fresh (hex saved.content));
   (match O.content_digest_onto saved.written next with
    | Error O.Digest_proof_not_confirmed -> ()
    | Error error -> Alcotest.fail (O.digest_onto_error_to_string error)
-   | Ok (_ : O.digest) -> Alcotest.fail "a save reused the stored chain as a fresh encoding");
+   | Ok (_ : Agent_core_sha256.t) -> Alcotest.fail "a save reused the stored chain as a fresh encoding");
   (match O.confirm_proof saved.written next with
    | Ok (full, None) ->
-     Alcotest.(check string) "confirmation returns the fresh digest" fresh (full :> string)
-   | Ok ((_ : O.digest), Some (_ : O.proof)) -> Alcotest.fail "a save confirmed the stored chain"
+     Alcotest.(check string) "confirmation returns the fresh digest" fresh (hex full)
+   | Ok ((_ : Agent_core_sha256.t), Some (_ : O.proof)) -> Alcotest.fail "a save confirmed the stored chain"
    | Error error -> Alcotest.fail (Error.to_string error));
   let replacement = checkpoint [ user "replaced the loaded prefix" ] in
   let rewritten = plan_ok memo O.Turn_continues replacement in
@@ -1809,10 +1811,10 @@ let test_a_written_encoding_can_change_after_decode () =
     (match O.content_digest_onto inherited loaded with
      | Error O.Digest_proof_not_confirmed -> ()
      | Error error -> Alcotest.fail (O.digest_onto_error_to_string error)
-     | Ok (_ : O.digest) -> Alcotest.fail (label ^ ": inherited the producer digest"));
+     | Ok (_ : Agent_core_sha256.t) -> Alcotest.fail (label ^ ": inherited the producer digest"));
     match O.confirm_proof inherited loaded with
-    | Ok (content, None) -> Alcotest.(check string) (label ^ ": fresh digest") fresh (content :> string)
-    | Ok ((_ : O.digest), Some (_ : O.proof)) -> Alcotest.fail (label ^ ": confirmed after decode")
+    | Ok (content, None) -> Alcotest.(check string) (label ^ ": fresh digest") fresh (hex content)
+    | Ok ((_ : Agent_core_sha256.t), Some (_ : O.proof)) -> Alcotest.fail (label ^ ": confirmed after decode")
     | Error error -> Alcotest.fail (Error.to_string error)
   in
   List.iter
@@ -1854,7 +1856,7 @@ let test_a_confirmed_read_proves_a_reload () =
   (match O.content_digest_onto confirmed loaded with
    | Error O.Digest_prefix_not_proven -> ()
    | Error error -> Alcotest.fail (O.digest_onto_error_to_string error)
-   | Ok (_ : O.digest) -> Alcotest.fail "a dead message proved another read by identity");
+   | Ok (_ : Agent_core_sha256.t) -> Alcotest.fail "a dead message proved another read by identity");
   let reread = O.with_encoding_of ~confirmed proof in
   Alcotest.(check string) "the verified bytes still round-trip for the new read"
     (digest_ok "fresh" loaded) (digest_onto_ok "read again" reread loaded)
@@ -2222,7 +2224,7 @@ let test_a_tail_refuses_only_damage_it_reads () =
 
 (* ── Saving onto a tail ── *)
 
-let head_content_digest_of (plan : O.plan) = (plan.content :> string)
+let head_content_digest_of (plan : O.plan) = hex plan.content
 
 let shift_boundary ~by = function
   | (O.Turn_continues | O.Turn_closes) as boundary -> boundary
@@ -2264,8 +2266,8 @@ let test_a_save_onto_a_tail_plans_what_a_whole_save_plans () =
             match O.plan_onto ~read_object:(read store) ~onto:head proof relative_boundary tail_and_fresh with
             | Error error -> Alcotest.fail (label ^ ": " ^ O.onto_error_to_string error)
             | Ok (planned : O.plan) ->
-              Alcotest.(check string) (label ^ ": the content digest") (saved.content :> string)
-                (planned.content :> string);
+              Alcotest.(check string) (label ^ ": the content digest") (hex saved.content)
+                (hex planned.content);
               Alcotest.(check string) (label ^ ": the head bytes") saved.head_bytes planned.head_bytes;
               Alcotest.(check (list (pair string string))) (label ^ ": the objects")
                 (digests saved.objects) (digests planned.objects);
@@ -2356,7 +2358,7 @@ let test_a_tail_proof_digests_the_whole_history () =
        Alcotest.(check bool) (label ^ ": a digest onto a stored proof waits") true
          (match O.content_digest_onto proof tail with
           | Error O.Digest_proof_not_confirmed -> true
-          | Ok (_ : O.digest) | Error (O.Digest_prefix_not_proven | O.Digest_unencodable _) -> false);
+          | Ok (_ : Agent_core_sha256.t) | Error (O.Digest_prefix_not_proven | O.Digest_unencodable _) -> false);
        let full, confirmed = confirm_ok label proof tail in
        Alcotest.(check string) (label ^ ": confirming gives the whole history's digest")
          (digest_ok label whole) full;
@@ -2392,8 +2394,8 @@ let check_tail_save ~label ~store ~head ~before proof boundary (cp : Checkpoint.
     let saved =
       plan_ok ~previous:head (O.create_memo ()) (shift_boundary ~by:base boundary) whole
     in
-    Alcotest.(check string) (label "the content digest") (saved.content :> string)
-      (planned.content :> string);
+    Alcotest.(check string) (label "the content digest") (hex saved.content)
+      (hex planned.content);
     Alcotest.(check string) (label "the head bytes") saved.head_bytes planned.head_bytes;
     Alcotest.(check (list (pair string string))) (label "the objects") (digests saved.objects)
       (digests planned.objects);
@@ -2442,7 +2444,7 @@ let test_saves_onto_a_tail_keep_part_close_some_and_follow_one_another () =
       planned.written O.Turn_continues second
   in
   let full, (_ : O.proof) = confirm_ok "the last plan's proof" planned.written second in
-  Alcotest.(check string) "it confirms the last plan's content" (planned.content :> string) full
+  Alcotest.(check string) "it confirms the last plan's content" (hex planned.content) full
 ;;
 
 (* A tail's proof plans only a checkpoint that begins with its first
@@ -2472,7 +2474,7 @@ let test_a_tail_proof_refuses_what_does_not_begin_at_its_base () =
   Alcotest.(check bool) "and it digests nothing" true
     (match O.content_digest_onto proof { empty with messages = fresh } with
      | Error O.Digest_prefix_not_proven -> true
-     | Ok (_ : O.digest) | Error (O.Digest_proof_not_confirmed | O.Digest_unencodable _) -> false)
+     | Ok (_ : Agent_core_sha256.t) | Error (O.Digest_proof_not_confirmed | O.Digest_unencodable _) -> false)
 ;;
 
 (* A tail's messages begin at its base, so a change inside its first closed
@@ -2522,8 +2524,8 @@ let check_after_base ?(same_bytes = true) ?absent ~label ~store ~onto ~before ~b
       (shift_boundary ~by:base.O.base_messages boundary)
       whole
   in
-  Alcotest.(check string) (label "the content digest") (saved.content :> string)
-    (planned.content :> string);
+  Alcotest.(check string) (label "the content digest") (hex saved.content)
+    (hex planned.content);
   if same_bytes
   then Alcotest.(check string) (label "the head bytes") saved.head_bytes planned.head_bytes;
   write store planned;

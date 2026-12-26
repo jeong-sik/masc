@@ -356,7 +356,7 @@ export function UsageKeepers(props: {
         <h2>Keeper별 · 최근 24시간</h2>
         ${silent > 0 && (spendKnown || props.amountAbove) && html`
           <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-            ${spendKnown ? '구독 계정은 비용을 알려 주지 않아 ‘미보고’로 적습니다.' : '최근 24시간에는 비용을 아는 Keeper가 없습니다.'}
+            ${spendKnown ? '구독 계정처럼 비용을 알려 주지 않으면 ‘미보고’로 적습니다.' : '최근 24시간에는 비용을 아는 Keeper가 없습니다.'}
           </span>
         `}
       </div>

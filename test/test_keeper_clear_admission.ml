@@ -780,7 +780,7 @@ let test_owned_superseded_input_checkpoint_clears_canonical () =
       |> Yojson.Safe.to_string
     | _ -> fail "expected checkpoint JSON object"
   in
-  let v13_sha = Agent_core_sha256.hex v13_bytes in
+  let v13_sha = Agent_core_sha256.digest_string v13_bytes in
   let v13_ref =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id:meta.runtime.trace_id
@@ -789,7 +789,7 @@ let test_owned_superseded_input_checkpoint_clears_canonical () =
     |> Result.map_error Keeper_checkpoint_store.checkpoint_ref_create_error_to_string
     |> require_ok
   in
-  Fs_compat.save_file (Filename.concat accepted_dir (v13_sha ^ ".json")) v13_bytes;
+  Fs_compat.save_file (Filename.concat accepted_dir (Agent_core_sha256.to_hex v13_sha ^ ".json")) v13_bytes;
   run_owned ~config ~meta (fun () ->
     let writer =
       Keeper_owner_registry.begin_input_checkpoint

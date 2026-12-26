@@ -1010,6 +1010,23 @@ let test_form_secret_and_validation () =
   Alcotest.(check bool) "diff redacts secret" false
     (contains_sub ~needle:"new-secret-99999" ~haystack:diff_text)
 
+let test_form_edit_shows_both_sides_of_the_cursor () =
+  let before = String.concat "/" (List.init 12 (Printf.sprintf "before-%02d")) in
+  let after = String.concat "/" (List.init 12 (Printf.sprintf "after-%02d")) in
+  let field =
+    Form.make_field ~key:"exec.root" ~label:(Say.literal "Root")
+      (Form.Text_val (before ^ after))
+  in
+  let grid = Cell_grid.create ~cols:120 ~rows:4 in
+  ignore
+    (Form.draw grid ~rect:(Rect.make ~x:0 ~y:0 ~w:120 ~h:4) ~theme:Theme.default
+       ~lang:Say.Lang_en ~edit_cursor:(String.length before)
+       { (Form.create [ field ]) with editing = true }
+      : int);
+  let screen = String.concat "\n" (List.init 4 (fun y -> grid_row_text grid ~y)) in
+  Alcotest.(check bool) "the text on each side of the cursor is on the screen" true
+    (contains_sub ~needle:"before-11▏after-00" ~haystack:screen)
+
 (* --- 10. Composer Auto-Fold, Pending Tx Pills & Voice Recording Cursor --- *)
 
 let test_composer_modes_and_voice () =
@@ -2126,6 +2143,8 @@ let () =
         [
           Alcotest.test_case "Form secret masking, validation & diff preview"
             `Quick test_form_secret_and_validation;
+          Alcotest.test_case "an edit shows both sides of the cursor" `Quick
+            test_form_edit_shows_both_sides_of_the_cursor;
           Alcotest.test_case "Form secret-only diff and scroll to the focused field"
             `Quick test_form_secret_diff_and_scroll;
           Alcotest.test_case "Composer auto-fold, pending tx & voice recording cursor"

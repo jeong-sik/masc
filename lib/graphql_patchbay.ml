@@ -664,6 +664,19 @@ let make_fields (type ctx)
             ~resolve:(fun _ (w : Graphql_cable_passages.cable_waiting_view) -> w.Graphql_cable_passages.waiting_turns)
         ]
   in
+  let cable_delivery_slot_typ =
+    Schema.obj "PatchbayCableDeliverySlot"
+      ~fields:
+        [ Schema.field "startsAt"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : Patchbay_passage.delivery_slot) -> s.slot_starts_at)
+        ; Schema.field "deliveredCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : Patchbay_passage.delivery_slot) -> s.slot_delivered)
+        ]
+  in
   let cable_passage_typ =
     Schema.obj "PatchbayCablePassage"
       ~fields:
@@ -683,6 +696,12 @@ let make_fields (type ctx)
             ~typ:cable_waiting_typ
             ~args:Arg.[]
             ~resolve:(fun _ (p : Graphql_cable_passages.cable_passage_view) -> p.Graphql_cable_passages.cable_waiting)
+        ; Schema.field "recentDeliveries"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null cable_delivery_slot_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : Graphql_cable_passages.cable_passage_view) -> p.Graphql_cable_passages.recent_deliveries)
         ]
   in
   let cable_typ =
@@ -1007,26 +1026,40 @@ let make_fields (type ctx)
                  ~receiver:Patchbay_keeper_delivery.keeper_receiver ~caller
                  ~existing:(Some doc) ~candidate:doc))
   in
+  let deletable_field (doc_of : _ -> Patchbay_toml.patch_doc) =
+    Schema.field "deletable"
+      ~typ:(Schema.non_null Schema.bool)
+      ~args:Arg.[]
+      ~resolve:(fun info source ->
+        match authorize_patch_delete info.ctx with
+        | Error (_ : Gql_field_error.t) -> false
+        | Ok ((_ : Workspace_utils.config), caller) ->
+            Result.is_ok (Patchbay_toml.authorize_delete ~caller ~existing:(doc_of source)))
+  in
   let authority_typ : (ctx, [ `PatchbayPatchAuthority ]) Schema.abstract_typ =
     Schema.interface "PatchbayPatchAuthority" ~fields:(fun _ ->
         [ Schema.abstract_field "editable"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+        ; Schema.abstract_field "deletable"
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
         ])
   in
   let as_operator_patch =
     Schema.add_type authority_typ
-      (Schema.obj "PatchbayOperatorPatch" ~fields:[ editable_field Fun.id ])
+      (Schema.obj "PatchbayOperatorPatch" ~fields:[ editable_field Fun.id; deletable_field Fun.id ])
   in
   let as_shared_patch =
     Schema.add_type authority_typ
-      (Schema.obj "PatchbaySharedPatch" ~fields:[ editable_field Fun.id ])
+      (Schema.obj "PatchbaySharedPatch" ~fields:[ editable_field Fun.id; deletable_field Fun.id ])
   in
   let as_owned_patch =
     Schema.add_type authority_typ
       (Schema.obj "PatchbayOwnedPatch"
          ~fields:
            [ editable_field snd
+           ; deletable_field snd
            ; Schema.field "owner"
                ~doc:"The account id of the person the patch belongs to."
                ~typ:(Schema.non_null Schema.string)

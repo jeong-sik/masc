@@ -42,14 +42,17 @@ let shot kit ~keeper ~frame ~at address =
    to say of that. *)
 type taken = { picture : Protocol.picture; glance : string; about_it : string list }
 
-let asked (kit : Kit.t) question ~until =
-  match Jobs.ask kit.looks (Bytes.name (Protocol.text question)) ~until (fun () -> Engine.ask kit.engine question) with
-  | Some answer -> Result.map_error (fun trouble -> Drawings.Unanswered trouble) answer
+let asked (kit : Kit.t) question =
+  let name = Bytes.name (Protocol.text question) in
+  match Jobs.ask kit.looks name ~until:kit.until (fun () -> Result.map fst (Engine.drawn_by kit.engine question)) with
   | None -> Error Drawings.Goes_on
+  | Some answer ->
+    if not (Engine.is_final answer) then Jobs.forget kit.looks name;
+    Result.map_error (fun trouble -> Drawings.Unanswered trouble) answer
 
-let drawn_anew (kit : Kit.t) { draft; mark; frame; _ } ~scale ~until =
+let drawn_anew (kit : Kit.t) { draft; mark; frame; _ } ~scale =
   let* to_draw = Drawings.to_draw kit.drawings draft in
-  let+ picture = asked kit (Protocol.look to_draw ~frame ~at:mark ~scale) ~until in
+  let+ picture = asked kit (Protocol.look to_draw ~frame ~at:mark ~scale) in
   let says = List.map (fun line -> Kit.address draft ^ ": " ^ line) picture.says in
   { picture = { picture with says }; glance = picture.bytes; about_it = [] }
 
@@ -60,15 +63,16 @@ let of_its_drawing shot (drawn : Protocol.drawn) (shown : Protocol.shown) =
   { picture = { bytes = shown.picture; across = shown.width; down = shown.height; says = size :: lacks };
     glance = shown.glance; about_it = [ Account.columns ] }
 
-let take (kit : Kit.t) shot ~scale ~until =
+let take (kit : Kit.t) shot ~scale =
   let is_here (shown : Protocol.shown) = String.equal shown.frame shot.frame in
   match shot.mark, scale with
   | None, 1 when List.mem shot.frame shot.draft.frames ->
-    let* made = Drawings.make kit.drawings { draft = shot.draft; brief = shot.design.brief } ~fetch:false ~until in
+    let* made = Drawings.make kit.drawings { draft = shot.draft; brief = shot.design.brief } ~fetch:false
+        ~until:kit.until in
     (match List.find_opt is_here made.drawn.shown with
      | Some shown -> Ok (of_its_drawing shot made.drawn shown)
-     | None -> drawn_anew kit shot ~scale ~until)
-  | (None | Some _), _ -> drawn_anew kit shot ~scale ~until
+     | None -> drawn_anew kit shot ~scale)
+  | (None | Some _), _ -> drawn_anew kit shot ~scale
 
 let missed called = function
   | Drawings.Goes_on -> called ^ " is still being drawn. The same call shows it later."
@@ -77,9 +81,8 @@ let missed called = function
 
 let answer (kit : Kit.t) ~keeper { Tools.subjects; frame; at; scale } =
   let* shots = Masc_result_list.map (shot kit ~keeper ~frame ~at) subjects in
-  let until = kit.patience () in
   let taken, lost = List.partition_map (fun shot ->
-      match take kit shot ~scale ~until with
+      match take kit shot ~scale with
       | Ok taken -> Either.Left (called shot, taken)
       | Error trouble -> Right (missed (called shot) trouble)) shots in
   let says = List.concat_map (fun (_, { picture; _ }) -> picture.says) taken @ lost in
@@ -93,6 +96,6 @@ let answer (kit : Kit.t) ~keeper { Tools.subjects; frame; at; scale } =
   | [ _, { glance; about_it; picture = _ } ] -> show glance ~more:about_it
   | _ :: _ :: _ ->
     let cells = List.map (fun (called, { picture; _ }) -> called, picture) taken in
-    (match asked kit (Protocol.beside cells) ~until with
+    (match asked kit (Protocol.beside cells) with
      | Ok picture -> show picture.bytes
      | Error trouble -> Ok (Reply.lines (missed "The picture of all of them" trouble :: lost)))

@@ -555,7 +555,7 @@ let test_a_measurement_or_a_claim_moves_only_the_goal_observations () =
   (match Workspace.claim_task_r config ~agent_name:meta.name ~task_id:held () with
    | Ok _ -> ()
    | Error _ -> fail "the keeper could not claim its task");
-  Workspace_goal_index.write_goal_task_links config [ "goal-executing", [ held ] ];
+  Masc_test_deps.write_goal_links config [ "goal-executing", [ held ] ];
   let goals_claimed, observed_claimed = layers () in
   check string "a claimed linked Task leaves the Active Goals bytes" goals_before goals_claimed;
   check bool "the claim reaches the observations" false

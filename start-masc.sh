@@ -27,9 +27,11 @@ if command -v opam >/dev/null 2>&1; then
     eval "$(opam env 2>/dev/null)" >/dev/null 2>/dev/null || true
 fi
 
-# Build concurrency limit: use half of available cores to prevent system freeze
-# when multiple worktrees trigger simultaneous dune builds.
+# Keep the local job limit for server builds on a shared host, too.
 DUNE_JOBS="${MASC_DUNE_JOBS:-8}"
+if [ -e "${HOME:-}/.local/bin/agent-check" ]; then
+    DUNE_JOBS="${MASC_DUNE_JOBS:-2}"
+fi
 
 # mkdir-based build mutex (atomic on POSIX, works on macOS without flock).
 # Prevents multiple start-masc.sh instances in the same checkout/worktree from
@@ -111,7 +113,9 @@ run_dune_local() {
         echo "Run builds through scripts/dune-local.sh so local agents share the machine-wide Dune lock." >&2
         return 127
     fi
-    env DUNE_JOBS="$DUNE_JOBS" "$wrapper" "$@"
+    local operational=1
+    if [ "$BUILD_ONLY" = true ]; then operational=0; fi
+    env MASC_DUNE_OPERATIONAL_BUILD="$operational" DUNE_JOBS="$DUNE_JOBS" "$wrapper" "$@"
 }
 
 dune_build_with_stale_retry() {
@@ -231,6 +235,10 @@ build_dashboard_spa() {
         return 0
     fi
 
+    if [ -n "$host_check" ]; then
+        "$host_check" -- "$build_script"
+        return 0
+    fi
     if is_truthy "${MASC_DASHBOARD_BUILD_BLOCKING:-0}"; then
         echo "[dashboard] Building SPA before server start..." >&2
         "$build_script"
@@ -507,9 +515,16 @@ if [ "$HTTP_MODE" = "true" ] && [ -n "$PORT" ] && [ "${MASC_ALLOW_PORT_REUSE:-0}
     wait_for_port "$PORT" "${MASC_PORT_PREFLIGHT_WAIT_MAX_SEC:-2}"
 fi
 
-# Dashboard SPA build (Vite) — routed through the shared helper script.
-# HTTP mode starts it in the background by default; stdio skips it entirely.
-build_dashboard_spa
+# A development build must not start Vite in the background before Dune
+# can defer. A server launch retains the existing dashboard startup mode.
+host_check=""
+candidate="${HOME:-}/.local/bin/agent-check"
+if [[ "$BUILD_ONLY" = true && "${RUNNER_ENVIRONMENT:-}" != github-hosted &&
+      "${MASC_DUNE_DRY_RUN:-0}" != 1 && ( -e "$candidate" || -L "$candidate" ) ]]; then
+    host_check="$candidate"
+else
+    build_dashboard_spa
+fi
 
 # Resolve executable path: local build first, then the workspace build.
 WORKSPACE_EIO_EXE="$SCRIPT_DIR/../_build/default/masc/bin/main_eio.exe"
@@ -559,10 +574,11 @@ if [ "$HTTP_MODE" = "false" ] && [ -z "$MASC_STDIO_EIO_EXE" ]; then
         echo "Error: dune not found. Cannot build stdio server." >&2
         exit 1
     fi
-    if ! build_dune_target_with_lock "bin/main_stdio_eio.exe" "main_stdio_eio.exe"; then
+    build_dune_target_with_lock "bin/main_stdio_eio.exe" "main_stdio_eio.exe" || {
+        build_status=$?
         echo "Error: failed to build stdio server." >&2
-        exit 1
-    fi
+        exit "$build_status"
+    }
     if [ -x "$LOCAL_STDIO_EIO_EXE" ]; then
         MASC_STDIO_EIO_EXE="$LOCAL_STDIO_EIO_EXE"
     elif [ -x "$WORKSPACE_STDIO_EIO_EXE" ]; then
@@ -575,6 +591,7 @@ fi
 
 # Everything a start builds is there once the dashboard's background build ends.
 if [ "$BUILD_ONLY" = "true" ]; then
+    if [ -n "$host_check" ]; then build_dashboard_spa; fi
     wait
     exit 0
 fi

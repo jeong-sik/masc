@@ -80,6 +80,8 @@ let load_profile_doc_content ~path content =
                (String.concat ", " unknown))))
 ;;
 
+let keeper_toml_stem path = Filename.remove_extension (Filename.basename path)
+
 let parse_keeper_toml_content ~(path : string) content
     : (string * keeper_profile_defaults, keeper_toml_load_error) result =
   match load_profile_doc_content ~path content with
@@ -88,9 +90,7 @@ let parse_keeper_toml_content ~(path : string) content
     let name =
       match Keeper_toml_loader.toml_string_opt doc "keeper.name" with
       | Some n when n <> "" -> n
-      | _ ->
-        Filename.basename path
-        |> Filename.remove_extension
+      | _ -> keeper_toml_stem path
     in
     if not (validate_name name) then
       Error
@@ -316,7 +316,7 @@ type keeper_toml_source =
   | Not_a_keeper_source of { path : string; reason : string }
 
 let keeper_name_of_toml_path path =
-  Keeper_id.Keeper_name.of_string (Filename.remove_extension (Filename.basename path))
+  Keeper_id.Keeper_name.of_string (keeper_toml_stem path)
 
 (* A file whose stem is not a Keeper name declares no Keeper, so [read] is not
    called. *)
@@ -348,7 +348,10 @@ let discover_keeper_toml_source (source : keeper_toml_source) : keeper_toml_disc
             { keeper_path = path
             ; failing_path = path
             ; kind = Invalid_file_name
-            ; detail = "file name is not a Keeper name: " ^ reason
+            ; detail =
+                "file name is not a Keeper name, so no Keeper runs from it (give the \
+                 Keeper another name, or move the file out of this directory): "
+                ^ reason
             }
       }
   | Named_source { path = _; keeper_name = file_name; contents } ->

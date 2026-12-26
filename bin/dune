@@ -209,7 +209,7 @@
  (modules masc_exec_ssh_bootstrap)
  (public_name masc-exec-ssh-bootstrap)
  (package masc)
- (libraries masc masc.masc_random_id masc.runtime masc.sandbox_tenancy masc_workspace masc.masc_process fs_compat exec_shim cmdliner unix eio eio_main))
+ (libraries masc masc.keeper_registry masc.masc_random_id masc.runtime masc.sandbox_tenancy masc_workspace masc.masc_process fs_compat exec_shim cmdliner unix eio eio_main))
 
 ;; Capability probe runner.  Answers "can runtime R reach tool T"
 ;; without writing to the keeper's chat, checkpoint, or memory, which is what
@@ -415,3 +415,10 @@
  (public_name masc-radio-recording)
  (package masc)
  (libraries masc.radio_recording masc.radio_recording_wire))
+
+(executable
+ (name masc_radio_heard)
+ (modules masc_radio_heard)
+ (public_name masc-radio-heard)
+ (package masc)
+ (libraries masc.http_client masc.radio_heard cmdliner eio eio_main))

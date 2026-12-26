@@ -53,10 +53,8 @@ let make_entry ~tid ~seq : Trajectory.tool_call_entry =
     Trajectory.ts = Unix.gettimeofday ();
     ts_iso = "2026-05-17T00:00:00Z";
     turn = tid;
-    round = seq;
     tool_name = Printf.sprintf "tool_%d" tid;
-    args_json = Printf.sprintf "{\"k\":\"%s\",\"tid\":%d,\"seq\":%d}" kor tid seq;
-    gate_decision = Trajectory.Pass;
+    args = `Assoc [ "k", `String kor; "tid", `Int tid; "seq", `Int seq ];
     result = None;
     duration_ms = 0;
     error = None;
@@ -111,15 +109,15 @@ let test_concurrent_threads () =
       in
       let open Yojson.Safe.Util in
       let turn = json |> member "turn" |> to_int in
-      let round = json |> member "round" |> to_int in
-      let key = (turn, round) in
+      let seq = json |> member "args" |> member "seq" |> to_int in
+      let key = (turn, seq) in
       if Hashtbl.mem seen key
-      then failf "duplicate record: turn=%d round=%d" turn round;
+      then failf "duplicate record: turn=%d seq=%d" turn seq;
       Hashtbl.add seen key ())
     lines;
   check
     int
-    "unique (turn, round) pairs"
+    "unique (turn, seq) pairs"
     (n_threads * n_records_per_thread)
     (Hashtbl.length seen)
 

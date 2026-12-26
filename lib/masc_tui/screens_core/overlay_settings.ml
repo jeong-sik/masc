@@ -330,7 +330,12 @@ let settings_form_of_model (m : Model.t) : Form.state =
     if n <= 0 then 0
     else Int.max 0 (Int.min (n - 1) m.config.selected_field_index)
   in
-  { st0 with focused; editing = Config_store.is_editing_field m.config }
+  let editing =
+    n > 0
+    && Option.equal String.equal m.config.editing_field_key
+         (Some st0.fields.(focused).key)
+  in
+  { st0 with focused; editing }
 
 let numbered_diff_of_patch_response (resp : Wire_config.patch_response) =
   if resp.diff_hunks <> [] then
@@ -429,89 +434,6 @@ let numbered_diff_of_patch_response (resp : Wire_config.patch_response) =
       lines
   else []
 
-let format_inspector_value ~lang = function
-  | Form.Text_val s -> s
-  | Form.Multiline_val s ->
-      let lines = String.split_on_char '\n' s in
-      let first = match lines with h :: _ -> h | [] -> "" in
-      let count = List.length lines in
-      if count <= 1 then first else Printf.sprintf "%s (+%dL)" first (count - 1)
-  | Form.Int_val { raw; _ } | Form.Float_val { raw; _ } -> raw
-  | Form.Bool_val b ->
-      if b then
-        Glyph.to_utf8 Glyph.Check_mark
-        ^ " "
-        ^ Say.resolve lang (Say.make ~ko:"켜짐" ~en:"ON")
-      else
-        Glyph.to_utf8 Glyph.Live_idle
-        ^ " "
-        ^ Say.resolve lang (Say.make ~ko:"꺼짐" ~en:"OFF")
-  | Form.Enum_val { selected; options } ->
-      if selected >= 0 && selected < Array.length options then
-        Printf.sprintf "\xe2\x80\xb9 %s \xe2\x80\xba"
-          (Say.resolve lang (snd options.(selected)))
-      else "\xe2\x80\xb9\xe2\x80\xba"
-  | Form.Secret_val { raw; revealed } ->
-      if revealed then raw else Form.masked_display_localized ~lang raw
-
-let format_footer_diff_val ~after = function
-  | Form.Text_val s -> Printf.sprintf "\"%s\"" s
-  | Form.Multiline_val s -> Printf.sprintf "\"%s\"" (String.escaped s)
-  | Form.Int_val { raw; _ } | Form.Float_val { raw; _ } -> raw
-  | Form.Bool_val b -> if b then "true" else "false"
-  | Form.Enum_val { selected; options } ->
-      if selected >= 0 && selected < Array.length options then
-        Printf.sprintf "\"%s\"" (fst options.(selected))
-      else "\"\""
-  | Form.Secret_val { raw; _ } ->
-      if String.length raw = 0 then "\"(empty)\""
-      else if after then "\"[redacted] (modified)\""
-      else "\"[redacted]\""
-
-let exception_chip ~lang ~(theme : Theme.t) ~bg
-    ~(hdr : Form.section_header) (f : Form.field) =
-  if not (Form.equal_field_value f.value f.initial) then
-    Some
-      ( Glyph.to_utf8 Glyph.Live_healthy
-        ^ " "
-        ^ Say.resolve lang (Say.make ~ko:"수정됨" ~en:"Modified"),
-        Typography.status ~bg ~bold:true theme Theme.Status_attention )
-  else
-    match f.value with
-    | Form.Secret_val { revealed = false; _ } ->
-        Some
-          ( Say.resolve lang (Say.make ~ko:"[비밀·마스킹]" ~en:"[Secret]"),
-            Typography.whisper ~bg theme )
-    | Form.Text_val _
-    | Form.Multiline_val _
-    | Form.Int_val _
-    | Form.Float_val _
-    | Form.Bool_val _
-    | Form.Enum_val _
-    | Form.Secret_val { revealed = true; _ } -> (
-        match f.provenance with
-        | Form.Prov_env _
-          when not (Form.equal_provenance f.provenance hdr.provenance) ->
-            Some
-              ( Say.resolve lang (Say.make ~ko:"[환경변수]" ~en:"[Env]"),
-                Typography.status ~bg theme Theme.Status_active )
-        | Form.Prov_default
-          when not (Form.equal_provenance f.provenance hdr.provenance) ->
-            Some
-              ( Say.resolve lang (Say.make ~ko:"[기본값]" ~en:"[Default]"),
-                Typography.whisper ~bg theme )
-        | Form.Prov_keeper_toml _
-        | Form.Prov_global_toml
-        | Form.Prov_tui_pref
-        | Form.Prov_env _
-        | Form.Prov_default ->
-            if not (Form.equal_reload_scope f.reload_scope hdr.reload_scope) then
-              Some
-                ( Say.resolve lang (Form.reload_scope_label f.reload_scope),
-                  Typography.status ~bg theme
-                    (Form.reload_scope_token f.reload_scope) )
-            else None)
-
 let theme_preview_for_field (field : Form.field) =
   match field.value with
   | Form.Enum_val { options; selected } ->
@@ -566,621 +488,178 @@ let draw_theme_preview grid ~(rect : Rect.t) ~lang ~(theme : Theme.t)
   in
   ignore (List.fold_left draw_sample x samples)
 
-let draw_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
-    ~pad_x ~(hdr : Form.section_header) ~(form_state : Form.state)
-    ~(schema_fields : Wire_config.schema_field list) ~(model : Model.t)
-    ~insp_focused =
-  if Rect.is_empty rect then ()
-  else
-    let bg_card = Color.of_rgb theme.surface_1 in
-    let bg_hdr = Color.of_rgb theme.surface_2 in
-    Cell_grid.fill_rect ~clip:rect grid ~rect
-      ~style:(Typography.primary ~bg:bg_card theme) ();
-    (* 1. Single 2-row surface_2 Section Provenance & Reload-Scope Header Band *)
-    let hdr_h = if rect.h >= 5 then (if rect.h >= 8 then 3 else 2) else 0 in
-    if hdr_h >= 2 then begin
-      let band_r = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:2 in
-      Cell_grid.fill_rect ~clip:rect grid ~rect:band_r
-        ~style:(Typography.primary ~bg:bg_hdr theme) ();
-      let px = Int.max 0 (Int.min pad_x ((rect.w - 1) / 2)) in
-      let ix = rect.x + px in
-      let iw = Int.max 0 (rect.w - (2 * px)) in
-      if iw > 0 then begin
-        let row0 = Rect.make ~x:ix ~y:rect.y ~w:iw ~h:1 in
-        let title = Say.resolve lang hdr.title in
-        let pfx =
-          match hdr.canonical_prefix with Some s -> String.trim s | None -> ""
-        in
-        let pw = Grapheme.display_width pfx in
-        let tmax = if pw > 0 && iw > pw + 4 then iw - pw - 2 else iw in
-        let adv =
-          Cell_grid.put_text ~clip:row0 grid ~x:ix ~y:rect.y
-            ~style:
-              (if insp_focused then Typography.accent ~bg:bg_hdr ~bold:true theme
-               else Typography.structure ~bg:bg_hdr ~bold:true theme)
-            (Grapheme.truncate_to_width ~max_width:tmax title)
-        in
-        if pw > 0 && adv + 2 < iw then begin
-          let fit_p = Grapheme.truncate_to_width ~max_width:(iw - adv - 2) pfx in
-          let fw = Grapheme.display_width fit_p in
-          ignore
-            (Cell_grid.put_text ~clip:row0 grid ~x:(ix + iw - fw) ~y:rect.y
-               ~style:(Typography.whisper ~bg:bg_hdr theme) fit_p)
-        end;
-        let row1 = Rect.make ~x:ix ~y:(rect.y + 1) ~w:iw ~h:1 in
-        let prov_s =
-          Say.resolve lang (Say.make ~ko:"출처: " ~en:"Source: ")
-          ^ Say.resolve lang (Form.provenance_label hdr.provenance)
-        in
-        let apply_lbl =
-          Typography.sep_dot
-          ^ Say.resolve lang (Say.make ~ko:"적용: " ~en:"Apply: ")
-        in
-        let scope_s = Say.resolve lang (Form.reload_scope_label hdr.reload_scope) in
-        let cx = ref ix in
-        let a1 =
-          Cell_grid.put_text ~clip:row1 grid ~x:!cx ~y:(rect.y + 1)
-            ~style:(Typography.structure ~bg:bg_hdr theme) prov_s
-        in
-        cx := !cx + a1;
-        let a2 =
-          Cell_grid.put_text ~clip:row1 grid ~x:!cx ~y:(rect.y + 1)
-            ~style:(Typography.whisper ~bg:bg_hdr ~italic:false theme) apply_lbl
-        in
-        cx := !cx + a2;
-        ignore
-          (Cell_grid.put_text ~clip:row1 grid ~x:!cx ~y:(rect.y + 1)
-             ~style:
-               (Typography.status ~bg:bg_hdr theme
-                  (Form.reload_scope_token hdr.reload_scope))
-             scope_s)
-      end
-    end;
-    let body_top = rect.y + hdr_h in
-    let body_avail = Int.max 0 (rect.h - hdr_h) in
-    let footer_h = if body_avail >= 7 then 4 else 0 in
-    let fields_h = Int.max 0 (body_avail - footer_h) in
-    let fields_r = Rect.make ~x:rect.x ~y:body_top ~w:rect.w ~h:fields_h in
-    let footer_r =
-      Rect.make ~x:rect.x ~y:(Rect.bottom fields_r) ~w:rect.w ~h:footer_h
-    in
-    let rows = form_state.fields in
-    let total_rows = Array.length rows in
-    let row_heights =
-      Array.map
-        (fun (f : Form.field) ->
-          match f.error with Some _ -> 2 | None -> 1)
-        rows
-    in
-    let first_row =
-      if total_rows = 0 || fields_r.h <= 0 then 0
-      else
-        let pos = Int.max 0 (Int.min (total_rows - 1) form_state.focused) in
-        let sum_to_pos = ref 0 in
-        for i = 0 to pos do
-          sum_to_pos := !sum_to_pos + row_heights.(i)
-        done;
-        if !sum_to_pos <= fields_r.h then 0
-        else
-          let used = ref row_heights.(pos) in
-          let start = ref pos in
-          while !start > 0 && !used + row_heights.(!start - 1) <= fields_r.h do
-            decr start;
-            used := !used + row_heights.(!start)
-          done;
-          !start
-    in
-    let rpad = Int.max 0 (Int.min pad_x ((fields_r.w - 1) / 4)) in
-    let rail_x = fields_r.x + rpad in
-    let label_x = rail_x + 2 in
-    let usable_w = Int.max 0 (fields_r.w - (2 * rpad)) in
-    let label_w = Int.max 12 (Int.min 22 (usable_w / 3)) in
-    let right_edge = Rect.right fields_r - rpad in
-    let y = ref fields_r.y in
-    let bottom = Rect.bottom fields_r in
-    for idx = first_row to total_rows - 1 do
-      if !y < bottom then begin
-        let f = rows.(idx) in
-        let is_selected = Int.equal idx form_state.focused in
-        let is_focused = is_selected && insp_focused in
-        let row_bg_rgb =
-          if is_focused then theme.selection_bg
-          else if is_selected then theme.surface_2
-          else theme.surface_1
-        in
-        let rbg = Color.of_rgb row_bg_rgb in
-        let row_r = Rect.make ~x:fields_r.x ~y:!y ~w:fields_r.w ~h:1 in
-        Cell_grid.fill_rect ~clip:fields_r grid ~rect:row_r
-          ~style:(Typography.primary ~bg:rbg theme) ();
-        if is_focused then
-          Cell_grid.put_glyph ~clip:row_r grid ~x:rail_x ~y:!y
-            ~style:(Typography.accent ~bg:rbg ~bold:true theme)
-            Glyph.Left_rail;
-        let lbl_st =
-          if is_focused then Typography.anchor ~bg:rbg theme
-          else if is_selected then Typography.primary ~bg:rbg theme
-          else Typography.structure ~bg:rbg theme
-        in
-        ignore
-          (Cell_grid.put_text ~clip:row_r grid ~x:label_x ~y:!y
-             ~style:lbl_st
-             (Grapheme.truncate_to_width ~max_width:label_w
-                (Say.resolve lang f.label)));
-        let val_x = label_x + label_w + 2 in
-        let avail_right = Int.max 0 (right_edge - val_x) in
-        let chip = exception_chip ~lang ~theme ~bg:rbg ~hdr f in
-        let chip_w =
-          match chip with
-          | Some (s, _) -> Grapheme.display_width s
-          | None -> 0
-        in
-        let show_chip = chip_w > 0 && avail_right > chip_w + 8 in
-        let val_w =
-          if show_chip then avail_right - chip_w - 2 else avail_right
-        in
-        let val_str = format_inspector_value ~lang f.value in
-        let val_fg =
-          match f.value with
-          | Form.Bool_val true -> theme.status_ok
-          | Form.Bool_val false -> theme.text_muted
-          | Form.Secret_val { revealed = false; _ } -> theme.status_attention
-          | Form.Text_val _
-          | Form.Multiline_val _
-          | Form.Int_val _
-          | Form.Float_val _
-          | Form.Enum_val _
-          | Form.Secret_val { revealed = true; _ } ->
-              if f.read_only then theme.text_muted
-              else if is_focused then theme.text_bright
-              else theme.text_primary
-        in
-        let val_attrs =
-          if is_focused && form_state.editing then Attr.underline
-          else
-            match f.value with
-            | Form.Bool_val true -> Attr.bold
-            | Form.Bool_val false
-            | Form.Text_val _
-            | Form.Multiline_val _
-            | Form.Int_val _
-            | Form.Float_val _
-            | Form.Enum_val _
-            | Form.Secret_val _ ->
-                Attr.none
-        in
-        let val_st =
-          Style.make ~fg:(Color.of_rgb val_fg) ~bg:rbg ~attrs:val_attrs ()
-        in
-        if val_w > 0 then begin
-          let is_editing_this =
-            is_focused && form_state.editing
-            && Option.equal String.equal model.config.editing_field_key
-                 (Some f.key)
-          in
-          if is_editing_this then begin
-            let raw, cur =
-              match f.value with
-              | Form.Secret_val { revealed = false; _ } ->
-                  (val_str, String.length val_str)
-              | Form.Text_val _
-              | Form.Multiline_val _
-              | Form.Int_val _
-              | Form.Float_val _
-              | Form.Bool_val _
-              | Form.Enum_val _
-              | Form.Secret_val { revealed = true; _ } ->
-                  let buf = model.config.editing_buffer in
-                  (buf, Text_util.clamp_utf8_cursor buf model.config.editing_cursor)
-            in
-            let raw_len = String.length raw in
-            let before = String.sub raw 0 cur in
-            let after = String.sub raw cur (raw_len - cur) in
-            let marked = before ^ "▏" ^ after in
-            let rendered =
-              if Grapheme.display_width marked <= val_w then marked
-              else
-                let budget = Int.max 1 (val_w - 1) in
-                let keep_before = Int.max 1 ((budget * 2) / 3) in
-                let head_s =
-                  if Grapheme.display_width before > keep_before then
-                    "…" ^ Grapheme.suffix_within_width ~limit:keep_before before
-                  else before
-                in
-                Grapheme.truncate_to_width ~max_width:val_w
-                  (head_s ^ "▏" ^ after)
-            in
-            ignore
-              (Cell_grid.put_text ~clip:row_r grid ~x:val_x ~y:!y
-                 ~style:val_st rendered)
-          end
-          else
-            ignore
-              (Cell_grid.put_text ~clip:row_r grid ~x:val_x ~y:!y
-                 ~style:val_st
-                 (Grapheme.truncate_to_width ~max_width:val_w val_str))
-        end;
-        (match chip with
-         | Some (cs, cst) when show_chip ->
-             ignore
-               (Cell_grid.put_text ~clip:row_r grid
-                  ~x:(right_edge - chip_w) ~y:!y ~style:cst cs)
-         | Some _ | None -> ());
-        incr y;
-        (match f.error with
-         | Some err when !y < bottom ->
-             let err_r = Rect.make ~x:fields_r.x ~y:!y ~w:fields_r.w ~h:1 in
-             let err_st =
-               Typography.status ~bg:bg_card ~bold:true theme
-                 Theme.Status_critical
-             in
-             Cell_grid.put_glyph ~clip:err_r grid ~x:rail_x ~y:!y
-               ~style:err_st Glyph.Left_rail;
-             ignore
-               (Cell_grid.put_text ~clip:err_r grid ~x:label_x ~y:!y
-                  ~style:err_st
-                  (Grapheme.truncate_to_width
-                     ~max_width:(Int.max 0 (right_edge - label_x))
-                     (Glyph.to_utf8 Glyph.Live_failing
-                      ^ " "
-                      ^ Say.resolve lang err)));
-             incr y
-         | Some _ | None -> ())
-      end
-    done;
-    (* 3. Dedicated 4-row Tier-4 italic focused field key/help/diff footer *)
-    if footer_h >= 3 then begin
-      Card.draw_hairline ~pad_x:rpad ~bg:bg_card grid ~rect:footer_r
-        ~y:footer_r.y ~theme;
-      let focused_f =
-        if
-          form_state.focused >= 0
-          && form_state.focused < Array.length form_state.fields
-        then Some form_state.fields.(form_state.focused)
-        else None
-      in
-      let fx = footer_r.x + rpad in
-      let fw = Int.max 0 (footer_r.w - (2 * rpad)) in
-      let focused_sf = List.nth_opt schema_fields form_state.focused in
-      let format_wire_value_short = function
-        | Wire_config.Val_bool b -> if b then "true" else "false"
-        | Wire_config.Val_int n -> Int.to_string n
-        | Wire_config.Val_float x -> Printf.sprintf "%g" x
-        | Wire_config.Val_string s -> Printf.sprintf "\"%s\"" s
-        | Wire_config.Val_string_list xs ->
-            Printf.sprintf "[%s]" (String.concat ", " xs)
-        | Wire_config.Val_structured j -> summarize_structured_json ~lang j
-        | Wire_config.Val_secret _ -> "\"[redacted]\""
-        | Wire_config.Val_null -> "(none)"
-      in
-      match focused_f with
-      | None -> ()
-      | Some f ->
-          let theme_preview = theme_preview_for_field f in
-          let y1 = footer_r.y + 1 in
-          if y1 < Rect.bottom footer_r then begin
-            let r1 = Rect.make ~x:fx ~y:y1 ~w:fw ~h:1 in
-            let kp = Say.resolve lang (Say.make ~ko:"키: " ~en:"Key: ") in
-            let adv =
-              Cell_grid.put_text ~clip:r1 grid ~x:fx ~y:y1
-                ~style:(Typography.whisper ~bg:bg_card ~italic:false theme) kp
-            in
-            ignore
-              (Cell_grid.put_text ~clip:r1 grid ~x:(fx + adv) ~y:y1
-                 ~style:(Typography.structure ~bg:bg_card theme)
-                 (Grapheme.truncate_to_width ~max_width:(Int.max 0 (fw - adv))
-                    f.key))
-          end;
-          let y2 = footer_r.y + 2 in
-          let showed_shortcut_hint_on_y2 =
-            Option.is_none f.error && Option.is_none f.help
-            && Option.is_none theme_preview
-          in
-          if y2 < Rect.bottom footer_r then begin
-            let r2 = Rect.make ~x:fx ~y:y2 ~w:fw ~h:1 in
-            match (f.error, theme_preview, f.help) with
-            | Some err, _, _ ->
-                ignore
-                  (Cell_grid.put_text ~clip:r2 grid ~x:fx ~y:y2
-                     ~style:
-                       (Typography.status ~bg:bg_card ~bold:true theme
-                          Theme.Status_critical)
-                     (Grapheme.truncate_to_width ~max_width:fw
-                        (Glyph.to_utf8 Glyph.Live_failing
-                         ^ " "
-                         ^ Say.resolve lang err)))
-            | None, Some preview, _ ->
-                draw_theme_preview grid ~rect:r2 ~lang ~theme ~preview
-            | None, None, Some h ->
-                ignore
-                  (Cell_grid.put_text ~clip:r2 grid ~x:fx ~y:y2
-                     ~style:(Typography.whisper ~bg:bg_card theme)
-                     (Grapheme.truncate_to_width ~max_width:fw
-                        (Say.resolve lang h)))
-            | None, None, None ->
-                ignore
-                  (Cell_grid.put_text ~clip:r2 grid ~x:fx ~y:y2
-                     ~style:(Typography.whisper ~bg:bg_card theme)
-                     (Grapheme.truncate_to_width ~max_width:fw
-                        (Say.resolve lang
-                           (Say.make
-                              ~ko:"[←→] 값 변경 · [Enter] 편집 · [d] Dry-run · [Ctrl+S] 저장 · [Tab] 트리"
-                              ~en:"[←→] Cycle · [Enter] Edit · [d] Dry-run · [Ctrl+S] Save · [Tab] Tree"))))
-          end;
-          let y3 = footer_r.y + 3 in
-          if y3 < Rect.bottom footer_r then begin
-            let r3 = Rect.make ~x:fx ~y:y3 ~w:fw ~h:1 in
-            if not (Form.equal_field_value f.value f.initial) then begin
-              let before_s = format_footer_diff_val ~after:false f.initial in
-              let after_s = format_footer_diff_val ~after:true f.value in
-              let lbl =
-                Say.resolve lang (Say.make ~ko:"변경: " ~en:"Changed: ")
-              in
-              let cx = ref fx in
-              let a0 =
-                Cell_grid.put_text ~clip:r3 grid ~x:!cx ~y:y3
-                  ~style:(Typography.whisper ~bg:bg_card ~italic:false theme) lbl
-              in
-              cx := !cx + a0;
-              let a1 =
-                Cell_grid.put_text ~clip:r3 grid ~x:!cx ~y:y3
-                  ~style:
-                    (Typography.status ~bg:bg_card theme Theme.Status_critical)
-                  before_s
-              in
-              cx := !cx + a1;
-              let a2 =
-                Cell_grid.put_text ~clip:r3 grid ~x:!cx ~y:y3
-                  ~style:(Typography.whisper ~bg:bg_card ~italic:false theme)
-                  " -> "
-              in
-              cx := !cx + a2;
-              ignore
-                (Cell_grid.put_text ~clip:r3 grid ~x:!cx ~y:y3
-                   ~style:
-                     (Typography.status ~bg:bg_card ~bold:true theme
-                        Theme.Status_ok)
-                   (Grapheme.truncate_to_width
-                      ~max_width:(Int.max 0 (fx + fw - !cx))
-                      after_s))
-            end
-            else if not showed_shortcut_hint_on_y2 then
-              let shipped_hint =
-                match focused_sf with
-                | Some sf
-                  when Wire_config.equal_value_state sf.value_state
-                         Wire_config.Written_unlike_shipped -> (
-                    match sf.shipped_value with
-                    | Some sv ->
-                        let sv_s = format_wire_value_short sv in
-                        Some
-                          (Say.make
-                             ~ko:(Printf.sprintf "기본값(shipped): %s · [Alt+M] 보기 전환" sv_s)
-                             ~en:(Printf.sprintf "Shipped: %s · [Alt+M] Toggle view" sv_s))
-                    | None -> None)
-                | Some _ | None -> None
-              in
-              let hint =
-                match (shipped_hint, theme_preview) with
-                | Some h, _ -> h
-                | None, Some _ ->
-                    Say.make ~ko:"[←→/Enter] 테마 즉시 적용"
-                      ~en:"[←→/Enter] Apply theme immediately"
-                | None, None ->
-                    Say.make
-                      ~ko:"[←→] 값 변경 · [Enter] 편집 · [d] Dry-run · [Alt+M] 보기 · [Tab] 트리"
-                      ~en:"[←→] Cycle · [Enter] Edit · [d] Dry-run · [Alt+M] View · [Tab] Tree"
-              in
-              ignore
-                (Cell_grid.put_text ~clip:r3 grid ~x:fx ~y:y3
-                   ~style:(Typography.whisper ~bg:bg_card theme)
-                   (Grapheme.truncate_to_width ~max_width:fw
-                      (Say.resolve lang hint)))
-          end
-    end
+let short_value ~lang = function
+  | Wire_config.Val_bool b -> Bool.to_string b
+  | Wire_config.Val_int n -> Int.to_string n
+  | Wire_config.Val_float x -> Printf.sprintf "%g" x
+  | Wire_config.Val_string s -> Printf.sprintf "\"%s\"" s
+  | Wire_config.Val_string_list xs -> Printf.sprintf "[%s]" (String.concat ", " xs)
+  | Wire_config.Val_structured json -> summarize_structured_json ~lang json
+  | Wire_config.Val_secret _ -> "\"[redacted]\""
+  | Wire_config.Val_null -> "(none)"
 
-let render_settings_tree_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) =
-  if Rect.is_empty rect then ()
-  else
-    let lang = model.lang in
-    let bg = Color.of_rgb theme.surface_1 in
-    Cell_grid.fill_rect ~clip:rect grid ~rect
-      ~style:(Typography.primary ~bg theme) ();
-    let rows = Config_store.visible_tree_rows model.config in
-    let arr = Array.of_list rows in
-    let total = Array.length arr in
-    let tree_focused =
-      Config_store.equal_settings_pane model.config.settings_pane
-        Config_store.Pane_tree
-    in
-    let body_r =
-      if rect.h >= 4 then begin
-        let hdr_r = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:1 in
-        let hdr_bg =
-          Color.of_rgb (if tree_focused then theme.surface_2 else theme.surface_1)
-        in
-        Cell_grid.fill_rect ~clip:rect grid ~rect:hdr_r
-          ~style:(Typography.primary ~bg:hdr_bg theme) ();
-        if tree_focused then
-          Cell_grid.put_glyph ~clip:hdr_r grid ~x:rect.x ~y:rect.y
-            ~style:(Typography.accent ~bg:hdr_bg ~bold:true theme)
-            Glyph.Left_rail;
-        let hdr_lbl =
-          if tree_focused then
-            Say.resolve lang
-              (Say.make ~ko:"▸ 탐색 트리 · 활성" ~en:"▸ TREE · FOCUS")
-          else
-            Say.resolve lang
-              (Say.make ~ko:"탐색 트리 [Tab]" ~en:"Tree [Tab]")
-        in
-        let hdr_st =
-          if tree_focused then Typography.accent ~bg:hdr_bg ~bold:true theme
-          else Typography.whisper ~bg:hdr_bg theme
-        in
+(* What the shipped file says, where this one says something else. *)
+let shipped_note ~lang (field : Wire_config.schema_field) =
+  match field.value_state with
+  | Wire_config.Written_unlike_shipped ->
+      Option.map
+        (fun shipped ->
+          let shipped = short_value ~lang shipped in
+          Say.make
+            ~ko:(Printf.sprintf "기본값(shipped): %s · [Alt+M] 보기 전환" shipped)
+            ~en:(Printf.sprintf "Shipped: %s · [Alt+M] Toggle view" shipped))
+        field.shipped_value
+  | Wire_config.Optional_unset
+  | Wire_config.Inherited
+  | Wire_config.Written_as_shipped
+  | Wire_config.Written_unshipped ->
+      None
+
+let footer_of_field grid ~lang ~theme (field : Form.field) schema_field : Form.footer =
+  let preview = theme_preview_for_field field in
+  let note =
+    match Option.bind schema_field (shipped_note ~lang), preview with
+    | Some shipped, _ -> shipped
+    | None, Some _ ->
+        Say.make ~ko:"[←→/Enter] 테마 즉시 적용" ~en:"[←→/Enter] Apply theme immediately"
+    | None, None ->
+        Say.make
+          ~ko:"[←→] 값 변경 · [Enter] 편집 · [Tab] 트리 · [d] Dry-run · [Alt+M] 보기"
+          ~en:"[←→] Cycle · [Enter] Edit · [Tab] Tree · [d] Dry-run · [Alt+M] View"
+  in
+  {
+    note;
+    sample =
+      Option.map
+        (fun preview rect -> draw_theme_preview grid ~rect ~lang ~theme ~preview)
+        preview;
+  }
+
+(* The row over a pane says whether the keys go to it. *)
+let draw_pane_heading grid ~(row : Rect.t) ~(theme : Theme.t) ~focused ~pad_x ?note
+    label =
+  let bg = Color.of_rgb (if focused then theme.surface_2 else theme.surface_1) in
+  Cell_grid.fill_rect ~clip:row grid ~rect:row ~style:(Typography.primary ~bg theme) ();
+  if focused then
+    Cell_grid.put_glyph ~clip:row grid ~x:row.x ~y:row.y
+      ~style:(Typography.accent ~bg ~bold:true theme)
+      Glyph.Left_rail;
+  let inside = Card.pad_inner ~pad_x row in
+  let label_end =
+    inside.x
+    + Cell_grid.put_text ~clip:inside grid ~x:inside.x ~y:inside.y
+        ~style:
+          (if focused then Typography.accent ~bg ~bold:true theme
+           else Typography.whisper ~bg theme)
+        (Grapheme.truncate_to_width ~max_width:inside.w label)
+  in
+  Option.iter
+    (fun note ->
+      let x = Rect.right inside - Grapheme.display_width note in
+      if x >= label_end + 2 then
         ignore
-          (Cell_grid.put_text ~clip:hdr_r grid ~x:(rect.x + 2) ~y:rect.y
-             ~style:hdr_st
-             (Grapheme.truncate_to_width ~max_width:(Int.max 0 (rect.w - 3))
-                hdr_lbl));
-        Rect.make ~x:rect.x ~y:(rect.y + 1) ~w:rect.w ~h:(rect.h - 1)
-      end
-      else rect
-    in
-    let sel_idx =
-      if total <= 0 then 0
-      else Int.max 0 (Int.min (total - 1) model.config.selected_section_idx)
-    in
-    let active_sec_id =
-      match Config_store.selected_section model.config with
-      | Some s -> Some s.section_id
-      | None -> None
-    in
-    let active_sec_row_idx =
-      match active_sec_id with
-      | None -> None
-      | Some sid ->
-          let rec find i =
-            if i >= total then None
-            else
-              match arr.(i) with
-              | Config_store.Tree_section s
-                when String.equal s.section_id sid ->
-                  Some i
-              | Config_store.Tree_section _ | Config_store.Tree_category _ ->
-                  find (i + 1)
-          in
-          find 0
-    in
-    let effective_sel_idx =
-      if tree_focused then sel_idx
-      else match active_sec_row_idx with Some i -> i | None -> sel_idx
-    in
-    let start, _ =
-      Table.compute_viewport ~total_rows:total ~viewport_rows:body_r.h
-        ~scroll:model.config.tree_scroll_offset
-        ~selected:(Some effective_sel_idx)
-    in
-    let compact_tree = body_r.w <= 25 in
-    for i = 0 to body_r.h - 1 do
-      let idx = start + i in
-      if idx < total then begin
-        let py = body_r.y + i in
-        let row_r = Rect.make ~x:body_r.x ~y:py ~w:body_r.w ~h:1 in
-        match arr.(idx) with
-        | Config_store.Tree_category
-            { category = _; tab; collapsed; section_count = _; field_count = _; changed_count; dirty_count } ->
-            let is_sel = Int.equal idx effective_sel_idx in
-            let rbg =
-              Color.of_rgb
-                (if is_sel && tree_focused then theme.selection_bg
-                 else if is_sel then theme.surface_2
-                 else theme.surface_1)
-            in
-            Cell_grid.fill_rect ~clip:body_r grid ~rect:row_r
-              ~style:(Typography.primary ~bg:rbg theme) ();
-            if is_sel && tree_focused then
-              Cell_grid.put_glyph ~clip:row_r grid ~x:body_r.x ~y:py
-                ~style:
-                  (Style.make ~fg:(Color.of_rgb theme.accent) ~bg:rbg
-                     ~attrs:Attr.bold ())
-                Glyph.Left_rail;
-            let chev =
-              if collapsed then Glyph.to_utf8 Glyph.Expand_closed
-              else Glyph.to_utf8 Glyph.Expand_open
-            in
-            let num = settings_tab_number tab in
-            let lbl =
-              compact_settings_tab_label ~lang ~compact:compact_tree tab
-            in
-            let count_s =
-              if changed_count > 0 then Printf.sprintf "(%d)" changed_count
-              else ""
-            in
-            let dirty_s =
-              if dirty_count > 0 then Glyph.to_utf8 Glyph.Live_healthy ^ " "
-              else ""
-            in
-            let right_w =
-              Grapheme.display_width dirty_s + Grapheme.display_width count_s
-            in
-            let left_x = body_r.x + 2 in
-            let right_edge = Rect.right body_r - 1 in
-            let left_max =
-              Int.max 0 (right_edge - left_x - right_w - (if right_w > 0 then 1 else 0))
-            in
-            let txt = Printf.sprintf "%s %d %s" chev num lbl in
-            let txt_st =
-              if is_sel && tree_focused then Typography.anchor ~bg:rbg theme
-              else if is_sel then Typography.structure ~bg:rbg ~bold:true theme
-              else Typography.structure ~bg:rbg ~bold:true theme
-            in
-            if left_max > 0 then
-              ignore
-                (Cell_grid.put_text ~clip:row_r grid ~x:left_x ~y:py
-                   ~style:txt_st
-                   (Grapheme.truncate_to_width ~max_width:left_max txt));
-            let rx = ref (right_edge - right_w) in
-            if dirty_count > 0 && !rx > left_x then begin
-              let d_adv =
-                Cell_grid.put_text ~clip:row_r grid ~x:!rx ~y:py
-                  ~style:
-                    (Typography.status ~bg:rbg ~bold:true theme
-                       Theme.Status_attention)
-                  dirty_s
-              in
-              rx := !rx + d_adv
-            end;
-            if String.length count_s > 0 && !rx > left_x then
-              ignore
-                (Cell_grid.put_text ~clip:row_r grid ~x:!rx ~y:py
-                   ~style:(Typography.whisper ~bg:rbg theme) count_s)
-        | Config_store.Tree_section sec ->
-            let is_sel = Int.equal idx effective_sel_idx in
-            let rbg =
-              Color.of_rgb
-                (if is_sel && tree_focused then theme.selection_bg
-                 else if is_sel then theme.surface_2
-                 else theme.surface_1)
-            in
-            Cell_grid.fill_rect ~clip:body_r grid ~rect:row_r
-              ~style:(Typography.primary ~bg:rbg theme) ();
-            if is_sel && tree_focused then
-              Cell_grid.put_glyph ~clip:row_r grid ~x:body_r.x ~y:py
-                ~style:
-                  (Style.make ~fg:(Color.of_rgb theme.accent) ~bg:rbg
-                     ~attrs:Attr.bold ())
-                Glyph.Left_rail;
-            let left_x = body_r.x + 3 in
-            let right_edge = Rect.right body_r - 1 in
-            let right_str, right_st =
-              if sec.dirty_count > 0 then
-                ( Glyph.to_utf8 Glyph.Live_healthy,
-                  Typography.status ~bg:rbg ~bold:true theme
-                    Theme.Status_attention )
-              else if sec.changed_count > 0 then
-                ( Printf.sprintf "%d" sec.changed_count,
-                  Typography.status ~bg:rbg theme Theme.Status_attention )
-              else ("", Typography.whisper ~bg:rbg theme)
-            in
-            let rw = Grapheme.display_width right_str in
-            let max_w = Int.max 0 (right_edge - left_x - rw - 1) in
-            let title_st =
-              if is_sel && tree_focused then Typography.anchor ~bg:rbg theme
-              else if is_sel then Typography.structure ~bg:rbg ~bold:true theme
-              else Typography.primary ~bg:rbg theme
-            in
-            if max_w > 0 then
-              ignore
-                (Cell_grid.put_text ~clip:row_r grid ~x:left_x ~y:py
-                   ~style:title_st
-                   (Grapheme.truncate_to_width ~max_width:max_w
-                      (Say.resolve lang (Config_store.section_title_say sec))));
-            if rw > 0 && right_edge - rw > left_x then
-              ignore
-                (Cell_grid.put_text ~clip:row_r grid ~x:(right_edge - rw) ~y:py
-                   ~style:right_st right_str)
-      end
-    done
+          (Cell_grid.put_text ~clip:inside grid ~x ~y:inside.y
+             ~style:(Typography.whisper ~bg theme) note
+            : int))
+    note
+
+let draw_tree_row grid ~(row : Rect.t) ~(theme : Theme.t) ~lang ~selected ~focused entry =
+  let bg =
+    Color.of_rgb
+      (if not selected then theme.surface_1
+       else if focused then theme.selection_bg
+       else theme.surface_2)
+  in
+  let changed = Typography.status ~bg theme Theme.Status_attention in
+  let unsaved = Typography.status ~bg ~bold:true theme Theme.Status_attention in
+  let dot = Glyph.to_utf8 Glyph.Live_healthy in
+  let indent, name, resting, marks =
+    match entry with
+    | Config_store.Tree_category { tab; collapsed; changed_count; dirty_count; _ } ->
+        let chevron = if collapsed then Glyph.Expand_closed else Glyph.Expand_open in
+        ( 2,
+          Printf.sprintf "%s %d %s" (Glyph.to_utf8 chevron) (settings_tab_number tab)
+            (compact_settings_tab_label ~lang ~compact:(row.w <= 25) tab),
+          Typography.structure ~bg ~bold:true theme,
+          (if dirty_count > 0 then [ dot ^ " ", unsaved ] else [])
+          @
+          if changed_count > 0 then
+            [ Printf.sprintf "(%d)" changed_count, Typography.whisper ~bg theme ]
+          else [] )
+    | Config_store.Tree_section section ->
+        ( 3,
+          Say.resolve lang (Config_store.section_title_say section),
+          Typography.primary ~bg theme,
+          if section.dirty_count > 0 then [ dot, unsaved ]
+          else if section.changed_count > 0 then
+            [ Int.to_string section.changed_count, changed ]
+          else [] )
+  in
+  let name_style =
+    if not selected then resting
+    else if focused then Typography.anchor ~bg theme
+    else Typography.structure ~bg ~bold:true theme
+  in
+  Cell_grid.fill_rect ~clip:row grid ~rect:row ~style:(Typography.primary ~bg theme) ();
+  if selected && focused then
+    Cell_grid.put_glyph ~clip:row grid ~x:row.x ~y:row.y
+      ~style:(Typography.accent ~bg ~bold:true theme)
+      Glyph.Left_rail;
+  let put x (text, style) =
+    x + Cell_grid.put_text ~clip:row grid ~x ~y:row.y ~style text
+  in
+  let marks_w =
+    List.fold_left (fun w (text, _) -> w + Grapheme.display_width text) 0 marks
+  in
+  let marks_x = Rect.right row - 1 - marks_w in
+  let name_x = row.x + indent in
+  let gap = if marks_w > 0 then 1 else 0 in
+  let max_width = Int.max 0 (marks_x - gap - name_x) in
+  ignore (put name_x (Grapheme.truncate_to_width ~max_width name, name_style) : int);
+  ignore (List.fold_left put marks_x marks : int)
+
+let render_settings_tree_pane grid ~(heading : Rect.t) ~(tree : Rect.t)
+    ~(theme : Theme.t) ~(model : Model.t) =
+  let lang = model.lang in
+  let config = model.config in
+  let focused =
+    Config_store.equal_settings_pane config.settings_pane Config_store.Pane_tree
+  in
+  if not (Rect.is_empty heading) then
+    draw_pane_heading grid ~row:heading ~theme ~focused ~pad_x:2
+      (Say.resolve lang
+         (if focused then Say.make ~ko:"▸ 탐색 트리 · 활성" ~en:"▸ TREE · FOCUS"
+          else Say.make ~ko:"탐색 트리 [Tab]" ~en:"Tree [Tab]"));
+  Cell_grid.fill_rect ~clip:tree grid ~rect:tree
+    ~style:(Typography.primary ~bg:(Color.of_rgb theme.surface_1) theme)
+    ();
+  let rows = Array.of_list (Config_store.visible_tree_rows config) in
+  let shown_section = Config_store.selected_section config in
+  let holds_shown_section = function
+    | Config_store.Tree_category _ -> false
+    | Config_store.Tree_section { section_id; _ } ->
+        Option.exists
+          (fun (shown : Config_store.settings_tree_section) ->
+            String.equal shown.section_id section_id)
+          shown_section
+  in
+  let selected =
+    match if focused then None else Array.find_index holds_shown_section rows with
+    | Some row -> row
+    | None -> Text_util.clamp_index (Array.length rows) config.selected_section_idx
+  in
+  let start, _ =
+    Table.compute_viewport ~total_rows:(Array.length rows) ~viewport_rows:tree.h
+      ~scroll:config.tree_scroll_offset ~selected:(Some selected)
+  in
+  for line = 0 to Int.min tree.h (Array.length rows - start) - 1 do
+    let index = start + line in
+    draw_tree_row grid
+      ~row:{ tree with y = tree.y + line; h = 1 }
+      ~theme ~lang ~focused
+      ~selected:(Int.equal index selected)
+      rows.(index)
+  done
 
 let render_dry_run_pane ?(scroll = 0) grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~lang ~pad_x ~(dry_run_preview : Config_store.dry_run_state) =
@@ -1278,60 +757,24 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
     in
     Cell_grid.fill_rect ~clip:rect grid ~rect
       ~style:(Typography.primary ~bg theme) ();
-    (* Pane Focus Header Bar so Tab switch between Tree and Inspector is unmistakable *)
-    let rect =
-      if rect.h >= 4 then begin
-        let hdr_r = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:1 in
-        let hdr_bg =
-          Color.of_rgb (if insp_focused then theme.surface_2 else theme.surface_1)
-        in
-        Cell_grid.fill_rect ~clip:rect grid ~rect:hdr_r
-          ~style:(Typography.primary ~bg:hdr_bg theme) ();
-        if insp_focused then
-          Cell_grid.put_glyph ~clip:hdr_r grid ~x:rect.x ~y:rect.y
-            ~style:(Typography.accent ~bg:hdr_bg ~bold:true theme)
-            Glyph.Left_rail;
-        let hdr_lbl =
-          if insp_focused then
-            Say.resolve lang
-              (Say.make ~ko:"▸ 속성 검사기 · 활성" ~en:"▸ INSPECTOR · FOCUS")
-          else
-            Say.resolve lang
-              (Say.make ~ko:"  속성 검사기" ~en:"  Inspector")
-        in
-        let hdr_st =
-          if insp_focused then Typography.accent ~bg:hdr_bg ~bold:true theme
-          else Typography.whisper ~bg:hdr_bg theme
-        in
-        ignore
-          (Cell_grid.put_text ~clip:hdr_r grid ~x:(rect.x + pad_x) ~y:rect.y
-             ~style:hdr_st
-             (Grapheme.truncate_to_width
-                ~max_width:(Int.max 0 (rect.w - (2 * pad_x)))
-                hdr_lbl));
-        let counts = Config_store.focus_counts model.config in
+    let heading, rect = Rect.split_v rect ~top_h:(if rect.h >= 4 then 1 else 0) in
+    if not (Rect.is_empty heading) then begin
+      let hidden = (Config_store.focus_counts model.config).hidden_count in
+      let note =
         if
-          Config_store.equal_focus_mode model.config.focus_mode
-            Config_store.Changed_and_active
-          && counts.hidden_count > 0
-        then begin
-          let hidden_s =
-            Say.resolve lang (Say.Settings.defaults_hidden counts.hidden_count)
-            ^ " · [Alt+M]"
-          in
-          let hw = Grapheme.display_width hidden_s in
-          let min_x = rect.x + pad_x + Grapheme.display_width hdr_lbl + 2 in
-          let hx = Rect.right rect - pad_x - hw in
-          if hx >= min_x then
-            ignore
-              (Cell_grid.put_text ~clip:hdr_r grid ~x:hx ~y:rect.y
-                 ~style:(Typography.whisper ~bg:hdr_bg theme)
-                 hidden_s)
-        end;
-        Rect.make ~x:rect.x ~y:(rect.y + 1) ~w:rect.w ~h:(rect.h - 1)
-      end
-      else rect
-    in
+          hidden > 0
+          && Config_store.equal_focus_mode model.config.focus_mode
+               Config_store.Changed_and_active
+        then
+          Some (Say.resolve lang (Say.Settings.defaults_hidden hidden) ^ " · [Alt+M]")
+        else None
+      in
+      draw_pane_heading grid ~row:heading ~theme ~focused:insp_focused ~pad_x ?note
+        (Say.resolve lang
+           (if insp_focused then
+              Say.make ~ko:"▸ 속성 검사기 · 활성" ~en:"▸ INSPECTOR · FOCUS"
+            else Say.make ~ko:"  속성 검사기" ~en:"  Inspector"))
+    end;
     (* Optional 1-row New Keeper Name input banner when Target_keeper_create *)
     let rect =
       match model.config.target with
@@ -1540,9 +983,17 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
               ~max_width:(Int.max 0 (form_r.w - (2 * pad_x)))
               msg))
     end
-    else
-      draw_section_form grid ~rect:form_r ~theme ~lang ~pad_x
-        ~hdr:section_header ~form_state ~schema_fields ~model ~insp_focused;
+    else begin
+      let focused = form_state.focused in
+      let footer =
+        footer_of_field grid ~lang ~theme form_state.fields.(focused)
+          (List.nth_opt schema_fields focused)
+      in
+      ignore
+        (Form.draw grid ~rect:form_r ~theme ~lang ~pad_x ~section_header ~footer
+           ~focused:insp_focused ~edit_cursor:model.config.editing_cursor form_state
+          : int)
+    end;
     if not (Rect.is_empty dry_r) then
       render_dry_run_pane ~scroll:model.config.dry_run_scroll_offset grid
         ~rect:dry_r ~theme ~lang ~pad_x
@@ -1629,8 +1080,9 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       let attn_st =
         Typography.status ~bg ~bold:true theme Theme.Status_attention
       in
-      (* Row 0: Target Switcher + Global / Search Pill + Dirty / Keycap Strip *)
-      let top_r = Rect.make ~x:inner.x ~y:inner.y ~w:inner.w ~h:1 in
+      let layout = Settings_layout.view modal_r in
+      (* Target, focus counts, search, server build and unsaved changes *)
+      let top_r = layout.bar in
       let tx = ref (inner.x + pad_x) in
       let target_prefix =
         Say.resolve lang (Say.make ~ko:"대상: " ~en:"Target: ")
@@ -1788,56 +1240,31 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         ignore
           (Cell_grid.put_text ~clip:top_r grid ~x:dirty_x ~y:inner.y
              ~style:attn_st right_dirty_txt);
-      (* Row 1: Subtle border_subtle horizontal hairline *)
-      if inner.h >= 2 then
-        Card.draw_hairline ~bg grid ~rect:inner ~y:(inner.y + 1) ~theme;
-      (* Rows 2..end: 2-Pane Tree -> Property Inspector *)
-      let body_r =
-        Rect.make ~x:inner.x ~y:(inner.y + 2) ~w:inner.w
-          ~h:(Int.max 0 (inner.h - 2))
-      in
-      if not (Rect.is_empty body_r) then begin
-        if body_r.w >= 72 then
-          let tree_w = if body_r.w >= 100 then 32 else 24 in
-          let tree_r = Rect.make ~x:body_r.x ~y:body_r.y ~w:tree_w ~h:body_r.h in
-          let div_x = Rect.right tree_r in
-          let insp_x = div_x + 1 in
-          let insp_r =
-            Rect.make ~x:insp_x ~y:body_r.y
-              ~w:(Int.max 0 (Rect.right body_r - insp_x))
-              ~h:body_r.h
-          in
-          render_settings_tree_pane grid ~rect:tree_r ~theme ~model;
-          Card.draw_v_hairline ~bg grid ~x:div_x ~y:body_r.y ~h:body_r.h ~theme;
-          render_settings_inspector_pane grid ~rect:insp_r ~theme ~model
-        else begin
-          (* Micro (<72 cols): 1-row breadcrumb picker + full-width Property Inspector *)
-          let crumb_r = Rect.make ~x:body_r.x ~y:body_r.y ~w:body_r.w ~h:1 in
-          let sec_title =
+      Card.draw_hairline ~bg grid ~rect:layout.rule ~y:layout.rule.y ~theme;
+      match layout.panes with
+      | Settings_layout.Tree_beside_fields { heading; tree; rule_x; fields } ->
+          render_settings_tree_pane grid ~heading ~tree ~theme ~model;
+          Card.draw_v_hairline ~bg grid ~x:rule_x ~y:fields.y ~h:fields.h ~theme;
+          render_settings_inspector_pane grid ~rect:fields ~theme ~model
+      | Settings_layout.Fields_alone { crumb; fields } ->
+          let section =
             match Config_store.selected_section model.config with
-            | Some s -> Say.resolve lang (Config_store.section_title_say s)
-            | None ->
-                Say.resolve lang (Nav.settings_tab_label model.config.active_tab)
+            | Some s -> Config_store.section_title_say s
+            | None -> Nav.settings_tab_label model.config.active_tab
           in
-          let crumb =
+          let where =
             Printf.sprintf "%s %d %s %s %s"
               (Glyph.to_utf8 Glyph.Expand_open)
               (settings_tab_number model.config.active_tab)
-              (compact_settings_tab_label ~lang ~compact:true
-                 model.config.active_tab)
+              (compact_settings_tab_label ~lang ~compact:true model.config.active_tab)
               (Glyph.to_utf8 Glyph.Prompt_caret)
-              sec_title
+              (Say.resolve lang section)
           in
+          let inside = Card.pad_inner ~pad_x:1 crumb in
           ignore
-            (Cell_grid.put_text ~clip:crumb_r grid ~x:(crumb_r.x + 1) ~y:crumb_r.y
+            (Cell_grid.put_text ~clip:inside grid ~x:inside.x ~y:inside.y
                ~style:(Typography.accent ~bg ~bold:true theme)
-               (Grapheme.truncate_to_width ~max_width:(Int.max 0 (crumb_r.w - 2))
-                  crumb));
-          let insp_r =
-            Rect.make ~x:body_r.x ~y:(body_r.y + 1) ~w:body_r.w
-              ~h:(Int.max 0 (body_r.h - 1))
-          in
-          render_settings_inspector_pane grid ~rect:insp_r ~theme ~model
-        end
-      end
+               (Grapheme.truncate_to_width ~max_width:inside.w where)
+              : int);
+          render_settings_inspector_pane grid ~rect:fields ~theme ~model
     end

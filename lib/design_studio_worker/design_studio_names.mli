@@ -22,5 +22,5 @@ val last : t -> string -> (last, string) result
     are free. *)
 
 val give_out : t -> string -> last -> (unit, string) result
-(** Written before the draft or the release that has the number. A stop in
-    between passes over a number. *)
+(** To be written before the draft or the release that has the number is kept. A
+    stop in between passes over a number. *)

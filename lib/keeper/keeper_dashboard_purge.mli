@@ -1,20 +1,20 @@
 (** Typed admission boundary for dashboard-initiated Keeper purge operations.
 
     Resolution never guesses a Keeper from filesystem side effects. The
-    request is normalized once through the canonical name grammar. A runtime
-    target requires readable canonical metadata. A
-    configuration-only Keeper is a distinct target; unreadable metadata cannot fall
-    through to the plain-agent purge path. *)
+    request, trimmed, is read once: a text that
+    {!Keeper_id.Keeper_name.of_string} accepts names a Keeper, and no Keeper
+    file is looked for under any other. A runtime target requires readable
+    canonical metadata. A configuration-only Keeper is a distinct target;
+    unreadable metadata cannot fall through to the plain-agent purge path. *)
 
 type runtime_target =
-  { requested_name : string
-  ; keeper_name : string
+  { keeper_name : string
   ; meta : Keeper_meta_contract.keeper_meta
   }
 
 type target =
   | Runtime_keeper of runtime_target
-  | Configuration_only of { requested_name : string; keeper_name : string }
+  | Configuration_only of { keeper_name : string }
 
 type resolve_error =
   | Empty_requested_name

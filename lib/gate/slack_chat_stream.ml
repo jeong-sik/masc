@@ -221,11 +221,17 @@ type title_source = Opening_message | Rename
 
 (* Both agents.sessions methods accept 200 characters. Never shorten a
    requested rename, including a replay of an approved title. The default
-   DM title only needs the prefix that can actually be displayed. *)
+   DM title only needs the prefix that can actually be displayed. Slack_limits
+   says why the one is counted in code points and the other in UTF-16 units. *)
 let session_title source raw =
   let limit = Slack_limits.session_title_chars in
   let length = String.length raw in
   let buffer = Buffer.create (min length limit) in
+  let width decoded =
+    match source with
+    | Rename -> 1
+    | Opening_message -> Slack_limits.character_units (Uchar.utf_decode_uchar decoded)
+  in
   let overflow last_start =
     match source with
     | Rename -> Error (Printf.sprintf "title must be at most %d characters" limit)
@@ -244,15 +250,16 @@ let session_title source raw =
         Error "title must not contain control characters"
       | _ ->
         let decoded = String.get_utf_8_uchar raw pos in
+        let next = count + (if space then 1 else 0) + width decoded in
         if not (Uchar.utf_decode_is_valid decoded) then Error "title must be valid UTF-8"
-        else if count = limit then overflow last_start
-        else if space && count + 1 = limit then overflow (Buffer.length buffer)
+        else if next > limit then
+          overflow (if count < limit then Buffer.length buffer else last_start)
         else
           let size = Uchar.utf_decode_length decoded in
           let start = Buffer.length buffer in
           if space then Buffer.add_char buffer ' ';
           Buffer.add_substring buffer raw pos size;
-          scan (pos + size) (count + if space then 2 else 1) false start
+          scan (pos + size) next false start
   in
   scan 0 0 false 0
 

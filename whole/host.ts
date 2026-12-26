@@ -240,7 +240,7 @@ await part('Everything that can be looked at', async () => {
 
 // -- A person is asked. --
 
-interface Request { readonly kind: string; readonly request_id: string; readonly questions?: readonly { readonly question_id: string; readonly choices: readonly { readonly choice_id: string }[] }[] }
+interface Request { readonly kind: string; readonly request_id: string; readonly keeper?: string; readonly questions?: readonly { readonly question_id: string; readonly choices: readonly { readonly choice_id: string }[] }[] }
 
 async function waiting(name: string): Promise<readonly Request[]> {
   const answer = await host<{ readonly requests: readonly Request[] }>('lane_host_requests', {})
@@ -255,10 +255,10 @@ async function deliver(name: string, { request_id }: Request, result: object): P
 }
 
 const skipped = { kind: 'skipped' }, chose = (id: string) => ({ kind: 'chose', choice_ids: [id] }), wrote = (text: string) => ({ kind: 'wrote', text })
-/** What masc tells of an answer that a person gave on the dashboard. */
-const answered = (which: object, why: object, words: object) => ({
+/** What masc tells of an answer that a person gave on the dashboard. What they said nothing about is skipped. */
+const answered = ({ questions = [] }: Request, said: Readonly<Record<string, object>>) => ({
   status: 'answered', responder: { display_name: '정미', actor_id: 'person-1' }, answered_at: Date.now() / 1000,
-  answers: Object.entries({ which, why, words }).map(([question_id, response]) => ({ question_id, response })),
+  answers: questions.map(({ question_id }) => ({ question_id, response: said[question_id] ?? skipped })),
 })
 
 async function onlyAsked(name: string): Promise<Request> {
@@ -271,10 +271,11 @@ await part('A person is asked', async () => {
   const ask = { design: ISLAND, drafts: [right, night, 6], question: '배를 기다리는 사람에게 어느 쪽이 먼저 읽히나요?' }
   await stays('show', HARU, 'design_show', ask)
   const one = await onlyAsked('asked')
+  check('a question names the Keeper that asked', one.keeper === HARU, one.keeper)
   await stays('show-again', HARU, 'design_show', ask)
   check('the same question is asked once', (await onlyAsked('asked-again')).request_id === one.request_id)
   const why = one.questions?.find(question => question.question_id === 'why')?.choices[0]?.choice_id
-  const answer = answered(chose(at(night)), why === undefined ? skipped : chose(why), wrote(`밤에도 잘 보여요 ${CANDLE}\u2028\n우표 그림은 조금 더 크게요`))
+  const answer = answered(one, { which: chose(at(night)), why: why === undefined ? skipped : chose(why), words: wrote(`밤에도 잘 보여요 ${CANDLE}\u2028\n우표 그림은 조금 더 크게요`) })
   check('an answer is taken', await deliver('answered', one, answer))
   check('an answer is taken once', !(await deliver('answered-again', one, answer)))
   check('an answered question waits no more', !(await waiting('nobody-waits')).length)
@@ -289,8 +290,15 @@ await part('A person is asked', async () => {
   await stays('take-back-again', HARU, 'design_show', back)
   // The person was quicker.
   for (const request of (await waiting('taken-back')).filter(r => r.kind === 'withdraw_ask')) await deliver('answered-before-it-was-withdrawn', request, { status: 'already_answered' })
-  check('an answer counts that came before the withdrawal', await deliver('answered-in-words', three, answered(wrote('둘 다 배 위에서는 안 읽혀요'), skipped, skipped)))
+  check('an answer counts that came before the withdrawal', await deliver('answered-in-words', three, answered(three, { which: wrote('둘 다 배 위에서는 안 읽혀요') })))
   await call('answers-of-two', HARU, 'design_read', { of: ISLAND, what: 'answers' })
+
+  await stays('show-one-again', HARU, 'design_show', { design: ISLAND, drafts: [night], question: '이대로 붙여도 될까요?' })
+  const single = await onlyAsked('asked-for-one')
+  check('an answer is taken to a single draft', await deliver('answered-for-one', single, answered(single, { which: chose(at(night)) })))
+  await stays('show-in-vain', HARU, 'design_show', { design: ISLAND, drafts: [1, night], question: '어느 쪽이 우체국 같아요?' })
+  check('a question is over that masc could not ask', await deliver('not-allowed', await onlyAsked('asked-in-vain'), { status: 'not_allowed', reason: 'a manual Attach has no installation to ask from' }))
+  await call('answers-and-one-in-vain', HARU, 'design_read', { of: ISLAND, what: 'answers' })
 
   await refused('take-back-answered', HARU, 'design_show', { ...back, withdraw: 1 })
   await refused('take-back-nothing', HARU, 'design_show', { ...back, withdraw: 9 })
@@ -317,7 +325,9 @@ await part('Another Keeper', async () => {
   await keeps('inside-edit', MINARI, 'design_edit', edit, ISLAND)
   await stays('inside-show', MINARI, 'design_show', ask)
   await stays('inside-show-by-the-other', HARU, 'design_show', ask)
-  check('an answer is taken that picks no draft', await deliver('answered-alike', await onlyAsked('asked-by-another'), answered(chose('alike'), skipped, skipped)))
+  const theirs = await onlyAsked('asked-by-another')
+  check('a question names the Keeper that asked it first', theirs.keeper === MINARI, theirs.keeper)
+  check('an answer is taken that picks no draft', await deliver('answered-alike', theirs, answered(theirs, { which: chose('alike') })))
   note('let-out', 'lane_operator', await door(false))
   await refused('outside-again', MINARI, 'design_read', { of: at(right) })
 
@@ -367,7 +377,7 @@ await part('What the operator sees, and says at places of a picture', async () =
   check('a picture comes whole to the operator', createHash('sha256').update(Buffer.concat(pieces)).digest('hex') === shot.picture, `${pieces.length} pieces`)
 })
 
-// -- Programs that end. Each question about an element is asked here for the first time, so that the engine has to answer it. --
+// -- Programs that end. --
 
 const now = () => { const found = running(worker); if (!found) throw new Error('there is no engine'); return found }
 /** A call whose answer is waited for later. */

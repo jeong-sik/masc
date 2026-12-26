@@ -61,14 +61,14 @@ type signed_in =
 (** Why a cookie does not act. *)
 type refusal =
   | Unknown  (** No session has the id of the cookie. *)
-  | Ended  (** The session was revoked or replaced. *)
+  | Ended
+      (** The session was revoked, replaced, or cut off
+          ({!Authz_session_state.cut_off}). *)
   | Expired
   | Secret_differs  (** The session is there, and the secret of the cookie is not its own. *)
   | Revocation_pending
       (** A revocation of the session was given up before it reached the log
           (design 8.3). *)
-  | Principal_inactive of Authz_types.User_id.t
-      (** The principal of the session is disabled or deleted. *)
   | Principal_revocation_pending of Authz_types.User_id.t
       (** A revocation of the principal of the session was given up before it
           reached the log (design 8.3): the principal is still active in the
@@ -82,8 +82,10 @@ val refusal_to_string : refusal -> string
     stopped or disagree gives no such snapshot, so no cookie acts on one. *)
 val authenticate : Authz_zone.trusted -> now_ms:int -> Cookie.t -> (signed_in, refusal) result
 
-(** Ends the session of [user_id], who signs out. The caller matched the
-    cookie with {!authenticate} first. *)
+(** Ends the session [session_id]. [user_id] writes the record. The state refuses
+    the session of another person, unless [user_id] is an Admin. A session that
+    a stop of its person ended is refused as one that ended already
+    ({!Authz_session_state.Already_ended}). *)
 val sign_out
   :  Authz_zone.t
   -> user_id:Authz_types.User_id.t

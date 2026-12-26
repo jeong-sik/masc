@@ -136,24 +136,24 @@ let strip_single_user_auth_headers (request : Httpun.Request.t) =
     |> List.filter (fun (name, (_ : string)) -> not (should_strip_header name))
     |> Httpun.Headers.of_list
   in
+  (* The path and each query segment that stays are carried over as received.
+     Rebuilding the path through [Uri] decodes the percent-escapes of unreserved
+     characters, so a handler would read a different route than the one the
+     router matched and judged. A GraphQL document arrives in the query, and
+     decoding it here to encode it again costs more than the rest of this. *)
   let request_target = request.Httpun.Request.target in
-  let uri = Uri.of_string request_target in
-  let query =
-    Uri.query uri
-    |> List.filter (fun (key, (_ : string list)) -> not (should_strip_query key))
-  in
-  (* The path is carried over as received. Rebuilding it through [Uri] decodes
-     the percent-escapes of unreserved characters, so a handler would read a
-     different route than the one the router matched and judged. *)
-  let path =
-    match String.index_opt request_target '?' with
-    | Some idx -> String.sub request_target 0 idx
-    | None -> request_target
-  in
   let target =
-    match query with
-    | [] -> path
-    | _ :: _ -> path ^ "?" ^ Uri.encoded_of_query ?scheme:(Uri.scheme uri) query
+    match String.index_opt request_target '?' with
+    | None -> request_target
+    | Some mark ->
+      let path = String.sub request_target 0 mark in
+      (match
+         Server_utils.query_segments request_target
+         |> List.filter_map (fun (key, segment) ->
+           if should_strip_query key then None else Some segment)
+       with
+       | [] -> path
+       | _ :: _ as kept -> path ^ "?" ^ String.concat "&" kept)
   in
   Httpun.Request.create
     ~version:request.Httpun.Request.version
@@ -163,12 +163,10 @@ let strip_single_user_auth_headers (request : Httpun.Request.t) =
 ;;
 
 let request_carries_any_query_token (request : Httpun.Request.t) =
-  let query = Uri.query (Uri.of_string request.Httpun.Request.target) in
-  List.exists
-    (fun (key, (_ : string list)) ->
-      let lower = String.lowercase_ascii key in
-      String.equal lower "token" || String.equal lower "access_token")
-    query
+  Server_utils.query_segments request.Httpun.Request.target
+  |> List.exists (fun (key, (_ : string)) ->
+    let lower = String.lowercase_ascii key in
+    String.equal lower "token" || String.equal lower "access_token")
 ;;
 
 let respond reqd { Login_routes.status; headers; body } =

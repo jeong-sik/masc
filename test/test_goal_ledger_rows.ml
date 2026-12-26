@@ -775,6 +775,68 @@ let test_pending_measurement_and_ledger_agree () = with_workspace (fun config ->
   Goal_store.write_state config state;
   check string "the intact receipt is still usable" row.event_id (read_latest config goal_id).id)
 
+(* goals.json keeps a control character as a space, so this value is blank to
+   the pass that moves rows to the ledger. Kept in the outbox, the row would
+   stop that pass and every later measurement, of all Goals. *)
+let test_a_measurement_the_ledger_would_refuse_is_not_kept () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "One unreadable value" in
+  let record observed_value =
+    Goal_measurement.record config ~goal_id
+      ~criterion_revision:(goal config goal_id).criterion_revision ~observed_value
+      ~evidence:"note:observed at source" ~actor:(Goal_event_row.Person "planner") in
+  (match record "\001" with
+   | Error _ -> ()
+   | Ok _ -> fail "a measurement that the ledger cannot read was kept");
+  (match record "one" with
+   | Ok _ -> ()
+   | Error why -> fail (Goal_measurement.error_to_string why));
+  check (list string) "the readable measurement reached the ledger" ["one"]
+    (List.map (text "observed_value") (rows config ~goal_id "measured")))
+
+(* goals.json keeps a control character as a space. The same title sent again
+   is the same criterion: it earns no new revision, and the review that the
+   first write asked for is about the Goal that is kept. *)
+let test_a_title_with_control_characters_is_one_criterion () = with_workspace (fun config ->
+  let upsert more =
+    call config (Person_client "planner") "masc_goal_upsert"
+      (("title", `String "\027[1mShip it\027[0m") :: more) in
+  let created = upsert
+    [ "measure", Goal_measure.to_yojson (Goal_measure_fixture.done_when "1")
+    ; "procedure", `String "ledger-owner/source.txt" ] in
+  let goal_id = text "goal_id" created in
+  let revision = (goal config goal_id).criterion_revision in
+  check string "the review is asked for the stored criterion" revision
+    (U.member "criterion_review" created |> text "criterion_revision");
+  ignore (upsert ["id", `String goal_id]);
+  check string "the same title keeps its criterion revision" revision
+    (goal config goal_id).criterion_revision)
+
+(* Terminal output quoted in a measurement. The content revision, the evidence
+   reference and the comparison with the previous reading are about the words
+   that goals.json keeps, so the row does not conflict with itself and the
+   same reading is not new twice. *)
+let test_a_measurement_that_quotes_a_terminal_is_recorded () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Read a terminal" in
+  let criterion_revision = (goal config goal_id).criterion_revision in
+  let turn = Ids.Turn_ref.make ~trace_id:"terminal-reader" ~absolute_turn:1 in
+  let record () =
+    match Goal_measurement.record config ~goal_id ~criterion_revision
+        ~observed_value:"\027[32m42\027[0m" ~evidence:"note:printed by the run\007"
+        ~actor:(Keeper "observer") with
+    | Ok receipt -> receipt
+    | Error why -> fail (Goal_measurement.error_to_string why) in
+  Goal_measurement.set_turn_capture (fun ~keeper ->
+    Some {Goal_event_row.keeper; turn; prior_roots=[]});
+  Fun.protect ~finally:(fun () -> Goal_measurement.set_turn_capture (fun ~keeper:_ -> None)) (fun () ->
+    let first = record () in
+    let again = record () in
+    check (list bool) "only the first reading is new" [true; false]
+      [first.changed_content; again.changed_content];
+    check (list (pair string string)) "both rows reached the ledger in the form that is kept"
+      (List.init 2 (fun _ -> " [32m42 [0m", "note:printed by the run"))
+      (List.map (fun row -> text "observed_value" row, text "evidence" row)
+         (rows config ~goal_id "measured"))))
+
 (* A phase row records a move. A commit that keeps the phase cannot add one,
    and the refusal writes nothing. *)
 let test_a_phase_row_needs_a_phase_move () = with_workspace (fun config ->
@@ -822,6 +884,12 @@ let () =
         ; test_case "a measurement owns its revision" `Quick test_measurement_owns_the_revision
         ; test_case "snapshot and ledger refuse the same invalid measurement" `Quick
             test_pending_measurement_and_ledger_agree
+        ; test_case "a measurement the ledger would refuse is not kept" `Quick
+            test_a_measurement_the_ledger_would_refuse_is_not_kept
+        ; test_case "a title with control characters is one criterion" `Quick
+            test_a_title_with_control_characters_is_one_criterion
+        ; test_case "a measurement that quotes a terminal is recorded" `Quick
+            test_a_measurement_that_quotes_a_terminal_is_recorded
         ; test_case "a phase row needs a phase move" `Quick test_a_phase_row_needs_a_phase_move
         ; test_case "a credential acts for its owner" `Quick test_a_credential_acts_for_its_owner
         ; test_case "an unknown caller writes no Goal" `Quick test_an_unknown_caller_writes_no_goal

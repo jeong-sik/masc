@@ -15,8 +15,8 @@ type tool_call_detail =
   ; latency_ms : float
   ; task_id : string option
   ; route_evidence : Yojson.Safe.t option
-  ; input_fingerprint : string option
-  ; output_fingerprint : string option
+  ; input_fingerprint : Agent_core_sha256.t option
+  ; output_fingerprint : Agent_core_sha256.t option
   }
 
 type operator_disposition =

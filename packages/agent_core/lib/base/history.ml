@@ -5,46 +5,28 @@ module P = Llm_provider.Types
 (* ================================================================ *)
 
 type stored =
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
+        [@printer fun fmt digest -> Format.fprintf fmt "%S" (Agent_core_sha256.to_hex digest)]
   ; bytes : int
   }
 [@@deriving show]
 
-type stored_error =
-  | Sha256_not_lowercase_hex of string
-  | Negative_byte_count of int
-[@@deriving show]
-
-let sha256_hex_length = 64
-
-let is_lowercase_hex_digit = function
-  | '0' .. '9' | 'a' .. 'f' -> true
-  | _ -> false
-;;
+type stored_error = Negative_byte_count of int [@@deriving show]
 
 let stored ~sha256 ~bytes =
-  if String.length sha256 <> sha256_hex_length
-     || not (String.for_all is_lowercase_hex_digit sha256)
-  then Error (Sha256_not_lowercase_hex sha256)
-  else if bytes < 0
-  then Error (Negative_byte_count bytes)
-  else Ok { sha256; bytes }
+  if bytes < 0 then Error (Negative_byte_count bytes) else Ok { sha256; bytes }
 ;;
 
-let stored_error_to_string = function
-  | Sha256_not_lowercase_hex sha256 ->
-    Printf.sprintf "sha256 %S is not 64 lowercase hex characters" sha256
-  | Negative_byte_count bytes -> Printf.sprintf "byte count %d is negative" bytes
+let stored_error_to_string (Negative_byte_count bytes) =
+  Printf.sprintf "byte count %d is negative" bytes
 ;;
 
 let stored_of_raw raw =
-  { sha256 = Agent_core_sha256.hex raw
-  ; bytes = String.length raw
-  }
+  { sha256 = Agent_core_sha256.digest_string raw; bytes = String.length raw }
 ;;
 
 let stored_equal left right =
-  String.equal left.sha256 right.sha256 && Int.equal left.bytes right.bytes
+  Agent_core_sha256.equal left.sha256 right.sha256 && Int.equal left.bytes right.bytes
 ;;
 
 (* ================================================================ *)
@@ -231,7 +213,7 @@ let stored_source_to_json ~media_type { sha256; bytes } =
   `Assoc
     [ "type", `String stored_source_tag
     ; "media_type", `String media_type
-    ; "sha256", `String sha256
+    ; "sha256", `String (Agent_core_sha256.to_hex sha256)
     ; "bytes", `Int bytes
     ]
 ;;
@@ -364,6 +346,10 @@ type decode_error =
       { at : string
       ; source_type : string
       }
+  | Invalid_sha256 of
+      { at : string
+      ; value : string
+      }
   | Invalid_stored of
       { at : string
       ; error : stored_error
@@ -413,6 +399,8 @@ let decode_error_to_string = function
   | Base64_source { at } -> Printf.sprintf "%s is a base64 source; history holds media by reference" at
   | Unknown_source_type { at; source_type } ->
     Printf.sprintf "%s has unknown source type %S" at source_type
+  | Invalid_sha256 { at; value } ->
+    Printf.sprintf "%s: sha256 %S is not 64 lowercase hex characters" at value
   | Invalid_stored { at; error } -> Printf.sprintf "%s: %s" at (stored_error_to_string error)
   | Unknown_failure_kind { at } -> Printf.sprintf "%s has an unknown failure_kind" at
   | Unknown_error_class { at } -> Printf.sprintf "%s has an unknown error_class" at
@@ -557,8 +545,11 @@ let stored_source_of_fields ~at fields =
       fields
   in
   let* media_type = required_string ~at "media_type" fields in
-  let* sha256 = required_string ~at "sha256" fields in
+  let* value = required_string ~at "sha256" fields in
   let* bytes = required_int ~at "bytes" fields in
+  let* sha256 =
+    Result.map_error (fun _ -> Invalid_sha256 { at; value }) (Agent_core_sha256.of_hex value)
+  in
   match stored ~sha256 ~bytes with
   | Ok stored -> Ok (media_type, stored)
   | Error error -> Error (Invalid_stored { at; error })
@@ -783,7 +774,7 @@ module Memory_store = struct
   let initial_size = 16
 
   let create () =
-    let blobs : (string, string) Hashtbl.t = Hashtbl.create initial_size in
+    let blobs : (Agent_core_sha256.t, string) Hashtbl.t = Hashtbl.create initial_size in
     let lock = Mutex.create () in
     let put ~media_type:_ ~raw =
       let stored = stored_of_raw raw in

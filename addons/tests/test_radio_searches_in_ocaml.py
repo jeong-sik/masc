@@ -30,14 +30,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
+from air import AirEngine  # noqa: E402
+from hub import BroadcastHub  # noqa: E402
 import search  # noqa: E402
+import song_choices  # noqa: E402
+import song_search  # noqa: E402
 import test_radio_asks_in_ocaml as asks  # noqa: E402
 import test_radio_catalog_in_ocaml as catalog  # noqa: E402
 import test_radio_finds_in_ocaml as finds  # noqa: E402
 import test_radio_links_in_ocaml as links  # noqa: E402
 import test_radio_station_in_ocaml as stations  # noqa: E402
 import test_radio_store_in_ocaml as records  # noqa: E402
-import worker  # noqa: E402
 from models import identity  # noqa: E402
 from store import RadioStore  # noqa: E402
 
@@ -129,12 +132,11 @@ def at_the_same_time(requests: list[object]) -> list[object]:
 
 
 class Host:
-    """What the worker's search and its choices need of it."""
+    """What a search and its choices need of the air engine."""
 
     def __init__(self, searcher: asks.Station, state: State) -> None:
-        self.search, self.store, self.state = searcher, searcher.store, state
-        self.hub = SimpleNamespace(vault=None)
-        self.air = SimpleNamespace(clock=lambda: START, scripts=self)
+        self.store, self.state = searcher.store, state
+        self.clock, self.scripts = lambda: START, self
         self.config = SimpleNamespace(
             recording_access=catalog.access(str(state.settings), True),
             station=SimpleNamespace(limits_song_repeats=True, prefer_auto_sources=state.automatic_first))
@@ -149,8 +151,9 @@ class Host:
 async def found_by_python(station: asks.Station, step: Step, services: Services) -> Page:
     host, gaps = Host(station, step.state), search.Gaps()
     with mock.patch.object(search, "_audio_available", host.is_there):
-        found = await worker.RadioWorker._find_tracks(
-            cast(worker.RadioWorker, host), BY, "main", step.country, step.text, step.source, step.most,
+        found = await song_search._find_tracks(
+            cast(AirEngine, host), station, cast(BroadcastHub, SimpleNamespace(vault=None)),
+            BY, "main", step.country, step.text, step.source, step.most,
             search.AutomaticFiles(None, lambda: None), gaps)
     return Page([song["id"] for song in found], sorted(map(str, gaps.unanswered)),
                 [[str(song.source), song.artist, song.title, song.url, song.seconds] for song in gaps.unregistered],
@@ -271,12 +274,12 @@ def searches(rng: random.Random, folder: Path, seed: str, world: links.World, so
 
 
 def linked_choices(host: Host, songs: list[str]) -> list[object]:
-    """What the worker makes of these songs, without how often they were played."""
+    """What the station makes of these songs, without how often they were played."""
     rows = host.store.tracks_by_id(songs)
     tracks = [{**rows[name], "recently_played": name in host.state.resting} for name in songs if name in rows]
     files = cast(search.AutomaticFiles, SimpleNamespace(ready=host.state.ready))
-    with mock.patch.object(worker.airplay, "selections", lambda *_: dict.fromkeys(rows)):
-        choices = worker.RadioWorker._unified_song_choices(cast(worker.RadioWorker, host), tracks, files, "main")
+    with mock.patch.object(song_choices.airplay, "selections", lambda *_: dict.fromkeys(rows)):
+        choices = song_choices.unified_song_choices(cast(AirEngine, host), tracks, files, "main")
     return [{"id": one["id"], "rests": one["recently_played"], "recordings": one["recordings"], "isrc": one["isrc"],
              "album": one["album"] or None, "year": one.get("release_year"), "automatic": one["auto_sources"]}
             for one in choices]

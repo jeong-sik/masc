@@ -884,36 +884,44 @@ let test_prefix_binding_drops_legacy_thinking_without_a_digest () =
     (List.mem "thinking" (List.nth types 1))
 ;;
 
+let valid_prefix_for_tag_tests =
+  { Types.Reasoning_prefix.request_digest = Agent_core_sha256.digest_string "request"
+  ; message_digest = Agent_core_sha256.digest_string "message"
+  }
+;;
+
+let invalid_prefix_entries =
+  let key, _ = Types.Reasoning_prefix.entry valid_prefix_for_tag_tests in
+  [ ( key
+    , `Assoc
+        [ "request_digest", `String "not-hex"
+        ; "message_digest", `String (String.make 64 'b')
+        ] )
+  ]
+;;
+
+let duplicate_prefix_entries =
+  let entry = Types.Reasoning_prefix.entry valid_prefix_for_tag_tests in
+  [ entry; entry ]
+;;
+
 let test_prefix_entry_round_trip_and_classification () =
-  let prefix =
-    { Types.Reasoning_prefix.request_digest = String.make 64 'a'
-    ; message_digest = String.make 64 'b'
-    }
-  in
+  let prefix = valid_prefix_for_tag_tests in
   (match Types.Reasoning_prefix.classify (Types.Reasoning_prefix.metadata prefix) with
-   | Present
-       { Types.Reasoning_prefix.request_digest = request_digest
-       ; message_digest = message_digest
-       } ->
+   | Present { Types.Reasoning_prefix.request_digest; message_digest } ->
      check_bool
        "metadata round-trip"
        true
-       (String.equal request_digest (String.make 64 'a')
-        && String.equal message_digest (String.make 64 'b'))
+       (Agent_core_sha256.equal request_digest prefix.request_digest
+        && Agent_core_sha256.equal message_digest prefix.message_digest)
    | Absent | Invalid | Duplicate -> Alcotest.fail "expected a present prefix");
   (match Types.Reasoning_prefix.classify [] with
    | Absent -> ()
    | Present _ | Invalid | Duplicate -> Alcotest.fail "expected absent prefix");
-  let bad_hex =
-    { Types.Reasoning_prefix.request_digest = "not-hex"
-    ; message_digest = String.make 64 'b'
-    }
-  in
-  (match Types.Reasoning_prefix.classify (Types.Reasoning_prefix.metadata bad_hex) with
+  (match Types.Reasoning_prefix.classify invalid_prefix_entries with
    | Invalid -> ()
    | Absent | Present _ | Duplicate -> Alcotest.fail "expected an invalid prefix");
-  let entry = Types.Reasoning_prefix.entry prefix in
-  (match Types.Reasoning_prefix.classify [ entry; entry ] with
+  (match Types.Reasoning_prefix.classify duplicate_prefix_entries with
    | Duplicate -> ()
    | Absent | Present _ | Invalid -> Alcotest.fail "expected a duplicate prefix")
 ;;
@@ -935,24 +943,6 @@ let fold ~head messages =
     ~encode_block:Api_common.content_block_to_json
     ~message_header:(fun (message : message) -> ["role",`String (fold_role_tag message.role)])
     messages
-;;
-
-let valid_prefix_for_tag_tests =
-  { Types.Reasoning_prefix.request_digest = String.make 64 'a'
-  ; message_digest = String.make 64 'b'
-  }
-;;
-
-let invalid_prefix_entries =
-  Types.Reasoning_prefix.metadata
-    { Types.Reasoning_prefix.request_digest = "not-hex"
-    ; message_digest = String.make 64 'b'
-    }
-;;
-
-let duplicate_prefix_entries =
-  let entry = Types.Reasoning_prefix.entry valid_prefix_for_tag_tests in
-  [ entry; entry ]
 ;;
 
 let assistant_with_prefix_entries ~config entries content =
@@ -1125,10 +1115,10 @@ let test_prefix_binding_reuses_accepted_message_bytes () =
      UTF-8 and ordered tool input; independently calculated with hashlib. *)
   Alcotest.(check string) "content framing is unchanged"
     "5358f2906c78ff0cbe072f90fb709e41b7478905f9518d3c3d46961a66b9be91"
-    (stored_message_digest_exn assistant);
+    (Agent_core_sha256.to_hex (stored_message_digest_exn assistant));
   Alcotest.(check string) "request-chain framing is unchanged"
     "2d14835382c3a16f5e14ab0c41a805f36bb69723a94f3bc15559763ee95aaa8c"
-    verdict.final_digest
+    (Agent_core_sha256.to_hex verdict.final_digest)
 ;;
 
 let test_prefix_binding_content_mismatch_keeps_retained_encoding_order () =
@@ -1191,7 +1181,7 @@ let test_prefix_binding_preserves_encoding_error_order () =
     [ 0 ] removed.removed_empty_assistant_indices
 ;;
 
-let hex_head_12 digest = String.sub digest 0 12
+let hex_head_12 digest = String.sub (Agent_core_sha256.to_hex digest) 0 12
 
 let test_a_cut_counts_once_per_request_and_later_blocks_survive () =
   let head_one = [ "system", `String "one" ] in
@@ -2503,12 +2493,12 @@ let test_clear_thinking_gate_is_capability_not_identity () =
      = Reasoning_replay_contract.No_replay)
 ;;
 
-let test_glm_clear_thinking_retains_active_tool_exchange () =
+let check_glm_clear_thinking_retains_active_tool_exchange ~has_off_switch model_id =
   let config =
     Provider_config.make
       ~kind:Provider_config.Glm
       ~provider_id:"glm-coding"
-      ~model_id:"glm-5.3-flash"
+      ~model_id
       ~base_url:"https://api.z.ai/api/coding/paas/v4"
       ~enable_thinking:true
       ~preserve_thinking:false
@@ -2571,8 +2561,10 @@ let test_glm_clear_thinking_retains_active_tool_exchange () =
   check_reasoning "undeclared retention keeps completed user turns as sent"
     ("OLD_REASONING" :: active) { config with preserve_thinking = None }
     messages;
-  check_reasoning "disabled thinking does not replay reasoning"
-    [] { config with enable_thinking = Some false } messages;
+  if has_off_switch
+  then
+    check_reasoning "disabled thinking does not replay reasoning"
+      [] { config with enable_thinking = Some false } messages;
   check_reasoning "plain assistant reasoning is not an active tool exchange"
     [] config
     [ message User [ Text "Current question" ]
@@ -2591,6 +2583,13 @@ let test_glm_clear_thinking_retains_active_tool_exchange () =
   Alcotest.(check (list string)) "tool results retain their call identities"
     [ "old-call"; "current-call" ]
     (List.map (fun item -> item |> member "tool_call_id" |> to_string) results)
+;;
+
+let test_glm_clear_thinking_retains_active_tool_exchange () =
+  check_glm_clear_thinking_retains_active_tool_exchange ~has_off_switch:true "glm-5.2";
+  (* GLM-5.3 and later always think: a request that turns it off is refused. *)
+  check_glm_clear_thinking_retains_active_tool_exchange ~has_off_switch:false
+    "glm-5.3-flash"
 ;;
 
 (* ── Agent Core contract S3.1: the rotation drop is a declared policy ── *)

@@ -472,7 +472,6 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
                   ; pending = Hashtbl.create 16
                   ; active_turn = None
                   ; session_observers = Hashtbl.create 4
-                  ; selection_watches = Hashtbl.create 1
                   ; session_context = Hashtbl.create 4
                   ; cached_available_modes = []
                   ; cached_available_models = []
@@ -1046,30 +1045,15 @@ let prompt
      a prompt cancelled there leaves no turn behind. *)
   let journal_mark = mark_usage_journal t ~session_id in
   let compaction_mark = mark_compaction_journal t ~session_id ~blocks in
-  (* Transfer the same session from its selection watch to its active
-     observer under one lock. No prompt has been sent when a watch refuses. *)
-  let refusal = Runtime_acp_connection.with_state_lock t (fun () ->
-    let watch = Hashtbl.find_opt t.Runtime_acp_connection.selection_watches session_id in
-    Hashtbl.remove t.Runtime_acp_connection.selection_watches session_id;
-    match watch with
-    | Some { Runtime_acp_connection.phase = Runtime_acp_connection.Selection_changed | Runtime_acp_connection.Initial_menu _; refuse; _ } -> Some refuse
-    | Some { Runtime_acp_connection.phase = Runtime_acp_connection.Awaiting_prompt; _ } | None ->
-      t.Runtime_acp_connection.active_turn <-
-        Some
-          { session_id
-          ; permission_policy
-          ; Runtime_acp_connection.mcp_server_name = turn_mcp_server_name
-          ; Runtime_acp_connection.tool_calls_by_id = Hashtbl.create 16
-          ; Runtime_acp_connection.on_event = handle_event
-          };
-      None) in
-  let* () = match refusal with
-    | None -> Ok ()
-    | Some refuse ->
-      refuse ();
-      Error (Runtime_acp_error.Protocol_error { stage = "session/model"
-                            ; detail = "the session changed its selection before the prompt" })
-  in
+  Runtime_acp_connection.with_state_lock t (fun () ->
+    t.Runtime_acp_connection.active_turn <-
+      Some
+        { session_id
+        ; permission_policy
+        ; Runtime_acp_connection.mcp_server_name = turn_mcp_server_name
+        ; Runtime_acp_connection.tool_calls_by_id = Hashtbl.create 16
+        ; Runtime_acp_connection.on_event = handle_event
+        });
   let clear_active_turn () =
     Runtime_acp_connection.with_state_lock t (fun () -> t.Runtime_acp_connection.active_turn <- None)
   in

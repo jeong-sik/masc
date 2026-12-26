@@ -544,6 +544,23 @@ let cancellation_history () =
   conflict next.admitted_revision reason;
   conflict source_incarnation "changed"
 
+(* The queue keeps a control character as a space. The same request sent again
+   is the same cancellation, not a conflict with the one that is kept. *)
+let cancellation_quoting_a_terminal () =
+  with_transfer @@ fun ~base_path:_ ~state ~sw:_ ~config:_ ~set_target:_ ~request:_
+       (transfer : P.accepted_transfer) ->
+  let request =
+    cancel_json ~operator_operation_id:"quoting-cancel"
+      ~source_ref:(S.source_snapshot_ref transfer.source)
+      ~source_incarnation:transfer.source_incarnation
+      ~reason:"printed \027[31mred\027[0m text"
+  in
+  ignore (post state transfer.from_keeper request);
+  P.For_testing.reset_snapshot_cache_for_testing ();
+  check string "the same request again" "already_applied"
+    (post state transfer.from_keeper request
+     |> member "status" |> Yojson.Safe.Util.to_string)
+
 let compact_cancellation mutation () =
   with_transfer @@ fun ~base_path ~state ~sw:_ ~config:_ ~set_target:_ ~request:_
        (transfer : P.accepted_transfer) ->
@@ -706,6 +723,7 @@ let () =
       ; test_case "evicted transfer still owns its id" `Quick (operation_namespace `Evicted) ]
     ; "cancellation",
       [ test_case "outbox through repeated displacement" `Quick cancellation_history
+      ; test_case "a reason that quotes a terminal" `Quick cancellation_quoting_a_terminal
       ; test_case "reason matches only the edited witness" `Quick (compact_cancellation `Reason)
       ; test_case "another source under an earlier operation" `Quick (compact_cancellation `Source)
       ; test_case "another incarnation" `Quick (compact_cancellation `Incarnation)

@@ -164,7 +164,7 @@ export function rackMoves(input: {
   const startNew = (patch: PatchbayPatch) => {
     sandbox.end()
     const fresh = {
-      ...patch, revision: undefined, editBase: { current: null }, clearedOutsideText: false, clearedJudges: false,
+      ...patch, access: undefined, revision: undefined, editBase: { current: null }, clearedOutsideText: false, clearedJudges: false,
     }
     desk.put({ patchId: patch.id, draft: { ...fresh, toml: renderPatchToml(fresh) }, dirty: true, isNew: true })
     forms.closeWalk()

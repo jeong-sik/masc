@@ -99,7 +99,6 @@ let test_chat_trace_block_by_turn_ref_reads_allowed_trace_ids () =
       };
     let trace_block_by_turn_ref =
       Trace.chat_trace_block_by_turn_ref
-        ~max_lines:10
         ~config
         ~keeper_name
         ~allowed_trace_ids:[ "trace-current"; "trace-old" ]
@@ -129,20 +128,18 @@ let test_chat_trace_window_preserves_payload_and_snapshot () =
     let keeper_name = "keeper-chat-window" in
     let trace_id = "trace-window" in
     let rows = List.init 230 (fun index ->
-      T.Tool_call
-        { ts = float_of_int index; ts_iso = string_of_int index; turn = 1; round = 1
+        ({ ts = float_of_int index; ts_iso = string_of_int index; turn = 1
         ; tool_name = "tool-" ^ string_of_int index
-        ; args_json = if index = 30 then "plain args" else "{\"index\":1}"
-        ; gate_decision = T.Pass
+        ; args = if index = 30 then `String "plain args" else `Assoc [ "index", `Int 1 ]
         ; result = Some (if index = 31 then "plain result" else "{\"ok\":true}")
         ; duration_ms = index; error = None; execution_id = Some ("execution-" ^ string_of_int index)
-        }) in
+        } : T.tool_call_entry)) in
     let path = T.trajectory_path masc_root keeper_name trace_id in
     Fs_compat.mkdir_p (Filename.dirname path);
     Fs_compat.save_file path
-      (rows |> List.map (fun row -> Yojson.Safe.to_string (T.trajectory_line_to_json row) ^ "\n")
+      (rows |> List.map (fun row -> Yojson.Safe.to_string (T.entry_to_json row) ^ "\n")
        |> String.concat "");
-    let resolve () = Trace.chat_trace_block_by_turn_ref ~max_lines:500 ~config
+    let resolve () = Trace.chat_trace_block_by_turn_ref ~config
       ~keeper_name ~allowed_trace_ids:[trace_id] in
     let read = resolve () in
     let turn = Ids.Turn_ref.make ~trace_id ~absolute_turn:1 in
@@ -153,7 +150,7 @@ let test_chat_trace_window_preserves_payload_and_snapshot () =
        (match trace with
         | Keeper_chat_blocks.Trace_tool first :: Keeper_chat_blocks.Trace_tool second :: _ ->
           check string "first retained step" "tool-30" first.name;
-          check bool "invalid argument JSON stays literal" true (first.args = Some (`String "plain args"));
+          check bool "a text argument stays text" true (first.args = Some (`String "plain args"));
           check bool "invalid result JSON stays literal" true (second.result = Some (`String "plain result"))
         | _ -> fail "expected retained tool steps")
      | _ -> fail "expected one trace block");
@@ -1349,7 +1346,8 @@ let check_owned_inventory ~status ~pending ~reference observed =
   check string "owned trace" (Keeper_id.Trace_id.to_string reference.Keeper_checkpoint_ref.trace_id)
     (actual |> member "trace_id" |> to_string);
   check int "owned turn" reference.turn_count (actual |> member "turn_count" |> to_int);
-  check string "exact retained hash" reference.sha256 (actual |> member "sha256" |> to_string)
+  check string "exact retained hash" (Agent_core_sha256.to_hex reference.sha256)
+    (actual |> member "sha256" |> to_string)
 ;;
 
 let check_unavailable_inventory kind observed =
@@ -1469,7 +1467,8 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
   Fun.protect ~finally:stop_owner (fun () ->
   let fields=["action",`String "respond_input";
     "operation_id",`String (Keeper_chat_operation.Operation_id.to_string operation_id);
-    "checkpoint_ref",`Assoc ["trace_id",`String trace_id;"turn_count",`Int reference.turn_count;"sha256",`String reference.sha256];
+    "checkpoint_ref",`Assoc ["trace_id",`String trace_id;"turn_count",`Int reference.turn_count;
+      "sha256",`String (Agent_core_sha256.to_hex reference.sha256)];
     "pending_input",Agent_core.Agent_input_request.pending_to_json pending;"response",`Assoc ["kind",`String "declined"]] in
   let post_fields fields =
     let body=Yojson.Safe.to_string (`Assoc fields) in
@@ -1580,11 +1579,11 @@ let test_input_response_http_requires_explicit_exact_proof () =
       ~net:(Eio.Stdenv.net env) ~base_path:dir in
   let checkpoint=Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "original-http-response-trace" |> Result.get_ok)
-      ~turn_count:2 ~sha256:(Agent_core_sha256.hex "original input bytes") |> Result.get_ok in
+      ~turn_count:2 ~sha256:(Agent_core_sha256.digest_string "original input bytes") |> Result.get_ok in
   let pending=inventory_pending ~run_id:"original-run" ~request_id:"original-request" ~question:"Original question?" in
   let fields=["action",`String "respond_input";"operation_id",`String "original-http-response";
     "checkpoint_ref",`Assoc ["trace_id",`String (Keeper_id.Trace_id.to_string checkpoint.trace_id);
-      "turn_count",`Int checkpoint.turn_count;"sha256",`String checkpoint.sha256];
+      "turn_count",`Int checkpoint.turn_count;"sha256",`String (Agent_core_sha256.to_hex checkpoint.sha256)];
     "pending_input",Agent_core.Agent_input_request.pending_to_json pending;
     "response",`Assoc ["kind",`String "declined"]] in
   let post fields =
@@ -1675,7 +1674,8 @@ let test_input_wait_inventory_refuses_unavailable_retained () =
       Result.is_ok
         (Store.summarize_agent_core_history_file ~session_dir ~snapshot_id
            ~latest:(fun _ -> None))));
-  let retained=Filename.concat (Filename.concat session_dir Store.retained_dirname) (reference.sha256 ^ ".json") in
+  let retained=Filename.concat (Filename.concat session_dir Store.retained_dirname)
+    (Agent_core_sha256.to_hex reference.sha256 ^ ".json") in
   let bytes=Fs_compat.load_file retained in
   Sys.remove retained;
   check_unavailable_inventory "retained_unavailable" (read ());

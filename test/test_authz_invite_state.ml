@@ -52,6 +52,7 @@ let check_refused label ?(author = Author.Local_operator) t event expected =
 let status_name = function
   | None -> "none"
   | Some { I.status = I.Open; _ } -> "open"
+  | Some { I.status = I.Cut_off; _ } -> "cut off"
   | Some { I.status = I.Revoked; _ } -> "revoked"
   | Some { I.status = I.Consumed user_id; _ } -> "consumed by " ^ User_id.to_string user_id
 ;;

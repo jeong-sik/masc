@@ -323,20 +323,23 @@ let guest_target
       }
 ;;
 
-let ssh_target ~endpoint ~base_path ~meta ~timeout_sec ?ssh_bin ?capture_dir ?on_receipt
-    ?(access = Keeper_sandbox_remote.Read_write) () =
+let ssh_target ~(endpoint : Exec_ssh_endpoint.t) ~base_path ~meta ~timeout_sec ?ssh_bin
+    ?capture_dir ?on_receipt ?(access = Keeper_sandbox_remote.Read_write) () =
+    let unavailable ?(fields = []) message =
+      Error
+        (target_error ~class_:Tool_result.Dependency_unavailable
+           ~fields:
+             ([ "requested_sandbox", `String "remote_ssh"
+              ; "remote_endpoint", `String endpoint.name
+              ]
+              @ fields)
+           message)
+    in
     (match
        Keeper_sandbox_ssh.create ?ssh_bin ~base_path ~keeper_name:meta.name
          ~endpoint ()
      with
-     | Error message ->
-       Error
-         (target_error ~class_:Tool_result.Dependency_unavailable
-            ~fields:
-              [ "requested_sandbox", `String "remote_ssh"
-              ; "remote_endpoint", `String endpoint.name
-              ]
-            message)
+     | Error message -> unavailable message
      | Ok ssh ->
        (* A Keeper's secrets are read here, for its own commands, and not in
           [Keeper_sandbox_ssh.create]: cleanup, the GitHub login lane and
@@ -346,23 +349,21 @@ let ssh_target ~endpoint ~base_path ~meta ~timeout_sec ?ssh_bin ?capture_dir ?on
            Keeper_sandbox_ssh.secret_env_for_keeper ~base_path
              ~keeper_name:meta.name ~endpoint
          with
-         | Error message -> Error message
+         | Error message -> unavailable message
          | Ok secret_env ->
            if Env_config_sandbox.Preflight.enabled ()
            then
-             Result.map (fun () -> secret_env)
-               (Keeper_sandbox_remote.check_preflight ~access ssh)
+             (match Keeper_sandbox_remote.check_preflight ~access ssh with
+              | Ok () -> Ok secret_env
+              | Error failure ->
+                unavailable
+                  ~fields:
+                    [ "preflight", `String (Keeper_sandbox_remote.preflight_failure_name failure) ]
+                  (Keeper_sandbox_remote.preflight_failure_text failure))
            else Ok secret_env
        in
        (match readiness with
-        | Error message ->
-          Error
-            (target_error ~class_:Tool_result.Dependency_unavailable
-               ~fields:
-                 [ "requested_sandbox", `String "remote_ssh"
-                 ; "remote_endpoint", `String endpoint.name
-                 ]
-               message)
+        | Error _ as error -> error
         | Ok secret_env ->
           let runner =
             Keeper_sandbox_ssh.with_secret_env secret_env

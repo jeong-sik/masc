@@ -1071,6 +1071,47 @@ let test_settings_transfer_routes () =
   uncached "an error is uncached" failed
 ;;
 
+(* Every sync and every save reads the stored list again, so a request stores
+   only what that reading takes. *)
+let test_repository_routes_store_what_they_judged () =
+  with_authentication @@ fun ~base_path ~fx ~clock:_ ->
+  let headers = Masc_test_rbac_fixture.admin_headers ~unsafe:true fx in
+  let router = Server_routes_http_routes_repositories.add_routes (Router.create ()) in
+  let all = "/api/v1/repositories" in
+  let tool = all ^ "/tool" in
+  let send method_ path body = dispatch ~method_ ~headers ~body router path in
+  let check_stored label expected =
+    match Repo_store.load_all ~base_path with
+    | Error detail -> fail detail
+    | Ok (catalog : Repo_store.catalog) ->
+      check (list (triple string string int)) label expected
+        (List.map
+           (fun (row : Repo_manager_types.repository) ->
+              row.id, (row.default_branch :> string), (row.sync_interval :> int))
+           catalog.repositories)
+  in
+  let created =
+    send "POST" all
+      {|{"id":"tool","url":"https://fixture.invalid/tool.git","default_branch":" main","sync_interval":60}|}
+  in
+  check int ("created: " ^ created.body) 200 created.status;
+  check_stored "the branch is the one that was judged" [ "tool", "main", 60 ];
+  List.iter
+    (fun (method_, path, body) ->
+       check int (method_ ^ " " ^ body) 400 (send method_ path body).status)
+    [ "POST", all, {|{"id":"other","url":"https://fixture.invalid/other.git","sync_interval":-1}|}
+    ; "POST", all, {|{"id":"other","url":"https://fixture.invalid/other.git","default_branch":"-x"}|}
+    ; "POST", all, {|{"id":"other","url":"-x"}|}
+    ; "PUT", tool, {|{"sync_interval":-1}|}
+    ; "PUT", tool, {|{"default_branch":"-x"}|}
+    ; "PUT", tool, {|{"url":" "}|}
+    ];
+  check_stored "a refused request stores nothing" [ "tool", "main", 60 ];
+  check int "a change that is taken" 200
+    (send "PUT" tool {|{"default_branch":" release ","sync_interval":0}|}).status;
+  check_stored "is stored as it was judged" [ "tool", "release", 0 ]
+;;
+
 (* The page and the commands come with the server.
    Public ES module requests carry no bearer header; private documents and
    commands require Admin under unified Multi_account RBAC. *)
@@ -1610,6 +1651,8 @@ let () =
         ; test_case "music admits the canonical ready Lane" `Quick test_music_lane_selection
         ; test_case "the settings file needs Admin and keeps documents whole" `Quick
             test_settings_transfer_routes
+        ; test_case "a repository is stored as its request was judged" `Quick
+            test_repository_routes_store_what_they_judged
         ] )
     ; ( "canonical host"
       , [ test_case

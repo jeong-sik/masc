@@ -13,7 +13,7 @@ let create bytes =
   Keeper_checkpoint_ref.of_persisted
     ~trace_id
     ~turn_count:7
-    ~sha256:(Agent_core_sha256.hex bytes)
+    ~sha256:(Agent_core_sha256.digest_string bytes)
   |> result_ok
 ;;
 
@@ -32,7 +32,7 @@ let test_typed_rejections () =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id
       ~turn_count
-      ~sha256:(Agent_core_sha256.hex "{}")
+      ~sha256:(Agent_core_sha256.digest_string "{}")
   in
   Alcotest.(check bool)
     "negative turn"
@@ -42,38 +42,11 @@ let test_typed_rejections () =
      | Ok _ | Error _ -> false)
 ;;
 
-let test_persisted_roundtrip_is_canonical () =
-  let expected = create {|{"messages":["before"]}|} in
-  let restore sha256 =
-    Keeper_checkpoint_ref.of_persisted
-      ~trace_id
-      ~turn_count:expected.turn_count
-      ~sha256
-  in
-  (match restore expected.sha256 with
-   | Ok restored ->
-     Alcotest.(check bool)
-       "restored identity"
-       true
-       (Keeper_checkpoint_ref.equal expected restored)
-   | Error _ -> Alcotest.fail "canonical persisted identity was rejected");
-  List.iter
-    (fun sha256 ->
-       match restore sha256 with
-       | Error (Keeper_checkpoint_ref.Invalid_sha256 _) -> ()
-       | Ok _ | Error _ -> Alcotest.fail "non-canonical digest was accepted")
-    [ String.uppercase_ascii expected.sha256; String.sub expected.sha256 0 62; " " ^ expected.sha256 ]
-;;
-
 let () =
   Alcotest.run
     "keeper checkpoint ref"
     [ ( "identity"
       , [ Alcotest.test_case "exact bytes" `Quick test_exact_bytes_identity
         ; Alcotest.test_case "typed rejections" `Quick test_typed_rejections
-        ; Alcotest.test_case
-            "persisted canonical roundtrip"
-            `Quick
-            test_persisted_roundtrip_is_canonical
         ] )
     ]

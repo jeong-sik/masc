@@ -551,8 +551,8 @@ end
     keep parsing: they carry no digest and fail closed on binding wires. *)
 module Reasoning_prefix : sig
   type t =
-    { request_digest : string
-    ; message_digest : string
+    { request_digest : Agent_core_sha256.t
+    ; message_digest : Agent_core_sha256.t
     }
   [@@deriving show]
 

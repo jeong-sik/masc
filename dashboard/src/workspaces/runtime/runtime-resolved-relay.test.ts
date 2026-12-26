@@ -24,11 +24,6 @@ function makeRelayRuntime(
     maxOutputTokens: 16_384,
     isLocal: false,
     credentialState: 'CONFIGURED',
-    reviewModel: {
-      modelIdentity: 'gpt-5',
-      displayLabel: 'gpt-5 high',
-      status: 'ELIGIBLE',
-    },
     supportsImageInput: true,
     supportsImageOutput: false,
     lastAnsweredAt: 1_700_000_500,
@@ -83,10 +78,6 @@ function makeRelayInput(
         resolved: { __typename: 'RuntimeAssignmentMissing', missing: true },
       },
     ],
-    reviewModelCatalog: {
-      families: [{ modelIdentity: 'gemini-4-neon', variantModelIds: ['gemini-4-neon-high'] }],
-      unspecifiedModels: ['default', 'auto'],
-    },
     ...overrides,
   }
 }
@@ -135,11 +126,6 @@ describe('runtime-resolved-relay', () => {
       max_output_tokens: 16_384,
       is_local: false,
       credential_state: 'configured',
-      review_model: {
-        model_identity: 'gpt-5',
-        display_label: 'gpt-5 high',
-        status: 'eligible',
-      },
       quota_rest: {
         cause: 'provider_quota_refused',
         reset_stated: true,

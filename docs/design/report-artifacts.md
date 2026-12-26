@@ -14,6 +14,8 @@ workspace, identity and dashboard. It does not require another hosting service.
 
 1. A Keeper calls `keeper_artifact_publish` with title, summary, format and
    content. Markdown and HTML are explicit formats, not guessed from prose.
+   `artifact` instead of `content` names a file that the workspace's store has
+   already, by its sha256: a page that a tool made is published as it is.
 2. Publication persists the exact body before publishing its metadata. The
    author comes from the running Keeper identity. Task and Goal references are
    optional explicit source references.

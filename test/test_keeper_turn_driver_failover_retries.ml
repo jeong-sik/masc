@@ -383,6 +383,9 @@ let test_a_chat_retry_follows_the_shared_next_dispatch () =
 ;;
 
 let test_rate_limit_candidate_survives_unchanged_reload_only () =
+  with_env "SHARED_QUOTA_TEST_KEY" "fixture-shared-key" @@ fun () ->
+  with_env "FRESH_QUOTA_TEST_KEY" "fixture-fresh-key" @@ fun () ->
+  with_env "REBOUND_QUOTA_TEST_KEY" "fixture-rebound-key" @@ fun () ->
   with_runtime_config runtime_toml_quota_lane (fun () ->
     let old = Option.get (Runtime.get_runtime_by_id "shared_a.test_model") in
     let run_single runtime ~run_attempt =
@@ -457,6 +460,19 @@ let test_rate_limit_candidate_survives_unchanged_reload_only () =
       (backpressure_order ["shared_a.test_model"; "other.test_model"]))
 ;;
 
+let test_rate_limit_survives_reload_without_keys () =
+  with_env "SHARED_QUOTA_TEST_KEY" "" @@ fun () ->
+  with_env "FRESH_QUOTA_TEST_KEY" "" @@ fun () ->
+  with_runtime_config runtime_toml_quota_lane (fun () ->
+    let runtime = Option.get (Runtime.get_runtime_by_id "shared_a.test_model") in
+    Runtime_candidate_backpressure.note_rate_limit
+      ~candidate:runtime.candidate_backpressure ~retry_after:(Some 300.);
+    reload_runtime_config
+      (runtime_toml_quota_lane_with_shared_credential "FRESH_QUOTA_TEST_KEY");
+    Alcotest.(check bool) "the same endpoint retains its wait without either key"
+      true (Option.is_some (observed_candidate "shared_a.test_model")))
+;;
+
 let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
   let module Keeper_owner_error = Masc.Keeper_owner_error in
   let module Keeper_operation_runner = Masc.Keeper_operation_runner in
@@ -483,7 +499,7 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
       let operation_id = Operation.Operation_id.of_string "direct-wait-owned-operation" |> string_ok in
       let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "direct-wait-trace" |> string_ok)
-        ~turn_count:3 ~sha256:(Agent_core_sha256.hex "original input and completed effects")
+        ~turn_count:3 ~sha256:(Agent_core_sha256.digest_string "original input and completed effects")
         |> Result.get_ok in
       let runner : Keeper_operation_runner.operation_runner =
         { ready=(fun ~keeper_name:_ -> !ready)
@@ -684,7 +700,7 @@ let test_direct_retry_retains_turn_entry_dispatch_witness () =
       let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
       let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "inflight-retry-trace" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects") |> Result.get_ok in
+        ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "owned effects") |> Result.get_ok in
       let lane = Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id:"quota_lane"
         ~failed_runtime_id:"shared_a.test_model" ~next_runtime_id:"shared_a.test_model"
         ~later_runtime_ids:["other.test_model"] ~failure:(Agent_core.Error.Internal "refused") in
@@ -711,7 +727,7 @@ let test_direct_retry_retains_turn_entry_dispatch_witness () =
   with_runtime_config (config ["shared_a.test_model"; "other.test_model"]) (fun () ->
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "restart-retry-trace" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "owned effects") |> Result.get_ok in
     let retry = Semantic.runtime_retry ~not_before:(Some 100.) ~checkpoint
       ~assignment_id:"quota_lane" ~failed_runtime_id:"shared_a.test_model"
       ~next_runtime_id:"other.test_model" ~later_runtime_ids:["shared_a.test_model"] |> Result.get_ok in
@@ -1308,6 +1324,8 @@ let suites =
             test_a_same_path_suffix_waits_only_for_a_recorded_rest
       ; Alcotest.test_case "rate limit survives only unchanged binding reload" `Quick
             test_rate_limit_candidate_survives_unchanged_reload_only
+      ; Alcotest.test_case "rate limit survives a keyless reload" `Quick
+            test_rate_limit_survives_reload_without_keys
       ; Alcotest.test_case "direct retry retains in-flight dispatch witness" `Quick
             test_direct_retry_retains_turn_entry_dispatch_witness
       ; Alcotest.test_case "direct retry preserves another operation's newer history" `Quick

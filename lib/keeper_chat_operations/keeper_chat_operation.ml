@@ -305,7 +305,8 @@ let canonical_json_string value =
 ;;
 
 let execution_digest input =
-  canonical_json_string input |> Result.map Agent_core_sha256.hex
+  canonical_json_string input
+  |> Result.map (fun text -> Agent_core_sha256.digest_string text)
 ;;
 
 let admission_digest ~source ~input =

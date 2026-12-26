@@ -12,6 +12,9 @@
 type t = private {
   shell : string;  (** [argv\[0\]], a bare shell name, e.g. ["sh"] *)
   script : string;  (** the command string the shell runs *)
+  startup_file : bool;
+      (** the shell may run a file of the home folder in front of it, as
+          {!Masc_exec.Shell_invocation.reading} says *)
 }
 
 val ir_keeps_a_shell : Masc_exec.Shell_ir.t -> bool

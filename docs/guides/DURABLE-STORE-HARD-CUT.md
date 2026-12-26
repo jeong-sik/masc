@@ -146,8 +146,21 @@ _build/default/bin/deployment_preflight_helper.exe validate-stores \
 ### Schedule ledgers
 
 The FileSystem Schedule store holds `.masc/schedules.json`, its
-`.masc/schedules.json.last-good` recovery mirror, and the append-only
-`.masc/schedule_notes.jsonl` note history. Readers after #55996 reject an inline
+`.masc/schedules.json.last-good` recovery mirror, the finished schedules in
+`.masc/schedules-finished.json`, and the append-only
+`.masc/schedule_notes.jsonl` note history.
+
+Every step of an occurrence rewrites `schedules.json`, so it holds only the
+schedules that can still run. A schedule that finishes moves with its wakes to
+`schedules-finished.json`, in the same format and without a mirror. A ledger of
+an earlier build holds both kinds; its first write in this build moves the
+finished ones. An earlier build started on such a workspace runs the schedules
+in `schedules.json` and does not show the finished ones that moved. When
+`schedules-finished.json` cannot be read, Schedule reads the mirror and refuses
+mutations, as it does for the primary. Move the file aside to go on without the
+finished schedules it holds.
+
+Readers after #55996 reject an inline
 `notes` key, even when its list is empty. A readable mirror supports observation
 when the primary is refused. If both ledgers carry `notes`, Schedule reads
 and mutations report corruption and the files stay intact.

@@ -136,6 +136,7 @@ type http_reply =
   | Reply_auth_keepers of
       (Wire_personal_keepers.personal_keeper list, http_error) result
   | Reply_auth_keeper_create of {
+      modal_submission_id : int;
       keeper_id : string;
       result : (Wire_personal_keepers.made_keeper, http_error) result;
     }
@@ -577,7 +578,7 @@ type http_reply =
       result : (Wire_verification.verification_rocq, http_error) result;
     }
   | Reply_activity_events of
-      (Wire_infra.activity_event_item list * int, http_error) result
+      (Wire_infra.activity_event_item list, http_error) result
   | Reply_keeper_runtime_trace of {
       keeper : string;
       result : (Wire_infra.runtime_trace_snapshot, http_error) result;

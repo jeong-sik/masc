@@ -67,7 +67,7 @@ it('says which steps go with an account before it is pressed, takes them in one 
   server.saves(at('r2', { services: [], orders: [makeOrder('main', [glm])] }))
   await disconnect(form)
   expect(sent()).toEqual([{ change: 'disconnect_account', account: 'work', with_steps: [{ order: 'main', step: 0 }] }])
-  expect(modelsLine.undo.value?.edit.says.ko).toContain('「main」 순서에서 sol 모델을 뺐습니다.')
+  expect(modelsLine.told.value?.edit.says.ko).toContain('「main」 순서에서 sol 모델을 뺐습니다.')
 })
 
 it('takes no step that somebody added after the person has seen which ones go', async () => {
@@ -121,16 +121,16 @@ it('names the job that could call nothing any more, instead of asking for the sa
 
 it('says that a key or a login stays only where it is known to', () => {
   const read = (credential_source: ProviderCredentialSource, credential_state: 'configured' | 'missing' = 'configured') =>
-    staysWords({ name: 'work', label: 'work', login: null }, 'key', [{ providers: [{ id: 'work', display_name: 'work' }], credential_source, credential_state }])?.words.ko ?? null
+    staysWords({ name: 'work', label: 'work', login: null }, 'key', [{ providers: [{ id: 'work', display_name: 'work' }], credential_source, credential_state }])?.words?.ko ?? null
   expect(read({ kind: 'env', name: 'WORK_KEY' })).toBe('키는 환경 변수 WORK_KEY에 남아 있습니다.')
   // One that is written in the settings goes with the account, and one that is not there cannot stay.
   expect([read({ kind: 'provider_row', provider: 'work' }), read({ kind: 'env', name: 'WORK_KEY' }, 'missing')]).toEqual([null, null])
-  expect([staysWords({ name: 'work', label: 'work', login: 'a@example.test' }, 'login', [])?.words.ko, staysWords({ name: 'work', label: 'work', login: null }, 'login', [])]).toEqual(['로그인은 이 컴퓨터에 남아 있습니다.', null])
+  expect([staysWords({ name: 'work', label: 'work', login: 'a@example.test' }, 'login', [])?.words?.ko, staysWords({ name: 'work', label: 'work', login: null }, 'login', [])]).toEqual(['로그인은 이 컴퓨터에 남아 있습니다.', null])
 })
 
 it('calls the file a client keeps its own login in a login, and no key', () => {
   const file = { providers: [{ id: 'work', display_name: 'work' }], credential_source: { kind: 'file', path: '/client/login' }, credential_state: 'configured' } as const
-  expect(staysWords({ name: 'work', label: 'work', login: null }, 'login', [file])).toEqual({ words: { ko: '로그인은 이 컴퓨터에 남아 있습니다.', en: 'Its login is still on this computer.' }, told: 'here' })
+  expect(staysWords({ name: 'work', label: 'work', login: null }, 'login', [file])).toMatchObject({ words: { ko: '로그인은 이 컴퓨터에 남아 있습니다.' }, told: 'here' })
 })
 
 it.each<[string, readonly BilingualCopy[] | null]>([

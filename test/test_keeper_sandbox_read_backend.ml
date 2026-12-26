@@ -210,18 +210,26 @@ let test_microvm_host_path_maps_to_the_work_volume () =
       mapped
   | Error e -> Alcotest.fail e
 
+(* A guest's /tmp stays closed: masc mounts the keeper's GitHub login there,
+   and a read does not hide a token the way Execute output does. *)
 let test_container_path_outside_playground_errors () =
-  let base, config, meta = setup_config "acme-sandbox" in
+  let base, config, docker = setup_config "acme-sandbox" in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  let outside = "/etc/passwd" in
-  match
-    Keeper_sandbox_read_backend.container_path_of_host ~config ~meta
-      ~host_path:outside
-  with
-  | Ok mapped ->
-      Alcotest.failf
-        "expected error for outside-playground path, got Ok %s" mapped
-  | Error _ -> ()
+  let microvm =
+    { docker with
+      Masc.Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Micro_vm }
+  in
+  List.iter
+    (fun (meta, outside) ->
+       match
+         Keeper_sandbox_read_backend.container_path_of_host ~config ~meta
+           ~host_path:outside
+       with
+       | Ok mapped ->
+         Alcotest.failf
+           "expected error for outside-playground path, got Ok %s" mapped
+       | Error _ -> ())
+    [ docker, "/etc/passwd"; docker, "/tmp/pr_body.md"; microvm, "/tmp/pr_body.md" ]
 
 (* ── Integration: read_file error paths
    (exercised without invoking docker) ──────────────────────────── *)
@@ -486,6 +494,10 @@ let answer_probe =
   Printf.sprintf "case \"$*\" in *--probe*) printf '%%s' %s; exit 0 ;; esac\n"
     (Filename.quote fake_shim_probe)
 
+(* Over ssh the machine's shell says it is ready before the shim reads. A
+   guest's exec starts the shim itself, and nothing says so. *)
+let say_ready = "case \"$*\" in *'echo ready && exec '*) echo ready ;; esac\n"
+
 let fake_shim_trailer =
   Exec_ssh_protocol.render_trailer
     { v = Exec_ssh_protocol.newest
@@ -503,12 +515,12 @@ case "$*" in
   *--probe*) printf '%%s' '%s'; exit 0 ;;
 esac
 if [ "${1:-}" = list ]; then printf '[]\n'; exit 0; fi
-cat >/dev/null 2>/dev/null &
+%scat >/dev/null 2>/dev/null &
 printf 'remote-file-content'
 printf '%%s' '%s' >&2
 exit 0
 |}
-    fake_shim_probe fake_shim_trailer
+    fake_shim_probe say_ready fake_shim_trailer
 
 (* Publish the identity against an empty inventory first; afterwards inspect
    reports the exact guest and full facts while exec retains the shim fixture. *)
@@ -778,11 +790,11 @@ let fake_ssh_read_status_script code =
 case "$*" in
   *--probe*) printf '%%s' '%s'; exit 0 ;;
 esac
-cat >/dev/null 2>/dev/null &
+%scat >/dev/null 2>/dev/null &
 printf '%%s' '%s' >&2
 exit 0
 |}
-    fake_shim_probe
+    fake_shim_probe say_ready
     (Exec_ssh_protocol.render_trailer
        { v = Exec_ssh_protocol.newest
        ; exit = Some code
@@ -861,7 +873,7 @@ remote_endpoint = "fixture"
        asked for, one line per call. A test can then count the reads of one
        file. *)
     let reads_log = Filename.concat base "ssh-reads.log" in
-    let script = "#!/bin/sh\n" ^ answer_probe ^ "len=$(dd bs=1 count=8 2>/dev/null | od -An -tu1 | awk 'NR==1 {print $5*16777216 + $6*65536 + $7*256 + $8; exit}')\nframe=$(dd bs=1 count=$len 2>/dev/null)\ncommand=$(printf '%s' \"$frame\" | sed -E 's/^.*\"argv\":\\[\"[^\"]*\",\"[^\"]*\",\"([^\"]*)\".*$/\\1/' | base64 -d 2>/dev/null)\ncase \"$command\" in *'exec cat'*) echo whole;; *'head -c'*) echo prefix;; *) echo \"other:$(printf '%s' \"$command\" | head -c 80)\";; esac >> "
+    let script = "#!/bin/sh\n" ^ answer_probe ^ say_ready ^ "len=$(dd bs=1 count=8 2>/dev/null | od -An -tu1 | awk 'NR==1 {print $5*16777216 + $6*65536 + $7*256 + $8; exit}')\nframe=$(dd bs=1 count=$len 2>/dev/null)\ncommand=$(printf '%s' \"$frame\" | sed -E 's/^.*\"argv\":\\[\"[^\"]*\",\"[^\"]*\",\"([^\"]*)\".*$/\\1/' | base64 -d 2>/dev/null)\ncase \"$command\" in *'exec cat'*) echo whole;; *'head -c'*) echo prefix;; *) echo \"other:$(printf '%s' \"$command\" | head -c 80)\";; esac >> "
         ^ Filename.quote reads_log ^ "\ncat >/dev/null 2>/dev/null &\ncat "
         ^ Filename.quote endpoint_file ^ "\nprintf '%s' "
         ^ Filename.quote trailer ^ " >&2\nexit 0\n" in
@@ -1409,7 +1421,7 @@ let fake_ssh_recording_script ~frame_path =
   let quoted suffix = Filename.quote (frame_path ^ suffix) in
   Printf.sprintf
     {|#!/bin/sh
-case "$*" in
+%scase "$*" in
   *--probe*) printf '%%s' '%s'; exit 0 ;;
   *)
     dd bs=1 count=8 of=%s 2>/dev/null
@@ -1424,7 +1436,7 @@ printf 'remote-file-content'
 printf '%%s' '%s' >&2
 exit 0
 |}
-    fake_shim_probe
+    say_ready fake_shim_probe
     (quoted ".len") (quoted ".len") (quoted ".body") (quoted ".len") (quoted ".body")
     (Filename.quote frame_path)
     (Exec_ssh_protocol.render_trailer
@@ -1648,14 +1660,10 @@ let test_read_and_grep_report_the_endpoint_profile ~fs ~net () =
       (Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome ~fits_ceiling:(fun _ -> true)
          ~turn_sandbox_factory:None ~config ~meta
          ~args:(`Assoc [ "path", `String "read-target.txt" ]));
-    match
-      Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-        ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"."
-        ~args:(`Assoc [ "path", `String "."; "pattern", `String "remote" ])
-    with
-    | None -> Alcotest.fail "Grep was not dispatched"
-    | Some result ->
-      check "Grep" "matches" (`List [ `String "remote-file-content" ]) root result
+    check "Grep" "matches" (`List [ `String "remote-file-content" ]) root
+      (Masc.Keeper_workspace_read_ops.try_handle_with_outcome
+         ~turn_sandbox_factory:None ~config ~meta ~raw_path:"."
+         ~args:(`Assoc [ "path", `String "."; "pattern", `String "remote" ]))
   in
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
   let base, config, meta = remote_reader_at ~base:(agent_temp_dir ()) ~allowed_paths:(fun _ -> []) in
@@ -1738,6 +1746,85 @@ let with_logged_ssh ~base ~shim f =
   in
   with_fake_ssh wrapper (fun () -> f ~take_argv)
 
+(* An endpoint no connection opens to: [ssh] ends with its own exit. *)
+let fake_ssh_down_script = "#!/bin/sh\nexit 255\n"
+
+(* The files of one submission are read one after another. A check without an
+   answer is not kept for the next call, so each file would wait for the
+   connection again. *)
+let test_evidence_asks_a_down_endpoint_once () =
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
+  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> []) in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  with_logged_ssh ~base ~shim:fake_ssh_down_script @@ fun ~take_argv ->
+  let module Store = Workspace_verification_store in
+  let submission_asks () =
+    match Masc.Keeper_tool_task_runtime.evidence_artifact_reader ~config ~meta () with
+    | None -> Alcotest.fail "expected endpoint reader"
+    | Some read ->
+      List.map
+        (fun relative ->
+           (match read ~worker:meta.name ~relative with
+            | Error (Store.Evidence_read_error _) -> ()
+            | Ok _ | Error _ -> Alcotest.fail (relative ^ ": read from an endpoint that is down"));
+           take_argv () <> "")
+        [ "first.txt"; "second.txt"; "third.png" ]
+  in
+  Alcotest.(check (list bool)) "the first file asks for all of them" [ true; false; false ]
+    (submission_asks ());
+  Alcotest.(check (list bool)) "and the next submission asks for itself" [ true; false; false ]
+    (submission_asks ())
+
+(* Where a file belongs is asked of the endpoint's Git after the tool call that
+   named the file. After a call that found the endpoint down, the question
+   would wait for the connection a second time. *)
+let test_a_file_is_not_placed_over_a_lane_that_just_failed () =
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
+  let base, config, meta = named_endpoint_reader () in
+  Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+  with_logged_ssh ~base ~shim:fake_ssh_down_script @@ fun ~take_argv ->
+  let file_path =
+    Filename.concat (Keeper_sandbox.host_root_abs_of_meta ~config meta) "notes.txt"
+  in
+  let read () =
+    Keeper_sandbox_read_backend.read_file ~config ~meta ~host_path:file_path ~max_bytes:4096
+      ~timeout_sec:2.0 ()
+  in
+  (* Neither endpoint here has a checkout to name, so only the asking differs. *)
+  let placing_asks () =
+    ignore (take_argv () : string);
+    (match
+       Masc.Keeper_write_attribution.resolve_for_keeper ~config ~meta ~base_dir:base ~file_path
+     with
+     | Agent_observation.Unaddressed { reason; _ } ->
+       Alcotest.(check string) "no checkout to name" "checkout_unavailable"
+         (Agent_observation.Unattributed.reason_to_string reason)
+     | Agent_observation.Addressed _ -> Alcotest.fail "the endpoint named a checkout");
+    take_argv () <> ""
+  in
+  (match read () with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "read from an endpoint that is down");
+  Alcotest.(check bool) "the lane that just failed is not asked" false (placing_asks ());
+  write_file (Filename.concat base "fake-shim") fake_ssh_success_script;
+  (match read () with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Keeper_sandbox_read_backend.read_error_to_string error));
+  Alcotest.(check bool) "the lane that delivered is" true (placing_asks ());
+  write_file (Filename.concat base "fake-shim")
+    ("#!/bin/sh\ncase \"$*\" in *far.invalid*) exit 255 ;; esac\n" ^ fake_ssh_success_script);
+  (match
+     (Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+        ~fits_ceiling:(fun _ -> true) ~turn_sandbox_factory:None ~config ~meta
+        ~args:(`Assoc [ "path", `String "notes.txt"; "endpoint", `String "far-root" ]))
+       .disposition
+   with
+   | Tool_result.Failed _ -> ()
+   | Tool_result.Completed () | Tool_result.Deferred _ ->
+     Alcotest.fail "read from a named endpoint that is down");
+  Alcotest.(check bool) "and so is one after a call failed on another endpoint" true
+    (placing_asks ())
+
 (* A Read or Grep call that names an endpoint reaches that endpoint: ssh is
    started for the named host, and the result names this Keeper's folder
    under that endpoint's root. A call that may not name the endpoint is
@@ -1765,12 +1852,8 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
       Masc.Keeper_workspace_ops.handle_tool_search_files_with_authority
         ~read_authority ~turn_sandbox_factory:None ~config ~meta ~args
     | None ->
-      (match
-         Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-           ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"." ~args
-       with
-       | None -> Alcotest.fail "Grep was not dispatched"
-       | Some result -> result)
+      Masc.Keeper_workspace_read_ops.try_handle_with_outcome
+        ~turn_sandbox_factory:None ~config ~meta ~raw_path:"." ~args
   in
   let named name = [ "endpoint", `String name ] in
   let path_of tool (result : Masc.Keeper_tool_execution.t) =
@@ -1996,11 +2079,44 @@ esac
     (String_util.contains_substring argv "fixture.invalid")
 
 
+(* The Keeper's folder on the endpoint as a call's cwd, and a path that climbs
+   from it to [segments] (e.g. ["tmp"; "pr_body.md"]). The folder of this host
+   that stands for it lies at another depth, so the same path climbs to another
+   place from there. *)
+let climb_to ~config ~(meta : Masc.Keeper_meta_contract.keeper_meta) segments =
+  match Keeper_sandbox_remote_lane.workspace_root ~config ~meta with
+  | Error detail -> Alcotest.fail detail
+  | Ok cwd ->
+    let up =
+      String.split_on_char '/' cwd
+      |> List.filter (fun part -> part <> "")
+      |> List.map (fun (_ : string) -> "..")
+    in
+    let path = String.concat "/" (up @ segments) in
+    cwd, path
+
+let check_read_writers ~internal ~expected ?cwd ~path () =
+  let descriptor =
+    match Masc.Keeper_tool_descriptor.descriptors_for_internal internal with
+    | d :: _ -> d
+    | [] -> Alcotest.failf "no descriptor for %s" internal
+  in
+  let fields =
+    ("path", `String path)
+    :: (match cwd with None -> [] | Some c -> [ "cwd", `String c ])
+  in
+  let writers =
+    Masc.Keeper_tool_effect.of_call
+      ~sandbox:Keeper_types_profile_sandbox.(Remote_ssh, Network_inherit)
+      descriptor (`Assoc fields)
+    |> Masc.Keeper_tool_effect.writers_before_call
+  in
+  Alcotest.(check bool)
+    (Printf.sprintf "%s writers for path=%s" internal path)
+    true (writers = expected)
+
 let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
-  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app" ]) in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
-  let read ?cwd ~path () =
+  let read ~base ~config ~meta ?cwd ~path () =
     let frame_path = Filename.concat base ("frame-" ^ string_of_int (Hashtbl.hash (cwd, path))) in
     with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
     match
@@ -2014,10 +2130,23 @@ let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
        | Error error -> Alcotest.fail error
        | Ok (request, _stdin) -> request.argv)
   in
-  let check_prefix label path argv =
+  let expect_refused ~base ~config ~meta ?cwd ~path label =
+    let frame_path =
+      Filename.concat base ("refused-" ^ string_of_int (Hashtbl.hash (label, cwd, path)))
+    in
+    with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
+    (match
+       Masc.Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?cwd ~config ~meta ~path
+         ~max_bytes:4096 ()
+     with
+     | Ok _ -> Alcotest.failf "%s: expected refusal, got Ok" label
+     | Error _ -> ());
+    Alcotest.(check bool) (label ^ ": ssh was not called") false (Sys.file_exists frame_path)
+  in
+  let check_prefix ?(declared_root = "/app") label path argv =
     match argv with
     | [ "sh"; "-c"; script; "sh"; root; actual_path; "4096" ] ->
-      Alcotest.(check string) (label ^ " root is the declared path") "/app" root;
+      Alcotest.(check string) (label ^ " root is the declared path") declared_root root;
       Alcotest.(check string) (label ^ " path") path actual_path;
       Alcotest.(check bool) (label ^ " the opened file is checked against the root") true
         (String_util.contains_substring script "readlink /proc/self/fd/0");
@@ -2030,10 +2159,99 @@ let test_read_of_a_declared_path_asks_the_endpoint_for_that_path () =
     | _ ->
       Alcotest.failf "%s: unexpected argv: %s" label (String.concat " " argv)
   in
-  check_prefix "an absolute declared path" "/app/drift_monitor/windowing.py"
-    (read ~path:"/app/drift_monitor/windowing.py" ());
-  check_prefix "a relative path under a declared cwd" "/app/data/reference_embeddings.npy"
-    (read ~cwd:"/app" ~path:"data/reference_embeddings.npy" ())
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
+  (* Endpoint declaring only /app: /app opens (including via ..), /tmp is refused. *)
+  (let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app" ]) in
+   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+   check_prefix "an absolute declared path" "/app/drift_monitor/windowing.py"
+     (read ~base ~config ~meta ~path:"/app/drift_monitor/windowing.py" ());
+   check_prefix "a relative path under a declared cwd" "/app/data/reference_embeddings.npy"
+     (read ~base ~config ~meta ~cwd:"/app" ~path:"data/reference_embeddings.npy" ());
+   let app_cwd, app_climb = climb_to ~config ~meta [ "app"; "drift_monitor"; "windowing.py" ] in
+   check_prefix "a climbing path into a declared root" "/app/drift_monitor/windowing.py"
+     (read ~base ~config ~meta ~cwd:app_cwd ~path:app_climb ());
+   check_read_writers ~internal:"tool_read_file" ~expected:[ Outside_text_laws.Workspace ]
+     ~cwd:app_cwd ~path:app_climb ();
+   expect_refused ~base ~config ~meta ~path:"/tmp/pr_body.md"
+     "/tmp is refused when absent from allowed_paths";
+   let tmp_cwd, tmp_climb = climb_to ~config ~meta [ "tmp"; "pr_body.md" ] in
+   expect_refused ~base ~config ~meta ~cwd:tmp_cwd ~path:tmp_climb
+     "a climbing path to /tmp is refused when absent from allowed_paths");
+  (* Endpoint opting into /tmp via allowed_paths: /tmp opens and records Unknown_writer. *)
+  let base, config, meta =
+    remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app"; "/tmp" ])
+  in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  check_prefix ~declared_root:"/tmp" "a file in /tmp when /tmp is in allowed_paths"
+    "/tmp/pr_body.md" (read ~base ~config ~meta ~path:"/tmp/pr_body.md" ());
+  check_read_writers ~internal:"tool_read_file" ~expected:[ Outside_text_laws.Unknown_writer ]
+    ~path:"/tmp/pr_body.md" ();
+  let cwd, path = climb_to ~config ~meta [ "tmp"; "pr_body.md" ] in
+  Alcotest.(check bool) "the climbing call names a file in /tmp before it runs" true
+    (Keeper_sandbox_remote_lane.names_shared_tmp meta.sandbox_profile ~path ~cwd:(Some cwd));
+  check_prefix ~declared_root:"/tmp" "a path that climbs out of the Keeper's folder into /tmp"
+    "/tmp/pr_body.md" (read ~base ~config ~meta ~cwd ~path ());
+  check_read_writers ~internal:"tool_read_file" ~expected:[ Outside_text_laws.Unknown_writer ]
+    ~cwd ~path ()
+
+let test_grep_of_a_climbing_path_asks_the_endpoint_for_that_path () =
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
+  (* Without /tmp in allowed_paths, Grep refuses /tmp directly and via .. *)
+  (let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> []) in
+   Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+   let cwd, climb_path = climb_to ~config ~meta [ "tmp"; "pr_body.md" ] in
+   List.iter
+     (fun (label, args) ->
+        let frame_path = Filename.concat base ("grep-refused-" ^ string_of_int (Hashtbl.hash label)) in
+        with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
+        let execution = Masc.Keeper_workspace_ops.handle_tool_search_files_with_outcome
+            ~turn_sandbox_factory:None ~config ~meta ~args in
+        Alcotest.(check bool) (label ^ ": refused as policy rejection") true
+          (execution.disposition = Tool_result.Failed Tool_result.Policy_rejection);
+        Alcotest.(check bool) (label ^ ": ssh was not called") false (Sys.file_exists frame_path))
+     [ "direct /tmp", `Assoc [ "pattern", `String "title"; "path", `String "/tmp/pr_body.md" ]
+     ; "climbing /tmp", `Assoc [ "pattern", `String "title"; "path", `String climb_path; "cwd", `String cwd ]
+     ]);
+  (* With /tmp in allowed_paths, Grep climbs to /tmp and classifies it as Unknown_writer. *)
+  (let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/tmp" ]) in
+   Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+   let cwd, path = climb_to ~config ~meta [ "tmp"; "pr_body.md" ] in
+   Alcotest.(check bool) "the climbing Grep names /tmp before it runs" true
+     (Keeper_sandbox_remote_lane.names_shared_tmp meta.sandbox_profile ~path ~cwd:(Some cwd));
+   check_read_writers ~internal:"tool_search_files"
+     ~expected:[ Outside_text_laws.Unknown_writer ] ~cwd ~path ();
+   let frame_path = Filename.concat base "climb-tmp-frame" in
+   with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
+   let execution = Masc.Keeper_workspace_ops.handle_tool_search_files_with_outcome
+       ~turn_sandbox_factory:None ~config ~meta
+       ~args:(`Assoc [ "pattern", `String "title"; "path", `String path; "cwd", `String cwd ]) in
+   Alcotest.(check bool) ("the remote search was dispatched: " ^ execution.raw_output) true
+     (execution.disposition = Tool_result.Completed ());
+   match Exec_ssh_protocol.decode_request (read_file frame_path) with
+   | Error detail -> Alcotest.fail detail
+   | Ok (request, _stdin) ->
+     Alcotest.(check (option string)) "rg is given the file the call named"
+       (Some "/tmp/pr_body.md") (List.nth_opt (List.rev request.argv) 0));
+  (* With /app in allowed_paths, Grep climbs to /app and classifies it as Workspace. *)
+  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> [ "/app" ]) in
+  Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+  let cwd, path = climb_to ~config ~meta [ "app"; "notes.txt" ] in
+  Alcotest.(check bool) "a climbing /app path is not /tmp" false
+    (Keeper_sandbox_remote_lane.names_shared_tmp meta.sandbox_profile ~path ~cwd:(Some cwd));
+  check_read_writers ~internal:"tool_search_files"
+    ~expected:[ Outside_text_laws.Workspace ] ~cwd ~path ();
+  let frame_path = Filename.concat base "climb-app-frame" in
+  with_fake_ssh (fake_ssh_recording_script ~frame_path) @@ fun () ->
+  let execution = Masc.Keeper_workspace_ops.handle_tool_search_files_with_outcome
+      ~turn_sandbox_factory:None ~config ~meta
+      ~args:(`Assoc [ "pattern", `String "title"; "path", `String path; "cwd", `String cwd ]) in
+  Alcotest.(check bool) ("the remote search was dispatched: " ^ execution.raw_output) true
+    (execution.disposition = Tool_result.Completed ());
+  match Exec_ssh_protocol.decode_request (read_file frame_path) with
+  | Error detail -> Alcotest.fail detail
+  | Ok (request, _stdin) ->
+    Alcotest.(check (option string)) "rg is given the /app file the call named"
+      (Some "/app/notes.txt") (List.nth_opt (List.rev request.argv) 0)
 
 (* Check the public Grep translation, the real remote request, and rg's
    interpretation of that request. Only its final endpoint path is replaced
@@ -2104,7 +2322,7 @@ let fake_ssh_scripted_script ~frame_path ~steps =
 case "$*" in
   *--probe*) printf '%%s' '%s'; exit 0 ;;
 esac
-base=%s
+%sbase=%s
 count=$(cat "$base.count" 2>/dev/null || echo 0)
 echo $((count + 1)) > "$base.count"
 dd bs=1 count=8 of="$base.$count.len" 2>/dev/null
@@ -2119,7 +2337,7 @@ case "$count" in
 esac
 exit 0
 |}
-    fake_shim_probe
+    fake_shim_probe say_ready
     (Filename.quote frame_path)
     (String.concat "\n" (List.mapi arm steps))
 
@@ -2147,19 +2365,17 @@ let test_grep_of_a_missing_endpoint_path_is_a_path_error () =
        that is there goes on to the pattern probe, where rg accepts the pattern. *)
     let steps = [ 2, "rg: missing: No such file or directory (os error 2)\n"; test_exit, ""; 1, "" ] in
     with_fake_ssh (fake_ssh_scripted_script ~frame_path ~steps) @@ fun () ->
-    match
+    let execution =
       Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-        ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:path
+        ~turn_sandbox_factory:None ~config ~meta ~raw_path:path
         ~args:(`Assoc [ "path", `String path; "pattern", `String "needle" ])
-    with
-    | None -> Alcotest.fail "Grep was not dispatched"
-    | Some execution ->
-      let searched =
-        match List.rev (argv_of frame_path 0) with
-        | last :: _ -> last
-        | [] -> Alcotest.fail "rg was dispatched with no arguments"
-      in
-      execution, searched, argv_of frame_path 1
+    in
+    let searched =
+      match List.rev (argv_of frame_path 0) with
+      | last :: _ -> last
+      | [] -> Alcotest.fail "rg was dispatched with no arguments"
+    in
+    execution, searched, argv_of frame_path 1
   in
   (* POSIX: [test -e] exits 1 when the path does not exist. *)
   let missing, searched, probe = grep ~path:"/app/missing.txt" ~test_exit:1 in
@@ -2213,15 +2429,13 @@ let test_grep_of_a_pattern_rg_cannot_compile_is_the_callers () =
     let frame_path = Filename.concat base (Printf.sprintf "pattern-frame-%d" !searches) in
     with_fake_ssh (fake_ssh_scripted_script ~frame_path ~steps) @@ fun () ->
     let type_field = if file_type = "" then [] else [ "type", `String file_type ] in
-    match
+    let execution =
       Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-        ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"/app/src"
+        ~turn_sandbox_factory:None ~config ~meta ~raw_path:"/app/src"
         ~args:(`Assoc ([ "path", `String "/app/src"; "pattern", `String pattern ] @ type_field))
-    with
-    | None -> Alcotest.fail "Grep was not dispatched"
-    | Some execution ->
-      let dispatched = int_of_string (String.trim (read_file (frame_path ^ ".count"))) in
-      execution, List.init dispatched (argv_of frame_path)
+    in
+    let dispatched = int_of_string (String.trim (read_file (frame_path ^ ".count"))) in
+    execution, List.init dispatched (argv_of frame_path)
   in
   let is_class class_ (execution : Masc.Keeper_tool_execution.t) =
     execution.disposition = Tool_result.Failed class_
@@ -2300,8 +2514,8 @@ let test_raw_prefix_keeps_remote_bytes_that_spell_the_workspace_root () =
   with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" @@ fun () ->
   let bytes = "\137PNG /srv/masc/playground/remote-reader\n" in
   let script =
-    Printf.sprintf "#!/bin/sh\n%scat >/dev/null 2>/dev/null &\nprintf '%%b' %s\nprintf '%%s' %s >&2\nexit 0\n"
-      answer_probe
+    Printf.sprintf "#!/bin/sh\n%s%scat >/dev/null 2>/dev/null &\nprintf '%%b' %s\nprintf '%%s' %s >&2\nexit 0\n"
+      answer_probe say_ready
       (Filename.quote "\\0211PNG /srv/masc/playground/remote-reader\\n")
       (Filename.quote
          (Exec_ssh_protocol.render_trailer
@@ -3029,11 +3243,9 @@ exec "$@"
   let meta = { meta with sandbox_image = Some "base" } in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
   ensure_dir (Keeper_sandbox.host_root_abs_of_meta ~config meta);
-  match Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-      ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"."
-      ~args:(`Assoc ["path", `String "."; "pattern", `String "needle"]) with
-  | Some execution -> f execution
-  | None -> Alcotest.fail "Grep was not dispatched"
+  f (Masc.Keeper_workspace_read_ops.try_handle_with_outcome
+      ~turn_sandbox_factory:None ~config ~meta ~raw_path:"."
+      ~args:(`Assoc ["path", `String "."; "pattern", `String "needle"]))
 
 let test_unconfirmed_search_is_runtime_failure () =
   with_image_entrypoint_search ~transport_failure:true ~program_exit:1 (fun execution ->
@@ -3178,14 +3390,13 @@ exec rg --sort path "$@" .
   with_fake_docker ~guest:true script @@ fun () ->
   match
     Masc.Keeper_workspace_read_ops.try_handle_with_outcome
-      ~turn_sandbox_factory:None ~config ~meta ~op:"rg" ~raw_path:"."
+      ~turn_sandbox_factory:None ~config ~meta ~raw_path:"."
       ~args:(`Assoc (("path", `String ".") :: fields))
   with
-  | Some { data = Some data; _ } ->
+  | { data = Some data; _ } ->
     Yojson.Safe.Util.(member "matches" data |> to_list |> filter_string)
-  | Some { data = None; raw_output; _ } ->
+  | { data = None; raw_output; _ } ->
     Alcotest.failf "Grep gave no structured answer: %s" raw_output
-  | None -> Alcotest.fail "Grep was not dispatched"
 
 (* The match is at the end of a line longer than all the output Grep reads. *)
 let test_a_long_line_does_not_hide_the_other_matches () =
@@ -3364,8 +3575,8 @@ let test_run_command_scrubs_sensitive_env () =
       Alcotest.(check bool) "ANTHROPIC_API_KEY scrubbed" false
         (String_util.contains_substring env_dump "ANTHROPIC_API_KEY=")
 
-let with_turn_runtime_reader f =
-  with_fake_docker ~guest:true fake_docker_turn_runtime_script @@ fun () ->
+let with_turn_runtime_reader ?(script = fake_docker_turn_runtime_script) f =
+  with_fake_docker ~guest:true script @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
@@ -3464,6 +3675,137 @@ let test_turn_refusal_without_capture ~restore () =
     (Result.is_error (read "binary-body"));
   Alcotest.(check bool) "a preview cannot satisfy an admitted Git exit" true
     (Result.is_error (search ()))
+
+(* Keep the name reserved but not yet running while more reads arrive.
+   A second run of that name fails. An unrelated Keeper can still run. *)
+let held_docker_start = {|#!/bin/sh
+set -eu
+base=$(dirname "$0")
+case "$1" in
+  info|image) echo '[]' ;;
+  inspect) [ -f "$base/up-$4" ] && echo true ;;
+  ps) exit 0 ;;
+  run)
+    if [ "$4" = "$(cat "$base/held")" ] && [ ! -f "$base/retry" ]; then
+      if ! mkdir "$base/reserved"; then
+        touch "$base/duplicate"
+        exit 1
+      fi
+      printf x > "$base/entered"
+      read -r answer < "$base/release"
+      [ "$answer" = ready ] || exit 1
+    fi
+    touch "$base/up-$4"
+    echo started ;;
+  exec)
+    for command do :; done
+    mkdir "$base/sent-$command"
+    if [ "$command" = first ]; then read -r wait < "$base/finish"; fi
+    printf '%s' "$command" ;;
+  *) exit 2 ;;
+esac
+|}
+
+let with_fifo path f =
+  Unix.mkfifo path 0o600;
+  let fd = Unix.openfile path [Unix.O_RDWR; Unix.O_NONBLOCK; Unix.O_CLOEXEC] 0 in
+  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> f fd)
+
+type first_start = Starts | Refused | Starter_cancelled
+
+let test_parallel_first_reads ~clock outcome () =
+  with_turn_runtime_reader ~script:held_docker_start
+  @@ fun ~base:_ ~config ~meta ~host_root ~host_config_dir:_ ~factory ->
+  let file = Filename.concat (Filename.dirname (fake_docker_log_path ())) in
+  let runtime factory =
+    match Keeper_sandbox_factory.resolve factory ~cwd:host_root with
+    | Runtime {runtime; _} -> runtime
+    | No_factory | Remote_ssh_profile -> Alcotest.fail "expected a Docker runtime"
+  in
+  let module Runtime = Keeper_turn_sandbox_runtime in
+  let first = runtime factory in
+  let container_name = Runtime.For_testing.keeper_docker_container_name first in
+  write_file (file "held") container_name;
+  let next_turn = Keeper_sandbox_factory.create ~config ~meta () in
+  Fun.protect ~finally:(fun () -> Keeper_sandbox_factory.cleanup next_turn)
+  @@ fun () ->
+  let second = runtime next_turn in
+  (* The FIFOs order the operations. A timeout only bounds a deadlock. *)
+  let timeout_sec = 30. in
+  let read factory command =
+    Keeper_sandbox_read_backend.run_command ~turn_sandbox_factory:factory
+      ~config ~meta ~command_argv:["cat"; command] ~max_bytes:(String.length command)
+      ~timeout_sec ()
+  in
+  let received command = function
+    | Ok data -> Alcotest.(check string) "own command returned" command data
+    | Error detail -> Alcotest.fail detail
+  in
+  with_fifo (file "entered") @@ fun entered ->
+  with_fifo (file "release") @@ fun release ->
+  with_fifo (file "finish") @@ fun finish ->
+  let signal fd answer =
+    let line = answer ^ "\n" in
+    let size = String.length line in
+    if Unix.write_substring fd line 0 size <> size then Alcotest.fail "incomplete signal"
+  in
+  Eio.Time.with_timeout_exn clock timeout_sec @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let context, report = Eio.Promise.create () in
+  let leader = Eio.Fiber.fork_promise ~sw (fun () ->
+    Eio.Cancel.sub (fun cancel ->
+      Eio.Promise.resolve report cancel;
+      read factory "first")) in
+  Eio_unix.await_readable entered;
+  let send factory command =
+    command, Eio.Fiber.fork_promise ~sw (fun () -> read factory command)
+  in
+  let waiting =
+    [send factory "one"; send factory "two"; send factory "three";
+     send next_turn "four"; send next_turn "five"]
+  in
+  Eio.Fiber.first
+    (fun () -> ignore (read factory "withdrawn"); Alcotest.fail "read bypassed startup")
+    (fun () -> ());
+  let other = make_meta ~name:"other-reader" ~sandbox:Keeper_types_profile_sandbox.Docker in
+  let independent = Runtime.create ~config ~meta:other ~image:(Runtime.image first) () in
+  ensure_dir (Runtime.host_root independent);
+  (match Runtime.exec_argv ~validate_cached_container:true independent
+           ~cwd:(Runtime.host_root independent) ~command_argv:["cat"; "other"] with
+   | Ok _ -> ()
+   | Error detail -> Alcotest.fail detail);
+  (match outcome with
+   | Starts -> signal release "ready"
+   | Refused -> signal release "fail"
+   | Starter_cancelled ->
+     write_file (file "retry") "";
+     Eio.Cancel.cancel (Eio.Promise.await context) Exit);
+  let checked = List.map (fun (name, job) -> name, Eio.Promise.await_exn job) waiting in
+  signal finish "finish";
+  let leader_result = Eio.Promise.await leader in
+  Alcotest.(check bool) "no conflicting run" false (Sys.file_exists (file "duplicate"));
+  Alcotest.(check bool) "cancelled waiter sent no command" false
+    (Sys.file_exists (file "sent-withdrawn"));
+  match outcome, leader_result with
+  | Refused, Ok (Error detail) ->
+    List.iter (fun (name, answer) ->
+      Alcotest.(check (result string string)) "shared start failure" (Error detail) answer;
+      Alcotest.(check bool) "command not submitted" false
+        (Sys.file_exists (file ("sent-" ^ name)))) checked;
+    write_file (file "retry") "";
+    received "retry" (read factory "retry")
+  | Starts, Ok result ->
+    received "first" result;
+    List.iter (fun (name, result) -> received name result) checked;
+    List.iter (fun handle ->
+      Alcotest.(check bool) "each turn acquired the running container" true
+        (Runtime.For_testing.get_state handle = Runtime.Running {container_name}))
+      [first; second]
+  | Starter_cancelled, Error (Eio.Cancel.Cancelled _) ->
+    List.iter (fun (name, result) -> received name result) checked
+  | _, Error exn -> raise exn
+  | Refused, Ok (Ok _) | Starter_cancelled, Ok _ ->
+    Alcotest.fail "the first request should not have succeeded"
 
 let test_turn_runtime_reuses_single_container () =
   with_turn_runtime_reader @@ fun ~base:_ ~config ~meta ~host_root:_ ~host_config_dir ~factory ->
@@ -4633,6 +4975,10 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_unresolved_endpoint_leads_and_keeps_the_tree_refusal;
           Alcotest.test_case "failed preflight keeps its error and the tree refusal" `Quick
             test_failed_endpoint_preflight_keeps_original_error_and_tree_refusal;
+          Alcotest.test_case "evidence asks a down endpoint once per submission" `Quick
+            test_evidence_asks_a_down_endpoint_once;
+          Alcotest.test_case "a file is not placed over a lane that just failed" `Quick
+            test_a_file_is_not_placed_over_a_lane_that_just_failed;
           Alcotest.test_case "own tree translates even under a declared root" `Quick
             test_own_tree_translates_even_under_a_declared_root;
           Alcotest.test_case "Read and Grep report the endpoint profile" `Quick
@@ -4649,6 +4995,8 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_a_named_endpoint_that_fails_its_preflight_is_unavailable;
           Alcotest.test_case "read of a declared path asks the endpoint for that path"
             `Quick test_read_of_a_declared_path_asks_the_endpoint_for_that_path;
+          Alcotest.test_case "Grep of a climbing path asks the endpoint for that path"
+            `Quick test_grep_of_a_climbing_path_asks_the_endpoint_for_that_path;
           Alcotest.test_case "Grep preserves regex bytes through remote dispatch"
             `Quick test_grep_preserves_regex_bytes_through_remote_dispatch;
           Alcotest.test_case "Grep of a missing endpoint path is a path error"
@@ -4698,6 +5046,12 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_run_command_projects_keeper_secret_dir;
           Alcotest.test_case "turn runtime reuses single container" `Quick
             test_turn_runtime_reuses_single_container;
+          Alcotest.test_case "parallel cold reads share one Docker start, not the commands"
+            `Quick (test_parallel_first_reads ~clock Starts);
+          Alcotest.test_case "a failed Docker start reaches all readers and permits a later start"
+            `Quick (test_parallel_first_reads ~clock Refused);
+          Alcotest.test_case "cancelling the Docker starter leaves waiting reads runnable"
+            `Quick (test_parallel_first_reads ~clock Starter_cancelled);
           Alcotest.test_case
             "typed target leaves image preflight to runtime creation"
             `Quick test_typed_guest_target_leaves_image_preflight_to_runtime_creation;

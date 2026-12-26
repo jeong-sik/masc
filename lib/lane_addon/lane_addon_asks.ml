@@ -1,15 +1,24 @@
 open Result.Syntax
 
+type asked_for =
+  { keeper : Keeper_id.Keeper_name.t
+  ; called : bool
+  }
+
+let not_called =
+  "this server had not seen the Keeper call a tool of this installation when the question was asked"
+
 type ask =
   { ask_id : string
   ; declaration_id : string
   ; title : string
   ; questions : Keeper_ask.question list
   ; context : string option
+  ; asked_for : asked_for option
   ; asked_at : float
   }
 
-let ask ~ask_id ~declaration_id ~title ~questions ?context ~asked_at () =
+let ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~asked_at () =
   let ids = List.map (fun (question : Keeper_ask.question) -> question.question_id) questions in
   if String_util.is_blank ask_id then Error "an installation question requires a non-blank request id"
   else if String_util.is_blank declaration_id then Error "an installation question requires its declaration id"
@@ -17,7 +26,7 @@ let ask ~ask_id ~declaration_id ~title ~questions ?context ~asked_at () =
   else if questions = [] then Error "an installation question requires at least one question"
   else if List.length (List.sort_uniq String.compare ids) <> List.length ids
   then Error "an installation question names a question id twice"
-  else Ok { ask_id; declaration_id; title; questions; context; asked_at }
+  else Ok { ask_id; declaration_id; title; questions; context; asked_for; asked_at }
 
 let questions_of_json = function
   | `List (_ :: _ as values) ->
@@ -58,11 +67,18 @@ let list key decode fields =
 
 let event_to_json : event -> Yojson.Safe.t = function
   | Keeper_ask.Asked a ->
+    let asked_for =
+      match a.asked_for with
+      | None -> []
+      | Some { keeper; called } ->
+        [ "keeper", `Assoc [ "name", `String (Keeper_id.Keeper_name.to_string keeper); "called", `Bool called ] ]
+    in
     `Assoc
-      [ "kind", `String "asked"; "ask_id", `String a.ask_id; "declaration_id", `String a.declaration_id
-      ; "title", `String a.title; "questions", `List (List.map Keeper_ask.question_to_json a.questions)
-      ; "context", (match a.context with None -> `Null | Some context -> `String context)
-      ; "asked_at", `Float a.asked_at ]
+      ([ "kind", `String "asked"; "ask_id", `String a.ask_id; "declaration_id", `String a.declaration_id
+       ; "title", `String a.title; "questions", `List (List.map Keeper_ask.question_to_json a.questions)
+       ; "context", (match a.context with None -> `Null | Some context -> `String context)
+       ; "asked_at", `Float a.asked_at ]
+       @ asked_for)
   | Keeper_ask.Answered { ask_id; answers; responder; answered_at } ->
     `Assoc
       [ "kind", `String "answered"; "ask_id", `String ask_id
@@ -73,13 +89,31 @@ let event_to_json : event -> Yojson.Safe.t = function
       [ "kind", `String "withdrawn"; "ask_id", `String ask_id; "reason", `String reason
       ; "withdrawn_at", `Float withdrawn_at ]
 
+let asked_for_of_json = function
+  | `Assoc fields ->
+    let* () =
+      Json_decode_fields.object_members ~context:"installation question event keeper"
+        ~required:[ "name"; "called" ] fields
+    in
+    let* name = text "name" fields in
+    let* keeper = Keeper_id.Keeper_name.of_string name in
+    (match field "called" fields with
+     | Some (`Bool called) -> Ok { keeper; called }
+     | _ -> Error "called requires a boolean")
+  | _ -> Error "keeper requires an object"
+
 let event_of_json : Yojson.Safe.t -> (event, string) result = function
   | `Assoc fields ->
     let* kind = text "kind" fields in
-    let exact required = Json_decode_fields.object_members ~context:"installation question event" ~required fields in
+    let exact ?optional required =
+      Json_decode_fields.object_members ~context:"installation question event" ~required ?optional fields
+    in
     (match kind with
      | "asked" ->
-       let* () = exact [ "kind"; "ask_id"; "declaration_id"; "title"; "questions"; "context"; "asked_at" ] in
+       let* () =
+         exact [ "kind"; "ask_id"; "declaration_id"; "title"; "questions"; "context"; "asked_at" ]
+           ~optional:[ "keeper" ]
+       in
        let* ask_id = text "ask_id" fields in
        let* declaration_id = text "declaration_id" fields in
        let* title = text "title" fields in
@@ -90,8 +124,13 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
          | Some (`String context) -> Ok (Some context)
          | _ -> Error "context requires a string or null"
        in
+       let* asked_for =
+         match field "keeper" fields with
+         | None -> Ok None
+         | Some json -> Result.map Option.some (asked_for_of_json json)
+       in
        let* asked_at = number "asked_at" fields in
-       let* a = ask ~ask_id ~declaration_id ~title ~questions ?context ~asked_at () in
+       let* a = ask ~ask_id ~declaration_id ~title ~questions ?context ?asked_for ~asked_at () in
        Ok (Keeper_ask.Asked a)
      | "answered" ->
        let* () = exact [ "kind"; "ask_id"; "answers"; "responder"; "answered_at" ] in
@@ -222,11 +261,20 @@ let find rows ask_id = List.find_map (fun (id, row) -> if String.equal id ask_id
 
 type record_outcome = Recorded | Already_recorded | Id_reused
 
+let same_keeper left right =
+  Option.equal
+    (fun left right -> Keeper_id.Keeper_name.equal left.keeper right.keeper)
+    left right
+
 let record store (a : ask) =
   (* The title comes from the package manifest, which an update may change
-     while the question is open. *)
+     while the question is open. Whether the Keeper had called is what the
+     host saw, not a part of the request: a package that lists its request
+     again asks the same question. *)
   let classify_existing recorded =
-    if recorded.questions = a.questions && recorded.context = a.context then Already_recorded else Id_reused
+    if recorded.questions = a.questions && recorded.context = a.context && same_keeper recorded.asked_for a.asked_for
+    then Already_recorded
+    else Id_reused
   in
   let* current = rows store ~declaration_id:a.declaration_id in
   match find current a.ask_id with
@@ -275,7 +323,7 @@ let answer store ~declaration_id ~ask_id ~submissions ~responder ~now =
     let* after = rows store ~declaration_id |> Result.map_error (fun detail -> Store_failed detail) in
     (match find after ask_id with
      | Some (_, Keeper_ask.Answered_by canonical) when canonical.answered_at = now && canonical.answers = answers ->
-       Ok answers
+       Ok (asked, answers)
      | Some (_, Keeper_ask.Answered_by { answered_at; _ }) -> Error (Already_answered { answered_at })
      | Some (_, Keeper_ask.Withdrawn_because { withdrawn_at; _ }) -> Error (Already_withdrawn { withdrawn_at })
      | Some (_, Keeper_ask.Open) | None -> Error (Store_failed "the committed answer has no answered row"))

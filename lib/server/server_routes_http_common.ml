@@ -305,6 +305,11 @@ let handle_unified_post_mcp
                reqd
                (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
            | Ok (Auth_gate.Authenticated caller) ->
+             (* A streamed answer outlives this judgement, so the response judges
+                the request again ([Server_sse_response]). *)
+             Server_keeper_event_readers.with_admission
+               (Server_keeper_event_readers.admission (mcp_profile_access profile) gate_req)
+             @@ fun () ->
              let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
              let engine_ready =
                match current_server_state_opt () with

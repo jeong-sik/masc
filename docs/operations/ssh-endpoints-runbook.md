@@ -58,6 +58,9 @@ Omitted path defaults resolve against the MASC base path:
 - pinned host key: `.masc/ssh/known_hosts.d/builder`
 
 Unknown endpoint keys and unknown endpoint names are load errors.
+Use absolute paths for `remote_root` and `allowed_paths`. Avoid empty
+components, `.` and `..` because the server compares the two paths before
+contacting the endpoint. Only `remote_root` can end in slashes.
 
 Each shim/probe command authenticates a new SSH connection using the dedicated
 identity and pinned hosts file. MASC disables connection sharing, ambient agent
@@ -286,7 +289,7 @@ Every Effect command runs in the Effect box. The box opens the Keeper's own
 root and `/tmp` read-write; `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`,
 `/opt`, `/proc` and `/sys` read-only; `/dev/null` read-write and `/dev/zero`,
 `/dev/urandom`, `/dev/random` read-only; then `read_roots` read-only and
-`write_roots` read-write. Network is not restricted. Another Keeper's root on the same endpoint is refused by the kernel, however the path to it is spelled, provided remote_root is outside /tmp: the box opens /tmp read-write to every payload, and the config check does not refuse a remote_root under /tmp. Keep remote_root outside /tmp.
+`write_roots` read-write. Network is not restricted. Another Keeper's root on the same endpoint is refused by the kernel, however the path to it is spelled, provided remote_root is outside /tmp: the box opens /tmp read-write to every payload, and the config check does not refuse a remote_root under /tmp. Keep remote_root outside /tmp, also after its links are followed. File tools do not open `/tmp` by default; `runtime.toml` refuses an `allowed_paths` entry that covers `remote_root` by its spelling, but does not notice a link that leads `remote_root` into `/tmp`, so adding `/tmp` to `allowed_paths` on such an endpoint would expose every Keeper's root. Where `/tmp` is opened through `allowed_paths` and `/tmp` is itself a link, `Read` and `Edit` end in `sandbox_root_moved`; `Write` follows it, as commands do.
 `HOME` is the Keeper's root whatever the env file declares, so a Keeper no
 longer reads the account's `~/.gitconfig`, `~/.npmrc`, `~/.netrc` or
 `~/.ssh` as its own. `TMPDIR` is a `.tmp` directory under the root; when the
@@ -407,14 +410,33 @@ commands and file operations still work if the workspace checks pass.
 Commands that use GitHub depend on the endpoint's network and the Keeper's
 own login.
 
-A workspace preflight pass is reused between calls. Read, Grep, a read authority
-and Execute with `intent=auto` reuse a successful result for
-`ssh_preflight_read_ttl_sec` seconds under `[sandbox]` in runtime.toml,
-default 300. A refusal and every call that may write reuse it for
-`ssh_preflight_ttl_sec` seconds, default 60, so a freed disk or a repaired
-workspace is noticed within that time. A cold workspace check uses up to six
-SSH connections. Admission
-checks the login live after workspace readiness passes.
+The result of a workspace preflight is reused between calls. Both times are
+under `[sandbox]` in runtime.toml.
+
+- **It passed.** Read, Grep, a read authority and Execute with `intent=auto`
+  reuse it for `ssh_preflight_read_ttl_sec` seconds, default 300. A call that
+  may write reuses it for `ssh_preflight_ttl_sec` seconds, default 60.
+- **The endpoint refused.** The refusal is reused for `ssh_preflight_ttl_sec`
+  seconds, so a freed disk or a repaired workspace is noticed within that time.
+- **The endpoint did not answer.** Nothing is reused. The next call asks again,
+  so an endpoint that is back is used at once. While it is down, each call
+  waits for the connection again: for the connect timeout when nothing
+  answers, and longer when the endpoint takes the connection and then stalls.
+
+A failed `Execute` says which of the last two it was in `preflight`: `refused`
+or `unanswered`. `unanswered` is also what a refused login and a host key
+mismatch give, because `ssh` ends with exit 255 for them as for a connection
+that does not open. Each call then tries to log in again. Repair the key soon.
+From OpenSSH 9.8 on, an `sshd` keeps a penalty per client address
+(`PerSourcePenalties`, on by default): five seconds for each failed login, and
+once 15 seconds have built up, which about four failures in quick succession
+do, it refuses every connection from that address, for up to ten minutes.
+This server's other accounts on that host are then refused too.
+`PerSourcePenaltyExemptList` in that host's `sshd_config` can exempt this
+server's address.
+
+A cold workspace check uses up to six SSH connections. Admission checks the
+login live after workspace readiness passes.
 
 The Dashboard's Keeper sandbox settings select from the current runtime
 endpoint registry and display the server's last shim/dispatch observations.
@@ -434,7 +456,23 @@ shared paths. Keepers on one endpoint share the following resources:
 - `/tmp` and the endpoint's `write_roots`. Every keeper can write there, so a
   keeper that runs a file another one put there runs it with its own token.
   The shim config therefore refuses a `read_roots` entry, a `path` entry and
-  an `env_file` under either.
+  an `env_file` under either. File tools (`Read`, `Grep`, `Write` and `Edit`)
+  do not open `/tmp` by default; an endpoint opts in by listing `/tmp` (or a
+  subfolder under it) in `allowed_paths`. Where `/tmp` is opened through
+  `allowed_paths`, `Read` and `Grep` read it without approval, where a command
+  goes to the Gate first, so what one keeper leaves there another can read.
+  They show a file as it is: a token that a command's output would mask is not
+  masked in theirs. The session record takes a file read in `/tmp` as text of
+  an `unknown` writer, as it takes a command's output. An approval rule asks
+  after such text only when it lists `unknown`, and the shipped templates do
+  not. `Read` refuses a file that a link leads to outside the declared root.
+  `Grep` follows the links in the path it is given, to whatever the box opens
+  to commands, and the record goes by the name in the call: through a link in
+  the Keeper's own folder, a file in `/tmp` counts as the Keeper's. `Write` and
+  `Edit` ask the Gate, refuse a file that is itself a link, a named pipe or a
+  device, and confine a write approved for a declared root in `/tmp` to that
+  root alone. They write in an `allowed_paths` folder below `/tmp` only while
+  it is a folder and not a link.
 - signals and metadata. A keeper can still signal its neighbours' processes
   and change the mode of their files. Landlock does not restrict those calls.
   Direct access to file contents is subject to the box's filesystem rules.
@@ -452,7 +490,9 @@ shared paths. Keepers on one endpoint share the following resources:
 
 Use one endpoint per trust domain, and when keepers must not reach each other
 at all, give each its own unix account and declare a separate endpoint per
-account.
+account. Accounts of one machine still share its `/tmp`. A file there is
+readable to the others unless its mode says otherwise, and when an endpoint
+opens `/tmp` through `allowed_paths`, `Write` gives a new file mode 0644.
 
 The endpoint's `max_concurrent_sessions` semaphore is also shared by every
 keeper pointed at it. Raising a keeper's throughput lowers its neighbours'.
@@ -638,8 +678,9 @@ access as described above. The probe reports kernel capability only. Verify
 own-root access after the switch with an Effect command. A Docker Desktop
 bind mount has produced a box that refused the Keeper's own root. To a shim
 without `effect_box` the server sends no Effect command: each one ends with
-`remote_ssh_effect_box_missing`. The server probes such a shim again on every
-call, so a replaced shim is used without a server restart.
+`remote_ssh_effect_box_missing`. This is a refusal, reused for
+`ssh_preflight_ttl_sec` seconds. The first call after that probes the shim
+again, so a replaced one is used without a restart.
 
 ### Reading the evidence instead of the report
 
@@ -665,11 +706,11 @@ sentence saying so is not.
 | `remote_ssh_endpoint_missing` | The keeper has no endpoint name. | Set `remote_endpoint` in the same keeper update. |
 | `remote_ssh_endpoint_unknown` | The name is absent from the endpoint registry. | Declare the exact table or correct the keeper name. |
 | `remote_ssh_host_key_confirmation_mismatch` | Retyped fingerprint differs from the scan. | Stop and re-verify out of band; do not write the key. |
-| `remote_ssh_endpoint_unreachable` | Pinned SSH connect/probe failed or exited 255. | Check host/port, sshd, key authorization, host key, and connect timeout. |
+| `remote_ssh_endpoint_unreachable` | The shim's `--probe` did not succeed. In a failed `Execute`, `preflight` says how. `unanswered`: `ssh` itself failed (exit 255: the connection, the host key or the login), it could not be started, or the time ran out. `refused`: the endpoint ran the probe and it failed; exit 127 means no shim on the remote PATH. | `unanswered`: check host/port, sshd, key authorization, host key, and connect timeout. `refused`: verify the installed binary and remote PATH, or reinstall the shim. |
 | `remote_ssh_probe_invalid` | `--probe` did not return the typed probe JSON. | Verify the installed binary and remote PATH; reinstall the shim. |
 | `remote_shim_version_skew` | Remote shim major version is incompatible. | Build and bootstrap the shim from the same MASC revision. |
 | `remote_shim_outdated` (WARN, not a failure) | The endpoint's shim names a different MASC release than this server, or names none because it predates the stamp. The lane keeps running, as long as the shim offers `effect_box`. | Reinstall the shim from this server's release with the same bootstrap command. |
-| `remote_ssh_effect_box_missing` | The server did not send an Effect command, because the shim's `--probe` lists no `effect_box`. A shim from v0.83.17 or before does not know the box and would run the command inside reach of the other Keepers on the endpoint. A newer shim leaves it out when the kernel's Landlock ABI is below 3. | Reinstall the shim from this server's release with the same bootstrap command; the next call uses it. If the shim is already current, move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
+| `remote_ssh_effect_box_missing` | The server did not send an Effect command, because the shim's `--probe` lists no `effect_box`. A shim from v0.83.17 or before does not know the box and would run the command inside reach of the other Keepers on the endpoint. A newer shim leaves it out when the kernel's Landlock ABI is below 3. | Reinstall the shim from this server's release with the same bootstrap command; calls use it within `ssh_preflight_ttl_sec` seconds. If the shim is already current, move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
 | `effect_box_unsupported` | The shim refused an Effect command: this endpoint's kernel cannot build the Effect box, because its Landlock ABI is below 3. The shim's `--probe` lists no `effect_box`, so the server normally stops first with `remote_ssh_effect_box_missing`. The shim does not run an Effect command unboxed. | Move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
 | `effect_box_error` | The shim refused an Effect command: the box could not be built, or the config breaks a rule read on the resolved path. For an entry the config declares, the detail names the key and the entry's number, never the entry's path. The shim's own fixed names (the system read roots, `/tmp`, the request root) it does print. | `<key> entry N cannot be granted`: the entry is a link, is not a directory, or is not on the host. `<key> entry N resolves inside remote_root`, `path entry N resolves inside remote_root` or `... resolves to remote_root or to a directory above it`: a link leads a `read_roots` or `write_roots` entry, or a `path` directory, into the endpoint root or above it. `... resolves under a write_roots entry or the shared tmp directory`: a link leads a `read_roots` entry, a `path` entry or the `env_file` under `/tmp` or a `write_roots` entry. `the program found through path= resolves under ...` or `... resolves inside remote_root`: the program a lookup in `path=` found for the name the request gave without a slash is there. `the program found through path= cannot be resolved`: that program was removed or re-pointed between its lookup and its check; run the request again, and look for a link that is being changed. `the request root resolves under the system read root ...`: `remote_root` is kept under a system read root; move it. `the request root cannot be resolved` or `the ruleset cannot be created`: the endpoint's filesystem or kernel could not build the box; the reason follows the colon. Fix the config or the link. |
 | `remote_git_unavailable` | Remote `git --version` failed. | Install/fix git for the endpoint account. |
@@ -683,9 +724,9 @@ sentence saying so is not.
 | `remote_ssh_env_not_allowlisted` | Typed env is not in the endpoint allowlist. | Remove it or explicitly review and add the non-secret name. |
 | `remote_ssh_path_jail_violation` | cwd/path escapes the keeper's remote root. | Correct the logical keeper path; do not weaken the jail. |
 | `remote_ssh_redirect_unavailable` | Execute requested a remote file redirect not represented by typed remote file operations. | Use stdout/stderr or a supported remote read/write workflow; track masc#31442. |
-| `remote_ssh_local_timeout` | The host-side connect+run+drain wall clock expired. | Check network/host load; compare with remote timeout evidence. |
+| `remote_ssh_local_timeout` | The host-side wall clock expired after the request was sent, so the command may have run. It starts when the endpoint is ready and covers the run and the drain. | Check network/host load; compare with remote timeout evidence. |
 | `remote_ssh_remote_timeout` | The shim's payload timer expired. | Reduce the operation or deliberately increase its typed timeout. |
-| `remote_ssh_transport_error` | Frame/trailer/channel integrity failed. | Inspect sshd/shim logs and revision identity; do not treat it as payload exit. |
+| `remote_ssh_transport_error` | Frame/trailer/channel integrity failed. A detail that starts with `the request was not sent` means the endpoint never said it was ready, and the command did not run. | `the request was not sent`: check host/port, sshd, key authorization, network, and that the account's shell startup files print nothing. Anything else: inspect sshd/shim logs and revision identity; do not treat it as payload exit. |
 | `remote_ssh_version_error` | A request or result frame has an unsupported protocol version. | Align MASC and shim revisions. |
 | `remote_ssh_shim_config_error` | `/etc/masc-exec-shim.conf` is missing, invalid, owned by neither root nor the shim's account, or may be written by its group or every user; or the `env_file=` it names is not a regular file, cannot be read, has a malformed line, or fails the same owner and mode rule. | A detail that names the env file's path (`cannot read env_file <path>`, `env_file <path> is not a regular file`, `env_file <path> line N: ...`, `env_file <path> is owned by uid N`, `env_file <path> is writable by ...`): fix that file. The bootstrap keeps `env_file=` when it is rerun. `config file <path> is owned by uid N` or `config file <path> is writable by ...`: make the config root-owned `0644` with `sudo chown root:root` and `sudo chmod 0644`; rerunning bootstrap resets the mode but keeps the owner of an existing file. Any other detail is about the config file, including `env_file must not be empty` and `env_file must be an absolute path` (the `env_file=` line itself is wrong): fix the line in `/etc/masc-exec-shim.conf`. Rerunning the bootstrap does not repair a config it cannot read: it parses the existing one with the shim's rules and stops on the error. Or the config breaks an Effect box rule and the detail says which: `remote_root must not be, contain or lie inside a system read root` and `read_roots must not name, contain or lie inside remote_root` (the same for `write_roots`): move `remote_root` or the entries; the bootstrap stops on the same config, so repair the file first. Or `read_roots and write_roots must not lie inside the shared tmp directory`, `read_roots must not lie inside a write_roots entry`, `path entry N lies under a write_roots entry`, `path entry N is not under a system read root or a read_roots entry`, `env_file must not lie inside the shared tmp directory` or `... a write_roots entry`. Add `read_roots=` for the directory `path=` names outside the system roots, and move what Keepers must not share out of `/tmp` and `write_roots`. |
 | `remote_ssh_shim_error` | The shim failed before producing a payload result. | Inspect the named shim detail and remote system state. |
@@ -696,7 +737,10 @@ sentence saying so is not.
 
 A shim refusal (`remote_ssh_shim_config_error`, `effect_box_unsupported`,
 `effect_box_error`) reaches a Keeper as a failed lane whose detail is the
-shim's text. `keeper_lane_status` shows it as `shim_refused`.
+shim's text. `keeper_lane_status` shows it as `shim_refused`. A request that
+never left this server shows as `not_sent`, and its command did not run. One
+that left and whose answer could not be read shows as `transport_failed`, and
+its command may have run.
 
 When reporting an incident, include timestamp, endpoint, keeper, exact error,
 MASC source revision, shim probe/version, retryability, and observed recovery.

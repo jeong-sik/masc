@@ -1005,6 +1005,48 @@ let test_approval_card_waits_for_its_registration () =
   check bool "shutdown cancels the worker" true !cancelled
 ;;
 
+(* A person presses a button on this text. The value in a header is hidden, and
+   the command behind it stays in view wherever the text appears. *)
+let test_an_approval_shows_what_runs_behind_a_header () =
+  let open Yojson.Safe.Util in
+  let value = "Zq81mmTPfk22" in
+  let command step =
+    Printf.sprintf {|curl -H "Authorization: Bearer %s" https://example.org && ./%s.sh|} value step
+  in
+  let posted = ref [] in
+  let outcomes =
+    run_adapter
+      [ Masc.Keeper_chat_events.Run_started { run_id = "run-header"; thread_id = "t" }
+      ; Masc.Keeper_chat_events.Tool_approval_requested
+          { tool_call_id = "tc-header"
+          ; approval_id = "ap-header"
+          ; tool_call_name = "Execute"
+          ; args = json_string (`Assoc [ "command", `String (command "arguments") ])
+          ; question = command "question"
+          ; because = command "reason"
+          }
+      ; reply_details "done"
+      ; Masc.Keeper_chat_events.Run_finished { run_id = "run-header" }
+      ]
+      ~send_plain:(fun ~content:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+      ~post_approval:(fun ~wait:_ ~content ~blocks ->
+        posted := S.build_message_body ~channel:"C1" ~content ~blocks () :: !posted;
+        Ok "1700000100.000004")
+  in
+  check bool "the answer settled" true (outcomes = [ Ok () ]);
+  match !posted with
+  | [ body ] ->
+    check bool "the value is hidden" false (contains body value);
+    let body = Yojson.Safe.from_string body in
+    let card = json_string (body |> member "blocks") in
+    List.iter
+      (fun step -> check bool ("the card holds the " ^ step) true (contains card ("./" ^ step ^ ".sh")))
+      [ "question"; "reason"; "arguments" ];
+    check bool "the notification holds the question" true
+      (contains (body |> member "text" |> to_string) "./question.sh")
+  | _ -> fail "expected one posted approval prompt"
+
 let test_tool_approval_prompt_post_and_settle_updates_message () =
   let posted = ref [] in
   let updated = ref [] in
@@ -1407,6 +1449,8 @@ let suites =
             test_approval_buttons_only_for_a_live_question
       ; test_case "a settled card waits for its original app" `Quick
             test_approval_card_waits_for_its_registration
+      ; test_case "an approval shows what runs behind a header" `Quick
+            test_an_approval_shows_what_runs_behind_a_header
       ; test_case "tool approval posts interactive buttons and updates on settlement" `Quick
             test_tool_approval_prompt_post_and_settle_updates_message
       ; test_case "a replaced prompt cannot be claimed after authorization" `Quick

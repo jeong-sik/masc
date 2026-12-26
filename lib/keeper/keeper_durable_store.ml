@@ -757,13 +757,15 @@ let gate_pending_store =
          let log_path = Keeper_gate_path.pending_log ~base_path in
          let validate contents =
            let module Codec = Keeper_approval_queue_codec in
-           let* json =
-             try Ok (Yojson.Safe.from_string contents)
-             with Yojson.Json_error detail -> Error (path ^ ": invalid JSON: " ^ detail)
+           let* pending_map, delivery_map, next_sequence, snapshot_generation, entry_errors =
+             Codec.snapshot_of_text ~base_path contents
+             |> Result.map_error (fun detail -> path ^ ": " ^ detail)
            in
-           let* () = Codec.validate_pending_snapshot ~base_path json in
-           let* pending_map, delivery_map, next_sequence, snapshot_generation, _ =
-             Codec.snapshot_of_yojson ~base_path json
+           (* An entry the loader would drop closes the store at boot too. *)
+           let* () =
+             match entry_errors with
+             | [] -> Ok ()
+             | first :: _ -> Error (path ^ ": " ^ first)
            in
            let* log = read_optional_regular_file log_path in
            let bytes = match log with Some bytes -> bytes | None -> "" in

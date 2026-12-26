@@ -1,7 +1,7 @@
 (** OTel Spans — OpenTelemetry span lifecycle for masc.
 
-    When [MASC_OTEL_ENABLED=true] (default), creates real OTel spans exported via OTLP.
-    When explicitly disabled, all operations are zero-cost no-ops.
+    While {!Otel_config.enabled}, creates spans and exports them over OTLP.
+    Otherwise every operation only runs its body.
 
     @since 2.103.0 *)
 
@@ -39,8 +39,9 @@ val setup_exporter_with :
 
 (** Setup OTLP exporter using the cohttp-eio HTTP/protobuf backend.
     Forks a 500ms tick fiber under [sw] for periodic batch flush.
-    [endpoint] defaults to {!Otel_config.endpoint}. No-op when OTel is
-    disabled, which it is until {!Otel_config.load} has run. *)
+    [endpoint] defaults to {!Otel_config.endpoint}. When OTel is disabled,
+    which it is until {!Otel_config.load} has run, only writes a warning if
+    [OTEL_EXPORTER_OTLP_ENDPOINT] is set. *)
 val setup_exporter
   :  ?endpoint:string
   -> ?probe_interval:float
@@ -78,7 +79,7 @@ val probe_endpoint :
     Safe to call when disabled (no-op). Resets [is_exporter_active] to [false]. *)
 val shutdown : ?enabled:bool -> unit -> unit
 
-(** [with_span ~name ~attrs f] wraps [f] in an OTel span.
+(** [with_span ~name ~kind ~attrs f] wraps [f] in an OTel span.
     When disabled, calls [f] with a no-op trace-id extractor.
     [f] receives a thunk that returns [Some trace_id_hex] inside a span,
     [None] otherwise.
@@ -87,6 +88,7 @@ val shutdown : ?enabled:bool -> unit -> unit
     the ambient parent. Use at operation boundaries to keep traces small. *)
 val with_span :
   name:string ->
+  ?kind:Opentelemetry.Span.kind ->
   ?attrs:Opentelemetry.key_value list ->
   ?force_new_trace_id:bool ->
   ((unit -> (string * string) option) -> 'a) ->

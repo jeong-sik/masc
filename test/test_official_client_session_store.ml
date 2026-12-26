@@ -39,21 +39,19 @@ let test_context_message_schema_is_part_of_the_resume_digest () =
   Alcotest.(check string)
     "context projection participates in the durable digest"
     expected
-    empty_surface;
-  let bare_tool_list =
-    Agent_core_sha256.digest_string "[]" |> Agent_core_sha256.to_hex
-  in
+    (Agent_core_sha256.to_hex empty_surface);
+  let bare_tool_list = Agent_core_sha256.digest_string "[]" in
   Alcotest.(check bool)
     "a tools-only digest cannot resume the new projection"
     false
-    (String.equal bare_tool_list empty_surface);
+    (Agent_core_sha256.equal bare_tool_list empty_surface);
   let full_surface =
     tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_full []
   in
   Alcotest.(check bool)
     "native posture participates in the durable digest"
     false
-    (String.equal full_surface empty_surface)
+    (Agent_core_sha256.equal full_surface empty_surface)
 ;;
 
 let claim_new ~base_path ~keeper_name ~client_kind ~runtime_id ~owner_epoch ~at =
@@ -322,11 +320,10 @@ let test_roundtrip_and_settlement () =
       true
       (resume_plan.previous_settlement
        = Some { session_id = "session-1"; turn_id = "turn-1" });
-    check
-      (option string)
+    check bool
       "resume surface requirement"
-      (Some empty_surface)
-      resume_plan.required_tool_surface_sha256;
+      true
+      (resume_plan.required_tool_surface_sha256 = Some empty_surface);
     let changed_client_plan =
       plan_claim
         ~expected:(Some settled)
@@ -337,8 +334,8 @@ let test_roundtrip_and_settlement () =
     check int "cross-client failover starts at turn one" 1 changed_client_plan.turn_count;
     check bool "cross-client failover never resumes old session" true
       (Option.is_none changed_client_plan.previous_settlement);
-    check (option string) "cross-client failover has no stale tool-surface requirement"
-      None changed_client_plan.required_tool_surface_sha256;
+    check bool "cross-client failover has no stale tool-surface requirement" true
+      (Option.is_none changed_client_plan.required_tool_surface_sha256);
     let changed_runtime_plan =
       plan_claim
         ~expected:(Some settled)
@@ -485,24 +482,19 @@ let test_moved_tool_surface_starts_fresh () =
       "unchanged surface keeps the settlement"
       true
       (same.previous_settlement <> None);
-    (* A real digest of a different surface, not a decorated string: the store
-       validates the format, so a synthetic value would fail for that reason
-       instead of exercising the mismatch. *)
     let moved_surface =
-      String.map (fun c -> if c = 'a' then 'b' else c) empty_surface
+      tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_full []
     in
-    check bool "moved digest differs" true (moved_surface <> empty_surface);
     let moved = reconcile_tool_surface plan ~tool_surface_sha256:moved_surface in
     check int "moved surface starts at ordinal 1" 1 moved.turn_count;
     check bool
       "moved surface drops the settlement"
       true
       (moved.previous_settlement = None);
-    check
-      (option string)
+    check bool
       "moved surface requires nothing"
-      None
-      moved.required_tool_surface_sha256;
+      true
+      (Option.is_none moved.required_tool_surface_sha256);
     (* And the claim itself goes through rather than erroring. *)
     match
       claim
@@ -578,7 +570,7 @@ let test_terminal_identity_switch_starts_fresh () =
         ~client_kind:Claude_code
         ~owner_epoch
         ~runtime_id:"claude-code.sonnet"
-        ~tool_surface_sha256:(String.make 64 'b')
+        ~tool_surface_sha256:(Agent_core_sha256.digest_string "claude tools")
         ~updated_at:7.0
       |> Result.get_ok
     in
@@ -644,7 +636,9 @@ let test_forgotten_sessions_follows_the_store_transitions () =
       revert_claim ~base_path ~keeper_name ~expected:resumed ~restore:settled ~reverted_at:7.0
       |> Result.get_ok
     in
-    let moved_surface = String.map (fun c -> if c = 'a' then 'b' else c) empty_surface in
+    let moved_surface =
+      tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_full []
+    in
     let moved =
       claim ~base_path ~keeper_name ~expected:(Some restored) ~client_kind:Codex ~owner_epoch
         ~runtime_id:"codex.default" ~tool_surface_sha256:moved_surface ~updated_at:8.0
@@ -676,7 +670,8 @@ let test_forgotten_sessions_follows_the_store_transitions () =
       (forgotten reverted released);
     let switched =
       claim ~base_path ~keeper_name ~expected:(Some released) ~client_kind:Claude_code
-        ~owner_epoch ~runtime_id:"claude-code.sonnet" ~tool_surface_sha256:(String.make 64 'b')
+        ~owner_epoch ~runtime_id:"claude-code.sonnet"
+        ~tool_surface_sha256:(Agent_core_sha256.digest_string "claude tools")
         ~updated_at:13.0
       |> Result.get_ok
     in
@@ -1039,11 +1034,10 @@ let test_a_claim_after_a_recovery_opens_a_new_session () =
       |> Result.get_ok
     in
     check int "automatic recovery restarts ordinal" 1 automatic_plan.turn_count;
-    check
-      (option string)
+    check bool
       "automatic recovery drops surface requirement"
-      None
-      automatic_plan.required_tool_surface_sha256;
+      true
+      (Option.is_none automatic_plan.required_tool_surface_sha256);
     check
       bool
       "automatic recovery does not resume an ambiguous provider conversation"
@@ -1576,7 +1570,8 @@ let test_a_continuation_is_admitted_only_for_the_turn_it_left () =
       [ "changed session cannot complete", {resumed with phase=Settled {session_id="another-session"; turn_id="turn-2"}}
       ; "changed runtime cannot complete", {resumed with runtime_id="another.runtime"}
       ; "changed client cannot complete", {resumed with client_kind=Claude_code}
-      ; "changed tools cannot complete", {resumed with tool_surface_sha256=String.make 64 'f'} ];
+      ; "changed tools cannot complete",
+          {resumed with tool_surface_sha256=Agent_core_sha256.digest_string "changed tools"} ];
     check bool "missing binding cannot complete" true (Result.is_error (complete None)))
 ;;
 
@@ -1604,27 +1599,31 @@ let test_tool_surface_fingerprint_is_canonical () =
       ~description:"same"
       ()
   in
-  check string
+  check bool
     "tool order"
-    (tool_surface_sha256
-       ~native_posture:Runtime_native_tools.Native_none
-       [ alpha; beta ])
-    (tool_surface_sha256
-       ~native_posture:Runtime_native_tools.Native_none
-       [ beta; alpha ]);
-  check string
+    true
+    (Agent_core_sha256.equal
+       (tool_surface_sha256
+          ~native_posture:Runtime_native_tools.Native_none
+          [ alpha; beta ])
+       (tool_surface_sha256
+          ~native_posture:Runtime_native_tools.Native_none
+          [ beta; alpha ]));
+  check bool
     "parameter order"
-    (tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_none [ ordered ])
-    (tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_none [ reordered ]);
+    true
+    (Agent_core_sha256.equal
+       (tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_none [ ordered ])
+       (tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_none [ reordered ]));
   check bool
     "description participates"
     true
     (not
-       (String.equal
+       (Agent_core_sha256.equal
           (tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_none [ alpha ])
           (tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_none [ changed ])));
   check bool "changing the selected account starts a new vendor session" true
-    (not (String.equal
+    (not (Agent_core_sha256.equal
       (tool_surface_sha256 ~account_home:"/tmp/one"
          ~native_posture:Runtime_native_tools.Native_none [ alpha ])
       (tool_surface_sha256 ~account_home:"/tmp/two"
@@ -1637,7 +1636,7 @@ let test_tool_surface_fingerprint_is_canonical () =
   let first = inherited_home "relative-claude-one" in
   let second = inherited_home "relative-claude-two" in
   check bool "changing the inherited CLI home starts a new vendor session" true
-    (not (String.equal
+    (not (Agent_core_sha256.equal
       (tool_surface_sha256 ?account_home:first
          ~native_posture:Runtime_native_tools.Native_none [ alpha ])
       (tool_surface_sha256 ?account_home:second
@@ -1669,7 +1668,7 @@ let test_cooperative_resume_preserves_thread_after_newer_steering () =
     | Error _ -> () | Ok _ -> fail "cooperative continuation admitted unrelated authority" in
   reject None;
   reject (Some {latest with phase = Settled {session_id="replacement-thread";turn_id="steering-turn"}});
-  reject (Some {latest with tool_surface_sha256=String.make 64 'b'});
+  reject (Some {latest with tool_surface_sha256=Agent_core_sha256.digest_string "changed tools"});
   reject (Some {latest with runtime_id="codex.other"});
   check bool "resume instruction contains no original input replay" false
     (String_util.contains_substring (match Cooperative.official_resume_message ~operation_id with

@@ -453,7 +453,7 @@ let test_carrier_names_media_by_identity () = with_workspace (fun base_path ->
   check bool "the carrier holds no base64 payload" false
     (String_util.contains_substring context encoded);
   let identity = Printf.sprintf {|"media_type":"image/png","bytes":%d,"content_sha256":"%s"|}
-      stored.bytes stored.sha256 in
+      stored.bytes (Agent_core_sha256.to_hex stored.sha256) in
   let rec count from found = match String_util.find_substring ~pos:from context identity with
     | Some index -> count (index + String.length identity) (found + 1)
     | None -> found in

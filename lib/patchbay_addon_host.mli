@@ -76,9 +76,9 @@ val publish_outputs :
     [output_ids] of one committed observation. Each carries one [addon_output]
     pointer whose revision names the commit: the digest of [instance_id] and
     [seq], so every output of one commit shares it and the next commit is a
-    new revision. An output whose name no jack can hold is skipped. The signal
-    is sent once, with no receipt: one lost to a stopped server is not sent
-    again. *)
+    new revision. An output whose name no jack can hold is heard on [out.all]
+    alone. The signal is sent once, with no receipt: one lost to a stopped
+    server is not sent again. *)
 
 val recover : config:Workspace.config -> emit:emit -> unit
 (** {!settle} for every receipt a stopped server left open. A request the

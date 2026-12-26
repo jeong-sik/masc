@@ -120,6 +120,8 @@ let asked db = function
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> Error "not a song"
 
 let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
+  | `List [ `String "player"; `String folder; `String name; `List steps ] ->
+    Radio_player_requests.act ~folder ~name steps
   | `List [ `String "run"; `String sql ] ->
     Result.map (fun rows -> `Int rows) (Database.transaction db (fun db -> Database.change db sql []))
   | `List [ `String "add song"; entry; by; `Float at ] ->
@@ -184,7 +186,7 @@ let act db : Yojson.Safe.t -> (Yojson.Safe.t, string) result = function
     let* station = Result.bind (Config.load file) (Channels.on_air db) in
     let* instants = Masc_result_list.map whole instants in
     Result.map (fun fields -> `Assoc fields) (Radio_station.Inspect.meaning station instants)
-  | request -> Radio_search_requests.act db request
+  | request -> Radio_rota_requests.act db request
 
 let rec answer db = match In_channel.input_line stdin with
   | None -> ()

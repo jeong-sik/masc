@@ -1248,20 +1248,15 @@ let test_record_runtime_mcp_keeper_tool_trace_logs_and_broadcasts () =
         Filename.concat base_path Common.masc_dirname
       in
       let trace_id = "trace-test-" ^ keeper_name in
-      let trajectory_entries =
-        Trajectory.read_entries
-          ~masc_root
-          ~keeper_name
-          ~trace_id
+      let trajectory_entry =
+        match Trajectory.read_recent_lines ~masc_root ~keeper_name ~trace_id with
+        | [ Trajectory.Tool_call entry ] -> entry
+        | lines -> failf "expected one trajectory call, got %d lines" (List.length lines)
       in
-      check int "trajectory row count" 1 (List.length trajectory_entries);
-      let trajectory_entry = List.hd trajectory_entries in
       check string "trajectory tool" "tool_execute"
         trajectory_entry.Trajectory.tool_name;
       check int "trajectory turn" 1
         trajectory_entry.Trajectory.turn;
-      check int "trajectory round" 1
-        trajectory_entry.Trajectory.round;
       let trajectory_json =
         let path =
           Trajectory.trajectory_path masc_root keeper_name trace_id
@@ -1289,8 +1284,7 @@ let test_record_runtime_mcp_keeper_tool_trace_logs_and_broadcasts () =
       check string "the log row masks what the command is given" masked
         (row |> U.member "input" |> U.member "cmd" |> U.to_string);
       check string "so does the trajectory" masked
-        (trajectory_entry.Trajectory.args_json |> Yojson.Safe.from_string
-         |> U.member "cmd" |> U.to_string);
+        (trajectory_entry.Trajectory.args |> U.member "cmd" |> U.to_string);
       List.iter
         (fun (what, json) ->
            check bool (what ^ " holds no password") false

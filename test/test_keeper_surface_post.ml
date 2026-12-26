@@ -61,6 +61,13 @@ let resolve =
 let own_app = Channel_gate_slack_state.Through_own_app { team_id = "T1" }
 let resolve_slack ~slack_reach = SP.resolve_target ~surface:"slack" ~slack_reach
 
+(* The [blocks] argument as the tool reads it, then as the post checks it. *)
+let posted_blocks blocks =
+  Result.bind
+    (SP.blocks_of_args ~surface:"slack" (`Assoc [ "blocks", `List blocks ]))
+    (Masc.Keeper_surface_slack_post.slack_post_blocks ~mention_user_ids:[] ~content:"note"
+       SP.Slack_text_only)
+
 (* ── resolve_target ─────────────────────────────────────────────── *)
 
 let test_dashboard_always_resolves () =
@@ -2120,15 +2127,13 @@ let test_slack_post_replay_revalidates_route_after_approval () =
          |> String.concat "\n\n"
        in
        let generated = Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids:[] content in
-       check bool "the full image list overflows the file-message limit" true
-         (Result.is_error (SP.slack_file_message_blocks_fit generated));
        check bool "explicit blocks cannot use the generated-content allowance" true
-         (Result.is_error (SP.blocks_of_args ~surface:"slack" (`Assoc ["blocks", `List generated])));
+         (Result.is_error (posted_blocks generated));
        let expected =
          Keeper_chat_slack.For_testing.build_message_body ~channel:"COTHER99" ~content ~blocks:generated ()
          |> Yojson.Safe.from_string |> Yojson.Safe.Util.member "blocks" |> Yojson.Safe.Util.to_list
        in
-       let queued_result =
+       let post content =
          Masc.Keeper_surface_post_tool.surface_post_with_outcome
            ~config
            ~meta
@@ -2141,6 +2146,18 @@ let test_slack_post_replay_revalidates_route_after_approval () =
                 ])
            ()
        in
+       (* The end of a text over one message would be missing on Slack while the
+          Keeper hears that it was posted. The one queued entry below is the
+          other post. *)
+       let too_long = post (String.make (Slack_limits.markdown_text_chars + 1) 'a') in
+       check bool "a post over one message is refused before the gate" true
+         (match too_long.disposition, too_long.failure_effect_disposition with
+          | Tool_result.Failed Tool_result.Policy_rejection, Tool_result.Proven_pre_effect -> true
+          | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ -> false);
+       check bool "the refusal names the limit" true
+         (Astring.String.is_infix ~affix:(string_of_int Slack_limits.markdown_text_chars)
+            too_long.raw_output);
+       let queued_result = post content in
        (match queued_result.disposition with
         | Tool_result.Deferred () -> ()
         | Tool_result.Completed () | Tool_result.Failed _ ->
@@ -2927,12 +2944,16 @@ let test_slack_files_args_and_replay () =
       ~mention_user_ids:[ "U123ABC" ] ~content:"차트 공유해요"
       (SP.Slack_files (id 'b', [])) blocks
   in
-  check int "files alone carry no blocks" 0
-    (List.length (file_post_blocks None));
+  check bool "files alone carry no blocks" true (file_post_blocks None = Ok []);
   let block_has affix block =
     Astring.String.is_infix ~affix (Yojson.Safe.to_string block)
   in
-  (match file_post_blocks (Some [ divider ]) with
+  let beside_files =
+    match file_post_blocks (Some [ divider ]) with
+    | Ok blocks -> blocks
+    | Error detail -> fail detail
+  in
+  (match beside_files with
    | [ mention; text; last ] ->
      check bool "mentions come first" true (block_has "<@U123ABC>" mention);
      check bool "content comes second" true (block_has "차트 공유해요" text);
@@ -2945,15 +2966,12 @@ let test_slack_files_args_and_replay () =
     (Masc.Keeper_chat_slack_blocks.file_comment_text ~mention_user_ids:[ "U123ABC" ]
        "<!channel> <@U999> a&b");
   check bool "48 own blocks fit beside files" true
-    (Result.is_ok
-       (SP.slack_file_message_blocks_fit (file_post_blocks (Some (dividers 48)))));
+    (Result.is_ok (file_post_blocks (Some (dividers 48))));
   check bool "49 own blocks do not fit beside files" true
-    (Result.is_error
-       (SP.slack_file_message_blocks_fit (file_post_blocks (Some (dividers 49)))));
+    (Result.is_error (file_post_blocks (Some (dividers 49))));
   (match
      Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
-       (slack_input ~blocks:(file_post_blocks (Some [ divider ]))
-          (SP.Slack_files (id 'b', [])))
+       (slack_input ~blocks:beside_files (SP.Slack_files (id 'b', [])))
    with
    | Ok (Masc.Keeper_connector_post_replay.Replay_slack_post { blocks; files; _ }) ->
      check int "approved blocks beside files are kept" 3 (List.length blocks);
@@ -3217,14 +3235,14 @@ let test_slack_files_args_and_replay () =
            ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message ~files ->
              shared_with := Some (message, List.length files);
              Ok [ "F_UPLOADED_2" ])
-           (replay ~blocks:(file_post_blocks (Some [ divider ])) (SP.Slack_files (png_id, [])))
+           (replay ~blocks:beside_files (SP.Slack_files (png_id, [])))
        in
        check bool "Slack blocks-and-file replay succeeded" true
          (with_blocks_res.disposition = Tool_result.Completed ());
        (match !shared_with with
         | Some (Slack_rest_client.Blocks (first, rest), 1) ->
           check bool "the upload shares the approved blocks, no comment" true
-            (first :: rest = file_post_blocks (Some [ divider ]))
+            (first :: rest = beside_files)
         | Some (Slack_rest_client.Comment _, _) ->
           fail "blocks beside files must not become a comment"
         | Some (Slack_rest_client.Blocks _, n) ->
@@ -3581,24 +3599,13 @@ let test_blocks_args_decode () =
    with
    | Error _ -> ()
    | Ok _ -> fail "empty blocks array was accepted");
-  (match
-     SP.blocks_of_args ~surface:"slack"
-       (`Assoc [ ("blocks", `List [ `String "not-a-block" ]) ])
-   with
+  (match posted_blocks [ `String "not-a-block" ] with
    | Error _ -> ()
    | Ok _ -> fail "non-object block was accepted");
-  (match
-     SP.blocks_of_args ~surface:"slack"
-       (`Assoc [ ("blocks", `List [ `Assoc [ ("text", `String "x") ] ]) ])
-   with
+  (match posted_blocks [ `Assoc [ ("text", `String "x") ] ] with
    | Error _ -> ()
    | Ok _ -> fail "block without a type member was accepted");
-  let too_many =
-    List.init (SP.max_rich_blocks + 1) (fun _ -> block ())
-  in
-  match
-    SP.blocks_of_args ~surface:"slack" (`Assoc [ ("blocks", `List too_many) ])
-  with
+  match posted_blocks (List.init (SP.max_rich_blocks + 1) (fun _ -> block ())) with
   | Error _ -> ()
   | Ok _ -> fail "more than max_rich_blocks blocks were accepted"
 
@@ -3606,7 +3613,7 @@ let test_blocks_args_decode () =
    question its reader never saw. *)
 let test_nested_block_limits_and_replay () =
   let module R = Masc.Keeper_connector_post_replay in
-  let direct blocks = SP.blocks_of_args ~surface:"slack" (`Assoc ["blocks", `List blocks]) in
+  let direct = posted_blocks in
   let replay ?ask_id blocks =
     R.connector_post_gate_input ~connector:"slack" ~channel_id:"CFILES" ~content:"분기 매출"
       ~mention_user_ids:[] ?ask_id ~blocks ()
@@ -3620,7 +3627,6 @@ let test_nested_block_limits_and_replay () =
   let over = divider :: full in
   let same name expected blocks =
     check bool (name ^ " direct") expected (Result.is_ok (direct blocks));
-    check bool (name ^ " file comment") expected (Result.is_ok (SP.slack_file_message_blocks_fit blocks));
     check bool (name ^ " approval replay") expected (Result.is_ok (replay blocks)) in
   same "exact fit" true full;
   same "nested overflow" false over;
@@ -3662,7 +3668,7 @@ let test_blocks_args_refuse_question_buttons () =
       ] in
   let actions elements =
     `Assoc [ "type", `String "actions"; "elements", `List elements ] in
-  let decode blocks = SP.blocks_of_args ~surface:"slack" (`Assoc [ "blocks", `List blocks ]) in
+  let decode = posted_blocks in
   let reserved = Slack_ask_choice.action_id in
   List.iter
     (fun (place, blocks) ->
@@ -3683,7 +3689,7 @@ let test_blocks_args_refuse_question_buttons () =
             ] ] )
     ];
   match decode [ actions [ button "open_link" ]; section_with_accessory (button "masc_ask") ] with
-  | Ok (Some [ _; _ ]) -> ()
+  | Ok [ _; _ ] -> ()
   | Ok _ | Error _ -> fail "a button of the Keeper's own was refused"
 
 let test_question_button_positions_round_trip () =

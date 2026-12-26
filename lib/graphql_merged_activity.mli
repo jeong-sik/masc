@@ -47,4 +47,7 @@ val make_fields :
   ('ctx, unit) Gql_field_error.Schema.field list
 (** Returns:
     - [Query.mergedActivityConnection(first: Int, after: String, sources: [MergedActivitySource!], keeper: String, search: String): MergedActivityConnection!]
-    - [Query.keeperForksFleet(keeper: String, view: KeeperForkView, limitPerKeeper: Int): KeeperForksFleetSnapshot!] *)
+    - [Query.keeperForksFleet(keeper: String, view: KeeperForkView, limitPerKeeper: Int): KeeperForksFleetSnapshot!]
+
+    Both execute on a pool domain ([Graphql_execution.create]'s [pool_fields]):
+    every field below them takes its value from what the root read. *)

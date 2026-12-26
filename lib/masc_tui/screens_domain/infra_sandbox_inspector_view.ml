@@ -428,11 +428,11 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
               match entry with
               | Infra_store.Entry_log e ->
                   if !ly < bottom then begin
-                    let lvl_s, tone = Domain_helpers.log_level_badge e.level in
+                    let lvl_s, tone = Timeline_text.level_badge e.level in
                     Card.draw_left_rail ~bg:log_bg ~tone grid ~x:box.x ~y:!ly
                       ~h:1 ~theme;
                     let ts =
-                      H.format_local_hhmmss ~tz_offset_sec:model.tz_offset_sec
+                      Timeline_text.time_of_day ~tz_offset_sec:model.tz_offset_sec
                         e.ts
                     in
                     let x_ts = box.x + 2 in

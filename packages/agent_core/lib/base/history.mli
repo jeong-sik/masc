@@ -11,27 +11,23 @@
 
 (** {1 Stored media reference} *)
 
-(** Raw media bytes held in a {!media_store}. [sha256] is the SHA-256 of the
-    raw bytes (not of their base64 text) as 64 lowercase hex characters;
-    [bytes] is their length. Built only by {!stored} and {!stored_of_raw}. *)
+(** Raw media bytes held in a {!media_store}. [sha256] is the digest of the raw
+    bytes (not of their base64 text); [bytes] is their length. Built only by
+    {!stored} and {!stored_of_raw}. *)
 type stored = private
-  { sha256 : string
+  { sha256 : Agent_core_sha256.t
   ; bytes : int
   }
 [@@deriving show]
 
-type stored_error =
-  | Sha256_not_lowercase_hex of string
-  (** Not exactly 64 characters of [0-9a-f]. *)
-  | Negative_byte_count of int
-[@@deriving show]
+type stored_error = Negative_byte_count of int [@@deriving show]
 
 (** One line naming the refused field. *)
 val stored_error_to_string : stored_error -> string
 
-(** Checks the field forms. It reads no media, so it cannot tell whether
+(** Refuses a negative length. It reads no media, so it cannot tell whether
     [sha256] and [bytes] describe the same bytes; {!media_store.get} does. *)
-val stored : sha256:string -> bytes:int -> (stored, stored_error) result
+val stored : sha256:Agent_core_sha256.t -> bytes:int -> (stored, stored_error) result
 
 (** The reference of [raw]: its SHA-256 and its length. *)
 val stored_of_raw : string -> stored
@@ -215,6 +211,11 @@ type decode_error =
       { at : string
       ; source_type : string
       }
+  | Invalid_sha256 of
+      { at : string
+      ; value : string
+      }
+  (** [value] is not a digest as 64 characters of [0-9a-f]. *)
   | Invalid_stored of
       { at : string
       ; error : stored_error

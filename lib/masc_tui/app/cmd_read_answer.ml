@@ -477,7 +477,7 @@ let answer t ~epoch ~path ~requested_at ~show ~show_meta (req : Cmd.get_request)
   | Get_verification_rocq { generation } ->
       let result = read Wire_verification.decode_verification_rocq in
       reply (Reply_verification_rocq { generation; result })
-  | Get_activity_events _ ->
+  | Get_activity_events ->
       reply (Reply_activity_events (read Wire_infra.decode_activity_events_page))
   | Get_keeper_runtime_trace { keeper; _ } ->
       let result = read Wire_infra.decode_runtime_trace in

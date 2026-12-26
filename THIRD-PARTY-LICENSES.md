@@ -46,10 +46,12 @@ version, licence and notice of each package that is in them to
 ## Design Studio
 
 masc carries the program that draws in its `design-studio` package. It holds
-code of npm packages under the MIT and BSD-2-Clause licences, among them
-harfbuzzjs 1.6.4 with the font cutter of
-[HarfBuzz](https://github.com/harfbuzz/harfbuzz). `scripts/build-design-studio.sh`
-writes the name, version, licence and notice of each package that is in it to
+code of npm packages under the MIT and BSD-2-Clause licences. One of them,
+harfbuzzjs 1.6.4, brings the font cutter of HarfBuzz 15.0.0, which has a licence
+of its own, called "Old MIT"
+([source](https://github.com/harfbuzz/harfbuzz/tree/15.0.0)).
+`scripts/build-design-studio.sh` writes the name, version, licence and notice of
+each package that is in it, and the notice of HarfBuzz, to
 `engine/LICENSES.txt`, and every install puts that file in the package folder.
 Fonts are not carried: the program fetches those that a page names from Google
 Fonts to the machine that draws.
@@ -69,6 +71,14 @@ are attributed to the pinned alphaTab v1.8.4 source (MPL-2.0).
 [Lucide](https://github.com/lucide-icons/lucide) 1.14.0 (ISC, Copyright (c) 2026 Lucide Icons and
 Contributors). The file carries the ISC notice; none of the seven is among the Lucide icons derived from
 Feather.
+
+## Letters of older page encodings
+
+The `.txt` files of `lib/page_encoding` hold the letters of EUC-KR, GBK, Big5, Shift_JIS and the encodings of
+one byte a letter, with their names. They are the index files of the
+[Encoding Standard](https://encoding.spec.whatwg.org/) of 2024-09-18, laid out by byte. Copyright © WHATWG
+(Apple, Google, Mozilla, Microsoft). In source code they are under the BSD 3-Clause License, which is in
+[WHATWG-LICENSE](lib/page_encoding/WHATWG-LICENSE).
 
 ## Bundled Skill files
 

@@ -37,10 +37,23 @@ val digest_string : ?off:int -> ?len:int -> string -> t
 
 val digesti_string : ((string -> unit) -> unit) -> t
 val equal : t -> t -> bool
+
+val compare : t -> t -> int
+(** The order of the bytes, which is also the order of {!to_hex}. *)
+
 val to_hex : t -> string
 
 val hex : string -> string
 (** The lowercase hex digest of a whole string. *)
 
-val consistent_of_hex_opt : string -> t option
+type hex_error =
+  | Hex_length of int  (** The length of the text. *)
+  | Hex_character of { index : int; found : char }
+
+val of_hex : string -> (t, hex_error) result
+(** Reads a digest as {!to_hex} writes it: 64 lowercase hexadecimal characters
+    and nothing else. Capitals and blanks are refused, so one digest has one
+    spelling in a file name, a key and a stored record. *)
+
+val hex_error_to_string : hex_error -> string
 val to_raw_string : t -> string

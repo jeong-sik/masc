@@ -8,17 +8,7 @@
     reach [validate_path] via [Exec_policy.Paths] (e.g. test keepers). *)
 module Paths = Exec_policy_paths
 
-val existing_sibling_dirs_hint : ?workdir:string -> string -> string option
-(** For a required directory [path] that is missing on disk, enumerate the
-    real child-directory names under its nearest existing ancestor (read via
-    [Sys.readdir]) and render them as a [Cwd_not_directory] hint. Grounds
-    caller self-correction in filesystem truth (a stale directory name yields
-    the real sibling entries) without a rename table or any
-    substring/similarity matching. [None] when no existing
-    ancestor directory has child directories to surface. *)
-
 val validate_shell_ir_paths :
-  ?requires_existing_dir:bool ->
   ?workdir:string ->
   ?host_extra_roots:string list ->
   ?host_mount_aliases:Paths.host_mount_alias list ->
@@ -32,14 +22,16 @@ val validate_shell_ir_paths :
     argv operands and the cd/operand targets of a re-opened [sh -c]
     subscript, judged by the same authority and message vocabulary
     (task-1565 pins this coupling, including the [workdir=None] plain argv
-    path). Positional argv outside the closed table stays opaque
+    path). What is judged is where a path leads. Whether anything is there is
+    not asked, for a [cd] target either: an earlier step of the same line may
+    make the folder. Positional argv outside the closed table stays opaque
     application data and is never classified from command names, flag
     strings, or token shapes; unnameable operands (variables, globs,
     substitutions) are left to the box's existing authority.
     [host_extra_roots] are additional host roots checked after symlink
     resolution; [host_mount_aliases] project container-namespace paths under
-    a bind-mounted Keeper root into their host paths before validation,
-    symlink resolution, and existence checks.
+    a bind-mounted Keeper root into their host paths before validation and
+    symlink resolution.
     [extra_roots] widens the boundary for every destination named above by
     roots declared for the machine the command runs on (an ssh endpoint's
     [allowed_paths], compared lexically); pass [[]] for the default boundary.

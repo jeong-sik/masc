@@ -7,7 +7,7 @@
 module Witness = Keeper_tool_call_index.For_testing
 
 let reference_extend digest line =
-  Agent_core_sha256.hex (digest ^ line ^ "\n")
+  Agent_core_sha256.(digest_string (to_hex digest ^ line ^ "\n"))
 
 let reference_prefix ~path ~from ~until digest =
   let channel = open_in_bin path in
@@ -78,6 +78,8 @@ let starts_to_try state contents =
   let line_start = starts.(Random.State.int state (Array.length starts)) in
   List.sort_uniq compare [ 0; line_start; line_start + 1; String.length contents + 2 ]
 
+let shown = Option.fold ~none:"None" ~some:Agent_core_sha256.to_hex
+
 let compare_on state contents =
   with_file contents (fun path ->
     List.iter (fun from ->
@@ -88,16 +90,16 @@ let compare_on state contents =
           if expected <> actual then
             Alcotest.failf "from %d until %d over %d bytes: expected %s, got %s" from until
               (String.length contents)
-              (Option.value expected ~default:"None")
-              (Option.value actual ~default:"None"))
+              (shown expected) (shown actual))
           [ Witness.empty_digest; reference_extend Witness.empty_digest "seed" ])
         (boundaries_to_try contents ~from))
       (starts_to_try state contents))
 
 let test_a_link_is_the_digest_it_was () =
   List.iter (fun line ->
-    Alcotest.(check string) "the same link" (reference_extend Witness.empty_digest line)
-      (Witness.extend_digest Witness.empty_digest line))
+    Alcotest.(check string) "the same link"
+      (Agent_core_sha256.to_hex (reference_extend Witness.empty_digest line))
+      (Agent_core_sha256.to_hex (Witness.extend_digest Witness.empty_digest line)))
     [ ""; "a"; "\r"; "{\"keeper\":\"alice\"}"; "\000\255"; String.make long_line_bytes 'x' ]
 
 let test_a_prefix_reads_as_it_did_on_edge_files () =

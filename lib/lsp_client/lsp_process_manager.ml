@@ -437,14 +437,6 @@ let language_of_path file_path =
   Filename.extension file_path |> String.lowercase_ascii |> language_of_extension
 ;;
 
-(** Detect language from file extension, as the wire id the IDE proxy speaks.
-    ["unknown"] where {!language_of_path} answers [None]. *)
-let lang_of_path file_path =
-  match language_of_path file_path with
-  | Some language -> lang_id_of_language language
-  | None -> "unknown"
-;;
-
 (** Check that an executable exists on [PATH]. *)
 let command_exists cmd =
   Executable_path.path_has_executable cmd

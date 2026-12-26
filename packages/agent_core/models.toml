@@ -3538,11 +3538,16 @@ supports_seed = true
 # checked 2026-09-19). What the endpoint does with another value is not
 # documented -- neither an error nor a fallback is specified -- so this row
 # claims only what the reference states, like every other glm row.
+# GLM-5.3, GLM-5.3-Flash and GLM-5.4 cannot be told not to think.
+# reasoning_effort says how deep: low, high or max, and max when the request
+# leaves it out. The plan also takes the other values and folds them into
+# these three (docs.z.ai/guides/capabilities/thinking, checked 2026-12-26).
 [[models]]
 model_id = "glm-5.3"
 provider_name = "glm-coding"
 base = "glm"
-thinking_control_format = "none"
+thinking_control_format = "reasoning_effort_default_on"
+accepted_reasoning_efforts = ["low", "high", "max"]
 max_context_tokens = 1048576
 max_output_tokens = 131072
 supports_tools = true
@@ -3565,7 +3570,8 @@ supports_native_streaming = true
 model_id = "glm-5.4"
 provider_name = "glm-coding"
 base = "glm"
-thinking_control_format = "none"
+thinking_control_format = "reasoning_effort_default_on"
+accepted_reasoning_efforts = ["low", "high", "max"]
 max_context_tokens = 1048576
 max_output_tokens = 131072
 supports_tools = true
@@ -4344,12 +4350,14 @@ supports_min_p = false
 
 # Z.AI coding plan. Window 1M (docs.z.ai). The 131072 output ceiling is the
 # value the endpoint named when it refused an out-of-range max_tokens with
-# code 1210. Reads images (probe PNG confirmed).
+# code 1210. Reads images (probe PNG confirmed). Its thinking depths are the
+# ones the plan's glm-5.3 row explains.
 [[models]]
 model_id = "glm-5.3-flash"
 provider_name = "glm-coding"
 base = "glm"
-thinking_control_format = "none"
+thinking_control_format = "reasoning_effort_default_on"
+accepted_reasoning_efforts = ["low", "high", "max"]
 max_context_tokens = 1000000
 max_output_tokens = 131072
 supports_tools = true
@@ -4902,9 +4910,11 @@ recommended_temperature = 1.0
 # Z.AI Chat endpoint thinking contracts, verified 2026-10-17 against
 # https://docs.z.ai/guides/capabilities/thinking-mode and the Chat API reference.
 # Exact runtime bindings need scoped rows: they never fall back to bare rows.
-# These documented hybrid models accept thinking.type; 5.3 and 5.3-flash use
-# forced thinking. Preserve-history clear_thinking is an independent axis and
-# cannot make a forced or undeclared model accept a thinking disable.
+# These documented hybrid models accept thinking.type; 5.3, 5.3-flash and 5.4
+# use forced thinking and take its depth as reasoning_effort, max by default
+# (docs.z.ai/guides/capabilities/thinking, checked 2026-12-26).
+# Preserve-history clear_thinking is an independent axis and cannot make a
+# forced or undeclared model accept a thinking disable.
 [[models]]
 model_id = "glm-5"
 provider_name = "glm"
@@ -4960,7 +4970,8 @@ supports_native_streaming = true
 model_id = "glm-5.3"
 provider_name = "glm"
 base = "glm"
-thinking_control_format = "none"
+thinking_control_format = "reasoning_effort_default_on"
+accepted_reasoning_efforts = ["low", "high", "max"]
 max_context_tokens = 1048576
 max_output_tokens = 131072
 supports_tools = true
@@ -4983,7 +4994,8 @@ supports_native_streaming = true
 model_id = "glm-5.4"
 provider_name = "glm"
 base = "glm"
-thinking_control_format = "none"
+thinking_control_format = "reasoning_effort_default_on"
+accepted_reasoning_efforts = ["low", "high", "max"]
 max_context_tokens = 1048576
 max_output_tokens = 131072
 supports_tools = true
@@ -4999,7 +5011,8 @@ supports_native_streaming = true
 model_id = "glm-5.3-flash"
 provider_name = "glm"
 base = "glm"
-thinking_control_format = "none"
+thinking_control_format = "reasoning_effort_default_on"
+accepted_reasoning_efforts = ["low", "high", "max"]
 max_context_tokens = 1000000
 max_output_tokens = 131072
 supports_tools = true

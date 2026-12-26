@@ -15,6 +15,9 @@ val append : masc_root:string -> Patchbay_passage.t -> (unit, string) result
 type reading = {
   tallies : Patchbay_passage.tallies;
       (** Every line the record holds, counted by cable id. *)
+  slots : Patchbay_passage.slot_counts;
+      (** The deliveries of the last day
+          ({!Patchbay_passage.slots_of_day}). *)
   oldest_at : float option;
       (** The [at] of the oldest line; [None] when the record holds none. *)
   unreadable_lines : int;

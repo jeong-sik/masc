@@ -130,7 +130,6 @@ type session_info =
   ; available_modes : string list
   ; current_model_id : string option
   ; reported_model_id : string option
-  ; reported_effort : string option
   ; available_models : string list
   ; config_options : config_option list
   ; antigravity_tier : string option

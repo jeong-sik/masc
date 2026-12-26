@@ -81,7 +81,7 @@ export const NAV_TRUNK_SHORT_COPY = Object.freeze({
   account: { ko: '계정', en: 'Acct' },
 } as const satisfies Record<string, BilingualCopy>)
 
-/** Grouped L1 TopBar subtab labels (`Observability` 10→4, `Account` 9→2). */
+/** Grouped L1 TopBar subtab labels (`Observability` 10→4, `Account` 10→2). */
 export const NAV_SUBTAB_COPY = Object.freeze({
   workflows: { ko: 'Workflows', en: 'Workflows' },
   addons: { ko: 'Add-on', en: 'Add-ons' },
@@ -118,6 +118,7 @@ export const NAV_L2_SEGMENT_COPY = Object.freeze({
   providers: { ko: '내 모델 계정', en: 'My Model Accounts' },
   slack: { ko: 'Slack', en: 'Slack' },
   members: { ko: '구성원', en: 'Members' },
+  credentials: { ko: '로그인과 토큰', en: 'Sign-ins & Tokens' },
   'permission-sets': { ko: '권한 묶음', en: 'Permission Sets' },
   invites: { ko: '초대', en: 'Invites' },
   allowlist: { ko: '허용 목록', en: 'Allowlist' },
@@ -137,11 +138,11 @@ export type KeeperGroupCopyKey = keyof typeof KEEPER_GROUP_COPY
 
 /** Keeper Detail L2 `<SegmentedControl>` labels under `작업공간` and `설정`. */
 export const KEEPER_SEGMENT_COPY = Object.freeze({
-  'work-sandbox': { ko: '작업 · 샌드박스', en: 'Work & Sandbox' },
+  'work-sandbox': { ko: '하는 일 · 실행 상태', en: 'Work & Status' },
   files: { ko: '파일', en: 'Files' },
   prompt: { ko: '받은 프롬프트', en: 'Received Prompts' },
-  config: { ko: '지시문 · 동작', en: 'Instructions & Behavior' },
-  connections: { ko: '외부 연결 · 시크릿', en: 'Connections & Secrets' },
+  config: { ko: '모델 · 지시문 · 샌드박스 · 예약', en: 'Model, Instructions, Sandbox & Schedules' },
+  connections: { ko: '메신저 · 서비스 · 시크릿', en: 'Messengers, Services & Secrets' },
 } as const satisfies Record<string, BilingualCopy>)
 
 export const NAV_ACCESS_COPY = Object.freeze({
@@ -217,10 +218,6 @@ export const COMMON_COPY = Object.freeze({
   readOnlyInAccountServer: {
     ko: '계정 서버에서는 읽기 전용입니다.',
     en: 'Read-only on account servers.',
-  },
-  localOperatorAuthDesc: {
-    ko: '호스트 로컬 운영자 모드입니다. masc login의 ?token=을 인식해 URL 기록에서 제거하며, 토큰은 탭 범위 sessionStorage에만 보관합니다(localStorage 미사용).',
-    en: 'Local host operator mode. Accepts ?token= from masc login (stripped from URL history) and keeps the bearer in tab-scoped sessionStorage (never localStorage).',
   },
 } as const satisfies Record<string, BilingualCopy>)
 

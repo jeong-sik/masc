@@ -155,7 +155,7 @@ let describe_field_constraint
   | Received _ -> Printf.sprintf "%s requires %s" path expectation
 
 let check_arguments ~include_input ~schema ~name ~args =
-  Tool_input_contract.check_arguments ~contract:Declared_schema ~schema:(Some schema) ~name ~args
+  Tool_input_contract.check_arguments ~contract:Declared_schema ~schema ~name ~args
   |> Result.map (fun _ -> ())
   |> Result.map_error (fun (rejection : Tool_input_contract.rejection) ->
     match include_input, rejection.violation with
@@ -166,8 +166,7 @@ let check_arguments ~include_input ~schema ~name ~args =
           (Tool_input_contract.bound_keyword_json_name keyword)
           (Yojson.Safe.to_string declared)
     | true, _
-    | false, (Schema_not_registered
-             | Schema_declares_required_without_properties
+    | false, (Schema_declares_required_without_properties
              | Schema_unusable _
              | Schema_bound_malformed _
              | Arguments_for_fieldless_schema

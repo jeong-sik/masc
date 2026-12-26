@@ -15,18 +15,14 @@ type t = {
 
 type made = Made | Used_before of Names.last
 
-(* The design is written down before a number is given out under its name, so
-   that a stop in between leaves the name free. *)
-let make store names { name; brief; lang; frames; owner; at } =
+let make db names { name; brief; lang; frames; owner; at } =
   let* claim = Names.claim names name in
   match claim with
   | Names.Used last -> Ok (Used_before last)
   | Ours ->
-    Store.write store (fun db ->
-        let* () = Store.add db "INSERT INTO designs(name, brief, lang, frames, owner, at) VALUES (?, ?, ?, ?, ?, ?)"
-            [ Store.text name; Store.text brief; Store.text lang; Store.texts frames; Store.text owner;
-              Store.real at ] in
-        Ok Made)
+    let+ () = Store.add db "INSERT INTO designs(name, brief, lang, frames, owner, at) VALUES (?, ?, ?, ?, ?, ?)"
+        [ Store.text name; Store.text brief; Store.text lang; Store.texts frames; Store.text owner; Store.real at ] in
+    Made
 
 let columns = "name, brief, lang, frames, owner, at"
 

@@ -35,9 +35,7 @@ let with_temp_base prefix f =
 ;;
 
 let prepare_exact ~net candidate =
-  let keeper_name =
-    "board-attention-exact-test-" ^ candidate.Candidate.candidate_id
-  in
+  let keeper_name = "board-attention-exact-test" in
   let base_path = "/tmp/masc-board-attention-exact-flow" in
   (match Keeper_registry.get ~base_path keeper_name with
    | Some _ -> ()

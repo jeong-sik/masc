@@ -5,6 +5,7 @@ type t =
   ; demotion_seed : Agent_core.Types.message list
   ; checkpoint : Agent_core.Checkpoint.t option
   ; user_message : string
+  ; speaker : Keeper_input_speaker.t
   ; user_blocks : Agent_core.Types.content_block list option
   ; already_in_history : bool
   }
@@ -100,6 +101,16 @@ let go_on_from checkpoint input =
   }
 ;;
 
+(* A person's words with the outcome of an approval after them are the host's
+   text: it sends the request again. *)
+let speaker_with_answers (answers : Keeper_gate_replay.model_message) ~request speaker =
+  match speaker, answers.resolutions with
+  | Keeper_input_speaker.Person requested_by, _ :: _ ->
+    Keeper_input_speaker.sent_again ~requested_by ~request
+  | Keeper_input_speaker.Person _, [] | Keeper_input_speaker.Host_prompt _, (_ :: _ | []) ->
+    speaker
+;;
+
 (* The prompt left this turn's user message out of the history, because the
    answers were still to be added to it. *)
 let append_answers ~metadata (answers : Keeper_gate_replay.model_message) input =
@@ -107,7 +118,8 @@ let append_answers ~metadata (answers : Keeper_gate_replay.model_message) input 
   | [] -> input
   | _ :: _ ->
     let message =
-      Agent_core.Types.make_message ~metadata ~role:Agent_core.Types.User
+      Agent_core.Types.make_message ~metadata:(metadata input.speaker)
+        ~role:Agent_core.Types.User
         [ Agent_core.Types.Text input.user_message ]
     in
     { input with context = Keeper_context_runtime.append input.context message }
@@ -147,6 +159,7 @@ let admit_answers
   let input =
     { input with
       user_message = answers.text
+    ; speaker = speaker_with_answers answers ~request:input.user_message input.speaker
     ; user_blocks = Option.map (blocks_with_answers ~official_client answers) input.user_blocks
     }
   in

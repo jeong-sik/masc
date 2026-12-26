@@ -8,8 +8,8 @@ type host_cwd = Isolated_per_spawn | Keeper_folder of string
 type key =
   { keeper_name : string
   ; runtime_id : string
-  ; tool_surface_sha256 : string
-  ; process_config_sha256 : string
+  ; tool_surface_sha256 : Agent_core_sha256.t
+  ; process_config_sha256 : Agent_core_sha256.t
   ; cwd : host_cwd
   ; dangerously_skip_permissions : bool
   }

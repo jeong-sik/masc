@@ -27,6 +27,10 @@
 
 type status =
   | Open
+  | Cut_off
+      (** Open when the Admin who issued it lost the role, or was disabled or
+          deleted ({!cut_off}). Nobody joins through it, also once that person
+          is an Admin again ({!Authz_state.issuer_acts}). *)
   | Revoked
   | Consumed of Authz_types.User_id.t
       (** An admission spent it, and made this principal (plan B3c-2). *)
@@ -69,6 +73,13 @@ val find_consumed_by
   -> Authz_types.User_id.t
   -> (Authz_types.Invite_id.t * invitation) option
 
+(** Cuts off every open invitation this person issued. No invite record is
+    written: {!Authz_state} calls this with the record that takes the Admin role
+    from the person or stops them. {!consume} and a revocation read such an
+    invitation as an open one, so a log in which somebody joined through it, or
+    an Admin revoked it, afterwards reads as it did. *)
+val cut_off : t -> Authz_types.User_id.t -> t
+
 type refusal =
   | Already_issued of Authz_types.Invite_id.t
   | Token_digest_taken of Authz_types.Invite_id.t
@@ -100,8 +111,8 @@ type consume_refusal =
 
 val consume_refusal_to_string : consume_refusal -> string
 
-(** Spends an open invitation for the principal that an admission makes, and
-    gives its role. [at_ms] is the time of the admission record, and the
+(** Spends an invitation that is open, or was until it was cut off, for the
+    principal that an admission makes, and gives its role. [at_ms] is the time of the admission record, and the
     invitation is spent only if it is before [expires_at_ms]. The admission
     record calls this ({!Authz_state}); no invite record does. *)
 val consume

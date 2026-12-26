@@ -15,6 +15,7 @@ val auth_keepers :
 val auth_keeper_create :
   now:Clock.Mono.t ->
   keeper_id:string ->
+  modal_submission_id:int ->
   (Wire_personal_keepers.made_keeper, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

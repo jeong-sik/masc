@@ -59,7 +59,8 @@ from search import TrackSearcher, Videos
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
 from voice import VoiceSynthesizer
-from worker import TOOL_SPECS, RadioWorker
+from radio_tools import TOOL_SPECS
+from worker import RadioWorker
 
 try:
     from aiohttp import ClientPayloadError
@@ -2366,7 +2367,7 @@ main().then(() => console.log("APP_STAGE_OK")).catch((e) => { console.error(e); 
             self.assertTrue(path.is_file(), f"expected real on-disk vault file, got {path}")
             return 42
 
-        with patch.object(radio_worker, "_probe_duration_sync", side_effect=_fake_probe):
+        with patch("song_search._probe_duration_sync", side_effect=_fake_probe):
             reg = await self._keeper("host-a", "radio_media", {
                 "action": "register", "title": "Short Jingle", "file_path": str(mp3_file),
             })

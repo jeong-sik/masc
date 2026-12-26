@@ -172,6 +172,12 @@ let change_json (change : V.change) =
   | V.Permission_set_detached { user_id = id } -> shown "permission_set_detached" [ user_id id ]
   | V.Permission_revoked { subject } -> shown "permission_revoked" [ "subject", subject_json subject ]
   | V.Block_cancelled { subject } -> shown "block_cancelled" [ "subject", subject_json subject ]
+  | V.Session_ended { session_id; user_id = id } ->
+    shown
+      "session_ended"
+      [ "session_id", `String (T.Session_id.to_string session_id); user_id id ]
+  | V.Pat_revoked { pat_id; user_id = id } ->
+    shown "pat_revoked" [ "pat_id", `String (T.Pat_id.to_string pat_id); user_id id ]
   | V.Recovery_recorded -> shown "recovery_recorded" []
 ;;
 

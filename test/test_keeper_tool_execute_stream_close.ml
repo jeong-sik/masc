@@ -436,7 +436,7 @@ let test_manifest_preserves_execute_answer_identity () =
     let digest ?base_path content =
       match Keeper_tool_progress_identity.digest_tool_io ?base_path ~tool_name:"Execute"
           ~input:(`Assoc ["command",`String "fixture"]) ~output_text:content () with
-      | Some io -> io.Keeper_tool_progress_identity.output_fingerprint
+      | Some io -> Agent_core_sha256.to_hex io.Keeper_tool_progress_identity.output_fingerprint
       | None -> fail "Execute fingerprint missing" in
     let first, reference = project (stored original) in
     let changed_time = match original with

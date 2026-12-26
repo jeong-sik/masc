@@ -60,6 +60,9 @@ type keeper_diagnostics = {
   last_failure_at_unix : float option;
   runtime_blocker_summary : string option;
   runtime_blocker_signature : string option;
+  boot_refusal : string option;
+      (** Why the server refused to start the keeper. [None] while it runs and
+          while it is off on purpose. *)
   runtime_path_rest : runtime_path_rest option;
   lane_failures : lane_walk_failure list;
   operator_disposition : operator_disposition option;

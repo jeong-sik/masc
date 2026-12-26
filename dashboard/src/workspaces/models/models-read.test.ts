@@ -87,7 +87,7 @@ it('sends a change again on what a newer read brings, when that one took the pla
   expect((await saved).kind).toBe('saved')
   expect(sentOn).toEqual(['r1', 'r2'])
   // What the server says it left behind is told in both languages.
-  expect(modelsLine.undo.value?.warnings.map(({ ko, en }) => [ko, en].map((words) => words.includes('work')))).toEqual([[true, true]])
+  expect(modelsLine.told.value?.warnings.map(({ ko, en }) => [ko, en].map((words) => words.includes('work')))).toEqual([[true, true]])
 })
 
 it.each<[string, unknown, unknown]>([
@@ -107,7 +107,7 @@ it.each<[string, unknown, unknown]>([
   await modelsRead.refresh('mount')
   await modelsLine.save(useAsDefault(settings('r1'), 'quick'))
   await modelsLine.save(setContextCap(1))
-  await modelsLine.takeBack()
+  await modelsLine.go('back')
   expect(sent.at(-1)).toEqual(lastSent)
 })
 
@@ -186,7 +186,7 @@ it('aborts nextRead and settles an unheard save when the session epoch advances'
   await modelsRead.refresh('mount')
   expect(nextSessionReads).toBe(1)
   expect(activeSubscribers()).toBe(0)
-  expect([modelsLine.now.peek(), modelsLine.undo.peek(), modelsLine.unsaved.peek()]).toEqual([null, null, null])
+  expect([modelsLine.now.peek(), modelsLine.told.peek(), modelsLine.unsaved.peek()]).toEqual([null, null, null])
 })
 
 it('unsubscribes nextRead immediately when rereading after a lost save succeeds', async () => {

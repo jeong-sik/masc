@@ -88,7 +88,6 @@ let file_owned_keys =
   ; "approval.judge_max_concurrent"
   ; "approval.judge_thinking_blocks"
   ; "approval.judge_stderr_bytes"
-  ; "turn.crash_persist_drain_interval_sec"
   ; "heartbeat.stage_timing_ring_size"
   ; "supervisor.sweep_sec"
   ; "metrics.max_bytes"

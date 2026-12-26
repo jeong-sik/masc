@@ -178,16 +178,13 @@ val slack_files_of_args :
     on Slack and refuses [attachment_ids] on surfaces outside Slack. *)
 
 val validate_slack_blocks : question:bool -> rich_block list -> (unit, string) result
-(** Validate the full message tree before direct send or approved replay.
-    Only a recorded question may use native question controls. No custom
-    post may impersonate a tool approval or a feedback control. *)
-
-val slack_file_message_blocks_fit : rich_block list -> (unit, string) result
-(** A message that shares files carries [blocks] and no text of its own, so
-    its mentions and content are blocks too, and the whole list is counted.
-    Counts nested layout and container blocks. Refuses more than
-    {!max_rich_blocks} since Slack would refuse them only after
-    every file had been uploaded. *)
+(** Validate the full message tree before it waits for an approval, and again
+    when the approved post is read back. Refuses more than {!max_rich_blocks}
+    blocks, nested ones counted, and more Markdown, charts or table text than
+    one message holds: beside files Slack would refuse them only after every
+    file had been uploaded. Only a recorded question may use native question
+    controls. No custom post may impersonate a tool approval or a feedback
+    control. *)
 
 val slack_files_to_fields : slack_files -> (string * Yojson.Safe.t) list
 (** The approved-input fields that {!slack_files_of_fields} reads back; none
@@ -196,11 +193,10 @@ val slack_files_to_fields : slack_files -> (string * Yojson.Safe.t) list
 val blocks_of_args :
   surface:string -> Yojson.Safe.t -> (rich_block list option, string) result
 (** Decode the optional [blocks] tool argument: Slack Block Kit blocks for
-    chat.postMessage. Slack-only. The array must be non-empty, carry at most
-    {!max_rich_blocks} blocks including nested children. Each must be an object with a
-    non-empty string ["type"] member. No entry may carry, at any depth, an
-    [action_id] that {!Slack_ask_choice} reads as a question button. Content
-    stays the notification fallback text. *)
+    chat.postMessage. Slack-only, and the array must be non-empty. The blocks
+    themselves are checked as part of the message they go out in, once their
+    secrets are masked ({!Keeper_surface_slack_post.slack_post_blocks}).
+    Content stays the notification fallback text. *)
 
 type delivery_target =
   | Delivered_to_native of Keeper_native_origin_reply.t

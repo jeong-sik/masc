@@ -74,6 +74,13 @@ val preserve_observation : previous:candidate -> current:candidate -> candidate
     account match. Keep real host observations across model pool edits,
     while each attempt retains the pool it was assigned. *)
 
+val carry_rest : from:candidate list -> candidate -> unit
+(** Give a new candidate the rate limits and the last answer of those that
+    called the same model on the same account, which the caller checks. Marks
+    that a later answer of any of them cleared stay cleared. A failed attempt
+    is not carried: the new candidate can be how a person gets past it.
+    Carrying twice changes nothing more. *)
+
 val note_rate_limit : candidate:candidate -> retry_after:float option -> unit
 (** Record coarse HTTP/Provider rate-limit evidence for this attempted runtime
     only. Overlapping refusals preserve each still-binding provider wait.

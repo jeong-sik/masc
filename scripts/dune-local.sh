@@ -10,7 +10,11 @@ usage() {
 Usage: scripts/dune-local.sh [dune-subcommand] [args...]
 
 Local Dune wrapper for multi-agent development:
-  - serializes Dune invocations only inside the same worktree
+  - keeps Dune's per-worktree lock
+  - on a shared host with ~/.local/bin/agent-check, takes one nonblocking
+    slot for builds and tests across all worktrees and browser checks
+  - exec and utop hold the slot until the program exits. For a long-running
+    service, build it first and start the resulting executable separately.
   - shares one read lease across builds while excluding opam switch mutations
   - defaults local concurrency to DUNE_JOBS, or 2
   - disables the shared Dune artifact cache by default for local builds
@@ -19,7 +23,10 @@ Local Dune wrapper for multi-agent development:
   - asserts required findlib libraries are installed in the active switch
   - asserts OCaml exactly matches the repo version declared in dune-project
 
-Set MASC_DUNE_THROTTLE=0 to bypass the local lock.
+Set MASC_DUNE_THROTTLE=0 to bypass only the worktree lock.
+Installation and actual server startup use MASC_DUNE_OPERATIONAL_BUILD=1
+for the build step only. They still take the worktree and opam locks.
+start-masc.sh --build-only and scripts/run-local.sh are development checks.
 Set MASC_DUNE_CACHE=enabled or enabled-except-user-rules to opt into the shared Dune cache.
 Set MASC_DUNE_LOCK_DIAG=0 to suppress best-effort lock holder diagnostics.
 Set MASC_DUNE_DRY_RUN=1 to print the command without running it.
@@ -115,6 +122,31 @@ _detect_subcommand() {
 _subcommand="$(_detect_subcommand)"
 script_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 dune_lock_warning_emitted=0
+# Exit 75 (EX_TEMPFAIL) is what lockf and flock -E report when the lock is busy.
+_lock_busy_exit=75
+
+# Take the host slot before inspecting opam, locks or stale RPC sockets. The
+# private handoff follows this script through its worktree and switch leases.
+host_check=""
+if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted && "${MASC_DUNE_DRY_RUN:-0}" != 1 \
+      && ( "$_subcommand" != build || "${MASC_DUNE_OPERATIONAL_BUILD:-0}" != 1 ) ]]; then
+  case "$_subcommand" in
+    build|runtest|test|exec|utop)
+      candidate="${HOME:?}/.local/bin/agent-check"
+      if [[ -e "$candidate" || -L "$candidate" ]]; then
+        if [[ ! -f "$candidate" || ! -x "$candidate" ]]; then
+          echo '[dune-local] agent-check is unavailable, deferring local verification' >&2
+          exit "$_lock_busy_exit"
+        fi
+        host_check="$candidate"
+        if [[ "${_MASC_DUNE_HOST_CHILD:-}" != "$script_path" ]]; then
+          export _MASC_DUNE_HOST_CHILD="$script_path"
+          exec "$host_check" -- "$script_path" "$@"
+        fi
+      fi
+      ;;
+  esac
+fi
 
 _needs_dune_lock() {
   [[ "${GITHUB_ACTIONS:-}" != "true" ]] || return 1
@@ -148,15 +180,23 @@ _print_lock_holders() {
   done <<< "$pids"
 }
 
-# This throttle is scoped by the canonical worktree path. Dune already gives
-# each worktree its own build directory, so unrelated Keepers do not queue here.
+# The worktree lock protects the build directory. On a shared host, return to
+# the caller instead of queuing another check behind the current one.
 if _needs_dune_lock; then
-  printf '[dune-local] waiting for lock %s\n' "$lock_path" >&2
-  _print_lock_holders "$lock_path" "Dune"
+  if [[ -z "$host_check" ]]; then
+    printf '[dune-local] waiting for lock %s\n' "$lock_path" >&2
+    _print_lock_holders "$lock_path" "Dune"
+  fi
   env_cmd="${ENV_CMD:-/usr/bin/env}"
   if command -v lockf >/dev/null 2>&1; then
+    if [[ -n "$host_check" ]]; then
+      exec lockf -k -t 0 "$lock_path" "$env_cmd" MASC_DUNE_LOCK_HELD=1 "$script_path" "$@"
+    fi
     exec lockf -k "$lock_path" "$env_cmd" MASC_DUNE_LOCK_HELD=1 "$script_path" "$@"
   elif command -v flock >/dev/null 2>&1; then
+    if [[ -n "$host_check" ]]; then
+      exec flock -n -E "$_lock_busy_exit" "$lock_path" "$env_cmd" MASC_DUNE_LOCK_HELD=1 "$script_path" "$@"
+    fi
     exec flock "$lock_path" "$env_cmd" MASC_DUNE_LOCK_HELD=1 "$script_path" "$@"
   else
     printf '[dune-local] warning: neither lockf nor flock found; running unlocked\n' >&2
@@ -178,6 +218,7 @@ if _needs_opam_read_lease; then
     read -- "${ENV_CMD:-/usr/bin/env}" MASC_OPAM_READ_LEASE_HELD=1 \
     "${script_path}" "$@"
 fi
+unset _MASC_DUNE_HOST_CHILD MASC_DUNE_OPERATIONAL_BUILD
 
 if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
   # DUNE_LOCAL_JOBS was retired (masc#25123 Wave 2): DUNE_JOBS is the single
@@ -194,9 +235,6 @@ if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
   # favor deterministic rebuilds; operators can opt back in explicitly.
   export DUNE_CACHE="${MASC_DUNE_CACHE:-disabled}"
 fi
-
-# Exit 75 (EX_TEMPFAIL) is what lockf and flock -E report when the lock is busy.
-_lock_busy_exit=75
 
 # Prints "held", "free" or "unknown" for the flock(2) on a lock file. Dune takes
 # that lock on _build/.lock for the length of a build, so a try-lock separates

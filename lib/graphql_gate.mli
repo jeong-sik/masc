@@ -22,7 +22,9 @@ type 'ctx bundle =
   ; pool_fields : ('ctx, unit) Gql_field_error.Schema.field list
         (** [[scheduledAutomation]], for {!Graphql_execution.create}: every
             field below it takes its value from the page or the detail its root
-            read. [keeperAsks] is not one: its [keeper] edge loads a Keeper. *)
+            read. [keeperAsks] is not one: an answered question waits for the
+            locks of its Keeper's evidence and tool-call index, and a wait in a
+            pool job holds its worker. *)
   ; keeper_ask_typ : ('ctx, ask_row_view option) Gql_field_error.Schema.typ
   }
 

@@ -2628,6 +2628,83 @@ let test_reused_cable_id_keeps_passage_lines_apart_by_ends () =
             held.rows
       | None -> Alcotest.fail "expected waiting row under old ends")
 
+(* The half hours a cable delivered in are those of the last day. A line that
+   came before them, one that delivered nothing, and one an earlier wiring
+   wrote under the same id are in none of them. *)
+let test_a_cables_half_hours_are_those_of_the_last_day () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let masc_root = Workspace.masc_dir config in
+  let now = Unix.gettimeofday () in
+  let ago slots = now -. float_of_int (slots * Half_hour_slots.seconds) in
+  let cable port : Patchbay_signal.cable =
+    {
+      id = "c";
+      from_jack = { FC.owner = FC.Mod_tasks; port };
+      to_jack =
+        { FC.target = FC.Mod_keeper "watcher"; port = FC.In_keeper_inbox };
+      wake = FC.Wake_carry;
+      filter = Patchbay_signal.Filter_any;
+      exclude_actor = false;
+      gate = None;
+    }
+  in
+  let submitted = cable FC.Out_task_submitted in
+  let created = cable FC.Out_task_created in
+  let delivered = Patchbay_passage.Delivered { row_id = None } in
+  let line ~at ~cable ~n outcome : Patchbay_passage.t =
+    {
+      at;
+      patch_id = "p";
+      cable_id = "c";
+      ends = Patchbay_signal.ends_of_cable cable;
+      envelope =
+        task_submitted
+          ~event_id:(Printf.sprintf "ev-%d" n)
+          ~task_id:(Printf.sprintf "task-%d" n);
+      receiver = Patchbay_passage.Keeper { name = "watcher"; wake = FC.Wake_carry };
+      outcome;
+    }
+  in
+  List.iter
+    (fun line ->
+      match Masc.Patchbay_passage_store.append ~masc_root line with
+      | Ok () -> ()
+      | Error detail -> Alcotest.failf "append: %s" detail)
+    [ line ~at:(ago 48) ~cable:submitted ~n:1 delivered
+    ; line ~at:(ago 47) ~cable:submitted ~n:2 delivered
+    ; line ~at:(ago 1) ~cable:submitted ~n:3 delivered
+    ; line ~at:(ago 1) ~cable:submitted ~n:4 delivered
+    ; line ~at:(ago 1) ~cable:created ~n:5 delivered
+    ; line ~at:now ~cable:submitted ~n:6 delivered
+    ; line ~at:now ~cable:submitted ~n:7
+        (Patchbay_passage.Already_held { row_id = "row" })
+    ; line ~at:now ~cable:submitted ~n:8
+        (Patchbay_passage.Not_delivered Patchbay_passage.Keeper_absent)
+    ];
+  let next_half_hour =
+    Patchbay_passage.count_slot Patchbay_passage.no_slot_counts
+      (line ~at:(ago (-1)) ~cable:submitted ~n:9 delivered)
+  in
+  Alcotest.(check int) "a half hour after this one is not of the last day" 0
+    (List.length
+       (Patchbay_passage.delivery_slots
+          (Patchbay_passage.slots_of_day next_half_hour ~now)
+          ~patch_id:"p" submitted));
+  match Masc.Patchbay_passage_store.read ~masc_root ~now with
+  | Error detail -> Alcotest.failf "read: %s" detail
+  | Ok reading ->
+      Alcotest.(check (list (pair int int)))
+        "each half hour with a delivery, oldest first"
+        [ (Half_hour_slots.start_of (ago 47), 1)
+        ; (Half_hour_slots.start_of (ago 1), 2)
+        ; (Half_hour_slots.start_of now, 1)
+        ]
+        (List.map
+           (fun (slot : Patchbay_passage.delivery_slot) ->
+             (slot.slot_starts_at, slot.slot_delivered))
+           (Patchbay_passage.delivery_slots reading.slots ~patch_id:"p"
+              submitted))
+
 (* A Task's submission told through the hook the backlog calls points at the
    Goal the Task is linked to, so a goal filter on the submission jack hears
    the Tasks of its Goal. When the link registry does not read, the
@@ -4040,6 +4117,9 @@ let () =
         ; Alcotest.test_case
             "a reused cable id keeps passage lines and waiting apart by ends"
             `Quick test_reused_cable_id_keeps_passage_lines_apart_by_ends
+        ; Alcotest.test_case
+            "a cable's half hours are those of the last day" `Quick
+            test_a_cables_half_hours_are_those_of_the_last_day
         ; Alcotest.test_case "a cable names the running turn that took its row"
             `Quick test_a_cable_names_the_running_turn_that_took_its_row
         ; Alcotest.test_case "an unread declaration is not an empty group"

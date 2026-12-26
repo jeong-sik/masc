@@ -47,8 +47,13 @@ val text : t -> string
 type flaw =
   | Cannot_be_read of line list  (** All of them. *)
   | Decided_twice of string
+  | One_in_css of { first : string; later : string }
+      (** [title.size] and [title-size]: the page has both as [--title-size]. *)
   | Lacks of { who : string; what : string }
   | Runs_in_a_circle of string list
+
+val in_css : string -> string
+(** What the page calls a name of the foundation. *)
 
 val order : t option -> (string list, flaw) result
 (** The names that have a value, each after those that it needs. A draft whose

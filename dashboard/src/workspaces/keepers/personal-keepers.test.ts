@@ -40,6 +40,7 @@ import {
   fetchPersonalConversationApi,
   fetchPersonalKeepersApi,
   fetchPersonalProviderAccountsApi,
+  PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES,
   PERSONAL_KEEPER_MESSAGE_MAX_BYTES,
   sendPersonalKeeperTurnApi,
   setPersonalKeeperReadersApi,
@@ -311,18 +312,13 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       vendor_copy: 'may_remain',
     })
 
-    // 7. Validators (parity with Keeper_id.Keeper_name.of_string & Common.is_keepers_root_store_dirname)
+    // 7. Validators
     expect(validatePersonalKeeperName('').ok).toBe(false)
     expect(validatePersonalKeeperName('   ').ok).toBe(false)
-    expect(validatePersonalKeeperName('.').ok).toBe(false)
-    expect(validatePersonalKeeperName('..').ok).toBe(false)
     expect(validatePersonalKeeperName('bad/name').ok).toBe(false)
     expect(validatePersonalKeeperName('has space').ok).toBe(false)
     expect(validatePersonalKeeperName('한글').ok).toBe(false)
-    expect(validatePersonalKeeperName('a'.repeat(128)).ok).toBe(true)
-    expect(validatePersonalKeeperName('a'.repeat(129)).ok).toBe(false)
-    expect(validatePersonalKeeperName('good_keeper-1.0')).toEqual({ ok: true, value: 'good_keeper-1.0' })
-    expect(validatePersonalKeeperName('  .hidden-1  ')).toEqual({ ok: true, value: '.hidden-1' })
+    expect(validatePersonalKeeperName('  good_keeper-1.0  ')).toEqual({ ok: true, value: 'good_keeper-1.0' })
 
     // Uppercase A-Z rejected explicitly (APFS/case-insensitive FS parity with #55074)
     for (const upper of ['Alpha', 'my-Keeper', 'BOT_1', 'aB']) {
@@ -330,25 +326,6 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       expect(res.ok).toBe(false)
       if (!res.ok) {
         expect(res.error).toContain('대문자')
-      }
-    }
-
-    // Reserved keepers root store dirnames rejected case-insensitively
-    for (const reserved of [
-      'tool_usage',
-      'Tool_Usage',
-      'TOOL_USAGE',
-      '.shutdown-operations',
-      '.Shutdown-Operations',
-      '.SHUTDOWN-OPERATIONS',
-      '.configuration-removals',
-      '.Configuration-Removals',
-      '.CONFIGURATION-REMOVALS',
-    ]) {
-      const res = validatePersonalKeeperName(reserved)
-      expect(res.ok).toBe(false)
-      if (!res.ok) {
-        expect(res.error).toContain('예약된')
       }
     }
 
@@ -366,7 +343,7 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
       authSession.value = denied
       expect((await fetchPersonalKeepersApi()).ok).toBe(false)
       expect((await fetchPersonalProviderAccountsApi()).ok).toBe(false)
-      expect((await createPersonalKeeperApi('alpha')).ok).toBe(false)
+      expect((await createPersonalKeeperApi('alpha', 'Private role')).ok).toBe(false)
       expect((await assignPersonalKeeperRuntimeApi('alpha', 'rt-1')).ok).toBe(false)
       expect((await setPersonalKeeperReadersApi('alpha', 'shared_pool')).ok).toBe(false)
       expect((await fetchPersonalConversationApi('alpha')).ok).toBe(false)
@@ -502,7 +479,20 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         return jsonResponse({ data: { personalKeepers: toGqlPersonalKeepers(keepersState) } })
       }
       if (method === 'GET' && operation === 'PersonalKeepersWireProviderAccountsQuery') {
-        return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
+        const { accounts, runtimes } = SAMPLE_PROVIDER_ACCOUNTS
+        return jsonResponse({ data: { providerAccounts: {
+          accounts: [...accounts, { providerAccountId: 'pa-codex', kind: 'LOGIN', integrationId: 'codex', blocked: null }],
+          runtimes: [...runtimes, { runtimeId: 'rt-codex', providerAccountId: 'pa-codex', model: 'gpt-5.4', effort: null, thinking: null, unread: null }],
+        } } })
+      }
+      if (operation === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [{
+          integrationId: 'codex',
+          displayName: 'Codex',
+          connect: ['LOGIN'],
+          models: [{ model: 'gpt-5.4', efforts: [], thinkingSwitch: false }],
+          calls: { __typename: 'PersonIntegrationCallsRefused', refusal: 'NATIVE_TOOLS_REACH_OTHER_HOMES' },
+        }] } })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers') {
         const parsed = JSON.parse(body ?? '{}') as { keeper_id: string }
@@ -583,12 +573,6 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       expect(view.getByTestId('ma-turn-failed')).toBeTruthy()
       expect(view.container.textContent).toContain('모델이 이 메시지를 읽었을 수 있습니다')
     })
-    // The timeline shortcut sits between the title and the separate role line.
-    const rosterTitle = view.container.querySelector('.kp-roster-title')
-    expect(rosterTitle?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Personal (1)')
-    expect(rosterTitle?.querySelector('.kp-pill')).toBeNull()
-    expect(view.getByTestId('ma-roster-role').textContent?.trim()).toBe('worker')
-    expect(view.getByTestId('ma-roster-role').matches('.kp-roster-head > .kp-roster-top ~ .kp-roster-note')).toBe(true)
 
     // 2. Switch to historical conversation -> read-only banner + earlier turn shown
     fireEvent.click(view.container.querySelector('[data-conversation-id="conv-old-1"] .kp-ma-conv-select')!)
@@ -643,14 +627,25 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     // 7. Create a new personal keeper with initial runtime
     fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
     fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'worker-bot' } })
+    const role = view.getByLabelText('개별 지시문')
+    const prefix = '제안서를 검토합니다.\n  금액은 원으로 적습니다.'
+    const room = PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES - new TextEncoder().encode(prefix).length
+    const instructions = prefix + 'x'.repeat(room)
+    fireEvent.input(role, { target: { value: instructions + 'x' } })
+    fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
+    expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers')).toBe(false)
+    fireEvent.input(role, { target: { value: instructions } })
     const modalRtSelect = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
-    modalRtSelect.value = 'rt-claude-sonnet'
-    fireEvent(modalRtSelect, new Event('change', { bubbles: true }))
+    const offered = Array.from(modalRtSelect.options, (option) => option.value)
+    expect(offered).not.toContain('rt-codex')
+    expect(offered).toContain('rt-claude-sonnet')
+    fireEvent.change(modalRtSelect, { target: { value: 'rt-claude-sonnet' } })
     fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
     await waitFor(() => {
       expect(onNavigate).toHaveBeenCalledWith('/keepers/worker-bot/chat?scope=personal')
     })
-    expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers' && r.body === '{"keeper_id":"worker-bot"}')).toBe(true)
+    const made = seenRequests.find((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers')
+    expect(JSON.parse(made?.body ?? 'null')).toEqual({ keeper_id: 'worker-bot', instructions })
     expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers/assign' && r.body === '{"keeper_id":"worker-bot","runtime_id":"rt-claude-sonnet"}')).toBe(true)
 
     // 8. ZERO single-user 404 endpoints were ever called
@@ -1538,6 +1533,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
 
   it('flags hidden/blocked assigned runtimes as warn (재연결 필요) and emits a single toast when create succeeds but initial assign fails', async () => {
     authSession.value = makeMaSession('worker')
+    const creations: unknown[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
@@ -1558,6 +1554,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers') {
+        creations.push(JSON.parse(String(init?.body)))
         return jsonResponse({ keeper_id: 'fresh-bot', record: 'made' })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/assign') {
@@ -1581,6 +1578,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     // Create keeper succeeds, optional initial assign fails -> exactly 1 non-contradictory toast
     fireEvent.click(view.getByTestId('ma-create-keeper-btn'))
     fireEvent.input(view.getByLabelText('개인 Keeper 이름'), { target: { value: 'fresh-bot' } })
+    fireEvent.input(view.getByLabelText('개별 지시문'), { target: { value: ' \n\t' } })
     const modalRtSelect = view.getByLabelText('처음에 쓸 모델') as HTMLSelectElement
     modalRtSelect.value = 'rt-claude-sonnet'
     fireEvent(modalRtSelect, new Event('change', { bubbles: true }))
@@ -1589,11 +1587,12 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     await waitFor(() => {
       expect(shellToasts.value).toHaveLength(1)
     })
+    expect(creations).toEqual([{ keeper_id: 'fresh-bot' }])
     expect(shellToasts.value[0]?.tone).toBe('info')
     expect(shellToasts.value[0]?.message).toContain('모델을 연결하지 못했습니다')
   })
 
-  it('blocks uppercase and reserved root store keeper names in the create modal with zero POST calls', async () => {
+  it('names a wrong character at the field and leaves a taken name to the server', async () => {
     authSession.value = makeMaSession('worker')
     const postCalls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1601,6 +1600,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const method = (init?.method ?? 'GET').toUpperCase()
       if (method === 'POST') {
         postCalls.push(url)
+        return jsonResponse({ error: 'keeper_name "docker" is taken' }, 400)
       }
       const operation = graphqlOperation(url, init)
       if (method === 'GET' && operation === 'PersonalKeepersWireListQuery') {
@@ -1631,19 +1631,14 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(nameInput.getAttribute('aria-invalid')).toBe('true')
     expect(nameInput.getAttribute('aria-describedby')?.split(' ')).toContain(view.getByTestId('ma-create-keeper-error').id)
 
-    // Reserved keepers root store dirname blocked case-insensitively
-    fireEvent.input(nameInput, { target: { value: 'Tool_Usage' } })
-    fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
-    await waitFor(() => {
-      expect(view.getByTestId('ma-create-keeper-error').textContent).toContain('예약된')
-    })
-
-    fireEvent.input(nameInput, { target: { value: '.SHUTDOWN-OPERATIONS' } })
-    fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
-    await waitFor(() => {
-      expect(view.getByTestId('ma-create-keeper-error').textContent).toContain('예약된')
-    })
-
     expect(postCalls).toEqual([])
+
+    // The server alone knows which names are taken; its reason is shown.
+    fireEvent.input(nameInput, { target: { value: 'docker' } })
+    fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
+    await waitFor(() => {
+      expect(view.getByTestId('ma-create-keeper-error').textContent).toContain('is taken')
+    })
+    expect(postCalls).toHaveLength(1)
   })
 })

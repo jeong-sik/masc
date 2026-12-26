@@ -55,21 +55,18 @@ export const PERSONAL_KEEPERS_CONVERSATION_PATH = '/api/v1/auth/keepers/conversa
 /** Server `Server_preview_keeper_turn.max_message_bytes`. */
 export const PERSONAL_KEEPER_MESSAGE_MAX_BYTES = 4096
 
-/** Server `Keeper_id.Keeper_name.max_length`. */
-export const PERSONAL_KEEPER_NAME_MAX_LENGTH = 128
+/** Server `Auth_preview_keeper.max_instructions_bytes`. */
+export const PERSONAL_KEEPER_INSTRUCTIONS_MAX_BYTES = 12 * 1024
 
 /** Maximum ECMAScript Date timestamp in ms. */
 const MAX_SAFE_TIMESTAMP_MS = 8_640_000_000_000_000
 
-/** Matches OCaml `Keeper_id.Keeper_name.of_string` (lowercase portable name). */
+/**
+ * The characters of a Keeper name, so that the field can name a wrong one. Which
+ * names are too long or taken is for the server to say
+ * (`Keeper_id.Keeper_name.of_string`): its refusal gives the reason.
+ */
 const PORTABLE_KEEPER_NAME_RE = /^[a-z0-9._-]+$/
-
-/** Matches OCaml `Common.keepers_root_store_dirnames` (`is_keepers_root_store_dirname`). */
-const RESERVED_KEEPERS_ROOT_STORE_DIRNAMES: ReadonlySet<string> = new Set([
-  'tool_usage',
-  '.shutdown-operations',
-  '.configuration-removals',
-])
 
 /** Matches OCaml `String.trim` whitespace bytes. */
 const OCAML_BLANK_RE = /^[ \t\n\f\r]*$/
@@ -266,21 +263,6 @@ export function validatePersonalKeeperName(
   const trimmed = raw.trim()
   if (trimmed.length === 0) {
     return { ok: false, error: 'Keeper 이름을 입력하세요.' }
-  }
-  if (trimmed === '.' || trimmed === '..') {
-    return { ok: false, error: '예약된 경로 이름(. 또는 ..)은 사용할 수 없습니다.' }
-  }
-  if (trimmed.length > PERSONAL_KEEPER_NAME_MAX_LENGTH) {
-    return {
-      ok: false,
-      error: `Keeper 이름은 최대 ${PERSONAL_KEEPER_NAME_MAX_LENGTH}자까지 입력할 수 있습니다.`,
-    }
-  }
-  if (RESERVED_KEEPERS_ROOT_STORE_DIRNAMES.has(trimmed.toLowerCase())) {
-    return {
-      ok: false,
-      error: `예약된 런타임 저장소 이름("${trimmed}")은 Keeper 이름으로 사용할 수 없습니다.`,
-    }
   }
   if (!PORTABLE_KEEPER_NAME_RE.test(trimmed)) {
     if (/[A-Z]/.test(trimmed)) {
@@ -1004,15 +986,16 @@ export async function fetchPersonalProviderAccountsApi(
 
 export function createPersonalKeeperApi(
   keeperId: string,
+  instructions: string,
   signal?: AbortSignal,
 ): Promise<Result<MadePersonalKeeper, ApiError>> {
   const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
-  // Exact 1-key wire contract (`auth_preview_keeper.ml:125`).
+  // Omitting the field asks for the server's default. Preserve indentation in a supplied role.
   return apiMutate<MadePersonalKeeper>(
     'POST',
     PERSONAL_KEEPERS_PATH,
-    { keeper_id: keeperId },
+    OCAML_BLANK_RE.test(instructions) ? { keeper_id: keeperId } : { keeper_id: keeperId, instructions },
     { signal, decode: (raw) => decodeMadePersonalKeeper(raw, keeperId) },
   )
 }

@@ -44,7 +44,7 @@ type fresh = {
 val made_before : Store.db -> Names.t -> design:string -> call -> (int option, string) result
 (** The draft that this call made when it came the first time. *)
 
-val keep : Store.t -> Names.t -> design:string -> now:float -> call -> fresh -> (Laws.numbered, string) result
+val keep : Store.db -> Names.t -> design:string -> now:float -> call -> fresh -> (Laws.numbered, string) result
 (** [Next] is the number of the draft that is kept now, and [Already] of one
     that the same call made before. *)
 

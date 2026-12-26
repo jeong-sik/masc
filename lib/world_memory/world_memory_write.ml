@@ -29,7 +29,7 @@ let content ~proposer ~redaction ~scope ~claim ~facets =
   let* scope = scope_of_string scope in
   let* () =
     match proposer, private_scope_owner scope with
-    | Some keeper, Some owner when not (Name.equal owner keeper) ->
+    | Some keeper, Some owner when not (String.equal owner (Name.to_string keeper)) ->
       Error
         (Printf.sprintf "keeper %s cannot promote into private scope %s"
            (Name.to_string keeper) (scope_to_string scope))

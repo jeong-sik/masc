@@ -27,6 +27,14 @@ let forallb f =
   | a :: l0 -> (&&) (f a) (forallb0 l0)
   in forallb0
 
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
 (** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
 
 let find f =
@@ -506,3 +514,440 @@ let relief_from roster told boundary offers =
               offers)
        then Nobody_comes
        else Unanswered
+
+type slot = { sl_start : int; sl_end : int; sl_title : string;
+              sl_host : string option; sl_open : bool; sl_empty : bool;
+              sl_reads : bool }
+
+(** val regular : bool -> string list -> string -> bool **)
+
+let regular free roster who =
+  (||) free (existsb ((=) who) roster)
+
+(** val may_cover : bool -> string list -> string list -> string -> bool **)
+
+let may_cover free roster subs who =
+  (||) (regular free roster who) (existsb ((=) who) subs)
+
+(** val airing : slot -> bool **)
+
+let airing t =
+  (&&) t.sl_open (negb t.sl_empty)
+
+(** val hosted : slot -> bool **)
+
+let hosted t =
+  (&&) (airing t) (negb t.sl_reads)
+
+(** val names : slot -> string -> bool **)
+
+let names t who =
+  match t.sl_host with
+  | Some p -> (=) p who
+  | None -> false
+
+(** val of_slot : slot -> shift -> bool **)
+
+let of_slot t s =
+  (&&) ((&&) ((=) s.sh_start t.sl_start) ((=) s.sh_end t.sl_end))
+    ((=) s.sh_title t.sl_title)
+
+type timetable = string -> int -> slot option
+
+(** val still_planned : timetable -> shift -> bool **)
+
+let still_planned plan s =
+  match plan s.sh_channel s.sh_start with
+  | Some t ->
+    (&&) ((&&) (hosted t) (of_slot t s))
+      (if s.sh_roster then names t s.sh_host else true)
+  | None -> false
+
+(** val counts : slot -> shift -> bool **)
+
+let counts t s =
+  (&&) (of_slot t s)
+    (match s.sh_status with
+     | Invited -> true
+     | Committed -> true
+     | On_air -> if s.sh_roster then names t s.sh_host else true
+     | Completed -> true
+     | Declined -> true
+     | Released -> true
+     | Superseded -> false)
+
+(** val expected : status -> bool **)
+
+let expected = function
+| Invited -> true
+| Committed -> true
+| On_air -> true
+| Completed -> false
+| Declined -> false
+| Released -> false
+| Superseded -> false
+
+(** val without_presenter : shift -> shift **)
+
+let without_presenter s =
+  with_status Released (Some "presenter_removed") s
+
+(** val without_programme : shift -> shift **)
+
+let without_programme s =
+  with_status Superseded (Some "programme_removed") s
+
+(** val tidied : timetable -> (string -> bool) -> shift -> shift option **)
+
+let tidied plan may s =
+  if still_planned plan s
+  then if may s.sh_host then None else Some (without_presenter s)
+  else Some (without_programme s)
+
+type microphone = { mc_host : string option; mc_shift : shift option }
+
+(** val nobody : shift option -> microphone **)
+
+let nobody s =
+  { mc_host = None; mc_shift = s }
+
+(** val promised : string -> slot -> string -> shift **)
+
+let promised channel t p =
+  { sh_id = ""; sh_channel = channel; sh_start = t.sl_start; sh_end =
+    t.sl_end; sh_title = t.sl_title; sh_host = p; sh_status = Committed;
+    sh_note = "scheduled"; sh_roster = true }
+
+(** val by_timetable :
+    timetable -> shift list -> string -> slot -> shift option -> microphone **)
+
+let by_timetable plan book channel t s =
+  match t.sl_host with
+  | Some p ->
+    (match elsewhere (filter (still_planned plan) book) (promised channel t p) with
+     | Some _ -> nobody s
+     | None -> { mc_host = (Some p); mc_shift = s })
+  | None -> nobody s
+
+(** val let_go : slot -> shift -> shift list -> bool **)
+
+let let_go t s before =
+  match t.sl_host with
+  | Some p ->
+    (||) (released p s before)
+      ((&&) (same_status s.sh_status Declined) ((=) s.sh_host p))
+  | None -> false
+
+(** val by_shift :
+    timetable -> shift list -> shift list -> string -> slot -> shift ->
+    microphone **)
+
+let by_shift plan book before channel t s =
+  if holds s.sh_status
+  then { mc_host = (Some s.sh_host); mc_shift = (Some s) }
+  else if let_go t s before
+       then nobody (Some s)
+       else (match s.sh_status with
+             | Invited -> by_timetable plan book channel t (Some s)
+             | Committed -> by_timetable plan book channel t (Some s)
+             | On_air -> by_timetable plan book channel t (Some s)
+             | Completed -> by_timetable plan book channel t (Some s)
+             | Declined -> by_timetable plan book channel t None
+             | Released -> by_timetable plan book channel t None
+             | Superseded -> by_timetable plan book channel t (Some s))
+
+(** val still_here : (string -> bool) -> shift -> shift **)
+
+let still_here may s =
+  if (&&) (expected s.sh_status) (negb (may s.sh_host))
+  then without_presenter s
+  else s
+
+(** val presents :
+    timetable -> (string -> bool) -> shift list -> shift list -> string ->
+    slot -> shift option -> microphone **)
+
+let presents plan may book before channel t known =
+  if hosted t
+  then (match known with
+        | Some k ->
+          if counts t k
+          then by_shift plan book before channel t (still_here may k)
+          else by_timetable plan book channel t None
+        | None -> by_timetable plan book channel t None)
+  else nobody None
+
+type entrance =
+| Nobody_enters
+| Goes_on
+| Enters_anew of string
+| Takes_it_up of shift
+
+(** val entering : microphone -> entrance **)
+
+let entering m =
+  match m.mc_host with
+  | Some p ->
+    (match m.mc_shift with
+     | Some s ->
+       (match s.sh_status with
+        | Invited -> Enters_anew p
+        | Committed -> Takes_it_up s
+        | On_air -> Goes_on
+        | Completed -> Goes_on
+        | Declined -> Enters_anew p
+        | Released -> Enters_anew p
+        | Superseded -> Goes_on)
+     | None -> Enters_anew p)
+  | None -> Nobody_enters
+
+(** val opened : string -> slot -> string -> shift **)
+
+let opened channel t p =
+  with_status On_air None (promised channel t p)
+
+type refusal =
+| Is_over
+| Was_let_go
+| Is_held of string
+| Is_confirmed
+| Is_under_way
+| Is_on_duty
+| Is_elsewhere of string
+| Is_planned_for of string
+| Is_of of string
+| Has_no_programme
+| Has_changed
+| Is_settled of status
+
+type reply =
+| Not_booked of refusal
+| Has_it of shift
+| Booked_as of status * bool
+
+(** val running : int -> int -> int -> bool **)
+
+let running from til now =
+  (&&) ((<=) from now) ((<) now til)
+
+(** val is_who : string option -> string -> bool **)
+
+let is_who o who =
+  match o with
+  | Some p -> (=) p who
+  | None -> false
+
+(** val needs_a_yes : string option -> string -> bool **)
+
+let needs_a_yes by_whom p =
+  match by_whom with
+  | Some who -> negb ((=) who p)
+  | None -> false
+
+(** val confirmed_as : int -> int -> int -> status **)
+
+let confirmed_as from til now =
+  if running from til now then On_air else Committed
+
+(** val booked_status : string option -> string -> slot -> int -> status **)
+
+let booked_status by_whom p t now =
+  if needs_a_yes by_whom p
+  then Invited
+  else confirmed_as t.sl_start t.sl_end now
+
+(** val finds : string -> string -> shift -> reply **)
+
+let finds who p s =
+  if (=) s.sh_host p
+  then if (=) who p then Has_it s else Not_booked Is_confirmed
+  else Not_booked (Is_held s.sh_host)
+
+(** val late :
+    string -> string -> slot -> int -> string option -> reply option **)
+
+let late who p t now on_air =
+  if (&&) ((<=) t.sl_start now) (negb ((&&) ((=) who p) (is_who on_air who)))
+  then Some (Not_booked Is_under_way)
+  else None
+
+(** val was_let_go : string -> shift option -> shift list -> bool **)
+
+let was_let_go who found before =
+  match found with
+  | Some s -> released who s before
+  | None -> false
+
+(** val stopped :
+    string -> string -> slot -> int -> shift option -> shift list -> string
+    option -> reply option **)
+
+let stopped who p t now found before on_air =
+  if (&&) ((=) who p) (was_let_go who found before)
+  then Some (Not_booked Was_let_go)
+  else (match found with
+        | Some s ->
+          if holds s.sh_status
+          then Some (finds who p s)
+          else late who p t now on_air
+        | None -> late who p t now on_air)
+
+(** val objection :
+    string option -> string -> slot -> int -> shift option -> shift list ->
+    string option -> reply option **)
+
+let objection by_whom p t now found before on_air =
+  match by_whom with
+  | Some who -> stopped who p t now found before on_air
+  | None -> None
+
+(** val planned_for : string option -> string option -> string option **)
+
+let planned_for by_whom host =
+  match by_whom with
+  | Some who ->
+    (match host with
+     | Some p -> if (=) p who then None else Some p
+     | None -> None)
+  | None -> None
+
+(** val goes_on : status -> string -> microphone -> bool **)
+
+let goes_on st p found =
+  match found.mc_shift with
+  | Some _ -> false
+  | None -> (&&) (same_status st On_air) (is_who found.mc_host p)
+
+(** val if_free :
+    string option -> string -> status -> microphone -> string option -> reply **)
+
+let if_free by_whom p st found = function
+| Some channel -> Not_booked (Is_elsewhere channel)
+| None ->
+  (match planned_for by_whom found.mc_host with
+   | Some q -> Not_booked (Is_planned_for q)
+   | None -> Booked_as (st, (goes_on st p found)))
+
+(** val made :
+    string option -> string -> status -> microphone -> string option -> reply **)
+
+let made by_whom p st found busy =
+  if holds st then if_free by_whom p st found busy else Booked_as (st, false)
+
+(** val to_book :
+    string option -> string -> slot -> int -> microphone -> shift list ->
+    string option -> string option -> reply **)
+
+let to_book by_whom p t now found before on_air busy =
+  if (<=) t.sl_end now
+  then Not_booked Is_over
+  else (match objection by_whom p t now found.mc_shift before on_air with
+        | Some no -> no
+        | None -> made by_whom p (booked_status by_whom p t now) found busy)
+
+type verdict =
+| Cannot of refusal
+| Becomes of status
+
+(** val without_a_programme : shift -> refusal option **)
+
+let without_a_programme s =
+  if same_status s.sh_status Superseded then Some Has_no_programme else None
+
+(** val no_right : string option -> shift -> refusal option **)
+
+let no_right by_whom s =
+  match by_whom with
+  | Some who ->
+    if (=) who s.sh_host
+    then without_a_programme s
+    else Some (Is_of s.sh_host)
+  | None -> without_a_programme s
+
+(** val may_say_yes : string option -> status -> bool **)
+
+let may_say_yes by_whom st =
+  match by_whom with
+  | Some _ ->
+    (match st with
+     | Invited -> true
+     | Committed -> true
+     | On_air -> false
+     | Completed -> false
+     | Declined -> false
+     | Released -> false
+     | Superseded -> false)
+  | None -> true
+
+(** val on_offer : slot option -> shift -> bool **)
+
+let on_offer t s =
+  match t with
+  | Some there -> (&&) (hosted there) (of_slot there s)
+  | None -> false
+
+(** val if_theirs : string option -> status -> verdict **)
+
+let if_theirs busy st =
+  match busy with
+  | Some channel -> Cannot (Is_elsewhere channel)
+  | None -> Becomes st
+
+(** val to_accept :
+    string option -> slot option -> bool -> int -> string option -> shift ->
+    verdict **)
+
+let to_accept by_whom t able now busy s =
+  match no_right by_whom s with
+  | Some why -> Cannot why
+  | None ->
+    if (<=) s.sh_end now
+    then Cannot Is_over
+    else if may_say_yes by_whom s.sh_status
+         then if (&&) (on_offer t s) able
+              then if_theirs busy (confirmed_as s.sh_start s.sh_end now)
+              else Cannot Has_changed
+         else Cannot (Is_settled s.sh_status)
+
+(** val by_themselves : string option -> bool **)
+
+let by_themselves = function
+| Some _ -> true
+| None -> false
+
+(** val to_decline : string option -> shift -> verdict **)
+
+let to_decline by_whom s =
+  match no_right by_whom s with
+  | Some why -> Cannot why
+  | None ->
+    if (&&) (by_themselves by_whom) (negb (same_status s.sh_status Invited))
+    then Cannot (Is_settled s.sh_status)
+    else Becomes Declined
+
+(** val on_the_air : int -> shift -> bool **)
+
+let on_the_air now s =
+  (||) (same_status s.sh_status On_air) (running s.sh_start s.sh_end now)
+
+(** val to_release : string option -> int -> shift -> verdict **)
+
+let to_release by_whom now s =
+  match no_right by_whom s with
+  | Some why -> Cannot why
+  | None ->
+    if expected s.sh_status
+    then if (&&) (by_themselves by_whom) (on_the_air now s)
+         then Cannot Is_on_duty
+         else Becomes Released
+    else Cannot (Is_settled s.sh_status)
+
+(** val listed : int -> int -> microphone -> string option **)
+
+let listed til now m =
+  match m.mc_shift with
+  | Some s ->
+    if (&&) (same_status s.sh_status Completed) ((<=) til now)
+    then Some s.sh_host
+    else m.mc_host
+  | None -> m.mc_host

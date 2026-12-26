@@ -8,6 +8,7 @@
 
 import { html } from '../../lib/html'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { deepestActiveElement } from '../../lib/focus-scope'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { isEditableTarget } from '../../lib/keyboard'
 import { isMobileViewport } from '../../shell/shell-state'
@@ -110,10 +111,8 @@ export function QuickPeekDrawer(props: QuickPeekDrawerProps) {
 
   useLayoutEffect(() => {
     if (!props.open) return
-    previousFocusRef.current =
-      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null
+    const active = deepestActiveElement()
+    previousFocusRef.current = active instanceof HTMLElement ? active : null
 
     closeBtnRef.current?.focus?.()
 

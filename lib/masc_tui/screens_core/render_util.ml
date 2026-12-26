@@ -343,10 +343,6 @@ let draw_pill ?clip grid ~x ~y ~fg ~bg ?(bold = false) text =
     let padded = " " ^ text ^ " " in
     Cell_grid.put_text ?clip grid ~x ~y ~style padded
 
-let extract_embedded_json = Detail_text.extract_embedded_json
-
-let redact_plain_text_secrets = Chat_secrets.scrub_secrets_in_text
-
 let string_of_transport_error ~lang = function
   | Health.Connect_refused ->
       Say.resolve lang (Say.make ~ko:"연결할 수 없음 (서버 중지)" ~en:"Connection refused (server stopped)")

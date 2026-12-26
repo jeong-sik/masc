@@ -6,7 +6,6 @@ let test_message_prefix_is_lowercase_prefix_of_message () =
   let variants =
     [ Path_outside_whitelist { path = "x"; for_keeper_command = true }
     ; Path_outside_whitelist { path = "x"; for_keeper_command = false }
-    ; Cwd_not_directory { path = "x"; hint = None }
     ]
   in
   List.iter
@@ -43,9 +42,6 @@ let test_message_is_one_line () =
     ; ( "path blocked"
       , Path_outside_whitelist
           { path = hostile; for_keeper_command = false } )
-    ; ( "cwd not directory"
-      , Cwd_not_directory
-          { path = hostile; hint = None } )
     ]
 ;;
 

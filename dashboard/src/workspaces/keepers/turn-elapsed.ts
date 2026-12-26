@@ -29,13 +29,19 @@ export function useNowMs(live: boolean): number {
   return live ? Math.max(nowMs1sSignal.value, Date.now()) : Date.now()
 }
 
+/** `42s`, `17m`, `1h 05m`: the seconds are left out once there is a minute. */
+function formatElapsedMinutes(seconds: number): string {
+  return seconds >= 60 && seconds < 3600 ? `${Math.floor(seconds / 60)}m` : formatElapsedCompact(seconds)
+}
+
 /** How long a running turn has run. While [live] it counts each second. When it stops it holds the time it
  *  showed then, so it never steps back to the last observation; drawn stopped, it shows the time at
- *  [observedAt]. */
-export function KeeperTurnElapsed({ startedAt, observedAt, live }: {
+ *  [observedAt]. In a list of many turns, [inMinutes] keeps the times short and still. */
+export function KeeperTurnElapsed({ startedAt, observedAt, live, inMinutes = false }: {
   readonly startedAt: number
   readonly observedAt: number
   readonly live: boolean
+  readonly inMinutes?: boolean
 }) {
   const now = useNowMs(live)
   // Where the clock stood when [live] last changed: the moment it stopped, or the read it counts on from.
@@ -44,7 +50,7 @@ export function KeeperTurnElapsed({ startedAt, observedAt, live }: {
   if (mark.live !== live) setMark({ live, at })
   const elapsedAt = live ? Math.max(now, observedAt) : Math.max(at, observedAt)
   const seconds = (elapsedAt - startedAt) / 1000
-  return html`<span className="kp-turn-elapsed" role="timer" aria-label=${TURN_ELAPSED_HINT} title=${TURN_ELAPSED_HINT}>${formatElapsedCompact(seconds)}</span>`
+  return html`<span className="kp-turn-elapsed" role="timer" aria-label=${TURN_ELAPSED_HINT} title=${TURN_ELAPSED_HINT}>${(inMinutes ? formatElapsedMinutes : formatElapsedCompact)(seconds)}</span>`
 }
 
 /** How long the state the progress line names has lasted. Drawn for a turn

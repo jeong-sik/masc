@@ -33,7 +33,8 @@ val person_of_parts :
     the speaker has to travel with the message. [chat_writer] is the judgment
     the turn's owner and principal read too. The proved [spoken_by_of] decides:
     a writer it names a guest speaks as one, and is never the owner, whatever
-    the route's account field holds. *)
+    the route's account field holds. The writer it allows, and nobody else,
+    speaks as the owner's account. *)
 
 val person_of_source :
   chat_writer:Keeper_chat_writer.t ->

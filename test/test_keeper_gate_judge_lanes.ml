@@ -592,7 +592,7 @@ let test_dashboard_review_checks_the_pending_keeper () =
     let other = "worker-keeper" in
     F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"worker-id" ~engine_name:other;
     let request ~authorization ~session_cookies ~csrf =
-      R.admission
+      R.admission (Masc.Route_access.Token_permission Masc_domain.CanAdmin)
         { Masc.Auth_gate.credentials =
             { Authz_credential_presentation.authorization; internal_token = []
             ; session_cookies; query_credential = false }

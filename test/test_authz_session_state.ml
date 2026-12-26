@@ -20,13 +20,17 @@ let third = session_of "session-3"
 let user text = get (User_id.of_string text)
 let alice_id = user "alice"
 let bob_id = user "bob"
+let carol_id = user "carol"
 let dave_id = user "dave"
 let alice = Author.Authenticated (Principal.Human alice_id)
 let bob = Author.Authenticated (Principal.Human bob_id)
+let carol = Author.Authenticated (Principal.Human carol_id)
 let dave = Author.Authenticated (Principal.Human dave_id)
 
-(* Dave is disabled in these checks; everybody else is active. *)
+(* Dave is disabled in these checks and everybody else is active. Carol is the
+   one Admin. *)
 let is_active id = not (User_id.equal id dave_id)
+let is_admin id = User_id.equal id carol_id
 let issued_at = 1_000
 
 let issued ?(session_id = first) ?(user_id = alice_id) ?(secret = "secret-1") ?replaces () =
@@ -49,13 +53,13 @@ let refusal_name : S.refusal -> string = function
 ;;
 
 let apply_ok ?(author = alice) ?(at_ms = issued_at) t event =
-  match S.apply t ~author ~at_ms ~is_active event with
+  match S.apply t ~author ~at_ms ~is_active ~is_admin event with
   | Ok t -> t
   | Error refusal -> Alcotest.failf "refused: %s" (refusal_name refusal)
 ;;
 
 let check_refused label ?(author = alice) t event expected =
-  match S.apply t ~author ~at_ms:issued_at ~is_active event with
+  match S.apply t ~author ~at_ms:issued_at ~is_active ~is_admin event with
   | Ok _ -> Alcotest.failf "%s: the event was taken" label
   | Error refusal -> Alcotest.(check string) label expected (refusal_name refusal)
 ;;
@@ -63,6 +67,7 @@ let check_refused label ?(author = alice) t event expected =
 let status_name = function
   | None -> "none"
   | Some { S.status = S.Open; _ } -> "open"
+  | Some { S.status = S.Cut_off; _ } -> "cut off"
   | Some { S.status = S.Revoked; _ } -> "revoked"
   | Some { S.status = S.Replaced by; _ } -> "replaced by " ^ Session_id.to_string by
 ;;
@@ -148,6 +153,46 @@ let a_sign_out () =
   check_refused "never issued" t (revoked ~session_id:second ()) "not issued session-2"
 ;;
 
+(* An Admin ends the session of another, and issues none for them. Somebody
+   else learns no more from an ended session than from an open one. *)
+let an_admin_ends_the_session_of_another () =
+  let t = apply_ok S.empty (issued ()) in
+  check_refused "a session for another" ~author:carol t (issued ~session_id:second ()) "carol issues for alice";
+  let t = apply_ok ~author:carol t (revoked ()) in
+  check_active "no longer acts" t first ~now_ms:issued_at "ended";
+  check_refused "the Admin ends it twice" ~author:carol t (revoked ()) "already ended session-1";
+  check_refused "another person" ~author:bob t (revoked ()) "bob does not own session-1"
+;;
+
+(* A person was stopped: the sessions they had act no more, those of others do,
+   and what the person signs in with next is new. *)
+let a_stopped_person_has_no_session_left () =
+  let t = apply_ok S.empty (issued ()) in
+  let t = apply_ok t (issued ~session_id:second ()) in
+  let t = apply_ok t (revoked ~session_id:second ()) in
+  let t = apply_ok ~author:bob t (issued ~session_id:third ~user_id:bob_id ()) in
+  let t = S.cut_off t alice_id in
+  check_active "the open one" t first ~now_ms:issued_at "ended";
+  check_status "one that ended before keeps its end" t second "revoked";
+  check_active "of another person" t third ~now_ms:issued_at "active for bob";
+  let fourth = session_of "session-4" in
+  let t = apply_ok t (issued ~session_id:fourth ()) in
+  check_active "a new sign-in" t fourth ~now_ms:issued_at "active for alice";
+  check_active "does not bring the old one back" t first ~now_ms:issued_at "ended"
+;;
+
+(* A log can end a session that was cut off: a server that did not cut sessions
+   off wrote the sign-out of one that acted. *)
+let a_session_that_was_cut_off_can_end () =
+  let t = S.cut_off (apply_ok S.empty (issued ())) alice_id in
+  check_status "a sign-out" (apply_ok t (revoked ())) first "revoked";
+  check_status
+    "a new sign-in of its browser"
+    (apply_ok t (issued ~session_id:second ~replaces:first ()))
+    first
+    "replaced by session-2"
+;;
+
 (* The same browser signs in again, as another principal: the new session ends
    the old one in the same record. *)
 let a_new_sign_in_ends_the_old_session () =
@@ -223,6 +268,9 @@ let () =
         ; Alcotest.test_case "who may write" `Quick who_may_write_what
         ; Alcotest.test_case "one per id" `Quick one_session_per_id
         ; Alcotest.test_case "sign out" `Quick a_sign_out
+        ; Alcotest.test_case "ended by an Admin" `Quick an_admin_ends_the_session_of_another
+        ; Alcotest.test_case "a stopped person" `Quick a_stopped_person_has_no_session_left
+        ; Alcotest.test_case "ended after it was cut off" `Quick a_session_that_was_cut_off_can_end
         ; Alcotest.test_case "a new sign-in" `Quick a_new_sign_in_ends_the_old_session
         ; Alcotest.test_case "lifetime" `Quick a_session_ends_after_its_lifetime
         ; Alcotest.test_case "texts" `Quick refusals_are_told_apart

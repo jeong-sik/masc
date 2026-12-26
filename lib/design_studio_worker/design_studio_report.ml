@@ -17,10 +17,16 @@ let group title = function
   | [] -> []
   | lines -> title :: List.map (fun line -> "  " ^ line) lines
 
+let in_a_line title detail = function
+  | [] -> []
+  | items -> [ title ^ ": " ^ String.concat " · " (some detail most_changes items) ]
+
 let says = List.map (fun (reading : Protocol.reading) -> reading.say)
 
+(* What every design promises is no line of its foundation. *)
 let of_a_promise ({ bound; _ } : Judge.judged) more =
-  "keep " ^ bound.promise ^ (match more with [] -> "" | _ :: _ -> ": " ^ String.concat "; " more)
+  (if bound.house then "" else "keep ") ^ bound.promise
+  ^ (match more with [] -> "" | _ :: _ -> ": " ^ String.concat "; " more)
 
 let own judged = List.filter (fun ({ bound; _ } : Judge.judged) -> not bound.house) judged
 
@@ -38,17 +44,22 @@ let broken_still detail ((judged : Judge.judged), before) = match judged.verdict
     :: List.map (fun line -> "  " ^ line) (some detail most_places (says by))
   | Broken _ | Kept | Not_measured | Not_comparable -> broken detail judged
 
-let counted (judged : Judge.judged list) =
+(* The first reading is the one nearest to its bound. Those that lie outside on
+   purpose are told on their own. *)
+let with_its_measure ({ bound; _ } : Judge.judged) =
+  match List.find_opt (fun (reading : Protocol.reading) -> Option.is_none reading.meant) bound.readings with
+  | Some nearest -> Printf.sprintf "%s (%s)" bound.promise nearest.say
+  | None -> bound.promise
+
+let unbroken detail (judged : Judge.judged list) =
+  let with_verdict verdict = List.filter (fun (judged : Judge.judged) -> judged.verdict = verdict) in
   let own = own judged in
-  let with_verdict verdict = List.filter (fun (judged : Judge.judged) -> judged.verdict = verdict) own in
-  let kept = match List.length (with_verdict Judge.Kept) with
-    | 0 -> []
-    | all when all = List.length own -> [ Printf.sprintf "promises: all %d kept" all ]
-    | some -> [ Printf.sprintf "promises: %d kept" some ] in
-  let named verdict = List.map (fun judged -> of_a_promise judged []) (with_verdict verdict) in
-  kept
-  @ group "nothing in the drawing to hold these against" (named Judge.Not_measured)
-  @ group "measured in a way that cannot be compared, which is a mistake of the engine" (named Judge.Not_comparable)
+  let said (judged : Judge.judged) = of_a_promise judged (some detail most_places (says judged.bound.readings)) in
+  in_a_line "promises kept" detail (List.map with_its_measure (with_verdict Judge.Kept own))
+  @ group "nothing in the drawing to hold these against" (List.map said (with_verdict Judge.Not_measured own))
+  (* One such number leaves the whole promise undecided, so its places are told. *)
+  @ group "measured in a way that cannot be compared, which is a mistake of the engine"
+    (List.map said (with_verdict Judge.Not_comparable judged))
 
 let sizes (drawn : Protocol.drawn) =
   let one (shown : Protocol.shown) = Printf.sprintf "%s (%dx%dpx)" shown.frame shown.width shown.height in
@@ -69,16 +80,10 @@ let of_drawing detail (drawn : Protocol.drawn) =
   let of_its_own = broken own in
   [ sizes drawn ]
   @ group (Printf.sprintf "promises: %d of %d broken" (List.length of_its_own) (List.length own)) of_its_own
-  @ counted judged
+  @ unbroken detail judged
   @ group "to fix" (broken of_the_house @ drawn.lacking)
   @ meant detail judged
   @ drawn.notes
-
-let kept_again detail = function
-  | [] -> []
-  | _ :: _ as mended ->
-    let promises = List.map (fun (judged : Judge.judged) -> judged.bound.promise) mended in
-    [ "kept again: " ^ String.concat "; " (some detail most_changes promises) ]
 
 let since detail ~parent (since : Judge.since) (drawn : Protocol.drawn) =
   let judged = Judge.promises drawn in
@@ -91,9 +96,9 @@ let since detail ~parent (since : Judge.since) (drawn : Protocol.drawn) =
       | lines -> part "also, not asked for" lines)
   @ part "the same" since.same
   @ group ("still broken, as in " ^ parent) (List.concat_map (broken_still detail) since.still)
-  @ kept_again detail since.mended
+  @ in_a_line "kept again" detail (List.map (fun (judged : Judge.judged) -> judged.bound.promise) since.mended)
   @ [ sizes drawn ]
-  @ counted judged
+  @ unbroken detail judged
   @ group "to fix" drawn.lacking
   @ meant detail judged
   @ drawn.notes

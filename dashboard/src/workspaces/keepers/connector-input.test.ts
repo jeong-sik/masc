@@ -29,7 +29,7 @@ const form = { message: '검토자와 대상 팀을 선택하세요.', fields }
 const request = {
   id: 'id-1', keeper: 'studio', provider: 'github', label: 'GitHub', server: 'https://mcp.example.org',
   account: 'team-a', tool: 'pull_request_read', requested_at: '2026-12-15T09:10:11Z', remaining_seconds: 60,
-  arguments: { owner: 'Demo', repo: 'App', method: 'get_diff', pullNumber: 5, token: 'INVISIBLE' },
+  arguments: { owner: 'Demo', repo: 'App', method: 'get_diff', pullNumber: 5, token: '[REDACTED]' },
   prompt: { kind: 'forms', forms: [form] },
 }
 const parse = (...pending: unknown[]) => parseInputRequests(JSON.stringify({ pending }), 10)
@@ -37,7 +37,7 @@ const parse = (...pending: unknown[]) => parseInputRequests(JSON.stringify({ pen
 describe('connector prompt contract', () => {
   it('keeps tool and project keys consistent with calls, even without a catalog', () => {
     const item = parseInputRequests(JSON.stringify({ pending: [request] }).replace('"pullNumber":5', '"pullNumber":9876543210987654321'), 10)[0]!
-    expect(item).toMatchObject({ arguments: { token: '[REDACTED]', pullNumber: 9876543210987654321n }, expires: 60010 })
+    expect(item).toMatchObject({ arguments: { pullNumber: 9876543210987654321n }, expires: 60010 })
     const canonical = inputRow(item)
     const rows = groupDecisions([canonical], [])
     expect(rows[0]?.request).toBe(canonical)
@@ -50,7 +50,11 @@ describe('connector prompt contract', () => {
       expect(Array.from(options.tools.keys())).toContain('github_pull_request_read:get_diff')
     }
     expect(timelineOptions(rows, { tool: 'github_pull_request_read:get_files' }).results).toHaveLength(0)
-    expect(rows[0]?.search).not.toContain('invisible')
+  })
+
+  it('shows the call as the server masked it, whole', () => {
+    const shown = { token: '[REDACTED]', text: 'Bearer tokens open the door; ./next.sh' }
+    expect(parse({ ...request, arguments: shown })[0]?.arguments).toEqual(shown)
   })
 
   it('excludes ambiguous addresses and malformed prompts without downgrading them to a resume', () => {
@@ -161,7 +165,6 @@ describe('live MCP answers', () => {
     const { view, data, button, type, refresh, hide } = dashboard([request, { ...request, keeper: 'other', id: 'id-2' }])
     await refresh()
     expect(view.queryAllByRole('link')).toHaveLength(0)
-    expect(view.container.textContent).not.toContain('INVISIBLE')
     expect(button('응답 보내기').disabled).toBe(true)
     type('한')
     fireEvent.click(button(/서울/))

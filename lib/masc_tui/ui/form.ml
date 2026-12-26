@@ -66,6 +66,11 @@ type state = {
   editing : bool;
 }
 
+type footer = {
+  note : Say.t;
+  sample : (Rect.t -> unit) option;
+}
+
 let int_val n = Int_val { raw = Int.to_string n; parsed = Some n }
 
 let int_val_of_raw raw =
@@ -578,167 +583,98 @@ let draw_segmented_enum ~lang ~(theme : Theme.t) ~bg ~is_focused ~read_only grid
       true
     end
 
-let draw_focused_help_footer ~pad_x ~above ~below grid ~(rect : Rect.t)
-    ~(theme : Theme.t) ~lang (focused_field : field option) =
-  if rect.h < 2 then ()
-  else
-    let bg = Color.of_rgb theme.surface_1 in
-    Cell_grid.fill_rect ~clip:rect grid ~rect ~style:(Typography.primary ~bg theme) ();
-    Card.draw_hairline ~pad_x ~bg grid ~rect ~y:rect.y ~theme;
-    if (above > 0 || below > 0) && rect.w >= 24 then begin
-      let cue =
-        match (above > 0, below > 0) with
-        | true, true -> Printf.sprintf " ▲%d ▼%d " above below
-        | true, false -> Printf.sprintf " ▲+%d " above
-        | false, true -> Printf.sprintf " ▼+%d " below
-        | false, false -> ""
+let footer_rows = 4
+
+let draw_footer ~pad_x ~above ~below grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
+    ~(footer : footer) (field : field option) =
+  let bg = Color.of_rgb theme.surface_1 in
+  let plain = Typography.whisper ~bg ~italic:false theme in
+  Cell_grid.fill_rect ~clip:rect grid ~rect ~style:(Typography.primary ~bg theme) ();
+  Card.draw_hairline ~pad_x ~bg grid ~rect ~y:rect.y ~theme;
+  let inside = Card.pad_inner ~pad_x rect in
+  let row i = { inside with y = inside.y + i; h = 1 } in
+  let put (row : Rect.t) ~x ~style text =
+    let max_width = Int.max 0 (Rect.right row - x) in
+    x
+    + Cell_grid.put_text ~clip:row grid ~x ~y:row.y ~style
+        (Grapheme.truncate_to_width ~max_width text)
+  in
+  let put_row (row : Rect.t) ~style text = ignore (put row ~x:row.x ~style text : int) in
+  let hidden =
+    match above > 0, below > 0 with
+    | true, true -> Printf.sprintf " ▲%d ▼%d " above below
+    | true, false -> Printf.sprintf " ▲+%d " above
+    | false, true -> Printf.sprintf " ▼+%d " below
+    | false, false -> ""
+  in
+  let hidden_x = Rect.right inside - Grapheme.display_width hidden in
+  if hidden_x >= inside.x + 2 then
+    ignore (put (row 0) ~x:hidden_x ~style:(Typography.whisper ~bg theme) hidden : int);
+  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+  let put_note row =
+    put_row row ~style:(Typography.whisper ~bg theme) (Say.resolve lang footer.note)
+  in
+  let draw_field (f : field) =
+    let key = row 1 and about = row 2 and last = row 3 in
+    let x = put key ~x:key.x ~style:plain (say ~ko:"키: " ~en:"Key: ") in
+    ignore (put key ~x ~style:(Typography.structure ~bg theme) f.key : int);
+    let note_is_drawn =
+      match f.error, footer.sample, f.help with
+      | Some error, _, _ ->
+          put_row about
+            ~style:(Typography.status ~bg ~bold:true theme Theme.Status_critical)
+            (Glyph.to_utf8 Glyph.Live_failing ^ " " ^ Say.resolve lang error);
+          false
+      | None, Some draw_sample, _ ->
+          draw_sample about;
+          false
+      | None, None, Some help ->
+          put_row about ~style:(Typography.whisper ~bg theme) (Say.resolve lang help);
+          false
+      | None, None, None ->
+          put_note about;
+          true
+    in
+    if is_field_dirty f then begin
+      let status = Typography.status ~bg theme in
+      let x = put last ~x:last.x ~style:plain (say ~ko:"변경: " ~en:"Changed: ") in
+      let x =
+        put last ~x ~style:(status Theme.Status_critical)
+          (format_diff_value ~after:false f.initial)
       in
-      let cue_w = Grapheme.display_width cue in
-      let cue_x = Rect.right rect - pad_x - cue_w in
-      if cue_w > 0 && cue_x >= rect.x + pad_x + 2 then
-        ignore
-          (Cell_grid.put_text ~clip:rect grid ~x:cue_x ~y:rect.y
-             ~style:(Typography.whisper ~bg theme) cue)
-    end;
-    let px = Int.max 0 (Int.min pad_x ((rect.w - 1) / 2)) in
-    let ix = rect.x + px in
-    let iw = Int.max 0 (rect.w - (2 * px)) in
-    if iw > 0 then
-      match focused_field with
-      | None -> ()
-      | Some f ->
-          let y1 = rect.y + 1 in
-          if y1 < Rect.bottom rect then begin
-            let key_prefix = Say.resolve lang (Say.make ~ko:"키: " ~en:"Key: ") in
-            let r1 = Rect.make ~x:ix ~y:y1 ~w:iw ~h:1 in
-            let adv =
-              Cell_grid.put_text ~clip:r1 grid ~x:ix ~y:y1
-                ~style:(Typography.whisper ~bg ~italic:false theme) key_prefix
-            in
-            ignore
-              (Cell_grid.put_text ~clip:r1 grid ~x:(ix + adv) ~y:y1
-                 ~style:(Typography.structure ~bg theme)
-                 (Grapheme.truncate_to_width ~max_width:(Int.max 0 (iw - adv)) f.key))
-          end;
-          let y2 = rect.y + 2 in
-          let showed_shortcut_hint_on_y2 =
-            Option.is_none f.error && Option.is_none f.help
-          in
-          if y2 < Rect.bottom rect then begin
-            let r2 = Rect.make ~x:ix ~y:y2 ~w:iw ~h:1 in
-            match (f.error, f.help) with
-            | Some err, _ ->
-                let msg = Glyph.to_utf8 Glyph.Live_failing ^ " " ^ Say.resolve lang err in
-                ignore
-                  (Cell_grid.put_text ~clip:r2 grid ~x:ix ~y:y2
-                     ~style:(Typography.status ~bg ~bold:true theme Theme.Status_critical)
-                     (Grapheme.truncate_to_width ~max_width:iw msg))
-            | None, Some h ->
-                ignore
-                  (Cell_grid.put_text ~clip:r2 grid ~x:ix ~y:y2
-                     ~style:(Typography.whisper ~bg theme)
-                     (Grapheme.truncate_to_width ~max_width:iw (Say.resolve lang h)))
-            | None, None ->
-                let fallback =
-                  Say.resolve lang
-                    (Say.make
-                       ~ko:"[Enter] 편집 · [d] 검증 · [Ctrl+S] 저장"
-                       ~en:"[Enter] Edit · [d] Validate · [Ctrl+S] Save")
-                in
-                ignore
-                  (Cell_grid.put_text ~clip:r2 grid ~x:ix ~y:y2
-                     ~style:(Typography.whisper ~bg theme)
-                     (Grapheme.truncate_to_width ~max_width:iw fallback))
-          end;
-          let y3 = rect.y + 3 in
-          if y3 < Rect.bottom rect then begin
-            let r3 = Rect.make ~x:ix ~y:y3 ~w:iw ~h:1 in
-            if is_field_dirty f then begin
-              let before_s = format_diff_value ~after:false f.initial in
-              let after_s = format_diff_value ~after:true f.value in
-              let lbl = Say.resolve lang (Say.make ~ko:"변경: " ~en:"Changed: ") in
-              let cx = ref ix in
-              let a0 =
-                Cell_grid.put_text ~clip:r3 grid ~x:!cx ~y:y3
-                  ~style:(Typography.whisper ~bg ~italic:false theme) lbl
-              in
-              cx := !cx + a0;
-              let a1 =
-                Cell_grid.put_text ~clip:r3 grid ~x:!cx ~y:y3
-                  ~style:(Typography.status ~bg theme Theme.Status_critical) before_s
-              in
-              cx := !cx + a1;
-              let a2 =
-                Cell_grid.put_text ~clip:r3 grid ~x:!cx ~y:y3
-                  ~style:(Typography.whisper ~bg ~italic:false theme) " -> "
-              in
-              cx := !cx + a2;
-              ignore
-                (Cell_grid.put_text ~clip:r3 grid ~x:!cx ~y:y3
-                   ~style:(Typography.status ~bg ~bold:true theme Theme.Status_ok)
-                   (Grapheme.truncate_to_width
-                      ~max_width:(Int.max 0 (ix + iw - !cx)) after_s))
-            end
-            else if not showed_shortcut_hint_on_y2 then
-              let hint =
-                Say.resolve lang
-                  (Say.make
-                     ~ko:"[Enter] 편집 · [d] 검증 · [Ctrl+S] 저장"
-                     ~en:"[Enter] Edit · [d] Validate · [Ctrl+S] Save")
-              in
-              ignore
-                (Cell_grid.put_text ~clip:r3 grid ~x:ix ~y:y3
-                   ~style:(Typography.whisper ~bg theme)
-                   (Grapheme.truncate_to_width ~max_width:iw hint))
-          end
+      let x = put last ~x ~style:plain " -> " in
+      ignore
+        (put last ~x
+           ~style:(Typography.status ~bg ~bold:true theme Theme.Status_ok)
+           (format_diff_value ~after:true f.value)
+          : int)
+    end
+    else if not note_is_drawn then put_note last
+  in
+  Option.iter draw_field field
 
 let clamp_utf8_cursor = Masc_tui_core.Text_util.clamp_utf8_cursor
 
-(* Compute horizontally scrolled before/after slices keeping the 1-column
-   editing cursor inside [max_w] display columns (reserving 1 column for the
-   cursor glyph and 1 column for ["‹"] when scrolled past column 0). *)
+(* The text on each side of the one-column cursor, within [max_w] columns. When
+   the text before the cursor does not fit, it loses its start to ["‹"] and
+   leaves up to a third of the row to the text after the cursor. *)
 let slice_editing_value ~max_w ~cursor_byte raw =
   if max_w <= 1 then ("", "")
   else
-    let len = String.length raw in
     let c = clamp_utf8_cursor raw cursor_byte in
     let before = String.sub raw 0 c in
-    let after = String.sub raw c (len - c) in
-    let before_w = Grapheme.display_width before in
+    let after = String.sub raw c (String.length raw - c) in
     let avail = max_w - 1 in
-    if before_w <= avail then
-      let rem_w = avail - before_w in
-      let vis_after =
-        if rem_w > 0 then Grapheme.truncate_to_width ~max_width:rem_w after
-        else ""
-      in
-      (before, vis_after)
-    else
-      let ind = "‹" in
-      let ind_w = Grapheme.display_width ind in
-      if avail <= ind_w then (ind, "")
+    let kept_after = Int.min (Grapheme.display_width after) (avail / 3) in
+    let before =
+      if Grapheme.display_width before <= avail - kept_after then before
       else
-        let tail_budget = avail - ind_w in
-        (* Walk UTF-8 boundaries in [before] until suffix fits in [tail_budget]. *)
-        let rec drop_from i =
-          if i >= c then c
-          else
-            let sub = String.sub before i (c - i) in
-            if Grapheme.display_width sub <= tail_budget then i
-            else
-              let d = String.get_utf_8_uchar before i in
-              drop_from (i + Int.max 1 (Uchar.utf_decode_length d))
-        in
-        let start = drop_from 0 in
-        let visible_before = String.sub before start (c - start) in
-        let rem_w =
-          Int.max 0 (tail_budget - Grapheme.display_width visible_before)
-        in
-        let visible_after =
-          if rem_w > 0 then Grapheme.truncate_to_width ~max_width:rem_w after
-          else ""
-        in
-        (ind ^ visible_before, visible_after)
+        let more = "‹" in
+        let limit = avail - kept_after - Grapheme.display_width more in
+        more ^ Grapheme.suffix_within_width ~limit before
+    in
+    let max_width = avail - Grapheme.display_width before in
+    (before, Grapheme.truncate_to_width ~max_width after)
 
 let inline_text_rows text =
   let rec count from rows =
@@ -791,7 +727,7 @@ let draw_inline_text grid ~(row : Rect.t) ~x ~width ~rows ~style ~cursor_style
   done
 
 let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
-    ?section_header ?show_row_badges ?show_help_footer ?(focused = true)
+    ?section_header ?show_row_badges ?footer ?(focused = true)
     ?(elevated = false) ?edit_cursor (st : state) =
   if Rect.is_empty rect then 0
   else
@@ -809,11 +745,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
       | Some b -> b
       | None -> Option.is_none section_header
     in
-    let want_help_footer =
-      match show_help_footer with
-      | Some b -> b
-      | None -> Option.is_some section_header && rect.h >= 10
-    in
+    let footer = if rect.h >= 10 then footer else None in
     let error_count =
       Array.fold_left
         (fun acc (f : field) -> if Option.is_some f.error then acc + 1 else acc)
@@ -831,22 +763,20 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
     in
     let body_top = rect.y + header_h in
     let body_avail_h = Int.max 0 (rect.h - header_h) in
-    let help_footer_h =
-      if want_help_footer && body_avail_h >= 6 then 4 else 0
-    in
-    let eff_help_footer = help_footer_h > 0 in
-    let preview = if eff_help_footer then [] else diff_preview st in
+    let inline_help = Option.is_none footer in
+    let footer_h = if inline_help then 0 else footer_rows in
+    let preview = if inline_help then diff_preview st else [] in
     let preview_h =
-      if preview = [] || body_avail_h - help_footer_h < 6 then 0
-      else Int.min (Int.max 2 (List.length preview + 1)) ((body_avail_h - help_footer_h) / 3)
+      if preview = [] || body_avail_h < 6 then 0
+      else Int.min (Int.max 2 (List.length preview + 1)) (body_avail_h / 3)
     in
-    let fields_h = Int.max 0 (body_avail_h - help_footer_h - preview_h) in
+    let fields_h = Int.max 0 (body_avail_h - footer_h - preview_h) in
     let fields_rect = Rect.make ~x:rect.x ~y:body_top ~w:rect.w ~h:fields_h in
     let diff_rect =
       Rect.make ~x:rect.x ~y:(Rect.bottom fields_rect) ~w:rect.w ~h:preview_h
     in
     let footer_rect =
-      Rect.make ~x:rect.x ~y:(Rect.bottom diff_rect) ~w:rect.w ~h:help_footer_h
+      Rect.make ~x:rect.x ~y:(Rect.bottom diff_rect) ~w:rect.w ~h:footer_h
     in
     let count = Array.length st.fields in
     let selected = if st.focused >= 0 && st.focused < count then st.focused else 0 in
@@ -867,7 +797,6 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
       | None -> 1
       | Some (text, _) -> Int.min (Int.max 1 fields_rect.h) (inline_text_rows text)
     in
-    let inline_help = not eff_help_footer in
     let heights =
       Array.mapi
         (fun pos field ->
@@ -1107,10 +1036,10 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?pad_x ?label_width
       in
       ignore (Diff.draw grid ~rect:body_rect ~theme ~language:Code_lexer.Toml preview)
     end;
-    if help_footer_h >= 2 then begin
-      let above = Int.max 0 start_pos in
-      let below = Int.max 0 (count - start_pos - !drawn) in
-      draw_focused_help_footer ~pad_x:eff_pad_x ~above ~below grid
-        ~rect:footer_rect ~theme ~lang focused_field
-    end;
+    Option.iter
+      (fun footer ->
+        draw_footer ~pad_x:eff_pad_x ~above:start_pos
+          ~below:(count - start_pos - !drawn)
+          grid ~rect:footer_rect ~theme ~lang ~footer focused_field)
+      footer;
     !drawn

@@ -190,6 +190,15 @@ describe('user-prefs store, schema clamping & DOM sync', () => {
     expect(localStorage.getItem(USER_PREFS_STORAGE_KEY)).not.toBeNull()
   })
 
+  it('keeps a chosen Lanes picture and returns to the list on reset or a missing choice', () => {
+    expect(sanitizeUserPrefs({}).lanesLook).toBe('list')
+    expect(sanitizeUserPrefs({ lanesLook: 'a-look-that-was-removed' }).lanesLook).toBe('list')
+    updateUserPrefs({ lanesLook: 'glass' })
+    expect(sanitizeUserPrefs(JSON.parse(localStorage.getItem(USER_PREFS_STORAGE_KEY)!)).lanesLook).toBe('glass')
+    resetAppearancePrefs()
+    expect(userPrefs.value.lanesLook).toBe('list')
+  })
+
   it('projects the saved preset and persists shell toggles through user preferences', () => {
     updateUserPrefs({ theme: 'paper-sepia', contrast: 'high' })
     const dispose = initUserPrefs()

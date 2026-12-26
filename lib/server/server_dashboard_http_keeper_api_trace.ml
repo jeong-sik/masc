@@ -63,10 +63,7 @@ let trajectory_line_to_chat_trace_step = function
               | Some _ -> Some Keeper_chat_blocks.Trace_tool_err
               | None -> Some Keeper_chat_blocks.Trace_tool_ok)
          ; dur = Some (Printf.sprintf "%dms" entry.duration_ms)
-         ; args =
-             Some
-               (try Yojson.Safe.from_string entry.args_json with
-                | Yojson.Json_error _ -> `String entry.args_json)
+         ; args = Some entry.args
          ; result
          ; ts = Some entry.ts_iso
          ; agent_core_block_index = None
@@ -96,7 +93,7 @@ let chat_trace_steps_per_turn = 200
 
 module String_map = Map.Make (String)
 
-let chat_trace_block_by_turn_ref ~max_lines
+let chat_trace_block_by_turn_ref
     ~(config : Workspace.config)
     ~(keeper_name : string)
     ~(allowed_trace_ids : string list)
@@ -114,7 +111,6 @@ let chat_trace_block_by_turn_ref ~max_lines
       | None ->
         let trajectory_lines =
           Trajectory.read_recent_lines ~masc_root ~keeper_name ~trace_id
-            ~max_lines
         in
         let all_lines = dedupe_thinking_lines trajectory_lines in
         cache := String_map.add trace_id all_lines !cache;

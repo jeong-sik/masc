@@ -20,17 +20,23 @@ let link_block_json ~url ~title ~description =
     ; ("text", `Assoc [ ("type", `String "mrkdwn"); ("text", `String text) ])
     ]
 
-let image_block_json ~url ~caption =
-  let alt_text =
-    match caption with
-    | Some caption -> Keeper_chat_slack_text.redact caption
-    | None -> ""
-  in
-  `Assoc
-    [ ("type", `String "image")
-    ; ("image_url", `String url)
-    ; ("alt_text", `String alt_text)
-    ]
+(* [None] for an address longer than Slack takes: Slack refuses the whole
+   message for one block it cannot use, and the text beside it is lost. *)
+let image_block ~url ~caption =
+  if Slack_limits.utf_16_units url > Slack_limits.image_url_chars then None
+  else
+    let alt_text =
+      match caption with
+      | Some caption ->
+        Keeper_chat_slack_text.redact caption |> Slack_limits.cut ~limit:Slack_limits.alt_text_chars
+      | None -> ""
+    in
+    Some
+      (`Assoc
+          [ ("type", `String "image")
+          ; ("image_url", `String url)
+          ; ("alt_text", `String alt_text)
+          ])
 
 let code_block_json ~source ~caption =
   let language = Option.value caption ~default:"code" in
@@ -65,8 +71,8 @@ let status_block_json ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_b
 let markdown_block text =
   `Assoc [ "type", `String "markdown"; "text", `String text ]
 
-let markdown_block_json ?(allow_subteam = false) ~mentionable text =
-  markdown_block (Keeper_chat_slack_text.markdown_wire ~allow_subteam ~mentionable text)
+let markdown_block_json ?mask ?(allow_subteam = false) ~mentionable text =
+  markdown_block (Keeper_chat_slack_text.markdown_of_text ?mask ~allow_subteam ~mentionable text)
 
 let mention_block_json user_ids =
   let text =
@@ -83,9 +89,8 @@ let mention_block_json user_ids =
 
 let slack_block_of_chat_block = function
   | Keeper_chat_blocks.Image { src; cap; mime_type = _ } ->
-      Option.map
-        (fun url -> image_block_json ~url ~caption:cap)
-        (Keeper_chat_slack_text.redacted_http_url_opt src)
+      Option.bind (Keeper_chat_slack_text.redacted_http_url_opt src) (fun url ->
+        image_block ~url ~caption:cap)
   | Keeper_chat_blocks.Link { url; title; meta = _ } ->
       Option.map
         (fun url -> link_block_json ~url ~title ~description:None)
@@ -141,18 +146,18 @@ let media_blocks_of_text ?base_url ?(expand_images = true) text =
 
 (* The answer's text, then its pictures, then the charts Slack draws
    (RFC a-keeper-uses-slack-to-the-full §3.6 R2). *)
-let content_blocks_of_text ?base_url ?(expand_images = true) ?(allow_subteam = true)
+let content_blocks_of_text ?mask ?base_url ?(expand_images = true) ?(allow_subteam = true)
     ?(reserved = 0) ~mentionable text =
   if String.trim text = "" then []
   else
     let media = media_blocks_of_text ?base_url ~expand_images text in
     let block_budget = slack_max_blocks - reserved - List.length media - 1 in
     let { Keeper_chat_slack_chart.text = drawn; visuals; _ } =
-      Keeper_chat_slack_text.draw_reply ~block_budget ~open_fence:Keep text
+      Keeper_chat_slack_text.draw_reply ?mask ~block_budget ~open_fence:Keep text
     in
     let text_blocks =
       if String.trim drawn = "" then []
-      else [ markdown_block_json ~allow_subteam ~mentionable drawn ]
+      else [ markdown_block_json ?mask ~allow_subteam ~mentionable drawn ]
     in
     text_blocks @ media @ visuals
 
@@ -166,9 +171,8 @@ let message_blocks_of_text ~mention_user_ids text =
 
 let file_comment_text ~mention_user_ids content =
   let text =
-    Keeper_chat_slack_text.redact content
-    |> Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam:true ~mentionable:mention_user_ids
-         ~escape:Keeper_chat_slack_text.escape_mrkdwn_text
+    Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam:true ~mentionable:mention_user_ids
+      ~escape:Keeper_chat_slack_text.escape_mrkdwn_text content
   in
   match mention_user_ids with
   | [] -> text
@@ -181,17 +185,18 @@ let final_message_blocks ~base_url ~expand_images ~allow_subteam ~mentionable ~c
 
 (* ── HTTP delivery ───────────────────────────────────────────────── *)
 
-let omitted_blocks_notice omitted =
-  let text =
-    Printf.sprintf
-      ":warning: %d Slack block(s) omitted because Slack allows at most %d \
-       blocks per message."
-      omitted slack_max_blocks
-  in
+let notice_block text =
   `Assoc
     [ ("type", `String "section")
     ; ("text", `Assoc [ ("type", `String "mrkdwn"); ("text", `String text) ])
     ]
+
+let omitted_blocks_notice omitted =
+  notice_block
+    (Printf.sprintf
+       ":warning: %d Slack block(s) omitted because Slack allows at most %d \
+        blocks per message."
+       omitted slack_max_blocks)
 
 let rec take n xs =
   if n <= 0 then []
@@ -247,5 +252,12 @@ type described_block =
 let external_image_block ~url ~caption =
   match Keeper_chat_slack_text.redacted_http_url_opt url with
   | Some url when is_https_url url ->
-    Some { wire = image_block_json ~url ~caption; shown = Image { destination = Keeper_chat_review.destination url; caption } }
+    (* No text beside this picture carries its link. *)
+    let wire =
+      match image_block ~url ~caption with
+      | Some block -> block
+      | None ->
+        notice_block ":warning: A picture is left out because its address is longer than Slack allows."
+    in
+    Some { wire; shown = Image { destination = Keeper_chat_review.destination url; caption } }
   | Some _ | None -> None

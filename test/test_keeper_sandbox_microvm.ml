@@ -5230,7 +5230,7 @@ let test_running_guest_is_a_remote_endpoint () =
           invented. *)
        Alcotest.(check (pair int int)) "expects the runtime's uid:gid" (0, 0)
          (expected.uid, expected.gid)
-     | Masc.Keeper_sandbox_remote.Local_process _ ->
+     | Masc.Keeper_sandbox_remote.Local_process _ | Masc.Keeper_sandbox_remote.Ssh_client _ ->
        Alcotest.fail "an Apple guest is reached through its agent, not an exec");
     Alcotest.(check string) "keeper root is on the work volume" "/masc-work/lane-smith"
       (Masc.Keeper_sandbox_remote.workspace_root endpoint);
@@ -5823,7 +5823,7 @@ let test_unbooted_microvm_guest_is_not_booted_and_skips_freshness_scan () =
   in
   (match
      Masc.Keeper_sandbox_remote_checkouts.discover_and_inspect
-       ~timeout_sec:5.0 ~config ~meta ~catalog:(Ok []) ()
+       ~timeout_sec:5.0 ~config ~meta ~catalog:(Ok Repo_store.empty) ()
    with
    | Error (Masc.Keeper_playground_checkouts.Root_missing { root }) ->
      Alcotest.(check string) "root is keeper playground root" expected_root root

@@ -24,6 +24,7 @@ import radio_mcp
 from station_service import bind_socket, bridge, identity, relay, run_published
 from store import RadioStore
 from voice import VoiceSynthesizer
+import signal_delivery
 import worker as radio_worker
 from worker import RadioWorker, build_parser, serve
 
@@ -149,7 +150,7 @@ default_host = "host-a"
             self.assertTrue(worker.host_has_tools.is_set())
 
         async def pump():
-            return await radio_worker.pump_signals_once(
+            return await signal_delivery.pump_signals_once(
                 db, self.root, 8935, "radio", air=air, host_has_tools=worker.host_has_tools,
             )
 
@@ -170,7 +171,7 @@ default_host = "host-a"
             self.addCleanup(tx.close)
             tx.write(identity(self.service_args()))
             self.assertEqual(await asyncio.wait_for(rx.readline(), 5), b"")
-            with patch("worker.deliver", return_value=("webhook:received", False)) as send:
+            with patch("signal_delivery.deliver", return_value=("webhook:received", False)) as send:
                 self.assertEqual(await pump(), 0)
                 old[1].close()
                 await old[1].wait_closed()

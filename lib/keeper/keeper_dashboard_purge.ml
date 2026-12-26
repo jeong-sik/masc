@@ -1,12 +1,11 @@
 type runtime_target =
-  { requested_name : string
-  ; keeper_name : string
+  { keeper_name : string
   ; meta : Keeper_meta_contract.keeper_meta
   }
 
 type target =
   | Runtime_keeper of runtime_target
-  | Configuration_only of { requested_name : string; keeper_name : string }
+  | Configuration_only of { keeper_name : string }
 
 type resolve_error =
   | Empty_requested_name
@@ -78,20 +77,23 @@ let resolve_error_to_string = function
       detail
 ;;
 
-let canonical_requested_name requested_name =
+(* A request names a Keeper or a plain agent. Keeper files are looked for only
+   under a Keeper name: on a file system that does not tell case apart, a look
+   under the agent name [Foo] finds the files of the Keeper [foo]. *)
+type requested =
+  | Keeper of Keeper_id.Keeper_name.t
+  | Plain_agent
+
+let parse_requested_name requested_name =
   let requested_name = String.trim requested_name in
   if String.equal requested_name ""
   then Error Empty_requested_name
   else
     match Keeper_id.Keeper_name.of_string requested_name with
-    | Ok keeper_name -> Ok (Keeper_id.Keeper_name.to_string keeper_name)
+    | Ok keeper -> Ok (Keeper keeper)
     | Error keeper_detail ->
-      (* This resolver runs before the plain-agent purge boundary. Keep its
-         namespaced identity grammar available for fallthrough, but never let
-         that generic 64-character gate reject a Keeper name that the Keeper
-         creation contract already admitted up to [Keeper_name.max_length]. *)
       (match Workspace.validate_agent_name requested_name with
-       | Ok _ -> Ok requested_name
+       | Ok _ -> Ok Plain_agent
        | Error _ ->
          Error
            (Invalid_requested_name
@@ -99,10 +101,11 @@ let canonical_requested_name requested_name =
 ;;
 
 let resolve (config : Workspace.config) requested_name =
-  match canonical_requested_name requested_name with
+  match parse_requested_name requested_name with
   | Error _ as error -> error
-  | Ok requested_name ->
-      let keeper_name = requested_name in
+  | Ok Plain_agent -> Ok None
+  | Ok (Keeper keeper) ->
+      let keeper_name = Keeper_id.Keeper_name.to_string keeper in
       let metadata_path = Keeper_types_profile.keeper_meta_path config keeper_name in
       let configuration_path =
         Config_dir_resolver.keeper_toml_path_opt_for_base_path
@@ -119,7 +122,7 @@ let resolve (config : Workspace.config) requested_name =
             lane and settles tasks before deleting artifacts. Resolution only
             identifies the owner; it must not require the operator to race a
             separate stop request against the next turn. *)
-         Ok (Some (Runtime_keeper { requested_name; keeper_name; meta }))
+         Ok (Some (Runtime_keeper { keeper_name; meta }))
        | Ok (Some meta) ->
          Error
            (Keeper_metadata_name_mismatch
@@ -128,14 +131,16 @@ let resolve (config : Workspace.config) requested_name =
               })
        | Ok None ->
          (match configuration_path with
-          | Some _ -> Ok (Some (Configuration_only { requested_name; keeper_name }))
+          | Some _ -> Ok (Some (Configuration_only { keeper_name }))
           | None -> Ok None))
 ;;
 
 let existing_operation (config : Workspace.config) requested_name =
-  match canonical_requested_name requested_name with
+  match parse_requested_name requested_name with
   | Error _ as error -> error
-  | Ok keeper_name ->
+  | Ok Plain_agent -> Ok None
+  | Ok (Keeper keeper) ->
+    let keeper_name = Keeper_id.Keeper_name.to_string keeper in
     let snapshot =
       match Keeper_owner_registry.shutdown_operation_id
         ~base_path:config.base_path
@@ -198,8 +203,10 @@ let existing_operation (config : Workspace.config) requested_name =
            | Supervisor_cleanup -> Ok None)))
 ;;
 
-let submit ~config ~actor ({ requested_name; keeper_name; meta } : runtime_target) =
-  let context : Keeper_shutdown_types.dashboard_purge_context = { requested_name } in
+let submit ~config ~actor ({ keeper_name; meta } : runtime_target) =
+  let context : Keeper_shutdown_types.dashboard_purge_context =
+    { requested_name = keeper_name }
+  in
   let request : Keeper_shutdown_prepare_join.request =
     { actor
     ; cleanup_intent =

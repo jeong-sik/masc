@@ -169,6 +169,11 @@ let resolve_read_file_target
       ~(raw_path : string)
       ()
   =
+  (* The names as the call gave them are the endpoint's. The keeper's tree is
+     looked up by the folder of this host that stands for the endpoint's, and
+     [..] climbs out of the two at different depths. *)
+  let asked_path = String.trim raw_path in
+  let asked_cwd = string_opt_nonempty "cwd" args in
   let args, raw_path = match plan with
     | Error _ | Ok { workspace_root = None; _ } -> args, raw_path
     | Ok { workspace_root = Some remote_workspace_root; _ } ->
@@ -192,7 +197,7 @@ let resolve_read_file_target
          the meaning it had, however a declared root is spelled. *)
       let lookup = match plan with
         | Error { detail; _ } -> Error detail
-        | Ok plan -> plan.declared_lookup ~path:raw_path ~cwd in
+        | Ok plan -> plan.declared_lookup ~path:asked_path ~cwd:asked_cwd in
       match lookup with
       | Ok (Keeper_sandbox_remote_lane.Declared_path path) ->
         Ok (Declared_endpoint_file { path; tree_refusal = refusal })

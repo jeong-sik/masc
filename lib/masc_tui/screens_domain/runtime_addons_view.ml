@@ -47,77 +47,9 @@ let draw_instances ~(model : Model.t) ~cache
          (Say.resolve lang (Say.make ~ko:"Add-on Lane" ~en:"Add-on Lanes")))
   in
   if not (Rect.is_empty left_inner) then begin
-    let detail_h =
-      if left_inner.h >= 12 && Option.is_some (Runtime_addons_store.selected_addon_instance rt)
-      then 5
-      else if left_inner.h >= 10 && Option.is_some (Runtime_addons_store.selected_addon_instance rt)
-      then 4
-      else 0
-    in
-    let tbl_rect =
-      Rect.make ~x:left_inner.x ~y:left_inner.y ~w:left_inner.w
-        ~h:(Int.max 0 (left_inner.h - detail_h))
-    in
+    let table, detail = Runtime_panes.addon_instances left_inner rt in
     (match rt.lane_addons with
      | Observed.Value _ when addons <> [] ->
-         let columns : Table.column list =
-           [
-             {
-               id = "addon";
-               header = Say.make ~ko:"Add-on" ~en:"Add-on";
-               priority = 0;
-               min_width = 14;
-               max_width = None;
-               weight = 3;
-               align = Table.Left;
-             };
-             {
-               id = "pres";
-               header = Say.make ~ko:"상태" ~en:"Pres";
-               priority = 1;
-               min_width = 5;
-               max_width = Some 8;
-               weight = 1;
-               align = Table.Left;
-             };
-             {
-               id = "phase";
-               header = Say.make ~ko:"단계" ~en:"Phase";
-               priority = 1;
-               min_width = 5;
-               max_width = Some 9;
-               weight = 1;
-               align = Table.Left;
-             };
-             {
-               id = "exec";
-               header = Say.make ~ko:"실행" ~en:"Exec";
-               priority = 2;
-               min_width = 6;
-               max_width = Some 10;
-               weight = 1;
-               align = Table.Left;
-             };
-             {
-               id = "obs";
-               header = Say.make ~ko:"관측/행" ~en:"Obs#/Rows";
-               priority = 2;
-               min_width = 8;
-               max_width = Some 12;
-               weight = 1;
-               align = Table.Right;
-             };
-             {
-               id = "decl";
-               header = Say.make ~ko:"선언" ~en:"Decl";
-               priority = 3;
-               min_width = 7;
-               max_width = Some 12;
-               weight = 1;
-               align = Table.Left;
-             };
-           ]
-         in
          let rows =
            List.map
              (fun (inst : Wire_lane_addons.addon_instance) ->
@@ -176,11 +108,12 @@ let draw_instances ~(model : Model.t) ~cache
          in
          let sel = Text_util.clamp_index (List.length addons) rt.addon_selected_index in
          ignore
-           (Table.draw grid ~rect:tbl_rect ~theme ~caps:H.default_caps ~lang
+           (Table.draw grid ~rect:table ~theme ~caps:H.default_caps ~lang
               ~col_gap:(Layout.table_col_gap bp) ~scroll:rt.addon_scroll_offset
-              ~selected:sel ~focused:(Pane_focus.pane_focused model 0) ~columns rows)
+              ~selected:sel ~focused:(Pane_focus.pane_focused model 0)
+              ~columns:Runtime_table_columns.addon_instances rows)
      | Observed.Value _ ->
-         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tbl_rect) ~theme
+         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp table) ~theme
            (Say.resolve lang
               (if String.equal (String.trim rt.filter_query) "" then
                  Say.make ~ko:"실행 중인 Add-on Lane 없음"
@@ -192,17 +125,13 @@ let draw_instances ~(model : Model.t) ~cache
        | Observed.Absent
        | Observed.Unreported
        | Observed.Failed _ ) as obs ->
-         H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp tbl_rect)
+         H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp table)
            ~theme ~lang obs);
-    if detail_h > 0 then begin
+    if not (Rect.is_empty detail) then begin
       match Runtime_addons_store.selected_addon_instance rt with
       | None -> ()
       | Some inst ->
-          let det_r =
-            Rect.make ~x:left_inner.x ~y:(left_inner.y + tbl_rect.h)
-              ~w:left_inner.w ~h:detail_h
-            |> H.pad_content ~bp
-          in
+          let det_r = H.pad_content ~bp detail in
           let y = ref det_r.y and bot = Rect.bottom det_r in
           if !y < bot then begin
             H.draw_divider ~grid ~rect:det_r ~y:!y ~theme
@@ -305,46 +234,6 @@ let draw_catalog ~(model : Model.t) ~cache ~(panes : Pane_split.t)
   if not (Rect.is_empty cat_inner) then begin
     match rt.addon_package_catalog with
     | Observed.Value _ when entries <> [] ->
-        let columns : Table.column list =
-          [
-            {
-              id = "kind";
-              header = Say.make ~ko:"유형" ~en:"Kind";
-              priority = 1;
-              min_width = 4;
-              max_width = Some 6;
-              weight = 1;
-              align = Table.Left;
-            };
-            {
-              id = "cat";
-              header = Say.make ~ko:"분류" ~en:"Category";
-              priority = 1;
-              min_width = 8;
-              max_width = Some 16;
-              weight = 1;
-              align = Table.Left;
-            };
-            {
-              id = "name";
-              header = Say.make ~ko:"패키지 @ 리비전" ~en:"Package @ Revision";
-              priority = 0;
-              min_width = 16;
-              max_width = None;
-              weight = 3;
-              align = Table.Left;
-            };
-            {
-              id = "desc";
-              header = Say.make ~ko:"설명" ~en:"Description";
-              priority = 2;
-              min_width = 12;
-              max_width = None;
-              weight = 2;
-              align = Table.Left;
-            };
-          ]
-        in
         let rows =
           List.mapi
             (fun idx entry ->
@@ -404,7 +293,8 @@ let draw_catalog ~(model : Model.t) ~cache ~(panes : Pane_split.t)
           (Table.draw grid ~rect:cat_inner ~theme ~caps:H.default_caps ~lang
              ~col_gap:(Layout.table_col_gap bp)
              ~scroll:rt.addon_catalog_scroll_offset ~selected:sel
-             ~focused:(Pane_focus.pane_focused model 0) ~columns rows)
+             ~focused:(Pane_focus.pane_focused model 0)
+             ~columns:Runtime_table_columns.addon_packages rows)
     | Observed.Value _ ->
         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp cat_inner) ~theme
           (Say.resolve lang

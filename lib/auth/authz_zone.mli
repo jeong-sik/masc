@@ -212,6 +212,12 @@ val open_at_start
     that allows something without a commit reads {!read}. *)
 val snapshot : t -> snapshot
 
+(** When each credential of this zone last worked, empty when the zone opens. It
+    is not part of the state: no record holds it, no commit changes it, and no
+    decision reads it. The zone holds it because whoever lists credentials has
+    the zone at hand. *)
+val uses : t -> Authz_credential_use.t
+
 (** Why a decision cannot rest on the zone now ([AuthorizationUncertain],
     plan B2). In each case no commit runs until a restart reads the files
     again, so the zone can neither add nor close a block, and a session, a

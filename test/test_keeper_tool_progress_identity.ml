@@ -12,6 +12,10 @@ module P = Masc.Keeper_tool_progress_identity
 module A = Masc.Keeper_tool_answer
 module O = Tool_output
 
+let fingerprint =
+  testable (fun ppf digest -> Format.pp_print_string ppf (Agent_core_sha256.to_hex digest))
+    Agent_core_sha256.equal
+
 let fingerprints ~output =
   match
     P.digest_tool_io ~tool_name:"Execute"
@@ -29,28 +33,28 @@ let execute_payload ~elapsed_ms ~stdout =
 let test_measurement_does_not_name_identity () =
   let a = fingerprints ~output:(execute_payload ~elapsed_ms:1170 ~stdout:"logged in") in
   let b = fingerprints ~output:(execute_payload ~elapsed_ms:1471 ~stdout:"logged in") in
-  check string "same answer, different measurement: same fingerprint"
+  check fingerprint "same answer, different measurement: same fingerprint"
     a.P.output_fingerprint b.P.output_fingerprint
 
 let test_a_changed_answer_changes_identity () =
   let a = fingerprints ~output:(execute_payload ~elapsed_ms:5 ~stdout:"branch main") in
   let b = fingerprints ~output:(execute_payload ~elapsed_ms:5 ~stdout:"branch dev") in
   check bool "different stdout: different fingerprint" false
-    (String.equal a.P.output_fingerprint b.P.output_fingerprint)
+    (Agent_core_sha256.equal a.P.output_fingerprint b.P.output_fingerprint)
 
 let test_field_order_does_not_name_identity () =
   let a = fingerprints ~output:{|{"ok":true,"status":"exit"}|} in
   let b = fingerprints ~output:{|{"status":"exit","ok":true}|} in
-  check string "canonicalized order" a.P.output_fingerprint b.P.output_fingerprint
+  check fingerprint "canonicalized order" a.P.output_fingerprint b.P.output_fingerprint
 
 let test_non_json_output_keeps_the_byte_hash () =
   let a = fingerprints ~output:"plain text answer" in
   let b = fingerprints ~output:"plain text answer" in
   let c = fingerprints ~output:"plain text different" in
-  check string "equal text: equal fingerprint" a.P.output_fingerprint
+  check fingerprint "equal text: equal fingerprint" a.P.output_fingerprint
     b.P.output_fingerprint;
   check bool "different text: different fingerprint" false
-    (String.equal a.P.output_fingerprint c.P.output_fingerprint)
+    (Agent_core_sha256.equal a.P.output_fingerprint c.P.output_fingerprint)
 
 (* [digest_tool_io] answers from a memo (#33765) whose key holds the tool
    name, the input and the output text. Every case above varies the output
@@ -73,14 +77,14 @@ let test_the_input_reaches_the_answer_through_the_memo () =
   let a = input_fingerprints ~input:(`Assoc [ ("argv", `List [ `String "gh" ]) ]) in
   let b = input_fingerprints ~input:(`Assoc [ ("argv", `List [ `String "git" ]) ]) in
   check bool "different input, shared output: different fingerprint" false
-    (String.equal a b);
+    (Agent_core_sha256.equal a b);
   (* And the repeat is faithful: asking again for the first input gives back
      what it gave the first time rather than the neighbour it now shares a
      memo with. *)
   let a_again =
     input_fingerprints ~input:(`Assoc [ ("argv", `List [ `String "gh" ]) ])
   in
-  check string "the repeat answers the same" a a_again
+  check fingerprint "the repeat answers the same" a a_again
 
 let output_fingerprint ~tool_name output =
   match P.digest_tool_io ~tool_name ~input:(`Assoc [ ("title", `String "t") ]) ~output_text:output () with
@@ -108,11 +112,11 @@ let test_tool_names_reach_their_handlers () =
 let test_a_whole_output_tool_keeps_every_field () =
   let shape ms = Printf.sprintf {|{"content":"x","execution_time_ms":%d}|} ms in
   check bool "Read reads its whole output: a changed field changes identity" false
-    (String.equal
+    (Agent_core_sha256.equal
        (output_fingerprint ~tool_name:"Read" (shape 10))
        (output_fingerprint ~tool_name:"Read" (shape 99)));
   check bool "an external tool reads its whole output too" false
-    (String.equal
+    (Agent_core_sha256.equal
        (output_fingerprint ~tool_name:"some_external_mcp_tool" (shape 10))
        (output_fingerprint ~tool_name:"some_external_mcp_tool" (shape 99)))
 
@@ -122,23 +126,23 @@ let memory_receipt ~disposition ~memory_id ~revision ~recorded_at =
     disposition revision recorded_at memory_id
 
 let test_a_memory_rewrite_is_the_same_answer () =
-  let fingerprint ~revision ~recorded_at =
+  let answer ~revision ~recorded_at =
     output_fingerprint ~tool_name:"keeper_memory_write"
       (memory_receipt ~disposition:"reobserved" ~memory_id:"sha256:aa" ~revision
          ~recorded_at)
   in
-  check string "revision and recorded_at do not name identity"
-    (fingerprint ~revision:3760 ~recorded_at:"2026-10-05T21:00:45Z")
-    (fingerprint ~revision:3772 ~recorded_at:"2026-10-05T21:03:14Z");
+  check fingerprint "revision and recorded_at do not name identity"
+    (answer ~revision:3760 ~recorded_at:"2026-10-05T21:00:45Z")
+    (answer ~revision:3772 ~recorded_at:"2026-10-05T21:03:14Z");
   check bool "another claim is another answer" false
-    (String.equal
-       (fingerprint ~revision:1 ~recorded_at:"t")
+    (Agent_core_sha256.equal
+       (answer ~revision:1 ~recorded_at:"t")
        (output_fingerprint ~tool_name:"keeper_memory_write"
           (memory_receipt ~disposition:"reobserved" ~memory_id:"sha256:bb" ~revision:1
              ~recorded_at:"t")));
   check bool "the insert is another answer than the rewrite" false
-    (String.equal
-       (fingerprint ~revision:1 ~recorded_at:"t")
+    (Agent_core_sha256.equal
+       (answer ~revision:1 ~recorded_at:"t")
        (output_fingerprint ~tool_name:"keeper_memory_write"
           (memory_receipt ~disposition:"inserted" ~memory_id:"sha256:aa" ~revision:1
              ~recorded_at:"t")))
@@ -152,17 +156,17 @@ let source_bound_receipt ~source_sha256 ~revision =
     revision revision source_sha256
 
 let test_a_source_bound_rewrite_is_named_by_its_hash () =
-  let fingerprint ~source_sha256 ~revision =
+  let answer ~source_sha256 ~revision =
     output_fingerprint ~tool_name:"keeper_memory_write"
       (source_bound_receipt ~source_sha256 ~revision)
   in
-  check string "the same file written again is the same answer"
-    (fingerprint ~source_sha256:"sha256:11" ~revision:7)
-    (fingerprint ~source_sha256:"sha256:11" ~revision:8);
+  check fingerprint "the same file written again is the same answer"
+    (answer ~source_sha256:"sha256:11" ~revision:7)
+    (answer ~source_sha256:"sha256:11" ~revision:8);
   check bool "an edited file is another answer" false
-    (String.equal
-       (fingerprint ~source_sha256:"sha256:11" ~revision:7)
-       (fingerprint ~source_sha256:"sha256:22" ~revision:7))
+    (Agent_core_sha256.equal
+       (answer ~source_sha256:"sha256:11" ~revision:7)
+       (answer ~source_sha256:"sha256:22" ~revision:7))
 
 (* Receipt identity is telemetry, not a turn-stop verdict. *)
 let test_memory_rewrite_identity_stays_stable () =
@@ -185,7 +189,7 @@ let test_memory_rewrite_identity_stays_stable () =
     ; output_fingerprint = Option.map (fun (io : P.io_fingerprints) -> io.output_fingerprint) io
     }
   in
-  check (option string) "receipt identity does not judge external progress"
+  check (option fingerprint) "receipt identity does not judge external progress"
     (call 1).output_fingerprint (call 3).output_fingerprint
 ;;
 
@@ -224,14 +228,14 @@ let test_memory_identity_survives_changing_inputs () =
     call ~tool_name:"keeper_memory_write" ~memory_id:"sha256:bb"
       ~content:"10:02Z" ~revision:2
   in
-  check string "same claim despite changed input"
+  check fingerprint "same claim despite changed input"
     first.P.input_fingerprint repeated.P.input_fingerprint;
-  check string "same claim despite changed receipt"
+  check fingerprint "same claim despite changed receipt"
     first.P.output_fingerprint repeated.P.output_fingerprint;
   check bool "different claim keeps its own identity" false
-    (String.equal first.P.input_fingerprint other.P.input_fingerprint);
+    (Agent_core_sha256.equal first.P.input_fingerprint other.P.input_fingerprint);
   check bool "write and retract remain distinct operations" false
-    (String.equal first.P.input_fingerprint
+    (Agent_core_sha256.equal first.P.input_fingerprint
        (call ~tool_name:"keeper_memory_retract" ~memory_id:"sha256:aa"
           ~content:"10:02Z" ~revision:2).P.input_fingerprint)
 
@@ -301,16 +305,16 @@ let test_a_stored_memory_rewrite_keeps_memory_identity () =
   let first_stored = stored first in
   let inline = io ~at:"10:01Z" (Yojson.Safe.to_string first) in
   let stored_first = io ~base_path ~at:"10:01Z" first_stored in
-  check string "a stored receipt names the claim its inline form names (input)"
+  check fingerprint "a stored receipt names the claim its inline form names (input)"
     inline.P.input_fingerprint stored_first.P.input_fingerprint;
-  check string "a stored receipt names the claim its inline form names (output)"
+  check fingerprint "a stored receipt names the claim its inline form names (output)"
     inline.P.output_fingerprint stored_first.P.output_fingerprint;
 
   check bool "a stored receipt for another claim keeps its own identity" false
-    (String.equal stored_first.P.input_fingerprint
+    (Agent_core_sha256.equal stored_first.P.input_fingerprint
        (stored_io ~memory_id:"sha256:bb" ~revision:2 ~at:"10:02Z").P.input_fingerprint);
   check bool "without the owned store the marker does not name a claim" false
-    (String.equal inline.P.input_fingerprint
+    (Agent_core_sha256.equal inline.P.input_fingerprint
        (io ~at:"10:01Z" first_stored).P.input_fingerprint)
 
 let selection_fact claim =
@@ -334,7 +338,7 @@ let replace_field key value = function
   | _ -> fail "fixture object required"
 let test_selection_receipts_do_not_create_false_progress () =
   let first=selection_receipt "selection-first" and second=selection_receipt "selection-second" in
-  check string "different evaluation receipts are the same useful answer"
+  check fingerprint "different evaluation receipts are the same useful answer"
     (selection_fingerprint first) (selection_fingerprint second);
   List.iter (fun (name,changed) -> check bool (name ^ " still changes progress identity") false
     (selection_fingerprint first=selection_fingerprint changed))
@@ -396,8 +400,8 @@ let test_large_selection_projection_keeps_answer_identity () =
   let second, second_ref = project (receipt "selection-second" claim "current_decision") in
   check bool "audit receipts remain distinct raw blobs" false (first_ref.sha256=second_ref.sha256);
   let expected = selection_fingerprint first_value in
-  check string "verified first blob has producer semantic identity" expected (identity ~base_path:path first);
-  check string "receipt-only change preserves semantic identity" expected (identity ~base_path:path second);
+  check fingerprint "verified first blob has producer semantic identity" expected (identity ~base_path:path first);
+  check fingerprint "receipt-only change preserves semantic identity" expected (identity ~base_path:path second);
   check bool "without owned store identity remains distinct" false (identity first=identity second);
   let changed, changed_ref = project (receipt "selection-third" (claim ^ "\nR9999 requires owner approval.") "current_decision") in
   let comparison, _ = project (receipt "selection-fourth" claim "comparison") in
@@ -406,15 +410,15 @@ let test_large_selection_projection_keeps_answer_identity () =
   let forged = match O.with_answer_fingerprint changed_ref first_ref.answer_fingerprint with
     | Ok reference -> O.encode_for_agent_core (O.Stored reference)
     | Error _ -> fail "valid fingerprint required" in
-  check string "different blob cannot assert another answer" (identity forged) (identity ~base_path:path forged);
-  check string "Whole_output tool ignores declared answer" (identity ~tool_name:"keeper_artifact_read" first)
+  check fingerprint "different blob cannot assert another answer" (identity forged) (identity ~base_path:path forged);
+  check fingerprint "Whole_output tool ignores declared answer" (identity ~tool_name:"keeper_artifact_read" first)
     (identity ~base_path:path ~tool_name:"keeper_artifact_read" first);
   let blob_path reference = Filename.concat (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path:path))
       (Filename.concat (String.sub reference.O.sha256 0 2) reference.sha256) in
   Unix.unlink (blob_path first_ref);
-  check string "missing blob cannot reuse live memo" (identity first) (identity ~base_path:path first);
+  check fingerprint "missing blob cannot reuse live memo" (identity first) (identity ~base_path:path first);
   Fs_compat.save_file (blob_path first_ref) "corrupt replacement";
-  check string "corrupt blob cannot reuse live memo" (identity first) (identity ~base_path:path first);
+  check fingerprint "corrupt blob cannot reuse live memo" (identity first) (identity ~base_path:path first);
   Printf.printf "MEMORY_SELECTION_LARGE_IDENTITY %s\n%!"
     (Yojson.Safe.to_string (`Assoc ["raw_blobs_distinct",`Bool (first_ref.sha256<>second_ref.sha256);
       "verified_answers_equal",`Bool (expected=identity ~base_path:path second);
@@ -467,9 +471,9 @@ let test_a_manifest_wrapped_execute_keeps_identity () =
   check bool "the manifest declares the answer fingerprint" true
     (Option.is_some first_ref.O.answer_fingerprint);
   let inline = identity (Yojson.Safe.to_string (receipt ~elapsed_ms:1170 ~text:big)) in
-  check string "an externalized execute keeps its inline identity" inline
+  check fingerprint "an externalized execute keeps its inline identity" inline
     (identity ~base_path:path first);
-  check string "a repeated externalized execute keeps one identity"
+  check fingerprint "a repeated externalized execute keeps one identity"
     (identity ~base_path:path first) (identity ~base_path:path second);
   check bool "a changed externalized answer changes identity" false
     (identity ~base_path:path first = identity ~base_path:path changed)
@@ -544,13 +548,13 @@ let test_an_inline_execute_envelope_keeps_identity () =
   let changed, _ = envelope (receipt ~elapsed_ms:1170 ~text:"collected output, changed") in
   check bool "the two runs have different manifests" false
     (String.equal first_manifest.O.sha256 second_manifest.O.sha256);
-  check string "a repeated inline execute keeps one identity" (identity first) (identity second);
+  check fingerprint "a repeated inline execute keeps one identity" (identity first) (identity second);
   check bool "a changed answer changes identity" false
-    (String.equal (identity first) (identity changed));
-  check string "the envelope has the identity of the plain receipt"
+    (Agent_core_sha256.equal (identity first) (identity changed));
+  check fingerprint "the envelope has the identity of the plain receipt"
     (identity (Yojson.Safe.to_string (receipt ~elapsed_ms:1170 ~text:"collected output")))
     (identity first);
-  check string "and of the same receipt stored as a marker"
+  check fingerprint "and of the same receipt stored as a marker"
     (identity (project ~projection:O.Reference_only (receipt ~elapsed_ms:1190 ~text:"collected output")))
     (identity first)
 ;;
@@ -578,18 +582,18 @@ let test_execute_manifest_identity_does_not_read_child_artifacts () =
         ~answer_reader:(fun output_text -> A.answer ~tool_name:"Execute" ~output_text) result with
     | Ok result -> result.Agent_core.Types.content
     | Error error -> fail error.Agent_core.Types.message in
-  let fingerprint content = match P.digest_tool_io ~base_path ~tool_name:"Execute"
+  let answer content = match P.digest_tool_io ~base_path ~tool_name:"Execute"
       ~input:(`Assoc ["command",`String "verify-release"]) ~output_text:content () with
     | Some io -> io.P.output_fingerprint | None -> fail "fingerprint missing" in
   let original = project (data stdout 0) in
-  let expected = fingerprint original in
+  let expected = answer original in
   List.iter (fun changed -> check bool "output address and exit status change the answer" false
-      (expected=fingerprint changed)) [project (data changed_stdout 0);project (data stdout 1)];
+      (expected=answer changed)) [project (data changed_stdout 0);project (data stdout 1)];
   List.iter (fun (reference : O.artifact_ref) ->
     Unix.unlink (Filename.concat (Tool_blob_store.root_dir store)
       (Filename.concat (String.sub reference.sha256 0 2) reference.sha256)))
     [stdout;stderr;changed_stdout];
-  check string "child availability does not change original command answer" expected (fingerprint original);
+  check fingerprint "child availability does not change original command answer" expected (answer original);
   check bool "verification does not restore output child" true
     (match Tool_blob_store.fetch store ~sha256:stdout.sha256 with Ok None -> true | _ -> false)
 

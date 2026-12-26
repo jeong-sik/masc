@@ -33,13 +33,13 @@ let to_text
   Yojson.Safe.pretty_to_string
     (`Assoc
         [ "name", `String name
-        ; "url", `String url
+        ; "url", `String (url :> string)
         ; "local_path", `String (below ~base_path local_path)
         ; "aliases", strings aliases
-        ; "default_branch", `String default_branch
+        ; "default_branch", `String (default_branch :> string)
         ; "keepers", strings keepers
         ; "auto_sync", `Bool auto_sync
-        ; "sync_interval", `Int sync_interval
+        ; "sync_interval", `Int (sync_interval :> int)
         ])
   ^ "\n"
 ;;
@@ -78,11 +78,18 @@ let of_text ~id text =
         (Ok [])
     | Some _ | None -> Error (name ^ " is a list of texts")
   in
+  let parsed name of_value value =
+    of_value value |> Result.map_error (fun reason -> name ^ " " ^ reason)
+  in
   let* name = string "name" in
   let* url = string "url" in
+  let* url = parsed "url" Repo_manager_types.Git_url.of_string url in
   let* local_path = string "local_path" in
   let* aliases = strings "aliases" in
   let* default_branch = string "default_branch" in
+  let* default_branch =
+    parsed "default_branch" Repo_manager_types.Branch.of_string default_branch
+  in
   let* keepers = strings "keepers" in
   let* auto_sync =
     match field "auto_sync" with
@@ -91,9 +98,9 @@ let of_text ~id text =
   in
   let* sync_interval =
     match field "sync_interval" with
-    (* One row below zero and the list of repositories does not load. *)
-    | Some (`Int value) when value >= 0 -> Ok value
-    | Some _ | None -> Error "sync_interval is a whole number, zero or more"
+    | Some (`Int value) ->
+      parsed "sync_interval" Repo_manager_types.Sync_interval.of_int value
+    | Some _ | None -> Error "sync_interval is a whole number"
   in
   Ok
     { Repo_manager_types.id

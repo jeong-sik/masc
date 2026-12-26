@@ -15,11 +15,13 @@ let owner_of = function
    proofs/slack_turn_admission/Composition.v. *)
 let input_of ~dashboard_sender ~accounts_off ~chat_writer = function
   | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake _) -> Laws.Host_woke
-  | Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume ->
+  | Keeper_input_speaker.Host_prompt
+      (Keeper_input_speaker.Official_client_resume | Keeper_input_speaker.Request_sent_again _) ->
     Laws.Host_resumed
   | Keeper_input_speaker.Person Keeper_input_speaker.Owner ->
     Laws.Owner_spoke (dashboard_sender, accounts_off ())
-  | Keeper_input_speaker.Person (Keeper_input_speaker.External _) ->
+  | Keeper_input_speaker.Person
+      (Keeper_input_speaker.Owner_account _ | Keeper_input_speaker.External _) ->
     Laws.Account_spoke (Slack_turn_admission_laws.person_of (Lazy.force chat_writer))
   | Keeper_input_speaker.Person (Keeper_input_speaker.Guest _) -> Laws.Guest_spoke
   | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Laws.Keeper_spoke

@@ -68,8 +68,9 @@ let test_concurrent_revoke ~base_path ~root:_ ~path =
     | _ -> Alcotest.fail "expected one registered folder"
   in
   let revoke expected_revision keeper () =
-    Storage.change_grant ~base_path ~name ~expected_revision ~keeper
-      ~reads_keeper:(fun _ -> Alcotest.fail "revoking does not read private data") Revoke
+    Storage.change_grant ~base_path ~name ~expected_revision
+      ~reads_keeper:(fun _ -> Alcotest.fail "revoking does not read private data")
+      (Revoke (Name.to_string keeper))
   in
   ok (Storage.set ~base_path ~name ~path ~grants:[a; b]);
   let before = (read ()).revision in
@@ -219,7 +220,7 @@ let test_lane_grants ~base_path ~root:_ ~path =
   check "downgrade takes effect on next request" true
     (open_lane lane Read_write = Error (Exchange.Storage_error Denied));
   ok (Storage.change_grant ~base_path ~name ~expected_revision:(snapshot ()).revision
-      ~reads_keeper:(Fun.const false) ~keeper:keeper.keeper Revoke);
+      ~reads_keeper:(Fun.const false) (Revoke (Name.to_string keeper.keeper)));
   check "Keeper revocation preserves both Lanes" true (List.length (snapshot ()).lane_grants = 2);
   ok (edit (Revoke_lane lane.installation_id));
   ok (edit (allow changed Read_write));

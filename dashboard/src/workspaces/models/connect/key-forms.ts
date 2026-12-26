@@ -44,6 +44,8 @@ function comeBack(form: HTMLElement | null, field: HTMLElement | null): void {
 }
 
 export interface KeyFormProps {
+  /** What the field is called where another one beside it takes a key too. */
+  readonly label?: string
   readonly outcome: RowOutcome | null
   readonly isWaiting: boolean
   /** Where its keys are made. */
@@ -55,7 +57,7 @@ export interface KeyFormProps {
   readonly onKey: (key: string) => Promise<boolean> | void
 }
 
-export function KeyForm({ outcome, isWaiting, page, press, waits, onKey }: KeyFormProps) {
+export function KeyForm({ label, outcome, isWaiting, page, press, waits, onKey }: KeyFormProps) {
   const { canChange } = useModels()
   const [isEmpty, setEmpty] = useState(false)
   const form = useRef<HTMLFormElement>(null)
@@ -85,7 +87,7 @@ export function KeyForm({ outcome, isWaiting, page, press, waits, onKey }: KeyFo
       }}
     >
       <div className="mdl-key-line">
-        <label className="mdl-label" htmlFor=${inputId}>${say('키', 'Key')}</label>
+        <label className="mdl-label" htmlFor=${inputId}>${label ?? say('키', 'Key')}</label>
         <${KeyInput} id=${inputId} input=${input} placeholder=${say('키를 붙여 넣으세요', 'Paste the key')} isHeld=${isWaiting} isBad=${isBad} says=${saysId} />
         <${Press} look="primary" isSubmit=${true} saves=${true} isWaiting=${isWaiting} waits=${waits}>${press}<//>
       </div>

@@ -1,0 +1,36 @@
+:host { --ink: #2a2521; --soft: #463f37; --pale: #4d463c; --red: #a01c10; background: #e6e1d6; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* The pointer is a brush, and its tip is what points. */
+.layer { position: absolute; inset: 0; overflow: hidden; outline: none; color: var(--ink); line-height: 1; user-select: none; -webkit-user-select: none; touch-action: none; cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Cpath d='M12 15 28 1.500l2.500 2.500L17 20z' fill='%23a9824f' stroke='%23463a2c' stroke-width='.8'/%3E%3Cpath d='M12 14.500 17.500 20C15 25 8 28 2 30 4 24 7 17 12 14.500z' fill='%23211d1a'/%3E%3Cpath d='M11.300 14.200l6.500 6.500 1.700-1.500-6.600-6.700z' fill='%23d8c9a6'/%3E%3C/svg%3E") 2 30, crosshair; }
+.layer.can { cursor: pointer; }
+.layer.holds { cursor: grab; }
+.layer.pulling { cursor: grabbing; }
+.layer > * { position: absolute; left: 0; top: 0; margin: 0; white-space: nowrap; pointer-events: none; transition: opacity 0.22s; }
+.layer > [hidden] { display: none; }
+.layer > .off { opacity: 0.14; }
+
+.asks { margin: 0; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.ruler { visibility: hidden; }
+.scroll .asks { margin: 13px 20px 0; }
+.scroll small { position: absolute; left: 46px; right: 74px; bottom: 11px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; }
+
+.who > *, .turn { display: block; width: max-content; font-style: normal; translate: -50%; }
+/* Words keep the paper around them free of water, as wax does. */
+.who, .turn, .left, .title, .stone { --wax: #e6e1d6; -webkit-text-stroke: 0.3px currentColor; text-shadow: 1.5px 0px 1px var(--wax), 0.8px 1.3px 1px var(--wax), -0.7px 1.3px 1px var(--wax), -1.5px 0px 1px var(--wax), -0.8px -1.3px 1px var(--wax), 0.8px -1.3px 1px var(--wax), 3.2px 0px 1px var(--wax), 2.6px 1.9px 1px var(--wax), 1px 3px 1px var(--wax), -1px 3px 1px var(--wax), -2.6px 1.9px 1px var(--wax), -3.2px 0px 1px var(--wax), -2.6px -1.9px 1px var(--wax), -1px -3px 1px var(--wax), 1px -3px 1px var(--wax), 2.6px -1.9px 1px var(--wax), 0 0 8px var(--wax); }
+.who { width: 0; line-height: 1.08; }
+.who i { color: var(--pale); }
+.who.rest b { color: var(--pale); font-weight: 400; }
+.who.near b { color: var(--red); }
+.who > :empty { display: none; }
+.turn { color: var(--soft); }
+.left b { display: block; font: inherit; line-height: 1.05; }
+.left b:empty { display: none; }
+.left.before { translate: -100%; text-align: right; }
+.title { white-space: pre; line-height: 1.08; }
+.works { color: var(--ink); }
+.stone { color: var(--pale); }
+.day { left: auto; right: 16px; top: auto; bottom: 7px; color: var(--pale); }
+.day.full { color: var(--red); }
+.empty { translate: -50%; color: var(--soft); }
+.words { z-index: 3; padding: 6px 11px 5px; background: #f4efe3; rotate: -1.2deg; box-shadow: 1px 3px 7px rgb(58 47 34 / 0.28), 0 0 1px rgb(58 47 34 / 0.4); }
+.words.refused { color: var(--red); }

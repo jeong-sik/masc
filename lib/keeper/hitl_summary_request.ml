@@ -166,6 +166,33 @@ let project_context_bundle ~host_context ~keep_newest ~(entry : pending_approval
          ])
 ;;
 
+let rec redact_json_atoms ~redact_text = function
+  | `Assoc fields ->
+    let fields = List.map (fun (name, value) -> redact_text name, value) fields in
+    let reserved = Hashtbl.create (List.length fields) in
+    List.iter (fun (name, _) -> Hashtbl.replace reserved name ()) fields;
+    let used = Hashtbl.create (List.length fields) in
+    let rec unused_name name index =
+      let candidate = Printf.sprintf "%s (%d)" name index in
+      if Hashtbl.mem reserved candidate || Hashtbl.mem used candidate
+      then unused_name name (index + 1)
+      else candidate
+    in
+    `Assoc
+      (List.map
+         (fun (name, value) ->
+           let name = if Hashtbl.mem used name then unused_name name 2 else name in
+           Hashtbl.replace used name ();
+           name, redact_json_atoms ~redact_text value)
+         fields)
+  | `List values -> `List (List.map (redact_json_atoms ~redact_text) values)
+  | (`Int _ | `Intlit _ | `Float _) as value ->
+    let printed = Yojson.Safe.to_string value in
+    let masked = redact_text printed in
+    if String.equal printed masked then value else `String masked
+  | (`String _ | `Bool _ | `Null) as value -> value
+;;
+
 let capture_context_bundle ~(entry : pending_approval) =
   let host_context = Keeper_gate_host_context.for_approval entry in
   let keep_newest =
@@ -173,7 +200,29 @@ let capture_context_bundle ~(entry : pending_approval) =
     | Some _ -> File_setting.(read judge_thinking_blocks)
     | None -> 0
   in
-  project_context_bundle ~host_context ~keep_newest ~entry
+  let secrets =
+    Keeper_secret_redaction.snapshot
+      ~base_path:entry.audit_base_path
+      ~keeper_name:entry.keeper_name
+  in
+  let redact_text = Keeper_secret_redaction.redact_approval_text secrets in
+  let redact_field (name, value) =
+    let scoped_review =
+      String.equal name "input" && Keeper_gate_types.is_scoped_review entry.tool_name
+    in
+    let value =
+      value
+      |> Keeper_tool_approval_policy.mask_secret_keys ~scoped_review
+      |> Keeper_tool_approval_policy.redact_input ~redact_text
+      |> redact_json_atoms ~redact_text
+    in
+    let printed = Yojson.Safe.to_string value in
+    let masked = redact_text printed in
+    name, (if String.equal printed masked then value else `String masked)
+  in
+  match project_context_bundle ~host_context ~keep_newest ~entry with
+  | `Assoc fields -> `Assoc (List.map redact_field fields)
+  | value -> value
 ;;
 
 (* ── MASC domain validation ─────────────────────── *)

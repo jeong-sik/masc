@@ -223,6 +223,19 @@ let a_person_who_signed_in_gets_a_session () =
       (acts t cookie))
 ;;
 
+let admin_writes t event =
+  match
+    Z.commit
+      t.zone
+      { Z.author = Author.Authenticated (Principal.Human t.admin)
+      ; kind = Authz_record.Kind.Principal
+      ; body = get (Authz_principal_event.to_body event)
+      }
+  with
+  | Ok (_ : Z.committed) -> ()
+  | Error error -> Alcotest.failf "the principal record was refused: %s" (Z.error_detail error)
+;;
+
 let a_cookie_that_does_not_act () =
   with_installation (fun t ->
     let cookie = issue t ~user_id:t.admin in
@@ -245,19 +258,12 @@ let a_cookie_that_does_not_act () =
     t.clock := start_ms;
     let member_id = member t in
     let member_cookie = issue t ~user_id:member_id ~draw:(drawing [ "session-2" ]) in
-    (match
-       Z.commit
-         t.zone
-         { Z.author = Author.Authenticated (Principal.Human t.admin)
-         ; kind = Authz_record.Kind.Principal
-         ; body = get (Authz_principal_event.to_body (Authz_principal_event.Disabled { user_id = member_id }))
-         }
-     with
-     | Ok (_ : Z.committed) -> ()
-     | Error error -> Alcotest.failf "disable refused: %s" (Z.error_detail error));
+    admin_writes t (Authz_principal_event.Disabled { user_id = member_id });
+    Alcotest.(check string) "a disabled principal" (Bs.refusal_to_string Bs.Ended) (acts t member_cookie);
+    admin_writes t (Authz_principal_event.Enabled { user_id = member_id });
     Alcotest.(check string)
-      "a disabled principal"
-      (Bs.refusal_to_string (Bs.Principal_inactive member_id))
+      "the principal enabled again"
+      (Bs.refusal_to_string Bs.Ended)
       (acts t member_cookie);
     (match Bs.sign_out t.zone ~user_id:t.admin (Bs.Cookie.session_id cookie) with
      | Ok () -> ()
@@ -463,7 +469,6 @@ let texts_are_told_apart () =
       ; Bs.Expired
       ; Bs.Secret_differs
       ; Bs.Revocation_pending
-      ; Bs.Principal_inactive (get (User_id.of_string "alice"))
       ; Bs.Principal_revocation_pending (get (User_id.of_string "alice"))
       ]
   in

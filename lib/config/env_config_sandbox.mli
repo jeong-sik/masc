@@ -245,8 +245,9 @@ module Preflight : sig
   val ssh_ttl_sec_toml_key : string
 
   val ssh_ttl_sec : unit -> int
-  (** How long an SSH readiness observation is reused, in seconds, for a
-      refusal and for a call that may write. [0] disables caching, which is
+  (** How long an SSH readiness observation is reused, in seconds, for what
+      the endpoint refused and for a call that may write. A check the
+      endpoint did not answer is never reused. [0] disables caching, which is
       useful for deterministic tests. *)
 
   val ssh_read_ttl_sec_env : string

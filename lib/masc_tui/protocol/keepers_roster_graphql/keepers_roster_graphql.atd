@@ -104,6 +104,7 @@ type keeper_effective_meta_error = {
 
 type keeper_roster_declared = {
   preparation_requirements <json name="preparationRequirements"> : keeper_preparation_requirement list;
+  declared_boot_refusal <json name="bootRefusal"> : string nullable;
   declared_candle_balance_milli <json name="candleBalanceMilli"> : string nullable;
 }
 
@@ -123,6 +124,7 @@ type keeper_roster_ready = {
   last_failure <json name="lastFailure"> : keeper_last_failure nullable;
   runtime_blocker_summary <json name="runtimeBlockerSummary"> : string nullable;
   runtime_blocker_signature <json name="runtimeBlockerSignature"> : string nullable;
+  boot_refusal <json name="bootRefusal"> : string nullable;
   attention : keeper_attention;
   runtime_lane_observation_json <json name="runtimeLaneObservationJson"> : string nullable;
   runtime_path_rest <json name="runtimePathRest"> : keeper_path_rest;

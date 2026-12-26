@@ -126,6 +126,7 @@ let denylisted_env_name name =
 ;;
 
 let default_scratch_root = "/tmp"
+let effect_shared_tmp = "/tmp"
 
 let mode_to_string = function
   | Effect -> "effect"

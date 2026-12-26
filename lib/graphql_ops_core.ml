@@ -564,13 +564,18 @@ let read_task_inspection ~(config : Workspace.config) ~task_id =
 (* GraphQL schema definitions (polymorphic in 'ctx)                          *)
 (* ------------------------------------------------------------------------- *)
 
-let make_fields (type ctx)
+type 'ctx bundle =
+  { query_fields : ('ctx, unit) Schema.field list
+  ; pool_fields : ('ctx, unit) Schema.field list
+  }
+
+let make_bundle (type ctx)
     ~(authorize :
         ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result)
     ~(goal_typ : (ctx, Goal_store.goal option) Schema.typ)
     ~(task_typ : (ctx, Masc_domain.task option) Schema.typ)
     ~(goal_store_unavailable_typ : (ctx, Goal_store.unavailable option) Schema.typ) :
-    (ctx, unit) Schema.field list =
+    ctx bundle =
   (* ---- 1. Query.memoryDiff types ---- *)
   let memory_diff_scope_arg_typ =
     Arg.enum "MemoryDiffScope"
@@ -1910,7 +1915,8 @@ let make_fields (type ctx)
   in
 
   (* ---- Root Query fields ---- *)
-  [ Schema.io_field "memoryDiff"
+  let memory_diff_field =
+    Schema.io_field "memoryDiff"
       ~typ:(Schema.non_null memory_diff_result_typ)
       ~args:
         Arg.
@@ -1941,7 +1947,9 @@ let make_fields (type ctx)
                 | Ok (Mdp.World_diff wd) -> diff_as_world wd
                 | Ok (Mdp.Keeper_diff kd) -> diff_as_keeper kd
                 | Error detail -> diff_as_unavailable detail)))
-  ; Schema.io_field "goalConfirmation"
+  in
+  let goal_confirmation_field =
+    Schema.io_field "goalConfirmation"
       ~typ:(Schema.non_null goal_confirmation_result_typ)
       ~args:
         Arg.
@@ -1966,7 +1974,9 @@ let make_fields (type ctx)
              | Gco_store_unavailable u -> gcr_as_store_unavailable u
              | Gco_proof_backend_unavailable err ->
                gcr_as_proof_backend (Goal_verification.authority_backend_error_to_string err)))
-  ; Schema.io_field "configSchema"
+  in
+  let config_schema_field =
+    Schema.io_field "configSchema"
       ~typ:(Schema.non_null config_schema_result_typ)
       ~args:
         Arg.
@@ -1991,7 +2001,9 @@ let make_fields (type ctx)
               | Error (Csp.Not_found detail) -> Ok (csr_as_not_found detail)
               | Error (Csp.Validation_failed detail) -> Ok (csr_as_validation_failed detail)
               | Error (Csp.Store_unavailable detail) -> Ok (csr_as_unavailable detail))))
-  ; Schema.io_field "taskInspection"
+  in
+  let task_inspection_field =
+    Schema.io_field "taskInspection"
       ~typ:(Schema.non_null task_inspection_result_typ)
       ~args:Arg.[ Arg.arg "taskId" ~typ:(Arg.non_null Arg.string) ]
       ~resolve:(fun info () task_id ->
@@ -2010,5 +2022,9 @@ let make_fields (type ctx)
              | Tio_not_observed tid -> ti_as_not_observed tid
              | Tio_invalid_request detail -> ti_as_invalid_request detail
              | Tio_unavailable detail -> ti_as_unavailable detail))
-  ]
+  in
+  { query_fields =
+      [ memory_diff_field; goal_confirmation_field; config_schema_field; task_inspection_field ]
+  ; pool_fields = [ memory_diff_field; config_schema_field; task_inspection_field ]
+  }
 ;;

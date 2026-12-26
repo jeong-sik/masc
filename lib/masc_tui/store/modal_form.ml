@@ -89,19 +89,16 @@ let inline_modal_for kind =
           };
           {
             Model.key = "recurrence";
-            label =
-              Say.make ~ko:"반복 (once 또는 every 1h)"
-                ~en:"Repeat (once or every 1h)";
+            label = Say.make ~ko:"반복" ~en:"Repeat";
             value = "every 1h";
             required = true;
             secret = false;
           };
           {
             Model.key = "first_run_in";
-            label =
-              Say.make ~ko:"첫 실행까지 (예: 10m)" ~en:"First run in (e.g. 10m)";
+            label = Say.make ~ko:"첫 실행까지" ~en:"First run in";
             value = "";
-            required = true;
+            required = false;
             secret = false;
           };
           {
@@ -307,6 +304,13 @@ let inline_modal_for kind =
             label = Say.make ~ko:"개인 Keeper ID" ~en:"Personal Keeper ID";
             value = "";
             required = true;
+            secret = false;
+          };
+          {
+            Model.key = "ma_keeper_instructions";
+            label = Say.make ~ko:"지시문 (선택)" ~en:"Instructions (optional)";
+            value = "";
+            required = false;
             secret = false;
           };
         ]
@@ -964,7 +968,7 @@ let modal_field_multiline (field : Model.modal_form_field) =
   | "wiki_summary" | "wiki_body" | "wiki_note"
   | "description" | "source_text" | "value" | "args_json" | "addon_binding_json"
   | "goal_measure_spec"
-  | "ma_turn_message"
+  | "ma_keeper_instructions" | "ma_turn_message"
   | "addon_action_payload" -> true
   | key -> (
       match Discord_reply_store.field_of_key key with
@@ -1089,8 +1093,25 @@ let modal_field_help ~key =
   | "ma_keeper_id" ->
       Some
         (Say.make
-           ~ko:"소문자 영문·숫자·'.'·'_'·'-' 조합 (1~128자, 대문자·'.'/'..' 및 예약어 불가)"
-           ~en:"Lowercase letters, digits, '.', '_', '-' ([a-z0-9._-], 1..128 chars, no uppercase or reserved)")
+           ~ko:
+             (Printf.sprintf
+                "소문자 영문·숫자·'.'·'_'·'-' 조합 (1~%d자, 대문자·'.'/'..' 및 예약어 불가)"
+                Keeper_id.Keeper_name.max_length)
+           ~en:
+             (Printf.sprintf
+                "Lowercase letters, digits, '.', '_', '-' ([a-z0-9._-], 1..%d chars, no uppercase or reserved)"
+                Keeper_id.Keeper_name.max_length))
+  | "ma_keeper_instructions" ->
+      let max_bytes = Wire_personal_keepers.Instructions.max_bytes in
+      Some
+        (Say.make
+           ~ko:
+             (Printf.sprintf
+                "개인 대화는 Claude Code만 지원합니다. 비우면 기본값을 씁니다 (최대 %d바이트)."
+                max_bytes)
+           ~en:
+             (Printf.sprintf "Personal chat requires Claude Code. Leave blank for default (max %d bytes)."
+                max_bytes))
   | "ma_runtime_id" ->
       Some
         (Say.make
@@ -1131,14 +1152,12 @@ let modal_field_help ~key =
            ~en:"64 lowercase hex characters")
   | "recurrence" ->
       Some
-        (Say.make
-           ~ko:"예: once, every 30m, every 2h, daily"
-           ~en:"e.g. once, every 30m, every 2h, daily")
+        (Say.literal "once · every 30m · daily 09:00 KST · cron 0 9 * * 1-5 UTC")
   | "first_run_in" ->
       Some
         (Say.make
-           ~ko:"예: now, 5m, 1h, 300s"
-           ~en:"e.g. now, 5m, 1h, 300s")
+           ~ko:"once와 every는 10m처럼 적고, daily와 cron은 비워도 됩니다."
+           ~en:"Enter a delay like 10m. Blank uses the next daily or cron time.")
   | "query" ->
       Some
         (Say.make

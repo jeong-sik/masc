@@ -276,7 +276,6 @@ let tool_failure_total () =
       ApprovalQueueFailures;
       ProfileLoadFailures;
       FsFailures;
-      CrashPersistenceFailures;
       KeepaliveSignalFailures;
       MetaJsonFailures;
       ToolsAgent_coreFailures;

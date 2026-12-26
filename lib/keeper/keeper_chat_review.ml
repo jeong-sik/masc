@@ -37,25 +37,97 @@ let links =
   (* Leave Slack's |label> outside the URL, including for a hidden resource. *)
   compile (seq [ alt [ scheme; private_path ]; rep (compl [ space; set ">|\"" ]) ])
 
-(* The parser decodes query names before classification. Keep redaction markers
+(* The parser decodes query names before classification. Keep the markers
    readable, including when a block description is projected a second time. *)
-let pct_encoder = Uri.pct_encoder ~query_value:(`Custom (`Query_value, "[]", "")) ()
+let pct_encoder =
+  let markers component = `Custom (component, "[]", "") in
+  Uri.pct_encoder ~path:(markers `Path) ~query_key:(markers `Query_key)
+    ~query_value:(markers `Query_value) ~fragment:(markers `Fragment) ()
+
+(* The reviewer decides on the text, so it is masked as a question is: what
+   stands around a secret stays in view. *)
+let mask = Prose_text_mask.redact
+
+(* A secret that the message still carries has a marker of its own.
+   [[REDACTED]] says that the value is not in the message. *)
+let credential = "[credential]"
+let taken_out = Re.compile (Re.str "[REDACTED]")
+
+(* A link in a text also takes the signs right behind it: the [)] of a Markdown
+   link, a full stop, a Korean particle. Behind a marker they are no secret. *)
+let is_carried value =
+  let left = Re.replace_string taken_out ~by:"" value in
+  value <> ""
+  && (String.equal left value || String.exists Secret_patterns.is_word_char (Uri.pct_decode left))
+
+let carried value = if is_carried value then credential else value
+
+(* The user in [https://me@host]. It ends at the last [@] in front of the path, and a
+   browser reads a backslash as the start of the path too. *)
+let user_of_link =
+  let open Re in
+  compile
+    (seq [ bos; group (seq [ rep1 (compl [ set ":/" ]); str "://" ])
+         ; group (rep (compl [ set "/?#\\" ])); char '@' ])
+
+(* Where the value of a parameter begins in a URL as [Uri.to_string] prints it. A
+   value can be a URL with parameters of its own, and the [&] between those is
+   printed as [%26]. A sign-in link can carry its token behind the [#]. *)
+let parameter =
+  let open Re in
+  compile
+    (seq [ alt [ set "?&#"; str "%26" ]; group (rep1 (compl [ set "?&#=" ])); char '=' ])
+
+let value_end = Re.compile (Re.alt [ Re.set "&#"; Re.eos ])
+
+(* A parameter without a value stands in front of the name of the next one. *)
+let names_a_secret name =
+  String.split_on_char '&' (Uri.pct_decode name)
+  |> List.exists Secret_patterns.is_sensitive_config_key
+
+let hide_parameters url =
+  let shown = Buffer.create (String.length url) in
+  let rec copy_from first =
+    match Re.exec_opt ~pos:first parameter url with
+    | None -> Buffer.add_substring shown url first (String.length url - first)
+    | Some found ->
+      let value = Re.Group.stop found 0 in
+      Buffer.add_substring shown url first (value - first);
+      if names_a_secret (Re.Group.get found 1)
+      then (
+        let past = Re.Group.start (Re.exec ~pos:value value_end url) 0 in
+        Buffer.add_string shown (carried (String.sub url value (past - value)));
+        copy_from past)
+      else copy_from value
+  in
+  copy_from 0;
+  Buffer.contents shown
 
 let destination raw =
-  let uri = Uri.of_string raw in
+  let user, link =
+    match Re.exec_opt user_of_link raw with
+    | None -> "", raw
+    | Some found ->
+      let front = Re.Group.get found 0 and user = Re.Group.get found 2 in
+      let behind = Re.Group.stop found 0 in
+      (* A user with a password is taken out of a message. *)
+      let goes_out =
+        is_carried user && String.equal (Secret_patterns.redact_text front) front
+      in
+      ( (if goes_out then credential ^ " " else "")
+      , Re.Group.get found 1 ^ String.sub raw behind (String.length raw - behind) )
+  in
+  (* What the message's own cleaner takes out of the link as it is written gets the
+     marker of a value that is gone. A secret that shows only once the link is decoded
+     goes out with it. *)
+  let uri = Uri.of_string (Secret_patterns.redact_text link) in
   match Uri.scheme uri, Uri.host uri with
   | Some ("https" | "http"), Some host
     when host <> "" && not (Re.execp private_paths (Uri.pct_decode (Uri.path uri))) ->
-    let parameter (name, values) =
-      if values <> [] && Secret_patterns.is_sensitive_config_key name
-      then name, [ "[REDACTED]" ]
-      else name, values
-    in
-    let uri = Uri.with_userinfo uri None in
-    let uri = Uri.with_query uri (List.map parameter (Uri.query uri)) in
-    Public (Uri.to_string ~pct_encoder uri
-            |> Secret_patterns.redact_url_query_secrets
-            |> Observability_redact.redact_text)
+    Public (user
+            ^ (Uri.to_string ~pct_encoder uri
+               |> Secret_patterns.redact_structural_values ~replacement:credential
+               |> hide_parameters))
   | _ -> Private
 
 let display = function Public url -> url | Private -> "[link]"
@@ -103,7 +175,7 @@ let text value =
   |> Re.replace links ~f:(fun group -> display (destination (Re.Group.get group 0)))
   |> Re.replace attachment ~f:hide_id
   |> media
-  |> Observability_redact.redact_text
+  |> mask
 
 let given key value = Option.map (fun value -> key, `String value) value
 let fields values = List.filter_map Fun.id values
@@ -136,7 +208,7 @@ let part ~redact = function
     let entries =
       List.map (fun (name, value) ->
         let value =
-          if Secret_patterns.is_sensitive_key name then "[REDACTED]" else redact value
+          if Secret_patterns.is_sensitive_key name then carried value else redact value
         in
         `Assoc [ "name", `String (redact name); "text", `String value ]) values
     in

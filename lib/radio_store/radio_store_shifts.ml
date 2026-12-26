@@ -40,11 +40,13 @@ let status_at row column =
 let longest_title = 120
 let longest_note = 200
 
+let a_note = Text.plain ~most:longest_note
+
 let shift ~channel ~start ~until ~title ~host ~status ~roster ~note =
   let* sh_channel = Text.slug channel in
   let* sh_host = Text.handle host in
   let* sh_title = if title = "" then Ok sh_channel else Text.plain ~most:longest_title title in
-  let* sh_note = if note = "" then Ok "" else Text.plain ~most:longest_note note in
+  let* sh_note = if note = "" then Ok "" else a_note note in
   if start < 0 || until <= start then Error "a shift ends after it starts"
   else
     Ok { Laws.sh_id = ""; sh_channel; sh_start = start; sh_end = until; sh_title; sh_host; sh_status = status;
@@ -144,21 +146,21 @@ let held_by db kept host ~at ~planned =
         { tn_shift = shift; tn_booked = Option.is_some kept.booking; tn_created = Instant.parts kept.created_at;
           tn_updated = Instant.parts kept.updated_at; tn_before; tn_observed = Option.map Instant.parts observed })
 
-let released_by db (shift : Laws.shift) host =
-  let* before =
-    Database.rows db
-      "SELECT id, slot_end, show_title, host, status, roster_managed FROM shift_history \
-       WHERE channel = ? AND slot_start = ? ORDER BY seq DESC"
-      [ Db.text shift.sh_channel; Db.number shift.sh_start ]
-      (fun row ->
-        let* sh_id = Db.text_at row 0 in
-        let* sh_end = Db.number_at row 1 in
-        let* sh_title = Db.text_at row 2 in
-        let* sh_host = Db.text_at row 3 in
-        let* sh_status = status_at row 4 in
-        let* sh_roster = Column.flag_at row 5 in
-        Ok { shift with sh_id; sh_end; sh_title; sh_host; sh_status; sh_roster; sh_note = "" }) in
-  Ok (Laws.released host shift before)
+let before db (shift : Laws.shift) =
+  Database.rows db
+    "SELECT id, slot_end, show_title, host, status, roster_managed FROM shift_history \
+     WHERE channel = ? AND slot_start = ? ORDER BY seq DESC"
+    [ Db.text shift.sh_channel; Db.number shift.sh_start ]
+    (fun row ->
+      let* sh_id = Db.text_at row 0 in
+      let* sh_end = Db.number_at row 1 in
+      let* sh_title = Db.text_at row 2 in
+      let* sh_host = Db.text_at row 3 in
+      let* sh_status = status_at row 4 in
+      let* sh_roster = Column.flag_at row 5 in
+      Ok { shift with sh_id; sh_end; sh_title; sh_host; sh_status; sh_roster; sh_note = "" })
+
+let released_by db shift host = Result.map (Laws.released host shift) (before db shift)
 
 (* -- The words on the air. A programme's words are those that started after one
    number of the playout ledger and up to another, so that a corrected clock
@@ -284,7 +286,7 @@ let move db id status ~by ~note ~at =
   let reading = Database.reading db in
   let* note = match note with
     | None | Some "" -> Ok None
-    | Some note -> Result.map Option.some (Text.plain ~most:longest_note note) in
+    | Some note -> Result.map Option.some (a_note note) in
   let* { shift = was; _ } = Result.bind (find reading id) there in
   let* hours = hours reading was in
   let* () =

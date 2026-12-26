@@ -829,7 +829,7 @@ let run_keeper_cycle
                  ~runtime_id:initial_execution.runtime_id
                  ~max_context:initial_execution.max_context
                  ~channel
-               @@ fun trace_link ->
+               @@ fun () ->
                let (run_result, turn_state), latency_ms =
                  (* Unsubscribe from the runtime event bus at the end of the
                     runtime attempt. Finish the registry observation after
@@ -855,7 +855,6 @@ let run_keeper_cycle
                      Keeper_unified_turn_event_bus.start_background_drain turn_event_bus_state;
                      let run_result, turn_state =
                        Keeper_unified_turn_execution.run
-                         ~trace_link
                          ~event_scope
                          ~observation_token
                          { base_dir

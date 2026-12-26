@@ -24,6 +24,9 @@ val load_published_artifact :
 
 type 'ctx bundle =
   { query_fields : ('ctx, unit) Gql_field_error.Schema.field list
+        (** Execute on a pool domain ([Graphql_execution.create]'s
+            [pool_fields]): every field below them takes its value from what
+            the root read. *)
   ; artifact_typ : ('ctx, artifact_view option) Gql_field_error.Schema.typ
   }
 

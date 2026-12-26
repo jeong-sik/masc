@@ -134,7 +134,9 @@ let effective_remote_root endpoint =
   match endpoint.tenant with
   | None -> endpoint.remote_root
   | Some tenant ->
-    Filename.concat (Filename.concat endpoint.remote_root "tenants") tenant.tenant_id
+    Filename.concat
+      (Filename.concat endpoint.remote_root Sandbox_tenancy.tenants_dirname)
+      tenant.tenant_id
 ;;
 
 let keeper_parent endpoint =
@@ -143,7 +145,8 @@ let keeper_parent endpoint =
   | None -> root
   | Some { corporation_id = None; _ } -> Filename.concat root "keepers"
   | Some { corporation_id = Some id; _ } ->
-    List.fold_left Filename.concat root [ "corps"; id; "keepers" ]
+    List.fold_left Filename.concat root
+      [ Sandbox_tenancy.corporations_dirname; id; "keepers" ]
 ;;
 
 let same_account (left : t) (right : t) =

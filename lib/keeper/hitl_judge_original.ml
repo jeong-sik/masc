@@ -1,6 +1,14 @@
 module Schema = Keeper_structured_output_schema
 
-let system_prompt () = Prompt_registry.render_prompt_template Prompt_names.judge_effect []
+let system_prompt () =
+  let open Result.Syntax in
+  let* input_speaker =
+    Prompt_registry.render_prompt_template Prompt_names.judge_input_speaker []
+  in
+  Prompt_registry.render_prompt_template
+    Prompt_names.judge_effect
+    [ "input_speaker", input_speaker ]
+;;
 
 (* The contract sentence lives in the keeper.hitl_summary.output_contract
    template; this function only supplies the canonical schema as data. A

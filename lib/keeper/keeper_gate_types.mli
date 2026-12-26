@@ -65,6 +65,10 @@ val is_scoped_review : string -> bool
 val held_tool_key : string
 (** The field of a review's input that names the tool of the call it holds. *)
 
+val called_tool : operation:string -> input:Yojson.Safe.t -> string
+(** What a request asks to run, by the name a person knows: the tool a review
+    holds, and the operation itself for every other request. *)
+
 val held_tool : operation:string -> input:Yojson.Safe.t -> string option
 (** The tool of the call a review holds. The review is stored under an operation
     of its own ({!scoped_review_operation}), which does not say what was asked.

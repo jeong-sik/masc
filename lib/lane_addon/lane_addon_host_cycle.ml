@@ -219,12 +219,15 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
              read_answer (Lane_addon_records.read_records ~base_path:m.Lane_addon_instance.base_path ~store:m.Lane_addon_instance.store ~grants
                ~github:!github_reader ~measure
                ~max_bytes:(Lane_addon_types.max_reply_bytes e.Lane_addon_instance.package) ~source_id ~start))
-    | Lane_addon_host_request.Ask {request_id; questions; context} ->
+    | Lane_addon_host_request.Ask {request_id; questions; context; keeper} ->
         (match asker with
          | Error reason -> Ok (not_allowed reason)
          | Ok declaration_id ->
+             let asked_for = Option.map (fun keeper ->
+               {Lane_addon_asks.keeper; called = Lane_addon_instance.keeper_called m e
+                 ~keeper_name:(Keeper_id.Keeper_name.to_string keeper)}) keeper in
              match Lane_addon_asks.ask ~ask_id:request_id ~declaration_id ~title:e.Lane_addon_instance.package.title ~questions
-                 ?context ~asked_at:(Time_compat.now ()) () with
+                 ?context ?asked_for ~asked_at:(Time_compat.now ()) () with
              | Error reason -> Ok (not_allowed reason)
              | Ok asked ->
                  let failed detail = Lane_addon_instance.Ask_record_failed {request_id; detail} in

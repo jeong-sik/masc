@@ -132,16 +132,14 @@ let passed_failures = function
     [ { slot = Slots.id slot; failure = Failure.Transient
       ; detail = "not called: every seat of its account was taken" } ]
 
-(* A turn redirected after dispatch ends the guarded request on that
-   client. Other stops keep the original flow or recording failure. *)
-let stopped_outcome ~slot ~passed (stop : (_, _, Slots.no_wait_end) Slots.stop) =
-  let finish last = ending (List.concat_map passed_failures passed @ last) in
-  match stop with
-  | Slots.Cli_rerouted _ -> Addon.Call_ended (Addon.Input_refused Addon.Guarded_turn_rerouted)
+(* A [before_dispatch] that refused, or masc's own record that failed, stops
+   the walk before anything more is sent. It is not a provider or input
+   refusal, so the request stays open. *)
+let stop_failures ~slot : (_, _, Slots.no_wait_end) Slots.stop -> slot_failure list = function
   | Slots.Http_unstartable { slot_id; reason } ->
-    finish [ { slot = slot_id; failure = Failure.Transient; detail = reason } ]
-  | Slots.Http_stopped { slot_id; error } -> finish (flow_failures ~slot_id error)
-  | Slots.Record_failed detail -> finish [ { slot = Slots.id slot; failure = Failure.Transient; detail } ]
+    [ { slot = slot_id; failure = Failure.Transient; detail = reason } ]
+  | Slots.Http_stopped { slot_id; error } -> flow_failures ~slot_id error
+  | Slots.Record_failed detail -> [ { slot = Slots.id slot; failure = Failure.Transient; detail } ]
   | Slots.Wait_ended _ -> .
 
 (* The fingerprint a walk binds this slot's target under. *)
@@ -270,17 +268,9 @@ let call ~before_dispatch ~after_failed_call ~cli_runner ~base_path ~slots ~size
         Some { Slots.system_prompt = Option.value request.system ~default:""; prompt = text }, images
       | Conversation | Picture_conversation -> None, []
     in
-    let cli_model_guard = match request.route_guard with
-      | None -> None
-      | Some guard -> Some (Slots.guard_cli_model guard.model)
-    in
-    let runner = Option.map (fun run ->
-      let on_refusal id cause =
-        Option.iter (fun guard -> Slots.note_model_refusal guard id cause) cli_model_guard in
-      run ~images:cli_images ~on_refusal) cli_runner
-    in
+    let runner = Option.map (fun run -> run ~images:cli_images) cli_runner in
     let result =
-      Slots.walk ?runner ?cli_model_guard ~net ~clock ~base_dir:base_path
+      Slots.walk ?runner ~net ~clock ~base_dir:base_path
         ~admission_class:(Standalone_lane.admission_class_of_caller Lane_addon) ~messages ~requirement
         ~cli_request ~cli_images
         ~before_measurement_dispatch:(fun _ -> guard Addon.Measurement)
@@ -311,17 +301,9 @@ let call ~before_dispatch ~after_failed_call ~cli_runner ~base_path ~slots ~size
              ; usage = Option.map usage_of_api (Exact.flow_success_output success.transport_success).usage })
       | Exact_lane_walk.Answered { slot = _; value = Slots.Cli_answered { runtime_id; accepted }; passed = _ } ->
         Addon.Call_ended (Addon.Answered { output = accepted; slot = runtime_id; usage = None })
-      | Exact_lane_walk.Exhausted _ when
-          request.unconfigured = Addon.Refuse_when_unconfigured &&
-          slots <> [] && Option.fold ~none:false
-            ~some:(fun guard ->
-              List.for_all (fun slot -> Slots.selection_unavailable guard (Slots.id slot)) slots)
-            cli_model_guard ->
-        (* A held account or a transient error leaves at least one ID
-           unaccounted for. Such requests retain their normal wait. *)
-        Addon.Call_ended (Addon.Input_refused Addon.Guarded_model_unavailable)
       | Exact_lane_walk.Exhausted { passed; standing = _ } -> ending (List.concat_map ruled_out_failures passed)
-      | Exact_lane_walk.Stopped { slot; stop; passed } -> stopped_outcome ~slot ~passed stop
+      | Exact_lane_walk.Stopped { slot; stop; passed } ->
+        ending (List.concat_map passed_failures passed @ stop_failures ~slot stop)
     in
     { Addon.outcome; receipt }
 
@@ -346,30 +328,10 @@ let every_slot_held ~skipped (order : Slots.t Standing.exact_order) =
   | _ :: _, _ | [], [] -> None
   | [], (_, first) :: rest -> Some (List.fold_left (fun earliest (_, until) -> Float.min earliest until) first rest)
 
-(* Compare the same frozen targets that the walk will dispatch. A second
-   catalog lookup could instead attest a model installed after admission. *)
-let route_matches guard slots =
-  match guard with
-  | None -> true
-  | Some (guard : Addon.route_guard) ->
-    let same_model = function
-      | Slots.Http_slot slot ->
-        String.equal guard.model (Exact.admitted_target_binding slot.admitted_target).model_id
-      | Slots.Cli_slot { runtime = Some runtime; _ } ->
-        Option.equal String.equal (Some guard.model) (Runtime_execution.model_id runtime.execution)
-      | Slots.Cli_slot { runtime = None; _ } -> false
-    in
-    let same_slots ids = List.equal String.equal ids (List.map Slots.id slots) in
-    Option.fold ~none:true ~some:same_slots guard.slots && List.for_all same_model slots
-
 let runner_with ~cli_runner ~base_path : Addon.runner =
   fun ~before_dispatch ~after_failed_call ~lane_key ~schema ~size_refused request ->
   Result.bind (resolve ~lane_key) (fun resolved ->
     let slots = Slots.of_resolved_lane resolved in
-    let open Result.Syntax in
-    let* () =
-      if route_matches request.route_guard slots then Ok () else Error Addon.No_admitted_slots
-    in
     let input = input_of_messages request.messages in
     let call ~validate =
       call ~before_dispatch ~after_failed_call ~cli_runner ~base_path ~slots ~size_refused
@@ -389,9 +351,7 @@ let runner_with ~cli_runner ~base_path : Addon.runner =
 let runner ~base_path = runner_with ~cli_runner:None ~base_path
 
 module For_testing = struct
-  let runner_with_selection ~base_path ~cli_runner = runner_with ~cli_runner:(Some cli_runner) ~base_path
-  let runner_with_images ~base_path ~cli_runner =
-    runner_with_selection ~base_path ~cli_runner:(fun ~images ~on_refusal:_ -> cli_runner ~images)
+  let runner_with_images ~base_path ~cli_runner = runner_with ~cli_runner:(Some cli_runner) ~base_path
   let runner ~base_path ~cli_runner =
     runner_with_images ~base_path ~cli_runner:(fun ~images:_ -> cli_runner)
 end

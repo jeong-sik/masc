@@ -104,6 +104,8 @@ type preparation_requirement =
 type declared_keeper = {
   name : string;
   requirements : preparation_requirement list;
+  boot_refusal : string option;
+      (** Why the server refused to start it. [None] when it did not try. *)
 }
 
 type keepers_roster = {

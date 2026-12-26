@@ -195,6 +195,7 @@ export function InvitesTab(): ReactElement {
                       inv.status.kind === 'open'
                       || inv.status.kind === 'expired'
                       || inv.status.kind === 'revocation_pending'
+                      || inv.status.kind === 'issuer_ended'
                     const joined = consumedBy(inv.status)
                     return html`
                       <li key=${inv.id} className="ap-acct-row" data-invite-id=${inv.id}>
@@ -204,7 +205,7 @@ export function InvitesTab(): ReactElement {
                             <span className=${`ap-badge ap-badge--${inv.role === 'admin' ? 'brass' : 'muted'}`}>
                               ${inviteRoleWords(inv.role)}
                             </span>
-                            <span className=${`ap-badge ap-badge--${inv.status.kind === 'open' ? 'ok' : inv.status.kind === 'revocation_pending' ? 'warn' : 'muted'}`}>
+                            <span className=${`ap-badge ap-badge--${inv.status.kind === 'open' ? 'ok' : inv.status.kind === 'revocation_pending' || inv.status.kind === 'issuer_ended' ? 'warn' : 'muted'}`}>
                               ${inviteStatusWords(inv.status)}
                             </span>
                             ${joined !== null && html`<${ShortId} value=${joined} what="사용한 계정 ID" />`}

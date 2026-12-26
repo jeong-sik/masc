@@ -149,10 +149,13 @@ let test_a_held_tool_call_is_told_until_it_is_decided () =
   expect "decided" "ended tool call approval-1 of asker: deploy"
 ;;
 
-let submit ?(keeper_name = operator_keeper) ~base_path tool_name =
+let submit ?(keeper_name = operator_keeper) ?input ~base_path tool_name =
+  let input =
+    Option.value input ~default:(`Assoc [ "call", `String tool_name ])
+  in
   let submission : Keeper_approval_queue_result.pending_submission =
     Queue.submit_pending ~keeper_name ~tool_name
-      ~input:(`Assoc [ "call", `String tool_name ]) ~call_summary:None ~base_path
+      ~input ~call_summary:None ~base_path
       ~origin:Keeper_approval_origin.unavailable ()
     |> ok Keeper_approval_queue_result.storage_error_to_string
   in
@@ -181,7 +184,14 @@ let test_a_gate_request_is_told_when_no_judge_takes_it () =
        ~decision:Keeper_approval_queue_rules_types.Decision.Approve
        ~source:Keeper_approval_queue_rules_types.Human_operator ()
      |> ok Queue.resolve_error_to_string);
-  expect "decided" (Printf.sprintf "ended gate request %s of asker: identity_call" external_call)
+  expect "decided" (Printf.sprintf "ended gate request %s of asker: identity_call" external_call);
+  let held =
+    submit ~base_path
+      ~input:(`Assoc [ Keeper_gate_types.held_tool_key, `String "WebSearch" ])
+      Keeper_gate_types.(scoped_review_operation Person_only)
+  in
+  expect "a review goes by the tool whose call it holds"
+    (Printf.sprintf "began gate request %s of asker: WebSearch" held)
 ;;
 
 let set_phase config (goal : Goal_store.goal) phase =

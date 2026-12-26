@@ -1,6 +1,7 @@
 (* The PAT routes against the writer zone on real files: the first Admin joins
    through an invitation and holds a browser session, a Member joins through
    the allowlist, and each issues, lists and revokes PATs as a browser would.
+   The Admin ends one of the Member's.
    Each case bootstraps a fresh installation in a temporary directory. No
    network: the routes reach no provider. *)
 
@@ -13,6 +14,7 @@ module P = Login_pat_routes
 module Q = Authz_browser_request
 module R = Login_routes
 module Token = Authz_credential_token
+module Use = Authz_credential_use
 module Z = Authz_zone
 
 let start_ms = 1_700_000_000_000
@@ -163,8 +165,10 @@ let members (answer : R.answer) =
 
 let scope_body = {|{"runtimes":"all","channels":["direct"],"allowed_effects":["invoke_model","read_state"]}|}
 
-let issue_body ?(scope = scope_body) expires_at_ms =
-  Printf.sprintf {|{"scope":%s,"expires_at_ms":%s}|} scope expires_at_ms
+let pat_name = "codex on the laptop"
+
+let issue_body ?(name = pat_name) ?(scope = scope_body) expires_at_ms =
+  Printf.sprintf {|{"name":%S,"scope":%s,"expires_at_ms":%s}|} name scope expires_at_ms
 ;;
 
 (* The id and the token of an issued PAT. *)
@@ -204,16 +208,20 @@ let acts t token =
 let listed (answer : R.answer) =
   Alcotest.(check int) ("listed: " ^ answer.body) 200 (code answer);
   match members answer with
-  | [ ("pats", `List pats) ] ->
+  | [ ("recorded_since_ms", `Null); ("pats", `List pats) ] ->
     List.map
       (function
         | `Assoc
             [ ("pat_id", `String pat_id)
+            ; ("name", `String name)
             ; ("scope", scope)
-            ; ("expires_at_ms", expiry)
             ; ("issued_at_ms", `Int issued_at_ms)
+            ; ("expires_at_ms", expiry)
             ; ("status", `String status)
+            ; ("last_used_at_ms", `Null)
+            ; ("client", `Null)
             ] ->
+          Alcotest.(check string) "the name it was issued with" pat_name name;
           Alcotest.(check string)
             "the scope as it was issued"
             (Yojson.Safe.to_string (Yojson.Safe.from_string scope_body))
@@ -305,7 +313,7 @@ let a_person_issues_lists_and_revokes_their_pats () =
       (listed (P.list t.routes (read admin))))
 ;;
 
-let a_person_sees_and_revokes_only_their_own () =
+let an_admin_ends_the_pat_of_a_member_and_no_member_ends_anothers () =
   with_installation (fun t ->
     let admins, (_ : Token.Pat.t) =
       issued (P.issue t.routes (request (Some t.admin)) ~body:(issue_body "null"))
@@ -317,7 +325,7 @@ let a_person_sees_and_revokes_only_their_own () =
       Alcotest.(check int) label 404 (code answer);
       Alcotest.(check (list (pair string string)))
         (label ^ ": the same text as for an id that names nothing")
-        [ "error", "this person has no PAT " ^ pat_id ]
+        [ "error", Printf.sprintf "no PAT %s is yours to end" pat_id ]
         (List.map
            (fun (name, value) ->
              ( name
@@ -333,11 +341,49 @@ let a_person_sees_and_revokes_only_their_own () =
       204
       (code (P.revoke t.routes (request (Some t.admin)) ~pat_id:admins));
     no_such_pat "the Admin's revoked PAT" admins;
-    let (_ : string * Token.Pat.t) = issued (P.issue t.routes (request member) ~body:(issue_body "null")) in
-    Alcotest.(check int)
+    let members_own, token = issued (P.issue t.routes (request member) ~body:(issue_body "null")) in
+    Alcotest.(check (list entry))
       "the Admin lists only their own"
-      1
-      (List.length (listed (P.list t.routes (read (Some t.admin))))))
+      [ admins, "revoked", "null" ]
+      (listed (P.list t.routes (read (Some t.admin))));
+    Alcotest.(check int)
+      "the Admin ends the Member's"
+      204
+      (code (P.revoke t.routes (request (Some t.admin)) ~pat_id:members_own));
+    Alcotest.(check bool) "it does not act" true (Result.is_error (acts t token));
+    Alcotest.(check (list entry))
+      "and the Member sees that it ended"
+      [ members_own, "revoked", "null" ]
+      (listed (P.list t.routes (read member))))
+;;
+
+(* After a leak a person ends the token first and then asks whether somebody used
+   it. The server has gone over its record by then. *)
+let an_ended_pat_says_when_it_was_last_used () =
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    let pat_id, token = issued (P.issue t.routes (request admin) ~body:(issue_body "null")) in
+    let uses = Z.uses t.zone in
+    Use.start uses ~now_ms:start_ms;
+    Use.note
+      uses
+      (Use.Pat (Token.Pat.id token))
+      { Use.at_ms = start_ms + 5; client = Some "curl" };
+    Alcotest.(check int)
+      "ended"
+      204
+      (code (P.revoke t.routes (request admin) ~pat_id));
+    Use.forget_unlisted uses (Z.snapshot t.zone).Z.state ~now_ms:!(t.clock);
+    match members (P.list t.routes (read admin)) with
+    | [ ("recorded_since_ms", `Int since_ms); ("pats", `List [ row ]) ] ->
+      Alcotest.(check int) "recorded since" start_ms since_ms;
+      Alcotest.(check (list string))
+        "ended, and used by whom and when"
+        [ {|"revoked"|}; string_of_int (start_ms + 5); {|"curl"|} ]
+        (List.map
+           (fun name -> Yojson.Safe.to_string (Yojson.Safe.Util.member name row))
+           [ "status"; "last_used_at_ms"; "client" ])
+    | _ -> Alcotest.fail "the list does not have the one PAT")
 ;;
 
 let a_request_that_is_refused () =
@@ -361,10 +407,14 @@ let a_request_that_is_refused () =
     List.iter
       (fun (label, body) -> check label (P.issue t.routes (request admin) ~body) 400)
       [ "not JSON", "{"
-      ; "no scope", {|{"expires_at_ms":null}|}
-      ; "no expiry", Printf.sprintf {|{"scope":%s}|} scope_body
-      ; "the members in another order", Printf.sprintf {|{"expires_at_ms":null,"scope":%s}|} scope_body
-      ; "another member", Printf.sprintf {|{"scope":%s,"expires_at_ms":null,"name":"ci"}|} scope_body
+      ; "no name", Printf.sprintf {|{"scope":%s,"expires_at_ms":null}|} scope_body
+      ; "a name of nothing", issue_body ~name:"" "null"
+      ; "no scope", {|{"name":"ci","expires_at_ms":null}|}
+      ; "no expiry", Printf.sprintf {|{"name":"ci","scope":%s}|} scope_body
+      ; ( "the members in another order"
+        , Printf.sprintf {|{"scope":%s,"expires_at_ms":null,"name":"ci"}|} scope_body )
+      ; ( "another member"
+        , Printf.sprintf {|{"name":"ci","scope":%s,"expires_at_ms":null,"note":"x"}|} scope_body )
       ; ( "a channel that names nothing"
         , issue_body ~scope:{|{"runtimes":"all","channels":["telepathy"],"allowed_effects":[]}|} "null" )
       ; ( "effects out of order"
@@ -509,9 +559,13 @@ let () =
             `Quick
             a_person_issues_lists_and_revokes_their_pats
         ; Alcotest.test_case
-            "only their own"
+            "an Admin ends a Member's, and no Member another's"
             `Quick
-            a_person_sees_and_revokes_only_their_own
+            an_admin_ends_the_pat_of_a_member_and_no_member_ends_anothers
+        ; Alcotest.test_case
+            "an ended PAT says when it was last used"
+            `Quick
+            an_ended_pat_says_when_it_was_last_used
         ; Alcotest.test_case "refused" `Quick a_request_that_is_refused
         ; Alcotest.test_case "a stopped zone" `Quick a_stopped_zone_lists_nothing
         ; Alcotest.test_case

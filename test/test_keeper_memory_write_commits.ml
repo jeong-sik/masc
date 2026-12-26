@@ -324,7 +324,8 @@ let test_a_rewrite_receipt_has_the_same_answer () =
       Masc.Keeper_tool_progress_identity.digest_tool_io
         ~tool_name:"keeper_memory_write" ~input:args ~output_text:receipt ()
     with
-    | Some io -> io.Masc.Keeper_tool_progress_identity.output_fingerprint
+    | Some io ->
+      Agent_core_sha256.to_hex io.Masc.Keeper_tool_progress_identity.output_fingerprint
     | None -> Alcotest.fail "no fingerprint for a memory write receipt"
   in
   let first = write () in
@@ -801,7 +802,8 @@ let test_alternating_write_and_retract_receipts_carry_the_id_history () =
       Masc.Keeper_tool_progress_identity.digest_tool_io
         ~tool_name:"keeper_memory_write" ~input:args ~output_text:receipt ()
     with
-    | Some io -> io.Masc.Keeper_tool_progress_identity.output_fingerprint
+    | Some io ->
+      Agent_core_sha256.to_hex io.Masc.Keeper_tool_progress_identity.output_fingerprint
     | None -> Alcotest.fail "no fingerprint for a memory write receipt"
   in
   let first_raw = write () in

@@ -17,6 +17,10 @@
       add-on files for the same access and reader; an Admin's browser reads
       as the operator, a PAT never does.
 
+    Patch authority answers [editable] and [deletable] independently with the
+    same caller and document checks as [savePatch] and [deletePatch]. An
+    operator may delete another person's patch without being able to edit it.
+
     Every GraphQL enum exposed here is a payload-free closed sum annotated with
     [[@@deriving enumerate]] because [graphql] 0.14.0 compares enum values by
     physical equality ([==]).

@@ -129,6 +129,19 @@ let failure_to_string failure =
            asked)
 ;;
 
+let refusal_summary ({ destination_uri; refusal; _ } : attempt) =
+  match refusal with
+  | Transport_failure detail -> Printf.sprintf "%s did not answer: %s" destination_uri detail
+  | Http_response_failure { status = 200; _ } ->
+    Printf.sprintf "the answer of %s could not be read" destination_uri
+  | Http_response_failure { status; _ } ->
+    Printf.sprintf "%s answered HTTP %d" destination_uri status
+;;
+
+let failure_summary failure =
+  String.concat "; " (List.map refusal_summary (attempts failure))
+;;
+
 let failure_to_yojson failure =
   `Assoc
     [ "kind", `String "every_destination_refused"

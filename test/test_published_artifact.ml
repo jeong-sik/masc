@@ -545,6 +545,34 @@ let test_keeper_publication () = with_base (fun base_path ->
                       | Tool_result.Runtime_failure | Tool_result.Operator_cancelled) ->
     Alcotest.fail "caller-supplied author was not refused")
 
+let test_a_stored_file_is_published () = with_base (fun base_path ->
+  let stored ~mime bytes =
+    let file = Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes ~mime in
+    "artifact", `String file.Tool_output.sha256 in
+  let publish document = Masc.Keeper_artifact_publish.handle ~public_base:None ~base_path
+    ~author:"keeper-designer"
+    ~args:(`Assoc (["title", `String "느린빵"; "summary", `String "첫 화면"; "format", `String "html"]
+                   @ document)) in
+  let page = "<!doctype html><html lang=\"ko\"><body>사워도우 60개 ✅</body></html>" in
+  let named = stored ~mime:"application/octet-stream" page in
+  let id = publication_data (publish [named]) |> json_member "artifact" |> json_member "id" |> json_string in
+  let _, revision, actual = S.read ~base_path ~id ~revision:None |> store_ok in
+  Alcotest.(check string) "the stored bytes are the document" page actual;
+  Alcotest.(check string) "the document has the type of its format" "text/html" revision.body.mime;
+  let refused reason expected document =
+    match (publish document).disposition with
+    | Tool_result.Failed class_ ->
+      Alcotest.(check string) reason (Tool_result.tool_failure_class_to_string expected)
+        (Tool_result.tool_failure_class_to_string class_)
+    | Tool_result.Completed () | Tool_result.Deferred () -> Alcotest.failf "%s was published" reason in
+  refused "a text beside a file" Tool_result.Policy_rejection [named; "content", `String page];
+  refused "a picture" Tool_result.Policy_rejection [stored ~mime:"image/png" "\x89PNG\r\n\x1a\n"];
+  refused "a file of blank lines" Tool_result.Policy_rejection [stored ~mime:"text/html" "\n \n"];
+  refused "a file that nobody stored" Tool_result.Workflow_rejection
+    ["artifact", `String (String.make 64 'a')];
+  let listing = S.list_latest ~base_path |> store_ok in
+  Alcotest.(check int) "nothing else was published" 1 (List.length listing.latest_revisions))
+
 let test_publication_discovery () =
   let module D = Masc.Keeper_tool_descriptor in
   let descriptor = match D.find_id "keeper.artifact.publish" with
@@ -832,6 +860,7 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
           [ "HTML content type", "content-type: text/html"
           ; "opaque sandbox", "content-security-policy: sandbox;"
           ; "no network subresources by default", "default-src 'none'"
+          ; "the fonts that the document carries", "font-src data:;"
           ; "no embedded documents", "frame-ancestors 'none'"
           ; "no sniffing", "x-content-type-options: nosniff"
           ; "no referrer", "referrer-policy: no-referrer"
@@ -1043,6 +1072,25 @@ let test_wiki_page_embeds_media_refs_and_lint () = with_base (fun base_path ->
     [ Masc.Wiki_lint.Broken_media_embed_kind; Broken_artifact_embed_kind; Invalid_embed_kind
     ; Unsupported_embed_kind ])
 
+(* Every list, search and read of the wiki leaves out a page over the limit.
+   A save that would make one is refused, and the page stays as it was. *)
+let test_a_wiki_save_over_the_page_limit_is_refused () = with_base (fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let put fields =
+    Server_dashboard_http_wiki.put_page_json ~config ~actor:"tester" ~slug:"long-note"
+      ~body_str:(Yojson.Safe.to_string (`Assoc fields)) () in
+  (match put [ "title", `String "Long note"; "summary", `String "wiki size fixture";
+               "source", `String "observation"; "body", `String "first body" ] with
+   | Ok _ -> ()
+   | Error (_, error) -> Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string error));
+  (match put [ "expected_revision", `Int 1;
+               "body", `String (String.make Masc.Wiki_page.max_page_bytes 'x') ] with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a page that no reader opens was answered as saved");
+  match Masc.Wiki_detail_page.read ~base_path ~slug:"long-note" with
+  | Ok page -> Alcotest.(check int) "the earlier revision is still served" 1 page.fm.revision
+  | Error error -> Alcotest.fail (Masc.Wiki_detail_page.error_message error))
+
 (* The dashboard resolves these addresses to the artifact detail route:
    dashboard/src/routes/router.test.ts spells the same strings. *)
 let test_link_addresses_the_artifact_detail_route () =
@@ -1120,7 +1168,9 @@ let () = Eio_main.run (fun _ ->
         test_catalog_settled_cache_hit_and_tamper_invalidation;
       Alcotest.test_case "extract media refs from Markdown and HTML" `Quick test_extract_media_refs_markdown_and_html;
       Alcotest.test_case "Artifact exists error fidelity and HTTP/Keeper media refs projection" `Quick test_exists_and_http_projection;
-      Alcotest.test_case "wiki page embeds, media_refs, backlinks and embed lint" `Quick test_wiki_page_embeds_media_refs_and_lint];
+      Alcotest.test_case "wiki page embeds, media_refs, backlinks and embed lint" `Quick test_wiki_page_embeds_media_refs_and_lint;
+      Alcotest.test_case "a wiki save over the page limit is refused" `Quick
+        test_a_wiki_save_over_the_page_limit_is_refused];
      "external sharing", [
       Alcotest.test_case "publication and sharing notify their readers" `Quick test_publication_and_sharing_notify;
       Alcotest.test_case "concurrent requests and later replay" `Quick test_share_transactions;
@@ -1133,6 +1183,7 @@ let () = Eio_main.run (fun _ ->
      "Keeper and HTTP publication", [
       Alcotest.test_case "HTTP edit body is bound to its workspace" `Quick test_edit_http_workspace_preconditions;
       Alcotest.test_case "producer persists exact content, identity and CAS" `Quick test_keeper_publication;
+      Alcotest.test_case "a stored file is published by its sha256" `Quick test_a_stored_file_is_published;
       Alcotest.test_case "model-facing receipt preserves links and durable manifests" `Quick test_keeper_model_publication_receipt;
       Alcotest.test_case "manifest failure preserves committed publication recovery" `Quick test_publication_manifest_failure_recovery;
       Alcotest.test_case "publish discovery preserves schema and mutation policy" `Quick test_publication_discovery;

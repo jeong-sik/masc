@@ -53,14 +53,15 @@ let to_recover case = List.filter (fun token -> not (held_in case.facts token)) 
    with this time and the scorer reads no time back. *)
 let scoring_time = 0.0
 let scoring_trace = "scoring"
+let scoring_keeper = "scoring"
 
 let score case text =
   match Librarian_answer.of_string ~asked:case.question text with
   | Error rejection -> Thrown_away rejection
   | Ok answer ->
     let plan =
-      Librarian_plan.of_answer ~shown:case.shown ~facts:case.facts ~removed_since:[]
-        ~at:scoring_time ~trace_id:scoring_trace answer
+      Librarian_plan.of_answer ~keeper:scoring_keeper ~shown:case.shown ~facts:case.facts
+        ~removed_since:[] ~at:scoring_time ~trace_id:scoring_trace answer
     in
     let held_after token = held_in plan.facts token in
     let claim_of id =

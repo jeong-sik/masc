@@ -41,7 +41,6 @@
   time_compat
   fs_compat
   masc.dated_jsonl
-  masc.activity_graph
    masc.agent_core.digest
   base64
   masc_types

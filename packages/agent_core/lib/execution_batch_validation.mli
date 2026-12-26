@@ -7,7 +7,7 @@ type header =
   { batch_id : string
   ; expected_next_seq : int
   ; count : int
-  ; events_sha256 : string
+  ; events_sha256 : Agent_core_sha256.t
   }
 
 type footer =
@@ -15,7 +15,7 @@ type footer =
   ; first_seq : int
   ; last_seq : int
   ; count : int
-  ; events_sha256 : string
+  ; events_sha256 : Agent_core_sha256.t
   }
 
 type failure =
@@ -55,7 +55,7 @@ type validated
 val finish :
   in_progress ->
   offset:int64 ->
-  digest:string ->
+  digest:Agent_core_sha256.t ->
   footer ->
   (validated, failure) result
 (** Verify that all declared events have been accepted ([remaining progress = 0]),

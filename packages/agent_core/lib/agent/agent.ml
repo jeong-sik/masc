@@ -157,13 +157,8 @@ let run_turn_core_detailed
     ; name = "agent_turn"
     ; agent_name = agent.state.config.name
     ; turn = Pipeline.turn_frontier_ordinal frontier
-    ; extra = []
-    ; links =
-        (match agent.options.trace_link with
-         | Some (tid, sid) -> [ tid, sid ]
-         | None -> [])
     }
-    (fun _tracer ->
+    (fun () ->
        match
          Pipeline.run_turn
            ~sw

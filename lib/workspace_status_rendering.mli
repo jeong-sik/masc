@@ -45,7 +45,7 @@ val status_summary_string :
   binding:Workspace_types.current_binding ->
   attention_items:string list ->
   state:Masc_domain.workspace_state ->
-  task_goal_index:(string, string list) Hashtbl.t ->
+  goals_by_task:string list Workspace_goal_index.Task_id_map.t ->
   backlog:Masc_domain.backlog ->
   string
 (** [status_summary_string] renders the full [masc_status]

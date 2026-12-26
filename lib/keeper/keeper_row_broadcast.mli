@@ -14,7 +14,8 @@
     {!roster_changed} as well. {!Keeper_execution_receipt.append} sends it
     after each receipt append. {!Keeper_turn_pulse} (via {!Keeper_heartbeat_loop_cycle},
     {!Keeper_heartbeat_loop} and {!Keeper_turn}) sends it after each turn
-    outcome is recorded (RFC-0511 §2.3 S1a).
+    outcome is recorded (RFC-0511 §2.3 S1a). {!Keeper_runtime} sends it when it
+    records why the Keeper was not started and the reason is new.
 
     {!Keeper_owner} sends it after each metadata write it commits, once the
     Owner's projection is updated. It also sends it after a write that raised,

@@ -344,12 +344,17 @@ let test_system_prompt_flag_is_omitted_when_unset () =
     (flag_value (argv None) "--system-prompt-file");
   check (option string) "configured prompt uses its prepared file"
     (Some "/tmp/private-system.txt")
-    (flag_value (argv (Some "keeper instructions")) "--system-prompt-file")
+    (flag_value (argv (Some (Runtime_claude_command.Replace_for_session "keeper instructions")))
+       "--system-prompt-file")
 ;;
 
 let test_system_file_keeps_large_context_off_argv () =
   let prompt = String.make (256 * 1024) 'x' in
-  let config = {(Runtime_claude_command.default_config ~cwd:"/tmp") with system_prompt=Some prompt} in
+  let config =
+    { (Runtime_claude_command.default_config ~cwd:"/tmp") with
+      system_prompt = Some (Runtime_claude_command.Replace_for_session prompt)
+    }
+  in
   (match Runtime_claude_command.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_command.Mentions_and_commands config
       ~dynamic_tools:[] ~reasoning_effort:None ~session_mode:Start
       ~session_id:"11111111-1111-4111-8111-111111111111" with
@@ -361,6 +366,8 @@ let test_system_file_keeps_large_context_off_argv () =
       ~session_id:"11111111-1111-4111-8111-111111111111" with
   | Error error -> fail (Runtime_claude_error.error_to_string error)
   | Ok argv ->
+    check (option string) "the engine keeps the session prompt" (Some "on")
+      (flag_value argv "--system-prompt-snapshot");
     check (option string) "replacement file flag" (Some "/tmp/private-system.txt")
       (flag_value argv "--system-prompt-file");
     check (option string) "prompt bytes are absent from argv" None

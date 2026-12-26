@@ -37,9 +37,16 @@ let issued
       ?(secret_digest = digest)
       ?(scope = scope)
       ?(expires_at_ms = Some 1_800_000_000_000)
+      ?name
       ()
   =
-  E.Issued { pat_id; user_id; secret_digest; scope; expires_at_ms }
+  E.Issued { pat_id; user_id; secret_digest; scope; expires_at_ms; name }
+;;
+
+let name_of text =
+  match Authz_name.of_string text with
+  | Ok name -> name
+  | Error error -> Alcotest.failf "fixture name refused: %s" (Authz_name.error_to_string error)
 ;;
 
 let revoked = E.Revoked { pat_id = first }
@@ -85,6 +92,19 @@ let the_bytes_of_a_record () =
     (Authz_body.to_string
        (to_body_exn (issued ~scope:Authorization_scope.all ~expires_at_ms:None ())));
   Alcotest.(check string)
+    "a name"
+    ({|{"event":"issued","pat_id":"pat-1","user_id":"alice","secret_digest":"|}
+     ^ digest_hex
+     ^ {|","scope":{"runtimes":"all","channels":"all","allowed_effects":"all"},"expires_at_ms":null,"name":"codex on the laptop"}|}
+    )
+    (Authz_body.to_string
+       (to_body_exn
+          (issued
+             ~scope:Authorization_scope.all
+             ~expires_at_ms:None
+             ~name:(name_of "codex on the laptop")
+             ())));
+  Alcotest.(check string)
     "revoked"
     {|{"event":"revoked","pat_id":"pat-1"}|}
     (Authz_body.to_string (to_body_exn revoked))
@@ -98,6 +118,7 @@ let a_record_reads_back () =
        | Error e -> Alcotest.failf "%s: %s" name (E.error_to_string e))
     [ "issued", issued ()
     ; "no expiry", issued ~expires_at_ms:None ()
+    ; "a name", issued ~name:(name_of "노트북의 codex") ()
     ; "an expiry of zero", issued ~expires_at_ms:(Some 0) ()
     ; "a negative expiry", issued ~expires_at_ms:(Some (-1)) ()
     ; "an empty scope"
@@ -149,6 +170,12 @@ let issued_json
     ]
 ;;
 
+(* The members of an issued PAT, and these after them. *)
+let with_members more =
+  match issued_json () with
+  | `Assoc members -> `Assoc (members @ more)
+;;
+
 let refused () =
   List.iter
     (fun (name, json, expected) ->
@@ -177,9 +204,12 @@ let refused () =
           ; "secret_digest", `String digest_hex
           ; "scope", scope_json
           ; "expires_at_ms", `Null
-          ; "name", `String "ci"
+          ; "label", `String "ci"
           ]
       , E.Wrong_members )
+    ; "a member after the name", with_members [ "name", `String "ci"; "label", `String "x" ], E.Wrong_members
+    ; "a name that is null", with_members [ "name", `Null ], E.Wrong_members
+    ; "an empty name", with_members [ "name", `String "" ], E.Invalid_name Authz_name.Empty
     ; ( "issued in another order"
       , `Assoc
           [ "event", `String "issued"

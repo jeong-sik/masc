@@ -28,6 +28,11 @@ export type ReduceMotionPref = 'system' | 'on' | 'off'
 export type UiFontPref = 'system' | 'mono' | 'serif'
 export type CodeFontPref = 'mono' | 'sans'
 export type LanguagePref = UiLang
+/** What the Lanes screen is drawn as: the list, or a look of `workspaces/lanes/looks/catalogue.ts`. */
+export const LANES_LOOK_PREFS = ['list', 'glass', 'cult', 'btop', 'machine', 'ink'] as const
+export type LanesLookPref = typeof LANES_LOOK_PREFS[number]
+/** What the picture button offers until this tab has shown a picture. */
+export const FIRST_LANES_PICTURE = 'glass' satisfies Exclude<LanesLookPref, 'list'>
 
 export interface UserPrefs {
   // Appearance
@@ -44,6 +49,7 @@ export interface UserPrefs {
   readonly reduceMotion: ReduceMotionPref
   readonly uiFont: UiFontPref
   readonly codeFont: CodeFontPref
+  readonly lanesLook: LanesLookPref
 
   // Microphone
   readonly inputDeviceId: string
@@ -119,6 +125,7 @@ export const DEFAULT_USER_PREFS: UserPrefs = {
   reduceMotion: 'system',
   uiFont: 'system',
   codeFont: 'mono',
+  lanesLook: 'list',
 
   inputDeviceId: '',
   noiseSuppression: true,
@@ -198,6 +205,7 @@ export function sanitizeUserPrefs(raw: unknown): UserPrefs {
     reduceMotion: pickEnum(raw.reduceMotion, REDUCE_MOTION_PREFS, DEFAULT_USER_PREFS.reduceMotion),
     uiFont: pickEnum(raw.uiFont, UI_FONT_PREFS, DEFAULT_USER_PREFS.uiFont),
     codeFont: pickEnum(raw.codeFont, CODE_FONT_PREFS, DEFAULT_USER_PREFS.codeFont),
+    lanesLook: pickEnum(raw.lanesLook, LANES_LOOK_PREFS, DEFAULT_USER_PREFS.lanesLook),
 
     inputDeviceId: pickDeviceId(raw.inputDeviceId),
     noiseSuppression: pickBoolean(raw.noiseSuppression, DEFAULT_USER_PREFS.noiseSuppression),
@@ -284,6 +292,7 @@ export function resetAppearancePrefs(): UserPrefs {
     reduceMotion: DEFAULT_USER_PREFS.reduceMotion,
     uiFont: DEFAULT_USER_PREFS.uiFont,
     codeFont: DEFAULT_USER_PREFS.codeFont,
+    lanesLook: DEFAULT_USER_PREFS.lanesLook,
   })
 }
 

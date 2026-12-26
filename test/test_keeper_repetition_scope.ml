@@ -10,7 +10,7 @@ let id value =
   Keeper_execution_scope_id.of_json (`Assoc [ "kind", `String "direct_operation"; "id", `String value ])
   |> require "scope ID"
 
-let hash text = Agent_core_sha256.hex text
+let hash text = Agent_core_sha256.digest_string text
 
 let call : Masc.Keeper_agent_result.tool_call_detail =
   { tool_name = "Execute"; provider = "fixture"; execution_outcome = Tool_result.Ok
@@ -72,21 +72,19 @@ let test_unknown_scope_record () =
     check bool "exact missing identity" true (Keeper_execution_scope_id.equal found missing)
   | _ -> fail "observation invented admission"
 
+(* A call the scope cannot record. *)
+let nameless = { call with tool_name = " " }
+
 let test_observations_are_valid_before_save () =
-  List.iter (fun invalid ->
-    match Runtime.observation_of_call invalid with
-    | Error (S.Invalid_observation _) -> ()
-    | _ -> fail "invalid observation was recordable")
-    [ {call with tool_name = " "}; {call with input_fingerprint = Some "invalid"}
-    ; {call with output_fingerprint = Some "invalid"} ];
+  (match Runtime.observation_of_call nameless with
+   | Error (S.Invalid_observation _) -> ()
+   | _ -> fail "invalid observation was recordable");
   let a = id "canonical-fingerprints" in
-  let upper = {call with input_fingerprint = Option.map String.uppercase_ascii call.input_fingerprint} in
   let state = S.admit S.empty (S.Fresh a) |> require "admit" in
-  let state = record state a upper in
+  let state = record (record state a call) a call in
   check bool "constructor and decoder agree"
     true (S.to_json state = S.to_json (checkpoint_restore state));
-  let state = record (record state a call) a call in
-  check int "observations survive canonical checkpoint restore" 3 (count (checkpoint_restore state) a)
+  check int "observations survive canonical checkpoint restore" 2 (count (checkpoint_restore state) a)
 
 let test_invalid_snapshot_does_not_clear_target () =
   let a = id "retained-operation" in
@@ -183,7 +181,7 @@ let test_direct_observation_failure_is_latched () =
   ignore (Runtime.Execution.prepare execution ~source ~target |> require "prepare");
   Runtime.Execution.observe execution ~target call;
   let valid = Runtime.load target |> require "valid projection" |> S.to_json in
-  Runtime.Execution.observe execution ~target { call with input_fingerprint = Some "invalid" };
+  Runtime.Execution.observe execution ~target nameless;
   check bool "failure is visible to provider boundary" true
     (Option.is_some (Runtime.Execution.failure execution));
   Runtime.Execution.observe execution ~target call;
@@ -212,7 +210,7 @@ let test_failed_scope_stops_official_provider_preparation () =
   let target = Agent_core.Context.create_sync () in
   let execution = Runtime.Execution.direct_operation (operation "direct-host-failure") in
   ignore (Runtime.Execution.prepare execution ~source ~target |> require "prepare");
-  Runtime.Execution.observe execution ~target { call with output_fingerprint = Some "invalid" };
+  Runtime.Execution.observe execution ~target nameless;
   let inner_called = ref false and projected = ref false in
   let hooks =
     { Agent_core.Hooks.empty with
@@ -239,7 +237,7 @@ let test_native_terminal_evidence_precedes_scope_failure () =
   let target = Agent_core.Context.create_sync () in
   let execution = Runtime.Execution.direct_operation (operation "direct-terminal") in
   ignore (Runtime.Execution.prepare execution ~source ~target |> require "prepare");
-  Runtime.Execution.observe execution ~target { call with output_fingerprint = Some "invalid" };
+  Runtime.Execution.observe execution ~target nameless;
   let decide = Masc.Keeper_agent_run.For_testing.tool_boundary_state
       ~repetition_execution:(Some execution) in
   let completed = Masc.Keeper_tools_agent_core.Terminal_effect_completed
@@ -272,7 +270,7 @@ let test_shared_identity_and_snapshot_codec () =
     |> Option.get in
   let b = Keeper_execution_scope_id.autonomous_admission uuid in
   let observation = S.observation ~tool_name:"Execute"
-      ~input_fingerprint:(Some (String.uppercase_ascii (hash "same-input")))
+      ~input_fingerprint:(Some (hash "same-input"))
       ~output_fingerprint:None |> require "pure observation" in
   let first = S.admit S.empty (S.Fresh a) |> require "A" in
   let first = S.record first ~scope:a observation |> require "record A" in
@@ -284,17 +282,21 @@ let test_shared_identity_and_snapshot_codec () =
   check bool "equal ignores map insertion order" true (S.equal first reversed);
   check bool "scope membership includes empty admitted frame" true
     (List.equal Keeper_execution_scope_id.equal [a; b] (S.scope_ids first));
-  let expected = `Assoc
+  let wire input_fingerprint = `Assoc
     [ "schema", `String "masc.keeper_repetition_scopes.v1"
     ; "active", Keeper_execution_scope_id.to_json b
     ; "scopes", `List
         [ `Assoc [ "id", Keeper_execution_scope_id.to_json a
                  ; "observations", `List
                      [ `Assoc [ "tool_name", `String "Execute"
-                              ; "input_fingerprint", `String (hash "same-input")
+                              ; "input_fingerprint", `String input_fingerprint
                               ; "output_fingerprint", `Null ] ] ]
         ; `Assoc [ "id", Keeper_execution_scope_id.to_json b
                  ; "observations", `List [] ] ] ] in
+  let input_hex = Agent_core_sha256.to_hex (hash "same-input") in
+  let expected = wire input_hex in
+  check bool "a stored fingerprint has one spelling" true
+    (Result.is_error (S.of_json (wire (String.uppercase_ascii input_hex))));
   check string "canonical v1 bytes retain both evidence and empty scope"
     (Yojson.Safe.to_string expected) (Yojson.Safe.to_string (S.to_json first));
   let decoded = Yojson.Safe.to_string expected |> Yojson.Safe.from_string

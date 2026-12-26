@@ -132,6 +132,50 @@ let keep_latest_answer answer observation =
   let answered = Publication.latest lt (fun (a : answered) -> a.at) answer observation.answered in
   if answered == observation.answered then observation else { observation with answered }
 
+let carry_rest ~from candidate =
+  let observations = List.map (fun old -> Atomic.get old.observation) from in
+  let carry current =
+    let cleared_before =
+      List.fold_left
+        (fun latest (old : observation) -> Publication.extend lt latest old.cleared_before)
+        current.cleared_before observations
+    in
+    (* An answer of any of them clears what the others were told before it. *)
+    let still_binds = Publication.eligible lt cleared_before in
+    let add merged (old : observation) =
+      let waits =
+        List.filter (fun wait -> still_binds (stamp wait)) old.waits
+        |> List.fold_left (fun waits wait -> add_wait wait waits) merged.waits
+      in
+      let backpressure =
+        match old.backpressure.rate_limit with
+        | Some (Unknown_scope_rate_limit { noted_at; retry_after }) when still_binds noted_at ->
+          State.note_rate_limit ~noted_at ~retry_after merged.backpressure
+        | Some (Unknown_scope_rate_limit _) | None -> merged.backpressure
+      in
+      let merged = { merged with waits; backpressure } in
+      match old.answered with
+      | None -> merged
+      | Some answer -> keep_latest_answer answer merged
+    in
+    (* Carried once already, it can hold a refusal that an answer to the old
+       candidate has cleared since. *)
+    let current =
+      match cleared_before with
+      | None -> current
+      | Some started_at ->
+        { current with
+          backpressure = State.clear_before_answered_attempt ~started_at current.backpressure
+        ; waits = Waits.clear lt stamp started_at current.waits
+        ; cleared_before
+        }
+    in
+    List.fold_left add current observations
+  in
+  match observations with
+  | [] -> ()
+  | _ :: _ -> ignore (update_candidate candidate carry)
+
 let rest_observer : (unit -> unit) Atomic.t = Atomic.make ignore
 let install_rest_observer observer_fn = Atomic.set rest_observer observer_fn
 let notify_rest_recorded () = (Atomic.get rest_observer) ()

@@ -50,7 +50,6 @@ module Keeper = struct
     | Provider_input_message_rows
     | Prompt_captures
     | Memory_recall_artifacts
-    | Crash_events
   [@@deriving enumerate]
 
   (* Each of these is also a [Common.keeper_runtime_store] entry; its name is
@@ -68,7 +67,6 @@ module Keeper = struct
       Common.keeper_runtime_store_dirname Common.Keeper_prompt_captures
     | Memory_recall_artifacts ->
       Common.keeper_runtime_store_dirname Common.Keeper_memory_recall_artifacts
-    | Crash_events -> Common.keeper_runtime_store_dirname Common.Keeper_crash_events
 end
 
 type t =
@@ -169,8 +167,7 @@ let keeper_retention = function
   | Keeper.Provider_inputs
   | Keeper.Provider_input_message_rows
   | Keeper.Prompt_captures
-  | Keeper.Memory_recall_artifacts
-  | Keeper.Crash_events -> Operator_window
+  | Keeper.Memory_recall_artifacts -> Operator_window
 
 let retention = function
   | Root store -> root_retention store
@@ -231,8 +228,7 @@ let keeper_facts = function
   | Keeper.Provider_inputs
   | Keeper.Provider_input_message_rows
   | Keeper.Prompt_captures
-  | Keeper.Memory_recall_artifacts
-  | Keeper.Crash_events -> Read_from_the_files
+  | Keeper.Memory_recall_artifacts -> Read_from_the_files
 
 let facts = function
   | Root store -> root_facts store
@@ -240,12 +236,8 @@ let facts = function
   | Reaction_ledger | Decision_audit -> Read_from_the_files
 
 (* What a store's owner keeps in the store's own directory, beside the month
-   directories: an entry made from the day files, which no reader of the day
-   files reads. Each store answers for itself, so a new store has to.
-
-   The activity events keep [_seq] and their lock file there and do not say
-   so here. The one strict reader of that store, the task history inventory,
-   passes over them in its own listing. *)
+   directories, and no reader of the day files reads. Each store answers for
+   itself, so a new store has to. *)
 let root_side_file store name =
   match store with
   (* The SQLite read index of [Keeper_tool_call_index], its sidecars and its
@@ -253,6 +245,7 @@ let root_side_file store name =
   | Root.Tool_calls ->
     Common.is_tool_call_read_index_file name
     || String.equal name Common.tool_call_continuity_dirname
+  | Root.Activity_events -> Common.is_activity_side_file name
   | Root.Transition_audit
   | Root.Audit_approvals
   | Root.Tool_events
@@ -260,7 +253,6 @@ let root_side_file store name =
   | Root.Audit
   | Root.Telemetry
   | Root.Events
-  | Root.Activity_events
   | Root.Agent_core_events
   | Root.Costs
   | Root.Provider_usage_history
@@ -277,8 +269,7 @@ let keeper_side_file store (_ : string) =
   | Keeper.Provider_inputs
   | Keeper.Provider_input_message_rows
   | Keeper.Prompt_captures
-  | Keeper.Memory_recall_artifacts
-  | Keeper.Crash_events -> false
+  | Keeper.Memory_recall_artifacts -> false
 
 let is_side_file store name =
   match store with

@@ -802,6 +802,18 @@ Delete or rewrite them before the new server starts. Otherwise the boot log
 reports the file as undecodable, and the surface that reads it (Keeper
 profiles, Goals) stays empty or returns that error until you do.
 
+If a Lane Add-on sends `route_guard` in an exact-output request, update the
+Add-on to omit that field before upgrading. One such request causes the server
+to reject the entire list. For requests already stored on disk, stop the
+server, back up the workspace and run the new release's preflight helper with
+`validate-stores --base-path <base-path>`.
+
+If `lane-addon exact requests` reports a refusal for `route_guard`,
+[review the files](guides/DURABLE-STORE-HARD-CUT.md#lane-add-on-exact-requests)
+named on that record's `fresh state:` line. Removing them discards the request,
+its execution proof and its slot observations. Remove only those files and
+run `validate-stores` again before starting the new server.
+
 Before upgrading to `v0.81.0` or later, remove any `absorb_gate = ...` key
 from `[typesafeai]` in `runtime.toml`: `[typesafeai]` fails closed on unknown
 keys (`#54451`), so leaving the removed key in place prevents the server from
@@ -838,6 +850,12 @@ The keys that can be deleted:
 
 `cache_ttl_sec` in `[web_search]` stays.
 
+Versions after `v0.91.0` do not use `crash_persist_drain_interval_sec` in
+`[turn]` either. A file that still holds it gives the same warning, and that line
+can be deleted too. These versions do not use the folder
+`.masc/keepers/<name>/crash-events/` either. It stays on disk, and you can delete
+it.
+
 `v0.90.0` refuses a `runtime.toml` that has older model tables, such as `[models]` or
 `[runtime.lanes]`, and comes up without Keepers. **Before you install it**, write them
 anew with [the guide from 0.89.0 to 0.90.0 (Korean)](guides/upgrade-0.89-to-0.90.ko.md).
@@ -852,6 +870,12 @@ to. If you kept evidence with `masc_lane_evidence` or exported a log, run the co
 in the guide's
 [section on kept evidence](guides/upgrade-0.90-to-0.91.ko.md#보관한-add-on-증거)
 **before the first start**.
+
+Versions after `v0.91.0` refuse some Keeper names, such as `docker` and `base`, names
+longer than 64 bytes and names that start with a dot. A Keeper with such a name no
+longer runs, and the server does not boot while the folder that records the work sent
+to it is still there. **Before you install one**, follow
+[the guide from 0.91.0 to 0.92.0 (Korean)](guides/upgrade-0.91-to-0.92.ko.md).
 
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,

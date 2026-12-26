@@ -588,73 +588,6 @@ max_output_tokens = 8192
 - `runtime.toml` 은 설치 선언보다 먼저 읽힌다. 그래서 선언에 없는 이름의 표도 로드된다. 선언된 출력에 표가 없으면 그 lane 은 `Exact_lane_unconfigured` 로 답한다.
 - 계정 연결을 끊으면 이 표의 칸에서도 그 계정이 빠지고, 그 계정만 부르던 칸은 칸째 빠진다. 화면은 같이 빠질 칸을 보여 주고 한 번 묻는다. 칸이 하나도 안 남은 표는 기본 순서를 따른다. prompt preset 은 이 표의 `steps`, `enabled`, `max_output_tokens` 를 저장하고 되돌린다.
 
-### Add-on의 역할별 모델 배정
-
-한 역할에서 여러 모델의 전원 합의를 지원하려면 모델마다 독립적인 Exact 출력을 선언한다.
-설치에서는 각 역할의 첫 출력부터 순서대로 허용한다. 예를 들어 `check`, `check_peer`,
-`check_third` 중 앞의 두 개만 허용하면 단독 또는 두 모델의 합의를 고를 수 있다.
-세 번째만 추가해도 두 번째를 건너뛰지 않는다. 한 출력이 여러 계정을 차례로 불러도 한 표로 센다.
-
-Add-on의 비공개 `lane_operator` 입력 스키마에서 `properties.tool.enum`에
-`review_panel_v1`을 포함한다. 대시보드는 관리자용 `/api/v1/lane-addons/operator`에서
-설치의 `instance_id`와 `expected_incarnation`을 지정하고 `describe`로 지원 여부를 확인한다.
-`invoke`의 `arguments`에 다음 요청 중 하나를 보낸다.
-
-```json
-{"tool":"review_panel_v1","arguments":{"operation":"read"}}
-```
-
-```json
-{
-  "tool": "review_panel_v1",
-  "arguments": {
-    "operation": "save",
-    "expected_revision": "r1",
-    "plan": {
-      "check": [
-        {"output": "check", "model": "model-a"},
-        {"output": "check_peer", "model": "model-b"}
-      ]
-    }
-  }
-}
-```
-
-조회와 저장이 성공하면 워커는 `status`가 `confirmed`인 응답의 `result`에 아래 형식을 돌려준다.
-이 예시는 저장 전 단독 배정이다. 저장 후에는 새 `revision`과 저장한 전체 `plan`을 읽어서 답한다.
-
-```json
-{
-  "protocol": "masc.lane.review-panel.v2",
-  "agreement": "all",
-  "revision": "r1",
-  "roles": [{
-    "id": "check", "title": "설계 검수", "task": "설계와 근거를 검토합니다.",
-    "images": false, "seats": ["check", "check_peer", "check_third"]
-  }],
-  "outputs": {"draft_ready": "초안 검토"},
-  "plan": {}
-}
-```
-
-- `roles[].id`는 첫 출력과 같고 모든 역할 사이에서 출력 이름을 공유하지 않는다.
-  `images`는 이 역할에 이미지 입력이 필요한지 표시한다. `outputs`는 Patchbay에 보내는 신호의 표시 이름이다.
-- `plan`에는 팀과 단독 고정 역할을 넣는다. `single_model_guard: true`를 지원하는 워커에서
-  단독 모델을 고정할 때는 한 명만 넣고 그 항목에 `pinned: true`를 지정한다.
-  현재 경로를 따르는 단독 배정으로 되돌릴 때는 그 역할을 뺀 전체 명단을 저장한다.
-  각 표의 `model`은 실제 API 모델 ID다. 계정은 적지 않는다. 서버가 요청을 부를 때마다 그 출력의 순서에서 계정을 고른다.
-  계정과 추론 강도를 바꿔 같은 모델의 표를 늘릴 수 없다.
-- 저장한 명단을 읽지 못하는 워커는 `unreadable: true`와 빈 `plan`을 돌려주고 새 검수를 시작하지 않는다.
-  그 응답의 `revision`으로 저장하면 읽지 못한 명단이 새 명단으로 바뀐다.
-- 워커는 저장 전에 `expected_revision`과 현재 버전을 비교하고 잘못된 명단이나 중복을 거절한다.
-  워커는 검수를 시작할 때마다 저장된 명단을 읽고, 시작한 검수는 그 명단으로 끝낸다. 모든 검수자에게 같은 자료를 보내고 개별 답을 확인한 후
-  전원 동의했을 때만 다음 단계로 넘기는 일은 워커가 맡는다.
-  받지 않을 때는 `status`를 `failed_before_effect`로 하고 `result.message`에 원인을 적는다. 화면이 그 문장을 그대로 보여 준다.
-- 대시보드는 검수자의 모델을 내부 작업 `<설치>/<출력>`의 `steps`로 저장한다(`set_job`). 그 검수자가 `plan`에 있으면 이어서 `plan`을 다시 읽고,
-  지금 부르는 모델과 다른 역할을 고쳐 한 번에 저장한다. 저장을 되돌릴 때도 같다. 인원은 관리자가 **지금 모델로 배정**을 누를 때 바뀐다.
-  명단이 지금 부르는 모델과 다르면 화면이 그 역할의 검수가 멈춰 있다고 알린다. 권한이 줄어든 팀은 자동 축소하지 않는다.
-  [모델 배정과 복구 방법](web-lane-addons.md#누가-검수하고-누가-다음-작업을-맡는지-정하기)을 참고한다.
-
 ### host 에게 요청하기
 
 유효한 exact output이나 운영자 질문, 웹 검색, 공유 폴더를 사용하는 패키지 worker는 비공개 도구 둘을 한 번씩 광고해야 한다.
@@ -694,27 +627,9 @@ host가 호출하지 않는다.
                           {"role": "assistant", "text": "이전 모델 응답"}]}
 ```
 
-- 특정 모델을 고정하려면 요청 최상위에 `"route_guard": {"model": "model-a"}`를 추가한다.
-  호스트는 실행 직전 확보한 모든 슬롯이 사용할 API 모델 ID를 대조한다.
-  그 모델을 어느 계정이 어떤 순서로 맡는지는 `runtime.toml`을 따른다. 계정의 이름이나 수가 바뀌어도
-  요청은 그대로 유효하고, 답의 `slot`에 실제로 답한 계정이 남는다.
-  0.89.0은 모델만 적은 요청과 그 저장 기록을 거절한다. 이 형식으로 묻던 서버를 0.89.0으로 되돌릴 때는
-  [되돌아가야 한다면](upgrade-0.89-to-0.90.ko.md#되돌아가야-한다면)을 따른다.
-  계정의 목록과 순서까지 고정하려면 `"slots": ["one.a", "two.a"]`를 함께 적는다.
-  슬롯은 비어 있거나 중복될 수 없다. 가드는 기존 경로만 제한한다. 생략하면 현재 경로를 따른다.
-  HTTP 연결에서 이 검사는 전송할 모델 ID와 연결에 적용된다. 제공자가 내부에서 어느
-  모델로 실행했는지까지 확인할 수는 없다.
-  ACP 연결에서는 세션을 열 때부터 첫 질문을 보낼 때까지 모델 변경 알림도 확인한다.
-  모델 ID에 강도가 포함돼 있으면 해당 강도를 더 낮게 골라 검수하지 않는다.
-  팀 요청에 `"unconfigured": "refuse"`를 함께 쓰면 경로 불일치 시 다른 모델을 호출하지 않고
-  거절 결과를 돌려준다. 일시적인 한도 대기나 레지스트리 조회 장애에는 대기할 수 있다.
-  고정한 경로의 모든 CLI 슬롯에서 지정한 모델을 선택할 수 없거나 응답이 다른 모델을
-  보고하면 `input_refused`의 사유로 `guarded_model_unavailable`을 돌려준다. 다른 슬롯이
-  사용 중이거나 일시 오류를 겪고 있으면 해당 슬롯에 다시 시도할 수 있다.
-  Codex가 입력을 받은 뒤 같은 스레드의 해당 턴에서 `model/rerouted`를 알리면
-  `input_refused`와 `guarded_turn_rerouted`를 기록하고 검수를 멈춘다. 다른 연결로
-  재전송하지 않는다. 같은 요청 번호로 다시 읽어도 판정을 내리지 않는다.
-  이 시점에는 이미지와 본문이 전달되어 비용이 발생했을 수 있다.
+- 요청 최상위에 `"unconfigured": "refuse"`를 적으면, 그 출력의 표가 없거나 꺼져 있거나 부를 수 있는
+  모델이 하나도 없을 때 기다리지 않고 `not_allowed`로 답한다. 생략하면 설정이 바뀔 때까지 기다린다.
+  한도 대기나 lane 목록을 아직 읽지 못한 때에는 적었더라도 기다린다.
 - 각 메시지는 `role`(`user` 또는 `assistant`)과 문자열 `text`를 갖는다. System
   지시는 선택적인 `system` 필드로 보낸다. 도구 발화·모르는 역할과 중복 키는 거절한다.
 - `user` 메시지에만 비어 있지 않은 `images` 배열을 더할 수 있다. 각 항목에는
@@ -725,7 +640,6 @@ host가 호출하지 않는다.
 - 호스트는 발화 역할과 순서, 한 발화 안의 이미지 배열 순서를 보존한다. 글과
   이미지의 전송 형식은 제공자마다 다르다. 한 번의 `user` 발화에 질문과 이미지를
   함께 담으면 이미지를 읽는 모델을 HTTP 서비스와 공식 클라이언트 어느 쪽 칸으로든 적을 수 있다.
-  검수 패널의 해당 역할은 `images: true`와 `single_user_message: true`를 함께 선언한다.
   이미지가 여러 발화에 걸치거나 assistant 이력이 있으면 호스트가 공식 클라이언트를 건너뛴다.
   이때 이미지를 받을 수 있는 HTTP 서비스의 칸이 필요하다. 이미지를 받을 수 없는 HTTP 부름은
   실행 기록의 `excluded`에 남고, 공식 클라이언트가 이미지를 뺀 질문으로 대신 답하는 일은 없다.
@@ -764,16 +678,26 @@ host가 호출하지 않는다.
 
 ### 운영자에게 묻기
 
-manifest 에 `[world.asks] operator = true` 가 있는 패키지는 운영자에게 질문할 수 있다. 질문하는 쪽은 설치(선언 id 와 패키지 제목)이고, Keeper 를 깨우지 않는다.
+manifest 에 `[world.asks] operator = true` 가 있는 패키지는 운영자에게 질문할 수 있다. 질문하는 쪽은 설치(선언 id 와 패키지 제목)이고, 답은 패키지가 받는다. 패키지가 어떤 Keeper 를 대신해 물었으면 그 Keeper 도 답을 받는다.
 
-- 요청: `{"kind": "ask", "request_id", "questions", "context"}`. `questions` 는 Keeper 질문과 같은 모양이다(`question_id`, `header`, `prompt`, `choices`, `mode`, `free_text`). `request_id` 가 질문 id 다.
-- host 는 같은 `request_id` 의 질문을 한 번만 기록한다. 같은 id 로 다른 질문을 내면 `request_id_reused` 다. 패키지 제목만 바뀌면 같은 질문이다.
+- 요청: `{"kind": "ask", "request_id", "questions", "context", "keeper"}`. `questions` 는 Keeper 질문과 같은 모양이다(`question_id`, `header`, `prompt`, `choices`, `mode`, `free_text`). `request_id` 가 질문 id 다. `context` 와 `keeper` 는 빼도 된다.
+- host 는 같은 `request_id` 의 질문을 한 번만 기록한다. 같은 id 로 다른 질문을 내거나 다른 `keeper` 를 적으면 `request_id_reused` 다. 패키지 제목만 바뀌면 같은 질문이다.
 - 운영자가 답할 때까지 결과는 주지 않고 `awaiting_operator` 로 기다린다. 답하면 그 설치의 주기가 돌아 `{"status": "answered", "answers", "responder", "answered_at"}` 를 준다. worker 가 내려가 있으면 답은 저장돼 있다가 다음 worker 가 질문을 다시 낼 때 전달된다.
 - 철회는 패키지만 한다: `{"kind": "withdraw_ask", "request_id", "ask_id", "reason"}`. 결과는 `withdrawn` 이고, 이미 답한 질문이면 `already_answered` 다. 그 뒤 질문 자체도 `{"status": "withdrawn"}` 로 끝난다.
-- 열린 질문은 `GET /api/v1/lane-addons/asks` 로 본다. 답한 질문과 철회한 질문까지 보려면 `include_resolved=true` 를 붙인다. 질문과 상태는 Keeper 질문 목록과 같은 모양이고, 각 줄에 `declaration_id` 와 `title` 이 붙는다.
+- 열린 질문은 `GET /api/v1/lane-addons/asks` 로 본다. 답한 질문과 철회한 질문까지 보려면 `include_resolved=true` 를 붙인다. 질문과 상태는 Keeper 질문 목록과 같은 모양이고, 각 줄에 `declaration_id`, `title`, `keeper` 가 붙는다.
 - 답은 `POST /api/v1/lane-addons/ask-answer` 에 `{"declaration_id", "ask_id", "answers", "session_id"}` 로 보낸다. `answers` 는 Keeper 질문에 답할 때와 같다. 운영자(admin) 토큰만 답할 수 있고, Keeper 토큰은 403 이다. 없는 질문은 404, 이미 답했거나 철회된 질문은 409, 질문에 맞지 않는 답은 400 이다.
 - `[world.asks]` 가 없는 패키지나 수동 Attach 의 질문은 `not_allowed` 다.
 - 기한은 없다. 열린 질문은 답하거나 철회할 때까지 열려 있다.
+
+**Keeper 를 대신한 질문.** Keeper 가 도구를 불러 부탁한 일을 사람에게 물을 때는 `keeper` 에 그 Keeper 의 이름을 적는다. 적지 않거나 `null` 이면 누구를 대신한 질문도 아니다. Keeper 이름이 될 수 없는 값이면 목록 전체를 읽지 않는다.
+
+- host 는 패키지가 적은 이름만 믿고 답을 보내지 않는다. 그 Keeper 가 이 설치의 도구를 부른 것을 서버가 보았을 때만 보낸다. 도구 호출이 끝나자마자 낸 질문은 본 것에 든다. `masc_lane_act` 로 시킨 액션은 도구 호출이 아니라서 세지 않는다. 설치가 보낸 webhook 을 전하느라 host 가 Keeper 이름으로 부른 것도 세지 않는다.
+- 보았는지는 질문을 기록할 때 한 번 정하고 질문과 함께 저장한다. 그 뒤로는 서버가 다시 켜져도 바뀌지 않는다. 도구를 부른 사실은 서버 메모리에만 있다. 그래서 부른 뒤 질문을 기록하기 전에 서버가 다시 켜지면 보지 못한 것이 된다.
+- 질문 목록의 `keeper` 는 `null` 이거나 `{"name", "called"}` 다. 보지 못했으면 `called` 가 `false` 이고 `detail` 에 까닭이 있다. 그때도 사람은 질문을 받지만 답은 패키지에만 간다.
+- 답하면 Keeper 는 답한 사람이 보낸 대화 메시지로 받는다. 대시보드에서 직접 쓴 메시지와 같은 길로 가고, 같은 권한을 본다. 메시지에는 패키지 제목, 질문, 고른 항목의 이름과 `choice_id`, 직접 쓴 말이 들어간다. 패키지가 쓴 말은 인용으로 표시한다.
+- 답을 보낸 응답의 `told` 가 결과를 말한다. 대신한 Keeper 가 없으면 `null`, 보냈으면 `{"keeper", "delivered": true}`, 못 보냈으면 `{"keeper", "delivered": false, "detail"}` 이다. 그 Keeper 가 없거나, 답한 사람이 그 Keeper 에게 쓸 수 없거나, Keeper 의 대기열이 받지 않으면 못 보낸다. 답은 그때도 저장된다.
+- 답을 먼저 저장하고 메시지를 보낸다. 그 사이에 서버가 꺼지면 패키지는 답을 받지만 Keeper 는 받지 못한다. 나중에 다시 보내지도 않는다. 메시지가 Keeper 의 대기열에 들어간 뒤에는 서버가 꺼져도 남는다.
+- 철회한 질문은 Keeper 에게 알리지 않는다.
 
 ### 공유 폴더
 

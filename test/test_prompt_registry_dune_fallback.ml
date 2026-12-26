@@ -13,8 +13,8 @@
           true prompt absence (test_keeper_prompt_external's
           [with_task_create_prompt_missing]) keep working
     - (c) the fallback loads the directory it pins, so a slot key — the
-          [### effect] paragraph of [judge.md], which has no file of its
-          own — resolves and takes an override the same way a file key
+          [### input_speaker] paragraph of [judge.md], which has no file of
+          its own — resolves and takes an override the same way a file key
           does
     - (d) [clear] unpins, and the next resolution pins and loads again,
           because suites call [clear] between cases and then rely on (c)
@@ -34,10 +34,10 @@ open Alcotest
    completion-review path — the exact key the CI failures named. *)
 let known_prompt_key = "verification"
 
-(* A slot key: the [### effect] paragraph of config/prompts/judge.md, not a
-   file of its own, so it resolves only once the directory was loaded into
-   the registry's slot table (#33239). *)
-let slot_key = Prompt_names.judge_effect
+(* A slot key: the [### input_speaker] paragraph of config/prompts/judge.md,
+   not a file of its own, so it resolves only once the directory was loaded
+   into the registry's slot table (#33239). *)
+let slot_key = Prompt_names.judge_input_speaker
 
 let render_slot () = Prompt_registry.render_prompt_template slot_key []
 

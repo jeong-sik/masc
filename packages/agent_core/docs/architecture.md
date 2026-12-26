@@ -23,7 +23,7 @@ Single-agent execution engine.
 | `Llm_provider` | Multi-provider API dispatch (Anthropic, OpenAI, Gemini, Ollama, OpenAI-compat) |
 | `Error` | Structured ADT errors by domain (`Error.t`) |
 | `Hooks` | BeforeTurn, AfterTurn, PreToolUse, PostToolUse hooks |
-| `Tracing` | TRACER module type, Null/Fmt/OTel implementations |
+| `Tracing` | Marks where spans begin and end; the host supplies the tracer |
 | `Tool_set` | Tool registration, schema generation |
 
 ## Error model

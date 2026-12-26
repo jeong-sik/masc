@@ -2071,10 +2071,8 @@ let test_task_cancel_roundtrip () =
             "the cancel commits instead of a no-op" false outcome.Workspace.noop
       | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error))
 
-(* POST /api/v1/tools/masc_schedule_create validates the body against the
-   tool schema, then the tool reads a Keeper wake, a recurrence and exactly
-   one due input from it. The body the form sent before is refused by the
-   schema. *)
+(* The server receives the request at 09:00 on Friday in Seoul. A daily
+   rule for that time must next run on Saturday, a weekday rule on Monday. *)
 let test_schedule_create_roundtrip () =
   let schema =
     match Tool_schemas_schedule.find_definition "masc_schedule_create" with
@@ -2096,48 +2094,59 @@ let test_schedule_create_roundtrip () =
    with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "the old form body passed the schema");
-  let dispatched_at = 1_795_000_000.0 in
-  List.iter
-    (fun (label, repeat, expected_recurrence) ->
-      let body =
-        Wire_schedules.encode_schedule_create
-          {
-            keeper_name = "alpha";
-            message = "Check the queue";
-            first_due_in_sec = 600;
-            repeat;
-          }
-      in
+  let ok = function Ok value -> value | Error detail -> Alcotest.fail detail in
+  let timestamp iso = Wire_common.parse_rfc3339_unix iso |> ok in
+  let dispatched_at = timestamp "2026-12-25T00:00:00Z" in
+  let request repeat first_due_in_sec =
+    Wire_schedules.make_schedule_create ~keeper_name:"alpha"
+      ~message:"Check the queue" ~first_due_in_sec ~repeat
+  in
+  let check_wake label repeat first_due_in_sec expected =
+    let body =
+      request repeat first_due_in_sec
+      |> Result.map_error (Say.resolve Say.Lang_en)
+      |> ok |> Wire_schedules.encode_schedule_create
+    in
+    let args =
       match validate body with
+      | Ok args -> args
       | Error rejection ->
           Alcotest.fail
             (label ^ ": " ^ rejection.Masc.Tool_input_validation.message)
-      | Ok args -> (
-          (match Masc.Tool_schedule.keeper_wake_payload_from_args args with
-          | Ok _ -> ()
-          | Error e -> Alcotest.fail (label ^ ": " ^ e));
-          match Masc.Tool_schedule.recurrence_of_arg args with
-          | Error e -> Alcotest.fail (label ^ ": " ^ e)
-          | Ok recurrence -> (
-              Alcotest.(check string)
-                (label ^ ": recurrence") expected_recurrence
-                (Yojson.Safe.to_string
-                   (Schedule_domain.recurrence_to_yojson recurrence));
-              match
-                Masc.Tool_schedule.resolve_due_at ~dispatched_at recurrence
-                  args
-              with
-              | Ok due_at ->
-                  Alcotest.(check (float 0.001))
-                    (label ^ ": first due counts from the server clock")
-                    (dispatched_at +. 600.0) due_at
-              | Error _ -> Alcotest.fail (label ^ ": no single due input"))))
-    [
-      ("once", Wire_schedules.Repeat_once, {|{"kind":"one_shot"}|});
-      ( "every 30m",
-        Wire_schedules.Repeat_every { interval_sec = 1800 },
-        {|{"kind":"interval","interval_sec":1800}|} );
-    ]
+    in
+    ignore (ok (Masc.Tool_schedule.keeper_wake_payload_from_args args));
+    let recurrence = ok (Masc.Tool_schedule.recurrence_of_arg args) in
+    Alcotest.(check bool) (label ^ ": server read the chosen rule") true
+      (recurrence = repeat);
+    match Masc.Tool_schedule.resolve_due_at ~dispatched_at recurrence args with
+    | Ok due_at ->
+        Alcotest.(check (float 0.001)) (label ^ ": first wake") (timestamp expected)
+          due_at
+    | Error _ -> Alcotest.fail (label ^ ": server refused the due time")
+  in
+  let open Wire_schedules in
+  let refuse_clock ~hour ~minute ~second expected =
+    let repeat = Daily { hour; minute; second; timezone = "KST" } in
+    match Schedule_domain.check_recurrence repeat, request repeat None with
+    | Error reason, Error _ ->
+        Alcotest.(check bool) "identifies the clock component" true (reason = expected)
+    | Ok _, _ | Error _, Ok _ -> Alcotest.fail "invalid clock accepted"
+  in
+  refuse_clock ~hour:24 ~minute:0 ~second:0 Schedule_domain.Hour_out_of_range;
+  refuse_clock ~hour:9 ~minute:60 ~second:0 Schedule_domain.Minute_out_of_range;
+  refuse_clock ~hour:9 ~minute:0 ~second:60 Schedule_domain.Second_out_of_range;
+  check_wake "once" One_shot (Some 600) "2026-12-25T00:10:00Z";
+  check_wake "every 30m" (Interval { interval_sec = 1800 }) (Some 600)
+    "2026-12-25T00:10:00Z";
+  check_wake "daily"
+    (Daily { hour = 9; minute = 0; second = 0; timezone = "Asia/Seoul" })
+    None "2026-12-26T00:00:00Z";
+  check_wake "daily with seconds"
+    (Daily { hour = 9; minute = 0; second = 15; timezone = "+09:00" })
+    None "2026-12-25T00:00:15Z";
+  let weekdays = Cron { expression = "0 9 * * 1-5"; timezone = "KST" } in
+  check_wake "weekdays" weekdays None "2026-12-28T00:00:00Z";
+  check_wake "explicit first delay" weekdays (Some 90) "2026-12-25T00:01:30Z"
 
 (* PUT /api/v1/wiki/:slug answers with the revision it wrote and no page.
    The decoded answer agrees with the page read back with GET, and a second
@@ -2240,18 +2249,37 @@ let test_repositories_roundtrip () =
         {
           id = Printf.sprintf "repo-%d" i;
           name = Printf.sprintf "repo-%d" i;
-          url = Printf.sprintf "https://github.com/example/repo-%d" i;
+          url =
+            Result.get_ok
+              (Repo_manager_types.Git_url.of_string
+                 (Printf.sprintf "https://github.com/example/repo-%d" i));
           local_path = Printf.sprintf "repos/repo-%d" i;
           aliases = [];
-          default_branch = "main";
+          default_branch = Repo_manager_types.Branch.main;
           keepers = [ "alpha" ];
           status;
           auto_sync = true;
-          sync_interval = 300;
+          sync_interval = Repo_manager_types.Sync_interval.default;
           created_at = 0L;
           updated_at = 0L;
         })
       statuses
+  in
+  (* What the server lists for a row of the store file that it could not read. *)
+  let unread =
+    `Assoc
+      [
+        ("repositoryId", `String "half-written");
+        ("name", `String "half-written");
+        ("url", `String "");
+        ("codebase", `Null);
+        ("resolvedLocalPath", `String "");
+        ("defaultBranch", `String "");
+        ("status", `String "ERROR");
+        ("errorMessage", `String "the row is not read");
+        ("keepers", `List []);
+        ("autoSync", `Bool false);
+      ]
   in
   let body =
     `Assoc
@@ -2267,11 +2295,11 @@ let test_repositories_roundtrip () =
                          [
                            ("repositoryId", `String r.id);
                            ("name", `String r.name);
-                           ("url", `String r.url);
+                           ("url", `String (r.url :> string));
                            ("codebase", `Null);
                            ( "resolvedLocalPath",
                              `String (Repo_store.local_path ~base_path r) );
-                           ("defaultBranch", `String r.default_branch);
+                           ("defaultBranch", `String (r.default_branch :> string));
                            ( "status",
                              `String
                                (String.uppercase_ascii
@@ -2287,7 +2315,8 @@ let test_repositories_roundtrip () =
                              `List (List.map (fun k -> `String k) r.keepers) );
                            ("autoSync", `Bool r.auto_sync);
                          ])
-                     repos) );
+                     repos
+                   @ [ unread ]) );
             ] );
       ]
   in
@@ -2299,14 +2328,16 @@ let test_repositories_roundtrip () =
         (List.map
            (fun (r : Repo_manager_types.repository) ->
              repo_status_label (tui_status_of_server r.status))
-           repos)
+           repos
+        @ [ "error: the row is not read" ])
         (List.map
            (fun (r : Wire_infra.repository) -> repo_status_label r.status)
            decoded);
       Alcotest.(check (list string))
         "the link path is the absolute one the server resolved"
         (List.init (List.length repos)
-           (Printf.sprintf "/srv/masc-base/repos/repo-%d"))
+           (Printf.sprintf "/srv/masc-base/repos/repo-%d")
+        @ [ "" ])
         (List.map
            (fun (r : Wire_infra.repository) -> r.resolved_local_path)
            decoded)
@@ -2599,6 +2630,7 @@ let keeper_row name context_fields =
           ; "lastFailure", `Null
           ; "runtimeBlockerSummary", `Null
           ; "runtimeBlockerSignature", `Null
+          ; "bootRefusal", `Null
           ; "attention", `Assoc [ "state", `String "CLEAR" ]
           ; "runtimeLaneObservationJson", `Null
           ; ( "runtimePathRest"
@@ -2756,6 +2788,7 @@ let test_declared_keepers_roster_roundtrip () =
         , `Assoc
             [ "__typename", `String "KeeperRosterDeclared"
             ; "preparationRequirements", `List preparation_requirements
+            ; "bootRefusal", `Null
             ; "candleBalanceMilli", `Null
             ] )
       ]

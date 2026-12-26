@@ -74,8 +74,9 @@ let origin (draft : Drafts.t) =
   let took = List.map (fun (facet, address) ->
       Printf.sprintf "%s of %s" (Foundation.facet_text facet) address) draft.took in
   let wears = Option.map (fun address -> "foundation of " ^ address) draft.wears in
-  let note = if String.equal draft.note "" then [] else [ Address.quoted draft.note ] in
-  String.concat ", " (("by " ^ draft.who) :: Option.to_list parent @ took @ Option.to_list wears @ note)
+  ("by " ^ draft.who) :: Option.to_list parent @ took @ Option.to_list wears
+
+let noted (draft : Drafts.t) say = if String.equal draft.note "" then [] else [ say draft.note ]
 
 let to_the_brief name from = Tools.to_read name ~what:Tools.Brief ~from
 let to_the_answers name from = Tools.to_read name ~what:Tools.Answers ~from
@@ -103,7 +104,9 @@ let of_design (kit : Kit.t) (design : Designs.t) ~from =
       let* pins = Pins.of_design db design.name in
       let+ readers = Designs.readers db design.name in
       drafts, rounds, pins, readers) in
-  let line draft = Ok (Printf.sprintf "  %s, %s: %s" (Kit.address draft) (origin draft) (state_of kit design draft)) in
+  let line draft =
+    let about = Kit.address draft :: origin draft @ noted draft Address.quoted in
+    Ok (Printf.sprintf "  %s: %s" (String.concat ", " about) (state_of kit design draft)) in
   let+ lines = listed drafts ~from ~line ~call:(fun next -> Tools.to_read design.name ~from:next) in
   let title = Printf.sprintf "%s, a design of %s, in %s, at %s%s" design.name design.owner design.lang
       (String.concat ", " design.frames)
@@ -171,7 +174,7 @@ let one_text_of kit design (draft : Drafts.t) what ~from =
   let show title text =
     one_text (title ^ " of " ^ address) text ~from ~call:(fun from -> Tools.to_read address ~what ~from) in
   let drawn read =
-    let account = Account.of_draft kit design draft ~fetch:false ~until:(kit.patience ()) in
+    let account = Account.of_draft kit design draft ~fetch:false in
     match Account.drawn account with
     | Ok drawn -> read account drawn
     | Error trouble -> not_drawn address trouble in
@@ -218,8 +221,10 @@ let of_draft (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) =
     | [] -> []
     | names -> [ Printf.sprintf "%s: %s" title (Reply.some names) ] in
   let about =
-    Printf.sprintf "%s, %s, in %s, at %s" address (origin draft) words.lang (String.concat ", " draft.frames)
-    :: named "Drafts that wear its foundation" (List.map Kit.address wearing)
+    Printf.sprintf "%s, in %s, at %s" (String.concat ", " (address :: origin draft)) words.lang
+      (String.concat ", " draft.frames)
+    :: noted draft (fun note -> "Its note: " ^ Address.one_line note)
+    @ named "Drafts that wear its foundation" (List.map Kit.address wearing)
     @ named "Its pictures" (List.map (fun (picture : Words.picture) -> picture.called) words.pictures) in
   { Reply.parts = (Reply.Lines about :: left_there "its pictures" pins ~call:(Fun.const (to_the_pins design.name 0))) @ [
         report;

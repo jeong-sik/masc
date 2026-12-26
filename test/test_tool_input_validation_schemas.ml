@@ -588,7 +588,7 @@ let check_undeclared_key ~tool_name ~label ~key schema =
   let outcome =
     Tool_input_contract.check_arguments
       ~contract:Tool_input_contract.Host_tool
-      ~schema:(Some schema)
+      ~schema
       ~name:tool_name
       ~args:(`Assoc [ key, `Bool true ])
   in
@@ -724,7 +724,7 @@ let test_a_nested_object_refuses_an_undeclared_key () =
   match
     Tool_input_contract.check_arguments
       ~contract:Tool_input_contract.Host_tool
-      ~schema:(Some loaded.Tool_definition_toml.schema.input_schema)
+      ~schema:loaded.Tool_definition_toml.schema.input_schema
       ~name:"masc_transition"
       ~args:
         (`Assoc
@@ -833,7 +833,7 @@ let test_external_export_alternatives_are_not_host_presence_forms () =
       "oneOf", `List [ branch "a"; branch "b" ] ] in
   let args = `Assoc [ "x", `String "a" ] in
   match Tool_input_contract.check_arguments ~contract:Tool_input_contract.External_export
-      ~schema:(Some schema) ~name:"external_alternatives" ~args with
+      ~schema ~name:"external_alternatives" ~args with
   | Ok (forwarded, Tool_input_contract.Accepted_external_subset) ->
       Alcotest.(check bool) "valid external alternative remains worker-owned" true
         (Yojson.Safe.equal forwarded args)

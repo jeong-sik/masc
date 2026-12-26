@@ -14,7 +14,6 @@ import type {
   RuntimeQuotaRest,
   RuntimeResolution,
   RuntimeResolvedPayload,
-  RuntimeReviewModelStatus,
   RuntimeStanding,
 } from './types'
 import type {
@@ -39,11 +38,6 @@ const runtimeResolvedRuntimeFragment = graphql`
     maxOutputTokens
     isLocal
     credentialState
-    reviewModel {
-      modelIdentity
-      displayLabel
-      status
-    }
     supportsImageInput
     supportsImageOutput
     lastAnsweredAt
@@ -115,13 +109,6 @@ const runtimeResolvedQuery = graphql`
             missing
           }
         }
-      }
-      reviewModelCatalog {
-        families {
-          modelIdentity
-          variantModelIds
-        }
-        unspecifiedModels
       }
     }
   }
@@ -349,25 +336,6 @@ function mapExactSlotKind(kind: RelayRuntimeResolvedRuntime['exactSlotKind']): E
   }
 }
 
-function mapReviewModelStatus(
-  status: RelayRuntimeResolvedRuntime['reviewModel']['status'],
-): RuntimeReviewModelStatus {
-  switch (status) {
-    case 'ELIGIBLE':
-      return 'eligible'
-    case 'MODEL_UNSPECIFIED':
-      return 'model_unspecified'
-    case 'MODEL_UNSUPPORTED':
-      return 'model_unsupported'
-    case 'EFFORT_INVALID':
-      return 'effort_invalid'
-    default: {
-      const _: '%future added value' = status
-      throw new Error(`Query.runtimeResolved: unknown RuntimeReviewModelStatus: ${String(_)}`)
-    }
-  }
-}
-
 function mapRuntimeResolution(
   raw: RelayRuntimeResolvedRuntime,
 ): {
@@ -389,11 +357,6 @@ function mapRuntimeResolution(
         : requireFiniteNumber(raw.maxOutputTokens, 'maxOutputTokens'),
     is_local: raw.isLocal,
     credential_state: mapCredentialState(raw.credentialState),
-    review_model: {
-      model_identity: raw.reviewModel.modelIdentity,
-      display_label: raw.reviewModel.displayLabel,
-      status: mapReviewModelStatus(raw.reviewModel.status),
-    },
     quota_rest: mapQuotaRest(raw.quotaRest),
     capabilities: {
       supports_image_input: raw.supportsImageInput,
@@ -493,7 +456,6 @@ export interface RelayRuntimeResolvedInput {
   readonly lanes: RuntimeResolvedQuery$data['runtimeResolved']['lanes']
   readonly exactLanes: RuntimeResolvedQuery$data['runtimeResolved']['exactLanes']
   readonly assignments: RuntimeResolvedQuery$data['runtimeResolved']['assignments']
-  readonly reviewModelCatalog: RuntimeResolvedQuery$data['runtimeResolved']['reviewModelCatalog']
 }
 
 export function mapRelayRuntimeResolved(
@@ -519,20 +481,12 @@ export function mapRelayRuntimeResolved(
     }))
     const exact_lanes = mapExactLanes(raw.exactLanes)
     const assignments = raw.assignments.map(mapAssignment)
-    const review_model_catalog = {
-      families: raw.reviewModelCatalog.families.map((family) => ({
-        model_identity: family.modelIdentity,
-        variant_model_ids: [...family.variantModelIds],
-      })),
-      unspecified_models: [...raw.reviewModelCatalog.unspecifiedModels],
-    }
     return ok({
       generated_at_iso: raw.generatedAt,
       runtimes,
       lanes,
       exact_lanes,
       assignments,
-      review_model_catalog,
       ...(provider_admission.length > 0 ? { provider_admission } : {}),
     })
   } catch (cause) {
@@ -565,6 +519,5 @@ export async function fetchRuntimeResolvedRelay(
     lanes: payload.lanes,
     exactLanes: payload.exactLanes,
     assignments: payload.assignments,
-    reviewModelCatalog: payload.reviewModelCatalog,
   })
 }

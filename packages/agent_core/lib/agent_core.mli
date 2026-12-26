@@ -10,7 +10,6 @@
 
 (** {1 Core Modules} *)
 
-module Version = Version
 
 (** Wrapped namespaces for the underlying libraries. *)
 module Base = Agent_core_base
@@ -91,8 +90,6 @@ module Agent_checkpoint = Agent_checkpoint
 module Terminal_tool_receipt = Terminal_tool_receipt
 module Agent = Agent
 module Tool_guidance_text = Tool_guidance_text
-module Otel_tracer = Otel_tracer
-module Otel_export = Otel_export
 module Trajectory = Trajectory
 module Async_agent = Async_agent
 module Tool_input_validation = Tool_input_validation

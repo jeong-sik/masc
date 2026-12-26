@@ -327,6 +327,82 @@ let test_the_parent_of_a_declared_root_is_outside_it () =
     "not an endpoint spelling" (lookup ~path:"notes.md" ~cwd:None)
 ;;
 
+(* File tools keep /tmp closed on an SSH endpoint unless the operator lists it
+   (or a subfolder under it) in allowed_paths. *)
+let test_tmp_requires_an_allowed_paths_declaration () =
+  let lookup ~allowed_paths ?cwd path =
+    let endpoint = shared_endpoint ~allowed_paths in
+    lookup_label (Keeper_sandbox_remote_lane.declared_lookup_of_endpoint endpoint ~path ~cwd)
+  in
+  (* Absent from allowed_paths: /tmp stays closed. *)
+  Alcotest.(check string) "without allowed_paths, /tmp is refused"
+    "outside " (lookup ~allowed_paths:[] "/tmp/pr_body.md");
+  Alcotest.(check string) "without allowed_paths, relative path under cwd /tmp is refused"
+    "outside " (lookup ~allowed_paths:[] ~cwd:"/tmp" "pr_body.md");
+  Alcotest.(check string) "without /tmp in allowed_paths, only declared roots are named"
+    "outside /masc-shared/team"
+    (lookup ~allowed_paths:[ "/masc-shared/team" ] "/tmp/pr_body.md");
+  (* Listed in allowed_paths: /tmp opens under that declaration. *)
+  Alcotest.(check string) "with /tmp in allowed_paths, a file in /tmp is declared"
+    "declared /tmp/pr_body.md" (lookup ~allowed_paths:[ "/tmp" ] "/tmp/pr_body.md");
+  Alcotest.(check string) "with /tmp in allowed_paths, relative path under cwd /tmp joins it"
+    "declared /tmp/pr_body.md"
+    (lookup ~allowed_paths:[ "/tmp" ] ~cwd:"/tmp" "pr_body.md");
+  List.iter
+    (fun path ->
+       Alcotest.(check string) path "outside /tmp" (lookup ~allowed_paths:[ "/tmp" ] path))
+    [ "/tmp/../etc/passwd"; "/tmpfile"; "/var/tmp/pr_body.md" ];
+  (* A subfolder under /tmp opens only that subfolder. *)
+  Alcotest.(check string) "with /tmp/team in allowed_paths, a file under it is declared"
+    "declared /tmp/team/pr_body.md"
+    (lookup ~allowed_paths:[ "/tmp/team" ] "/tmp/team/pr_body.md");
+  Alcotest.(check string) "with /tmp/team in allowed_paths, a sibling in /tmp is refused"
+    "outside /tmp/team"
+    (lookup ~allowed_paths:[ "/tmp/team" ] "/tmp/other.md")
+;;
+
+(* A call says whose text it reads before it runs, and its handler opens the
+   file afterwards. When /tmp is declared in allowed_paths, both must take the
+   same names for the endpoint's /tmp; when /tmp is absent, the handler opens
+   none of them. *)
+let test_a_call_names_the_tmp_its_handler_opens () =
+  let module Lane = Keeper_sandbox_remote_lane in
+  let open_endpoint = shared_endpoint ~allowed_paths:[ "/tmp"; "/masc-shared/team" ] in
+  let closed_endpoint = shared_endpoint ~allowed_paths:[ "/masc-shared/team" ] in
+  let opened_in_tmp endpoint ~path ~cwd =
+    match Lane.declared_lookup_of_endpoint endpoint ~path ~cwd with
+    | Lane.Declared_path opened -> Lane.in_shared_tmp opened
+    | Lane.Not_an_endpoint_spelling
+    | Lane.Outside_declared_roots { declared_roots = (_ : string list) } -> false
+  in
+  let check opens (path, cwd) =
+    let label = Printf.sprintf "%S under %S" path (Option.value cwd ~default:"no cwd") in
+    Alcotest.(check bool) (label ^ " is opened when /tmp is declared") opens
+      (opened_in_tmp open_endpoint ~path ~cwd);
+    Alcotest.(check bool) (label ^ " stays closed without /tmp in allowed_paths") false
+      (opened_in_tmp closed_endpoint ~path ~cwd);
+    Alcotest.(check bool) (label ^ " is named there") opens
+      (Lane.names_shared_tmp Keeper_types_profile_sandbox.Remote_ssh ~path ~cwd)
+  in
+  List.iter (check true)
+    [ "/tmp", None
+    ; "/tmp/notes.txt", None
+    ; "//tmp/./a/../notes.txt", None
+    ; "/srv/../tmp/notes.txt", None
+    ; "notes.txt", Some "/tmp"
+    ; "", Some "/tmp/run"
+    ];
+  List.iter (check false)
+    [ "/tmp/../etc/passwd", None
+    ; "/tmpfile", None
+    ; "/var/tmp/notes.txt", None
+    ; "/masc-shared/team/notes.txt", None
+    ; "../etc/passwd", Some "/tmp"
+    ; "notes.txt", Some "tmp"
+    ; "tmp/notes.txt", None
+    ]
+;;
+
 let tree_outside_refusal =
   Keeper_alerting_path.refusal_of_rejection
     (Keeper_alerting_path.Outside_sandbox { raw = "/masc-shared" })
@@ -407,6 +483,10 @@ let () =
     ; ( "declared_roots"
       , [ Alcotest.test_case "a declared root's parent is outside it" `Quick
             test_the_parent_of_a_declared_root_is_outside_it
+        ; Alcotest.test_case "/tmp requires an allowed_paths declaration" `Quick
+            test_tmp_requires_an_allowed_paths_declaration
+        ; Alcotest.test_case "a call names the /tmp its handler opens" `Quick
+            test_a_call_names_the_tmp_its_handler_opens
         ; Alcotest.test_case "a refusal names the declared roots" `Quick
             test_a_refusal_names_the_declared_roots
         ; Alcotest.test_case "no declared roots, refusal unchanged" `Quick

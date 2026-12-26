@@ -29,7 +29,7 @@ let design ?(owner = "bakery") name =
   { Designs.name; brief = "하루 세 번 굽는 동네 빵집"; lang = "ko"; frames = [ "390"; "1440" ]; owner; at = 1. }
 
 let made = function Designs.Made -> "made" | Used_before _ -> "used before"
-let make run design = made (ok (Designs.make run.store run.names design))
+let make run design = made (ok (Store.write run.store (fun db -> Designs.make db run.names design)))
 
 let words = { Words.lang = "ko"; foundation = None; sheet = Bytes.name "<p>빵</p>"; parts = []; pictures = [] }
 
@@ -39,7 +39,8 @@ let keep ?(who = "bakery") ?parent run hash =
     Drafts.came_from = Option.map (fun parent -> parent, change) parent;
     took = [ Foundation.Colour, "other/3" ]; wears = None; words = ok (Words.put run.kept words);
     frames = [ "390" ]; note = "제목을 더 크게" } in
-  match ok (Drafts.keep run.store run.names ~design:"slow-bread" ~now:2. { Drafts.who; hash } fresh) with
+  match ok (Store.write run.store (fun db ->
+      Drafts.keep db run.names ~design:"slow-bread" ~now:2. { Drafts.who; hash } fresh)) with
   | Records.Next n -> n
   | Already n -> -n
 
@@ -77,8 +78,9 @@ let a_number_is_not_given_twice state =
   ok (Names.give_out run.names "slow-bread" { Names.draft = 2; version = None });
   Alcotest.(check int) "the number is passed over" 3 (keep (start state) "b");
   write (Filename.concat (Filename.concat state "names") "slow-bread") "{\"draft\":";
-  refused (Drafts.keep run.store run.names ~design:"slow-bread" ~now:3. { Drafts.who = "bakery"; hash = "c" }
-             { Drafts.came_from = None; took = []; wears = None; words = ""; frames = []; note = "" });
+  refused (Store.write run.store (fun db ->
+      Drafts.keep db run.names ~design:"slow-bread" ~now:3. { Drafts.who = "bakery"; hash = "c" }
+        { Drafts.came_from = None; took = []; wears = None; words = ""; frames = []; note = "" }));
   numbers "nothing without a number that is sure" [ 3; 1 ] (numbers_of run)
 
 let a_name_outlives_the_tables state =
@@ -154,6 +156,7 @@ let a_flaw_is_told (_ : string) =
     | Ok names -> String.concat " " names
     | Error (Cannot_be_read lines) -> Printf.sprintf "%d cannot be read" (List.length lines)
     | Error (Decided_twice name) -> name ^ " twice"
+    | Error (One_in_css { first; later }) -> Printf.sprintf "%s and %s are %s" first later (in_css first)
     | Error (Lacks { who; what }) -> who ^ " lacks " ^ what
     | Error (Runs_in_a_circle names) -> "a circle of " ^ String.concat " " names in
   let ink = line "ink" (Under Colour) ~needs:[ "paper" ] and paper = line "paper" (Under Colour) in
@@ -161,6 +164,8 @@ let a_flaw_is_told (_ : string) =
   check "each after what it needs" "paper ink" (order [ promise; ink; paper ]);
   check "a name of a promise" "keep contrast(ink, paper) lacks paper" (order [ line "ink" (Under Colour); promise ]);
   check "a circle" "a circle of ink paper" (order [ ink; line "paper" (Under Colour) ~needs:[ "ink" ] ]);
+  check "one name for the page" "title.size and title-size are --title-size"
+    (order [ line "title.size" (Under Scale); paper; line "title-size" (Under Scale) ]);
   check "a line that cannot be read" "1 cannot be read"
     (order [ paper; { ink with text = { written = "ink = ?"; wrong = Some "?" } } ]);
   refused (amend [ Laws.Drop "rule" ] (foundation [ paper ]))

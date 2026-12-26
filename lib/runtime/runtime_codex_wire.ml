@@ -55,9 +55,6 @@ let parse_wire_line line =
        Ok (Response { id; result }))
   | Some _, None -> Runtime_codex_error.protocol_error stage "response id must be an integer"
   | None, Some (`String method_) ->
-    (* Malformed notifications are still errors for ordinary clients.
-       A guarded turn also needs to know which method was malformed. *)
-    let stage = if String.equal method_ "model/rerouted" then method_ else stage in
     let* params = required_member stage "params" fields in
     Ok (Notification { method_; params })
   | Some _, Some _ | None, Some _ -> Runtime_codex_error.protocol_error stage "method must be a string"

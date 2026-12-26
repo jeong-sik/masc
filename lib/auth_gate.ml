@@ -5,7 +5,7 @@ module Presentation = Authz_credential_presentation
 
 open Result.Syntax
 
-type binding =
+type binding = Authz_credential_use.credential =
   | Session of Session_id.t
   | Pat of Pat_id.t
   | Service_credential of Service_credential_id.t
@@ -273,6 +273,12 @@ let authenticate trusted ~now_ms request : (authenticated option, reason) result
   | Presentation.Query_credential -> Error Query_credential
   | Presentation.Several -> Error Several_credentials
   | Presentation.Unreadable unreadable -> Error (Unreadable unreadable)
+;;
+
+let credential trusted ~now_ms request =
+  match authenticate trusted ~now_ms request with
+  | Ok (Some (who : authenticated)) -> Some who.binding
+  | Ok None | Error (_ : reason) -> None
 ;;
 
 (* The effect a permission needs in the scope of a PAT, or [None] for the

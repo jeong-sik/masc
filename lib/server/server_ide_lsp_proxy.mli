@@ -11,7 +11,12 @@ val upgrade_permission : Masc_domain.permission
     A WebSocket handler runs on its connection's domain, and each connection
     forks its writer, its dispatch workers and its language servers under
     [transport_sw], so [transport_sw] is a switch of the domain that runs
-    the connections. *)
+    the connections.
+
+    The upgrade request is judged again for every message in and every frame
+    out ({!Server_keeper_event_readers.still_admitted}). Once it is no longer
+    admitted, the message is not dispatched, the frame is not sent, and the
+    server closes the socket and stops its language servers. *)
 val add_routes :
   transport_sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

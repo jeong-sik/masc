@@ -51,6 +51,7 @@ import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
+import { SettingsLink } from '../settings/settings-link'
 import { pushShellToast } from '../../shell/shell-state'
 import { Chip, SourceChip } from './prompt-chip'
 import { PromptDetail } from './prompt-detail'
@@ -483,6 +484,9 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
                 </div>
               </section>
             `)}
+        ${canEdit && html`
+          <p className="pr-elsewhere">Keeper가 스스로 깨어날 때 받는 글은 따로 있습니다. <${SettingsLink} page="keepers" section="start" /></p>
+        `}
       </div>
     </div>
   `

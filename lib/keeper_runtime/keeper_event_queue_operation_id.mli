@@ -1,4 +1,11 @@
 (** Durable v1 operation and transition identifiers. *)
+
+(** Whether the queue snapshot gives this operation id back as it is. The
+    snapshot keeps control characters as spaces and replaces broken ones, so
+    another id would come back blank, or as the id of another operation, and
+    either closes the whole queue of its Keeper. *)
+val is_storable : string -> bool
+
 val turn : admitted_revision:int64 -> source_ref:string -> string
 val schedule : keeper_name:string -> admitted_revision:int64 -> source_ref:string -> string
 val transition : Keeper_queue_operation_laws.action -> string -> string

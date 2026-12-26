@@ -4,13 +4,21 @@ module P = Lane_addon_request_progress
 module Agent = Agent_core.Agent
 open Result.Syntax
 
+(* [keeper_name] is the name the run had, as its record says: the folder of its
+   journal, also when a review is named otherwise today. *)
 type reference = {keeper_name:string; runtime_id:string; execution:Types_core.verifier_execution_reference}
 let reference_runtime_id reference = reference.runtime_id
 let schema = "verifier_review_execution/v1"
 
+(* A review runs where a Keeper's turn does, so its run has a Keeper name. The
+   whole digest does not fit in one; these digits still tell the originals
+   apart. *)
+let digest_digits_in_name = 32
+
 let keeper_name original =
   let* digest = V.digest original in
-  Ok ("completion-review-" ^ digest)
+  Keeper_id.Keeper_name.of_string
+    ("completion-review-" ^ String.sub digest 0 digest_digits_in_name)
 
 let dirname = "verifier-executions"
 
@@ -44,7 +52,7 @@ let capture ~original ~runtime_id ~execution =
   let* _ = execution_of_json (execution_to_json execution) in
   if String.trim runtime_id = "" then Error "review execution runtime is blank"
   else Ok (`Assoc ["schema",`String schema;"original_digest",`String original_digest;
-    "keeper_name",`String keeper_name;"runtime_id",`String runtime_id;
+    "keeper_name",`String (Keeper_id.Keeper_name.to_string keeper_name);"runtime_id",`String runtime_id;
     "execution",execution_to_json execution])
 
 let decode ~original json =
@@ -57,17 +65,16 @@ let decode ~original json =
   in
   let* version = J.string_field "schema" fields in
   let* original_digest = J.string_field "original_digest" fields in
-  let* captured_keeper_name = J.string_field "keeper_name" fields in
+  let* keeper_name = J.string_field "keeper_name" fields in
   let* runtime_id = J.string_field "runtime_id" fields in
   let* execution = match List.assoc_opt "execution" fields with
     | Some value -> execution_of_json value
     | None -> Error "missing review execution" in
   let* _ = capture ~original ~runtime_id ~execution in
   let* expected_digest = V.digest original in
-  let* expected_keeper = keeper_name original in
-  if version <> schema || original_digest <> expected_digest || captured_keeper_name <> expected_keeper
+  if version <> schema || original_digest <> expected_digest
   then Error "review execution does not bind its exact original"
-  else Ok {keeper_name=captured_keeper_name;runtime_id;execution}
+  else Ok {keeper_name;runtime_id;execution}
 
 let same_call left right = match left.execution,right.execution with
   | Types_core.Native_execution a, Native_execution b -> a.call_id=b.call_id

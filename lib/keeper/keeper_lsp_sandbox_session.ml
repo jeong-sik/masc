@@ -101,6 +101,6 @@ let ask
               Keeper_guest_socket.(
                 ( Invalid_request _ | Not_connected _ | Ended_before_exit | Invalid_chunk _
                 | Unexpected_hello | Read_failed _ | Write_failed _ | Shutdown_failed _ ))
-          | Stdio.Runtime_unavailable _ ) as failure) ->
+          | Stdio.Runtime_unavailable _ | Stdio.Connection_not_ready _ ) as failure) ->
        Error (Session_failed failure))
 ;;

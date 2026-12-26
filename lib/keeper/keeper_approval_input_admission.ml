@@ -43,7 +43,6 @@ let digest (message : Agent_core.Types.message) =
   |> Keeper_context_core_message_json.message_to_json
   |> Yojson.Safe.to_string
   |> Agent_core_sha256.digest_string
-  |> Agent_core_sha256.to_hex
 
 let marker_values (message : Agent_core.Types.message) =
   List.filter_map
@@ -76,10 +75,9 @@ let decode_marker json =
        (match (match source with
                 | Approval_evidence approval_id -> identity ~approval_id ~evidence_fingerprint
                 | Answered_ask ask_id -> answered_ask_identity ~ask_id ~evidence_fingerprint),
-              Agent_core_sha256.consistent_of_hex_opt body_digest with
-        | Ok identity, Some hash when String.equal body_digest (Agent_core_sha256.to_hex hash) ->
-          Ok (identity, body_digest)
-        | (Ok _ | Error _), (Some _ | None) -> Error Malformed_marker)
+              Agent_core_sha256.of_hex body_digest with
+        | Ok identity, Ok body_digest -> Ok (identity, body_digest)
+        | (Ok _ | Error _), (Ok _ | Error _) -> Error Malformed_marker)
      | _ -> Error Malformed_marker)
 
 let contains ~identity:expected ~message messages =
@@ -93,8 +91,8 @@ let contains ~identity:expected ~message messages =
            current.Agent_core.Types.role = Agent_core.Types.User
            && actual.source = expected.source
            && String.equal actual.evidence_fingerprint expected.evidence_fingerprint
-           && String.equal body_digest expected_digest
-           && String.equal body_digest (digest (without_marker current))
+           && Agent_core_sha256.equal body_digest expected_digest
+           && Agent_core_sha256.equal body_digest (digest (without_marker current))
          | Error _ -> false)
       | _ -> false)
     messages
@@ -118,8 +116,8 @@ let prepare ~identity:expected ~message (checkpoint : Agent_core.Checkpoint.t) =
               else if not (String.equal actual.evidence_fingerprint expected.evidence_fingerprint)
               then Error Conflicting_evidence
               else if current.Agent_core.Types.role <> Agent_core.Types.User
-                      || not (String.equal body_digest (digest (without_marker current)))
-                      || not (String.equal body_digest expected_digest)
+                      || not (Agent_core_sha256.equal body_digest (digest (without_marker current)))
+                      || not (Agent_core_sha256.equal body_digest expected_digest)
               then
                 (* Compaction may rewrite the evidence message while retaining
                    metadata. Preserve that history, revoke its stale marker,
@@ -140,7 +138,7 @@ let prepare ~identity:expected ~message (checkpoint : Agent_core.Checkpoint.t) =
         [ "version", `Int 1
         ; source_field expected.source
         ; "evidence_fingerprint", `String expected.evidence_fingerprint
-        ; "message_sha256", `String expected_digest
+        ; "message_sha256", `String (Agent_core_sha256.to_hex expected_digest)
         ]
       in
       let admitted = { message with metadata = message.metadata @ [ marker_key, marker ] } in

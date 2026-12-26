@@ -51,9 +51,12 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
 }
 
+/** True for a key that is pressed with nothing but Shift, or without it. */
+const isAtMostShifted = (event: KeyEvent): boolean =>
+  !event.defaultPrevented && !isImeComposing(event) && !event.altKey && !event.ctrlKey && !event.metaKey
+
 export function isUnmodifiedKeyDown(event: KeyEvent): boolean {
-  return !event.defaultPrevented && !isImeComposing(event)
-    && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+  return isAtMostShifted(event) && !event.shiftKey
 }
 
 /** True when physical `event.code` matches (e.g. `'KeyJ'`, `'BracketLeft'`)
@@ -61,6 +64,11 @@ export function isUnmodifiedKeyDown(event: KeyEvent): boolean {
  *  Allows single-key navigators to work even when macOS Korean 2-beolsik IME is active. */
 export function isNonEditableKeyCode(event: KeyEvent, code: string): boolean {
   return isUnmodifiedKeyDown(event) && !isEditableTarget(event.target) && event.code === code
+}
+
+/** The same with Shift held down. */
+export function isShiftedNonEditableKeyCode(event: KeyEvent, code: string): boolean {
+  return isAtMostShifted(event) && Boolean(event.shiftKey) && !isEditableTarget(event.target) && event.code === code
 }
 
 type NavigationAxis = 'vertical' | 'horizontal'

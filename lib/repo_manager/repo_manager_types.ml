@@ -1,6 +1,38 @@
 type repository_id = string
 [@@deriving yojson, show, eq]
 
+(* Git gets the address and the branch of a repository as an argument of its
+   own. The reason does not name the field: the reader that holds the text
+   knows where it stands. *)
+let git_argument_of_string raw =
+  let text = String.trim raw in
+  if String.equal text "" then Error "must not be blank"
+  else if String.contains text '\000' then Error "contains an invalid NUL byte"
+  else if Char.equal text.[0] '-' then Error "must not start with '-'"
+  else Ok text
+;;
+
+module Git_url = struct
+  type t = string
+
+  let of_string = git_argument_of_string
+end
+
+module Branch = struct
+  type t = string
+
+  let main = "main"
+  let of_string = git_argument_of_string
+end
+
+module Sync_interval = struct
+  type t = int
+
+  let zero = 0
+  let default = 300
+  let of_int seconds = if seconds < 0 then Error "must be >= 0" else Ok seconds
+end
+
 type repository_status =
   | Active
   | Paused
@@ -30,18 +62,17 @@ let status_error_message = function
 type repository = {
   id : repository_id;
   name : string;
-  url : string;
+  url : Git_url.t;
   local_path : string;
-  aliases : string list [@default []];
-  default_branch : string;
+  aliases : string list;
+  default_branch : Branch.t;
   keepers : string list;
   status : repository_status;
   auto_sync : bool;
-  sync_interval : int;
+  sync_interval : Sync_interval.t;
   created_at : int64;
   updated_at : int64;
 }
-[@@deriving yojson, show, eq]
 
 (* [Otoml.t] is a 3rd-party closed variant with 12 value constructors;
    the on-disk config loaders in this library only ever distinguish

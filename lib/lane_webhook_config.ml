@@ -39,6 +39,8 @@ let component value =
   if value="." || value=".." || value="" || not (String.for_all (function
       | 'a'..'z' | 'A'..'Z' | '0'..'9' | '-' | '_' | '.' -> true | _ -> false) value)
   then Error "webhook identifier is not a safe path component" else Ok value
+let is_one_segment = Webhook_protocol.is_one_segment
+let endpoint_path = Webhook_protocol.endpoint_path
 let identity_of_json json =
   let* f = Json_decode_fields.object_fields ~context:"webhook identity" ~required:["kind"] ~optional:["keeper"] json in
   let* kind = string f "kind" in
@@ -129,9 +131,11 @@ let validate_ports ?(allow_dynamic_ports = false) ~run_id ~installation_id ~outp
   let owner = Jack.Mod_addon {run_id;installation_id} in
   let error item reason = Printf.sprintf "webhook %S: %s" item.id reason in
   let* () = match items with
-    | [] -> Ok ()
-    | item :: _ -> Patchbay_addon_chain.validate_ref_owner ~run_id ~installation_id
-                   |> Result.map_error (error item) in
+    | item :: _ when not (is_one_segment installation_id) ->
+        Error (error item (Printf.sprintf
+          "the installation id '%s' is a segment of its address: it cannot be . or .., or hold /, \\ or NUL"
+          installation_id))
+    | [] | _ :: _ -> Ok () in
   let check_jack item result = Result.map_error (fun reasons ->
     error item (String.concat ", " (List.map Jack.jack_error_to_string reasons))) result in
   let check result item =

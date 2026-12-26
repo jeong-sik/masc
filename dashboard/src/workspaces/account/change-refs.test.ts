@@ -31,6 +31,8 @@ const CASES: readonly (readonly [AccessChange, readonly string[]])[] = [
   [{ kind: 'block_cancelled', subject: { kind: 'pat', id: 'pat-1' } }, ['pat-1']],
   [{ kind: 'block_cancelled', subject: { kind: 'keeper_conversation', owner: 'u-1', id: 'conv-1' } }, ['u-1', 'conv-1']],
   [{ kind: 'block_cancelled', subject: { kind: 'unrecognised' } }, []],
+  [{ kind: 'session_ended', sessionId: 'sess-2', userId: 'u-1' }, ['u-1', 'sess-2']],
+  [{ kind: 'pat_revoked', patId: 'pat-2', userId: 'u-1' }, ['u-1', 'pat-2']],
   [{ kind: 'recovery_recorded' }, []],
   [{ kind: 'unrecognised' }, []],
 ]

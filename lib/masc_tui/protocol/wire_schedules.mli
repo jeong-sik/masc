@@ -160,23 +160,30 @@ val decode_schedules_snapshot :
 (** Decode a GraphQL [Query.scheduledAutomation] page response ([requests] array
     + [nextCursor]). *)
 
-type schedule_repeat =
-  | Repeat_once
-  | Repeat_every of { interval_sec : int }
+type schedule_repeat = Schedule_recurrence.recurrence =
+  | One_shot
+  | Interval of { interval_sec : int }
+  | Daily of { hour : int; minute : int; second : int; timezone : string }
+  | Cron of { expression : string; timezone : string }
 
-(** A Keeper wake the Schedule form creates. [first_due_in_sec] is a delay
-    from when the server receives the request. *)
-type schedule_create_request = {
+type schedule_create_request = private {
   keeper_name : string;
   message : string;
-  first_due_in_sec : int;
+  first_due_in_sec : int option;
   repeat : schedule_repeat;
 }
 
+val make_schedule_create :
+  keeper_name:string ->
+  message:string ->
+  first_due_in_sec:int option ->
+  repeat:schedule_repeat ->
+  (schedule_create_request, Masc_tui_core.Say.t) result
+(** Check the recurrence with the server's rules. An explicit delay starts
+    at dispatch. Without one, the server chooses the next daily or cron slot. *)
+
 val encode_schedule_create : schedule_create_request -> Yojson.Safe.t
-(** Body for [POST /api/v1/tools/masc_schedule_create]: [keeper_name],
-    [message], [due_in_sec] and the recurrence ([one_shot], or [interval] with
-    [recurrence_interval_sec]). *)
+(** Body for [POST /api/v1/tools/masc_schedule_create]. *)
 
 val sched_nonblank : field:string -> string -> (string, string) result
 

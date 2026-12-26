@@ -84,7 +84,8 @@ let test_derived_synthesize_molt_promote () =
      check string "answer round-trip" encoded (Yojson.Safe.to_string (Answer.to_json decoded))
    | Error rej -> failf "answer round-trip failed: %s" (Answer.rejection_kind rej));
   let plan =
-    Plan.of_answer ~shown ~facts ~removed_since:[] ~at:250.0 ~trace_id:"molt-3" answer
+    Plan.of_answer ~keeper:"keeper-living" ~shown ~facts ~removed_since:[] ~at:250.0
+      ~trace_id:"molt-3" answer
   in
   check int "zero ops refused" 0 (List.length plan.effects.not_applied);
   check int "1 synthesized derived fact added" 1 (List.length plan.effects.added);
@@ -180,7 +181,7 @@ let test_checkpoint_compaction_and_digest_and_fts () =
     }
   in
   let plan =
-    Plan.of_answer
+    Plan.of_answer ~keeper:keeper_id
       ~shown:(Molt { memory; trigger = Compaction_epoch_advanced { epoch_id = 1 } })
       ~facts ~removed_since:[] ~at:60.0 ~trace_id:"molt-1" molt_answer
   in
@@ -364,7 +365,7 @@ let test_promotion_only_plan_commits_without_fact_change () =
     }
   in
   let plan =
-    Plan.of_answer
+    Plan.of_answer ~keeper:keeper_id
       ~shown:(Molt { memory; trigger = Compaction_epoch_advanced { epoch_id = 1 } })
       ~facts ~removed_since:[] ~at:40.0 ~trace_id:"molt-promo-only" promo_only_answer
   in

@@ -1147,19 +1147,36 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   incr y;
                   (match Work_store.retry_meta_for_id ~id:g.id model.work with
                    | Some rm when !y < bot ->
-                       let jdg =
-                         Option.value rm.summary_judgment ~default:"pending"
-                       in
-                       let txt =
-                         Option.value rm.summary_text ~default:""
-                         |> Ops_common.scrub_secrets_in_text
+                       let say = Ops_common.say model in
+                       let state, detail =
+                         match rm.summary with
+                         | Wire_gate.Summary_not_requested ->
+                             (say ~ko:"묻지 않음" ~en:"not asked", None)
+                         | Wire_gate.Summary_pending ->
+                             (say ~ko:"판정 중" ~en:"judging", None)
+                         | Wire_gate.Summary_failed reason ->
+                             (say ~ko:"실패" ~en:"failed", reason)
+                         | Wire_gate.Summary_available { judgment; text } ->
+                             let advice =
+                               match judgment with
+                               | Wire_gate.Judged_approve ->
+                                   say ~ko:"승인" ~en:"approve"
+                               | Wire_gate.Judged_deny ->
+                                   say ~ko:"거절" ~en:"deny"
+                               | Wire_gate.Judged_require_human ->
+                                   say ~ko:"사람이 결정" ~en:"needs a person"
+                             in
+                             (advice, text)
                        in
                        Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
                          ~bg:card_bg ~label_w:12
-                         ~key:(Ops_common.say model ~ko:"자동판정" ~en:"AutoJudge")
+                         ~key:(say ~ko:"자동판정" ~en:"AutoJudge")
                          ~value:
-                           (if String.equal txt "" then jdg
-                            else Printf.sprintf "[%s] %s" jdg txt)
+                           (match detail with
+                            | None -> state
+                            | Some text ->
+                                Printf.sprintf "[%s] %s" state
+                                  (Ops_common.scrub_secrets_in_text text))
                          ();
                        incr y
                    | Some _ | None -> ());

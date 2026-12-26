@@ -181,6 +181,7 @@ let network_read_effect = function
 ;;
 
 let handle_web_search_with_outcome
+      ~fits_ceiling
       ~config
       ~(meta : keeper_meta)
       ?continuation_channel
@@ -205,6 +206,7 @@ let handle_web_search_with_outcome
   let start_time = Tool_timing.start () in
   Tool_misc_web_enrichment.handle
     ~base_path:config.Workspace_utils.base_path
+    ~fits_ceiling
     ~host:
       (Lane_addon_sources.host_account_for
          (Lane_addon_sources.Keeper meta.name)
@@ -216,6 +218,7 @@ let handle_web_search_with_outcome
 ;;
 
 let handle_web_fetch_with_outcome
+      ~fits_ceiling
       ~config
       ~(meta : keeper_meta)
       ?continuation_channel
@@ -238,6 +241,7 @@ let handle_web_fetch_with_outcome
   @@ fun _ ->
   Tool_misc_web_fetch.handle
     ~base_path:config.Workspace_utils.base_path
+    ~fits_ceiling
     ~tool_name:"masc_web_fetch"
     ~start_time:(Tool_timing.start ())
     args
@@ -287,9 +291,8 @@ let browser_tool ?upload_paths ~(config:Workspace.config) ~(meta:keeper_meta) ~t
     match task_id with
     | None -> Ok []
     | Some task_id ->
-      let* links=Workspace_goal_index.read_goal_task_links_authoritative_r config in
-      Ok (List.filter_map (fun (goal_id,tasks) ->
-        if List.mem (Keeper_id.Task_id.to_string task_id) tasks then Some goal_id else None) links) in
+      let+ goals_by_task=Workspace_goal_index.read_task_goal_map_authoritative_r config in
+      Workspace_goal_index.goals_for_task goals_by_task ~task_id:(Keeper_id.Task_id.to_string task_id) in
   Browser_addon_tools.handle ~initial_goal_ids ?upload_paths ~config ~access:(Lane_addon_sources.Keeper meta.name)
     ~principal:(Lane_addon_call_context.Keeper meta.name)
     ~reserved:(List.map (fun (schema:Masc_domain.tool_schema) -> schema.name) Config.raw_all_tool_schemas)
@@ -881,11 +884,11 @@ let handle_analyze_image_with_outcome ?complete ?config ?turn_sandbox_factory
                         Tool_result.Workflow_rejection, "path_read_refused", detail
                       | Keeper_sandbox_read_backend.Read_failed detail ->
                         Tool_result.Runtime_failure, "sandbox_image_read_failed", detail) in
-             let* () = Keeper_vision_tool.validate_image_size bytes
-                 |> Result.map_error (fun detail -> Tool_result.Policy_rejection, "image_too_large", detail) in
-             let* _ = Keeper_vision_tool.sniff_image_media_type bytes
-                 |> Result.map_error (fun detail -> Tool_result.Policy_rejection, "invalid_media_type", detail) in
-             Keeper_vision_tool.store_kept ~base_path:config.base_path ~keeper_name:meta.name bytes
+             let* (image : Keeper_vision_tool.readable_image) = Keeper_vision_tool.readable_image bytes
+                 |> Result.map_error (fun refusal ->
+                      Tool_result.Policy_rejection, Keeper_vision_tool.image_refusal_code refusal,
+                      Keeper_vision_tool.image_refusal_to_string refusal) in
+             Keeper_vision_tool.store_kept ~base_path:config.base_path ~keeper_name:meta.name image.bytes
                |> Result.map_error (fun detail -> Tool_result.Runtime_failure, "artifact_store_failed", detail)
            in
            (match prepared with

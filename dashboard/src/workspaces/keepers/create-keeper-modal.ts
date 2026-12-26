@@ -3,15 +3,16 @@ import { html } from '../../lib/html'
 import {
   useEffect,
   useId,
-  useMemo,
   useRef,
   useState,
   type SyntheticEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { useFocusScope } from '../../lib/use-focus-scope'
+import { useLatestRead, useOneWrite } from '../../lib/use-request'
 import {
   fetchConfigSchemaApi,
+  isConfigDraftRejection,
   patchOpForField,
   postConfigPatchApi,
   type ConfigFieldSpec,
@@ -21,7 +22,7 @@ import {
 import { err, ok, type Result } from '../../lib/result'
 import { say } from '../models/words'
 import { loadModelSettings, modelSettings } from '../runtime/model-names'
-import { keeperFieldCopy } from './keeper-config-copy'
+import { INSTRUCTIONS_FIELD, keeperFieldCopy } from './keeper-config-copy'
 import { KEEPER_ORDER_FIELD, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { OrderChoices, type OrderChoice } from './order-choices'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
@@ -33,12 +34,8 @@ export interface CreateKeeperModalProps {
   readonly onCreated: (name: string) => void
 }
 
-// Creating a Keeper asks its name and where its commands run.
-// The server takes `keeper_name` and writes `keeper.name` from it. It refuses a
-// create without the sandbox facts boot needs: a profile, and for a profile
-// that starts a container, an image name. Nothing is picked for the operator:
-// an image chosen by nobody once left Keepers without the toolchain their
-// instructions used. Every other setting is changed later in the Config tab.
+// Boot needs the Keeper's own instructions and an explicit execution profile.
+// Never supply a role or an image the operator didn't choose.
 const SANDBOX_PROFILE_KEY = 'keeper.sandbox_profile'
 const SANDBOX_IMAGE_KEY = 'keeper.sandbox_image'
 const REMOTE_ENDPOINT_KEY = 'keeper.remote_endpoint'
@@ -53,6 +50,7 @@ const NOT_OFFERED = '여기서는 고를 수 없습니다.'
 const PROFILE_REQUIRED = '실행 환경을 골라 주세요.'
 const LATER_IN_CONFIG = '나머지는 만든 뒤 그 Keeper의 「설정」에서 바꿀 수 있습니다.'
 const DIALOG_TITLE = '새 Keeper 만들기'
+const INSTRUCTION_ROWS = 3
 
 // Which further fields each profile shows. Whether a shown field may stay
 // empty is the Config tab's boot check (`keeperBootProblems`); a microVM
@@ -73,11 +71,33 @@ function fieldsForProfile(profile: string): ProfileFields {
   }
 }
 
-function writableField(schema: ConfigSchemaData | null, key: string): ConfigFieldSpec | null {
-  const found = schema?.categories
-    .flatMap((c) => c.fields)
-    .find((f) => f.full_key === key && f.writable && !f.secret)
-  return found ?? null
+interface CreateFields {
+  readonly instructions: ConfigFieldSpec
+  readonly profile: ConfigFieldSpec
+  readonly order: ConfigFieldSpec | null
+  readonly image: ConfigFieldSpec | null
+  readonly endpoint: ConfigFieldSpec | null
+  readonly backend: ConfigFieldSpec | null
+}
+
+interface CreationError {
+  readonly field: 'name' | 'instructions' | 'form'
+  readonly message: string
+}
+
+function createFields(schema: ConfigSchemaData): Result<CreateFields, string> {
+  const fields = schema.categories.flatMap((c) => c.fields)
+  const writable = (key: string) => fields.find((f) => f.full_key === key && f.writable && !f.secret) ?? null
+  const instructions = writable(INSTRUCTIONS_FIELD)
+  const profile = writable(SANDBOX_PROFILE_KEY)
+  if (instructions?.kind.type !== 'text' || !profile) {
+    return err(say('서버에서 개별 지시문이나 실행 환경을 설정할 수 없습니다.', 'The server does not offer both instructions and an execution environment.'))
+  }
+  return ok({
+    instructions, profile,
+    order: writable(KEEPER_ORDER_FIELD), image: writable(SANDBOX_IMAGE_KEY),
+    endpoint: writable(REMOTE_ENDPOINT_KEY), backend: writable(MICROVM_BACKEND_KEY),
+  })
 }
 
 // A sandbox field opens with nothing chosen. The server offers shipped images
@@ -157,31 +177,26 @@ function ModelOrderField({ canChoose, chosen, isDisabled, onChoose }: {
 
 export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const id = useId()
-  const [schema, setSchema] = useState<ConfigSchemaData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [fields, setFields] = useState<CreateFields | null>(null)
+  const { run: readSchema, loading } = useLatestRead()
+  const write = useOneWrite<'create'>()
+  const [error, setError] = useState<CreationError | null>(null)
   const [keeperName, setKeeperName] = useState('')
+  const [instructions, setInstructions] = useState('')
   const [order, setOrder] = useState<OrderChoice>({ kind: 'default' })
   const [profileValue, setProfileValue] = useState('')
   const [imageValue, setImageValue] = useState('')
   const [endpointValue, setEndpointValue] = useState('')
   const [backendValue, setBackendValue] = useState('')
-  const [busy, setBusy] = useState(false)
-  const invalidName = Boolean(schema && error && !keeperName.trim())
-  const busyRef = useRef(false)
-  const mountedRef = useRef(true)
+  const busy = write.running !== null
+  const invalidName = error?.field === 'name'
+  const invalidInstructions = error?.field === 'instructions'
   const modalRef = useRef<HTMLDivElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
-  const focus = useKeeperCreateFocus(schema && !invalidName ? error : null)
+  const instructionsRef = useRef<HTMLTextAreaElement>(null)
+  const focus = useKeeperCreateFocus(error?.message ?? null)
   const onCloseRef = useRef(props.onClose)
   onCloseRef.current = props.onClose
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
 
   useFocusScope({
     containerRef: modalRef,
@@ -210,24 +225,14 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   }, [])
 
   useEffect(() => {
-    let active = true
-    void fetchConfigSchemaApi('keeper_create').then((res) => {
-      if (!active) return
-      setLoading(false)
-      if (!res.ok) {
-        setError(res.error.message)
-        return
-      }
-      setSchema(res.value)
+    void readSchema(async (signal, wanted) => {
+      const res = await fetchConfigSchemaApi('keeper_create', signal)
+      if (!wanted()) return
+      const parsed = res.ok ? createFields(res.value) : err(res.error.message)
+      if (parsed.ok) setFields(parsed.value)
+      else setError({ field: 'form', message: parsed.error })
     })
-    return () => { active = false }
-  }, [])
-
-  const orderField = useMemo(() => writableField(schema, KEEPER_ORDER_FIELD), [schema])
-  const profileField = useMemo(() => writableField(schema, SANDBOX_PROFILE_KEY), [schema])
-  const imageField = useMemo(() => writableField(schema, SANDBOX_IMAGE_KEY), [schema])
-  const endpointField = useMemo(() => writableField(schema, REMOTE_ENDPOINT_KEY), [schema])
-  const backendField = useMemo(() => writableField(schema, MICROVM_BACKEND_KEY), [schema])
+  }, [readSchema])
   const shown = fieldsForProfile(profileValue.trim())
 
   const chooseOrder = (choice: OrderChoice) => {
@@ -251,25 +256,23 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     setError(null)
   }
 
-  // A schema without the sandbox fields leaves the decision to the server,
-  // which names what is missing.
-  const buildChanges = (): Result<ConfigPatchChange[], string> => {
+  const buildChanges = (available: CreateFields): Result<ConfigPatchChange[], string> => {
     const changes: ConfigPatchChange[] = []
-    if (orderField && order.kind === 'order') {
-      const change = patchOpForField(orderField, order.name)
+    if (available.order && order.kind === 'order') {
+      const change = patchOpForField(available.order, order.name)
       if (!change) return err(say('모델 순서를 다시 고르세요.', 'Choose the model order again.'))
       changes.push(change)
     }
-    if (!profileField) return ok(changes)
     const profile = profileValue.trim()
     if (!profile) return err(PROFILE_REQUIRED)
     // The shown fields with what the operator entered; a field the profile
     // does not show is not sent.
     const entered: Array<readonly [ConfigFieldSpec | null, boolean, string]> = [
-      [profileField, true, profile],
-      [imageField, shown.image, imageValue.trim()],
-      [endpointField, shown.endpoint, endpointValue.trim()],
-      [backendField, shown.microvmBackend, backendValue.trim()],
+      [available.instructions, true, instructions],
+      [available.profile, true, profile],
+      [available.image, shown.image, imageValue.trim()],
+      [available.endpoint, shown.endpoint, endpointValue.trim()],
+      [available.backend, shown.microvmBackend, backendValue.trim()],
     ]
     const sent = entered.flatMap(([field, isShown, text]) => (field && isShown ? [{ field, text }] : []))
     const drafts: Record<string, KeeperFieldDraft> = {}
@@ -285,47 +288,50 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     return ok(changes)
   }
 
-  const create = async () => {
-    if (busyRef.current || !schema) return
+  const create = () => {
+    if (write.inFlight() || !fields) return
     const trimmed = keeperName.trim()
     if (!trimmed) {
       nameInputRef.current?.focus()
-      setError('이름을 적어 주세요.')
+      setError({ field: 'name', message: '이름을 적어 주세요.' })
       return
     }
-    const changes = buildChanges()
+    if (!instructions.trim()) {
+      instructionsRef.current?.focus()
+      setError({ field: 'instructions', message: say('이 Keeper가 맡을 일을 적어 주세요.', 'Describe what this Keeper should do.') })
+      return
+    }
+    const changes = buildChanges(fields)
     if (!changes.ok) {
-      setError(changes.error)
+      setError({ field: 'form', message: changes.error })
       return
     }
-    busyRef.current = true
     focus.pending()
-    setBusy(true)
     setError(null)
-    try {
-      const res = await postConfigPatchApi({
-        target: 'keeper_create',
-        keeperName: trimmed,
-        dryRun: false,
-        changes: changes.value,
-      })
-      if (!mountedRef.current) return
-      // A refused create comes back as an error, and its reason shows above
-      // the button. An answer that is not an error is a written file: the
-      // receipt decoder refuses one whose `applied` is not true.
-      if (!res.ok) {
-        setError(res.error.message)
-        return
+    void write.run('create', async (wanted) => {
+      try {
+        const res = await postConfigPatchApi({
+          target: 'keeper_create',
+          keeperName: trimmed,
+          dryRun: false,
+          changes: changes.value,
+        })
+        if (!wanted()) return
+        // The receipt decoder accepts only applied writes.
+        if (res.ok) {
+          props.onCreated(trimmed)
+        } else if (isConfigDraftRejection(res.error) && res.error.field === INSTRUCTIONS_FIELD) {
+          setError({
+            field: 'instructions',
+            message: say('개별 지시문에 남은 예시 문구를 지우고 맡길 일을 적어 주세요.', 'Replace the placeholder in the instructions with this Keeper’s role.'),
+          })
+        } else {
+          setError({ field: 'form', message: res.error.message })
+        }
+      } catch (err) {
+        if (wanted()) setError({ field: 'form', message: err instanceof Error ? err.message : String(err) })
       }
-      props.onCreated(trimmed)
-    } catch (err) {
-      if (mountedRef.current) {
-        setError(err instanceof Error ? err.message : String(err))
-      }
-    } finally {
-      busyRef.current = false
-      if (mountedRef.current) setBusy(false)
-    }
+    })
   }
 
   return html`
@@ -344,7 +350,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         noValidate
         onSubmit=${(event: SyntheticEvent) => {
           event.preventDefault()
-          void create()
+          create()
         }}
       >
         <div className="kp-card-head">
@@ -353,11 +359,12 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
         </div>
 
         <div className="kp-create-fields kp-operator-fields">
-          ${!schema && error && html`<div className="ap-error" role="alert">${error}</div>`}
+          ${!fields && error && html`<div className="ap-error" role="alert">${error.message}</div>`}
 
-          <label className="kp-kv-box">
-            <span className="kp-kv-k">이름</span>
+          <div className="kp-kv-box">
+            <label htmlFor=${`${id}-name`} className="kp-kv-k">이름</label>
             <input
+              id=${`${id}-name`}
               ref=${nameInputRef}
               type="text"
               className="kp-input"
@@ -369,49 +376,66 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
               disabled=${busy}
               onInput=${(e: SyntheticEvent) => {
                 setKeeperName((e.currentTarget as HTMLInputElement).value)
-                if (schema) setError(null)
+                if (fields) setError(null)
               }}
             />
-          </label>
+            ${fields && html`
+              <label className="kp-kv-k" htmlFor=${`${id}-instructions`}>${keeperFieldCopy(fields.instructions).label}</label>
+              <textarea
+                id=${`${id}-instructions`}
+                ref=${instructionsRef}
+                className="kp-textarea"
+                rows=${INSTRUCTION_ROWS}
+                placeholder=${say('예: 코드 변경을 검토하고 발견한 문제와 근거를 정리하세요.', 'Review code changes and explain each issue you find.')}
+                required
+                aria-invalid=${invalidInstructions || undefined}
+                aria-describedby=${invalidInstructions ? `${id}-error` : undefined}
+                value=${instructions}
+                disabled=${busy}
+                onInput=${(e: SyntheticEvent) => {
+                  setInstructions((e.currentTarget as HTMLTextAreaElement).value)
+                  setError(null)
+                }}
+              />
+            `}
+          </div>
 
           ${loading
             ? html`<div className="kp-empty" role="status">선택지를 불러오는 중입니다…</div>`
-            : schema && html`
+            : fields && html`
                 <div>
-                  <${ModelOrderField} canChoose=${orderField !== null} chosen=${order} isDisabled=${busy} onChoose=${chooseOrder} />
-                  ${profileField && html`
-                    <div className="kp-field-row">
-                      <label className="kp-roster-name" htmlFor=${`${id}-sandbox`}>${SANDBOX_PROFILE_LABEL}</label>
-                      ${renderSandboxEditor(profileField, `${id}-sandbox`, profileValue, busy, updateProfile)}
-                    </div>
-                  `}
-                  ${shown.image && imageField && html`
+                  <${ModelOrderField} canChoose=${fields.order !== null} chosen=${order} isDisabled=${busy} onChoose=${chooseOrder} />
+                  <div className="kp-field-row">
+                    <label className="kp-roster-name" htmlFor=${`${id}-sandbox`}>${SANDBOX_PROFILE_LABEL}</label>
+                    ${renderSandboxEditor(fields.profile, `${id}-sandbox`, profileValue, busy, updateProfile)}
+                  </div>
+                  ${shown.image && fields.image && html`
                     <div className="kp-field-row">
                       <label className="kp-roster-name" htmlFor=${`${id}-image`}>${SANDBOX_IMAGE_LABEL}</label>
-                      ${renderSandboxEditor(imageField, `${id}-image`, imageValue, busy, updateImage)}
+                      ${renderSandboxEditor(fields.image, `${id}-image`, imageValue, busy, updateImage)}
                     </div>
                   `}
-                  ${shown.microvmBackend && backendField && html`
+                  ${shown.microvmBackend && fields.backend && html`
                     <div className="kp-field-row">
                       <label className="kp-roster-name" htmlFor=${`${id}-backend`}>${MICROVM_BACKEND_LABEL}</label>
-                      ${renderSandboxEditor(backendField, `${id}-backend`, backendValue, busy, updateBackend, MICROVM_BACKEND_UNSET)}
+                      ${renderSandboxEditor(fields.backend, `${id}-backend`, backendValue, busy, updateBackend, MICROVM_BACKEND_UNSET)}
                     </div>
                   `}
-                  ${shown.endpoint && endpointField && html`
+                  ${shown.endpoint && fields.endpoint && html`
                     <div className="kp-field-row">
                       <label className="kp-roster-name" htmlFor=${`${id}-endpoint`}>${REMOTE_ENDPOINT_LABEL}</label>
-                      ${renderSandboxEditor(endpointField, `${id}-endpoint`, endpointValue, busy, updateEndpoint)}
+                      ${renderSandboxEditor(fields.endpoint, `${id}-endpoint`, endpointValue, busy, updateEndpoint)}
                     </div>
                   `}
                   <div className="kp-roster-sub">${LATER_IN_CONFIG}</div>
                 </div>
               `}
         </div>
-        ${schema && error && html`
-          <div id=${`${id}-error`} className="ap-error" ...${focus.alert}>${error}</div>
+        ${fields && error && html`
+          <div id=${`${id}-error`} className="ap-error" ...${focus.alert}>${error.message}</div>
         `}
         <div className="kp-lifecycle-bar" ...${focus.actions}>
-          <button type="submit" className="btn-primary" disabled=${busy || !schema}>
+          <button type="submit" className="btn-primary" disabled=${busy || !fields}>
             ${busy ? '만드는 중…' : '만들기'}
           </button>
         </div>

@@ -268,7 +268,8 @@ type manager = { store : Lane_addon_store.t; base_path : string; artifact_store 
   mutable swept : runtime list;
   sweep_retries : (runtime, sweep_retry list) Hashtbl.t;
   sweep_warned : (runtime, (string * string option * Lifecycle.failure) list) Hashtbl.t;
-  machine_announced : (Machine_lane.t, machine_view) Hashtbl.t }
+  machine_announced : (Machine_lane.t, machine_view) Hashtbl.t;
+  keeper_callers : ((string * string * string), unit) Hashtbl.t }
 let managers : (string, manager) Hashtbl.t = Hashtbl.create 4
 (* RFC server-carries-its-exact-worker-packages 3.2: where a declaration's
    [package = "<name>"] finds the folder of the package this server carries. *)
@@ -276,6 +277,9 @@ let carried_packages (m : manager) = Config_dir_resolver.packages_dir ~base_path
 let installation_id (e : entry) = Lane_addon_tool_request_owner.installation_id (match e.configuration with
   | Some owner -> Lane_addon_tool_request_owner.Configuration owner.Lane_addon_retained_binding.id
   | None -> Lane_addon_tool_request_owner.Manual e.instance_id)
+let keeper_caller (e : entry) ~keeper_name = installation_id e, e.package.id, keeper_name
+let note_keeper_call m e ~keeper_name = Hashtbl.replace m.keeper_callers (keeper_caller e ~keeper_name) ()
+let keeper_called m e ~keeper_name = Hashtbl.mem m.keeper_callers (keeper_caller e ~keeper_name)
 let notify_exports m e =
   Eio.Condition.broadcast m.installations_changed;
   publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id:e.package.id Export_inventory_changed;
@@ -500,7 +504,7 @@ let manager config =
                      configuration_status = None; configuration_nudge = (fun () -> ()); configuration_visibility=[];
                      installations_changed = Eio.Condition.create ();
                      swept = []; sweep_retries = Hashtbl.create 2; sweep_warned = Hashtbl.create 2;
-                     machine_announced = Hashtbl.create 2 } in
+                     machine_announced = Hashtbl.create 2; keeper_callers = Hashtbl.create 8 } in
       Hashtbl.add managers root m; m
 
 (* Entries and their wake promises belong to the root-switch owner domain. A

@@ -54,11 +54,13 @@ function noListWords(stored: ModelSettings, { listing }: MoreRow): readonly stri
 export interface ModelPickerProps {
   /** Everything the model is wanted for. The list is narrowed to those that can do it. */
   readonly uses: readonly StepUse[]
+  /** The services that are called there already, in their order. A name nobody lists is most likely of one of them. */
+  readonly calls: readonly string[]
   readonly isPicked: (service: string, model: string) => boolean
   readonly onPick: (ref: ModelRef) => void
 }
 
-export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
+export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps) {
   const { stored, now } = useModels()
   const [query, setQuery] = useState('')
   /**
@@ -70,7 +72,7 @@ export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const { listings, askForModels } = useListings()
-  const groups = groupsFor(stored, now, listings, query, uses)
+  const groups = groupsFor(stored, now, listings, query, uses, calls)
   const rows = groups.flatMap((group) => group.rows)
   const unfit = unfitServices(stored.services, listings, query.trim(), uses)
   // The row that asks an account gives way to what was found there.
@@ -136,7 +138,7 @@ export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
           onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
             const next = event.currentTarget.value
             setQuery(next)
-            setActive(groupsFor(stored, now, listings, next, uses).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
+            setActive(groupsFor(stored, now, listings, next, uses, calls).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
           }}
           onKeyDown=${onKeyDown}
         />

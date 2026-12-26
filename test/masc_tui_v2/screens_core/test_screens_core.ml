@@ -1443,6 +1443,158 @@ let test_incident_prefixed_and_truncated_redaction () =
       assert_not_contains ~label:"prefixed_nested" ~needle:"ghp_NESTEDSECRET77" txt;
       assert_contains ~label:"prefixed_redacted" ~needle:"[redacted]" txt)
 
+let press_times n key m =
+  List.fold_left
+    (fun m _ -> fst (Update_nav_move.apply_move m key))
+    m (List.init n Fun.id)
+
+(* Which of the [count] names the open overlay shows. *)
+let names_in_overlay ~count ~name (m : Model.t) =
+  let { Model.cols; rows } = m.viewport in
+  let grid = Cell_grid.create ~cols ~rows in
+  Overlays.render ~model:m ~cache:(Card.Cache.create ())
+    ~rect:(Rect.make ~x:0 ~y:1 ~w:cols ~h:(rows - 2))
+    grid;
+  let text = grid_all_text grid in
+  List.filter (fun i -> has_substring ~needle:(name i) text) (List.init count Fun.id)
+
+(* The lowest of these windows shows the list alone, without the detail. *)
+let overlay_sizes = [ (80, 14); (80, 24); (140, 40) ]
+
+(* The window gets lower with the last row of the list selected. *)
+let check_first_key_in_a_lower_window ~listed (m : Model.t) =
+  let at_last = press_times (List.length (listed m) - 1) Keymap.Down m in
+  let lower =
+    { at_last with viewport = { at_last.viewport with rows = m.viewport.rows - 16 } }
+  in
+  Alcotest.(check (list int))
+    "the first key in a lower window does not slide the list" (listed lower)
+    (listed (press_times 1 Keymap.Up lower))
+
+let test_incident_list_slides_at_its_last_row () =
+  let count = 60 in
+  let name = Printf.sprintf "incident-%02d" in
+  let incidents =
+    (* The last one pushed is the first in the list. *)
+    List.fold_right
+      (fun i incidents ->
+        fst
+          (Incidents.push ~occurred_at_unix:0. ~source:Health.Source_client_http
+             ~summary:(Say.literal (name i)) ~detail:"" ~status:Health.Resolved
+             incidents))
+      (List.init count Fun.id) Incidents.empty
+  in
+  let listed = names_in_overlay ~count ~name in
+  let model ~cols ~rows =
+    let m =
+      Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en ()
+    in
+    { m with nav = { m.nav with overlay = Some Nav.Incidents }; incidents }
+  in
+  check_first_key_in_a_lower_window ~listed (model ~cols:140 ~rows:40);
+  List.iter
+    (fun (cols, rows) ->
+      let label what = Printf.sprintf "%dx%d: %s" cols rows what in
+      let m = model ~cols ~rows in
+      let first = listed m in
+      let shown = List.length first in
+      Alcotest.(check bool) (label "some are drawn, not all") true
+        (shown > 1 && shown < count);
+      Alcotest.(check (list int))
+        (label "the last one that is drawn does not slide the list")
+        first
+        (listed (press_times (shown - 1) Keymap.Down m));
+      Alcotest.(check (list int))
+        (label "the one after it slides the list by one")
+        (List.map succ first)
+        (listed (press_times shown Keymap.Down m));
+      let at_end = press_times 1 Keymap.End m in
+      Alcotest.(check (list int))
+        (label "up to its first row from the end, the list stays")
+        (listed at_end)
+        (listed (press_times (shown - 1) Keymap.Up at_end)))
+    overlay_sizes
+
+let test_settings_tree_slides_at_its_last_row () =
+  let count = 60 in
+  let name = Printf.sprintf "host-%02d" in
+  (* Each endpoint is a section of the tree. *)
+  let field i : Wire_config.schema_field =
+    let table = "exec.ssh.endpoints." ^ name i in
+    {
+      table;
+      key = "user";
+      full_key = table ^ ".user";
+      label = "User";
+      env = None;
+      description = None;
+      kind = Wire_config.Field_string;
+      value = Wire_config.Val_string "masc";
+      default_value = None;
+      provenance = Wire_config.Prov_project;
+      value_state = Wire_config.Written_unshipped;
+      shipped_value = None;
+      reload_scope = Wire_config.Hot_reload;
+      secret = false;
+      writable = true;
+    }
+  in
+  let schema : Wire_config.config_schema =
+    {
+      target = Wire_config.Target_runtime;
+      keeper = None;
+      file_exists = true;
+      file_sha256 = "sha256-tree";
+      sections =
+        [
+          {
+            id = "sandbox_ssh";
+            category = Wire_config.Cat_sandbox_ssh;
+            title = "Sandbox & SSH";
+            fields = List.init count field;
+          };
+        ];
+    }
+  in
+  let config =
+    Config_store.empty
+    |> Config_store.set_tab Nav.Settings_sandbox_ssh
+    |> Config_store.apply_schema ~observed_at:Clock.Mono.zero schema
+    |> Config_store.set_pane Config_store.Pane_tree
+  in
+  let listed = names_in_overlay ~count ~name in
+  let model ~cols ~rows =
+    let m =
+      Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en ()
+    in
+    let overlay = Some (Nav.Settings Nav.Settings_sandbox_ssh) in
+    { m with nav = { m.nav with overlay }; config }
+  in
+  check_first_key_in_a_lower_window ~listed (model ~cols:140 ~rows:40);
+  List.iter
+    (fun (cols, rows) ->
+      let label what = Printf.sprintf "%dx%d: %s" cols rows what in
+      let m = model ~cols ~rows in
+      let first = listed m in
+      let shown = List.length first in
+      Alcotest.(check bool) (label "some are drawn, not all") true
+        (shown > 1 && shown < count);
+      Alcotest.(check (list int))
+        (label "the last one that is drawn does not slide the tree")
+        first
+        (listed (press_times (shown - 1) Keymap.Down m));
+      Alcotest.(check (list int))
+        (label "the one after it takes the row of the category")
+        (List.init (shown + 1) Fun.id)
+        (listed (press_times shown Keymap.Down m));
+      let at_end = press_times 1 Keymap.End m in
+      let last = listed at_end in
+      Alcotest.(check (list int))
+        (label "up to its first row from the end, the tree stays")
+        last
+        (listed (press_times (List.length last - 1) Keymap.Up at_end)))
+    overlay_sizes
+
 let test_pulse_selection_scroll_and_velocity_units () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   (* 1. Companies panel follows selected keeper's company when Companies pane is focused *)
@@ -2301,7 +2453,7 @@ let test_pr54557_settings_secret_mask () =
 let test_render_util_redaction_linear_and_embedded_cap () =
   (* 1. Secrets embedded INSIDE a quoted non-secret field must still be redacted. *)
   let inner_bearer =
-    Render_util.redact_plain_text_secrets
+    Chat_secrets.scrub_secrets_in_text
       {|"detail":"Upstream failed: Authorization: Bearer sk-INNERBEARER999"|}
   in
   assert_not_contains ~label:"inner_bearer_hidden" ~needle:"sk-INNERBEARER999"
@@ -2309,7 +2461,7 @@ let test_render_util_redaction_linear_and_embedded_cap () =
   assert_contains ~label:"inner_bearer_redacted" ~needle:"[redacted]"
     inner_bearer;
   let inner_kv =
-    Render_util.redact_plain_text_secrets
+    Chat_secrets.scrub_secrets_in_text
       {|"message":"retrying with api_key=sk-INNERKEY888 on host"|}
   in
   assert_not_contains ~label:"inner_kv_hidden" ~needle:"sk-INNERKEY888" inner_kv;
@@ -2319,7 +2471,7 @@ let test_render_util_redaction_linear_and_embedded_cap () =
   let big_quoted =
     "\"" ^ repeated ^ " Bearer sk-PATHOLOGICAL777\""
   in
-  let redacted_big = Render_util.redact_plain_text_secrets big_quoted in
+  let redacted_big = Chat_secrets.scrub_secrets_in_text big_quoted in
   assert_not_contains ~label:"pathological_secret_hidden"
     ~needle:"sk-PATHOLOGICAL777" redacted_big;
   assert_contains ~label:"pathological_secret_redacted" ~needle:"[redacted]"
@@ -2328,14 +2480,14 @@ let test_render_util_redaction_linear_and_embedded_cap () =
   let unterminated =
     "\"" ^ repeated ^ " token=ghp_UNTERMINATED666"
   in
-  let redacted_unterm = Render_util.redact_plain_text_secrets unterminated in
+  let redacted_unterm = Chat_secrets.scrub_secrets_in_text unterminated in
   assert_not_contains ~label:"unterminated_secret_hidden"
     ~needle:"ghp_UNTERMINATED666" redacted_unterm;
   assert_contains ~label:"unterminated_secret_redacted" ~needle:"[redacted]"
     redacted_unterm;
   (* Cookie / Set-Cookie headers scrub unquoted, apostrophe, RFC-quoted, and spaced-quoted session values across Render_util too. *)
   let redacted_cookie =
-    Render_util.redact_plain_text_secrets
+    Chat_secrets.scrub_secrets_in_text
       "Cookie: session=sess_abc123; csrf=tok_xyz\nSet-Cookie: sid=secret999; HttpOnly\nCookie: session=\"q_abc123\"; csrf = 'q_xyz987'\nSet-Cookie: sid= \"q_secret999\"; HttpOnly\nCookie: session=abc'def456; csrf=apos_xyz987\nSet-Cookie: sid=it's_secret; HttpOnly"
   in
   assert_not_contains ~label:"cookie_session_hidden" ~needle:"sess_abc123"
@@ -2361,7 +2513,7 @@ let test_render_util_redaction_linear_and_embedded_cap () =
   (* 3b. Non-secret key prefixes (arg=sk-..., header:ghp_...), single-quoted
      values, and lowercase PEM blocks must all redact cleanly. *)
   let non_secret_prefix =
-    Render_util.redact_plain_text_secrets
+    Chat_secrets.scrub_secrets_in_text
       "arg=sk-proj-LEAK111 header:ghp_LEAK222 api_key='LEAK333' -----begin private key-----\nLEAK444\n-----end private key-----"
   in
   List.iter
@@ -2371,15 +2523,15 @@ let test_render_util_redaction_linear_and_embedded_cap () =
   (* 4. extract_embedded_json caps oversized strings and repeated invalid openings. *)
   let oversized = "{" ^ String.make 300_000 ' ' ^ "}" in
   Alcotest.(check bool) "oversized embedded json rejected" true
-    (Option.is_none (Render_util.extract_embedded_json oversized));
+    (Option.is_none (Detail_text.extract_embedded_json oversized));
   let many_broken =
     String.concat "" (List.init 12 (fun _ -> "{bad ")) ^ {|{"ok":true}|}
   in
   Alcotest.(check bool) "excessive broken json openings capped" true
-    (Option.is_none (Render_util.extract_embedded_json many_broken));
+    (Option.is_none (Detail_text.extract_embedded_json many_broken));
   let small_prefixed = {|HTTP 500: {"ok":true}|} in
   Alcotest.(check bool) "small prefixed json still extracts" true
-    (Option.is_some (Render_util.extract_embedded_json small_prefixed))
+    (Option.is_some (Detail_text.extract_embedded_json small_prefixed))
 
 let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
   let t0 = Clock.Mono.of_ns 5_000_000_000L in
@@ -2477,6 +2629,10 @@ let () =
             `Quick test_palette_high_selection_and_sync;
           Alcotest.test_case "incident prefixed JSON and truncated/plain-text secret redaction"
             `Quick test_incident_prefixed_and_truncated_redaction;
+          Alcotest.test_case "the incident list slides at its last row" `Quick
+            test_incident_list_slides_at_its_last_row;
+          Alcotest.test_case "the settings tree slides at its last row" `Quick
+            test_settings_tree_slides_at_its_last_row;
           Alcotest.test_case "Settings keeps the focused field in view under 2-row errors"
             `Quick test_settings_scroll_keeps_the_focused_field;
           Alcotest.test_case "Settings show a value the row cannot read" `Quick

@@ -116,7 +116,8 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 ## 5. 완성 예시
 
 `references/examples.md` 에 그대로 게시할 수 있는 문서 두 개가 있다. 하나는 지표 카드·구조도·차트를 담은 보고서,
-하나는 형식 증명·상태 전이·성질 표를 담은 문서다. 처음부터 쓰기보다 가까운 쪽을 고쳐 쓴다.
+하나는 형식 증명·상태 전이·성질 표를 담은 문서다. 부품을 쓰는 법을 볼 때 읽는다.
+문서의 짜임새는 담을 내용에서 정한다.
 `keeper_skill` 을 이 스킬과 같은 `identity` 에 `file` 을 더해 부르면 온다.
 
 ## 6. 안티패턴 체크리스트

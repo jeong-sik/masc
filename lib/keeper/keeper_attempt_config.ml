@@ -107,7 +107,6 @@ let build
       Some (Keeper_attempt_witness.watch_saves witness ctx.checkpoint_sink)
   ; event_bus = turn.event_bus
   ; raw_trace = turn.raw_trace
-  ; trace_link = turn.trace_link
     (* Serializing a body walks every message in the request, on every request
        of the turn; on a live Keeper that held the main domain for 168-229 ms
        at a time (RFC main-domain-scheduler-latency section 8.8). The closure

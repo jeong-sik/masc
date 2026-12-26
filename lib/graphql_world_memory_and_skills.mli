@@ -10,6 +10,9 @@
 type authorized =
   { config : Workspace.config
   ; reads_keeper : string -> bool
+  ; verification_page :
+      Verification_requests_page.question -> (Verification_requests_page.page, string) result
+      (** Answers one question once for the request. *)
   }
 
 type 'ctx fields =

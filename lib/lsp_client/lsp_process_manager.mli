@@ -171,10 +171,6 @@ val memo_line_error_to_string : memo_line_error -> string
     the rest of the file into comment, string or code. *)
 val memo_line : path:string -> Ide_memo.t -> (string, memo_line_error) result
 
-(** Detect language from file extension, as the wire id the IDE proxy speaks.
-    ["unknown"] for a file no server here covers. *)
-val lang_of_path : string -> string
-
 (** A process over lent flows: [to_server] is the server's stdin and
     [from_server] its stdout. Its session is a fresh {!Borrowed}. *)
 val borrowed :

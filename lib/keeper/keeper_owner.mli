@@ -221,9 +221,10 @@ val operations_beginning_with
   -> (Keeper_chat_operation_store.id_prefix_match, Keeper_owner_error.error) result
 
 (** Durable [Failed] records, including batch members and earlier starts, in
-    the order of {!Keeper_chat_operation_store.list_failed}. The registry
-    retries their idempotent journal and transcript projections; the owner has
-    no transcript of its own. *)
+    the order of {!Keeper_chat_operation_store.list_failed}. Before this owner
+    is returned, the registry finishes the ones whose journal has no end;
+    {!Keeper_failed_operation_retry} asks for every projection of them again
+    once the server is ready. The owner has no transcript of its own. *)
 val failed_operations_at_start : t -> Chat_operation.t list
 
 val complete_restart_settlement :

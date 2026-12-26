@@ -8,6 +8,11 @@
 
 (** {1 HTTP query-param helpers} *)
 
+val query_segments : string -> (string * string) list
+(** [query_segments target] is each [key=value] segment of the query of a
+    request target, in order: its key, decoded, and the segment as it was
+    received. No value is decoded. [[]] when the target has no query. *)
+
 val query_param_from_target : string -> string -> string option
 (** [query_param_from_target target key] returns [Some value] when the
     request target string has the named query parameter, [None] otherwise. *)

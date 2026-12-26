@@ -11,18 +11,6 @@ include Patchbay_receipt_files.Make (struct
     let request_id_prefix = request_id_prefix
   end)
 
-let require_addon_segment ~field s =
-  let* () = String_util.require_non_blank ~field s in
-  if String.contains s '/' || String.contains s ':'
-  then
-    Error
-      (Printf.sprintf "%s %S must not contain '/' or ':'" field s)
-  else Ok ()
-
-let validate_ref_owner ~run_id ~installation_id =
-  let* () = require_addon_segment ~field:"run_id" run_id in
-  require_addon_segment ~field:"installation_id" installation_id
-
 (* --- Strict closed JSON decoding helpers (explicit 8-ctor Yojson.Safe.t) --- *)
 
 let as_assoc ~context (json : Yojson.Safe.t) =
@@ -52,36 +40,36 @@ let payload_ref_to_yojson (r : FC.payload_ref) =
     ; ("revision_digest", `String r.revision_digest)
     ]
 
+(* An output's pointer is the subject of its event, so two outputs must not
+   share one. A plain id holds no dot, and a tagged one starts with a dot. *)
+let owner_component id =
+  if String.exists (function '/' | ':' | '.' -> true | _ -> false) id
+  then FC.tagged_component id
+  else id
+
+let make_ref ~run_id ~installation_id ~name ~revision_digest : FC.payload_ref =
+  { kind = FC.Addon_output_ref
+  ; id =
+      Printf.sprintf
+        "%s/%s:%s"
+        (owner_component run_id)
+        (owner_component installation_id)
+        name
+  ; revision_digest
+  }
+
+let action_prefix = "act:"
+
 let make_action_completed_ref ~run_id ~installation_id ~action_id ~revision_digest =
-  let* () = validate_ref_owner ~run_id ~installation_id in
-  let* () = String_util.require_non_blank ~field:"action_id" action_id in
-  let* () = String_util.require_non_blank ~field:"revision_digest" revision_digest in
-  Ok
-    ({ kind = FC.Addon_output_ref
-     ; id = Printf.sprintf "%s/%s:act:%s" run_id installation_id action_id
-     ; revision_digest
-     }
-     : FC.payload_ref)
+  make_ref ~run_id ~installation_id ~name:(action_prefix ^ action_id) ~revision_digest
 
 let make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_digest =
-  let* () = validate_ref_owner ~run_id ~installation_id in
-  let* () = String_util.require_non_blank ~field:"output_id" output_id in
-  let* () =
-    if String.starts_with ~prefix:"act:" output_id
-    then
-      Error
-        (Printf.sprintf
-           "output_id %S must not start with reserved prefix \"act:\""
-           output_id)
-    else Ok ()
+  let name =
+    if String.starts_with ~prefix:action_prefix output_id || String.contains output_id '.'
+    then FC.tagged_component output_id
+    else output_id
   in
-  let* () = String_util.require_non_blank ~field:"revision_digest" revision_digest in
-  Ok
-    ({ kind = FC.Addon_output_ref
-     ; id = Printf.sprintf "%s/%s:%s" run_id installation_id output_id
-     ; revision_digest
-     }
-     : FC.payload_ref)
+  make_ref ~run_id ~installation_id ~name ~revision_digest
 
 (* --- 2. Colon-free receipt paths --- *)
 
@@ -344,7 +332,8 @@ let make_receipt
   let* _hex = hex_digest_of_request_id request_id in
   let* () = String_util.require_non_blank ~field:"patch_id" patch_id in
   let* () = String_util.require_non_blank ~field:"cable_id" cable_id in
-  let* () = validate_ref_owner ~run_id ~installation_id in
+  let* () = String_util.require_non_blank ~field:"run_id" run_id in
+  let* () = String_util.require_non_blank ~field:"installation_id" installation_id in
   let* () = String_util.require_non_blank ~field:"instance_id" instance_id in
   let* () = String_util.require_non_blank ~field:"action_id" action_id in
   let* () = String_util.require_non_blank ~field:"subject_key" subject_key in
@@ -804,7 +793,7 @@ let owed_step (receipt : chain_receipt) =
   | Laws.Finalize_aborted -> Ok (Some (Finalize_aborted receipt))
   | Laws.Publish_completed result_revision_digest ->
     let* settled_at = settled_time receipt in
-    let* output_ref =
+    let output_ref =
       make_action_completed_ref
         ~run_id:receipt.run_id
         ~installation_id:receipt.installation_id

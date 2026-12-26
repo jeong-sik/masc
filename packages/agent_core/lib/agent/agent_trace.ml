@@ -68,10 +68,8 @@ let invoke_hook_with_trace agent ?raw_trace_run ~turn ~hook_name hook_opt event 
     ; name = hook_name
     ; agent_name = agent.state.config.name
     ; turn
-    ; extra = []
-    ; links = []
     }
-    (fun _ ->
+    (fun () ->
        let decision = Hooks.invoke_validated ~hook_name hook_opt event in
        record_hook_invocation
          raw_trace_run

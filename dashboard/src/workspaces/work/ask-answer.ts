@@ -70,6 +70,13 @@ export interface AskAnswerRefusal {
 
 export type AskAnswerOutcome = { readonly kind: 'recorded' } | AskAnswerRefusal
 
+/** What is put down for one ask, and what came of sending it. */
+export interface AskProgress {
+  readonly draft: AskDraft
+  readonly sending: boolean
+  readonly refusal: AskAnswerRefusal | null
+}
+
 export async function sendAskAnswer(
   ask: Pick<KeeperAskItem, 'askId' | 'keeper'>,
   answers: AskAnswers,

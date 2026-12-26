@@ -55,7 +55,6 @@ type t =
   | PersistenceLanePending
   | PersistenceLaneInFlight
   | PersistenceLaneDuration
-  | CrashPersistenceFailures
   | KeepaliveSignalFailures
   | BoardSignalRoutedTotal
   | BoardSignalCursorDeferredTotal
@@ -237,7 +236,6 @@ let to_string = function
   | PersistenceLanePending -> "masc_keeper_persistence_lane_pending"
   | PersistenceLaneInFlight -> "masc_keeper_persistence_lane_in_flight"
   | PersistenceLaneDuration -> "masc_keeper_persistence_lane_duration_seconds"
-  | CrashPersistenceFailures -> "masc_keeper_crash_persistence_failures_total"
   | KeepaliveSignalFailures -> "masc_keeper_keepalive_signal_failures_total"
   | BoardSignalRoutedTotal -> "masc_keeper_board_signal_routed_total"
   | BoardSignalCursorDeferredTotal ->
@@ -392,7 +390,7 @@ let collection = function
   | ToolCallDurationBucket | WriteMetaFailures | MetaReadFailures | ApprovalQueueFailures
   | ApprovalResolutionSignal | ProfileLoadFailures | FsFailures
   | PersistencePreparationStageDuration | PersistencePreparationExamined | PersistenceLaneDuration
-  | CrashPersistenceFailures | KeepaliveSignalFailures | BoardSignalRoutedTotal
+  | KeepaliveSignalFailures | BoardSignalRoutedTotal
   | BoardSignalCursorDeferredTotal | BoardSignalDeliveryTotal | BoardSignalNoWakeTotal
   | BoardSignalAttentionCandidateTotal | MetaJsonFailures | ToolsAgent_coreFailures
   | TurnUpUpdateFailures | AgentToolDispatchRuntimeFailures | PromptFailures | TagDispatchFailures

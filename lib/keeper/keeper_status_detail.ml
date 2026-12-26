@@ -257,20 +257,25 @@ let keeper_exists_config ~(config : Workspace.config) raw_name =
   in
   loop candidates
 
+(* The class travels with the error: a record or a declaration that does not
+   read is not the caller's mistake. *)
 let resolve_status_target_config ~(config : Workspace.config) ~(agent_name : string) fields =
   let open Result.Syntax in
-  let* requested_name = effective_status_name_config ~agent_name fields in
+  let by_caller detail = Tool_result.Workflow_rejection, detail in
+  let* requested_name =
+    effective_status_name_config ~agent_name fields |> Result.map_error by_caller
+  in
   let candidates =
     status_name_lookup_candidates requested_name |> List.filter validate_name
   in
   if candidates = []
-  then Error (invalid_name_error requested_name)
+  then Error (by_caller (invalid_name_error requested_name))
   else
     let rec loop = function
-      | [] -> Error (Printf.sprintf "keeper not found: %s" requested_name)
+      | [] -> Error (by_caller (Printf.sprintf "keeper not found: %s" requested_name))
       | candidate :: rest ->
           (match read_effective_meta_resolved config candidate with
-           | Error e -> Error e
+           | Error detail -> Error (Tool_result.Runtime_failure, detail)
            | Ok (Some (resolved_name, meta)) -> Ok (resolved_name, meta)
            | Ok None -> loop rest)
     in
@@ -417,7 +422,7 @@ let handle_keeper_status_config ~keeper_caller ~(config : Workspace.config) ~(ag
        | Error err -> tool_result_error ~class_:Tool_result.Policy_rejection err
        | Ok options ->
       (match resolve_status_target_config ~config ~agent_name fields with
-       | Error err -> tool_result_error ~class_:Tool_result.Workflow_rejection err
+       | Error (class_, detail) -> tool_result_error ~class_ detail
        | Ok (name, m) ->
       let chat_operation_status =
         chat_operation_status_to_json

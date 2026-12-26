@@ -1,0 +1,139 @@
+/**
+ * Account → 프로필 · 화면: where the person is signed in, and the end of each place.
+ *
+ * Every signed-in person has this card, a Player too. The browser that draws it is one of the rows, and 로그아웃 on the
+ * card above ends that one.
+ */
+
+import { html } from '../../lib/html'
+import { type ReactElement, useCallback, useEffect, useState } from 'react'
+import { RefreshButton } from '../../components/primitives/refresh-button'
+import { useUnnamedReads } from '../../core/followed-reads'
+import type { ApiError } from '../../core/transport'
+import type { Result } from '../../lib/result'
+import { useLatestRead, useOneWrite } from '../../lib/use-request'
+import { pushShellToast } from '../../shell/shell-state'
+import { SessionRow, tellEnd } from './credential-rows'
+import {
+  endOtherSessions,
+  endSession,
+  listSessions,
+  sessionsEndedBefore,
+  type SessionsList,
+} from './credentials-wire'
+
+type End = 'others' | `session:${string}`
+
+function othersFailedWords(error: ApiError): string {
+  const ended = sessionsEndedBefore(error)
+  return ended === 0
+    ? `다른 곳에서 로그아웃하지 못했습니다: ${error.message}`
+    : `${ended}곳에서 로그아웃한 뒤 멈췄습니다: ${error.message}`
+}
+
+export function SessionsPanel(): ReactElement {
+  // Null until the first answer.
+  const [list, setList] = useState<Result<SessionsList, ApiError> | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const { loading, run: read } = useLatestRead()
+  const { running, run: write } = useOneWrite<End>()
+
+  const reload = useCallback(() => read(async (signal, wanted) => {
+    const res = await listSessions(signal)
+    if (wanted()) setList(res)
+  }), [read])
+
+  useEffect(() => { void reload() }, [reload])
+  useUnnamedReads(() => { void reload() })
+
+  const end = (id: string) => write(`session:${id}`, async (wanted) => {
+    setConfirming(false)
+    const res = await endSession(id)
+    if (!wanted()) return
+    const wrong = tellEnd('session', res)
+    setProblem(wrong)
+    if (wrong === null) await reload()
+  })
+
+  const endOthers = () => write('others', async (wanted) => {
+    const res = await endOtherSessions()
+    if (!wanted()) return
+    setConfirming(false)
+    setProblem(res.ok ? null : othersFailedWords(res.error))
+    if (res.ok) pushShellToast(`다른 ${res.value}곳에서 로그아웃했습니다.`, 'success')
+    // A request that failed may have ended some of them.
+    await reload()
+  })
+
+  const shown = list?.ok ? list.value : null
+  const elsewhere = shown?.sessions.some((session) => !session.current) ?? false
+
+  return html`
+    <section className="ap-card" data-testid="account-sessions-panel">
+      <header className="ap-card-head">
+        <h2 className="ap-card-title">${shown ? `로그인한 곳 (${shown.sessions.length})` : '로그인한 곳'}</h2>
+        <div className="ap-acct-actions">
+          ${elsewhere && html`
+            <button
+              type="button"
+              className="btn-ghost"
+              data-action="open-end-others"
+              disabled=${running !== null}
+              onClick=${() => setConfirming((open) => !open)}
+            >
+              다른 곳 모두 로그아웃
+            </button>
+          `}
+          <${RefreshButton}
+            targetLabel="로그인한 곳"
+            reading=${loading}
+            onRefresh=${() => { setProblem(null); return reload() }}
+          />
+        </div>
+      </header>
+
+      ${elsewhere && confirming && html`
+        <div className="ap-inline-panel ap-inline-panel--err">
+          <span>지금 이 브라우저만 남기고 다른 곳에서 모두 로그아웃합니다. 토큰은 그대로 남습니다.</span>
+          <div className="ap-acct-actions">
+            <button
+              type="button"
+              className="btn-primary ap-danger-solid"
+              data-action="confirm-end-others"
+              disabled=${running !== null}
+              onClick=${() => { void endOthers() }}
+            >
+              ${running === 'others' ? '로그아웃하는 중…' : '다른 곳 모두 로그아웃 확인'}
+            </button>
+            <button type="button" className="btn-ghost" disabled=${running !== null} onClick=${() => setConfirming(false)}>
+              취소
+            </button>
+          </div>
+        </div>
+      `}
+
+      ${problem !== null && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${problem}</div>`}
+      ${list === null && html`<p className="ap-muted">로그인한 곳을 불러오는 중…</p>`}
+      ${list !== null && !list.ok && html`
+        <div className="ap-inline-alert ap-inline-alert--err" role="alert">
+          로그인한 곳을 읽지 못했습니다: ${list.error.message}
+        </div>
+      `}
+      ${shown && html`
+        <ul className="ap-acct-list">
+          ${shown.sessions.map((session) => html`
+            <${SessionRow}
+              key=${session.id}
+              session=${session}
+              recordedSinceMs=${shown.recordedSinceMs}
+              ending=${running === `session:${session.id}`}
+              disabled=${running !== null}
+              onEnd=${() => { void end(session.id) }}
+            />
+          `)}
+        </ul>
+      `}
+    </section>
+  `
+}

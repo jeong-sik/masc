@@ -7,17 +7,17 @@ import { resolveCopy } from '../../lib/copy'
 import { dragged, dragProps, isPastMiddle, landing, letGo, moveByKeys, pointed } from './dragging'
 import { serviceNamed, type ChainRef, type ModelCall, type ModelService, type ModelStep } from './model-types'
 import { useModels } from './models-view'
-import { outlookOf, stepState, UNKNOWN } from './standing-words'
+import { accountSpokenOf, outlookOf, stepState, UNKNOWN } from './standing-words'
 import { modelManner, say } from './words'
 
-/** Who a ready step is called through: the service, and the accounts the step names. Several are counted where the step opens and lists them. */
-function serviceLine(service: ModelService | undefined, step: ModelStep, opens: boolean): string {
-  const label = service?.label ?? step.service
-  if (!step.ownAccounts) return label
-  const count = step.ownAccounts.length
-  if (opens && count > 1) return `${label} · ${say(`계정 ${count}개`, `${count} accounts`)}`
-  const names = step.ownAccounts.map((name) => service?.accounts.find((account) => account.name === name)?.label ?? name)
-  return `${label} · ${names.join(', ')}`
+const labelIn = (service: ModelService | undefined, name: string): string => service?.accounts.find((account) => account.name === name)?.label ?? name
+
+/** The accounts a step names, `null` when it goes by those of its service. Several are counted where the step opens and lists them. */
+function ownWords(service: ModelService | undefined, { ownAccounts }: ModelStep, opens: boolean): string | null {
+  if (!ownAccounts) return null
+  const count = ownAccounts.length
+  if (opens && count > 1) return say(`계정 ${count}개`, `${count} accounts`)
+  return ownAccounts.map((name) => labelIn(service, name)).join(', ')
 }
 
 /** Where a step stands in its list. A step that stands alone has no place to move to. */
@@ -83,16 +83,21 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
   const from = heldIn(held, place)
   const state = stepState(shown, step, now)
   const outlook = answering && outlookOf(answering)
+  const service = serviceNamed(shown, step.service)
+  const own = ownWords(service, step, mayChange)
+  const through = [service?.label ?? step.service, ...(own === null ? [] : [own])].join(' · ')
+  // How the accounts of the service stand is told beside it. That a step waits for one of its own is told only here.
+  const waitsFor = step.ownAccounts ? accountSpokenOf(step) : null
   const line = (): string => {
     switch (outlook) {
       case 'answers':
-        return `${serviceLine(serviceNamed(shown, step.service), step, mayChange)} · ${say('지금 부릅니다', 'Called now')}`
+        return `${through} · ${say('지금 부릅니다', 'Called now')}`
       case 'retried':
         return say('지난번에 답하지 못했지만 다시 불러 봅니다', 'No answer last time, tried again')
       case 'unknown':
         return resolveCopy(UNKNOWN)
       case null:
-        return state.words ? resolveCopy(state.words) : serviceLine(serviceNamed(shown, step.service), step, mayChange)
+        return state.words ? [...(waitsFor === null ? [] : [labelIn(service, waitsFor)]), resolveCopy(state.words)].join(' · ') : through
     }
   }
   const manner = modelManner(step)

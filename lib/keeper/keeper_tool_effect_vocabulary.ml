@@ -30,7 +30,6 @@ let kind = function
    Board post, a Task, a memory, a wiki page (§3.5). *)
 let nothing = Before_call []
 let unknown = Before_call [ L.Unknown_writer ]
-let workspace_files = Before_call [ L.Workspace ]
 
 let runs_command = L.Runs_code
 let queries_code = L.Runs_code
@@ -205,9 +204,9 @@ let voice =
     | Keeper_tool_voice_runtime.Agent -> known L.Within nothing)
 ;;
 
-let image_read input =
+let image_read ~file_writers input =
   match Keeper_image_source.sandbox_path input with
-  | Some (_ : string) -> known reads_image workspace_files
+  | Some path -> known reads_image (file_writers ~path:(String.trim path) ~cwd:None)
   | None -> known reads_image unknown
 ;;
 
@@ -373,4 +372,9 @@ let artifact_draft =
     | Keeper_artifact_draft.Action.Edit -> known L.Persists unknown
     | Keeper_artifact_draft.Action.Discuss -> known L.Hands_off unknown
     | Keeper_artifact_draft.Action.Publish -> known L.Posts_elsewhere nothing)
+;;
+
+let artifact_publish input =
+  known L.Posts_elsewhere
+    (if Keeper_artifact_publish.names_stored_file input then unknown else nothing)
 ;;

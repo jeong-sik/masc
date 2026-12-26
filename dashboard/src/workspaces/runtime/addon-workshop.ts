@@ -5,7 +5,6 @@ import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRu
 import { requestKey, useQuestionRequest, useWriting, type QuestionTarget } from './addon-workshop-request'
 import { LibraryPanel, libraryOf, matches } from './addon-library'
 import './addon-workshop.css'
-import { WorkshopChecks } from './addon-workshop-checks'
 import { WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
 
 const stepNames = { intake: '접수', plan: '기획', make: '제작', review: '검수', result: '결과' }
@@ -22,7 +21,7 @@ function statusLabel({ step, kind, delivery }: Progress) {
   return stageNames[kind]
 }
 
-function ProgressCard({ progress, target, run }: { progress: Progress; target: QuestionTarget; run: string | null }) {
+function ProgressCard({ progress, run }: { progress: Progress; run: string | null }) {
   const { discord, delivery } = progress
   return html`
     <section className="lw-progress" data-state=${progress.failed ? 'failed' : progress.kind} aria-label="진행 상황">
@@ -47,7 +46,6 @@ function ProgressCard({ progress, target, run }: { progress: Progress; target: Q
         <p className="lw-warning">이 작업은 서버 제출이 꺼져 있어요. 진행 기록과 결과를 서버에 전송하지 않아요.</p>`}
       <${WorkshopLinks} progress=${progress} run=${run} />
       ${discord && html`<p className="lw-delivery">Discord · ${milestones[discord.milestone]} ${deliveries[discord.delivery]}</p>`}
-      ${run && progress.checks && html`<${WorkshopChecks} target=${target} run=${run} checks=${progress.checks} />`}
     </section>
   `
 }
@@ -102,9 +100,7 @@ function WorkNumber({ label }: { label?: string }) {
   return label ? html`<small>작업 번호 · ${label}</small>` : null
 }
 
-function RunList({ runs, target, numbers }: {
-  runs: readonly WorkshopRun[]; target: QuestionTarget; numbers: ReadonlyMap<string, string>
-}) {
+function RunList({ runs, numbers }: { runs: readonly WorkshopRun[]; numbers: ReadonlyMap<string, string> }) {
   return html`
     <ul className="lw-list lw-runs">
       ${runs.map(({ id, topic, progress }) => html`
@@ -119,7 +115,7 @@ function RunList({ runs, target, numbers }: {
             </summary>
           `}>
             <${OriginalQuestion} topic=${topic} />
-            <${ProgressCard} progress=${progress} target=${target} run=${id} />
+            <${ProgressCard} progress=${progress} run=${id} />
           <//>
         </li>
       `)}
@@ -127,7 +123,7 @@ function RunList({ runs, target, numbers }: {
   `
 }
 
-function RecentRuns({ runs, current, target }: { runs: readonly WorkshopRun[]; current: string | null; target: QuestionTarget }) {
+function RecentRuns({ runs, current }: { runs: readonly WorkshopRun[]; current: string | null }) {
   const others = runs.filter(run => run.id !== current)
   if (!others.length) return null
   const numbers = workNumbers(others)
@@ -148,15 +144,15 @@ function RecentRuns({ runs, current, target }: { runs: readonly WorkshopRun[]; c
           <${WorkNumber} label=${numbers.get(featured.id)} />
           <${OriginalQuestion} topic=${featured.topic} />
         </div>
-        <${ProgressCard} key=${`progress:${featured.id}`} progress=${featured.progress} target=${target} run=${featured.id} />
+        <${ProgressCard} key=${`progress:${featured.id}`} progress=${featured.progress} run=${featured.id} />
       `}
       ${pending.length > 0 && html`
         ${!featured && html`<h3>진행 중인 다른 작업</h3>`}
-        <${RunList} numbers=${numbers} runs=${pending} target=${target} />
+        <${RunList} numbers=${numbers} runs=${pending} />
       `}
       ${closed.length > 0 && html`
         <${HistoryDetails} summary=${html`<summary>종료한 작업 ${closed.length}건${saved > 0 && ` · 제작본 ${saved}건`}</summary>`}>
-          <${RunList} numbers=${numbers} runs=${closed} target=${target} />
+          <${RunList} numbers=${numbers} runs=${closed} />
         <//>
       `}
     </div>
@@ -349,7 +345,7 @@ function WorkshopSession(props: Props) {
           <div role="status" aria-atomic="true">
             ${message && html`<p>${message}</p>`}
           </div>
-          ${progress && html`<${ProgressCard} progress=${progress} target=${props} run=${runId} />`}
+          ${progress && html`<${ProgressCard} progress=${progress} run=${runId} />`}
           <details><summary>요청 번호 확인</summary><code>${attempt.request.request_id}</code>
             ${runId && html`<div>작업 <code>${runId}</code></div>`}
           </details>
@@ -378,7 +374,7 @@ function WorkshopSession(props: Props) {
           </button>
         </li>`)}</ul>
       </section>`}
-      ${!browsing && (history || !library) && html`<${RecentRuns} runs=${runs} current=${history ? null : runId} target=${props} />`}
+      ${!browsing && (history || !library) && html`<${RecentRuns} runs=${runs} current=${history ? null : runId} />`}
       <//>
     </section>
   `

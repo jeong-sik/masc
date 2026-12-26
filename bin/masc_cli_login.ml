@@ -276,12 +276,12 @@ let parse_issued_pat_response ~status body =
          Error "the server PAT response omitted token"))
 ;;
 
-let issue_pat_online ~clock ~base_path ~port ~expires_at_ms listener =
+let issue_pat_online ~clock ~base_path ~port ~name ~expires_at_ms listener =
   let origin = Host_address.loopback_origin ~port:(Upgrade.listener_port listener) in
   let* () = check_ready ~clock ~origin ~base_path ~port listener in
   let* () = confirm_listener listener in
   let* cookie = Masc_cli_owner_upgrade.ensure_local_operator_session ~clock ~origin ~base_path in
-  let body = Authz_local_operator.mcp_pat_issue_body ~expires_at_ms in
+  let body = Authz_local_operator.mcp_pat_issue_body ~name ~expires_at_ms in
   let post_pat cookie =
     let* () = confirm_listener listener in
     let headers = Masc_cli_owner_upgrade.session_headers ~origin cookie in
@@ -306,7 +306,7 @@ let issue_pat_online ~clock ~base_path ~port ~expires_at_ms listener =
   parse_issued_pat_response ~status response_body
 ;;
 
-let issue_pat_offline ~base_path ~expires_at_ms =
+let issue_pat_offline ~base_path ~name ~expires_at_ms =
   with_lease ~base_path (fun () ->
     let config_dir = Env_config_core.masc_config_dir_opt () in
     Eio_main.run (fun _env ->
@@ -340,6 +340,7 @@ let issue_pat_offline ~base_path ~expires_at_ms =
         Result.map_error
           Authz_write.error_to_string
           (Authz_pat.issue
+             ~name
              zone
              ~user_id
              ~draw:(fun () -> Random_id.hex ~bytes:16)
@@ -358,6 +359,7 @@ let mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~clien
     Printf.eprintf "mcp-config: unknown client %S (use env, codex, or claude-desktop)\n%!" client;
     2
   | Some mcp_client ->
+    let pat_name = Authz_local_operator.mcp_pat_name mcp_client in
     let issued =
       if not (is_valid_env_var client_env)
       then
@@ -377,8 +379,8 @@ let mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~clien
           match owner with
           | Upgrade.Server_here listener ->
             Masc_cli_owner_upgrade.with_http (fun _sw clock ->
-              issue_pat_online ~clock ~base_path ~port ~expires_at_ms listener)
-          | Upgrade.Unowned -> issue_pat_offline ~base_path ~expires_at_ms
+              issue_pat_online ~clock ~base_path ~port ~name:pat_name ~expires_at_ms listener)
+          | Upgrade.Unowned -> issue_pat_offline ~base_path ~name:pat_name ~expires_at_ms
           | (Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as other ->
             let lease_dir = Upgrade.lease_directory root ~base_path in
             Error (Upgrade.owner_sentence ~lease_dir ~base_path ~port other)

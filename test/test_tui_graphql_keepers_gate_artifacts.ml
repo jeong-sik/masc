@@ -303,6 +303,31 @@ let test_dashboard_gate_roundtrip () =
     (ok_or_fail "summary_attempt_disposition roundtrip"
        (Rules_types.summary_attempt_disposition_of_yojson_with_error
           rm.summary_attempt_disposition));
+  (* An operator waits for the judge only while it is at work. *)
+  let summary () =
+    let json = exec_get_path ~config Wire_gate.gate_path in
+    let snap = ok_or_fail "decode_gate_snapshot" (Wire_gate.decode_gate_snapshot json) in
+    match snap.retry_meta with
+    | [ meta ] -> meta.summary
+    | rows -> Alcotest.failf "expected one waiting call, got %d" (List.length rows)
+  in
+  Alcotest.(check bool) "the judge was not asked" true
+    (rm.summary = Wire_gate.Summary_not_requested);
+  (match Keeper_approval_queue.mark_summary_pending ~id:p0.id with
+   | Ok marked -> Alcotest.(check bool) "the judge took the call" true marked
+   | Error err ->
+       Alcotest.fail (Keeper_approval_queue_result.summary_transition_error_to_string err));
+  Alcotest.(check bool) "the judge is at work" true (summary () = Wire_gate.Summary_pending);
+  (match
+     Keeper_approval_queue.retire_summary_owner ~base_path
+       ~keeper_name:"gate-tui-keeper" ~reason:"the Keeper stopped"
+   with
+   | Ok ids -> Alcotest.(check (list string)) "the judge gave the call up" [ p0.id ] ids
+   | Error err ->
+       Alcotest.fail
+         (Keeper_approval_queue_result.summary_owner_retirement_error_to_string err));
+  Alcotest.(check bool) "the judge failed, and why" true
+    (summary () = Wire_gate.Summary_failed (Some "the Keeper stopped"));
   (match snap.hitl with
    | Some h ->
        Alcotest.(check bool) "gate_mode = Auto_judge" true
@@ -316,6 +341,47 @@ let test_dashboard_gate_roundtrip () =
     exec_get_path ~config ~caller:(player_caller ()) Wire_gate.gate_path
   in
   ignore (expect_err "player denied dashboardGate" (Wire_gate.decode_gate_snapshot denied_json))
+
+(* A review is stored under an operation of its own. The terminal lists the
+   tools whose calls the reviews hold, before and after the answer. *)
+let test_dashboard_gate_names_held_tools () =
+  with_workspace @@ fun ~base_path ~config ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error err ->
+       Alcotest.fail (Keeper_approval_queue_result.install_error_to_string err));
+  let hold tool =
+    match
+      Keeper_approval_queue.submit_pending ~keeper_name:"gate-tui-keeper"
+        ~tool_name:Keeper_gate_types.(scoped_review_operation Judge_first)
+        ~input:(`Assoc [ (Keeper_gate_types.held_tool_key, `String tool) ])
+        ~call_summary:None ~base_path ~origin:Keeper_approval_origin.unavailable ()
+    with
+    | Ok (submission : Keeper_approval_queue_result.pending_submission) ->
+        submission.approval_id
+    | Error err ->
+        Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string err)
+  in
+  let answered = hold "WebFetch" in
+  (match
+     Keeper_approval_queue.resolve_with_policy ~base_path ~id:answered
+       ~decision:Rules_types.Decision.Approve ~source:Rules_types.Auto_judge
+       ~created_by:"auto_judge:run" ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Keeper_approval_queue.resolve_error_to_string err));
+  let waiting = hold "WebSearch" in
+  let snap =
+    ok_or_fail "decode_gate_snapshot"
+      (Wire_gate.decode_gate_snapshot (exec_get_path ~config Wire_gate.gate_path))
+  in
+  let rows = Alcotest.(list (pair string string)) in
+  Alcotest.check rows "the call that waits" [ (waiting, "WebSearch") ]
+    (List.map (fun (row : Wire_gate.gate_pending) -> (row.id, row.tool_name)) snap.pending);
+  Alcotest.check rows "the call that was answered" [ (answered, "WebFetch") ]
+    (List.map
+       (fun (row : Wire_gate.gate_resolved_row) -> (row.id, row.tool))
+       snap.recent_resolved)
 
 let publish_fixture ~base_path ?id ?expected_revision ~format ~title ~summary content =
   let update =
@@ -431,6 +497,8 @@ let () =
             test_keeper_turns_roundtrip
         ; Alcotest.test_case "dashboardGate GET /graphql roundtrip" `Quick
             test_dashboard_gate_roundtrip
+        ; Alcotest.test_case "dashboardGate names the tools that reviews hold" `Quick
+            test_dashboard_gate_names_held_tools
         ; Alcotest.test_case "publishedArtifacts + publishedArtifact GET /graphql roundtrip" `Quick
             test_published_artifacts_roundtrip
         ] )

@@ -64,7 +64,6 @@ type account =
         ({!Runtime_standing.account_fact_noted_at}). *)
   ; usage : usage list
   ; max_concurrent : int option
-  ; takes_jobs : bool  (** As {!Runtime_schema.takes_jobs}. *)
   ; lists_models : bool
     (** Whether it can be asked which models it has. No official client can,
         nor an HTTP service whose listing masc does not read. *)

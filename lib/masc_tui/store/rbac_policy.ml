@@ -136,7 +136,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_lane_addon_slice _
   | Cmd.Get_mcp_clients
   | Cmd.Get_prompts
-  | Cmd.Get_activity_events _
+  | Cmd.Get_activity_events
   | Cmd.Get_repositories
   | Cmd.Get_repository_pulls
   | Cmd.Get_repository_detail _

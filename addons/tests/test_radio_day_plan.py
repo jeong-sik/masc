@@ -12,7 +12,7 @@ from air import AirEngine
 from models import LiveConfig, PlaybackMode
 from store import RadioStore
 from patchbay_signal import delivery_body
-from worker import pump_signals_once
+from signal_delivery import pump_signals_once
 
 
 class DayPlanTests(NewsDeskCase):
@@ -54,7 +54,7 @@ class DayPlanTests(NewsDeskCase):
     async def test_status_reopens_just_the_missing_work_after_receipt_and_a_change_of_programme(self):
         self.assign(schedule=self.two_shows())
         self.air.briefs.request_day_plans()
-        with patch("worker.deliver", return_value=("accepted", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("accepted", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertEqual(send.await_count, 1)
         self.assertEqual(await self.desk(), [
@@ -124,7 +124,7 @@ id = "lounge"''')
         self.assertEqual(result["shows"][0]["topic"], "Tomorrow at midnight")
         await self.file(self.midnight)
         self.assertEqual([r["status"] for r in (await self.get())["shows"]], ["prepared", "missing"])
-        with patch("worker.deliver", return_value=("accepted", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("accepted", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertEqual(send.await_count, 1)
             body = delivery_body("test", signal["kind"], context=send.call_args.kwargs["context"], script_ref=None)
@@ -199,7 +199,7 @@ id = "lounge"''')
         self.assign(schedule=self.schedule.replace('id = "lounge"', 'id = "lounge"\nbrief_editor = "news-cal"'))
         self.air.briefs.request_day_plans()
         self.assertEqual({json.loads(r["payload_json"])["channel"] for r in self.calls()}, {"main", "lounge"})
-        with patch("worker.deliver", side_effect=[("main-receipt", False), ("lounge-receipt", False)]) as send:
+        with patch("signal_delivery.deliver", side_effect=[("main-receipt", False), ("lounge-receipt", False)]) as send:
             # The delivery pump serializes requests on a shared desk binding.
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
@@ -237,7 +237,7 @@ id = "lounge"''')
         self.assign()
         self.air.briefs.request_day_plans()
         await self.file(self.midnight + 18 * 3600)
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             send.assert_not_called()
         self.assertEqual(self.calls()[0]["terminal_error"], "superseded")
@@ -436,7 +436,7 @@ id = "lounge"''')
         self.assign(schedule=self.schedule.replace("Asia/Seoul", "Asia/Shanghai"))
         start = self.cfg.station.broadcast_day(self.clock())[1]
         self.assertEqual((await self.get(slot_start=start))["date"], "2026-12-14")
-        with patch("worker.deliver", return_value=("accepted", False)) as send:
+        with patch("signal_delivery.deliver", return_value=("accepted", False)) as send:
             self.air.briefs.request_day_plans()
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertEqual(send.await_count, 1)
@@ -469,7 +469,7 @@ id = "lounge"''')
             self.air.briefs.request_day_plans()
             return "accepted-original", False
 
-        with patch("worker.deliver", side_effect=move_station) as send:
+        with patch("signal_delivery.deliver", side_effect=move_station) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.air.briefs.request_day_plans()
@@ -489,7 +489,7 @@ id = "lounge"''')
             self.air.briefs.request_day_plans()
             return None, True
 
-        with patch("worker.deliver", side_effect=change_editor) as send:
+        with patch("signal_delivery.deliver", side_effect=change_editor) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assign()
             self.air.briefs.request_day_plans()

@@ -69,7 +69,8 @@ let command_observation receipts =
   let refusal, not_sent, unknown, other =
     List.fold_left (fun (refusal, not_sent, unknown, other) -> function
       | Keeper_sandbox_remote.Execution_unavailable
-          (Request_not_sent | Request_withheld_at_deadline) -> refusal, true, unknown, other
+          (Request_not_sent | Request_withheld_at_deadline | Connection_not_ready) ->
+        refusal, true, unknown, other
       | Execution_observed
           ( { Exec_ssh_protocol.boundary; _ }
           , { Exec_ssh_protocol.shim_error = Some reason; _ } )
@@ -121,6 +122,7 @@ let observation_is_ordinary_effect = function
   | Keeper_sandbox_remote.Execution_unavailable
       ( Keeper_sandbox_remote.Request_not_sent
       | Keeper_sandbox_remote.Request_withheld_at_deadline
+      | Keeper_sandbox_remote.Connection_not_ready
       | Keeper_sandbox_remote.Transport_unavailable _
       | Keeper_sandbox_remote.Peer_receipt_missing
       | Keeper_sandbox_remote.Invalid_receipt _

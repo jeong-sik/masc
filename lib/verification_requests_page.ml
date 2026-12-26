@@ -6,7 +6,7 @@
     Reads [<base_path>/.masc/verifications/*.json] via
     {!Verification.list_projected} and, for the awaiting view, the backlog.
     No mutation, no network. [Query.verificationRequests] answers from
-    {!read_page}. *)
+    {!answer}. *)
 
 module V = Verification
 
@@ -526,12 +526,9 @@ let sorted_for_page ~view rows task_id =
     let sorted = sort_desc (filter_by_task_id rows task_id) in
     sorted, List.length sorted
 
-let read_page ~base_path ?task_id ?limit ?offset ?view () : (page, string) result =
+let page_of_view ~view ~task_id ~limit ~offset ({ rows; read; awaiting } : view_read) : page =
   let limit = clamp_limit limit in
   let offset = clamp_offset offset in
-  let view = match view with Some v -> v | None -> All_requests in
-  Result.map
-    (fun { rows; read; awaiting } ->
   let sorted, total = sorted_for_page ~view rows task_id in
   let shown = sorted |> List.drop offset |> List.take limit in
   { total
@@ -541,5 +538,36 @@ let read_page ~base_path ?task_id ?limit ?offset ?view () : (page, string) resul
   ; requests = List.map review_observation shown
   ; awaiting
   ; unreadable = read.V.unreadable
-  })
+  }
+
+let read_page ~base_path ?task_id ?limit ?offset ?view () : (page, string) result =
+  let view = match view with Some v -> v | None -> All_requests in
+  Result.map
+    (fun read ->
+      let page () = page_of_view ~view ~task_id ~limit ~offset read in
+      match view with
+      | All_requests ->
+        (* The first page after a request was stored sorts the whole store. *)
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ page
+      | Awaiting_operator _ -> page ())
     (read_view ~base_path view)
+
+type question =
+  { asked_view : requested_view
+  ; asked_task_id : string option
+  ; asked_limit : int option
+  ; asked_offset : int option
+  }
+
+let answer ~(config : Workspace.config) question =
+  (* Only [Ask_awaiting] reads the backlog; [Ask_all] coalesces via
+     [Verification.list_projected] before entering the pool. *)
+  let view =
+    match question.asked_view with
+    | Ask_all -> All_requests
+    | Ask_awaiting ->
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        queue_view ~config question.asked_view)
+  in
+  read_page ~base_path:config.base_path ?task_id:question.asked_task_id
+    ?limit:question.asked_limit ?offset:question.asked_offset ~view ()

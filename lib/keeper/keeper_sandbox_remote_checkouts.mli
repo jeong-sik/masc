@@ -107,7 +107,7 @@ val discover_and_inspect :
   timeout_sec:float ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
-  catalog:(Repo_manager_types.repository list, string) result ->
+  catalog:(Repo_store.catalog, string) result ->
   unit ->
   ( (Keeper_playground_checkouts.discovery, Keeper_playground_checkouts.scan_error) result
     * inspected_checkout list

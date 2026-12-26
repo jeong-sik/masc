@@ -161,7 +161,6 @@ type keeper_runtime_store =
   | Keeper_memory_recall_artifacts
   | Keeper_reaction_ledger
   | Keeper_trajectories
-  | Keeper_crash_events
   | Keeper_shutdown_operations
   | Keeper_configuration_removals
 (** Canonical child-store names under {!keepers_runtime_dirname}. *)
@@ -205,6 +204,22 @@ val is_keepers_root_store_dirname : string -> bool
 (** Whether [name] is one of {!keepers_root_store_dirnames}, ignoring ASCII
     case: on a case-insensitive filesystem (macOS APFS by default)
     [keepers/Tool_Usage] is the same directory as [keepers/tool_usage]. *)
+
+val secrets_dirname : string
+(** The folder of [.masc] with a folder of secrets for each Keeper, under its
+    name, and the three folders below beside them. Value is ["secrets"]. *)
+
+val shared_secrets_dirname : string
+(** The folder of [.masc/secrets] that every Keeper receives beside its own.
+    Value is ["base"]. *)
+
+val webhook_grants_dirname : string
+(** The folder of [.masc/secrets] with the keys the owners of Keepers approved
+    for webhook connections. Value is ["webhook-keepers"]. *)
+
+val webhook_installation_keys_dirname : string
+(** The folder of [.masc/secrets] with the webhook keys of whole
+    installations. Value is ["lane-webhooks"]. *)
 
 val auth_dir_from_base_path : base_path:string -> string
 (** [<base_path>/.masc/auth]. SSOT path so {!Auth} and
@@ -273,6 +288,17 @@ val is_tool_call_read_index_file : string -> bool
 val tool_call_continuity_dirname : string
 (** Directory inside [<masc root>/tool_calls/] where [Keeper_tool_call_index]
     keeps its record of each day file. *)
+
+val activity_sequence_filename : string
+(** File inside [<masc root>/activity-events/] where [Activity_graph] keeps the
+    number of the last event. *)
+
+val activity_lock_name : string
+(** The path inside [<masc root>/activity-events/] whose lock file the writers
+    of [Activity_graph] take. *)
+
+val is_activity_side_file : string -> bool
+(** Whether [name] is {!activity_sequence_filename} or that lock file. *)
 
 val chat_operation_store_basename : string
 (** File name of the authoritative SQLite operation store that

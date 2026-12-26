@@ -76,10 +76,14 @@ let make_checkpoint ~session_id ~turn_count ~marker =
     working_context = None;
   }
 
+let content_digest =
+  testable (fun ppf digest -> Format.pp_print_string ppf (Agent_core_sha256.to_hex digest))
+    Agent_core_sha256.equal
+
 (* A reference names the head's content digest. *)
 let content_digest_of_head bytes =
   match Agent_core.Checkpoint_objects.head_of_string bytes with
-  | Ok head -> (Agent_core.Checkpoint_objects.head_content_digest head :> string)
+  | Ok head -> Agent_core.Checkpoint_objects.head_content_digest head
   | Error error -> fail (Agent_core.Checkpoint_objects.load_error_to_string error)
 
 (* What the head and its objects hold, read back through the store. *)
@@ -2335,7 +2339,7 @@ let test_exact_snapshot_callback_serializes_checkpoint_writer () =
   let captured_bytes = Fs_compat.load_file canonical_path in
   let result = Keeper_checkpoint_store.with_agent_core_exact_snapshot
     ~session_dir ~session_id (fun snapshot ->
-      check string "callback receives the captured head's content" (content_digest_of_head captured_bytes)
+      check content_digest "callback receives the captured head's content" (content_digest_of_head captured_bytes)
         (Keeper_checkpoint_store.exact_snapshot_reference snapshot).sha256;
       let writer_done = Eio.Fiber.fork_promise ~sw (fun () ->
         save_ok ~session_dir
@@ -2438,7 +2442,7 @@ let test_pooled_saves_and_loads_derive_the_digest_of_the_file () =
     | Ok snapshot -> Keeper_checkpoint_store.exact_snapshot_reference snapshot
     | Error _ -> fail "pooled exact snapshot load failed"
   in
-  check string "a pooled load derives the content digest of the head" (digest_on_disk ())
+  check content_digest "a pooled load derives the content digest of the head" (digest_on_disk ())
     source.Keeper_checkpoint_ref.sha256;
   (match
      Keeper_checkpoint_store.save_agent_core_if_source ~boundary:Agent_core.Checkpoint_objects.Turn_continues ~session_dir
@@ -2446,7 +2450,7 @@ let test_pooled_saves_and_loads_derive_the_digest_of_the_file () =
        (make_checkpoint ~session_id ~turn_count:4 ~marker:"next")
    with
    | Keeper_checkpoint_store.Installed installed ->
-     check string "the installed ref is the content digest of the head written"
+     check content_digest "the installed ref is the content digest of the head written"
        (digest_on_disk ()) installed.installed_ref.sha256
    | Keeper_checkpoint_store.Not_installed _ -> fail "pooled source-checked save was refused");
   match
@@ -2456,7 +2460,7 @@ let test_pooled_saves_and_loads_derive_the_digest_of_the_file () =
   with
   | Keeper_checkpoint_store.Not_installed
       { cause = Keeper_checkpoint_store.Source_changed moved; _ } ->
-    check string "the refusal names the digest now on disk" (digest_on_disk ())
+    check content_digest "the refusal names the digest now on disk" (digest_on_disk ())
       moved.sha256
   | Keeper_checkpoint_store.Not_installed _ | Keeper_checkpoint_store.Installed _ ->
     fail "a save against a moved source was not refused as changed"
@@ -2939,7 +2943,7 @@ let most_bytes_an_exact_snapshot_onto_a_proof_may_allocate_per_document_byte = 0
 
 let full_content_digest (cp : Agent_core.Checkpoint.t) =
   match Agent_core.Checkpoint_objects.content_digest (Agent_core.Checkpoint_objects.create_memo ()) cp with
-  | Ok digest -> (digest :> string)
+  | Ok digest -> digest
   | Error error -> failf "full digest: %s" (Agent_core.Error.to_string error)
 ;;
 
@@ -2973,7 +2977,7 @@ let test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages () =
   let first_load = load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "load after the restart" in
   let second = append first_load ~turn_count:2 "turn two" in
   let confirming = snapshot_sha256 ~session_id:sid second "the first snapshot after the restart" in
-  check string "the confirming snapshot names the full digest" (full_content_digest second) confirming;
+  check content_digest "the confirming snapshot names the full digest" (full_content_digest second) confirming;
   save_kept_ok ~keeper_name:kept_keeper ~session_dir second "save turn 2";
   let loaded = load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "load turn 3" in
   let produced = append loaded ~turn_count:3 "turn three" in
@@ -2981,14 +2985,14 @@ let test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages () =
   let before = Gc.allocated_bytes () in
   let snapshot = snapshot_sha256 ~session_id:sid produced "the next turn's checkpoint" in
   let allocated = Gc.allocated_bytes () -. before in
-  check string "the reference names the full digest" (full_content_digest produced) snapshot;
+  check content_digest "the reference names the full digest" (full_content_digest produced) snapshot;
   check bool
     (Printf.sprintf "the snapshot allocated %.3f bytes per document byte" (allocated /. document_bytes))
     true
     (allocated /. document_bytes
      < most_bytes_an_exact_snapshot_onto_a_proof_may_allocate_per_document_byte);
   let uncovered = append (load_or_fail ~session_dir ~session_id:sid "read-only load") ~turn_count:3 "turn three" in
-  check string "a value no proof covers names the same digest" (full_content_digest uncovered)
+  check content_digest "a value no proof covers names the same digest" (full_content_digest uncovered)
     (snapshot_sha256 ~session_id:sid uncovered "the uncovered checkpoint")
 ;;
 
@@ -3008,9 +3012,9 @@ let test_exact_snapshot_after_reload_uses_decoded_message_encoding () =
    | _ -> fail "the stored negative zero must decode to integer zero");
   let from_kept = snapshot_sha256 ~session_id:sid loaded "snapshot with the kept save proof" in
   let expected = full_content_digest loaded in
-  check string "the reloaded value names its fresh encoding" expected from_kept;
+  check content_digest "the reloaded value names its fresh encoding" expected from_kept;
   Keeper_checkpoint_store.forget_turn_proofs ~session_root:(Filename.dirname session_dir) ~keeper_name:kept_keeper;
-  check string "forgetting the proof preserves the reference" from_kept
+  check content_digest "forgetting the proof preserves the reference" from_kept
     (snapshot_sha256 ~session_id:sid loaded "snapshot after forgetting")
 ;;
 
@@ -3622,7 +3626,7 @@ let test_a_backup_restores_the_checkpoint_by_a_copy () =
     Keeper_checkpoint_store.back_up_canonical
       ~session_dir ~session_id ~ownership_root:root ~backup_dir ~content
   in
-  (match back_up ~content:(String.make 64 '0') backup_dir with
+  (match back_up ~content:(Agent_core_sha256.digest_string "another source") backup_dir with
    | Error (Keeper_checkpoint_store.Backup_content_changed _) -> ()
    | Error _ | Ok _ -> fail "a backup of another source must be refused");
   check bool "a refused backup writes nothing" false (Sys.file_exists backup_dir);

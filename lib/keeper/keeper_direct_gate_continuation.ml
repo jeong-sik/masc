@@ -39,7 +39,7 @@ let observe ~base_path ~keeper_name (obligation : Semantic.gate_obligation) =
   | Some observed ->
     let request = observed.waiting_request in
     if request.keeper_name <> keeper_name || request.tool_name <> obligation.tool_name
-       || request.input_hash <> obligation.input_hash then Ok None
+       || request.input_hash <> Agent_core_sha256.to_hex obligation.input_hash then Ok None
     else Ok (Some observed)
 
 let bind ~base_path ~keeper_name approval_id =
@@ -50,7 +50,10 @@ let bind ~base_path ~keeper_name approval_id =
   | Some observed ->
     let request = observed.waiting_request in
     if request.keeper_name <> keeper_name then Error "Gate request belongs to another Keeper"
-    else Semantic.gate_obligation ~approval_id ~tool_name:request.tool_name ~input_hash:request.input_hash
+    else
+      let* input_hash = Agent_core_sha256.of_hex request.input_hash
+        |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> "Gate input hash is invalid") in
+      Semantic.gate_obligation ~approval_id ~tool_name:request.tool_name ~input_hash
 
 (* A direct operation's session directory is its trace directory directly under
    the session root; the admitted directory must be that one. *)
@@ -306,7 +309,8 @@ let reconcile ~config ~(meta : Keeper_meta_contract.keeper_meta) =
               | Semantic.Prepared_official_client _ -> Error "Gate preparation changed source owner" in
             let* snapshot = Checkpoint.exact_snapshot_of_head_bytes ~session_dir ~expected_session_id:reference.trace_id bytes
               |> Result.map_error (fun _ -> Printf.sprintf "original Gate source remains unavailable or invalid (trace=%s turn=%d sha256=%s)"
-                (Keeper_id.Trace_id.to_string reference.trace_id) reference.turn_count reference.sha256) in
+                (Keeper_id.Trace_id.to_string reference.trace_id) reference.turn_count
+                (Agent_core_sha256.to_hex reference.sha256)) in
             let* () = if Keeper_checkpoint_ref.equal reference (Checkpoint.exact_snapshot_reference snapshot) then Ok ()
               else Error "Gate preparation payload belongs to another checkpoint" in
             let* frame = Keeper_repetition_scope.load (Checkpoint.exact_snapshot_checkpoint snapshot).context
@@ -334,7 +338,8 @@ let reconcile ~config ~(meta : Keeper_meta_contract.keeper_meta) =
 
 let decision_input ~(obligation : Semantic.gate_obligation) ~decided content =
   let encoded = Yojson.Safe.to_string (`Assoc ["approval_id", `String obligation.approval_id;
-    "tool_name", `String obligation.tool_name; "input_hash", `String obligation.input_hash;
+    "tool_name", `String obligation.tool_name;
+    "input_hash", `String (Agent_core_sha256.to_hex obligation.input_hash);
     decided]) in
   let evidence_fingerprint = Agent_core_sha256.hex encoded in
   let* identity = Keeper_approval_input_admission.identity

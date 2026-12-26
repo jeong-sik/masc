@@ -46,7 +46,7 @@ let install_package packages =
   write path (package ());
   path
 let declaration ?(id = "frames") ?(run_id = "game") ?(extra = "") binding =
-  Printf.sprintf {|id = %S
+  Printf.sprintf {|id = "%s"
 run_id = %S
 manifest_path = "../packages/lane.toml"
 %s
@@ -1520,9 +1520,10 @@ tool="all"
 export=["pull.request","send-update"]
 |};
   let path = Filename.concat directory "frames.toml" in
-  let source ?run_id connections = declaration ?run_id ~extra:("operator_authority=true\n" ^ connections) "[binding]\nsources=[]\n" in
-  let load ?run_id connections = Config.load_source ~packages ~manifest_scope:(Config.Declared_authority root)
-      ~source_path:path ~source_text:(source ?run_id connections) in
+  let source ?id ?run_id connections =
+    declaration ?id ?run_id ~extra:("operator_authority=true\n" ^ connections) "[binding]\nsources=[]\n" in
+  let load ?id ?run_id connections = Config.load_source ~packages ~manifest_scope:(Config.Declared_authority root)
+      ~source_path:path ~source_text:(source ?id ?run_id connections) in
   let ordinary = load "" |> unwrap in
   check (list string) "unbound manifest keeps its original output names" ["all";"pull.request";"pull_request"]
     (List.map fst ordinary.package.outputs |> List.sort String.compare);
@@ -1531,10 +1532,10 @@ export=["pull.request","send-update"]
     id direction port in
   let input name = webhook "receive" "inbound" (Printf.sprintf "output_id=%S" name) in
   let action name = webhook "send" "outbound" (Printf.sprintf "action_id=%S\ndestination=\"https://receiver.example/events\"" name) in
-  let rejected ?run_id connection expected =
-    (match load ?run_id connection with Ok _ -> fail "unaddressable webhook declaration loaded"
+  let rejected ?id connection expected =
+    (match load ?id connection with Ok _ -> fail "unaddressable webhook declaration loaded"
      | Error why -> check string "source validation identifies the binding and actual jack error" expected why);
-    write path (source ?run_id connection);
+    write path (source ?id connection);
     let snapshot = load_declarations ~directory in
     check int "an invalid binding cannot become an enabled installation" 0 (List.length snapshot.declarations);
     check (list string) "reconciliation reports the same refusal" [expected]
@@ -1544,9 +1545,11 @@ export=["pull.request","send-update"]
   check bool "the editor parses all as the wildcard" true (Jack.equal_out_port wildcard.port Out_all);
   rejected (input "all") "webhook \"receive\": incompatible port on addon:game/frames: addon output_id 'all' is reserved; use Out_all";
   rejected (action "pull.request") "webhook \"send\": invalid addon action_id 'pull.request': must not contain '.'";
-  check string "ordinary installation retains its original run id" "svc:v2" (load ~run_id:"svc:v2" "" |> unwrap).run_id;
-  rejected ~run_id:"svc:v2" (input "pull_request") "webhook \"receive\": run_id \"svc:v2\" must not contain '/' or ':'";
-  rejected ~run_id:"svc:v2" (action "send-update") "webhook \"send\": run_id \"svc:v2\" must not contain '/' or ':'";
+  rejected ~id:"거실/카메라" (input "pull_request")
+    "webhook \"receive\": the installation id '거실/카메라' is a segment of its address: \
+     it cannot be . or .., or hold /, \\ or NUL";
+  check string "an installation with webhooks takes any run id" "svc:v2"
+    (load ~run_id:"svc:v2" (input "pull_request" ^ action "send-update") |> unwrap).run_id;
   let named = load (input "pull_request" ^ action "send-update") |> unwrap in
   check (list string) "supported named output" ["pull_request"] (Lane_webhook_config.inbound_output_ids named.webhooks);
   check (list string) "supported exported action" ["send-update"] (Lane_webhook_config.outbound_action_ids named.webhooks);

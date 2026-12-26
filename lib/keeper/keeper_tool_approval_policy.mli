@@ -24,6 +24,10 @@ val redact_input :
     below a sensitive key is masked but a command, and in a command the value a
     secret flag or variable is given ({!Command_secret_mask}). *)
 
+val mask_secret_keys : scoped_review:bool -> Yojson.Safe.t -> Yojson.Safe.t
+(** Masks values by secret field name, including the encoded arguments of a
+    scoped review. *)
+
 val printed_input :
   redact_text:(string -> string) -> Yojson.Safe.t -> string
 (** {!redact_input} as the one line of JSON an approval holds. Each string is

@@ -50,18 +50,17 @@ Definition outcome_of_option {R : Type} (r : option R) : dispatch_outcome :=
 
 Inductive tool_surface : Type :=
 | Surface_mcp
-| Surface_keeper
-| Surface_internal.
+| Surface_keeper.
 
 Definition all_tool_surfaces : list tool_surface :=
-  [ Surface_mcp; Surface_keeper; Surface_internal ].
+  [ Surface_mcp; Surface_keeper ].
 
 (** The caller selects the entry point. A tool's spelling cannot select
     who observes its result. *)
 Inductive observer_owner := Dispatch_here | Keeper_bridge.
 Definition observer_for_surface (surface : tool_surface) : observer_owner :=
   match surface with
-  | Surface_mcp | Surface_internal => Dispatch_here
+  | Surface_mcp => Dispatch_here
   | Surface_keeper => Keeper_bridge
   end.
 
@@ -120,11 +119,10 @@ Definition execute_selected {A R H : Type}
 
 Definition execute_dispatch_core {A R H : Type}
     (eval_hook : H -> A -> pre_hook_decision A R)
-    (hooks : list H) (initial_args : A) (run_handler : option (A -> R))
+    (hooks : list H) (initial_args : A) (run_handler : A -> R)
     : option R * dispatch_outcome :=
   execute_selected None eval_hook hooks initial_args
-    (fun prepared =>
-       match run_handler with Some f => Some (f prepared) | None => None end).
+    (fun prepared => Some (run_handler prepared)).
 
 (** Only a response whose final reason actually enters the tool-execution
     branch may retain ToolUse in its canonical transcript. Provider-specific
@@ -193,18 +191,32 @@ Fixpoint rows_owed {call id : Type} (same : id -> id -> bool) (held : list id)
     else (one, ran) :: rows_owed same (ran :: held) rest
   end.
 
+(** A handler that is there always answers: with the refusal of a hook, or
+    with its result for the arguments the hooks prepared. *)
+Theorem a_total_handler_always_answers {A R H : Type}
+    (check : H -> A -> pre_hook_decision A R) hooks initial handler :
+  execute_dispatch_core check hooks initial handler =
+  (Some (match run_pre_hook_chain check initial hooks with
+         | (Some refusal, _) => refusal
+         | (None, prepared) => handler prepared
+         end), Outcome_handled).
+Proof.
+  unfold execute_dispatch_core, execute_selected.
+  destruct (run_pre_hook_chain _ _ _) as [[r|] prepared]; reflexivity.
+Qed.
+
 Theorem selected_dispatch {A R H : Type}
     (check : H -> A -> pre_hook_decision A R)
     hooks initial (direct : option (A -> R)) tagged :
-  execute_dispatch_core check hooks initial (Some (select_handler direct tagged)) =
+  execute_dispatch_core check hooks initial (select_handler direct tagged) =
   (Some (match run_pre_hook_chain check initial hooks with
          | (Some refusal, _) => refusal
          | (None, prepared) =>
            match direct with Some run => run prepared | None => tagged prepared end
          end), Outcome_handled).
 Proof.
-  unfold execute_dispatch_core, execute_selected. destruct (run_pre_hook_chain _ _ _) as [[r|] prepared];
-    destruct direct; reflexivity.
+  rewrite a_total_handler_always_answers.
+  destruct (run_pre_hook_chain _ _ _) as [[r|] prepared]; destruct direct; reflexivity.
 Qed.
 
 (** * 2. Core theorems on extracted functions (Theorems 1-7) *)
@@ -218,7 +230,7 @@ Theorem enumerations_complete_and_nodup :
   length all_dispatch_outcomes = 2 /\
   (forall s, In s all_tool_surfaces) /\
   NoDup all_tool_surfaces /\
-  length all_tool_surfaces = 3 /\
+  length all_tool_surfaces = 2 /\
   (forall A R (a : A) (e : R),
      length (sample_pre_hook_decisions a e) = 3 /\
      In Hook_pass (sample_pre_hook_decisions a e) /\
@@ -257,8 +269,7 @@ Qed.
 
 Theorem observer_owner_iff : forall surface,
   (observer_for_surface surface = Keeper_bridge <-> surface = Surface_keeper) /\
-  (observer_for_surface surface = Dispatch_here <->
-    surface = Surface_internal \/ surface = Surface_mcp).
+  (observer_for_surface surface = Dispatch_here <-> surface = Surface_mcp).
 Proof. intros []; simpl; intuition discriminate. Qed.
 
 Theorem selected_endpoint_refusal {A R H : Type}
@@ -368,54 +379,16 @@ Proof.
     apply IH; intros h' a' Hin; apply Hall; right; exact Hin.
 Qed.
 
-Theorem execute_dispatch_core_outcome_and_handler_skip_laws :
-  forall A R H (eval : H -> A -> pre_hook_decision A R) hooks a0,
-    (forall h,
-       snd (execute_dispatch_core eval hooks a0 h) =
-       outcome_of_option (fst (execute_dispatch_core eval hooks a0 h))) /\
-    (forall h,
-       execute_dispatch_core eval hooks a0 h = (None, Outcome_no_handler) <->
-       ((exists a_final, run_pre_hook_chain eval a0 hooks = (None, a_final)) /\
-        h = None)) /\
-    (forall err a_stop h1 h2,
-       run_pre_hook_chain eval a0 hooks = (Some err, a_stop) ->
-       execute_dispatch_core eval hooks a0 h1 = (Some err, Outcome_handled) /\
-       execute_dispatch_core eval hooks a0 h1 = execute_dispatch_core eval hooks a0 h2) /\
-    (forall a_final f,
-       run_pre_hook_chain eval a0 hooks = (None, a_final) ->
-       execute_dispatch_core eval hooks a0 (Some f) = (Some (f a_final), Outcome_handled)).
-Proof.
-  intros A R H eval hooks a0.
-  unfold execute_dispatch_core, execute_selected.
-  split; [| split; [| split]].
-  - intros h; simpl; reflexivity.
-  - intros h.
-    destruct (run_pre_hook_chain eval a0 hooks) as [[err |] a_cur].
-    + simpl; split.
-      * intros Hbad; discriminate.
-      * intros ([a_final Hbad] & _); discriminate.
-    + destruct h as [f |]; simpl; split.
-      * intros Hbad; discriminate.
-      * intros (_ & Hbad); discriminate.
-      * intros _; split; [exists a_cur; reflexivity | reflexivity].
-      * intros _; reflexivity.
-  - intros err a_stop h1 h2 Hrej.
-    rewrite Hrej; simpl; split; reflexivity.
-  - intros a_final f Hpass.
-    rewrite Hpass; simpl; reflexivity.
-Qed.
-
 (** * 3. Proof-only pre-hook dispatch chain (unbounded hook chains, Theorems 8-10)
 
     Scope boundary: [dhc_step] models the [dispatch_structured] state
     machine where [PreHooksDone] jumps straight to [Dhc_done] on
     [short_circuited = true] (skipping [Dhc_observers]) and assumes a handler
-    is registered. It does NOT claim that production
-    [Tool_dispatch.dispatch_with_handler] skips observers on [Reject] or lacks
-    a [No_handler] branch; production dispatch runs [notify_dispatch_observers]
-    on both [Handled] (including pre-hook [Reject]) and [No_handler]
-    ([handler = None]), as specified by [execute_dispatch_core] in Section 1
-    and [execute_dispatch_core_outcome_and_handler_skip_laws] in Section 2. *)
+    is registered. It does NOT claim that production skips observers on
+    [Reject] or lacks a [No_handler] branch: [Tool_dispatch.run_dispatch] runs
+    [notify_dispatch_observers] on [Handled], which includes a pre-hook
+    [Reject], and on [No_handler], which [selected_no_handler_iff] in
+    Section 2 describes. *)
 
 Inductive dhc_action : Type :=
 | Dhc_pass

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<0bec3cbbb69b2cfec088d43cde428803>>
+ * @generated SignedSource<<380907b4d9853a5a34f9205639985162>>
  * @lightSyntaxTransform
  */
 
@@ -19,6 +19,10 @@ export type PatchbayRelayPatch_patch$data = {
   readonly archetype: PatchbayLaneArchetype | null | undefined;
   readonly authority: {
     readonly __typename: string;
+    readonly deletable: boolean;
+    readonly editable: boolean;
+    readonly mine?: boolean;
+    readonly owner?: string;
   };
   readonly bays: ReadonlyArray<{
     readonly bayId: string;
@@ -35,6 +39,10 @@ export type PatchbayRelayPatch_patch$data = {
     readonly lastFiredAt: number | null | undefined;
     readonly lastSubjectKey: string | null | undefined;
     readonly passage: {
+      readonly recentDeliveries: ReadonlyArray<{
+        readonly deliveredCount: number;
+        readonly startsAt: number;
+      }>;
       readonly undelivered: ReadonlyArray<{
         readonly lastAt: number;
         readonly reason: PatchbayUndeliveredReason;
@@ -128,6 +136,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayPatch_patch"
 };
 
-(node as any).hash = "75a4df927786ac8749dcb716d1c177ec";
+(node as any).hash = "a87976fb06b285adae271900cee3cd1b";
 
 export default node;

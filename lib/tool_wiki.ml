@@ -63,7 +63,7 @@ type context = {
    one every other tool in the request reads. *)
 let wiki_root ~base_path = Config_dir_resolver.wiki_dir ~base_path
 
-let max_page_bytes = 512 * 1024
+let max_page_bytes = Wiki_page.max_page_bytes
 
 let read_fd_bounded ~max_bytes fd =
   let ic = Unix.in_channel_of_descr fd in
@@ -512,11 +512,11 @@ let announce_page_saved ~page ~revision =
 let media_refs_of_body ~base_path body =
   Wiki_link.page_media_references body |> Workspace_media.check_references ~base_path
 
-let write_page ~tool_name ~start_time ctx ~path ~content ~body ~action ~revision ~page
-    ~(author : Line.t) ~(note : Line.t) ~written
+let write_page ~tool_name ~start_time ctx ~path ~(content : Wiki_page.rendered) ~body ~action
+    ~revision ~page ~(author : Line.t) ~(note : Line.t) ~written
   : Tool_result.result
   =
-  match Fs_compat.save_file_atomic_strict_staged path content with
+  match Fs_compat.save_file_atomic_strict_staged path (content :> string) with
   | Error failure ->
     (match failure.Fs_compat.stage with
      | Fs_compat.After_rename ->
@@ -797,23 +797,17 @@ let handle_create ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool
                    page)
             | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
               let day = today () in
-              let content =
-                render_page
-                  ~preserve_exact_body
-                  { title; summary; source; author; created = day; revision = 1; tags }
-                  ~updated:day ~body
-              in
-              if preserve_exact_body && String.length content > max_page_bytes
-              then
-                workflow_err ~tool_name ~start_time
-                  (sprintf
-                     "rendered wiki page exceeds %d-byte limit (%d bytes)"
-                     max_page_bytes
-                     (String.length content))
-              else
-                write_page ~tool_name ~start_time ctx ~path ~content ~body
-                  ~action:Wiki_journal.Created ~revision:1 ~page ~author ~note:log_note
-                  ~written:(sprintf "Created wiki page %s at revision 1: %s" page path)
+              (match
+                 render_page
+                   ~preserve_exact_body
+                   { title; summary; source; author; created = day; revision = 1; tags }
+                   ~updated:day ~body
+               with
+               | Error message -> workflow_err ~tool_name ~start_time message
+               | Ok content ->
+                 write_page ~tool_name ~start_time ctx ~path ~content ~body
+                   ~action:Wiki_journal.Created ~revision:1 ~page ~author ~note:log_note
+                   ~written:(sprintf "Created wiki page %s at revision 1: %s" page path))
             | exception Unix.Unix_error (error, operation, _) ->
               runtime_err ~tool_name ~start_time
                 (sprintf "Wiki page error: %s: %s" operation (Unix.error_message error)))))
@@ -922,75 +916,46 @@ let handle_update ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool
                      ~current_revision:current.revision ~body:(page_body content)
                  | Ok current ->
                    let revision = current.revision + 1 in
-                   let content =
-                     render_page
-                       ~preserve_exact_body
-                       { current with
-                         title = Option.value new_title ~default:current.title
-                       ; summary = Option.value new_summary ~default:current.summary
-                       ; revision
-                       ; tags = Option.value new_tags ~default:current.tags
-                       }
-                       ~updated:(today ()) ~body
-                   in
-                   if preserve_exact_body && String.length content > max_page_bytes
-                   then
-                     workflow_err ~tool_name ~start_time
-                       (sprintf
-                          "rendered wiki page exceeds %d-byte limit (%d bytes)"
-                          max_page_bytes
-                          (String.length content))
-                   else
-                     write_page ~tool_name ~start_time ctx ~path ~content ~body
-                       ~action:Wiki_journal.Updated ~revision ~page ~author:editor
-                       ~note:log_note
-                       ~written:
-                         (sprintf "Updated wiki page %s to revision %d" page revision)))))
+                   (match
+                      render_page
+                        ~preserve_exact_body
+                        { current with
+                          title = Option.value new_title ~default:current.title
+                        ; summary = Option.value new_summary ~default:current.summary
+                        ; revision
+                        ; tags = Option.value new_tags ~default:current.tags
+                        }
+                        ~updated:(today ()) ~body
+                    with
+                    | Error message -> workflow_err ~tool_name ~start_time message
+                    | Ok content ->
+                      write_page ~tool_name ~start_time ctx ~path ~content ~body
+                        ~action:Wiki_journal.Updated ~revision ~page ~author:editor
+                        ~note:log_note
+                        ~written:
+                          (sprintf "Updated wiki page %s to revision %d" page revision))))))
 
-(* Search pages *)
-(* How a page matched a search query. [keeper_memory_search] uses the same two
-   tiers: the whole query as one run of
-   text, then every whitespace-separated term anywhere in the page. A query of
-   two words that are not adjacent in the page is the second kind. Read as one
-   run it found nothing, and a Keeper took "No pages matching" to mean the
-   wiki held nothing on the subject. *)
-type search_tier =
-  | Whole_query
-  | Every_term
-
-let search_tier ~query text =
-  if String_util.contains_query_term_ci text query then Some Whole_query
-  else if String_util.contains_all_query_terms_ci text query then Some Every_term
-  else None
-
-(* What a search reads of a page: title, summary, tags and body. author,
-   source, created, revision and updated describe the page and not its subject,
-   so "claude" no longer finds every page that account wrote. A page whose
-   header does not read has no fields to choose from. It is read whole and
-   listed by file name, as before. *)
-let searchable_text content =
-  match parse_frontmatter content with
-  | Ok fm ->
-    String.concat
-      "\n"
-      [ (fm.title :> string)
-      ; (fm.summary :> string)
-      ; String.concat " " (List.map (fun (tag : Tag.t) -> (tag :> string)) fm.tags)
-      ; page_body content
-      ]
-  | Error _ -> content
-
+(* Search pages. Each page goes to the ranking with the line that lists it. A
+   page whose header does not read has no fields to choose from: it is read
+   whole and listed by file name. *)
 let handle_search ~tool_name ~start_time ctx args : Tool_result.result =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let query = Json_util.get_string args "query"
-    |> Option.value ~default:"" in
+    |> Option.value ~default:"" |> String.trim in
   if String.equal query "" then query_required ~tool_name ~start_time
   else begin
     let docs = list_pages ~base_path:ctx.base_path in
     let read = List.map (fun path -> path, read_page path) docs in
     let pages = List.filter_map (fun (path, read) ->
       match read with
-      | Ok content -> Some (path, content, searchable_text content)
+      | Ok content ->
+        Some
+          (match parse_frontmatter content with
+           | Ok fm ->
+             ( sprintf "- **%s** %s" (fm.title :> string) (Filename.basename path)
+             , Wiki_rank.search_text fm ~body:(page_body content) )
+           | Error error ->
+             ( sprintf "- %s" (describe_unreadable path error), content ))
       | Error (Gone | Unopened _) -> None
     ) read in
     let unopened = List.filter_map (fun (path, read) ->
@@ -998,41 +963,13 @@ let handle_search ~tool_name ~start_time ctx args : Tool_result.result =
       | Error (Unopened reason) -> Some (path, reason)
       | Error Gone | Ok _ -> None
     ) read in
-    (* The corpus for the relevance score is every page, not only the matches,
-       so a word found in nearly every page weighs little. *)
-    let scores = Wiki_rank.scores ~query (List.map (fun (_, _, text) -> text) pages) in
-    let hits = List.filter_map (fun ((path, content, text), score) ->
-      Option.map
-        (fun tier ->
-           let line =
-             match parse_frontmatter content with
-             | Ok fm ->
-               sprintf "- **%s** %s" (fm.title :> string) (Filename.basename path)
-             | Error error -> sprintf "- %s" (describe_unreadable path error)
-           in
-           tier, (score, line))
-        (search_tier ~query text)
-    ) (List.combine pages scores) in
-    (* Pages holding the whole query come first. Inside a tier the closest page
-       comes first, and pages of equal score keep name order. *)
-    let whole, terms =
-      List.partition
-        (fun (tier, _) ->
-           match tier with
-           | Whole_query -> true
-           | Every_term -> false)
-        hits
-    in
-    let closest_first group =
-      List.stable_sort (fun (_, (a, _)) (_, (b, _)) -> Float.compare b a) group
-      |> List.map (fun (_, (_, line)) -> line)
-    in
-    let matches = closest_first whole @ closest_first terms in
     let answer =
-      if Stdlib.List.length matches = 0 then sprintf "No pages matching '%s'" query
-      else
+      match Wiki_rank.rank_matches ~query pages with
+      | [] -> sprintf "No pages matching '%s'" query
+      | matches ->
+        let lines = List.map (fun (line, _, _) -> line) matches in
         sprintf "## Search Results (%d)\n\n%s"
-          (List.length matches) (String.concat "\n" matches)
+          (List.length lines) (String.concat "\n" lines)
     in
     text_ok ~tool_name ~start_time (with_unopened answer unopened)
   end

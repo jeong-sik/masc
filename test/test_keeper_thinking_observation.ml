@@ -56,7 +56,7 @@ let sample_content =
 ;;
 
 let thinking_lines root =
-  Trajectory.read_all_lines ~masc_root:root ~keeper_name ~trace_id:(trace_id ())
+  Trajectory.read_recent_lines ~masc_root:root ~keeper_name ~trace_id:(trace_id ())
   |> List.filter_map (function
     | Trajectory.Withheld_thinking entry -> Some entry
     | Trajectory.Tool_call _ -> None)

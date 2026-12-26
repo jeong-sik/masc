@@ -12,25 +12,21 @@ val autocompact_window : int -> (autocompact_window, string) result
     takes no such window. Runtime config load refuses such a declaration
     through this function. *)
 
+(** A replacement is the session's system prompt until compaction. A turn's
+    addition follows the client's own system prompt and is read on every
+    launch, including a resume of a session started without it. *)
+type system_prompt =
+  | Replace_for_session of string
+  | Append_for_turn of string
+
 type config =
   { cli_path : string
     (** The client command. {!Runtime_claude_auth_status.probe_subscription} and {!Runtime_claude_code.run_turn} look for it at
         each start ({!Runtime_official_cli_install.spawn_path}). *)
   ; cwd : string
   ; model : string option
-  ; system_prompt : string option
-    (** [None] omits [--system-prompt], which is what leaves the CLI's
-        built-in prompt in place; [Some text] passes the flag and replaces
-        that prompt entirely. "" is not a way to spell [None]: the client
-        reads any string as the prompt, so an empty one replaces the built-in
-        prompt with nothing rather than keeping it. A caller that wants the
-        built-in prompt plus its own text needs a different flag
-        ([--append-system-prompt]), which this client does not send.
-        On a [Resume] the client sends the system prompt it recorded at the
-        session's first launch until the conversation is compacted
-        ([--system-prompt-snapshot on], which [command] always passes), so
-        text placed here on a
-        resume does not reach the model before then. *)
+  ; system_prompt : system_prompt option
+    (** [None] keeps the client's own prompt and its session snapshot. *)
   ; admission_timeout_s : float
     (** Finite bound for the post-spawn initialize exchange and callbacks
         before the user turn is written. It is the only window: once the user
@@ -108,7 +104,7 @@ val command :
   session_mode:Runtime_claude_turn.session_mode ->
   session_id:string ->
   (string list, Runtime_claude_error.error) result
-(** Build CLI argv from the prepared replacement file. A configured prompt
+(** Build CLI argv from the prepared system prompt file. A configured prompt
     requires a file; an unset prompt requires None. Prompt bytes never occupy argv.
     Exposed because the flag set is a
     contract with the installed client — tests pin how [config.native]

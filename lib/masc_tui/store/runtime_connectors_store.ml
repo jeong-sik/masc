@@ -28,6 +28,23 @@ let connector_bindings (c : Wire_connectors.connector_row) =
   | Some (Wire_connectors.Bindings_read bindings) -> bindings
   | Some (Wire_connectors.Bindings_unreadable _) | None -> []
 
+type gateway_line =
+  | Socket of Wire_connectors.connector_gateway
+  | Trigger of string
+  | Directory of Wire_connectors.server_directory
+  | Bot_and_trigger of Wire_connectors.server_directory * string
+
+let gateway_lines (c : Wire_connectors.connector_row) =
+  match c.gateway with
+  | None -> []
+  | Some ({ trigger_policy; server_directory; _ } as gateway) -> (
+      Socket gateway
+      ::
+      (match server_directory with
+      | None -> [ Trigger trigger_policy ]
+      | Some directory ->
+          [ Directory directory; Bot_and_trigger (directory, trigger_policy) ]))
+
 let filtered_connectors t =
   let cs =
     match Observed.to_option t.Runtime_state.connectors with

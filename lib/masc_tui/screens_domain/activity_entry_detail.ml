@@ -14,7 +14,7 @@ type heading = {
 let heading ~tz_offset_sec entry =
   match entry with
   | Infra_store.Entry_log e ->
-      let level, tone = H.log_level_badge e.level in
+      let level, tone = Timeline_text.level_badge e.level in
       {
         card = "LOG #" ^ Int.to_string e.seq;
         title = Printf.sprintf "[LOG/%s] %s/%s" level e.source e.module_name;

@@ -1553,7 +1553,7 @@ let test_p0_4_minimal_anchor_only_latched_across_memory_retry () =
        let () =
          Eio_main.run (fun env ->
            Fs_compat.set_fs env#fs;
-           let sha256 = Agent_core_sha256.hex "seed-sha" in
+           let sha256 = Agent_core_sha256.digest_string "seed-sha" in
            let claimed =
              match
                Store.claim
@@ -1766,7 +1766,7 @@ let test_p0_4_minimal_anchor_only_commits_anchor_despite_librarian_front () =
        let () =
          Eio_main.run (fun env ->
            Fs_compat.set_fs env#fs;
-           let sha256 = Agent_core_sha256.hex "seed-sha-librarian" in
+           let sha256 = Agent_core_sha256.digest_string "seed-sha-librarian" in
            let claimed =
              match
                Store.claim

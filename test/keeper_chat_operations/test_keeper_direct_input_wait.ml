@@ -12,7 +12,7 @@ let call_id = "019a0010-1000-7000-8000-000000000031"
 let input = `Assoc ["message",`String "original request";"metadata",`Assoc ["speaker",`String "operator"]]
 let checkpoint bytes = Keeper_checkpoint_ref.of_persisted
   ~trace_id:(Keeper_id.Trace_id.of_string "trace-direct-input" |> value)
-  ~turn_count:2 ~sha256:(Agent_core_sha256.hex bytes)
+  ~turn_count:2 ~sha256:(Agent_core_sha256.digest_string bytes)
   |> function Ok reference -> reference | Error _ -> fail "invalid checkpoint fixture"
 let seed = checkpoint "seed"
 let owned = checkpoint "exact pending bytes"
@@ -275,7 +275,7 @@ let test_response_commit_uncertainty after_commit () = with_path @@ fun path ->
 (* These refs deliberately permit S to extend W. They are journal identity
    fixtures, not proof of a valid physical checkpoint transformation. *)
 let response_checkpoint turn bytes = Keeper_checkpoint_ref.of_persisted ~trace_id:owned.trace_id
-  ~turn_count:turn ~sha256:(Agent_core_sha256.hex bytes)
+  ~turn_count:turn ~sha256:(Agent_core_sha256.digest_string bytes)
   |> function Ok reference -> reference | Error _ -> fail "invalid response reference"
 let response_source=response_checkpoint 3 "canonical extended original history"
 let response_candidate=response_checkpoint 3 "frozen consumed response"
@@ -446,7 +446,7 @@ let test_intent_strict_codec_and_reference_domain () = with_path @@ fun path -> 
       (Option.equal Semantic.equal_input_response_intent (Some intent) restored.input_response_intent))
     [Agent_core.Hooks.Answer (`Assoc ["choice",`String "yes"]);Agent_core.Hooks.Declined;Agent_core.Hooks.Timeout];
   let foreign=Keeper_checkpoint_ref.of_persisted ~trace_id:(Keeper_id.Trace_id.of_string "foreign-trace" |> value)
-      ~turn_count:3 ~sha256:(Agent_core_sha256.hex "foreign candidate") |> Result.get_ok in
+      ~turn_count:3 ~sha256:(Agent_core_sha256.digest_string "foreign candidate") |> Result.get_ok in
   List.iter (fun (source,candidate) -> rejected (Semantic.input_response_intent ~destination:Semantic.Canonical_input ~waiting ~source ~candidate ~response:Agent_core.Hooks.Declined))
     [response_source,foreign;response_source,response_source;response_source,owned;
      response_checkpoint 1 "regressed source",response_checkpoint 1 "regressed candidate";
@@ -504,7 +504,8 @@ let branch_call_id = "019a0010-1000-7000-8000-000000000032"
 let branch_locator = Agent.execution_locator_of_yojson
   (`Assoc ["version",`Int 1;"run_id",`String "execution-run-direct-input-branch"]) |> value
 let bind_branch execution =
-  let call=Native.create ~call_id:branch_call_id ~runtime_id:"native.primary" ~operation_digest:execution.Semantic.input_sha256
+  let call=Native.create ~call_id:branch_call_id ~runtime_id:"native.primary"
+    ~operation_digest:(Agent_core_sha256.to_hex execution.Semantic.input_sha256)
     ~api:Native.Continue_from_checkpoint ~seed_checkpoint:response_candidate ~locator:branch_locator |> value in
   let execution=Semantic.update_native_call ~now:21. ~expected:Native.No_native_call ~replacement:(Native.Active call) execution
     |> Result.map_error Semantic.error_to_string |> value in
@@ -581,9 +582,9 @@ let test_branch_strict_codec () = with_path @@ fun path -> with_store path @@ fu
   let encoded=Semantic.to_json branched in
   let branch=List.assoc "input_branch" (fields encoded) in
   let foreign=Keeper_checkpoint_ref.of_persisted ~trace_id:(Keeper_id.Trace_id.of_string "foreign-branch-trace" |> value)
-    ~turn_count:4 ~sha256:(Agent_core_sha256.hex "foreign") |> Result.get_ok in
+    ~turn_count:4 ~sha256:(Agent_core_sha256.digest_string "foreign") |> Result.get_ok in
   let checkpoint_json reference = `Assoc ["trace_id",`String (Keeper_id.Trace_id.to_string reference.Keeper_checkpoint_ref.trace_id);
-    "turn_count",`Int reference.turn_count;"sha256",`String reference.sha256] in
+    "turn_count",`Int reference.turn_count;"sha256",`String (Agent_core_sha256.to_hex reference.sha256)] in
   let with_branch branch=replace "input_branch" branch encoded in
   List.iter (fun json -> rejected (Semantic.of_json json)) [
     `Assoc (List.remove_assoc "input_branch" (fields encoded));

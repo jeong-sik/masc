@@ -176,7 +176,9 @@ let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
         true
   in
   let diag_task_override =
-    if not is_runnable then None
+    if not is_runnable then
+      Option.bind diag (fun (d : Wire_keeper_diagnostics.keeper_diagnostics) ->
+          d.boot_refusal)
     else
       match diag with
       | Some d when Option.is_some d.runtime_blocker_summary ->
@@ -1128,9 +1130,10 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
 
 (* The roster lists two keepers that have no row in the fleet table: one
    whose meta did not read, sent with only its name and the read error, and
-   one declared in config that has never started, sent with only its name and
-   what stands before its first start. Each gets a line under the table instead, up to
-   a third of the card; unreadable ones come first. *)
+   one declared in config that has never started, sent with only its name, what
+   stands before its first start and why the server refused it. Each gets a line
+   under the table instead, up to a third of the card; unreadable ones come
+   first. *)
 let rowless_lines_max = 3
 
 type rowless_keeper =
@@ -1197,17 +1200,28 @@ let rowless_line ~(theme : Theme.t) ~bg ~lang = function
           u.reason )
   | Declared_line (d : Wire_keepers_roster.declared_keeper) ->
       let style =
-        if List.mem Wire_keepers_roster.Declaration_invalid d.requirements then
-          Typography.status ~bg theme Theme.Status_attention
+        if
+          Option.is_some d.boot_refusal
+          || List.mem Wire_keepers_roster.Declaration_invalid d.requirements
+        then Typography.status ~bg theme Theme.Status_attention
         else Typography.whisper ~bg theme
       in
+      let why =
+        match d.boot_refusal with
+        | Some reason -> [ reason ]
+        | None ->
+            List.filter_map
+              (fun requirement ->
+                Option.map (Say.resolve lang)
+                  (preparation_requirement_say requirement))
+              d.requirements
+      in
       let words =
-        Say.make ~ko:"시작 안 함" ~en:"not started"
-        :: List.filter_map preparation_requirement_say d.requirements
+        Say.resolve lang (Say.make ~ko:"시작 안 함" ~en:"not started") :: why
       in
       ( style,
         Printf.sprintf "%s %s: %s" (Glyph.to_utf8 Glyph.Live_idle) d.name
-          (String.concat " · " (List.map (Say.resolve lang) words)) )
+          (String.concat " · " words) )
 
 let draw_rowless_keepers grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =

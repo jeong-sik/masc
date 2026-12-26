@@ -28,15 +28,17 @@ type t = private {
   folder : string option;  (** Where the files of a caller are. *)
   now : unit -> float;
   chance : int -> int;  (** A number from 0 and below this one, by lot. *)
-  patience : unit -> unit Eio.Promise.t Lazy.t;
-      (** How long a call waits for its drawings, from when it first waits. *)
-  moment : unit -> unit Eio.Promise.t Lazy.t;  (** The same for a person, who did something and waits to see it done. *)
+  until : unit Eio.Promise.t Lazy.t;
+      (** When this call has waited for long enough, counted from when it first
+          waits: for the start of the engine, its answers and its drawings
+          together. What it waited for goes on. *)
 }
 
 val create :
   sw:Eio.Switch.t -> state:string -> folder:string option -> browser:string option ->
   start:(unit -> (Line_program.t, string) result) -> now:(unit -> float) -> chance:(int -> int) ->
-  sleep:(float -> unit) -> t
+  sleep:(float -> unit) -> unit -> t
+(** One for each call, all of them of the same studio. *)
 
 val records : t -> (Store.db -> ('a, string) result) -> ('a, Reply.refusal) result
 val down : ('a, string) result -> ('a, Reply.refusal) result

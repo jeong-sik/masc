@@ -187,14 +187,15 @@ let move_inspector ~delta (active : Nav.inspector) (m : Model.t) =
         ~max_scroll:(Update_nav_scroll_limits.file_inspector_max_scroll peek m)
 
 let move_workspace ~delta ~viewport_rows (m : Model.t) dir =
-  let pane_index = m.nav.pane_index in
   match m.nav.workspace with
   | Nav.Pulse -> move_pulse ~delta ~viewport_rows m
-  | Nav.Keepers -> Update_nav_move_keepers.apply_move ~delta ~pane_index ~viewport_rows m dir
-  | Nav.Work -> Update_nav_move_work.apply_move ~delta ~pane_index ~viewport_rows m dir
-  | Nav.Knowledge -> Update_nav_move_knowledge.apply_move ~delta ~pane_index ~viewport_rows m
-  | Nav.Runtime -> Update_nav_move_runtime.apply_move ~delta ~pane_index ~viewport_rows m
-  | Nav.Infra -> Update_nav_move_infra.apply_move ~delta ~pane_index ~viewport_rows m
+  | Nav.Keepers ->
+      Update_nav_move_keepers.apply_move ~delta ~pane_index:m.nav.pane_index
+        ~viewport_rows m dir
+  | Nav.Work -> Update_nav_move_work.apply_move ~delta m dir
+  | Nav.Knowledge -> Update_nav_move_knowledge.apply_move ~delta m
+  | Nav.Runtime -> Update_nav_move_runtime.apply_move ~delta m
+  | Nav.Infra -> Update_nav_move_infra.apply_move ~delta m
 
 let apply_move (m : Model.t) dir =
   let allow_in_filter =
@@ -206,10 +207,9 @@ let apply_move (m : Model.t) dir =
   else if Option.is_none m.nav.overlay && Drafts.is_focused m.drafts then
     move_in_composer m dir
   else
-    let viewport_rows = Surface_frame.estimated_viewport_rows m in
     let delta = move_delta dir in
     match m.nav.overlay with
-    | Some overlay -> Update_nav_move_overlay.apply_move ~delta ~viewport_rows overlay m dir
+    | Some overlay -> Update_nav_move_overlay.apply_move ~delta overlay m dir
     | None ->
         if Sidebar_layout.sidebar_has_focus m then
           match dir with
@@ -233,4 +233,6 @@ let apply_move (m : Model.t) dir =
           | Keymap.Home | Keymap.End -> (
               match Model.active_inspector m with
               | Some active -> move_inspector ~delta active m
-              | None -> move_workspace ~delta ~viewport_rows m dir))
+              | None ->
+                  let viewport_rows = Surface_frame.estimated_viewport_rows m in
+                  move_workspace ~delta ~viewport_rows m dir))

@@ -122,6 +122,82 @@ let test_the_judge_is_not_shown_the_keepers_reasoning () =
   check yojson "and the judge is told how much was cut" (`Int 1)
     (bundle |> member "thinking_blocks_omitted")
 
+let test_the_judge_uses_the_approval_display_policy () =
+  with_temp_dir "hitl-display-policy" @@ fun base_path ->
+  install_queue base_path;
+  let fixture = "synthetic-projected-value-for-display-policy" in
+  let entry = pending_entry ~base_path ~input_tag:fixture () in
+  let env_dir = Filename.concat base_path
+      (Filename.concat Common.masc_dirname
+         (Filename.concat "secrets" (Filename.concat entry.keeper_name "env"))) in
+  Fs_compat.mkdir_p env_dir;
+  Out_channel.with_open_bin (Filename.concat env_dir "TEST_TOKEN") (fun file ->
+    output_string file (fixture ^ "\n"));
+  let numeric_fixture = 741852963 in
+  Out_channel.with_open_bin (Filename.concat env_dir "NUMERIC_TOKEN") (fun file ->
+    output_string file (string_of_int numeric_fixture ^ "\n"));
+  let request_context =
+    `Assoc
+      [ "initial", `Assoc [ "user_message", `String ("current " ^ fixture) ]
+      ; "completed_tool_calls",
+        `List
+          [ `Assoc
+              [ "input",
+                `Assoc
+                  [ "note", `String ("earlier " ^ fixture)
+                  ; "db_password", `String "plain fixture phrase"
+                  ; "numeric_value", `Int numeric_fixture
+                  ; "input_tokens", `Int 24
+                  ; "max_tokens", `Int 120
+                  ; ("label \"" ^ fixture ^ "\""), `Int 7
+                  ; "label \"[REDACTED]\"", `Int 8
+                  ]
+              ]
+          ]
+      ]
+  in
+  let messages = request_message_texts { entry with request_context = Some request_context } in
+  let body = List.hd (List.rev messages) in
+  let bundle = Yojson.Safe.from_string body in
+  let open Yojson.Safe.Util in
+  check string "request input uses display form" "[REDACTED]"
+    (bundle |> member "input" |> member "input_tag" |> to_string);
+  check string "current message uses display form" "current [REDACTED]"
+    (bundle |> member "request_context" |> member "initial" |> member "user_message" |> to_string);
+  check string "earlier input uses display form" "earlier [REDACTED]"
+    (bundle |> member "request_context" |> member "completed_tool_calls" |> index 0
+     |> member "input" |> member "note" |> to_string);
+  let earlier_input =
+    bundle |> member "request_context" |> member "completed_tool_calls" |> index 0
+    |> member "input"
+  in
+  check string "a secret field's ordinary value is masked" "[REDACTED]"
+    (earlier_input |> member "db_password" |> to_string);
+  check string "a numeric secret is masked" "[REDACTED]"
+    (earlier_input |> member "numeric_value" |> to_string);
+  check int "input token count remains numeric" 24
+    (earlier_input |> member "input_tokens" |> to_int);
+  check int "max token count remains numeric" 120
+    (earlier_input |> member "max_tokens" |> to_int);
+  check (list int) "both labels survive masking and JSON serialization" [ 7; 8 ]
+    (earlier_input |> to_assoc
+     |> List.filter_map (fun (name, value) ->
+       if String.starts_with ~prefix:"label \"[REDACTED]\"" name
+       then Some (to_int value)
+       else None)
+     |> List.sort Int.compare);
+  check bool "projection metadata survives masking" false
+    (bundle |> member "partial_context" |> to_bool);
+  let stored =
+    match Q.For_testing.get_pending_entry_unchecked ~id:entry.id with
+    | Some stored -> stored
+    | None -> fail "pending approval disappeared"
+  in
+  check string "original input stays available for matching" fixture
+    (stored.input |> member "input_tag" |> to_string);
+  check string "approval matching still uses the original input" entry.input_hash stored.input_hash
+;;
+
 let test_a_turn_without_reasoning_reports_nothing_cut () =
   with_temp_dir "hitl-no-thinking" @@ fun base_path ->
   install_queue base_path;
@@ -454,16 +530,27 @@ let test_host_context_reports_a_missing_durable_task_link () =
             ~task_id:"task-001" ());
        let entry = pending_entry ~base_path ~keeper_name:"fixture-keeper" () in
        let open Yojson.Safe.Util in
-       let task_link =
+       let read_task_link () =
          Request.capture_context_bundle ~entry
          |> member "host_context"
          |> member "task_link"
        in
+       let task_link = read_task_link () in
        check string "request/backlog disagreement is explicit" "request_link_missing"
          (task_link |> member "state" |> to_string);
        check (list string) "the authoritative active task is still visible"
          [ "task-001" ]
-         (task_link |> member "active_task_ids" |> to_list |> List.map to_string))
+         (task_link |> member "active_task_ids" |> to_list |> List.map to_string);
+       let goals task_link =
+         ( task_link |> member "linked_goal_ids" |> to_option (convert_each to_string)
+         , task_link |> member "goal_links_unread" |> to_option (fun _ -> ()) )
+       in
+       let answer = Alcotest.(pair (option (list string)) (option unit)) in
+       check answer "a Task with no Goal" (Some [], None) (goals task_link);
+       Workspace_utils.write_json config (Workspace_goal_index.goal_task_links_path config)
+         (`Assoc [ "links", `Int 7 ]);
+       check answer "links that cannot be read are not no links" (None, Some ())
+         (goals (read_task_link ())))
 ;;
 
 let test_missing_context_is_reported_as_partial () =
@@ -734,12 +821,52 @@ let test_judge_effect_prompt_comes_from_registry () =
       (Option.map Filename.basename resolution.file_path);
     check bool "no override stands in for the shipped text" false
       resolution.has_override;
-    check string "the worker renders the registry's text" resolution.effective
-      prompt;
+    check (result string string) "the worker renders the registry's text"
+      (Prompt_registry.render_prompt_template Prompt_names.judge_effect
+         [ "input_speaker", Prompt_registry.get_prompt Prompt_names.judge_input_speaker ])
+      (Ok prompt);
     (* A field name, not wording: the judge reads who sent a message under
        this key, so a renamed key must reach the prompt. *)
     check bool "the prompt names the field that says who sent a message" true
-      (String_util.contains_substring prompt Agent_core.Types.Input_speaker.key)
+      (String_util.contains_substring prompt Agent_core.Types.Input_speaker.key);
+    (* The other names the judge reads who sent a message by: where the message
+       that opened the turn has the same mark, and each kind the host writes. *)
+    let module Speaker = Masc.Keeper_input_speaker in
+    let account = { Speaker.channel = "slack"; user_id = Some "U1"; user_name = None } in
+    let keeper =
+      match Masc.Keeper_identity.Keeper_id.of_string "beta" with
+      | Some id -> id
+      | None -> fail "keeper id fixture"
+    in
+    (* A kind added to the type does not compile here until it is in the chain,
+       so none is left out of the prompt unseen. *)
+    let after : Speaker.t -> Speaker.t option = function
+      | Person Owner -> Some (Person (Owner_account account))
+      | Person (Owner_account _) -> Some (Person (External account))
+      | Person (External _) -> Some (Person (Guest account))
+      | Person (Guest _) -> Some (Person (Keeper keeper))
+      | Person (Keeper _) -> Some (Person (Agent_session "client"))
+      | Person (Agent_session _) -> Some (Host_prompt (Autonomous_wake { answered_asks = [] }))
+      | Host_prompt (Autonomous_wake _) -> Some (Host_prompt Official_client_resume)
+      | Host_prompt Official_client_resume ->
+        Some (Speaker.sent_again ~requested_by:Speaker.Owner ~request:"ask")
+      | Host_prompt (Request_sent_again _) -> None
+    in
+    let rec from speaker = speaker :: Option.fold ~none:[] ~some:from (after speaker) in
+    let words speaker =
+      let json = Speaker.to_json speaker in
+      List.filter_map
+        (fun key -> Yojson.Safe.Util.(member key json |> to_string_option))
+        [ "kind"; "host_prompt" ]
+    in
+    List.iter
+      (fun name ->
+        check bool ("the prompt names " ^ name) true
+          (String_util.contains_substring prompt ("`" ^ name ^ "`")))
+      ("request_context.initial.user_message_metadata"
+       :: "answered_asks"
+       :: "requested_by"
+       :: List.concat_map words (from (Speaker.Person Speaker.Owner)))
 ;;
 
 let suites =
@@ -757,6 +884,8 @@ let suites =
             test_the_judge_is_not_shown_the_keepers_reasoning
       ; test_case "the judge sees what the box refused" `Quick
             test_the_judge_sees_what_the_box_refused
+      ; test_case "the judge uses the approval display policy" `Quick
+            test_the_judge_uses_the_approval_display_policy
       ; test_case "a turn without reasoning reports nothing cut" `Quick
             test_a_turn_without_reasoning_reports_nothing_cut
       ; test_case "a context of another shape is carried through" `Quick

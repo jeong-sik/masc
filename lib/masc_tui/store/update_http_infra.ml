@@ -226,10 +226,10 @@ let system_logs ~now
         ~en:"System logs fetch" err m
 
 let activity_events ~now
-    (result : (Wire_infra.activity_event_item list * int, Msg.http_error) result)
+    (result : (Wire_infra.activity_event_item list, Msg.http_error) result)
     (m : Model.t) =
   match result with
-  | Ok (items, _next_seq) ->
+  | Ok items ->
       ( {
           m with
           infra = Infra_store.apply_activity_events_backfill items m.infra;

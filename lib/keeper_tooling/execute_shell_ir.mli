@@ -31,7 +31,6 @@ val too_complex_reason_tag :
     without taking a direct dependency on the gate. *)
 
 val validate_paths :
-  ?requires_existing_dir:bool ->
   ?sandbox:Masc_exec.Sandbox_target.t ->
   ?host_extra_roots:string list ->
   ?host_mount_aliases:Exec_policy.Paths.host_mount_alias list ->
@@ -43,10 +42,7 @@ val validate_paths :
     [workdir] is the folder the command runs in, by the name it has on the
     machine that runs it: relative paths are read from it, and for a [Micro_vm]
     or [Ssh] target they are compared with names of that machine.
-    When [requires_existing_dir] is false (or omitted and [sandbox] is an
-    endpoint-owned target such as [Micro_vm] or [Ssh]), [cwd] is validated for
-    lexical boundary containment without requiring the directory to physically
-    exist on the host. When [sandbox] is a [Micro_vm] or [Ssh] target, a path
+    When [sandbox] is a [Micro_vm] or [Ssh] target, a path
     within the Keeper's own root in the guest or on the endpoint
     ([workspace_root], where the command runs) is also accepted, and for
     [Ssh] so is a path within one of the endpoint's [allowed_paths]; callers
@@ -54,8 +50,8 @@ val validate_paths :
     {!Exec_policy.Paths.resolve_path}, e.g. the Keeper's own host sandbox root
     when [workdir] is a subdirectory inside it) and [host_mount_aliases] (for
     Docker bind mounts, projecting container-namespace paths under the
-    Keeper's container root to its host root before host symlink resolution
-    and existence checks). Every other target (and an omitted [sandbox]) keeps
+    Keeper's container root to its host root before host symlink
+    resolution). Every other target (and an omitted [sandbox]) keeps
     the default workdir + [/tmp] boundary. *)
 
 val dispatch :

@@ -367,22 +367,18 @@ let registered_dispatch_probe_tool = "test_keeper_registered_dispatch_probe"
 let probe_input_schema =
   `Assoc [ ("type", `String "object"); ("properties", `Assoc []) ]
 
-let register_probe_schema tool_name =
-  Tool_dispatch.register_module_tag
-    ~schemas:
-      [ ({ name = tool_name
-         ; description = "test registered dispatch probe"
-         ; input_schema = probe_input_schema
-         }
-          : Masc_domain.tool_schema )
-      ]
+let register_probe tool_name handler =
+  Tool_dispatch.publish
+    ~schema:
+      { Masc_domain.name = tool_name
+      ; description = "test registered dispatch probe"
+      ; input_schema = probe_input_schema
+      }
     ~tag:Tool_dispatch.Mod_misc
+    ~binding:(Registered handler)
 
 let register_registered_dispatch_probe () =
-  register_probe_schema registered_dispatch_probe_tool;
-  Tool_dispatch.register
-    ~tool_name:registered_dispatch_probe_tool
-    ~handler:(fun ~name ~args:_ ->
+  register_probe registered_dispatch_probe_tool (fun ~name ~args:_ ->
       tool_ok ~tool_name:name
         (Yojson.Safe.to_string
            (`Assoc

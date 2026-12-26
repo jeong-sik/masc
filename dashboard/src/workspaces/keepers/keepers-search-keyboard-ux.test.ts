@@ -96,7 +96,7 @@ describe('Keepers search & keyboard UX', () => {
       makeRosterItem('gamma-three', { group: 'team-c', runtime_id: 'rt-gamma' }),
     ]
 
-    it('focuses search on `/`, preserves .kp-roster-top adjacency, shows match count, and handles Escape clear-then-blur', () => {
+    it('focuses search on `/`, shows match count, and handles Escape clear-then-blur', () => {
       const view = render(html`<${KeeperRoster}
         roster=${observedValue(items, Date.now())}
         turnsObservation=${null}
@@ -107,7 +107,6 @@ describe('Keepers search & keyboard UX', () => {
 
       const search = view.getByRole('searchbox', { name: 'Keeper 검색' }) as HTMLInputElement
       expect(search.getAttribute('data-shortcut-search')).toBe('true')
-      expect(view.container.querySelector('.kp-roster-top')?.nextElementSibling?.matches('input[type="search"]')).toBe(true)
       expect(view.queryByTestId('keeper-roster-match-count')).toBeNull()
 
       fireEvent.keyDown(document.body, { key: '/' })

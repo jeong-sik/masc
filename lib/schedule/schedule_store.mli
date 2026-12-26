@@ -169,8 +169,9 @@ exception
     ; recovery_err : string option
     }
 
-(** Read-only snapshot. Returns an empty state only when neither the ledger nor
-    its [.last-good] recovery file exists; when the ledger is gone but the
+(** Read-only snapshot of every kept schedule, finished ones included. Returns an
+    empty state only when neither the ledger nor its [.last-good] recovery file
+    exists and none has finished; when the ledger is gone but the
     recovery file parses, the recovered state is returned and the substitution is
     logged. Raises {!Corrupt_ledger_exn} when ledger bytes exist but yield no
     state. Never writes to disk. *)
@@ -219,6 +220,7 @@ val read_state_observed :
     diagnostics remain in the store's existing warning/error channel. *)
 
 val state_of_yojson : Yojson.Safe.t -> (state, string) result
+(** What one of the two files holds. [read_state] joins them. *)
 
 val find_schedule :
   state -> schedule_id:string -> Schedule_domain.schedule_request option
@@ -543,7 +545,13 @@ val read_notes_for_schedule :
     corrupt. *)
 
 val schedules_filename : string
-(** The schedule ledger below [<base>/.masc]. *)
+(** The schedule ledger below [<base>/.masc]: the schedules that can still run,
+    with their wakes. Every mutation rewrites it. *)
+
+val finished_schedules_filename : string
+(** The schedules that finished and are still kept, with their wakes, beside
+    {!schedules_filename} and in the same format. It is written only when what it
+    holds changes, and has no recovery mirror. *)
 
 val schedule_notes_filename : string
 (** The append-only schedule notes JSONL log below [<base>/.masc]. *)

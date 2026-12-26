@@ -8,11 +8,13 @@ let test_patchbay_same_count_replacement () =
   let name = "masc_schedule_list" in
   let schema = List.find (fun (s : Masc_domain.tool_schema) -> String.equal s.name name)
       Tool_schemas_schedule.schemas in
-  if not (Tool_dispatch.is_tag_registry_initialized ()) then (
+  if not Tool_dispatch.Snapshot.(initialized (current ())) then (
     Masc.Unified_tool_registry.register_all ();
     Tool_dispatch.mark_tag_registry_initialized ());
   let original = Option.get (Tool_dispatch.lookup_tag name) in
-  let install tag = Tool_dispatch.register_module_tag ~schemas:[schema] ~tag in
+  let install tag = Tool_dispatch.publish ~schema ~tag ~binding:Tag_dispatch in
+  let registered () =
+    List.length Tool_dispatch.Snapshot.(registered_names (current ())) in
   Fun.protect ~finally:(fun () -> install original) @@ fun () ->
   let category () =
     exec_ok ~config ~allow_mutations:false
@@ -22,10 +24,10 @@ let test_patchbay_same_count_replacement () =
     |> List.find (fun row -> String.equal name (gql_string (gql_member "toolName" row)))
     |> gql_member "category" |> gql_string in
   install Mod_schedule;
-  let count = Tool_dispatch.tag_registry_count () in
+  let count = registered () in
   Alcotest.(check string) "first publication" "SCHEDULE" (category ());
   install Mod_wiki;
-  Alcotest.(check int) "same size" count (Tool_dispatch.tag_registry_count ());
+  Alcotest.(check int) "same size" count (registered ());
   Alcotest.(check string) "replacement" "WIKI" (category ())
 
 (* The record keeps the channel of a post that called the owner, so its line

@@ -1,7 +1,5 @@
 module Shell_gate = Masc_exec_command_gate.Shell_command_gate
 
-let lit text = Masc_exec.Shell_ir.Lit (text, Masc_exec.Shell_ir.default_meta)
-
 let simple_bin
       ?cwd_raw
       ?(sandbox = Masc_exec.Sandbox_target.host ())
@@ -15,7 +13,7 @@ let simple_bin
   in
   Masc_exec.Shell_ir.Simple
     { bin
-    ; args = List.map lit args
+    ; args = List.map Masc_exec.Shell_ir.argv_word args
     ; env = []
     ; cwd
     ; redirects = []
@@ -32,12 +30,6 @@ type dispatch_error =
 let parse_reason_tag = Shell_gate.parse_reason_tag
 let too_complex_reason_tag = Shell_gate.too_complex_reason_tag
 
-let requires_existing_dir_of_sandbox = function
-  | Masc_exec.Sandbox_target.Host
-  | Docker _ -> true
-  | Micro_vm _ | Ssh _ | Delegated _ -> false
-;;
-
 (* An ssh or microVM command runs in the Keeper's own root on the endpoint
    or in the guest, and Execute reports its cwd under that root; an ssh
    endpoint may also declare extra roots ([exec.ssh.endpoints.<name>]
@@ -52,26 +44,18 @@ let extra_roots_of_sandbox = function
 ;;
 
 let validate_paths
-      ?requires_existing_dir
       ?sandbox
       ?(host_extra_roots = [])
       ?(host_mount_aliases = [])
       ~workdir
       ir
   =
-  let requires_existing_dir =
-    match requires_existing_dir, sandbox with
-    | Some req, _ -> req
-    | None, Some target -> requires_existing_dir_of_sandbox target
-    | None, None -> true
-  in
   let extra_roots =
     match sandbox with
     | Some target -> extra_roots_of_sandbox target
     | None -> []
   in
   Exec_policy.validate_shell_ir_paths
-    ~requires_existing_dir
     ~workdir
     ~host_extra_roots
     ~host_mount_aliases

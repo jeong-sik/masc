@@ -48,7 +48,7 @@ type t =
            they cannot serve now, with why. *)
   ; skills_left_out : string list
   ; tools : tool list
-  ; tool_surface_sha256 : string option
+  ; tool_surface_sha256 : Agent_core_sha256.t option
   }
 
 type unavailable =

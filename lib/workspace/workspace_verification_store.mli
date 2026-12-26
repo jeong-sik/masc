@@ -211,9 +211,10 @@ type host_tree = Agent_bundle | Docker_mount
 type producer_host
 
 val bind_producer_host :
-  base_path:string -> producer:string -> host_tree -> (producer_host, string) result
-(** Bind an exact producer key and its selected host root for one request.
-    A shared mount's parent cannot itself be an agent's bundle. *)
+  base_path:string -> producer:Keeper_id.Keeper_name.t -> host_tree -> producer_host
+(** Bind a producer and its selected host root for one request. A folder of a
+    Keeper name is one producer's alone, so the parent of a shared mount cannot
+    itself be an agent's bundle. *)
 
 val bound_host_root : producer_host -> string
 val producer_host_reader :

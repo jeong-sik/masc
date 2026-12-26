@@ -1,5 +1,5 @@
-(** A webhook protocol of a Lane webhook connection, and how its key is
-    read. *)
+(** A webhook protocol of a Lane webhook connection and how its key is read,
+    the address a sender posts to, and the name of the event it makes. *)
 
 type t =
   | Masc_v1
@@ -38,3 +38,14 @@ val decode_key : t -> string -> (string, string) result
       not empty; the key is that text, bytes as they are.
 
     The error never holds key bytes. *)
+
+val is_one_segment : string -> bool
+(** Whether a name can stand in a connection's address, and name the directory
+    of an installation's keys. *)
+
+val endpoint_path : installation_id:string -> binding_id:string -> string
+(** The path a sender posts an inbound connection's events to. *)
+
+val named_event_id : installation_id:string -> binding_id:string -> delivery_id:string -> string
+(** The event that a delivery with its own ID becomes, on the first arrival
+    and on a retry. *)

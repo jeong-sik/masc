@@ -19,6 +19,7 @@ type gate_pending = {
   id : string;
   keeper : string;
   tool_name : string;
+  (** The tool the request asks to run, also when a review holds its call. *)
   input_json : string;
   (** The whole input of the call, with its secret values masked by the server. *)
   waiting_s : float option;
@@ -55,14 +56,28 @@ type hitl_status = {
   judge_lane : judge_lane_status;
 }
 
+(** What the auto judge advises for a waiting call. *)
+type gate_judgment =
+  | Judged_approve
+  | Judged_deny
+  | Judged_require_human
+
+(** Where the auto judge stands with a waiting call. In the manual mode it is
+    asked about none of them, so [Summary_not_requested] stays until a person
+    decides. *)
+type gate_summary =
+  | Summary_not_requested
+  | Summary_pending
+  | Summary_failed of string option
+  | Summary_available of { judgment : gate_judgment; text : string option }
+
 type gate_retry_meta = {
   id : string;
   input_hash : string;
   sequence : int;
   exact_attempt : Yojson.Safe.t;
   summary_attempt_disposition : Yojson.Safe.t;
-  summary_text : string option;
-  summary_judgment : string option;
+  summary : gate_summary;
 }
 
 type gate_rule = {
@@ -84,7 +99,7 @@ type gate_resolved_row = {
   id : string;
   event : string;
   keeper : string;
-  tool : string;
+  tool : string;  (** As [tool_name] of {!gate_pending}. *)
   decision : string;
   decision_kind : string option;
   decision_reason : string option;

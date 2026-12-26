@@ -1,9 +1,12 @@
 type t =
   | File_path of string
+  | Endpoint_path of { host : string; port : int; path : string }
   | Host_cwd of string
 
 let key = function
   | File_path path -> "file\000" ^ path
+  | Endpoint_path { host; port; path } ->
+    Printf.sprintf "endpoint\000%s\000%d\000%s" (String.lowercase_ascii host) port path
   | Host_cwd path -> "host-cwd\000" ^ path
 ;;
 

@@ -26,7 +26,7 @@
     routes use [Server_auth_gate_wrappers] to call [Auth_gate.decide].
     Self-authenticated routes apply their own protocol checks in the handler.
     {!run} makes the table with {!Server_account_table.make} before it
-    listens.
+    listens, and the table tells {!Server_credential_use.note} of each request.
 
     The table holds the three health probes, the login routes
     ({!Server_login_http.add_routes}): the start and the callback of a
@@ -153,6 +153,10 @@ type keeper_migration_refusal =
   | Invalid_definition of { path : string; detail : string }
 
 val keeper_migration_refusal_to_string : keeper_migration_refusal -> string
+
+val keeper_definition_paths : base_path:string -> (string list, refusal) result
+(** The declaration paths inspected at boot. A missing folder has no declarations.
+    A folder that exists but cannot be listed is a refusal. Reads no TOML contents. *)
 
 (** Lists and validates the existing Keeper TOMLs before an operator migration.
     Uses the folder and journal checks of account boot

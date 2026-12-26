@@ -3,7 +3,9 @@ name = "keeper_artifact_publish"
 domain = "knowledge"
 description = """
 Publish a standalone report, document or self-contained HTML result \
-to the dashboard Artifacts library. Saves exact content and returns a durable \
+to the dashboard Artifacts library. Give the text as content, or name a file \
+that is stored already as artifact: a page a tool made is published as it is, \
+without writing it out again. Saves the exact bytes and returns a durable \
 open link. When the workspace has a public address, public_revision_url is that \
 link on the address a person opens: include it when reporting the result. \
 Without one, revision_url is only a dashboard path. An artifact is one \
@@ -65,9 +67,13 @@ required = true
 description = "Publish a document that others will edit together as markdown: keeper_artifact_draft cannot open an html artifact as a shared draft."
 
 [[params]]
+name = "artifact"
+type = "string"
+description = "Instead of content: the sha256 of a stored UTF-8 file, from the sha256= value of a [masc:blob ...] marker or from a keeper_artifact_transfer export."
+
+[[params]]
 name = "content"
 type = "string"
-required = true
 description = """
 Complete Markdown or self-contained HTML source text, preserved exactly. The text itself, not a file path. \
 For HTML artifacts, prefer visual structuring matched to the subject: declare <html lang="ko" data-masc-foundation="on">, \
@@ -87,6 +93,16 @@ Use a plain-text figcaption and one data table: <figure data-masc-chart="column"
 Use any non-empty category label for the first header (e.g., 항목 or a domain label), use the remaining headers for series names, and use the first cell in each data row for the category. \
 Numeric cells contain plain numbers or are empty for missing values; zero is a value. Pie charts require one series with no negative values. Do not merge cells or use nested formatting in a chart table. \
 Ordinary document tables can use rowspan/colspan. Putting a custom <svg> inside the same <figure> or setting data-masc-foundation="off" on <html> skips automatic data-masc-chart synthesis."""
+
+[[one_of]]
+required = ["content"]
+forbidden = ["artifact"]
+description = "Publish this text."
+
+[[one_of]]
+required = ["artifact"]
+forbidden = ["content"]
+description = "Publish a stored file."
 
 [[params]]
 name = "id"

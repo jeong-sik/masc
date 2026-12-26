@@ -1667,6 +1667,14 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) -> p.entry.tool_name)
+        ; Schema.field "heldTool"
+            ~doc:
+              "When toolName is a review that holds another tool's call, that tool."
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : pending_item) ->
+              Keeper_gate_types.held_tool ~operation:p.entry.tool_name
+                ~input:p.entry.input)
         ; Schema.field "inputHash"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]

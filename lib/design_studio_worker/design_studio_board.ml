@@ -31,6 +31,7 @@ let of_a_flaw = function
   | Decided_twice name -> Printf.sprintf "토대에 %s 줄이 두 번 있습니다." name
   | Lacks { who; what } -> Printf.sprintf "토대의 %s 줄에 필요한 %s 줄이 없습니다." who what
   | Runs_in_a_circle names -> "토대의 줄들이 서로를 필요로 합니다: " ^ String.concat ", " names
+  | One_in_css { first; later } -> Printf.sprintf "토대의 두 이름이 페이지에서는 같은 이름입니다: %s, %s" first later
 
 let of_a_refusal ({ why; say } : Protocol.no) = match why with
   | Too_heavy -> "페이지가 너무 무겁습니다."
@@ -45,7 +46,9 @@ let of_a_refusal ({ why; say } : Protocol.no) = match why with
 let of_the_engine = function
   | Engine.Refused no -> of_a_refusal no
   | Not_here why -> "그리는 프로그램을 켜지 못했습니다: " ^ why
-  | Not_yet _ | Took_too_long _ -> "너무 오래 걸려서 멈췄습니다."
+  | Starting -> "그리는 프로그램이 아직 켜지는 중입니다."
+  | Not_yet -> "그리는 프로그램이 아직 답하지 않았습니다."
+  | Took_too_long _ -> "너무 오래 걸려서 멈췄습니다."
   | Broke_off _ -> "그리는 프로그램이 두 번 꺼졌습니다."
   | Another_build _ -> "masc가 새 판으로 바뀌었습니다. 서버를 다시 켜야 합니다."
 

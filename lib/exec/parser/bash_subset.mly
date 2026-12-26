@@ -29,7 +29,9 @@ let file_redirect fd target mode =
    a lone stage to Shell_ir.Simple, several to Shell_ir.Pipeline, and a
    non-empty tail to Shell_ir.Sequence. */
 
-%token <string * Masc_exec.Shell_ir.arg_meta> WORD
+/* WORD is a word whose text is on the line, with that text in front.
+   MIXED_WORD holds an expansion, so there is no text to carry. */
+%token <string * Masc_exec.Shell_ir.arg> WORD
 %token <Masc_exec.Shell_ir.arg> MIXED_WORD
 /* A word whose text is not known and that is not in the source: the lexer
    never makes one. [Bash.parse_string_then_word] puts it in front of EOF. */
@@ -61,7 +63,7 @@ let file_redirect fd target mode =
    holding any expansion arrives as MIXED_WORD, which the redirect
    target below does not accept. *)
 word:
-  | value = WORD { let text, meta = value in Masc_exec.Shell_ir.Lit (text, meta) }
+  | value = WORD { snd value }
   | arg = MIXED_WORD { arg }
 
 part:
@@ -70,9 +72,10 @@ part:
       let src, dst = pair in
       Redirect (Redirect_scope.Fd_to_fd { src; dst })
     }
-  (* The redirect target stays a literal, so the path policy checks the path
-     the command will open. A substituted path has no value at parse time.
-     [> $OUT] therefore fails to parse rather than passing unchecked. *)
+  (* The redirect target is a word whose text is known, so the path policy
+     checks the path the command will open. A substituted path has no value at
+     parse time. [> $OUT] therefore fails to parse rather than passing
+     unchecked. *)
   | item = FILE_REDIRECT_OP target = WORD {
       let fd, mode = item in
       Redirect (file_redirect fd (fst target) mode)

@@ -14,8 +14,8 @@ let create ?on_flush_error root trace_id =
   T.create_accumulator ?on_flush_error ~masc_root:root ~keeper_name:"keeper" ~trace_id ()
 
 let entry tool_name : T.tool_call_entry =
-  { ts=1.; ts_iso="2026-10-16T00:00:00Z"; turn=1; round=1; tool_name
-  ; args_json="{}"; gate_decision=T.Pass; result=Some "ok"; duration_ms=1
+  { ts=1.; ts_iso="2026-10-16T00:00:00Z"; turn=1; tool_name
+  ; args=`Assoc []; result=Some "ok"; duration_ms=1
   ; error=None; execution_id=None }
 
 let record acc name =
@@ -43,7 +43,7 @@ let labels root trace_id =
 
 let finalized acc =
   match T.finalize acc T.Completed with
-  | T.Finalized trajectory -> trajectory
+  | T.Finalized summary -> summary
   | T.Finalization_pending state ->
     Alcotest.failf "finalization pending: %s" (B.outcome_label state)
 
@@ -78,8 +78,8 @@ let test_prewrite_callback_and_later_turn () =
   Unix.mkdir obstacle 0o700;
   T.flush_all_pending ();
   Alcotest.(check bool) "background flush settles previous summary" true (T.For_testing.finalized old);
-  ignore (finalized later : T.trajectory);
-  ignore (finalized old : T.trajectory);
+  ignore (finalized later : T.summary);
+  ignore (finalized old : T.summary);
   Alcotest.(check (list string)) "FIFO and one summary per accumulator"
     ["first"; "summary"; "later"; "summary"] (labels obstacle "shared");
   Alcotest.(check bool) "late record refused explicitly" true
@@ -113,7 +113,7 @@ let test_partial_rollback_retry () =
   Alcotest.(check int) "both rows still owned" 2 (T.For_testing.pending_depth acc);
   failing := false;
   record acc "three";
-  ignore (finalized acc : T.trajectory);
+  ignore (finalized acc : T.summary);
   Alcotest.(check (list string)) "retry exactly once in accepted order"
     ["one"; "two"; "three"; "summary"] (labels root "rollback")
 
@@ -132,7 +132,7 @@ let test_failed_rollback_blocks_only_its_trace () =
    | _ -> Alcotest.fail "unknown commit was retried or finalized");
   let healthy = create root "healthy" in
   record healthy "healthy-row";
-  ignore (finalized healthy : T.trajectory);
+  ignore (finalized healthy : T.summary);
   T.flush_all_pending ();
   Alcotest.(check int) "unknown trace never blindly retries" before !attempts;
   Alcotest.(check int) "partial bytes not truncated" written (Unix.stat (path root "unknown")).Unix.st_size;
@@ -196,7 +196,7 @@ let test_concurrent_enqueue_during_actual_transaction () =
         (T.flush_pending acc = B.Busy);
       Eio.Promise.resolve publish_release ());
   Alcotest.(check int) "new enqueue retained after prefix acknowledgment" 1 (T.For_testing.pending_depth acc);
-  ignore (finalized acc : T.trajectory);
+  ignore (finalized acc : T.summary);
   Alcotest.(check (list string)) "no reordering or loss during write"
     ["first"; "second"; "summary"] (labels root "concurrent")
 

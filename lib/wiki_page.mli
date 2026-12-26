@@ -86,11 +86,24 @@ val describe_unreadable : string -> frontmatter_error -> string
 (** [describe_unreadable path error] is ["<basename> (<reason>)"], the line
     every wiki surface prints for a page that does not read. *)
 
+val max_page_bytes : int
+(** The size of the largest page file, 512 KiB with its header. The lists, the
+    search and the reads of the wiki leave out a larger file. *)
+
+type rendered = private string
+(** A page file of at most {!max_page_bytes}. Only {!render_page} makes one,
+    and a page is written from nothing else, so what is written can be read. *)
+
 val render_page :
-  ?preserve_exact_body:bool -> frontmatter -> updated:Line.t -> body:string -> string
+  ?preserve_exact_body:bool ->
+  frontmatter ->
+  updated:Line.t ->
+  body:string ->
+  (rendered, string) result
 (** The page file as written: the header, a blank line, then [body].
     When [preserve_exact_body] is [true] (default [false]), no trailing line
-    feed is appended when [body] lacks one. *)
+    feed is appended when [body] lacks one. [Error] names the size of a page
+    that would be too large, and the limit. *)
 
 val page_body : string -> string
 (** The body as the writer sent it: everything after the header, without the

@@ -62,6 +62,21 @@ val microvm_endpoint_route : Keeper_sandbox_remote.t -> Yojson.Safe.t
     workspace root. *)
 val read_authority_workspace_root : read_authority -> string
 
+val in_shared_tmp : string -> bool
+(** Whether this endpoint path is /tmp or lies in it, by its spelling. Every
+    keeper of the endpoint and every account on that machine can leave a file
+    or a link there. *)
+
+val names_shared_tmp :
+  Keeper_types_profile_sandbox.sandbox_profile -> path:string -> cwd:string option -> bool
+(** Whether a file tool of a keeper on this profile names a path in /tmp of an
+    SSH endpoint, by the spelling {!declared_lookup_of_endpoint} reads. Whether
+    that endpoint declares /tmp in [allowed_paths] is not asked here, so any
+    endpoint that opens /tmp gets the provenance rule and where [remote_root]
+    lies in /tmp the absolute name of the keeper's own file counts too. A link
+    is not followed. A Docker or Micro_vm keeper's file tools open no /tmp of
+    the sandbox. *)
+
 (** Where a path the keeper's tree refused stands against the endpoint's
     declared roots ([allowed_paths]). *)
 type declared_lookup =

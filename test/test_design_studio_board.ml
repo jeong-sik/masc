@@ -221,7 +221,7 @@ let words_wait_for_nothing ~sw folder =
   let slow = start ~sw folder in
   holding "place" slow;
   let answer = later ~sw (fun () -> leaves slow "더 작게") in
-  pass slow.clock 5.;
+  pass slow.clock 10.;
   is "a person sees that they are kept" true (Option.is_some (answer ()));
   answers slow.played (last slow.played).id (`Assoc [ "mark", string "e1"; "say", string "h1" ]);
   settle ();

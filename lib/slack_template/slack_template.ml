@@ -87,14 +87,6 @@ let all_some f items =
     (Some [])
 ;;
 
-(* Characters, not bytes: a UTF-8 continuation byte starts with the bits 10. *)
-let utf8_length text =
-  String.fold_left
-    (fun count byte -> if Char.code byte land 0xC0 <> 0x80 then count + 1 else count)
-    0
-    text
-;;
-
 (* --- slot nodes in a skeleton --- *)
 
 let slot_node_name (json : Yojson.Safe.t) =
@@ -143,10 +135,12 @@ let rec substitute filled (json : Yojson.Safe.t) : (Yojson.Safe.t, fill_error) r
 let cell_of_value ~row ~col (value : Yojson.Safe.t) =
   match row, value with
   | 0, `String "" -> Error (Empty_cell { row; col })
-  | 0, `String text -> Ok (`Assoc [ "type", `String "raw_text"; "text", `String text ], utf8_length text)
+  | 0, `String text ->
+    Ok (`Assoc [ "type", `String "raw_text"; "text", `String text ], String_util.utf8_length text)
   | 0, _ -> Error (Header_not_text { col })
   | _, `String "" -> Error (Empty_cell { row; col })
-  | _, `String text -> Ok (`Assoc [ "type", `String "raw_text"; "text", `String text ], utf8_length text)
+  | _, `String text ->
+    Ok (`Assoc [ "type", `String "raw_text"; "text", `String text ], String_util.utf8_length text)
   (* Slack's raw_number schema has [value] and a non-empty [text]. The example
      in its docs shows no number cell, so both are sent: [value] for sorting,
      [text] for display. *)
@@ -214,7 +208,7 @@ let fill_value slot (value : Yojson.Safe.t) : (Yojson.Safe.t, fill_error) result
     if String.equal text ""
     then Error (Text_empty slot.name)
     else (
-      let actual = utf8_length text in
+      let actual = String_util.utf8_length text in
       if actual > max_chars
       then Error (Text_too_long { slot = slot.name; max_chars; actual })
       else Ok value)

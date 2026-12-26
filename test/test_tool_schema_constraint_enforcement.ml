@@ -51,8 +51,7 @@ let expect_out_of_range ~label ~schema ~name ~args ~path ~keyword =
          { path = actual_path; keyword = actual_keyword; _ } ->
        Alcotest.(check string) (label ^ ": path") path actual_path;
        Alcotest.(check bool) (label ^ ": keyword") true (actual_keyword = keyword)
-     | Tool_input_validation.Schema_not_registered
-     | Schema_declares_required_without_properties
+     | Tool_input_validation.Schema_declares_required_without_properties
      | Schema_unusable _
      | Schema_bound_malformed _
      | Arguments_for_fieldless_schema

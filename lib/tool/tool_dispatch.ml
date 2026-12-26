@@ -2,9 +2,7 @@
     direct implementation in one registry read. A separate immutable snapshot
     owns the composition of pre-hooks, observers and telemetry. *)
 
-(** Registered handlers are total for their exact registry key. Missing
-    handlers are represented by the registry lookup, not by a second optional
-    result returned from a matched handler. *)
+(** Registered handlers are total for their exact registry key. *)
 type handler = name:string -> args:Yojson.Safe.t -> Tool_result.result
 
 module By_name = Set_util.StringMap
@@ -26,10 +24,7 @@ type declaration = {
   binding : handler_binding;
 }
 
-(* A handler alone is retained for explicit registration, but is never a
-   routable tool. No route can exist without its input schema. *)
-type entry = Handler_only of handler | Routed of declaration
-type route = declaration * Tool_token.t
+type route = { name : string; declaration : declaration }
 
 (* Built-in names have stable slots. A replacement copies the vector of
    references and shares the immutable name index. Only a new name (test
@@ -68,38 +63,31 @@ module Policies = struct
 end
 
 type registry = {
-  entries : entry By_name.t;
+  entries : declaration By_name.t;
   policies : Policies.t;
   initialized : bool;
   handlers : int;
-  routes : int;
 }
 
 let registry =
   let policies = Policies.of_list Tool_catalog_entries.explicit_metadata in
-  Atomic.make { entries = By_name.empty; policies; initialized = false; handlers = 0; routes = 0 }
+  Atomic.make { entries = By_name.empty; policies; initialized = false; handlers = 0 }
 
-let has_handler = function
-  | Handler_only _ | Routed { binding = Registered _; _ } -> true
-  | Routed { binding = Tag_dispatch; _ } -> false
+let direct = function Registered handler -> Some handler | Tag_dispatch -> None
+let has_handler declaration = Option.is_some (direct declaration.binding)
 
-let has_route = function Handler_only _ -> false | Routed _ -> true
-
-(* One replacement owns both cardinalities. Readers never traverse the
-   registry just to report its size. The function is pure on CAS retries. *)
+(* One replacement owns the count. Readers never traverse the registry just
+   to report its size. The function is pure on CAS retries. *)
 let replace name update current =
   let previous = By_name.find_opt name current.entries in
   let next = update previous in
-  let delta owns =
-    Bool.to_int (owns next) - Bool.to_int (Option.fold ~none:false ~some:owns previous)
-  in
+  let held = Option.fold ~none:false ~some:has_handler previous in
   { current with
     entries = By_name.add name next current.entries;
-    handlers = current.handlers + delta has_handler;
-    routes = current.routes + delta has_route }
+    handlers = current.handlers + Bool.to_int (has_handler next) - Bool.to_int held }
 
 let publish_route ~(schema : Masc_domain.tool_schema) ~tag ~binding =
-  let next = Routed { tag; input_schema = schema.input_schema; binding } in
+  let next = { tag; input_schema = schema.input_schema; binding } in
   replace schema.name (fun _ -> next)
 
 let publish ~schema ~tag ~binding =
@@ -113,19 +101,14 @@ module Snapshot = struct
   let metadata snapshot name = Policies.find snapshot.policies name
   let catalog_names snapshot = Policies.names snapshot.policies
   let handler_count snapshot = snapshot.handlers
-  let has_handler snapshot name =
-    Option.fold ~none:false ~some:has_handler (By_name.find_opt name snapshot.entries)
-  let declared snapshot name =
-    match By_name.find_opt name snapshot.entries with
-    | Some (Routed declaration) -> Some declaration
-    | Some (Handler_only _) | None -> None
-  let resolve snapshot ~name = Tool_token.mint_map ~resolve:(declared snapshot) ~name
+  let declared snapshot name = By_name.find_opt name snapshot.entries
+  let resolve snapshot ~name =
+    match declared snapshot name with
+    | Some declaration -> Ok { name; declaration }
+    | None -> Error ("not in current tool set: " ^ name)
   let lookup_tag snapshot name = Option.map (fun d -> d.tag) (declared snapshot name)
   let registered_names snapshot =
-    By_name.fold (fun name value names -> match value with
-      | Handler_only _ -> names
-      | Routed _ -> name :: names) snapshot.entries []
-    |> List.rev
+    By_name.fold (fun name _ names -> name :: names) snapshot.entries [] |> List.rev
 end
 
 let with_policy name policy current =
@@ -149,51 +132,19 @@ module For_testing = struct
   let register_metadata name metadata = Atomic_util.update registry (with_policy name metadata)
 end
 
-let register ~tool_name ~(handler : handler) =
-  Atomic_util.update registry (replace tool_name (function
-    | Some (Routed declaration) -> Routed { declaration with binding = Registered handler }
-    | Some (Handler_only _) | None -> Handler_only handler))
-
-let install_schema ~tag current (schema : Masc_domain.tool_schema) =
-  replace schema.name (fun previous ->
-    let binding = match previous with
-      | Some (Routed declaration) -> declaration.binding
-      | Some (Handler_only handler) -> Registered handler
-      | None -> Tag_dispatch
-    in
-    Routed { tag = tag previous; input_schema = schema.input_schema; binding })
-    current
-
-let register_module_tag ~schemas ~tag =
-  Atomic_util.update registry (fun current ->
-    List.fold_left (install_schema ~tag:(fun _ -> tag)) current schemas)
-
-let refresh_schema ~schema ~default_tag =
-  let tag = function
-    | Some (Routed declaration) -> declaration.tag
-    | Some (Handler_only _) | None -> default_tag in
-  Atomic_util.update registry (fun current -> install_schema ~tag current schema)
-
-let declared name = Snapshot.declared (Snapshot.current ()) name
-
-let direct = function Registered handler -> Some handler | Tag_dispatch -> None
+let refresh_schema ~(schema : Masc_domain.tool_schema) ~default_tag =
+  Atomic_util.update registry (replace schema.name (function
+    | Some declaration -> { declaration with input_schema = schema.input_schema }
+    | None -> { tag = default_tag; input_schema = schema.input_schema; binding = Tag_dispatch }))
 
 let lookup_tag name = Snapshot.lookup_tag (Snapshot.current ()) name
-let lookup_schema name = Option.map (fun d -> d.input_schema) (declared name)
-let resolve ~name = Tool_token.mint_map ~resolve:declared ~name
-let mint_token ~name = resolve ~name |> Result.map snd
-let route_tag ((declaration, _) : route) = declaration.tag
-let route_schema ((declaration, _) : route) = declaration.input_schema
-
-let is_registered name = Snapshot.has_handler (Snapshot.current ()) name
-let registered_count () = Snapshot.handler_count (Snapshot.current ())
-let tag_registry_count () = (Atomic.get registry).routes
+let lookup_schema name =
+  Option.map (fun d -> d.input_schema) (Snapshot.declared (Snapshot.current ()) name)
+let resolve ~name = Snapshot.resolve (Snapshot.current ()) ~name
+let route_tag route = route.declaration.tag
 
 let mark_tag_registry_initialized () =
   Atomic_util.update registry (fun current -> { current with initialized = true })
-
-let is_tag_registry_initialized () = Snapshot.initialized (Snapshot.current ())
-let all_registered_names () = Snapshot.registered_names (Snapshot.current ())
 
 (** {2 Dispatch Hooks And Observers}
 
@@ -213,7 +164,7 @@ type pre_hook_action =
   | Reject of Tool_result.result   (** Short-circuit with error result *)
 
 type schema_source =
-  | Host_schema of Yojson.Safe.t option
+  | Host_schema of Yojson.Safe.t
   | External_schema of Yojson.Safe.t
 
 type pre_hook =
@@ -250,7 +201,7 @@ type observer_id = unit ref
     The wrapper has the shape of [Tool_telemetry.with_span]: it receives a
     trace-id thunk and the dispatch body returning [(result, outcome_label)],
     and returns the same pair. The default is the identity wrapper (no span,
-    no metric) so [guarded_dispatch] is correct even before the composition
+    no metric) so a dispatch is correct even before the composition
     root registers the real telemetry — it just emits nothing.
 
     Registered once at server startup via [set_span_wrapper Tool_telemetry.with_span]
@@ -315,7 +266,6 @@ let clear_hooks () =
 let surface_label_of_law : Tool_dispatch_laws.tool_surface -> string = function
   | Tool_dispatch_laws.Surface_mcp -> "mcp"
   | Tool_dispatch_laws.Surface_keeper -> "keeper"
-  | Tool_dispatch_laws.Surface_internal -> "internal"
 ;;
 
 let decision_of_pre_hook_action = function
@@ -326,18 +276,6 @@ let decision_of_pre_hook_action = function
 
 let eval_pre_hook ~schema ~name hook current_args =
   decision_of_pre_hook_action (hook ~schema ~name ~args:current_args)
-
-(** Run pre-hooks in order, threading coerced args through the chain.
-    First [Reject] wins (short-circuit). [Proceed] replaces args for
-    subsequent hooks and the final handler. *)
-let run_pre_hook_chain hooks ~schema ~name ~args =
-  Tool_dispatch_laws.run_pre_hook_chain
-    (eval_pre_hook ~schema ~name)
-    args
-    hooks
-
-let run_pre_hooks ~schema ~name ~args =
-  run_pre_hook_chain (Atomic.get hook_snapshot).pre_hooks ~schema ~name ~args
 
 (** Run observers in order against the typed dispatch outcome.
     Each hook is invoked for its side-effects; mutation of the
@@ -396,22 +334,18 @@ let run_dispatch ?span_wrapper ?force_new_trace_id ~name ~surface decide =
 
 let dispatch_with_handler ?force_new_trace_id ~name ~schema ~surface ~args handler =
   run_dispatch ?force_new_trace_id ~name ~surface (fun hooks ->
-    let wrapped_handler =
-      Option.map
-        (fun h prepared ->
-          let start_time = Tool_timing.start () in
-          try h ~name ~args:prepared with
-          | Eio.Cancel.Cancelled _ as exn -> raise exn
-          | exn -> Tool_result.make_err_of_exn ~tool_name:name ~start_time exn)
-        handler in
+    let run_handler prepared =
+      let start_time = Tool_timing.start () in
+      try handler ~name ~args:prepared with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | exn -> Tool_result.make_err_of_exn ~tool_name:name ~start_time exn in
     Tool_dispatch_laws.execute_dispatch_core
-      (eval_pre_hook ~schema ~name) hooks args wrapped_handler)
+      (eval_pre_hook ~schema ~name) hooks args run_handler)
 ;;
 
-let guarded_mcp_dispatch ~route ~args ~span_wrapper ~before_arguments ~handler =
-  let declaration, (token : Tool_token.t) = route in
-  let name = token.name in
-  let schema = Host_schema (Some declaration.input_schema) in
+let guarded_mcp_dispatch ~route:{ name; declaration } ~args ~span_wrapper ~before_arguments
+    ~handler =
+  let schema = Host_schema declaration.input_schema in
   run_dispatch ~span_wrapper ~force_new_trace_id:true ~name ~surface:Surface_mcp (fun hooks ->
     let start_time = Tool_timing.start () in
     let refusal = before_arguments declaration.tag ~name ~start_time in
@@ -419,18 +353,7 @@ let guarded_mcp_dispatch ~route ~args ~span_wrapper ~before_arguments ~handler =
       (fun args -> handler declaration.tag ~start_time ~args))
 ;;
 
-let guarded_dispatch ~(token : Tool_token.t) ~args () : Tool_result.result option =
-  let name = token.name in
-  let schema, handler = match declared name with
-    | Some declaration -> Some declaration.input_schema, direct declaration.binding
-    | None -> None, None in
-  dispatch_with_handler ~name ~schema:(Host_schema schema) ~surface:Surface_internal
-    ~args handler
-;;
-
-let guarded_keeper_dispatch ~route ~args ~before_handler ~tag_handler =
-  let declaration, (token : Tool_token.t) = route in
-  let name = token.name in
+let guarded_keeper_dispatch ~route:{ name; declaration } ~args ~before_handler ~tag_handler =
   let direct = direct declaration.binding in
   let selected = Tool_dispatch_laws.select_handler direct tag_handler in
   let handler ~name ~args =
@@ -439,7 +362,8 @@ let guarded_keeper_dispatch ~route ~args ~before_handler ~tag_handler =
     | None -> selected ~name ~args in
   let start_time = Tool_timing.start () in
   match dispatch_with_handler ~force_new_trace_id:(Option.is_none direct)
-          ~name ~schema:(Host_schema (Some (route_schema route))) ~surface:Surface_keeper ~args (Some handler) with
+          ~name ~schema:(Host_schema declaration.input_schema) ~surface:Surface_keeper ~args
+          handler with
   | Some result -> result
   | None ->
     (* Both routes are total. A lost span result says nothing about
@@ -451,7 +375,7 @@ let guarded_keeper_dispatch ~route ~args ~before_handler ~tag_handler =
 let guarded_external_dispatch ~name ~schema ~args ~handler () =
   let start_time = Tool_timing.start () in
   match dispatch_with_handler ~name ~schema:(External_schema schema) ~surface:Surface_mcp ~args
-          (Some handler) with
+          handler with
   | Some result -> result
   | None ->
       (* An injected span wrapper must preserve a present result. Do not retry

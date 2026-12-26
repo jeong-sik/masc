@@ -9,17 +9,6 @@ type succession_group = {
   unique_keepers : int;
 }
 
-let unique_strings xs =
-  let seen = Hashtbl.create 16 in
-  List.filter
-    (fun s ->
-      if Hashtbl.mem seen s then false
-      else begin
-        Hashtbl.add seen s ();
-        true
-      end)
-    xs
-
 let group_succession_chains (posts : Wire_board.board_post list) :
     succession_group list =
   let order = ref [] in
@@ -89,7 +78,7 @@ let group_succession_chains (posts : Wire_board.board_post list) :
              let unique_keepers =
                members
                |> List.map (fun (p : Wire_board.board_post) -> p.author)
-               |> unique_strings |> List.length
+               |> Text_util.unique_strings |> List.length
              in
              Some
                {
@@ -277,7 +266,7 @@ let cycle_board_hearth t =
             f.posts
             |> List.filter_map (fun (p : Wire_board.board_post) -> p.hearth)
             |> List.filter (fun s -> not (String.equal (String.trim s) ""))
-            |> unique_strings
+            |> Text_util.unique_strings
         | None -> [])
   in
   let options = None :: List.map Option.some names in

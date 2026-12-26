@@ -335,7 +335,7 @@ let read_keepers ~config_root ~keepers_dir =
     ~beside:(fun (_ : string) -> Bookkeeping)
     ~judge:(fun ~name ~stem content ->
       if not (Keeper_config.validate_name stem)
-      then Error (refused Item.Keepers name "the file name is not a Keeper name")
+      then Error (refused Item.Keepers name (Keeper_config.invalid_name_error stem))
       else
         Keeper_types_profile.materialization_defaults_of_content ~path:name content
         |> Result.map (fun (_ : Keeper_types_profile.keeper_profile_defaults) ->
@@ -464,7 +464,9 @@ let url_holds_an_account url =
 
 let read_repositories ~base_path =
   let* repositories =
-    Repo_store.load_all ~base_path
+    (let* catalog = Repo_store.load_all ~base_path in
+     let* () = Repo_store.all_read catalog in
+     Ok catalog.Repo_store.repositories)
     |> Result.map_error
          (refused
             Item.Repositories
@@ -473,7 +475,7 @@ let read_repositories ~base_path =
   let secret_places =
     List.filter_map
       (fun (repository : Repo_manager_types.repository) ->
-        if url_holds_an_account repository.url then Some (Repository_url repository.id) else None)
+        if url_holds_an_account (repository.url :> string) then Some (Repository_url repository.id) else None)
       repositories
   in
   Ok

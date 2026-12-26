@@ -7,6 +7,15 @@ open Masc_tui_core
 
 val board : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> Pane_split.t
 
+type board_feed = {
+  hearths : Rect.t;  (** Empty, like [rule], in a short card. *)
+  rule : Rect.t;
+  posts : Rect.t;
+}
+
+val board_feed : Rect.t -> board_feed
+(** What stands inside the card of the posts, from the top down. *)
+
 val memory : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> Pane_split.t
 (** An open diagram takes the place of both cards. *)
 
@@ -21,6 +30,15 @@ val artifacts : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> artifac
 
 val wiki :
   bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> Wiki_card_layout.frame
+
+type wiki_tree = {
+  pages : Rect.t;  (** A row to a topic and to each of its pages. *)
+  lint : Rect.t;  (** Empty without a finding or room for it. So is [log]. *)
+  log : Rect.t;
+}
+
+val wiki_tree : Rect.t -> Knowledge_state.t -> wiki_tree
+(** What stands inside the card of the topic tree. *)
 
 val in_focus_order :
   bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> Rect.t list

@@ -385,6 +385,28 @@ end = struct
   let generate () = Random_id.prefixed ~prefix:"sb-" ~bytes:16
 end
 
+(* The text a sub-board is stored under and the text a caller names it with
+   are both read here, so a board made as "Design" answers to "Design". *)
+module Sub_board_slug : sig
+  type t = private string
+  val of_string : string -> (t, board_error) result
+end = struct
+  type t = string
+
+  let valid_pattern = Re.Pcre.re {|^[a-z0-9][a-z0-9_-]*$|} |> Re.compile
+  let max_len = 64
+
+  let of_string s =
+    let slug = String.lowercase_ascii (String.trim s) in
+    if String.length slug <= max_len && Re.execp valid_pattern slug then Ok slug
+    else
+      Error
+        (Validation_error
+           (Printf.sprintf
+              "Invalid sub-board slug %S: must be 1-%d lowercase alphanumeric/-/_"
+              slug max_len))
+end
+
 type sub_board_access =
   | Open
   | Members_only
@@ -402,6 +424,24 @@ type sub_board = {
   created_at: float;
   post_count: int;
 }
+
+(* An id and a slug can be spelled the same, so the id is asked first. *)
+let find_sub_board ~board_of_id ~id_of_slug reference =
+  let by_id =
+    match Sub_board_id.of_string reference with
+    | Ok id -> board_of_id (Sub_board_id.to_string id)
+    | Error _ -> None
+  in
+  let found =
+    match by_id with
+    | Some _ -> by_id
+    | None ->
+      (match Sub_board_slug.of_string reference with
+       | Ok slug -> Option.bind (id_of_slug (slug :> string)) board_of_id
+       | Error _ -> None)
+  in
+  Option.to_result found
+    ~none:(Invalid_id (Printf.sprintf "Sub-board not found: %s" reference))
 
 type sub_board_description_edit =
   | Keep_description

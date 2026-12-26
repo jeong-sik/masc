@@ -140,7 +140,6 @@ let execute_prepared_flow_with_queue_ops_current
       report_selected_slot
         (match stop with
          | Exact_lane_slots.Wait_ended () -> last_called (List.rev passed)
-         | Exact_lane_slots.Cli_rerouted _
          | Exact_lane_slots.Http_unstartable _
          | Exact_lane_slots.Http_stopped _
          | Exact_lane_slots.Record_failed _ -> Some (Exact_lane_slots.id slot));

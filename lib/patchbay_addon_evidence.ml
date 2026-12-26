@@ -39,12 +39,11 @@ let action_result ~(config : Workspace.config) ~event_id
         | AC.Emitted (AC.Action_aborted { reason = _ }) ->
             Error (Absent "the action has no confirmed result")
       in
-      let* expected =
-        absent
-          (AC.make_action_completed_ref ~run_id:receipt.run_id
-             ~installation_id:receipt.installation_id
-             ~action_id:receipt.action_id
-             ~revision_digest:pointer.revision_digest)
+      let expected =
+        AC.make_action_completed_ref ~run_id:receipt.run_id
+          ~installation_id:receipt.installation_id
+          ~action_id:receipt.action_id
+          ~revision_digest:pointer.revision_digest
       in
       if not (FC.equal_payload_ref expected pointer) then
         Error (Absent "the receipt is for another Add-on action")
@@ -168,10 +167,9 @@ let locate ~run_id ~installation_id ~revision records =
    may hold a worker's private arguments and are not read. *)
 let observation ~(config : Workspace.config) ~run_id ~installation_id
     ~output_id (pointer : FC.payload_ref) =
-  let* expected =
-    absent
-      (AC.make_observation_output_ref ~run_id ~installation_id ~output_id
-         ~revision_digest:pointer.revision_digest)
+  let expected =
+    AC.make_observation_output_ref ~run_id ~installation_id ~output_id
+      ~revision_digest:pointer.revision_digest
   in
   if not (FC.equal_payload_ref expected pointer) then
     Error (Absent "the pointer names another Add-on output")

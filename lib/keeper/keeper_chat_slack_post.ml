@@ -108,15 +108,14 @@ let build_message_body
     ?thread_ts ?(allow_subteam = false) ?(mention_user_ids = []) ?(mentionable = [])
     ~channel ~content ~blocks () =
   let fallback_content =
-    let plain = Keeper_chat_slack_text.redact content in
     (* A chart label can be a literal Slack id. The fallback combines
        data with prose. Only the authored block can address a reader. *)
     if List.exists (fun block ->
         Json_util.assoc_string_opt "type" block = Some "data_visualization") blocks
-    then Keeper_chat_slack_text.escape_mrkdwn_text plain
+    then Keeper_chat_slack_text.escape_mrkdwn_text content
     else
       let mentionable = merge_mentionable mentionable mention_user_ids in
-      Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam ~mentionable ~escape:Keeper_chat_slack_text.escape_mrkdwn_text plain
+      Keeper_chat_slack_text.escape_keeping_mentions ~allow_subteam ~mentionable ~escape:Keeper_chat_slack_text.escape_mrkdwn_text content
   in
   let content =
     match mention_user_ids with
@@ -127,7 +126,7 @@ let build_message_body
       in
       mentions ^ "\n" ^ fallback_content
   in
-  let content = Keeper_chat_slack_text.truncate_to_limit content Keeper_chat_slack_text.slack_post_text_limit in
+  let content = Slack_limits.cut ~limit:Keeper_chat_slack_text.slack_post_text_limit content in
   let blocks = Keeper_chat_slack_blocks.limit_blocks_for_slack blocks in
   message_body_json ~channel ~content ~blocks ?thread_ts ()
 
@@ -137,7 +136,7 @@ let send_message_with_blocks ?on_post ?authorize ?clock
     ~token ~channel ~content ~blocks () =
   let body_json =
     build_message_body ?thread_ts ?allow_subteam ?mention_user_ids ?mentionable
-      ~channel ~content ~blocks ()
+      ~channel ~content:(Keeper_chat_slack_text.redact content) ~blocks ()
   in
   match Slack_rest_client.post_message_body ?on_post ?authorize ?clock ~timeout_sec ~token body_json with
   | Ok ts -> Ok ts
@@ -166,7 +165,7 @@ let edit_message_with_blocks ?authorize ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel ~ts ~content ~blocks () =
   let content =
-    Keeper_chat_slack_text.redact content |> fun s -> Keeper_chat_slack_text.truncate_to_limit s Keeper_chat_slack_text.slack_status_limit
+    Keeper_chat_slack_text.redact content |> Slack_limits.cut ~limit:Keeper_chat_slack_text.slack_status_limit
   in
   let blocks = Keeper_chat_slack_blocks.limit_blocks_for_slack blocks in
   Slack_rest_client.edit_message ?authorize ?clock ~timeout_sec ~token ~channel_id:channel

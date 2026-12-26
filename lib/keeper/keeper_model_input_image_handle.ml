@@ -13,15 +13,16 @@ let reason_text = function
 let reread_argument = "artifact"
 
 let handle_text reason ~media_type (stored : Agent_core.History.stored) =
+  let sha256 = Agent_core_sha256.to_hex stored.sha256 in
   Printf.sprintf
     "[image sha256=%s media_type=%s bytes=%d %s; %s %s=%s]"
-    stored.sha256
+    sha256
     media_type
     stored.bytes
     (reason_text reason)
     Keeper_runtime_schemas_toml.keeper_image_read.name
     reread_argument
-    stored.sha256
+    sha256
 ;;
 
 type image_reader =
@@ -86,10 +87,10 @@ let ended_turns ~before messages =
 
 (* An image is the same image when its bytes and its media type are. *)
 module Seen = Map.Make (struct
-    type t = string * string
+    type t = Agent_core_sha256.t * string
 
     let compare (left_sha256, left_type) (right_sha256, right_type) =
-      match String.compare left_sha256 right_sha256 with
+      match Agent_core_sha256.compare left_sha256 right_sha256 with
       | 0 -> String.compare left_type right_type
       | order -> order
   end)

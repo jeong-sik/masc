@@ -13,6 +13,7 @@
   masc_string_util
   masc.masc_tool_blob_store
   masc.runtime
+  masc.keeper_runtime
   eio
   eio_main
   sqlite3

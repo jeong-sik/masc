@@ -32,6 +32,64 @@ let invoke_with_args ?timeout exe root arguments =
 
 let invoke exe root = invoke_with_args exe root ["validate-stores"; "--base-path"; root]
 
+let check_names exe root =
+  let status, _ = invoke_with_args exe root [ "validate-keeper-names"; "--base-path"; root ] in
+  let stdout = read (Filename.concat root "stdout") in
+  match status with
+  | Unix.WEXITED code ->
+    let refused =
+      if String.equal stdout "" then None
+      else
+        let open Yojson.Safe.Util in
+        Yojson.Safe.from_string stdout |> member "refused" |> to_list
+        |> List.map (fun row -> member "name" row |> to_string)
+        |> List.sort String.compare |> Option.some
+    in
+    code = 0, refused
+  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> fail "the name check did not exit normally"
+
+let test_keeper_name_inventory exe () =
+  let root = Filename.temp_dir "keeper-name-upgrade-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let check_inventory label expected =
+    check (pair bool (option (list string))) label expected (check_names exe root)
+  in
+  let state = Filename.concat root ".masc" in
+  check_inventory "a wrong workspace cannot pass" (false, None);
+  check bool "no workspace was created" false (Sys.file_exists state);
+  Unix.mkdir state 0o700;
+  check_inventory "no Keeper yet" (true, Some []);
+  let definitions = Filename.concat state "config/keepers" in
+  let keepers = Filename.concat state "keepers" in
+  check bool "no runtime was initialized" false (Sys.file_exists keepers);
+  Fs_compat.mkdir_p definitions;
+  let declare file = write (Filename.concat definitions file) "not parsed by a name check" in
+  declare "Upper.toml";
+  declare "valid.toml";
+  check_inventory "a declaration is checked before its first run" (false, Some [ "Upper" ]);
+  Fs_compat.mkdir_p (Filename.concat keepers "tool_usage");
+  write (Filename.concat keepers "valid.json") "metadata is not decoded";
+  write (Filename.concat keepers "valid.decisions.jsonl") "journal";
+  Sys.remove (Filename.concat definitions "Upper.toml");
+  check_inventory "regular metadata, shared state and journals are not extra Keepers" (true, Some []);
+  declare "tool_usage.toml";
+  declare "docker.toml";
+  Fs_compat.mkdir_p (Filename.concat keepers "docker");
+  Fs_compat.mkdir_p (Filename.concat keepers "other.json");
+  let metadata = Filename.concat keepers "docker.json" in
+  write metadata "keep this";
+  write (Filename.concat keepers "base.json") "metadata only";
+  check_inventory "one refusal per name across definitions, files and directories"
+    (false, Some [ "base"; "docker"; "other.json"; "tool_usage" ]);
+  check string "the original metadata is untouched" "keep this" (read metadata);
+  Sys.rename definitions (definitions ^ ".saved");
+  write definitions "not a directory";
+  check_inventory "no partial report when definitions cannot be listed" (false, None);
+  Sys.remove definitions;
+  Sys.rename keepers (keepers ^ ".saved");
+  Unix.symlink (keepers ^ ".saved") keepers;
+  check_inventory "a linked runtime directory cannot appear empty" (false, None)
+
 let with_workspace f =
   let root = Filename.temp_dir "preflight-directories-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
@@ -824,7 +882,8 @@ let () =
             (test_unreadable_transcript_directory exe)]
   in
   run "deployment store directories"
-    ["live layout", ([test_case "regular journals and locks are not stores" `Quick (test_regular_siblings exe);
+    ["live layout", ([test_case "Keeper names before an upgrade" `Quick (test_keeper_name_inventory exe);
+      test_case "regular journals and locks are not stores" `Quick (test_regular_siblings exe);
       test_case "real decoder failures remain visible" `Quick (test_real_store_refusals exe);
       test_case "the number of scan jobs does not change the report" `Quick
         (test_scan_jobs_do_not_change_the_report exe);

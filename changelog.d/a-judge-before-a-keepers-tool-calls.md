@@ -3,8 +3,8 @@
 - Before going back to an older version, turn off each patch that has a tool cable. An older server
   does not know its jacks and closes the connector cables of every Keeper while such a patch is on.
 - Once a tool cable has left a call to a person, an older server cannot read the approval store.
-  Before going back, answer those approvals, restart this version after their Keepers took the
-  answers, and wait until `cable_handover` is in neither `.masc/gate/pending.json` nor
+  Before going back, answer those approvals, restart this version after the turns that took the
+  answers have ended, and wait until `cable_handover` is in neither `.masc/gate/pending.json` nor
   `.masc/gate/pending.log.jsonl`. An answered approval leaves the store when a server starts. Its
   old lines leave the two files as new approvals come, or at once when no approval is left.
 

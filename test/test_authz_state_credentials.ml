@@ -89,6 +89,7 @@ let session_status state session_id =
   match Sessions.find state.S.sessions session_id with
   | None -> "none"
   | Some { Sessions.status = Sessions.Open; user_id; _ } -> "open for " ^ Authz_types.User_id.to_string user_id
+  | Some { Sessions.status = Sessions.Cut_off; _ } -> "cut off"
   | Some { Sessions.status = Sessions.Revoked; _ } -> "revoked"
   | Some { Sessions.status = Sessions.Replaced by; _ } -> "replaced by " ^ Authz_types.Session_id.to_string by
 ;;
@@ -135,9 +136,6 @@ let test_a_session_record_that_is_refused () =
     [ ( "an unreadable body"
       , record_by ~author:(human user) K.Session (body_of_json (`Assoc []))
       , S.Session_unreadable Se.Wrong_members )
-    ; ( "a sign-out of another's session"
-      , session_record ~by:bob (Se.Revoked { session_id = first_session })
-      , S.Session (Sessions.Not_the_owner { session_id = first_session; author = bob }) )
     ; ( "a person who never joined"
       , session_record ~by:carol (issued ~by:carol second_session)
       , S.Session (Sessions.User_not_active carol) )
@@ -145,6 +143,11 @@ let test_a_session_record_that_is_refused () =
       , session_record ~by:bob (issued ~by:bob first_session)
       , S.Session (Sessions.Already_issued first_session) )
     ];
+  let bob_is_a_member = step_ok state (admin_record ~by:user ~user_id:bob) in
+  Alcotest.(check string)
+    "a Member ends another's session"
+    (S.refusal_to_string (S.Session (Sessions.Not_the_owner { session_id = first_session; author = bob })))
+    (step_word bob_is_a_member (session_record ~by:bob (Se.Revoked { session_id = first_session })));
   let disabled = step_ok state (principal_record ~by:bob (Pe.Disabled { user_id = user })) in
   match step disabled (session_record ~by:user (Se.Revoked { session_id = first_session })) with
   | Error (S.Author_inactive id) ->
@@ -235,7 +238,7 @@ let slack_account state =
 
 (* A link takes no intent. An unlink is a Revoke intent on the link (design
    8.2), so a log restored from before it does not bring the link back. A
-   disable keeps the link, as it keeps sessions. An unlink that was given up
+   disable keeps the link. An unlink that was given up
    holds the link, no Admin cancels the block, and its owner closes it by
    unlinking again. *)
 let test_slack_links_and_their_intents () =
@@ -336,6 +339,7 @@ let pat_issued ?expires_at_ms ~by pat_id =
     ; secret_digest = digest_of Authz_credential_token.Pat.Digest.of_hex
     ; scope = Authz_types.Authorization_scope.all
     ; expires_at_ms
+    ; name = None
     }
 ;;
 
@@ -345,8 +349,8 @@ let credential_record event =
   | Ok body -> record_by ~author:Authz_records.Author.Local_operator K.Internal_service_credential body
 ;;
 
-(* Plan C4-4: another's PAT is not revoked, a PAT is not revoked twice, it
-   expires at its expiry, and its revocation is a Revoke intent. *)
+(* Plan C4-4: a Member does not revoke another's PAT, a PAT is not revoked
+   twice, it expires at its expiry, and its revocation is a Revoke intent. *)
 let test_pats_and_their_intents () =
   let issued =
     applied_change
@@ -366,7 +370,7 @@ let test_pats_and_their_intents () =
   Alcotest.(check string) "at its expiry" "expired" (acts_at issued (at_ms + 1000));
   refused_as
     "another's PAT"
-    issued
+    (step_ok issued (admin_record ~by:user ~user_id:bob))
     (pat_record ~author:(human bob) (Pa.Revoked { pat_id = first_pat }))
     (S.Pat (Pats.Not_the_owner { pat_id = first_pat; author = bob }));
   refused_as
@@ -394,6 +398,72 @@ let test_pats_and_their_intents () =
     revoked
     (pat_record ~author:(human user) (Pa.Revoked { pat_id = first_pat }))
     (S.Pat (Pats.Already_revoked first_pat))
+;;
+
+(* An Admin ends the session and the PAT of another person. Each is the intent
+   that the owner's own end is, so a log restored from before it disagrees with
+   the store. *)
+let test_an_admin_ends_what_another_acts_with () =
+  let state = step_ok (two_admins ()) (session_record ~by:user (issued ~by:user first_session)) in
+  let state = step_ok state (pat_record ~author:(human user) (pat_issued ~by:user first_pat)) in
+  let state =
+    applied_change
+      "the session"
+      state
+      (session_record ~by:bob (Se.Revoked { session_id = first_session }))
+      (Some "revoke of session:session-1")
+  in
+  Alcotest.(check string) "the session ended" "revoked" (session_status state first_session);
+  let state =
+    applied_change
+      "the PAT"
+      state
+      (pat_record ~author:(human bob) (Pa.Revoked { pat_id = first_pat }))
+      (Some "revoke of pat:pat-1")
+  in
+  Alcotest.(check bool)
+    "the PAT ended"
+    false
+    (Result.is_ok (Pats.find_active state.S.pats first_pat ~now_ms:at_ms))
+;;
+
+(* A person who is stopped comes back without the session and the PAT they had:
+   one of those can be the reason they were stopped. *)
+let test_a_stop_ends_what_a_person_acts_with () =
+  let state = step_ok (two_admins ()) (session_record ~by:user (issued ~by:user first_session)) in
+  let state = step_ok state (session_record ~by:bob (issued ~by:bob second_session)) in
+  let state = step_ok state (pat_record ~author:(human bob) (pat_issued ~by:bob first_pat)) in
+  let check_bob label expected state =
+    Alcotest.(check (pair bool bool))
+      label
+      expected
+      ( Result.is_ok (Sessions.find_active state.S.sessions second_session ~now_ms:at_ms)
+      , Result.is_ok (Pats.find_active state.S.pats first_pat ~now_ms:at_ms) );
+    Alcotest.(check string)
+      (label ^ ": the other person keeps theirs")
+      "open for user-1"
+      (session_status state first_session)
+  in
+  check_bob "before" (true, true) state;
+  let enabled =
+    step_ok
+      (step_ok state (principal_record ~by:user (Pe.Disabled { user_id = bob })))
+      (principal_record ~by:user (Pe.Enabled { user_id = bob }))
+  in
+  check_bob "disabled and enabled again" (false, false) enabled;
+  check_bob
+    "the Admin role ended for a security incident"
+    (false, false)
+    (step_ok state (admin_ended ~cause:Admin.Security_incident ~by:user ~user_id:bob));
+  check_bob
+    "the Admin role ended for another reason"
+    (true, true)
+    (step_ok state (admin_ended ~cause:Admin.Operational ~by:user ~user_id:bob));
+  (* A server that did not cut them off let bob sign out and revoke the PAT
+     after the enable. Its log is still read. *)
+  let ended = step_ok enabled (session_record ~by:bob (Se.Revoked { session_id = second_session })) in
+  let ended = step_ok ended (pat_record ~author:(human bob) (Pa.Revoked { pat_id = first_pat })) in
+  check_bob "ended after the enable" (false, false) ended
 ;;
 
 (* The local operator issues and revokes a Service credential; its revocation
@@ -801,6 +871,8 @@ let suites =
       ] )
   ; ( "credentials"
     , [ Alcotest.test_case "PATs and their intents" `Quick test_pats_and_their_intents
+      ; Alcotest.test_case "ended by an Admin" `Quick test_an_admin_ends_what_another_acts_with
+      ; Alcotest.test_case "ended by a stop" `Quick test_a_stop_ends_what_a_person_acts_with
       ; Alcotest.test_case
             "Service credentials and their intents"
             `Quick

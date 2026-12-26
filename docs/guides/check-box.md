@@ -28,8 +28,10 @@ masc 는 검사 한 번에 상자로 요청 다섯 개를 보낸다(`lib/keeper/
 - 프로그램은 shim 설정의 `path` 에서만 찾는다. 기본은 `/usr/local/bin:/usr/bin:/bin` 이다.
 - 네트워크는 막지 않는다.
 
-요청마다 시간 한도가 있다. 정의의 `timeout_sec` 에 endpoint 의 `connect_timeout_sec` 과 4초를 더한 값이다.
-묶음을 올리는 2번 요청도 이 한도 안에 끝나야 한다.
+1~4번 요청은 상자가 준비됐다고 답하기를 1분까지 기다린다. endpoint 의 `connect_timeout_sec` 에 5초를 더한 값이 1분보다 길면 그만큼 기다린다.
+그때까지 답이 없으면 요청을 보내지 않고 끝낸다.
+답이 온 뒤에는 정의의 `timeout_sec` 에 `connect_timeout_sec` 과 4초를 더한 시간 안에 끝나야 한다. 묶음을 올리는 2번 요청도 같다.
+5번 요청은 기다리는 시간까지 모두 더해 `timeout_sec` + `connect_timeout_sec` + 9초 안에 끝나야 한다.
 
 판정은 4번 명령의 표준 출력 마지막 줄이다.
 종료 코드는 기록에만 남고 판정을 바꾸지 않는다.

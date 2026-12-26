@@ -19,9 +19,9 @@ describe('runningLaneRunsView', () => {
       { runId: 'goal', runKind: 'goal_verification', lane: 'verifier_exact', subjectId: 'goal-4', actor: 'verifier', startedAt: 40, status: 'running' },
     ]))
     expect(view.rows.map((row) => [row.job.ko, row.requester])).toEqual([
-      ['하던 일 적어 두기', 'keeper-a'],
+      ['작업 요약 기록', 'keeper-a'],
       ['Candle 보상', null],
-      ['일 검증', 'task task-9'],
+      ['작업 검증', 'task task-9'],
       ['목표 검증', 'goal goal-4'],
     ])
   })

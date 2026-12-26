@@ -95,6 +95,10 @@ val make_instruction_skill_tool
     Skill the catalog holds outside this keeper's selection is reported as a
     name no source holds.
 
+    [assess_applicability] is asked once about each Skill body a call reads,
+    never about a resource file. Its advice goes before the body, and neither
+    an answer nor a failure withholds the body.
+
     A body, or a resource up to its location's
     [resource_read_max_bytes] ({!Skill_source_config.skill_file_max_bytes}),
     is returned inline up to the provider wire boundary and projected to a

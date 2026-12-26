@@ -9,10 +9,11 @@ import type { RowOutcome } from './row-state'
 import type { LoginInput } from './sign-in'
 
 /** Where a person signs in. A program that writes a code, or draws a terminal, does not say that it opened the page. */
-function LoginPage({ page, code, drawsScreen }: Pick<LoginView, 'page' | 'code' | 'drawsScreen'>) {
+function LoginPage({ login }: { readonly login: LoginView }) {
+  const { page, code, drawsScreen } = login
   if (page === null) {
     return html`<p>${code !== null ? say('이 코드로 로그인하세요.', 'Sign in with this code.')
-      : drawsScreen ? say('아래 안내에 따라 로그인하세요.', 'Sign in as it says below.')
+      : drawsScreen || shownOf(login) !== '' ? say('아래 안내에 따라 로그인하세요.', 'Sign in as it says below.')
       : say('로그인을 여는 중입니다.', 'Opening the login.')}</p>`
   }
   if (code === null && !drawsScreen) {
@@ -127,7 +128,7 @@ export function LoginProgress({ login, onSay, onStop }: LineProps & { readonly o
   return html`
     <div ref=${holder} className="mdl-login" tabIndex=${-1} onKeyDown=${hasKeys ? onKeyDown : undefined}>
       <div className="mdl-login" role="status">
-        <${LoginPage} page=${page} code=${code} drawsScreen=${drawsScreen} />
+        <${LoginPage} login=${login} />
         ${code !== null && html`<p className="mdl-code-line">
           ${say('코드', 'Code')} <code className="mdl-code">${code}</code>
           <${CopyPress} text=${code}>${say('코드 복사', 'Copy the code')}<//>

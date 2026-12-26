@@ -49,9 +49,9 @@ let told (kit : Kit.t) ~keeper (round : Rounds.t) ~is_put ~remarks =
 
 (* -- Asking. -- *)
 
-let drawing (kit : Kit.t) (design : Designs.t) ~until (draft : Drafts.t) =
+let drawing (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) =
   let address = Kit.address draft in
-  match Drawings.make kit.drawings { draft; brief = design.brief } ~fetch:true ~until with
+  match Drawings.make kit.drawings { draft; brief = design.brief } ~fetch:true ~until:kit.until with
   | Ok { drawn; maker = _ } -> Ok (draft, drawn)
   | Error Goes_on ->
     Error (Reply.Down (Printf.sprintf "Nobody was asked yet: %s is still being drawn. The same call asks when the \
@@ -86,9 +86,8 @@ let lacks (draft, drawn) =
 let put (kit : Kit.t) ~keeper (design : Designs.t) numbers question =
   let* drafts = Masc_result_list.map (fun n ->
       Result.map snd (Kit.draft kit ~keeper { design = design.name; which = Address.Number n })) numbers in
-  let until = kit.patience () in
   (* All of them are begun before anybody is turned away. *)
-  let* drawings = Masc_result_list.map Fun.id (List.map (drawing kit design ~until) drafts) in
+  let* drawings = Masc_result_list.map Fun.id (List.map (drawing kit design) drafts) in
   let* foundations = Masc_result_list.map (fun draft ->
       Result.map (fun (words : Words.t) -> words.foundation) (Kit.words kit draft)) drafts in
   let* shown = Masc_result_list.map (fun ((draft : Drafts.t), drawn) ->

@@ -169,7 +169,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_verification_evidence _
   | Cmd.Get_verification_summary
   | Cmd.Get_verification_rocq _
-  | Cmd.Get_activity_events _
+  | Cmd.Get_activity_events
   | Cmd.Get_keeper_runtime_trace _
   | Cmd.Get_keeper_metrics _
   | Cmd.Get_keeper_sandbox_logs _

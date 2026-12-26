@@ -36,6 +36,7 @@
  (name test_tab_panes)
  (modules test_tab_panes)
  (libraries
+  tui_sandbox_fixture
   masc_tui_core
   masc_tui_term
   masc_tui_keymap

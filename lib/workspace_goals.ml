@@ -427,6 +427,9 @@ let refuse_unresolved_actor ~tool_name ~start_time detail =
 ;;
 
 let handle_goal_upsert_validated ~actor ~tool_name ~start_time (ctx : context) args : Tool_result.result =
+  (* The words as goals.json keeps them. A title that is sent again is then
+     equal to the stored one, and the Goal answered is the Goal that is kept. *)
+  let args = Safe_ops.sanitize_json_utf8 args in
   (* Lifecycle fields are rejected as soon as they are supplied, before any value
      validation. Validating the value first answered "in_progress" with the enum
      message "allowed: active, paused, done, dropped", which sent the caller back

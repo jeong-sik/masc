@@ -42,7 +42,7 @@ let with_workspace f =
   f config
 ;;
 
-let put config text =
+let put ?(keeper = keeper) config text =
   match Note.write ~config ~keeper ~text ~created_by:"operator" with
   | Ok note -> note
   | Error error -> Alcotest.failf "write failed: %s" (Note.write_error_to_string error)
@@ -62,8 +62,8 @@ let test_renders_once_then_never_again () =
          true
          (match Note.render note with
           | Some block -> Astring.String.is_infix ~affix:"task-195 may resume" block
-          | None -> false));
-    Note.mark_consumed ~config ~keeper ~absolute_turn:17534;
+          | None -> false);
+       Note.mark_consumed ~config ~keeper ~note ~absolute_turn:17534);
     match Note.pending ~config ~keeper with
     | None -> ()
     | Some _ -> Alcotest.fail "a consumed note must not render on the next turn")
@@ -74,8 +74,9 @@ let test_renders_once_then_never_again () =
    save arm beside it reports its failures. *)
 let test_consumption_is_quiet_only_when_there_is_no_note () =
   with_workspace (fun config ->
+    let note = put ~keeper:"another-keeper" config "text" in
     (* No note: the ordinary case, and nothing to report. *)
-    Note.mark_consumed ~config ~keeper ~absolute_turn:1;
+    Note.mark_consumed ~config ~keeper ~note ~absolute_turn:1;
     (match Note.read ~config ~keeper with
      | Error Note.No_note -> ()
      | Error other ->
@@ -83,7 +84,7 @@ let test_consumption_is_quiet_only_when_there_is_no_note () =
      | Ok _ -> Alcotest.fail "no note was written");
     (* An invalid keeper name is a read error, not an absent note. It must not
        reach the same arm. *)
-    Note.mark_consumed ~config ~keeper:"../escape" ~absolute_turn:2;
+    Note.mark_consumed ~config ~keeper:"../escape" ~note ~absolute_turn:2;
     match Note.read ~config ~keeper:"../escape" with
     | Error (Note.Read_unknown_keeper _) -> ()
     | Error other ->
@@ -95,17 +96,36 @@ let test_consumption_is_quiet_only_when_there_is_no_note () =
    the first thing an operator asks is whether it went in. *)
 let test_consumption_leaves_a_delivery_record () =
   with_workspace (fun config ->
-    ignore (put config "note text");
-    Note.mark_consumed ~config ~keeper ~absolute_turn:4242;
+    let note = put config "note text" in
+    Note.mark_consumed ~config ~keeper ~note ~absolute_turn:4242;
     match Note.read ~config ~keeper with
     | Error error ->
       Alcotest.failf
         "a consumed note must remain readable: %s"
         (Note.read_error_to_string error)
-    | Ok note ->
-      Alcotest.(check (option int)) "the turn that consumed it" (Some 4242) note.consumed_turn;
-      Alcotest.(check bool) "and when" true (Option.is_some note.consumed_at);
-      Alcotest.(check string) "text is unchanged" "note text" note.text)
+    | Ok { delivery = Note.Pending; _ } ->
+      Alcotest.fail "a delivered note must not stay pending"
+    | Ok { delivery = Note.Consumed { at = _; turn }; text; _ } ->
+      Alcotest.(check int) "the turn that consumed it" 4242 turn;
+      Alcotest.(check string) "text is unchanged" "note text" text)
+;;
+
+(* The request that carries the first note takes time to build. A note saved in
+   that time is not in the request, so the stamp must not reach it. *)
+let test_a_note_saved_while_the_request_is_built_is_still_delivered () =
+  with_workspace (fun config ->
+    ignore (put config "deploy to staging");
+    let rendered =
+      match Note.pending ~config ~keeper with
+      | Some note -> note
+      | None -> Alcotest.fail "the first note must be pending"
+    in
+    ignore (put config "stop, do not deploy");
+    Note.mark_consumed ~config ~keeper ~note:rendered ~absolute_turn:7;
+    match Note.pending ~config ~keeper with
+    | Some note ->
+      Alcotest.(check string) "the next request carries it" "stop, do not deploy" note.text
+    | None -> Alcotest.fail "a note no request carried was marked as delivered")
 ;;
 
 let test_no_note_and_consumed_note_are_different_answers () =
@@ -115,8 +135,8 @@ let test_no_note_and_consumed_note_are_different_answers () =
      | Ok _ -> Alcotest.fail "an unwritten note must not read"
      | Error error ->
        Alcotest.failf "expected No_note, got %s" (Note.read_error_to_string error));
-    ignore (put config "text");
-    Note.mark_consumed ~config ~keeper ~absolute_turn:1;
+    let note = put config "text" in
+    Note.mark_consumed ~config ~keeper ~note ~absolute_turn:1;
     match Note.read ~config ~keeper, Note.pending ~config ~keeper with
     | Ok _, None -> ()
     | Ok _, Some _ -> Alcotest.fail "consumed note must not be pending"
@@ -131,17 +151,15 @@ let test_writing_replaces_rather_than_queues () =
     ignore (put config "second");
     match Note.pending ~config ~keeper with
     | None -> Alcotest.fail "a fresh note must be pending"
-    | Some note ->
-      Alcotest.(check string) "only the latest survives" "second" note.text;
-      Alcotest.(check (option int)) "and it is unconsumed" None note.consumed_turn)
+    | Some note -> Alcotest.(check string) "only the latest survives" "second" note.text)
 ;;
 
 (* A new note after a consumed one is deliverable: replacement clears the
    stamp, otherwise the operator could never send a second instruction. *)
 let test_new_note_after_consumption_is_deliverable () =
   with_workspace (fun config ->
-    ignore (put config "first");
-    Note.mark_consumed ~config ~keeper ~absolute_turn:1;
+    let first = put config "first" in
+    Note.mark_consumed ~config ~keeper ~note:first ~absolute_turn:1;
     ignore (put config "second");
     match Note.pending ~config ~keeper with
     | Some note -> Alcotest.(check string) "the new note is pending" "second" note.text
@@ -198,6 +216,9 @@ let () =
             test_writing_replaces_rather_than_queues
         ; Alcotest.test_case "new note after consumption is deliverable" `Quick
             test_new_note_after_consumption_is_deliverable
+        ; Alcotest.test_case "a note saved while the request is built is delivered next"
+            `Quick
+            test_a_note_saved_while_the_request_is_built_is_still_delivered
         ] )
     ; ( "input"
       , [ Alcotest.test_case "oversized note is rejected, not truncated" `Quick

@@ -5,9 +5,11 @@
 ; send, the stall bound counts from each send, and a waiting send can be
 ; cancelled. A response nobody writes to keeps itself alive: once an interval,
 ; put off by a frame, as [idle] answers, at most an interval late on a clock
-; set back, and never after its close.
+; set back, and never after its close. A response opened behind a zone gate
+; ends, at its next frame or its next interval, once the session signed out or
+; the caller lost the Keeper the gate judged.
 
 (test
  (name test_server_sse_response)
  (modules test_server_sse_response)
- (libraries masc masc_server alcotest eio eio.mock eio_main httpun gluten cstruct bigstringaf))
+ (libraries masc masc_server masc.auth masc_test_rbac_fixture alcotest eio eio.mock eio_main httpun gluten cstruct bigstringaf))

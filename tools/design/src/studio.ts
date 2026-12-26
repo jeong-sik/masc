@@ -1,6 +1,7 @@
 // Draws a sheet and tells its author what came of it.
 import type { Browser } from './eyes/browser.ts'
 import { draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
+import { between } from './between.ts'
 import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
 import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
@@ -42,6 +43,8 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving'> {
   /** The page as it stands alone, with parts, fonts and pictures inside it. */
   readonly page: string
   readonly shown: readonly Shown[]
+  /** Widths that nobody asked for, some of them measured without a picture. */
+  readonly between: { readonly measured: readonly Frame[]; readonly left: readonly Frame[] }
   /** What the foundation promises and what every drawing does, with all that was measured. */
   readonly bounds: readonly Bound[]
   readonly fonts: readonly Font[]
@@ -70,6 +73,9 @@ export interface Hand {
 const NARROW = 480, FINE = 2
 export const fineness = ({ frame, whole }: Pick<Seen, 'frame' | 'whole'>): number => (frame.width > NARROW ? 1 : Math.max(1, Math.min(FINE, TALLEST / whole.height)))
 
+/** At so many more widths a page is measured, and at none when it is longer than this, in px. */
+const MOST_BETWEEN = 4, LONGEST = 8000
+
 const rules = (cuts: readonly Cut[], packed: boolean) => cuts.map(c => face(c, packed ? toWoff2(c.data) : undefined)).join('\n')
 /** The axes that a sheet moves by their own names. */
 const axesIn = (text: string) => [...new Set([...text.matchAll(/["']([A-Za-z]{4})["']\s+-?[\d.]/g)].map(m => m[1]!))]
@@ -80,13 +86,13 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
   const css = ({ foundation }: Job) => (foundation ? toCss(foundation.read, foundation.values) + ground(foundation.values) : '')
   const written = (job: Job) => [css(job), job.html, ...job.parts.map(p => p.html)].join('\n')
 
-  /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. */
-  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>): Promise<R> => {
+  /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames, which are only seen. */
+  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>, more?: (first: Seen) => { readonly frames: readonly Frame[]; readonly glimpsed: (seen: Seen) => void }): Promise<R> => {
     const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
     try {
       const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
       const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), asked = new Set<string>()
-      for (const frame of job.frames) {
+      const see = async (frame: Frame): Promise<Seen> => {
         // Lines that are set in another font can end elsewhere and ask for more.
         for (;;) {
           const wanted = (await drawing.wants(frame)).filter(u => !asked.has(JSON.stringify(u)))
@@ -102,32 +108,48 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           if (cuts.size === before) break
           await drawing.carry(rules([...cuts.values()], false))
         }
-        all.push(await at(drawing, await drawing.see(frame)))
+        return drawing.see(frame)
+      }
+      for (const [i, frame] of job.frames.entries()) {
+        const seen = await see(frame), also = i ? undefined : more?.(seen)
+        all.push(await at(drawing, seen))
+        // The frame that was asked for last stays the last one, since the fonts are read from it.
+        for (const other of also?.frames ?? []) also!.glimpsed(await see(other))
       }
       return await end(drawing, composed, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()] })
     } finally { await drawing.close() }
   }
 
   return {
-    make: job => drawn(job,
-      async (drawing, seen): Promise<Shown> => {
-        const fine = fineness(seen), picture = await drawing.picture(undefined, fine), { width, height } = seen.whole, { columns, scale } = folded(width, height)
-        // Only a page that is cut into columns has to be put together again.
-        return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
-      },
-      async (drawing, { leaving, parts, misplaced, stilled, missing }, shown, { cuts, unfetched, lacking }): Promise<Made> => {
-        const values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
-        return {
-          // A family draws the letters that it has, which can be the fewer ones on a page.
-          fonts: (await drawing.fonts()).map(({ asked, drew }) => { const own = drew.find(d => same(asked, d)); return { asked, drew: own ?? drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && own !== undefined, named: SYSTEM.test(asked) || names.includes(asked.toLowerCase()) } }),
-          stray: strays(await drawing.styles(), values),
-          page: leaving(rules(cuts, true)),
-          shown, parts, misplaced, stilled, missing, unfetched, lacking,
-          bounds: [...hold(job.foundation?.read.promises ?? [], values, shown.map(s => s.seen)), ...house(shown.map(s => s.seen))],
-          unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
-          refused: drawing.refused,
-        }
-      }),
+    make: job => {
+      const glimpsed: Seen[] = []
+      let left: readonly Frame[] = []
+      return drawn(job,
+        async (drawing, seen): Promise<Shown> => {
+          const fine = fineness(seen), picture = await drawing.picture(undefined, fine), { width, height } = seen.whole, { columns, scale } = folded(width, height)
+          // Only a page that is cut into columns has to be put together again.
+          return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
+        },
+        async (drawing, { leaving, parts, misplaced, stilled, missing }, shown, { cuts, unfetched, lacking }): Promise<Made> => {
+          const all = [...shown.map(s => s.seen), ...glimpsed].sort((a, b) => a.frame.width - b.frame.width), values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
+          return {
+            // A family draws the letters that it has, which can be the fewer ones on a page.
+            fonts: (await drawing.fonts()).map(({ asked, drew }) => { const own = drew.find(d => same(asked, d)); return { asked, drew: own ?? drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && own !== undefined, named: SYSTEM.test(asked) || names.includes(asked.toLowerCase()) } }),
+            stray: strays(await drawing.styles(), values),
+            page: leaving(rules(cuts, true)),
+            shown, parts, misplaced, stilled, missing, unfetched, lacking,
+            between: { measured: glimpsed.map(g => g.frame), left },
+            bounds: [...hold(job.foundation?.read.promises ?? [], values, all), ...house(all)],
+            unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
+            refused: drawing.refused,
+          }
+        },
+        ({ worn, whole }) => {
+          const all = between(job.frames, worn.rules.map(r => r.when), job.foundation?.values ?? new Map()), frames = whole.height > LONGEST ? [] : all.slice(0, MOST_BETWEEN)
+          left = all.slice(frames.length)
+          return { frames, glimpsed: seen => { glimpsed.push(seen) } }
+        })
+    },
     look: (job, frame, where, scale) => drawn({ ...job, frames: [frame] },
       async (drawing, { whole }): Promise<Sized | undefined> => {
         const region: Region | undefined = where === undefined ? whole : await drawing.find(where)

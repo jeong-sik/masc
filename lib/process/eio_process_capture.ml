@@ -459,26 +459,63 @@ let spawn_and_drain_both ?(pipe = Eio.Process.pipe) ?phase_ref ?output_capture ~
       s)
   |> unix_status_of_eio_status
 
-(** Write one request to child stdin, then keep the pipe open while stdout and
-    stderr drain. Some framed protocols use stdin EOF as an out-of-band cancel
+type first_line =
+  | Expected_line
+  | Other_line of string
+  | No_line
+
+(* How much of a line that is not the expected one is kept to show it. *)
+let other_line_limit = 256
+
+let read_first_line source ~expected =
+  let wanted = expected ^ "\n" in
+  let other read = Other_line (List.hd (String.split_on_char '\n' (String.trim read))) in
+  let rec loop read =
+    if String.equal read wanted then Expected_line
+    else if String.contains read '\n' || String.length read >= other_line_limit then other read
+    else (
+      (* While the text can still be the expected line, ask for no more than
+         that line lacks: the bytes after it are the command's own output. *)
+      let room =
+        if String.starts_with ~prefix:read wanted
+        then String.length wanted - String.length read
+        else other_line_limit - String.length read
+      in
+      let chunk = Cstruct.create room in
+      match Eio.Flow.single_read source chunk with
+      | count -> loop (read ^ Cstruct.to_string (Cstruct.sub chunk 0 count))
+      | exception End_of_file -> if String.equal read "" then No_line else other read)
+  in
+  loop ""
+
+type held_child =
+  { first_line : expected:string -> first_line
+  ; exchange : stdin_content:string -> Unix.process_status
+  ; await_exit : unit -> Unix.process_status
+  }
+
+(** Lend one child to [use] while its stderr drains. [exchange] writes one
+    request to child stdin, then keeps the pipe open while stdout and stderr
+    drain. Some framed protocols use stdin EOF as an out-of-band cancel
     signal, so [Eio.Flow.string_source] is not correct for them: it closes as
-    soon as the request bytes have been copied. The owning switch closes
-    [stdin_w] on cancellation, which preserves the same deterministic child
-    reap path as the other spawn helpers. *)
-let spawn_and_drain_both_with_stdin_held_open
+    soon as the request bytes have been copied. The finalizer closes
+    [stdin_w], also when [use] is cancelled or returns before the child has
+    ended, which preserves the same deterministic child reap path as the
+    other spawn helpers. *)
+let with_held_child
     ?(pipe = Eio.Process.pipe)
     ?phase_ref
     ~sw
     pm
     ~cwd
     ?env
-    ~stdin_content
     ~clock
     argv
     ?(on_stdout_chunk = ignore_chunk)
     ?(on_stderr_chunk = ignore_chunk)
     stdout_buf
     stderr_buf
+    use
   =
   let stdin_r, stdin_w = pipe ~sw pm in
   let stdout_r, stdout_w = pipe ~sw pm in
@@ -493,26 +530,40 @@ let spawn_and_drain_both_with_stdin_held_open
   Eio.Flow.close stdout_w;
   Eio.Flow.close stderr_w;
   let status = ref None in
+  let stderr_closed, resolve_stderr_closed = Eio.Promise.create () in
+  let await_exit () =
+    Eio.Promise.await stderr_closed;
+    observe proc Awaiting_exit;
+    let s = Eio.Process.await proc in
+    status := Some s;
+    observe proc Exit_observed;
+    unix_status_of_eio_status s
+  in
+  let exchange ~stdin_content =
+    Eio.Fiber.both
+      (fun () ->
+        try Eio.Flow.copy_string stdin_content stdin_w with
+        | exn when is_downstream_pipe_closed exn -> ())
+      (fun () ->
+        drain_to_eof stdout_r stdout_buf ~on_chunk:on_stdout_chunk;
+        observe proc Stdout_closed);
+    await_exit ()
+  in
   Fun.protect
     ~finally:(fun () ->
       finalize_spawned_proc ~sw ~clock proc status
         ~sinks:[ "stdin", stdin_w ]
         ~sources:[ "stdout", stdout_r; "stderr", stderr_r ])
     (fun () ->
-      Eio.Fiber.all
-        [ (fun () ->
-            try Eio.Flow.copy_string stdin_content stdin_w with
-            | exn when is_downstream_pipe_closed exn -> ());
-          (fun () ->
-            drain_to_eof stdout_r stdout_buf ~on_chunk:on_stdout_chunk;
-            observe proc Stdout_closed);
-          (fun () ->
-            drain_to_eof stderr_r stderr_buf ~on_chunk:on_stderr_chunk;
-            observe proc Stderr_closed);
-        ];
-      observe proc Awaiting_exit;
-      let s = Eio.Process.await proc in
-      status := Some s;
-      observe proc Exit_observed;
-      s)
-  |> unix_status_of_eio_status
+      Eio.Fiber.first
+        (fun () ->
+          drain_to_eof stderr_r stderr_buf ~on_chunk:on_stderr_chunk;
+          observe proc Stderr_closed;
+          Eio.Promise.resolve resolve_stderr_closed ();
+          Eio.Fiber.await_cancel ())
+        (fun () -> use { first_line = read_first_line stdout_r; exchange; await_exit }))
+
+let spawn_and_drain_both_with_stdin_held_open ?pipe ?phase_ref ~sw pm ~cwd ?env ~stdin_content
+    ~clock argv ?on_stdout_chunk ?on_stderr_chunk stdout_buf stderr_buf =
+  with_held_child ?pipe ?phase_ref ~sw pm ~cwd ?env ~clock argv ?on_stdout_chunk
+    ?on_stderr_chunk stdout_buf stderr_buf (fun child -> child.exchange ~stdin_content)

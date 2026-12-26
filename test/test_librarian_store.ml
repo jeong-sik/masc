@@ -744,8 +744,8 @@ let question : Read_result.question =
 ;;
 
 let answer_plan store ~at ~working_state ops =
-  Plan.of_answer ~shown:(Read question.shown) ~facts:(Store.memory store).facts ~removed_since:[] ~at
-    ~trace_id:question.trace
+  Plan.of_answer ~keeper:keeper_id ~shown:(Read question.shown) ~facts:(Store.memory store).facts
+    ~removed_since:[] ~at ~trace_id:question.trace
     { question = question_id; ops; working_state }
 ;;
 
@@ -2411,8 +2411,8 @@ let test_answer_inherits_the_right_span () =
     let facts = (Store.memory store).facts in
     let memory = List.mapi (fun i fact -> "m" ^ string_of_int (i + 1), Types.memory_id fact) facts in
     let question = { question with shown = Range { memory; units = ["u1", reach.line] } } in
-    let plan = Plan.of_answer ~shown:(Read question.shown) ~facts ~removed_since:[] ~at
-        ~trace_id:question.trace { question = question.id; ops = [op]; working_state = Keep } in
+    let plan = Plan.of_answer ~keeper:keeper_id ~shown:(Read question.shown) ~facts
+        ~removed_since:[] ~at ~trace_id:question.trace { question = question.id; ops = [op]; working_state = Keep } in
     let added = List.hd plan.effects.added in
     let try_effects effects =
       Store.commit_read store ~at ~question ~slot:fast { plan with effects }

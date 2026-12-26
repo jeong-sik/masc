@@ -119,8 +119,8 @@ let person_of_request ~chat_writer payload =
     ~channel_user_name:payload.channel_user_name
 
 (* The chat row records the person that the turn stamps on its User message.
-   The row has no word for a guest, so it keeps the guest's account as any
-   other account of a connector. *)
+   The row has no word for the owner's account or a guest, so it keeps either
+   as any other account of a connector. *)
 let chat_speaker_of_request ~chat_writer payload =
   match person_of_request ~chat_writer payload with
   | Keeper_input_speaker.Owner ->
@@ -130,6 +130,7 @@ let chat_speaker_of_request ~chat_writer payload =
     }
   | Keeper_input_speaker.Keeper keeper_id -> Keeper_chat_store.keeper_speaker keeper_id
   | Keeper_input_speaker.Agent_session name -> Keeper_chat_store.agent_session_speaker name
+  | Keeper_input_speaker.Owner_account { Keeper_input_speaker.channel = _; user_id; user_name }
   | Keeper_input_speaker.External { Keeper_input_speaker.channel = _; user_id; user_name }
   | Keeper_input_speaker.Guest { Keeper_input_speaker.channel = _; user_id; user_name } ->
     { Keeper_chat_store.speaker_id = user_id

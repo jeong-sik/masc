@@ -38,7 +38,6 @@ export function committedRuntimeTomlConfigFixture(
   options: CommittedRuntimeTomlConfigFixtureOptions = {},
 ): CommittedRuntimeTomlConfig {
   const sourceRevision = 'a'.repeat(64)
-  const application = config.application
   const skills = options.skills ?? {
     state: 'published',
     input_source_revision: sourceRevision,
@@ -61,7 +60,7 @@ export function committedRuntimeTomlConfigFixture(
       warnings: [],
     },
     application: {
-      operation: application?.operation ?? 'test_write',
+      operation: 'test_write',
       routing: options.routing ?? defaultRouting,
       keeper_overlay: options.keeperOverlay ?? defaultKeeperOverlay,
       skills,

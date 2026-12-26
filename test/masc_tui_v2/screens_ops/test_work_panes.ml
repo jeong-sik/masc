@@ -435,6 +435,271 @@ let test_zoomed_task_leaves () =
     (Option.is_none (Work_store.selected_task left.work));
   Alcotest.(check bool) "and none is shown" false (shown "first" left)
 
+(* --- The list of a tab --- *)
+
+(* The rows the list in the focused pane shows, by the number in their names. *)
+let listed ~name ~count (m : Model.t) =
+  let list =
+    List.nth
+      (Work_panes.in_focus_order ~bp:(Surface_frame.ui_bp m)
+         (Surface_frame.ui_body_rect m) m)
+      m.nav.pane_index
+  in
+  let lines =
+    List.filteri (fun y _ -> y >= list.y && y < Rect.bottom list) (lines_drawn m)
+    |> List.map (fun line -> String.sub line list.x list.w)
+  in
+  List.filter
+    (fun i -> List.exists (Text_util.contains_ci ~needle:(name i)) lines)
+    (List.init count Fun.id)
+
+(* Down to the last row that is drawn, and from the end back up to the first,
+   the list stays where it is. *)
+let check_list ?(sizes = sizes) ?(pane = 0) tab ~prefix work =
+  let count = 60 in
+  let name = Printf.sprintf "%s-%02d" prefix in
+  let times n key m = List.fold_left (fun m _ -> press key m) m (List.init n Fun.id) in
+  List.iter
+    (fun (cols, rows) ->
+      let label what = Printf.sprintf "%s at %dx%d: %s" prefix cols rows what in
+      let m = focus pane (model tab (work ~name ~count) ~cols ~rows) in
+      let rows_of = listed ~name ~count in
+      let first = rows_of m in
+      let shown = List.length first in
+      Alcotest.(check bool) (label "some rows are drawn, not all") true
+        (shown > 0 && shown < count);
+      Alcotest.(check (list int))
+        (label "the last row that is drawn does not slide it")
+        first
+        (rows_of (times (shown - 1) Keymap.Down m));
+      Alcotest.(check (list int))
+        (label "the row after it does, by one")
+        (List.map succ first)
+        (rows_of (times shown Keymap.Down m));
+      let at_end = press Keymap.End m in
+      Alcotest.(check (list int))
+        (label "up to its first row from the end, it stays")
+        (rows_of at_end)
+        (rows_of (times (shown - 1) Keymap.Up at_end)))
+    sizes
+
+let test_goals_list () =
+  check_list Nav.Work_pipeline ~prefix:"goal" (fun ~name ~count ->
+      let row i = { (goal Wire_goals.Executing) with id = name i; title = name i } in
+      Work_store.apply_planning ~observed_at:at
+        { goals = List.init count row; tasks = [] }
+        Work_store.empty)
+
+(* Beside the Goals, under the Tasks of the selected one if there is one. *)
+let test_verifications_list () =
+  let beside_the_goals =
+    List.filter
+      (fun (cols, rows) ->
+        Pane_layout.work_pipeline_has_linked_card
+          (model Nav.Work_pipeline Work_store.empty ~cols ~rows))
+      sizes
+  in
+  Alcotest.(check bool) "some sizes have room for it" true (beside_the_goals <> []);
+  List.iter
+    (fun (goals, tasks) ->
+      check_list ~sizes:beside_the_goals ~pane:1 Nav.Work_pipeline ~prefix:"request"
+        (fun ~name ~count ->
+          let row i =
+            {
+              (verification Wire_verification.Review_running) with
+              request_id = name i;
+              task_id = name i;
+              task_title = "t";
+            }
+          in
+          Work_store.empty
+          |> Work_store.apply_planning ~observed_at:at { goals; tasks }
+          |> Work_store.apply_verifications ~coverage ~observed_at:at
+               (List.init count row)))
+    (let executing = goal Wire_goals.Executing in
+     let linked = task Wire_tasks.Todo in
+     let unlinked = { linked with goal_link = Wire_tasks.Unlinked } in
+     [
+       ([], []);
+       ([ executing ], []);
+       ([ executing ], [ linked ]);
+       ([ executing ], List.init 20 (fun _ -> linked));
+       ([ executing ], List.init 20 (fun _ -> unlinked));
+     ])
+
+(* A draft under the screen leaves the card beside the Goals a few rows for its
+   notices, its Tasks and the verifications. *)
+let test_keys_act_on_what_is_drawn () =
+  let name = Printf.sprintf "request-%02d" and count = 3 in
+  let request i =
+    {
+      (verification Wire_verification.Review_running) with
+      request_id = name i;
+      task_id = name i;
+      task_title = "t";
+    }
+  in
+  let linked = task Wire_tasks.Todo in
+  let unlinked = { linked with goal_link = Wire_tasks.Unlinked } in
+  let drawn ~rows ~goals ~multiline tasks =
+    let work =
+      Work_store.empty
+      |> Work_store.apply_planning ~observed_at:at
+           { goals = List.init goals (fun _ -> goal Wire_goals.Executing); tasks }
+      |> Work_store.apply_verifications
+           ~coverage:{ coverage with awaiting_unresolved_total = Some 1 }
+           ~observed_at:at (List.init count request)
+    in
+    let m = focus 1 (model Nav.Work_pipeline work ~cols:140 ~rows) in
+    let m =
+      if multiline then
+        { m with
+          drafts =
+            m.drafts
+            |> Drafts.set_active_keeper "alpha-1"
+            |> Drafts.insert_text "line1\nline2\nline3"
+        }
+      else m
+    in
+    if not (Pane_layout.work_pipeline_has_linked_card m) then None
+    else begin
+      let label what =
+        Printf.sprintf "%d rows, %d Goals, %d Tasks, multiline=%b: %s"
+          rows goals (List.length tasks) multiline what
+      in
+      let drawn = listed ~name ~count m <> [] in
+      Alcotest.(check bool) (label "the keys act on one when it is drawn") drawn
+        (Pane_layout.work_pipeline_verifs_visible m);
+      if not drawn then
+        Alcotest.(check int) (label "and ask for nothing when none is") 0
+          (Msg.Key_event
+             { key = Keymap.Input.Char "a"; mods = Keymap.Input.no_mods }
+          |> Update.step ~now:at m |> snd |> List.length);
+      Some drawn
+    end
+  in
+  let cases =
+    List.concat_map
+      (fun rows ->
+        List.concat_map
+          (fun goals ->
+            List.concat_map
+              (fun multiline ->
+                List.filter_map (drawn ~rows ~goals ~multiline)
+                  [ []; [ unlinked ]; [ linked; unlinked ]; [ linked; linked; linked ] ])
+              [ false; true ])
+          (List.init 13 Fun.id))
+      (List.init 11 (fun i -> 24 + i))
+  in
+  Alcotest.(check (list bool)) "both happen" [ false; true ]
+    (List.sort_uniq Bool.compare cases);
+  let work =
+    Work_store.apply_verifications ~observed_at:at (List.init count request)
+      (Work_store.apply_planning ~observed_at:at
+         { goals = [ goal Wire_goals.Executing ]; tasks = [] }
+         Work_store.empty)
+  in
+  let m = focus 1 (model Nav.Work_pipeline work ~cols:160 ~rows:45) in
+  Alcotest.(check (list int)) "the window loses the focus and the list stays"
+    (List.init count Fun.id)
+    (listed ~name ~count { m with terminal_focused = false })
+
+let test_tasks_list () =
+  check_list Nav.Work_tasks ~prefix:"task" (fun ~name ~count ->
+      let row i = { (task Wire_tasks.Todo) with id = name i; title = name i } in
+      Work_store.apply_planning ~observed_at:at
+        { goals = []; tasks = List.init count row }
+        Work_store.empty)
+
+let test_schedules_list () =
+  check_list Nav.Work_schedules ~prefix:"keeper" (fun ~name ~count ->
+      let row i : Wire_schedules.schedule_row =
+        {
+          schedule_instance_id = name i;
+          schedule_id = name i;
+          status = Wire_schedules.Sched_scheduled;
+          source = "toml";
+          due_at_unix = 0.;
+          next_due_at_unix = None;
+          recurrence_kind = "cron";
+          recurrence_summary = "hourly";
+          payload_kind = None;
+          payload_support = "supported";
+          payload_target = None;
+          payload_keeper_name = Some (name i);
+          payload_summary = None;
+          last_wake_unix = None;
+          last_disposition = Wire_schedules.Wake_never;
+          observation = None;
+        }
+      in
+      Work_store.apply_schedules ~observed_at:at
+        (List.init count row, None)
+        Work_store.empty)
+
+let test_harness_list () =
+  check_list Nav.Work_harness ~prefix:"verdict" (fun ~name ~count ->
+      let row i : Wire_verification.harness_verdict_row =
+        {
+          timestamp = 0.;
+          task_id = name i;
+          task_title = name i;
+          agent_name = "alpha";
+          gate = "gate";
+          decision = Wire_verification.Harness_approve;
+          reason = "";
+          evaluator_runtime = "judge";
+          fallback_reason = None;
+          notes_hash = "";
+        }
+      in
+      Work_store.apply_harness_health ~observed_at:at
+        {
+          generated_at = 0.;
+          scope_note = "";
+          evaluator_status = "ok";
+          fallback_ratio = None;
+          last_signal_at = None;
+          calibration =
+            {
+              total_verdicts = count;
+              approve_count = count;
+              reject_count = 0;
+              labeled_count = 0;
+              false_positive_count = 0;
+              false_negative_count = 0;
+              agreement_rate = None;
+              fallback_count = 0;
+              distinct_runtime_count = 0;
+              verdicts_with_generator_runtime = 0;
+              distinct_runtime_rate = None;
+              recent_fallback_reasons = [];
+              unreadable_record_count = 0;
+            };
+          recent_verdicts = List.init count row;
+          unreadable_verdicts_count = 0;
+        }
+        Work_store.empty)
+
+(* A half-life puts its curve over the balances. *)
+let test_balances_list () =
+  List.iter
+    (fun half_life_sec ->
+      check_list Nav.Work_candle_scorecard ~prefix:"keeper" (fun ~name ~count ->
+          let row i : Wire_candle.candle_balance_row =
+            {
+              keeper = name i;
+              balance_milli = 1;
+              decayed_milli = "0";
+              last_event_unix = None;
+              owned_items = [];
+            }
+          in
+          Work_store.apply_candle_ledger ~observed_at:at
+            { (ledger ~events:0) with half_life_sec; balances = List.init count row }
+            Work_store.empty))
+    [ None; Some 3600. ]
+
 let test_candle () =
   check_pane ~pane_of:(fun _ -> 1) Nav.Work_candle_scorecard (work ())
 
@@ -453,6 +718,21 @@ let () =
           Alcotest.test_case "Past decisions" `Quick test_past_decisions;
           Alcotest.test_case "Zoomed Task" `Quick test_zoomed_task;
           Alcotest.test_case "Open verification" `Quick test_open_verification;
+        ] );
+      ( "a list slides at its last row"
+      , [
+          Alcotest.test_case "Goals" `Quick test_goals_list;
+          Alcotest.test_case "Verifications beside the Goals" `Quick
+            test_verifications_list;
+          Alcotest.test_case "Tasks" `Quick test_tasks_list;
+          Alcotest.test_case "Schedules" `Quick test_schedules_list;
+          Alcotest.test_case "Harness verdicts" `Quick test_harness_list;
+          Alcotest.test_case "Candle balances" `Quick test_balances_list;
+        ] );
+      ( "the keys act on what is drawn"
+      , [
+          Alcotest.test_case "Verifications beside the Goals" `Quick
+            test_keys_act_on_what_is_drawn;
         ] );
       ( "one thing on the whole screen"
       , [

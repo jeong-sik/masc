@@ -21,7 +21,8 @@ let said = function
   | Ok answer -> answer
   | Error (Engine.Not_here why) -> "not here: " ^ why
   | Error (Refused { why = _; say }) -> String.concat "; " say
-  | Error (Not_yet seconds) -> Printf.sprintf "not yet after %.0f s" seconds
+  | Error Starting -> "it is starting"
+  | Error Not_yet -> "not yet"
   | Error (Took_too_long seconds) -> Printf.sprintf "ended after %.0f s" seconds
   | Error (Broke_off why) -> "broke off: " ^ why
   | Error (Another_build (_ : string)) -> "another build"
@@ -32,7 +33,8 @@ let later ~sw act =
 
 let page = String.make 64 'a'
 let element mark = Protocol.element ~sheet:page ~parts:[] mark
-let ask ~sw engine mark = later ~sw (fun () -> Result.map fst (Engine.ask engine (element mark)))
+let ask ~sw engine mark = later ~sw (fun () ->
+    Result.map fst (Engine.ask engine ~until:(Engine.after engine 10.) (element mark)))
 let markup text : Yojson.Safe.t = `Assoc [ "text", `String text ]
 
 let words = { Words.lang = "ko"; foundation = None; sheet = page; parts = []; pictures = [] }
@@ -85,7 +87,7 @@ let a_drawing_that_hangs_ends_the_engine ~sw clock played engine =
   pass clock 1.;
   let text = ask ~sw engine "e1" in
   pass clock 10.;
-  check "nobody waits long for a text" "not yet after 10 s" (text ());
+  check "whoever asked for a text does not wait for that" "not yet" (text ());
   pass clock 318.;
   check "a drawing may take its time" "open" (hangs ());
   let late = ask ~sw engine "e2" in
@@ -117,9 +119,10 @@ let a_drawing_is_of_the_browser_that_made_it ~sw _ played engine =
 let a_browser_can_come_later ~sw _ played engine =
   played.browser <- None;
   let text = ask ~sw engine "e1" in
-  answers played (last played).id (markup "빵");
-  check "texts need none" "빵" (text ());
   check "nothing to draw with" "there is no Chromium" (draw ~sw engine "390" ());
+  answers played (last played).id (markup "빵");
+  check "texts need none, and are not thrown back" "빵" (text ());
+  Alcotest.(check int) "of the first one" 1 played.runs;
   played.browser <- Some "Chromium/1";
   let drawing = draw ~sw engine "390" in
   answers played (last played).id picture;

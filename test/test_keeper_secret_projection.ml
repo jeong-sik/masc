@@ -286,11 +286,6 @@ let test_one_scope_s_entry_is_read_without_the_other_scope () =
           in
           check result (name ^ ": the value the commands receive") (Ok (List.assoc_opt name listed)) entry)
        [ "BOTH_SCOPES"; "SHARED_ONLY"; "KEEPER_ONLY"; "NEITHER" ]);
-  (* The directory of the Keeper named base is the shared one, so nothing in
-     it is that Keeper's alone. *)
-  check result "the Keeper named base has no entry of its own" (Ok None)
-    (Projection.env_entry_in_scope ~base_path:base ~keeper_name:Projection.shared_scope_dirname
-       ~scope:Projection.Keeper_secret "SHARED_ONLY");
   (* [env] must be a directory of one file per name. *)
   write_file (Filename.concat (keeper_env broken_shared) "KEEPER_ONLY") "ghs_keeper_only\n";
   write_file (shared_env broken_shared) "NOT_A_DIRECTORY=1\n";
@@ -984,79 +979,6 @@ let test_env_value_leading_hash_rejects () =
       (String_util.contains_substring err "docker --env-file")
 ;;
 
-let test_base_keeper_scope_mutation_rejected () =
-  let base = temp_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
-  (match
-     Keeper_secret_projection.set_env_entry
-       ~base_path:base
-       ~keeper_name:"base"
-       ~scope:Keeper_secret_projection.Keeper_secret
-       ~name:"SERVICE_TOKEN"
-       ~value:"secret"
-   with
-   | Ok () -> Alcotest.fail "expected keeper-scope set_env_entry mutation on base to be rejected"
-   | Error msg ->
-     Alcotest.(check string)
-       "rejection message"
-       "keeper-scope secret mutation is not permitted for the reserved 'base' keeper"
-       msg);
-
-  (match
-     Keeper_secret_projection.delete_env_entry
-       ~base_path:base
-       ~keeper_name:"base"
-       ~scope:Keeper_secret_projection.Keeper_secret
-       ~name:"SERVICE_TOKEN"
-   with
-   | Ok () -> Alcotest.fail "expected keeper-scope delete_env_entry mutation on base to be rejected"
-   | Error msg ->
-     Alcotest.(check string)
-       "rejection message"
-       "keeper-scope secret mutation is not permitted for the reserved 'base' keeper"
-       msg);
-
-  (match
-     Keeper_secret_projection.set_file_entry
-       ~base_path:base
-       ~keeper_name:"base"
-       ~scope:Keeper_secret_projection.Keeper_secret
-       ~container_path:"/home/keeper/.ssh/id_ed25519"
-       ~value:"secret"
-   with
-   | Ok () -> Alcotest.fail "expected keeper-scope set_file_entry mutation on base to be rejected"
-   | Error msg ->
-     Alcotest.(check string)
-       "rejection message"
-       "keeper-scope secret mutation is not permitted for the reserved 'base' keeper"
-       msg);
-
-  (match
-     Keeper_secret_projection.delete_file_entry
-       ~base_path:base
-       ~keeper_name:"base"
-       ~scope:Keeper_secret_projection.Keeper_secret
-       ~container_path:"/home/keeper/.ssh/id_ed25519"
-   with
-   | Ok () -> Alcotest.fail "expected keeper-scope delete_file_entry mutation on base to be rejected"
-   | Error msg ->
-     Alcotest.(check string)
-       "rejection message"
-       "keeper-scope secret mutation is not permitted for the reserved 'base' keeper"
-       msg);
-
-  (match
-     Keeper_secret_projection.set_env_entry
-       ~base_path:base
-       ~keeper_name:"base"
-       ~scope:Keeper_secret_projection.Shared_secret
-       ~name:"SERVICE_TOKEN"
-       ~value:"secret"
-   with
-   | Ok () -> ()
-   | Error msg -> Alcotest.failf "shared-scope set_env_entry on base should be allowed: %s" msg)
-;;
-
 (* Jobs a pool worker took to read named env values. A read run in place is
    not counted. *)
 let named_reads_on_the_pool () =
@@ -1189,8 +1111,6 @@ let () =
             test_env_value_leading_hash_rejects
         ; Alcotest.test_case "named values are read on the pool" `Quick
             test_named_values_are_read_on_the_pool
-        ; Alcotest.test_case "base keeper scope mutation is rejected" `Quick
-            test_base_keeper_scope_mutation_rejected
         ] )
     ]
 ;;

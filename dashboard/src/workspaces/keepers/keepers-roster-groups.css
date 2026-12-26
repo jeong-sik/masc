@@ -1,0 +1,207 @@
+/* The list by group: a heading over the Keepers of each group, and moving a Keeper from one to another. */
+
+.kp-roster-group {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  width: 100%;
+  min-height: 30px;
+  padding: var(--sp-1) var(--sp-3) 0;
+  border: none;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.ap-shell[data-mobile="true"] .kp-roster-group {
+  min-height: var(--mobile-touch-target-min);
+}
+
+.kp-roster-group:hover {
+  color: var(--fg-1);
+}
+
+/* The mark and the thread below it take the group's colour, which it has from its name. */
+.kp-roster-group-mark {
+  flex: none;
+  color: var(--kb-c, var(--fg-4));
+  transition: rotate var(--t-fast) var(--ease);
+}
+
+.kp-roster-group[aria-expanded="false"] > .kp-roster-group-mark {
+  rotate: -90deg;
+}
+
+.kp-roster-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.kp-roster-group-size {
+  color: var(--fg-4);
+}
+
+.kp-roster-group-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+  margin-inline-start: var(--sp-1);
+}
+
+.kp-roster-group-count::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-circle);
+  background: currentcolor;
+}
+
+.kp-roster-group-count[data-tone="brass"] { color: var(--brass-1); }
+.kp-roster-group-count[data-tone="bad"] { color: var(--err-fg); }
+
+.kp-roster-row.kp-roster-grouped::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 18px;
+  width: 2px;
+  background: var(--kb-c, var(--line-2));
+  opacity: 0.35;
+}
+
+.kp-roster-row.kp-roster-grouped {
+  padding-inline-start: 28px;
+}
+
+/* A line's button: the settings at the end of a heading, and the grip before a Keeper, where the thread leaves room.
+   Neither takes room from the words, so nothing moves when it comes into sight. */
+.vlist-row > .kp-roster-more {
+  position: absolute;
+  inset: var(--sp-1) 0 0 auto;
+}
+
+.vlist-row > .kp-roster-grip {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: flex;
+  cursor: grab;
+  --pm-preferred-width: 220px;
+}
+
+.kp-roster-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--fg-3);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.kp-roster-group:has(~ .kp-roster-more) {
+  padding-inline-end: 26px;
+}
+
+.vlist-row:hover .kp-roster-more,
+.kp-roster-row[data-selected="true"] ~ .kp-roster-grip .kp-roster-more,
+.kp-roster-more:focus-visible,
+.kp-roster-more[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.kp-roster-more:hover {
+  color: var(--fg-1);
+}
+
+.kp-roster-grip .kp-roster-more {
+  justify-content: flex-start;
+  padding-inline-start: var(--sp-1);
+  cursor: inherit;
+}
+
+.kp-roster-group-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-circle);
+  background: var(--kb-c, var(--line-2));
+}
+
+/* While a Keeper is dragged, the whole of the group under it lights up. */
+.kp-roster-grouped[data-drop="true"] {
+  background: var(--kb-bg, var(--bg-3));
+}
+
+.kp-roster-row.kp-roster-grouped[data-drop="true"]::before {
+  opacity: 1;
+}
+
+.kp-roster-row:is([data-held="true"], [data-moving="true"]) {
+  opacity: 0.45;
+}
+
+/* The head's own controls are of no use during a drag. Its place is taken by the groups that are not in the list. */
+.kp-roster-head {
+  position: relative;
+}
+
+.kp-roster-places {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--bg-1);
+}
+
+.kp-roster-place {
+  display: grid;
+  place-items: center;
+  flex: 1 1 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.kp-roster-place[data-drop="true"] {
+  background: var(--selection-bg);
+  color: var(--fg-1);
+}
+
+.kp-roster-new {
+  display: grid;
+  gap: var(--sp-1);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.kp-roster-new > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  overflow-wrap: anywhere;
+}
+
+.kp-roster-new-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.kp-roster-refusal {
+  margin: 0;
+  color: var(--err-fg);
+  font-size: var(--fs-11);
+}

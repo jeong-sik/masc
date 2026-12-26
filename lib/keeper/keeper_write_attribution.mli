@@ -25,7 +25,8 @@ val resolve_for_keeper :
     read lane, finds the checkout owning the file's directory and prints
     its origin, which must match a registered canonical URL. A local origin
     on the endpoint is [Unregistered_origin]. A lane that cannot answer is
-    [Checkout_unavailable], and a Git that ran and failed is
+    [Checkout_unavailable], and so is one that has just failed to deliver the
+    Keeper's request, which is not asked. A Git that ran and failed is
     [Origin_lookup_failed]. Nothing starts a stopped sandbox. Eio
     cancellation propagates. *)
 
@@ -39,7 +40,7 @@ module For_testing : sig
        ( Keeper_sandbox_tree_search.git_answer,
          Keeper_sandbox_tree_search.refusal Keeper_sandbox_tree_read.error )
        result) ->
-    repositories:Repo_manager_types.repository list ->
+    catalog:Repo_store.catalog ->
     host_root:string ->
     file_path:string ->
     (Agent_observation.addressed, Agent_observation.Unattributed.reason) result

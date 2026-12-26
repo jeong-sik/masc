@@ -112,7 +112,7 @@ let string_member name json = Json_util.get_string json name
 let validate_binding_input (binding : agent_core_tool_binding) json =
   Tool_input_contract.check_arguments
     ~contract:Tool_input_contract.Declared_schema
-    ~schema:(Some binding.input_schema)
+    ~schema:binding.input_schema
     ~name:binding.name
     ~args:json
   |> Result.map (fun (_ : Yojson.Safe.t * Tool_input_contract.accepted) -> ())

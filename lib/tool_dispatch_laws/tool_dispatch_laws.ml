@@ -33,12 +33,11 @@ let outcome_of_option = function
 type tool_surface =
 | Surface_mcp
 | Surface_keeper
-| Surface_internal
 
 (** val all_tool_surfaces : tool_surface list **)
 
 let all_tool_surfaces =
-  Surface_mcp :: (Surface_keeper :: (Surface_internal :: []))
+  Surface_mcp :: (Surface_keeper :: [])
 
 type observer_owner =
 | Dispatch_here
@@ -49,7 +48,6 @@ type observer_owner =
 let observer_for_surface = function
 | Surface_mcp -> Dispatch_here
 | Surface_keeper -> Keeper_bridge
-| Surface_internal -> Dispatch_here
 
 type ('a, 'r) pre_hook_decision =
 | Hook_pass
@@ -99,13 +97,11 @@ let execute_selected before_arguments eval_hook hooks initial_args run =
 
 (** val execute_dispatch_core :
     ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list -> 'a1 -> ('a1
-    -> 'a2) option -> 'a2 option * dispatch_outcome **)
+    -> 'a2) -> 'a2 option * dispatch_outcome **)
 
 let execute_dispatch_core eval_hook hooks initial_args run_handler =
-  execute_selected None eval_hook hooks initial_args (fun prepared ->
-    match run_handler with
-    | Some f -> Some (f prepared)
-    | None -> None)
+  execute_selected None eval_hook hooks initial_args (fun prepared -> Some
+    (run_handler prepared))
 
 type response_stop_class =
 | Stop_tool_use

@@ -86,12 +86,9 @@ let context_columns : Wire.context -> string option * string option = function
   | Cloud_event event -> Some (Cloud.storage event), None
   | Github_event event -> None, Some (Github_event.to_string event)
 
-(* A retry names one event in this format. Activity links and queued
-   Keeper events outlive the discarded inbox, so the new arrivals must
-   not reuse the earlier format's event IDs. *)
 let named_event_id (origin:origin) delivery =
-  "webhook:" ^ hash [string "lane-webhook-named-v1"; string origin.installation_id;
-    string origin.binding_id; string delivery]
+  Webhook_protocol.named_event_id ~installation_id:origin.installation_id
+    ~binding_id:origin.binding_id ~delivery_id:delivery
 
 (* Nothing names an unnamed arrival or a test signal again, so its event ID
    is chosen once, here, and only the stored row keeps it. *)
@@ -129,12 +126,11 @@ let pointer row =
 
 let envelope row =
   let owner = F.Mod_addon {run_id=row.origin.run_id;installation_id=row.origin.installation_id} in
-  let* () = F.validate_out_jack {owner;port=F.Out_addon_output row.origin.output_id}
+  let+ () = F.validate_out_jack {owner;port=F.Out_addon_output row.origin.output_id}
     |> Result.map_error (fun errors -> String.concat ", " (List.map F.jack_error_to_string errors)) in
-  let+ output_ref = pointer row in
   Patchbay_producer.envelope (Addon_output_committed
     {event_id=row.event_id;run_id=row.origin.run_id;installation_id=row.origin.installation_id;
-     output_id=row.origin.output_id;output_ref})
+     output_id=row.origin.output_id;output_ref=pointer row})
 
 let sql_error ~operation ~detail = Storage_error (operation ^ ": " ^ detail)
 let cleanup ~operation ~detail = Log.Keeper.warn "webhook inbox %s: %s" operation detail
@@ -655,8 +651,7 @@ let resolve_ref ~decode ~config ~owns (reference:F.payload_ref) =
   match row with
   | None -> Ok None
   | Some (row,body) ->
-      let* expected = pointer row in
-      if F.equal_payload_ref expected reference && owns row then Result.map Option.some (evidence_json ~decode row body)
+      if F.equal_payload_ref (pointer row) reference && owns row then Result.map Option.some (evidence_json ~decode row body)
       else Error "the webhook receipt belongs to a different source or Add-on output"
 
 let read_event_ref ~decode ~config ~event reference =
@@ -681,8 +676,7 @@ let grant_keeper ~config ~keeper ~principal_at_selection (event:Patchbay_signal.
       match matched with
       | None -> Error (Storage_error "original webhook receipt is unavailable")
       | Some (row,_) ->
-          let* expected = pointer row |> Result.map_error (fun err -> Storage_error err) in
-          if List.exists (F.equal_payload_ref expected) outputs then Ok (row.event_id::selected)
+          if List.exists (F.equal_payload_ref (pointer row)) outputs then Ok (row.event_id::selected)
           else if direct && id=event.event_id then Error (Storage_error "original webhook output pointer has changed")
           else Ok selected) (Ok []) ids in Some rows)
     |> Result.map_error error_to_string in

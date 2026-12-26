@@ -1283,6 +1283,7 @@ let test_ma_personal_keepers_loopback_http () =
       Eio_main.run @@ fun env ->
       Eio.Time.with_timeout_exn env#clock 5. @@ fun () ->
       Eio.Switch.run @@ fun sw ->
+      let seen_create_body = ref None in
       let seen_assign_body = ref None in
       let seen_turn_body = ref None in
       let seen_requests = ref [] in
@@ -1346,7 +1347,8 @@ let test_ma_personal_keepers_loopback_http () =
                       , "OK"
                       , {|{"data":{"personalKeepers":[{"keeperId":"alpha","runtimeId":"rt-1"}]}}|} )
                   | "POST", "/api/v1/auth/keepers" ->
-                      (200, "OK", {|{"keeper_id":"alpha","record":"made"}|})
+                      seen_create_body := Some (Yojson.Safe.from_string req_body);
+                      (200, "OK", {|{"keeper_id":"alpha","record":"made","definition":"written"}|})
                   | "POST", "/api/v1/auth/keepers/assign" ->
                       seen_assign_body := Some req_body;
                       ( 200
@@ -1442,14 +1444,32 @@ let test_ma_personal_keepers_loopback_http () =
             | Msg.Reply_auth_keepers (Ok [ { keeper_id = "alpha"; runtime_id = Some "rt-1" } ]) ->
                 true
             | _ -> false);
+          let text = "  첫 줄\n다음 줄  " in
+          let modal_submission_id = 17 in
+          let instructions =
+            match Wpk.Instructions.of_string text with
+            | Ok value -> Some value
+            | Error _ -> Alcotest.fail "valid instructions refused"
+          in
           Cmd_executor.execute exec
             (Cmd.Http_post
-               { epoch = ep; req = Cmd.Post_auth_keeper_create { keeper_id = "alpha" } });
+               {
+                 epoch = ep;
+                 req =
+                   Cmd.Post_auth_keeper_create
+                     { keeper_id = "alpha"; instructions; modal_submission_id };
+               });
           Alcotest.(check bool) "POST /api/v1/auth/keepers ok" true
             (match await_reply () with
-            | Msg.Reply_auth_keeper_create { result = Ok { keeper_id = "alpha"; record = Wpk.Record_made }; _ } ->
-                true
+            | Msg.Reply_auth_keeper_create
+                { modal_submission_id = received;
+                  result = Ok { keeper_id = "alpha"; record = Wpk.Record_made }; _ } ->
+                Int.equal received modal_submission_id
             | _ -> false);
+          Alcotest.(check bool) "the HTTP server receives only the name and exact instructions" true
+            (Option.equal Yojson.Safe.equal
+               (Some (`Assoc [ "keeper_id", `String "alpha"; "instructions", `String text ]))
+               !seen_create_body);
           Cmd_executor.execute exec
             (Cmd.Http_post
                {

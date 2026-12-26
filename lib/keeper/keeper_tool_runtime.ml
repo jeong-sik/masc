@@ -75,15 +75,18 @@ let descriptor_for_internal internal_name =
   | [] -> None
 ;;
 
+(* A page is cut to what this lane's projection keeps inline, so a full page is
+   not stored as a blob that the model sees through a preview. *)
+let fits_ceiling_for ctx descriptor =
+  Tool_projection.within_ceiling ~model_projection:(result_projection_for ctx descriptor)
+;;
+
 let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
   match descriptor.Keeper_tool_descriptor.runtime_handler with
   | Tool_read_file ->
-    (* The page is cut to what this lane's projection keeps inline, so a full
-       page is not stored as a blob that the model sees through a preview. *)
-    let model_projection = result_projection_for ctx descriptor in
     Some
       (Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
-         ~fits_ceiling:(fun text -> Tool_projection.within_ceiling ~model_projection text)
+         ~fits_ceiling:(fits_ceiling_for ctx descriptor)
          ~turn_sandbox_factory:ctx.turn_sandbox_factory
          ~config:ctx.config ~meta:ctx.meta ~args)
   | Tool_edit_file | Tool_write_file ->
@@ -554,6 +557,7 @@ let handle_in_process ctx descriptor args =
   | Tool_web_search ->
     Some
       (Keeper_tool_in_process_runtime.handle_web_search_with_outcome
+         ~fits_ceiling:(fits_ceiling_for ctx descriptor)
          ~config:ctx.config
          ~meta:ctx.meta
          ?continuation_channel:ctx.continuation_channel
@@ -564,6 +568,7 @@ let handle_in_process ctx descriptor args =
   | Tool_web_fetch ->
     Some
       (Keeper_tool_in_process_runtime.handle_web_fetch_with_outcome
+         ~fits_ceiling:(fits_ceiling_for ctx descriptor)
          ~config:ctx.config
          ~meta:ctx.meta
          ?continuation_channel:ctx.continuation_channel

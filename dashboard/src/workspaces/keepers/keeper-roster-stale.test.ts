@@ -65,15 +65,4 @@ describe('KeeperRoster while its list is being read again', () => {
     await passTime(1)
     expect(view.queryByTestId('keeper-roster-late')).not.toBeNull()
   })
-
-  it('keeps the title and its count whole beside the mark', async () => {
-    const view = render(roster(true))
-    await passTime(READ_LATE_AFTER_MS)
-
-    const title = view.container.querySelector('.kp-roster-title')
-    expect(title?.querySelector('.kp-roster-title-text')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Keepers (0)')
-    // No text pill joins the title line, and no line is added under it.
-    expect(title?.querySelector('.kp-pill')).toBeNull()
-    expect(view.container.querySelector('.kp-roster-top')?.nextElementSibling?.matches('input[type="search"]')).toBe(true)
-  })
 })

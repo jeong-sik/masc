@@ -25,12 +25,6 @@ type t =
           union of [/tmp], [workdir]/[cwd], and [sandbox_workspace_root].
           [for_keeper_command]: argv-role context vs generic file
           read/write. *)
-  | Cwd_not_directory of
-      { path : string
-      ; hint : string option
-      }
-      (** Path exists in syntax + whitelist but the directory is
-          missing on disk (worktree lifecycle issue, see #15551). *)
 
 val to_message : t -> string
 (** Render the user-facing error message — keeps the prior wording

@@ -76,15 +76,15 @@ operator takes them away.
 
 A page is drawn without scripts and without a network, in a Chromium that keeps
 its sandbox and gets none of masc's environment variables. One drawing may take
-60 seconds of processor time, 300 seconds by the clock and 3,000 MB. A drawing
-that is not there after 20 seconds goes on after the answer.
+60 seconds of processor time, 300 seconds by the clock and 3,000 MB.
 
 The only things that go out are names of fonts: `design_draw`, `design_edit` and
 `design_show` fetch the fonts of a page from Google Fonts when they are not here
 yet. Reading and looking never fetch anything.
 
-masc hands one call at a time to an installation, so other Keepers wait while a
-draft is drawn.
+masc hands one call at a time to an installation, so a call waits ten seconds at
+most for the program that draws. A drawing that takes longer goes on after the
+answer, and `design_look` shows it later.
 
 ## Where it is kept
 

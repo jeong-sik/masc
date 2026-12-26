@@ -117,13 +117,6 @@ let trusted_host_port_matches ~scheme (trusted : host_port)
           && Host_address.is_loopback_host candidate.host))
 ;;
 
-let host_is_unspecified host =
-  match Ipaddr.of_string host with
-  | Ok (Ipaddr.V4 address) -> Ipaddr.V4.compare address Ipaddr.V4.any = 0
-  | Ok (Ipaddr.V6 address) -> Ipaddr.V6.compare address Ipaddr.V6.unspecified = 0
-  | Error _ -> false
-;;
-
 (* One of the listeners' own identities: the cleartext bind or the TLS
    listener. The effective port follows the identity's scheme. *)
 let configured_identity_matches (configured : trusted_identity) request_authority =
@@ -132,7 +125,7 @@ let configured_identity_matches (configured : trusted_identity) request_authorit
       (effective_host_port ~scheme:configured.scheme configured.authority)
       (effective_host_port ~scheme:configured.scheme request_authority)
   in
-  not (host_is_unspecified configured.authority.host)
+  not (Host_address.is_unspecified_host configured.authority.host)
   && same_port
   && (String.equal configured.authority.host request_authority.host
       || (Host_address.is_loopback_host configured.authority.host
@@ -294,7 +287,7 @@ let is_all_digits s =
 let is_public_dns_host host =
   let lower = String.lowercase_ascii host in
   not (Host_address.is_loopback_host lower)
-  && not (host_is_unspecified lower)
+  && not (Host_address.is_unspecified_host lower)
   &&
   match Ipaddr.of_string lower with
   | Ok _ -> false

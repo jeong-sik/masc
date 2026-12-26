@@ -139,7 +139,9 @@ let test_roster_keeps_unreadable_keepers_apart () =
    counts it when it decides whether a roster accounts for every name. *)
 let test_roster_keeps_declared_keepers_apart () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
-  let imp requirements : Wire_keepers_roster.declared_keeper = { name = "imp"; requirements } in
+  let imp requirements : Wire_keepers_roster.declared_keeper =
+    { name = "imp"; requirements; boot_refusal = None }
+  in
   let requirement_words (m : Model.t) =
     List.map
       (fun (d : Wire_keepers_roster.declared_keeper) ->
@@ -1235,6 +1237,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       ask_id = "ask-addon-1";
       asked_at = 100.0;
       context = Some "Allow host profile";
+      asked_for = None;
       questions =
         [
           {

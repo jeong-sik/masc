@@ -48,7 +48,9 @@ val evidence_artifact_reader :
     tree on the endpoint (microvm, remote-ssh): the guest's work volume,
     reached through the sandbox backend. [None] for a shared-mount (Docker)
     keeper -- its tree sits on the host playground the store reads directly --
-    and for callers that want the store's default direct read. *)
+    and for callers that want the store's default direct read. One reader
+    serves one submission: an SSH endpoint that fails its readiness check fails
+    it once, for every file the reader is asked for. *)
 
 val handle_keeper_task_tool_with_outcome :
   config:Workspace.config ->

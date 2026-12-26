@@ -63,7 +63,7 @@ import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
-import { AddonAskCard, addonAskKey, decodeLaneAddonAsksResponse } from './addon-asks'
+import { AddonAskCard, addonAskKey, decodeLaneAddonAsksResponse, decodeUntoldKeeper } from './addon-asks'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
 import {
@@ -128,7 +128,7 @@ import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
 
-const AddonRolePatch = lazy(async () => ({ default: (await import('./addon-role-panel')).AddonRolePatch }))
+const AddonPatchTargets = lazy(async () => ({ default: (await import('./addon-patch-targets')).AddonPatchTargets }))
 
 function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
   const ctx = 'GET /api/v1/lane-addons/package-catalog'
@@ -1016,14 +1016,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const key = addonAskKey(ask)
     setSendingAsks((prev) => new Set(prev).add(key))
     try {
-      const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/ask-answer', {
+      const res = await apiMutate('POST', '/api/v1/lane-addons/ask-answer', {
         declaration_id: ask.declaration_id,
         ask_id: ask.ask_id,
         answers,
-      })
+      }, { decode: decodeUntoldKeeper })
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
-        setBanner(null)
+        setBanner(res.value && { kind: 'err', text: `응답은 기록했지만 Keeper ${res.value.keeper} 에게 전하지 못했습니다: ${res.value.detail}` })
         pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
         await loadAddons('manual')
       } else {
@@ -2011,10 +2011,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
           refresh=${() => void loadAddons('manual')} showSettings=${showSettings} />
       `}
       ${canAdminAddons && detailVisible && selectionMatches && selectedModule?.installationId && selectedModule.live
-        && selectedModule.wiring?.ok && (selectedModule.wiring.value.exactOutputs.length > 0
-          || selectedModule.wiring.value.outputs.length > 0 || selectedModule.webhookOutputs.length > 0) && html`
+        && selectedModule.wiring?.ok
+        && (selectedModule.wiring.value.outputs.length > 0 || selectedModule.webhookOutputs.length > 0) && html`
         <${Suspense} fallback=${null}>
-          <${AddonRolePatch} module=${selectedModule} epoch=${epoch} expanded=${settingsFirst} />
+          <${AddonPatchTargets} module=${selectedModule} />
         <//>
       `}
       ${settingsFirst && preferences}

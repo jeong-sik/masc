@@ -1424,7 +1424,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
         Keeper_checkpoint_ref.of_persisted
           ~trace_id:(Keeper_id.Trace_id.of_string "k3-narrowed-retry-trace" |> Result.get_ok)
           ~turn_count:1
-          ~sha256:(Agent_core_sha256.hex "k3 narrowed effects")
+          ~sha256:(Agent_core_sha256.digest_string "k3 narrowed effects")
         |> Result.get_ok
       in
       let observed =

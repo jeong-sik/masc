@@ -6,7 +6,8 @@
     to its provider over {!Masc_http_client}, and the HTTP/1 handlers of
     {!Login_routes}, {!Login_allowlist_routes}, {!Login_invite_routes},
     {!Login_member_routes}, {!Login_permission_set_routes},
-    {!Login_runtime_grant_routes} and {!Login_pat_routes}.
+    {!Login_runtime_grant_routes}, {!Login_pat_routes}, {!Login_session_routes}
+    and {!Login_credential_routes}.
 
     A handler reads the request into the values those modules take and writes
     their answer as it is: its status, its headers (each [set-cookie] among
@@ -41,7 +42,9 @@ val max_request_bytes : int
       [POST /api/v1/auth/members/<id>/grant-admin],
       [POST /api/v1/auth/members/<id>/revoke-admin],
       [POST /api/v1/auth/members/<id>/permission-set],
-      [DELETE /api/v1/auth/members/<id>/permission-set], and
+      [DELETE /api/v1/auth/members/<id>/permission-set],
+      [POST /api/v1/auth/members/<id>/end-credentials]
+      ({!Login_credential_routes.end_all_of}), and
       [DELETE /api/v1/auth/members/<id>]
     - [GET /api/v1/auth/changes] ({!Login_change_routes.list})
     - [GET] and [POST /api/v1/auth/permission-sets],
@@ -50,6 +53,9 @@ val max_request_bytes : int
     - [GET] and [POST /api/v1/auth/runtimes/<id>/grants], and
       [DELETE /api/v1/auth/runtimes/<id>/grants/<grant_id>]
     - [POST] and [GET /api/v1/auth/pats], and [DELETE /api/v1/auth/pats/<id>]
+    - [GET /api/v1/auth/sessions], [POST /api/v1/auth/sessions/end-others], and
+      [DELETE /api/v1/auth/sessions/<id>]
+    - [GET /api/v1/auth/credentials] ({!Login_credential_routes.list})
 
     A form or a query is read as pairs in order, so a field that comes twice
     reaches the route twice and is refused there. A value with a bare comma

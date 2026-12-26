@@ -85,9 +85,13 @@ let known_by fields =
   let+ asked, sent = as_sent fields in
   asked, List.filter (fun (key, _) -> not (String.equal key "see")) sent
 
-let picture_file = closed (
-    let+ called = need "name" Words.picture_name and+ file = need "file" text in
-    { called; file })
+let picture_files = checked (fun pictures ->
+    let names = List.map (fun { called; _ } -> called) pictures in
+    if List.compare_lengths (List.sort_uniq String.compare names) names < 0 then Error "has a name twice"
+    else Ok pictures)
+    (many (closed (
+         let+ called = need "name" Words.picture_name and+ file = need "file" text in
+         { called; file })))
 
 let parts = checked (fun parts ->
     let read (name, (_ : string)) = Result.map ignore (Argument_shape.read Words.part_name (Address.quoted name) (`String name)) in
@@ -100,7 +104,7 @@ let draw = closed (
         and+ brief = may "brief" (told "For a new design: what was asked for, in the words of whoever asked" text)
         and+ foundation = may "foundation" (told "Its text, or the draft whose foundation this one wears" given_foundation)
         and+ parts = may "parts" (told "Markup by the name of its tag, such as bread-day" parts)
-        and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME" (many picture_file))
+        and+ pictures = may "pictures" (told "Files of the shared folder; the page has them as asset:NAME" picture_files)
         and+ frames = may "frames" (told "Widths, such as 390 or 1440 dark, or sizes, such as 1080x1350" (many ~least:1 text))
         and+ lang = may "lang" Words.lang
         and+ from = may "from" (told "The draft that this one goes on from. Foundation, parts, pictures and frames \

@@ -1,8 +1,7 @@
 (** The recorded question as an accessible Discord message. A direct
     conversation with a known opener can carry native Components V2. *)
 
-val interactive :
-  redaction:Keeper_secret_redaction.t -> Keeper_ask.ask -> Discord_question.t option
+val interactive : Keeper_ask.ask -> Discord_question.t option
 
 val post_args : Keeper_ask.ask -> Yojson.Safe.t option
 (** The [keeper_surface_post] arguments that put the question in the Discord

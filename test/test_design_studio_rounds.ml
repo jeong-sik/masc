@@ -156,9 +156,8 @@ let nobody_is_asked_in_vain ~sw folder =
   let mended = start ~sw folder in
   Fs_compat.remove_tree (Filename.concat folder "drawn");
   holding "draw" mended;
-  let answer = later ~sw (fun () -> call mended "design_show" (ask [ 1 ])) in
-  pass mended.clock 20.;
-  is "a draft without a picture" true (match answer () with Some told -> told.refused | None -> false);
+  let told = after_ten_seconds ~sw mended "design_show" (ask [ 1 ]) in
+  is "a draft without a picture" true told.refused;
   texts "nothing was asked" [] (names mended);
   answers mended.played (last mended.played).id (`Assoc []); settle ()
 

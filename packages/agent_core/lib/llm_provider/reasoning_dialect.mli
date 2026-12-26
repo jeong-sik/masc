@@ -186,7 +186,8 @@ val ignores_sampling_param
     request. On that wire a row without a toggle wire of its own
     writes an explicit enable as [thinking.type = "enabled"] in the same
     object, and its receipt is [Explicit_enable_not_encoded]: such a row is
-    admitted by [supports_reasoning], not by a toggle it does not declare. An
+    admitted by [supports_reasoning], not by a toggle it does not declare. A row
+    on the categorical wire writes the same object beside [reasoning_effort]. An
     omitted toggle leaves [thinking.type] absent and uses the declared enabled
     default. Only the typed wire participates, never a provider identity.
 

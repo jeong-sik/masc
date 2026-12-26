@@ -163,11 +163,17 @@ val lane_prefix : transport -> string
 type carrier =
   | Local_process of
       { request : string list
-        (** exact argv that delivers the framed request: the pinned OpenSSH
-            argv ending in the fixed remote command [masc-exec-shim], or the
-            guest's prebuilt exec prefix with the guest path of the shim
-            appended *)
+        (** exact argv that delivers the framed request: the guest's
+            prebuilt exec prefix with the guest path of the shim appended *)
       ; probe : string list  (** [request] with the shim asked for [--probe] *)
+      }
+  | Ssh_client of
+      { request : string list
+        (** the pinned OpenSSH argv ending in one fixed remote command, which
+            prints {!ready_line} and then becomes [masc-exec-shim]. The
+            framed request is written only after that line was read *)
+      ; probe : string list
+        (** the same argv ending in [masc-exec-shim --probe] *)
       }
   | Guest_agent of
       { host_socket : string  (** the host end of the VM's [--publish-socket] *)
@@ -179,6 +185,12 @@ type carrier =
 
 val carrier : t -> carrier
 
+val ready_line : string
+(** The line an {!Ssh_client} request prints on stdout before the shim reads. *)
+
+val request_not_ready : waited_sec:float -> Process_eio.unready -> string
+(** Why an {!Ssh_client} request was not sent. *)
+
 (** What a call may leave on the endpoint's disk. *)
 type access =
   | Read_only
@@ -188,12 +200,32 @@ type access =
       (** The call may write: Write, Edit, a checkout, an Execute that
           requests an effect, and an operator admitting a Keeper. *)
 
-val check_preflight : ?force:bool -> ?access:access -> t -> (unit, string) result
+(** Why an endpoint did not pass its preflight. *)
+type preflight_failure =
+  | Preflight_refused of string
+      (** The endpoint answered, and its answer is why. *)
+  | Preflight_unanswered of string
+      (** A step of the check got no answer: this server could not start
+          [ssh], [ssh] itself failed, the connection was cut, or the time ran
+          out. [ssh] ends with the same exit 255 whether nothing listened, the
+          host key did not match or the login was refused, so all three are
+          here. *)
+
+val preflight_failure_text : preflight_failure -> string
+
+val preflight_failure_name : preflight_failure -> string
+(** ["refused"] or ["unanswered"]. *)
+
+val check_preflight :
+  ?force:bool -> ?access:access -> t -> (unit, preflight_failure) result
 (** Verify endpoint reachability, shim major version, remote git/rg, the
     roots, and free disk. [force=true] refreshes the cached result. A
     [Read_only] call that the cached pass let through reuses it
-    for [Env_config_sandbox.Preflight.ssh_read_ttl_sec]; a refusal and every
-    [Read_write] call reuse it for [Env_config_sandbox.Preflight.ssh_ttl_sec].
+    for [Env_config_sandbox.Preflight.ssh_read_ttl_sec]; what the endpoint
+    refused, and what a [Read_write] call relies on, are reused for
+    [Env_config_sandbox.Preflight.ssh_ttl_sec]. A check the endpoint did not
+    answer is not reused: the callers already waiting for it share its result,
+    and the next caller asks again.
 
     [access] defaults to [Read_write], which checks all of that. [Read_only]
     leaves out the free-disk floor and nothing else: a host under the floor
@@ -213,7 +245,8 @@ val check_endpoint_preflight : t -> (unit, string) result
     this before its one fixed Keeper-workspace bootstrap. A transport or shim
     refusal during the framed check remains a preflight-unavailable error;
     a missing-root error means the remote check actually executed and returned
-    a nonzero status. Probe failures retain their probe diagnostics. *)
+    a nonzero status. Probe failures retain their probe diagnostics, and a shim
+    without the Effect box is refused as [remote_ssh_effect_box_missing]. *)
 
 val check_workspace_preflight : t -> (unit, string) result
 (** Uncached Keeper-workspace structure check. It verifies only that the
@@ -242,13 +275,16 @@ val observe_supported : t -> bool
     the message. *)
 
 type dispatch_failure =
+  | Not_sent
+      (** no byte of the request was written, so the command did not run: the
+          endpoint did not answer its probe or was not ready for the request,
+          or its shim does not offer the Effect box *)
   | Local_timeout  (** the host budget ran out before the shim answered *)
   | Remote_timeout  (** the shim's own timer killed the payload *)
   | Transport_failed
-      (** no readable trailer: the connection, the transport's exit, or a
-          trailer this build cannot read; a version error names itself in
-          the detail. Also an [Effect] request {!runner} did not send because
-          the shim does not offer the Effect box *)
+      (** the request was written and no readable trailer came back: the
+          connection, the transport's exit, or a trailer this build cannot
+          read; a version error names itself in the detail *)
   | Shim_refused  (** the shim answered a [shim_error]: jail, config, box *)
   | Trailer_disagreement  (** transport status and trailer contradict *)
 
@@ -330,9 +366,10 @@ val report : t -> lane_report
 (** The endpoint's shared probe and this runner's Keeper-specific last dispatch. *)
 
 (** What this server process last saw of one Keeper's lane. [Lane_failed]
-    is a probe that gave no usable answer, or a dispatch the endpoint did not
-    deliver ([Transport_failed], or a [Local_timeout] before the shim
-    answered); an Execute is refused or fails while it holds.
+    is a probe that gave no usable answer, a readiness check that got none, or
+    a dispatch the endpoint did not deliver ([Not_sent], [Transport_failed], or
+    a [Local_timeout] before the shim answered); an Execute is refused or fails
+    while it holds.
     [Lane_answering] is a probe that answered or a dispatch the shim replied
     to, whether or not the command succeeded. A failure of the payload or the
     shim's refusal does not make the lane fail. *)
@@ -371,6 +408,9 @@ type receipt_unavailable =
       (** The caller's deadline left no time to start the request, so no byte
           of it was written. A later call may start; a [Request_not_sent]
           refusal of the request itself would refuse it again. *)
+  | Connection_not_ready
+      (** The SSH connection never said it was ready, so no byte of the
+          request was written. A later call opens its own connection. *)
   | Transport_unavailable of acceptance_evidence
   | Peer_receipt_missing
   | Invalid_receipt of string
@@ -458,7 +498,13 @@ module Stdio_request : sig
       A match alone is neither live filesystem identity nor retry authority. *)
 
   type carrier =
-    | Process of { argv : string list; env : string array }
+    | Process of
+        { argv : string list
+        ; env : string array
+        ; ready_within_sec : float option
+          (** [Some] for OpenSSH: the frame waits this long for
+              {!ready_line}, and [budget_sec] counts from that line *)
+        }
     | Guest of
         { socket : string
         ; expected : Keeper_guest_socket.expected
@@ -512,8 +558,10 @@ type stdout_mode = Text_capture | Binary_bytes
     carry the endpoint's bytes unchanged. *)
 
 val dispatch_overhead_sec : t -> float
-(** What the local wall-clock budget adds to a request's payload time on this
-    endpoint: its connect timeout and the shim's bounded drain grace. *)
+(** What a deadline must leave beyond a request's payload time on this
+    endpoint: the time to connect and the shim's bounded drain grace. An
+    OpenSSH machine gets as long to say it is ready as its probe gets to
+    answer, five seconds more than its connect timeout. *)
 
 val runner :
   ?stdout_mode:stdout_mode ->
@@ -530,14 +578,15 @@ val runner :
     [Effect] and [Observe] retain their existing behavior.
 
     An [Effect] request is sent only to a shim whose probe offers
-    [effect_box]. A shim without it, or one that did not answer its probe, gets
+    [effect_box]. A shim without it, or one whose probe failed, gets
     nothing: the call ends [Transport_failed] with [Request_not_sent]. A shim
     that last answered without the box is probed again on each call, so a
     replaced shim is used without a restart. OpenSSH and guest requests use the Keeper workspace as
     both request root and default cwd; Docker uses its already-resolved workdir.
     The local wall-clock budget includes the
     endpoint connect timeout and a bounded drain grace in addition to the
-    remote payload timeout.
+    remote payload timeout. An OpenSSH request starts it at the ready line,
+    and with a [deadline] leaves the connect timeout out of it.
 
     With [capture_dir], a delivered result carries [output_files] below it:
     both payload streams as far as the shim sent them, beside the bounded
@@ -546,6 +595,14 @@ val runner :
     budget stopped carries them too. A failed lane carries [None] and leaves no
     files; a cancelled call leaves its partial ones, as
     {!Process_output_capture.with_capture} does.
+
+    An OpenSSH request is written only after the machine printed
+    {!ready_line}. The wait for that line, connecting included, lasts up to a
+    minute, or as long as the probe's where that is longer. With a
+    [deadline] it also ends once only the payload time and the drain grace
+    are left, which is never sooner than the probe's wait would end. A
+    connection that did not get that far ends [Transport_failed] with
+    [Connection_not_ready], and the lane keeps the failure.
 
     [on_receipt] receives only this runner call's response evidence. The caller
     owns its collection; endpoint-wide [last_dispatch] is never consulted.

@@ -156,28 +156,16 @@ let with_debug_log_records f =
    order, so a test can read the ordinal the [agent_turn] span was opened under. *)
 let recording_tracer () : Tracing.t * (unit -> (string * int) list) =
   let spans = ref [] in
-  let module Recording : Tracing.TRACER with type span = unit = struct
-    type span = unit
-
-    let start_span (attrs : Tracing.span_attrs) =
-      spans := (attrs.name, attrs.turn) :: !spans
-    ;;
-
-    let end_span () ~ok:_ = ()
-    let add_event () _ = ()
-    let add_attrs () _ = ()
-    let add_link () ~trace_id:_ ~span_id:_ = ()
-    let trace_id () = None
-    let span_id () = None
-    let trace_context_headers () = []
-
-    let with_span attrs f =
-      start_span attrs;
+  let module Recording = struct
+    let with_span (span : Tracing.span) f =
+      spans := (span.name, span.turn) :: !spans;
       f ()
     ;;
+
+    let trace_context_headers () = []
   end
   in
-  (module Recording : Tracing.TRACER), fun () -> List.rev !spans
+  (module Recording), fun () -> List.rev !spans
 ;;
 
 let agent_turn_span_ordinals spans =
@@ -226,12 +214,13 @@ let with_execution_test_dir prefix f =
    authority and real Eio cancellation through this public tracer boundary. *)
 let failing_scope_observer : Tracing.t =
   (module struct
-    include Tracing.Null_tracer
-
-    let with_span _attrs f =
+    let with_span _span f =
       match f () with
       | _ -> raise (Failure "injected tracer finalization failure")
       | exception _ -> raise (Failure "injected tracer finalization failure")
+    ;;
+
+    let trace_context_headers () = []
   end)
 ;;
 

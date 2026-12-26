@@ -2,7 +2,8 @@
     original. No operation in this module dispatches or resumes a model. *)
 type reference
 val reference_runtime_id : reference -> string
-val keeper_name : Verifier_review_original.t -> (string, string) result
+val keeper_name : Verifier_review_original.t -> (Keeper_id.Keeper_name.t, string) result
+(** The name the original's run has where a turn has its Keeper's. *)
 val dirname : string
 (** ["verifier-executions"], directly under [.masc]. *)
 val session_root : base_path:string -> Verifier_review_original.t -> (string, string) result

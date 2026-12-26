@@ -458,7 +458,7 @@ repository_id = "masc"
 
 - A new store per declaration in the Lane store, append-only, with `Asked`, `Answered` and `Withdrawn`.
 - It reuses `Keeper_ask.question`, `Keeper_ask.parse_answers`, `Keeper_ask.answer`, the responder record and the first-terminal-wins fold (`lib/keeper/keeper_ask.mli:191-196`).
-- The asker is the installation: its declaration id and package title. It carries no Keeper continuation and wakes no Keeper.
+- The asker is the installation: its declaration id and package title. It carries no Keeper continuation. A question may name the Keeper the package asks for, and the answer then reaches that Keeper too (`docs/guides/lane-addon-toml.md`). The quiz names none.
 - Routes: `GET /api/v1/lane-addons/asks` (open by default, `include_resolved` optional) and `POST /api/v1/lane-addons/ask-answer`. The responder is recorded as the Dashboard surface, as Keeper answers are.
 - An answer starts a K2 cycle. If the worker is down, the answer waits in the store and is delivered when the next worker lists the `ask` again. No separate delivery ledger is needed.
 - Only the package withdraws its own question.

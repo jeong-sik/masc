@@ -127,7 +127,8 @@ val can_read_keeper_sandbox
 (** Strips single-user auth headers and spoofable actor/token query parameters
     before passing an already {!Auth_gate}-authorized request to shared
     projections. The path is not rewritten: a handler reads the same path
-    bytes the router matched and judged. *)
+    bytes the router matched and judged. The query parameters that stay are not
+    rewritten either. *)
 val strip_single_user_auth_headers : Httpun.Request.t -> Httpun.Request.t
 
 (** Whether the request carries [token] or [access_token] in its query string. *)

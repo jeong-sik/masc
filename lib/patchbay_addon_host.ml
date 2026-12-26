@@ -272,34 +272,18 @@ let settle ~(config : Workspace.config) ~emit ~request_id =
         (advance ~config ~masc_dir ~request_id))
 
 (* One commit of one instance is one revision, and one commit of one output is
-   one event. An output whose name no jack can hold gives [None]: no cable
-   listens to it by name. *)
+   one event. *)
 let output_envelope ~run_id ~installation_id ~instance_id ~seq ~output_id =
-  let owner = Patchbay_first_class.Mod_addon { run_id; installation_id } in
-  let jack =
-    { Patchbay_first_class.owner
-    ; port = Patchbay_first_class.Out_addon_output output_id
-    }
-  in
-  match Patchbay_first_class.validate_out_jack jack with
-  | Error _ -> None
-  | Ok () -> (
-      match
-        AC.make_observation_output_ref ~run_id ~installation_id ~output_id
-          ~revision_digest:(AC.observation_revision ~instance_id ~seq)
-      with
-      | Error _ -> None
-      | Ok output_ref ->
-          Some
-            (Patchbay_producer.envelope
-               (Patchbay_producer.Addon_output_committed
-                  { event_id =
-                      AC.observation_event_id ~instance_id ~seq ~output_id
-                  ; run_id
-                  ; installation_id
-                  ; output_id
-                  ; output_ref
-                  })))
+  Patchbay_producer.envelope
+    (Patchbay_producer.Addon_output_committed
+       { event_id = AC.observation_event_id ~instance_id ~seq ~output_id
+       ; run_id
+       ; installation_id
+       ; output_id
+       ; output_ref =
+           AC.make_observation_output_ref ~run_id ~installation_id ~output_id
+             ~revision_digest:(AC.observation_revision ~instance_id ~seq)
+       })
 
 let publish_outputs ~(emit : Patchbay_signal.trigger_envelope -> unit) ~run_id
     ~installation_id ~instance_id ~seq
@@ -311,12 +295,9 @@ let publish_outputs ~(emit : Patchbay_signal.trigger_envelope -> unit) ~run_id
     (fun () ->
       List.iter
         (fun output_id ->
-          match
-            output_envelope ~run_id ~installation_id ~instance_id ~seq
-              ~output_id
-          with
-          | None -> ()
-          | Some envelope -> emit envelope)
+          emit
+            (output_envelope ~run_id ~installation_id ~instance_id ~seq
+               ~output_id))
         output_ids)
 
 let recover ~(config : Workspace.config) ~emit =

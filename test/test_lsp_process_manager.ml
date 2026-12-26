@@ -310,9 +310,11 @@ let test_every_extension_maps_back_to_its_language () =
     Lsp_process_manager.all_languages;
   check bool "an extension nobody owns is None" true
     (Lsp_process_manager.language_of_path "notes.cobol" = None);
-  check string "shell is shellscript on the wire" "shellscript"
-    (Lsp_process_manager.lang_of_path "deploy.sh");
-  check string "no extension is unknown" "unknown" (Lsp_process_manager.lang_of_path "Makefile")
+  check (option string) "shell is shellscript on the wire" (Some "shellscript")
+    (Option.map Lsp_process_manager.lang_id_of_language
+       (Lsp_process_manager.language_of_path "deploy.sh"));
+  check bool "a file without an extension is None" true
+    (Lsp_process_manager.language_of_path "Makefile" = None)
 ;;
 
 let test_every_command_names_one_executable () =

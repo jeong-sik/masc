@@ -14,7 +14,6 @@ val outcome_of_option : 'a1 option -> dispatch_outcome
 type tool_surface =
 | Surface_mcp
 | Surface_keeper
-| Surface_internal
 
 val all_tool_surfaces : tool_surface list
 
@@ -44,7 +43,7 @@ val execute_selected :
 
 val execute_dispatch_core :
   ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list -> 'a1 -> ('a1 ->
-  'a2) option -> 'a2 option * dispatch_outcome
+  'a2) -> 'a2 option * dispatch_outcome
 
 type response_stop_class =
 | Stop_tool_use

@@ -14,7 +14,7 @@ import { buildFlowList, type FlowList, type FlowRow, type FlowStation } from './
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
 import { FoldedDiagram, PatchDiagram } from './patchbay-diagram-view'
-import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
+import { patchOwnerLabel, type PatchbayPatch, type PatchbaySnapshot } from './patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedElsewhereText, unreadQueuesText } from './patchbay-queued-rows'
 import { PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'
 import { refusedReasonLabel } from './patchbay-refused-reason'
@@ -219,6 +219,7 @@ function FlowRowView(props: {
             <span className="ln-flow-name">${row.name}</span>
           </button>
           ${row.kindLabel !== null && html`<span className="ln-pill">${row.kindLabel}</span>`}
+          ${patch?.access?.owner && html`<span className="ln-pill">${patchOwnerLabel(patch.access)}</span>`}
           <span className="ln-flow-when" data-testid=${`lanes-flow-when-${row.id}`}>
             ${row.enabled ? '' : `${status.power} · `}${status.lastPass}${row.lastSubjectKey === null ? '' : ` · ${row.lastSubjectKey}`}
           </span>

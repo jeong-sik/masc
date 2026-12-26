@@ -768,6 +768,30 @@ let withdrawal_storage_failures_are_runtime_failures () =
         (Tool_result.failure_class result = Some Tool_result.Runtime_failure)
   | None -> Alcotest.fail "Ask withdrawal did not handle its operation"
 
+(* The dashboard and its notice show the reason as it is on record. *)
+let a_withdrawal_records_no_secret () =
+  let base_path = temp_dir () in
+  let value = "Zq81mmTPfk22" in
+  (match
+     Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:keeper
+       ~scope:Keeper_secret_projection.Keeper_secret ~name:"TEST_PASSWORD" ~value
+   with
+   | Ok () -> ()
+   | Error e -> fail_with "set_env_entry" e);
+  record base_path "ask-1";
+  let reason = Printf.sprintf "TEST_PASSWORD 가 %s 로 확인돼 답이 필요 없습니다" in
+  let ctx : Mcp_tool_runtime_ask.context =
+    { config=Workspace.default_config base_path; agent_name=keeper;
+      arguments=`Assoc ["ask_id", `String "ask-1"; "reason", `String (reason value)] } in
+  let (_ : Tool_result.result option) =
+    Mcp_tool_runtime_ask.handle_ask_withdraw ~tool_name:"masc_ask_withdraw"
+      ~start_time:(Tool_timing.start ()) ctx in
+  match Keeper_ask_store.settled ~base_path ~keeper_name:keeper ~ask_id:"ask-1" with
+  | Some (Keeper_ask.Withdrawn_because { reason = recorded; withdrawn_at = _ }) ->
+      Alcotest.(check string) "the reason without the secret" (reason "[REDACTED]") recorded
+  | Some (Keeper_ask.Open | Keeper_ask.Answered_by _) | None ->
+      Alcotest.fail "the question was not taken back"
+
 let () =
   Alcotest.run "keeper_ask_store"
     [
@@ -817,6 +841,8 @@ let () =
             committed_withdrawal_with_unreadable_outcome_is_explicit;
           Alcotest.test_case "withdrawal storage failures are runtime failures" `Quick
             withdrawal_storage_failures_are_runtime_failures;
+          Alcotest.test_case "a withdrawal records no secret" `Quick
+            a_withdrawal_records_no_secret;
         ] );
       ( "a damaged log",
         [

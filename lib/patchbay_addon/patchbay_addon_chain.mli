@@ -21,35 +21,35 @@ val schema_version : int
 (** The pointer is {!Patchbay_first_class.payload_ref}: the same value the
     engine carries on a cable. *)
 
-val validate_ref_owner : run_id:string -> installation_id:string -> (unit, string) result
-(** Both segments must be unambiguous in the canonical add-on reference. *)
-
 val validate_payload_ref :
   Patchbay_first_class.payload_ref -> (unit, string) result
 
 val payload_ref_to_yojson : Patchbay_first_class.payload_ref -> Yojson.Safe.t
 
-(** Canonical action-completion pointer:
+(** The pointer to an action's confirmed result:
     [id = run_id ^ "/" ^ installation_id ^ ":act:" ^ action_id].
-    Rejects blank segments and ['/' | ':'] inside [run_id] or
-    [installation_id]. *)
+
+    A [run_id] or [installation_id] that holds a ['/'], [':'] or ['.'] is
+    written as {!Patchbay_first_class.tagged_component} writes it, so every id
+    has a pointer and no two share one. *)
 val make_action_completed_ref :
   run_id:string ->
   installation_id:string ->
   action_id:string ->
   revision_digest:string ->
-  (Patchbay_first_class.payload_ref, string) result
+  Patchbay_first_class.payload_ref
 
-(** Canonical observation-output pointer:
-    [id = run_id ^ "/" ^ installation_id ^ ":" ^ output_id].
-    Rejects [output_id] starting with ["act:"] so observation pointers never
-    collide with action-completion pointers. *)
+(** The pointer to one output of a commit:
+    [id = run_id ^ "/" ^ installation_id ^ ":" ^ output_id], with the two
+    ids written as above. An [output_id] that starts with ["act:"] or holds a
+    ['.'] is written in the same tagged form, so an output never has the
+    pointer of an action. *)
 val make_observation_output_ref :
   run_id:string ->
   installation_id:string ->
   output_id:string ->
   revision_digest:string ->
-  (Patchbay_first_class.payload_ref, string) result
+  Patchbay_first_class.payload_ref
 
 (** {1 Request identity & colon-free receipt paths} *)
 

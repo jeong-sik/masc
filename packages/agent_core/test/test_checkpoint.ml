@@ -292,7 +292,8 @@ let test_image_carriers_remain_canonical () =
                      |> member "content" |> to_list in
   let expected_sources =
     [ `Assoc [ "type", `String "stored"; "media_type", `String "image/png"
-             ; "sha256", `String stored.sha256; "bytes", `Int stored.bytes ]
+             ; "sha256", `String (Agent_core_sha256.to_hex stored.sha256)
+             ; "bytes", `Int stored.bytes ]
     ; `Assoc [ "type", `String "url"; "media_type", `String "image/png"
              ; "data", `String "https://images.invalid/old.png" ]
     ; `Assoc [ "type", `String "file_id"; "media_type", `String "image/png"
@@ -537,7 +538,8 @@ let test_a_base64_media_source_is_refused () =
   let reference =
     `Assoc
       [ "type", `String "stored"; "media_type", `String "image/png"
-      ; "sha256", `String stored.sha256; "bytes", `Int stored.bytes ]
+      ; "sha256", `String (Agent_core_sha256.to_hex stored.sha256)
+      ; "bytes", `Int stored.bytes ]
   in
   (match Checkpoint.of_json (checkpoint_json_with_raw_messages [ image_message reference ]) with
    | Ok _ -> ()

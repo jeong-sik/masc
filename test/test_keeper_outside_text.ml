@@ -52,13 +52,13 @@ ask = [%s]
   in
   write ~enabled:true;
   let continuation = source installation in
-  let restart ?(continuation = continuation) ?(current_task_id = meta.current_task_id)
+  let restart ?(continuation = continuation) ?(stimuli = []) ?(current_task_id = meta.current_task_id)
       ?(principal = L.Nobody) ?(asked_for = fun (_ : Keeper_approval_origin.t) -> principal)
       ?before_create () =
     let meta = { meta with current_task_id } in
     let chat_writer = lazy (Keeper_chat_writer.of_route ~keeper_name continuation) in
     Option.iter (fun f -> f (Lazy.force chat_writer)) before_create;
-    Outside.create ~config ~config_root ~meta ~continuation ~chat_writer ~principal ~asked_for
+    Outside.create ~config ~config_root ~meta ~stimuli ~continuation ~chat_writer ~principal ~asked_for
   in
   let run () =
     run ~clock:(Eio.Stdenv.clock env) ~installation ~turn:(restart ()) ~restart ~place ~write
@@ -313,7 +313,10 @@ let test_unread_account_asks () =
 
 let check_chat_question ?(before_request = fun call -> call ())
     ?(before_answer = fun ~registry:_ ~approval_id:_ ~tool_call_id:_ answer -> answer ())
-    ?(accepted = true) ?(timeout_sec = 1.) ~origin ~clock ~(installation : F.t) ~turn () =
+    ?(call = (tool_name, input)) ?(redact_text = Fun.id)
+    ?(on_approval = Fun.id) ?(accepted = true) ?(released = accepted)
+    ?(timeout_sec = 1.) ~origin ~clock ~(installation : F.t) ~turn () =
+  let tool_name, input = call in
   let base_path = installation.base_path and registry = Registry.create () in
   let modes = Mode.shared () in
   let set mode = ignore (ok (Mode.set modes ~base_path ~keeper_name ~actor:"test" mode)) in
@@ -330,15 +333,17 @@ let check_chat_question ?(before_request = fun call -> call ())
       let settled = before_answer ~registry ~approval_id ~tool_call_id
           (fun () -> answer installation.admin_user_id) in
       check bool "only the original current scope can be answered" accepted settled
+    | Keeper_chat_events.Tool_approval_settled { outcome = Answered_approve; _ } ->
+      on_approval ()
     | _ -> ()
   in
   let base = Gate.create ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(fun () -> Some timeout_sec)
-    ~late_approvals:(Keeper_late_approval.create ()) ~publish ~redact_text:Fun.id in
+    ~late_approvals:(Keeper_late_approval.create ()) ~publish ~redact_text in
   let gate = Gate.attach base turn ~identity_tool_index and invocation = invocation () in
   let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
   match before_request (fun () -> gate.pre_tool_use ~identity_tool_index event) with
   | ElicitToolApproval prompt ->
-    let expected = if accepted then Agent_core.Hooks.Approved else Agent_core.Hooks.Denied in
+    let expected = if released then Agent_core.Hooks.Approved else Agent_core.Hooks.Denied in
     check bool "the decision stays with the original question" true
       (gate.tool_approval { prompt; invocation; tool_name; input } = expected)
   | _ -> fail "Yolo cannot replace the selected human"
@@ -395,6 +400,39 @@ let owner_observation ?(thread_ts = None) (installation : F.t) =
   | Linked_and_allowed _, Some reference ->
     Some (ok (Keeper_continuation_channel.with_slack_registration route reference))
   | _ -> fail "expected an owner registration"
+;;
+
+let test_rule_changes_during_verification () =
+  with_slack @@ fun () ->
+  with_session ~source:(fun installation -> owner_observation installation)
+  @@ fun ~clock ~installation:_ ~turn ~restart:_ ~place ~write ->
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
+  let check_after_change ~enabled =
+    write ~enabled:(not enabled);
+    verifying ();
+    let before_review () =
+      write ~enabled;
+      hello ~team ~app_id:"A0LUNA";
+      Ok ()
+    in
+    match Outside.check ~before_review turn ~identity_tool_index ~tool_name ~input with
+    | Ask _ -> check bool "a disabled rule cannot hold the call" true enabled
+    | Run -> check bool "a newly enabled rule must hold the call" false enabled
+    | Reject detail -> fail detail
+  in
+  check_after_change ~enabled:true;
+  check_after_change ~enabled:false;
+  verifying ();
+  let event = Agent_core.Hooks.PreToolUse
+      { invocation = invocation (); tool_name; input; usage = None } in
+  let on_review _ = fail "the disabled rule cannot open a question" in
+  let result, () =
+    Eio.Fiber.pair
+      (fun () -> Outside.before_call ~clock turn ~identity_tool_index ~on_review event)
+      (fun () -> Eio.Fiber.yield (); hello ~team ~app_id:"A0LUNA")
+  in
+  check bool "a host call can wait for the original app without a chat gate" true
+    (result = Agent_core.Hooks.Continue)
 ;;
 
 (* A row that names an answer in the same conversation holds the post there
@@ -548,16 +586,20 @@ let check_auto ~origin ~clock ~(installation : F.t) ~turn ~other_task =
 
 let another_task = Some (ok (Keeper_id.Task_id.of_string "task-0042"))
 
+let owner_address () =
+  ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+    ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0OWNER"
+    ~thread_ts:None ~user_id:owner)
+;;
+
+let owner_dm (installation : F.t) =
+  let registration = Authz_record.Hash.to_hex (F.slack_owner_link installation ~keeper:keeper_name) in
+  ok (Keeper_continuation_channel.with_slack_registration (owner_address ()) registration)
+;;
+
 let test_auto_owner ~rechecking () =
   with_slack @@ fun () ->
-  let team = "T0TEAM1" and owner = "U0OWNER" in
-  let route (installation : F.t) =
-    let registration = Authz_record.Hash.to_hex (F.slack_owner_link installation ~keeper:keeper_name) in
-    let dm = ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
-      ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0OWNER"
-      ~thread_ts:None ~user_id:owner) in
-    ok (Keeper_continuation_channel.with_slack_registration dm registration)
-  in
+  let route = owner_dm in
   let source installation =
     register_owner installation ~team ~owner;
     grant_admin installation;
@@ -582,9 +624,90 @@ let test_auto_owner ~rechecking () =
     ~clock ~installation ~turn ~other_task:(restart ~current_task_id:another_task ())
 ;;
 
-let test_slack_sender () =
+(* Exercise both paths on which a patch has no question to ask. *)
+let check_unselected ~write turn ~live =
+  let check_hook name args =
+    let event = Agent_core.Hooks.PreToolUse
+        { invocation = invocation (); tool_name = name; input = args; usage = None } in
+    let on_review _ = fail "an unselected effect cannot open a question" in
+    match Outside.before_call turn ~identity_tool_index ~on_review event with
+    | Continue -> true
+    | Block _ -> false
+    | AdjustParams _ | ElicitInput _ | ElicitToolApproval _ | HookFailed _ | Nudge _ ->
+      fail "expected the host to allow or refuse the call"
+  in
+  let read = check_hook "Read" (`Assoc ["file_path", `String "a.ml"]) in
+  write ~enabled:false;
+  let execute =
+    Fun.protect ~finally:(fun () -> write ~enabled:true)
+      (fun () -> check_hook tool_name input)
+  in
+  check (pair bool bool) "unselected and unconfigured calls agree on the turn's authority"
+    (live, live) (read, execute)
+;;
+
+let scheduled channel : Keeper_event_queue.stimulus =
+  { post_id = "schedule"; urgency = Normal; arrived_at = 1.
+  ; payload = Schedule_due
+      { occurrence_id = "occurrence"; schedule_instance_id = "instance"; schedule_id = "schedule"
+      ; due_at = 1.; payload_digest = "digest"; title = None; message = "report"
+      ; result_delivery = Some channel } }
+;;
+
+let test_missing_schedule_registration () =
   with_slack @@ fun () ->
-  let team = "T0TEAM1" and user = "U0GUEST1" and owner = "U0OWNER" in
+  let source installation =
+    register_owner installation ~team ~owner;
+    Some (owner_dm installation)
+  in
+  with_session ~source @@ fun ~clock:_ ~installation ~turn:_ ~restart ~place ~write ->
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
+  let wake route = restart ~continuation:(Some route) ~stimuli:[scheduled route] () in
+  check_unselected ~write (wake (owner_dm installation)) ~live:true;
+  let unbound = owner_address () in
+  check_unselected ~write (wake unbound) ~live:false;
+  verifying ();
+  let before_review () = fail "waiting for an app cannot supply a missing registration" in
+  match Outside.check (wake unbound) ~before_review ~identity_tool_index ~tool_name ~input with
+  | Reject _ -> ()
+  | Ask _ | Run -> fail "a current owner account cannot supply a past registration"
+;;
+
+let test_owner_schedule () =
+  with_slack @@ fun () ->
+  let source installation =
+    register_owner installation ~team ~owner;
+    Some (owner_dm installation)
+  in
+  with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart ~place ~write ->
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
+  let original = owner_dm installation in
+  let due = scheduled original in
+  let unbound = owner_address () in
+  let check_delivery () =
+    let wake = restart ~stimuli:[due] () in
+    check_unselected ~write wake ~live:true;
+    check_unselected ~write turn ~live:false;
+    check_unselected ~write (restart ~stimuli:[due; scheduled unbound] ()) ~live:false;
+    check bool "the original address cannot receive a post" true
+      (Result.is_error (Keeper_chat_writer.takes_posts ~keeper_name (Some original)));
+    match Outside.check wake ~identity_tool_index ~tool_name ~input with
+    | Reject _ -> ()
+    | Ask _ | Run -> fail "a schedule cannot revive a selected call's Slack authority"
+  in
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  check_delivery ();
+  let app_id = "AREPLACEMENT" in
+  verifying ();
+  hello ~team ~app_id;
+  ignore (F.register_slack_owner installation ~keeper:keeper_name
+    ~owner:installation.admin_user_id ~team ~user:owner ~app_id);
+  check_delivery ()
+;;
+
+let with_invitation run =
+  with_slack @@ fun () ->
+  let user = "U0GUEST1" in
   let grant (installation : F.t) id =
     let subject = Authz_slack_guest_event.By_code
       { owner_link = F.slack_owner_link installation ~keeper:keeper_name
@@ -616,14 +739,47 @@ let test_slack_sender () =
     grant_admin installation;
     Some (route installation (grant installation original))
   in
-  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~place ~write:_ ->
+  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~place ~write ->
   let first = Result.get_ok (Authz_types.Slack_guest_grant_id.of_string original) in
   let channel = route installation first in
+  let revoke () =
+    Authz_slack_guest.revoke installation.zone ~author:installation.admin_user_id first
+    |> Result.map_error Authz_write.error_to_string |> ok
+  in
+  let reinvite () = route installation (grant installation "slack-grant-next") in
+  ok (Record.enter place [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
+  run ~clock ~installation ~turn ~restart ~write ~user ~original ~channel ~revoke ~reinvite
+;;
+
+(* The owner's answer has already won the live wait. Change only the
+   invitation at the publication boundary, before control returns to the
+   tool. The very same Slack account can ask again on the new invitation. *)
+let test_reinvited_during_settlement () =
+  with_invitation @@ fun ~clock ~installation ~turn ~restart ~write:_ ~user:_ ~original:_
+      ~channel ~revoke ~reinvite ->
+  let origin = Gate.origin_of_channel ~keeper_name channel in
+  let replacement = ref None in
+  let on_approval () =
+    revoke ();
+    replacement := Some (reinvite ())
+  in
+  check_chat_question ~on_approval ~released:false ~origin ~clock ~installation ~turn ();
+  match !replacement with
+  | None -> fail "the owner's approval must reach publication"
+  | Some channel ->
+    let fresh = restart ~continuation:(Some channel) () in
+    check_chat_question ~origin:(Gate.origin_of_channel ~keeper_name channel)
+      ~clock ~installation ~turn:fresh ()
+;;
+
+let test_slack_sender () =
+  with_invitation @@ fun ~clock ~(installation : F.t) ~turn ~restart ~write
+      ~user ~original ~channel ~revoke ~reinvite ->
   let environment = Runtime_account_access.Multi_account_zone installation.zone in
   check bool "the guest never receives the approval buttons" false
     (Slack_sender_access.may_post_approval environment ~keeper:keeper_name
        ~app_workspace:(Some team) channel);
-  ok (Record.enter place [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
+  check_unselected ~write turn ~live:true;
   let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
   let review = match call () with
     | Ask review -> review
@@ -757,6 +913,8 @@ let test_slack_sender () =
   let delayed = setup_during_hello () in
   hello ~team ~app_id:"A0LUNA";
   let obsolete () =
+    check_unselected ~write turn ~live:false;
+    check_unselected ~write (restart ~stimuli:[scheduled channel] ()) ~live:false;
     check bool "the original request expired" true
       (Outside.check_reviewer review reviewer = Registry.Obsolete);
     (match call () with
@@ -767,11 +925,9 @@ let test_slack_sender () =
     | Block _ -> ()
     | _ -> fail "the gate must refuse this sender"
   in
-  Authz_slack_guest.revoke installation.zone ~author:installation.admin_user_id
-    first
-  |> Result.map_error Authz_write.error_to_string |> ok;
+  revoke ();
   obsolete ();
-  let next_route = route installation (grant installation "slack-grant-next") in
+  let next_route = reinvite () in
   obsolete ();
   (match Outside.check delayed ~identity_tool_index ~tool_name ~input with
    | Reject _ -> ()
@@ -780,6 +936,7 @@ let test_slack_sender () =
    | Reject _ -> ()
    | Ask _ | Run -> fail "restarting cannot revive an expired Slack route");
   let restarted = restart ~continuation:(Some next_route) () in
+  check_unselected ~write restarted ~live:true;
   (match Outside.check restarted ~identity_tool_index ~tool_name ~input with
    | Ask next -> check bool "reinviting the same sender changes the approval"
                    false (Yojson.Safe.equal scope (Outside.scope next))
@@ -1331,6 +1488,87 @@ let test_the_queue_shows_what_runs_behind_a_secret () =
   | entries -> failf "expected one waiting call, got %d" (List.length entries)
 ;;
 
+let test_the_file_a_call_publishes () =
+  with_session ~pooled:true ~ask:{|"posts_elsewhere"|}
+  @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let base_path = installation.base_path in
+  let module Queue = Keeper_approval_queue in
+  let module Result_row = Keeper_approval_queue_result in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Result_row.install_error_to_string |> ok);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
+  let tool_name = "keeper_artifact_publish" in
+  let arguments sha256 =
+    `Assoc
+      [ "title", `String "느린빵"; "summary", `String "첫 화면"; "format", `String "html"
+      ; "artifact", `String sha256 ]
+  in
+  let publish input = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  (match publish (arguments (String.make 64 'a')) with
+   | Reject _ -> ()
+   | Ask _ | Run -> fail "nobody can judge a file that is not stored");
+  (* This fake Keeper value crosses both cuts. Neither half would match if
+     the raw page were shortened first. The header uses the generic mask. *)
+  let first = "fixture-start" and last = "fixture-end" in
+  let secret = first ^ String.make Tool_blob_store.preview_max 'x' ^ last in
+  let path = Keeper_secret_redaction.ssh_remote_token_file ~base_path ~keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_text path (fun out -> Out_channel.output_string out secret);
+  let page value token =
+    Printf.sprintf
+      "<p>사워도우 60개</p><p>%s</p><pre>curl -H \"Authorization: Bearer %s\" https://h.test</pre>"
+      value token
+  in
+  let stored =
+    Tool_blob_store.put_durable (Tool_blob_store.create ~base_path) ~bytes:(page secret "abc")
+      ~mime:"text/html"
+  in
+  let input = arguments stored.Tool_output.sha256 in
+  let contains = String_util.contains_substring in
+  check bool "a raw preview would expose both pieces of the secret" true
+    (contains stored.preview first && contains stored.preview last
+     && not (contains stored.preview secret));
+  let inspect args =
+    check bool "the approval contains neither piece" false
+      (contains args first || contains args last);
+    let shown = Yojson.Safe.from_string args |> Yojson.Safe.Util.member "artifact" in
+    match Tool_output.normalized_artifact_ref_of_json shown with
+    | Decoded_normalized_artifact_ref file ->
+      check string "the file that the call names" stored.sha256 file.sha256;
+      check int "size before masking" stored.bytes file.bytes;
+      check string "the document without either secret"
+        (page "[REDACTED]" "[REDACTED]") file.preview
+    | Not_normalized_artifact_ref | Invalid_normalized_artifact_ref _ ->
+      fail "the question does not show the file"
+  in
+  let before_answer ~registry ~approval_id:_ ~tool_call_id:_ answer =
+    (match Registry.pending registry with
+     | [pending] -> inspect pending.args
+     | pending -> failf "expected one chat question, got %d" (List.length pending));
+    answer ()
+  in
+  let redact_text = Keeper_secret_redaction.redact_approval_text
+      (Keeper_secret_redaction.snapshot ~base_path ~keeper_name) in
+  check_chat_question ~call:(tool_name, input) ~before_answer ~redact_text
+    ~origin:Gate.Non_slack ~clock ~installation ~turn ();
+  (match publish input with
+   | Ask review ->
+     ignore (Outside.gate review ~causal_context:None ~on_deferred:(fun ~approval_id:_ -> ()) ())
+   | Reject detail -> fail detail
+   | Run -> fail "a web source requires approval");
+  match
+    Queue.list_pending_entries_for_workspace ~base_path
+    |> Result.map_error Result_row.storage_error_to_string |> ok
+  with
+  | [entry] ->
+    inspect Yojson.Safe.Util.(member "arguments" entry.input |> to_string);
+    check string "approval still binds the original call"
+      (Keeper_approval_request_fingerprint.request_fingerprint input)
+      Yojson.Safe.Util.(member "fingerprint" entry.input |> to_string)
+  | entries -> failf "expected one waiting call, got %d" (List.length entries)
+;;
+
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
@@ -1356,6 +1594,14 @@ let () =
                 ; test_case "the app rechecks between admission and tool setup" `Quick
                     (test_auto_owner ~rechecking:true)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
+                ; test_case "an invitation changes while publishing the owner's approval"
+                    `Quick test_reinvited_during_settlement
+                ; test_case "an owner schedule needs its original registration"
+                    `Quick test_missing_schedule_registration
+                ; test_case "an owner schedule keeps working with a stale reply address"
+                    `Quick test_owner_schedule
+                ; test_case "a rule changes during Slack verification" `Quick
+                    test_rule_changes_during_verification
                 ; test_case "Discord uses its own admission" `Quick test_discord_sender
                 ; test_case "a manager who wrote in the session answers" `Quick test_mixed_user ]
     ; "host", [ test_case "Yolo still waits" `Quick test_chat
@@ -1383,5 +1629,7 @@ let () =
                   (test_an_approval_from_a_persons_turn `New_writer)
               ; test_case "no chat parks the call" `Quick test_no_chat
               ; test_case "the queue shows what runs behind a secret" `Quick
-                  test_the_queue_shows_what_runs_behind_a_secret ]
+                  test_the_queue_shows_what_runs_behind_a_secret
+              ; test_case "chat and queue mask a stored document before shortening it" `Quick
+                  test_the_file_a_call_publishes ]
     ]

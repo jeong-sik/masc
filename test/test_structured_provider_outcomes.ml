@@ -344,7 +344,7 @@ let run_vision complete =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
     Vt.run_vision ~complete ~sw ~clock:(Eio.Stdenv.clock env)
       ~net:(Eio.Stdenv.net env) ~query:"read the image"
-      ~media_type:"image/png" ~bytes:"\x89PNG\r\n\x1a\nraw" ()))
+      ~image:(Result.get_ok (Vt.readable_image "\x89PNG\r\n\x1a\nraw")) ()))
 
 let test_actual_vision_walk_does_not_retry_wire_refusal () =
   with_vision_runtime (fun () ->

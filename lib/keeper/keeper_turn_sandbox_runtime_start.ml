@@ -23,17 +23,58 @@ let start_microvm_container ?timeout_sec t =
   Result.map_error microvm_start_failure_cause result
 ;;
 
-let start_container ?timeout_sec (t : t) =
-  if is_microvm t
-  then start_microvm_container ?timeout_sec t
-  else
+(* One Docker name can be reached through several turn handles. Share only
+   the overlapping probe/start, including a reported failure. A later caller
+   always asks the daemon again. The registry mutex never spans Docker I/O. *)
+module Docker_start = struct
+  type phase =
+    | Pending
+    | Settled of (unit, github_identity_preparation_error) result
+    | Interrupted
+
+  type attempt = { lock : Cross_context_mutex.t; mutable phase : phase }
+
+  let registry = Stdlib.Mutex.create ()
+  let starts : (string, attempt) Hashtbl.t = Hashtbl.create 0
+
+  let reserve name =
+    Stdlib.Mutex.protect registry (fun () ->
+      match Hashtbl.find_opt starts name with
+      | Some attempt -> attempt
+      | None ->
+        let attempt = { lock = Cross_context_mutex.create (); phase = Pending } in
+        Hashtbl.add starts name attempt;
+        attempt)
+
+  let rec share name prepare =
+    let attempt = reserve name in
+    let finish phase =
+      attempt.phase <- phase;
+      Stdlib.Mutex.protect registry (fun () -> Hashtbl.remove starts name)
+    in
+    let participate () =
+      match attempt.phase with
+      | Settled result -> Some result
+      | Interrupted -> None
+      | Pending ->
+        (match prepare () with
+         | result -> finish (Settled result); Some result
+         | exception exn ->
+           let bt = Printexc.get_raw_backtrace () in
+           finish Interrupted;
+           Printexc.raise_with_backtrace exn bt)
+    in
+    match Cross_context_mutex.with_lock attempt.lock participate with
+    | Some result -> result
+    (* A cancelled starter has no answer for another caller. Rejoin by name
+       so the next probe also sees a container that started meanwhile. *)
+    | None -> share name prepare
+end
+
+let prepare_docker ?timeout_sec ~image ~container_name (t : t) =
   (* Only the two refusals of the GitHub identity below blame the Keeper's
      login; every other failure is the container's. *)
   let sandbox_failed detail = Error (Sandbox_unavailable detail) in
-  match t.image with
-  | Error error -> sandbox_failed (image_unresolved_message error)
-  | Ok image ->
-  let container_name = docker_container_name_for_image t ~image in
   let probe_state ?retry_present_timeout () =
     Keeper_sandbox_runtime.probe_container_state_optional
       ~container_name
@@ -55,9 +96,7 @@ let start_container ?timeout_sec (t : t) =
       Error
         (Identity_unavailable
            ("docker_container_adopt_failed: github_identity_invalid: " ^ err))
-    | Ok _has_git_wiring ->
-      set_state t (Running { container_name });
-      Ok container_name
+    | Ok _has_git_wiring -> Ok ()
   in
   (* Creation is the only path that needs the image, the runtime hardening
      args, and the projections; adoption amortises all of it. *)
@@ -172,9 +211,7 @@ let start_container ?timeout_sec (t : t) =
                    made the container; only this probe says whether its
                    process is still up. *)
                 (match probe_state ~retry_present_timeout:true () with
-                 | Ok Keeper_sandbox_runtime.Docker_container_running ->
-                   set_state t (Running { container_name });
-                   Ok container_name
+                 | Ok Keeper_sandbox_runtime.Docker_container_running -> Ok ()
                  | Ok Keeper_sandbox_runtime.Docker_container_stopped ->
                    (* The process the run started has already ended, so no
                       exec can run in this container. The start fails here,
@@ -245,49 +282,59 @@ let start_container ?timeout_sec (t : t) =
          "docker_container_probe_failed: %s"
          (Exec_policy.truncate_for_log probe_error))
   | Ok Keeper_sandbox_runtime.Docker_container_stopped ->
-    (* A stopped container keeps its filesystem layer: [docker start] resumes
-       it instead of losing the installed state the persistence exists to
-       keep. A start failure (image evicted from the daemon, mount source
-       vanished) falls through to remove-and-recreate. *)
+    (* The CLI can lose its reply after the daemon starts the process.
+       A failed start is never authority to remove the old container. *)
     let start_argv =
       Keeper_sandbox_runtime.docker_command_argv ()
       @ [ "start"; container_name ]
     in
-    let start_st, _start_out =
+    let start_st, start_out =
       run_argv_with_status ?timeout_sec start_argv
     in
-    if start_st = Unix.WEXITED 0
-    then (
-      (* [docker start] exiting 0 says the daemon took the start, not that the
-         process stayed up. Only a container whose process is running is
-         adopted; one that stopped again is kept for the next start, as its
-         filesystem layer is what the persistence exists to keep. *)
-      match probe_state () with
-      | Ok Keeper_sandbox_runtime.Docker_container_running -> adopt_running ()
-      | Ok Keeper_sandbox_runtime.Docker_container_stopped ->
-        sandbox_failed
-          (Printf.sprintf
-             "docker_container_stopped_after_start: docker start exited 0 and \
-              %s is not running"
-             container_name)
-      | Ok Keeper_sandbox_runtime.Docker_container_absent ->
-        sandbox_failed
-          (Printf.sprintf
-             "docker_container_absent_after_start: docker start exited 0 and \
-              the daemon does not list %s"
-             container_name)
-      | Error probe_error ->
-        sandbox_failed
-          (Printf.sprintf
-             "docker_container_state_unknown_after_start: %s"
-             (Exec_policy.truncate_for_log probe_error)))
-    else (
-      let rm_argv =
-        Keeper_sandbox_runtime.docker_remove_argv container_name
+    let refused reason =
+      let command =
+        Keeper_sandbox_exec_failure.payload_failure_message
+          ~prefix:"docker start" ~status:start_st ~stderr:start_out
       in
-      let _rm_st, _rm_out = run_argv_with_status ?timeout_sec rm_argv in
-      create ())
+      sandbox_failed (reason ^ ". " ^ command)
+    in
+    (match probe_state () with
+     | Ok Keeper_sandbox_runtime.Docker_container_running -> adopt_running ()
+     | Ok Keeper_sandbox_runtime.Docker_container_stopped ->
+       refused
+         (Printf.sprintf
+            "docker_container_stopped_after_start: %s is not running. Its configuration was retained. \
+             If the existing container cannot be restarted, an operator can remove this Keeper's \
+             containers with masc_keeper_sandbox_stop (name=%S, container_kind=all) and retry \
+             to create one with the current configuration"
+            container_name t.meta.name)
+     | Ok Keeper_sandbox_runtime.Docker_container_absent ->
+       (* A rejected start of a name that vanished can follow the normal
+          creation path. An accepted start that disappeared is itself a
+          failure to report, just like a missing container after [run]. *)
+       (match start_st with
+        | Unix.WEXITED 0 ->
+          refused ("docker_container_absent_after_start: the daemon does not list " ^ container_name)
+        | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> create ())
+     | Error probe_error ->
+       let detail = Exec_policy.truncate_for_log (Observability_redact.redact_text probe_error) in
+       refused ("docker_container_state_unknown_after_start: " ^ detail))
   | Ok Keeper_sandbox_runtime.Docker_container_absent -> create ()
+;;
+
+let start_container ?timeout_sec (t : t) =
+  if is_microvm t
+  then start_microvm_container ?timeout_sec t
+  else
+    match t.image with
+    | Error error -> Error (Sandbox_unavailable (image_unresolved_message error))
+    | Ok image ->
+      let container_name = docker_container_name_for_image t ~image in
+      Docker_start.share container_name (fun () ->
+        prepare_docker ?timeout_sec ~image ~container_name t)
+      |> Result.map (fun () ->
+        set_state t (Running { container_name });
+        container_name)
 ;;
 
 let ensure_started_with_cause ?(validate_running = false) ?timeout_sec (t : t) =

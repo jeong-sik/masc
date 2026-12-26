@@ -823,7 +823,7 @@ and eval_substitutions ?base_host_env ?stdin_content
       (* A real nonzero exit still supplies stdout. A transport failure cannot
          supply a value, even when a prefix arrived before the failure. *)
       (match command_status result.status with
-       | Ok _ -> Ok (Shell_ir.Lit (strip_trailing_newlines result.stdout, Shell_ir.default_meta))
+       | Ok _ -> Ok (Shell_ir.argv_word (strip_trailing_newlines result.stdout))
        | Error _ -> Error result.status)
     | Shell_ir.Concat parts ->
       let* parts = Masc_result_list.map eval_arg parts in

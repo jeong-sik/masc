@@ -59,6 +59,7 @@
   heap_roots
   alloc_profile
   file_version_cache
+  half_hour_slots
   single_flight)
  (libraries
   masc.byte_ring

@@ -1,7 +1,11 @@
 open Alcotest
 
-let handle ?(extract_mode = "markdown") ?(max_chars = 5_000) url =
-  Masc.Tool_misc_web_fetch.handle ~tool_name:"masc_web_fetch"
+(* A reader that is sent every message whole. *)
+let every_message _ = true
+
+let handle ?(extract_mode = "markdown") ?(max_chars = 5_000)
+    ?(fits_ceiling = every_message) url =
+  Masc.Tool_misc_web_fetch.handle ~fits_ceiling ~tool_name:"masc_web_fetch"
     ~start_time:(Tool_timing.start ())
     (`Assoc
        [
@@ -100,6 +104,7 @@ let test_extraction_matches_on_the_pool ~env () =
       (fun () ->
         let call () =
           Masc.Tool_misc_web_fetch.handle
+            ~fits_ceiling:every_message
             ~tool_name:"masc_web_fetch"
             ~start_time:(Tool_timing.start ())
             (`Assoc
@@ -252,6 +257,108 @@ let test_a_source_file_keeps_its_lines () =
   check string "indentation and blank lines" "jobs:\n  build:\n\n    steps: 1"
     (fetched_text ~content_type:"text/plain" "https://example.com/ci.yml"
        "jobs:\r\n  build:\r\n\r\n    steps: 1\r\n")
+
+(* The answer has the text of a page for someone who is not on that page. What
+   each link comes to is what [new URL(href, page)] says in a browser. *)
+let test_a_link_to_another_page_has_its_whole_address () =
+  let read page html = fetched_text ~content_type:"text/html" page html in
+  check string "from the address of the page"
+    {|[next](https://example.com/manual/5.5/coreexamples.html)
+[older](https://example.com/manual/5.4/)
+[log](https://example.com/git?p=glibc.git;a=summary&q=C++#log)
+[api](https://docs.example.org/api)
+[Korean](https://example.com/manual/5.5/index.html?lang=ko)
+[install](https://example.com/%EB%AC%B8%EC%84%9C/%EC%84%A4%EC%B9%98%20%EC%95%88%EB%82%B4.html?%EC%AA%BD=%EB%91%98%EC%A7%B8%20%EC%9E%A5)
+a place on this page
+a mail address|}
+    (read "https://example.com/manual/5.5/index.html?lang=en"
+       {|<p><a href="coreexamples.html">next</a></p>
+<p><a href="../5.4/">older</a></p>
+<p><a href="/git?p=glibc.git;a=summary&amp;q=C++#log">log</a></p>
+<p><a href="//docs.example.org/api">api</a></p>
+<p><a href="?lang=ko">Korean</a></p>
+<p><a href="/문서/설치 안내.html?쪽=둘째 장">install</a></p>
+<p><a href="#part">a place on this page</a></p>
+<p><a href="mailto:a@example.com">a mail address</a></p>|});
+  check string "from the base that the page names"
+    "[start](https://example.com/docs/start.html)\n[part](https://example.com/docs/#part)"
+    (read "https://example.com/manual/base.html"
+       {|<html><head><base href="/docs/"></head><body>
+<p><a href="start.html">start</a></p><p><a href="#part">part</a></p></body></html>|});
+  check string "from a base that is the page itself" "[start](https://example.com/app/start)"
+    (read "https://example.com/app/"
+       {|<html><head><base href="/app/"></head><body><a href="start">start</a></body></html>|})
+
+(* The bytes are from Python's codecs. In [\x8Cc] and [\xB3\x5C] the second byte of
+   a letter is an ASCII one. *)
+let test_a_page_is_read_in_its_own_encoding () =
+  let read ?(content_type = "text/html") name body =
+    fetched_text ~content_type ("https://example.com/encoding/" ^ name) body
+  in
+  List.iter
+    (fun (encoding, bytes, text) ->
+      check string encoding text
+        (read ~content_type:("text/html; charset=" ^ encoding) encoding ("<p>" ^ bytes ^ "</p>")))
+    [ "EUC-KR", "\x8Cc\xB9\xE6\xB0\xA2\xC7\xCF", "똠방각하"
+    ; "gb2312", "\xD6\xD0\xCE\xC4\xBEW\xED\x93", "中文網頁"
+    ; "gb18030", "\xD6\xD0\xCE\xC4\xBEW\xED\x93", "中文網頁"
+    ; "Big5", "\xB3\x5C\xA5\x5C\xBB\x5C", "許功蓋"
+    ; "Shift_JIS", "\x95\x5C\x8E\xA6\x83\x5C\x83t\x83g \xB6\xC5", "表示ソフト ｶﾅ"
+    ; "windows-1251", "\xD0\xEE\xF1\xF1\xE8\xFF", "Россия"
+    ; "koi8-r", "\xF2\xCF\xD3\xD3\xC9\xD1", "Россия"
+    ; "iso-8859-2", "\xC8e\xB9tina", "Čeština"
+    ; "iso-8859-1", "caf\xE9 \x93\x805\x94", "café “€5”"
+    ; "ISO-8859-15", "\xBDuvre 5\xA4", "œuvre 5€"
+    ; "utf-8", "한글", "한글"
+    ];
+  let titled meta =
+    "<html><head><title>\xC7\xD1\xB1\xDB \xC8\xA8</title>" ^ meta ^ "</head><p>\xB3\xAF\xBE\xBE</p>"
+  in
+  check string "named in the page" "날씨" (read "meta" (titled {|<meta charset="euc-kr">|}));
+  check string "named as a header in the page" "날씨"
+    (read "http-equiv"
+       (titled {|<META HTTP-EQUIV=content-type CONTENT="text/html; charset=ks_c_5601-1987">|}));
+  check string "the server is believed before the page" "café"
+    (read ~content_type:"text/html; charset=utf-8" "stale-meta"
+       {|<html><head><meta charset="iso-8859-1"></head><p>café</p></html>|});
+  check string "a feed" "<?xml version=\"1.0\" encoding=\"EUC-KR\"?><title>날씨</title>"
+    (read ~content_type:"text/xml" "feed"
+       "<?xml version=\"1.0\" encoding=\"EUC-KR\"?><title>\xB3\xAF\xBE\xBE</title>");
+  check string "plain text" "<meta charset=\"big5\"> 날씨"
+    (read ~content_type:"text/plain; charset=euc-kr" "plain"
+       "<meta charset=\"big5\"> \xB3\xAF\xBE\xBE");
+  check string "UTF-16 by its byte order mark" "한글"
+    (read "utf-16" "\xFF\xFE<\x00p\x00>\x00\x5C\xD5\x00\xAE<\x00/\x00p\x00>\x00");
+  check string "a letter cut in two leaves the tag after it" "날\u{FFFD}\nnext"
+    (read ~content_type:"text/html; charset=euc-kr" "cut" "<p>\xB3\xAF\xBE</p><p>next</p>");
+  check string "a name nobody knows, on a page that is UTF-8" "한글"
+    (read ~content_type:"text/html; charset=utf8mb4" "utf8mb4" "<p>한글</p>")
+
+let test_a_page_in_an_encoding_that_is_not_read_is_refused () =
+  List.iter
+    (fun (encoding, bytes) ->
+      let body = Printf.sprintf {|<meta charset="%s"><p>%s</p>|} encoding bytes in
+      Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+        (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ url ->
+          Ok
+            { Masc.Tool_misc_web_fetch.http_status = Some 200
+            ; final_url = url
+            ; redirect_count = 0
+            ; content_type = Some "text/html"
+            ; downloaded_bytes = Some (String.length body)
+            ; body
+            })
+        (fun () ->
+          let result = handle ("https://example.com/encoding/" ^ encoding) in
+          check (option string) "failure class" (Some "workflow_rejection")
+            (Tool_result.failure_class result
+            |> Option.map Tool_result.tool_failure_class_to_string);
+          check bool "the answer names the encoding" true
+            (String_util.contains_substring (Tool_result.message result) encoding)))
+    [ "euc-jp", "\xC6\xFC\xCB\xDC\xB8\xEC"
+      (* Letters written in ASCII bytes, which are valid UTF-8. *)
+    ; "iso-2022-jp", "\x1B$BF|K\\8l\x1B(B"
+    ]
 
 let test_invalid_redirect_is_workflow_rejection () =
   Masc.Tool_misc_web_fetch.with_http_fetch_for_test
@@ -421,6 +528,171 @@ let test_truncation_preserves_utf8_boundaries () =
             (String_util.contains_substring text "한글본문조각0000");
           check bool "tail kept" true
             (String_util.contains_substring text "한글본문조각0299")))
+
+(* Feature contract: maxChars counts characters. A page of Korean text takes
+   three bytes a character: one of as many characters as were asked for comes
+   back whole, and the window of a longer one holds that many. *)
+let test_max_chars_counts_characters () =
+  let tmp_base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-web-fetch-chars-%d" (Unix.getpid ()))
+  in
+  Unix.mkdir tmp_base 0o755;
+  let hangul characters = String.concat "" (List.init characters (fun _ -> "가")) in
+  let body = hangul 3_000 in
+  Masc_test_deps.with_workspace tmp_base (fun () ->
+      Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+        (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ url ->
+          Ok
+            { Masc.Tool_misc_web_fetch.http_status = Some 200
+            ; final_url = url
+            ; redirect_count = 0
+            ; content_type = Some "text/plain"
+            ; downloaded_bytes = Some (String.length body)
+            ; body
+            })
+        (fun () ->
+          let open Yojson.Safe.Util in
+          let read max_chars =
+            success_json
+              (handle ~extract_mode:"text" ~max_chars "https://example.com/hangul")
+          in
+          let whole = read 3_000 in
+          check bool "a page within the limit is not cut" false
+            (whole |> member "truncated" |> to_bool);
+          check string "it comes back whole" body (whole |> member "text" |> to_string);
+          check int "its characters are reported" 3_000
+            (whole |> member "content_chars" |> to_int);
+          let window = read 1_000 |> member "text" |> to_string in
+          check bool "a longer page keeps three quarters of the limit from its start" true
+            (String.starts_with ~prefix:(hangul 750 ^ "\n\n[TRUNCATED ") window);
+          check bool "and one quarter from its end" true
+            (String.ends_with ~suffix:("]\n\n" ^ hangul 250) window)))
+
+(* Feature contract: a page is cut to what its reader is sent whole. Korean
+   text takes three bytes a character, so a page within maxChars can be a
+   message far above that. It comes back as the widest window that fits, and a
+   reader with more room gets it whole. *)
+let test_a_page_is_cut_to_what_its_reader_is_sent () =
+  let tmp_base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-web-fetch-ceiling-%d" (Unix.getpid ()))
+  in
+  Unix.mkdir tmp_base 0o755;
+  let line index = Printf.sprintf "한글 본문 줄 %04d" index in
+  let body = String.concat "\n" (List.init 2_000 line) in
+  Masc_test_deps.with_workspace tmp_base (fun () ->
+      Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+        (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ url ->
+          Ok
+            { Masc.Tool_misc_web_fetch.http_status = Some 200
+            ; final_url = url
+            ; redirect_count = 0
+            ; content_type = Some "text/plain"
+            ; downloaded_bytes = Some (String.length body)
+            ; body
+            })
+        (fun () ->
+          let open Yojson.Safe.Util in
+          let read limit =
+            handle ~extract_mode:"text" ~max_chars:50_000
+              ~fits_ceiling:(fun message -> String.length message <= limit)
+              "https://example.com/ceiling"
+          in
+          let cut = read 20_000 in
+          let bytes = String.length (Tool_result.message cut) in
+          check bool "the message fits" true (bytes <= 20_000);
+          check bool "and uses the room there is" true (bytes > 19_000);
+          let cut = success_json cut in
+          check bool "the page is cut" true (cut |> member "truncated" |> to_bool);
+          let text = cut |> member "text" |> to_string in
+          check bool "it starts as the page does" true
+            (String.starts_with ~prefix:(line 0 ^ "\n" ^ line 1 ^ "\n") text);
+          check bool "it ends as the page does" true
+            (String.ends_with ~suffix:("\n" ^ line 1_998 ^ "\n" ^ line 1_999) text);
+          let sha256 = cut |> member "full_text_sha256" |> to_string in
+          (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path:tmp_base) ~sha256 with
+           | Ok (Some stored) -> check string "the whole page is stored" body stored
+           | Ok None -> fail "the whole page is absent from the store"
+           | Error error -> fail (Tool_blob_store.fetch_error_to_string error));
+          let whole = success_json (read 100_000) in
+          check bool "more room, no cut" false (whole |> member "truncated" |> to_bool);
+          check string "the page comes back whole" body
+            (whole |> member "text" |> to_string)))
+
+(* Feature contract: the pages of a search are one message. When they do not fit
+   it together each of them gets fewer characters, a page shorter than that
+   stays whole, and the answer says how many each may have. *)
+let test_a_search_is_cut_to_what_its_reader_is_sent () =
+  let tmp_base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-web-search-ceiling-%d" (Unix.getpid ()))
+  in
+  Unix.mkdir tmp_base 0o755;
+  let short = 1 and long = [ 2; 3; 4; 5 ] in
+  let url page = Printf.sprintf "https://example.com/page-%d" page in
+  let line page index = Printf.sprintf "쪽 %d 줄 %04d" page index in
+  let last page = if page = short then 9 else 999 in
+  let body page = String.concat "\n" (List.init (last page + 1) (line page)) in
+  let search limit =
+    Masc.Tool_misc_web_enrichment.handle ~base_path:tmp_base
+      ~fits_ceiling:(fun message -> String.length message <= limit)
+      ~host:
+        (Runtime_account_access.authorize_host_without_request
+           Runtime_account_access.Web_search)
+      ~tool_name:"masc_web_search"
+      ~start_time:(Tool_timing.start ())
+      (`Assoc
+         [ ("query", `String "pages of a search"); ("includeContent", `Bool true) ])
+  in
+  Masc.Tool_misc_web_search.with_simulated_search_for_test
+    ~outcomes:
+      [ ( "brave"
+        , `Hits
+            (List.map
+               (fun page -> (Printf.sprintf "page %d" page, url page, "a snippet"))
+               (short :: long)) )
+      ]
+    (fun () ->
+      Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+        (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ requested ->
+          let page =
+            List.find (fun page -> String.equal (url page) requested) (short :: long)
+          in
+          Ok
+            { Masc.Tool_misc_web_fetch.http_status = Some 200
+            ; final_url = requested
+            ; redirect_count = 0
+            ; content_type = Some "text/plain"
+            ; downloaded_bytes = None
+            ; body = body page
+            })
+        (fun () ->
+          let open Yojson.Safe.Util in
+          let result_of answer = success_json answer |> member "result" in
+          let max_chars answer =
+            result_of answer |> member "content_max_chars" |> to_int
+          in
+          let text answer = result_of answer |> member "content_text" |> to_string in
+          let roomy = search 1_000_000 in
+          check int "with room for all, a page has the characters asked for" 4_000
+            (max_chars roomy);
+          let limit = 15_000 in
+          check bool "that message is above the limit" true
+            (String.length (Tool_result.message roomy) > limit);
+          let cut = search limit in
+          check bool "the message fits" true
+            (String.length (Tool_result.message cut) <= limit);
+          check bool "each page has fewer characters" true (max_chars cut < 4_000);
+          check bool "the short page is whole" true
+            (String_util.contains_substring (text cut) (body short));
+          List.iter
+            (fun page ->
+              check bool (Printf.sprintf "page %d keeps its start" page) true
+                (String_util.contains_substring (text cut) (line page 0 ^ "\n" ^ line page 1));
+              check bool (Printf.sprintf "page %d keeps its end" page) true
+                (String_util.contains_substring (text cut) (line page (last page))))
+            long))
 
 (* Feature contract: when the truncated extraction carries markdown
    headings, the marker is followed by an [OUTLINE ...] byte-offset map
@@ -683,7 +955,8 @@ let test_handle_trims_url_and_isolates_workspace_base_path () =
         })
     (fun () ->
       let call ~base_path =
-        Masc.Tool_misc_web_fetch.handle ~base_path ~tool_name:"masc_web_fetch"
+        Masc.Tool_misc_web_fetch.handle ~base_path ~fits_ceiling:every_message
+          ~tool_name:"masc_web_fetch"
           ~start_time:(Tool_timing.start ())
           (`Assoc
              [ ("url", `String "  https://example.com/multi-ws  ")
@@ -730,6 +1003,12 @@ let () =
             test_a_source_file_keeps_its_lines;
           test_case "extraction matches on the pool" `Quick
             (test_extraction_matches_on_the_pool ~env);
+          test_case "a link to another page has its whole address" `Quick
+            test_a_link_to_another_page_has_its_whole_address;
+          test_case "a page is read in its own encoding" `Quick
+            test_a_page_is_read_in_its_own_encoding;
+          test_case "a page in an encoding that is not read is refused" `Quick
+            test_a_page_in_an_encoding_that_is_not_read_is_refused;
           test_case "invalid redirect class" `Quick
             test_invalid_redirect_is_workflow_rejection;
           test_case "a page without text" `Quick
@@ -740,6 +1019,12 @@ let () =
             test_handle_trims_url_and_isolates_workspace_base_path;
           test_case "truncation preserves utf8 boundaries" `Quick
             test_truncation_preserves_utf8_boundaries;
+          test_case "maxChars counts characters" `Quick
+            test_max_chars_counts_characters;
+          test_case "a page is cut to what its reader is sent" `Quick
+            test_a_page_is_cut_to_what_its_reader_is_sent;
+          test_case "a search is cut to what its reader is sent" `Quick
+            test_a_search_is_cut_to_what_its_reader_is_sent;
           test_case "truncation outline maps headings" `Quick
             test_truncation_outline_maps_headings;
           test_case "destination boundary" `Quick test_destination_boundary;

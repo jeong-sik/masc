@@ -87,7 +87,6 @@
   yojson
   uutf
   uucp
-  re
   eio
   ;; [lstat] of a refused source's file and lock file (Board_source_file).
   unix

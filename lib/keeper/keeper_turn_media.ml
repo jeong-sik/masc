@@ -409,7 +409,12 @@ let takes_images_directly runtime messages =
 let prepare_request ~eager_images ~on_prepared ~prepare_media ~project_images
     (runtime : Runtime_instance.t) : Keeper_history_projection.preparation =
   fun messages ->
-    match projection_for runtime ~goal_blocks:[] ~initial_messages:messages ~checkpoint_messages:[] with
+    (* The plan and the projection walk every selected message. The images and
+       the readings between them can ask a model, so they stay on this fiber. *)
+    match
+      Keeper_message_measurement.offload_model_input_cpu (fun () ->
+        projection_for runtime ~goal_blocks:[] ~initial_messages:messages ~checkpoint_messages:[])
+    with
     | None -> Ok (fun messages -> Ok messages)
     | Some ({ required; caps = _; project_all_media = _ } as plan) ->
       let images =
@@ -438,7 +443,9 @@ let prepare_request ~eager_images ~on_prepared ~prepare_media ~project_images
         in
         project [] [] messages
       in
-      let* _, projected = project messages in
+      let* _, projected =
+        Keeper_message_measurement.offload_model_input_cpu (fun () -> project messages)
+      in
       on_prepared ~required ~projected;
       Ok (fun messages -> Result.map fst (project messages))
 
@@ -450,9 +457,13 @@ let retained_media_reader ?source_reader ~input_source projector =
       let kind = match attachment.kind with
         | Audio -> Keeper_media_reading.Audio
         | Document -> Keeper_media_reading.Document in
-      match Agent_core.History.stored
-        ~sha256:attachment.original.sha256 ~bytes:attachment.original.bytes with
-      | Error error ->
-        Keeper_media_reading.Unavailable (Keeper_media_reading.Invalid_source_reference error)
-      | Ok stored -> Keeper_media_reading.read_stored ?source_reader projector
+      let stored =
+        Option.bind
+          (Result.to_option (Agent_core_sha256.of_hex attachment.original.sha256))
+          (fun sha256 ->
+             Result.to_option
+               (Agent_core.History.stored ~sha256 ~bytes:attachment.original.bytes)) in
+      match stored with
+      | None -> Keeper_media_reading.Unavailable Keeper_media_reading.Invalid_source_reference
+      | Some stored -> Keeper_media_reading.read_stored ?source_reader projector
           ~kind ~media_type:attachment.media_type stored)

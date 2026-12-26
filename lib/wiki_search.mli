@@ -1,14 +1,8 @@
 (** Full-text search over the wiki's pages.
 
     GraphQL [Query.wikiSearch] gives {!search_loaded} the pages the index's
-    analysis already read. A page matches when its title, summary,
-    tags or body holds the whole query ({!Whole_query}) or every word of it
-    ({!Every_term}); whole-query hits come first, each group by score. *)
-
-type tier =
-  | Whole_query
-  | Every_term
-[@@deriving enumerate]
+    analysis already read. Which of them match, and in what order, is
+    {!Wiki_rank.rank_matches}. *)
 
 type snippet =
   { line : int  (** Counted from 1 within the page body. *)
@@ -19,7 +13,7 @@ type snippet =
 
 type hit =
   { page : Wiki_pages.readable_page
-  ; tier : tier
+  ; tier : Wiki_rank.tier
   ; score : float
   ; snippets : snippet list  (** At most three. *)
   }

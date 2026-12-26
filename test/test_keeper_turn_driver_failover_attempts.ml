@@ -543,7 +543,7 @@ let native_settlement_fixture runtime_id : Masc.Keeper_official_client_session_s
   {client_kind=Masc.Keeper_official_client_session_store.Codex;runtime_id;
    phase=Masc.Keeper_official_client_session_store.Settled {session_id="winning-session";turn_id="winning-turn"};
    turn_count=1;
-   tool_surface_sha256=String.make 64 'a';last_recovery_resolution=None;
+   tool_surface_sha256=Agent_core_sha256.digest_string "winning tools";last_recovery_resolution=None;
    last_transient_release=None;context_frontier=None;updated_at=1.}
 
 let test_cross_owner_fallback_returns_winning_runtime_authority () =

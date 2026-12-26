@@ -633,8 +633,9 @@ let test_resolution_order_wire_refuses_unproven_order () =
   in
   let delivery = make_delivery "approval-A" 1 2 in
   let canonical = snapshot ~next_sequence:3 [ delivery ] in
-  (match Queue_codec.validate_pending_snapshot ~base_path canonical with
-   | Ok () -> () | Error reason -> fail reason);
+  let load json = Queue_codec.snapshot_of_text ~base_path (Yojson.Safe.to_string json) in
+  (match load canonical with
+   | Ok _ -> () | Error reason -> fail reason);
   let change_deliveries transform = match canonical with
     | `Assoc fields -> `Assoc (("deliveries", `List [ transform
         (Queue_codec.persisted_delivery_to_yojson delivery) ]) :: List.remove_assoc "deliveries" fields)
@@ -644,8 +645,8 @@ let test_resolution_order_wire_refuses_unproven_order () =
     | `Assoc fields -> `Assoc (List.remove_assoc "resolution_sequence" fields)
     | _ -> fail "delivery must be an object" in
   List.iter (fun (label, json) ->
-    match Queue_codec.validate_pending_snapshot ~base_path json with
-    | Error _ -> () | Ok () -> fail (label ^ " was accepted"))
+    match load json with
+    | Error _ -> () | Ok _ -> fail (label ^ " was accepted"))
     [ "missing resolution order", change_deliveries remove_order
     ; "resolution order before request", snapshot ~next_sequence:3 [ make_delivery "approval-A" 1 1 ]
     ; "uncommitted resolution order", snapshot ~next_sequence:2 [ delivery ]
@@ -765,8 +766,9 @@ let test_origin_dedup_and_retained_delivery_wire () =
     | _ -> fail "expected entry" in
   (match Queue_codec.pending_entry_of_yojson ~base_path malformed with
    | Error _ -> () | Ok _ -> fail "missing origin was accepted");
-  (match Queue_codec.validate_pending_snapshot ~base_path (replace "version" (`Int 12) snapshot) with
-   | Error _ -> () | Ok () -> fail "previous format silently invented provenance")
+  (match Queue_codec.snapshot_of_text ~base_path
+           (Yojson.Safe.to_string (replace "version" (`Int 12) snapshot)) with
+   | Error _ -> () | Ok _ -> fail "previous format silently invented provenance")
 ;;
 
 let test_unknown_persisted_shape_is_reported_and_rejected () =

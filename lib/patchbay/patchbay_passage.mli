@@ -192,6 +192,34 @@ val tally_under : tallies -> patch_id:string -> cable_id:string -> tally option
 val row_keepers : tallies -> string list
 (** Every Keeper a [Delivered] line added a row for, each once, sorted. *)
 
+(** {1 Deliveries by half hour} *)
+
+type slot_counts
+(** How many [Delivered] lines each cable has in each half hour
+    ({!Half_hour_slots}), apart by the ends each line carries, as {!tallies}
+    are. *)
+
+val no_slot_counts : slot_counts
+
+val count_slot : slot_counts -> t -> slot_counts
+(** Adds a [Delivered] line. Every other line leaves the counts as they
+    were. *)
+
+val merge_slot_counts : slot_counts -> slot_counts -> slot_counts
+
+val slots_of_day : slot_counts -> now:float -> slot_counts
+(** Only the 48 half hours that end with the one [now] is in. *)
+
+type delivery_slot = {
+  slot_starts_at : int;  (** Unix seconds. *)
+  slot_delivered : int;
+}
+
+val delivery_slots :
+  slot_counts -> patch_id:string -> Patchbay_signal.cable -> delivery_slot list
+(** The half hours in which the cable delivered, oldest first, for the lines
+    {!tally_of} counts: those written with the two ends it has now. *)
+
 (** {1 Rows still waiting} *)
 
 (** Keyed by Keeper name and event id: the one row a Keeper's queue holds

@@ -275,6 +275,29 @@ let test_status_reads_the_keeper_name_only () =
     "alias status instructions"
     (status_instructions_with ~name config)
 
+(* A name is a Keeper name before a file is opened for it: a text that leads
+   out of the folder of the records is refused, and no answer quotes the file
+   it leads to. *)
+let test_no_record_is_read_for_a_name_no_keeper_can_have () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir:_ ->
+  let config = Workspace.default_config base in
+  let records = Workspace.keepers_runtime_dir config in
+  mkdir_p records;
+  let text = "words of another file" in
+  write_file (Filename.concat (Filename.dirname records) "notes.json") text;
+  let answer =
+    Keeper_tool_surface_ops.keeper_status_body
+      ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn ~config ~agent_name:"test-agent"
+      (`Assoc [ ("name", `String "../notes"); ("fast", `Bool true) ])
+  in
+  Alcotest.(check bool) "the status is refused" false (Profile.tool_result_success answer);
+  Alcotest.(check bool) "the answer holds none of the file" false
+    (String_util.string_contains_substring ~needle:text (Profile.tool_result_body answer));
+  match Store.read_effective_meta config "../notes" with
+  | Ok None -> ()
+  | Ok (Some _) -> Alcotest.fail "the file outside was read as a record"
+  | Error detail -> Alcotest.failf "the file outside was opened: %s" detail
+
 (* A caller who may not read the Keeper learns that it runs, not what it was
    told, and [withheld] names what was left out (RFC
    keeper-events-reach-their-readers D7). *)
@@ -2288,6 +2311,8 @@ let () =
             `Quick test_a_sweep_syncs_running_keepers_from_one_pool_job;
           Alcotest.test_case "status resolves keeper alias names" `Quick
             test_status_reads_the_keeper_name_only;
+          Alcotest.test_case "no record is read for a name no Keeper can have" `Quick
+            test_no_record_is_read_for_a_name_no_keeper_can_have;
           Alcotest.test_case "status withholds the text of another person's keeper" `Quick
             test_status_withholds_the_text_of_another_persons_keeper;
           Alcotest.test_case "keeper surface resolves alias names" `Quick

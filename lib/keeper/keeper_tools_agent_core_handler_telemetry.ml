@@ -190,8 +190,9 @@ let publish ~origin ~config ~keeper_name ~keeper_turn_id ~input ~output
   report "usage" (fun () ->
     Keeper_tools_agent_core.record_keeper_internal_tool_call
       ~tool_name ~disposition:result ~duration_ms);
-  (* The Keeper bridge bypasses guarded_dispatch. The Lane Addon may already
-     have delivered this completion to its own observer. *)
+  (* [Tool_dispatch.guarded_keeper_dispatch] leaves observation to this
+     bridge. The Lane Addon may already have delivered this completion to
+     its own observer. *)
   Tool_dispatch.run_dispatch_observers ?already_observed_by
     Dispatch_outcome.Handled (Some result);
   let ts = Time_compat.now () in

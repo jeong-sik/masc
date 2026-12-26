@@ -20,24 +20,6 @@ type shown_input =
   ; original : Yojson.Safe.t option
   }
 
-(* An outside-text review holds the arguments of the held call as the JSON text
-   [Keeper_outside_text] printed. In any other request a string is the caller's
-   own, whatever its field is called, and may be what runs. *)
-let mask_secret_keys (entry : pending_approval) =
-  let input =
-    match entry.input with
-    | `Assoc fields when Keeper_gate_types.is_scoped_review entry.tool_name ->
-      `Assoc
-        (List.map
-           (function
-             | "arguments", `String text ->
-               "arguments", `String (Secret_key_name.mask_json_text text)
-             | field -> field)
-           fields)
-    | input -> input
-  in
-  Secret_key_name.mask_json input
-;;
 
 (* The masks of a chat approval, on the stored input, and the value of every key
    that names a secret: a chat approval shows [db_password], for it has no original
@@ -52,7 +34,9 @@ let shown_input (entry : pending_approval) =
   let printed =
     Keeper_tool_approval_policy.printed_input
       ~redact_text:(Keeper_secret_redaction.redact_approval_text redaction)
-      (mask_secret_keys entry)
+      (Keeper_tool_approval_policy.mask_secret_keys
+         ~scoped_review:(Keeper_gate_types.is_scoped_review entry.tool_name)
+         entry.input)
   in
   if String.equal printed (Yojson.Safe.to_string entry.input)
   then { input = entry.input; masked = false; original = None }

@@ -293,6 +293,12 @@ const patchbayRelayPatchFragment = graphql`
     enabled
     authority {
       __typename
+      editable
+      deletable
+      ... on PatchbayOwnedPatch {
+        owner
+        mine
+      }
     }
     archetype
     cover
@@ -370,6 +376,10 @@ const patchbayRelayPatchFragment = graphql`
         undelivered {
           reason
           lastAt
+        }
+        recentDeliveries {
+          startsAt
+          deliveredCount
         }
         waiting {
           rowCount
@@ -1058,6 +1068,21 @@ function mapCableUndelivered(
   })
 }
 
+function mapAuthority(authority: PatchbayRelayPatch_patch$data['authority']): Pick<PatchbayPatch, 'operatorAuthority' | 'access'> {
+  const { __typename, editable, deletable, owner, mine } = authority
+  if (typeof editable !== 'boolean' || typeof deletable !== 'boolean') throw new Error('Missing Patchbay permissions')
+  switch (__typename) {
+    case 'PatchbayOperatorPatch':
+    case 'PatchbaySharedPatch':
+      return { operatorAuthority: __typename === 'PatchbayOperatorPatch', access: { editable, deletable, owner: null } }
+    case 'PatchbayOwnedPatch':
+      if (typeof owner !== 'string' || typeof mine !== 'boolean') throw new Error('Missing Patchbay owner')
+      return { operatorAuthority: false, access: { editable, deletable, owner: { id: owner, mine } } }
+    default:
+      throw new Error(`Unknown PatchbayPatchAuthority: ${__typename}`)
+  }
+}
+
 function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
   const utilities: PatchbayUtility[] = p.utilities.map((u) => {
     const fields = {
@@ -1092,6 +1117,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     waiting: mapCableWaiting(c.passage),
     turns: c.passage?.waiting?.turns.map(({ keeperName, startedAt }) => ({ keeperName, startedAt })) ?? null,
     undelivered: mapCableUndelivered(c.passage),
+    recentDeliveries: c.passage?.recentDeliveries.map(({ startsAt, deliveredCount }) => ({ startsAt, deliveredCount })) ?? null,
   }))
   return {
     id: p.id,
@@ -1099,8 +1125,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     name: p.name,
     description: p.description,
     enabled: p.enabled,
-    operatorAuthority: p.authority.__typename === 'PatchbayOperatorPatch',
-    owned: p.authority.__typename === 'PatchbayOwnedPatch',
+    ...mapAuthority(p.authority),
     archetype: mapLaneArchetype(p.archetype),
     cover: p.cover ?? null,
     mounted: [...p.mounted],

@@ -57,6 +57,15 @@ let wired ~patch_id cables =
       | Laws.From_elsewhere -> None)
     cables
 
+let judges_asked ~patch_id cables =
+  List.filter_map
+    (fun cable ->
+      match (law_cable ~patch_id cable).Laws.cable_from with
+      | Laws.From_tool_input ((_ : wired_keeper), judge) ->
+          Option.map (fun ((_ : string), id) -> id) judge
+      | Laws.From_elsewhere -> None)
+    cables
+
 let check patches =
   let judges =
     List.concat_map

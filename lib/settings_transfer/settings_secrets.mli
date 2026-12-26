@@ -16,6 +16,8 @@ val group_of_string : string -> group option
 type scope =
   | Every_keeper
   | One_keeper of string
+      (** As the file has it: another server may have a Keeper of a name that
+          this release refuses. *)
 
 type secret =
   | Env of

@@ -339,7 +339,8 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
       |> Result.map_error (fun detail -> Original_corrupt detail) in
     let* session_root = Verifier_review_execution.session_root ~base_path original
       |> Result.map_error (fun detail -> Original_corrupt detail) in
-    let execution_owner : AR.execution_owner = {keeper_name;session_root;report_may_remain;
+    let execution_owner : AR.execution_owner = {
+      keeper_name=Keeper_id.Keeper_name.to_string keeper_name;session_root;report_may_remain;
       on_execution_ready=(fun ~runtime_id ~execution ->
         let* evidence = Verifier_review_execution.capture ~original ~runtime_id ~execution in
         match save !current (Progress.Execution_observed (Waiting evidence)) with

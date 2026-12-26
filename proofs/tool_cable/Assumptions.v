@@ -21,4 +21,6 @@ Print Assumptions bug_a_model_stops_the_call_a_person_approved.
 Print Assumptions bug_a_call_left_to_a_person_runs_twice.
 Print Assumptions bug_a_call_runs_while_a_person_is_asked_about_it.
 Print Assumptions Composition.neither_question_answers_the_other.
+Print Assumptions Composition.a_tool_cable_cannot_answer_for_a_person.
+Print Assumptions Composition.Guest_call.both_answers_matter.
 Print Assumptions Composition.bug_a_model_answers_for_the_person.

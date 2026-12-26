@@ -1073,13 +1073,6 @@ let decode_repository (row : Repositories_graphql_t.repository) =
   in
   let* id = require "repositoryId" row.repository_id in
   let* name = require "name" row.name in
-  let* url = require "url" row.url in
-  (* The server resolves the stored [local_path], which is often relative to its
-     base path, and sends the absolute result. *)
-  let* resolved_local_path =
-    require "resolvedLocalPath" row.resolved_local_path
-  in
-  let* default_branch = require "defaultBranch" row.default_branch in
   let* status =
     match row.status with
     | Repositories_graphql_t.ACTIVE -> Ok Repo_active
@@ -1095,9 +1088,9 @@ let decode_repository (row : Repositories_graphql_t.repository) =
       id;
       name;
       codebase = nonblank row.codebase;
-      url;
-      resolved_local_path;
-      default_branch;
+      url = row.url;
+      resolved_local_path = row.resolved_local_path;
+      default_branch = row.default_branch;
       status;
       keepers = row.keepers;
       auto_sync = row.auto_sync;
@@ -1373,9 +1366,7 @@ let decode_system_log_frame json =
 
 (* --- Wave 3: Activity Backfill, Runtime Trace, Workspace Code Browser & Git --- *)
 
-let activity_events_path ?(limit = 200) ?(after_seq = 0) () =
-  Printf.sprintf "/api/v1/activity/events?limit=%d&after_seq=%d" (max 1 limit)
-    (max 0 after_seq)
+let activity_events_path = "/api/v1/activity/events"
 
 let keeper_runtime_trace_path ~keeper ?(limit = 50) () =
   Printf.sprintf "/api/v1/keepers/%s/runtime-trace?limit=%d"
@@ -1590,16 +1581,7 @@ let decode_activity_event_item json =
 let decode_activity_events_page json =
   let* _, body = unwrap_v2_or_raw json in
   let* items = required_list_field body "events" in
-  let* events = decode_list "events" decode_activity_event_item items in
-  let next_seq =
-    match optional_int_field body "next_after_seq" with
-    | Ok (Some n) -> n
-    | Ok None | Error _ -> (
-        match optional_int_field body "latest_seq" with
-        | Ok (Some n) -> n
-        | Ok None | Error _ -> 0)
-  in
-  Ok (events, next_seq)
+  decode_list "events" decode_activity_event_item items
 
 type runtime_trace_snapshot = {
   keeper : string;

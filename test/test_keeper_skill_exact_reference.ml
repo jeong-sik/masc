@@ -684,7 +684,7 @@ let test_jev_unavailable_clock_sends_no_request_and_preserves_policy_precedence 
   in
   Masc_test_deps.with_typesafeai_policy policy (fun () ->
     inspect ~status:"unavailable" ~reason:"clock_unavailable"
-      (assess (Some (`Assoc [ "request", `String "inspect the current task" ])));
+      (assess (Some (fun () -> `Assoc [ "request", `String "inspect the current task" ])));
     inspect ~status:"unavailable" ~reason:"turn_context_unavailable" (assess None));
   List.iter (fun (policy, reason) ->
     Masc_test_deps.with_typesafeai_policy policy (fun () ->
@@ -760,7 +760,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
       ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
       ~assess_applicability:(fun ~reference ~body ->
         let assessment = Masc.Typesafeai_skill_applicability.assess ~clock ~keeper_id:"skill-fixture"
-          ~context:(Some (`Assoc [ "request", `String "inspect the current task" ]))
+          ~context:(Some (fun () -> `Assoc [ "request", `String "inspect the current task" ]))
           ~reference ~body () in
         received_assessment := Some assessment; assessment)
       ~on_result:(fun ~input:_ result -> captured := Some result)
@@ -895,7 +895,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
           ~config:(Masc.Workspace.default_config log_root)
           ~assess_applicability:(fun ~reference ~body ->
             let assessment = Masc.Typesafeai_skill_applicability.assess ~clock ~keeper_id:"skill-fixture"
-              ~context:(Some (`Assoc [ "request", `String "inspect the current task" ]))
+              ~context:(Some (fun () -> `Assoc [ "request", `String "inspect the current task" ]))
               ~reference ~body () in
             received_assessment := Some assessment; assessment)
           ~on_result:(fun ~input:_ result -> captured := Some result)

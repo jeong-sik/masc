@@ -75,27 +75,11 @@ let goal_context_for_task ~config = function
   | None -> Keeper_librarian.No_task
   | Some task ->
     let task_id = Keeper_id.Task_id.to_string task in
-    let open Result.Syntax in
     let criteria =
-      let* links = Workspace_goal_index.read_goal_task_links_authoritative_r config in
-      let ids =
-        List.filter_map
-          (fun (goal_id, tasks) -> if List.mem task_id tasks then Some goal_id else None)
-          links
-      in
-      let* goals_by_id =
-        Result.map_error Goal_store.unavailable_to_string
-          (Goal_store.load_goals_by_id_result config)
-      in
-      let rec loop acc = function
-        | [] -> Ok (List.rev acc)
-        | id :: rest ->
-          (match Goal_store.Goal_id_map.find_opt id goals_by_id with
-           | None -> Error ("Linked Goal is missing: " ^ id)
-           | Some goal ->
-             loop ((id, goal.phase, Goal_store.criterion_of_goal goal) :: acc) rest)
-      in
-      loop [] ids
+      Goal_store.goals_of_task_result config ~task_id
+      |> Result.map
+           (List.map (fun (goal : Goal_store.goal) ->
+              goal.id, goal.phase, Goal_store.criterion_of_goal goal))
     in
     Keeper_librarian.Task_goals { task_id; criteria }
 ;;

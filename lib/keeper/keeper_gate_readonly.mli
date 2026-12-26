@@ -31,35 +31,21 @@ val classification_to_yojson : classification -> Yojson.Safe.t
     Includes a closed command name when known, never raw arguments. *)
 
 val classify_request
-  :  operation:string
-  -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option
-  -> input:Yojson.Safe.t
-  -> classification
-(** Classify a [tool_execute] envelope or a [network_read] capability.
-    Commands are decoded from argv, command, or an argv shell costume using
-    the dispatcher's Shell IR parser. Reasons survive each layer of that
-    projection. A static command still requires a disposable-guest profile
-    before the whole request is statically observational; envelope sandbox
-    labels remain display data only.
-
-    The established [web_search]/[web_fetch] policy is retained. Their
-    executors own network destination validation; this function performs no
-    DNS lookup or output-location inference. *)
-
-val classify_request_with_shell_ir
   :  shell_ir:Masc_exec.Shell_ir.t option
   -> operation:string
   -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option
   -> input:Yojson.Safe.t
   -> classification
-(** Like {!classify_request}, but when [shell_ir] is [Some ir], classifies
-    the already-lowered [Shell_ir.t] directly via {!classify_command_ir}
-    without re-parsing the JSON [gate_input] envelope. *)
+(** Classify a [tool_execute] command or a [network_read] capability.
+    [shell_ir] is the parsed command the dispatcher runs; a [tool_execute]
+    request without one is unproven. Reasons survive the sandbox check. A
+    static command still requires a disposable-guest profile
+    before the whole request is statically observational; the sandbox
+    labels in [input] remain display data only.
 
-val classify_command_ir : Masc_exec.Shell_ir.t -> classification
-(** Classify an already-lowered [Shell_ir.t] directly, unwrapping shell
-    costumes ([sh -c script]) on simple commands just as the JSON envelope
-    path does. *)
+    The established [web_search]/[web_fetch] policy is retained. Their
+    executors own network destination validation; this function performs no
+    DNS lookup or output-location inference. *)
 
 val classify_script : string -> classification
 (** Classifies pipeline, sequence and substitution stages through the

@@ -158,19 +158,19 @@ const TONED_BUTTON_SHAPE: Shape = [
 const PENDING_CARDS: ReadonlySet<string> = new Set([
   'ap-card', 'ap-inc-card', 'ap-qpeek-card', 'att-card', 'att-video-card', 'att-youtube-card',
   'conn-oauth-card', 'ctool-card', 'dpv-card', 'hem-state-card', 'hst-card',
-  'kgb-chip-card', 'kn-conflict-card', 'kn-draft-conflict-card', 'kp-card', 'kp-config-card',
+  'kn-conflict-card', 'kn-draft-conflict-card', 'kp-card', 'kp-config-card',
   'kp-schedule-card', 'kpt-card', 'kpt-diff-card', 'ln-spot-card', 'masc-card', 'masc-embed-card',
   'media-hotspot-card', 'mg-diff-card', 'pb-keeper-card', 'pb-sig-card', 'pb-stage-card',
   'pb-strip-card', 'pb-walk-card', 'pb-wiz-card', 'pulse-card', 'qo-card', 'rich-code-card',
   'set-change-card', 'up-preview-card',
   'wk-ask-choice-card', 'wka-card',
 ])
-const PENDING_CARDS_COUNT = 37
+const PENDING_CARDS_COUNT = 36
 
 /** Input-field classes (and their wrappers) that still draw their own shape. */
 const PENDING_FIELDS: ReadonlySet<string> = new Set([
   'ap-cmdk-input', 'ap-field', 'ap-oauth-shot-input', 'cc-select', 'ci-field', 'conn-field',
-  'ct-call-input', 'ct-input', 'kgb-assign-input', 'kgb-settings-field', 'kn-draft-block-input',
+  'ct-call-input', 'ct-input', 'kgb-settings-field', 'kn-draft-block-input',
   'kn-editor-file-input', 'kn-field', 'kn-hearth-select', 'kn-import-panel-input', 'kn-input',
   'kn-search-input', 'kn-select', 'kn-textarea', 'kp-hidden-input', 'kp-input',
   'kp-ma-conv-select', 'kp-ma-runtime-select', 'kpt-compare-select', 'mg-search-input',
@@ -180,7 +180,11 @@ const PENDING_FIELDS: ReadonlySet<string> = new Set([
   'storage-field', 'u-select', 'wk-field', 'wk-flex-input', 'wk-input', 'wk-select',
   'wk-textarea',
 ])
-const PENDING_FIELDS_COUNT = 47
+const PENDING_FIELDS_COUNT = 46
+
+/** The card over a Lanes look and the field in it wear the colours of that look (SPEC 4.3), so they do not move to the tokens. */
+const LOOK_CARDS: readonly string[] = ['lk-card']
+const LOOK_FIELDS: readonly string[] = ['lk-field']
 
 const RULES = stylesheetRules(resolve(process.cwd(), 'src'))
 
@@ -309,13 +313,16 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
 
   it('names every card and field class as migrated or pending, and pins how many are pending', () => {
     const cards = classNamesMatching(RULES, CARD_NAME)
-    const migratedCards = new Set([...CARDS, ...INSETS])
-    expect([...cards].filter((n) => !migratedCards.has(n) && !PENDING_CARDS.has(n)).sort()).toEqual([])
+    const named = new Set([...CARDS, ...INSETS, ...LOOK_CARDS])
+    expect([...cards].filter((n) => !named.has(n) && !PENDING_CARDS.has(n)).sort()).toEqual([])
+    expect(LOOK_CARDS.filter((n) => !cards.has(n))).toEqual([])
     expect([...PENDING_CARDS].filter((n) => !cards.has(n)).sort()).toEqual([])
     expect(PENDING_CARDS.size).toBe(PENDING_CARDS_COUNT)
 
     const fields = classNamesMatching(RULES, FIELD_NAME)
-    expect([...fields].filter((n) => !ALL_MIGRATED_FIELDS.includes(n) && !PENDING_FIELDS.has(n)).sort()).toEqual([])
+    const namedFields = new Set([...ALL_MIGRATED_FIELDS, ...LOOK_FIELDS])
+    expect([...fields].filter((n) => !namedFields.has(n) && !PENDING_FIELDS.has(n)).sort()).toEqual([])
+    expect(LOOK_FIELDS.filter((n) => !fields.has(n))).toEqual([])
     expect([...PENDING_FIELDS].filter((n) => !fields.has(n)).sort()).toEqual([])
     expect(PENDING_FIELDS.size).toBe(PENDING_FIELDS_COUNT)
   })

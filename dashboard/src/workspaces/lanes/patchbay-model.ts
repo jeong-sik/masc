@@ -237,6 +237,17 @@ export interface PatchbayCable {
    * line. Null when the server could not read the record. Absent on a cable not saved yet.
    */
   readonly undelivered?: readonly PatchbayUndelivered[] | null
+  /**
+   * The half hours of the last day in which the cable delivered, oldest first. Empty when it delivered nothing,
+   * null when the server could not read the record. Absent on a cable not saved yet.
+   */
+  readonly recentDeliveries?: readonly PatchbayDeliverySlot[] | null
+}
+
+export interface PatchbayDeliverySlot {
+  /** Unix seconds: the start of a half hour, as in a Keeper's `recent_turns`. */
+  readonly startsAt: number
+  readonly deliveredCount: number
 }
 
 // A routing edit invalidates both a saved observation and a preview.
@@ -350,6 +361,20 @@ export interface PatchbayOutsideTextRule {
   readonly ask: readonly string[]
 }
 
+/** The server evaluates both mutations for the current reader. A patch without a personal owner
+ *  may be shared or require operator authority, as its document specifies. */
+export interface PatchbayAccess {
+  readonly editable: boolean
+  readonly deletable: boolean
+  readonly owner: { readonly id: string; readonly mine: boolean } | null
+}
+
+export function patchOwnerLabel(access: PatchbayAccess | undefined): string | null {
+  const owner = access?.owner
+  if (!owner) return null
+  return owner.mine ? '내 패치' : `소유자 ${owner.id}`
+}
+
 export interface PatchbayPatch {
   readonly id: string
   /** Revision of a document read from the server. A local file has none. */
@@ -358,8 +383,8 @@ export interface PatchbayPatch {
   readonly description: string
   readonly enabled: boolean
   readonly operatorAuthority: boolean
-  /** The stored patch belongs to one person. Absent on a draft that was never saved: the server settles its owner. */
-  readonly owned?: boolean
+  /** Local drafts have no server decision yet. */
+  readonly access?: PatchbayAccess
   readonly archetype?: LaneArchetype | null
   readonly cover?: string | null
   /** `[patch].mounted`: module addresses kept on the rack. Absent means none. */
@@ -1070,7 +1095,7 @@ function detectTurnlessCycle(
  *  call an app's owner reach a Keeper through an operator's patch only, and so do a Keeper's tool calls their judge. */
 export function patchRequiresOperatorAuthority(
   patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'>
-    & Partial<Pick<PatchbayPatch, 'owned' | 'utilities' | 'walks' | 'judges' | 'outsideText'>>,
+    & Partial<Pick<PatchbayPatch, 'access' | 'utilities' | 'walks' | 'judges' | 'outsideText'>>,
 ): boolean {
   return patch.operatorAuthority || patch.utilities?.some(isFusionSeat) === true
     || (patch.outsideText?.length ?? 0) > 0
@@ -1080,7 +1105,7 @@ export function patchRequiresOperatorAuthority(
       if (bringsOwnerMentions(cable) || judgesToolCalls(cable)) return true
       const port = parseInJack(cable.toJack)?.port
       if (port === undefined) return false
-      return inPortNeedsOperatorAuthority(port.kind) || (isConnectorInPort(port) && patch.owned !== true)
+      return inPortNeedsOperatorAuthority(port.kind) || (isConnectorInPort(port) && patch.access?.owner == null)
     })
 }
 
@@ -2023,6 +2048,14 @@ export function humanModuleTitle(
   }
 }
 
+/** The event an 내보냄 jack sends, without the module's name. */
+export function outEventLabel(out: ParsedOutJack): string {
+  if (out.port.kind !== 'goal_event') return portLabelOn(out.owner.kind, out.portName)
+  const event = out.port.event
+  return event === 'criterion_reviewed' ? '성공조건 심사'
+    : event === 'phase_changed' ? '단계 변경' : GOAL_PHASE_LABELS[event]
+}
+
 export function shortJackLabel(
   jack: string,
   groupNameById?: ReadonlyMap<string, string>,
@@ -2031,14 +2064,8 @@ export function shortJackLabel(
   const out = parseOutJack(jack)
   if (out !== null) {
     const mod = humanModuleTitle(out.owner, groupNameById, utilById)
-    if (out.port.kind === 'goal_event') {
-      const event = out.port.event
-      const label = event === 'criterion_reviewed' ? '성공조건 심사'
-        : event === 'phase_changed' ? '단계 변경' : GOAL_PHASE_LABELS[event]
-      return `${mod} · ${label}`
-    }
-    const port = portLabelOn(out.owner.kind, out.portName)
-    if (out.owner.kind === 'domain') {
+    const port = outEventLabel(out)
+    if (out.owner.kind === 'domain' && out.port.kind !== 'goal_event') {
       if (out.port.kind === 'all') return `${mod} 전체`
       return out.owner.source === 'board' ? `${mod} · ${port}` : port
     }

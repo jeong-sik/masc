@@ -134,7 +134,7 @@ let print_startup_banner
     "   POST /mcp → JSON-RPC (Accept: application/json, text/event-stream)\n%!";
   Printf.printf "   DELETE /mcp → Session termination\n%!";
   Printf.printf "   GET/POST /graphql → GraphQL & Playground\n%!";
-  Printf.printf "   GET  /api/v1/activity/events → Activity replay API\n%!";
+  Printf.printf "   GET  /api/v1/activity/events → Recent activity events\n%!";
   Printf.printf "   GET  /health → Health check\n%!";
   (match https with
    | None -> ()

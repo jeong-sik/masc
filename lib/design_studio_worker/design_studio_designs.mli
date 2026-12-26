@@ -18,8 +18,9 @@ type made =
   | Used_before of Names.last
       (** Drafts were given out under this name that these records do not know. *)
 
-val make : Store.t -> Names.t -> t -> (made, string) result
-(** A design without a draft. The name is not in the records yet. *)
+val make : Store.db -> Names.t -> t -> (made, string) result
+(** A design without a draft. The name is not in the records yet, and is free
+    again when this is undone before a number was given out under it. *)
 
 val find : Store.db -> string -> (t option, string) result
 

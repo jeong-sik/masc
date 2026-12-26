@@ -108,7 +108,7 @@ val segment_objects : segment -> digest list
     into turns. A head may name bytes that encode its messages differently
     from this build. Computing its digest needs no object read. *)
 
-val head_content_digest : head -> digest
+val head_content_digest : head -> Agent_core_sha256.t
 
 (** {1 Saving} *)
 
@@ -199,7 +199,7 @@ type plan =
   { objects : (digest * string) list
   ; head_bytes : string
   ; head : head
-  ; content : digest
+  ; content : Agent_core_sha256.t
   ; written : proof
   }
 
@@ -229,7 +229,7 @@ val plan_save
 
 (** The content digest of a value, hashing only the messages after those
     [memo] holds. [memo] is left as it was. Fails as {!plan_save} does. *)
-val content_digest : memo -> Checkpoint_types.t -> (digest, Error.t) result
+val content_digest : memo -> Checkpoint_types.t -> (Agent_core_sha256.t, Error.t) result
 
 type digest_onto_error =
   | Digest_prefix_not_proven
@@ -269,7 +269,7 @@ val messages_after : proof -> Checkpoint_types.t -> (tail_base * Types.message l
 val content_digest_onto
   :  proof
   -> Checkpoint_types.t
-  -> (digest, digest_onto_error) result
+  -> (Agent_core_sha256.t, digest_onto_error) result
 
 (** [confirm_proof proof checkpoint] is the content digest of the head whose
     messages are the proven head's before the proof's base, then
@@ -285,7 +285,7 @@ val content_digest_onto
 val confirm_proof
   :  proof
   -> Checkpoint_types.t
-  -> (digest * proof option, Error.t) result
+  -> (Agent_core_sha256.t * proof option, Error.t) result
 
 (** [proof] as {!Encoded_by_this_build} when both proofs name the same
     content, [confirmed]'s base is at or before [proof]'s, and [confirmed]

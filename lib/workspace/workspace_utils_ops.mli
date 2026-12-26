@@ -101,6 +101,17 @@ val encode_json_compact_with_value :
     {!write_json_result} spells those, this one refuses them. This does not
     write, read back or validate the caller's domain value. *)
 
+val readable_json :
+  read:(Yojson.Safe.t -> ('a, string) result) ->
+  Yojson.Safe.t -> (Yojson.Safe.t, string) result
+(** The document as the encoders above write it, once [read], the decoder of
+    the store that keeps it, has accepted it in that form. The encoders
+    replace broken characters and turn control characters into spaces, which
+    can leave a text blank that was not blank when it was checked. For a
+    store whose reader refuses the whole file over one such row, [Error] is
+    the refusal of the write. A document the encoders do not change is not
+    read again. *)
+
 (** {!write_json_result} for a document already encoded: the same backend
     routing and local mirror. *)
 val write_encoded_json_result : config -> string -> encoded_json -> (unit, string) result

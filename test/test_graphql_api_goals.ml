@@ -1149,6 +1149,48 @@ let test_verification_requests_task_id_filter () =
   Alcotest.(check (list (pair string string)))
     "unknown taskId returns empty page" [] (request_ids_of missing)
 
+(* Every caller of the whole store shares its scan. The request's own fiber
+   makes that read, once, and one pool job gives the answer: a job that waited
+   for the scan would keep its worker from it. *)
+let test_verification_requests_are_read_before_the_pool_job () =
+  with_workspace_env @@ fun ~env ~base_path ~config ->
+  ignore
+    (ok_or_fail "create ver-alpha"
+       (Masc.Verification.create_request ~base_path ~task_id:"task-alpha"
+          ~output:
+            (`Assoc
+              [ ("required_artifacts", `List [ `String "plan.md" ])
+              ; ("submitted_evidence", `List [])
+              ; ("task_title", `String "Alpha task")
+              ])
+          ~criteria:[ "alpha green" ] ~worker:"keeper-a" ~request_id:"ver-alpha" ()));
+  let answer view =
+    exec_ok ~config
+      (Printf.sprintf
+         "{ verificationRequests(view: %s) { total truncated awaitingUnresolvedTotal \
+          requests { requestId taskTitle requiredArtifacts review { state } } } }"
+         view)
+    |> Yojson.Safe.to_string
+  in
+  let views =
+    [ ("ALL", "Verification_requests_page.read_page.(fun)")
+    ; ("AWAITING", "Verification_requests_page.answer")
+    ]
+  in
+  let expected = List.map (fun (view, _) -> answer view) views in
+  with_worker env @@ fun () ->
+  List.iter2
+    (fun (view, read) expected ->
+      let answers = pool_jobs_named "Graphql_api.execute" in
+      let reads = pool_jobs_named read in
+      Alcotest.(check string) (view ^ ": a worker gives the same answer") expected
+        (answer view);
+      Alcotest.(check int) (view ^ ": in one job") 1
+        (pool_jobs_named "Graphql_api.execute" - answers);
+      Alcotest.(check int) (view ^ ": read once, by the request's fiber") 1
+        (pool_jobs_named read - reads))
+    views expected
+
 let test_verification_requests_total_and_required_artifacts_error () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config ->
@@ -1342,5 +1384,7 @@ let suites =
             `Quick test_verification_requests_task_id_filter
       ; test_case "verificationRequests exposes total across pages and requiredArtifactsError"
             `Quick test_verification_requests_total_and_required_artifacts_error
+      ; test_case "verificationRequests is read before its pool job"
+            `Quick test_verification_requests_are_read_before_the_pool_job
       ] )
   ]

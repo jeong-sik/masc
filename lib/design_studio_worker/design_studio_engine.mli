@@ -19,7 +19,8 @@ val create :
 type trouble =
   | Not_here of string  (** Node or the engine is missing, or does not start. *)
   | Refused of Protocol.no
-  | Not_yet of float  (** The question is still open after so many seconds. *)
+  | Starting  (** Whoever asked did not wait until it was there. *)
+  | Not_yet  (** Whoever asked did not wait until it had answered. *)
   | Took_too_long of float  (** The engine was ended after so many seconds. *)
   | Broke_off of string  (** The engine ended twice under it. *)
   | Another_build of string  (** It answers in a way that this worker does not know. *)
@@ -33,16 +34,17 @@ val is_final : ('a, trouble) result -> bool
 (** Two drawings are held against each other only when the same ones made both. *)
 type maker = { engine : string; browser : string }
 
-val maker : t -> (maker, trouble) result
-(** Of the engine that runs. One without a browser is started again: somebody
-    may have installed one. *)
+val after : t -> float -> unit Eio.Promise.t Lazy.t
+(** So many seconds from when somebody first waits for it. *)
 
-val ask : t -> 'a Protocol.question -> ('a, trouble) result
-(** Texts are waited for a few seconds and fonts for two minutes; the question
-    goes on after that. A drawing is waited for until it is there. *)
+val ask : t -> until:unit Eio.Promise.t Lazy.t -> 'a Protocol.question -> ('a, trouble) result
+(** The answer is waited for until then, whatever the engine is busy with, its
+    start included. The question goes on after that. *)
 
 val drawn_by : t -> 'a Protocol.question -> ('a * maker, trouble) result
-(** A question that needs the browser, and who answered it. *)
+(** A question that needs the browser, and who answered it. The answer is waited
+    for until it is there. Without a browser the engine is started again:
+    somebody may have installed one. *)
 
 val stop : t -> unit
 (** Ends the engine, which takes its browser with it. *)

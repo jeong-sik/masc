@@ -33,6 +33,8 @@ export type ServerRead =
   | 'shell'
   /** The runtime document, `Query.runtimeResolved`: runtime.toml, the quota cells in memory and the Keeper names. */
   | 'runtime_resolved'
+  /** The settings and their values, `/api/v1/config/schema`. */
+  | 'settings'
   /** What the Models screen shows, `Query.modelSettings`: runtime.toml, the standing of its accounts and the Keeper names. */
   | 'model_settings'
   /** A person's provider accounts and the Runtimes on them, `Query.providerAccounts`. */
@@ -146,8 +148,12 @@ export const DATASET_READS: ReadsByName = {
   patchbay: ['patchbay'],
 }
 
-/** Keeper events that change a read no notice above names. Every read followed here has a notice. */
-const EVENT_READS: ReadsByName = {}
+/** Events that change a read no notice above names. */
+const EVENT_READS: ReadsByName = {
+  // runtime.toml was saved, by any writer, and the values hold. `runtime_resolved` also comes each time the standing
+  // of an account moves, which no setting shows.
+  runtime_config_changed: ['settings'],
+}
 
 /**
  * The names of the notices that name one of `reads`. `observer.ts` marks every cached answer filed under a

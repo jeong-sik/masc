@@ -95,7 +95,7 @@ let run_case ~how root =
      | Ok _ -> fail "the failing host sink did not fail the Core call");
     let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string session_id |> require "trace id")
-        ~turn_count:1 ~sha256:(Agent_core_sha256.hex "reconcile seed")
+        ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "reconcile seed")
       |> require "checkpoint" in
     let call = Keeper_native_call.create ~call_id ~runtime_id
         ~operation_digest:operation.execution_digest

@@ -214,6 +214,26 @@ let add_task ?contract ?goal_id ?created_by config ~title ~priority ~description
       (Masc.Workspace.add_task_error_to_string error)
 ;;
 
+(* The Goal–Task links of a workspace, and a registry to start a test from. *)
+let goal_links config =
+  match Workspace_goal_index.read_goal_task_links_r config with
+  | Ok links -> links
+  | Error detail -> Alcotest.failf "Goal links were not read: %s" detail
+;;
+
+let write_goal_links config links =
+  match Workspace_goal_index.write_goal_task_links_result config links with
+  | Ok () -> ()
+  | Error detail -> Alcotest.failf "Goal links were not written: %s" detail
+;;
+
+let link_task_to_goal config ~goal_id ~task_id =
+  let links = goal_links config in
+  let task_ids = Option.value (List.assoc_opt goal_id links) ~default:[] in
+  write_goal_links config
+    ((goal_id, task_ids @ [ task_id ]) :: List.remove_assoc goal_id links)
+;;
+
 (* Standalone probes can also exercise code that reads the process workspace
    or filesystem. Run one such scope at a time per process. Use
    [Workspace.with_scratch_config] directly for independent parallel work. *)
@@ -353,7 +373,7 @@ let with_typesafeai_policy (policy : Runtime_schema.typesafeai) f =
 ;;
 
 let init_unified_tool_registry () =
-  if not (Tool_dispatch.is_tag_registry_initialized ()) then
+  if not Tool_dispatch.Snapshot.(initialized (current ())) then
     (Masc.Unified_tool_registry.register_all ();
      Masc.Unified_tool_registry.enforce_visible_tag_coverage ())
 
@@ -740,6 +760,17 @@ let publication_recovery_provider registry =
 let non_runtime_publication_recovery_provider =
   Masc.Keeper_publication_recovery_availability.non_runtime_provider
 ;;
+
+(** The newest [limit] activity events that [keep] accepts, oldest first. A
+    store that does not read, or holds a row that is not an event, fails the
+    test. *)
+let newest_activity config ~limit ~keep =
+  match Activity_graph.newest config ~limit ~keep () with
+  | Ok { events; unreadable_rows = 0 } -> events
+  | Ok { events = _; unreadable_rows } ->
+    Alcotest.failf "%d activity rows are not events" unreadable_rows
+  | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+
 
 let rng_initialized = Atomic.make false
 
@@ -1519,6 +1550,7 @@ let commit_memory_read
   in
   let plan =
     Masc.Librarian_plan.of_answer
+      ~keeper:keeper_name
       ~shown:(Masc.Librarian_plan.Read question.Masc.Librarian_read_result.shown)
       ~facts:(Masc.Librarian_store.memory store).Masc.Keeper_memory_os_current_types.facts
       ~removed_since:[]

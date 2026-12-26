@@ -24,6 +24,11 @@ val check :
 val wired : patch_id:string -> Patchbay_signal.cable list -> wired_keeper list
 (** The Keepers whose tool calls the cables take. *)
 
+val judges_asked :
+  patch_id:string -> Patchbay_signal.cable list -> Patchbay_first_class.slug list
+(** The judges that the tool cables name. A patch can declare one that no cable
+    names, and that one is asked about nothing. *)
+
 val refused_keeper : refusal -> wired_keeper
 (** The Keeper whose jack is plugged wrongly, in the patch of the cable. For
     [Tool_input_twice] that is the later of the two cables in the order {!check}

@@ -50,6 +50,7 @@ jobs:
           # The exec shim notices suite answers through a http.server it starts
           # on 127.0.0.1; nothing leaves the runner.
           for suite in \
+            test/test_account_login_transport.py \
             test/test_release_dashboard_bundle.py \
             test/test_package_macos_runtime.py \
             test/test_installer_dependencies.py \

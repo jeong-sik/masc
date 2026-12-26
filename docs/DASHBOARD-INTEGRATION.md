@@ -84,6 +84,8 @@ status: reference
   - microVM, SSH pool, and Docker sandbox fleet inventory
 - `GET /graphql?query=...` (`Query.verificationRequests`)
   - workspace verification table
+- `GET /graphql?query=...` (`Query.verificationEvidence`), `GET /api/v1/verification/evidence`
+  - Admin-protected (`CanAdmin`) evidence of one submission, and the original bytes of one submitted file (`?item_index=...`)
 - `GET /graphql?query=...` (`Query.dashboardTools`, `Query.skills`)
   - tools inventory and skills catalog/editor
 - `GET /graphql?query=...` (`Query.toolQuality`, `Query.prompts`)
@@ -100,7 +102,6 @@ status: reference
 - `GET /api/v1/dashboard/transport-health` — runtime transport health + connection freshness
 - `GET /api/v1/diagnostics/heap-roots` — admin-only reachable size of each registered heap root; stalls the process for the walk
 - `GET /api/v1/ide/file-activity`, `GET /api/v1/ide/presence` — durable Keeper writes by repository file and live collaboration presence
-- `GET /api/v1/verification/evidence` — the original bytes of an image or a PDF submitted as evidence
 
 ## SSE Expectations
 - SSE is the freshness transport; canonical hydration comes from GraphQL and REST read models.

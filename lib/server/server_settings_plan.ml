@@ -217,9 +217,7 @@ let not_a_persons keeper =
 
 let keeper context ~name content =
   let* keeper = stem name in
-  let* () =
-    if Keeper_config.validate_name keeper then Ok () else Error "it is not a Keeper name"
-  in
+  let* (_ : Keeper_id.Keeper_name.t) = Keeper_id.Keeper_name.of_string keeper in
   let* () = not_a_persons keeper in
   let* defaults = keeper_defaults ~name content in
   let* () =
@@ -352,14 +350,12 @@ let repository context ~name:id content =
     if String.contains id '/' then Error "a repository id holds no slash" else Ok ()
   in
   let* repository = Settings_repository.of_text ~id content in
-  let* () = Repo_git.validate_argument ~field:"url" repository.url in
-  let* () = Repo_git.validate_argument ~field:"default_branch" repository.default_branch in
-  let* (_ : string) =
+  let* local_path =
     Server_routes_http_routes_repositories.validate_http_local_path
       ~base_path
       repository.local_path
   in
-  Ok (unchanged (Settings_repository.to_text ~base_path repository))
+  Ok (unchanged (Settings_repository.to_text ~base_path { repository with local_path }))
 ;;
 
 let approval_mode context ~name content =

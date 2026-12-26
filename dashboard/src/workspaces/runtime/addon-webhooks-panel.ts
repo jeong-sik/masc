@@ -21,6 +21,7 @@ import {
   fullEndpointUrl,
   generateWebhookKey,
   isLocalhostUrl,
+  parseWebhookKey,
   pokeInboundWebhook,
   pokeReceiptLabel,
   webhookConditionLabel,
@@ -30,7 +31,6 @@ import {
   provisionInstallationWebhookKey,
   provisionKeeperWebhookKey,
   validateWebhookDraft,
-  validateWebhookKey,
   SIGNAL_TRIGGER_TRANSPORTS,
   WEBHOOK_CREDENTIAL_STATUS_INFO,
   WEBHOOK_PROTOCOL_INFO,
@@ -47,6 +47,7 @@ import {
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
   type WebhookDraft,
+  type WebhookKey,
   type WebhookPresetTemplate,
 } from './addon-webhooks'
 
@@ -372,14 +373,8 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
     }
   }
 
-  const handleProvisionKey = async (binding: WebhookBindingInventory, event: SyntheticEvent) => {
-    event.preventDefault()
+  const handleProvisionKey = async (binding: WebhookBindingInventory, key: WebhookKey) => {
     if (keyBusy || inventory === null) return
-    const validationErr = validateWebhookKey(binding.protocol, keyValue)
-    if (validationErr !== null) {
-      setKeyError(validationErr)
-      return
-    }
     const startEpoch = currentSessionEpoch()
     const gen = ++provisionGenRef.current
     setKeyBusy(true)
@@ -389,7 +384,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
         installationId: inventory.installationId,
         bindingId: binding.id,
         expectedSourceRevision: inventory.sourceRevision,
-        key: keyValue,
+        key,
       }
       const res = binding.identity.kind === 'installation'
         ? await provisionInstallationWebhookKey(req)
@@ -544,7 +539,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
             const keyOpen = keyTargetId === binding.id
             const curlOpen = curlOpenId === binding.id
             const canSaveKeyNow = binding.canProvision && inventory !== null && inventory.enabled && inventory.operatorAuthority
-            const keyValidation = keyValue !== '' ? validateWebhookKey(binding.protocol, keyValue) : null
+            const key = keyValue !== '' ? parseWebhookKey(binding.protocol, keyValue) : null
             const fullUrl = binding.endpointPath !== null ? fullEndpointUrl(binding.endpointPath) : null
             const curlSnippet = fullUrl !== null
               ? buildWebhookCurlExample(binding.protocol, fullUrl, binding.timestampToleranceSeconds)
@@ -727,7 +722,10 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                   <form
                     className="rack-wh-key-drawer"
                     data-testid=${`webhook-key-form-${binding.id}`}
-                    onSubmit=${(event: SyntheticEvent) => void handleProvisionKey(binding, event)}
+                    onSubmit=${(event: SyntheticEvent) => {
+                      event.preventDefault()
+                      if (key?.ok) void handleProvisionKey(binding, key.value)
+                    }}
                   >
                     <div className="rack-wh-key-head">
                       <strong>${binding.id} 서명 키 저장 (Write-only)</strong>
@@ -766,8 +764,8 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                           setKeyError(null)
                         }}
                       >${prompt.action}</button>`}
-                      ${keyValue !== '' && html`
-                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyWithToast('서명 키', keyValue)}>
+                      ${key?.ok && html`
+                        <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyWithToast('서명 키', key.value)}>
                           키 복사
                         </button>
                       `}
@@ -775,7 +773,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                     ${keyGenerated && html`
                       <div className="rack-wh-key-note">${prompt.hint}</div>
                     `}
-                    ${keyValidation !== null && html`<div className="rack-reason">${keyValidation}</div>`}
+                    ${key !== null && !key.ok && html`<div className="rack-reason">${key.error}</div>`}
                     ${keyError !== null && html`<div className="ap-error" role="alert">${keyError}</div>`}
                     <div className="rack-wh-key-foot">
                       <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${closeKeyDrawer}>취소</button>
@@ -783,7 +781,7 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
                         type="submit"
                         className="btn-primary"
                         data-testid=${`webhook-key-submit-${binding.id}`}
-                        disabled=${keyBusy || keyValue === '' || keyValidation !== null}
+                        disabled=${keyBusy || !key?.ok}
                       >${keyBusy ? '저장 중...' : '키 저장'}</button>
                     </div>
                   </form>

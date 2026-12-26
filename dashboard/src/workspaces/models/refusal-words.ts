@@ -105,12 +105,12 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
     // Of images the server refuses a model that nobody has said it of, too.
     case 'reads_no_images':
       return {
-        ko: '이 모델은 그림을 읽는다고 확인되지 않았습니다. 다른 모델을 고르세요.',
+        ko: '이 모델은 이미지를 읽는다고 확인되지 않았습니다. 다른 모델을 고르세요.',
         en: 'This model is not known to read images. Choose another model.',
       }
     case 'makes_no_images':
       return {
-        ko: '이 모델은 그림을 만든다고 확인되지 않았습니다. 다른 모델을 고르세요.',
+        ko: '이 모델은 이미지를 만든다고 확인되지 않았습니다. 다른 모델을 고르세요.',
         en: 'This model is not known to make images. Choose another model.',
       }
     case 'limit_missing':

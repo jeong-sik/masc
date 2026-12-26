@@ -123,19 +123,19 @@ let reconcile_prepared_tools ?account_home ?continuation ~driver ~native_posture
         (* Prior ACP sessions hashed the declared tools before hooks. A
            nonempty digest could therefore describe an empty bridge. Old empty
            digests are conclusive: a hook can remove tools but cannot add any. *)
-        (Agent_core_sha256.hex ("masc.acp.prepared-tools.v1\000" ^ digest))
+        Agent_core_sha256.(digest_string ("masc.acp.prepared-tools.v1\000" ^ to_hex digest))
   in
   let tool_surface_sha256 =
     match host_tool_profile ~driver native_posture with
     | None -> prepared_digest
     | Some profile ->
       Agent_core_sha256.(
-        digest_string ("masc.acp.host-tool-profile.v1\000" ^ profile ^ "\000" ^ prepared_digest)
-        |> to_hex)
+        digest_string
+          ("masc.acp.host-tool-profile.v1\000" ^ profile ^ "\000" ^ to_hex prepared_digest))
   in
   match continuation with
   | Some (checkpoint : Keeper_semantic_execution.official_client_checkpoint)
-    when not (String.equal checkpoint.tool_surface_sha256 tool_surface_sha256) ->
+    when not (Agent_core_sha256.equal checkpoint.tool_surface_sha256 tool_surface_sha256) ->
       Error (Keeper_official_client_session_refusal.core_error
                Keeper_official_client_session_refusal.Gate_continuation_unresumable)
   | Some _ | None ->

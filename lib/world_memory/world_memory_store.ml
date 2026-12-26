@@ -688,7 +688,7 @@ let decode_fact_row stmt =
   let created_seq = Sqlite3.column_int stmt 8 in
   let updated_seq = Sqlite3.column_int stmt 9 in
   let* scope =
-    scope_of_string scope_raw |> Result.map_error (fun e -> Invalid_state e)
+    scope_of_stored scope_raw |> Result.map_error (fun e -> Invalid_state e)
   in
   let* category =
     match Types.category_of_string cat_raw with
@@ -894,12 +894,6 @@ let latest_digest ~base_path =
     Ok (Option.join res))
 ;;
 
-let utf8_char_count s =
-  let count = ref 0 in
-  String.iter (fun c -> if Char.code c land 0xc0 <> 0x80 then incr count) s;
-  !count
-;;
-
 let quote_fts term =
   let buf = Buffer.create (String.length term + 2) in
   Buffer.add_char buf '"';
@@ -992,8 +986,8 @@ let search_fts ~base_path ~query ~limit =
       let* res =
         open_db ~access:Read ~base_path (fun db ->
           let terms = String_util.query_tokens query |> dedupe_and_cap_tokens in
-          let trigram_terms = List.filter (fun t -> utf8_char_count t >= 3) terms in
-          let short_terms = List.filter (fun t -> utf8_char_count t < 3) terms in
+          let trigram_terms = List.filter (fun t -> String_util.utf8_length t >= 3) terms in
+          let short_terms = List.filter (fun t -> String_util.utf8_length t < 3) terms in
           let sql_candidate_limit =
             min max_sql_scan_candidates (max 200 (limit * 20))
           in
@@ -1004,7 +998,7 @@ let search_fts ~base_path ~query ~limit =
                unreadable private scope into search results. *)
             (match entry_type with
              | Fts_world_fact ->
-                 (match scope_of_string title with
+                 (match scope_of_stored title with
                   | Ok scope -> is_private_scope scope
                   | Error _ -> true)
              | Fts_indexed _ -> false)
@@ -1722,14 +1716,14 @@ let archived_fact_history_rows db ~has_sources (capture : captured_fact_version)
     (fun stmt ->
       let scope_raw = Sqlite3.column_text stmt 3 in
       let* scope =
-        scope_of_string scope_raw |> Result.map_error (fun e -> Invalid_state e)
+        scope_of_stored scope_raw |> Result.map_error (fun e -> Invalid_state e)
       in
       let* previous_scope_raw = optional_history_text stmt 4 in
       let* previous_scope =
         match previous_scope_raw with
         | None -> Ok None
         | Some raw ->
-            (match scope_of_string raw with
+            (match scope_of_stored raw with
              | Ok decoded -> Ok (Some decoded)
              | Error e -> Error (Invalid_state e))
       in
@@ -1853,7 +1847,7 @@ let promotion_writer_on_db db ~can_read_source ~coordinates =
     coordinates
     (fun stmt ->
        let* scope =
-         scope_of_string (Sqlite3.column_text stmt 0)
+         scope_of_stored (Sqlite3.column_text stmt 0)
          |> Result.map_error (fun e -> Invalid_state e)
        in
        let* previous_scope_raw = optional_history_text stmt 1 in
@@ -1861,7 +1855,7 @@ let promotion_writer_on_db db ~can_read_source ~coordinates =
          match previous_scope_raw with
          | None -> Ok None
          | Some raw ->
-             (match scope_of_string raw with
+             (match scope_of_stored raw with
               | Ok decoded -> Ok (Some decoded)
               | Error e -> Error (Invalid_state e))
        in

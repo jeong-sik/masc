@@ -35,6 +35,8 @@ type module_addr =
           control characters, as [schedule:.] followed by a percent-encoded
           UTF-8 component with dots escaped too. Plain IDs stay literal. *)
   | Mod_addon of { run_id : string; installation_id : string }
+      (** The two IDs as the declaration has them. The address writes an ID that
+          holds a dot, a blank or a slash the way a schedule's is written. *)
   | Mod_tool of string
   | Mod_utility of slug
   | Mod_walk of slug
@@ -47,10 +49,22 @@ val parse_module_addr : string -> (module_addr, string) result
     marker precedes its dot-free port. Goal IDs follow {!Goal_id_rule} and
     Keeper names may contain dots, including the direction markers. *)
 
+val tagged_component : string -> string
+(** An id as an address writes it when the id holds a character the address
+    is put together with: a ['.'], then the percent-encoded bytes. The text
+    holds no other ['.'], no ['/'] and no [':'], and two ids never share
+    one. *)
+
 val validate_keeper_name : string -> (string, string) result
-(** The rule a [keeper:<name>] address holds its name to: not blank, no
-    whitespace, no ['/'], and neither ["."] nor [".."]. The name is kept
-    verbatim. *)
+(** The rule a patch holds a Keeper's name to at the ends of its cables, in its
+    approval rules, in its walks and where a person types one: the one a Keeper
+    is made by ({!Keeper_id.Keeper_name.of_string}). A name no Keeper can have
+    would guard nobody in an approval rule, and an event for it could never be
+    delivered.
+
+    {!parse_module_addr} reads such a name, and the address is then no
+    Keeper's. It may stand in a line that was written before, and in a patch
+    that is refused for it, which must be read to know whose cables it holds. *)
 
 val equal_module_addr : module_addr -> module_addr -> bool
 

@@ -1,5 +1,7 @@
+module Author = Authz_records.Author
 module R = Authz_record
 module K = Authz_record.Kind
+module Principal = Authz_types.Principal
 
 type change =
   | Mode_changed of Authz_mode_event.event
@@ -40,6 +42,14 @@ type change =
   | Permission_set_detached of { user_id : Authz_types.User_id.t }
   | Permission_revoked of { subject : Authz_records.Subject.t }
   | Block_cancelled of { subject : Authz_records.Subject.t }
+  | Session_ended of
+      { session_id : Authz_types.Session_id.t
+      ; user_id : Authz_types.User_id.t
+      }
+  | Pat_revoked of
+      { pat_id : Authz_types.Pat_id.t
+      ; user_id : Authz_types.User_id.t
+      }
   | Recovery_recorded
 
 type entry =
@@ -78,11 +88,30 @@ let read (record : R.t) ~of_body ~error_to_string ~change =
   | Ok event -> shown record (change event)
 ;;
 
-(* A kind that the RFC does not show. It is named at its call site below, so a
-   new kind stops the compiler instead of being hidden by default. *)
+(* A record that the RFC does not show. Its kind is named at its call site
+   below, so a new kind stops the compiler instead of being hidden by
+   default. *)
 let hidden = Ok None
 
-let of_record (record : R.t) =
+let wrote user_id (record : R.t) =
+  match record.R.author with
+  | Author.Authenticated (Principal.Human author) -> Authz_types.User_id.equal author user_id
+  | Author.Authenticated (Principal.Service (_ : Authz_types.Service_id.t))
+  | Author.Local_operator
+  | Author.System_cron
+  | Author.System_maintenance -> false
+;;
+
+(* A session or a PAT that ended changes somebody's access only when another
+   person ended it. The record says which one it was, and [owner], from the
+   state, whose. *)
+let ended (record : R.t) ~owner ~change =
+  match owner with
+  | None -> unreadable record "the state does not hold what the record ended"
+  | Some user_id -> if wrote user_id record then hidden else shown record (change user_id)
+;;
+
+let of_record ~(state : Authz_state.t) (record : R.t) =
   match record.R.kind with
   | K.Mode_event ->
     read
@@ -175,6 +204,30 @@ let of_record (record : R.t) =
       ~change:(fun (event : Authz_cancel_event.t) ->
         Block_cancelled { subject = event.Authz_cancel_event.subject })
   | K.Local_recovery -> shown record Recovery_recorded
+  | K.Session ->
+    (match Authz_session_event.of_body record.R.body with
+     | Error error -> unreadable record (Authz_session_event.error_to_string error)
+     | Ok (Authz_session_event.Issued _) -> hidden
+     | Ok (Authz_session_event.Revoked { session_id }) ->
+       ended
+         record
+         ~owner:
+           (Option.map
+              (fun (session : Authz_session_state.session) -> session.user_id)
+              (Authz_session_state.find state.sessions session_id))
+         ~change:(fun user_id -> Session_ended { session_id; user_id }))
+  | K.Pat ->
+    (match Authz_pat_event.of_body record.R.body with
+     | Error error -> unreadable record (Authz_pat_event.error_to_string error)
+     | Ok (Authz_pat_event.Issued _) -> hidden
+     | Ok (Authz_pat_event.Revoked { pat_id }) ->
+       ended
+         record
+         ~owner:
+           (Option.map
+              (fun (pat : Authz_pat_state.pat) -> pat.user_id)
+              (Authz_pat_state.find state.pats pat_id))
+         ~change:(fun user_id -> Pat_revoked { pat_id; user_id }))
   (* Kinds that the RFC leaves out (3.2): a person acting on what is their own,
      or a record of a machine, or too many to read. *)
   | K.Runtime_grant -> hidden
@@ -184,8 +237,6 @@ let of_record (record : R.t) =
   | K.Trigger_evidence -> hidden
   | K.Lease_terminal_evidence -> hidden
   | K.Preauthorized_expiry -> hidden
-  | K.Session -> hidden
-  | K.Pat -> hidden
   | K.Provider_account -> hidden
   | K.Runtime -> hidden
   | K.Keeper -> hidden

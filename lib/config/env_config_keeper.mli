@@ -138,17 +138,6 @@ module KeeperSupervisor : sig
   val sweep_interval_sec : unit -> float
 end
 
-(** {1 Keeper poll intervals} *)
-
-module KeeperPollIntervals : sig
-  val crash_persistence_drain_sec_env : string
-  val crash_persistence_drain_sec_toml_key : string
-
-  val crash_persistence_drain_sec : unit -> float
-  (** At least 0.1 seconds. The default is in the runtime.toml this build
-      carries ({!Shipped_runtime_toml}). *)
-end
-
 (** {1 Autonomous turns} *)
 
 module KeeperAutonomous : sig

@@ -196,12 +196,10 @@ let stage_sub_board store ~authorization ~sub_board_id =
     | Policy_readable observation -> Ok observation
     | Policy_unobserved | Policy_publishing _ | Policy_refused _ | Policy_unsettled _ -> unavailable () in
   let* boards, slugs = policy_in_snapshot policy.policy_snapshot in
-  let* board = match String_map.find_opt sub_board_id boards with
-    | Some board -> Ok board
-    | None ->
-      match Option.bind (String_map.find_opt sub_board_id slugs) (fun id -> String_map.find_opt id boards) with
-      | Some board -> Ok board
-      | None -> Error (Invalid_id (Printf.sprintf "Sub-board not found: %s" sub_board_id)) in
+  let* board =
+    find_sub_board sub_board_id
+      ~board_of_id:(fun id -> String_map.find_opt id boards)
+      ~id_of_slug:(fun slug -> String_map.find_opt slug slugs) in
   let* () = match authorization with
     | Operator_sub_board_deletion -> Ok ()
     | Owner_sub_board_deletion owner ->

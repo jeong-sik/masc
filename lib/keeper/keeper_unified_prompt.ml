@@ -881,8 +881,9 @@ let autonomous_input_speaker observation =
 ;;
 
 (* Whose words the row of one pending event carries. An Ask answer's
-   [answered_by] is a kind of speaker ({!Keeper_input_speaker.person}), not an
-   account anyone verified; a schedule row names no writer at all. *)
+   [answered_by] is a kind of speaker ({!Keeper_input_speaker.person}) and names
+   no workspace, so no account can be looked up by it; a schedule row names no
+   writer at all. *)
 let event_entry (event : Keeper_world_observation.pending_board_event) =
   match event.event_kind with
   | Keeper_world_observation.External_attention counterpart ->
@@ -1576,19 +1577,13 @@ let active_goal_summaries ~(config : Workspace.config) ~(keeper_name : string) =
          with
          | [] -> Ok Workspace_backlog.Task_id_set.empty
          | held_task_ids ->
-           let held_set = Workspace_backlog.Task_id_set.of_list held_task_ids in
-           let* links = Workspace_goal_index.read_goal_task_links_authoritative_r config in
-           Ok
-             (List.fold_left
-                (fun acc (goal_id, task_ids) ->
-                   if List.exists
-                        (fun task_id ->
-                           Workspace_backlog.Task_id_set.mem task_id held_set)
-                        task_ids
-                   then Workspace_backlog.Task_id_set.add goal_id acc
-                   else acc)
-                Workspace_backlog.Task_id_set.empty
-                links)
+           let+ goals_by_task =
+             Workspace_goal_index.read_task_goal_map_authoritative_r config
+           in
+           List.concat_map
+             (fun task_id -> Workspace_goal_index.goals_for_task goals_by_task ~task_id)
+             held_task_ids
+           |> Workspace_backlog.Task_id_set.of_list
        in
        let held_task_link =
          match open_goals with

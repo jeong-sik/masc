@@ -68,7 +68,8 @@ let pending_observation retained disposition : Media.pending_observation =
 let pending first rest = Media.Owned (Media.Pending (first, rest))
 
 let request_not_sent = function
-  | Some (Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Request_withheld_at_deadline)) ->
+  | Some (Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Request_withheld_at_deadline
+      | Remote.Connection_not_ready)) ->
     true
   | None | Some (Remote.Execution_observed _ | Remote.Execution_unavailable
       (Transport_unavailable _ | Peer_receipt_missing | Invalid_receipt _ | Shim_refused_without_receipt)) -> false
@@ -451,7 +452,8 @@ let inventory t ~kind ~media_type source =
 let source_key ~kind ~media_type (source : Agent_core.History.stored) =
   Yojson.Safe.to_string (`List
     [`String (match kind with Media.Audio -> "audio" | Document -> "document");
-     `String media_type; `String source.sha256; `Int source.bytes])
+     `String media_type; `String (Agent_core_sha256.to_hex source.sha256);
+     `Int source.bytes])
 
 let create_original t ~key subject declaration =
   let* original, prepared = match Hashtbl.find_opt t.staged key with

@@ -178,7 +178,7 @@ let test_roster_root_symlink_is_not_deletion_authority () =
 let test_non_apple_profiles_do_not_keep_old_apple_guests () =
   with_fixture (fun ~base_path ~directory ->
     Unix.mkdir directory 0o700;
-    write (Filename.concat directory "docker.toml")
+    write (Filename.concat directory "container.toml")
       "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
     write (Filename.concat directory "kata.toml")
       "[keeper]\nsandbox_profile = \"microvm\"\nsandbox_image = \"base\"\nmicrovm_backend = \"nerdctl_kata\"\n";
@@ -189,7 +189,7 @@ let test_non_apple_profiles_do_not_keep_old_apple_guests () =
     List.iter (fun keeper ->
       let name = guest ~base_path keeper Profile.Network_none in
       expect_deleted ~name ~keeper (Declared.select ~base_path ~declarations (row ~base_path ~name ~keeper)))
-      ["docker"; "kata"; "remote"])
+      ["container"; "kata"; "remote"])
 ;;
 
 let test_canonical_host_backend_and_network_defaults () =

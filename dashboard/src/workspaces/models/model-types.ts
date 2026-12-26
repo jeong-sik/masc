@@ -51,6 +51,14 @@ export type StepUse = ChainRef['kind'] | SeatName
 /** What calls a model: an order, an internal job, or a media seat. */
 export type Caller = ChainRef | { readonly kind: 'seat'; readonly seat: SeatName }
 
+/** The services a caller goes through as the settings have it, in its order. */
+export function servicesOf(settings: ModelSettings, caller: Caller): readonly string[] {
+  const steps = caller.kind === 'seat'
+    ? settings.media.flatMap(({ seat, step }) => (step && seatName(seat) === caller.seat ? [step] : []))
+    : stepsOf(settings, caller) ?? []
+  return steps.map(({ service }) => service)
+}
+
 export const useOf = (caller: Caller): StepUse => (caller.kind === 'seat' ? caller.seat : caller.kind)
 
 /** Whether a model can do what a step is called for. Where the catalog does not say, it is not held against the model. */
@@ -132,16 +140,6 @@ export function accountsFor(settings: ModelSettings, service: string, named: rea
   if (!found) return []
   if (!named) return accountsInOrder(found)
   return named.flatMap((name) => found.accounts.find((account) => account.name === name) ?? [])
-}
-
-/**
- * The accounts an internal job calls for a step: those it names, or of its service those that take jobs. The server goes
- * past the others there, while one takes them.
- */
-export function accountsOfJob(settings: ModelSettings, service: string, named: readonly string[] | null | undefined): readonly ModelAccount[] {
-  const on = accountsFor(settings, service, named).filter(({ enabled }) => enabled)
-  const able = on.filter(({ takesJobs }) => takesJobs)
-  return named || able.length === 0 ? on : able
 }
 
 /** The call at a place the server names, such as the one that answers now. */

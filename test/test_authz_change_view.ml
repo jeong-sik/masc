@@ -24,8 +24,12 @@ let record ?(seq_head = R.genesis) ?(at_ms = 1000) ~author ~kind body =
   | Error (R.Author_not_admitted _) -> Alcotest.fail "fixture author not admitted"
 ;;
 
+(* No case here ends a session or a PAT, which is all that the state is read
+   for. [test_login_member_routes] shows those through the zone. *)
+let read record = V.of_record ~state:Authz_state.empty record
+
 let entry_of record =
-  match V.of_record record with
+  match read record with
   | Ok (Some entry) -> entry
   | Ok None -> Alcotest.fail "the kind should show"
   | Error error -> Alcotest.fail ("body did not read: " ^ error.V.what)
@@ -72,6 +76,13 @@ let describe : V.change -> string = function
   | V.Permission_set_detached { user_id } -> "detached " ^ User_id.to_string user_id
   | V.Permission_revoked _ -> "permission_revoked"
   | V.Block_cancelled _ -> "block_cancelled"
+  | V.Session_ended { session_id; user_id } ->
+    Printf.sprintf
+      "session_ended %s %s"
+      (Session_id.to_string session_id)
+      (User_id.to_string user_id)
+  | V.Pat_revoked { pat_id; user_id } ->
+    Printf.sprintf "pat_revoked %s %s" (Pat_id.to_string pat_id) (User_id.to_string user_id)
   | V.Recovery_recorded -> "recovery"
 ;;
 
@@ -229,22 +240,17 @@ let mode_and_recovery () =
 
 (* A kind that the RFC does not show answers [Ok None] by name. *)
 let a_hidden_kind_shows_nothing () =
-  let revoked =
-    Authz_session_event.Revoked { session_id = id Session_id.of_string "session-1" }
-  in
-  let session =
-    record ~author:alice ~kind:K.Session (Authz_session_event.to_body revoked)
-  in
-  match V.of_record session with
+  let keeper = record ~author:alice ~kind:K.Keeper (Authz_body.object_ []) in
+  match read keeper with
   | Ok None -> ()
-  | Ok (Some _) -> Alcotest.fail "a session is not an access change"
-  | Error _ -> Alcotest.fail "a session body should not be read at all"
+  | Ok (Some _) -> Alcotest.fail "a Keeper of one's own is not an access change"
+  | Error _ -> Alcotest.fail "a Keeper body should not be read at all"
 ;;
 
 (* A shown kind whose body does not read is a defect to report, not a skip. *)
 let an_unreadable_body_is_an_error () =
   let empty = record ~author:operator ~kind:K.Invite (Authz_body.object_ []) in
-  match V.of_record empty with
+  match read empty with
   | Error error ->
     Alcotest.(check int) "record_seq" 1 error.V.record_seq;
     Alcotest.(check bool) "kind" true (error.V.kind = K.Invite);

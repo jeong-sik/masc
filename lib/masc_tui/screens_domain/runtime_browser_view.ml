@@ -79,52 +79,17 @@ let draw ~(model : Model.t) ~cache
                ~en:"Browser Clients & Open Tabs")))
   in
   if not (Rect.is_empty right_inner) then begin
-    let { Runtime_panes.clients = clients_rect; issues = issues_rect; tabs = tabs_rect } =
+    let {
+      Runtime_panes.clients = clients_rect;
+      issues = issues_rect;
+      heading;
+      tabs = tabs_body;
+    } =
       Runtime_panes.browser right_inner rt
     in
     (* Top: Clients table *)
     (match rt.browser_lane with
      | Observed.Value _ when clients <> [] ->
-         let columns : Table.column list =
-           [
-             {
-               id = "client";
-               header = Say.make ~ko:"스페이스/클라이언트" ~en:"Space/Client";
-               priority = 0;
-               min_width = 14;
-               max_width = None;
-               weight = 3;
-               align = Table.Left;
-             };
-             {
-               id = "browser";
-               header = Say.make ~ko:"브라우저" ~en:"Browser/Ver";
-               priority = 1;
-               min_width = 10;
-               max_width = Some 18;
-               weight = 2;
-               align = Table.Left;
-             };
-             {
-               id = "presence";
-               header = Say.make ~ko:"존재/소유" ~en:"Pres/Owner";
-               priority = 1;
-               min_width = 10;
-               max_width = Some 16;
-               weight = 1;
-               align = Table.Left;
-             };
-             {
-               id = "activity";
-               header = Say.make ~ko:"활성 작업" ~en:"Active Actor·Action";
-               priority = 2;
-               min_width = 12;
-               max_width = None;
-               weight = 2;
-               align = Table.Left;
-             };
-           ]
-         in
          let rows =
            List.map
              (fun (cl : Wire_browser_lane.browser_client_row) ->
@@ -191,7 +156,8 @@ let draw ~(model : Model.t) ~cache
            (Table.draw grid ~rect:clients_rect ~theme ~caps:H.default_caps ~lang
               ~col_gap:(Layout.table_col_gap bp)
               ~scroll:rt.browser_client_scroll_offset ~selected:sel
-              ~focused:clients_focused ~columns rows)
+              ~focused:clients_focused
+              ~columns:Runtime_table_columns.browser_clients rows)
      | Observed.Value _ ->
          H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp clients_rect) ~theme
            (Say.resolve lang
@@ -224,8 +190,8 @@ let draw ~(model : Model.t) ~cache
         (List.take issues_rect.h browser_issues)
     end;
     (* Bottom: Per-Tab Listing for selected client *)
-    if tabs_rect.h >= 2 then begin
-      let pad_x = H.pad_x ~bp tabs_rect in
+    if not (Rect.is_empty tabs_body) then begin
+      let pad_x = H.pad_x ~bp heading in
       let sel_cl_label =
         match Runtime_browser_store.selected_browser_client rt with
         | Some cl ->
@@ -235,12 +201,8 @@ let draw ~(model : Model.t) ~cache
               (H.short_hash ~len:10 cl.client_id)
         | None -> Say.resolve lang (Say.make ~ko:"열린 탭" ~en:"Open Tabs")
       in
-      H.draw_divider ~grid ~rect:tabs_rect ~y:tabs_rect.y ~theme ~pad_x
+      H.draw_divider ~grid ~rect:heading ~y:heading.y ~theme ~pad_x
         ~label:sel_cl_label ();
-      let tabs_body =
-        Rect.make ~x:tabs_rect.x ~y:(tabs_rect.y + 1) ~w:tabs_rect.w
-          ~h:(Int.max 0 (tabs_rect.h - 1))
-      in
       match Runtime_browser_store.selected_browser_client rt with
       | None ->
           H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tabs_body) ~theme
@@ -263,55 +225,6 @@ let draw ~(model : Model.t) ~cache
                        (Say.make ~ko:"열린 탭 없음 · [t] 새로고침"
                           ~en:"No open tabs · [t] refresh"))
               | None ->
-                  let columns : Table.column list =
-                    [
-                      {
-                        id = "id";
-                        header = Say.literal "#ID";
-                        priority = 1;
-                        min_width = 4;
-                        max_width = Some 6;
-                        weight = 1;
-                        align = Table.Right;
-                      };
-                      {
-                        id = "act";
-                        header = Say.literal "●";
-                        priority = 1;
-                        min_width = 2;
-                        max_width = Some 3;
-                        weight = 1;
-                        align = Table.Center;
-                      };
-                      {
-                        id = "origin";
-                        header = Say.make ~ko:"출처" ~en:"Origin";
-                        priority = 2;
-                        min_width = 5;
-                        max_width = Some 8;
-                        weight = 1;
-                        align = Table.Left;
-                      };
-                      {
-                        id = "title";
-                        header = Say.make ~ko:"제목" ~en:"Title";
-                        priority = 0;
-                        min_width = 14;
-                        max_width = None;
-                        weight = 3;
-                        align = Table.Left;
-                      };
-                      {
-                        id = "url";
-                        header = Say.literal "URL";
-                        priority = 0;
-                        min_width = 14;
-                        max_width = None;
-                        weight = 2;
-                        align = Table.Left;
-                      };
-                    ]
-                  in
                   let rows =
                     List.map
                       (fun (tb : Wire_browser_lane.browser_tab_row) ->
@@ -380,7 +293,8 @@ let draw ~(model : Model.t) ~cache
                     (Table.draw grid ~rect:tabs_body ~theme ~caps:H.default_caps
                        ~lang ~col_gap:(Layout.table_col_gap bp)
                        ~scroll:rt.browser_tab_scroll_offset ~selected:sel
-                       ~focused:tabs_focused ~columns rows))
+                       ~focused:tabs_focused
+                       ~columns:Runtime_table_columns.browser_tabs rows))
           | Observed.Absent | Observed.Unreported ->
               H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tabs_body)
                 ~theme

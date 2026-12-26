@@ -1,0 +1,458 @@
+/* What all cards of a look share, and the card of a Keeper. */
+
+.lk-card {
+  /* The dashboard's own editor stands in here, so its tokens take the look's colours. */
+  --fg-1: var(--lk-ink);
+  --fg-2: var(--lk-ink);
+  --fg-3: var(--lk-soft);
+  --focus: var(--lk-accent);
+  --line-1: transparent;
+  --color-fg-link: var(--lk-accent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  box-sizing: border-box;
+  width: 372px;
+  max-height: calc(100% - 24px);
+  padding: var(--sp-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 22px;
+  outline: none;
+  background: var(--lk-card);
+  color: var(--lk-ink);
+  box-shadow: 0 24px 70px oklch(0 0 0 / 0.5), 0 2px 10px oklch(0 0 0 / 0.3);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  scrollbar-color: var(--lk-touch-on) transparent;
+  scrollbar-width: thin;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  animation: lk-arrive var(--t-fast) var(--ease-out);
+}
+
+.lk-card[data-kind="flow"] {
+  width: 440px;
+}
+
+.lk-card[data-kind="ask"] {
+  width: 500px;
+}
+
+.lk-card :is(p, h2, h3, ul, dl, dd, figure, blockquote) {
+  margin: 0;
+}
+
+.lk-card ul {
+  padding: 0;
+  list-style: none;
+}
+
+.lk-card :is(button, a, input):focus-visible {
+  outline: 2px solid var(--lk-accent);
+  outline-offset: 2px;
+}
+
+.lk-soft {
+  color: var(--lk-soft);
+}
+
+/* What did not arrive, on light cards and on dark ones. */
+.lk-lost {
+  color: color-mix(in oklab, var(--err) 62%, var(--lk-ink));
+  font-weight: 600;
+}
+
+.lk-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.lk-head > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.lk-card h2 {
+  font-size: var(--fs-20);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.lk-owner {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.lk-off {
+  flex: none;
+  font-weight: 600;
+}
+
+.lk-card .lk-about {
+  display: -webkit-box;
+  margin-top: var(--sp-1);
+  overflow: hidden;
+  font-size: var(--fs-13);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.lk-face {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--lk-touch);
+  color: var(--lk-soft);
+  font-size: var(--fs-12);
+  font-weight: 700;
+}
+
+.lk-face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lk-head .lk-face {
+  width: 72px;
+  height: 72px;
+  font-size: var(--fs-20);
+}
+
+/* ── Numbers ──────────────────────────────────────────────────────── */
+
+.lk-big {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  color: var(--lk-accent);
+  font-size: calc(var(--fs-28) * 2.3);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 0.95;
+}
+
+.lk-big small {
+  margin-inline-start: 0.12em;
+  font-size: 0.34em;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.lk-big--word {
+  color: var(--lk-ink);
+  font-size: var(--fs-28);
+  letter-spacing: -0.01em;
+}
+
+.lk-big[data-off] {
+  color: var(--lk-soft);
+}
+
+.lk-now {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+}
+
+.lk-now > p {
+  flex: 1 1 100%;
+}
+
+.lk-now > p:first-child:not(.lk-soft) {
+  font-size: var(--fs-16);
+  font-weight: 600;
+}
+
+.lk-card blockquote {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--lk-soft);
+  font-style: italic;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.lk-numbers {
+  display: flex;
+  gap: var(--sp-5);
+}
+
+.lk-numbers > div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.lk-numbers dt {
+  color: var(--lk-soft);
+  font-size: var(--fs-12);
+}
+
+.lk-numbers dd {
+  font-size: var(--fs-28);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.lk-waits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-13);
+}
+
+.lk-waits li {
+  display: flex;
+  gap: var(--sp-3);
+  justify-content: space-between;
+}
+
+.lk-waits b {
+  flex: none;
+  color: var(--lk-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smaller than a number whatever size a look gives its numbers, and in the colour it gives them. */
+.lk-unknown {
+  font-size: 0.6em;
+  letter-spacing: 0;
+  opacity: 0.7;
+}
+
+.lk-bars {
+  display: flex;
+  height: 64px;
+}
+
+.lk-bars i {
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  padding-inline: 1px;
+}
+
+.lk-bars i:not([data-unknown]) {
+  box-shadow: inset 0 -2px var(--lk-touch-on);
+}
+
+.lk-bars b {
+  display: block;
+  width: 100%;
+  border-radius: 2px 2px 0 0;
+  background: color-mix(in oklab, var(--lk-accent) 70%, var(--lk-card));
+}
+
+.lk-bars i:is(:last-child, :hover) b {
+  background: var(--lk-accent);
+}
+
+.lk-day figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--sp-1);
+  color: var(--lk-soft);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── What a hand presses ──────────────────────────────────────────── */
+
+.lk-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.lk-press,
+.lk-quiet,
+.lk-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding-inline: var(--sp-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--lk-touch);
+  color: var(--lk-ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+
+.lk-press {
+  background: var(--lk-accent);
+  color: var(--lk-ground);
+}
+
+.lk-press:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--lk-accent) 86%, var(--lk-ink));
+}
+
+:is(.lk-quiet, .lk-link):hover {
+  background: var(--lk-touch-on);
+}
+
+.lk-press:disabled {
+  background: var(--lk-touch);
+  color: var(--lk-soft);
+  cursor: default;
+}
+
+.lk-switch {
+  position: relative;
+  width: 58px;
+  height: 34px;
+  flex: none;
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--lk-touch-on);
+  cursor: pointer;
+  transition: background var(--t-med);
+}
+
+.lk-switch > span {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--lk-soft);
+  transition: translate var(--t-med) var(--ease-out), background var(--t-med);
+}
+
+.lk-switch[aria-checked="true"] {
+  background: var(--lk-accent);
+}
+
+.lk-switch[aria-checked="true"] > span {
+  background: var(--lk-ground);
+  translate: 24px 0;
+}
+
+.lk-chooser {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 0;
+}
+
+.lk-field,
+.lk-ask .wk-input {
+  min-height: 44px;
+  padding-inline: var(--sp-4);
+  border: 0;
+  border-radius: 12px;
+  background: var(--lk-touch);
+  color: var(--lk-ink);
+  font: inherit;
+}
+
+/* The ring of the card stands around it. */
+.lk-field:focus,
+.lk-ask .wk-input:focus {
+  background: var(--lk-touch-on);
+  box-shadow: none;
+}
+
+.lk-field::placeholder {
+  color: var(--lk-soft);
+}
+
+.lk-keepers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px var(--sp-2);
+  max-height: 340px;
+  overflow-y: auto;
+  scrollbar-color: var(--lk-touch-on) transparent;
+  scrollbar-width: thin;
+}
+
+.lk-keepers button {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--lk-ink);
+  font: inherit;
+  line-height: 1.25;
+  text-align: start;
+  cursor: pointer;
+}
+
+.lk-keepers button:hover:not(:disabled) {
+  background: var(--lk-touch);
+}
+
+.lk-keepers button:disabled {
+  color: var(--lk-soft);
+  cursor: default;
+}
+
+.lk-keepers button:disabled .lk-face {
+  opacity: 0.5;
+}
+
+.lk-keepers small {
+  display: block;
+  color: var(--lk-soft);
+  font-size: var(--fs-12);
+}
+
+/* The way on stays in reach while a long card scrolls. */
+.lk-card > .lk-foot {
+  position: sticky;
+  bottom: calc(var(--sp-5) * -1);
+  margin: calc(var(--sp-4) * -1) calc(var(--sp-5) * -1) calc(var(--sp-5) * -1);
+  padding: var(--sp-5) var(--sp-5) var(--sp-5);
+  background: linear-gradient(transparent, var(--lk-card) var(--sp-4));
+}
+
+/* More follows under the buttons: the last rows fade until the end is reached. */
+@supports (animation-timeline: scroll()) {
+  .lk-card > .lk-foot::before {
+    content: '';
+    position: absolute;
+    inset: auto 0 100%;
+    height: 56px;
+    background: linear-gradient(transparent, var(--lk-card));
+    opacity: 0;
+    pointer-events: none;
+    animation: lk-more linear;
+    animation-timeline: scroll();
+  }
+}
+
+@keyframes lk-more {
+  0%, 90% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.lk-foot > .lk-soft {
+  flex: 1 1 0;
+  font-size: var(--fs-12);
+}

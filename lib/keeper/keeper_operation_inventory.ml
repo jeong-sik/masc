@@ -115,7 +115,8 @@ let interrupted_batches operation_store interrupted =
    A failed removal is logged the same way; the command result stands. *)
 let release_committed_checkpoints ~keeper_name ~session_root operation_store =
   List.iter (fun released ->
-    let sha256 = (Keeper_chat_operation_store.released_reference released).Keeper_checkpoint_ref.sha256 in
+    let sha256 = Agent_core_sha256.to_hex
+        (Keeper_chat_operation_store.released_reference released).Keeper_checkpoint_ref.sha256 in
     match Keeper_checkpoint_store.release_retained ~session_root released with
     | Ok () -> ()
     | Error Keeper_checkpoint_store.Lock_held_elsewhere ->

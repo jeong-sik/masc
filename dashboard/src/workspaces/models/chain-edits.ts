@@ -7,7 +7,7 @@ import { orderNamed, stepsOf, type ChainRef, type ModelJob, type ModelSettings, 
 import { heldBy, holdSame, spotOf, type Target } from './parts'
 import { isOfTheModel, placeOf } from './refusals'
 import type { Unsaved } from './save-line'
-import { changedOnto, describeChanges, draftOf, drawDescribed, drawStep, offersSaid, type StepDraft } from './step-draft'
+import { changedOnto, describeChanges, draftOf, drawDescribed, drawStep, offersSaid, withSizes, type StepDraft } from './step-draft'
 import { chainWords, modelWords } from './words'
 
 type Steps = readonly ModelStep[]
@@ -174,9 +174,9 @@ export function putStep(chain: ChainRef, at: StepAt, was: StepDraft, draft: Step
   return chainEdit(
     chain,
     {
-      says: before.ko === model.ko
+      says: withSizes(before.ko === model.ko
         ? { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장했습니다.`, en: `Saved number ${at.index + 1} of ${where.en} as ${model.en}.` }
-        : { ko: `${where.ko}의 ${at.index + 1}번을 바꿨습니다. ${before.ko} → ${model.ko}.`, en: `Changed number ${at.index + 1} of ${where.en}: ${before.en} → ${model.en}.` },
+        : { ko: `${where.ko}의 ${at.index + 1}번을 바꿨습니다. ${before.ko} → ${model.ko}.`, en: `Changed number ${at.index + 1} of ${where.en}: ${before.en} → ${model.en}.` }, [draft]),
       deed: { ko: `${where.ko}의 ${at.index + 1}번을 ${model.ko} 모델로 저장한 것`, en: `saving number ${at.index + 1} of ${where.en} as ${model.en}` },
     },
     (steps, settings) => {
@@ -209,7 +209,7 @@ export function addSteps(chain: ChainRef, drafts: readonly StepDraft[]): Edit {
   return chainEdit(
     chain,
     {
-      says: { ko: `${where.ko}에 ${what.ko} 더했습니다.`, en: `Added ${what.en} to ${where.en}.` },
+      says: withSizes({ ko: `${where.ko}에 ${what.ko} 더했습니다.`, en: `Added ${what.en} to ${where.en}.` }, drafts),
       deed: addingWords(chain, drafts),
     },
     (steps, settings) => [...steps, ...drafts.map((draft) => drawStep(settings, draft))],

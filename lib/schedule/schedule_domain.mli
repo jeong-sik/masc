@@ -31,34 +31,10 @@ type schedule_source = Schedule_contract_values.schedule_source =
   | Automated_request
   | System_request
 
-(** Recurrence contract.
+include module type of struct include Schedule_recurrence end
 
-    [Daily.timezone] is a fixed-offset selector, not full civil-timezone
-    support. It accepts UTC aliases, Asia/Seoul/KST as +09:00 aliases, and
-    explicit fixed offsets such as [+09:00] or [UTC+09:00]. It never consults
-    host local time or DST rules.
-
-    [Cron.expression] is a standard 5-field expression
-    [minute hour day-of-month month day-of-week]. It supports wildcards,
-    comma lists, numeric ranges, and step syntax such as [*/15] and [1-5/2].
-    Single-value steps such as [5/10] are rejected; spell out the range.
-    Day-of-week accepts [0] or [7] for Sunday. Following Vixie cron semantics,
-    if either day field starts with a wildcard (including [*/s] or a leading
-    wildcard in a list), both fields must match their selected values.
-    Otherwise either day-of-month or day-of-week may match. *)
-type recurrence =
-  | One_shot
-  | Interval of { interval_sec : int }
-  | Daily of
-      { hour : int
-      ; minute : int
-      ; second : int
-      ; timezone : string
-      }
-  | Cron of
-      { expression : string
-      ; timezone : string
-      }
+val validate_recurrence : recurrence -> (recurrence, string) result
+(** Apply the ledger's text rules before the shared calendar checks. *)
 
 (** Opaque consumer payload.
 
@@ -209,7 +185,6 @@ val modify_allowed : schedule_status -> bool
     refuses [update_request] with [Transition_refused] exactly when this is
     [false], and the TUI asks the same function before it opens the editor,
     so the rule is written once. *)
-val validate_recurrence : recurrence -> (recurrence, string) result
 
 type interval_below_runner_tick =
   { interval_sec : int
@@ -246,9 +221,6 @@ val expiry_reaches_first_due :
     Create and modify ask it; {!create_request} and
     {!schedule_request_of_yojson} do not, so legacy stored rows still load and
     expire cleanly. *)
-val first_due_after : now:float -> recurrence -> float option
-(** Compute the first due time for calendar recurrences that do not need an
-    explicit [due_at] anchor. Returns [None] for [One_shot] and [Interval]. *)
 
 val next_periodic_due_after : period:float -> now:float -> anchor:float -> float option
 (** The first time on [anchor + k * period] after [now] for a whole [k]:
@@ -276,17 +248,10 @@ val schedule_status_to_string : schedule_status -> string
 val schedule_status_of_string : string -> (schedule_status, string) result
 val schedule_source_to_string : schedule_source -> string
 val schedule_source_of_string : string -> (schedule_source, string) result
-val recurrence_kind : recurrence -> Schedule_contract_values.recurrence_kind
-val recurrence_kind_to_string : recurrence -> string
 val recurrence_summary : recurrence -> string
 (** Stable, human-readable recurrence summary for dashboard and keeper tool
     outputs. This is presentation-only; schedule eligibility still uses the
     typed [recurrence] value. *)
-
-val timezone_offset_seconds : string -> int option
-(** The fixed offset east of UTC a daily recurrence's timezone names, or
-    [None] for a name this domain does not accept. Daily recurrences use
-    fixed offsets only. *)
 
 val wake_status_to_string : wake_status -> string
 
@@ -294,8 +259,7 @@ val actor_to_yojson : actor -> Yojson.Safe.t
 val recurrence_to_yojson : recurrence -> Yojson.Safe.t
 val recurrence_of_yojson : Yojson.Safe.t -> (recurrence, string) result
 (** Reads the shape {!recurrence_to_yojson} writes and checks it with
-    {!validate_recurrence}. The TUI reads a schedule row's recurrence with it,
-    so the store and the screen agree on what a recurrence is. *)
+    {!validate_recurrence}. *)
 
 val wake_record_to_yojson : wake_record -> Yojson.Safe.t
 val wake_record_of_yojson :

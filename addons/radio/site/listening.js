@@ -229,7 +229,7 @@
     unavailable.clear();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
-    window.RadioPlayer?.reselect?.();
+    window.RadioPlayer?.reselect?.(true);
   }
 
   function providerKey(provider, code, connected) {
@@ -629,6 +629,7 @@
     }
     const route = seg?.id === segmentId ? selected : null;
     const youtube = route?.provider === "youtube" ? window.RadioPlayer?.youtubePlayback?.() : null;
+    const apple = route?.provider === "apple_music" ? window.RadioPlayer?.appleStopped?.() : null;
     const loading = (youtube === "waiting" || route?.provider === "apple_music")
       && window.RadioPlayer?.songLoading?.() === true;
     updateHear(youtube === "retry");
@@ -679,6 +680,12 @@
     } else if (youtube === "offscreen") {
       note = language ? "YouTube 영상이 화면에 보이면 현재 방송 시점부터 재생합니다."
         : "Bring the YouTube player into view to join the song at its live position.";
+    } else if (apple === "elsewhere") {
+      note = language ? "다른 탭에서 Apple Music을 쓰고 있습니다. ‘소리 켜기’를 누르면 이 탭에서 듣습니다."
+        : "Another tab has Apple Music. Press Unmute Audio to listen in this one.";
+    } else if (apple === "paused") {
+      note = language ? "재생이 멈췄습니다. ‘소리 켜기’를 누르면 지금 방송 시점부터 이어집니다."
+        : "Playback stopped. Press Unmute Audio to rejoin the song live.";
     } else if (loading) {
       note = language ? "곡을 불러오고 있습니다." : "Loading the song.";
     } else if (youtube === "waiting") {
@@ -737,6 +744,7 @@
     },
     get prefersStation() { return preferred === "station"; },
     get preferred() { return preferred; },
+    get connected() { return Boolean(selected?.connected); },
     get isKorean() { return language === 1; },
     get exhausted() { return !selected && unavailable.size > 0; },
   };

@@ -181,7 +181,8 @@ let test_direct_gate_current_history_resume ?(handed_over_by=The_reconciliation)
         (Keeper_repetition_snapshot.Fresh scope) |> require "original scope" in
       let frame = if native then
         let observation = Keeper_repetition_snapshot.observation ~tool_name:"Write"
-          ~input_fingerprint:(Some (String.make 64 'a')) ~output_fingerprint:(Some (String.make 64 'b'))
+          ~input_fingerprint:(Some (Agent_core_sha256.digest_string "prior input"))
+          ~output_fingerprint:(Some (Agent_core_sha256.digest_string "prior output"))
           |> require "prior applied effect" in
         Keeper_repetition_snapshot.record frame ~scope observation |> require "prior effect ownership"
         else frame in
@@ -596,7 +597,7 @@ tools-support = false
                ~user_message:"Finish the original research" admission ~transmitted:wrong.text with
              | Error _ -> () | Ok () -> fail "unrelated replay identity was admitted"));
          let before = Fs_compat.load_file capture in
-         let changed = {continuation with tool_surface_sha256=String.make 64 'f'} in
+         let changed = {continuation with tool_surface_sha256=Agent_core_sha256.digest_string "changed tools"} in
          let refused = run ~continuation:changed ~on_runtime_ready:check_runtime_selection ~goal:model.text ~on_transmitted:(fun _ -> fail "changed contract transmitted") () in
          let module Refusal = Keeper_official_client_session_refusal in
          let refusal = match refused.Masc.Keeper_codex_runtime.outcome.result with

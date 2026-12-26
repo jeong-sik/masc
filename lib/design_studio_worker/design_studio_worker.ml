@@ -82,4 +82,4 @@ let run { state; browser; folder; manifest; guide } env =
         (fun ?id name arguments -> State.answer ?id worker name arguments)
         ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin:(Eio.Stdenv.stdin env)
                       ~stdout:(Eio.Stdenv.stdout env) ~max_size:max_int ());
-      Engine.stop kit.engine)
+      Engine.stop (kit ()).engine)

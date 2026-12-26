@@ -27,9 +27,9 @@ let field ~offset fields read name =
 
 let events_digest ~offset fields =
   let* value = field ~offset fields Execution_json.string_field "events_sha256" in
-  match Sha256.consistent_of_hex_opt value with
-  | Some _ -> Ok value
-  | None -> corrupt ~offset "invalid SHA-256 digest"
+  match Sha256.of_hex value with
+  | Ok digest -> Ok digest
+  | Error _ -> corrupt ~offset "invalid SHA-256 digest"
 ;;
 
 let batch_begin_to_string (header : Batch.header) =
@@ -38,7 +38,7 @@ let batch_begin_to_string (header : Batch.header) =
         [ "batch_id", `String header.batch_id
         ; "expected_next_seq", `Int header.expected_next_seq
         ; "count", `Int header.count
-        ; "events_sha256", `String header.events_sha256
+        ; "events_sha256", `String (Sha256.to_hex header.events_sha256)
         ])
 ;;
 
@@ -86,7 +86,7 @@ let batch_commit_to_string (footer : Batch.footer) =
         ; "first_seq", `Int footer.first_seq
         ; "last_seq", `Int footer.last_seq
         ; "count", `Int footer.count
-        ; "events_sha256", `String footer.events_sha256
+        ; "events_sha256", `String (Sha256.to_hex footer.events_sha256)
         ])
 ;;
 
@@ -162,7 +162,7 @@ type phase =
   | Awaiting_footer of
       { progress : Batch.in_progress
       ; expected : Batch.footer
-      ; digest : string
+      ; digest : Sha256.t
       }
 
 type t =
@@ -221,14 +221,12 @@ let step t (frame : Frame.t) =
   | Awaiting_footer { progress; expected; digest } ->
     (match frame.kind with
      | Batch_commit ->
-       (* Bound both strings from the earlier header before re-encoding.
-          The hex reader can accept whitespace between digits. Only a
-          byte-exact footer can skip parsing, and both paths still check
-          the digest of the actual events in [Batch.finish]. *)
+       (* Bound the identity from the earlier header before re-encoding.
+          Only a byte-exact footer can skip parsing, and both paths still
+          check the digest of the actual events in [Batch.finish]. *)
        let* footer =
          if String.length frame.payload <= Sys.io_buffer_size
             && String.length expected.batch_id <= String.length frame.payload
-            && String.length expected.events_sha256 = String.length digest
             && String.equal frame.payload (batch_commit_to_string expected)
          then Ok expected
          else batch_commit_of_string ~offset frame.payload
@@ -252,7 +250,7 @@ let accept { before; frame; batch } event =
     else (
       let context = Frame.feed_payload_digest batch.context frame.payload in
       if Batch.remaining progress = 0
-      then finish (Frame.finish_payload_digest context)
+      then finish (Sha256.get context)
       else In_batch { batch with progress; context })
   in
   let index =

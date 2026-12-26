@@ -75,77 +75,10 @@ let history_item (message : Runtime_codex_turn.history_message) =
     ]
 ;;
 
-type model_refusal = Selection_unavailable | Turn_rerouted
-
-(* Notifications can precede the response that assigns the turn ID.
-   Track only IDs on this thread. A turn without an acknowledgement cannot
-   disprove that an observed reroute was its own. Never forward the reason,
-   the alternate model or the answer as a vote. *)
-let await_selected_turn io ~thread_id ~turn_request_id ~on_model_refusal =
-  let start io =
-    let* turn = Runtime_codex_wire.await_response io ~id:turn_request_id ~method_:"turn/start" in
-    parse_turn_start turn
-  in
-  match on_model_refusal with
-  | None ->
-    let* turn_id = start io in
-    Ok (turn_id, io)
-  | Some notify ->
-    let module Ids = Set.Make (String) in
-    let pending = ref Ids.empty in
-    let refused = ref false in
-    let refuse () =
-      if not !refused then (refused := true; notify Turn_rerouted)
-    in
-    let rerouted () =
-      refuse ();
-      Runtime_codex_error.protocol_error "model/rerouted" "the selected turn cannot supply this review"
-    in
-    let watch observe =
-      let receive () =
-        let* message = match io.Runtime_codex_wire.receive () with
-          | Error (Runtime_codex_error.Protocol_error { stage = "model/rerouted"; _ }) -> rerouted ()
-          | (Ok _ | Error
-             ( Runtime_codex_error.Invalid_config _ | Runtime_codex_error.Spawn_refused _ | Runtime_codex_error.Reasoning_effort_admission_failed _
-             | Runtime_codex_error.Thread_not_isolated | Runtime_codex_error.Turn_input_write_failed _ | Runtime_codex_error.Protocol_error _
-             | Runtime_codex_error.Rpc_error _ | Runtime_codex_error.Account_read_failed _ | Runtime_codex_error.Subscription_required _
-             | Runtime_codex_error.Unsupported_server_request _ | Runtime_codex_error.Context_window_exceeded _ | Runtime_codex_error.Turn_failed _
-             | Runtime_codex_error.Stopped_by_host _ | Runtime_codex_error.Turn_interrupted | Runtime_codex_error.Runtime_shutting_down
-             | Runtime_codex_error.Process_exited _ | Runtime_codex_error.Timeout _ )) as result -> result
-        in
-        match message with
-        | Runtime_codex_wire.Notification {method_ = "model/rerouted" as stage; params} ->
-          let target =
-            let* fields = assoc_at stage params in
-            let* thread = required_string stage "threadId" fields in
-            if not (String.equal thread thread_id) then Ok None
-            else Result.map Option.some (required_string stage "turnId" fields)
-          in
-          (match target with
-           | Ok None -> Ok message
-           | Ok (Some id) -> let* () = observe id in Ok message
-           | Error _ -> rerouted ())
-        | Runtime_codex_wire.Response _ | Runtime_codex_wire.Response_error _ | Runtime_codex_wire.Server_request _ | Runtime_codex_wire.Notification _ -> Ok message
-      in
-      {io with Runtime_codex_wire.receive}
-    in
-    Fun.protect
-      ~finally:(fun () -> if not (Ids.is_empty !pending) then refuse ())
-      (fun () ->
-        let remember id = pending := Ids.add id !pending; Ok () in
-        let* turn_id = start (watch remember) in
-        let matched = Ids.mem turn_id !pending in
-        pending := Ids.empty;
-        if matched then rerouted ()
-        else
-          let check id = if String.equal id turn_id then rerouted () else Ok () in
-          Ok (turn_id, watch check))
-;;
-
 let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_result ~on_tool_response_confirmed ~protocol_cwd ~dynamic_tools ~reasoning_effort
     ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent
     ~on_terminal_http_failure
-    ~on_turn_started ~on_stream_event ~on_reasoning_effort_resolved ~on_model_refusal =
+    ~on_turn_started ~on_stream_event ~on_reasoning_effort_resolved =
   Runtime_codex_wire.send_control_request io ~id:1 ~method_:"initialize"
     ~params:
       (`Assoc
@@ -194,17 +127,6 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     |> Result.map_error (function
       | (Runtime_codex_error.Runtime_shutting_down | Runtime_codex_error.Turn_interrupted | Runtime_codex_error.Stopped_by_host _) as stop -> stop
       | (Runtime_codex_error.Invalid_config _ | Runtime_codex_error.Spawn_refused _ | Runtime_codex_error.Reasoning_effort_admission_failed _ | Runtime_codex_error.Thread_not_isolated | Runtime_codex_error.Turn_input_write_failed _ | Runtime_codex_error.Protocol_error _ | Runtime_codex_error.Rpc_error _ | Runtime_codex_error.Account_read_failed _ | Runtime_codex_error.Subscription_required _ | Runtime_codex_error.Unsupported_server_request _ | Runtime_codex_error.Context_window_exceeded _ | Runtime_codex_error.Turn_failed _ | Runtime_codex_error.Process_exited _ | Runtime_codex_error.Timeout _) as error -> Runtime_codex_error.Reasoning_effort_admission_failed {model;detail=Runtime_codex_error.error_to_string error}) in
-  (* Guarded votes have a fixed API model. The advertised row's [id] can
-     name a different [model], and without an effort request the thread
-     reply is our first observation of what the client selected. *)
-  let require_model stage observed =
-    match on_model_refusal, config.Runtime_codex_config.model, observed with
-    | None, _, _ -> Ok ()
-    | Some _, Some expected, Some actual when String.equal expected actual -> Ok ()
-    | Some notify, _, _ ->
-      notify Selection_unavailable;
-      Runtime_codex_error.protocol_error stage "the client did not select the required model"
-  in
   (* New persistent threads are created only after explicit effort is admitted.
      Pin the advertised default when no model was configured, so thread/start
      and the admitted account metadata name the same model. Resume creates no
@@ -218,13 +140,8 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
             | Some model -> String.equal row.Runtime_codex_account_probe.model model || String.equal row.Runtime_codex_account_probe.id model
             | None -> row.Runtime_codex_account_probe.is_default) rows in
           let* row = match selected with
-            | [row] ->
-              let* () = require_model "model/list" (Some row.Runtime_codex_account_probe.model) in
-              Ok row
-            | [] ->
-              let* () = require_model "model/list" None in
-              Runtime_codex_error.protocol_error "model/list" "selected model has no unique advertised reasoning metadata"
-            | _ :: _ -> Runtime_codex_error.protocol_error "model/list" "selected model has no unique advertised reasoning metadata" in
+            | [row] -> Ok row
+            | [] | _ :: _ -> Runtime_codex_error.protocol_error "model/list" "selected model has no unique advertised reasoning metadata" in
           let* effective = Runtime_codex_account_probe.resolve_reasoning_effort row effort in
           Ok (Some (row.Runtime_codex_account_probe.model, effective, next_request_id)))
     | (Runtime_codex_config.Ephemeral | Runtime_codex_config.Persistent Runtime_codex_config.Start), None | Runtime_codex_config.Persistent (Runtime_codex_config.Resume _), _ -> Ok None in
@@ -309,7 +226,6 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     invoke_state_callback ~stage:"thread ready callback" (fun () ->
       on_thread_ready ~thread_id)
   in
-  let* () = require_model thread_method (Some model) in
   let* reasoning_effort, next_request_id = match start_admission with
     | Some (admitted_model,effective,next_request_id) when String.equal admitted_model model ->
         Ok (Some effective,next_request_id)
@@ -386,7 +302,8 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
      here. No read after it waits under a window, the [turn/start] reply
      included. *)
   io.Runtime_codex_wire.set_receive_phase Runtime_codex_config.Turn_dispatched;
-  let* turn_id, io = await_selected_turn io ~thread_id ~turn_request_id ~on_model_refusal in
+  let* turn = Runtime_codex_wire.await_response io ~id:turn_request_id ~method_:"turn/start" in
+  let* turn_id = parse_turn_start turn in
   let* () =
     invoke_state_callback ~stage:"turn started callback" (fun () ->
       on_turn_started ~thread_id ~turn_id)
@@ -451,7 +368,7 @@ let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd conf
     ~reasoning_effort ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready
     ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent ~on_terminal_http_failure
     ~on_turn_started ~on_stream_event
-    ~on_reasoning_effort_resolved ~on_model_refusal =
+    ~on_reasoning_effort_resolved =
   Runtime_codex_process.with_spawned_client ~on_context_submission
     ~mgr
     ~clock
@@ -471,7 +388,6 @@ let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd conf
       ~dynamic_tools
       ~reasoning_effort
       ~on_reasoning_effort_resolved
-      ~on_model_refusal
       ~thread
       ~history
       ~developer_context
@@ -574,7 +490,6 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
     ?(on_prompt_sent = fun () -> ())
     ?(on_terminal_http_failure = fun ~status:_ ~received_at:_ -> ())
     ?(on_reasoning_effort_resolved = fun ~model:_ ~requested:_ ~effective:_ -> ())
-    ?on_model_refusal
     ?(on_thread_ready = fun ~thread_id:_ -> Ok ())
     ?(on_turn_starting = fun ~thread_id:_ -> Ok ())
     ?(on_turn_started = fun ~thread_id:_ ~turn_id:_ -> Ok ()) ?on_stream_event
@@ -664,7 +579,6 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
               ~on_context_submission
               ~reasoning_effort
               ~on_reasoning_effort_resolved
-              ~on_model_refusal
               ~thread
               ~history
               ~developer_context

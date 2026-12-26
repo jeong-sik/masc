@@ -15,7 +15,10 @@
     - An identity with no principal joins through the invitation whose token
       came with the login: one admission record spends the invitation, binds
       the identity, and makes the principal and its membership (design 5.1-3).
-      The user id and the namespace are drawn here.
+      The user id and the namespace are drawn here. An invitation that an Admin
+      issued lets a person in only while that Admin still acts as one
+      ({!Authz_state.issuer_acts}). This is asked inside the lock of the zone,
+      on the state the admission lands on.
     - An identity with no principal and no invitation joins through its open
       entry of the allowlist, which an Admin wrote for it: one admission record
       spends the entry and makes a Member (design 5.1-2a).
@@ -61,6 +64,9 @@ type refusal =
       (** An invitation came with an identity bound to this principal, or
           another admission bound the identity before this one was written. *)
   | Invitation_unknown  (** No invitation has the digest of the token. *)
+  | Issuer_ended of Authz_types.Invite_id.t
+      (** The invitation is open, but the Admin who issued it was demoted,
+          disabled or deleted, or is blocked. Nothing was written. *)
   | Admission_refused of Authz_principal_state.refusal
       (** The invitation expired, was revoked or spent, the entry was removed
           or spent, or the identity was bound, as the snapshot shows. *)

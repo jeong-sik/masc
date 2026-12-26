@@ -11,12 +11,11 @@
     all — an unterminated quote, a stray character — is [Parse_error] instead,
     which carries where rather than naming a feature that is not there.
 
-    Three arms have no rule and so no producer. [`Control_flow] and
-    [`Function_def] need grammar: [if] and [f()] lex as ordinary words, so a
-    script using either is reported by whichever excluded lexeme it does
-    reach. [`Unknown_construct] is held open for a construct no rule names.
-    All three are gaps in the rules, visible as gaps, rather than tags that
-    quietly mean something else. *)
+    [`Function_def] has no rule and so no producer, and [`Control_flow] has one
+    for a [case] inside a [$( )] only. Both need grammar: [if] and [f()] lex as
+    ordinary words, so a script using either is reported by whichever excluded
+    lexeme it does reach. [`Unknown_construct] carries a word that is a program
+    to one shell and an assignment to another, such as [X+=1]. *)
 
 type reason_aborted =
   [ `Timeout_50ms | `Depth_limit | `Token_limit_50k ]
@@ -26,8 +25,8 @@ type reason_too_complex =
   | `Here_string
   | `Cmd_subst
   | `Shell_builtin of string
-      (** [eval], [source], [.] in program position: they re-parse their
-          arguments in the shell that runs the line, which no IR node holds. *)
+      (** [eval], [source], [.], [alias] in program position: the shell that
+          runs the line parses their arguments again, which no IR node holds. *)
   | `Proc_subst
   | `Subshell
   | `Arith_expansion

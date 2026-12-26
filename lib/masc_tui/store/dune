@@ -6,7 +6,9 @@
  (private_modules
   rocq_inspector
   nav_scroll
-  runtime_table_rows
+  infra_list_rows
+  runtime_list_rows
+  work_list_rows
   keeper_context_scroll_limits
   update_nav_move_overlay
   update_nav_move_keepers
@@ -61,6 +63,7 @@
   masc.keeper_portrait
   masc.masc_tool_blob_store
   masc.keeper_chat_operations
+  masc.keeper_registry
   masc.agent_core.llm_provider
   masc_tui_term
   masc_tui_ui
@@ -70,6 +73,7 @@
   masc.secret_patterns
   masc.sse_event
   masc.sse_wire
+  masc.string_util
   unix
   uri
   yojson))

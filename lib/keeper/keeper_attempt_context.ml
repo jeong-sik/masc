@@ -14,7 +14,6 @@ type turn =
   ; accept : Agent_core.Types.api_response -> bool
   ; approval_gate : Keeper_tool_approval_gate.t option
   ; raw_trace : Agent_core.Raw_trace.t option
-  ; trace_link : (string * string) option
   ; checkpoint_sidecar : Yojson.Safe.t option
   ; cache_system_prompt : bool
   ; checkpoint_progress : Keeper_checkpoint_progress.t

@@ -30,6 +30,9 @@ let of_a_flaw = function
     List.map (fun (line : Foundation.line) ->
         "  " ^ line.text.written ^ Option.fold line.text.wrong ~none:"" ~some:(fun wrong -> "    " ^ wrong)) lines
   | Decided_twice name -> name ^ " is decided twice in its foundation", []
+  | One_in_css { first; later } ->
+    Printf.sprintf "%s and %s are one name in the page, %s: use one of them, and drop the other" first later
+      (Foundation.in_css first), []
   | Lacks { who; what } -> Printf.sprintf "%s needs %s, and no line of its foundation decides that" who what, []
   | Runs_in_a_circle names -> "these names need each other in a circle: " ^ String.concat ", " names, []
 
@@ -42,6 +45,7 @@ let line_to_send = function
     (match List.find_opt says_no_name lines with
      | Some line -> "drop " ^ line.key
      | None -> any_line)
+  | One_in_css { first = _; later } -> "drop " ^ later
   | Decided_twice _ | Lacks _ | Runs_in_a_circle _ -> any_line
 
 let mend address line =
@@ -57,7 +61,7 @@ let what_to_do address trouble =
      | Protocol.Unsettled -> [ mend address any_line ]
      | Too_heavy -> []
      | Bad_question | Unreadable | Not_applied | No_browser | Browser_ended | No_place | Bytes_differ | Fault -> again)
-  | Not_here _ | Not_yet _ | Took_too_long _ | Broke_off _ | Another_build _ -> again
+  | Not_here _ | Starting | Not_yet | Took_too_long _ | Broke_off _ | Another_build _ -> again
 
 let not_drawn address = function
   | Drawings.Records why -> why, []
@@ -72,16 +76,13 @@ let not_drawn address = function
 
 (* -- What is otherwise. -- *)
 
-let in_words address result =
-  Result.map_error (fun trouble -> Printf.sprintf "%s has no drawing: %s" address (fst (not_drawn address trouble))) result
-
 (* The drawings of both at the same frames. *)
 let facts_of_both (before : Protocol.drawn) (after : Protocol.drawn) =
   List.filter_map (fun (shown : Protocol.shown) ->
       Option.map (fun (first : Protocol.shown) -> first.facts, shown.facts)
         (List.find_opt (fun (first : Protocol.shown) -> String.equal first.frame shown.frame) before.shown)) after.shown
 
-let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made ~until =
+let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made =
   let* parent, change = Store.read kit.store (fun db ->
       let* parent = Drafts.find db ~design:draft.design n in
       let+ change = Drafts.change db ~design:draft.design draft.n in
@@ -90,23 +91,30 @@ let compared (kit : Kit.t) (design : Designs.t) (draft : Drafts.t) n made ~until
   | None, (Some _ | None) | Some _, None -> Error "its records are gone"
   | Some parent, Some change ->
     let asked draft = { Drawings.draft; brief = design.brief } in
-    let* before, after = in_words (Kit.address parent)
-        (Drawings.pair kit.drawings ~before:(asked parent) ~after:(asked draft) made ~until) in
+    let later why = Printf.sprintf "%s. %s tries again" why (Tools.to_read (Kit.address draft) ~what:Tools.Report) in
+    let has_no_drawing trouble =
+      let address = Kit.address parent in
+      let why = Printf.sprintf "%s has no drawing: %s" address (fst (not_drawn address trouble)) in
+      match trouble with
+      | Drawings.Goes_on -> later why
+      | Records _ | Flawed _ | Unanswered _ -> why in
+    let* before, after = Result.map_error has_no_drawing
+        (Drawings.pair kit.drawings ~before:(asked parent) ~after:(asked draft) made ~until:kit.until) in
     (match List.split (facts_of_both before.drawn after.drawn) with
      | [], _ -> Error "the two were drawn at other frames"
      | first, second ->
-       let+ difference = Result.map_error Engine.words_of
-           (Engine.ask kit.engine (Protocol.differ ~before:first ~after:second ~marks:change.marks)) in
+       let+ difference = Result.map_error (fun trouble -> later (Engine.words_of trouble))
+           (Engine.ask kit.engine ~until:kit.until (Protocol.differ ~before:first ~after:second ~marks:change.marks)) in
        after, Judge.since ~before:before.drawn ~after:after.drawn ~edited:change.edited difference)
 
-let of_draft (kit : Kit.t) design (draft : Drafts.t) ~fetch ~until =
+let of_draft (kit : Kit.t) design (draft : Drafts.t) ~fetch =
   let address = Kit.address draft in
-  let made = Drawings.make kit.drawings { draft; brief = design.Designs.brief } ~fetch ~until in
+  let made = Drawings.make kit.drawings { draft; brief = design.Designs.brief } ~fetch ~until:kit.until in
   match made, draft.parent with
   | Error _, (Some _ | None) | Ok _, None -> { address; made; since = None }
   | Ok there, Some n ->
     let parent = Design_studio_address.draft draft.design n in
-    (match compared kit design draft n there ~until with
+    (match compared kit design draft n there with
      | Ok (after, since) ->
        { address; made = Ok after; since = Some { parent; came = Ok since } }
      | Error why -> { address; made; since = Some { parent; came = Error why } })

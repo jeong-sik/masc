@@ -9,9 +9,9 @@ type utilities = (FC.slug * S.utility_spec) list
    grammar. Full SHA-256 slugs are reserved for encoded names, including
    a policy name which itself happens to be a hex digest. *)
 let profile_address name =
-  match FC.validate_slug name, Agent_core_sha256.consistent_of_hex_opt name with
-  | Ok id, None -> Ok id
-  | (Error _ | Ok _), Some _ | Error _, None ->
+  match FC.validate_slug name, Agent_core_sha256.of_hex name with
+  | Ok id, Error _ -> Ok id
+  | (Error _ | Ok _), Ok _ | Error _, Error _ ->
       Agent_core_sha256.hex ("patchbay-fusion-profile:" ^ name)
       |> FC.validate_slug
 

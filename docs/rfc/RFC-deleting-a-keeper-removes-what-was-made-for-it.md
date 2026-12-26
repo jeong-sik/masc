@@ -42,7 +42,7 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 | bootstrap 은 원격 기기에 `remote_root/<keeper>` 를 0700, endpoint 계정 소유로 만든다. `remote_root` 가 이미 있으면 그 주인을 바꾸지 않는다. GitHub 토큰을 받으면 그 안의 `.config/gh` 에 로그인을 만든다. 호스트에는 토큰 사본을 `.masc/ssh/redaction/<keeper>.token` 에 둔다. 되돌리는 명령은 없다 | `bin/masc_exec_ssh_bootstrap.ml` 의 `provision_keeper_workspace`, `docs/operations/ssh-endpoints-runbook.md` §3 |
 | 서버도 Keeper 폴더를 만든다. GitHub 로그인 lane 이 endpoint 계정으로 `mkdir -p` 한다. 이렇게 만든 로그인은 호스트에 토큰 사본이 없다 | `lib/keeper/keeper_github_login_lane.ml`, `lib/keeper/keeper_sandbox_remote.ml` |
 | 호스트의 토큰 사본은 Keeper 출력에서 그 토큰을 가리는 값의 출처다. 쓰는 곳은 bootstrap 하나다. Keeper 이름마다 파일 하나이고, 어느 기기의 로그인인지는 적지 않는다 | `lib/keeper/keeper_secret_redaction.ml` 의 `sources` |
-| `secrets/base` 는 모든 Keeper 가 읽는 공용 범위다. Keeper 이름 규칙은 `base` 라는 이름을 막지 않는다. 삭제는 secret 폴더를 지우지 않는다 | `lib/keeper/keeper_secret_projection.ml`, `keeper_shutdown_types.ml` |
+| `secrets/base` 는 모든 Keeper 가 읽는 공용 범위다. Keeper 이름 규칙이 `base` 라는 이름을 거절한다. 삭제는 secret 폴더를 지우지 않는다 | `lib/keeper/keeper_secret_projection.ml`, `lib/keeper_registry/keeper_id.ml` 의 `folders_beside_keepers`, `keeper_shutdown_types.ml` |
 | 도구 승인 방식은 프로세스 안의 표에서 이름으로 읽는다. 파일은 서버가 뜰 때 한 번 그 표로 읽힌다. 표와 파일을 같이 고치는 길은 `set` 하나다 | `lib/keeper/keeper_tool_approval_mode.ml` |
 | 공식 클라이언트로 도는 Keeper 는 base path 밖에 폴더를 가진다. `<사용자 config 폴더>/official-clients/<base path 해시>/<종류>/<Keeper 이름 해시>` 이고 종류는 작업 폴더(Codex, Claude Code, ACP), 홈 폴더(Codex, Muse), 대화 폴더(Antigravity)다. 삭제는 종류마다 그 Keeper 의 폴더를 지운다 | `lib/keeper/keeper_native_cwd.ml` 의 `private_folder_kind`, `server_dashboard_http_delete_actions.ml` 의 `purge_keeper_private_client_folders` |
 | 삭제는 원격 기기에 접속하지 않는다. Keeper 혼자 쓰는 endpoint(`private_home = true`)의 등록 항목과 키 파일만 지운다 | `server_dashboard_http_delete_actions.ml` 의 `release_endpoint_credentials` |
@@ -137,7 +137,7 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 | `attachments/ephemeral/<keeper>/` | 첨부 저장소. 이 폴더의 pin 이 임시 첨부를 읽을 자격이다. pin 은 blob 을 살려 두기도 한다 | 그렇다. 옛 pin 을 쥔다 | 첨부 저장소의 길로 pin 을 푼다. 폴더만 지우면 pin 없는 blob 이 남는다 |
 | base path 밖의 공식 클라이언트 폴더(§1.1) | 공식 클라이언트가 작업 폴더, 홈, 대화 폴더로 쓴다. 이름 해시가 같으면 같은 폴더다 | 그렇다. 옛 작업 폴더의 파일과 옛 홈의 세션을 읽고, 옛 대화가 든 폴더에서 뜬다 | 지운다. 경로에 base path 해시가 있어 이 설치의 것만 지워진다 |
 | 이름을 해시로 쓰는 저장소 넷(§1.2) | 확인하지 못했다(§7) | 확인하지 못했다 | L1 에서 읽는 쪽을 확인한 뒤 이 표의 기준으로 정한다 |
-| `secrets/<keeper>/` | Keeper 의 secret(외부 서비스 refresh token·access token env 포함) | 그렇다 | `identity/catalogs/<keeper>/`, `identity/clients/<keeper>/` 와 한 묶음으로 Keeper 자기 범위만 지운다. 이름이 공용 범위 `base` 와 같으면 지우지 않는다 |
+| `secrets/<keeper>/` | Keeper 의 secret(외부 서비스 refresh token·access token env 포함) | 그렇다 | `identity/catalogs/<keeper>/`, `identity/clients/<keeper>/` 와 한 묶음으로 Keeper 자기 범위만 지운다. 공용 범위 `base` 는 Keeper 이름이 될 수 없어 지워지지 않는다 |
 | `ssh/redaction/<keeper>.token` | 그 이름의 Keeper 출력에서 토큰을 가린다 | 가릴 값으로만 쓰인다 | 이 삭제가 집 기기의 폴더를 비웠을 때만 지운다(§3.3). 아니면 남기고 삭제 기록에 적는다 |
 | 위 저장소의 `.lock` 파일, 삭제가 쥐는 선언 잠금 `config/keepers/<keeper>.toml.lock` | flock 만 잡는다. 빈 파일이다 | 내용이 없다 | 저장소와 같이 지운다. 선언 잠금은 놓은 뒤 `unlink_if_unheld` 로 지운다 |
 | `locks/agents/<keeper>.json.fence` | 그 Keeper 키의 lease 울타리다 | 내용이 없다 | 쥔 프로세스가 없을 때 지운다. 낡은 잠금 청소가 쓰는 `unlink_if_unheld` 와 같은 방식이다 |
@@ -261,7 +261,7 @@ D1 이 "지운다"이면 기록 넷은 L1 에 든다. D4 는 L1 에 든다.
   - 압축 기준점, 바깥 채널 주의 기록, Memory 보관 파일이 없다.
   - 임시 첨부의 pin 이 없다.
   - 공식 클라이언트 폴더(§1.1)가 비어 있다.
-- L1 공용 범위: 이름이 `base` 인 Keeper 를 지운 뒤 `secrets/base` 가 그대로다.
+- L1 공용 범위: `base` 를 지우라는 요청이 거절되고 `secrets/base` 가 그대로다.
 - L2: `--backend remote_ssh` smoke 가 끝에서 Keeper 를 지운다. 원격 폴더에 `.tmp` 말고 항목이 없고, 호스트의 토큰 사본이 없고, 삭제 기록의 결과가 「비웠다」이면 통과다.
 - L2 멈춤: endpoint 를 내린 채 지운다. 삭제가 멈추고 삭제 기록의 결과가 「멈췄다」와 이유다. 등록 항목, 키 파일, 토큰 사본과 호스트의 Keeper 파일이 모두 그대로다. 서버를 다시 띄워도 그 기기에 접속하지 않는다. endpoint 를 올리고 다시 시작하면 끝난다.
 - L2 두고 끝내기: 같은 상태에서 "원격은 두고 끝내기"를 고른다. 삭제가 끝난다. 삭제 기록에 남긴 기기와 경로, 고른 사람, 남은 토큰 사본의 경로가 있다.
@@ -305,5 +305,4 @@ D1 이 "지운다"이면 기록 넷은 L1 에 든다. D4 는 L1 에 든다.
 - 집이 아닌 기기에 생긴 작업 폴더. 그 Keeper 가 부른 기기를 도구 장부에서 읽어 그 기기만 비우는 길이 있다.
 - microVM 볼륨. 볼륨 이름은 workspace 를 가르지 않는다(`lib/server/server_keeper_volume_maintenance.mli`). 이름만 보고 지우면 다른 base path 의 같은 이름 Keeper 것을 지울 수 있다.
 - `<keeper>.vision/` 을 읽는 옛 길(`lib/keeper/keeper_vision_tool.ml` 의 읽기 전용 fallback)을 지운다. 지금은 쓰는 코드가 없는데 읽는 길이 남아 새 Keeper 가 옛 이미지를 읽는다.
-- Keeper 이름 `base` 를 만들 때 거절한다. 이 RFC 는 삭제가 공용 범위를 지우지 않게만 한다.
 - 기기의 계정을 만들고 지우는 일. 운영자의 도구가 맡는다. RFC a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call 의 §9 가 bootstrap 이 계정을 만드는 길을 뒤따르는 일로 적었다. 그 길이 생기면 지우는 길도 거기서 다룬다.

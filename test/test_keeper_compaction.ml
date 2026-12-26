@@ -1234,26 +1234,47 @@ let test_a_host_prompt_does_not_become_the_intent () =
 (* A guest's request is a person's request too (RFC
    connector-requests-and-human-approval §3.2): a guest asking in
    the middle of the owner's work becomes the intent, as a short word of the
-   owner's would. *)
+   owner's would. It stays theirs when the host sends it again after an
+   approval. *)
 let test_a_guest_request_becomes_the_intent () =
   with_pool
   @@ fun () ->
   with_keepers_dir
   @@ fun keepers_dir ->
-  let guest =
-    Keeper_input_speaker.Person
-      (Keeper_input_speaker.Guest
-         { Keeper_input_speaker.channel = "slack"; user_id = Some "U042"; user_name = None })
+  let module Speaker = Keeper_input_speaker in
+  let guest = Speaker.Guest { Speaker.channel = "slack"; user_id = Some "U042"; user_name = None } in
+  let request = "guest asks g#2\n\n승인 결과를 알려주세요" in
+  let rejected =
+    { Keeper_event_queue.approval_id = "guest-approval"
+    ; decision = Keeper_event_queue.Hitl_rejected "Please wait for the owner."
+    ; channel = Keeper_continuation_channel.unrouted "compaction test"
+    }
   in
-  let history =
-    agent_core_turn ~turn:"g#1" ~prompt:"ask g#1" ~answer:"answer g#1" ()
-    @ [ message ~metadata:(said_by guest "g#2") Agent_core.Types.User
-          [ Agent_core.Types.Text "guest asks g#2" ]
-      ; message Agent_core.Types.Assistant [ Agent_core.Types.Text "answer g#2" ]
-      ]
+  let replay =
+    Keeper_gate_replay.user_message_with_hitl_resolution
+      ~base_path:keepers_dir ~user_message:request (Some rejected)
   in
-  let anchor = committed (compact ~keepers_dir ~keeper_id:"guest-intent" ~prefix:4 history) in
-  check string "the guest's request is the intent" "guest asks g#2" anchor.active_intent
+  let bound = Speaker.sent_again ~requested_by:guest ~request in
+  let unbound =
+    Speaker.Host_prompt (Speaker.Request_sent_again { requested_by = guest; request = None })
+  in
+  List.iter
+    (fun (keeper_id, speaker, text, expected) ->
+       let history =
+         agent_core_turn ~turn:"g#1" ~prompt:"ask g#1" ~answer:"answer g#1" ()
+         @ [ message ~metadata:(said_by speaker "g#2") Agent_core.Types.User
+               [ Agent_core.Types.Text text ]
+           ; message Agent_core.Types.Assistant [ Agent_core.Types.Text "answer g#2" ]
+           ]
+       in
+       let anchor = committed (compact ~keepers_dir ~keeper_id ~prefix:4 history) in
+       check string keeper_id expected anchor.active_intent)
+    [ "guest-intent", Speaker.Person guest, request, request
+    ; "guest-intent-sent-again", bound, replay.text, request
+    ; "replay-without-boundary", unbound, replay.text, "ask g#1"
+    ; "replay-with-changed-prefix", bound, "!" ^ replay.text, "ask g#1"
+    ; "replay-with-short-prefix", bound, "guest", "ask g#1"
+    ]
 ;;
 
 (* D2: a batch with no person request reads the archive, newest first,

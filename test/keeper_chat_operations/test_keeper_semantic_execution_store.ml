@@ -16,7 +16,7 @@ let hash text = Agent_core_sha256.hex text
 let source ?(retentions = 0) n =
   Execution.source_member ~post_id:(Printf.sprintf "source-%d" n)
     ~admitted_revision:(Int64.of_int n) ~checkpoint_retentions:retentions
-    ~source_sha256:(hash (string_of_int n)) |> string_ok
+    ~source_sha256:(Agent_core_sha256.digest_string (string_of_int n)) |> string_ok
 let observations (execution : Execution.t) =
   Frame.observations execution.frame ~scope:(Execution.scope execution) |> frame_ok
 let assert_count label expected execution = check int label expected (List.length (observations execution))
@@ -30,7 +30,7 @@ let get store id = match Keeper_chat_execution_record.semantic_get store id |> e
   | Some execution -> execution | None -> fail "durable execution disappeared"
 let checkpoint () =
   let trace_id = Keeper_id.Trace_id.of_string "semantic-test-trace" |> string_ok in
-  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.hex "checkpoint bytes") with
+  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.digest_string "checkpoint bytes") with
   | Ok reference -> reference | Error _ -> fail "checkpoint fixture rejected"
 let with_path f =
   let directory = Filename.temp_dir "keeper-semantic-store-" "" in
@@ -166,6 +166,17 @@ let test_v4_record_writes_every_field () =
     | _ -> fail "execution JSON is not an object" in
   let settled = Execution.apply ~now:4. (Execution.Settle Execution.Cancelled) owned |> exec_ok in
   let interrupted = Execution.apply ~now:4. (Execution.Require_reconciliation "restart") owned |> exec_ok in
+  let suspended = Execution.apply ~now:4. (Execution.Suspend (checkpoint ())) owned |> exec_ok in
+  let with_checkpoint_digest rewrite =
+    let rec rewritten = function
+      | `Assoc fields ->
+        `Assoc (List.map (function
+          | "sha256", `String digest -> "sha256", `String (rewrite digest)
+          | name, value -> name, rewritten value) fields)
+      | value -> value in
+    rewritten (Execution.to_json suspended) in
+  check bool "a suspended record round-trips" true
+    (Execution.to_json suspended = Execution.to_json (decoded (with_checkpoint_digest Fun.id)));
   List.iter (fun (label, json) -> match Execution.of_json json with
     | Error _ -> ()
     | Ok _ -> fail (label ^ " was accepted"))
@@ -175,6 +186,8 @@ let test_v4_record_writes_every_field () =
     ; "a record without the native call", without "native_call"
     ; "a record without the input response intent", without "input_response_intent"
     ; "a record without the input branch", without "input_branch"
+    ; "an input digest in capitals", replaced "input_sha256"
+        (`String (String.uppercase_ascii (Agent_core_sha256.to_hex owned.input_sha256)))
     ; "a duplicate request", with_receipt_obligations [pending_obligation "x"; pending_obligation "x"] owned
     ; "a blank request", with_receipt_obligations [pending_obligation " "] owned
     ; "an unknown resolution", with_receipt_obligations [arrived_obligation "x" "unknown"] owned
@@ -185,7 +198,8 @@ let test_v4_record_writes_every_field () =
       with_receipt_obligations [`Assoc ["request_id", `String "x";
         "state", `Assoc ["kind", `String "arrived"]]] owned
     ; "a settled record that owns a request", with_receipt_obligations [pending_obligation "x"] settled
-    ; "an interrupted record that owns a request", with_receipt_obligations [pending_obligation "x"] interrupted ]
+    ; "an interrupted record that owns a request", with_receipt_obligations [pending_obligation "x"] interrupted
+    ; "a checkpoint digest in capitals", with_checkpoint_digest String.uppercase_ascii ]
 
 let test_receipt_owners_are_read_without_the_owner_and_cancel_releases_them () =
   with_store (fun path store ->
@@ -436,7 +450,7 @@ let test_gate_record_with_a_session_scope_is_refused () =
     submit store ~now:1. "gated" (`Assoc ["message", `String "direct work"]);
     let gated = claim store ~now:2. in
     let obligation = Execution.gate_obligation ~approval_id:"approval" ~tool_name:"tool_execute"
-      ~input_hash:(hash "tool input") |> string_ok in
+      ~input_hash:(Agent_core_sha256.digest_string "tool input") |> string_ok in
     let waiting = Execution.gate_wait ~checkpoint:(checkpoint ()) ~obligations:[obligation] |> string_ok in
     ignore (Keeper_chat_gate_wait.defer_direct_gate store ~now:3. ~operation_id:gated.operation_id
       ~execution_digest:gated.execution_digest ~waiting |> store_ok);
@@ -467,7 +481,7 @@ let test_readonly_inventory_includes_every_unsettled_phase () =
     List.iter (fun name -> submit store ~now:1. name input) ["gated"; "cooling"; "first"; "second"];
     let gated = claim store ~now:2. in
     let obligation = Execution.gate_obligation ~approval_id:"approval" ~tool_name:"tool_execute"
-      ~input_hash:(hash "tool input") |> string_ok in
+      ~input_hash:(Agent_core_sha256.digest_string "tool input") |> string_ok in
     let waiting = Execution.gate_wait ~checkpoint:(checkpoint ()) ~obligations:[obligation] |> string_ok in
     ignore (Keeper_chat_gate_wait.defer_direct_gate store ~now:3. ~operation_id:gated.operation_id
       ~execution_digest:gated.execution_digest ~waiting |> store_ok);
@@ -638,7 +652,8 @@ let test_input_survives_checkpoint_deferral_and_independent_work () =
     let cp = checkpoint () in
     let deferred = defer_checkpoint store ~now:21. claimed cp in
     let waiting = get store id in
-    check string "admission digest binds actual claimed input" claimed.execution_digest waiting.input_sha256;
+    check string "admission digest binds actual claimed input" claimed.execution_digest
+      (Agent_core_sha256.to_hex waiting.input_sha256);
     check bool "checkpoint keeps original request pending with admitted input" true
       (deferred.state = Chat.Queued && deferred.input = Some input);
     let b = claim store ~now:22. in
@@ -649,7 +664,8 @@ let test_input_survives_checkpoint_deferral_and_independent_work () =
     with_open path (fun reopened ->
       let saved = get reopened id in
       check bool "A retains its own edited input after checkpoint deferral and B" true (saved.input = Some input);
-      check string "A input identity survived reopen" waiting.input_sha256 saved.input_sha256;
+      check bool "A input identity survived reopen" true
+        (Agent_core_sha256.equal waiting.input_sha256 saved.input_sha256);
       let reclaimed = Keeper_chat_operation_queue.claim_next reopened ~now:25. |> store_ok in
       check bool "same request is reclaimed" true
         (Option.map (fun operation -> operation.Chat.operation_id) reclaimed = Some operation_id);
@@ -659,7 +675,8 @@ let test_input_survives_checkpoint_deferral_and_independent_work () =
       check bool "actual delivery releases request input" true (Option.is_none delivered.input);
       let done_ = get reopened id in
       check bool "actual semantic completion releases payload" true (Option.is_none done_.input);
-      check string "terminal admission retains digest" saved.input_sha256 done_.input_sha256;
+      check bool "terminal admission retains digest" true
+        (Agent_core_sha256.equal saved.input_sha256 done_.input_sha256);
       (match Keeper_chat_execution_record.semantic_prepare reopened ~id ~input ~sources:[] ~now:30. |> execution_ok with
        | Semantic_existing same ->
          check bool "terminal retry does not restore released input" true (Option.is_none same.input)
@@ -675,7 +692,8 @@ let test_input_canonical_idempotency_and_conflict () =
     let reordered = `Assoc ["a", `Assoc ["a", `String "A"; "b", `String "B"]; "z", `Int 1] in
     let a = Keeper_chat_execution_record.semantic_prepare store ~id ~input:first ~sources:[] ~now:1. |> execution_ok |> created in
     (match Keeper_chat_execution_record.semantic_prepare store ~id ~input:reordered ~sources:[] ~now:2. |> execution_ok with
-     | Semantic_existing existing -> check string "canonical input is one admission" a.input_sha256 existing.input_sha256
+     | Semantic_existing existing -> check bool "canonical input is one admission" true
+         (Agent_core_sha256.equal a.input_sha256 existing.input_sha256)
      | Semantic_created _ -> fail "object order created another admission");
     (match Keeper_chat_execution_record.semantic_prepare store ~id ~input:(`Assoc ["z", `Int 2]) ~sources:[] ~now:3. with
      | Error (Keeper_chat_execution_record.Admission_conflict _) -> () | _ -> fail "changed input reused admitted identity");
@@ -754,7 +772,7 @@ let test_preparation_wait_preserves_official_checkpoint ?(agent_core=false) ?ret
     let checkpoint = if agent_core then Execution.Agent_core (checkpoint ())
       else Execution.Official_client
         {client_kind;runtime_id="official.test";session_id="original-session";
-         turn_id="original-turn";tool_surface_sha256=hash "original tools";frame} in
+         turn_id="original-turn";tool_surface_sha256=Agent_core_sha256.digest_string "original tools";frame} in
     let operation, waiting = with_open path (fun store ->
       submit store ~now:1. "preparation-original" input;
       let original = claim store ~now:2. in
@@ -768,7 +786,8 @@ let test_preparation_wait_preserves_official_checkpoint ?(agent_core=false) ?ret
         | Execution.Official_client original -> Execution.Official_client {original with turn_id="unrelated-turn"}
         | Agent_core reference ->
           let changed = Keeper_checkpoint_ref.of_persisted ~trace_id:reference.trace_id
-              ~turn_count:(reference.turn_count + 1) ~sha256:(hash "unrelated checkpoint") in
+              ~turn_count:(reference.turn_count + 1)
+              ~sha256:(Agent_core_sha256.digest_string "unrelated checkpoint") in
           Execution.Agent_core (match changed with Ok value -> value | Error _ -> fail "changed checkpoint fixture") in
       assert_execution_error (Keeper_chat_preparation_wait.wait_direct_preparation store ~now:6. ~operation_id
         ~execution_digest:operation.execution_digest ~observed:changed ~detail:"missing managed guidance");
@@ -869,7 +888,7 @@ let test_uncertain_preparation_retry_reopens_by_original_identity () =
     let frame = Frame.admit Frame.empty (Frame.Fresh scope) |> frame_ok in
     let checkpoint = Execution.Official_client
       {client_kind=Codex;runtime_id="official.uncertain";session_id="original-session";
-       turn_id="original-turn";tool_surface_sha256=hash "original tools";frame} in
+       turn_id="original-turn";tool_surface_sha256=Agent_core_sha256.digest_string "original tools";frame} in
     let original, waiting = with_open path (fun store ->
       submit store ~now:1. "uncertain-preparation-retry" fixture_input;
       let original = claim store ~now:2. in

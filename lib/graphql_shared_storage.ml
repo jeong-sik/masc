@@ -50,6 +50,17 @@ let measure { base_path; folder } =
         Some { snapshot; shares_workspace_disk })
 ;;
 
+(* One stored for a name that no Keeper can have is shown too, so that the
+   operator can revoke it. *)
+let stored_grants (folder : Storage.inspection) =
+  List.map
+    (fun ((g : Storage.grant), identity) -> Name.to_string g.keeper, g.access, identity)
+    folder.checked_grants
+  @ List.map
+      (fun (g : string Storage.granted) -> g.keeper, g.access, Storage.Unverified)
+      folder.refused_grants
+;;
+
 let make_field ~read =
   let access =
     Schema.enum "SharedStorageAccess"
@@ -107,11 +118,11 @@ let make_field ~read =
     Schema.obj "SharedStorageGrant"
       ~fields:
         [ Schema.field "keeperName" ~typ:(Schema.non_null Schema.string) ~args:[]
-            ~resolve:(fun _ ((g : Storage.grant), _) -> Keeper_id.Keeper_name.to_string g.keeper)
+            ~resolve:(fun _ (keeper_name, _, _) -> keeper_name)
         ; Schema.field "access" ~typ:(Schema.non_null access) ~args:[]
-            ~resolve:(fun _ ((g : Storage.grant), _) -> g.access)
+            ~resolve:(fun _ (_, permission, _) -> permission)
         ; Schema.field "identity" ~typ:(Schema.non_null identity) ~args:[]
-            ~resolve:(fun _ (_, state) -> state)
+            ~resolve:(fun _ (_, _, state) -> state)
         ]
   in
   let lane_grant =
@@ -173,7 +184,7 @@ let make_field ~read =
         ; Schema.field "directoryVerified" ~typ:(Schema.non_null Schema.bool) ~args:[]
             ~resolve:(fun _ (o : located_folder) -> o.folder.directory_verified)
         ; Schema.field "grants" ~typ:(Schema.non_null (Schema.list (Schema.non_null grant)))
-            ~args:[] ~resolve:(fun _ (o : located_folder) -> o.folder.checked_grants)
+            ~args:[] ~resolve:(fun _ (o : located_folder) -> stored_grants o.folder)
         ; Schema.field "laneGrants" ~typ:(Schema.non_null (Schema.list (Schema.non_null lane_grant)))
             ~args:[] ~resolve:(fun _ (o : located_folder) -> o.folder.lane_grants)
         ; Schema.field "volume" ~typ:volume ~args:[]
@@ -237,13 +248,17 @@ type s3_probe_reply =
   ; probe_detail : string option
   }
 
-let parse_action action revision =
+let parse_action action keeper_name revision =
+  let grant access keeper_revision =
+    Name.of_string keeper_name
+    |> Result.map (fun keeper -> Storage.Grant { keeper; access; keeper_revision })
+  in
   match action, revision with
-  | Revoke, None -> Ok Storage.Revoke
+  | Revoke, None -> Ok (Storage.Revoke keeper_name)
   | Revoke, Some _ -> Error "Omit keeperRevision when revoking a saved grant."
   | (Allow_read | Allow_read_write), None -> Error "Select a Keeper before assigning access."
-  | Allow_read, Some keeper_revision -> Ok (Storage.Grant { access = Read; keeper_revision })
-  | Allow_read_write, Some keeper_revision -> Ok (Storage.Grant { access = Read_write; keeper_revision })
+  | Allow_read, Some keeper_revision -> grant Storage.Read keeper_revision
+  | Allow_read_write, Some keeper_revision -> grant Storage.Read_write keeper_revision
 ;;
 
 let outcome = function
@@ -350,16 +365,16 @@ let audit_text ?(max_bytes = 80) s =
 ;;
 
 let record_audit ~config ~actor ~action ~details ~outcome =
+  let action = Audit_log.Shared_storage action in
   try
-    Audit_log.log_action config ~agent_id:actor
-      ~action:(Audit_log.Custom action) ~details ~outcome ()
+    Audit_log.log_action config ~agent_id:actor ~action ~details ~outcome ()
   with
   | Eio.Cancel.Cancelled _ as exn ->
       let bt = Printexc.get_raw_backtrace () in
       Printexc.raise_with_backtrace exn bt
   | exn ->
       Log.Misc.warn "shared storage audit write failed action=%s actor=%s: %s"
-        action actor (Printexc.to_string exn)
+        (Audit_log.action_to_string action) actor (Printexc.to_string exn)
 ;;
 
 let grant_action_name = function
@@ -703,7 +718,7 @@ let make_grant_fields ~authorize =
         | Error err ->
             (match err with
              | Keeper_host_exchange.Storage_error Storage.Denied ->
-                 record_audit ~config ~actor ~action:"shared_storage_transfer"
+                 record_audit ~config ~actor ~action:Audit_log.Transfer
                    ~details:(`Assoc
                      [ "storage", `String (audit_text storage)
                      ; "directory", `String (audit_text (String.concat "/" directory))
@@ -768,7 +783,7 @@ let make_grant_fields ~authorize =
         match result with
         | Error err ->
             let code = Keeper_host_exchange.error_code err in
-            record_audit ~config ~actor ~action:"shared_storage_transfer"
+            record_audit ~config ~actor ~action:Audit_log.Transfer
               ~details:(`Assoc
                 [ "storage", `String (audit_text storage)
                 ; "directory", `String dir_label
@@ -782,7 +797,7 @@ let make_grant_fields ~authorize =
             let bytes = String.length content in
             let sha256 = Agent_core_sha256.hex content in
             let binary = String.contains content '\000' || not (String.is_valid_utf_8 content) in
-            record_audit ~config ~actor ~action:"shared_storage_transfer"
+            record_audit ~config ~actor ~action:Audit_log.Transfer
               ~details:(`Assoc
                 [ "storage", `String (audit_text storage)
                 ; "directory", `String dir_label
@@ -836,14 +851,14 @@ let make_grant_fields ~authorize =
       ~resolve:(fun info () name expected_revision raw action keeper_revision ->
         let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Mutation" ~field in
         let reply =
-          let* keeper = Name.of_string raw |> Result.map_error Gql_field_error.failed in
-          let* change = parse_action action keeper_revision |> Result.map_error Gql_field_error.failed in
+          let* change =
+            parse_action action raw keeper_revision |> Result.map_error Gql_field_error.failed in
           Storage.change_grant ~base_path:config.Workspace.base_path
-            ~name ~expected_revision ~reads_keeper ~keeper change
+            ~name ~expected_revision ~reads_keeper change
           |> outcome
         in
         let result_str, audit_outcome = grant_outcome_audit reply in
-        record_audit ~config ~actor ~action:"shared_storage_grant"
+        record_audit ~config ~actor ~action:Audit_log.Grant
           ~details:(`Assoc
             [ "storage", `String (audit_text name)
             ; "target_kind", `String "keeper"
@@ -885,7 +900,7 @@ let make_grant_fields ~authorize =
               else Ok Addon_changed
         in
         let result_str, audit_outcome = grant_outcome_audit reply in
-        record_audit ~config ~actor:auth.actor ~action:"shared_storage_grant"
+        record_audit ~config ~actor:auth.actor ~action:Audit_log.Grant
           ~details:(`Assoc
             [ "storage", `String (audit_text name)
             ; "target_kind", `String "addon"
@@ -963,7 +978,7 @@ let make_grant_fields ~authorize =
              | Some s when reply <> Ok Invalid_subfolder -> [ "subfolder", `String (audit_text s) ]
              | Some _ | None -> [])
         in
-        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_register"
+        record_audit ~config:auth.config ~actor:auth.actor ~action:Audit_log.Register
           ~details:(`Assoc fields) ~outcome:audit_outcome;
         reply)
   in
@@ -983,7 +998,7 @@ let make_grant_fields ~authorize =
         in
         invalidate_presets_cache ~base_path:auth.config.Workspace.base_path;
         let result_str, audit_outcome = remove_outcome_audit reply in
-        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_remove"
+        record_audit ~config:auth.config ~actor:auth.actor ~action:Audit_log.Remove
           ~details:(`Assoc [ "storage", `String (audit_text name); "result", `String result_str ])
           ~outcome:audit_outcome;
         reply)
@@ -1098,7 +1113,7 @@ let make_grant_fields ~authorize =
           ]
           @ validated_fields
         in
-        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_register"
+        record_audit ~config:auth.config ~actor:auth.actor ~action:Audit_log.Register
           ~details:(`Assoc fields) ~outcome:audit_outcome;
         reply)
   in
@@ -1115,7 +1130,7 @@ let make_grant_fields ~authorize =
           |> s3_probe_reply
         in
         let result_str, audit_outcome = s3_probe_outcome_audit reply in
-        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_probe"
+        record_audit ~config:auth.config ~actor:auth.actor ~action:Audit_log.Probe
           ~details:(`Assoc
             [ "backend", `String "s3"
             ; "storage", `String (audit_text storage)

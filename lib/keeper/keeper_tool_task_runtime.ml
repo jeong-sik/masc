@@ -122,13 +122,20 @@ let task_create_failure_route : Workspace_task.add_task_error -> task_create_fai
 ;;
 
 
-let find_task_goal_id config task_id =
-  let index = Workspace_goal_index.build_task_goal_map_for_config config in
-  (* Match the list directly instead of [List.hd]: the builder appends every
-     goal id, and returning the first preserves persisted link order. *)
-  match Workspace_goal_index.Task_id_map.find_opt task_id index with
-  | Some (goal_id :: _) -> Some goal_id
-  | Some [] | None -> None
+(* The claimed Task's Goal. Links that cannot be read are said, not shown as a
+   Task with no Goal. *)
+let claimed_task_goal_fields config task_id =
+  match Workspace_goal_index.read_task_goal_map_r config with
+  | Ok goals_by_task ->
+    [ ( "goal_id"
+      , Json_encode.string_opt
+          (List.nth_opt (Workspace_goal_index.goals_for_task goals_by_task ~task_id) 0) )
+    ]
+  | Error detail ->
+    Log.Keeper.warn
+      "could not read Goal links for claimed Task %s. See claimed_task.goal_links_unread"
+      task_id;
+    [ "goal_id", `Null; "goal_links_unread", `String detail ]
 ;;
 
 let sync_keeper_meta_current_task
@@ -302,6 +309,20 @@ let evidence_artifact_reader ~config ~(meta : keeper_meta) () =
     Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile
   with
   | Keeper_types_profile_sandbox.Endpoint_owned ->
+      (* One submission reads its files one after another. A check that an SSH
+         endpoint did not answer is not reused, so every file would wait for
+         the connection again: the first file's check answers for the rest. A
+         guest has no such check. *)
+      let ready =
+        lazy
+          (match meta.sandbox_profile with
+           | Keeper_types_profile_sandbox.Remote_ssh ->
+             Keeper_sandbox_remote_lane.attached_guest_endpoint
+               ~access:Keeper_sandbox_remote.Read_only ~config ~meta ()
+             |> Result.map ignore
+           | Keeper_types_profile_sandbox.Micro_vm | Keeper_types_profile_sandbox.Docker ->
+             Ok ())
+      in
       Some
         (fun ~worker ~relative ->
            let module Store = Workspace_verification_store in
@@ -323,7 +344,11 @@ let evidence_artifact_reader ~config ~(meta : keeper_meta) () =
            in
            if not (String.equal worker meta.name) then
              Error Store.Evidence_outside_worker_playground
-           else if Store.is_binary_artifact_path relative
+           else
+           match Lazy.force ready with
+           | Error reason -> backend_error reason
+           | Ok () ->
+           if Store.is_binary_artifact_path relative
            then read_complete ()
            else
            match
@@ -779,7 +804,6 @@ let handle_keeper_task_tool_with_outcome
       match result with
       | Workspace.Claim_next_claimed
           { task_id; title; priority; _ } ->
-          let matched_goal_id = find_task_goal_id config task_id in
           [
             ( "claim_observation",
               Task.Tool.build_claim_observation_payload
@@ -787,12 +811,11 @@ let handle_keeper_task_tool_with_outcome
                 ~task_id );
             ( "claimed_task",
               `Assoc
-                [
+                ([
                   ("task_id", `String task_id);
                   ("title", `String title);
                   ("priority", `Int priority);
-                  ("goal_id", Json_encode.string_opt matched_goal_id);
-                ] );
+                ] @ claimed_task_goal_fields config task_id) );
           ]
       | Workspace.Claim_next_no_unclaimed
       | Workspace.Claim_next_error _ -> []

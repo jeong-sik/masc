@@ -1637,6 +1637,34 @@ let test_corrupt_pending_confirms_is_read_error () =
   | _first :: _second :: _rest -> fail "expected one global waiting row, got multiple"
 ;;
 
+let test_a_held_call_waits_under_its_tool () =
+  with_workspace
+  @@ fun config ->
+  let keeper_name = "held-call-keeper" in
+  ensure_keeper config keeper_name;
+  let base_path = config.Workspace_utils_backend_setup.base_path in
+  (match Masc.Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error error ->
+     fail (Masc.Keeper_approval_queue_result.install_error_to_string error));
+  (match
+     Masc.Keeper_approval_queue.submit_pending ~keeper_name
+       ~tool_name:Masc.Keeper_gate_types.(scoped_review_operation Judge_first)
+       ~input:(`Assoc [ Masc.Keeper_gate_types.held_tool_key, `String "WebSearch" ])
+       ~call_summary:None ~base_path ~origin:Keeper_approval_origin.unavailable ()
+   with
+   | Ok _ -> ()
+   | Error error ->
+     fail (Masc.Keeper_approval_queue_result.storage_error_to_string error));
+  match find_keeper (Server_keeper_waiting_inventory.dashboard_json config) keeper_name with
+  | None -> fail "the Keeper has no row"
+  | Some keeper ->
+    check (list string) "the tool it waits to call" [ "WebSearch" ]
+      (U.(keeper |> member "waiting_on" |> to_list)
+       |> List.filter (fun row -> String.equal "hitl_pending" (json_string_member "source" row))
+       |> List.map (json_string_member "waiting_on"))
+;;
+
 let test_unavailable_pending_approval_store_is_read_error () =
   with_workspace
   @@ fun config ->
@@ -2067,6 +2095,8 @@ let () =
             test_global_pending_confirm_is_actionable_row
         ; test_case "corrupt pending confirms is read_error" `Quick
             test_corrupt_pending_confirms_is_read_error
+        ; test_case "a held call waits under its tool" `Quick
+            test_a_held_call_waits_under_its_tool
         ; test_case "unavailable pending approval store is read_error" `Quick
             test_unavailable_pending_approval_store_is_read_error
         ; test_case "health counts waiting without alarm" `Quick test_health_counts_normal_waiting_without_alarm

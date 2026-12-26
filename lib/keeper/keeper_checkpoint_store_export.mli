@@ -22,7 +22,7 @@ type persist_error =
   | Persist_unencodable of Agent_core.Error.t
   | Persist_content_mismatch of
       { reference : Keeper_checkpoint_ref.t
-      ; content : string
+      ; content : Agent_core_sha256.t
       }
   | Persist_objects_failed of Keeper_checkpoint_object_store.write_error
   | Persist_canonical_unavailable of Keeper_checkpoint_store_ref_errors.checkpoint_ref_load_error
@@ -56,8 +56,8 @@ type backup_error =
   | Backup_canonical_unreadable of checkpoint_load_error
   | Backup_canonical_absent
   | Backup_content_changed of
-      { expected : string
-      ; actual : string
+      { expected : Agent_core_sha256.t
+      ; actual : Agent_core_sha256.t
       }
   | Backup_object_unreadable of
       { digest : string
@@ -77,4 +77,4 @@ val back_up_canonical :
   session_id:string ->
   ownership_root:string ->
   backup_dir:string ->
-  content:string -> (canonical_backup, backup_error) result
+  content:Agent_core_sha256.t -> (canonical_backup, backup_error) result

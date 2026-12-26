@@ -942,10 +942,13 @@ let test_file_read_rejects_lost_scope lost () =
                   let root = Filename.concat base_path "checkout" in
                   mkdir_p root;
                   let repository : Repo_manager_types.repository =
-                    { id = "selected"; name = "selected"; url = root; local_path = root;
-                      aliases = []; default_branch = "main"; keepers = [];
+                    { id = "selected"; name = "selected";
+                      url = valid (Repo_manager_types.Git_url.of_string root);
+                      local_path = root; aliases = [];
+                      default_branch = Repo_manager_types.Branch.main; keepers = [];
                       status = Repo_manager_types.Active; auto_sync = false;
-                      sync_interval = 0; created_at = Int64.zero; updated_at = Int64.zero } in
+                      sync_interval = Repo_manager_types.Sync_interval.zero;
+                      created_at = Int64.zero; updated_at = Int64.zero } in
                   valid (Repo_store.save_all ~base_path [repository]);
                   let withdraw () = match removed with
                     | `Registration -> valid (Repo_store.remove ~base_path repository.id)
@@ -1152,9 +1155,14 @@ let test_git_status_refuses_a_graphql_id () =
   with_workspace_read_routes (fun ~base_path ~get ->
     catalog_git ~cwd:base_path [ "init"; "-b"; "main" ];
     let repository : Repo_manager_types.repository =
-      { id = "masc"; name = "masc"; url = "https://github.com/example/masc.git"
-      ; local_path = base_path; aliases = []; default_branch = "main"; keepers = []
-      ; status = Repo_manager_types.Active; auto_sync = false; sync_interval = 0
+      { id = "masc"; name = "masc"
+      ; url =
+          Result.get_ok
+            (Repo_manager_types.Git_url.of_string "https://github.com/example/masc.git")
+      ; local_path = base_path; aliases = []
+      ; default_branch = Repo_manager_types.Branch.main; keepers = []
+      ; status = Repo_manager_types.Active; auto_sync = false
+      ; sync_interval = Repo_manager_types.Sync_interval.zero
       ; created_at = 0L; updated_at = 0L }
     in
     (match Repo_store.save_all ~base_path [ repository ] with

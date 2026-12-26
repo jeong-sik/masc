@@ -38,6 +38,9 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
   const { store, desk, sandbox, writes, askedPatchIdRef, putAwayBars } = input
   const awaitsFirstLoadRef = useRef(input.awaitsFirstLoad)
   const take = (next: PatchbaySnapshot) => {
+    // Even when we keep unsaved edits, the first press only covers a
+    // continuously deletable revision, whatever prompted the read.
+    desk.dropDeleteUnlessListed(next)
     store.update(next)
     store.setLoadError(null)
   }
@@ -97,7 +100,6 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
     // engine did last. A patch removed elsewhere gives way to the first one left.
     onAnnounced: (next) => {
       take(next)
-      desk.dropDeleteUnlessListed(next)
       // A draft the stored copy must not replace: unsaved edits, a patch never
       // saved, a preset preview or a walkthrough.
       const held = input.editsOnRack || desk.isNew || sandbox.preset !== null || sandbox.walkthrough !== null
@@ -118,7 +120,7 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
       const usedIds = listed !== null
         ? [...listed.patches.map((p) => p.id), ...listed.refusedPatches.map((f) => f.idOrFile)]
         : input.takenPatchIds
-      if (listed !== null) store.update(listed)
+      if (listed !== null) take(listed)
       const freeId = nextFreePatchId(takenId, usedIds)
       desk.takeId(takenId, freeId)
       const notice = `${takenId} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 초안 ID 를 ${freeId} 로 바꿨습니다. 저장을 다시 눌러 주세요.`

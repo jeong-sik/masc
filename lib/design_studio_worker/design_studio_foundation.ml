@@ -38,8 +38,8 @@ type line = (string, sort, said) Laws.line
 type t = { name : string; about : string option; lines : line list }
 
 let line : line Argument_shape.t = Argument_shape.(closed (
-    let+ key = need "key" text and+ sort = need "sort" (one_of (List.map (fun sort -> sort_text sort, sort) sorts)) and+ needs = need "needs" (many text)
-    and+ written = need "text" text and+ wrong = may "wrong" text in
+    let+ key = need "key" text and+ sort = need "sort" (one_of (List.map (fun sort -> sort_text sort, sort) sorts))
+    and+ needs = need "needs" (many text) and+ written = need "text" text and+ wrong = may "wrong" text in
     { Laws.key; sort; needs; text = { written; wrong } }))
 
 let shape = Argument_shape.(closed (
@@ -72,8 +72,20 @@ let text { name; about; lines } =
 type flaw =
   | Cannot_be_read of line list
   | Decided_twice of string
+  | One_in_css of { first : string; later : string }
   | Lacks of { who : string; what : string }
   | Runs_in_a_circle of string list
+
+let in_css name = "--" ^ String.map (function '.' -> '-' | letter -> letter) name
+
+(* The engine tells of it when a foundation comes whole. Here a line is added, or
+   a facet is taken from a draft that spells the name in the other way. *)
+let rec two_in_one = function
+  | [] -> None
+  | first :: more ->
+    (match List.find_opt (fun name -> String.equal (in_css first) (in_css name)) more with
+     | Some later -> Some (One_in_css { first; later })
+     | None -> two_in_one more)
 
 (* A promise needs names and nothing needs a promise, so a name that a promise
    lacks is found here, too. *)
@@ -85,8 +97,13 @@ let order = function
      | [] ->
        (match Laws.order String.equal lines with
         | Laws.Ordered keys ->
-          let promises = List.map (fun (line : line) -> line.key) (List.filter is_promise lines) in
-          Ok (List.filter (fun key -> not (List.mem key promises)) keys)
+          let promises, names = List.partition is_promise lines in
+          let keys_of = List.map (fun (line : line) -> line.key) in
+          (match two_in_one (keys_of names) with
+           | Some flaw -> Error flaw
+           | None ->
+             let promises = keys_of promises in
+             Ok (List.filter (fun key -> not (List.mem key promises)) keys))
         | Twice key -> Error (Decided_twice key)
         | Missing (who, what) -> Error (Lacks { who; what })
         | Circle keys -> Error (Runs_in_a_circle keys)))

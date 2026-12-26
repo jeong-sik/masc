@@ -56,10 +56,15 @@ let maker_shape = Argument_shape.(checked (function
 
 let maker_text ({ engine; browser } : Engine.maker) = Store.texts [ engine; browser ]
 
+(* A row that says it in another way, such as one of another version of the
+   worker, is as good as none: the drawing can be made again. *)
 let of_row row =
-  let* maker = Store.json_at maker_shape row 0 in
-  let+ drawn = Store.json_at Protocol.drawn row 1 in
-  { drawn; maker }
+  let made =
+    let* maker = Store.json_at maker_shape row 0 in
+    let+ drawn = Store.json_at Protocol.drawn row 1 in
+    { drawn; maker } in
+  Result.iter_error (fun why -> prerr_endline ("Design Studio draws anew what it cannot read: " ^ why)) made;
+  Ok (Result.to_option made)
 
 let is_there studio ({ drawn = { page; shown; _ }; _ } : made) =
   let names = page :: List.concat_map (fun ({ picture; glance; outline; facts; _ } : Protocol.shown) ->
@@ -70,9 +75,9 @@ let find studio what ~by =
   let asked, values = match by with
     | None -> "", []
     | Some maker -> "AND made_by = ? ", [ maker_text maker ] in
-  Store.read studio.store (fun db ->
+  Result.map Option.join (Store.read studio.store (fun db ->
       Store.first db (Printf.sprintf "SELECT made_by, drawn FROM drawings WHERE what = ? %sORDER BY seq DESC LIMIT 1" asked)
-        (Store.text what :: values) of_row)
+        (Store.text what :: values) of_row))
 
 let keep studio what maker sent =
   Store.write studio.store (fun db ->
@@ -82,11 +87,13 @@ let keep studio what maker sent =
 
 (* -- Drawing. -- *)
 
+let seconds_for_fonts = 120.
+
 let draw studio { what; to_ask; question } ~fetch () =
   (* The page is drawn all the same, and says which fonts it lacks. *)
   if fetch then Result.iter_error (fun trouble ->
       prerr_endline ("Design Studio could not ask for fonts: " ^ Engine.words_of trouble))
-      (Engine.ask studio.engine (Protocol.fonts to_ask));
+      (Engine.ask studio.engine ~until:(Engine.after studio.engine seconds_for_fonts) (Protocol.fonts to_ask));
   let+ (drawn, sent), maker = Engine.drawn_by studio.engine question in
   (* A page that lacks a font is drawn again when somebody asks for it. *)
   if drawn.whole then

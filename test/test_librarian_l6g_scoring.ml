@@ -132,8 +132,8 @@ let settle_plan label (case : Scoring.case) text =
   | Error rejection ->
     failf "%s: decode rejected as %s" label (Answer.rejection_kind rejection)
   | Ok answer ->
-    Plan.of_answer ~shown:case.shown ~facts:case.facts ~removed_since:[] ~at:1795090000.0
-      ~trace_id:"l6g-corpus" answer
+    Plan.of_answer ~keeper:"keeper-a" ~shown:case.shown ~facts:case.facts ~removed_since:[]
+      ~at:1795090000.0 ~trace_id:"l6g-corpus" answer
 ;;
 
 let has_claim claim (facts : Types.fact list) =

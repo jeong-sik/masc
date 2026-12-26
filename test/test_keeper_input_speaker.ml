@@ -7,8 +7,9 @@
       existed), two entries are Duplicate.
    3. The entry survives an AGENT_CORE checkpoint round trip unchanged.
    4. An Ask answer's speaker comes from its responder's surface.
-   5. A guest keeps its own kind through JSON and the Librarian header, so a
-      stored guest line is never read back as an ordinary chat speaker. *)
+   5. The owner's account and a guest keep their own kinds through JSON and the
+      Librarian header, so a stored line of either is never read back as an
+      ordinary chat speaker. *)
 
 open Alcotest
 
@@ -28,21 +29,27 @@ let external_speaker =
   S.External
     { S.channel = "slack"; user_id = Some "U042"; user_name = Some "Kim Lee" }
 
-let guest_fields = { S.channel = "slack"; user_id = Some "U042"; user_name = Some "Kim Lee" }
+let account = { S.channel = "slack"; user_id = Some "U042"; user_name = Some "Kim Lee" }
 
 let all_speakers =
   [ S.Person S.Owner
   ; S.Person (S.Keeper (keeper_id "beta"))
   ; S.Person external_speaker
   ; S.Person (S.External { S.channel = "discord"; user_id = None; user_name = None })
-  ; S.Person (S.Guest guest_fields)
+  ; S.Person (S.Owner_account account)
+  ; S.Person (S.Owner_account { S.channel = "slack"; user_id = Some "U043"; user_name = None })
+  ; S.Person (S.Guest account)
   ; S.Person (S.Guest { S.channel = "slack"; user_id = Some "U043"; user_name = None })
   ; S.Person (S.Agent_session "codex-session")
   ; S.Host_prompt (S.Autonomous_wake { answered_asks = [] })
   ; S.Host_prompt S.Official_client_resume
+  ; S.Host_prompt (S.Request_sent_again { requested_by = S.Owner; request = None })
+  ; S.sent_again ~requested_by:(S.Guest account) ~request:"요청\n\n본문"
   ; S.Host_prompt
       (S.Autonomous_wake
-         { answered_asks = [ S.Owner; S.Keeper (keeper_id "beta"); external_speaker ] })
+         { answered_asks =
+             [ S.Owner; S.Owner_account account; S.Keeper (keeper_id "beta"); external_speaker ]
+         })
   ]
 
 let test_json_round_trip () =
@@ -65,6 +72,8 @@ let test_invalid_json_is_rejected () =
     (`Assoc [ "kind", `String "keeper"; "keeper_id", `String "Beta" ]);
   rejected "missing external user fields"
     (`Assoc [ "kind", `String "external"; "channel", `String "slack" ]);
+  rejected "missing owner's account user fields"
+    (`Assoc [ "kind", `String "owner_account"; "channel", `String "slack" ]);
   rejected "missing guest user fields"
     (`Assoc [ "kind", `String "guest"; "channel", `String "slack" ]);
   rejected "agent session without a name" (`Assoc [ "kind", `String "agent_session" ]);
@@ -79,6 +88,29 @@ let test_invalid_json_is_rejected () =
         [ "kind", `String "host_prompt"
         ; "host_prompt", `String "autonomous_wake"
         ; "answered_asks", `List [ S.to_json (S.Host_prompt (S.Autonomous_wake { answered_asks = [] })) ]
+        ]);
+  rejected "request sent again without who asked"
+    (`Assoc [ "kind", `String "host_prompt"; "host_prompt", `String "request_sent_again" ]);
+  let replay fields =
+    `Assoc
+      ([ "kind", `String "host_prompt"
+       ; "host_prompt", `String "request_sent_again"
+       ; "requested_by", S.to_json (S.Person S.Owner)
+       ] @ fields)
+  in
+  let digest =
+    let valid = S.to_json (S.sent_again ~requested_by:S.Owner ~request:"x") in
+    "request_sha256", Yojson.Safe.Util.member "request_sha256" valid
+  in
+  rejected "missing prefix digest" (replay [ "request_bytes", `Int 1 ]);
+  rejected "missing prefix length" (replay [ digest ]);
+  rejected "negative prefix length" (replay [ "request_bytes", `Int (-1); digest ]);
+  rejected "invalid prefix digest" (replay [ "request_bytes", `Int 1; "request_sha256", `String "" ]);
+  rejected "request sent again for a host prompt"
+    (`Assoc
+        [ "kind", `String "host_prompt"
+        ; "host_prompt", `String "request_sent_again"
+        ; "requested_by", S.to_json (S.Host_prompt S.Official_client_resume)
         ]);
   rejected "not an object" (`String "owner")
 
@@ -131,20 +163,26 @@ let test_checkpoint_round_trip () =
          (classification_label (S.classify second.metadata))
      | messages -> failf "expected two messages, got %d" (List.length messages))
 
-(* The same account written as a guest and as an ordinary chat speaker are
-   two different speakers, on the wire and in the header the model reads. *)
-let test_guest_keeps_its_kind () =
-  let guest = S.Person (S.Guest guest_fields) in
-  let ordinary = S.Person (S.External guest_fields) in
-  check bool "a guest is not the same speaker as an ordinary chat speaker" false
-    (S.equal guest ordinary);
-  check string "wire kind" "guest"
-    Yojson.Safe.Util.(S.to_json guest |> member "kind" |> to_string);
-  check string "header" {|guest{channel="slack",user_id="U042",user_name="Kim Lee"}|}
-    (S.header_value (S.Present guest));
-  check string "an ordinary chat speaker keeps its header"
-    {|external{channel="slack",user_id="U042",user_name="Kim Lee"}|}
-    (S.header_value (S.Present ordinary))
+(* One account as the owner's, as a guest's and as an ordinary chat speaker's
+   is three different speakers, on the wire and in the header the model reads. *)
+let test_an_account_keeps_its_kind () =
+  let kinds =
+    [ "owner_account", S.Person (S.Owner_account account)
+    ; "guest", S.Person (S.Guest account)
+    ; "external", S.Person (S.External account)
+    ]
+  in
+  List.iter
+    (fun (kind, value) ->
+      check string "wire kind" kind
+        Yojson.Safe.Util.(S.to_json value |> member "kind" |> to_string);
+      check string "header" (kind ^ {|{channel="slack",user_id="U042",user_name="Kim Lee"}|})
+        (S.header_value (S.Present value));
+      check (list string) (kind ^ " is no other speaker") [ kind ]
+        (List.filter_map
+           (fun (other, compared) -> if S.equal value compared then Some other else None)
+           kinds))
+    kinds
 
 let test_ask_responder () =
   let responder surface =
@@ -153,6 +191,26 @@ let test_ask_responder () =
   check bool "dashboard answer is the owner" true
     (S.equal (S.Person S.Owner)
        (S.Person (S.of_ask_responder (responder (Masc.Surface_ref.Dashboard { session_id = None })))));
+  let answered = { S.channel = "slack"; user_id = Some "actor-1"; user_name = Some "Park" } in
+  check speaker "a Slack answer is the owner's account, the only one that can give it"
+    (S.Person (S.Owner_account answered))
+    (S.Person
+       (S.of_ask_responder
+          (responder
+             (Masc.Surface_ref.Slack
+                { team_id = Some "T1"; channel_id = "D1"; channel_name = None; thread_ts = None }))));
+  check speaker "a Discord answer is from whoever opened the turn"
+    (S.Person (S.External { answered with S.channel = "discord" }))
+    (S.Person
+       (S.of_ask_responder
+          (responder
+             (Masc.Surface_ref.Discord
+                { guild_id = Some "G1"
+                ; channel_id = "C1"
+                ; channel_name = None
+                ; parent_channel_id = None
+                ; thread_id = None
+                }))));
   check bool "agent-surface answer is external, never a guessed Keeper" true
     (S.equal
        (S.Person
@@ -165,7 +223,7 @@ let () =
       , [ test_case "every speaker round-trips" `Quick test_json_round_trip
         ; test_case "invalid payloads are rejected" `Quick test_invalid_json_is_rejected
         ; test_case "classify" `Quick test_classify
-        ; test_case "a guest keeps its kind" `Quick test_guest_keeps_its_kind
+        ; test_case "an account keeps its kind" `Quick test_an_account_keeps_its_kind
         ] )
     ; ( "checkpoint"
       , [ test_case "the entry survives a checkpoint round trip" `Quick

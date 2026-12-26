@@ -210,6 +210,7 @@ type initialized_owner_state
 type activated_owner_state =
   { state : Mcp_server.server_state
   ; path_diagnostics : Server_base_path_diagnostics.t
+  ; failed_operations : Keeper_failed_operation_retry.t
   ; domain_pool : Domain_pool.t
   }
 
@@ -295,12 +296,14 @@ val start_post_ready_owner_lanes :
   net:Eio_context.eio_net ->
   env:Eio_unix.Stdenv.base ->
   access:Runtime_account_access.published ->
+  failed_operations:Keeper_failed_operation_retry.t ->
   Mcp_server.server_state ->
   string * string
 (** Start the transport-neutral post-readiness lanes in their required order:
     the application-owned system-LLM completion authority, then background
-    maintenance. Both HTTP and stdio use this sequence. The wake of the
-    Librarian Addon and the World Memory curator start only where
+    maintenance. Both HTTP and stdio use this sequence. The maintenance starts
+    with [failed_operations], before retention removes old journals. The wake
+    of the Librarian Addon and the World Memory curator start only where
     {!runs_memory_lanes} holds for [access]. *)
 
 (** Starts the engine on [access], which the caller published: the four

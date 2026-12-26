@@ -9,7 +9,7 @@ export function useRackMode(input: {
   /** Names what is on the rack: the patch, and the preset or walkthrough it is seen in. */
   readonly shownKey: string
   readonly patch: Parameters<typeof defaultRackMode>[0]
-  /** A worked example is only looked at. */
+  /** A worked example or a stored patch the server does not let this reader edit. */
   readonly viewOnly: boolean
 }): { readonly mode: RackMode; readonly choose: (mode: RackMode) => void } {
   const { shownKey } = input

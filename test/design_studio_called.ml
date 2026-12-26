@@ -59,12 +59,12 @@ let knows ~kept ~drawn { ask; question; _ } =
 
 type run = { clock : clock; played : t; kit : Kit.t; worker : State.t }
 
-let start ~sw ?(max_reply_bytes = 1_000_000) ?(begins = Design_studio_played.start) folder =
+let start ~sw ?(max_reply_bytes = 1_000_000) ?(begins = Design_studio_played.start) ?shared folder =
   let inside name = Bytes.create (Filename.concat folder name) in
   let clock = clock () and played = create (knows ~kept:(inside "kept") ~drawn:(inside "drawn")) in
-  let kit = Kit.create ~sw ~state:folder ~folder:None ~browser:None ~start:(begins played)
+  let kit = Kit.create ~sw ~state:folder ~folder:shared ~browser:None ~start:(begins played)
       ~now:(fun () -> clock.time) ~chance:(Fun.const 0) ~sleep:(sleep clock) in
-  { clock; played; kit; worker = State.create kit ~guide:"how to write a page" ~max_reply_bytes }
+  { clock; played; kit = kit (); worker = State.create kit ~guide:"how to write a page" ~max_reply_bytes }
 
 type told = { text : string; pictures : string list; refused : bool }
 
@@ -89,6 +89,16 @@ let structured (result : Mcp_protocol.Mcp_types.tool_result) = match result.is_e
 let drafts run = ok (Store.read run.kit.store (fun db -> Drafts.of_design db "slow-bread"))
 let kept run = List.map (fun (draft : Drafts.t) -> draft.n) (drafts run)
 let asks run ask = List.exists (fun asked -> String.equal asked.ask ask) run.played.heard
+
+(* A call that is not answered before its ten seconds are over. *)
+let after_ten_seconds ~sw run ?keeper tool arguments =
+  let answer = later ~sw (fun () -> call run ?keeper tool arguments) in
+  pass run.clock 9.;
+  Alcotest.(check bool) "it waits" true (Option.is_none (answer ()));
+  pass run.clock 1.;
+  match answer () with
+  | Some told -> told
+  | None -> Alcotest.fail "it waits for ever"
 
 let holding ask run =
   let knows = run.played.reply in

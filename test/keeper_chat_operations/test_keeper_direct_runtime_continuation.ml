@@ -16,7 +16,7 @@ let input = match Operation.canonical_json input with
   | Ok input -> input | Error _ -> fail "invalid canonical input fixture"
 let checkpoint bytes =
   let trace_id = Keeper_id.Trace_id.of_string "direct-runtime-trace" |> string_ok in
-  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.hex bytes) with
+  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.digest_string bytes) with
   | Ok value -> value | Error _ -> fail "invalid checkpoint fixture"
 let continuation ?(bytes = "original input and three completed tool results") () =
   Semantic.runtime_retry ~not_before:None ~checkpoint:(checkpoint bytes) ~assignment_id:"direct-assignment"
@@ -691,7 +691,8 @@ let test_official_checkpoint_retains_session_input_and_cancel_boundary () = with
       | Ok value -> value | Error error -> fail (Semantic.error_to_string error) in
     let checkpoint : Semantic.official_client_checkpoint =
       { client_kind = Codex; runtime_id = "codex.test"; session_id = "original-thread";
-        turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a'; frame = seed.frame } in
+        turn_id = "yielded-turn"; tool_surface_sha256 = Agent_core_sha256.digest_string "original tools";
+        frame = seed.frame } in
     let authority = Semantic.Official_client checkpoint in
     ignore (Keeper_chat_operation_queue.submit store ~now:11. ~operation_id:steering ~source
       ~input:(`Assoc ["message", `String "New steering for the original task"]) |> ok);

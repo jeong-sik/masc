@@ -129,13 +129,11 @@ let bytes name = function
   | _ -> Error (name ^ " must be a text")
 ;;
 
+(* Whether the name is a Keeper's is asked for each row, by whoever writes it.
+   Asked here, one row of a name that was refused since would close the file. *)
 let scope = function
   | `Null -> Ok Every_keeper
-  | json ->
-    let* keeper = text "keeper" json in
-    if Keeper_config.validate_name keeper
-    then Ok (One_keeper keeper)
-    else Error "keeper is not a Keeper name"
+  | json -> text "keeper" json |> Result.map (fun keeper -> One_keeper keeper)
 ;;
 
 let of_yojson json =

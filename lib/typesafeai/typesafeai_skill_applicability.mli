@@ -7,11 +7,13 @@ type t
 val assess :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   keeper_id:string ->
-  context:Yojson.Safe.t option ->
+  context:(unit -> Yojson.Safe.t) option ->
   reference:Skill_reference.t ->
   body:string ->
   unit -> t
 (** Explicit TOML opt-in and keeper exclusions precede any HTTP request.
+    [context] gives the turn as it may leave this host. It is called once, and
+    only when a request is about to be sent.
     An enabled assessment with available input but no [clock] is an
     advice-unavailable observation and sends no request. A supplied clock
     carries the client's existing request/response deadline.

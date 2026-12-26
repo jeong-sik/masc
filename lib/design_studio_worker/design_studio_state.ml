@@ -10,11 +10,11 @@ module Shape = Argument_shape
 module Show = Design_studio_show
 module Tools = Design_studio_tools
 
-type t = { kit : Kit.t; guide : string; max_reply_bytes : int }
+type t = { kit : unit -> Kit.t; guide : string; max_reply_bytes : int }
 
 let create kit ~guide ~max_reply_bytes = { kit; guide; max_reply_bytes }
 
-let for_a_keeper { kit; guide; _ } keeper = function
+let for_a_keeper kit ~guide ~keeper = function
   | Tools.Draw (asked, sent) -> Make.draw kit ~keeper (asked, sent)
   | Edit (asked, sent) -> Make.edit kit ~keeper (asked, sent)
   | Read asked -> Read.answer kit ~guide ~keeper asked
@@ -23,7 +23,7 @@ let for_a_keeper { kit; guide; _ } keeper = function
 
 let wrong why = Error (Reply.Wrong why)
 
-let called worker arguments = match Lane_addon_call_context.of_json arguments with
+let called kit ~guide arguments = match Lane_addon_call_context.of_json arguments with
   | Error why -> wrong why
   | Ok call ->
     (match List.find_opt (fun (export : Tools.export) -> String.equal export.name call.tool) Tools.exports with
@@ -32,20 +32,19 @@ let called worker arguments = match Lane_addon_call_context.of_json arguments wi
        (match call.principal, Shape.read export.takes "arguments" call.arguments with
         | (Authenticated_agent _ | Host_actor _ | Operator | Anonymous), _ -> wrong "Only a Keeper can use this tool."
         | Keeper _, Error why -> wrong (why ^ ".")
-        | Keeper keeper, Ok asked -> for_a_keeper worker keeper asked))
+        | Keeper keeper, Ok asked -> for_a_keeper kit ~guide ~keeper asked))
 
-let answer ?id worker name arguments =
-  let arguments = Option.value arguments ~default:(`Assoc []) in
+let answer ?id { kit; guide; max_reply_bytes } name arguments =
+  let kit = kit () and arguments = Option.value arguments ~default:(`Assoc []) in
   let of_the_host shape act = Reply.observed (Result.bind (Shape.read shape "arguments" arguments) act) in
-  let store = worker.kit.store in
   if String.equal name Lane_addon_call_context.tool_name then
-    Reply.result ?id ~max_reply_bytes:worker.max_reply_bytes (called worker arguments)
+    Reply.result ?id ~max_reply_bytes (called kit ~guide arguments)
   else if String.equal name Operator.tool.name then
-    Operator.answer ?id ~max_reply_bytes:worker.max_reply_bytes worker.kit arguments
+    Operator.answer ?id ~max_reply_bytes kit arguments
   else if String.equal name Tools.observe then
-    of_the_host Tools.observation (fun () -> Lanes.observation store)
+    of_the_host Tools.observation (fun () -> Lanes.observation kit.store)
   else if String.equal name Tools.host_requests then
-    of_the_host Tools.further (fun after -> Question.listing store ~after)
+    of_the_host Tools.further (fun after -> Question.listing kit.store ~after)
   else if String.equal name Tools.host_result then
-    of_the_host Tools.delivery (fun (id, result) -> Question.delivered store ~now:(worker.kit.now ()) id result)
+    of_the_host Tools.delivery (fun (id, result) -> Question.delivered kit.store ~now:(kit.now ()) id result)
   else Reply.observed (Error (Printf.sprintf "the host calls %s through %s" name Lane_addon_call_context.tool_name))

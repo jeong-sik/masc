@@ -27,51 +27,36 @@
   min-width: 0;
 }
 
-.kp-roster-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  min-width: 0;
-  min-height: 32px;
-}
-
-.kp-roster-title {
-  margin: 0;
-  font-size: var(--fs-14);
-  font-weight: 600;
-  color: var(--fg-1);
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 32px;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.kp-roster-title-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .kp-roster-late {
   flex: none;
   display: inline-flex;
   align-items: center;
 }
 
-/* A phone's roster head: search, sort and create in one row. */
-.kp-roster-find {
+.kp-roster-find,
+.kp-roster-order {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
+}
+
+.kp-roster-order {
+  gap: var(--sp-1);
+}
+
+.kp-roster-order > .kp-modes {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kp-roster-order > .btn-icon {
+  flex: none;
+  min-width: var(--ctrl-h-sm);
+}
+
+.kp-roster-order > .btn-icon:not(:hover) {
+  color: var(--fg-3);
 }
 
 .kp-roster-find > .kp-input {
@@ -82,23 +67,6 @@
 .kp-roster-find > .kp-roster-sort {
   flex: none;
   width: auto;
-}
-
-.kp-roster-note {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-
-.kp-roster-top .btn-primary {
-  flex: none;
-  height: var(--btn-h, 32px);
-  min-height: var(--btn-h, 32px);
-  padding: 0 var(--sp-3);
-  font-size: var(--fs-12);
-  line-height: 1.25;
-  white-space: nowrap;
 }
 
 .kp-input {
@@ -210,9 +178,9 @@
   min-height: clamp(120px, 40dvh, 180px);
 }
 
-/* In landscape the header, group bar and deletion history can exceed the
-   visible height. Let the page move past them while the virtual list keeps
-   its own viewport for measuring rows. */
+/* In landscape the header and the deletion history can exceed the visible
+   height. Let the page move past them while the virtual list keeps its own
+   viewport for measuring rows. */
 :where(:root:has(.ap-shell[data-mobile="true"])) {
   .kp-workspace-shell[data-keeper-pane="list"] {
     overflow-y: auto;
@@ -232,14 +200,10 @@
     align-items: center;
   }
 
-  /* Without the scope row beside it, the phone's one row takes the whole width. */
+  /* Without the scope row beside it, the search takes the whole width. */
   .kp-roster-head:not(:has(> .kp-scope-modes)) > .kp-roster-find {
     grid-column: 1 / -1;
   }
-}
-
-.ap-shell[data-mobile="true"] .kp-roster-top .btn-primary {
-  min-height: var(--mobile-touch-target-min);
 }
 
 .kp-roster-row {
@@ -247,14 +211,18 @@
   align-items: center;
   gap: var(--sp-2);
   width: 100%;
-  height: 60px;
-  padding: var(--sp-2) var(--sp-3);
+  min-height: 46px;
+  padding: var(--sp-1) var(--sp-3);
   border: none;
-  border-bottom: 1px solid var(--line-1);
   background: transparent;
   text-align: left;
   cursor: pointer;
   min-width: 0;
+}
+
+/* A finger needs more room than a pointer. */
+.ap-shell[data-mobile="true"] .kp-roster-row {
+  min-height: 48px;
 }
 
 .kp-roster-row:hover {
@@ -292,6 +260,13 @@
   flex-shrink: 0;
 }
 
+/* A Keeper without a portrait takes as much room as one with it, so the names stand in one line. */
+.kp-roster-avatar :is(.kb-portrait, .kb-sigil) {
+  display: flex;
+  width: 28px;
+  height: 28px;
+}
+
 .kp-status-dot {
   position: absolute;
   right: -1px;
@@ -308,8 +283,9 @@
 .kp-status-dot[data-tone="bad"] { background: var(--err); }
 .kp-status-dot[data-tone="brass"] { background: var(--brass-1); }
 
-/* Two lines, each cut where it runs out: the name beside the context pill,
-   and what the Keeper is doing beside the small label of the chosen mode. */
+/* Two lines: the name beside what the Keeper is connected to, and what it is
+   doing beside how full its context is. A long name goes on to a line more;
+   the rest is cut where it runs out. */
 .kp-roster-text,
 .kp-roster-info {
   display: flex;
@@ -338,10 +314,9 @@
 .kp-roster-name {
   font-size: var(--fs-13);
   font-weight: 600;
+  line-height: 1.25;
   color: var(--fg-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .kp-roster-sub {
@@ -353,72 +328,35 @@
   white-space: nowrap;
 }
 
-.kp-roster-line > .kp-pill {
-  flex-shrink: 0;
+/* How full the context is. It takes a colour once that matters. */
+.kp-roster-ctx {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
 }
 
-/* What a Keeper is connected to: the channels it is bound through, then its attached services. One box,
-   so the narrow row below places the two strips together. */
+.kp-roster-ctx > .kp-ring-svg {
+  width: 11px;
+  height: 11px;
+}
+
+.kp-roster-ctx .kp-ring-fill {
+  stroke: currentcolor;
+}
+
+.kp-roster-ctx[data-tone="warn"] { color: var(--warn-fg); }
+.kp-roster-ctx[data-tone="bad"] { color: var(--err-fg); }
+
+/* What a Keeper is connected to: the channels it is bound through, then its attached services. */
 .kp-roster-marks {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
   flex: none;
-}
-
-@container keeper-roster (max-width: 260px) {
-  .kp-roster-row {
-    height: auto;
-    min-height: 60px;
-  }
-
-  /* The third row holds the context pill and the side label, and the marks of what the Keeper is
-     connected to take a fourth. Beside the label they cut it: measured on a roster 252px wide, four
-     channel marks and a count left a group label 10px of the 78px it needs, and on one 200px wide four
-     marks ran 13px past the text column. */
-  .kp-roster-text {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-  }
-
-  .kp-roster-line {
-    display: contents;
-  }
-
-  .kp-roster-name,
-  .kp-roster-state {
-    grid-column: 1 / -1;
-  }
-
-  .kp-roster-name {
-    grid-row: 1;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  .kp-roster-state {
-    grid-row: 2;
-  }
-
-  .kp-roster-line > .kp-pill {
-    grid-area: 3 / 1;
-    justify-self: start;
-  }
-
-  .kp-roster-line > .kp-roster-marks {
-    grid-area: 4 / 1 / auto / -1;
-    justify-self: start;
-    margin-block-start: var(--sp-1);
-  }
-
-  /* Named through its line so the cap below outranks the wide row's fixed cap further down: the label
-     then shrinks to the room the context pill leaves and is cut there, and never runs over it. */
-  .kp-roster-line > .kp-roster-side {
-    grid-area: 3 / 2;
-    justify-self: end;
-    max-width: 100%;
-  }
 }
 
 /* The state of a row: how long its turn has run, kept whole, then what the

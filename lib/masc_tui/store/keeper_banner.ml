@@ -176,7 +176,17 @@ let keeper_diagnostic_banner ~name (m : Model.t) : keeper_banner_row list =
                 text = String.concat " · " blocker_parts;
               }
         | [] -> None)
-    | Some _ | None -> None
+    (* The server names a refusal only for a keeper that is down. *)
+    | Some d ->
+        Option.map
+          (fun reason ->
+            {
+              tone = Theme.Status_critical;
+              glyph = Glyph.Live_failing;
+              text = say ~ko:"시작 안 함: " ~en:"Not started: " ^ reason;
+            })
+          d.boot_refusal
+    | None -> None
   in
   let line2_opt =
     let rest_part =

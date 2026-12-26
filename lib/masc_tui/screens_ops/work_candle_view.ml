@@ -139,18 +139,6 @@ let candle_event_summary ~lang = function
               ~ko:(Printf.sprintf "%s (모델이 판정 질문을 받지 않음)" goal_id)
               ~en:(Printf.sprintf "%s (model refused the question)" goal_id) )
 
-let candle_decay_parameters (ledger : Wire_candle.candle_ledger) =
-  match
-    ( ledger.balance_error
-    , float_of_string_opt ledger.circulating_milli
-    , ledger.half_life_sec )
-  with
-  | None, Some milli, Some half_life_sec
-    when Float.is_finite milli && milli >= 0.0
-         && Float.is_finite half_life_sec && half_life_sec > 0.0 ->
-      Some (milli /. 1000.0, half_life_sec)
-  | _ -> None
-
 let build_decay_curve_samples ~circulating_c ~half_life_sec =
   let sample_count = 28 in
   let horizon_sec = 7.0 *. 86400.0 in
@@ -312,7 +300,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     if not (Rect.is_empty panes.summary) then
       draw_candle_kpi_strip grid ~rect:panes.summary ~theme ~model ~cache ~ledger_opt
         ~unlinked_n ~unattrib_n ~fenced_n;
-    let decay = Option.bind ledger_opt candle_decay_parameters in
+    let decay = Option.bind ledger_opt Candle_balances_layout.decay in
     let balance_title =
       match decay with
       | Some (_, half_life_sec) ->
@@ -350,26 +338,18 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     if not (Rect.is_empty b_inner) then begin
       let bg = Color.of_rgb theme.surface_1 in
       let pad_x = Ops_common.pad_x_for ~model b_inner in
-      let content = Card.pad_inner ~pad_x b_inner in
       match ledger_opt with
       | None ->
           Ops_common.draw_observed_empty grid ~rect:b_inner ~theme
             ~lang:model.lang model.work.candle_ledger
             ~empty_msg:
               (Say.make ~ko:"Candle 원장 데이터 없음" ~en:"No Candle ledger data")
-      | Some _ ->
-          let chart_h =
-            match decay with
-            | None -> 0
-            | Some _ ->
-                if content.h >= 10 then 6
-                else if content.h >= 6 then 4
-                else if content.h >= 3 then 2
-                else 0
+      | Some ledger ->
+          let { Candle_balances_layout.chart; heading; table } =
+            Candle_balances_layout.of_ledger ~bp b_inner ledger
           in
-          let chart_r, rest_r = Rect.split_v content ~top_h:chart_h in
           (match decay with
-          | Some (circulating_c, half_life_sec) when chart_h > 0 ->
+          | Some (circulating_c, half_life_sec) when not (Rect.is_empty chart) ->
             let decay_samples = build_decay_curve_samples ~circulating_c ~half_life_sec in
             let sample_count = Float.of_int (Array.length decay_samples) in
             let decay_avg =
@@ -410,29 +390,19 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               }
             in
             ignore
-              (Chart.draw grid ~rect:chart_r ~theme
+              (Chart.draw grid ~rect:chart ~theme
                  ~caps:Ops_common.default_caps ~lang:model.lang
                  ~show_title:false spec)
           | None | Some _ -> ());
-          if not (Rect.is_empty rest_r) then begin
-            let tbl_y =
-              if chart_h > 0 && rest_r.h >= 3 then begin
-                Card.draw_hairline ~pad_x:0 ~bg
-                  ~label:
-                    (Ops_common.say model ~ko:"Keeper별 잔액"
-                       ~en:"Keeper Balances")
-                  grid ~rect:rest_r ~y:rest_r.y ~theme;
-                rest_r.y + 1
-              end
-              else rest_r.y
-            in
-            let tbl_r =
-              Rect.make ~x:b_inner.x ~y:tbl_y ~w:b_inner.w
-                ~h:(Int.max 0 (Rect.bottom rest_r - tbl_y))
-            in
+          if not (Rect.is_empty heading) then
+            Card.draw_hairline ~pad_x:0 ~bg
+              ~label:
+                (Ops_common.say model ~ko:"Keeper별 잔액" ~en:"Keeper Balances")
+              grid ~rect:heading ~y:heading.y ~theme;
+          if not (Rect.is_empty table) then begin
             let filtered_balances = Work_store.filtered_candle_balances model.work in
             if filtered_balances = [] then begin
-              let empty_r = Card.pad_inner ~pad_x tbl_r in
+              let empty_r = Card.pad_inner ~pad_x table in
               if not (Rect.is_empty empty_r) then begin
                 Card.draw_left_rail ~bg ~tone:Theme.Status_attention grid
                   ~x:empty_r.x ~y:empty_r.y ~h:1 ~theme;
@@ -468,37 +438,6 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                     Int.max acc b.balance_milli)
                   1 filtered_balances
               in
-              let cols : Table.column list =
-                [
-                  {
-                    id = "keeper";
-                    header = Say.make ~ko:"Keeper" ~en:"Keeper";
-                    priority = 0;
-                    min_width = 12;
-                    max_width = Some 20;
-                    weight = 3;
-                    align = Table.Left;
-                  };
-                  {
-                    id = "bar";
-                    header = Say.make ~ko:"비중" ~en:"Share";
-                    priority = 1;
-                    min_width = 10;
-                    max_width = Some 16;
-                    weight = 2;
-                    align = Table.Right;
-                  };
-                  {
-                    id = "balance";
-                    header = Say.make ~ko:"잔액" ~en:"Balance";
-                    priority = 0;
-                    min_width = 9;
-                    max_width = Some 12;
-                    weight = 2;
-                    align = Table.Right;
-                  };
-                ]
-              in
               let rows =
                 List.map
                   (fun (b : Wire_candle.candle_balance_row) ->
@@ -528,12 +467,13 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   filtered_balances
               in
               ignore
-                (Table.draw grid ~rect:tbl_r ~theme
+                (Table.draw grid ~rect:table ~theme
                    ~caps:Ops_common.default_caps ~lang:model.lang
                    ~scroll:model.work.scroll_offset
                    ~selected:model.work.selected_index
                    ~focused:(Pane_focus.pane_focused model 0)
-                   ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
+                   ~col_gap:(Layout.table_col_gap bp)
+                   ~columns:Work_table_columns.candle_balances rows)
           end
     end;
     (* Bottom-Left Peer Card: Append-only Ledger Events *)

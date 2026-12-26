@@ -14,6 +14,11 @@
 val dirname : string
 (** The playground directory under the MASC state root. *)
 
+val docker_dirname : string
+(** The folder of {!all_playgrounds_prefix} that holds the bundles of the
+    Keepers with the Docker sandbox. It sits beside the bundles of the other
+    Keepers. *)
+
 val all_playgrounds_prefix : string
 (** Shared prefix for all keeper playgrounds, relative to the server's
     [base_path]. Built from {!Common.masc_dirname} so the literal

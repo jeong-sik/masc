@@ -224,9 +224,7 @@ let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
       delivered_completion_rejections =
         [ mk_rejection ~task_id:"t-prog" ~committed_at:"2026-12-01T00:02:40Z" ];
     };
-  ok_or_fail "link t-todo"
-    (Workspace_goal_index.link_task_to_goal_result config
-       ~goal_id:"goal-tui-1" ~task_id:"t-todo");
+  Masc_test_deps.write_goal_links config [ "goal-tui-1", [ "t-todo" ] ];
   let run_query () =
     let resp =
       Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())

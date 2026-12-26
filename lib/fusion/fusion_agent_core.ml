@@ -227,6 +227,9 @@ type web_tool =
 let agent_core_tool_of_descriptor tool (d : Keeper_tool_descriptor.t) : (Agent_core.Tool.t, Tool_bridge.schema_error) result =
   let handler args =
     let start_time = Tool_timing.start () in
+    (* A panelist's tools are built without a base path, so a long result is not
+       stored: the panelist is sent all of it. *)
+    let fits_ceiling _ = true in
     match tool with
     | Web_search ->
       (* The descriptor offers [includeContent]; the other two entry points
@@ -235,12 +238,13 @@ let agent_core_tool_of_descriptor tool (d : Keeper_tool_descriptor.t) : (Agent_c
          a Keeper may start one on that Keeper. It names no request, so a
          multi-account process sends none of the keys of its host. *)
       Tool_misc_web_enrichment.handle
+        ~fits_ceiling
         ~host:
           (Runtime_account_access.authorize_host_without_request
              Runtime_account_access.Web_search)
         ~tool_name:d.internal_name ~start_time args
     | Web_fetch ->
-      Tool_misc_web_fetch.handle ~tool_name:d.internal_name ~start_time args
+      Tool_misc_web_fetch.handle ~fits_ceiling ~tool_name:d.internal_name ~start_time args
   in
   Tool_bridge.agent_core_tool_of_masc
     ~name:d.internal_name

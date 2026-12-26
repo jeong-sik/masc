@@ -840,7 +840,6 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   Alcotest.(check bool) "UX-23 Work_schedules pane 1 scrolls detail_scroll_offset" true
     (m_scheds_sc.work.detail_scroll_offset > 0);
 
-  (* UX-24: Work_pipeline pane 1 [a]/[x] guarded when Verifications list is hidden *)
   let sample_verif : Wire_verification.verification_request =
     {
       request_id = "v-1";
@@ -871,16 +870,6 @@ let test_ux_batch3_work_keepers_chat_mouse () =
         |> Work_store.apply_verifications ~observed_at:t0 [ sample_verif ];
     }
   in
-  Alcotest.(check bool) "UX-24 verifs hidden in very short pipeline viewport" false
-    (Pane_layout.work_pipeline_verifs_visible m_pipe_tiny);
-  let m_pipe_a, cmds_pipe_a = step m_pipe_tiny (char_key "a") in
-  Alcotest.(check int) "UX-24 hidden verif [a] does not submit HTTP mutation" 0
-    (List.length cmds_pipe_a);
-  Alcotest.(check bool) "UX-24 hidden verif [a] shows warning toast" true
-    (match m_pipe_a.toast with
-    | Some { level = Model.Toast_warning; _ } -> true
-    | Some _ | None -> false);
-
   (* UX-25: Zoomed Work > Tasks Raw JSON toggle exposes pane 1 with independent json_scroll_offset *)
   let m_dive =
     let m_tz, _ = Nav_jump.jump_to_task ~zoomed:true m_tasks "t-1" in

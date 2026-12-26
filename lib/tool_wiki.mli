@@ -205,7 +205,7 @@ val handle_search : tool_name:string -> start_time:Tool_timing.started -> contex
 (** [handle_search ~tool_name ~start_time ctx args] handles [masc_wiki_search].
     Required arg: [query] (string, lowercase substring matched
     against page content).
-    Failure classes: [Workflow_rejection] when [query] is missing.
+    Failure classes: [Workflow_rejection] when [query] is missing or blank.
     [Ok] always carries a Markdown bullet list or "No pages
     matching ..." in [data.text], and after it the pages that did not open
     with the reason. *)

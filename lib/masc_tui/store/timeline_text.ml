@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_protocol
 module Json_tree = Masc_tui_ui.Json_tree
 
 type row =
@@ -9,6 +10,31 @@ type row =
   | Attribute of Json_tree.line
   | Folded of int
   | Detail of string
+
+let level_badge = function
+  | Wire_infra.Log_error -> ("ERR", Theme.Status_critical)
+  | Wire_infra.Log_warn -> ("WRN", Theme.Status_attention)
+  | Wire_infra.Log_info -> ("INF", Theme.Status_ok)
+  | Wire_infra.Log_debug -> ("DBG", Theme.Status_historical)
+
+(* [HH:MM:SS] after the date, or the start of a text without one. *)
+let written_time text =
+  let first_bytes s n = String.sub s 0 (Text_util.clamp_utf8_cursor s n) in
+  let after mark =
+    match String.index_opt text mark with
+    | Some at when at + 9 <= String.length text ->
+        Some (String.sub text (at + 1) (String.length text - at - 1))
+    | Some _ | None -> None
+  in
+  match after 'T', after ' ' with
+  | Some time, _ | None, Some time -> first_bytes time 8
+  | None, None -> first_bytes text 8
+
+let time_of_day ~tz_offset_sec at =
+  match Wire_common.parse_rfc3339_unix at with
+  | Error _ -> written_time at
+  | Ok unix ->
+      written_time (Wire_common.format_unix_rfc3339 (unix +. Float.of_int tz_offset_sec))
 
 let message = function
   | Infra_store.Entry_log e -> Chat_secrets.scrub_secrets_in_text e.message

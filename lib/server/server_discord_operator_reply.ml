@@ -84,10 +84,9 @@ let request_of_json json =
   let* content = content_field ~files fields in
   if not (Keeper_config.validate_name keeper_name) then Error "invalid Keeper name"
   else if not (String.is_valid_utf_8 content) then Error "Discord reply content must be UTF-8"
-  else
-    let _, tail = Discord_rest_client.split_at_codepoint ~limit:Discord_rest_client.message_content_limit content in
-    if tail <> "" then Error "Discord reply exceeds its message length limit"
-    else Ok { operation_id; keeper_name; chat_id; content; files }
+  else if String_util.utf8_length content > Discord_rest_client.message_content_limit then
+    Error "Discord reply exceeds its message length limit"
+  else Ok { operation_id; keeper_name; chat_id; content; files }
 
 (* What the receipt compares to tell a retry from a different reply. A text
    reply's digest is the hash of its text. A reply with files has a prefixed

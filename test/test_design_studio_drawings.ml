@@ -107,6 +107,17 @@ let one_without_its_font_is_not_the_last_word ~sw folder =
   check "and the drawing is kept" "drawn by Chromium/1" (make run page ~fetch:true);
   texts "four calls" [ "fonts"; "draw"; "draw"; "fonts"; "draw" ] (asks run)
 
+let one_that_cannot_be_read_is_made_again ~sw folder =
+  let run = start ~sw folder draws in
+  let page = draft run "<h1>빵</h1>" in
+  check "it is drawn" "drawn by Chromium/1" (make run page);
+  (* Another version of the worker may have other fields. *)
+  ok (Store.write (Store.create ~state:folder) (fun db -> Store.add db "UPDATE drawings SET drawn = '{}'" []));
+  check "nothing can be told of it" "never drawn" (state run page);
+  check "whoever asks gets a new one" "drawn by Chromium/1" (make run page);
+  check "which stays" "drawn" (state run page);
+  texts "it took two" [ "draw"; "draw" ] (asks run)
+
 let two_that_are_compared_have_one_maker ~sw folder =
   let made run asked = match Drawings.make run.drawings asked ~fetch:false ~until:(lazy for_ever) with
     | Ok made -> made
@@ -153,7 +164,12 @@ let every_reading_counts ~sw:_ folder =
   check "and one does on purpose" "broken by five, meant six" (judged [ meant; large; small ]);
   check "only that one" "kept, meant six" (judged [ meant ]);
   check "there is nothing of it" "not measured" (judged []);
-  check "a number that says nothing" "not comparable" (judged [ reading (5, 0) "five of nothing" ])
+  let nothing = reading (5, 0) "five of nothing" in
+  check "a number that says nothing" "not comparable" (judged [ nothing ]);
+  let of_every_design = at_most ~sort:"house" "the spaces are even" (4, 1) [ nothing; large ] in
+  let report = Report.of_drawing Report.Short (drawn_with folder [ of_every_design ]) in
+  Alcotest.(check bool) "and what lies beside it is not lost" true
+    (List.exists (String_util.string_contains_substring ~needle:"; five") report)
 
 let what_an_edit_broke_is_all_told ~sw:_ folder =
   let promise n readings = at_most (Printf.sprintf "promise %d" n) (4, 1) readings in
@@ -198,6 +214,7 @@ let () =
       test "what failed is told and tried again" what_failed_is_told_and_then_tried_again;
       test "a page that is too heavy is drawn once" a_page_that_is_too_heavy_is_drawn_once;
       test "one without its font is not kept" one_without_its_font_is_not_the_last_word;
+      test "one that cannot be read is made again" one_that_cannot_be_read_is_made_again;
       test "two that are compared have one maker" two_that_are_compared_have_one_maker ];
     "promises", [
       test "every reading counts" every_reading_counts;

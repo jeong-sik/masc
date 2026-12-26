@@ -150,6 +150,7 @@ type dashboard_gate_pending_approval = {
   pending_approval_id <json name="approvalId"> : string;
   pending_keeper_name <json name="keeperName"> : string;
   pending_tool_name <json name="toolName"> : string;
+  pending_held_tool <json name="heldTool"> : string nullable;
   pending_input_hash <json name="inputHash"> : string;
   pending_sequence <json name="sequence"> : int;
   waiting_sec <json name="waitingSec"> : float;
@@ -203,6 +204,7 @@ type dashboard_gate_resolved_approval = {
   event : string;
   resolved_keeper_name <json name="keeperName"> : string;
   resolved_tool_name <json name="toolName"> : string;
+  resolved_held_tool <json name="heldTool"> : string nullable;
   decision : string;
   decision_kind <json name="decisionKind"> : dashboard_gate_decision_kind;
   decision_reason <json name="decisionReason"> : string nullable;

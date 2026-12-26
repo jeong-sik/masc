@@ -16,6 +16,15 @@ type content = private
   ; facets : string list
   }
 
+val content :
+  proposer:Keeper_id.Keeper_name.t option -> redaction:Keeper_secret_redaction.t ->
+  scope:string -> claim:string -> facets:string list -> (content, string) result
+(** What a world fact may say: the one judge of its scope, claim and facets.
+    The Librarian asks it for each promotion of an answer, so a promotion that
+    is not taken here is left out alone, and a promotion read back from the
+    Librarian log is asked again. A [proposer] may write into no private scope
+    but its own; [None] is a write that no Keeper proposes. *)
+
 type fact = private
   { content : content
   ; provenance : provenance

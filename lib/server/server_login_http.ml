@@ -143,6 +143,8 @@ let permission_set_entry_prefix = permission_sets_path ^ "/"
 let runtime_entry_prefix = Login_runtime_grant_routes.entry_prefix
 let pats_path = Login_pat_routes.path
 let pat_prefix = pats_path ^ "/"
+let sessions_path = Login_session_routes.path
+let session_prefix = sessions_path ^ "/"
 
 let start t provider request reqd =
   with_authority reqd (fun request_authority ->
@@ -205,6 +207,7 @@ type member_post_action =
   | Grant_admin
   | Revoke_admin
   | Attach_permission_set
+  | End_credentials
 
 let parse_member_post_path rest =
   match String.split_on_char '/' rest with
@@ -214,6 +217,8 @@ let parse_member_post_path rest =
   | [ user_id; "revoke-admin" ] when not (String.equal user_id "") -> Some (user_id, Revoke_admin)
   | [ user_id; "permission-set" ] when not (String.equal user_id "") ->
     Some (user_id, Attach_permission_set)
+  | [ user_id; "end-credentials" ] when not (String.equal user_id "") ->
+    Some (user_id, End_credentials)
   | _ -> None
 ;;
 
@@ -249,7 +254,11 @@ let member_post_action t request reqd =
     | Some (user_id, Attach_permission_set) ->
       with_browser request reqd (fun browser ->
         with_body reqd (fun body ->
-          respond reqd (Login_permission_set_routes.attach_member t browser ~user_id ~body))))
+          respond reqd (Login_permission_set_routes.attach_member t browser ~user_id ~body)))
+    | Some (user_id, End_credentials) ->
+      with_browser request reqd (fun browser ->
+        with_body reqd (fun (_ : string) ->
+          respond reqd (Login_credential_routes.end_all_of t browser ~user_id))))
 ;;
 
 (* [GET /api/v1/auth/members/<id>/access]. The id is one path segment; the
@@ -353,6 +362,27 @@ let revoke_pat t request reqd =
       with_body reqd (fun (_ : string) -> respond reqd (Login_pat_routes.revoke t browser ~pat_id))))
 ;;
 
+let list_sessions t request reqd =
+  with_browser request reqd (fun browser ->
+    respond reqd (Login_session_routes.list ~expected_user:(expected_user request) t browser))
+;;
+
+let end_session t request reqd =
+  with_entry ~prefix:session_prefix request reqd (fun session_id ->
+    with_browser request reqd (fun browser ->
+      with_body reqd (fun (_ : string) ->
+        respond reqd (Login_session_routes.end_one t browser ~session_id))))
+;;
+
+let end_other_sessions t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun (_ : string) -> respond reqd (Login_session_routes.end_others t browser)))
+;;
+
+let list_credentials t request reqd =
+  with_browser request reqd (fun browser -> respond reqd (Login_credential_routes.list t browser))
+;;
+
 let list_runtime_grants t request reqd =
   with_entry ~prefix:runtime_entry_prefix request reqd (fun rest ->
     match String.split_on_char '/' rest with
@@ -424,6 +454,10 @@ let add_routes t router =
   |> Server_route.post access pats_path (issue_pat t)
   |> Server_route.get access pats_path (list_pats t)
   |> Server_route.prefix_delete access pat_prefix (revoke_pat t)
+  |> Server_route.get access sessions_path (list_sessions t)
+  |> Server_route.post access Login_session_routes.end_others_path (end_other_sessions t)
+  |> Server_route.prefix_delete access session_prefix (end_session t)
+  |> Server_route.get access Login_credential_routes.path (list_credentials t)
 ;;
 
 (* ---- the Slack links of a person (user decision 2026-12-14) ---- *)
@@ -680,10 +714,20 @@ let person_of (t : R.t) { Auth_preview.user_id; namespace } =
 
 let owner_of t person = Server_setup_account_login.Person (person_of t person)
 
+(* The answer streams until the person has signed in at the provider, so it
+   outlives the judgement of [as_person], and the response judges the request
+   again ([Server_sse_response]). *)
 let connect t ~base_path request reqd =
-  as_person t request reqd (fun (_ : Authz_state.t) person ->
-    with_body reqd (fun body ->
-      Server_setup_account_login.start ~owner:(owner_of t person) ~base_path ~body request reqd))
+  with_authority reqd (fun request_authority ->
+    let admission =
+      Server_keeper_event_readers.admission
+        Auth_preview.person_access
+        (gate_request ~request_authority request)
+    in
+    Server_keeper_event_readers.with_admission admission (fun () ->
+      as_person t request reqd (fun (_ : Authz_state.t) person ->
+        with_body reqd (fun body ->
+          Server_setup_account_login.start ~owner:(owner_of t person) ~base_path ~body request reqd))))
 ;;
 
 let login_status t ~base_path request reqd =

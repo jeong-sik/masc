@@ -9,6 +9,27 @@ let plus_to_space s =
 let decode_query_component s =
   Uri.pct_decode (plus_to_space s)
 
+let query_segments target =
+  match String.index_opt target '?' with
+  | None -> []
+  | Some mark ->
+    let start = mark + 1 in
+    let stop =
+      match String.index_from_opt target start '#' with
+      | Some hash -> hash
+      | None -> String.length target
+    in
+    String.sub target start (stop - start)
+    |> String.split_on_char '&'
+    |> List.map (fun segment ->
+      let raw_key =
+        match String.index_opt segment '=' with
+        | Some eq -> String.sub segment 0 eq
+        | None -> segment
+      in
+      decode_query_component raw_key, segment)
+;;
+
 let query_param_from_target target key =
   match String.index_opt target '?' with
   | None -> None

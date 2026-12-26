@@ -292,6 +292,16 @@ let with_execution_workspace f =
   f base_path
 ;;
 
+(* The command as Execute hands it to the Gate and to the dispatcher. *)
+let command ~base_path ~sandbox argv =
+  match argv with
+  | [] -> fail "the scenario needs a concrete command"
+  | program :: args ->
+    (match Masc_exec.Exec_program.of_string program with
+     | Ok bin -> Keeper_tooling.Execute_shell_ir.simple_bin ~cwd_raw:base_path ~sandbox bin args
+     | Error _ -> fail "the scenario program is not an executable name")
+;;
+
 let execute_through_gate
       ?(observed_secret_files = fun () -> [])
       ?(prepare_secret_files = fun () -> Ok [])
@@ -302,22 +312,9 @@ let execute_through_gate
   let dispatch_count = ref 0 in
   let dispatch target =
     incr dispatch_count;
-    let program, args =
-      match argv with
-      | program :: args -> program, args
-      | [] -> fail "the scenario needs a concrete command"
-    in
-    let bin =
-      match Masc_exec.Exec_program.of_string program with
-      | Ok bin -> bin
-      | Error _ -> fail "the scenario program is not an executable name"
-    in
-    let ir =
-      Keeper_tooling.Execute_shell_ir.simple_bin
-        ~cwd_raw:base_path ~sandbox:target bin args
-    in
     Keeper_tooling.Execute_shell_ir.dispatch
-      ~workdir:base_path ~sandbox:target ?base_host_env ir
+      ~workdir:base_path ~sandbox:target ?base_host_env
+      (command ~base_path ~sandbox:target argv)
   in
   let target = Masc_exec.Sandbox_target.host () in
   let route = Option.value route ~default:(fun () -> Target.Boxed { target; run }) in
@@ -336,7 +333,11 @@ let execute_through_gate
     ; sandbox_profile = Some sandbox_profile
     }
   in
-  let decision = Gate.decide ~intent ?cycle_grant ~keeper_always_allow:false ~observe:(Stage.observe stage) request in
+  let decision =
+    Gate.decide ~intent ?cycle_grant
+      ~shell_ir:(command ~base_path ~sandbox:target argv)
+      ~keeper_always_allow:false ~observe:(Stage.observe stage) request
+  in
   let chunks = ref [] in
   let result =
     match decision with
@@ -632,7 +633,11 @@ let test_observed_capture_is_returned_without_second_child () =
     ; sandbox_profile = Some Keeper_types_profile_sandbox.Remote_ssh
     }
   in
-  let decision = Gate.decide ~keeper_always_allow:false ~observe:(Stage.observe stage) request in
+  let decision =
+    Gate.decide
+      ~shell_ir:(command ~base_path ~sandbox:target argv)
+      ~keeper_always_allow:false ~observe:(Stage.observe stage) request
+  in
   let original =
     match Stage.outcome stage with
     | Some (Gate.Observed_result { result = { output_files = Some files; _ }; _ }) -> files

@@ -17,7 +17,7 @@ let with_catalog f =
     Fun.protect f ~finally:restore
 ;;
 
-let config ?enable_thinking ?preserve_thinking provider_id model_id =
+let config ?enable_thinking ?preserve_thinking ?reasoning_effort provider_id model_id =
   let base_url =
     match provider_id with
     | "glm-coding" -> "https://api.z.ai/api/coding/paas/v4"
@@ -25,7 +25,8 @@ let config ?enable_thinking ?preserve_thinking provider_id model_id =
   in
   Provider_config.make ~kind:Glm ~provider_id ~model_id ~base_url
     ~request_path:"/chat/completions" ~max_tokens:128
-    ~response_format:Types.JsonMode ?enable_thinking ?preserve_thinking ()
+    ~response_format:Types.JsonMode ?enable_thinking ?preserve_thinking
+    ?reasoning_effort ()
 ;;
 
 let body config =
@@ -87,6 +88,39 @@ let test_no_toggle provider model () =
       (field "clear_thinking" on |> Yojson.Safe.Util.to_bool))
 ;;
 
+(* A model that cannot be told not to think, only how deep. *)
+let test_forced_with_depth provider model () =
+  with_catalog (fun () ->
+    let depths = Reasoning_effort.[ Low; High; Max ] in
+    let asked ?reasoning_effort () =
+      config ~enable_thinking:true ~preserve_thinking:true ?reasoning_effort provider model
+    in
+    let check_wire label ~effort config =
+      Alcotest.(check (result unit string)) (label ^ " is admitted") (Ok ())
+        (Complete_common.request_admission config);
+      let wire = body config in
+      Alcotest.(check string) (label ^ " on the wire") effort
+        (Yojson.Safe.to_string (field "reasoning_effort" wire));
+      Alcotest.(check string) (label ^ " leaves the thinking object as it was")
+        {|{"type":"enabled","clear_thinking":false}|}
+        (Yojson.Safe.to_string (field "thinking" wire))
+    in
+    List.iter (fun depth ->
+      let name = Reasoning_effort.to_string depth in
+      check_wire name ~effort:(Printf.sprintf "%S" name) (asked ~reasoning_effort:depth ()))
+      depths;
+    check_wire "an unstated depth" ~effort:"null" (asked ());
+    Alcotest.(check bool) "a depth the model does not list is refused" true
+      (Result.is_error
+         (Complete_common.request_admission
+            (asked ~reasoning_effort:Reasoning_effort.Medium ())));
+    let disabled = config ~enable_thinking:false provider model in
+    let caps = Input_budget.capabilities_of_config disabled in
+    Alcotest.(check bool) "no depth stands for not thinking" true
+      (Complete_common.thinking_control_request_rejection ~caps disabled
+       = Some (Complete_common.Disable_outside_effort_ladder { accepted = Some depths })))
+;;
+
 (* No GLM catalog row declares [supports_reasoning = false] any more. The
    OpenAI-compatible path is driven by a catalog row that does (a bare
    [ollama_cloud]-based row), and the GLM kind by the GLM base profile with
@@ -126,8 +160,9 @@ let test_nonreasoning_default_omits_thinking () =
 (* The OpenAI-compatible preflight reads the same request-control artifact as
    the serializer. A row without a toggle wire claims no encoding for an
    explicit enable, so admission follows [supports_reasoning]: inherent
-   reasoning is admitted. *)
-let test_openai_compat_explicit_enable model () =
+   reasoning is admitted. A row that thinks at its own depth when none is stated
+   satisfies the enable by that default. *)
+let test_openai_compat_explicit_enable model control () =
   with_catalog (fun () ->
     let config =
       Provider_config.make ~kind:OpenAI_compat ~provider_id:"glm" ~model_id:model
@@ -135,27 +170,32 @@ let test_openai_compat_explicit_enable model () =
         ~max_tokens:128 ~enable_thinking:true ()
     in
     let caps = Input_budget.capabilities_of_config config in
-    Alcotest.(check bool) "row declares no toggle wire" true
-      (caps.thinking_control_format = Capabilities.No_thinking_control);
-    Alcotest.(check bool) "explicit enable admission follows supports_reasoning" true
+    Alcotest.(check bool) "the row's thinking control" true
+      (caps.thinking_control_format = control);
+    Alcotest.(check bool) "an explicit enable without a depth is admitted" true
       (Option.is_none (Complete_common.thinking_control_request_rejection ~caps config)))
 ;;
 
-let test_native_binding model can_disable () =
+(* Where the effort is the only switch, a request that turns thinking off is
+   never written: admission refuses it first. *)
+let test_native_binding model control () =
   with_catalog (fun () ->
     let disabled =
       Provider_config.make ~kind:Glm ~model_id:model
         ~base_url:"https://api.z.ai/api/paas/v4" ~enable_thinking:false ()
     in
     let caps = Input_budget.capabilities_of_config disabled in
-    Alcotest.(check bool) "anonymous native binding uses exact declaration" can_disable
-      (caps.thinking_control_format = Capabilities.Thinking_object_only);
+    Alcotest.(check bool) "anonymous native binding uses exact declaration" true
+      (caps.thinking_control_format = control);
+    let can_disable = control = Capabilities.Thinking_object_only in
     Alcotest.(check bool) "anonymous native disable admission" can_disable
       (Option.is_none (Complete_common.thinking_control_request_rejection ~caps disabled));
-    let expected = if can_disable then `Assoc [ "type", `String "disabled" ] else `Null in
-    Alcotest.(check string) "prefix resemblance cannot grant a wire toggle"
-      (Yojson.Safe.to_string expected)
-      (body disabled |> field "thinking" |> Yojson.Safe.to_string))
+    if control <> Capabilities.Reasoning_effort_default_on
+    then (
+      let expected = if can_disable then `Assoc [ "type", `String "disabled" ] else `Null in
+      Alcotest.(check string) "prefix resemblance cannot grant a wire toggle"
+        (Yojson.Safe.to_string expected)
+        (body disabled |> field "thinking" |> Yojson.Safe.to_string)))
 ;;
 
 let () =
@@ -166,18 +206,25 @@ let () =
   in
   Alcotest.run "GLM exact thinking contract"
     [ "documented hybrid", bindings [ "glm-5.2"; "glm-5.1"; "glm-5" ] test_hybrid
-    ; "forced and undeclared", bindings [ "glm-5.3"; "glm-5.3-flash"; "unlisted-glm-model" ] test_no_toggle
-    ; "openai-compatible explicit enable", List.map (fun model ->
-        Alcotest.test_case model `Quick (test_openai_compat_explicit_enable model))
-        [ "glm-5.3"; "glm-5.3-flash" ]
+    ; "forced with a depth",
+      bindings [ "glm-5.4"; "glm-5.3"; "glm-5.3-flash" ] test_forced_with_depth
+    ; "undeclared", bindings [ "unlisted-glm-model" ] test_no_toggle
+    ; "openai-compatible explicit enable", List.map (fun (model, control) ->
+        Alcotest.test_case model `Quick (test_openai_compat_explicit_enable model control))
+        [ "glm-5.3-flash", Capabilities.Reasoning_effort_default_on
+        ; "unlisted-glm-model", Capabilities.No_thinking_control
+        ]
     ; "non-reasoning defaults",
       [ Alcotest.test_case "devstral-2:123b and GLM base" `Quick
           test_nonreasoning_default_omits_thinking ]
-    ; "anonymous native", List.map (fun (model, can_disable) ->
-        Alcotest.test_case model `Quick (test_native_binding model can_disable))
-        [ "glm-5.1", true; "glm-5.3", false
-        ; "glm-5.3-flash", false; "glm-5.4", false; "glm-5.1-unlisted", false
-        ; "unlisted-glm-model", false
+    ; "anonymous native", List.map (fun (model, control) ->
+        Alcotest.test_case model `Quick (test_native_binding model control))
+        [ "glm-5.1", Capabilities.Thinking_object_only
+        ; "glm-5.3", Capabilities.Reasoning_effort_default_on
+        ; "glm-5.3-flash", Capabilities.Reasoning_effort_default_on
+        ; "glm-5.4", Capabilities.Reasoning_effort_default_on
+        ; "glm-5.1-unlisted", Capabilities.No_thinking_control
+        ; "unlisted-glm-model", Capabilities.No_thinking_control
         ]
     ]
 ;;

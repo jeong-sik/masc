@@ -87,16 +87,6 @@ val draw_pill :
   int
 (** Draw a space-padded pill and return total terminal columns advanced. *)
 
-val extract_embedded_json : string -> (string option * Yojson.Safe.t) option
-(** Extract a JSON object or array from either a raw JSON payload or a prefixed
-    error payload (e.g. ["HTTP 500: {\"error\":...}"]). Returns
-    [Some (prefix_opt, json)] on valid JSON structure, or [None] without
-    catching unrelated exceptions. *)
-
-val redact_plain_text_secrets : string -> string
-(** Redact secret key/value pairs (including truncated JSON fragments) and
-    credential token patterns on plain-text diagnostic fallbacks. *)
-
 val string_of_transport_error : lang:Say.lang -> Health.transport_error -> string
 
 val draw_locked_panel :

@@ -109,6 +109,28 @@ it('answers by choice, in words and by an explicit skip, and sends nothing while
   await waitFor(() => expect(view.queryByTestId('lane-addon-ask')).toBeNull())
 })
 
+it('says before the answer whether it goes to the Keeper too, and afterwards when it did not get there', async () => {
+  const forKeeper = (name: string, called: boolean) => ({
+    ...ask(`table-${name}`, 'The gate', [question('ability', { choices: [choice('str')] })]), keeper: { name, called },
+  })
+  asks = [forKeeper('alpha', true), forKeeper('beta', false)]
+  record = async () => {
+    asks = asks.slice(1)
+    return json({ recorded: true, told: { keeper: 'alpha', delivered: false, detail: 'its queue is closed' } })
+  }
+  const view = openTab()
+  const cards = await view.findAllByTestId('lane-addon-ask')
+  const goesTo = cards.map((card) => within(card).getByTestId('lane-addon-ask-keeper').textContent)
+  expect(goesTo[0]).toContain('alpha 에게도')
+  expect(goesTo[1]).toContain('Add-on 에만')
+
+  fireEvent.click(within(cards[0]!).getByRole('button', { name: 'Label str' }))
+  await act(async () => { fireEvent.click(within(cards[0]!).getByRole('button', { name: '질문 응답 제출' })) })
+  const alert = await view.findByText(/its queue is closed/)
+  expect(alert.textContent).toContain('alpha')
+  await waitFor(() => expect(view.getAllByTestId('lane-addon-ask')).toHaveLength(1))
+})
+
 it('keeps the answers of two installations that ask under one id apart', async () => {
   asks = [ask('table-a', 'A', [question('act')]), ask('table-b', 'B', [question('act')])]
   const view = openTab()

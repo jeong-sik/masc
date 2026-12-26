@@ -72,9 +72,11 @@ let code_text = function
 type refusal = { code : code; message : string }
 
 let refused code message = Error { code; message }
-let unavailable say = Result.map_error (fun why -> { code = Unavailable; message = say ^ why })
-let was_read reading = unavailable "저장된 기록을 읽지 못했습니다: " reading
-let was_written writing = unavailable "저장하지 못했습니다: " writing
+
+(* What this machine says of its trouble goes to stderr. The store does that itself. *)
+let unavailable message = Result.map_error (fun (_ : string) -> { code = Unavailable; message })
+let was_read reading = unavailable "저장된 기록을 읽지 못했습니다." reading
+let was_written writing = unavailable "저장하지 못했습니다." writing
 
 let found (kit : Kit.t) find ~none =
   let* found = was_read (Store.read kit.store find) in
@@ -93,8 +95,8 @@ let bytes_of (kit : Kit.t) sha = match Drawings.file kit.drawings sha with
   (* What a person was shown is kept, also when the drawings are thrown away. *)
   | Error (_ : string) ->
     Result.map_error (fun why ->
-        { code = Missing;
-          message = Printf.sprintf "그 그림을 읽지 못했습니다(it %s). Keeper가 시안을 다시 보면 다시 그립니다." why })
+        prerr_endline (Printf.sprintf "Design Studio cannot show the picture %s: it %s" sha why);
+        { code = Missing; message = "그 그림을 읽지 못했습니다. Keeper가 시안을 다시 보면 다시 그립니다." })
       (Bytes.get kit.kept sha)
 
 let picture kit sha ~from : (Yojson.Safe.t, refusal) result =
@@ -111,11 +113,15 @@ let picture kit sha ~from : (Yojson.Safe.t, refusal) result =
 
 (* -- Words at a place of a picture. -- *)
 
+(* The engine may be starting, which takes longer than a person waits. *)
+let seconds_for_a_place = 120.
+
 (* The words are on the disk already. What lies there is written down beside
    them when the engine has said it, also when the call has ended. *)
 let what_lies_there (kit : Kit.t) ({ place = { x; y; _ }; _ } as pin : Pins.t) (shown : Protocol.shown) =
   let name = string_of_int pin.id in
-  let ask () = match Engine.ask kit.engine (Protocol.place ~facts:shown.facts ~x ~y) with
+  let until = Engine.after kit.engine seconds_for_a_place in
+  let ask () = match Engine.ask kit.engine ~until (Protocol.place ~facts:shown.facts ~x ~y) with
     | Error trouble ->
       prerr_endline ("Design Studio could not ask what lies under a pin: " ^ Engine.words_of trouble);
       None
@@ -126,7 +132,7 @@ let what_lies_there (kit : Kit.t) ({ place = { x; y; _ }; _ } as pin : Pins.t) (
        (* The store tells its own trouble. *)
        | Error (_ : string) -> ());
       Some there in
-  Option.join (Jobs.ask kit.places name ~until:(kit.moment ()) ask)
+  Option.join (Jobs.ask kit.places name ~until:kit.until ask)
 
 let picture_at (kit : Kit.t) (design : Designs.t) draft frame =
   match Drawings.state kit.drawings { draft; brief = design.brief } with
@@ -194,7 +200,9 @@ let done_ does = function
 
 let answer ?id ~max_reply_bytes kit arguments =
   match Argument_shape.read action "arguments" arguments with
-  | Error why -> not_done { code = Invalid; message = "부탁을 읽지 못했습니다: " ^ why }
+  | Error why ->
+    prerr_endline ("Design Studio cannot read what the board asks: " ^ why);
+    not_done { code = Invalid; message = "부탁을 읽지 못했습니다." }
   | Ok (Do asked) -> done_ Lane_addon_call_context.May_change (act kit asked)
   | Ok (Read asked) ->
     let answer = done_ Lane_addon_call_context.Reads_only (read kit asked) in

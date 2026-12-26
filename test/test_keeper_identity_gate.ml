@@ -469,7 +469,7 @@ let test_a_small_answer_stays_inline () =
 (* ── the observers: the dashboard series hears of every attached call ──── *)
 
 (* [Gate.agent_tool] answers Agent Core in Agent Core's types, so its calls
-   never pass through [Tool_dispatch.guarded_dispatch] or the Keeper exec
+   never pass through [Tool_dispatch.guarded_mcp_dispatch] or the Keeper exec
    handler, the two places that fire the dispatch observers. The dashboard
    series is written by one of those observers: until the tool fired them
    itself, an attached tool's refused calls were its only rows there. *)
@@ -1482,7 +1482,7 @@ let assert_error_media_references ~base_path ~references ~message =
     ["image/png", "image bytes"; "audio/wav", "audio bytes"; "application/pdf", "%PDF-"];
   check Alcotest.bool "error never exposes raw envelope reference" false
     (contains ~needle:(raw_reference references).sha256 message);
-  let private_sha = (Agent_core.History.stored_of_raw "private image").sha256 in
+  let private_sha = Agent_core_sha256.(to_hex (digest_string "private image")) in
   check Alcotest.bool "error does not reference a user-only media body" false
     (List.exists (fun (reference : Tool_output.artifact_ref) -> reference.sha256 = private_sha) references);
   match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256:private_sha with

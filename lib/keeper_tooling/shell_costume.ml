@@ -3,6 +3,7 @@ module Shell_gate = Masc_exec_command_gate.Shell_command_gate
 type t = {
   shell : string;
   script : string;
+  startup_file : bool;
 }
 
 (* Whether any stage of a lowered IR still invokes a shell.  The tap asks this
@@ -23,7 +24,8 @@ let rec ir_keeps_a_shell (ir : Masc_exec.Shell_ir.t) =
    shell's script by the same one, so the two cannot name different texts. *)
 let of_argv argv =
   match Masc_exec.Shell_invocation.of_argv argv with
-  | Masc_exec.Shell_invocation.Script { shell; script } -> Some { shell; script }
+  | Masc_exec.Shell_invocation.Script { shell; script; startup_file } ->
+    Some { shell; script; startup_file }
   | Masc_exec.Shell_invocation.Not_a_shell
   | Masc_exec.Shell_invocation.Shell
       ( Masc_exec.Shell_invocation.Command_string _
@@ -39,7 +41,7 @@ type finding =
   | Outside_the_subset of Shell_gate.too_complex_reason
   | Unparsable of Shell_gate.parse_reason
 
-let classify ~syntax_policy ~sandbox { shell = _; script } =
+let classify ~syntax_policy ~sandbox { shell = _; script; startup_file = _ } =
   match Shell_gate.decide_raw ~text:script ~syntax_policy ~sandbox with
   | Shell_gate.Allow _ -> Representable
   | Shell_gate.Reject { diagnostic; _ } -> Refused_by_policy diagnostic

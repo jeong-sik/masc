@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { markViewSynced } from '../../core/observer'
 import { usePatchbayLiveReread } from './patchbay-live'
-import type { PatchbayAddonPort, PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
+import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
 import type { PatchbayTransport } from './patchbay-relay'
 
@@ -27,8 +27,8 @@ export interface RackSync {
   readonly dropOverlapping: () => boolean
   /** Drops the read in flight and reads again after the write. */
   readonly replayOverlapping: () => void
-  /** The Add-on ports of a read that came while a preset was being applied. */
-  readonly portsDuringApplyRef: RefObject<readonly PatchbayAddonPort[] | undefined>
+  /** A read during a preset write must reach its guard before the next write, even before React renders. */
+  readonly duringApplyRef: RefObject<((read: PatchbaySnapshot | null) => void) | null>
 }
 
 export interface RackSyncInput {
@@ -42,8 +42,6 @@ export interface RackSyncInput {
   readonly practising: boolean
   readonly saving: boolean
   readonly writeInFlightRef: RefObject<boolean>
-  /** A preset's groups and patch are being written. */
-  readonly applyingPreset: boolean
   /** A form holds typed text. */
   readonly holdsInput: boolean
   readonly draft: PatchbayPatch | null
@@ -60,7 +58,7 @@ export function useRackSync(input: RackSyncInput): RackSync {
   const { setLoading, setLoadError } = store
   const requestedRef = useRef<RequestedRead | null>(null)
   const [refreshAfterWrite, setRefreshAfterWrite] = useState(false)
-  const portsDuringApplyRef = useRef<readonly PatchbayAddonPort[] | undefined>(undefined)
+  const duringApplyRef = useRef<RackSync['duringApplyRef']['current']>(null)
 
   const rereads = usePatchbayLiveReread(transport, (res) => {
     if (!mountedRef.current) return
@@ -77,9 +75,8 @@ export function useRackSync(input: RackSyncInput): RackSync {
     }
     // A read between the group writes and the patch write is partial.
     // Never let it tear down the sheet and expose a different editable patch.
-    if (input.applyingPreset && (request === null || request === 'refresh')) {
-      // Still honor a port withdrawal before the next write.
-      if (res.ok) portsDuringApplyRef.current = res.value.availableAddons
+    if (duringApplyRef.current && (request === null || request === 'refresh')) {
+      duringApplyRef.current(res.ok ? res.value : null)
       requestedRef.current = null
       setLoading(false)
       setRefreshAfterWrite(true)
@@ -144,6 +141,6 @@ export function useRackSync(input: RackSyncInput): RackSync {
     replayOverlapping: () => {
       if (rereads.cancelPending()) setRefreshAfterWrite(true)
     },
-    portsDuringApplyRef,
+    duringApplyRef,
   }), [readNow, rereads, setLoading])
 }

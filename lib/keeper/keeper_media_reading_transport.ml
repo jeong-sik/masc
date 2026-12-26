@@ -10,7 +10,8 @@ let schema = "keeper-media-reading-transport.v1"
 let bytes (value : t) = value.bytes
 let observation (value : t) = value.value
 let request_not_sent (value : t) = match value.value with
-  | Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Request_withheld_at_deadline) ->
+  | Remote.Execution_unavailable (Remote.Request_not_sent | Remote.Request_withheld_at_deadline
+      | Remote.Connection_not_ready) ->
     true
   | Remote.Execution_observed _
   | Remote.Execution_unavailable (Remote.Transport_unavailable _ | Remote.Peer_receipt_missing
@@ -34,6 +35,7 @@ let encode value =
           ["acceptance",`String (Remote.acceptance_name acceptance)]
         | Remote.Invalid_receipt detail -> ["detail",`String detail]
         | Remote.Request_not_sent | Remote.Request_withheld_at_deadline
+        | Remote.Connection_not_ready
         | Remote.Peer_receipt_missing | Remote.Shim_refused_without_receipt -> [] in
       ["status",`String "unavailable";
        "reason",`String (Remote.receipt_unavailable_name reason)] @ detail in
@@ -65,6 +67,7 @@ let decode json =
     (match reason with
      | "request_not_sent" -> plain Remote.Request_not_sent
      | "request_withheld_at_deadline" -> plain Remote.Request_withheld_at_deadline
+     | "connection_not_ready" -> plain Remote.Connection_not_ready
      | "peer_receipt_missing" -> plain Remote.Peer_receipt_missing
      | "shim_refused_without_receipt" -> plain Remote.Shim_refused_without_receipt
      | "invalid_receipt" ->

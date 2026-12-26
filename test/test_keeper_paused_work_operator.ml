@@ -269,6 +269,26 @@ let test_strict_request_codec () =
   (match Operator.request_of_yojson source_terminal_with_obsolete_settled_at with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "source-terminal request accepted obsolete settled_at field");
+  (* The queue snapshot keeps a control character as a space, so the queue
+     refuses such an id. The acknowledgement is refused here, before it saves a
+     receipt that the queue would not follow. *)
+  List.iter
+    (fun id ->
+       let changed =
+         match source_terminal with
+         | `Assoc fields ->
+           `Assoc
+             (List.map
+                (function
+                  | "operator_operation_id", _ -> "operator_operation_id", `String id
+                  | field -> field)
+                fields)
+         | _ -> Alcotest.fail "source-terminal fixture must be a JSON object"
+       in
+       match Operator.request_of_yojson changed with
+       | Error _ -> ()
+       | Ok _ -> Alcotest.fail "source-terminal request accepted an id the queue cannot keep")
+    [ "\001"; "operator\001terminal" ];
   let mismatched_source_terminal =
     match source_terminal with
     | `Assoc fields ->
@@ -284,6 +304,20 @@ let test_strict_request_codec () =
   (match Operator.request_of_yojson mismatched_source_terminal with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "source-terminal request accepted a mismatched receipt")
+;;
+
+(* A receipt is read back with broken bytes replaced, so this one would not
+   answer for its own id. The resume is refused before the receipt is saved. *)
+let test_resume_id_that_its_receipt_would_change () =
+  let module Resume = Keeper_paused_work_resume_transaction in
+  with_source_terminal_lane (fun config keeper_name _request ->
+    match
+      Operator.execute config ~keeper_name
+        (Operator.Resume_owner { operator_operation_id = "resume-\255" })
+    with
+    | Error (Operator.Resume_rejected { Resume.cause = Resume.Invalid_request _; _ }) -> ()
+    | Error error -> Alcotest.fail (Operator.error_to_string error)
+    | Ok _ -> Alcotest.fail "a resume that its receipt cannot answer for was accepted")
 ;;
 
 let test_source_terminal_outcome_is_ack_boundary () =
@@ -508,6 +542,29 @@ let test_registered_cancellation () =
   rejected "a compacted ID still binds the reason" (cancel ~reason:"changed" original_id row)
 ;;
 
+(* The queue keeps a control character as a space. The same request sent again
+   is the same cancellation, not a conflict with the one that is kept. *)
+let test_cancellation_quoting_a_terminal () =
+  with_source_terminal_lane (fun config keeper_name _request ->
+    let open Yojson.Safe.Util in
+    let row = pending_row config ~keeper_name in
+    let request =
+      common "cancel_accepted"
+        [ "operator_operation_id", `String "cancel-quoting-a-terminal"
+        ; "source", member "source" row
+        ; "source_incarnation", member "source_incarnation" row
+        ; "source_state", `String "pending"
+        ; "reason", `String "printed \027[31mred\027[0m text"
+        ]
+      |> Operator.request_of_yojson |> require_ok "cancellation request"
+    in
+    List.iter
+      (fun status ->
+         Alcotest.(check string) "cancellation status" status
+           (run_operator config ~keeper_name request |> member "commit_status" |> to_string))
+      [ "committed"; "already_committed" ])
+;;
+
 let admission_error_json block =
   Operator.error_to_yojson
     (Operator.Cancellation_rejected (Cancellation.Admission_busy block))
@@ -560,7 +617,10 @@ let () =
   Alcotest.run
     "keeper paused-work operator"
     [ ( "codec"
-      , [ Alcotest.test_case "strict four-way request codec" `Quick test_strict_request_codec ] )
+      , [ Alcotest.test_case "strict four-way request codec" `Quick test_strict_request_codec
+        ; Alcotest.test_case "a resume id that its receipt would change" `Quick
+            test_resume_id_that_its_receipt_would_change
+        ] )
     ; ( "source terminal"
       , [ Alcotest.test_case
             "outcome is ACK boundary"
@@ -575,6 +635,8 @@ let () =
         ; Alcotest.test_case "registered Slack ACK and replay" `Quick test_registered_ack
         ; Alcotest.test_case "registered Slack cancellation and replay" `Quick
             test_registered_cancellation
+        ; Alcotest.test_case "a cancellation reason that quotes a terminal" `Quick
+            test_cancellation_quoting_a_terminal
         ] )
     ; ( "admission"
       , [ Alcotest.test_case

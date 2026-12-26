@@ -362,11 +362,13 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
                ~w:(Int.max 0 (diff_inner.w - (2 * pad_x)))
                ~h:1
            in
-           let file_uri = "file://" ^ r.resolved_local_path in
            let adv =
-             H.put_link ~grid ~clip:link_rect ~x:link_rect.x ~y:!y
-               ~max_w:link_rect.w ~style:(H.accent_style ~theme ())
-               ~uri:file_uri file_uri
+             if String.equal r.resolved_local_path "" then 0
+             else
+               let file_uri = "file://" ^ r.resolved_local_path in
+               H.put_link ~grid ~clip:link_rect ~x:link_rect.x ~y:!y
+                 ~max_w:link_rect.w ~style:(H.accent_style ~theme ())
+                 ~uri:file_uri file_uri
            in
            let rem = link_rect.w - adv - 3 in
            if rem > 6 && not (String.equal r.url "") then

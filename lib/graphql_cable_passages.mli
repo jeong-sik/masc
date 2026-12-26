@@ -64,6 +64,9 @@ type cable_passage_view = {
   cable_waiting : cable_waiting_view option;
       (* [None]: the queue of a Keeper the cable added a row for, or the day
          file that names the row, was not read. *)
+  recent_deliveries : Patchbay_passage.delivery_slot list;
+      (* The half hours of the last day in which it delivered, oldest
+         first. *)
 }
 
 type passage_line_view = {

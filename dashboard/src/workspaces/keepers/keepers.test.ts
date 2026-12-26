@@ -73,7 +73,7 @@ import {
   isKeeperPathResting,
   observeRosterContextPct,
 } from './keeper-roster-view'
-import { decodeToolApprovalModes } from './keeper-tool-approval-modes'
+import { APPROVAL_WORDS, decodeToolApprovalModes } from './keeper-tool-approval-modes'
 import { fetchKeeperProviderInputApi, fetchKeeperTurnRecordsApi } from './keeper-turn-evidence-api'
 import { transcribeVoiceAudio } from '../../api/voice-transcribe'
 import {
@@ -1720,7 +1720,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
     const view = render(html`<${RoutedScreen} screen=${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    const opener = view.getByRole('button', { name: '+ Keeper 만들기' })
+    const opener = view.getByRole('button', { name: 'Keeper 만들기' })
     opener.focus()
     fireEvent.click(opener)
     const dialog = await view.findByRole('dialog', { name: '새 Keeper 만들기' })
@@ -5292,7 +5292,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       const status = hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
       expect(status.textContent).toContain('⚠ 묻지 않음')
-      expect(status.title).toContain('도구 승인: 대화에서 묻지 않음')
+      expect(status.title).toContain(APPROVAL_WORDS.yolo)
       expect(status.title).toContain('승인 모드 복구 오류')
       expect(hdr.container.textContent).toContain('corrupt tool-approval-modes.json line 2')
     })
@@ -6759,11 +6759,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     openKeeperSettings('code-reviewer-sister')
     cfg.unmount()
 
-    // 2. KeeperRoster hides the + Keeper 만들기 button for non-admin worker
+    // 2. KeeperRoster hides the button that makes a Keeper from a worker
     const rosterView = render(
       html`<${KeeperRoster} roster=${observedValue([makeRosterKeeper()])} turnsObservation=${null} selectedKeeper="code-reviewer-sister" onSelectKeeper=${vi.fn()} onCreatedKeeper=${vi.fn()} />`,
     )
-    expect(rosterView.queryByRole('button', { name: /\+ Keeper 만들기|새 키퍼/ })).toBeNull()
+    expect(rosterView.queryByRole('button', { name: /Keeper 만들기/ })).toBeNull()
     rosterView.unmount()
 
     // 3. KeeperDebugCompanion skips /api/v1/config/schema on Config Diff tab and renders admin-locked state

@@ -1,8 +1,9 @@
 /** The orders, the default one first. Those nobody uses are folded away. */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
+import { goToOrder } from './connect/to-orders'
 import { inShownOrder, isInUse, orderNamed, walksAnOrder, type ModelOrder } from './model-types'
 import { useModels } from './models-view'
 import { NewOrder } from './new-order'
@@ -36,6 +37,9 @@ export function Orders() {
   const { stored, shown, mayChange } = useModels()
   const noteSpot = useNoteSpot()
   const [adds, setAdds] = useState<Adding | null>(null)
+  /** The order that was just made. Its card can be below the window, or under the line that says it is saved. */
+  const [saved, setSaved] = useState<{ readonly name: string } | null>(null)
+  useEffect(() => { if (saved !== null) goToOrder(saved.name) }, [saved])
   /** Orders made here stay in sight, though no Keeper is on them yet. So do those somebody has opened something in. */
   const [kept, setKept] = useState<readonly string[]>([])
   /** Of the folded ones, those that have something open: folding them would throw away what is written there. */
@@ -85,7 +89,7 @@ export function Orders() {
         `}
       </header>
       ${isMaking && html`<${NewOrder}
-        keeper=${adds.keeper} onClose=${() => setAdds(null)} onMade=${(name: string) => setKept([...kept, name])}
+        keeper=${adds.keeper} onClose=${() => setAdds(null)} onMade=${(name: string) => setKept([...kept, name])} onSaved=${(name: string) => setSaved({ name })}
       />`}
       ${!isMaking && orders.length === 0 && html`<p className="mdl-hint">${say('아직 순서가 없습니다.', 'There are no orders yet.')}</p>`}
       ${cards}

@@ -48,7 +48,6 @@ type t =
   | PersistenceLanePending
   | PersistenceLaneInFlight
   | PersistenceLaneDuration
-  | CrashPersistenceFailures
   | KeepaliveSignalFailures
   | BoardSignalRoutedTotal
   | BoardSignalCursorDeferredTotal

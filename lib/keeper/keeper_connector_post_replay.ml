@@ -366,13 +366,6 @@ let connector_post_replay_of_gate_input input =
       with
       | [ `List blocks ] ->
         let* () =
-          (match files with
-           | Keeper_surface_post.Slack_text_only -> Ok ()
-           | Keeper_surface_post.Slack_files _ ->
-             Keeper_surface_post.slack_file_message_blocks_fit blocks)
-          |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
-        in
-        let* () =
           Keeper_surface_post.validate_slack_blocks ~question:(Option.is_some ask_id) blocks
           |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
         in

@@ -59,13 +59,17 @@ describe('Unified /account wire parsers & workspace surface', () => {
   })
 
   it('decodes PATs, Members (including local_operator), Invites, Allowlist (OAuth-only) and enforces strict closed-sum revoke-admin cause', async () => {
-    const pats = decodePatsList({
+    const { pats } = decodePatsList({
+      recorded_since_ms: 1_700_000_000_000,
       pats: [{
         pat_id: 'pat-1',
+        name: 'laptop',
         scope: { runtimes: 'all', channels: ['direct'], allowed_effects: ['read_state'] },
         issued_at_ms: 1_700_000_000_000,
         expires_at_ms: null,
         status: 'open',
+        last_used_at_ms: null,
+        client: null,
       }],
     })
     expect(pats).toHaveLength(1)
@@ -402,7 +406,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
 
     // Unrecognised member status renders neither Disable nor Enable
     const rowUnknown = container.querySelector('[data-member-id="u-unknown-status"]')!
-    expect(rowUnknown.querySelector('[data-action="disable"]')).toBeNull()
+    expect(rowUnknown.querySelector('[data-action="open-disable"]')).toBeNull()
     expect(rowUnknown.querySelector('[data-action="enable"]')).toBeNull()
   })
 
@@ -516,6 +520,43 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
     const row = container.querySelector('[data-invite-id="inv-expired-1"]')!
     expect(row.textContent).toContain('해지')
+  })
+
+  it("lists a Player's invite, and lets an Admin revoke one whose issuer is no longer an Admin", async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResp({
+      invites: [
+        {
+          invite_id: 'inv-player-1',
+          role: 'player',
+          issuer: { kind: 'admin', user_id: 'u-admin-1' },
+          expires_at_ms: 1_700_000_000_000,
+          status: 'open',
+        },
+        {
+          invite_id: 'inv-left-behind-1',
+          role: 'admin',
+          issuer: { kind: 'admin', user_id: 'u-former-admin' },
+          expires_at_ms: 1_700_000_000_000,
+          status: 'issuer_ended',
+        },
+      ],
+    }))
+    authSession.value = makeSignedInSession({
+      accountId: 'u-admin-1',
+      displayName: 'Admin One',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
+
+    await act(async () => {
+      render(routed(AccountWorkspace, { subroute: 'invites', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-invite-id="inv-player-1"]')).not.toBeNull()
+    })
+    const leftBehind = container.querySelector('[data-invite-id="inv-left-behind-1"]')!
+    expect([...leftBehind.querySelectorAll('button')].some((button) => button.textContent?.trim() === '해지')).toBe(true)
   })
 
   it('keeps the whole ID of who issued an invite and who used it reachable, not only its short form', async () => {
@@ -699,7 +740,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       fireEvent.submit(labelInput.closest('form')!)
     })
     expect(workspaceTargets.value.some((t) => t.id === 'cross-origin')).toBe(false)
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('이 사이트 안의 주소만')
+    expect(labelInput.closest('section')!.querySelector('[role="alert"]')?.textContent).toContain('이 사이트 안의 주소만')
 
     // Add a same-origin path prefix target & switch to it -> bumps sessionEpoch
     const beforeEpoch = sessionEpoch.value
@@ -763,7 +804,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     })
 
     expect(workspaceTargets.value.some((t) => t.id === 'off-host')).toBe(false)
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('이 사이트 안의 주소만')
+    expect(labelInput.closest('section')!.querySelector('[role="alert"]')?.textContent).toContain('이 사이트 안의 주소만')
   })
 
   it('suppresses false empty copy on PAT read failure and aborts in-flight PAT reads on unmount', async () => {
@@ -850,7 +891,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
       csrfToken: 'csrf-alice',
       authMethods: AUTH_METHODS,
     })
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResp({ error: 'unauthorized' }, 401))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResp({ error: 'unauthorized' }, 401))
 
     await act(async () => {
       render(routed(AccountWorkspace, { subroute: 'profile', onNavigate: vi.fn(), onInspect: vi.fn() }), { container })

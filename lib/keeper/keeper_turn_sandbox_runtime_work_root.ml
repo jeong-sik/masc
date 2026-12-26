@@ -50,7 +50,8 @@ let microvm_build_cleanup_outcome outcome receipt =
     Some
       (Keeper_sandbox_remote.Execution_unavailable
          (Keeper_sandbox_remote.Request_not_sent
-         | Keeper_sandbox_remote.Request_withheld_at_deadline)) ->
+         | Keeper_sandbox_remote.Request_withheld_at_deadline
+         | Keeper_sandbox_remote.Connection_not_ready)) ->
     Build_cleanup_skipped_not_sent
   | Masc_exec.Sandbox_target.Transport_failed
       {failure=(Payload_timed_out | Runner_deadline _ | Lane_unavailable); _},

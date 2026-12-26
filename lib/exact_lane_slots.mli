@@ -97,8 +97,6 @@ type ('rejection, 'record_error) failure =
           requires, because another slot can still serve the request. *)
 
 type ('rejection, 'record_error, 'wait_end) stop =
-  | Cli_rerouted of { runtime_id : string; failure : Keeper_lane_cli_oneshot.failure }
-      (** The guarded turn was dispatched. No other seat may be requested. *)
   | Http_unstartable of
       { slot_id : string
       ; reason : string
@@ -140,13 +138,6 @@ type ('accepted, 'rejection, 'record_error, 'wait_end) walk_result =
     , ('rejection, 'record_error, 'wait_end) stop )
     Exact_lane_walk.walk_result
 
-type cli_model_guard
-(** One guard for one walk. Observations never survive a request. *)
-
-val guard_cli_model : string -> cli_model_guard
-val note_model_refusal : cli_model_guard -> string -> Fusion_official_client.model_refusal -> unit
-val selection_unavailable : cli_model_guard -> string -> bool
-
 (** Walk [slots] with {!Exact_lane_walk.walk}, ordering at [Eio.Time.now clock].
 
     {b HTTP visit.} A flow of the one candidate is sent with [messages] and
@@ -163,10 +154,8 @@ val selection_unavailable : cli_model_guard -> string -> bool
     HTTP slot answered then passes each CLI slot as [Cli_unfit], after the
     HTTP slots. When [cli_images] is nonempty, only official clients with
     effective image input take part. Other CLI slots are passed as [Cli_unfit].
-    The default runner sends the ordered pictures with the one prompt.
-    [cli_model_guard] pins the model. A reroute stops the visit before
-    waiting for another seat. An injected [runner] must already be bound
-    to the pictures and report refusals to the same guard.
+    The default runner sends the ordered pictures with the one prompt. An
+    injected [runner] must already be bound to them.
     [before_cli_visit] records the visit. The runtime selected for the seat
     stays the dispatch target even across a reload. It runs once and
     [validate_cli] reads its JSON value. The official client publishes the
@@ -186,7 +175,6 @@ val selection_unavailable : cli_model_guard -> string -> bool
     refusal. Outside a capture nothing is recorded. *)
 val walk
   :  ?runner:Keeper_lane_cli_oneshot.runner
-  -> ?cli_model_guard:cli_model_guard
   -> ?cli_images:Fusion_official_client.image_input list
   -> ?await_stop:(unit -> 'wait_end)
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t

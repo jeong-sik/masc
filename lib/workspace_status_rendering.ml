@@ -119,6 +119,11 @@ let agent_focus_label ~active_assigned_task_ids (agent : Masc_domain.agent) =
               task
       | _ -> Masc_domain.agent_status_to_string agent.status)
 
+let drift_reason_label = function
+  | No_owned -> "no_owned"
+  | Secondary_assignment -> "secondary_assignment"
+  | Stale_focus -> "stale_focus"
+
 let task_id_list_label = function
   | [] -> "[]"
   | ids -> "[" ^ String.concat "," ids ^ "]"
@@ -138,7 +143,7 @@ let status_summary_string
     ~(binding : current_binding)
     ~(attention_items : string list)
     ~(state : Masc_domain.workspace_state)
-    ~(task_goal_index : (string, string list) Hashtbl.t)
+    ~goals_by_task
     ~(backlog : Masc_domain.backlog) =
   let max_agents_display = 40 in
   let max_active_tasks_display = 30 in
@@ -168,7 +173,7 @@ let status_summary_string
        (option_or_dash binding.planning_current)
        (bool_flag binding.current_is_assigned)
        (option_or_dash binding.effective_current)
-       (option_or_dash binding.drift_reason)
+       (option_or_dash (Option.map drift_reason_label binding.drift_reason))
        (bool_flag binding.claim_first_suppressed));
   (match attention_items with
   | [] -> ()
@@ -217,7 +222,7 @@ let status_summary_string
       let status_icon, status_label = task_status_badge task.task_status in
       let assignee = task_assignee task.task_status in
       let goal_ids =
-        Workspace_goal_index.goals_for_task task_goal_index ~task_id:task.id
+        Workspace_goal_index.goals_for_task goals_by_task ~task_id:task.id
       in
       let goal_suffix =
         match goal_ids with

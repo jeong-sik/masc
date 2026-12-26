@@ -251,6 +251,11 @@ val load_goals_by_id_result :
 (** Immutable [goal_id -> goal] map from {!load_source}. {!Uninitialized} is
     [Ok Goal_id_map.empty]; {!Unavailable} is the typed error. *)
 
+val goals_of_task_result :
+  Workspace_utils.config -> task_id:string -> (goal list, string) result
+(** The Goals a Task is linked to, ordered by Goal id, from the primary link
+    registry. A linked Goal that is not in the store is an error. *)
+
 (** {1 State I/O} *)
 
 val write_state : Workspace_utils.config -> state -> unit

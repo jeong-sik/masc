@@ -20,8 +20,14 @@ type t =
     }
       (** A bounded slice of a result already retained for this same installation,
           original request and source. The advertised SHA alone grants no read. *)
-  | Ask of { request_id : string; questions : Keeper_ask.question list; context : string option }
-      (** Questions to the operator. The request id is the question's id. *)
+  | Ask of {
+      request_id : string; questions : Keeper_ask.question list; context : string option;
+      keeper : Keeper_id.Keeper_name.t option;
+    }
+      (** Questions to the operator. The request id is the question's id.
+          [keeper] is the Keeper the package asks for, by the package's word;
+          an absent or null [keeper] asks for nobody in particular. A value
+          that is no Keeper name makes the request malformed. *)
   | Withdraw_ask of { request_id : string; ask_id : string; reason : string }
       (** The package no longer needs the answer to its question [ask_id]. *)
   | Web_search of Lane_addon_search_result.request

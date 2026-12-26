@@ -55,7 +55,8 @@ let error_json = function
     `Assoc ["kind",`String "retained_unavailable";"cause",`String kind;"detail",`String detail]
 let reference_json (reference:Keeper_checkpoint_ref.t) = `Assoc
   ["trace_id",`String (Keeper_id.Trace_id.to_string reference.trace_id);
-   "turn_count",`Int reference.turn_count;"sha256",`String reference.sha256]
+   "turn_count",`Int reference.turn_count;
+   "sha256",`String (Agent_core_sha256.to_hex reference.sha256)]
 let to_json result =
   let status,trace_id,reference,pending,error = match result with
     | Ok (Unobserved trace_id) -> "unobserved",`String (Keeper_id.Trace_id.to_string trace_id),`Null,`Null,`Null

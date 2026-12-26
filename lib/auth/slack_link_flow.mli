@@ -45,12 +45,11 @@ val start
 type unbound =
   | Session_inactive of Authz_session_state.inactive
       (** The session that started the link was signed out, replaced, or
-          expired since. *)
+          expired since, or ended with the person who was stopped. *)
   | Session_of_another
       (** The sealed session is not a session of the sealed person. Only a
           bug or a forged seal gets here. *)
   | Session_revocation_pending
-  | Person_inactive  (** The person was disabled or deleted since the start. *)
   | Person_revocation_pending
   | Browser_of_another of Authz_types.User_id.t
       (** The callback carried the session cookie of another person. *)

@@ -88,7 +88,6 @@ type t = {
   tree_scroll_offset : int;
   collapsed_categories : String_set.t;
   selected_field_index : int;
-  scroll_offset : int;
   editing_field_key : string option;
   editing_buffer : string;
   editing_cursor : int;
@@ -134,7 +133,6 @@ val toggle_pane : t -> t
 val enter_inspector : t -> t
 (** Focus [Pane_inspector] while preserving [selected_field_index] (clamped to
     the current section's field count). *)
-val move_tree_selection : ?viewport_rows:int -> delta:int -> t -> t
 val toggle_tree_node : t -> t
 val collapse_or_leave : t -> t
 val expand_or_enter : t -> t
@@ -283,9 +281,11 @@ val commit_edit_field : t -> (t, string) result
     {!Wire_config.field_kind} (never silently defaulting invalid ints, floats,
     bools, or enum choices) and stage the resulting {!Wire_config.patch_op}. *)
 
-val move_selection : ?viewport_rows:int -> delta:int -> t -> t
+val move_selection : tree_rows:int -> delta:int -> t -> t
+(** Move in the pane that has the keys. [tree_rows] is how many rows of the tree
+    the screen shows at once. *)
+
 val move_keeper_selection :
-  ?viewport_rows:int ->
   ?lang:Say.lang ->
   ?fallback_count:int ->
   delta:int ->

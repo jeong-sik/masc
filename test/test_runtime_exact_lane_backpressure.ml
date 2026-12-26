@@ -246,6 +246,63 @@ let test_unchanged_save_shares_pressure_cell () =
   check (option int) "the slot's window is the one its requests are admitted against" admitted
     observation.window
 
+(* The context is part of the id, so the order calls another runtime. The
+   provider refused the same model on the same account. *)
+let test_a_rest_outlives_a_change_of_the_context () =
+  with_lane_config @@ fun ~path _resolved ->
+  let noted_at = note_rate_limit primary ~retry_after:(Some 3600.0) in
+  Runtime_config_commit.save_config_text ~runtime_config_path:path
+    (runtime_toml ^ "max-context = 100000\n")
+    |> require_ok "save a smaller context" |> ignore;
+  let is_new (runtime : Runtime_instance.t) = not (List.mem runtime.id declared) in
+  match List.filter is_new (Runtime.get_runtimes ()) with
+  | [ runtime ] ->
+    check (option (float 0.0)) "it waits for the time the provider stated"
+      (Some (noted_at +. 3600.0))
+      (Runtime_candidate_standing.stated_until ~now:(noted_at +. 1.0)
+         ~quota_scope_of:(fun (runtime : Runtime_instance.t) -> Some runtime.quota_scope)
+         ~candidate_backpressure_of:(fun (runtime : Runtime_instance.t) ->
+           Some runtime.candidate_backpressure)
+         runtime)
+  | runtimes ->
+    failf "one new runtime was expected, not %s"
+      (String.concat ", " (List.map (fun (runtime : Runtime_instance.t) -> runtime.id) runtimes))
+
+(* What a provider refuses, it refuses one account. *)
+let forgets_the_rest_of_another_account ~runtime_id ~before ~after () =
+  with_lane_config ~runtime_text:before @@ fun ~path _resolved ->
+  ignore (note_rate_limit runtime_id ~retry_after:(Some 3600.0) : float);
+  Runtime_config_commit.save_config_text ~runtime_config_path:path after
+    |> require_ok "save another account" |> ignore;
+  check bool "nothing is known of the other account" true
+    (Option.is_none
+       (Backpressure.candidate_backpressure ~now:(Unix.gettimeofday ())
+          ~candidate:(candidate runtime_id)))
+
+let test_a_rest_is_not_that_of_another_organisation =
+  forgets_the_rest_of_another_account ~runtime_id:primary ~before:runtime_toml
+    ~after:(runtime_toml ^ "[providers.openrouter.headers]\nX-Organization = \"other\"\n")
+
+let test_a_rest_is_not_that_of_another_login_folder () =
+  let with_kimi strip_env =
+    Printf.sprintf
+      {|%s
+[providers.kimi]
+protocol = "acp"
+driver = "kimi_code"
+command = "/definitely/missing/kimi"
+strip-env = [%s]
+[runtime.orders.kimi]
+steps = [{ service = "kimi_code", model = "k" }]
+[runtime.services.kimi_code.models.k]
+max-context = 262144
+|}
+      runtime_toml strip_env
+  in
+  Masc_test_deps.with_process_env "KIMI_CODE_HOME" (Some "/fixture/kimi-folder")
+    (forgets_the_rest_of_another_account ~runtime_id:"kimi.k" ~before:(with_kimi "")
+       ~after:(with_kimi {|"KIMI_CODE_HOME"|}))
+
 (* A job that gets steps in one request has them called by the lane that is
    running, whether a client or an API answers a step. *)
 let test_a_saved_step_is_what_the_lane_calls () =
@@ -649,6 +706,12 @@ let () =
       "account rebind", [
         test_case "unchanged save preserves shared registry pressure" `Quick
           test_unchanged_save_shares_pressure_cell;
+        test_case "a rest outlives a change of the context" `Quick
+          test_a_rest_outlives_a_change_of_the_context;
+        test_case "a rest is not that of another organisation" `Quick
+          test_a_rest_is_not_that_of_another_organisation;
+        test_case "a rest is not that of another login folder" `Quick
+          test_a_rest_is_not_that_of_another_login_folder;
         test_case "old refusal does not rate-limit new account" `Quick
           (test_rebound_account_observation env ~rate_limited:true);
         test_case "old success does not clear new account rest" `Quick

@@ -5,9 +5,8 @@ open Task_history_types
 type file = { source : source; relative : string; path : string; snapshot : Fs_compat.owned_regular_file_snapshot }
 type inventory = { files : file list; roots : Yojson.Safe.t list }
 let owned result = Result.map_error (fun _ -> Source_unavailable) result
-let root_entry_is_metadata source name = match source with
-  | Activity -> Activity_graph.root_entry_is_metadata name
-  | Audit -> false
+let is_side_file source name =
+  Dated_jsonl.Store.is_side_file (Dated_jsonl.Store.Root (Task_history_types.store source)) name
 
 let same_stat_identity (a : Unix.stats) (b : Unix.stats) =
   a.st_dev = b.st_dev && a.st_ino = b.st_ino
@@ -56,7 +55,7 @@ let inventory ~root ~held =
       let* stat=inspect_owned_dir ~root directory in
       let* files=List.fold_left (fun result month ->
         let* collected=result in
-        if Layout.entry_is_foreign_to_layout month || root_entry_is_metadata source month
+        if Layout.entry_is_foreign_to_layout month || is_side_file source month
         then Ok collected else
         match Layout.year_and_month_of_directory_name month with
         | None -> Error (Invalid_layout {entry=name ^ "/" ^ month})

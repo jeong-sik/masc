@@ -353,6 +353,13 @@ let validate_current_meta_file_result path : (unit, current_meta_rejection) resu
        | Error detail -> Error (Not_current detail))
 ;;
 
+let persisted_keeper_names_of_entries entries =
+  entries
+  |> List.filter_map Keeper_runtime_root_entry.metadata_keeper_name
+  |> List.filter validate_name
+  |> List.sort String.compare
+;;
+
 (* The Keeper directory also holds each Keeper's databases, locks and logs, so
    a listing is many times longer than the roster it yields. Reading the names
    and picking the roster out of them is one pool job: on a fiber of the main
@@ -368,17 +375,14 @@ let persisted_keeper_names_result config =
       ~labels:[("keeper", "aggregate"); ("site", "persisted_listdir")]
       ();
     Error (Printf.sprintf "failed to list keeper directory %s: %s" dir e)
-  | Ok files ->
-    Ok
-      (files
-       |> List.filter_map Keeper_runtime_root_entry.metadata_keeper_name
-       |> List.filter validate_name
-       |> List.sort String.compare)
+  | Ok files -> Ok (persisted_keeper_names_of_entries files)
 ;;
 
-let retained_root_entries_in_dir_read_only_result dir =
+(* Include per-entry inspection in the interval guarded by the directory's
+   identity. A vanished child must not hide a vanished or replaced store. *)
+let with_retained_root_entries dir inspect =
   match Unix.lstat dir with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok (dir, [])
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> inspect []
   | exception Unix.Unix_error (cause, _, _) ->
     Error
       (Printf.sprintf
@@ -408,16 +412,19 @@ let retained_root_entries_in_dir_read_only_result dir =
          | exception Unix.Unix_error (cause, _, _) ->
            Error (Unix.error_message cause)
        in
-       (match entries, closed, Unix.lstat dir with
-        | Ok files, Ok (), final_stat
+       let result =
+         match entries, closed with
+         | Ok files, Ok () -> inspect files
+         | Error detail, _ | _, Error detail ->
+           Error (Printf.sprintf "failed to list keeper directory %s: %s" dir detail)
+       in
+       (match Unix.lstat dir with
+        | final_stat
           when final_stat.Unix.st_kind = Unix.S_DIR
                && final_stat.st_dev = initial_stat.st_dev
                && final_stat.st_ino = initial_stat.st_ino ->
-          Ok (dir, files)
-        | Error detail, _, _ | _, Error detail, _ ->
-          Error
-            (Printf.sprintf "failed to list keeper directory %s: %s" dir detail)
-        | Ok _, Ok (), _ -> Error ("keeper store changed while listing: " ^ dir)
+          result
+        | _ -> Error ("keeper store changed while listing: " ^ dir)
         | exception Unix.Unix_error (cause, _, _) ->
           Error
             (Printf.sprintf
@@ -428,80 +435,88 @@ let retained_root_entries_in_dir_read_only_result dir =
     Error (Printf.sprintf "keeper store is not a directory: %s" dir)
 ;;
 
-let retained_root_entries_read_only_result config =
-  retained_root_entries_in_dir_read_only_result (Workspace.keepers_runtime_dir config)
-;;
-
-let persisted_keeper_names_of_entries entries =
-  entries
-  |> List.filter_map Keeper_runtime_root_entry.metadata_keeper_name
-  |> List.filter validate_name
-  |> List.sort String.compare
+let persisted_keeper_names_in_dir_read_only_result dir =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
+  with_retained_root_entries dir @@ fun entries ->
+  Ok (persisted_keeper_names_of_entries entries)
 ;;
 
 let persisted_keeper_names_read_only_result config =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
-  let open Result.Syntax in
-  let* _, entries = retained_root_entries_read_only_result config in
-  Ok (persisted_keeper_names_of_entries entries)
+  persisted_keeper_names_in_dir_read_only_result (Workspace.keepers_runtime_dir config)
 ;;
 
 let persisted_keeper_names_in_base_path_read_only_result ~base_path =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
-  let open Result.Syntax in
-  let* _, entries =
-    retained_root_entries_in_dir_read_only_result
-      (Common.keepers_runtime_dir_of_base ~base_path)
-  in
-  Ok (persisted_keeper_names_of_entries entries)
+  persisted_keeper_names_in_dir_read_only_result (Common.keepers_runtime_dir_of_base ~base_path)
 ;;
 
-let retained_keeper_names_read_only_result config =
+type refused_keeper =
+  { refused_name : string
+  ; detail : string
+  }
+
+type retained_keepers =
+  { names : string list
+  ; refused : refused_keeper list
+  }
+
+(* A pre-upgrade workspace may still contain a directory called [alpha.json].
+   It is a refused name, never metadata for [alpha]. A non-directory keeps
+   its existing metadata-owner interpretation without following any links. *)
+let inventory_keeper_names ?(after_listing = fun () -> ()) ~definition_paths dir =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
-  let* dir, entries = retained_root_entries_read_only_result config in
-  let* names =
+  with_retained_root_entries dir @@ fun entries ->
+  after_listing ();
+  let keep (names, refused) name =
+    match Keeper_id.Keeper_name.of_string name with
+    | Ok name -> Keeper_id.Keeper_name.to_string name :: names, refused
+    | Error detail -> names, { refused_name = name; detail } :: refused
+  in
+  let declared =
+    List.fold_left
+      (fun acc path -> keep acc (Keeper_types_profile_toml.keeper_toml_stem path))
+      ([], []) definition_paths
+  in
+  let* names, refused =
     List.fold_left
       (fun result entry ->
-         let* names = result in
+         let* acc = result in
          if String.equal entry "." || String.equal entry ".."
-         then Ok names
+            || Common.is_keepers_root_store_dirname entry
+         then Ok acc
          else
-         match Keeper_runtime_root_entry.metadata_keeper_name entry with
-         | Some name when validate_name name -> Ok (name :: names)
-         | Some _ -> Ok names
-         (* A store kept beside the keepers ([keepers/tool_usage]) is not a
-            keeper directory; an unknown directory with an invalid name still
-            fails the listing. *)
-         | None when Common.is_keepers_root_store_dirname entry -> Ok names
-         | None ->
-           let path = Filename.concat dir entry in
-           (match Unix.lstat path with
-            | { Unix.st_kind = Unix.S_DIR; _ } ->
-              Keeper_id.Keeper_name.of_string entry
-              |> Result.map_error (fun detail ->
-                   Printf.sprintf
-                     "invalid retained Keeper directory %S: %s"
-                     entry
-                     detail)
-              |> Result.map (fun name ->
-                   Keeper_id.Keeper_name.to_string name :: names)
-            | { Unix.st_kind = Unix.S_LNK; _ } ->
-              (match Keeper_id.Keeper_name.of_string entry with
-               | Ok _ -> Error ("retained Keeper entry is a symlink: " ^ entry)
-               | Error _ -> Ok names)
-            | { Unix.st_kind = Unix.(S_REG | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } ->
-              Ok names
-            | exception Unix.Unix_error (cause, _, _) ->
-              Error
-                (Printf.sprintf
-                   "failed to inspect retained Keeper entry %s: %s"
-                   entry
-                   (Unix.error_message cause))))
-      (Ok [])
+           match Unix.lstat (Filename.concat dir entry) with
+           | { Unix.st_kind = Unix.S_DIR; _ } -> Ok (keep acc entry)
+           | { Unix.st_kind = Unix.S_LNK; _ } when validate_name entry ->
+             Error ("retained Keeper entry is a symlink: " ^ entry)
+           | { Unix.st_kind = Unix.(S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } ->
+             (match Keeper_runtime_root_entry.metadata_keeper_name entry with
+              | Some name -> Ok (keep acc name)
+              | None -> Ok acc)
+           (* A writer may have renamed a temporary file since readdir.
+              Only absence is benign. The store itself is checked afterwards. *)
+           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok acc
+           | exception Unix.Unix_error (cause, _, _) ->
+             Error
+               (Printf.sprintf
+                  "failed to inspect retained Keeper entry %s: %s"
+                  entry
+                  (Unix.error_message cause)))
+      (Ok declared)
       entries
   in
-  Ok (List.sort_uniq String.compare names)
+  (* A definition, a directory and a metadata file of one name are one refusal. *)
+  let by_name a b = String.compare a.refused_name b.refused_name in
+  Ok { names = List.sort_uniq String.compare names; refused = List.sort_uniq by_name refused }
+;;
+
+let retained_keepers_read_only_result config =
+  inventory_keeper_names ~definition_paths:[] (Workspace.keepers_runtime_dir config)
+;;
+
+let refused_keeper_names_read_only_result ~base_path ~definition_paths =
+  inventory_keeper_names ~definition_paths (Common.keepers_runtime_dir_of_base ~base_path)
+  |> Result.map (fun inventory -> inventory.refused)
 ;;
 
 let persisted_keeper_names config =
@@ -517,7 +532,10 @@ type undecodable_meta =
   | Skip_undecodable_meta
   | Fail_on_undecodable_meta
 
+(* Every Keeper's file and declaration are looked at, so the listing and the
+   reads are one pool job. *)
 let persisted_effective_metas ~on_undecodable config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let read_effective keeper_name : (meta_presence, string) result =
     match read_meta_file_path_presence (keeper_meta_path config keeper_name) with
     | Ok (Meta_present meta) ->
@@ -761,36 +779,43 @@ let persistent_agent_names_with_profiles config ~read_meta =
   snapshot, persistent
 ;;
 
+(* A record is the file of a Keeper name. The readers below take a text a
+   caller sent, and a text no Keeper can be named has no record: no file is
+   opened for it. *)
+let requested_record config name =
+  match Keeper_id.Keeper_name.of_string (String.trim name) with
+  | Error (_ : string) -> None
+  | Ok keeper_name ->
+    let requested_name = Keeper_id.Keeper_name.to_string keeper_name in
+    Some (requested_name, keeper_meta_path config requested_name)
+;;
+
 let read_meta_resolved config name : ((string * Keeper_meta_contract.keeper_meta) option, string) result =
-  let requested_name = String.trim name in
-  if requested_name = ""
-  then Ok None
-  else
-    read_meta_file_path
-      (keeper_meta_path config requested_name)
+  match requested_record config name with
+  | None -> Ok None
+  | Some (requested_name, path) ->
+    read_meta_file_path path
     |> Result.map (Option.map (fun meta -> requested_name, meta))
 ;;
 
 let read_meta_presence config name : (meta_presence, string) result =
-  let requested_name = String.trim name in
-  if requested_name = ""
-  then Ok Meta_absent
-  else
-    read_meta_file_path_presence
-      (keeper_meta_path config requested_name)
+  match requested_record config name with
+  | None -> Ok Meta_absent
+  | Some (_requested_name, path) -> read_meta_file_path_presence path
 ;;
 
 let read_meta config name : (Keeper_meta_contract.keeper_meta option, string) result =
-  let requested_name = String.trim name in
-  let path = keeper_meta_path config requested_name in
-  if Env_config.KeeperRuntime.debug ()
-  then
-    Log.Keeper.debug
-      "read_meta name=%s path=%s exists=%b"
-      requested_name
-      path
-      (Fs_compat.file_exists path);
-  if requested_name = "" then Ok None else read_meta_file_path path
+  match requested_record config name with
+  | None -> Ok None
+  | Some (requested_name, path) ->
+    if Env_config.KeeperRuntime.debug ()
+    then
+      Log.Keeper.debug
+        "read_meta name=%s path=%s exists=%b"
+        requested_name
+        path
+        (Fs_compat.file_exists path);
+    read_meta_file_path path
 ;;
 
 let read_effective_meta_resolved config name
@@ -823,12 +848,8 @@ let read_effective_meta_presence_named config name
   match Keeper_identity.Keeper_id.of_string name with
   | None -> Error "keeper name is empty"
   | Some keeper_id ->
-    let requested_name = String.trim name in
     let presence =
-      match
-        read_meta_file_path_presence
-          (keeper_meta_path config requested_name)
-      with
+      match read_meta_presence config name with
       | Error _ as err -> err
       | Ok (Meta_absent | Meta_not_current _) as presence -> presence
       | Ok (Meta_present meta) ->
@@ -864,6 +885,10 @@ let remove_snapshot config ~name =
 ;;
 
 module For_testing = struct
+  let retained_keepers_after_listing ~after_listing config =
+    inventory_keeper_names ~after_listing ~definition_paths:[] (Workspace.keepers_runtime_dir config)
+  ;;
+
   let settle_durable_replace = settle_durable_replace
   let settle_durable_remove = settle_durable_remove
 end

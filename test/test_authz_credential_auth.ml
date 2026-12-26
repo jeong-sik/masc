@@ -198,6 +198,19 @@ let pat_of text =
 
 let secret_of text = String.sub text (String.length text - 64) 64
 
+let admin_writes t event =
+  match
+    Z.commit
+      t.zone
+      { Z.author = Author.Authenticated (Principal.Human t.admin)
+      ; kind = Authz_record.Kind.Principal
+      ; body = get (Authz_principal_event.to_body event)
+      }
+  with
+  | Ok (_ : Z.committed) -> ()
+  | Error error -> Alcotest.failf "the principal record was refused: %s" (Z.error_detail error)
+;;
+
 let a_pat_acts_until_it_ends () =
   with_installation (fun t ->
     let token = issue_pat t ~user_id:t.admin ~expires_at_ms:(start_ms + 60_000) in
@@ -229,19 +242,12 @@ let a_pat_acts_until_it_ends () =
      | Error (Authz_write.Commit_failed (Z.Refused (Authz_state.Pat (Authz_pat_state.Not_the_owner _)))) -> ()
      | Ok () -> Alcotest.fail "a member revoked the PAT of the Admin"
      | Error error -> Alcotest.failf "another refusal: %s" (Authz_write.error_to_string error));
-    (match
-       Z.commit
-         t.zone
-         { Z.author = Author.Authenticated (Principal.Human t.admin)
-         ; kind = Authz_record.Kind.Principal
-         ; body = get (Authz_principal_event.to_body (Authz_principal_event.Disabled { user_id = member_id }))
-         }
-     with
-     | Ok (_ : Z.committed) -> ()
-     | Error error -> Alcotest.failf "disable refused: %s" (Z.error_detail error));
+    admin_writes t (Authz_principal_event.Disabled { user_id = member_id });
+    Alcotest.(check string) "a disabled principal" (P.refusal_to_string P.Ended) (pat_acts t member_token);
+    admin_writes t (Authz_principal_event.Enabled { user_id = member_id });
     Alcotest.(check string)
-      "a disabled principal"
-      (P.refusal_to_string (P.Principal_inactive member_id))
+      "the principal enabled again"
+      (P.refusal_to_string P.Ended)
       (pat_acts t member_token);
     (match P.revoke t.zone ~user_id:t.admin (T.Pat.id token) with
      | Ok () -> ()

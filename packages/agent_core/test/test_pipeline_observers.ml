@@ -143,7 +143,7 @@ let test_trace_write_failure_keeps_execution fault () =
     if Sys.is_directory trace_path then Unix.rmdir trace_path else Sys.remove trace_path);
   let trace = unwrap_raw_trace (Raw_trace.create ~path:trace_path ()) in
   let trace_broken = ref false in
-  let break_trace () =
+  let close_trace () =
     if not !trace_broken
     then (
       trace_broken := true;
@@ -177,7 +177,7 @@ let test_trace_write_failure_keeps_execution fault () =
   let next_response () =
     incr provider_calls;
     (match fault with
-     | Trace_fails_under_provider_response -> break_trace ()
+     | Trace_fails_under_provider_response -> close_trace ()
      | Trace_fails_before_dispatch
      | Trace_fails_under_tool_effect
      | Trace_fails_under_allowing_hook
@@ -207,7 +207,7 @@ let test_trace_write_failure_keeps_execution fault () =
       (fun _ ->
          incr tool_calls;
          (match fault with
-          | Trace_fails_under_tool_effect -> break_trace ()
+          | Trace_fails_under_tool_effect -> close_trace ()
           | Trace_fails_before_dispatch
           | Trace_fails_under_provider_response
           | Trace_fails_under_allowing_hook
@@ -223,7 +223,7 @@ let test_trace_write_failure_keeps_execution fault () =
         pre_tool_use =
           Some
             (fun _event ->
-              break_trace ();
+              close_trace ();
               Hooks.Continue)
       }
     | Trace_fails_under_blocking_hook ->
@@ -231,7 +231,7 @@ let test_trace_write_failure_keeps_execution fault () =
         pre_tool_use =
           Some
             (fun _event ->
-              break_trace ();
+              close_trace ();
               Hooks.Block "refused by the hook")
       }
   in
@@ -283,7 +283,7 @@ let test_trace_write_failure_keeps_execution fault () =
       | Error error -> Alcotest.fail (Error.to_string error));
      Alcotest.(check bool) "the reused sink already has completed evidence" true
        (Option.is_some (Agent.last_raw_trace_run agent));
-     break_trace ()
+     close_trace ()
    | Trace_fails_under_provider_response | Trace_fails_under_tool_effect
    | Trace_fails_under_allowing_hook | Trace_fails_under_blocking_hook -> ());
   let result =
@@ -364,102 +364,97 @@ let test_trace_write_failure_keeps_execution fault () =
   | None -> Alcotest.fail "lifecycle missing"
 ;;
 
-(* Exercise the built-in tracer's real channel errors without closing the
-   process stderr descriptor. Only execute and collect observations here:
-   Alcotest reports assertions through the shared formatter too, so all
-   assertions belong after this helper restores it, including on exceptions. *)
-let with_private_fmt_channel f =
-  Format.pp_print_flush Format.err_formatter ();
-  let output = Format.pp_get_formatter_out_functions Format.err_formatter () in
-  let channel = Unix.out_channel_of_descr (Unix.dup Unix.stderr) in
-  let closed = ref false in
-  let close_trace () =
-    if not !closed then (
-      closed := true;
-      close_out channel)
+(* A tracer whose output can close while a span is open: from then on it raises
+   where it would have written the start or the end of a span. *)
+let breakable_tracer () =
+  let closed = ref false and failures = ref 0 in
+  let write () =
+    if !closed
+    then (
+      incr failures;
+      raise (Sys_error "trace output closed"))
   in
-  Fun.protect
-    ~finally:(fun () ->
-      Format.pp_set_formatter_out_functions Format.err_formatter output;
-      close_out_noerr channel;
-      Format.pp_print_flush Format.err_formatter ())
-    (fun () ->
-      Format.pp_set_formatter_out_channel Format.err_formatter channel;
-      f close_trace)
+  let module Breakable = struct
+    let with_span _span f =
+      write ();
+      let result = f () in
+      write ();
+      result
+    ;;
+
+    let trace_context_headers () = []
+  end
+  in
+  (module Breakable : Tracing.TRACER), (fun () -> closed := true), failures
 ;;
 
-type fmt_channel_fault =
-  | Fmt_start_closed
-  | Fmt_provider_finished_closed
-  | Fmt_tool_finished_closed
+type tracer_fault =
+  | Closed_before_the_run
+  | Closed_by_the_provider_call
+  | Closed_by_the_tool
 
-let test_fmt_failure_keeps_durable_run fault () =
-  with_execution_test_dir "agent_core-fmt-observation-"
+let test_tracer_failure_keeps_durable_run fault () =
+  with_execution_test_dir "agent_core-tracer-failure-"
   @@ fun ~env ~sw ~runtime ~dir ->
   let provider_calls = ref 0 and tool_calls = ref 0 in
-  let injected = ref false in
   let completions = ref [] and locator = ref None in
-  let result, state, lifecycle = with_private_fmt_channel (fun close_trace ->
-    let break_trace () = injected := true; close_trace () in
-    let responses = ref
-      [ Provider_mock.tool_use_response
-          ~tool_name:"fmt_effect" ~tool_input:(`Assoc []) () []
-      ; Provider_mock.text_response ~input_tokens:7 ~output_tokens:3 "durable answer" []
-      ]
-    in
-    let next_response () =
-      incr provider_calls;
-      (match fault with
-       | Fmt_provider_finished_closed -> break_trace ()
-       | Fmt_start_closed | Fmt_tool_finished_closed -> ());
-      match !responses with
-      | response :: rest -> responses := rest; Ok response
-      (* Keep reporting outside the failed formatter. A replay still fails
-         the result and the exact provider-call assertion below. *)
-      | [] ->
-        Error (Llm_provider.Http_error.AcceptRejected
-          { reason = "tracer failure repeated a provider request" })
-    in
-    let transport = Llm_provider.Llm_transport.custom
-      { complete_sync = (fun _request ->
-          { Llm_provider.Llm_transport.response = next_response (); latency_ms = Some 0 })
-      ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _request -> next_response ())
-      }
-    in
-    let tool = Tool.create ~name:"fmt_effect" ~description:"effect under a failed tracer"
-        ~parameters:[] (fun _ ->
-          incr tool_calls;
-          (match fault with
-           | Fmt_tool_finished_closed -> break_trace ()
-           | Fmt_start_closed | Fmt_provider_finished_closed -> ());
-          Ok { Types.content = "settled once"; content_blocks = None; _meta = None })
-    in
-    let agent = Agent.create ~media_store:(History.Memory_store.create ())
-        ~net:(Eio.Stdenv.net env)
-        ~config:{ (Types.default_config ~model:"test-model") with name = "fmt-observation" }
-        ~tools:[tool]
-        ~options:{ Agent.default_options with
-          transport = Some transport
-        ; provider_config = Some (Provider_mock.to_provider_config ())
-        ; tracer = Tracing.fmt
-        ; on_run_complete = Some (fun ok -> completions := ok :: !completions)
-        } ()
-    in
-    let store = Agent.execution_store ~runtime ~dir
-        ~on_scope_ready:(fun value -> locator := Some value; Ok ()) ()
-    in
-    (match fault with
-     | Fmt_start_closed -> break_trace ()
-     | Fmt_provider_finished_closed | Fmt_tool_finished_closed -> ());
-    let result = Agent.run ~sw ~execution_store:store agent "settle the effect" in
-    result, Agent.state agent, Agent.lifecycle_snapshot agent)
+  let tracer, close_trace, tracer_failures = breakable_tracer () in
+  let responses = ref
+    [ Provider_mock.tool_use_response
+        ~tool_name:"traced_effect" ~tool_input:(`Assoc []) () []
+    ; Provider_mock.text_response ~input_tokens:7 ~output_tokens:3 "durable answer" []
+    ]
   in
+  let next_response () =
+    incr provider_calls;
+    (match fault with
+     | Closed_by_the_provider_call -> close_trace ()
+     | Closed_before_the_run | Closed_by_the_tool -> ());
+    match !responses with
+    | response :: rest -> responses := rest; Ok response
+    | [] ->
+      Error (Llm_provider.Http_error.AcceptRejected
+        { reason = "tracer failure repeated a provider request" })
+  in
+  let transport = Llm_provider.Llm_transport.custom
+    { complete_sync = (fun _request ->
+        { Llm_provider.Llm_transport.response = next_response (); latency_ms = Some 0 })
+    ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _request -> next_response ())
+    }
+  in
+  let tool = Tool.create ~name:"traced_effect" ~description:"effect under a failed tracer"
+      ~parameters:[] (fun _ ->
+        incr tool_calls;
+        (match fault with
+         | Closed_by_the_tool -> close_trace ()
+         | Closed_before_the_run | Closed_by_the_provider_call -> ());
+        Ok { Types.content = "settled once"; content_blocks = None; _meta = None })
+  in
+  let agent = Agent.create ~media_store:(History.Memory_store.create ())
+      ~net:(Eio.Stdenv.net env)
+      ~config:{ (Types.default_config ~model:"test-model") with name = "tracer-failure" }
+      ~tools:[tool]
+      ~options:{ Agent.default_options with
+        transport = Some transport
+      ; provider_config = Some (Provider_mock.to_provider_config ())
+      ; tracer
+      ; on_run_complete = Some (fun ok -> completions := ok :: !completions)
+      } ()
+  in
+  let store = Agent.execution_store ~runtime ~dir
+      ~on_scope_ready:(fun value -> locator := Some value; Ok ()) ()
+  in
+  (match fault with
+   | Closed_before_the_run -> close_trace ()
+   | Closed_by_the_provider_call | Closed_by_the_tool -> ());
+  let result = Agent.run ~sw ~execution_store:store agent "settle the effect" in
+  let state = Agent.state agent and lifecycle = Agent.lifecycle_snapshot agent in
   (match result with
    | Ok response ->
-     Alcotest.(check string) "provider answer survives Fmt failure"
+     Alcotest.(check string) "provider answer survives the tracer failure"
        "durable answer" (Types.text_of_response response)
    | Error error -> Alcotest.fail (Error.to_string error));
-  Alcotest.(check bool) "the selected channel fault occurred" true !injected;
+  Alcotest.(check bool) "the tracer failed during the run" true (!tracer_failures > 0);
   Alcotest.(check int) "each provider turn executes once" 2 !provider_calls;
   Alcotest.(check int) "external effect executes once" 1 !tool_calls;
   Alcotest.(check (list bool)) "completion callback observes success once" [true] !completions;
@@ -469,10 +464,10 @@ let test_fmt_failure_keeps_durable_run fault () =
   (match lifecycle with
    | Some snapshot ->
      Alcotest.(check bool) "lifecycle completes" true (snapshot.status = Agent.Completed)
-   | None -> Alcotest.fail "lifecycle missing after Fmt fault");
+   | None -> Alcotest.fail "lifecycle missing after the tracer failure");
   let locator = match !locator with
     | Some locator -> locator
-    | None -> Alcotest.fail "canonical locator missing after Fmt fault"
+    | None -> Alcotest.fail "canonical locator missing after the tracer failure"
   in
   let projection = match Agent.open_execution_projection ~runtime ~dir locator with
     | Ok projection -> projection
@@ -480,7 +475,7 @@ let test_fmt_failure_keeps_durable_run fault () =
   in
   let terminal = match Agent.read_execution_terminal projection with
     | Ok (Some terminal) -> terminal
-    | Ok None -> Alcotest.fail "Fmt failure left the canonical run open"
+    | Ok None -> Alcotest.fail "the tracer failure left the canonical run open"
     | Error error -> Alcotest.fail (Agent.Execution_projection.error_to_string error)
   in
   check_terminal_disposition ~outcome:"succeeded" ~recovery:"retire" (Some terminal.disposition);
@@ -488,7 +483,7 @@ let test_fmt_failure_keeps_durable_run fault () =
     (List.length terminal.settled_tool_results);
   let latest = match Agent.Execution_projection.latest_checkpoint projection with
     | Ok (Some latest) -> latest
-    | Ok None -> Alcotest.fail "canonical checkpoint missing after Fmt fault"
+    | Ok None -> Alcotest.fail "canonical checkpoint missing after the tracer failure"
     | Error error -> Alcotest.fail (Agent.Execution_projection.error_to_string error)
   in
   let checkpoint = match Checkpoint_snapshot.checkpoint latest.snapshot with
@@ -1115,17 +1110,17 @@ let suites =
             `Quick
             (test_trace_write_failure_keeps_execution Trace_fails_under_blocking_hook)
       ; Alcotest.test_case
-            "Fmt start failure preserves the durable run"
+            "a tracer that fails from the start leaves the durable run alone"
             `Quick
-            (test_fmt_failure_keeps_durable_run Fmt_start_closed)
+            (test_tracer_failure_keeps_durable_run Closed_before_the_run)
       ; Alcotest.test_case
-            "Fmt provider finish failure preserves the durable run"
+            "a tracer that fails as a provider call ends leaves the durable run alone"
             `Quick
-            (test_fmt_failure_keeps_durable_run Fmt_provider_finished_closed)
+            (test_tracer_failure_keeps_durable_run Closed_by_the_provider_call)
       ; Alcotest.test_case
-            "Fmt tool finish failure preserves the durable run"
+            "a tracer that fails as a tool ends leaves the durable run alone"
             `Quick
-            (test_fmt_failure_keeps_durable_run Fmt_tool_finished_closed)
+            (test_tracer_failure_keeps_durable_run Closed_by_the_tool)
       ; Alcotest.test_case "durable turn observations keep committed identity" `Quick
             (test_durable_turn_bus_uses_canonical_facts ~caller_checkpoint:false)
       ; Alcotest.test_case "caller-owned checkpoint preserves canonical turn observations" `Quick

@@ -4,7 +4,19 @@ let env_key entry =
   | None -> entry
 ;;
 
-let child_environment_key_allowed = function
+let account_override_environment_key = function
+  | "OPENAI_API_KEY" | "OPENAI_BASE_URL" | "CODEX_API_KEY" | "CODEX_ACCESS_TOKEN"
+  | "AWS_ACCESS_KEY_ID" | "AWS_SECRET_ACCESS_KEY" | "AWS_SESSION_TOKEN"
+  | "AWS_REGION" | "AWS_DEFAULT_REGION" | "AWS_PROFILE"
+  | "AWS_CONFIG_FILE" | "AWS_SHARED_CREDENTIALS_FILE" | "AWS_BEARER_TOKEN_BEDROCK" ->
+    true
+  | _ -> false
+;;
+
+let child_environment_key_allowed name =
+  account_override_environment_key name
+  ||
+  match name with
   | "HOME"
   | "PATH"
   | "TMPDIR"
@@ -18,20 +30,7 @@ let child_environment_key_allowed = function
   | "LC_ALL"
   | "LC_CTYPE"
   | "TERM"
-  | "NO_COLOR"
-  | "OPENAI_API_KEY" | "OPENAI_BASE_URL" | "CODEX_API_KEY" | "CODEX_ACCESS_TOKEN"
-  | "AWS_ACCESS_KEY_ID" | "AWS_SECRET_ACCESS_KEY" | "AWS_SESSION_TOKEN"
-  | "AWS_REGION" | "AWS_DEFAULT_REGION" | "AWS_PROFILE"
-  | "AWS_CONFIG_FILE" | "AWS_SHARED_CREDENTIALS_FILE" | "AWS_BEARER_TOKEN_BEDROCK" -> true
-  | _ -> false
-;;
-
-let account_override_environment_key = function
-  | "OPENAI_API_KEY" | "OPENAI_BASE_URL" | "CODEX_API_KEY" | "CODEX_ACCESS_TOKEN"
-  | "AWS_ACCESS_KEY_ID" | "AWS_SECRET_ACCESS_KEY" | "AWS_SESSION_TOKEN"
-  | "AWS_REGION" | "AWS_DEFAULT_REGION" | "AWS_PROFILE"
-  | "AWS_CONFIG_FILE" | "AWS_SHARED_CREDENTIALS_FILE" | "AWS_BEARER_TOKEN_BEDROCK" ->
-    true
+  | "NO_COLOR" -> true
   | _ -> false
 ;;
 

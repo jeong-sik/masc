@@ -30,7 +30,8 @@ from store import RadioStore  # noqa: E402
 from test_radio_reading_slot import FakeVoice, Station, kst  # noqa: E402
 from voice import _atomic_write_mp3  # noqa: E402
 import worker as radio_worker  # noqa: E402
-from worker import reload_readings  # noqa: E402
+import station_files  # noqa: E402
+from station_files import reload_readings  # noqa: E402
 
 YEAR = 2026
 DAY = 15  # 2026-12-15, inside the 00-02 reading programme from 00:00 KST
@@ -632,7 +633,7 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
         (self.station.data_dir / "readings.json").unlink()
         with patch("worker.asyncio.sleep", side_effect=[None, StopAsyncIteration]) as sleep, \
                 self.assertRaises(StopAsyncIteration):
-            await radio_worker.reading_loop(air, self.station.data_dir, revision)
+            await station_files.reading_loop(air, self.station.data_dir, revision)
         self.assertEqual(sleep.call_args_list[0].args, (3,))
         self.assertIsNone(air.readings)
         self.station.clock.now += 3
@@ -661,7 +662,7 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
 
         with patch("worker.asyncio.sleep", side_effect=step), patch("readings.probe_audio", side_effect=measured), \
                 self.assertRaises(StopAsyncIteration):
-            await radio_worker.reading_loop(air, self.station.data_dir, revision)
+            await station_files.reading_loop(air, self.station.data_dir, revision)
         self.assertFalse(air.readings_error)
         self.assertEqual([b.id for b in present(air.readings).books], ["unsu"])
 
@@ -695,13 +696,13 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
         with patch("readings.probe_audio", side_effect=unavailable):
             revision = await reload_readings(air, self.station.data_dir, None)
             with patch("worker.asyncio.sleep", side_effect=step), self.assertRaises(StopAsyncIteration):
-                await radio_worker.reading_loop(air, self.station.data_dir, revision)
+                await station_files.reading_loop(air, self.station.data_dir, revision)
         self.assertEqual(probes, [0, 27, 57])
 
     async def test_a_failed_load_is_retried_without_a_file_change(self):
         air = self.station.air
         self.write(f'{{"version": 2, "books": [{self.entry("unsu")}]}}')
-        with patch("worker.load_readings", side_effect=OSError("disk")):
+        with patch("station_files.load_readings", side_effect=OSError("disk")):
             revision = await reload_readings(air, self.station.data_dir, None)
         self.assertIsNone(air.readings)
         self.assertTrue(air.readings_error)

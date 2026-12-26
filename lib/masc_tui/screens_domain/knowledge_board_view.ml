@@ -7,17 +7,6 @@ module H = Domain_helpers
 
 (* --- 1. Board Helpers --- *)
 
-let unique_strings xs =
-  let seen = Hashtbl.create 16 in
-  List.filter
-    (fun s ->
-      if Hashtbl.mem seen s then false
-      else begin
-        Hashtbl.add seen s ();
-        true
-      end)
-    xs
-
 (* The Board has no playback key: [/play] only collects chat attachments. An
    audio row (MIDI is [audio/midi]) says so instead of looking playable. *)
 let board_attachment_chip ~lang (a : Wire_attachment.t) =
@@ -981,20 +970,11 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Some _ | None ->
             all_posts
             |> List.filter_map (fun (p : Wire_board.board_post) -> p.hearth)
-            |> unique_strings |> List.take 8
+            |> Text_util.unique_strings |> List.take 8
             |> List.map (fun h -> (h, None))
       in
-      let hearth_rows =
-        if list_inner.h >= 6 then 2 else if list_inner.h >= 4 then 1 else 0
-      in
-      let feed_h = Int.max 0 (list_inner.h - hearth_rows) in
-      let cur_y = ref list_inner.y in
-      if hearth_rows >= 1 then begin
-        let h_rect =
-          Rect.make ~x:(list_inner.x + pad_x) ~y:!cur_y
-            ~w:(Int.max 0 (list_inner.w - (2 * pad_x)))
-            ~h:1
-        in
+      let card = Knowledge_panes.board_feed list_inner in
+      if not (Rect.is_empty card.hearths) then begin
         let h_pills =
           {
             H.label = Say.resolve lang (Say.make ~ko:"전체" ~en:"All");
@@ -1023,16 +1003,17 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                live_hearths
         in
         ignore
-          (H.draw_pills ~grid ~rect:h_rect ~theme ~bg:theme.surface_1 h_pills);
-        incr cur_y;
-        if hearth_rows >= 2 then begin
-          H.draw_divider ~grid ~rect:list_inner ~y:!cur_y ~theme ();
-          incr cur_y
-        end
+          (H.draw_pills ~grid
+             ~rect:
+               (Rect.make
+                  ~x:(card.hearths.x + pad_x)
+                  ~y:card.hearths.y
+                  ~w:(Int.max 0 (card.hearths.w - (2 * pad_x)))
+                  ~h:1)
+             ~theme ~bg:theme.surface_1 h_pills)
       end;
-      let feed_rect =
-        Rect.make ~x:list_inner.x ~y:!cur_y ~w:list_inner.w ~h:feed_h
-      in
+      if not (Rect.is_empty card.rule) then
+        H.draw_divider ~grid ~rect:card.rule ~y:card.rule.y ~theme ();
       let pad_r = if list_inner.w >= 24 then 2 else 1 in
       (match k.board with
        | Observed.Value _ when filtered <> [] ->
@@ -1094,7 +1075,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
            in
            let start_v, _ =
              Table.compute_viewport ~total_rows:total_v
-               ~viewport_rows:feed_rect.h ~scroll:k.scroll_offset
+               ~viewport_rows:card.posts.h ~scroll:k.scroll_offset
                ~selected:sel_v_idx
            in
            let left_focused = Pane_focus.pane_focused model 0 in
@@ -1105,15 +1086,15 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              H.accent_style ~theme ~bg:base_bg_rgb ~attrs:Attr.bold ()
            in
            let base_pri_st = H.text_style ~theme ~bg:base_bg_rgb () in
-           for row_i = 0 to feed_rect.h - 1 do
+           for row_i = 0 to card.posts.h - 1 do
              let idx = start_v + row_i in
              if idx < total_v then begin
-               let py = feed_rect.y + row_i in
+               let py = card.posts.y + row_i in
                let r_rect =
-                 Rect.make ~x:feed_rect.x ~y:py ~w:feed_rect.w ~h:1
+                 Rect.make ~x:card.posts.x ~y:py ~w:card.posts.w ~h:1
                in
-               let tx = feed_rect.x + 2 in
-               let right_edge = Rect.right feed_rect - pad_r in
+               let tx = card.posts.x + 2 in
+               let right_edge = Rect.right card.posts - pad_r in
                match v_arr.(idx) with
                | `Group (grp, is_expanded, is_sel) ->
                    let p = grp.lead in
@@ -1122,7 +1103,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                        let row_bg =
                          H.selected_row_bg ~theme ~focused:left_focused
                        in
-                       H.paint_selected_row_bg ~grid ~clip:feed_rect
+                       H.paint_selected_row_bg ~grid ~clip:card.posts
                          ~row_rect:r_rect ~theme ~focused:left_focused ();
                        ( H.whisper_style ~theme ~bg:row_bg (),
                          H.secondary_style ~theme ~bg:row_bg (),
@@ -1215,7 +1196,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      else base_bg_rgb
                    in
                    if is_sel then
-                     H.paint_selected_row_bg ~grid ~clip:feed_rect
+                     H.paint_selected_row_bg ~grid ~clip:card.posts
                        ~row_rect:r_rect ~theme ~focused:left_focused ();
                    let branch =
                      if is_last then Glyph.Tree_corner else Glyph.Tree_tee
@@ -1247,7 +1228,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              end
            done
        | Observed.Value _ ->
-           H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp feed_rect) ~theme
+           H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp card.posts) ~theme
              (Say.resolve lang
                 (Say.make ~ko:"조건에 맞는 Board 글이 없습니다"
                    ~en:"No board posts match the current filter"))
@@ -1255,7 +1236,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
          | Observed.Absent
          | Observed.Unreported
          | Observed.Failed _ ) as obs ->
-           H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp feed_rect)
+           H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp card.posts)
              ~theme ~lang obs)
     end;
     draw_board_preview ~grid ~cache ~rect:panes.detail ~theme ~bp ~lang

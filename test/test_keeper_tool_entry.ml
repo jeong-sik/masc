@@ -616,17 +616,24 @@ let test_a_message_is_written_by_its_speaker () =
   let external_ user_id =
     Speaker.External { Speaker.channel = "gate"; user_id; user_name = Some "민수" }
   in
-  check string "a Slack account in the workspace the sender was judged in"
-    (identity (L.Slack_account (Some "TW", "U1")))
-    (writer
-       ~surface:
-         (Masc.Surface_ref.Slack
-            { team_id = Some "TA"; channel_id = "C1"; channel_name = None; thread_ts = None })
-       ~reply_to:
-         (ok
-            (Keeper_continuation_channel.slack ~sender_team_id:(Some "TW") ~team_id:(Some "TA")
-               ~channel_id:"C1" ~thread_ts:None ~user_id:"U1"))
-       (external_ (Some "U1")));
+  List.iter
+    (fun (label, speaker) ->
+      check string (label ^ " in the workspace the sender was judged in")
+        (identity (L.Slack_account (Some "TW", "U1")))
+        (writer
+           ~surface:
+             (Masc.Surface_ref.Slack
+                { team_id = Some "TA"; channel_id = "C1"; channel_name = None; thread_ts = None })
+           ~reply_to:
+             (ok
+                (Keeper_continuation_channel.slack ~sender_team_id:(Some "TW")
+                   ~team_id:(Some "TA") ~channel_id:"C1" ~thread_ts:None ~user_id:"U1"))
+           speaker))
+    [ "a Slack account", external_ (Some "U1")
+    ; ( "the owner's Slack account"
+      , Speaker.Owner_account
+          { Speaker.channel = "slack"; user_id = Some "U1"; user_name = None } )
+    ];
   let discord =
     Masc.Surface_ref.Discord
       { guild_id = Some "G1"

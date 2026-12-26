@@ -231,7 +231,7 @@ let entity_graph : entity_graph_types =
                   Graphql_request_context.load_task_goal_map_memoized live
                   |> Result.map (fun task_goal_map ->
                          match
-                           Workspace_goal_index.goals_for_task_in_map
+                           Workspace_goal_index.goals_for_task
                              task_goal_map ~task_id:t.id
                          with
                          | goal_id :: _ -> Some goal_id
@@ -262,7 +262,7 @@ let entity_graph : entity_graph_types =
                             | Error detail -> Error (Gql_field_error.Failed detail)
                             | Ok task_goal_map ->
                                 (match
-                                   Workspace_goal_index.goals_for_task_in_map
+                                   Workspace_goal_index.goals_for_task
                                      task_goal_map ~task_id:t.id
                                  with
                                  | [] -> Ok None

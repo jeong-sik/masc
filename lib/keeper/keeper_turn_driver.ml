@@ -204,7 +204,6 @@ let run_named
     ?agent_core_checkpoint
     ?native_binding
     ?(continue_from_checkpoint = false)
-    ?trace_link
     ?event_bus
     ?on_runtime_observation
     ?on_request_wire_observation
@@ -505,7 +504,6 @@ let run_named
         ; accept
         ; approval_gate
         ; raw_trace
-        ; trace_link
         ; checkpoint_sidecar
         ; cache_system_prompt
         ; checkpoint_progress

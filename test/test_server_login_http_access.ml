@@ -29,7 +29,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
           ~path:"/api/v1/auth/pats"
           ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
           ~body:
-            {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
+            {|{"name":"a test","scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
       in
       Alcotest.(check int) ("issue read-only PAT: " ^ pat_reply.body) 200 pat_reply.status;
       let read_pat =
@@ -1134,7 +1134,7 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
               ~path:"/api/v1/auth/pats"
               ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
               ~body:
-                {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state","use_tool"]},"expires_at_ms":null}|}
+                {|{"name":"a test","scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state","use_tool"]},"expires_at_ms":null}|}
           in
           Alcotest.(check int) ("issue Admin PAT: " ^ admin_pat_reply.body) 200 admin_pat_reply.status;
           let admin_pat =

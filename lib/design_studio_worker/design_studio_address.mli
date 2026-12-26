@@ -32,6 +32,7 @@ val words_of_a_name : string -> string list option
     character is in it, or a capital letter, or a digit begins it. *)
 
 val one_line : string -> string
+(** With a blank for each line break and tab. *)
 
 val quoted : string -> string
 (** What somebody wrote, for a sentence about it: on one line, and cut when it

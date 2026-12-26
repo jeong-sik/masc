@@ -336,9 +336,12 @@ export function isValidRecordPath(path: string): boolean {
   return path.split('/').filter((segment) => segment !== '').every((segment) => segment !== '.' && segment !== '..')
 }
 
-/** Parse newline- or comma-separated repository paths into a non-empty unique relative path list. */
+/**
+ * Parse repository paths, one on each line, into a non-empty unique relative path list. A comma belongs to the path:
+ * the server takes a path that holds one.
+ */
 export function parseRecordPaths(raw: string): Result<readonly string[], string> {
-  const paths = raw.split(/[\r\n,]+/).map((part) => part.trim()).filter((part) => part !== '')
+  const paths = raw.split(/[\r\n]+/).map((part) => part.trim()).filter((part) => part !== '')
   if (paths.length === 0) return err('저장소 경로를 하나 이상 적어 주세요.')
   if (new Set(paths).size !== paths.length) return err('같은 경로를 두 번 적을 수 없습니다.')
   const invalid = paths.find((path) => !isValidRecordPath(path))
@@ -385,14 +388,12 @@ export function recordSpecFromEntry(entry: string): RecordSpec | null {
     case 'repository': {
       if (!hasOnlyKeys(raw, ['source_id', 'kind', 'repository_id', 'paths'])) return null
       if (!isTrimmedNonBlank(raw.repository_id)) return null
-      if (!Array.isArray(raw.paths) || raw.paths.length === 0) return null
-      const paths: string[] = []
-      for (const item of raw.paths) {
-        if (typeof item !== 'string' || !isValidRecordPath(item)) return null
-        paths.push(item)
-      }
-      if (new Set(paths).size !== paths.length) return null
-      return { kind: 'repository', repositoryId: raw.repository_id, paths }
+      if (!Array.isArray(raw.paths) || !raw.paths.every((item) => typeof item === 'string')) return null
+      // The form holds one path on each line, without the blanks around it. A path it would give back as another
+      // one, or as two, is changed in the file.
+      const paths = parseRecordPaths(raw.paths.join('\n'))
+      if (!paths.ok || JSON.stringify(paths.value) !== JSON.stringify(raw.paths)) return null
+      return { kind: 'repository', repositoryId: raw.repository_id, paths: paths.value }
     }
     case 'wiki':
       return hasOnlyKeys(raw, ['source_id', 'kind']) ? { kind: 'wiki' } : null

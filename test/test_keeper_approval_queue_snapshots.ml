@@ -506,14 +506,19 @@ let test_a_current_row_without_refusal_kind_is_refused () =
               | _ -> key, value))
            snapshot
        in
-       (match Masc.Keeper_approval_queue_codec.validate_pending_snapshot ~base_path with_stripped_entry with
-        | Ok () -> Alcotest.fail "a current entry without refusal_kind was accepted"
-        | Error reason ->
+       let load json =
+         Masc.Keeper_approval_queue_codec.snapshot_of_text ~base_path
+           (Yojson.Safe.to_string json)
+       in
+       (match load with_stripped_entry with
+        | Ok (_, _, _, _, []) -> Alcotest.fail "a current entry without refusal_kind was accepted"
+        | Ok (_, _, _, _, reason :: _) | Error reason ->
           Alcotest.(check bool) "the refusal names the field" true
             (String_util.contains_substring reason "refusal_kind"));
-       (match Masc.Keeper_approval_queue_codec.validate_pending_snapshot ~base_path snapshot with
-        | Ok () -> ()
-        | Error reason -> Alcotest.failf "the untouched snapshot was refused: %s" reason);
+       (match load snapshot with
+        | Ok (_, _, _, _, []) -> ()
+        | Ok (_, _, _, _, reason :: _) | Error reason ->
+          Alcotest.failf "the untouched snapshot was refused: %s" reason);
        let generation = Yojson.Safe.Util.(member "generation" snapshot |> to_int) in
        let next_sequence = Yojson.Safe.Util.(member "next_sequence" snapshot |> to_int) in
        write_pending_snapshot
@@ -554,6 +559,37 @@ let test_unreadable_snapshot_fails_closed_and_is_preserved () =
         | Error _ -> ());
        Alcotest.(check bool) "file left in place" true
          (Sys.file_exists store_path))
+;;
+
+(* A patch of a file that is not UTF-8 puts that file's bytes into the request.
+   The request's hash was taken over them, so a restart has to read the same
+   bytes back. *)
+let test_a_request_with_bytes_that_are_not_utf8_survives_a_restart () =
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () ->
+      AQ.For_testing.reset_runtime_state ();
+      cleanup_dir base_path)
+    (fun () ->
+       ignore (install_exn ~base_path);
+       let input = `Assoc [ "content", `String "caf\xE9\nport = 8080\n" ] in
+       let id = submit ~base_path ~keeper_name:"queue-raw-bytes" ~input in
+       Alcotest.(check bool) "the request is in the snapshot" true
+         (Sys.file_exists (AQ.For_testing.pending_store_path ~base_path));
+       AQ.For_testing.reset_runtime_state ();
+       let report = install_exn ~base_path in
+       Alcotest.(check int) "the request is loaded" 1 report.loaded_pending;
+       (match AQ.For_testing.get_pending_entry_unchecked ~id with
+        | None -> Alcotest.fail "the waiting request was lost by the restart"
+        | Some entry ->
+          Alcotest.(check bool) "its input has the same bytes" true
+            (Yojson.Safe.equal input entry.input));
+       let later =
+         submit ~base_path ~keeper_name:"queue-raw-bytes"
+           ~input:(`Assoc [ "content", `String "plain" ])
+       in
+       Alcotest.(check bool) "the store still takes requests" true
+         (Option.is_some (AQ.For_testing.get_pending_entry_unchecked ~id:later)))
 ;;
 
 let test_malformed_replay_sidecar_is_scoped_and_preserved () =
@@ -1103,6 +1139,10 @@ let suites =
             "unreadable current snapshot is preserved"
             `Quick
             test_unreadable_snapshot_fails_closed_and_is_preserved
+      ; Alcotest.test_case
+            "a request with bytes that are not UTF-8 survives a restart"
+            `Quick
+            test_a_request_with_bytes_that_are_not_utf8_survives_a_restart
       ; Alcotest.test_case
             "malformed replay sidecar is preserved"
             `Quick

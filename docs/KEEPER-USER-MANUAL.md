@@ -74,8 +74,8 @@ file:line, how to reproduce it, and what you think causes it.
 ### Edit one Keeper in the dashboard
 
 As an admin, open **Keepers**, choose an operator Keeper, and open **Settings**
-(**설정 → 지시문 · 동작**).
-Its three groups stand one under another on one page. Preview what the edits change
+(**설정 → 모델 · 지시문 · 샌드박스 · 예약**).
+The three groups of **지시문 · 동작** stand one under another on one page. Preview what the edits change
 (**바뀌는 것 보기**), then save them together (**저장**). They apply from the next turn.
 
 **Keyboard navigation**
@@ -608,6 +608,15 @@ bootstrap writes the Keeper's git config under its root. A read-only command
 and the Keeper's `observation_run` asks for a box. The
 [SSH endpoint runbook](operations/ssh-endpoints-runbook.md#tools-and-environment-the-host-declares)
 has the config keys and the upgrade steps.
+
+The file tools of a `remote_ssh` Keeper do not open `/tmp` by default; they
+read and write only the Keeper's own folder and paths listed in the endpoint's
+`allowed_paths`. An endpoint that needs file tools to reach `/tmp` lists `/tmp`
+(or a subfolder under it) in `allowed_paths`. When `/tmp` is opened that way,
+`Read` and `Grep` ask for no approval there (and neither does reading an image
+or the judge that reads a Task's evidence), the session record marks the text as
+`unknown`, and `Write` and `Edit` ask the Gate. `keeper_artifact_transfer` takes
+only a path inside the Keeper's folder.
 
 When a microVM sets `observation_run = "guest_local"`, the observation stage
 cannot establish exclusive volume ownership and sends the request to the judge
@@ -1171,7 +1180,7 @@ is asking you for approval:
 |---|---|---|
 | Mode | `gate/mode.json` | The whole runtime |
 | Keeper flag | `always_allow` in the Keeper TOML | One Keeper |
-| Keeper approval stance | `.masc/gate/` (`yolo` / `auto`, persisted across restarts) | One Keeper; held calls surface in TUI **2 Work → Inbox** and the Approval Strip |
+| Keeper approval stance | `.masc/gate/` (`yolo` / `auto`, persisted across restarts), chosen under **대화 중 승인** in the Keeper's settings | One Keeper; held calls surface in TUI **2 Work → Inbox** and the Approval Strip |
 | Standing rule | `gate/always-allowed.json` | One Keeper, one tool, one request shape |
 
 A standing rule records the approval it came from (including rule renewal and expiry updates in the v12 approval store), so a rule that surprises you
@@ -1527,10 +1536,13 @@ A Keeper sends a file from its sandbox to Slack or Discord in two calls. First
 it calls `keeper_artifact_transfer` with `{"action":"attach","path":"reports/summary.pdf"}`.
 The file becomes one of the Keeper's attachments and the result carries its
 `attachment_id`. The Keeper then puts that id in `keeper_surface_post`
-`attachment_ids`. `name` changes the file name people see. A format the server
-does not read, such as an archive, goes out as a download. A file that opens
-as HTML or SVG markup is refused, so a Keeper saves an SVG as a raster image
-first. The general sandbox image ships `convert` for that
+`attachment_ids`. `name` changes the file name people see. In a text file, the
+values registered as secrets of the Keeper and what has the known form of one (a
+credential header, a cookie, a private key, a token of a known kind) arrive as
+`[REDACTED]`. Any other secret in the file goes out as it is. A format the server
+does not read, such as an archive, goes out as a download. A file that opens as
+HTML or SVG markup is refused, so a Keeper saves an SVG as a raster image first.
+The general sandbox image ships `convert` for that
 (`convert icon.svg icon.png`). Only the Keeper that attached the file can
 send it. A Keeper's unposted attachments share one temporary budget and the
 oldest is dropped when it overflows, so the Keeper attaches right before
@@ -1550,7 +1562,9 @@ See the [Slack](../skills/slack-keeper/SKILL.md) and
 
 Ask a Keeper to publish a report when you want to reopen it outside the
 conversation. `keeper_artifact_publish` accepts `title`, `summary`, `format`
-(`markdown` or `html`) and the complete `content`. Optional `task_id` and
+(`markdown` or `html`) and the complete `content`. A page that a tool already
+stored is named by its sha256 as `artifact` instead of `content`, so the Keeper
+does not write it out again. Optional `task_id` and
 `goal_id` link it to the work. The running Keeper supplies the author identity.
 
 Open **Knowledge → Artifacts** in the web dashboard to search the published list

@@ -71,7 +71,7 @@ let exercise env sw base_path =
   let first = goal "first" in
   publish [first];
   check "unlinked Goal" (same () = initial);
-  Workspace_goal_index.write_goal_task_links config ["goal-programme",[id]];
+  Masc_test_deps.write_goal_links config ["goal-programme",[id]];
   let linked = same () in
   check "link changes the basis" (Option.is_some linked && linked <> initial);
   let module Membership = Workspace_goal_membership in
@@ -121,7 +121,7 @@ let exercise env sw base_path =
     if t.id=id then {t with title="revised brief"} else t) backlog.tasks in
   Workspace.write_backlog config {backlog with tasks};
   check "edited Task under the same id" (Option.is_some (same ()) && same () <> edited);
-  Workspace_goal_index.write_goal_task_links config ["goal-unavailable",[id]];
+  Masc_test_deps.write_goal_links config ["goal-unavailable",[id]];
   check "an unavailable linked Goal cannot certify a result" (same () = None);
   assign None;
   check "a task release invalidates the previous assignment" (same () = None)

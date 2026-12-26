@@ -17,9 +17,14 @@ let with_config f =
     ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () -> f (Lib.Workspace.default_config dir))
 
-let build config ~agent_name =
+let read = function
+  | Ok json -> json
+  | Error error -> fail (Dated_jsonl.read_error_to_string error)
+
+let build ?(limit = 50) config ~agent_name =
   Lib.Tool_agent_timeline.build_timeline config ~agent_name ~since_hours:24.0
-    ~limit:50 ~include_tasks:true ~include_board:false ~include_tool_calls:true
+    ~limit ~include_tasks:true ~include_tool_calls:true
+  |> read
 
 let summary_int json key =
   let open Yojson.Safe.Util in
@@ -123,7 +128,8 @@ let build_with_chat dir config ~agent_name =
       Lib.Keeper_chat_timeline_source.lines_for ~base_dir:dir
         ~keeper_name:agent_name)
     config ~agent_name ~since_hours:24.0 ~limit:50 ~include_tasks:true
-    ~include_board:false ~include_tool_calls:true
+    ~include_tool_calls:true
+  |> read
 
 (* A chat turn persisted to .masc/keeper_chat/ must surface as timeline
    "chat" events — the gap task-1647 identified. One event per user /
@@ -203,7 +209,8 @@ let test_self_scoped_chat_reader_blocks_cross_keeper () =
             Lib.Keeper_chat_timeline_source.lines_for_self ~base_dir:dir
               ~caller_keeper_name:"testkeeper" ~agent_name)
           config ~agent_name:requested ~since_hours:24.0 ~limit:50
-          ~include_tasks:true ~include_board:false ~include_tool_calls:true
+          ~include_tasks:true ~include_tool_calls:true
+        |> read
       in
       check (list string) "own chat remains visible"
         [ "own-q"; "own-a" ]
@@ -214,85 +221,54 @@ let test_self_scoped_chat_reader_blocks_cross_keeper () =
       check (list string) "the other keeper's decorated name stays distinct" []
         (chat_field "content" (build_for "keeper-testkeeper-agent")))
 
-(* Regression for the per-source truncation bugs (task-1647, task-386).
-   task-1647: each active timeline collector fetched the source's newest window
-   in seq-ascending order (oldest first) and then front-truncated to the
-   per-source cap, which could discard the NEWEST matches. task-386: the
-   per-source cap itself (message/tool/turn = 200) dropped this agent's EARLY
-   events before the merge, so even a final result below the requested limit was
-   missing its oldest events. The per-source truncations are now removed
-   entirely; build_timeline's single tail-keep on the merged list enforces the
-   user's requested limit. These tests emit more than the old cap and assert
-   that BOTH the newest and the oldest event survive when the limit is above
-   the count — i.e. no per-source cap drops early events. *)
-
-(* Old per-source cap pinned in build_timeline (message/tool/turn = 200). *)
-let source_cap = 200
-let overflow = 60
-
-let marker i = Printf.sprintf "marker-%04d" i
-
-(* Naive substring test — the markers are zero-padded so [marker 1] is never a
-   substring of any other marker in the series. *)
-let contains ~needle haystack =
-  let nl = String.length needle and hl = String.length haystack in
-  if nl = 0 then true
-  else
-    let rec loop i =
-      if i + nl > hl then false
-      else if String.equal (String.sub haystack i nl) needle then true
-      else loop (i + 1)
-    in
-    loop 0
-
-(* Emit [source_cap + overflow] events of [kind] for keeper "testkeeper", each
-   tagged via [payload_of] with a per-index marker so the oldest (i = 1) and
-   newest (i = source_cap + overflow) are individually identifiable. *)
-let emit_capacity_series config ~kind ~payload_of =
-  for i = 1 to source_cap + overflow do
-    ignore
-      (Activity_graph.emit config ~kind
-         ~actor:
-           (Activity_graph.entity ~kind:"agent" "testkeeper")
-         ~payload:(payload_of (marker i))
-         ())
-  done
-
-(* Build with a limit above the per-source cap so the merged-list truncation is
-   a no-op: presence/absence then reflects only the source-collector cap, and is
-   independent of ts-collision ordering in build_timeline's final sort. *)
-let build_all config ~agent_name =
-  Lib.Tool_agent_timeline.build_timeline config ~agent_name ~since_hours:24.0
-    ~limit:1000 ~include_tasks:true ~include_board:false ~include_tool_calls:true
-
-let events_blob json =
-  let open Yojson.Safe.Util in
-  json |> member "events" |> Yojson.Safe.to_string
-
-let newest_marker = marker (source_cap + overflow)
-let oldest_marker = marker 1
-
-(* With the per-source truncations removed (task-386), a limit above the
-   event count must surface BOTH the newest and the oldest event — the old
-   per-source cap would have dropped the oldest. *)
-let check_keeps_all ~label config =
-  let blob = events_blob (build_all config ~agent_name:"testkeeper") in
-  check bool (label ^ ": newest event present") true
-    (contains ~needle:newest_marker blob);
-  check bool (label ^ ": oldest event present (no per-source cap)") true
-    (contains ~needle:oldest_marker blob)
-
-let test_tool_call_keeps_all () =
+(* [limit] counts this agent's events of every kind together, newest first,
+   behind any number of another agent's. *)
+let test_limit_keeps_the_agents_newest () =
   with_config (fun config ->
-      emit_capacity_series config ~kind:"tool.called"
-        ~payload_of:(fun s -> `Assoc [ ("tool_name", `String s) ]);
-      check_keeps_all ~label:"tool_call" config)
+      let emit ~agent ~kind field value =
+        ignore
+          (Activity_graph.emit config ~kind
+             ~actor:(Activity_graph.entity ~kind:"agent" agent)
+             ~payload:(`Assoc [ (field, `String value) ])
+             ())
+      in
+      let tool = emit ~agent:"testkeeper" ~kind:"tool.called" "tool_name" in
+      let turn = emit ~agent:"testkeeper" ~kind:"keeper.turn_completed" "model_used" in
+      tool "tool-1";
+      turn "turn-1";
+      tool "tool-2";
+      turn "turn-2";
+      for _ = 1 to 5 do
+        emit ~agent:"otherkeeper" ~kind:"tool.called" "tool_name" "other"
+      done;
+      let shown =
+        List.map
+          (fun e ->
+            match ev_type e with
+            | "tool_call" -> ev_detail_str e "tool_name"
+            | "turn_completed" -> ev_detail_str e "model_used"
+            | other -> other)
+          (events_list (build config ~limit:3 ~agent_name:"testkeeper"))
+      in
+      check (list string) "the newest three, oldest first"
+        [ "turn-1"; "tool-2"; "turn-2" ] shown)
 
-let test_turn_completed_keeps_all () =
-  with_config (fun config ->
-      emit_capacity_series config ~kind:"keeper.turn_completed"
-        ~payload_of:(fun s -> `Assoc [ ("model_used", `String s) ]);
-      check_keeps_all ~label:"turn_completed" config)
+let test_an_unread_store_is_an_error () =
+  with_dir_config (fun _dir config ->
+      Fs_compat.mkdir_p (Lib.Workspace.masc_dir config);
+      Fs_compat.save_file
+        (Dated_jsonl.Store.dir
+           (Dated_jsonl.Store.at
+              (Lib.Workspace.dated_store_root config)
+              Dated_jsonl.Store.Root.Activity_events))
+        "not a folder";
+      match
+        Lib.Tool_agent_timeline.build_timeline config ~agent_name:"testkeeper"
+          ~since_hours:24.0 ~limit:50 ~include_tasks:true ~include_tool_calls:true
+      with
+      | Error (Dated_jsonl.Not_a_directory _) -> ()
+      | Error error -> fail (Dated_jsonl.read_error_to_string error)
+      | Ok _ -> fail "a store that does not read looks like an agent that did nothing")
 
 (* keeper.tool_exec producer -> read model (#23540): keeper in-turn tool
    executions were invisible to the timeline because only the external MCP
@@ -416,11 +392,12 @@ let () =
           test_case "self-scoped reader blocks cross-keeper chat" `Quick
             test_self_scoped_chat_reader_blocks_cross_keeper;
         ] );
-      ( "per-source-cap-keeps-all",
+      ( "bounds",
         [
-          test_case "tool_call keeps all (no per-source cap)" `Quick test_tool_call_keeps_all;
-          test_case "turn_completed keeps all (no per-source cap)" `Quick
-            test_turn_completed_keeps_all;
+          test_case "the limit keeps the agent's newest" `Quick
+            test_limit_keeps_the_agents_newest;
+          test_case "an unread store is an error" `Quick
+            test_an_unread_store_is_an_error;
         ] );
       ( "keeper-tool-exec-source",
         [

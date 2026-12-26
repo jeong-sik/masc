@@ -61,6 +61,7 @@ let log_rejection ~validator ~input ~reason =
     where a parser belonged, which cost 208 WARN lines in a day (#31815). *)
 module Id_shape : sig
   type t
+  val max_length : int
   val parse : string -> (t, string) result
   val validate : string -> (t, string) result
   val to_string : t -> string
@@ -88,11 +89,14 @@ end = struct
      previously made unreachable. *)
   let valid_pattern = Re.Pcre.re {|^[a-zA-Z0-9._-]+(:[a-zA-Z0-9._-]+)?$|} |> Re.compile
 
+  let max_length = 64
+
   let parse s =
     if String.length s = 0 then
       Error "identifier cannot be empty"
-    else if String.length s > 64 then
-      Error (Printf.sprintf "identifier too long: %d chars (max 64)" (String.length s))
+    else if String.length s > max_length then
+      Error
+        (Printf.sprintf "identifier too long: %d chars (max %d)" (String.length s) max_length)
     else if String.contains s '/' || String.contains s '\\' then
       Error "identifier cannot contain path separators"
     else if String.starts_with s ~prefix:"." then

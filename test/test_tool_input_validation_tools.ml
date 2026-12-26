@@ -1,97 +1,44 @@
 open Masc
 open Test_tool_input_validation_fixture
 
-let run_registered_hook ?schema ~tool_name ~(args : Yojson.Safe.t) () =
-  Tool_dispatch.clear_hooks ();
-  (match schema with
-   | Some input_schema ->
-     let schema_def : Masc_domain.tool_schema =
-       { name = tool_name; description = "test"; input_schema }
-     in
-     Tool_dispatch.register_module_tag ~schemas:[schema_def] ~tag:Mod_misc
-   | None -> ());
-  Tool_input_validation.register_pre_hook ();
-  Tool_dispatch.run_pre_hooks ~schema:(Host_schema (Tool_dispatch.lookup_schema tool_name))
-    ~name:tool_name ~args
-
 (* ================================================================ *)
 (* Test: registered pre-hook path                                    *)
 (* ================================================================ *)
 
 let test_registered_hook_blocks_mistyped_args () =
-  let args = `Assoc [("count", `String "42")] in
-  let blocked, forwarded =
-    run_registered_hook
-      ~schema:(make_schema [("count", "integer")])
-      ~tool_name:"__tool_input_validation_registered_strict"
-      ~args
-      ()
-  in
-  Alcotest.(check bool) "blocked by strict typing" true (Option.is_some blocked);
-  Alcotest.(check bool) "args forwarded unmodified" true
-    (Yojson.Safe.equal forwarded args)
+  ignore
+    (refusal
+       ~schema:(make_schema [("count", "integer")])
+       ~tool_name:"__tool_input_validation_registered_strict"
+       ~args:(`Assoc [("count", `String "42")]))
 
 let test_registered_hook_keeps_noop_as_pass () =
   let args = `Assoc [("count", `Int 42)] in
-  let blocked, forwarded =
-    run_registered_hook
-      ~schema:(make_schema [("count", "integer")])
-      ~tool_name:"__tool_input_validation_registered_noop"
-      ~args
-      ()
-  in
-  Alcotest.(check bool) "not blocked" true (Option.is_none blocked);
   Alcotest.(check bool) "args unchanged" true
-    (Yojson.Safe.equal forwarded args)
-
-let test_registered_hook_rejects_unknown_tool () =
-  let args = `Assoc [("count", `String "42")] in
-  let blocked, forwarded =
-    run_registered_hook
-      ~tool_name:"__tool_input_validation_registered_unknown"
-      ~args
-      ()
-  in
-  Alcotest.(check bool) "blocked" true (Option.is_some blocked);
-  Alcotest.(check bool) "args unchanged on rejection" true
-    (Yojson.Safe.equal forwarded args);
-  match blocked with
-  | Some result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool) "reason is missing_schema" true
-      (string_contains msg "missing_schema")
-  | None -> Alcotest.fail "expected missing-schema rejection"
+    (Yojson.Safe.equal args
+       (received
+          ~schema:(make_schema [("count", "integer")])
+          ~tool_name:"__tool_input_validation_registered_noop"
+          ~args))
 
 let test_registered_hook_rejects_empty_schema_arguments () =
-  let args = `Assoc [("anything", `String "goes")] in
-  let blocked, forwarded =
-    run_registered_hook
+  let refusal =
+    refusal
       ~schema:(`Assoc [])
       ~tool_name:"__tool_input_validation_registered_empty"
-      ~args
-      ()
+      ~args:(`Assoc [("anything", `String "goes")])
   in
-  Alcotest.(check bool) "blocked" true (Option.is_some blocked);
-  Alcotest.(check bool) "args unchanged on rejection" true
-    (Yojson.Safe.equal forwarded args);
-  match blocked with
-  | Some result ->
-    let msg = Yojson.Safe.to_string (Tool_result.data result) in
-    Alcotest.(check bool) "reason is empty_schema_args" true
-      (string_contains msg "empty_schema_args")
-  | None -> Alcotest.fail "expected empty-schema argument rejection"
+  Alcotest.(check bool) "reason is empty_schema_args" true
+    (string_contains (Yojson.Safe.to_string (Tool_result.data refusal)) "empty_schema_args")
 
 let test_registered_hook_allows_empty_schema_without_arguments () =
   let args = `Assoc [] in
-  let blocked, forwarded =
-    run_registered_hook
-      ~schema:(`Assoc [])
-      ~tool_name:"__tool_input_validation_registered_empty_no_args"
-      ~args
-      ()
-  in
-  Alcotest.(check bool) "not blocked" true (Option.is_none blocked);
-  Alcotest.(check bool) "args unchanged" true (Yojson.Safe.equal forwarded args)
+  Alcotest.(check bool) "args unchanged" true
+    (Yojson.Safe.equal args
+       (received
+          ~schema:(`Assoc [])
+          ~tool_name:"__tool_input_validation_registered_empty_no_args"
+          ~args))
 
 let test_validate_args_uses_explicit_schema_without_registry () =
   Tool_dispatch.clear_hooks ();
@@ -209,16 +156,9 @@ let test_registered_hook_tool_edit_file_patch_args () =
       ; "replace_all", `Bool false
       ]
   in
-  let blocked, forwarded =
-    run_registered_hook
-      ~schema:tool_edit_file_schema
-      ~tool_name:"tool_edit_file"
-      ~args
-      ()
-  in
-  Alcotest.(check bool) "not blocked" true (Option.is_none blocked);
   Alcotest.(check bool) "args unchanged" true
-    (Yojson.Safe.equal forwarded args)
+    (Yojson.Safe.equal args
+       (received ~schema:tool_edit_file_schema ~tool_name:"tool_edit_file" ~args))
 
 let masc_board_post_sources_args =
   `Assoc
@@ -398,15 +338,11 @@ let test_validate_args_edit_accepts_cwd () =
       (Yojson.Safe.to_string (Tool_result.data result))
 
 let test_registered_hook_masc_board_post_accepts_sources_array () =
-  let blocked, forwarded =
-    run_registered_hook
-      ~schema:keeper_model_board_post_schema
-      ~tool_name:"masc_board_post"
-      ~args:masc_board_post_sources_args
-      ()
-  in
-  Alcotest.(check bool) "not blocked" true (Option.is_none blocked);
-  check_masc_board_post_sources_preserved forwarded
+  check_masc_board_post_sources_preserved
+    (received
+       ~schema:keeper_model_board_post_schema
+       ~tool_name:"masc_board_post"
+       ~args:masc_board_post_sources_args)
 
 (* Regression: the board_list/search backends already read [compact]
    (board_tool_post.ml handle_post_list, board_tool_handlers.ml
@@ -1172,27 +1108,15 @@ let test_registered_hook_transition_rejects_to_and_note () =
         ("note", `String "PR #8308 Draft");
       ]
   in
-  let blocked, forwarded =
-    run_registered_hook
-      ~schema:masc_transition_schema
-      ~tool_name:"masc_transition"
-      ~args
-      ()
-  in
-  match blocked with
-  | Some result ->
-    (* Same defeat as the telemetry test above: "to" is satisfied by
-       "agent_core_tool_middleware" and "note" by the "notes" entry in
-       schema_shape.properties, so both needles held on every refusal this
-       hook can emit.  Compare the message the hook actually produced. *)
-    Alcotest.(check string)
-      "names both retired aliases and their replacements"
-      retired_alias_rejection_message
-      (Tool_result.message result)
-  | None ->
-    Alcotest.failf
-      "expected transition aliases to be rejected, got forwarded=%s"
-      (Yojson.Safe.to_string forwarded)
+  (* Same defeat as the telemetry test above: "to" is satisfied by
+     "agent_core_tool_middleware" and "note" by the "notes" entry in
+     schema_shape.properties, so both needles held on every refusal this
+     hook can emit.  Compare the message the hook actually produced. *)
+  Alcotest.(check string)
+    "names both retired aliases and their replacements"
+    retired_alias_rejection_message
+    (Tool_result.message
+       (refusal ~schema:masc_transition_schema ~tool_name:"masc_transition" ~args))
 
 let test_registered_hook_transition_preserves_canonical_action () =
   let args =
@@ -1202,14 +1126,9 @@ let test_registered_hook_transition_preserves_canonical_action () =
         ("action", `String "claim");
       ]
   in
-  let blocked, forwarded =
-    run_registered_hook
-      ~schema:masc_transition_schema
-      ~tool_name:"masc_transition"
-      ~args
-      ()
+  let forwarded =
+    received ~schema:masc_transition_schema ~tool_name:"masc_transition" ~args
   in
-  Alcotest.(check bool) "not blocked" true (Option.is_none blocked);
   Alcotest.(check string) "canonical action value preserved for handler" "claim"
     (assoc_string "action" forwarded)
 
@@ -1222,14 +1141,9 @@ let test_registered_hook_transition_strips_internal_agent_marker () =
         ("action", `String "start");
       ]
   in
-  let blocked, forwarded =
-    run_registered_hook
-      ~schema:masc_transition_schema
-      ~tool_name:"masc_transition"
-      ~args
-      ()
+  let forwarded =
+    received ~schema:masc_transition_schema ~tool_name:"masc_transition" ~args
   in
-  Alcotest.(check bool) "not blocked" true (Option.is_none blocked);
   Alcotest.(check bool) "_agent_name removed before schema validation" true
     (Yojson.Safe.Util.member "_agent_name" forwarded = `Null);
   Alcotest.(check bool) "caller identity is not forwarded as a tool argument" true
@@ -1239,38 +1153,22 @@ let test_registered_hook_transition_strips_internal_agent_marker () =
    call to. A blank string gets no exception: an optional enum field that is
    present must still be a member, and a required one must be too. *)
 let test_registered_hook_goal_list_refuses_phases_outside_the_enum () =
-  let blocked_for phase =
-    let blocked, _forwarded =
-      run_registered_hook
-        ~schema:masc_goal_list_schema
-        ~tool_name:"masc_goal_list"
-        ~args:(`Assoc [ ("phase", `String phase) ])
-        ()
-    in
-    blocked
-  in
-  Alcotest.(check bool) "a declared phase passes" true
-    (Option.is_none (blocked_for "executing"));
+  let schema = masc_goal_list_schema and tool_name = "masc_goal_list" in
+  let args phase = `Assoc [ ("phase", `String phase) ] in
+  ignore (received ~schema ~tool_name ~args:(args "executing"));
   List.iter
     (fun phase ->
-       match blocked_for phase with
-       | Some rejection ->
-         assert_policy_validation_payload
-           ~label:(Printf.sprintf "phase %S" phase)
-           rejection
-       | None -> Alcotest.failf "phase %S outside the enum reached the handler" phase)
+       assert_policy_validation_payload
+         ~label:(Printf.sprintf "phase %S" phase)
+         (refusal ~schema ~tool_name ~args:(args phase)))
     [ "notaphase"; " "; "" ]
 
 let test_registered_hook_goal_list_rejects_status_filter () =
-  let args = `Assoc [ ("status", `String "active") ] in
-  let blocked, _forwarded =
-    run_registered_hook
-      ~schema:masc_goal_list_schema
-      ~tool_name:"masc_goal_list"
-      ~args
-      ()
-  in
-  Alcotest.(check bool) "blocked" true (Option.is_some blocked)
+  ignore
+    (refusal
+       ~schema:masc_goal_list_schema
+       ~tool_name:"masc_goal_list"
+       ~args:(`Assoc [ ("status", `String "active") ]))
 
 let test_validate_names_the_enum_a_required_blank_missed () =
   let schema =
@@ -1348,8 +1246,6 @@ let suites =
         test_registered_hook_blocks_mistyped_args
       ; Alcotest.test_case "no-op coercion stays pass" `Quick
         test_registered_hook_keeps_noop_as_pass
-      ; Alcotest.test_case "unknown tool rejects validation" `Quick
-        test_registered_hook_rejects_unknown_tool
       ; Alcotest.test_case "empty schema rejects arguments" `Quick
         test_registered_hook_rejects_empty_schema_arguments
       ; Alcotest.test_case "empty schema allows empty args" `Quick

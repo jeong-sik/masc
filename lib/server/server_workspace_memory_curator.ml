@@ -94,7 +94,6 @@ let flow_detail cause =
 let stop_detail
   : ('rejection, no_callback_error, Slots.no_wait_end) Slots.stop -> string
   = function
-  | Cli_rerouted { runtime_id; _ } -> runtime_id ^ ": the client rerouted the requested turn"
   | Http_unstartable { slot_id; reason } -> slot_id ^ ": " ^ reason
   | Http_stopped { slot_id = _; error = Flow_execution_terminal { cause; prior_rejections = _ } } ->
     flow_detail cause

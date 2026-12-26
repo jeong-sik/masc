@@ -402,7 +402,7 @@ let call installation caller { tool; arguments } =
   match
     Tool_input_contract.check_arguments
       ~contract:Tool_input_contract.Host_tool
-      ~schema:(Some schema.Masc_domain.input_schema)
+      ~schema:schema.Masc_domain.input_schema
       ~name:schema.Masc_domain.name
       ~args:arguments
   with

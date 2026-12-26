@@ -266,9 +266,10 @@ export function groupDecisions(rows: readonly TimelineDecision[], sources: reado
 
 export function connectorCalls(source: TimelineSource, entries: readonly KeeperToolCallEntry[]): TimelineCall[] {
   const rows: TimelineCall[] = []
+  const occurrences = new Map<string, number>()
   // Keeper_identity_tools.model_tool_name is provider_id + '_' + remote_name.
   // A connection without a template still gets its recorded output, never a guessed renderer.
-  entries.forEach((entry, index) => {
+  entries.forEach(entry => {
     if (entry.keeper !== source.name || entry.record_kind !== 'tool_call') return
     const connection = matchedService(source, entry.tool)
     if (!connection) return
@@ -278,9 +279,15 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     const time = new Date(entry.ts * 1000)
     const instant = entry.ts > 0 && Number.isFinite(time.getTime()) ? time : null
     const scopes = callScopes(connection.providerId, entry, args)
+    // A new call can arrive ahead of this one. Only identical coordinates
+    // in this Keeper's history need a tie-breaker, never the page offset.
+    const key = JSON.stringify([source.name, entry.trace_id, entry.keeper_turn_id,
+      entry.execution_id, entry.tool, entry.ts, entry.input_fingerprint])
+    const ordinal = occurrences.get(key) ?? 0
+    occurrences.set(key, ordinal + 1)
     rows.push({
       flow: 'tool',
-      id: JSON.stringify([source.name, entry.execution_id, entry.tool, entry.ts, index]),
+      id: `call:${key}:${ordinal}`,
       entry, source, connection, operation, operationKey: known?.key ?? (entry.hasMcpView && entry.execution_id && unregistered
         ? entry.tool : undefined), outcome: entry.outcome, instant,
       day: instant ? calendarDay(instant) : '',

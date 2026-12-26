@@ -121,7 +121,10 @@ type person =
   ; namespace : Authz_types.Account_home_namespace.t
   }
 
-(** Judges the request as [Manage_own_provider] by {!Auth_gate.decide}. A
+(** [Manage_own_provider], what {!person} judges a request for. *)
+val person_access : Route_access.t
+
+(** Judges the request for {!person_access} by {!Auth_gate.decide}. A
     request that does not pass gets the answer to write: a JSON
     [{"error": ...}] with a 401 or a 403. *)
 val person

@@ -278,13 +278,27 @@ type manager = { store : Lane_addon_store.t; base_path : string; artifact_store 
   mutable swept : runtime list;
   sweep_retries : (runtime, sweep_retry list) Hashtbl.t;
   sweep_warned : (runtime, (string * string option * Lane_addon_lifecycle.failure) list) Hashtbl.t;
-  machine_announced : (Machine_lane.t, machine_view) Hashtbl.t }
+  machine_announced : (Machine_lane.t, machine_view) Hashtbl.t;
+  keeper_callers : ((string * string * string), unit) Hashtbl.t;
+      (** The installation id, package id and Keeper name of each exported tool
+          call a Keeper made since this process started. *)
+}
 
 val managers : (string, manager) Hashtbl.t
 
 val carried_packages : manager -> string
 
 val installation_id : entry -> string
+
+val note_keeper_call : manager -> entry -> keeper_name:string -> unit
+(** The Keeper's own call to an exported tool of the installation is being
+    written to its worker. *)
+
+val keeper_called : manager -> entry -> keeper_name:string -> bool
+(** Whether the Keeper called an exported tool of this installation, with this
+    package, since the process started. A worker that was replaced meanwhile
+    is the same installation. Kept in memory only: a restart forgets it, and
+    [false] means that this process saw no call, not that there was none. *)
 
 val notify_exports : manager -> entry -> unit
 

@@ -31,6 +31,7 @@ type 'arg reading =
   | Script of
       { shell : string
       ; script : string
+      ; startup_file : bool
       }
   | Shell of 'arg text
 
@@ -56,14 +57,29 @@ let names_a_shell program = is_shell_name (Filename.basename program)
 
 (* Letters under which the shell still runs the command string and nothing
    else: allexport, errexit, noglob (pattern words stay as written; zsh also
-   skips its startup files), interactive, login, nounset, verbose, xtrace.
-   They change how the script behaves, not which text is the script. Two are
-   absent on purpose. Under [s] dash runs the command string and then standard
-   input as well. Under [k] an argument of the form NAME=value becomes an
-   environment assignment. *)
+   skips its startup files), nounset, verbose, xtrace. They change how the
+   script behaves, not which text is the script. Two are absent on purpose.
+   Under [s] dash runs the command string and then standard input as well.
+   Under [k] an argument of the form NAME=value becomes an environment
+   assignment. *)
 let plain_letter = function
-  | 'a' | 'e' | 'f' | 'i' | 'l' | 'u' | 'v' | 'x' -> true
+  | 'a' | 'e' | 'f' | 'u' | 'v' | 'x' -> true
   | _ -> false
+;;
+
+(* Interactive and login. The shell runs the command string, and a file of the
+   home folder in front of it: [.profile] or [.bash_profile] under [l],
+   [.bashrc], [.kshrc] or [.zshrc] under [i]. *)
+let startup_letter = function
+  | 'i' | 'l' -> true
+  | _ -> false
+;;
+
+(* zsh reads [.zshenv] with no such letter. Under [f] it does not, which is
+   not followed here. *)
+let always_reads_a_startup_file = function
+  | Zsh -> true
+  | Sh | Bash | Dash | Ksh -> false
 ;;
 
 (* The names of the letters above, and [pipefail], which has no letter. A
@@ -83,6 +99,7 @@ let standalone_long_flag = function
 
 type cluster =
   { command : bool  (** carries [c] *)
+  ; startup_file : bool  (** carries a {!startup_letter} *)
   ; takes_name : bool  (** ends in [o]: the next argument is an option name *)
   }
 
@@ -92,17 +109,21 @@ type cluster =
    [c] is read only behind [-]: POSIX has no [+c]. *)
 let cluster_of token =
   let length = String.length token in
-  let rec letters index command =
+  let rec letters index cluster =
     if index = length
-    then Some { command; takes_name = false }
+    then Some cluster
     else (
       match token.[index] with
-      | 'c' when token.[0] = '-' -> letters (index + 1) true
-      | 'o' when index = length - 1 -> Some { command; takes_name = true }
-      | letter when plain_letter letter -> letters (index + 1) command
+      | 'c' when token.[0] = '-' -> letters (index + 1) { cluster with command = true }
+      | 'o' when index = length - 1 -> Some { cluster with takes_name = true }
+      | letter when startup_letter letter ->
+        letters (index + 1) { cluster with startup_file = true }
+      | letter when plain_letter letter -> letters (index + 1) cluster
       | _ -> None)
   in
-  if length >= 2 then letters 1 false else None
+  if length >= 2
+  then letters 1 { command = false; startup_file = false; takes_name = false }
+  else None
 ;;
 
 let starts_an_option token = String.length token >= 1 && (token.[0] = '-' || token.[0] = '+')
@@ -111,42 +132,48 @@ let starts_an_option token = String.length token >= 1 && (token.[0] = '-' || tok
    [-c] under the table above, no command string, or an option outside the
    table. Only the first is a [Script]. *)
 type agreed =
-  | Runs_command_string of string
+  | Runs_command_string of
+      { script : string
+      ; startup_file : bool
+      }
   | Runs_no_command_string
   | Outside_the_table
 
 let agreed ~text args =
-  let operand ~command = function
+  let operand ~command ~startup_file = function
     | first :: _ when command ->
       (match text first with
-       | Some script -> Runs_command_string script
+       | Some script -> Runs_command_string { script; startup_file }
        | None -> Runs_no_command_string)
     | _ :: _ | [] -> Runs_no_command_string
   in
-  let rec options ~command = function
+  let rec options ~command ~startup_file = function
     | [] -> Runs_no_command_string
     | arg :: rest as all ->
       (match text arg with
        | None -> Outside_the_table
-       | Some ("--" | "-") -> operand ~command rest
-       | Some token when standalone_long_flag token -> options ~command rest
+       | Some ("--" | "-") -> operand ~command ~startup_file rest
+       | Some token when standalone_long_flag token ->
+         let startup_file = startup_file || String.equal token "--login" in
+         options ~command ~startup_file rest
        | Some token when starts_an_option token ->
          (match cluster_of token with
           | None -> Outside_the_table
           | Some cluster ->
             let command = command || cluster.command in
+            let startup_file = startup_file || cluster.startup_file in
             if not cluster.takes_name
-            then options ~command rest
+            then options ~command ~startup_file rest
             else (
               match rest with
               | name :: rest ->
                 (match text name with
-                 | Some name when named_option name -> options ~command rest
+                 | Some name when named_option name -> options ~command ~startup_file rest
                  | Some _ | None -> Outside_the_table)
               | [] -> Outside_the_table))
-       | Some _ -> operand ~command all)
+       | Some _ -> operand ~command ~startup_file all)
   in
-  options ~command:false args
+  options ~command:false ~startup_file:false args
 ;;
 
 (* ksh 93u+: the option letters that take a value. A value letter inside a
@@ -286,9 +313,14 @@ let read ~program ~text ~handed written =
     let text (arg, _) = text arg in
     let bare = is_shell_name program in
     (match agreed ~text args, shell with
-     | Runs_command_string script, (Sh | Bash | Zsh | Dash | Ksh) when bare ->
-       Script { shell = name_of shell; script }
-     | Runs_command_string script, (Sh | Bash | Zsh | Dash) -> Shell (Command_string script)
+     | Runs_command_string { script; startup_file }, (Sh | Bash | Zsh | Dash | Ksh) when bare ->
+       Script
+         { shell = name_of shell
+         ; script
+         ; startup_file = startup_file || always_reads_a_startup_file shell
+         }
+     | Runs_command_string { script; startup_file = _ }, (Sh | Bash | Zsh | Dash) ->
+       Shell (Command_string script)
      | Runs_command_string _, Ksh | Runs_no_command_string, (Sh | Bash | Zsh | Dash | Ksh) ->
        Shell (as_ksh93_reads ~args (ksh93 ~text args))
      | Outside_the_table, (Sh | Bash | Zsh | Dash | Ksh) ->

@@ -180,7 +180,12 @@ let test_stage_route_passes_trace_context_headers () =
   @@ fun env ->
   let net = Eio.Stdenv.net env in
   let observed_headers = ref [] in
-  let tracer = Otel_tracer.tracer_of_instance (Otel_tracer.create_instance ()) in
+  let trace_headers = [ "traceparent", "00-trace-span-01" ] in
+  let module Traced = struct
+    let with_span _span f = f ()
+    let trace_context_headers () = trace_headers
+  end
+  in
   let transport = mk_header_capture_transport observed_headers in
   let provider =
     Some
@@ -197,7 +202,7 @@ let test_stage_route_passes_trace_context_headers () =
   let options =
     { Agent_types.default_options with
       transport = Some transport
-    ; tracer
+    ; tracer = (module Traced)
     ; provider_config = provider
     }
   in
@@ -215,58 +220,8 @@ let test_stage_route_passes_trace_context_headers () =
   match result with
   | Error err -> Alcotest.failf "expected Ok: %s" (Error.to_string err)
   | Ok _ ->
-    (match List.assoc_opt "traceparent" !observed_headers with
-     | Some value -> Alcotest.(check int) "traceparent length" 55 (String.length value)
-     | None -> Alcotest.fail "missing traceparent header")
-;;
-
-(* The span link a host puts in [options.trace_link] rides on the
-   [agent_turn] span; with no link in the options, that span carries none. *)
-let test_agent_turn_span_carries_options_trace_link () =
-  Eio_main.run
-  @@ fun env ->
-  let agent_turn_span_name =
-    Printf.sprintf "%s/agent_turn" (Tracing.span_kind_to_string Tracing.Agent_run)
-  in
-  let agent_turn_links trace_link =
-    let inst = Otel_tracer.create_instance_eio () in
-    let options =
-      { Agent_types.default_options with
-        transport = Some (mk_mock_transport (ref 0))
-      ; tracer = Otel_tracer.tracer_of_instance inst
-      ; trace_link
-      ; provider_config = Some (Provider_mock.to_provider_config ())
-      }
-    in
-    let agent =
-      Agent.create ~media_store:(Agent_core.History.Memory_store.create ())
-        ~net:(Eio.Stdenv.net env)
-        ~config:{ (Types.default_config ~model:"test-model") with name = "trace-link-test" }
-        ~options
-        ()
-    in
-    (match Eio.Switch.run (fun sw -> Agent.run ~sw agent "ping") with
-     | Ok _ -> ()
-     | Error err -> Alcotest.failf "expected Ok: %s" (Error.to_string err));
-    match
-      List.filter
-        (fun (span : Otel_tracer.span) -> String.equal span.name agent_turn_span_name)
-        (Otel_tracer.inst_flush inst)
-    with
-    | [ span ] ->
-      List.map
-        (fun (link : Otel_tracer.otel_link) -> link.trace_id, link.span_id)
-        span.links
-    | spans -> Alcotest.failf "expected one agent_turn span, got %d" (List.length spans)
-  in
-  Alcotest.(check (list (pair string string)))
-    "options link on agent_turn"
-    [ "keeper-trace", "keeper-span" ]
-    (agent_turn_links (Some ("keeper-trace", "keeper-span")));
-  Alcotest.(check (list (pair string string)))
-    "no options link, no span link"
-    []
-    (agent_turn_links None)
+    Alcotest.(check bool) "the provider request carries the tracer's headers" true
+      (List.for_all (fun header -> List.mem header !observed_headers) trace_headers)
 ;;
 
 let test_agent_run_rejects_injected_empty_completion () =
@@ -471,10 +426,6 @@ let () =
             "stage route forwards trace context"
             `Quick
             test_stage_route_passes_trace_context_headers
-        ; Alcotest.test_case
-            "agent_turn span carries the options trace link"
-            `Quick
-            test_agent_turn_span_carries_options_trace_link
         ; Alcotest.test_case
             "Agent.run rejects injected empty completion"
             `Quick

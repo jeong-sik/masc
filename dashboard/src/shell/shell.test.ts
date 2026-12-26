@@ -2045,7 +2045,9 @@ describe('Proposal A+ Shell components', () => {
         onInspect: vi.fn(),
       }), { container })
     })
-    expect(container.querySelectorAll('[data-testid="account-l2-bar"] [role="radio"]')).toHaveLength(5)
+    // The menu keeps its own list of these screens, so a new one can be left out of it.
+    expect([...container.querySelectorAll<HTMLElement>('[data-testid="account-l2-bar"] [role="radio"]')].map((tab) => tab.dataset.testid))
+      .toEqual(ACCOUNT_SUBROUTES.filter((screen) => screen.access === 'admin').map((screen) => `account-l2-${screen.id}`))
   })
 
   it('leaves the Keeper L2 bar to the Keeper header on a wide screen, translates Connector Timeline, and hides rail kbd from SR', async () => {
@@ -2113,7 +2115,6 @@ describe('Proposal A+ Shell components', () => {
       })
       const configBar = container.querySelector('[data-testid="keeper-l2-bar"][data-keeper-detail-l2="settings"]')
       expect(configBar).not.toBeNull()
-      expect(container.querySelector('[data-testid="keeper-l2-connections"]')?.textContent).toContain('외부 연결 · 시크릿')
 
       await act(async () => {
         fireEvent.click(container.querySelector('[data-testid="keeper-l2-connections"]')!)

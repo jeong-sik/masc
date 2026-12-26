@@ -8,7 +8,7 @@ import { fetchRelayQuery } from '../core/relay-environment'
 import { apiMutate } from '../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../lib/runtime-toml-source-generation'
-import { asBoolean, asNonEmptyString, asNumber, asString, asStringArray } from '../lib/json-coerce'
+import { asBoolean, asNonEmptyString, asString, asStringArray } from '../lib/json-coerce'
 import { isRecord } from '../lib/type-guards'
 import type { dashboardRuntimeConfigRawQuery } from '../__generated__/dashboardRuntimeConfigRawQuery.graphql'
 
@@ -17,18 +17,8 @@ import type { dashboardRuntimeConfigRawQuery } from '../__generated__/dashboardR
 export interface RuntimeTomlConfig {
   ok: boolean
   path: string | null
-  file_name: string
   source_text: string
   source_revision: string
-  application?: RuntimeConfigApplication
-  validation?: RuntimeConfigValidation
-  keeper_setting_schema?: unknown
-  keeper_settings?: RuntimeKeeperSetting[]
-  message?: string | null
-  reason?: string | null
-  issues?: unknown
-  state?: 'committed'
-  commit?: RuntimeConfigCommit
 }
 
 export type RuntimeConfigCommit = {
@@ -39,18 +29,6 @@ export type RuntimeConfigCommit = {
   | { durability: 'durable'; durability_detail: null }
   | { durability: 'unconfirmed'; durability_detail: string }
 )
-
-export type RuntimeSkillApplication =
-  | { state: 'invalid_workspace' }
-  | { state: 'workspace_retired'; input_source_revision: string | null }
-  | { state: 'superseded'; commit_order: string; applied_order: string }
-  | {
-      state: 'published' | 'unchanged'
-      input_source_revision: string
-      snapshot_revision: string
-      catalog_revision: string
-      config_state: 'configured' | 'rejected' | 'unreadable'
-    }
 
 export type CommittedRuntimeSkillApplication =
   | { state: 'invalid_workspace' }
@@ -64,12 +42,6 @@ export type CommittedRuntimeSkillApplication =
       config_state: 'configured' | 'rejected' | 'unreadable'
     }
 
-export interface RuntimeConfigApplicationLane {
-  status: string
-  requires_restart: boolean
-  applied_at: string | number | null
-}
-
 export type RuntimeConfigRoutingStatus = 'active' | 'applied'
 export type RuntimeConfigKeeperOverlayStatus =
   | 'not_configured'
@@ -78,14 +50,20 @@ export type RuntimeConfigKeeperOverlayStatus =
   | 'preempted_by_env'
   | 'mixed'
 
-export interface CommittedRuntimeConfigApplicationLane
-  extends RuntimeConfigApplicationLane {
+export interface CommittedRuntimeConfigApplicationLane {
   status: RuntimeConfigRoutingStatus
+  requires_restart: boolean
+  applied_at: string | number | null
 }
 
-export interface CommittedRuntimeConfigKeeperOverlayApplication
-  extends RuntimeConfigKeeperOverlayApplication {
+export interface CommittedRuntimeConfigKeeperOverlayApplication {
   status: RuntimeConfigKeeperOverlayStatus
+  requires_restart: boolean
+  applied_at: string | number | null
+  configured_count: number
+  pending_keys: string[]
+  applied_keys: string[]
+  preempted_keys: string[]
 }
 
 // What the commit did to the exact-output registry.
@@ -102,26 +80,12 @@ export type CommittedRuntimeExactOutputRegistryApplication =
   | { status: 'unpublished'; requires_restart: false; reason: string | null }
   | { status: 'kept'; requires_restart: false; next_boot_publishes: false; reason: string }
 
-export interface CommittedRuntimeConfigApplication extends RuntimeConfigApplication {
+export interface CommittedRuntimeConfigApplication {
   operation: string
   routing: CommittedRuntimeConfigApplicationLane
   keeper_overlay: CommittedRuntimeConfigKeeperOverlayApplication
   skills: CommittedRuntimeSkillApplication
   exact_output_registry: CommittedRuntimeExactOutputRegistryApplication
-}
-
-export interface RuntimeConfigKeeperOverlayApplication extends RuntimeConfigApplicationLane {
-  configured_count: number
-  pending_keys: string[]
-  applied_keys: string[]
-  preempted_keys: string[]
-}
-
-export interface RuntimeConfigApplication {
-  operation: string
-  routing: RuntimeConfigApplicationLane
-  keeper_overlay: RuntimeConfigKeeperOverlayApplication
-  skills?: RuntimeSkillApplication
 }
 
 export interface CommittedRuntimeTomlConfig extends RuntimeTomlConfig {
@@ -134,29 +98,11 @@ export interface CommittedRuntimeTomlConfig extends RuntimeTomlConfig {
 
 export interface RuntimeConfigValidationIssue {
   key: string
-  kind: string
-  severity: 'error' | 'warning'
   detail: string
 }
 
 export interface RuntimeConfigValidation {
-  valid: boolean
-  schema_version: number
-  current_schema_version: number
-  forward_schema: boolean
   issues: RuntimeConfigValidationIssue[]
-}
-
-export interface RuntimeKeeperSetting {
-  key: string | null
-  env: string
-  configured_value: string | null
-  source: string
-  effective_value: string | null
-  effective_error: string | null
-  applied_at: number | null
-  application_status: string
-  consumers: string[]
 }
 
 export interface RuntimeConfigPreview {
@@ -165,36 +111,12 @@ export interface RuntimeConfigPreview {
   validation: RuntimeConfigValidation
   runtime_validation: string | null
   exact_output_warnings: string[]
-  keeper_setting_schema?: unknown
 }
 
 function hasExactKeys(raw: unknown, allowed: readonly string[]): raw is Record<string, unknown> {
   if (!isRecord(raw)) return false
   const keys = Object.keys(raw)
   return keys.length === allowed.length && keys.every(key => allowed.includes(key))
-}
-
-function normalizeRuntimeTomlConfig(raw: unknown): RuntimeTomlConfig {
-  const record = isRecord(raw) ? raw : {}
-  const sourceRevision = asString(record.source_revision)
-  if (!sourceRevision || !/^[0-9a-f]{64}$/.test(sourceRevision)) {
-    throw new Error('runtime.toml source_revision이 없습니다')
-  }
-  if (typeof record.source_text !== 'string') throw new Error('runtime.toml 원문이 없습니다')
-  return {
-    ok: asBoolean(record.ok) ?? true,
-    path: asNonEmptyString(record.path),
-    file_name: asString(record.file_name) ?? 'runtime.toml',
-    source_text: record.source_text,
-    source_revision: sourceRevision,
-    application: normalizeRuntimeConfigApplication(record.application),
-    validation: normalizeRuntimeConfigValidation(record.validation),
-    keeper_setting_schema: record.keeper_setting_schema,
-    keeper_settings: normalizeRuntimeKeeperSettings(record.keeper_settings),
-    message: asNonEmptyString(record.message),
-    reason: asNonEmptyString(record.reason),
-    issues: record.issues,
-  }
 }
 
 // OCaml String.trim treats only these ASCII characters as whitespace.
@@ -225,43 +147,6 @@ export function decodeRuntimeConfigCommit(raw: unknown): RuntimeConfigCommit | u
     return { ...identity, durability: 'unconfirmed', durability_detail: raw.durability_detail }
   }
   return undefined
-}
-
-function decodeRuntimeSkillApplication(raw: unknown): RuntimeSkillApplication | undefined {
-  if (!isRecord(raw)) return undefined
-  const state = asString(raw.state)
-  if (state === 'invalid_workspace') return { state }
-  if (state === 'workspace_retired') {
-    if (!Object.hasOwn(raw, 'input_source_revision')) return undefined
-    const inputSourceRevision = raw.input_source_revision
-    if (inputSourceRevision !== null && typeof inputSourceRevision !== 'string') return undefined
-    return { state, input_source_revision: inputSourceRevision }
-  }
-  if (state === 'superseded') {
-    const commitOrder = asString(raw.commit_order)
-    const appliedOrder = asString(raw.applied_order)
-    return commitOrder && appliedOrder
-      ? { state, commit_order: commitOrder, applied_order: appliedOrder }
-      : undefined
-  }
-  if (state !== 'published' && state !== 'unchanged') return undefined
-  const inputSourceRevision = asString(raw.input_source_revision)
-  const snapshotRevision = asString(raw.snapshot_revision)
-  const catalogRevision = asString(raw.catalog_revision)
-  const configState = asString(raw.config_state)
-  if (
-    !inputSourceRevision
-    || !snapshotRevision
-    || !catalogRevision
-    || (configState !== 'configured' && configState !== 'rejected' && configState !== 'unreadable')
-  ) return undefined
-  return {
-    state,
-    input_source_revision: inputSourceRevision,
-    snapshot_revision: snapshotRevision,
-    catalog_revision: catalogRevision,
-    config_state: configState,
-  }
 }
 
 function decodeCommittedRuntimeSkillApplication(
@@ -455,8 +340,11 @@ function decodeCommittedRuntimeTomlConfig(raw: unknown): CommittedRuntimeTomlCon
   ) {
     throw new Error('runtime.toml 커밋 영수증이 없습니다')
   }
+  const sourceRevision = raw.source_revision
+  if (typeof sourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(sourceRevision)) {
+    throw new Error('runtime.toml source_revision이 없습니다')
+  }
   const commit = decodeRuntimeConfigCommit(raw.commit)
-  const normalized = normalizeRuntimeTomlConfig(raw)
   const application = commit
     ? decodeCommittedRuntimeConfigApplication(raw.application, commit)
     : undefined
@@ -464,9 +352,10 @@ function decodeCommittedRuntimeTomlConfig(raw: unknown): CommittedRuntimeTomlCon
     throw new Error('유효하지 않은 runtime.toml 적용 영수증')
   }
   return {
-    ...normalized,
     ok: true,
     path: raw.path,
+    source_text: raw.source_text,
+    source_revision: sourceRevision,
     state: 'committed',
     commit,
     application,
@@ -504,76 +393,14 @@ export async function saveRuntimeSetupCredential(
   return { ...result, outcomeUncertain }
 }
 
-function appliedAt(raw: unknown): string | number | null {
-  return asString(raw) ?? asNumber(raw) ?? null
-}
-
-function normalizeApplicationLane(raw: unknown): RuntimeConfigApplicationLane {
-  const record = isRecord(raw) ? raw : {}
-  return {
-    status: asString(record.status) ?? 'unknown',
-    requires_restart: asBoolean(record.requires_restart) ?? false,
-    applied_at: appliedAt(record.applied_at),
+function decodeRuntimeConfigValidation(raw: unknown): RuntimeConfigValidation | undefined {
+  if (!isRecord(raw) || !Array.isArray(raw.issues)) return undefined
+  const issues: RuntimeConfigValidationIssue[] = []
+  for (const issue of raw.issues) {
+    if (!isRecord(issue) || typeof issue.key !== 'string' || typeof issue.detail !== 'string') return undefined
+    issues.push({ key: issue.key, detail: issue.detail })
   }
-}
-
-function normalizeRuntimeConfigApplication(raw: unknown): RuntimeConfigApplication | undefined {
-  if (!isRecord(raw)) return undefined
-  const keeperOverlay = isRecord(raw.keeper_overlay) ? raw.keeper_overlay : {}
-  return {
-    operation: asString(raw.operation) ?? 'unknown',
-    routing: normalizeApplicationLane(raw.routing),
-    keeper_overlay: {
-      ...normalizeApplicationLane(keeperOverlay),
-      configured_count: asNumber(keeperOverlay.configured_count) ?? 0,
-      pending_keys: asStringArray(keeperOverlay.pending_keys) ?? [],
-      applied_keys: asStringArray(keeperOverlay.applied_keys) ?? [],
-      preempted_keys: asStringArray(keeperOverlay.preempted_keys) ?? [],
-    },
-    skills: decodeRuntimeSkillApplication(raw.skills),
-  }
-}
-
-function normalizeRuntimeConfigValidation(raw: unknown): RuntimeConfigValidation | undefined {
-  if (!isRecord(raw)) return undefined
-  const issues = Array.isArray(raw.issues)
-    ? raw.issues.flatMap((issue): RuntimeConfigValidationIssue[] => {
-      if (!isRecord(issue)) return []
-      const severity = asString(issue.severity)
-      if (severity !== 'error' && severity !== 'warning') return []
-      return [{
-        key: asString(issue.key) ?? '',
-        kind: asString(issue.kind) ?? 'unknown',
-        severity,
-        detail: asString(issue.detail) ?? '',
-      }]
-    })
-    : []
-  return {
-    valid: asBoolean(raw.valid) ?? false,
-    schema_version: asNumber(raw.schema_version) ?? 0,
-    current_schema_version: asNumber(raw.current_schema_version) ?? 0,
-    forward_schema: asBoolean(raw.forward_schema) ?? false,
-    issues,
-  }
-}
-
-function normalizeRuntimeKeeperSettings(raw: unknown): RuntimeKeeperSetting[] | undefined {
-  if (!Array.isArray(raw)) return undefined
-  return raw.flatMap((value): RuntimeKeeperSetting[] => {
-    if (!isRecord(value)) return []
-    return [{
-      key: asNonEmptyString(value.key),
-      env: asString(value.env) ?? '',
-      configured_value: asNonEmptyString(value.configured_value),
-      source: asString(value.source) ?? 'unknown',
-      effective_value: asNonEmptyString(value.effective_value),
-      effective_error: asNonEmptyString(value.effective_error),
-      applied_at: asNumber(value.applied_at) ?? null,
-      application_status: asString(value.application_status) ?? 'unknown',
-      consumers: asStringArray(value.consumers) ?? [],
-    }]
-  })
+  return { issues }
 }
 
 const dashboardRuntimeConfigRawQueryNode = graphql`
@@ -585,12 +412,6 @@ const dashboardRuntimeConfigRawQueryNode = graphql`
     }
   }
 `
-
-function fileNameOfRuntimeConfigPath(path: string): string {
-  const parts = path.split('/')
-  const last = parts[parts.length - 1]
-  return last && last.length > 0 ? last : 'runtime.toml'
-}
 
 export type RuntimeTomlRequestOptions = { beforeDispatch?: () => void; onCommitted?: () => void }
 
@@ -620,11 +441,9 @@ export async function fetchRuntimeTomlConfig(
   if (typeof raw.sourceText !== 'string') {
     throw new Error('runtime.toml 원문이 없습니다')
   }
-  const path = typeof raw.path === 'string' && raw.path.length > 0 ? raw.path : null
   return {
     ok: true,
-    path,
-    file_name: path ? fileNameOfRuntimeConfigPath(path) : 'runtime.toml',
+    path: typeof raw.path === 'string' && raw.path.length > 0 ? raw.path : null,
     source_text: raw.sourceText,
     source_revision: raw.sourceRevision,
   }
@@ -751,7 +570,7 @@ export async function previewRuntimeTomlConfig(sourceText: string, options: Runt
     source_text: sourceText,
   })
   if (!isRecord(raw)) throw new Error('유효하지 않은 runtime config preview payload')
-  const validation = normalizeRuntimeConfigValidation(raw.validation)
+  const validation = decodeRuntimeConfigValidation(raw.validation)
   if (!validation) throw new Error('유효하지 않은 runtime config validation payload')
   return {
     ok: asBoolean(raw.ok) ?? false,
@@ -759,6 +578,5 @@ export async function previewRuntimeTomlConfig(sourceText: string, options: Runt
     validation,
     runtime_validation: asNonEmptyString(raw.runtime_validation),
     exact_output_warnings: asStringArray(raw.exact_output_warnings) ?? [],
-    keeper_setting_schema: raw.keeper_setting_schema,
   }
 }

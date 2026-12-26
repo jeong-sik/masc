@@ -87,7 +87,7 @@
     align-items: start;
   }
 
-  .kp-personal-fields > .kp-notice {
+  .kp-personal-fields > :is(.kp-personal-instructions, .kp-notice) {
     grid-column: 1 / -1;
   }
 

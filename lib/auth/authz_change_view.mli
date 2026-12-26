@@ -13,7 +13,9 @@
 
     {b Which records.} {!of_record} names every kind of {!Authz_record.Kind.t}.
     A kind that the RFC does not show answers [Ok None], by name, so a new kind
-    stops the compiler here until someone decides to show it.
+    stops the compiler here until someone decides to show it. Of the sessions
+    and the PATs it shows one thing: that somebody else ended one (RFC
+    a-person-sees-and-ends-where-they-are-signed-in, 2.2).
 
     {b The ring.} {!t} keeps the newest [capacity] entries and counts what it
     let go. It is derived: a restart folds the log again, and nothing in it is
@@ -59,6 +61,14 @@ type change =
   | Permission_set_detached of { user_id : Authz_types.User_id.t }
   | Permission_revoked of { subject : Authz_records.Subject.t }
   | Block_cancelled of { subject : Authz_records.Subject.t }
+  | Session_ended of
+      { session_id : Authz_types.Session_id.t
+      ; user_id : Authz_types.User_id.t
+      }
+  | Pat_revoked of
+      { pat_id : Authz_types.Pat_id.t
+      ; user_id : Authz_types.User_id.t
+      }
   | Recovery_recorded
 
 type entry =
@@ -77,10 +87,11 @@ type error =
   ; what : string
   }
 
-(** The entry of a record: [Ok (Some entry)] for a kind that the RFC shows,
-    [Ok None] for a kind that it does not, [Error] for a shown kind whose body
-    does not read. *)
-val of_record : Authz_record.t -> (entry option, error) result
+(** The entry of a record: [Ok (Some entry)] for one that the RFC shows,
+    [Ok None] for one that it does not, [Error] for a kind that it reads whose
+    body does not read. [state] is the state that the record led to: a record
+    that ends a session or a PAT does not say whose it was. *)
+val of_record : state:Authz_state.t -> Authz_record.t -> (entry option, error) result
 
 (** The newest entries of a log, up to a capacity. *)
 type t

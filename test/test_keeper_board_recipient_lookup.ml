@@ -36,7 +36,7 @@ let register_keeper config ?(mention_targets = []) name =
       Masc_test_deps.meta_of_json_fixture
         (`Assoc
           [ "name", `String name
-            (* A trace id is at most 64 bytes, a Keeper name at most 128. *)
+            (* A trace id is at most 64 bytes, and so is a Keeper name. *)
           ; "trace_id", `String ("trace-" ^ String.sub name 0 (min 16 (String.length name)))
           ])
     with
@@ -517,17 +517,9 @@ let test_the_alias_scan_the_broadcast_path_uses_answers_as_before config =
   | Ok _ -> fail "an unreadable setting must be an error"
 ;;
 
-(* A Board identity is 1 to 64 bytes.  A Keeper name may be longer, but then it
-   cannot be recorded as a target, and saying "not declared" would hide that a
-   Keeper by that name exists. *)
-let test_a_keeper_name_too_long_for_a_board_identity_fails_the_lookup config =
-  let name = String.make 65 'k' in
-  register_keeper config name;
-  expect_error "65 bytes" ~mentioning:[ "Board recipient" ] (ask config name)
-;;
-
-(* The limit holds for an alias too.  It is declared, so it cannot be dropped as
-   prose, and a Board identity cannot hold it. *)
+(* A Board identity is 1 to 64 bytes, and an alias may be longer.  It is
+   declared, so it cannot be dropped as prose, and a Board identity cannot hold
+   it. *)
 let test_an_alias_too_long_for_a_board_identity_fails_the_lookup config =
   let aliases = List.map (fun length -> String.make length 'a') [ 65; 129; 300 ] in
   register_keeper config ~mention_targets:("long-owner" :: aliases) "long-owner";
@@ -611,8 +603,6 @@ let () =
             test_a_unix_read_that_raises_fails_the_lookup
         ; test_case "the alias scan the broadcast path uses answers as before" `Quick
             (with_workspace test_the_alias_scan_the_broadcast_path_uses_answers_as_before)
-        ; test_case "a Keeper name too long for a Board identity fails the lookup" `Quick
-            (with_workspace test_a_keeper_name_too_long_for_a_board_identity_fails_the_lookup)
         ; test_case "an alias too long for a Board identity fails the lookup" `Quick
             (with_workspace test_an_alias_too_long_for_a_board_identity_fails_the_lookup)
         ] )

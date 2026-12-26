@@ -595,29 +595,6 @@ let keeper_delegate_targets_body ~config args =
 let keeper_list_row_json ~runtime_class config name =
   keeper_list_row_json_of_shape ~shape:Detail_row ~runtime_class config name
 
-let with_keeper_name args name =
-  match args with
-  | `Assoc fields ->
-      `Assoc (("name", `String name) :: List.remove_assoc "name" fields)
-  | other -> other
-
-(* ctx-free body for keeper_dispatch_ref path. *)
-let prepare_passive_keeper_identity_config ~(config : Workspace.config) ~(agent_name : string) args =
-  let requested_name =
-    match String.trim (get_string args "name" "") with
-    | "" -> String.trim agent_name
-    | name -> name
-  in
-  if String.equal requested_name "" then
-    Ok args
-  else
-    let* resolved =
-      read_meta_resolved config requested_name
-      |> Result.map_error (fun err -> Printf.sprintf "%s" err)
-    in
-    match resolved with
-    | None -> Ok args
-    | Some (_resolved_name, meta) -> Ok (with_keeper_name args meta.name)
 let handle_keeper_up ?judged_keeper ctx args : tool_result =
   with_keeper_startup_gate (fun () -> execute_keeper_up ?judged_keeper ctx args)
 
@@ -649,27 +626,18 @@ let keeper_up_body
 ;;
 (* ctx-free body for keeper_dispatch_ref path. *)
 let keeper_status_body ~keeper_caller ~(config : Workspace.config) ~(agent_name : string) args : tool_result =
-  match
-    let* prepared_args =
-      prepare_passive_keeper_identity_config ~config ~agent_name args
-    in
-    let result =
-      Keeper_status_detail.handle_keeper_status_config
-        ~keeper_caller
-        ~config
-        ~agent_name
-        prepared_args
-    in
-    if not (tool_result_success result) then
-      Ok result
-    else
-      let json =
-        Tool_result.data result |> annotate_keeper_json ~runtime_class:"keeper"
-      in
-      Ok (tool_result_ok_data json)
-  with
-  | Ok result -> result
-  | Error err -> tool_result_error ~class_:Tool_result.Runtime_failure err
+  let result =
+    Keeper_status_detail.handle_keeper_status_config
+      ~keeper_caller
+      ~config
+      ~agent_name
+      args
+  in
+  if not (tool_result_success result) then
+    result
+  else
+    tool_result_ok_data
+      (annotate_keeper_json ~runtime_class:"keeper" (Tool_result.data result))
 
 let handle_keeper_status ~keeper_caller ctx args : tool_result =
   keeper_status_body ~keeper_caller ~config:ctx.config ~agent_name:ctx.agent_name args

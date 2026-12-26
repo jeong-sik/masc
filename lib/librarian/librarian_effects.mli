@@ -55,10 +55,16 @@ type why_not =
       removed them. A fact whose premises were already gone before the
       answer is recorded the same way when an op states it. *)
   | Promotion_refused
-  (** A [Promote_to_world] op was refused by the promotion boundary: its
-      direct or transitive provenance includes a non-public Board post, it
-      exceeded per-answer count/size/facet bounds, or its redacted claim/scope
-      was blank or malformed. *)
+  (** A source of the op is not for everybody: its direct or transitive
+      provenance includes a personal fact or a Board post that is not public,
+      or a premise that is not in Memory. *)
+  | Refused_by_world_memory of { reason : string }
+  (** World Memory does not take the scope, the claim or the facets of a
+      [Promote_to_world] op. [reason] is what it said, such as the limit and
+      the size of the claim. *)
+  | Too_many_promotions
+  (** The answer had as many promotions before this one as one answer may
+      make. *)
 
 type t =
   { added : fact list

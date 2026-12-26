@@ -72,9 +72,13 @@ export function KeeperSection(props: KeeperSectionProps) {
     summary.troubleAddonTitles.length > 0 ? `문제: ${summary.troubleAddonTitles.join(', ')}` : null,
     summary.refusedAddonCount > 0 ? `읽히지 않은 선언 ${summary.refusedAddonCount}건` : null,
   ].filter((part) => part !== null).join(' · ')
+  const { runningKeeperCount: running, unreadTurnCount } = summary
   // A count the turns did not answer is unknown, whatever the roster says.
   const runningRead: CountRead =
     props.rosterRead === 'value' ? props.turnsRead : props.rosterRead
+  // With some turns unread the count is the least there can be, and none seen says nothing.
+  const runningText = runningRead !== 'value' || unreadTurnCount === 0 ? countText(runningRead, running)
+    : running === 0 ? countText('failed', 0) : `${running}+`
 
   const openKeeperChat = (name: string) => onNavigate(keeperPath(name, 'chat'))
 
@@ -169,9 +173,9 @@ export function KeeperSection(props: KeeperSectionProps) {
           <span
             className="ln-pill tnum"
             data-testid="lanes-keeper-count"
-            data-tone=${runningRead === 'value' && summary.runningKeeperCount > 0 ? 'info' : undefined}
+            data-tone=${runningRead === 'value' && running > 0 ? 'info' : undefined}
           >
-            실행 ${countText(runningRead, summary.runningKeeperCount)} / 전체 ${countText(props.rosterRead, summary.keeperCount)}
+            실행 ${runningText} / 전체 ${countText(props.rosterRead, summary.keeperCount)}
           </span>
           ${props.goalsRead && summary.attentionGoalCount > 0 && html`
             <button
@@ -215,6 +219,8 @@ export function KeeperSection(props: KeeperSectionProps) {
         ? html`<div className="ln-spotlight-grid">${visible.map(renderCard)}</div>`
         : filterActive && snapshot.keepers.length > 0
           ? html`<p className="ap-muted" data-testid="lanes-keepers-no-match">조건에 맞는 Keeper가 없습니다.</p>`
+          : props.cardsRead && unreadTurnCount > 0
+            ? html`<p className="ap-muted" data-testid="lanes-keepers-unseen">턴이 안 보이는 Keeper가 ${unreadTurnCount}명 있습니다.</p>`
           : props.cardsRead
             ? html`<p className="ap-muted" data-testid="lanes-keepers-quiet">현재 실행 중이거나 작업을 맡은 Keeper가 없습니다.</p>`
             : props.cardsReading && html`<p className="ap-muted" data-testid="lanes-keepers-reading">Keeper를 읽는 중…</p>`}

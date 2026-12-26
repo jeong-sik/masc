@@ -1,6 +1,5 @@
 /** A worker opts into the question form through a closed action variant. No
  * installation names, prompt text or event-name guesses select a workflow. */
-import { checkPointer, type CheckPointer } from './addon-workshop-evidence'
 import { isRecord } from '../../lib/type-guards'
 
 type Json = Record<string, unknown>
@@ -82,7 +81,7 @@ const stages = ['waiting', 'assigned', 'processing', 'checking', 'repair', 'bloc
 const milestones = ['started', 'review', 'repair', 'filed'] as const
 const deliveryStates = ['pending', 'reserved', 'posted', 'queued'] as const
 export const previewSchema = 'masc.lane.workshop.preview.v1'
-// Bound private page and frame replies before allocating decoded bytes.
+// Bound private page replies before allocating decoded bytes.
 export const MAX_PREVIEW_BASE64 = 4 * 1024 * 1024
 const checkStates = ['pending', 'passed', 'failed', 'unknown'] as const
 const uploads = ['pending', 'uploaded', 'not_submitted', 'unconfirmed', 'disabled'] as const
@@ -98,7 +97,6 @@ export interface WorkshopDelivery {
   readonly previewBytes?: number
 }
 export interface Progress {
-  readonly checks?: CheckPointer
   readonly preview?: string
   readonly delivery?: WorkshopDelivery
   readonly deliveryUnreadable?: boolean
@@ -235,9 +233,8 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   const delivery = readDelivery(raw.delivery, fields, published)
   const preview = delivery?.page !== false && isRecord(raw.preview) && raw.preview.schema === previewSchema && typeof raw.preview.revision === 'string'
     && /^[a-f0-9]{64}$/.test(raw.preview.revision) ? raw.preview.revision : undefined
-  const checks = checkPointer(raw.checks)
   const scope = reportedScope(fields)
-  const local = { ...(checks ? { checks } : {}), step, kind, failed: failure !== null, preview, scope,
+  const local = { step, kind, failed: failure !== null, preview, scope,
     deliveryUnreadable: 'delivery' in raw && !delivery,
     discord: milestone && discord ? { milestone, delivery: discord } : null }
   // Keep local work and the independent review visible, even in history.

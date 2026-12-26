@@ -1290,9 +1290,13 @@ let test_a_git_view_names_where_a_link_led () =
 module A = Masc.Keeper_write_attribution.For_testing
 
 let registered ?(url = "https://github.com/jeong-sik/masc.git") id : Repo_manager_types.repository =
-  { id; name = id; url; local_path = "repos/" ^ id; aliases = []; default_branch = "main"
-  ; keepers = []; status = Repo_manager_types.Active; auto_sync = false; sync_interval = 0
+  { id; name = id; url = Result.get_ok (Repo_manager_types.Git_url.of_string url)
+  ; local_path = "repos/" ^ id; aliases = []; default_branch = Repo_manager_types.Branch.main
+  ; keepers = []; status = Repo_manager_types.Active; auto_sync = false
+  ; sync_interval = Repo_manager_types.Sync_interval.zero
   ; created_at = 0L; updated_at = 0L }
+
+let catalog repositories = { Repo_store.repositories; unreadable = [] }
 
 let masc_slug = "github.com_jeong-sik_masc"
 
@@ -1306,7 +1310,8 @@ let canned_answer ?(checkout = [ "repo" ]) ?(directory = [ "repo"; "sub" ]) outp
 
 let test_endpoint_attribution_from_canned_answers () =
   let resolve ?(repositories = [ registered "masc" ]) ask =
-    A.resolve_on_endpoint_with ~ask ~repositories ~host_root:"/pg/k" ~file_path:"/pg/k/repo/sub/b.ml"
+    A.resolve_on_endpoint_with ~ask ~catalog:(catalog repositories) ~host_root:"/pg/k"
+      ~file_path:"/pg/k/repo/sub/b.ml"
   in
   (match resolve (canned_answer "https://github.com/jeong-sik/masc.git\n") with
    | Ok addressed ->
@@ -1342,7 +1347,8 @@ let test_endpoint_attribution_on_a_checkout () =
         A.endpoint_origin_args
     in
     let resolve file_path =
-      A.resolve_on_endpoint_with ~ask ~repositories:[ registered "masc" ] ~host_root:root ~file_path
+      A.resolve_on_endpoint_with ~ask ~catalog:(catalog [ registered "masc" ]) ~host_root:root
+        ~file_path
     in
     let file = Filename.concat repo "sub/b.ml" in
     Alcotest.(check string) "a checkout without an origin" "origin_missing" (reason_of (resolve file));

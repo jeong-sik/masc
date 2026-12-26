@@ -15,7 +15,7 @@ let connection_json ~base_path ~can_provision (d : Lane_addon_config.declaration
   let direction, port, destination, endpoint_path, patchbay_jack =
     match item.direction with
     | Lane_webhook_config.Inbound { output_id } ->
-      let endpoint = Printf.sprintf "/api/v1/lane-webhooks/%s/%s" (Uri.pct_encode d.id) (Uri.pct_encode item.id) in
+      let endpoint = Lane_webhook_config.endpoint_path ~installation_id:d.id ~binding_id:item.id in
       let jack = Patchbay_first_class.out_jack_to_string
           { owner; port = Patchbay_first_class.Out_addon_output output_id } in
       "inbound", output_id, `Null, `String endpoint, jack

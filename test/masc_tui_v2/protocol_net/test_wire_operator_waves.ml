@@ -280,7 +280,8 @@ let test_wave4_layer2_wire_codecs () =
                       {
                         "approvalId": "appr-1",
                         "keeperName": "alpha",
-                        "toolName": "Bash",
+                        "toolName": "outside_text_auto",
+                        "heldTool": "WebSearch",
                         "inputHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                         "sequence": 3,
                         "waitingSec": 12.5,
@@ -326,7 +327,8 @@ let test_wave4_layer2_wire_codecs () =
                         "approvalId": "appr-0",
                         "event": "resolved",
                         "keeperName": "alpha",
-                        "toolName": "Bash",
+                        "toolName": "outside_text_auto",
+                        "heldTool": "WebSearch",
                         "decision": "approve",
                         "decisionKind": "APPROVE",
                         "decisionReason": null,
@@ -350,6 +352,10 @@ let test_wave4_layer2_wire_codecs () =
   Alcotest.(check int) "gate retry_meta count" 1 (List.length snap.retry_meta);
   Alcotest.(check int) "gate rules count" 1 (List.length snap.rules);
   Alcotest.(check int) "gate recent_resolved count" 1 (List.length snap.recent_resolved);
+  Alcotest.(check (list string)) "a held call goes by the name of its tool"
+    [ "WebSearch"; "WebSearch" ]
+    (List.map (fun (row : Wire_gate.gate_pending) -> row.tool_name) snap.pending
+     @ List.map (fun (row : Wire_gate.gate_resolved_row) -> row.tool) snap.recent_resolved);
   let partial =
     expect_ok "gate snapshot retains audit when the queue is unavailable"
       (Wire_gate.decode_gate_snapshot
@@ -375,6 +381,7 @@ let test_wave4_layer2_wire_codecs () =
                         "event": "resolved",
                         "keeperName": "alpha",
                         "toolName": "Bash",
+                        "heldTool": null,
                         "decision": "approve",
                         "decisionKind": "APPROVE",
                         "decisionReason": null,
@@ -396,11 +403,15 @@ let test_wave4_layer2_wire_codecs () =
   in
   Alcotest.(check (option string)) "queue error retained"
     (Some "Queue unavailable: read failed") partial.pending_error;
-  Alcotest.(check int) "audit still received" 1 (List.length partial.recent_resolved);
+  Alcotest.(check (list string)) "audit still received, under its own name" [ "Bash" ]
+    (List.map (fun (row : Wire_gate.gate_resolved_row) -> row.tool) partial.recent_resolved);
   Alcotest.(check bool) "audit scan did not cover the window" true
     partial.recent_resolved_partial;
   let rm = List.hd snap.retry_meta in
-  Alcotest.(check (option string)) "summary_judgment" (Some "require_human") rm.summary_judgment;
+  Alcotest.(check bool) "the judge's advice and its words" true
+    (rm.summary
+     = Wire_gate.Summary_available
+         { judgment = Wire_gate.Judged_require_human; text = Some "Pushes feature branch" });
   let ws : Wire_common.expected_workspace =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in
@@ -956,9 +967,17 @@ let test_wave4_layer4_wire_codecs () =
       (Wire_lane_addons.decode_lane_addon_asks
          (parse_json
             {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1","asked_at":1700000002.0,
-               "questions":[{"question_id":"q-1","header":"Approval","prompt":"Confirm?","mode":"single"}],"resolution":{"state":"open"}}]}|}))
+               "questions":[{"question_id":"q-1","header":"Approval","prompt":"Confirm?","mode":"single"}],"resolution":{"state":"open"}},
+              {"declaration_id":"decl-1","title":"Demo","ask_id":"ask-2","asked_at":1700000002.0,"keeper":{"name":"alpha","called":true},
+               "questions":[],"resolution":{"state":"open"}},
+              {"declaration_id":"decl-1","title":"Demo","ask_id":"ask-3","asked_at":1700000002.0,
+               "keeper":{"name":"beta","called":false,"detail":"no call seen"},"questions":[],"resolution":{"state":"open"}}]}|}))
   in
-  Alcotest.(check int) "addon asks count" 1 (List.length asks);
+  Alcotest.(check (list (option (pair string (option string))))) "whom each addon ask is for"
+    [None; Some ("alpha", None); Some ("beta", Some "no call seen")]
+    (List.map (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
+       Option.map (fun (asked : Wire_lane_addons.lane_addon_ask_keeper) ->
+         asked.keeper_name, asked.package_only) row.asked_for) asks);
   Alcotest.(check bool) "addon ask resolution state" true
     (match (List.hd asks).resolution with Wire_approvals.Ask_open -> true | _ -> false);
   let answers = parse_json

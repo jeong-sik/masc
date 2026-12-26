@@ -2,8 +2,8 @@
  * Workspace 2: `4 Keepers` (`/keepers`, `/keepers/:name/{chat,memory,portrait-candle,work-sandbox,config}`)
  *
  * Flattened 2-Pane Workspace:
- * - Left 260px virtualized Keeper Roster (`Companies | Attention | 24h Wall`, search,
- *   32px portrait + fixed kSigil, status dot, runtime, Ctx % pill, `+ Keeper 만들기`)
+ * - Left 260px virtualized Keeper Roster: search, the order of the list (`그룹 | 주의 | 24시간`),
+ *   a heading for each group, and two lines for each Keeper
  * - Right Active Keeper Detail:
  *   - 48px `portrait.png` Hero with Candle Brass 14% halo + lifecycle controls
  *   - Entity Tabs: `Chat` (+ Opt-In Right Debug Companion `⌘.`), `Memory`,
@@ -11,7 +11,7 @@
  */
 
 import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
-import { NAV_ACCESS_COPY, resolveCopy } from '../../lib/copy'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import {
   Suspense,
@@ -34,17 +34,19 @@ import {
 import { extractObserverTopics, keeperRosterSources, markViewSynced, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { currentRoute, isKeeperTimeline, KEEPER_TIMELINE, keeperScreenCopy, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
+import { isKeeperTimeline, keeperScreenCopy, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
 import { canAccessKeeperPrivateContent, isSignedInAccountMember } from './keeper-access'
 import { keeperRowName, parseKeeperTurnPreviewEvent } from './keeper-observer-events'
+import type { SavedKeeperGroup } from './keeper-group-moves'
 import { sameKeeperListingScope } from './keeper-roster-pages'
 import {
   type KeeperListing,
   type KeeperRosterRead,
   type KeeperRosterSource,
+  acceptSavedKeeperGroup,
   loadKeeperRosterSource,
   readKeeperRosterSources,
 } from './keeper-roster-read'
@@ -56,6 +58,7 @@ import {
 } from './fleet-turn-previews'
 import { KeeperRoster, type KeeperRosterProps } from './keeper-roster'
 import { keeperReadError, KeeperRosterNotice } from './keeper-roster-notice'
+import { filterAndSortRoster } from './keeper-roster-view'
 import { keeperTurnsObservation } from './turn-elapsed'
 import { KeeperDeletionRecords } from './keeper-deletion-records'
 import { KeeperHeader, type KeeperHeaderProps } from './keeper-header'
@@ -64,7 +67,6 @@ import { prepareWardrobeRequest, keeperChatDraftScope, useWorkspaceChatDraft } f
 import type { KeeperConfigTabProps } from './keeper-config-tab'
 import type { KeeperMemoryTabProps } from './keeper-memory-tab'
 import type { KeeperPortraitCandleTabProps } from './keeper-portrait-candle-tab'
-import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
 import { clampSplitSize, SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
 import { loadCallNames } from '../runtime/model-names'
@@ -216,7 +218,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const isOperatorScope = isMember && (timelineOpen ? !personalTimeline : scope === 'operator')
   // The roster, the header and the timeline name the account that answers next.
   const followsModels = isOperatorScope && canAccessAdmin(session)
-  const [openingTimeline, setOpeningTimeline] = useState(false)
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
   const workspaceRef = useRef<HTMLDivElement>(null)
@@ -290,8 +291,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   // rows' own read time and freshness travel beside it.
   const turnsObservation = keeperTurnsObservation(turns)
   const [localSelectedName, setLocalSelectedName] = useState<string | null>(props.entityId ?? null)
-  const [selectedGroup, setSelectedGroup] = useState<KeeperGroupFilter>(null)
-  const [groupsRevision, setGroupsRevision] = useState(0)
   const [deletionsRevision, setDeletionsRevision] = useState(0)
   const kpRootRef = useRef<HTMLDivElement>(null)
   const [rosterCollapsed, setRosterCollapsed] = useState<boolean>(() => readRosterCollapsed())
@@ -449,41 +448,24 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         })
       }
     }
-    const turns = queueSource('turns', async () => {
-      if (await refreshSource('turns', 'sse') === 'scope_changed' && current()) refreshGroups()
-    })
+    const turns = queueSource('turns', () => refreshSource('turns', 'sse'))
     const list = queueSource('listing', async (name) => {
       const before = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
       const outcome = await refreshSource('listing', 'sse', name)
-      if (!current()) return
-      if (outcome === 'scope_changed') {
-        refreshGroups()
-        return
-      }
+      if (!current() || outcome === 'scope_changed') return
       const after = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
       if (after?.kind !== 'value' || after.refreshError) return
-      if (before?.kind === 'value' && !sameKeeperListingScope(before.data, after.data)) {
-        refreshGroups()
-      } else if (needsTurnRefresh(before, after.data)) {
+      if (before?.kind === 'value' && !sameKeeperListingScope(before.data, after.data)) return
+      if (needsTurnRefresh(before, after.data)) {
         // A row signal can introduce/remove a Keeper, including at the page boundary.
         // Its control token and waiting inventory come from the turns census.
         resourceCache.invalidateKey(keeperRosterSources.turns)
         turns()
       }
     })
-    let groupsScheduled = false
-    const refreshGroups = () => {
-      if (groupsScheduled) return
-      groupsScheduled = true
-      queueMicrotask(() => {
-        groupsScheduled = false
-        if (current()) setGroupsRevision(revision => revision + 1)
-      })
-    }
     const refreshMembership = () => {
       resourceCache.invalidateKey(keeperRosterSources.listing)
       resourceCache.invalidateKey(keeperRosterSources.turns)
-      refreshGroups()
       list()
       turns()
     }
@@ -492,7 +474,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       if (topics.includes(keeperRosterSources.listing)) list()
       else if (topics.includes('keeper_row_changed')) list(keeperRowName(frame.data))
       if (topics.includes(keeperRosterSources.turns)) turns()
-      if (topics.includes('keeper_roster_changed')) refreshGroups()
     })
     const unsubResync = subscribeObserverResync(refreshMembership)
     const unsubReconnect = subscribeObserverReconnect(refreshMembership)
@@ -526,19 +507,9 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
 
   const rosterItems: readonly KeeperRosterItem[] = roster.kind === 'value' ? roster.data : []
 
-  // A phone has no group bar, so it applies no group filter: one left from a
-  // wider window would hide Keepers with no way to clear it.
-  const groupFilter = mobile ? null : selectedGroup
-  const filteredRoster = useMemo(() => {
-    if (!groupFilter || roster.kind !== 'value') return roster
-    return {
-      ...roster,
-      data: roster.data.filter((k) => k.group === groupFilter.group),
-    }
-  }, [roster, groupFilter])
-
+  /** The Keeper on display while none is chosen: the first of the list at that time. It stays while the list changes. */
+  const [unchosenName, setUnchosenName] = useState<string | null>(null)
   const activeKeeper = useMemo<KeeperRosterItem | null>(() => {
-    if (rosterItems.length === 0) return null
     const wanted = props.entityId ?? localSelectedName
     if (wanted) {
       const exact = rosterItems.find((k) => k.name === wanted)
@@ -547,8 +518,11 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       // (wrong keeper would hide the requested error detail during load window).
       if (props.entityId) return null
     }
-    return rosterItems[0] ?? null
-  }, [rosterItems, props.entityId, localSelectedName])
+    return rosterItems.find((k) => k.name === unchosenName) ?? filterAndSortRoster(rosterItems, 'companies', '')[0] ?? null
+  }, [rosterItems, props.entityId, localSelectedName, unchosenName])
+  if (!props.entityId && activeKeeper !== null && activeKeeper.name !== localSelectedName && activeKeeper.name !== unchosenName) {
+    setUnchosenName(activeKeeper.name)
+  }
 
   const draftSelection = isOperatorScope && session.kind === 'signed_in'
     && (activeTab === 'chat' || activeTab === 'portrait-candle')
@@ -562,10 +536,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     const before = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
     const outcome = await refreshSource('listing', 'manual')
     if (currentSessionEpoch() !== epoch) return
-    if (outcome === 'scope_changed') {
-      setGroupsRevision(previous => previous + 1)
-      return
-    }
+    if (outcome === 'scope_changed') return
     const after = resourceCache.peek<KeeperListing>(keeperRosterSources.listing)
     if (after?.kind !== 'value' || after.refreshError) return
     // A good or pending turn census can outlive a failed listing. It is
@@ -598,26 +569,21 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     handleSelectTab('chat')
   }
 
-  const refreshGroupMembership = useCallback(() => {
-    setGroupsRevision((revision) => revision + 1)
-    void refreshRoster('manual')
-  }, [refreshRoster])
-
   const handleCreatedKeeper = useCallback(
     (name: string) => {
       setLocalSelectedName(name)
-      refreshGroupMembership()
+      void refreshRoster('manual')
       props.onNavigate(keeperPath(name, 'chat'))
     },
-    [props, refreshGroupMembership],
+    [props, refreshRoster],
   )
 
   const handleDeletedKeeper = useCallback(() => {
     setLocalSelectedName(null)
     setDeletionsRevision((revision) => revision + 1)
-    refreshGroupMembership()
+    void refreshRoster('manual')
     props.onNavigate(ROUTE.keepers)
-  }, [props, refreshGroupMembership])
+  }, [props, refreshRoster])
 
   const handleSelectScope = useCallback((nextScope: KeepersScope) => {
     if (nextScope === scope) return
@@ -700,26 +666,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     `
   }
 
-  // Resolve the optional timeline chunk on intent. The regular roster
-  // remains interactive while the first navigation loads its component.
-  const openTimeline = async () => {
-    const origin = currentRoute.peek()
-    setOpeningTimeline(true)
-    try {
-      await connectorTimeline.preload()
-    } catch {
-      // Normal navigation gives the workspace error boundary its retry path.
-    } finally {
-      setOpeningTimeline(false)
-    }
-    // The last click wins. `origin` is the router's address at the click, not this screen's, so a click on a
-    // screen kept on display while the next one loads still opens the timeline; a move made while the code
-    // loaded cancels it.
-    if (origin === currentRoute.peek() && epoch === currentSessionEpoch() && canAccessMemberWorkspace(authSession.peek())) {
-      props.onNavigate(KEEPER_TIMELINE.path)
-    }
-  }
-
   if (timelineOpen) {
     return html`
       <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope=${personalTimeline ? 'personal' : 'operator'}>
@@ -752,33 +698,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const needsRetry = (keeper: KeeperRosterItem) => turnUnavailable(keeper)
     && (turnRows?.has(keeper.name) || canAccessKeeperPrivateContent(keeper.ownership, session))
   const visibleUnavailable = (activeKeeper !== null && (!mobile || noticeInDetail) && needsRetry(activeKeeper))
-    || (!noticeInDetail && filteredRoster.kind === 'value' && filteredRoster.data.some(needsRetry))
+    || (!noticeInDetail && roster.kind === 'value' && roster.data.some(needsRetry))
   const readNotice = html`<${KeeperRosterNotice} roster=${roster} turns=${turns}
     unavailable=${visibleUnavailable} retryRoster=${retryListing} retryTurns=${() => refreshSource('turns', 'manual')} />`
   return html`
     <div ref=${workspaceRef} className="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
       ${followsModels && html`<${ModelsFollower} />`}
-      <!-- A phone keeps the list: groups, group assignment and the connector timeline
-           (in the More sheet) stay on wider screens. -->
-      ${!mobile && html`
-        <${KeeperGroupBar}
-          keepers=${rosterItems}
-          groupsRevision=${groupsRevision}
-          selectedGroup=${selectedGroup}
-          onSelectGroup=${setSelectedGroup}
-          activeKeeper=${activeKeeper}
-          onSelectKeeper=${handleSelectKeeper}
-          onGroupAssigned=${refreshGroupMembership}
-          connectorAction=${isMember && html`
-            <button type="button" className="btn-ghost btn-compact" disabled=${openingTimeline}
-              onPointerEnter=${() => void connectorTimeline.preload().catch(() => {})}
-              onFocus=${() => void connectorTimeline.preload().catch(() => {})}
-              onClick=${openTimeline}>
-              ${openingTimeline ? '타임라인 여는 중…' : resolveCopy(NAV_ACCESS_COPY.connectorTimeline)}
-            </button>
-          `}
-        />
-      `}
       <div
         ref=${kpRootRef}
         className="kp-root"
@@ -793,11 +718,15 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
             <${KeeperDeletionRecords} key=${`deletions:${epoch}`} revision=${deletionsRevision} />
           `}
           turnPreviews=${fleetTurnPreviews}
-          roster=${filteredRoster}
+          roster=${roster}
           turnsObservation=${turnsObservation}
           selectedKeeper=${activeKeeper?.name ?? null}
           onSelectKeeper=${handleSelectKeeper}
           onCreatedKeeper=${handleCreatedKeeper}
+          onGroupsChanged=${(saved: SavedKeeperGroup) => {
+            if (listing.kind === 'value') acceptSavedKeeperGroup(epoch, listing.data, saved)
+            return refreshSource('listing', 'manual')
+          }}
           collapsed=${!mobile && rosterCollapsed}
           onCollapseRoster=${!mobile ? toggleRosterCollapsed : undefined}
         />
@@ -840,10 +769,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                         ? '목록에서 Keeper를 고르세요.'
                         : roster.data.length === 0
                           ? '「+ Keeper 만들기」를 눌러 첫 Keeper를 만드세요.'
-                          : '목록에서 Keeper를 고르거나 「+ Keeper 만들기」로 새로 만드세요.'}
+                          : '목록에서 Keeper를 고르거나 「+」로 새로 만드세요.'}
                   </div>
                 `}
-                ${props.entityId && html`<a className="btn-ghost" href="#/keepers">목록으로 돌아가기</a>`}
+                ${props.entityId && html`
+                  <div className="kp-lifecycle-bar"><a className="btn-ghost" href="#/keepers">목록으로 돌아가기</a></div>
+                `}
               </div>
             `
           : html`

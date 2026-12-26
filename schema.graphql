@@ -1057,6 +1057,7 @@ type DashboardGatePendingApproval {
   keeperName: String!
   keeper: Keeper
   toolName: String!
+  heldTool: String
   inputHash: String!
   sequence: Int!
   requestedAt: Float!
@@ -3957,6 +3958,30 @@ type KeeperPersonalMemoryReadError {
 
 union KeeperPersonalMemoryResult = KeeperPersonalMemoryAbsent | KeeperPersonalMemoryPresent | KeeperPersonalMemoryReadError
 
+type KeeperPortraitBody {
+  wax: KeeperPortraitWax!
+  halfWidth: Float!
+  halfHeight: Float!
+  corner: Float!
+  drips: [KeeperPortraitDrip!]!
+  flame: KeeperPortraitFlame!
+  flameSize: Float!
+  flameLean: Float!
+  twinFlame: Boolean!
+  horns: KeeperPortraitHorns!
+  hornColour: KeeperPortraitHornColour!
+  hornLength: Float!
+  eyes: KeeperPortraitEyes!
+  mouth: KeeperPortraitMouth!
+  blush: Boolean!
+}
+
+type KeeperPortraitDrip {
+  x: Float!
+  length: Float!
+  width: Float!
+}
+
 type KeeperPortraitEquipment {
   face: String!
   neck: String!
@@ -3966,14 +3991,74 @@ type KeeperPortraitEquipment {
   back: String!
 }
 
+enum KeeperPortraitEyes {
+  BEAN
+  DOT
+  HAPPY
+  SLEEPY
+  SPARKLE
+  WINK
+}
+
+enum KeeperPortraitFlame {
+  EMBER
+  AZURE
+  JADE
+  VIOLET
+  PINK
+  GOLD
+}
+
+enum KeeperPortraitHornColour {
+  CRIMSON
+  SOOT
+  BRASS
+  BONE
+  BLOSSOM
+}
+
+enum KeeperPortraitHorns {
+  NUB
+  LONG
+  ONE
+  RAM
+}
+
+enum KeeperPortraitMouth {
+  W
+  SMILE
+  O
+  FLAT
+  FANG
+}
+
 union KeeperPortraitReading = KeeperPortraitReady | KeeperPortraitUnavailable
 
 type KeeperPortraitReady {
   equipment: KeeperPortraitEquipment!
+  style: KeeperPortraitStyle!
+  body: KeeperPortraitBody!
+}
+
+enum KeeperPortraitStyle {
+  CLASSIC
+  GOTHIC
+  GORE
 }
 
 type KeeperPortraitUnavailable {
   reason: String!
+}
+
+enum KeeperPortraitWax {
+  IVORY
+  PEACH
+  MINT
+  LAVENDER
+  SKY
+  BUTTER
+  ROSE
+  CHARCOAL
 }
 
 enum KeeperPreparationRequirement {
@@ -4052,6 +4137,7 @@ type KeeperRosterDeclared {
   keepaliveRunning: Boolean!
   attention: KeeperAttention!
   preparationRequirements: [KeeperPreparationRequirement!]!
+  bootRefusal: String
   portrait: KeeperPortraitReading!
   candleBalanceMilli: String
   candleAccountRevision: String
@@ -4087,6 +4173,7 @@ type KeeperRosterReady {
   lastFailure: KeeperLastFailure
   runtimeBlockerSummary: String
   runtimeBlockerSignature: String
+  bootRefusal: String
   attention: KeeperAttention!
   runtimeLaneObservationJson: String
   runtimePathRest: KeeperPathRest!
@@ -4716,6 +4803,7 @@ type LaneAddonAsk implements Node {
   askId: String!
   askedAt: Float!
   context: String
+  keeper: LaneAddonAskKeeper
   questions: [LaneAddonAskQuestion!]!
   resolution: LaneAddonAskResolution!
 }
@@ -4735,6 +4823,12 @@ type LaneAddonAskChoice {
 type LaneAddonAskFreeText {
   allowed: Boolean!
   hint: String
+}
+
+type LaneAddonAskKeeper {
+  name: String!
+  called: Boolean!
+  detail: String
 }
 
 enum LaneAddonAskMode {
@@ -5362,7 +5456,6 @@ type ModelAccount {
   accountFactNotedAt: Float
   usage: [ModelUsage!]!
   maxConcurrent: Int
-  takesJobs: Boolean!
   listsModels: Boolean!
 }
 
@@ -5736,6 +5829,11 @@ type PatchbayCable {
   passage: PatchbayCablePassage
 }
 
+type PatchbayCableDeliverySlot {
+  startsAt: Int!
+  deliveredCount: Int!
+}
+
 enum PatchbayCableGeometry {
   FORWARD
   INTRA_BAY
@@ -5747,6 +5845,7 @@ type PatchbayCablePassage {
   alreadyHeldCount: Int!
   undelivered: [PatchbayUndelivered!]!
   waiting: PatchbayCableWaiting
+  recentDeliveries: [PatchbayCableDeliverySlot!]!
 }
 
 type PatchbayCablePassageLine {
@@ -6130,6 +6229,7 @@ enum PatchbayModuleTemplate {
 
 type PatchbayOperatorPatch implements PatchbayPatchAuthority {
   editable: Boolean!
+  deletable: Boolean!
 }
 
 type PatchbayOutJack {
@@ -6203,6 +6303,7 @@ type PatchbayOutsideTextRule {
 
 type PatchbayOwnedPatch implements PatchbayPatchAuthority {
   editable: Boolean!
+  deletable: Boolean!
   owner: String!
   mine: Boolean!
 }
@@ -6243,6 +6344,7 @@ type PatchbayPatch {
 
 interface PatchbayPatchAuthority {
   editable: Boolean!
+  deletable: Boolean!
 }
 
 type PatchbayPlacedModule {
@@ -6273,6 +6375,7 @@ type PatchbayRoutedCable {
 
 type PatchbaySharedPatch implements PatchbayPatchAuthority {
   editable: Boolean!
+  deletable: Boolean!
 }
 
 type PatchbayShutGuestPath {
@@ -7590,7 +7693,6 @@ type RuntimeResolved {
   lanes: [RuntimeResolvedLane!]!
   exactLanes: RuntimeExactLanesResult!
   assignments: [RuntimeKeeperAssignment!]!
-  reviewModelCatalog: RuntimeReviewModelCatalog!
 }
 
 type RuntimeResolvedLane {
@@ -7608,7 +7710,6 @@ type RuntimeResolvedRuntime {
   exactSlotKind: ExactSlotKind!
   isLocal: Boolean!
   credentialState: RuntimeCredentialState!
-  reviewModel: RuntimeReviewModel!
   supportsImageInput: Boolean!
   supportsImageOutput: Boolean!
   standing: RuntimeStanding!
@@ -7619,29 +7720,6 @@ type RuntimeResolvedRuntime {
   lastAnsweredAt: Float
   quotaRest: RuntimeQuotaRest
   failedAttempt: RuntimeFailedAttempt
-}
-
-type RuntimeReviewModel {
-  modelIdentity: String!
-  displayLabel: String!
-  status: RuntimeReviewModelStatus!
-}
-
-type RuntimeReviewModelCatalog {
-  families: [RuntimeReviewModelFamily!]!
-  unspecifiedModels: [String!]!
-}
-
-type RuntimeReviewModelFamily {
-  modelIdentity: String!
-  variantModelIds: [String!]!
-}
-
-enum RuntimeReviewModelStatus {
-  ELIGIBLE
-  MODEL_UNSPECIFIED
-  MODEL_UNSUPPORTED
-  EFFORT_INVALID
 }
 
 type RuntimeStanding {

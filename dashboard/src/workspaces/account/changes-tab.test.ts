@@ -10,8 +10,8 @@ import { ROUTE } from '../../routes/paths'
 import { ACCOUNT_SUBROUTES, resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from '../../routes/router'
 import { buildPaletteCommands } from '../../shell/command-palette'
 import { AccountWorkspace } from './index'
-import { allKindsPage, LOCAL_OPERATOR_AUTHOR, wireEntry, wirePage } from './changes.test-fixture'
-import { formatChangeTime } from './words'
+import { allKindsPage, CHANGE_WIRE_BY_KIND, LOCAL_OPERATOR_AUTHOR, wireEntry, wirePage } from './changes.test-fixture'
+import { formatUtcTime } from './words'
 
 const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
 
@@ -86,7 +86,7 @@ describe('Account → 접근 변경 tab', () => {
     expect(container.querySelector('h2')?.textContent).toBe('접근 변경 (3)')
 
     const first = container.querySelector('[data-change-seq="30"]')!
-    expect(first.textContent).toContain(formatChangeTime(1_790_000_000_000 - 30 * 60_000))
+    expect(first.textContent).toContain(formatUtcTime(1_790_000_000_000 - 30 * 60_000))
     expect(first.textContent).toContain('사용자')
     expect(first.textContent).toContain('비활성화했습니다')
     expect(first.textContent).toContain('구성원')
@@ -119,9 +119,9 @@ describe('Account → 접근 변경 tab', () => {
     signIn('admin')
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResp(allKindsPage()))
     await mountTab()
-    await waitFor(() => expect(rowSeqs()).toHaveLength(19))
+    await waitFor(() => expect(rowSeqs()).toHaveLength(CHANGE_WIRE_BY_KIND.length))
     const kinds = Array.from(container.querySelectorAll('[data-change-seq]')).map((row) => row.getAttribute('data-change-kind'))
-    expect(new Set(kinds).size).toBe(19)
+    expect(new Set(kinds).size).toBe(CHANGE_WIRE_BY_KIND.length)
     expect(kinds).not.toContain('unrecognised')
     expect(text()).not.toContain('알 수 없는 변경')
   })

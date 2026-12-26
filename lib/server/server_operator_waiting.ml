@@ -113,7 +113,11 @@ let gate_requests ~base_path =
            { keeper_name = row.keeper_name; waits_for_person = waits_for_person row })
        ~read:(fun (row : Keeper_approval_queue_rules_types.pending_approval) ->
          [ Gate_request
-             { approval_id = row.id; keeper_name = row.keeper_name; tool_name = row.tool_name }
+             { approval_id = row.id
+             ; keeper_name = row.keeper_name
+             ; tool_name =
+                 Keeper_gate_types.called_tool ~operation:row.tool_name ~input:row.input
+             }
          ])
 ;;
 

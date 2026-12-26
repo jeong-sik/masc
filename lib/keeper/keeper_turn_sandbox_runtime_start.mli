@@ -2,7 +2,9 @@
     to its backend, the start of a Docker container (adopt a running one,
     restart a stopped one, or create it), and the entrypoints that start a
     runtime once and report a failure with the side that is at fault or as one
-    message.
+    message. Overlapping Docker starts in this process share the probe and
+    result for their persistent name, across turn handles. Commands are
+    submitted independently after the start.
 
     [Keeper_turn_sandbox_runtime] includes this module. *)
 

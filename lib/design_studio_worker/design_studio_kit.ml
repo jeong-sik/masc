@@ -27,26 +27,22 @@ type t = {
   folder : string option;
   now : unit -> float;
   chance : int -> int;
-  patience : unit -> unit Eio.Promise.t Lazy.t;
-  moment : unit -> unit Eio.Promise.t Lazy.t;
+  until : unit Eio.Promise.t Lazy.t;
 }
 
-let seconds_for_drawings = 20.
-let seconds_for_a_person = 5.
+(* The host lets in one call at a time, so everybody else waits as long. *)
+let seconds_for_a_call = 10.
 
 let create ~sw ~state ~folder ~browser ~start ~now ~chance ~sleep =
   let inside = Filename.concat state in
   let store = Store.create ~state and kept = Bytes.create (inside "kept") and drawn = Bytes.create (inside "drawn") in
   let hello = Protocol.hello ~kept:(Bytes.folder kept) ~drawn:(Bytes.folder drawn) ~fonts:(inside "fonts") ~browser in
-  let engine = Engine.create ~sw ~sleep ~start ~hello in
-  let after seconds () = lazy (
-    let over, tell = Eio.Promise.create () in
-    Eio.Fiber.fork_daemon ~sw (fun () -> sleep seconds; Eio.Promise.resolve tell (); `Stop_daemon);
-    over) in
-  { store; names = Names.create (inside "names"); kept; engine;
-    drawings = Drawings.create ~sw store ~kept ~drawn engine ~now;
-    looks = Jobs.create ~sw ~is_final:Engine.is_final; places = Jobs.create ~sw ~is_final:(Fun.const false);
-    folder; now; chance; patience = after seconds_for_drawings; moment = after seconds_for_a_person }
+  let engine = Engine.create ~sw ~sleep ~start ~hello and names = Names.create (inside "names") in
+  let drawings = Drawings.create ~sw store ~kept ~drawn engine ~now in
+  let looks = Jobs.create ~sw ~is_final:Engine.is_final and places = Jobs.create ~sw ~is_final:(Fun.const false) in
+  fun () ->
+    { store; names; kept; engine; drawings; looks; places; folder; now; chance;
+      until = Engine.after engine seconds_for_a_call }
 
 let down result = Result.map_error (fun why -> Reply.Down ("Design Studio cannot use its records: " ^ why)) result
 let records kit act = down (Store.read kit.store act)
@@ -114,9 +110,11 @@ let is_about_the_text = function
 let ask kit question =
   Result.map_error (function
       | Engine.Refused no when is_about_the_text no.why -> Reply.Wrong (String.concat "\n" no.say)
-      | (Not_here _ | Refused _ | Not_yet _ | Took_too_long _ | Broke_off _ | Another_build _) as trouble ->
+      | (Starting | Not_yet) as trouble ->
+        Down (String.capitalize_ascii (Engine.words_of trouble) ^ ". Send the same call again.")
+      | (Not_here _ | Refused _ | Took_too_long _ | Broke_off _ | Another_build _) as trouble ->
         Down (Printf.sprintf "The engine of Design Studio gave no answer: %s." (Engine.words_of trouble)))
-    (Engine.ask kit.engine question)
+    (Engine.ask kit.engine ~until:kit.until question)
 
 let frames kit ~known given =
   if List.for_all (fun frame -> List.mem frame known) given then Ok given

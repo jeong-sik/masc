@@ -50,6 +50,7 @@ import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER
 import type { ReviewObservation } from '../lib/review-observation'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
+import type { AskProgress } from '../workspaces/work/ask-answer'
 import { clearShellNotifications } from './notifications/store'
 import { isRecord } from '../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../lib/json-coerce'
@@ -388,17 +389,39 @@ export function toggleShortcutHelp(): void {
 
 export function installViewportListener(): () => void {
   if (typeof window === 'undefined') return () => {}
+  let pending: number | null = null
+  const display: Screen & Partial<Pick<EventTarget, 'addEventListener' | 'removeEventListener'>> =
+    window.screen
+  const readDisplay = () => {
+    screenShortSide.value = readScreenShortSide()
+  }
   const onResize = () => {
     batch(() => {
       viewportWidth.value = window.innerWidth
       viewportHeight.value = window.innerHeight
       // A window moved to another display takes that display's screen.
-      screenShortSide.value = readScreenShortSide()
+      readDisplay()
+    })
+    // WebKit may still report the previous screen during the resize frame.
+    // Read once after that frame has painted, including on browsers without
+    // a Screen change event. A newer resize supersedes the pending read.
+    if (typeof window.requestAnimationFrame !== 'function') return
+    if (pending !== null) window.cancelAnimationFrame(pending)
+    pending = window.requestAnimationFrame(() => {
+      pending = window.requestAnimationFrame(() => {
+        pending = null
+        readDisplay()
+      })
     })
   }
   onResize()
   window.addEventListener('resize', onResize, { passive: true })
-  return () => window.removeEventListener('resize', onResize)
+  display.addEventListener?.('change', readDisplay)
+  return () => {
+    window.removeEventListener('resize', onResize)
+    display.removeEventListener?.('change', readDisplay)
+    if (pending !== null) window.cancelAnimationFrame(pending)
+  }
 }
 
 // ── Theme & Static High-Contrast Signals ────────────────────────────────
@@ -1114,6 +1137,10 @@ export const pendingAsks = signal<readonly PendingAskItem[]>([])
 export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
 /** The request that the Inbox had open last. The Inbox opens it again, not the first of the list, when the viewer comes back. */
 export const lastInboxRequest = signal<{ readonly key: string; readonly epoch: number } | null>(null)
+/** Set while a look on the Lanes screen shows every open question in this session. */
+export const asksOnStage = signal<{ readonly epoch: number } | null>(null)
+/** What is put down for the open questions, by ask id, in one session. `ask-progress.ts` reads and writes it. */
+export const askProgress = signal<{ readonly epoch: number; readonly of: ReadonlyMap<string, AskProgress> } | null>(null)
 export const pendingGateApprovals = signal<readonly PendingGateItem[]>([])
 export const pendingGoalConfirmations = signal<readonly PendingGoalConfirmItem[]>([])
 export const pendingVerifications = signal<readonly PendingVerificationItem[]>([])
@@ -1945,6 +1972,8 @@ export function resetShellStateForTests(): void {
     pendingAsks.value = []
     visibleInboxAsk.value = null
     lastInboxRequest.value = null
+    asksOnStage.value = null
+    askProgress.value = null
     pendingGateApprovals.value = []
     pendingGoalConfirmations.value = []
     pendingVerifications.value = []

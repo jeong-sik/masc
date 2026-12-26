@@ -14,7 +14,7 @@ let tail ~prefix request =
     |> String.split_on_char '/'
 
 let receive request reqd =
-  match tail ~prefix request, Server_auth.current_server_state () with
+  match List.map Uri.pct_decode (tail ~prefix request), Server_auth.current_server_state () with
   | _,None -> failure request reqd `Service_unavailable "workspace unavailable"
   | [installation_id;binding_id],Some state when installation_id<>"" && binding_id<>"" ->
       let config = Mcp_server.workspace_config state in
@@ -308,7 +308,7 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
           match item.direction with
           | Lane_webhook_config.Inbound { output_id } ->
               let endpoint =
-                Printf.sprintf "/api/v1/lane-webhooks/%s/%s" (Uri.pct_encode d.id) (Uri.pct_encode item.id)
+                Lane_webhook_config.endpoint_path ~installation_id:d.id ~binding_id:item.id
               in
               let jack =
                 Patchbay_first_class.out_jack_to_string

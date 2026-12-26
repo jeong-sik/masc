@@ -83,12 +83,12 @@ let segments name = String.split_on_char '-' name
 
 module Name = Masc.Keeper_sandbox_container_name
 
-let spelled spec = Name.to_string (Name.make spec)
-
-(* A one-shot name's per-run inputs, fixed so its spelling can be pinned. *)
-let run_pid = 4242
-let run_started_ms = 1_757_900_000_000
-let run_seq = 7
+let launches_at_the_same_instant_are_distinct launch () =
+  let started_at = 1_757_900_000.0 in
+  let first = Name.fresh_docker ~started_at launch in
+  let second = Name.fresh_docker ~started_at launch in
+  check bool "the second --name is available while the first is held" false
+    (String.equal (Name.to_string first) (Name.to_string second))
 
 let () =
   run "keeper_sandbox_persistent"
@@ -221,41 +221,11 @@ let () =
                 Profile.all_network_modes)
         ] )
     ; ( "docker_names"
-      , [ test_case "Docker names are spelled in full, however long" `Quick
-            (fun () ->
-              check
-                string
-                "read"
-                "masc-keeper-read-alpha-4242-1757900000000"
-                (spelled
-                   (Name.Docker_read
-                      { keeper_name = "alpha"; pid = run_pid; started_ms = run_started_ms }));
-              check
-                string
-                "managed"
-                "masc-keeper-managed-alpha-inherit-4242-1757900000000-7"
-                (spelled
-                   (Name.Docker_managed
-                      { keeper_name = "alpha"
-                      ; network_mode = Profile.Network_inherit
-                      ; pid = run_pid
-                      ; started_ms = run_started_ms
-                      ; seq = run_seq
-                      }));
-              (* Docker bounds no length, so the keeper that a guest name
-                 has to cut keeps its whole name here. *)
-              check
-                string
-                "a long keeper is not cut"
-                ("masc-keeper-managed-" ^ refused_keeper ^ "-inherit-4242-1757900000000-7")
-                (spelled
-                   (Name.Docker_managed
-                      { keeper_name = refused_keeper
-                      ; network_mode = Profile.Network_inherit
-                      ; pid = run_pid
-                      ; started_ms = run_started_ms
-                      ; seq = run_seq
-                      })))
+      , [ test_case "two one-shot reads in the same millisecond" `Quick
+            (launches_at_the_same_instant_are_distinct (Name.Docker_read { keeper_name = "alpha" }))
+        ; test_case "two managed launches in the same millisecond" `Quick
+            (launches_at_the_same_instant_are_distinct
+               (Name.Docker_managed { keeper_name = refused_keeper; network_mode = Profile.Network_inherit }))
         ] )
     ]
 ;;

@@ -245,6 +245,12 @@ function silentState(settings: ModelSettings, step: ModelStep): StepState {
     : NO_ACCOUNT
 }
 
+/** The account that the words of `stepState` are about, `null` where they are about none or one is ready. */
+export function accountSpokenOf({ refusal, calls }: ModelStep): string | null {
+  const on = refusal ? [] : calls.filter((call) => call.enabled)
+  return on.some((call) => toneOf(true, call.standing) === 'ok') ? null : calledSoonest(on)?.account ?? null
+}
+
 /** What a step of accounts can do, for the line under its model. */
 export function stepState(settings: ModelSettings, step: ModelStep, now: number): StepState {
   if (step.refusal) return { tone: 'bad', words: { ko: '설정이 맞지 않아 건너뜁니다', en: 'Skipped: its settings do not fit' } }

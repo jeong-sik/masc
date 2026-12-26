@@ -565,7 +565,7 @@ let test_an_antigravity_start_that_fails ~earlier ~earlier_stays () =
             ~clock:(Eio.Stdenv.clock env)
             { keeper_name
             ; runtime_id
-            ; tool_surface_sha256 = "tools"
+            ; tool_surface_sha256 = Agent_core_sha256.digest_string "tools"
             ; cwd = Keeper_acp_pool.Isolated_per_spawn
             ; config
             ; native_posture = Runtime_native_tools.Native_none

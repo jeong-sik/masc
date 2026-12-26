@@ -1690,7 +1690,7 @@ let test_a_codex_start_superseding_a_size_refusal_carries_the_address_form () =
   let claimed =
     Store.claim ~base_path ~keeper_name ~expected:None ~client_kind:Store.Codex
       ~owner_epoch:(Store.process_epoch ()) ~runtime_id:"codex.context-fixture"
-      ~tool_surface_sha256:(Agent_core_sha256.hex "fenced-surface")
+      ~tool_surface_sha256:(Agent_core_sha256.digest_string "fenced-surface")
       ~updated_at:now
     |> require in
   let (_ : Store.t) =

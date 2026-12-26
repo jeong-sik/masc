@@ -4,16 +4,20 @@
 module Designs = Design_studio_designs
 module Drafts = Design_studio_drafts
 module Drawings = Design_studio_drawings
+module Foundation = Design_studio_foundation
 module Kit = Design_studio_kit
 module Protocol = Design_studio_protocol
 module Reply = Design_studio_reply
 
 type t
 
-val of_draft : Kit.t -> Designs.t -> Drafts.t -> fetch:bool -> until:unit Eio.Promise.t Lazy.t -> t
-(** It is drawn now if it was not yet. Both as {!Drawings.make} has them. *)
+val of_draft : Kit.t -> Designs.t -> Drafts.t -> fetch:bool -> t
+(** It is drawn now if it was not yet, as {!Drawings.make} has it. *)
 
 val drawn : t -> (Protocol.drawn, Drawings.trouble) result
+
+val of_a_flaw : Foundation.flaw -> string * string list
+(** What is wrong with a foundation, as a clause, and the lines that it is in. *)
 
 val not_drawn : string -> Drawings.trouble -> string * string list
 (** Why the draft with this address has no drawing, as a clause, and lines with

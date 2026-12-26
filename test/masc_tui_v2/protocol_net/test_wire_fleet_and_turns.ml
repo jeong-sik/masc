@@ -57,6 +57,7 @@ let test_wire_fleet () =
             ; "lastFailure", `Null
             ; "runtimeBlockerSummary", `Null
             ; "runtimeBlockerSignature", `Null
+            ; "bootRefusal", `Null
             ; "attention", `Assoc [ "state", `String "CLEAR" ]
             ; "runtimeLaneObservationJson", `Null
             ; ( "runtimePathRest"
@@ -619,6 +620,7 @@ let test_keeper_diagnostics_turn_failure_streak () =
             ; "lastFailure", `Null
             ; "runtimeBlockerSummary", `Null
             ; "runtimeBlockerSignature", `Null
+            ; "bootRefusal", `Null
             ; "attention", `Assoc [ "state", `String "CLEAR" ]
             ; "runtimeLaneObservationJson", `Null
             ; ( "runtimePathRest"
@@ -786,6 +788,7 @@ let test_layer2_keeper_diagnostics_and_observer () =
                                         ] )
                                   ; "runtimeBlockerSummary", `String "All candidates resting"
                                   ; "runtimeBlockerSignature", `String "quota_rest_all"
+                                  ; "bootRefusal", `Null
                                   ; "attention", `Assoc [ "state", `String "BLOCKED" ]
                                   ; "runtimeLaneObservationJson", `String lane_obs_json
                                   ; ( "runtimePathRest"

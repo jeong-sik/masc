@@ -762,9 +762,7 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
       delivered_completion_rejections =
         [ mk_rejection ~task_id:"t-inprog" ~committed_at:"2026-01-01T00:02:45Z" ];
     };
-  ok_or_fail "link task to goal"
-    (Workspace_goal_index.link_task_to_goal_result config
-       ~goal_id:"goal-tasks-1" ~task_id:"t-todo");
+  Masc_test_deps.write_goal_links config [ "goal-tasks-1", [ "t-todo" ] ];
   let query =
     {|{
         tasks {

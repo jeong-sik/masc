@@ -108,6 +108,9 @@ let dispatch_of_remote = function
         match failure with
         | Keeper_sandbox_remote.Local_timeout -> Df_local_timeout
         | Keeper_sandbox_remote.Remote_timeout -> Df_remote_timeout
+        (* Both are the lane not delivering, which is what the fleet shows;
+           the detail says which. *)
+        | Keeper_sandbox_remote.Not_sent
         | Keeper_sandbox_remote.Transport_failed -> Df_transport_failed
         | Keeper_sandbox_remote.Shim_refused -> Df_shim_refused
         | Keeper_sandbox_remote.Trailer_disagreement -> Df_trailer_disagreement

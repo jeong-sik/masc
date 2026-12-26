@@ -1,8 +1,3 @@
-type tier =
-  | Whole_query
-  | Every_term
-[@@deriving enumerate]
-
 type snippet =
   { line : int
   ; text : string
@@ -10,7 +5,7 @@ type snippet =
 
 type hit =
   { page : Wiki_pages.readable_page
-  ; tier : tier
+  ; tier : Wiki_rank.tier
   ; score : float
   ; snippets : snippet list
   }
@@ -56,38 +51,6 @@ let extract_snippets ~query body =
   collect 1 [] lines
 ;;
 
-let search_text ~title ~summary ~tags ~body =
-  String.concat "\n" [ title; summary; String.concat " " tags; body ]
-;;
-
-let rank_matches ~query searchable =
-  let scores = Wiki_rank.scores ~query (List.map snd searchable) in
-  let hits =
-    List.combine searchable scores
-    |> List.filter_map (fun ((page, text), score) ->
-      let tier =
-        if String_util.contains_query_term_ci text query
-        then Some Whole_query
-        else if String_util.contains_all_query_terms_ci text query
-        then Some Every_term
-        else None
-      in
-      Option.map (fun tier -> page, tier, score) tier)
-  in
-  let whole, every_term =
-    List.partition
-      (fun (_, tier, _) ->
-         match tier with
-         | Whole_query -> true
-         | Every_term -> false)
-      hits
-  in
-  let by_score_desc =
-    List.stable_sort (fun (_, _, left) (_, _, right) -> Float.compare right left)
-  in
-  by_score_desc whole @ by_score_desc every_term
-;;
-
 let search_loaded ?(limit = default_limit) ~query pages =
   let query = String.trim query in
   if String.equal query ""
@@ -99,12 +62,7 @@ let search_loaded ?(limit = default_limit) ~query pages =
         (fun page ->
            let text =
              match page with
-             | Wiki_pages.Loaded_readable p ->
-               search_text
-                 ~title:(p.fm.title :> string)
-                 ~summary:(p.fm.summary :> string)
-                 ~tags:(List.map (fun (t : Wiki_page.Tag.t) -> (t :> string)) p.fm.tags)
-                 ~body:p.body
+             | Wiki_pages.Loaded_readable p -> Wiki_rank.search_text p.fm ~body:p.body
              | Loaded_unreadable u -> u.file
            in
            page, text)
@@ -114,7 +72,7 @@ let search_loaded ?(limit = default_limit) ~query pages =
        takes part in the scores of the others, but it is never a hit. It is
        dropped before the cut, or it would use up a place of [limit]. *)
     let hits =
-      rank_matches ~query searchable
+      Wiki_rank.rank_matches ~query searchable
       |> List.filter_map (fun (page, tier, score) ->
         match page with
         | Wiki_pages.Loaded_unreadable _ -> None

@@ -2,8 +2,7 @@ module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module Waiting = Server_keeper_waiting_inventory
 module Preview = Keeper_turn_preview
-module Portrait_eq = Keeper_portrait_equipment
-module Portrait_item = Keeper_portrait_item
+module Portrait = Graphql_keeper_portrait
 open Result.Syntax
 
 type authorized =
@@ -116,19 +115,6 @@ type effective_meta_error =
   ; eme_next_action : string
   }
 
-type portrait_equipment =
-  { pe_face : string
-  ; pe_neck : string
-  ; pe_head : string
-  ; pe_hand : string
-  ; pe_base : string
-  ; pe_back : string
-  }
-
-type portrait_reading =
-  | Portrait_ready of portrait_equipment
-  | Portrait_unavailable of string
-
 type candle_decay_entry =
   { cde_keeper : string
   ; cde_since : string
@@ -157,6 +143,7 @@ type roster_ready_row =
   ; rr_last_failure : last_failure option
   ; rr_runtime_blocker_summary : string option
   ; rr_runtime_blocker_signature : string option
+  ; rr_boot_refusal : string option
   ; rr_attention : attention
   ; rr_runtime_lane_observation_json : string option
   ; rr_runtime_path_rest : path_rest
@@ -170,7 +157,7 @@ type roster_ready_row =
   ; rr_created_at : string
   ; rr_updated_at : string
   ; rr_context : context_observation
-  ; rr_portrait : portrait_reading
+  ; rr_portrait : Portrait.t
   ; rr_candle_balance_milli : string option
   ; rr_candle_account_revision : string option
   }
@@ -185,7 +172,8 @@ type roster_declared_row =
   ; rd_keepalive_running : bool
   ; rd_attention : attention
   ; rd_preparation_requirements : Keeper_declared_roster.requirement list
-  ; rd_portrait : portrait_reading
+  ; rd_boot_refusal : string option
+  ; rd_portrait : Portrait.t
   ; rd_candle_balance_milli : string option
   ; rd_candle_account_revision : string option
   }
@@ -201,7 +189,7 @@ type roster_unreadable_row =
   ; ru_persisted_created_at : string option
   ; ru_persisted_updated_at : string option
   ; ru_persisted_activation_mode : string option
-  ; ru_portrait : portrait_reading
+  ; ru_portrait : Portrait.t
   ; ru_candle_balance_milli : string option
   ; ru_candle_account_revision : string option
   }
@@ -376,11 +364,6 @@ let ownership_of_name authz_state name =
       }
   | None -> { own_kind = Ownership_unknown; own_account_id = None }
 
-let portrait_slot_id equipment slot =
-  match Portrait_item.in_slot equipment slot with
-  | Some item -> Portrait_item.id item
-  | None -> Portrait_item.empty_id slot
-
 let candle_decay_of_observation candle =
   match Candle_observe.decay_basis candle with
   | None -> None
@@ -415,18 +398,6 @@ let candle_decay_of_observation candle =
         ; cdb_half_life_hours = half_life_hours
         ; cdb_keepers = keepers
         }
-
-let portrait_of_reading = function
-  | Portrait_eq.Ready eq ->
-      Portrait_ready
-        { pe_face = portrait_slot_id eq Portrait_item.Face
-        ; pe_neck = portrait_slot_id eq Portrait_item.Neck
-        ; pe_head = portrait_slot_id eq Portrait_item.Head
-        ; pe_hand = portrait_slot_id eq Portrait_item.Hand
-        ; pe_base = portrait_slot_id eq Portrait_item.Base
-        ; pe_back = portrait_slot_id eq Portrait_item.Back
-        }
-  | Portrait_eq.Unavailable reason -> Portrait_unavailable reason
 
 let brief_meta_of_meta (meta : Keeper_meta_contract.keeper_meta) =
   { bm_name = meta.name
@@ -510,11 +481,11 @@ let group_of_declaration = function
   | Keeper_declared_roster.Group_unread -> None
   | Keeper_declared_roster.Group_declared group -> group
 
-let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revision
-    (row : Keeper_roster_row.row) =
+let roster_row_of_reading ~authz_state ~boot_refusal ~portrait ~candle_balance
+    ~candle_revision (row : Keeper_roster_row.row) =
   let name = Keeper_id.Keeper_name.to_string (Keeper_roster_row.row_name row) in
   let ownership = ownership_of_name authz_state name in
-  let portrait = portrait_of_reading (portrait name) in
+  let portrait = Portrait.of_reading ~keeper:name (portrait name) in
   let balance = candle_balance ~keeper:name in
   let revision = candle_revision ~keeper:name in
   match row with
@@ -529,6 +500,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
         ; rd_keepalive_running = false
         ; rd_attention = attention_of_reading Keeper_declared_roster.attention
         ; rd_preparation_requirements = declared.requirements
+        ; rd_boot_refusal = boot_refusal name
         ; rd_portrait = portrait
         ; rd_candle_balance_milli = balance
         ; rd_candle_account_revision = revision
@@ -584,6 +556,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
               ready.last_failure
         ; rr_runtime_blocker_summary = ready.runtime_blocker_summary
         ; rr_runtime_blocker_signature = ready.runtime_blocker_signature
+        ; rr_boot_refusal = boot_refusal name
         ; rr_attention = attention_of_reading ready.attention
         ; rr_runtime_lane_observation_json =
             Option.map
@@ -613,10 +586,13 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
 
 (* Every roster row is listed under a Keeper name (Keeper_roster_row.row_name),
    so every row is a Keeper. *)
-let keeper_of_row ~authz_state ~portrait ~candle_balance ~candle_revision ~turns row =
+let keeper_of_row ~(auth : authorized) ~portrait ~candle_balance ~candle_revision ~turns
+    row =
   { keeper_name = Keeper_roster_row.row_name row
   ; observation =
-      roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revision row
+      roster_row_of_reading ~authz_state:auth.authz_state
+        ~boot_refusal:(Keeper_runtime.boot_refusal auth.config) ~portrait
+        ~candle_balance ~candle_revision row
   ; turns
   }
 
@@ -693,8 +669,7 @@ let read_keepers_page ~(auth : authorized) ~turns ~fresh ~limit ~name ~offset =
           { rp_observer_instance_id = instance
           ; rp_keepers =
               List.map
-                (keeper_of_row ~authz_state:auth.authz_state ~portrait
-                   ~candle_balance ~candle_revision ~turns)
+                (keeper_of_row ~auth ~portrait ~candle_balance ~candle_revision ~turns)
                 rows
           ; rp_count = List.length rows
           ; rp_total = page.total
@@ -975,8 +950,8 @@ let keeper_reader ~(auth : authorized) : keeper_reader =
           | None -> Graphql_node_ref.Hidden
           | Some { Keeper_tool_surface.keeper_row; keeper_portrait } ->
               Graphql_node_ref.Found
-                (keeper_of_row ~authz_state:auth.authz_state ~portrait:keeper_portrait
-                   ~candle_balance ~candle_revision ~turns keeper_row))
+                (keeper_of_row ~auth ~portrait:keeper_portrait ~candle_balance
+                   ~candle_revision ~turns keeper_row))
       in
       let loaded = ref Name_map.empty in
       fun keeper_name ->
@@ -1292,64 +1267,7 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~resolve:(fun _ (e : effective_meta_error) -> e.eme_next_action)
         ]
   in
-  let portrait_equipment_typ =
-    Schema.obj "KeeperPortraitEquipment"
-      ~fields:
-        [ Schema.field "face"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : portrait_equipment) -> e.pe_face)
-        ; Schema.field "neck"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : portrait_equipment) -> e.pe_neck)
-        ; Schema.field "head"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : portrait_equipment) -> e.pe_head)
-        ; Schema.field "hand"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : portrait_equipment) -> e.pe_hand)
-        ; Schema.field "base"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : portrait_equipment) -> e.pe_base)
-        ; Schema.field "back"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : portrait_equipment) -> e.pe_back)
-        ]
-  in
-  let portrait_ready_typ =
-    Schema.obj "KeeperPortraitReady"
-      ~fields:
-        [ Schema.field "equipment"
-            ~typ:(Schema.non_null portrait_equipment_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : portrait_equipment) -> e)
-        ]
-  in
-  let portrait_unavailable_typ =
-    Schema.obj "KeeperPortraitUnavailable"
-      ~fields:
-        [ Schema.field "reason"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (reason : string) -> reason)
-        ]
-  in
-  let portrait_reading_union = Schema.union "KeeperPortraitReading" in
-  let portrait_as_ready =
-    Schema.add_type portrait_reading_union portrait_ready_typ
-  in
-  let portrait_as_unavailable =
-    Schema.add_type portrait_reading_union portrait_unavailable_typ
-  in
-  let inject_portrait = function
-    | Portrait_ready eq -> portrait_as_ready eq
-    | Portrait_unavailable reason -> portrait_as_unavailable reason
-  in
+  let portrait_typ, inject_portrait = Portrait.make () in
   let candle_off_typ =
     Schema.obj "KeeperCandleOff"
       ~fields:
@@ -1503,6 +1421,10 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) ->
               r.rr_runtime_blocker_signature)
+        ; Schema.field "bootRefusal"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_boot_refusal)
         ; Schema.field "attention"
             ~typ:(Schema.non_null attention_typ)
             ~args:Arg.[]
@@ -1569,7 +1491,7 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) -> r.rr_context)
         ; Schema.field "portrait"
-            ~typ:(Schema.non_null portrait_reading_union)
+            ~typ:(Schema.non_null portrait_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) ->
               inject_portrait r.rr_portrait)
@@ -1626,8 +1548,12 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_declared_row) ->
               r.rd_preparation_requirements)
+        ; Schema.field "bootRefusal"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : roster_declared_row) -> r.rd_boot_refusal)
         ; Schema.field "portrait"
-            ~typ:(Schema.non_null portrait_reading_union)
+            ~typ:(Schema.non_null portrait_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_declared_row) ->
               inject_portrait r.rd_portrait)
@@ -1692,7 +1618,7 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~resolve:(fun _ (r : roster_unreadable_row) ->
               r.ru_persisted_activation_mode)
         ; Schema.field "portrait"
-            ~typ:(Schema.non_null portrait_reading_union)
+            ~typ:(Schema.non_null portrait_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_unreadable_row) ->
               inject_portrait r.ru_portrait)

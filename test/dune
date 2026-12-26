@@ -189,6 +189,7 @@
 (include stanzas/test_login_permission_set_routes.inc)
 (include stanzas/test_login_runtime_grant_routes.inc)
 (include stanzas/test_login_pat_routes.inc)
+(include stanzas/test_login_session_routes.inc)
 (include stanzas/test_account_page_reading.inc)
 (include stanzas/test_server_login_http.inc)
 (include stanzas/test_github_oauth.inc)
@@ -701,7 +702,7 @@
   test_ide_bridge
   test_server_ide_lsp_proxy
   test_server_ide_http
-  test_server_activity_http
+  test_server_prompt_override_request
   test_ide_paths
   test_ide_canonical_url_join
   test_claimable_task_summaries
@@ -720,7 +721,6 @@
   test_metrics_rotation
   test_keeper_metrics_storage
   test_tool_error
-  test_tool_token
   test_keeper_unified_claim_progress
   test_keeper_unified_context_overflow
   test_keeper_context_overflow_shrink
@@ -1073,7 +1073,7 @@
   test_ide_bridge
   test_server_ide_lsp_proxy
   test_server_ide_http
-  test_server_activity_http
+  test_server_prompt_override_request
   test_ide_paths
   test_ide_canonical_url_join
   test_claimable_task_summaries
@@ -1092,7 +1092,6 @@
   test_metrics_rotation
   test_keeper_metrics_storage
   test_tool_error
-  test_tool_token
   test_keeper_unified_claim_progress
   test_keeper_unified_context_overflow
   test_keeper_context_overflow_shrink
@@ -1840,7 +1839,6 @@
 (tests
  (names
   test_keeper_turn_interrupt
-  test_keeper_crash_persistence
   test_config_dir_resolver
   test_workspace_tasks
   test_dashboard_tool_failure_parity
@@ -1941,7 +1939,6 @@
   test_tool_dispatch
   test_tool_spec
   test_tool_result
-  test_tool_hooks
   test_sse_external_sub
   test_ws_transport
   test_transport_integration
@@ -1966,7 +1963,6 @@
   test_board_core_payload)
  (modules
   test_keeper_turn_interrupt
-  test_keeper_crash_persistence
   test_config_dir_resolver
   test_workspace_tasks
   test_workspace_tasks_archive
@@ -2083,7 +2079,6 @@
   test_tool_dispatch
   test_tool_spec
   test_tool_result
-  test_tool_hooks
   test_sse_external_sub
   test_ws_transport
   test_transport_integration
@@ -2459,6 +2454,7 @@
    test_schedule_store_corruption
    test_schedule_store_definitions
    test_schedule_store_due
+   test_schedule_store_finished
    test_schedule_store_fixture
    test_schedule_store_retention)
  (libraries
@@ -2656,7 +2652,7 @@
 (include stanzas/test_keeper_paste_delivery.inc)
 (include stanzas/test_keeper_registry_admission_no_suspend.inc)
 
-(include stanzas/test_exec_policy_cwd_hint.inc)
+(include stanzas/test_exec_policy_shell_ir_paths.inc)
 
 (include stanzas/test_exec_policy_containment.inc)
 (include stanzas/test_exec_policy_log_sanitize.inc)
@@ -2935,8 +2931,6 @@
 
 
 
-(include stanzas/test_env_config_keeper_poll_intervals.inc)
-
 (include stanzas/test_env_config_keeper_admission_bounds.inc)
 
 (include stanzas/test_schedule_interval_runner_tick.inc)
@@ -2954,6 +2948,7 @@
 (include stanzas/test_fleet_stream.inc)
 
 (include stanzas/test_server_sse_response.inc)
+(include stanzas/test_ide_lsp_socket_access.inc)
 (include stanzas/test_server_mcp_listen_stream.inc)
 
 (include stanzas/test_server_sse_pump.inc)
@@ -3061,6 +3056,8 @@
 (include stanzas/test_keeper_surface_post_turn_ref.inc)
 
 (include stanzas/test_keeper_tool_progress_identity.inc)
+
+(include stanzas/test_keeper_failed_operation_retry.inc)
 
 (include stanzas/test_keeper_fork.inc)
 
@@ -3335,6 +3332,8 @@
 
 (include stanzas/test_masc_agent_core_bridge_observation.inc)
 
+(include stanzas/test_agent_core_tracer.inc)
+
 (include stanzas/test_otel_trace_context.inc)
 
 (include stanzas/test_otel_otlp_export_e2e.inc)
@@ -3402,8 +3401,6 @@
 (include stanzas/test_tool_task_args.inc)
 
 (include stanzas/test_trajectory_atomicity.inc)
-
-(include stanzas/test_trajectory_next_round_concurrent.inc)
 
 
 (include stanzas/test_work_as_heartbeat.inc)
@@ -3571,17 +3568,6 @@
  (modules test_pool_metrics)
  (libraries masc_test_deps))
 
-; RFC-0084 PR-3 — Tool_telemetry.with_span + Tool_dispatch.guarded_dispatch
-; skeleton tests. Verifies 4-tuple emission wrapper invariants (callback
-; invocation count, trace_id thunk callable, outcome label propagation,
-; result passthrough). Requires masc_test_deps
-; because it exercises Masc.Tool_telemetry.* directly.
-
-(test
- (name test_guarded_dispatch_telemetry)
- (modules test_guarded_dispatch_telemetry)
- (libraries masc_test_deps))
-
 ; A tool's required capability comes from its catalog row, at registration and at
 ; dispatch alike.
 
@@ -3589,18 +3575,6 @@
  (name test_tool_capability_typed)
  (modules test_tool_capability_typed)
  (libraries masc_test_deps))
-
-; RFC-0084 PR-10 — Typed Dispatch_outcome.t arm invariants. Pins
-; cardinality (2), to_string vocabulary, round-trip preservation, and
-; string-vocab parity with PR-7/8/9 ("handled" / "no_handler"). Requires
-; masc_test_deps because it accesses Masc.Dispatch_outcome.* directly.
-
-(test
- (name test_dispatch_outcome_total)
- (modules test_dispatch_outcome_total)
- (libraries masc_test_deps))
-
-; RFC-0084 PR-11 — Legacy dispatch entry surface removal pin.
 
 ; RFC-0084 PR-12 — Host_config typed record invariants. Pins
 ; host field values matching the 11 hardcode sites,
@@ -3788,7 +3762,7 @@
  (name test_keeper_outside_text)
  (modules test_keeper_outside_text)
  (libraries alcotest agent_core eio eio_main masc masc_test_deps masc.auth masc.patchbay
-   masc.outside_text_laws masc.fs_compat yojson
+   masc.keeper_runtime masc.outside_text_laws masc.masc_tool_blob_store masc.fs_compat yojson
    mcp_protocol))
 
 (test
@@ -4002,6 +3976,7 @@
 (include stanzas/test_keeper_gate_readonly.inc)
 (include stanzas/test_keeper_github_app_broker.inc)
 (include stanzas/test_keeper_hitl_resolution_prompt.inc)
+(include stanzas/test_keeper_turn_input.inc)
 (include stanzas/test_fs_compat_capability_write.inc)
 
 (include stanzas/test_fs_compat_publication_reconciliation.inc)
@@ -5570,6 +5545,7 @@
 (include stanzas/test_authz_permission_set_event.inc)
 (include stanzas/test_authz_service_credential_event.inc)
 (include stanzas/test_authz_credential_auth.inc)
+(include stanzas/test_server_credential_use.inc)
 (include stanzas/test_auth_gate.inc)
 (include stanzas/test_authz_credential_presentation.inc)
 (include stanzas/test_authz_principal_event.inc)

@@ -18,8 +18,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_account.ma_setup_account_key_remove ~now ~provider_account_id result m
   | Msg.Reply_auth_keepers result ->
       Update_http_personal_keeper.auth_keepers ~now result m
-  | Msg.Reply_auth_keeper_create { keeper_id; result } ->
-      Update_http_personal_keeper.auth_keeper_create ~now ~keeper_id result m
+  | Msg.Reply_auth_keeper_create { keeper_id; modal_submission_id; result } ->
+      Update_http_personal_keeper.auth_keeper_create ~now ~keeper_id ~modal_submission_id result m
   | Msg.Reply_auth_keeper_assign { keeper_id; result; runtime_id = _ } ->
       Update_http_personal_keeper.auth_keeper_assign ~now ~keeper_id result m
   | Msg.Reply_auth_keeper_conversation { keeper_id; conversation_id; result } ->

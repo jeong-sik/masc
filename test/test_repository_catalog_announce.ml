@@ -9,9 +9,11 @@ let ok_or_fail = function
 ;;
 
 let repository ~local_path : Repo_manager_types.repository =
-  { id = "catalog-announce"; name = "catalog-announce"; url = "file://" ^ local_path
-  ; local_path; aliases = []; default_branch = "main"; keepers = []
-  ; status = Repo_manager_types.Active; auto_sync = false; sync_interval = 0
+  { id = "catalog-announce"; name = "catalog-announce"
+  ; url = Result.get_ok (Repo_manager_types.Git_url.of_string ("file://" ^ local_path))
+  ; local_path; aliases = []; default_branch = Repo_manager_types.Branch.main; keepers = []
+  ; status = Repo_manager_types.Active; auto_sync = false
+  ; sync_interval = Repo_manager_types.Sync_interval.zero
   ; created_at = 0L; updated_at = 0L }
 ;;
 

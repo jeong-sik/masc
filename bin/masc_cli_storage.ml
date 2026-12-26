@@ -37,17 +37,20 @@ let set base_path name path readers writers unassigned =
 
 let list base_path =
   let* folders = Storage.list ~base_path |> Result.map_error Storage.error_message in
-  let describe (grant : Storage.grant) =
-    Printf.sprintf "%s (%s)=%s" (Name.to_string grant.keeper)
+  let describe name_of (grant : _ Storage.granted) =
+    Printf.sprintf "%s (%s)=%s" (name_of grant.keeper)
       (Keeper_id.Uid.to_string grant.uid) (Storage.access_name grant.access)
   in
+  let describe_refused grant = "Not a Keeper name: " ^ describe Fun.id grant in
   let describe_lane (grant : Storage.lane_grant) =
     Printf.sprintf "Lane %s (%s)=%s" grant.lane.installation_id
       grant.lane.worker_revision (Storage.access_name grant.permission)
   in
   List.iter (fun (folder : Storage.folder) ->
     Printf.printf "%s\t%s\t%s\n" folder.name (Yojson.Safe.to_string (`String folder.path))
-      (match List.map describe folder.grants @ List.map describe_lane folder.lane_grants with
+      (match List.map (describe Name.to_string) folder.grants
+             @ List.map describe_refused folder.refused_grants
+             @ List.map describe_lane folder.lane_grants with
        | [] -> "(unassigned)"
        | grants -> String.concat ", " grants)) folders;
   Ok ()

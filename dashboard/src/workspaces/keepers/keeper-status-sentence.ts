@@ -41,6 +41,7 @@ export interface KeeperStatusReading {
     | 'paused'
     | 'declaration'
     | 'directory_issue'
+    | 'boot_refusal'
     | 'runtime_blocker_summary'
     | 'runtime_path_rest'
     | 'last_failure'
@@ -220,6 +221,7 @@ export function keeperStatusSentence(reading: KeeperStatusReading): KeeperStatus
   if (keeper.directory_issue !== null) {
     return sentence('bad', 'Keeper 설정 파일을 읽지 못해서 일을 할 수 없습니다.', 'Keeper 설정 파일을 고쳐 주세요.')
   }
+  if (keeper.boot_refusal != null) return sentence('bad', '서버가 이 Keeper를 켜지 못했습니다.', READ_ERROR_STEP)
   if (keeper.declaration) return notStarted(keeper.declaration, reading.restartButton)
   // Until the server loads a runtime, no Keeper runs and no button starts one.
   if (keeper.runtime_path_rest?.status === 'not_loaded') return sentence('bad', NO_MODEL_SETTINGS, NO_MODEL_SETTINGS_STEP)

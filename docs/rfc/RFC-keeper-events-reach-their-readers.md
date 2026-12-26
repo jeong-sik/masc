@@ -263,7 +263,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - `Operators` 는 권한표로 판정한다. `Auth_gate.decide` 에 `Permission CanAdmin` 을 넘겨 `Ok` 면 참이다(`lib/auth_gate.ml:313`). 운영 보기를 HTTP 로 주는 `/api/v1/operator` 와 같은 판정이다(§1.5). Member 는 `CanAdmin` 이 없어서 받지 못하고, 권한표가 바뀌면 그대로 따라간다.
   - 세션 길은 연결할 때의 요청을 쥐고 있어서 요청을 받는 `decide` 를 쓴다. `authenticated` 만 받는 곳은 D6 이 내보내는 `Auth_gate.holds`(`lib/auth_gate.ml:260`)를 쓴다.
   - zone 을 믿을 수 없거나 요청이 판정을 통과하지 못하면 거짓이다.
-- 허브는 `Workspace` 사건에는 이 함수를 부르지 않는다.
+- 허브는 `Workspace` 사건에는 이 함수를 부르지 않는다. 연결한 요청이 더는 받아들여지지 않으면 응답이 스스로 닫히고, 그래서 `Workspace` 사건도 멈춘다. 응답은 프레임을 쓰기 전과 keepalive 때 그 요청을 다시 판정한다(`Server_keeper_event_readers.still_admitted`).
 - play 길은 그 토큰이 놀 수 있는 기계의 자리를 쥔 Keeper 만 참으로 한다(§6-4). `Operators` 는 거짓이다.
 - 지표 스트림 둘은 사건을 깨우는 신호로만 쓴다(`is_invalidation`). 그래도 같은 함수를 받는다. 나중에 payload 를 넘겨도 새지 않는다.
 - publication input 은 구독할 때 함수를 내지 않는다. 서버 안 소비자라서 사건을 지금처럼 모두 받는다. 바깥으로 다시 낼 때 주제를 달거나(D3), 사람마다 거른다(D4).
@@ -335,7 +335,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 범위와 Keeper 종류를 모두 적는 `match` 로 쓴다. 지금은 운영자 Keeper 에서 범위를 보지 않는다(`lib/server/server_auth_context.ml:109`). 그래서 범위마다 새로 적는다.
 - 판정 함수의 꼴은 그대로다. 설정 값은 실린 runtime 설정에서 읽는다. 그래서 `Private_read` 를 쓰는 25곳(부록 A)과 사건 길(D2, D4)은 고치지 않아도 풀을 따른다.
 - 사건 길은 부를 때마다 지금 zone 과 실린 설정 값으로 판정한다. 설정을 끄거나 주인이 빼면 다음 사건부터 풀의 사람에게 가지 않는다.
-- Keeper 의 사적인 기록을 보내는 오래 열린 스트림도 frame 마다 다시 판정한다. 셸 출력(`/api/v1/dashboard/execute-output/:keeper`)과 ask 후속 스트림이다. 들어온 요청을 쥐고 지금 zone 에서 다시 판정한다(`Server_keeper_event_readers.reads_keeper`). 읽을 사람이 아니게 되면 스트림을 닫는다.
+- Keeper 의 사적인 기록을 보내는 오래 열린 스트림도 frame 마다 다시 판정한다. 셸 출력(`/api/v1/dashboard/execute-output/:keeper`)과 ask 후속 스트림이다. 게이트가 판정한 요청과 그 Keeper 를 응답이 쥐고, 지금 zone 에서 다시 판정한다(`Server_keeper_event_readers.still_admitted`). 읽을 사람이 아니게 되면 스트림을 닫는다.
 
 #### 풀이 읽는 것
 

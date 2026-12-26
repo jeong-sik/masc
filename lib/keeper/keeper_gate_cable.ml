@@ -113,9 +113,11 @@ let evidence (request : Keeper_gate_types.request) =
     in
     (* The turn holds the input of each call it already made, so it is masked
        as the call is. *)
-    let masked =
-      Keeper_tool_approval_policy.printed_input
-        ~redact_text:(Keeper_secret_redaction.redact_approval_text secrets)
+    let masked value =
+      value
+      |> Keeper_tool_approval_policy.mask_secret_keys ~scoped_review:false
+      |> Keeper_tool_approval_policy.printed_input
+           ~redact_text:(Keeper_secret_redaction.redact_approval_text secrets)
     in
     let turn =
       match request.causal_context with
@@ -128,7 +130,9 @@ let evidence (request : Keeper_gate_types.request) =
         ([ "tool", `String request.operation
          ; "effect", `String (Outside_text_vocabulary.effect_name request.effect_kind)
          ; ( "arguments"
-           , Keeper_approval_request_fingerprint.canonical_request_json request.input )
+           , Keeper_approval_request_fingerprint.canonical_request_json request.input
+             |> Keeper_tool_approval_policy.mask_secret_keys
+                  ~scoped_review:(Keeper_gate_types.is_scoped_review request.operation) )
          ]
          @ Json_util.string_field_if_present "refused_by_person" refused_by_person)
     in

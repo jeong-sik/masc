@@ -660,7 +660,7 @@ let test_review_keeps_the_words_and_slack_keeps_the_destinations () =
     | [ Link { destination = Public link_url; title; description }
       ; Image { destination = Public image_url; caption } ],
       [ { filename; title = spoken; content_type; size_bytes; stand_in = None } ] ->
-      check string "reviewable link" "https://example.org/hidden?sig=[REDACTED]" link_url;
+      check string "reviewable link" "https://example.org/hidden?sig=[credential]" link_url;
       check string "reviewable image" image image_url;
       check string "link title" "Report" title;
       check (option string) "link description" (Some "Monthly totals") description;

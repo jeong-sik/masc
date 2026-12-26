@@ -630,7 +630,8 @@ let span_to_json = function
       ]
 ;;
 
-let span_of_json json =
+(* [refused_mention] reads the mention of a name that no Keeper can have. *)
+let span_of_json ~refused_mention json =
   let* fields =
     Json_decode_fields.object_fields ~context:"span"
       ~required:[ "kind" ]
@@ -650,29 +651,36 @@ let span_of_json json =
       Json_decode_fields.object_members ~context:"span" ~required:[ "kind"; "keeper" ] fields
     in
     let* raw = req_string "keeper" fields in
-    let* keeper = Keeper_id.Keeper_name.of_string raw in
-    Ok (Mention keeper)
+    (match Keeper_id.Keeper_name.of_string raw with
+     | Ok keeper -> Ok (Mention keeper)
+     | Error reason -> refused_mention ~reason raw)
   | _ -> Error "unknown inline span kind"
 ;;
 
 let inline_to_json spans = `List (List.map span_to_json spans)
 
+let spans_of_json ~refused_mention items =
+  let rec loop acc = function
+    | [] -> Ok (normalize_inline (List.rev acc))
+    | item :: rest ->
+      let* span = span_of_json ~refused_mention item in
+      loop (span :: acc) rest
+  in
+  loop [] items
+;;
+
+(* A Keeper had the name in a stored mention. The rule for names has refused
+   more of them since, and refused here such a mention would close the draft. *)
 let inline_of_json = function
   | `List items ->
-    let rec loop acc = function
-      | [] -> Ok (normalize_inline (List.rev acc))
-      | item :: rest ->
-        let* span = span_of_json item in
-        loop (span :: acc) rest
-    in
-    loop [] items
+    spans_of_json ~refused_mention:(fun ~reason:_ name -> Ok (Text ("@" ^ name))) items
   | _ -> Error "expected inline span array"
 ;;
 
 let author_inline_of_json ~is_keeper = function
   | `String s when String.is_valid_utf_8 s -> Ok (parse_inline ~is_keeper s)
   | `String _ -> Error "inline text must be valid UTF-8"
-  | (`List _ as json) -> inline_of_json json
+  | `List items -> spans_of_json ~refused_mention:(fun ~reason _ -> Error reason) items
   | _ -> Error "expected inline string or span array"
 ;;
 

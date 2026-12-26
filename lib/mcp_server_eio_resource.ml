@@ -191,8 +191,7 @@ let world_scope_visible_to_caller ~caller (scope : World_memory_types.scope) =
   | Named_reader agent_name ->
     (match World_memory_types.private_scope_owner scope with
      | None -> true
-     | Some owner ->
-         String.equal (Keeper_id.Keeper_name.to_string owner) agent_name)
+     | Some owner -> String.equal owner agent_name)
 ;;
 
 let world_memory_reader = function

@@ -608,9 +608,8 @@ Keeper 는 지금처럼 `keeper_tasks_list` 로 제목을 읽는다.
 **읽기 실패.**
 - `created_at` 은 문자열이다(`lib/types/types_core.mli:226`). 경계에서 한 번 시각으로 읽는다.
   못 읽은 Task 는 3번 순서에서 읽은 Task 뒤에 오고, 행의 `age_days` 가 `"unreadable"` 이다. 0 이나 지금 시각으로 채우지 않는다.
-- Goal 링크는 `read_goal_task_links_authoritative_r`(Result)로, Goal 은 `Goal_store.list_goals_result` 로 읽는다. 턴의 Task 맥락이 쓰는 읽기와 같다.
-  [사실] 지금 `build_task_goal_index_for_config` 는 못 읽은 링크 파일을 빈 링크로 바꾼다(`lib/workspace/workspace_goal_index.ml` `build_task_goal_map_for_config`).
-  이 절은 그 함수를 쓰지 않는다. 둘 중 하나라도 `Error` 면 1번 순서를 빼고 2~4번으로만 줄 세우고, 모든 행의 `goals` 가 `"unread"` 이다.
+- Goal 링크는 `read_task_goal_map_authoritative_r`(Result)로, Goal 은 `Goal_store.list_goals_result` 로 읽는다. 턴의 Task 맥락이 쓰는 읽기와 같다.
+  못 읽은 링크 파일은 빈 링크가 아니라 `Error` 다. 둘 중 하나라도 `Error` 면 1번 순서를 빼고 2~4번으로만 줄 세우고, 모든 행의 `goals` 가 `"unread"` 이다.
   이유 글자는 프롬프트에 싣지 않고 로그에 남긴다.
 
 Keeper 한 명에게만 해당하는 관계는 지금 없다.

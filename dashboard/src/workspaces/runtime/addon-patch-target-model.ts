@@ -120,15 +120,19 @@ export function targetProblem(draft: PatchbayPatch, cable: PatchbayCable, snapsh
   return fits.ok ? null : rejectReasonCode(fits.reason)
 }
 
+/** A write may have reached the server. Even a new patch must then be read
+ * by the submitted ID instead of opening another blank draft. */
+export type SaveNotice = { kind: 'refused' | 'reload' | 'read_back'; message: string }
+
 type SaveResult =
-  | { kind: 'saved'; snapshot: PatchbaySnapshot }
-  | { kind: 'refused' | 'reload'; message: string }
+  | { kind: 'saved'; snapshot: PatchbaySnapshot; patch: PatchbayPatch }
+  | SaveNotice
   | { kind: 'cancelled' }
 
 const stale: SaveResult = { kind: 'reload', message: '설치, 담당자 또는 Patch가 변경되어 저장하지 않았습니다. 다시 읽어 주세요.' }
-const uncertain: SaveResult = { kind: 'reload', message: '저장 결과를 확인하지 못했습니다. 다시 읽어 현재 연결을 확인해 주세요.' }
+const uncertain: SaveResult = { kind: 'read_back', message: '저장 결과를 확인하지 못했습니다. 다시 읽어 현재 연결을 확인해 주세요.' }
 const recheck: SaveResult = {
-  kind: 'reload', message: 'Patch를 저장했지만 현재 설치와 담당자 연결을 확인할 수 없습니다. 다시 읽어 주세요.',
+  kind: 'read_back', message: 'Patch를 저장했지만 현재 설치와 담당자 연결을 확인할 수 없습니다. 다시 읽어 주세요.',
 }
 const cancelled: SaveResult = { kind: 'cancelled' }
 
@@ -188,6 +192,13 @@ export async function saveTargets(
     if (!active()) return cancelled
     if (!addons.ok || !fresh.ok) return { kind: 'refused', message: '최신 설정을 읽지 못해 저장하지 않았습니다.' }
     const current = fresh.value.patches.find(p => p.id === draft.id)
+    // An account can lose permission without the stored TOML changing.
+    if (base && current && !current.access?.editable) {
+      return {
+        kind: 'reload',
+        message: '이 패치를 편집할 수 없어 저장하지 않았습니다. 다시 읽으면 저장하지 않은 연결 변경이 사라집니다.',
+      }
+    }
     if ((base ? !base.revision || current?.revision !== base.revision || current.toml !== base.toml : !!current)
       || unsavedPatch()?.patch.id === draft.id
       || !sameInstallation(source, addons.value)
@@ -214,7 +225,7 @@ export async function saveTargets(
         const saved = after.value.patches.find(p => p.id === draft.id)
         if (saved?.revision !== receipt.revision || saved.toml !== reviewed.toml || !sameDocument(saved, draft)
           || !stillOffered(source, initial, after.value, base, draft, 'after')) return recheck
-        return { kind: 'saved', snapshot: after.value }
+        return { kind: 'saved', snapshot: after.value, patch: saved }
       }
     }
   } catch {

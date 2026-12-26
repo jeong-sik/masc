@@ -75,6 +75,13 @@ let read_pending_log_unlocked
         }
 ;;
 
+(* Every input is hashed again while it is decoded, so a large snapshot leaves
+   the fiber. *)
+let decode_snapshot ~base_path text =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    snapshot_of_text ~base_path text)
+;;
+
 (* What a restart would see: the snapshot plus the log rows after it. No
    classification, no write. *)
 let read_durable_unlocked ~base_path =
@@ -82,10 +89,10 @@ let read_durable_unlocked ~base_path =
   if not (Sys.file_exists path)
   then Ok (SMap.empty, SMap.empty, first_sequence, first_generation, [], None)
   else (
-    match Safe_ops.read_json_file_safe path with
+    match Safe_ops.read_file_safe path with
     | Error reason -> Error { path; reason }
-    | Ok json ->
-      (match snapshot_of_yojson ~base_path json with
+    | Ok text ->
+      (match decode_snapshot ~base_path text with
        | Error reason -> Error { path; reason }
        | Ok (pending_map, delivery_map, next_sequence, generation, entry_errors) ->
          (match
@@ -130,16 +137,16 @@ let load_snapshot_unlocked ~base_path : (loaded_snapshot, storage_error) result 
         ; loaded_durable = None
         }
     else (
-      match Safe_ops.read_json_file_safe path with
+      match Safe_ops.read_file_safe path with
       | Error reason ->
         report_pending_read_drop
           ~reason:Read_drop_reason.Entry_load_error
           ~path
           ~detail:reason;
         Error { path; reason }
-      | Ok json ->
+      | Ok text ->
         (match
-           Result.bind (snapshot_of_yojson ~base_path json) (fun decoded ->
+           Result.bind (decode_snapshot ~base_path text) (fun decoded ->
              let ( pending_map
                  , delivery_map
                  , next_sequence

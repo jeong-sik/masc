@@ -47,8 +47,8 @@ let of_construct : Masc_exec.Parsed.reason_too_complex -> t = function
           OPAM_SWITCH_PREFIX), so drop the eval $(opam env ...) wrapper \
           entirely"
        | _ ->
-         "source and . run text in the running shell; a shell runs this \
-          line, so it does what you wrote — the typed argv form cannot \
+         "source, . and alias give text to the running shell; a shell runs \
+          this line, so it does what you wrote — the typed argv form cannot \
           say it")
   | ( `Heredoc
     | `Here_string
@@ -69,8 +69,9 @@ let of_construct : Masc_exec.Parsed.reason_too_complex -> t = function
   | `Unknown_construct _ as construct ->
     a_shell_is_the_answer
       construct
-      "the parser could not name this construct. The shell still runs the \
-       line; only the classification is missing"
+      "some shells take this word for an assignment and others for the \
+       program. The shell still runs the line; only the classification is \
+       missing"
 ;;
 
 let of_reason : Gate.too_complex_reason -> t = function

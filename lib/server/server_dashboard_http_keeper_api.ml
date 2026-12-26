@@ -222,7 +222,11 @@ let handle_keeper_get_subroutes state req request reqd =
          (`Assoc
             [ "keeper", `String name
             ; "dashboard_surface", `String "/api/v1/keepers/:name/operator-note"
-            ; "pending", `Bool (Option.is_none note.consumed_at)
+            ; ( "pending"
+              , `Bool
+                  (match note.delivery with
+                   | Keeper_operator_note.Pending -> true
+                   | Keeper_operator_note.Consumed _ -> false) )
             ; "note", Keeper_operator_note.to_json note
             ])
          reqd

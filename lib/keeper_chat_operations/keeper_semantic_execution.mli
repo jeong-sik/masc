@@ -6,11 +6,11 @@ type source_member = private
   { post_id : string
   ; admitted_revision : int64
   ; checkpoint_retentions : int
-  ; source_sha256 : string
+  ; source_sha256 : Agent_core_sha256.t
   }
 val source_member :
   post_id:string -> admitted_revision:int64 -> checkpoint_retentions:int ->
-  source_sha256:string -> (source_member, string) result
+  source_sha256:Agent_core_sha256.t -> (source_member, string) result
 
 type runtime_retry = private
   { checkpoint : Keeper_checkpoint_ref.t
@@ -43,8 +43,8 @@ type input_restart = private
 val input_restart : attempt:int -> earliest_start:float -> (input_restart, string) result
 val equal_input_restart : input_restart -> input_restart -> bool
 type gate_obligation = private
-  { approval_id : string; tool_name : string; input_hash : string }
-val gate_obligation : approval_id:string -> tool_name:string -> input_hash:string ->
+  { approval_id : string; tool_name : string; input_hash : Agent_core_sha256.t }
+val gate_obligation : approval_id:string -> tool_name:string -> input_hash:Agent_core_sha256.t ->
   (gate_obligation, string) result
 type receipt_resolution =
   | Receipt_in_outbox  (** The request's receipt is in the Keeper's outbox. *)
@@ -68,7 +68,7 @@ val official_client_kind_of_string : string -> official_client_kind option
 (** [None] for any spelling {!official_client_kind_to_string} does not emit. *)
 type official_client_checkpoint =
   { client_kind : official_client_kind; runtime_id : string; session_id : string;
-    turn_id : string; tool_surface_sha256 : string; frame : Keeper_repetition_snapshot.t }
+    turn_id : string; tool_surface_sha256 : Agent_core_sha256.t; frame : Keeper_repetition_snapshot.t }
 type gate_checkpoint = Agent_core of Keeper_checkpoint_ref.t | Official_client of official_client_checkpoint
 val equal_gate_checkpoint : gate_checkpoint -> gate_checkpoint -> bool
 type gate_wait = private
@@ -196,7 +196,7 @@ type t = private
   { id : Keeper_execution_scope_id.t
   ; revision : int64
   ; input : Yojson.Safe.t option
-  ; input_sha256 : string
+  ; input_sha256 : Agent_core_sha256.t
   ; gate_obligations : gate_obligation list
       (** The approvals this execution stopped for and has not handed on.
           [Discharge_gate] removes one. [Settle] keeps the rest, so an

@@ -21,7 +21,9 @@ let docker_has_no_remote_lane (meta : keeper_meta) =
 let ready ~access endpoint =
   let* () =
     if Env_config_sandbox.Preflight.enabled ()
-    then Keeper_sandbox_remote.check_preflight ~access endpoint
+    then
+      Keeper_sandbox_remote.check_preflight ~access endpoint
+      |> Result.map_error Keeper_sandbox_remote.preflight_failure_text
     else Ok ()
   in
   Ok endpoint
@@ -124,6 +126,12 @@ let path_lane (meta : keeper_meta) =
   | Micro_vm -> Ok Keeper_remote_path.Microvm_guest
 ;;
 
+let in_shared_tmp path =
+  Exec_policy_paths.extra_root_path
+    ~extra_roots:[ Exec_ssh_protocol.effect_shared_tmp ] path
+  |> Option.is_some
+;;
+
 (* #38593: an OpenSSH endpoint's declared roots ([allowed_paths]) name
    endpoint paths outside the keeper's tree that its commands may use, such
    as a Terminal-Bench task's /app. A file read there names the endpoint's own
@@ -172,6 +180,17 @@ let endpoint_spelling_of_args ~path ~cwd =
   | true, (Some _ | None) -> None
 ;;
 
+(* Settled from the names alone, so a call can say whose text it reads before
+   it runs. Every path a declared lookup opens in /tmp was spelled so. *)
+let names_shared_tmp profile ~path ~cwd =
+  match (profile : Keeper_types_profile_sandbox.sandbox_profile) with
+  | Docker | Micro_vm -> false
+  | Remote_ssh ->
+    (match endpoint_spelling_of_args ~path ~cwd with
+     | Some spelling -> in_shared_tmp spelling
+     | None -> false)
+;;
+
 let declared_lookup_of_endpoint (endpoint : Exec_ssh_endpoint.t) ~path ~cwd =
   match endpoint_spelling_of_args ~path ~cwd with
   | None -> Not_an_endpoint_spelling
@@ -215,7 +234,8 @@ let agent_socket_json endpoint ~host_socket ~(expected : Keeper_guest_socket.exp
 let apple_endpoint_route endpoint =
   let strings values = `List (List.map (fun value -> `String value) values) in
   let carrier = match Keeper_sandbox_remote.carrier endpoint with
-    | Keeper_sandbox_remote.Local_process {request; probe} ->
+    | Keeper_sandbox_remote.Local_process {request; probe}
+    | Keeper_sandbox_remote.Ssh_client {request; probe} ->
       ["transport_argv", strings request; "probe_argv", strings probe]
     | Keeper_sandbox_remote.Guest_agent {host_socket; expected} ->
       ["agent_socket", agent_socket_json endpoint ~host_socket ~expected] in
@@ -283,7 +303,8 @@ let read_authority_workspace_root authority = Keeper_sandbox_remote.workspace_ro
 let read_authority_identity authority =
   let strings values = `List (List.map (fun value -> `String value) values) in
   let carrier = match Keeper_sandbox_remote.carrier authority.endpoint with
-    | Keeper_sandbox_remote.Local_process {request; probe = _} -> ["transport_argv", strings request]
+    | Keeper_sandbox_remote.Local_process {request; probe = _}
+    | Keeper_sandbox_remote.Ssh_client {request; probe = _} -> ["transport_argv", strings request]
     | Keeper_sandbox_remote.Guest_agent {host_socket; expected} ->
       ["agent_socket", agent_socket_json authority.endpoint ~host_socket ~expected] in
   `Assoc (["workspace",`String authority.base_path;"keeper",`String authority.keeper;
@@ -295,7 +316,8 @@ let read_authority_identity authority =
 
 let microvm_endpoint_route endpoint =
   let carrier = match Keeper_sandbox_remote.carrier endpoint with
-    | Keeper_sandbox_remote.Local_process {request; probe = _} ->
+    | Keeper_sandbox_remote.Local_process {request; probe = _}
+    | Keeper_sandbox_remote.Ssh_client {request; probe = _} ->
       ["argv", `List (List.map (fun value -> `String value) request)]
     | Keeper_sandbox_remote.Guest_agent {host_socket; expected} ->
       ["agent_socket", agent_socket_json endpoint ~host_socket ~expected] in

@@ -1,6 +1,7 @@
 /**
- * What is being dragged on the Models screen. A drop target asks before it
- * lights up, and a browser hides what a drag carries until it is dropped.
+ * What is being dragged on the Models screen or in the list of Keepers. A drop
+ * target asks before it lights up, and a browser hides what a drag carries until
+ * it is dropped.
  */
 
 import { signal } from '@preact/signals-react'

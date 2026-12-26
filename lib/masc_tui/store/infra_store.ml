@@ -1566,27 +1566,7 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~d
             in
             { t with code = { t.code with git_scroll_offset } }
       else
-        let rec flatten_dir dir =
-          match String_map.find_opt dir t.code.children_by_dir with
-          | None -> []
-          | Some nodes ->
-              List.concat_map
-                (fun (n : Wire_infra.workspace_tree_node) ->
-                  if n.has_children && String_set.mem n.path t.code.expanded_dirs
-                  then n :: flatten_dir n.path
-                  else [ n ])
-                nodes
-        in
-        let all_nodes = flatten_dir "" in
-        let q = String.trim t.filter_query in
-        let nodes =
-          if String.equal q "" then all_nodes
-          else
-            List.filter
-              (fun (n : Wire_infra.workspace_tree_node) ->
-                Text_util.contains_ci ~needle:q n.path || Text_util.contains_ci ~needle:q n.label)
-              all_nodes
-        in
+        let nodes = visible_code_tree_nodes t in
         let len = List.length nodes in
         let tree_selected_index =
           Text_util.clamp_index len (t.code.tree_selected_index + delta)

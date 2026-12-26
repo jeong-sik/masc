@@ -6,7 +6,8 @@ type t =
   | Read_file of { request_id : string; source_id : string; commit : string; path : string }
   | Read_result of { request_id : string; original_request_id : string; source_id : string option;
                      sha256 : string; offset : int }
-  | Ask of { request_id : string; questions : Keeper_ask.question list; context : string option }
+  | Ask of { request_id : string; questions : Keeper_ask.question list; context : string option;
+             keeper : Keeper_id.Keeper_name.t option }
   | Withdraw_ask of { request_id : string; ask_id : string; reason : string }
   | Web_search of Lane_addon_search_result.request
   | Storage of Lane_addon_storage.request
@@ -38,10 +39,15 @@ let to_json = function
         "original_request_id", `String original_request_id;
         "source_id", Option.fold ~none:`Null ~some:(fun s -> `String s) source_id;
         "sha256", `String sha256; "offset", `Int offset]
-  | Ask {request_id; questions; context} ->
-      `Assoc ["kind", `String "ask"; "request_id", `String request_id;
+  | Ask {request_id; questions; context; keeper} ->
+      (* A question for nobody keeps the JSON it had before a question could
+         name a Keeper: a result retained for it was stored under that. *)
+      let asked_for = match keeper with
+        | None -> []
+        | Some keeper -> ["keeper", `String (Keeper_id.Keeper_name.to_string keeper)] in
+      `Assoc (["kind", `String "ask"; "request_id", `String request_id;
         "questions", `List (List.map Keeper_ask.question_to_json questions);
-        "context", Option.fold ~none:`Null ~some:(fun value -> `String value) context]
+        "context", Option.fold ~none:`Null ~some:(fun value -> `String value) context] @ asked_for)
   | Withdraw_ask {request_id; ask_id; reason} ->
       `Assoc ["kind", `String "withdraw_ask"; "request_id", `String request_id;
         "ask_id", `String ask_id; "reason", `String reason]
@@ -107,7 +113,7 @@ let read_result fields =
 
 let ask fields =
   let* () = Json_decode_fields.object_members ~context:"ask request"
-    ~required:[ "kind"; "request_id"; "questions" ] ~optional:[ "context" ] fields in
+    ~required:[ "kind"; "request_id"; "questions" ] ~optional:[ "context"; "keeper" ] fields in
   let* request_id = text fields "request_id" in
   let* questions = Lane_addon_asks.questions_of_json (List.assoc "questions" fields) in
   let* context =
@@ -116,7 +122,13 @@ let ask fields =
     | Some (`String context) -> Ok (Some context)
     | Some _ -> Error "context must be a string or null"
   in
-  Ok (Ask { request_id; questions; context })
+  let* keeper =
+    match List.assoc_opt "keeper" fields with
+    | None | Some `Null -> Ok None
+    | Some (`String name) -> Result.map Option.some (Keeper_id.Keeper_name.of_string name)
+    | Some _ -> Error "keeper must be a Keeper's name or null"
+  in
+  Ok (Ask { request_id; questions; context; keeper })
 
 let withdraw_ask fields =
   let* () = Json_decode_fields.object_members ~context:"withdraw_ask request"

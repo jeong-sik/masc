@@ -3805,7 +3805,7 @@ let test_dashboard_purge_resolution_is_fail_closed () =
        | Ok None -> ()
        | Ok (Some _) -> fail "namespaced plain agent was classified as a Keeper"
        | Error error -> fail (Dashboard_purge.resolve_error_to_string error));
-      let long_name = String.make 75 'k' in
+      let long_name = String.make Keeper_id.Keeper_name.max_length 'k' in
       let long_meta = { (make_meta "dashboard-purge-long") with name = long_name } in
       create_owner_meta_exn config long_meta;
       (match Dashboard_purge.existing_operation config long_name with
@@ -4996,7 +4996,8 @@ let test_dashboard_keeper_purge_finalizes_artifacts_and_receipt () =
         Masc.Workspace.init config ~agent_name:(Some "operator")
       in
       let initial =
-        { (make_meta "dashboard-purge-finalize") with name = String.make 75 'p' }
+        { (make_meta "dashboard-purge-finalize") with
+          name = String.make Keeper_id.Keeper_name.max_length 'p' }
       in
       (match Keeper_meta_store.replace_snapshot config initial with
        | Ok () -> ()

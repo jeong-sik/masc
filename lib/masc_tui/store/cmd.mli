@@ -150,7 +150,7 @@ type get_request =
   | Get_verification_evidence of { task_id : string; verification_id : string }
   | Get_verification_summary
   | Get_verification_rocq of { generation : int }
-  | Get_activity_events of { limit : int option; after_seq : int option }
+  | Get_activity_events
   | Get_keeper_runtime_trace of { keeper : string; limit : int option }
   | Get_keeper_metrics of { keeper : string }
   | Get_keeper_sandbox_logs of { keeper : string; tail : int option }
@@ -310,7 +310,11 @@ type post_request =
       input : Wire_setup_login.setup_login_input;
     }
   | Post_setup_login_cancel of { login_id : string }
-  | Post_auth_keeper_create of { keeper_id : string }
+  | Post_auth_keeper_create of {
+      modal_submission_id : int;
+      keeper_id : string;
+      instructions : Wire_personal_keepers.Instructions.t option;
+    }
   | Post_auth_keeper_assign of {
       keeper_id : string;
       runtime_id : string;

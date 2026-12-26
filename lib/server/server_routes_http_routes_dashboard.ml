@@ -61,13 +61,6 @@ let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
            ~scope:Server_auth_context.Private_read
            ~keeper:keeper_name
            (fun () ->
-         match Server_keeper_event_readers.current () with
-         | None -> Server_auth_gate_wrappers.respond_request_authority_missing inner_reqd
-         | Some admission ->
-         (* Who reads the Keeper can change while the stream is open (RFC
-            keeper-events-reach-their-readers D6), so every frame after the
-            first is judged again. *)
-         let reads_now () = Server_keeper_event_readers.reads_keeper admission ~keeper:keeper_name in
          let headers =
            Httpun.Headers.of_list
              (Server_sse_headers.stream Private_no_store
@@ -110,8 +103,7 @@ let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
                   (* The response writes the keepalive while no event comes. *)
                   let rec loop () =
                     let event = Dashboard_execute_output.take_event subscriber in
-                    if reads_now () && write_json (Dashboard_execute_output.stream_event_json event)
-                    then loop ()
+                    if write_json (Dashboard_execute_output.stream_event_json event) then loop ()
                   in
                   loop ())))
 
@@ -143,7 +135,11 @@ let add_routes ~sw ~clock router =
          let expected_instances = Httpun.Headers.get_multi req.headers Sse_wire.instance_header in
          match
            Server_observer_scope.read_if_current ~state ~expected_instances
-             ~read:(fun config -> Server_runtime_alerts.current ~config ~now:(Time_compat.now ()))
+             ~read:(fun config ->
+               (* Walks every Keeper, runtime and account and looks for each
+                  client's program, as the broadcast's own read does. *)
+               Domain_pool_ref.submit_io_or_inline ~name:"Server_runtime_alerts.current" (fun () ->
+                 Server_runtime_alerts.current ~config ~now:(Time_compat.now ())))
          with
          | Ok (instance_id, Ok alerts) ->
            Http.Response.json_value ~compress:true ~request:req

@@ -147,9 +147,9 @@ let decode_snapshot json =
   in
   let* digest = Json_util.require_string json "surface_sha256" in
   let* surface_sha256 =
-    match Agent_core_sha256.consistent_of_hex_opt digest with
-    | Some digest -> Ok digest
-    | None -> Error "surface_sha256 must be a SHA-256 digest"
+    Agent_core_sha256.of_hex digest
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      "surface_sha256 must be a SHA-256 digest")
   in
   let* compaction_epoch =
     decode_compaction_epoch (Yojson.Safe.Util.member "compaction_epoch" json)

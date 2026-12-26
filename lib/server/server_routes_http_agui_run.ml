@@ -245,43 +245,6 @@ let close_without_turn ~sw ~clock ~state ~keeper_name ~run_id ~notice request re
        @ [ Ag_ui.run_finished ~thread_id ~run_id ~outcome:Run_succeeded () ]))
 ;;
 
-(* The operation a RunAgentInput turn submits: a text message on the
-   Dashboard surface with no connector, as chat/stream builds for a body
-   with only a message. The route's principal wrote it, and
-   [Stream.dashboard_person] names them for the Keeper it goes to. *)
-let operation_source ~thread_id ~(principal : Authz_types.Principal.t) ~person =
-  let open Result.Syntax in
-  let* continuation_channel = Keeper_continuation_channel.dashboard ~thread_id in
-  Server_keeper_chat_operation_input.source_encoder_of_person person
-    ~submitted_by:(Auth_gate.actor_of_principal principal) ~thread_id ~continuation_channel
-    ~surface:(Surface_ref.Dashboard { session_id = None })
-    ~channel:"" ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
-    ~conversation_id:None ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
-    ~sender_keeper:None ~user_row_origin:Keeper_chat_store.Needs_append
-;;
-
-let operation_input ~text =
-  Keeper_chat_operation_payload.input_to_json ~message:text ~user_blocks:[]
-    ~turn_instructions:None ~surface_context:None ~attachments:[]
-;;
-
-let submit ~state ~base_path ~keeper_name ~thread_id ~principal ~pat_binding ~operation_id
-    ~text =
-  let open Result.Syntax in
-  let* person =
-    Server_keeper_chat_operation_input.dashboard_person ~keeper_name ~principal ~pat_binding Server_keeper_chat_request.Route_speaker
-    |> Result.map_error (fun refusal -> `Caller refusal)
-  in
-  let* source =
-    operation_source ~thread_id ~principal ~person
-    |> Result.map_error (fun detail -> `Input detail)
-  in
-  let* () = Server_routes_http_keeper_stream.admit_to_unstarted_keeper ~state ~base_path ~keeper_name operation_id in
-  Keeper_owner_registry.submit_operation ~base_path ~keeper_name ~operation_id ~source
-    ~input:(operation_input ~text)
-  |> Result.map_error (fun error -> `Owner error)
-;;
-
 (* {1 Finding the operation} (RFC D3 「operation 찾기와 중복 전송」) *)
 
 (* What masc holds for an operation's user message, to compare a re-send
@@ -527,7 +490,7 @@ let stream_turn ~sw ~clock ~state ~principal ~pat_binding ~keeper_name ~joining 
     let accepted =
       match joining with
       | Submitting ->
-        submit ~state ~base_path ~keeper_name ~thread_id ~principal ~pat_binding
+        Server_person_message.submit ~state ~keeper_name ~principal ~pat_binding
           ~operation_id:turn.operation_id ~text:turn.text
       | Attaching -> attach ~base_path ~keeper_name turn.operation_id
     in

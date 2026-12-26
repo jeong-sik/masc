@@ -4,22 +4,8 @@ open Keeper_tool_shared_runtime
     Path-bearing tools validate typed path fields in their owning decoder; this
     generic dispatcher never infers resources or access mode from JSON keys.
 
-    Resolve one tag with the token. The registered handler or the tag
+    Resolve one route for the name. The registered handler or the tag
     implementation consumes the validated arguments inside the same span. *)
-
-let unregistered_failure ?reason ~name () =
-  let fields =
-    [ "error", `String "unregistered_masc_tool"; "tool", `String name ]
-  in
-  let fields =
-    match reason with
-    | None -> fields
-    | Some reason -> fields @ [ "reason", `String reason ]
-  in
-  Keeper_tool_execution.failure
-    ~class_:Tool_result.Policy_rejection
-    (Yojson.Safe.to_string (`Assoc fields))
-;;
 
 let current_meta (config : Workspace.config) keeper_name =
   match Keeper_registry.get ~base_path:config.base_path keeper_name with
@@ -64,13 +50,7 @@ let session_refusal ~selected ~name =
 let handle_registered_tool_with_outcome ~config ~keeper_name ~name ~args =
   let selected = Tool_dispatch.Snapshot.current () in
   match Tool_dispatch.Snapshot.resolve selected ~name with
-  | Error reason ->
-    if Tool_dispatch.Snapshot.has_handler selected name then
-      Some (match current_meta config keeper_name with
-        | None -> Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure
-                    (missing_keeper keeper_name)
-        | Some _ -> unregistered_failure ~reason ~name ())
-    else None
+  | Error _ -> None
   | Ok route ->
     let tag = Tool_dispatch.route_tag route in
     let tag_handler = dispatch_tag ~config ~keeper_name ~tag in

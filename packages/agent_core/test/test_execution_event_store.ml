@@ -2036,11 +2036,12 @@ let test_batch_validation_enforces_header_capacity_and_completion_bounds () =
     | _ :: second :: _ -> second
     | _ -> fail "expected at least two events"
   in
+  let digest = Agent_core_sha256.digest_string "digest-placeholder" in
   let valid_header : Validation.header =
     { batch_id = "batch-bounds"
     ; expected_next_seq = 1
     ; count = 1
-    ; events_sha256 = "digest-placeholder"
+    ; events_sha256 = digest
     }
   in
   (* Align continuation so zero is rejected by the positivity bound,
@@ -2074,12 +2075,12 @@ let test_batch_validation_enforces_header_capacity_and_completion_bounds () =
      Validation.finish
        progress
        ~offset:24L
-       ~digest:"digest-placeholder"
+       ~digest
        { batch_id = "batch-bounds"
        ; first_seq = 1
        ; last_seq = 1
        ; count = 1
-       ; events_sha256 = "digest-placeholder"
+       ; events_sha256 = digest
        }
    with
    | Error { offset = 24L; _ } -> ()
@@ -2098,12 +2099,12 @@ let test_batch_validation_enforces_header_capacity_and_completion_bounds () =
     Validation.finish
       progress_after_first
       ~offset:36L
-      ~digest:"digest-placeholder"
+      ~digest
       { batch_id = "batch-bounds"
       ; first_seq = 1
       ; last_seq = 1
       ; count = 1
-      ; events_sha256 = "digest-placeholder"
+      ; events_sha256 = digest
       }
   with
   | Ok validated -> check int "validated last_seq" 1 (Validation.last_seq validated)

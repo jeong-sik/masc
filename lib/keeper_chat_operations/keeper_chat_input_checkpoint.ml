@@ -21,7 +21,8 @@ let install_input_checkpoint_with_db store ~previous checkpoint =
         (Keeper_id.Trace_id.to_string checkpoint.Keeper_checkpoint_ref.trace_id) in
       let* () = bind_int64 store.Keeper_chat_operation_store.db stmt ~operation:"bind input turn" 2
         (Int64.of_int checkpoint.turn_count) in
-      let* () = bind_text store.Keeper_chat_operation_store.db stmt ~operation:"bind input digest" 3 checkpoint.sha256 in
+      let* () = bind_text store.Keeper_chat_operation_store.db stmt ~operation:"bind input digest" 3
+        (Agent_core_sha256.to_hex checkpoint.sha256) in
       expect_done store.Keeper_chat_operation_store.db stmt ~operation:"install input checkpoint") in
   match previous with
   | None -> Ok ()

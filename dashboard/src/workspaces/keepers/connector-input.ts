@@ -1,4 +1,4 @@
-import { isSecretJsonKey, isSecretJsonValue, redactJsonValue } from '../../components/primitives/structured-payload'
+import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { transientReadStatus } from '../../lib/http-read'
 import { apiGet, apiMutate } from '../../core/transport'
@@ -104,10 +104,10 @@ function decode(raw: unknown, started: number): InputRequest {
     required(raw.prompt.kind === 'forms' && Array.isArray(raw.prompt.forms) && raw.prompt.forms.length)
     prompt = { kind: 'forms', forms: raw.prompt.forms.map(inputForm) }
   }
-  const args = redactJsonValue(raw.arguments)
-  required(isRecord(args))
+  // The server has masked the secrets of the call, as in an approval. A second mask hides whole texts,
+  // and the person who answers has to see what the call does.
   return { id: raw.id, keeper: raw.keeper, provider: raw.provider, label: raw.label,
-    account: raw.account, tool: raw.tool, server: origin.origin, arguments: args, ts, expires, prompt }
+    account: raw.account, tool: raw.tool, server: origin.origin, arguments: raw.arguments, ts, expires, prompt }
 }
 
 export function parseInputRequests(text: unknown, started: number): (InputRequest | null)[] {

@@ -4,9 +4,11 @@
     a single chronological timeline for a given agent.
 
     Data sources:
-    - Agent session status (Workspace.get_agents_raw)
-    - Task state transitions (Workspace.get_tasks_raw)
-    - Broadcast messages (Workspace.get_messages_raw)
+    - Agent session status
+    - Task state transitions
+    - Broadcast messages
+    - Tool calls and completed turns, from the activity events
+    - A Keeper's chat, read by the caller
 *)
 
 open Tool_args
@@ -256,154 +258,139 @@ let message_events (config : Workspace.config) ~agent_name ~limit :
                }
          | None -> None)
 
-(* Keep the newest [n] events. [Activity_graph.list_events ~after_seq:0]
-   returns the source's newest window in seq-ascending order (oldest first),
-   so this agent's newest matches sit at the tail; a front-take would discard
-   exactly the recent events the tool contracts to surface (period.to = now)
-   whenever a keeper exceeds the per-source cap. Mirrors [build_timeline]'s
-   tail-keep on the merged list, and preserves the source's ascending order. *)
-(* Collect tool call events from Activity Graph. Two producers feed this
-   source: the external MCP dispatch path ([tool.called]) and the keeper
-   in-turn execution hook ([keeper.tool_exec], #23540 — without it a keeper
-   working through its own turn reported tool_calls = 0). Both share the
-   tool_name/success/duration_ms payload contract projected below. *)
-let tool_call_events (config : Workspace.config) ~agent_name ~limit :
-    timeline_event list =
-  (* [keep] runs inside the read, so [limit] counts THIS agent's tool events.
-     The multiplied window this replaced could only reduce the chance that a
-     busy workspace crowded them out, never remove it. *)
-  let all_events =
-    Activity_graph.list_events config
-      ~kinds:Activity_event_kind.tool_execution_tags
-      ~after_seq:0
-      ~limit
-      ~keep:(activity_event_matches_agent ~agent_name)
-      ()
+(* A tool call. Two producers write one: the external MCP dispatch path and a
+   Keeper's own turn. Both share the tool_name/success/duration_ms payload. *)
+let tool_call_event (e : Activity_graph.event) : timeline_event =
+  let ts = Float.of_int e.ts_ms /. 1000.0 in
+  let tool_name =
+    Safe_ops.json_string ~default:"unknown" "tool_name" e.payload
   in
-  all_events
-  |> List.filter_map (fun (e : Activity_graph.event) ->
-       let ts = Float.of_int e.ts_ms /. 1000.0 in
-       let tool_name =
-         Safe_ops.json_string ~default:"unknown" "tool_name" e.payload
-       in
-       (* The emitter always records success, so a missing or unreadable field
-          means the row is damaged. Defaulting to true rendered such a row as a
-          succeeded call. Carry the uncertainty instead. *)
-       let success = Safe_ops.json_bool_opt "success" e.payload in
-       let duration_ms =
-         Safe_ops.json_int ~default:0 "duration_ms" e.payload
-       in
-       let error_str = Safe_ops.json_string_opt "error" e.payload in
-       let source_str = Safe_ops.json_string_opt "source" e.payload in
-       let keeper_turn_id = Safe_ops.json_int_opt "keeper_turn_id" e.payload in
-       let agent_core_turn = Safe_ops.json_int_opt "agent_core_turn" e.payload in
-       let task_id = Safe_ops.json_string_opt "task_id" e.payload in
-       let provider = Safe_ops.json_string_opt "provider" e.payload in
-       let typed_outcome = Yojson.Safe.Util.member "typed_outcome" e.payload in
-       Some
-         {
-           ts;
-           ts_iso = e.ts_iso;
-           kind = Tool_call;
-           detail =
-             `Assoc
-               [
-                 ("tool_name", `String tool_name);
-                 ("success", Json_encode.bool_opt success);
-                 ("duration_ms", `Int duration_ms);
-                 ("error", Json_encode.string_opt error_str);
-                 ("source", Json_encode.string_opt source_str);
-                 ("keeper_turn_id", Json_encode.int_opt keeper_turn_id);
-                 ("agent_core_turn", Json_encode.int_opt agent_core_turn);
-                 ("task_id", Json_encode.string_opt task_id);
-                 ("provider", Json_encode.string_opt provider);
-                 ("typed_outcome", typed_outcome);
-               ];
-         })
+  (* The emitter always records success, so a missing or unreadable field
+     means the row is damaged. Defaulting to true rendered such a row as a
+     succeeded call. Carry the uncertainty instead. *)
+  let success = Safe_ops.json_bool_opt "success" e.payload in
+  let duration_ms =
+    Safe_ops.json_int ~default:0 "duration_ms" e.payload
+  in
+  let error_str = Safe_ops.json_string_opt "error" e.payload in
+  let source_str = Safe_ops.json_string_opt "source" e.payload in
+  let keeper_turn_id = Safe_ops.json_int_opt "keeper_turn_id" e.payload in
+  let agent_core_turn = Safe_ops.json_int_opt "agent_core_turn" e.payload in
+  let task_id = Safe_ops.json_string_opt "task_id" e.payload in
+  let provider = Safe_ops.json_string_opt "provider" e.payload in
+  let typed_outcome = Yojson.Safe.Util.member "typed_outcome" e.payload in
+  {
+    ts;
+    ts_iso = e.ts_iso;
+    kind = Tool_call;
+    detail =
+      `Assoc
+        [
+          ("tool_name", `String tool_name);
+          ("success", Json_encode.bool_opt success);
+          ("duration_ms", `Int duration_ms);
+          ("error", Json_encode.string_opt error_str);
+          ("source", Json_encode.string_opt source_str);
+          ("keeper_turn_id", Json_encode.int_opt keeper_turn_id);
+          ("agent_core_turn", Json_encode.int_opt agent_core_turn);
+          ("task_id", Json_encode.string_opt task_id);
+          ("provider", Json_encode.string_opt provider);
+          ("typed_outcome", typed_outcome);
+        ];
+  }
+;;
 
-(* Collect turn-completed events from Activity Graph *)
-let turn_completed_events (config : Workspace.config) ~agent_name ~limit :
-    timeline_event list =
-  let all_events =
-    Activity_graph.list_events config
-      ~kinds:[turn_completed_tag] ~after_seq:0 ~limit
-      ~keep:(activity_event_matches_agent ~agent_name) ()
+let turn_completed_event (e : Activity_graph.event) : timeline_event =
+  let ts = Float.of_int e.ts_ms /. 1000.0 in
+  let keeper_name = Safe_ops.json_string ~default:"unknown" "keeper_name" e.payload in
+  let input_tokens = Safe_ops.json_int_opt "input_tokens" e.payload in
+  let output_tokens = Safe_ops.json_int_opt "output_tokens" e.payload in
+  let cache_creation_tokens =
+    Safe_ops.json_int_opt "cache_creation_tokens" e.payload
   in
-  all_events
-  |> List.filter_map (fun (e : Activity_graph.event) ->
-       let ts = Float.of_int e.ts_ms /. 1000.0 in
-       (* Pure-shape JSON access via Safe_ops: no exception swallow, no
-          performative [Cancelled] re-raise. Behavior parity with the prior
-          [try ... |> to_X with _ -> default] pattern (* cancel-guard-ok: prose *) on missing/wrong-typed
-          fields; widens acceptance to string-coerced numerics per the
-          codebase convention documented in Safe_ops.json_*_opt. *)
-       let keeper_name = Safe_ops.json_string ~default:"unknown" "keeper_name" e.payload in
-       let input_tokens = Safe_ops.json_int_opt "input_tokens" e.payload in
-       let output_tokens = Safe_ops.json_int_opt "output_tokens" e.payload in
-       let cache_creation_tokens =
-         Safe_ops.json_int_opt "cache_creation_tokens" e.payload
-       in
-       let cache_read_tokens = Safe_ops.json_int_opt "cache_read_tokens" e.payload in
-       let cache_miss_input_tokens =
-         Safe_ops.json_int_opt "cache_miss_input_tokens" e.payload
-       in
-       let cost_usd = Safe_ops.json_float_opt "cost_usd" e.payload in
-       let latency_ms = Safe_ops.json_int_opt "latency_ms" e.payload in
-       let model_used = Safe_ops.json_string ~default:"unknown" "model_used" e.payload in
-       let work_kind =
-         (* Cycle break — codec moved to lib/Turn_mode_codec
-            (was Keeper_unified_metrics.work_kind_of_json in lib/keeper/). *)
-         Turn_mode_codec.work_kind_of_json e.payload
-         |> Option.value ~default:"unknown"
-       in
-       let context_ratio = Safe_ops.json_float_opt "context_ratio" e.payload in
-       let tools_used = Safe_ops.json_string_list "tools_used" e.payload in
-       let m key = Option.value ~default:`Null (Json_util.assoc_member_opt key e.payload) in
-       let optional_fields =
-         let reasoning =
-           match m "reasoning_tokens" with
-           | `Int n -> [("reasoning_tokens", `Int n)]
-           | _ -> []
-         in
-        let tps =
-          match m "tokens_per_second" with
-          | `Float v -> [("tokens_per_second", `Float v)]
-          | _ -> []
-        in
-        let prompt_tps =
-          match m "prompt_per_second" with
-          | `Float v -> [("prompt_per_second", `Float v)]
-          | _ -> []
-        in
-        let hw_decode_tps =
-          match m "hw_decode_tokens_per_second" with
-          | `Float v -> [("hw_decode_tokens_per_second", `Float v)]
-          | _ -> []
-        in
-         reasoning @ tps @ prompt_tps @ hw_decode_tps
-       in
-       Some
-         {
-           ts;
-           ts_iso = e.ts_iso;
-           kind = Turn_completed { input_tokens; output_tokens; cost_usd };
-           detail =
-             `Assoc
-               ([
-                 ("keeper_name", `String keeper_name);
-                 ("input_tokens", Json_encode.int_opt input_tokens);
-                 ("output_tokens", Json_encode.int_opt output_tokens);
-                 ("cache_creation_tokens", Json_encode.int_opt cache_creation_tokens);
-                 ("cache_read_tokens", Json_encode.int_opt cache_read_tokens);
-                 ("cache_miss_input_tokens", Json_encode.int_opt cache_miss_input_tokens);
-                 ("cost_usd", Json_encode.float_opt cost_usd);
-                 ("latency_ms", Json_encode.int_opt latency_ms);
-                 ("model_used", `String model_used);
-                 ("work_kind", `String work_kind);
-                 ("context_ratio", Json_encode.float_opt context_ratio);
-                 ("tools_used", `List (List.map (fun s -> `String s) tools_used));
-               ] @ optional_fields);
-         })
+  let cache_read_tokens = Safe_ops.json_int_opt "cache_read_tokens" e.payload in
+  let cache_miss_input_tokens =
+    Safe_ops.json_int_opt "cache_miss_input_tokens" e.payload
+  in
+  let cost_usd = Safe_ops.json_float_opt "cost_usd" e.payload in
+  let latency_ms = Safe_ops.json_int_opt "latency_ms" e.payload in
+  let model_used = Safe_ops.json_string ~default:"unknown" "model_used" e.payload in
+  let work_kind =
+    Turn_mode_codec.work_kind_of_json e.payload
+    |> Option.value ~default:"unknown"
+  in
+  let context_ratio = Safe_ops.json_float_opt "context_ratio" e.payload in
+  let tools_used = Safe_ops.json_string_list "tools_used" e.payload in
+  let m key = Option.value ~default:`Null (Json_util.assoc_member_opt key e.payload) in
+  let optional_fields =
+    let reasoning =
+      match m "reasoning_tokens" with
+      | `Int n -> [("reasoning_tokens", `Int n)]
+      | _ -> []
+    in
+   let tps =
+     match m "tokens_per_second" with
+     | `Float v -> [("tokens_per_second", `Float v)]
+     | _ -> []
+   in
+   let prompt_tps =
+     match m "prompt_per_second" with
+     | `Float v -> [("prompt_per_second", `Float v)]
+     | _ -> []
+   in
+   let hw_decode_tps =
+     match m "hw_decode_tokens_per_second" with
+     | `Float v -> [("hw_decode_tokens_per_second", `Float v)]
+     | _ -> []
+   in
+    reasoning @ tps @ prompt_tps @ hw_decode_tps
+  in
+  {
+    ts;
+    ts_iso = e.ts_iso;
+    kind = Turn_completed { input_tokens; output_tokens; cost_usd };
+    detail =
+      `Assoc
+        ([
+          ("keeper_name", `String keeper_name);
+          ("input_tokens", Json_encode.int_opt input_tokens);
+          ("output_tokens", Json_encode.int_opt output_tokens);
+          ("cache_creation_tokens", Json_encode.int_opt cache_creation_tokens);
+          ("cache_read_tokens", Json_encode.int_opt cache_read_tokens);
+          ("cache_miss_input_tokens", Json_encode.int_opt cache_miss_input_tokens);
+          ("cost_usd", Json_encode.float_opt cost_usd);
+          ("latency_ms", Json_encode.int_opt latency_ms);
+          ("model_used", `String model_used);
+          ("work_kind", `String work_kind);
+          ("context_ratio", Json_encode.float_opt context_ratio);
+          ("tools_used", `List (List.map (fun s -> `String s) tools_used));
+        ] @ optional_fields);
+  }
+;;
+
+let timeline_event_of_activity ~include_tool_calls (e : Activity_graph.event) =
+  match Activity_event_kind.of_string e.kind with
+  | Keeper_turn Completed -> Some (turn_completed_event e)
+  | Tool_execution (External_tool_called | Keeper_in_turn_tool_executed) ->
+    if include_tool_calls then Some (tool_call_event e) else None
+  | Keeper_turn (Input_required | Blocked | Cancelled | Skipped) | Other _ -> None
+;;
+
+(* This agent's newest [limit] tool calls and turns since [cutoff], and how
+   many rows on the way were not an event. [limit] counts the agent's own
+   events, so a busy workspace cannot crowd them out. The read runs on a
+   worker: a quiet agent's answer can take whole day files. *)
+let activity_events (config : Workspace.config) ~agent_name ~cutoff ~limit
+    ~include_tool_calls =
+  let shown e = Option.is_some (timeline_event_of_activity ~include_tool_calls e) in
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Activity_graph.newest config ~since:cutoff ~limit
+      ~keep:(fun e -> activity_event_matches_agent ~agent_name e && shown e)
+      ())
+  |> Result.map (fun (read : Activity_graph.newest) ->
+    ( List.filter_map (timeline_event_of_activity ~include_tool_calls) read.events
+    , read.unreadable_rows ))
+;;
 
 (* Neutral projection of one keeper chat line for the timeline. The chat
    store (.masc/keeper_chat/<keeper>.jsonl) lives in the keeper subsystem,
@@ -512,10 +499,13 @@ let add_to_summary summary event =
    chat events so this module never depends on the keeper subsystem. *)
 let build_timeline ?(load_chat = fun ~agent_name:_ -> ([] : chat_line list))
     (config : Workspace.config) ~agent_name ~since_hours ~limit
-    ~include_tasks ~include_board:_ ~include_tool_calls =
+    ~include_tasks ~include_tool_calls =
+  let open Result.Syntax in
   let now = Time_compat.now () in
   let cutoff = now -. (since_hours *. Masc_time_constants.hour) in
-  (* Collect events from the default namespace. *)
+  let+ activity_evts, unreadable_activity_rows =
+    activity_events config ~agent_name ~cutoff ~limit ~include_tool_calls
+  in
   let all_events =
     let agent_evts = agent_events config ~agent_name in
     let task_evts =
@@ -523,16 +513,8 @@ let build_timeline ?(load_chat = fun ~agent_name:_ -> ([] : chat_line list))
       else []
     in
     let msg_evts = message_events config ~agent_name ~limit in
-    let tool_evts =
-      if include_tool_calls then tool_call_events config ~agent_name ~limit
-      else []
-    in
-    let turn_evts =
-      turn_completed_events config ~agent_name ~limit
-    in
     let chat_evts = chat_events (load_chat ~agent_name) in
-    agent_evts @ task_evts @ msg_evts @ tool_evts @ turn_evts
-    @ chat_evts
+    agent_evts @ task_evts @ msg_evts @ activity_evts @ chat_evts
   in
   (* Filter by time cutoff and sort chronologically. [stable_sort] (not
      [sort]) so events sharing a timestamp keep their source order — a
@@ -579,6 +561,7 @@ let build_timeline ?(load_chat = fun ~agent_name:_ -> ([] : chat_line list))
       ( "period",
         `Assoc [ ("from", `String since_iso); ("to", `String now_iso) ] );
       ("events", `List (List.map event_to_json events));
+      ("unreadable_activity_rows", `Int unreadable_activity_rows);
       ( "summary",
         `Assoc
           [
@@ -600,10 +583,6 @@ let build_timeline ?(load_chat = fun ~agent_name:_ -> ([] : chat_line list))
    [Tool_schemas_agent_timeline], beside every other surface's. *)
 let schemas : Masc_domain.tool_schema list = Tool_schemas_agent_timeline.schemas
 
-(* Typed result. Success carries the [build_timeline]
-   [Yojson.Safe.t] envelope as [~data:json] first-class (drops the
-   [Yojson.Safe.to_string] round-trip). *)
-
 type target =
   | Keeper of
       { keeper_name : Keeper_id.Keeper_name.t
@@ -611,16 +590,16 @@ type target =
       }
   | Agent of string
 
-let handle_agent_timeline ?target ?load_chat ~tool_name ~start_time (ctx : context) args
+let handle_agent_timeline ?target ~tool_name ~start_time (ctx : context) args
   : Tool_result.result
   =
-  let agent_name, effective_load_chat =
+  let agent_name, load_chat =
     match target with
     | Some (Keeper { keeper_name; load_chat = load_keeper_chat }) ->
       ( Keeper_id.Keeper_name.to_string keeper_name
       , Some (fun ~agent_name:(_ : string) -> load_keeper_chat keeper_name) )
     | Some (Agent raw) -> raw, None
-    | None -> get_string args "agent_name" "", load_chat
+    | None -> get_string args "agent_name" "", None
   in
   if String.length agent_name = 0 then
     error_result_typed
@@ -632,27 +611,27 @@ let handle_agent_timeline ?target ?load_chat ~tool_name ~start_time (ctx : conte
     let since_hours = get_float args "since_hours" 24.0 in
     let limit = get_int args "limit" 50 in
     let include_tasks = get_bool args "include_tasks" true in
-    let include_board = get_bool args "include_board" false in
     let include_tool_calls = get_bool args "include_tool_calls" true in
-    let json =
-      build_timeline ?load_chat:effective_load_chat ctx.config ~agent_name ~since_hours ~limit
-        ~include_tasks ~include_board ~include_tool_calls
-    in
-    Tool_result.make_ok ~tool_name ~start_time ~data:json ()
+    match
+      build_timeline ?load_chat ctx.config ~agent_name ~since_hours ~limit
+        ~include_tasks ~include_tool_calls
+    with
+    | Ok json -> Tool_result.make_ok ~tool_name ~start_time ~data:json ()
+    | Error error ->
+      error_result_typed
+        ~tool_name
+        ~start_time
+        ~code:Internal_error
+        ("the activity events could not be read: "
+         ^ Dated_jsonl.read_error_to_string error)
 
-(* Dispatch routes by tool name and threads [load_chat] to the handler; the
-   timeline read and its telemetry live in the handler / build path, not in
-   this pure router.
-   TEL-OK: pure dispatch router, delegates the significant action (and its
-   telemetry) to [handle_agent_timeline]; no action of its own to instrument. *)
-let dispatch ?target ?load_chat (ctx : context) ~name ~args : Tool_result.result option =
+let dispatch ?target (ctx : context) ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   match Tool_schemas_agent_timeline.operation_of_tool_name name with
   | None -> None
   | Some Tool_schemas_agent_timeline.Agent_timeline ->
       Some
-        (handle_agent_timeline ?target ?load_chat ~tool_name:name ~start_time:start ctx
-           args)
+        (handle_agent_timeline ?target ~tool_name:name ~start_time:start ctx args)
 
 (* ================================================================ *)
 (* Tool_spec registration                                           *)

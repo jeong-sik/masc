@@ -161,15 +161,6 @@ type thread_name = Thread_name of string
 
 let thread_name_max_characters = 100
 
-let utf_8_characters value =
-  let rec count index characters =
-    if index >= String.length value then characters
-    else
-      let decoded = String.get_utf_8_uchar value index in
-      count (index + Uchar.utf_decode_length decoded) (characters + 1)
-  in
-  count 0 0
-
 let thread_name_of_string source =
   let value = String.trim source in
   if value = "" then Error "thread name must not be blank"
@@ -177,7 +168,7 @@ let thread_name_of_string source =
     Error "thread name must be valid UTF-8"
   else if String.exists (fun c -> Char.code c < 0x20 || Char.code c = 0x7f) value
   then Error "thread name must not contain control characters"
-  else if utf_8_characters value > thread_name_max_characters then
+  else if String_util.utf8_length value > thread_name_max_characters then
     Error
       (Printf.sprintf "thread name must be at most %d characters"
          thread_name_max_characters)
@@ -600,32 +591,16 @@ let send_message ?clock ?(timeout_sec = Masc_http_client.default_request_timeout
          request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body
            ~request_id:(next_request_id "send") parse_response)
 
-(* Scan a UTF-8 string by index so cutting a long response never makes
-   a copy of everything after the cut. *)
-let chunk_end text ~start ~limit =
-  let size = String.length text in
-  let rec walk pos remaining =
-    if pos >= size || remaining = 0 then pos
-    else
-      let width = String.get_utf_8_uchar text pos |> Uchar.utf_decode_length in
-      walk (pos + width) (remaining - 1)
-  in
-  if limit <= 0 || size - start <= limit then size else walk start limit
-;;
-
-let split_at_codepoint text ~limit =
-  let size = String.length text in
-  let cut = chunk_end text ~start:0 ~limit in
-  if cut = size then text, ""
-  else String.sub text 0 cut, String.sub text cut (size - cut)
-;;
-
+(* Scan by index so cutting a long response never makes a copy of everything
+   after the cut. *)
 let chunks text ~limit =
   let size = String.length text in
   let next start =
     if start >= size then None
     else
-      let stop = chunk_end text ~start ~limit in
+      let stop =
+        if limit <= 0 then size else String_util.utf8_offset ~from:start text ~chars:limit
+      in
       let part =
         if start = 0 && stop = size then text else String.sub text start (stop - start)
       in
@@ -638,7 +613,7 @@ let chunks text ~limit =
    on a codepoint boundary so the result is valid UTF-8.
    Discord rejects messages exceeding 2000 Unicode scalar units. *)
 let truncate_to_limit content =
-  fst (split_at_codepoint content ~limit:message_content_limit)
+  String_util.utf8_char_prefix ~max_chars:message_content_limit content
 
 let build_edit_request ~token ~channel_id ~message_id ~content () =
   let url =
@@ -848,9 +823,7 @@ let embed_description_limit = 4096
 
 let fit_embed_text ~limit text =
   if limit <= 0 then ""
-  else if String_util.utf8_length text <= limit then text
-  else if limit = 1 then "…"
-  else fst (split_at_codepoint text ~limit:(limit-1)) ^ "…"
+  else String_util.to_string (String_util.utf8_truncate ~max_chars:limit ~suffix:"…" text)
 
 let validate_embeds embeds =
   let length = String_util.utf8_length in

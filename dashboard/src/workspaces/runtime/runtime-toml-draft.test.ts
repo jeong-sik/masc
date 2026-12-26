@@ -37,7 +37,7 @@ function serve(saved: Promise<void> = Promise.resolve()) {
     if (url.endsWith('/raw')) {
       await saved
       file.text = String(JSON.parse(String(init?.body)).source_text)
-      const receipt = committedRuntimeTomlConfigFixture({ ok: true, path, file_name: 'runtime.toml', source_text: file.text })
+      const receipt = committedRuntimeTomlConfigFixture({ ok: true, path, source_text: file.text })
       file.revision = receipt.source_revision
       return Response.json(receipt)
     }

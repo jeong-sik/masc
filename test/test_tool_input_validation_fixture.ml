@@ -62,3 +62,35 @@ let retired_alias_rejection_message =
   "Tool 'masc_transition' received retired transition alias field(s): note, \
    to; use action and notes"
 ;;
+
+(* A Keeper's call of a tool registered with [schema]: the arguments the tool
+   received, or the refusal that kept it from running. *)
+let call_registered ~schema ~tool_name ~args =
+  Tool_dispatch.clear_hooks ();
+  let schema : Masc_domain.tool_schema =
+    { name = tool_name; description = "test"; input_schema = schema }
+  in
+  Tool_dispatch.publish ~schema ~tag:Mod_misc ~binding:Tag_dispatch;
+  Tool_input_validation.register_pre_hook ();
+  let received = ref None in
+  let result =
+    Tool_dispatch.guarded_keeper_dispatch
+      ~route:(Result.get_ok (Tool_dispatch.resolve ~name:tool_name))
+      ~args
+      ~before_handler:(fun ~name:_ -> None)
+      ~tag_handler:(fun ~name ~args ->
+        received := Some args;
+        Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ~data:args ())
+  in
+  Option.to_result !received ~none:result
+
+let received ~schema ~tool_name ~args =
+  match call_registered ~schema ~tool_name ~args with
+  | Ok received -> received
+  | Error refusal -> Alcotest.failf "%s refused: %s" tool_name (Tool_result.message refusal)
+
+let refusal ~schema ~tool_name ~args =
+  match call_registered ~schema ~tool_name ~args with
+  | Error refusal -> refusal
+  | Ok received ->
+    Alcotest.failf "%s ran with %s" tool_name (Yojson.Safe.to_string received)

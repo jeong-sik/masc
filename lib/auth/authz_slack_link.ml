@@ -33,12 +33,13 @@ let link zone ~person ~draw account =
 ;;
 
 let record_if zone ~person ~guard link_id event =
-  let* draft =
-    Authz_write.draft ~author:(Author.person person) ~kind (Authz_slack_link_event.to_body event)
-  in
   let* checked =
-    Authz_zone.commit_if zone ~guard draft
-    |> Result.map_error (fun error -> Authz_write.Commit_failed error)
+    Authz_write.commit_if
+      zone
+      ~guard
+      ~author:(Author.person person)
+      ~kind
+      (Authz_slack_link_event.to_body event)
   in
   Ok (Result.map (fun (_ : Authz_zone.committed) -> link_id) checked)
 ;;

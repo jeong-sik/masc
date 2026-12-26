@@ -69,7 +69,7 @@ it('keeps a pasted key in the request alone, whatever comes back', async () => {
     connects(() => settings, AFTER),
   ])
   const seen: string[] = []
-  effect(() => { seen.push(JSON.stringify([[...flow.rows.value], line.now.value, line.undo.value, line.unsaved.value])) })
+  effect(() => { seen.push(JSON.stringify([[...flow.rows.value], line.now.value, line.told.value, line.unsaved.value])) })
 
   await flow.connect(ROW, BY_KEY)
   expect(row()?.outcome).toEqual({ kind: 'undone', act: 'connect', why: { kind: 'refused', refusals: [{ code: 'key_refused' }] } })

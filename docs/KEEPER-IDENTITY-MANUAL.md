@@ -32,7 +32,7 @@ Keeper's GitHub requests from there, so the endpoint needs `gh` and `curl`.
 
 ## The ones that just work
 
-On the dashboard, open **Settings → Connections & Secrets** on the Keeper page
+On the dashboard, open **Settings → Messengers, Services & Secrets** on the Keeper page
 and press **Connect**.
 A new browser tab opens on the service's consent page. If it does not, the
 panel shows the link.
@@ -275,7 +275,7 @@ reaches this server.
 
 **2. Google Workspace personal setup**
 
-1. Open the Keeper's **Settings → Connections & Secrets** and select **App settings** on any
+1. Open the Keeper's **Settings → Messengers, Services & Secrets** and select **App settings** on any
    Google service. Choose the account alias first. Changing accounts clears the
    app fields.
 2. Open [Google personal setup](https://developers.google.com/workspace/guides/configure-mcp-servers)

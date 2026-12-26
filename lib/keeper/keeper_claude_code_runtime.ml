@@ -950,7 +950,7 @@ let log_composition ~keeper_name ~runtime_label ~session_mode ~prompt ~system_pr
      | Runtime_claude_turn.Start_unsaved -> "start_unsaved"
      | Runtime_claude_turn.Resume _ -> "resume")
     (String.length prompt)
-    (Option.fold ~none:0 ~some:String.length system_prompt)
+    (String.length system_prompt)
     (List.length dynamic_tools)
     tool_surface_bytes
     (List.length upfront_tools)
@@ -1346,20 +1346,16 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     (* On a resume the notice takes effect if this turn compacts: the client
        reads this file again then. *)
     let system_file_messages = system_file_messages @ Option.to_list retained_notice in
-    (* [None] means "masc named no system prompt, take the client's built-in
-       one" since #33072 stopped passing [--system-prompt ""]. The probe and
-       fusion callers build [None] directly and do not pass through this
-       path. This composition always carries [prepared.system_prompt], which
-       [Host.prepare_turn] refused when blank, so the joined text is never
-       empty (#33165). *)
+    (* [Host.prepare_turn] has already refused a blank Keeper prompt. *)
     let system_prompt =
-      Some
-        ((prepared.system_prompt :: system_file_messages)
-         |> List.filter (fun text -> String.trim text <> "")
-         |> String.concat "\n\n"
-         |> String.trim)
+      (prepared.system_prompt :: system_file_messages)
+      |> List.filter (fun text -> String.trim text <> "")
+      |> String.concat "\n\n"
+      |> String.trim
     in
-    let client_config = { process_config with system_prompt } in
+    let client_config =
+      { process_config with system_prompt = Some (Runtime_claude_command.Replace_for_session system_prompt) }
+    in
     let* () =
       Runtime_claude_code.validate_prompt client_config ~session_mode ~prompt
       |> Result.map_error (claude_error_to_core_error ~account)
@@ -1414,7 +1410,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        the claim open, and an open claim refuses every later turn of this
        process. *)
     log_composition ~keeper_name ~runtime_label ~session_mode ~prompt
-      ~system_prompt:client_config.system_prompt dynamic_tools;
+      ~system_prompt dynamic_tools;
     let* claim =
       Claim.take found
         ~session:

@@ -308,8 +308,9 @@ let search_with_rank ~rank ~base_path ~query ~limit =
     let remaining = List.mapi (fun ordinal text -> ordinal, text) texts
       |> List.filter_map (fun (ordinal, text) ->
            if String_util.contains_all_query_terms_ci text query then Some ordinal else None) in
+    let taken = Array.make (List.length candidates) false in
     let selected = List.fold_left (fun ordered ordinal ->
-      if List.mem ordinal ordered then ordered else ordinal :: ordered)
+      if taken.(ordinal) then ordered else (taken.(ordinal) <- true; ordinal :: ordered))
       [] (literal @ fragments @ remaining) |> List.rev in
     let candidates = Array.of_list candidates in
     let matches = List.take limit selected |> List.map (fun ordinal ->

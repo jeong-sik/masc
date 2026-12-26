@@ -30,7 +30,8 @@ let test_wiki () =
     Fs_compat.remove_tree root) @@ fun () ->
   Tool_dispatch.clear_hooks ();
   Tool_registry.reset ();
-  Tool_dispatch.register_module_tag ~schemas:Tool_wiki.schemas ~tag:Mod_wiki;
+  List.iter (fun schema -> Tool_dispatch.publish ~schema ~tag:Mod_wiki ~binding:Tag_dispatch)
+    Tool_wiki.schemas;
   let tool = "masc_wiki_list" in
   let descriptor = match Keeper_tool_descriptor.descriptors_for_internal tool with
     | [d] -> d

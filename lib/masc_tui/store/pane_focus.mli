@@ -42,6 +42,11 @@ val body_has_focus : Model.t -> bool
     renderers MUST gate [focused] through this SSOT helper so two surfaces never
     appear simultaneously focused. *)
 
+val pane_takes_keys : Model.t -> int -> bool
+(** Keys go to pane [idx] of the body. What a card shows for its keys to act on is
+    decided by this and not by {!pane_focused}: the terminal window can lose its
+    focus and the keys still go where they went. *)
+
 val pane_focused : Model.t -> int -> bool
 (** [body_has_focus m && m.nav.pane_index = idx]. *)
 

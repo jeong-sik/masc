@@ -540,12 +540,6 @@ let fiber_health_of ~base_path name =
   |> fiber_health_of_entry
 ;;
 
-let crash_log_of ~base_path name =
-  match get ~base_path name with
-  | Some entry -> entry.crash_log
-  | None -> []
-;;
-
 let restore_supervisor_state ~base_path name ~restart_count ~crash_log =
   Error_tracking.restore_supervisor_state
     ~base_path
@@ -1104,6 +1098,5 @@ module For_testing = struct
   let unregistered_base_path = ""
   let record_restart = record_restart
   let set_started_at_for_test = set_started_at_for_test
-  let crash_log_of = crash_log_of
   let restore_supervisor_state = restore_supervisor_state
 end

@@ -203,7 +203,7 @@ let stored_call (replayable : Keeper_gate.replayable) input : stored_call =
        not wall-clock bound, so a post-approval replay still lands. Listen is
        the opposite: its microphone window expires while the judge runs, so it
        never enters the Gate (see keeper_tool_voice_runtime.ml). The approved
-       input is the tool call verbatim. *)
+       input is the tool call with its secrets masked. *)
     Readable (Speak input)
   | Replay_media_read ->
     (* The producer checks it against the original that it names. *)
@@ -900,7 +900,7 @@ let binding_for_fragment ~(resolution : Keeper_event_queue.hitl_resolution) frag
       ; "input_kind", `String input_kind; "input_fingerprint", `String input_fingerprint ] in
     Keeper_chat_delivery_identity.approval_input_binding
       ~approval_id:resolution.approval_id
-      ~input_fingerprint:(Agent_core_sha256.hex (Yojson.Safe.to_string source)))
+      ~input_fingerprint:(Agent_core_sha256.digest_string (Yojson.Safe.to_string source)))
 ;;
 
 let bind_model_fragment ~resolution fragment =
@@ -1110,8 +1110,11 @@ let start
                   ~args)
              carried))
   | Search_web args ->
+    (* What a replay gets is stored whole, and the Keeper reads it page by
+       page, so there is no message to fit. *)
     Ok
       (Keeper_tool_in_process_runtime.handle_web_search_with_outcome
+         ~fits_ceiling:(fun _ -> true)
          ~config
          ~meta
          ?continuation_channel
@@ -1122,6 +1125,7 @@ let start
   | Fetch_web args ->
     Ok
       (Keeper_tool_in_process_runtime.handle_web_fetch_with_outcome
+         ~fits_ceiling:(fun _ -> true)
          ~config
          ~meta
          ?continuation_channel

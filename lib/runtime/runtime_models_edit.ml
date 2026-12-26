@@ -47,8 +47,9 @@ type change =
   | Set_spare of string option
   | Assign of
       { keepers : Keeper_id.Keeper_name.t list
-      ; order : string option
+      ; order : string
       }
+  | Unassign of string list
   | Replace_model of
       { service : Runtime_service.t
       ; model : string
@@ -299,21 +300,26 @@ let set_routes routes name state =
   { state with text; config = List.fold_left (route_config name) state.config routes }
 ;;
 
-let assign keepers order state =
-  let order_of keeper =
-    List.assoc_opt (Keeper_name.to_string keeper) state.config.keeper_assignments
+let assign names order state =
+  let order_of name = List.assoc_opt name state.config.keeper_assignments in
+  let walks order name = Option.equal String.equal (order_of name) order in
+  let moving = List.filter (fun name -> not (walks order name)) names in
+  (* A row taken out for a name no Keeper can have is not written again. *)
+  let goes_back before =
+    let names = List.filter (walks before) moving in
+    match before with
+    | None -> Some (Unassign names)
+    | Some order ->
+      (match List.filter_map (fun name -> Result.to_option (Keeper_name.of_string name)) names with
+       | [] -> None
+       | _ :: _ as keepers -> Some (Assign { keepers; order }))
   in
-  let walks order keeper = Option.equal String.equal (order_of keeper) order in
-  let moving = List.filter (fun keeper -> not (walks order keeper)) keepers in
   let back =
     List.sort_uniq (Option.compare String.compare) (List.map order_of moving)
-    |> List.map (fun before -> Assign { keepers = List.filter (walks before) moving; order = before })
+    |> List.filter_map goes_back
   in
   let+ state =
-    set_routes
-      (List.map (fun keeper -> Text.Keeper_assignment (Keeper_name.to_string keeper)) moving)
-      order
-      state
+    set_routes (List.map (fun name -> Text.Keeper_assignment name) moving) order state
   in
   state, Some back
 ;;
@@ -1284,7 +1290,9 @@ let rec make state = function
     let back = Set_spare state.config.spare_lane_id in
     let+ state = set_routes [ Text.Spare_lane ] order state in
     state, Some [ back ]
-  | Assign { keepers; order } -> assign keepers order state
+  | Assign { keepers; order } ->
+    assign (List.map Keeper_name.to_string keepers) (Some order) state
+  | Unassign names -> assign names None state
   | Replace_model { service; model; effort; by } ->
     (match replacements ~service ~model ~effort ~by state with
      | [] ->

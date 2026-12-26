@@ -494,6 +494,34 @@ Proof. destruct prior; split; discriminate. Qed.
 
 From Stdlib Require Import List.
 Import ListNotations.
+
+(** A scheduled Keeper works for itself. Its result may name an old
+    Slack route. Each row must be a schedule bearing a receipt issued to
+    this Keeper's owner. An empty list denotes no such batch. *)
+Inductive tool_origin := Sender_required | Owner_schedules.
+
+Definition tool_origin_of {Row} (owner_schedule : Row -> bool) (rows : list Row) :=
+  match rows with
+  | [] => Sender_required
+  | _ :: _ => if forallb owner_schedule rows then Owner_schedules else Sender_required
+  end.
+
+Definition recheck_sender (origin : tool_origin) (review : bool) :=
+  match origin with
+  | Sender_required => true
+  | Owner_schedules => review
+  end.
+
+Theorem only_owner_schedules_skip_recheck {Row} (owner_schedule : Row -> bool) rows review :
+  recheck_sender (tool_origin_of owner_schedule rows) review = false <->
+  review = false /\ rows <> [] /\ Forall (fun r => owner_schedule r = true) rows.
+Proof.
+  rewrite Forall_forall, <- forallb_forall.
+  destruct rows as [|r rs].
+  - split; [discriminate | intros [_ [H _]]; contradiction].
+  - unfold tool_origin_of. destruct (forallb owner_schedule (r :: rs));
+      destruct review; cbn; intuition discriminate.
+Qed.
 Definition all_issues : list issue :=
   Explain Unspecified :: Explain Timeout :: Explain Conversation_full ::
   Explain Input_limit :: Explain Busy :: Explain Interrupted ::

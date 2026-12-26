@@ -989,6 +989,29 @@ let run_argv_with_status_split_streaming ?timeout_sec ?env ?cwd ?fallback_policy
   |> with_status
 ;;
 
+(* What a held-open run that raised reports. Cancellation is the caller's to
+   re-raise. *)
+let held_open_failure argv ~label ~phase_ref ~stdout_buf ~stderr_buf = function
+  | Explicit_process_timeout timeout_sec ->
+    note_explicit_timeout argv ~timeout_sec ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
+    let stdout = Exec_buffer.render stdout_buf in
+    let stderr = Exec_buffer.render stderr_buf in
+    let stderr = timeout_stderr ~label ~timeout_sec ~stdout ~stderr in
+    timed_out_status, stdout, stderr
+  | exn when not (in_spawn_phase phase_ref) && Eio_process_capture.is_downstream_pipe_closed exn ->
+    Log.Misc.debug "[Process_eio] held-open stdin pipe closed by reader: %s — %s"
+      label (Printexc.to_string exn);
+    ( Unix.WEXITED 127
+    , Exec_buffer.render stdout_buf
+    , process_error_output ~label ~reason:"pipe closed by reader" () )
+  | exn ->
+    Log.Misc.error "[Process_eio] held-open stdin argv error: %s — %s"
+      label (Printexc.to_string exn);
+    ( Unix.WEXITED 127
+    , Exec_buffer.render stdout_buf
+    , process_error_output ~label ~reason:(reason_of_exn_for_output exn) () )
+;;
+
 let run_argv_with_stdin_held_open_and_status_split
     ?timeout_sec
     ?env
@@ -1025,25 +1048,82 @@ let run_argv_with_stdin_held_open_and_status_split
           in
           unix_status, Exec_buffer.render stdout_buf, Exec_buffer.render stderr_buf)
       with
-      | Explicit_process_timeout timeout_sec ->
-        note_explicit_timeout argv ~timeout_sec ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
-        let stdout = Exec_buffer.render stdout_buf in
-        let stderr = Exec_buffer.render stderr_buf in
-        let stderr = timeout_stderr ~label ~timeout_sec ~stdout ~stderr in
-        timed_out_status, stdout, stderr
       | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn when not (in_spawn_phase phase_ref) && Eio_process_capture.is_downstream_pipe_closed exn ->
-        Log.Misc.debug "[Process_eio] held-open stdin pipe closed by reader: %s — %s"
-          label (Printexc.to_string exn);
-        ( Unix.WEXITED 127
-        , Exec_buffer.render stdout_buf
-        , process_error_output ~label ~reason:"pipe closed by reader" () )
+      | exn -> held_open_failure argv ~label ~phase_ref ~stdout_buf ~stderr_buf exn)
+
+type unready =
+  | Ready_line_late
+  | Other_first_line of string
+  | Ended_before_ready of Unix.process_status option
+  | Failed_before_ready of string
+
+type after_ready =
+  | Request_withheld of
+      { cause : unready
+      ; stderr : string
+      }
+  | Request_written of Unix.process_status * string * string
+
+(* The two waits run one after the other in one fiber, and the request is
+   written only between them. So a wait that ended without the ready line has
+   written nothing, whichever way it ended. *)
+let run_argv_with_stdin_after_ready ?env ?on_stdout_chunk ?on_stderr_chunk ~ready_line
+    ~ready_within_sec ~timeout_sec ~on_request_write ~stdin_content argv =
+  let timeout_sec = validate_timeout_sec (Some timeout_sec) in
+  Exec_tap.record ~kind:Exec_tap.Process_eio_run_argv_with_stdin_and_status ~argv ?env ();
+  with_runtime (function
+    | None ->
+      Request_withheld
+        { cause = Failed_before_ready "initialized Eio runtime required"; stderr = "" }
+    | Some { proc_mgr; clock; cwd_default } ->
+      let stdout_buf = create_capture () and stderr_buf = create_capture () in
+      let label = String.concat " " (List.map Filename.quote argv) in
+      let phase_ref = ref Eio_process_capture.Spawning in
+      let request_written = ref false in
+      try
+        Eio.Switch.run @@ fun sw ->
+        let connecting = start_budget (Some ready_within_sec) in
+        Eio_process_capture.with_held_child ~pipe:(pipe_for_policy connecting Eio_only)
+          ~phase_ref ~sw proc_mgr ~cwd:cwd_default ?env ~clock argv ?on_stdout_chunk
+          ?on_stderr_chunk stdout_buf stderr_buf
+        @@ fun child ->
+        let ready =
+          with_explicit_timeout_exn clock connecting ~finished:(finished phase_ref) @@ fun () ->
+          match child.first_line ~expected:ready_line with
+          | Eio_process_capture.Expected_line -> Ok ()
+          | Other_line line -> Error (Other_first_line line)
+          | No_line -> Error (Ended_before_ready (Some (child.await_exit ())))
+        in
+        match ready with
+        | Error cause -> Request_withheld { cause; stderr = Exec_buffer.render stderr_buf }
+        | Ok () ->
+          (* A failed first write can still have delivered a prefix. *)
+          request_written := true;
+          on_request_write ();
+          let status =
+            with_explicit_timeout_exn clock (start_budget timeout_sec)
+              ~finished:(finished phase_ref)
+            @@ fun () -> child.exchange ~stdin_content
+          in
+          Request_written (status, Exec_buffer.render stdout_buf, Exec_buffer.render stderr_buf)
+      with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | exn when !request_written ->
+        let status, stdout, stderr =
+          held_open_failure argv ~label ~phase_ref ~stdout_buf ~stderr_buf exn
+        in
+        Request_written (status, stdout, stderr)
+      | Explicit_process_timeout timeout_sec ->
+        note_explicit_timeout argv ~timeout_sec
+          ~origin:(Eio_process_capture.timeout_origin !phase_ref) ~label;
+        Request_withheld { cause = Ready_line_late; stderr = Exec_buffer.render stderr_buf }
       | exn ->
-        Log.Misc.error "[Process_eio] held-open stdin argv error: %s — %s"
-          label (Printexc.to_string exn);
-        ( Unix.WEXITED 127
-        , Exec_buffer.render stdout_buf
-        , process_error_output ~label ~reason:(reason_of_exn_for_output exn) () ))
+        log_argv_error ~label exn;
+        Request_withheld
+          { cause = Failed_before_ready (reason_of_exn_for_output exn)
+          ; stderr = Exec_buffer.render stderr_buf
+          })
+;;
 
 let run_argv_with_stdin_and_status
     ?timeout_sec

@@ -86,7 +86,8 @@ export type RuntimeAlertRow =
   | {
     readonly kind: 'account_needs_person'
     readonly scopeId: string
-    /** The runtimes that use the account: the scope id is opaque. */
+    /** The account by the name a person gave it. Several can share one key or login. */
+    readonly accounts: NonEmptyNames
     readonly runtimeIds: NonEmptyNames
     readonly cause: RuntimeAccountCause
   }
@@ -95,20 +96,22 @@ export type RuntimeAlertRow =
     readonly assignmentId: string
     /** Epoch milliseconds: the earliest release a provider stated. */
     readonly releaseAt: number
-    readonly releaseRuntimeId: string
+    /** A model with the name of its account. */
+    readonly releaseModel: string
     readonly keepers: NonEmptyNames
   }
   | {
     readonly kind: 'verifier_lane_blocked'
     readonly laneId: string
-    readonly slotIds: NonEmptyNames
+    readonly models: NonEmptyNames
     /** Epoch milliseconds: the earliest stated release when one is known. */
     readonly releaseAt: number | null
-    readonly releaseRuntimeId: string | null
+    readonly releaseModel: string | null
   }
   | {
-    /** The server runs outside the Mac's open login, so it cannot read these runtimes' sign-ins. */
+    /** The server runs outside the Mac's open login, so it cannot read the sign-ins of these accounts. */
     readonly kind: 'outside_mac_login'
+    readonly accounts: NonEmptyNames
     readonly runtimeIds: NonEmptyNames
   }
 
@@ -167,7 +170,7 @@ function runtimeAlertSubject(alert: RuntimeAlertRow): string {
 }
 
 const RUNTIME_ACCOUNT_CAUSE_TEXT: Readonly<Record<RuntimeAccountCause, string>> = {
-  credential_rejected: 'provider가 자격 증명을 거절했습니다. 키나 로그인을 확인하세요.',
+  credential_rejected: '서비스가 이 계정의 키나 로그인을 거절했습니다. 「모델」 화면에서 키를 바꾸거나 다시 로그인하세요.',
   payment_refused: '구독이나 결제 문제로 거절됐습니다. 이 서비스의 구독, 결제 수단, 크레딧을 확인하세요. 조직 계정이면 관리자가 구독 로그인을 막았는지도 확인하세요.',
   every_request_refused: '가장 작은 요청까지 거절됐습니다. 결제나 사용 한도를 확인하세요.',
   key_unreadable: '이 계정에 쓸 키가 없습니다. 설정에 키 자리를 적거나, 적힌 키 파일이나 환경 변수를 고치세요. 모델 설정을 저장하거나 서버를 다시 켜면 돌아옵니다. 환경 변수는 서버를 다시 켜야 합니다.',
@@ -188,7 +191,7 @@ const RUNTIME_ALERT_HREF = ROUTE.models
 
 function runtimeAlertTitle(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
-    case 'account_needs_person': return `계정 확인 필요 · ${alert.runtimeIds.join(', ')}`
+    case 'account_needs_person': return `계정 확인 필요 · ${alert.accounts.join(', ')}`
     case 'no_callable_candidate': return `지금 부를 모델 없음 · 「${alert.assignmentId}」 순서`
     case 'verifier_lane_blocked': return `내부 작업 막힘 · ${resolveCopy(jobWords(alert.laneId).name)}`
     case 'outside_mac_login': return 'masc를 다시 시작해 주세요'
@@ -199,20 +202,20 @@ function runtimeAlertBody(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
     case 'account_needs_person': return RUNTIME_ACCOUNT_CAUSE_TEXT[alert.cause]
     case 'no_callable_candidate':
-      return `모든 모델이 쉽니다. 기다리는 Keeper: ${alert.keepers.join(', ')}. 먼저 풀리는 모델: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
+      return `모든 모델이 쉽니다. 기다리는 Keeper: ${alert.keepers.join(', ')}. 먼저 풀리는 모델: ${alert.releaseModel}, ${formatRuntimeRelease(alert.releaseAt)}`
     case 'verifier_lane_blocked':
-      return alert.releaseAt !== null && alert.releaseRuntimeId !== null
-        ? `모든 모델이 막혔습니다: ${alert.slotIds.join(', ')}. 먼저 풀리는 모델: ${alert.releaseRuntimeId} (${formatRuntimeRelease(alert.releaseAt)})`
-        : `모든 모델이 막혔습니다: ${alert.slotIds.join(', ')}. 저절로 풀리는 시각이 없습니다. 계정의 로그인과 한도, 모델의 도구 지원 설정, 공식 클라이언트의 업데이트를 확인하세요.`
+      return alert.releaseAt !== null && alert.releaseModel !== null
+        ? `모든 모델이 막혔습니다: ${alert.models.join(', ')}. 먼저 풀리는 모델: ${alert.releaseModel}, ${formatRuntimeRelease(alert.releaseAt)}`
+        : `모든 모델이 막혔습니다: ${alert.models.join(', ')}. 저절로 풀리는 시각이 없습니다. 계정의 로그인과 한도, 모델의 도구 지원 설정, 공식 클라이언트의 업데이트를 확인하세요.`
     case 'outside_mac_login':
-      return `masc가 지금 Mac 로그인 밖에서 돌고 있어 계정 로그인을 읽지 못합니다. Mac 화면에서 새로 연 터미널로 masc를 다시 시작하세요. 원격 접속(ssh)에서 다시 시작하면 풀리지 않습니다. 그래도 거절되는 계정만 다시 로그인하면 됩니다. 로그인을 읽지 못한 계정의 모델: ${alert.runtimeIds.join(', ')}`
+      return `masc가 지금 Mac 로그인 밖에서 돌고 있어 계정 로그인을 읽지 못합니다. Mac 화면에서 새로 연 터미널로 masc를 다시 시작하세요. 원격 접속(ssh)에서 다시 시작하면 풀리지 않습니다. 그래도 거절되는 계정만 다시 로그인하면 됩니다. 로그인을 읽지 못한 계정: ${alert.accounts.join(', ')}`
   }
 }
 
 /** The list does not say what cleared an alert: a model back, or Keepers moved or stopped. */
 function runtimeAlertClearedTitle(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
-    case 'account_needs_person': return `계정 알림 풀림 · ${alert.runtimeIds.join(', ')}`
+    case 'account_needs_person': return `계정 알림 풀림 · ${alert.accounts.join(', ')}`
     case 'no_callable_candidate': return `순서 알림 풀림 · 「${alert.assignmentId}」 순서`
     case 'verifier_lane_blocked': return `내부 작업 알림 풀림 · ${resolveCopy(jobWords(alert.laneId).name)}`
     case 'outside_mac_login': return 'Mac 로그인 알림 풀림'

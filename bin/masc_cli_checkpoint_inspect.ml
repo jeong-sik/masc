@@ -53,7 +53,7 @@ let inspect ~base_path ~keeper_name =
                                       "open_messages", `Int boundary.open_messages];
           "reference", `Assoc ["trace_id", `String trace_id;
                                "turn_count", `Int reference.turn_count;
-                               "content_sha256", `String reference.sha256];
+                               "content_sha256", `String (Agent_core_sha256.to_hex reference.sha256)];
           "checkpoint", checkpoint]
   in
   Ok (`Assoc (["schema", `String "masc.checkpoint-inspection.v1";

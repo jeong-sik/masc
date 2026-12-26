@@ -29,16 +29,33 @@ val max_image_bytes : unit -> int
     the runtime.toml this build carries. Oversized artifacts fail closed with
     [image_too_large]. *)
 
-val supported_image_media_types : string list
-(** MIME types admitted by [analyze_image]. The tool schema and runtime
-    validation share this list. *)
+type readable_image = private
+  { format : Image_format.t
+        (** What the bytes themselves name; a type that a caller or a sender
+            wrote beside them is never read. *)
+  ; bytes : string  (** At most {!max_image_bytes} long. *)
+  }
+(** An image that a vision call, a Keeper's image store or an image block may
+    hold. {!readable_image} is the only way to get one, so size and format are
+    judged once. Pixel dimensions are
+    {!Keeper_image_dimensions.image_dimensions}, kept apart so the chat store
+    can measure an attachment without this tool's dependency cone. *)
 
-val validate_media_type : string -> (string, string) result
-(** Normalize and validate an image MIME type against
-    {!supported_image_media_types}. *)
+type image_refusal =
+  | Too_large of
+      { bytes : int
+      ; max_bytes : int
+      }
+  | Unknown_format  (** The bytes start with the signature of no {!Image_format.t}. *)
 
-val validate_image_size : string -> (unit, string) result
-(** Validate raw image bytes against {!max_image_bytes}. *)
+val readable_image : string -> (readable_image, image_refusal) result
+
+val image_refusal_code : image_refusal -> string
+(** The [error] code of the image tools: [image_too_large] or
+    [invalid_media_type]. *)
+
+val image_refusal_to_string : image_refusal -> string
+(** The [detail] of the image tools, with the limit or the formats admitted. *)
 
 val message_of_request
   :  prompt:string
@@ -62,12 +79,6 @@ val provider_for_vision
     runtime has not configured one. The provider serializer applies that
     candidate's resolved output ceiling; failover never raises a declared
     request budget or copies another model's ceiling. *)
-
-val sniff_image_media_type : string -> (string, string) result
-(** The media type of {!Image_format.of_bytes}. [Error] names the admitted set.
-    Pixel dimensions are
-    {!Keeper_image_dimensions.image_dimensions}, kept apart so the chat store
-    can measure an attachment without this tool's dependency cone. *)
 
 val vision_runtime_ids : now:float -> string list
 (** Ordered image-capable runtime ids the handler may call at [now]:
@@ -183,8 +194,7 @@ val run_vision
   -> clock:float Eio.Time.clock_ty Eio.Resource.t
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   -> query:string
-  -> media_type:string
-  -> bytes:string
+  -> image:readable_image
   -> unit
   -> vision_outcome
 (** The one-shot vision sub-call core (runtime resolution + Provider-boundary
@@ -262,8 +272,7 @@ val handle_with_outcome
   -> unit
   -> Keeper_tool_execution.t
 (** Tool entry. [args] = [{ "artifact": handle; "query": string;
-    "media_type"?: string }]. [media_type], when provided, must be a supported
-    image MIME type; otherwise the stored bytes are sniffed fail-closed. Requires
+    "runtime_id"?: string }]. The stored bytes go through {!readable_image}. Requires
     [sw], [net], and [clock]; missing Eio context is [Runtime_failure]. Returns a JSON
     string: [{"ok":true,"text":...}] or
     [{"ok":false,"error":code,"failure_class":class[,"detail":...]}] with code

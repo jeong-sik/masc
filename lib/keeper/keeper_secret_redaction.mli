@@ -83,6 +83,11 @@ val redact_approval_text : t -> string -> string
     are replaced alike; the generic patterns are held to the value itself, so what
     runs behind a secret stays in view ({!Approval_text_mask}). *)
 
+val redact_prose : t -> string -> string
+(** {!redact_approval_text} for a text that is read and not run, such as a question
+    or a file: a token in a sentence and a header inside a word are secrets there
+    ({!Prose_text_mask}). *)
+
 val redact_text_mapped : t -> string -> Secret_patterns.source_piece list
 (** Same policy as {!redact_text}, with half-open original input byte spans.
     No output-text comparison is used to recover replacement positions. *)
@@ -136,6 +141,13 @@ val redact_json : t -> Yojson.Safe.t -> Yojson.Safe.t
 (** Redact a JSON value's object keys as well as its string leaves, preserving
     shape. A secret can be the key -- a header name, or a parameter a tool used
     as a dict key -- so a leaves-only traversal emits it (#22941). *)
+
+val redact_approval_json : t -> Yojson.Safe.t -> Yojson.Safe.t
+(** {!redact_approval_text} for the arguments of a call that a person decides on,
+    keys included. A value goes when its key names a secret
+    ({!Secret_key_name.mask_json}) and when a command is given it
+    ({!Command_secret_mask.redact_json}). A number that is a secret of the Keeper
+    becomes the text [[REDACTED]]. *)
 
 module For_testing : sig
   val shares_compiled_patterns : t -> t -> bool

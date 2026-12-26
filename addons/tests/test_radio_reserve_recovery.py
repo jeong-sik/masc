@@ -8,7 +8,7 @@ import radio_mcp
 from editorial import brief
 from patchbay_signal import event_id
 from models import PlaybackMode, RequestStatus
-from worker import deliver_signal
+from signal_delivery import deliver_signal
 
 
 class RequestRecovery(DeskStation):
@@ -96,7 +96,7 @@ class RequestRecovery(DeskStation):
         await self.reissue(old)
         retry = self.signals()[-1]
         await self.call("curator", "radio_newsroom", **args)
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.home, 0, "radio", retry)
             send.assert_not_awaited()
         self.assertFalse(self.store.signal_pending(retry["id"]))
@@ -108,7 +108,7 @@ class RequestRecovery(DeskStation):
         old = self.signals()[0]["id"]
         await self.reissue(old)
         fresh = self.signals()[-1]
-        with patch("worker.deliver", return_value=(None, False)) as send:
+        with patch("signal_delivery.deliver", return_value=(None, False)) as send:
             await deliver_signal(self.air, self.home, 0, "radio", fresh)
             send.assert_awaited_once()
         self.assertIsNone(await self.request())
@@ -127,7 +127,7 @@ class RequestRecovery(DeskStation):
         replacement = await self.reissue(original)
         msg = self.store.add_listener_request(listener_name="listener", query_text="신청", now=self.now)
         paused = self.signals()[-1]
-        with patch("worker.deliver") as send:
+        with patch("signal_delivery.deliver") as send:
             await deliver_signal(self.air, self.home, 0, "radio", paused)
             send.assert_not_awaited()
         self.assertFalse(self.store.signal_pending(paused["id"]))
@@ -286,7 +286,7 @@ class RequestRecovery(DeskStation):
             await self.prepare()
             return outcome
 
-        with patch("worker.deliver", side_effect=switch_desk) as send:
+        with patch("signal_delivery.deliver", side_effect=switch_desk) as send:
             await deliver_signal(self.air, self.home, 0, "radio", self.signals()[-1])
             send.assert_awaited_once()
         self.assertIsNone(await self.request())

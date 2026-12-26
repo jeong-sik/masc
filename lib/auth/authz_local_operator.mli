@@ -1,5 +1,6 @@
 (* Host-local credential files for the automatic bootstrap Local_operator
-   Admin principal (0600 files under <base_path>/.masc/auth/). *)
+   Admin principal (0600 files under <base_path>/.masc/auth/), and the reading
+   and writing of a private file of that directory. *)
 
 (** [<base_path>/.masc/auth]. *)
 val auth_dir : base_path:string -> string
@@ -34,6 +35,23 @@ type write_error =
       }
 
 val write_error_to_string : write_error -> string
+
+(** Atomically writes [filename] of {!auth_dir} with mode [0600] via
+    [Fs_compat.save_file_atomic_strict_staged], and gives its path. The
+    directory is made when it is not there. It is refused when another account
+    owns it or may write it. *)
+val write_private_file
+  :  base_path:string
+  -> filename:string
+  -> string
+  -> (string, write_error) result
+
+(** Reads [filename] of {!auth_dir}, or [None] when it is not there. A file or a
+    directory that another account owns or may open is an [Error]. *)
+val read_private_file
+  :  base_path:string
+  -> filename:string
+  -> (string option, string) result
 
 (** Atomically writes [local-operator.key] with mode [0600] via
     [Fs_compat.save_file_atomic_strict_staged]. *)
@@ -111,17 +129,21 @@ val read_pat : base_path:string -> (Authz_credential_token.Pat.t, pat_read_error
     keeper-events-reach-their-readers D7). *)
 val mcp_pat_scope : Authz_types.Authorization_scope.t
 
-(** Canonical JSON request body for [POST /api/v1/auth/pats] carrying
-    {!mcp_pat_scope} and [expires_at_ms] in the member order required by
-    {!Login_pat_routes}. *)
-val mcp_pat_issue_body : expires_at_ms:int option -> string
-
 type mcp_client =
   | Env
   | Codex
   | Claude_desktop
 
 val mcp_client_of_string : string -> mcp_client option
+
+(** Default PAT name for [masc mcp-config] ([mcp-config <client>], RFC
+    a-person-sees-and-ends-where-they-are-signed-in §2.5). *)
+val mcp_pat_name : mcp_client -> Authz_name.t
+
+(** Canonical JSON request body for [POST /api/v1/auth/pats] carrying [name],
+    {!mcp_pat_scope} and [expires_at_ms] in the member order required by
+    {!Login_pat_routes}. *)
+val mcp_pat_issue_body : name:Authz_name.t -> expires_at_ms:int option -> string
 
 (** Renders a ready MCP client configuration block carrying a Multi-Account
     scoped PAT and a token-free [dashboard_url]. *)

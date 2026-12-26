@@ -7,13 +7,13 @@ import { html } from '../../lib/html'
 import type { OneWrite } from '../../lib/use-request'
 import { copyWithToast } from '../../shell/copy-with-toast'
 import { pushShellToast } from '../../shell/shell-state'
-import { needsWebhookKey, WEBHOOK_PROTOCOL_INFO } from '../runtime/addon-webhooks'
+import { needsWebhookKey, parseWebhookKey, WEBHOOK_PROTOCOL_INFO, type WebhookKey } from '../runtime/addon-webhooks'
 import {
   BINDING_CHANGED,
   credentialFailure,
   credentialInputNotice,
-  keyProblem,
   provisionWebhookKey,
+  type HeldKeys,
   type WizardCompletion,
 } from './patchbay-wizard-connect'
 import { useForgetOnPageHide } from './patchbay-wizard-parts'
@@ -22,7 +22,7 @@ import type { BindingWrite } from './patchbay-wizard-remote'
 interface KeyActions {
   readonly completion: WizardCompletion
   /** The key as made here, while it can still be shown. */
-  readonly secret: string
+  readonly secret: HeldKeys['secret']
   readonly writes: OneWrite<BindingWrite>
   /** The binding is no longer the one this key is for. */
   readonly onReplaced: (notice: string) => void
@@ -33,10 +33,9 @@ export function UnregisteredKey(props: KeyActions & {
   readonly onRegistered: () => void
   readonly onFailed: (message: string) => void
 }) {
-  const { completion, writes } = props
+  const { completion, secret, writes } = props
   const { identity } = completion
-  const key = props.secret.trim()
-  const retry = () => {
+  const retry = (key: WebhookKey) => {
     if (!isEpochCurrent(completion.createdEpoch)) return
     void writes.run('retry_key', async (wanted) => {
       const result = await provisionWebhookKey(identity, completion, key)
@@ -59,8 +58,8 @@ export function UnregisteredKey(props: KeyActions & {
     <div className="pb-wiz-status-banner" data-tone="warn" role="alert">
       <span>서명 키 등록 실패: ${completion.keyError ?? '알 수 없는 오류'}</span>
       <div className="pb-wiz-key-btns">
-        ${completion.keyCanRetry && key !== '' && html`
-          <button type="button" className="pb-btn pb-btn--sm pb-btn--primary" disabled=${writes.running !== null} onClick=${retry}>
+        ${completion.keyCanRetry && secret !== '' && html`
+          <button type="button" className="pb-btn pb-btn--sm pb-btn--primary" disabled=${writes.running !== null} onClick=${() => retry(secret)}>
             ${writes.running === 'retry_key' ? '재시도 중...' : '서명 키 다시 저장'}
           </button>
         `}
@@ -79,7 +78,7 @@ const CLOSED = { open: false, input: '', visible: false, error: null }
 /** Opens by itself while the service's own key is still missing. */
 export function WizardKeyBox(props: KeyActions & {
   readonly onForget: () => void
-  readonly onKey: (key: string) => void
+  readonly onKey: (key: WebhookKey) => void
 }) {
   const { completion, secret, writes } = props
   const { protocol, providerKeyPending } = completion
@@ -99,16 +98,15 @@ export function WizardKeyBox(props: KeyActions & {
   const replace = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!isEpochCurrent(completion.createdEpoch) || writes.inFlight()) return
-    const key = form.input.trim()
-    const problem = key === '' ? '교체할 외부 서비스 서명 시크릿을 입력해 주세요.' : keyProblem(protocol, key)
-    if (problem !== null) return say(problem)
+    const key = parseWebhookKey(protocol, form.input)
+    if (!key.ok) return say(key.error)
     void writes.run('replace_key', async (wanted) => {
       say(null)
-      const result = await provisionWebhookKey(completion.identity, completion, key)
+      const result = await provisionWebhookKey(completion.identity, completion, key.value)
       if (!wanted()) return
       if (result.ok) {
         setForm(CLOSED)
-        props.onKey(key)
+        props.onKey(key.value)
         pushShellToast('외부 서비스 시크릿으로 서명 키를 교체했습니다.', 'success')
         return
       }
@@ -194,7 +192,7 @@ export function WizardKeyBox(props: KeyActions & {
               type="submit"
               className="pb-btn pb-btn--sm pb-btn--primary"
               data-testid="pb-wiz-replace-secret-submit"
-              disabled=${busy || form.input.trim() === ''}
+              disabled=${busy || form.input === ''}
             >${writes.running === 'replace_key' ? '교체 중...' : '키 저장'}</button>
           </div>
           ${form.error !== null && html`

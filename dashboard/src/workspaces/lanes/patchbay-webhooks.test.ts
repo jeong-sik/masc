@@ -233,6 +233,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
   it('creates a new Webhook installation directly inside PatchbayWebhooksDrawer', async () => {
     const posted: Record<string, unknown>[] = []
+    const id = '회의봇'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/lane-addons/declaration' && init?.method === 'POST') {
@@ -240,11 +241,11 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         posted.push(body)
         return jsonResponse({
           document: {
-            file_name: 'webhook-ops.toml',
-            source_path: '/cfg/lane-addons/webhook-ops.toml',
+            file_name: `${id}.toml`,
+            source_path: `/cfg/lane-addons/${id}.toml`,
             source_text: String(body.source_text),
             source_revision: 'b'.repeat(64),
-            installation_id: 'webhook-ops',
+            installation_id: id,
             enabled: true,
             run_id: 'prod',
             binding: { sources: [] },
@@ -278,7 +279,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     const form = view.getByTestId('pb-wh-create-form')
     const inputs = form.querySelectorAll('input')
     await act(async () => {
-      fireEvent.input(inputs[0]!, { target: { value: 'webhook-ops' } })
+      fireEvent.input(inputs[0]!, { target: { value: id } })
       fireEvent.input(inputs[1]!, { target: { value: 'prod' } })
     })
     await act(async () => {
@@ -287,11 +288,12 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
     expect(posted).toHaveLength(1)
     expect(posted[0]?.mode).toBe('create')
-    expect(posted[0]?.file_name).toBe('webhook-ops.toml')
+    expect(posted[0]?.file_name).toBe(`${id}.toml`)
+    expect(String(posted[0]?.source_text)).toContain(`id = "${id}"`)
     expect(String(posted[0]?.source_text)).toContain('operator_authority = true')
     expect(String(posted[0]?.source_text)).toContain('package = "webhook"')
     expect(String(posted[0]?.source_text)).not.toContain('manifest_path')
-    expect(onSelect).toHaveBeenCalledWith('webhook-ops')
+    expect(onSelect).toHaveBeenCalledWith(id)
     expect(onRefresh).toHaveBeenCalledTimes(1)
   })
 
@@ -3650,12 +3652,13 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
   })
 
   it('starts and stops the scoped HTTPS tunnel in Step 3 and upgrades the displayed endpoint URL and curl snippet', async () => {
+    const installationId = 'kitchen:radio'
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: '/cfg/lane-addons/webhook.toml',
-      source_text: 'id = "webhook"\nrun_id = "ops"\noperator_authority = true\n',
+      source_text: `id = "${installationId}"\nrun_id = "ops"\noperator_authority = true\n`,
       source_revision: 'a'.repeat(64),
-      installation_id: 'webhook',
+      installation_id: installationId,
       enabled: true,
       run_id: 'ops',
       binding: { sources: [] },
@@ -3732,9 +3735,9 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
     const view = render(html`
       <${PatchbayTriggerWizard}
-        declarations=${[multiPortWebhookDecl]}
+        declarations=${[{ ...multiPortWebhookDecl, installationId }]}
         loading=${false}
-        preferredInstallationId="webhook"
+        preferredInstallationId=${installationId}
         keepers=${['alice']}
         groups=${[]}
         activePatchName="ops-flow"
@@ -3749,8 +3752,8 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-tunnel-start')).not.toBeNull()
 
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-tunnel-start')) })
-    expect(view.getByTestId('pb-wiz-endpoint-url').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/webhook/')
-    expect(view.getByTestId('pb-wiz-command').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/webhook/')
+    expect(view.getByTestId('pb-wiz-endpoint-url').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/kitchen:radio/')
+    expect(view.getByTestId('pb-wiz-command').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/kitchen:radio/')
     expect(view.getByTestId('pb-wiz-tunnel-panel').textContent).toContain('대시보드·MCP·관리 API는 차단')
 
     // The tunnel process dies. Nobody presses a button.

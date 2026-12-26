@@ -145,23 +145,28 @@ let repository_reference_candidates argv =
 let repository_catalog_match repositories canonical_id =
   List.filter
     (fun (repository : Repo_manager_types.repository) ->
-       match canonical_repository_id repository.url with
+       match canonical_repository_id (repository.url :> string) with
        | Some candidate -> String.equal candidate canonical_id
        | None -> false)
     repositories
 ;;
 
 let repository_reference_json ~catalog ~argument_index ~raw ~canonical_id =
+  let unavailable detail =
+    `Assoc
+      [ "state", `String "catalog_unavailable"
+      ; "detail", `String detail
+      ]
+  in
   let catalog_match =
     match catalog with
-    | Error detail ->
-      `Assoc
-        [ "state", `String "catalog_unavailable"
-        ; "detail", `String detail
-        ]
-    | Ok repositories ->
-      (match repository_catalog_match repositories canonical_id with
-       | [] -> `Assoc [ "state", `String "unregistered" ]
+    | Error detail -> unavailable detail
+    | Ok (catalog : Repo_store.catalog) ->
+      (match repository_catalog_match catalog.repositories canonical_id with
+       | [] ->
+         (match Repo_store.all_read catalog with
+          | Ok () -> `Assoc [ "state", `String "unregistered" ]
+          | Error detail -> unavailable detail)
        | [ repository ] ->
          `Assoc
            [ "state", `String "registered"
@@ -269,22 +274,21 @@ let task_link_json (entry : pending_approval) =
         ~agent_name:entry.keeper_name
         backlog
     in
-    let task_goal_map = Workspace_goal_index.build_task_goal_map_for_config config in
-    let linked_goal_ids =
-      let task_ids =
-        match entry.task_id with
-        | None -> active_task_ids
-        | Some task_id -> task_id :: active_task_ids
-      in
-      task_ids
-      |> List.concat_map (fun task_id ->
-           Workspace_goal_index.goals_for_task_in_map task_goal_map ~task_id)
-    in
-    let goal_ids =
-      (match entry.goal_id with
-       | None -> linked_goal_ids
-       | Some goal_id -> goal_id :: linked_goal_ids)
-      |> List.sort_uniq String.compare
+    let linked_goals =
+      match Workspace_goal_index.read_task_goal_map_r config with
+      | Error detail ->
+        Log.Keeper.warn ~keeper_name:entry.keeper_name
+          "could not read Goal links for approval evidence. See task_link.goal_links_unread";
+        [ "linked_goal_ids", `Null; "goal_links_unread", `String detail ]
+      | Ok goals_by_task ->
+        let goal_ids =
+          Option.to_list entry.task_id @ active_task_ids
+          |> List.concat_map (fun task_id ->
+            Workspace_goal_index.goals_for_task goals_by_task ~task_id)
+          |> List.append (Option.to_list entry.goal_id)
+          |> List.sort_uniq String.compare
+        in
+        [ "linked_goal_ids", `List (List.map (fun goal_id -> `String goal_id) goal_ids) ]
     in
     let state =
       match entry.task_id, active_task_ids with
@@ -294,12 +298,12 @@ let task_link_json (entry : pending_approval) =
       | Some _, _ -> "request_link_stale"
     in
     `Assoc
-      [ "state", `String state
-      ; "request", request
-      ; ( "active_task_ids"
-        , `List (List.map (fun task_id -> `String task_id) active_task_ids) )
-      ; "linked_goal_ids", `List (List.map (fun goal_id -> `String goal_id) goal_ids)
-      ]
+      ([ "state", `String state
+       ; "request", request
+       ; ( "active_task_ids"
+         , `List (List.map (fun task_id -> `String task_id) active_task_ids) )
+       ]
+       @ linked_goals)
 ;;
 
 let for_approval (entry : pending_approval) =

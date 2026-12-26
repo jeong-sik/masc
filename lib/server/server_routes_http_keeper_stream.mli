@@ -53,6 +53,20 @@ val admit_to_unstarted_keeper :
     is refused and writes nothing. An operation the store already holds is
     admitted, so a client that sends its id again reads it back. *)
 
+val submit_refusal :
+  keeper_name:string ->
+  operation_id:string ->
+  [ `Input of string
+  | `Owner of Keeper_owner_registry.command_error
+  | `Caller of Runtime_account_access.refusal
+  | `Not_started ] ->
+  Server_keeper_chat_public_error.t
+(** The public failure a refused submit answers with, with the detail logged
+    under the same incident id. A caller the route could not admit answers
+    [keeper_no_runtime], [turn_not_allowed] or [access_unreadable]: the
+    route's gate lets only a person Keeper's owner through, so each names the
+    owner's own case, and none was accepted. *)
+
 val submit_refusal_frame :
   keeper_name:string ->
   operation_id:string ->
@@ -61,11 +75,7 @@ val submit_refusal_frame :
   | `Caller of Runtime_account_access.refusal
   | `Not_started ] ->
   string
-(** The [RUN_ERROR] frame a refused submit answers with: the public failure,
-    with the detail logged under the same incident id. A caller the route
-    could not admit answers [keeper_no_runtime], [turn_not_allowed] or
-    [access_unreadable]: the route's gate lets only a person Keeper's owner
-    through, so each names the owner's own case, and none was accepted. *)
+(** {!submit_refusal} as the [RUN_ERROR] frame of a run. *)
 
 (** {1 SSE handler} *)
 
@@ -199,8 +209,8 @@ module For_testing : sig
     Server_keeper_chat_request.keeper_chat_stream_request ->
     Keeper_chat_store.speaker
   (** The speaker the chat row records: the person of
-      {!input_speaker_of_request}. A guest is written as the account that wrote,
-      with authority [External]. *)
+      {!input_speaker_of_request}. The owner's account and a guest are written
+      as the account that wrote, with authority [External]. *)
   val approval_gate_for_speaker :
     Keeper_chat_store.speaker -> create:(unit -> 'gate) -> 'gate option
   (** The tool approval gate a turn gets from who started it: [create ()]

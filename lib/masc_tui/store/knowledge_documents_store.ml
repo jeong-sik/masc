@@ -480,6 +480,66 @@ let apply_wiki_search ~observed_at search t =
 let apply_wiki_lint ~observed_at lint t =
   { t with Knowledge_state.wiki_lint = Observed.settle (Observed.answer ~observed_at lint) t.Knowledge_state.wiki_lint }
 
+type wiki_lint = {
+  tally : Wire_wiki.wiki_lint_tally;
+  duplicates : Wire_wiki.wiki_duplicate_candidate list;
+  orphans : string list;
+}
+
+let orphan_of (finding : Wire_wiki.wiki_lint_finding) =
+  match finding.kind with
+  | Wire_wiki.Orphan_page | Wire_wiki.Orphan_unconfirmed -> (
+      match finding.page with
+      | Some page when not (String.equal (String.trim page) "") -> Some page
+      | Some _ | None -> Some finding.subject)
+  | Wire_wiki.Broken_link
+  | Wire_wiki.Unsupported_link
+  | Wire_wiki.Broken_media_embed
+  | Wire_wiki.Broken_wiki_embed
+  | Wire_wiki.Broken_artifact_embed
+  | Wire_wiki.Invalid_embed
+  | Wire_wiki.Unsupported_embed
+  | Wire_wiki.Missing_sources
+  | Wire_wiki.Hearsay_only
+  | Wire_wiki.Unreadable_page
+  | Wire_wiki.Revision_log_gap
+  | Wire_wiki.Revision_log_hole ->
+      None
+
+let wiki_lint t =
+  let in_index =
+    Option.map
+      (fun (index : Wire_wiki.wiki_index) -> index.lint)
+      (Observed.to_option t.Knowledge_state.wiki_index)
+  in
+  match Observed.to_option t.Knowledge_state.wiki_lint, in_index with
+  | None, None -> None
+  | None, Some lint ->
+      Some
+        {
+          tally = Wire_wiki.wiki_lint_tally lint.counts;
+          duplicates = lint.duplicate_title_candidates;
+          orphans = lint.orphans;
+        }
+  | Some report, in_index ->
+      let orphans =
+        match Text_util.unique_strings (List.filter_map orphan_of report.findings) with
+        | _ :: _ as named -> named
+        | [] ->
+            Option.fold in_index ~none:[]
+              ~some:(fun (lint : Wire_wiki.wiki_index_lint) -> lint.orphans)
+      in
+      Some
+        {
+          tally = Wire_wiki.wiki_lint_tally report.counts;
+          duplicates = report.duplicate_title_candidates;
+          orphans;
+        }
+
+let wiki_log_entries t =
+  Option.fold (Observed.to_option t.Knowledge_state.wiki_log) ~none:[]
+    ~some:(fun (log : Wire_wiki.wiki_log_response) -> log.entries)
+
 let invalidate_artifacts t =
   { t with
     Knowledge_state.artifacts = Observed.invalidate t.Knowledge_state.artifacts;

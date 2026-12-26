@@ -31,7 +31,7 @@ let test_route route name () =
         ["type", `String "object";
          "properties", `Assoc ["task_id", `Assoc ["type", `String "string"]];
          "required", `List [`String "task_id"]] } in
-  Tool_dispatch.register_module_tag ~schemas:[schema] ~tag:Mod_task;
+  Tool_dispatch.publish ~schema ~tag:Mod_task ~binding:Tag_dispatch;
   let stages = ref [] and received = ref [] and observations = ref [] in
   let note stage = stages := stage :: !stages in
   let raw = `Assoc ["task_id", `String "old"; "_agent_name", `String "transport"] in
@@ -53,14 +53,15 @@ let test_route route name () =
      Tool_catalog.For_testing.register_metadata name (Tool_catalog.metadata name);
      let handler_binding = if direct then Tool_spec.Registered (run "direct") else Tag_dispatch in
      publish ~module_tag:Mod_task ~handler_binding ~mcp_context_required:initially
-   | Direct | Lost_result -> Tool_dispatch.register ~tool_name:name ~handler:(run "direct")
+   | Direct | Lost_result ->
+     Tool_dispatch.publish ~schema ~tag:Mod_task ~binding:(Registered (run "direct"))
    | Tagged | Reject | Reassigned | Other_workspace | Host | Missing -> ());
   Tool_dispatch.register_pre_hook (fun ~schema:_ ~name:_ ~args:_ ->
     note "prepare";
     if route = Reassigned then (
       let replacement = {schema with input_schema = `Assoc [
         "type", `String "object"; "properties", `Assoc ["task_id", `Assoc ["type", `String "integer"]]]} in
-      Tool_dispatch.register_module_tag ~schemas:[replacement] ~tag:Mod_misc);
+      Tool_dispatch.publish ~schema:replacement ~tag:Mod_misc ~binding:Tag_dispatch);
     (match route with
      | Session_required { initially; _ } ->
        publish ~module_tag:Mod_misc ~handler_binding:Tag_dispatch

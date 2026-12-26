@@ -18,6 +18,9 @@ type styled_line = {
 }
 
 val extract_embedded_json : string -> (string option * Yojson.Safe.t) option
+(** The JSON object or array [text] is or ends with, and the words in front of it,
+    as in ["HTTP 500: {\"error\":...}"]. [None] for a text without one, for a text
+    over 256 KiB, and after eight places that only looked like its start. *)
 
 val rows_max_scroll : Rect.t -> int -> int
 (** How far that many rows scroll in the rect; 0 when it is empty. *)
@@ -37,8 +40,6 @@ val approval_lines :
     one that measures their scroll. Nothing is folded, and a string longer than
     its row goes on in the next ones, for a person approves what these rows say.
     The text is masked by {!Approval_input.masked_json}. *)
-
-val extract_embedded_json_store : string -> (string * [> `Assoc of (string * Yojson.Safe.t) list | `List of Yojson.Safe.t list ]) option
 
 val wrap_lines : width:int -> string -> string list
 

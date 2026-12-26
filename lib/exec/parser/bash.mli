@@ -4,7 +4,8 @@
     a [Shell_ir.t Parsed.t]. The subset accepts literal arguments with
     quote metadata, command substitutions in argument and assignment-value
     positions, pipelines, command sequences, literal environment assignments,
-    fd-to-fd and file redirects, and quoted literal heredocs. Variable
+    fd-to-fd and file redirects, quoted literal heredocs, a backslash in front
+    of one character or at the end of a line, and comments. Variable
     expansions are outside the accepted subset.
 
     A word in front of the command is an assignment when its name and its [=]
@@ -38,10 +39,9 @@ val parse_string_then_word :
 
     A [Literal] is not split into tokens: a quote, a separator or a space
     inside it is a character of the word. It stands where a word may stand,
-    as an argument, a program name or a redirect target, with one difference
-    from ksh: where a program name may stand, a text of the form
-    [NAME=value] whose mark puts no quote before the [=] is read as an
-    assignment, which ksh does not do for a word of ["$@"].
+    as an argument, a program name or a redirect target. A word of ["$@"]
+    is marked quoted, and then its text is neither an assignment nor a
+    pattern, as in ksh.
 
     [Unknown_text] stands only as an argument behind a command of [s], and a
     [Parsed] answer says that it does. The word is not in the answer: the

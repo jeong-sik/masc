@@ -88,11 +88,13 @@ function EverybodyField({ count, isFirst, isChosen, onChoose }: {
   `
 }
 
-export function NewOrder({ keeper, onClose, onMade }: {
+export function NewOrder({ keeper, onClose, onMade, onSaved }: {
   /** The Keeper that is to have it alone. `null` when it is made for no one in particular. */
   readonly keeper: string | null
   readonly onClose: () => void
   readonly onMade: (name: string) => void
+  /** It is saved, for no one in particular: nothing else on the screen shows where it went. */
+  readonly onSaved: (name: string) => void
 }) {
   const { stored } = useModels()
   const giveBack = useOpener()
@@ -160,7 +162,8 @@ export function NewOrder({ keeper, onClose, onMade }: {
           // An order whose save was not heard of can still be made. It keeps its name then, so that the next press does not make another.
           save(edit, () => {
             close()
-            if (keeper !== null) landed.value = { keeper, focus: true }
+            if (keeper === null) onSaved(made)
+            else landed.value = { keeper, focus: true }
           }, () => setTyped(made))
         }}
       />

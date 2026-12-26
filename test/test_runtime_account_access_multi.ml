@@ -1070,6 +1070,7 @@ let test_multi_account () =
                     (`Assoc [ "query", `String "multi-account" ])
                 , Masc.Tool_misc_web_enrichment.handle
                     ~base_path
+                    ~fits_ceiling:(fun _ -> true)
                     ~host:(Masc.Lane_addon_sources.host_account_for person_keeper Access.Web_search)
                     ~tool_name:"masc_web_search"
                     ~start_time:(Tool_timing.start ())

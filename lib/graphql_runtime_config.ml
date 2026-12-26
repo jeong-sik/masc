@@ -301,66 +301,6 @@ let model_types =
     ~request_value:Graphql_presets.model_request_value_typ
     ~job_lack:Graphql_presets.model_job_lack_typ
 
-let runtime_review_model_status_name = function
-  | Runtime_resolved_view.Review_eligible -> "ELIGIBLE"
-  | Runtime_resolved_view.Review_model_unspecified -> "MODEL_UNSPECIFIED"
-  | Runtime_resolved_view.Review_model_unsupported -> "MODEL_UNSUPPORTED"
-  | Runtime_resolved_view.Review_effort_invalid -> "EFFORT_INVALID"
-;;
-
-let runtime_review_model_status_typ =
-  Schema.enum "RuntimeReviewModelStatus"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (runtime_review_model_status_name v) ~value:v)
-         Runtime_resolved_view.all_of_review_model_status)
-
-let runtime_review_model_typ =
-  Schema.obj "RuntimeReviewModel"
-    ~fields:
-      [ Schema.field "modelIdentity"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (rm : Runtime_resolved_view.review_model) -> rm.model_identity)
-      ; Schema.field "displayLabel"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (rm : Runtime_resolved_view.review_model) -> rm.display_label)
-      ; Schema.field "status"
-          ~typ:(Schema.non_null runtime_review_model_status_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (rm : Runtime_resolved_view.review_model) -> rm.status)
-      ]
-
-let runtime_review_model_family_typ =
-  Schema.obj "RuntimeReviewModelFamily"
-    ~fields:
-      [ Schema.field "modelIdentity"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Runtime_resolved_view.review_model_family) ->
-            f.family_model_identity)
-      ; Schema.field "variantModelIds"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (f : Runtime_resolved_view.review_model_family) ->
-            f.family_variant_model_ids)
-      ]
-
-let runtime_review_model_catalog_typ =
-  Schema.obj "RuntimeReviewModelCatalog"
-    ~fields:
-      [ Schema.field "families"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null runtime_review_model_family_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Runtime_resolved_view.review_model_catalog) -> c.families)
-      ; Schema.field "unspecifiedModels"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Runtime_resolved_view.review_model_catalog) ->
-            c.unspecified_models)
-      ]
-
 let runtime_resolved_runtime_typ =
   Schema.obj "RuntimeResolvedRuntime"
     ~fields:
@@ -399,10 +339,6 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null runtime_credential_state_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.credential_state)
-      ; Schema.field "reviewModel"
-          ~typ:(Schema.non_null runtime_review_model_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.review_model)
       ; Schema.field "supportsImageInput"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
@@ -619,11 +555,6 @@ let runtime_resolved_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : runtime_resolved_snapshot) ->
             s.rr_view.assignments)
-      ; Schema.field "reviewModelCatalog"
-          ~typ:(Schema.non_null runtime_review_model_catalog_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : runtime_resolved_snapshot) ->
-            s.rr_view.review_model_catalog)
       ]
 
 (* What a terminal reader starts with, from the [tui] table of runtime.toml. Only

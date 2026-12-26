@@ -25,23 +25,25 @@ type authorized =
   ; authz_state : Authz_state.t
   }
 
-val make_fields :
+type 'ctx bundle =
+  { query_fields : ('ctx, unit) Gql_field_error.Schema.field list
+        (** The seven fields, in the order above. *)
+  ; pool_fields : ('ctx, unit) Gql_field_error.Schema.field list
+        (** The ones for {!Graphql_execution.create}'s [pool_fields]: every
+            field below them takes its value from what the root read.
+            [keeperSandboxLogs] starts processes on the main domain's switch,
+            and [keeperMemoryHealth] reads every Keeper's memory in a CPU job
+            of its own. *)
+  }
+
+val make_bundle :
   authorize:
     ('ctx ->
     parent:string ->
     field:string ->
     (authorized, Gql_field_error.t) result) ->
-  ('ctx, unit) Gql_field_error.Schema.field list
-(** Builds the 7 query fields once with the schema:
-    [[ dashboardLogs
-     ; keeperSandboxLogs
-     ; keeperMemoryFacts
-     ; keeperMemoryJournal
-     ; keeperMemoryOsInternals
-     ; keeperPersonalMemory
-     ; keeperMemoryHealth
-    ]].
-    Every Keeper-scoped read returns {!Gql_field_error.Forbidden} when the
+  'ctx bundle
+(** Builds the query fields once with the schema. Every Keeper-scoped read returns {!Gql_field_error.Forbidden} when the
     caller is unauthorized. *)
 
 module For_testing : sig

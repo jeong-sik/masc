@@ -591,7 +591,7 @@ let test_partial_real_task_read_retains_a_boundary_observation () =
   enable_candle config;
   write_keeper config "keeper-a";
   write_backlog config [make_task ~id:"task-boundary" (done_by "keeper-a" "2026-09-20T01:00:00Z")];
-  Workspace_goal_index.write_goal_task_links config
+  Masc_test_deps.write_goal_links config
     ["goal-partial", ["task-boundary";"task-missing"]];
   seed_payout config ~goal_id:"goal-partial" ~linked_task_ids:["task-boundary";"task-missing"];
   let drain () = Candle_candidates.drain_once ~now:(fun () -> 1_790_000_000.) config |> ok_or_fail in

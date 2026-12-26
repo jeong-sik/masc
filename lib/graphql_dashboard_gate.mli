@@ -29,7 +29,13 @@ val make_fields :
 (** [make_fields ~authorize ~keeper] returns [[ dashboardGate ]].
     [authorize] must enforce [CanReadState] before accessing workspace Gate
     state, and give {!Decides_requests} only to a caller that holds
-    [CanAdmin], with {!Keeper_access.gate_decider} as [decides]. *)
+    [CanAdmin], with {!Keeper_access.gate_decider} as [decides].
+
+    Executes on a pool domain ([Graphql_execution.create]'s [pool_fields]): the
+    queue, the caches and the lanes are behind locks or in atomics, and each row
+    masks and prints its input when a field asks for it. The compiled masks
+    belong to the domain that made them, so a row must not be handed to another
+    domain before its input is shown. *)
 
 module For_testing : sig
   val clear_caches : unit -> unit

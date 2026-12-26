@@ -166,7 +166,7 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
         "original direct runtime checkpoint is unavailable or invalid (operation=%s trace=%s turn=%d sha256=%s); continuation cannot be replayed"
         (Keeper_chat_operation.Operation_id.to_string operation_id)
         (Keeper_id.Trace_id.to_string observed.checkpoint.trace_id)
-        observed.checkpoint.turn_count observed.checkpoint.sha256) in
+        observed.checkpoint.turn_count (Agent_core_sha256.to_hex observed.checkpoint.sha256)) in
     let original_checkpoint = Checkpoint.exact_snapshot_checkpoint original in
     let* () = validate_scope ~operation_id original_checkpoint in
     let* current = Checkpoint.load_agent_core_exact_snapshot ~session_dir ~session_id

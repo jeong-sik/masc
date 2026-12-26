@@ -860,7 +860,6 @@ describe('runtime.toml raw config API', () => {
     expect(url.pathname).toBe('/graphql')
     expect(url.searchParams.get('operationName')).toBe('dashboardRuntimeConfigRawQuery')
     expect(result.path).toBe('/tmp/.masc/config/runtime.toml')
-    expect(result.file_name).toBe('runtime.toml')
     expect(result.source_text).toContain('[runtime]')
     expect(result.source_revision).toBe('a'.repeat(64))
   })
@@ -1089,6 +1088,6 @@ describe('runtime.toml raw config API', () => {
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/runtime/config/raw/preview')
     expect(preview.can_save).toBe(false)
-    expect(preview.validation.issues[0]?.kind).toBe('unknown_key')
+    expect(preview.validation.issues).toEqual([{ key: 'turn.temperatur', detail: 'unknown Keeper runtime setting' }])
   })
 })

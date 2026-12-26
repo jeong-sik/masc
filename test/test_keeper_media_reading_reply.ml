@@ -282,8 +282,10 @@ let test_opaque_reply_gc () =
   check int "both unrelated blobs actually deleted" 2 swept.deleted;
   let fetch sha256 = get Blob.fetch_error_to_string (Blob.fetch fixture.blob ~sha256) in
   check (option string) "untrusted nested artifact does not pin another blob" None (fetch dead.sha256);
-  check (option string) "untrusted Stored-shaped JSON does not pin other media" None (fetch dead_media.sha256);
-  check bool "original official source remains live" true (Option.is_some (fetch fixture.input.sha256));
+  check (option string) "untrusted Stored-shaped JSON does not pin other media" None
+    (fetch (Agent_core_sha256.to_hex dead_media.sha256));
+  check bool "original official source remains live" true
+    (Option.is_some (fetch (Agent_core_sha256.to_hex fixture.input.sha256)));
   check string "real GC leaves complete opaque response readable" (Reply.reply_bytes value)
     (Reply.reply_bytes (retained_reply fixture stored));
   check bool "real GC retains complete transport evidence without traversing its text" true
@@ -347,7 +349,8 @@ let test_actual_channel_reply_survives_late_failure late_failure () =
      | Receipt_failure,Remote.Execution_unavailable _
      | Cancel_after_reply,Remote.Execution_observed _
      | Cancel_after_reply,Remote.Execution_unavailable (Remote.Request_not_sent
-         | Remote.Request_withheld_at_deadline | Remote.Peer_receipt_missing
+         | Remote.Request_withheld_at_deadline | Remote.Connection_not_ready
+         | Remote.Peer_receipt_missing
          | Remote.Invalid_receipt _ | Remote.Shim_refused_without_receipt) -> fail "receipt fabricated a cleanup boundary");
     check bool "transport publication makes no domain commit" true
       (match Progress.phase (Owner.record reopened).progress with
@@ -371,7 +374,8 @@ let test_transport_full_codec () =
       Remote.Execution_observed ({mode=Observe;boundary},trailer))
       [Sandbox_applied;Setup_failed;Exec_failed;Child_ack_unavailable;Refused;Refused_socket;Refused_write]
     @ List.map (fun reason -> Remote.Execution_unavailable reason)
-      [Remote.Request_not_sent;Request_withheld_at_deadline;Transport_unavailable Acceptance_not_asked;
+      [Remote.Request_not_sent;Request_withheld_at_deadline;Connection_not_ready;
+       Transport_unavailable Acceptance_not_asked;
        Transport_unavailable Acceptance_not_read;Transport_unavailable Acceptance_read;
        Peer_receipt_missing;Invalid_receipt "exact invalid detail";Shim_refused_without_receipt] in
   List.iter (fun observation ->

@@ -38,7 +38,7 @@ val find :
 
 val admit_continuation :
   found ->
-  tool_surface_sha256:string ->
+  tool_surface_sha256:Agent_core_sha256.t ->
   Keeper_semantic_execution.official_client_checkpoint ->
   (unit, Agent_core.Error.t) result
 (** Whether a turn that must go on in the checkpoint's session finds it here
@@ -57,7 +57,7 @@ type session =
 val take :
   found ->
   session:session ->
-  tool_surface_sha256:string ->
+  tool_surface_sha256:Agent_core_sha256.t ->
   context_frontier:Store.context_frontier ->
   raw_trace_run:Agent_core.Raw_trace.active_run option ->
   (t, Agent_core.Error.t) result

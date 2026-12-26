@@ -5,8 +5,9 @@
     {!Keeper_sandbox_remote.Stdio_request} in the [Effect] box with an empty
     environment; the caller does not choose the box. Its budget is the
     question's deadline: start, [initialize], waiting for analysis and the
-    question all run inside it. When the question is done the session
-    returns, and the shim stops the server.
+    question all run inside it. On an OpenSSH endpoint it starts when the
+    endpoint is ready; connecting comes before it. When the question is done
+    the session returns, and the shim stops the server.
 
     No LSP [shutdown] or [exit] is sent. A server that never answered
     [shutdown] would hold an answered question until the request deadline,

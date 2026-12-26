@@ -211,18 +211,18 @@ function isNames(value: unknown): value is NonEmptyNames {
 function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
   if (!isRecord(raw)) throw new Error('a runtime alert is unreadable')
   if (raw.kind === 'account_needs_person') {
-    const runtimeIds = raw.runtime_ids
-    if (typeof raw.scope_id !== 'string' || !isNames(runtimeIds) || !isRuntimeAccountCause(raw.cause)) {
+    const { accounts, runtime_ids: runtimeIds } = raw
+    if (typeof raw.scope_id !== 'string' || !isNames(accounts) || !isNames(runtimeIds) || !isRuntimeAccountCause(raw.cause)) {
       throw new Error('an account alert is unreadable')
     }
-    return { kind: 'account_needs_person', scopeId: raw.scope_id, runtimeIds, cause: raw.cause }
+    return { kind: 'account_needs_person', scopeId: raw.scope_id, accounts, runtimeIds, cause: raw.cause }
   }
   if (raw.kind === 'no_callable_candidate') {
     const keepers = raw.keepers
     if (
       typeof raw.assignment_id !== 'string'
       || typeof raw.release_at !== 'number' || !Number.isFinite(raw.release_at)
-      || typeof raw.release_runtime_id !== 'string'
+      || typeof raw.release_model !== 'string'
       || !isNames(keepers)
     ) {
       throw new Error('an assignment alert is unreadable')
@@ -231,25 +231,24 @@ function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
       kind: 'no_callable_candidate',
       assignmentId: raw.assignment_id,
       releaseAt: Math.round(raw.release_at * 1000),
-      releaseRuntimeId: raw.release_runtime_id,
+      releaseModel: raw.release_model,
       keepers,
     }
   }
   if (raw.kind === 'verifier_lane_blocked') {
-    const slotIds = raw.slot_ids
+    const models = raw.models
     const releaseAtRaw = raw.release_at
-    const releaseRuntimeIdRaw = raw.release_runtime_id
+    const releaseModel = raw.release_model
     const releaseAtValid =
       releaseAtRaw === null || (typeof releaseAtRaw === 'number' && Number.isFinite(releaseAtRaw))
-    const releaseRuntimeValid =
-      releaseRuntimeIdRaw === null || (typeof releaseRuntimeIdRaw === 'string' && releaseRuntimeIdRaw !== '')
-    const releasePaired = (releaseAtRaw === null) === (releaseRuntimeIdRaw === null)
+    const releaseModelValid = releaseModel === null || (typeof releaseModel === 'string' && releaseModel !== '')
+    const releasePaired = (releaseAtRaw === null) === (releaseModel === null)
     if (
       typeof raw.lane_id !== 'string'
       || raw.lane_id === ''
-      || !isNames(slotIds)
+      || !isNames(models)
       || !releaseAtValid
-      || !releaseRuntimeValid
+      || !releaseModelValid
       || !releasePaired
     ) {
       throw new Error('a verifier lane alert is unreadable')
@@ -257,15 +256,15 @@ function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
     return {
       kind: 'verifier_lane_blocked',
       laneId: raw.lane_id,
-      slotIds,
+      models,
       releaseAt: releaseAtRaw === null ? null : Math.round(releaseAtRaw * 1000),
-      releaseRuntimeId: releaseRuntimeIdRaw,
+      releaseModel,
     }
   }
   if (raw.kind === 'outside_mac_login') {
-    const runtimeIds = raw.runtime_ids
-    if (!isNames(runtimeIds)) throw new Error('a Mac login alert is unreadable')
-    return { kind: 'outside_mac_login', runtimeIds }
+    const { accounts, runtime_ids: runtimeIds } = raw
+    if (!isNames(accounts) || !isNames(runtimeIds)) throw new Error('a Mac login alert is unreadable')
+    return { kind: 'outside_mac_login', accounts, runtimeIds }
   }
   throw new Error('a runtime alert names a kind this dashboard does not know')
 }

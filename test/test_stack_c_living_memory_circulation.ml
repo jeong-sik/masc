@@ -307,7 +307,7 @@ let test_full_living_memory_circulation () =
     }
   in
   let plan_a =
-    Plan.of_answer
+    Plan.of_answer ~keeper:"keeper-alpha"
       ~shown:(Molt { memory = mem_a; trigger = Compaction_epoch_advanced { epoch_id = 1 } })
       ~facts:facts_a ~removed_since:[] ~at:140.0 ~trace_id:"compaction-epoch-1" molt_answer_a
   in
@@ -357,7 +357,7 @@ let test_full_living_memory_circulation () =
     }
   in
   let plan_b =
-    Plan.of_answer
+    Plan.of_answer ~keeper:"keeper-beta"
       ~shown:
         (Molt
            { memory = mem_b

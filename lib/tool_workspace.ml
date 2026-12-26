@@ -97,10 +97,10 @@ let resolve_current_binding ~assigned_task_ids ~planning_current =
     match primary_owned, planning_current with
     | None, None -> None
     | Some _, None -> None
-    | None, Some _ -> Some "no_owned"
+    | None, Some _ -> Some No_owned
     | Some owned, Some current when String.equal owned current -> None
-    | Some _, Some _ when current_is_assigned -> Some "secondary_assignment"
-    | Some _, Some _ -> Some "stale_focus"
+    | Some _, Some _ when current_is_assigned -> Some Secondary_assignment
+    | Some _, Some _ -> Some Stale_focus
   in
   let effective_current =
     match primary_owned, planning_current with
@@ -146,14 +146,11 @@ let status_summary_string (ctx : context) =
      renderer takes the built index as an argument — its contract says every
      line is a deliberate operator surface, which a store read inside it
      would quietly break. *)
-  match Workspace_goal_index.read_goal_task_links_r ctx.config with
+  match Workspace_goal_index.read_task_goal_map_r ctx.config with
   | Error error ->
     Error
       (Printf.sprintf "status snapshot unavailable: goal link read failed: %s" error)
-  | Ok goal_task_links ->
-  let task_goal_index =
-    Workspace_goal_index.build_task_goal_index ~goal_task_links ()
-  in
+  | Ok goals_by_task ->
   let session_bound, session_binding_failures =
     (* status_summary_string is read-only on the workspace file; a missing
        or malformed file is treated as "session not bound" because that's the
@@ -279,16 +276,16 @@ let status_summary_string (ctx : context) =
     in
     let items =
       match binding.drift_reason with
-      | Some "secondary_assignment" ->
+      | Some Secondary_assignment ->
         items
         @ [ "Multiple assigned tasks detected. Current focus is also assigned." ]
-      | Some "stale_focus" ->
+      | Some Stale_focus ->
         items
         @ [ "Owned/current drift detected. Planning current_task is not assigned to you." ]
-      | Some "no_owned" ->
+      | Some No_owned ->
         items
         @ [ "Planning current_task is set but no active task is assigned to you." ]
-      | Some _ | None -> items
+      | None -> items
     in
     if todo_count > 0 && Stdlib.List.length binding.assigned_task_ids = 0
     then
@@ -311,7 +308,7 @@ let status_summary_string (ctx : context) =
        ~done_count
        ~cancelled_count
        ~binding
-       ~task_goal_index
+       ~goals_by_task
        ~attention_items
        ~state
        ~backlog

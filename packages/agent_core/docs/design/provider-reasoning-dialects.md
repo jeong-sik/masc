@@ -21,7 +21,8 @@ while accepting no request-time thinking parameter.
 | --- | --- | --- | --- |
 | `Thinking_object` | `No_preserve_thinking_control` | DeepSeek-style top-level `thinking` object, optional `reasoning_effort`, side-channel `reasoning_content` | Drop reasoning between plain user turns, preserve reasoning after assistant tool calls |
 | `Thinking_object_adaptive` | `No_preserve_thinking_control` + `reasoning_output_format="split_reasoning_fields"` / `reasoning_replay="preserve_always"` when documented | MiniMax-style top-level `thinking` object with `type:"adaptive"` / `type:"disabled"` plus `reasoning_split=true` for side-channel output, no effort/depth field | Replay policy is explicit catalog data; MiniMax-M3 requires complete assistant replay |
-| `Thinking_object_only` | `Thinking_object_clear_thinking` | Z.AI GLM top-level `thinking` object (`type:"enabled"` / `"disabled"`, or `"enabled"`-only on GLM-5.3/5.3-Flash) plus `thinking.clear_thinking` | Preserve historical `reasoning_content` when `clear_thinking=false` |
+| `Thinking_object_only` | `Thinking_object_clear_thinking` | Z.AI GLM up to 5.2: top-level `thinking` object (`type:"enabled"` / `"disabled"`) plus `thinking.clear_thinking` | Preserve historical `reasoning_content` when `clear_thinking=false` |
+| `Reasoning_effort_default_on` | `Thinking_object_clear_thinking` | Z.AI GLM-5.3, 5.3-Flash and 5.4: `reasoning_effort` says how deep, beside a `thinking` object that can only say `type:"enabled"` and carries `clear_thinking` | Preserve historical `reasoning_content` when `clear_thinking=false` |
 | `Chat_template_kwargs` | `Chat_template_kwargs_preserve_thinking` | Self-hosted chat-template kwargs such as Qwen `enable_thinking` / `preserve_thinking` | Preserve historical reasoning only when requested |
 | `No_thinking_control` | `Always_preserved_thinking` | Latest Kimi-style models whose thinking is provider-controlled and whose historical `reasoning_content` must remain in messages | Always replay historical reasoning; emit no thinking request field; omit fixed sampling knobs such as `temperature` / `top_p` |
 | `Chat_template_token` | `No_preserve_thinking_control` | Template token injection such as Gemma `<\|think\|>` | No mandatory replay; parse visible thought channel from generated text |
@@ -60,8 +61,8 @@ door that check leaves open.
 | llama.cpp | OpenAI chat + Anthropic messages | `chat_template_kwargs`, `--reasoning on\|off\|auto`, `--reasoning-budget` | only `none` is interpreted; every other value is handed to the template | `reasoning_content`, moved by `--reasoning-format` (`none` leaves it inline in `content`) | server can keep it (`--reasoning-preserve`); whether the client must send it back is not documented |
 | MiniMax platform | OpenAI chat | `thinking.type`, on by default — **and M2.x keeps thinking when told to stop** | not documented | `<think>` inline in `content`, or split into `reasoning_content` + `reasoning_details` under `reasoning_split` | the whole assistant message must stay in history |
 | MiniMax Token Plan (was Coding Plan) | Anthropic messages, `api.minimax.io/anthropic` | `thinking.type`, **off by default** | not documented | Anthropic `thinking` blocks | thinking blocks must be passed back unchanged, named for tool-use conversations |
-| GLM platform | OpenAI chat + Responses + Anthropic messages | `thinking.type`, on by default; GLM-5.3 and 5.3-Flash can only be enabled | the reference lists seven values, the model guide lists `low`, `high`, `max`; they disagree | `reasoning_content` | inverted default on the standard endpoint: `thinking.clear_thinking` is `true`, which strips earlier turns; the Coding Plan endpoint preserves them by default. Under `false` the blocks travel full, unmodified and in order. agent_core sends the member only for a declared `preserve_thinking` |
-| GLM coding plan | Anthropic messages + OpenAI chat under `/api/coding/paas/v4` | not documented | not documented | not documented | not documented |
+| GLM platform | OpenAI chat + Responses + Anthropic messages | `thinking.type`, on by default; GLM-5.3, 5.3-Flash and 5.4 can only be enabled, and `disabled` is an error (checked 2026-12-26) | GLM-5.3, 5.3-Flash and 5.4 take `low`, `high`, `max` (default `max`); another value is an error (checked 2026-12-26) | `reasoning_content` | inverted default on the standard endpoint: `thinking.clear_thinking` is `true`, which strips earlier turns; the Coding Plan endpoint preserves them by default. Under `false` the blocks travel full, unmodified and in order. agent_core sends the member only for a declared `preserve_thinking` |
+| GLM coding plan | Anthropic messages + OpenAI chat under `/api/coding/paas/v4` | as the platform row | the same three models and levels; `none` and `minimal` are read as `low`, `medium` as `high`, `xhigh` as `max` (checked 2026-12-26) | not documented | not documented |
 | Kimi platform | OpenAI chat + Responses + Anthropic messages | k3 cannot be disabled; k2.6 takes `thinking.type` | `low`, `high`, `max` (default `max`); no `none` | `reasoning_content` on the OpenAI wire, `thinking` blocks with a `signature` on the Anthropic one | required on both wires, the Anthropic one unchanged and including the signature |
 | Kimi coding models | the same endpoints; only the model id differs, so it is not a separate surface | cannot be disabled: `thinking.type` accepts `"enabled"` alone, and `thinking.keep` is fixed at `"all"` with any other value an error | not documented; these models carry the `thinking` object, and the effort ladder belongs to k3 | as the platform row | forced, and there is no field that turns it off |
 
@@ -74,11 +75,12 @@ Sources: <https://api-docs.deepseek.com/guides/thinking_mode>,
 <https://platform.minimax.io/docs/api-reference/text-chat-openai>,
 <https://platform.minimax.io/docs/api-reference/text-anthropic-api>,
 <https://docs.z.ai/api-reference/llm/chat-completion>,
+<https://docs.z.ai/guides/capabilities/thinking>,
 <https://platform.kimi.ai/docs/api/chat>.
 
 Where two of a vendor's own pages disagree (DeepSeek on the effort field's
-position, GLM on the ladder), the disagreement is the finding. Neither page is
-authority enough to declare a ladder from; that takes a probe.
+position), the disagreement is the finding. Neither page is authority enough to
+declare a ladder from; that takes a probe.
 
 ## Evidence
 

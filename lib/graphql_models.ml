@@ -342,7 +342,6 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
             account.account_fact_noted_at)
         ; field "usage" (all usage_type) (fun (account : Accounts.account) -> account.usage)
         ; field "maxConcurrent" int (fun (account : Accounts.account) -> account.max_concurrent)
-        ; field "takesJobs" (req bool) (fun (account : Accounts.account) -> account.takes_jobs)
         ; field "listsModels" (req bool) (fun (account : Accounts.account) -> account.lists_models)
         ]
   in

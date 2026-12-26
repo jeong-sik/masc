@@ -91,7 +91,7 @@ and own = "own.big-model-1-temperature-0.5"
 let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
 
 (* The server comes up on the file, as it does in production. *)
-let with_settings ?(text = settings_text) f =
+let with_settings_env ?(text = settings_text) f =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -113,8 +113,10 @@ let with_settings ?(text = settings_text) f =
        (match Runtime.init_default_degraded_report ~config_path with
         | Ok () -> ()
         | Error error -> failf "the server did not come up: %s" error);
-       f ~config ~config_path)
+       f ~env ~config ~config_path)
 ;;
+
+let with_settings ?text f = with_settings_env ?text (fun ~env:_ -> f)
 
 (* The same settings with internal jobs. A client does a job only in the seats
    its account declares. *)
@@ -180,7 +182,7 @@ let query =
             failedAttempt { failure recordedBy } } }
         answersNow { step account runtimeId } }
       services { name label kind start undecided
-        accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent takesJobs listsModels
+        accounts { name label place enabled billing login loginCommand sameLoginAs scopeId maxConcurrent listsModels
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
         offers { model window efforts thinkingSwitch takesTools takesImages makesImages described }
         unknownModelEfforts }
@@ -744,13 +746,6 @@ let test_what_the_file_says_of_accounts_and_models () =
        , account |> member "place" |> to_int_option
        , account |> member "billing" |> to_string )));
   let own_service = settings |> member "services" |> named "own" in
-  check
-    (list (pair string bool))
-    "an account does internal jobs once the file says how many calls it takes"
-    [ "first", false; "second", true; "resting", false; "apart", false; "own", false ]
-    (List.concat_map (fun service -> service |> member "accounts" |> to_list) [ claude; own_service ]
-     |> List.map (fun account ->
-       account |> member "name" |> to_string, account |> member "takesJobs" |> to_bool));
   let scopes =
     claude |> member "accounts" |> to_list
     |> List.map (fun account -> account |> member "scopeId" |> to_string)
@@ -1818,11 +1813,48 @@ enabled = false
     services
 ;;
 
+let graphql_pool_jobs () =
+  let waits = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> waits |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.equal "Graphql_api.execute" (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+(* The jobs the lanes declare are the server domain's to read. A query that runs
+   on a worker asks that domain and waits, while the request's fiber waits for
+   the worker. [generatedAt] is the time of the answer, so it is not asked for. *)
+let test_the_settings_are_answered_on_a_worker () =
+  with_settings_env
+  @@ fun ~env ~config ~config_path:_ ->
+  let query = with_part ~text:query "generatedAt revision" "revision" in
+  let settings () = read "modelSettings" (answer ~query config) in
+  let expected = settings () in
+  let process = Eio_context.snapshot_state () in
+  Fun.protect ~finally:(fun () -> Eio_context.restore_state process)
+  @@ fun () ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Eio_context.set_switch sw;
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+  @@ fun () ->
+  let jobs = graphql_pool_jobs () in
+  check json "a worker gives the same answer" expected (settings ());
+  check int "in one job" 1 (graphql_pool_jobs () - jobs)
+;;
+
 let () =
   run
     "graphql_models"
     [ ( "modelSettings"
       , [ test_case
+            "the settings are answered on a worker"
+            `Quick
+            test_the_settings_are_answered_on_a_worker
+        ; test_case
             "a Keeper says whom it calls one after another"
             `Quick
             test_a_keeper_says_whom_it_calls_one_after_another

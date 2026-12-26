@@ -6,7 +6,7 @@ import type { ModelSettings, ModelStep } from './model-types'
 import { removeOrder, renameOrder, setContextCap } from './order-edits'
 import { replaceModel } from './replace-edit'
 import type { SaveAnswer } from './save'
-import { createSaveLine, isUnheard, withOut, type SaveLine } from './save-line'
+import { createSaveLine, isUnheard, withOut, type SaveLine, type Way } from './save-line'
 import { draftOf } from './step-draft'
 import { useAsSpare } from './who-uses-edits'
 
@@ -86,7 +86,7 @@ it('reads the settings to learn what became of a save, or of taking it back, whe
     server.now = first
     return lost()
   })
-  expect((await line.takeBack()).kind).toBe('saved')
+  expect((await line.go('back')).kind).toBe('saved')
   server.next(() => {
     server.now = at('r3', [sol, opus, glm, luna])
     return lost()
@@ -119,9 +119,9 @@ it('keeps taking a save back out in the same way', async () => {
   await line.save(setContextCap(1))
   server.isAway = true
   server.next(lost)
-  const taking = line.takeBack()
+  const taking = line.go('back')
   await isSent()
-  expect([isUnheard(line.now.value), line.undo.value?.outcome]).toEqual([true, null])
+  expect([isUnheard(line.now.value), line.told.value?.outcome]).toEqual([true, null])
   server.now = first
   server.comesBack()
   expect((await taking).kind).toBe('saved')
@@ -141,17 +141,17 @@ it('asks once more when the same is changed again after the person was asked', a
   server.saves(at('r2', undefined, { contextCap: 1 }), ['back'])
   await line.save(setContextCap(1))
   server.held.value = server.now = at('r3', undefined, { contextCap: 2 })
-  expect((await line.takeBack()).kind).toBe('overtaken')
+  expect((await line.go('back')).kind).toBe('overtaken')
   server.held.value = server.now = at('r4', undefined, { contextCap: 3 })
-  expect((await line.takeBack(true)).kind).toBe('overtaken')
+  expect((await line.go('back', true)).kind).toBe('overtaken')
   server.saves(at('r5'))
-  expect((await line.takeBack(true)).kind).toBe('saved')
+  expect((await line.go('back', true)).kind).toBe('saved')
 })
 
 it('sends nothing, and offers no way back, when the settings hold it already', async () => {
   const { server, line } = begin()
   expect((await line.save(setContextCap(first.contextCap ?? null))).kind).toBe('saved')
-  expect([server.sent, line.undo.value]).toEqual([[], null])
+  expect([server.sent, line.told.value]).toEqual([[], null])
 })
 
 it('sends one thing at a time', async () => {
@@ -159,7 +159,7 @@ it('sends one thing at a time', async () => {
   server.saves(at('r2', undefined, { contextCap: 1 }), ['back'])
   await line.save(setContextCap(1))
   server.saves(first)
-  await Promise.all([line.takeBack(), line.takeBack(), line.save(addLuna), line.readFile()])
+  await Promise.all([line.go('back'), line.go('back'), line.save(addLuna), line.readFile()])
   expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'set_context_cap', tokens: 1 }], ['back']])
 })
 
@@ -216,11 +216,11 @@ it('takes the last save back on the newest settings, and asks first when somebod
   await line.save(moveStep(MAIN, before, sol, 1))
 
   server.held.value = server.now = at('r3', [opus, sol])
-  expect((await line.takeBack()).kind).toBe('overtaken')
+  expect((await line.go('back')).kind).toBe('overtaken')
   expect(server.sent).toHaveLength(1)
   server.held.value = server.now = at('r4', swapped, { contextCap: 1 })
   server.saves(at('r5'))
-  expect((await line.takeBack(true)).kind).toBe('saved')
+  expect((await line.go('back', true)).kind).toBe('saved')
   expect(server.sent[1]).toEqual({ revision: 'r4', changes: ['back'] })
 })
 
@@ -229,10 +229,10 @@ it('takes a save back without the yes once nobody else has changed the same any 
   server.saves(at('r2', undefined, { contextCap: 1 }), ['back'])
   await line.save(setContextCap(1))
   server.held.value = server.now = at('r3', undefined, { contextCap: 2 })
-  expect((await line.takeBack()).kind).toBe('overtaken')
+  expect((await line.go('back')).kind).toBe('overtaken')
   server.held.value = server.now = at('r4', undefined, { contextCap: 1 })
   server.saves(at('r5'))
-  expect([(await line.takeBack()).kind, server.sent.at(-1)]).toEqual(['saved', { revision: 'r4', changes: ['back'] }])
+  expect([(await line.go('back')).kind, server.sent.at(-1)]).toEqual(['saved', { revision: 'r4', changes: ['back'] }])
 })
 
 it('asks once more when the question whether to take it back all the same was closed', async () => {
@@ -243,16 +243,77 @@ it('asks once more when the question whether to take it back all the same was cl
   server.saves(at('r2', swapped), ['back'])
   await line.save(moveStep(MAIN, before, sol, 1))
   server.held.value = server.now = at('r3', [opus, sol])
-  expect((await line.takeBack()).kind).toBe('overtaken')
-  line.dismissUndo()
-  expect(line.undo.value).toMatchObject({ isShown: false, outcome: null })
-  expect([(await line.takeBack()).kind, line.undo.value?.isShown, server.sent.length]).toEqual(['overtaken', true, 1])
+  expect((await line.go('back')).kind).toBe('overtaken')
+  line.dismissTold()
+  expect([line.told.value, line.history.value.back.length]).toEqual([null, 1])
+  expect([(await line.go('back')).kind, line.told.value?.outcome?.kind, server.sent.length]).toEqual(['overtaken', 'overtaken', 1])
   // Pressed again, it only shows the question again. The answer to that is said on its own.
-  expect([(await line.takeBack()).kind, server.sent.length]).toEqual(['overtaken', 1])
+  expect([(await line.go('back')).kind, server.sent.length]).toEqual(['overtaken', 1])
   server.saves(at('r4', [sol, opus, glm]))
-  expect((await line.takeBack(true)).kind).toBe('saved')
-  line.dismissUndo()
-  expect(line.undo.value).toBeNull()
+  expect((await line.go('back', true)).kind).toBe('saved')
+  line.dismissTold()
+  expect(line.told.value).toBeNull()
+})
+
+let nth = 0
+const capped = (cap: number) => at(`cap ${(nth += 1)}`, undefined, { contextCap: cap })
+const ahead = ({ history: { value: { back, again } } }: SaveLine) => [back.length, again.length]
+
+/** A line that saved the limits 1, 2 and 3 one after the other. */
+async function threeCaps() {
+  const { server, line } = begin()
+  for (const cap of [1, 2, 3]) {
+    server.saves(capped(cap), [`to ${cap - 1}`])
+    await line.save(setContextCap(cap))
+  }
+  /** Goes that way, and has the server answer with the limit there is then and what turns it round. */
+  const goes = async (way: Way, cap: number, round: readonly unknown[] | null) => {
+    server.saves(capped(cap), round)
+    const { kind } = await line.go(way)
+    return [kind, server.sent.at(-1)?.changes]
+  }
+  return { server, line, goes }
+}
+
+it('goes back one save after the other, and makes them again in the order they were made', async () => {
+  const { line, goes } = await threeCaps()
+  expect(await goes('back', 2, ['again 3'])).toEqual(['saved', ['to 2']])
+  expect(await goes('back', 1, ['again 2'])).toEqual(['saved', ['to 1']])
+  expect([ahead(line), line.told.value]).toMatchObject([[1, 2], { way: 'back', outcome: { kind: 'saved' } }])
+  expect(await goes('again', 2, ['back from 2'])).toEqual(['saved', ['again 2']])
+  expect(await goes('again', 3, ['back from 3'])).toEqual(['saved', ['again 3']])
+  expect(await goes('back', 2, ['again 3'])).toEqual(['saved', ['back from 3']])
+  expect(ahead(line)).toEqual([2, 1])
+})
+
+it('has nothing left to make again once something else is saved, or once nothing says how', async () => {
+  const { server, line, goes } = await threeCaps()
+  await goes('back', 2, ['again 3'])
+  server.saves(at('spare', undefined, { contextCap: 2, spareOrder: 'review' }), ['no spare'])
+  await line.save(useAsSpare('review'))
+  expect(ahead(line)).toEqual([3, 0])
+  await goes('back', 2, null)
+  expect(ahead(line)).toEqual([2, 0])
+})
+
+it('goes no further back than a save that nothing takes back, and no further than one the server refuses', async () => {
+  const { server, line } = await threeCaps()
+  server.saves(at('gone', undefined, { contextCap: 3, spareOrder: 'review' }))
+  await line.save(useAsSpare('review'))
+  expect([ahead(line), (await line.go('back')).kind]).toEqual([[0, 0], 'failed'])
+  const other = await threeCaps()
+  other.server.next(refused)
+  expect([(await other.line.go('back')).kind, ahead(other.line)]).toEqual(['refused', [0, 0]])
+})
+
+it('asks at each save whether somebody has changed the same since, and only there', async () => {
+  const { server, line, goes } = await threeCaps()
+  await goes('back', 2, ['again 3'])
+  server.held.value = server.now = capped(9)
+  expect([(await line.go('back')).kind, (await line.go('again')).kind]).toEqual(['overtaken', 'overtaken'])
+  expect(ahead(line)).toEqual([2, 1])
+  server.held.value = server.now = capped(2)
+  expect(await goes('back', 1, ['again 2'])).toEqual(['saved', ['to 1']])
 })
 
 it.each([
@@ -263,7 +324,7 @@ it.each([
   server.saves(saved, ['back'])
   await line.save(edit)
   server.held.value = server.now = { ...saved, revision: 'r3', orders: [makeOrder('main', [glm]), makeOrder('review', [glm])] }
-  expect((await line.takeBack()).kind).toBe('overtaken')
+  expect((await line.go('back')).kind).toBe('overtaken')
 })
 
 it('does not take a new name for taken back when somebody else has made an order of the old one', async () => {
@@ -272,7 +333,7 @@ it('does not take a new name for taken back when somebody else has made an order
   server.saves(makeExample({ revision: 'r2', orders: [main, makeOrder('fast', [opus])] }), ['back'])
   await line.save(renameOrder('review', 'fast'))
   server.held.value = server.now = makeExample({ revision: 'r3', orders: [main, makeOrder('fast', [opus]), makeOrder('review', [glm])] })
-  expect((await line.takeBack()).kind).toBe('overtaken')
+  expect((await line.go('back')).kind).toBe('overtaken')
 })
 
 it('tells a settings file that cannot be used from a server that cannot be reached', async () => {
@@ -310,7 +371,7 @@ it('says nothing to the next session about a change of the last one', async () =
   line.clear()
   land({ kind: 'saved', revision: 'r2', undo: ['back'], warnings: [] })
   await saving
-  expect([line.now.value, line.undo.value, line.unsaved.value]).toEqual([null, null, null])
+  expect([line.now.value, line.told.value, line.unsaved.value]).toEqual([null, null, null])
 })
 
 it('keeps the last change that was not saved until the same is changed again, or something else is saved', async () => {
@@ -376,7 +437,7 @@ it('stops waiting and settles an unheard save and queued account work when the s
   // A later session reading settings that happen to match must not revive the dead save.
   server.now = at('r2', [sol, opus, glm, luna])
   server.comesBack()
-  expect([line.now.value, line.undo.value, line.unsaved.value]).toEqual([null, null, null])
+  expect([line.now.value, line.told.value, line.unsaved.value]).toEqual([null, null, null])
 })
 
 it('stops waiting and settles an unheard account change when the session ends', async () => {
@@ -403,7 +464,7 @@ it('does not treat a later session reread as saving a change from an ended sessi
   line.clear()
   finishReread(at('r2', [sol, opus, glm, luna]))
   expect(await saving).toEqual({ kind: 'failed', message: '' })
-  expect([server.waitingCount(), line.now.value, line.undo.value, line.unsaved.value]).toEqual([0, null, null, null])
+  expect([server.waitingCount(), line.now.value, line.told.value, line.unsaved.value]).toEqual([0, null, null, null])
 })
 
 it('fails cleanly when waiting for the next read ends with no settings', async () => {

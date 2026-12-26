@@ -194,19 +194,29 @@ let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~pri
     (* Whether this call wrote anything to the worker. *)
     let reached = ref false in
     let wake_after_return = ref false in
-    let on_dispatch () = reached := true in
+    let principal = match principal with
+      | Some principal -> principal
+      | None -> match access with
+        | Lane_addon_sources.Keeper name -> Lane_addon_call_context.Keeper name
+        | Lane_addon_sources.Operator_configuration -> Lane_addon_call_context.Operator
+        | Lane_addon_sources.Unauthenticated -> Lane_addon_call_context.Anonymous in
+    (* The worker may ask a person something on behalf of the Keeper that calls
+       it, and lists that question as soon as this call returns. The caller is
+       noted when the call leaves, so the listing always finds it. A webhook
+       delivery is made in the Keeper's name because the installation sent the
+       webhook, so it does not show that the Keeper came by itself. *)
+    let on_dispatch () =
+      reached := true;
+      match principal with
+      | Lane_addon_call_context.Keeper keeper_name ->
+        if Option.is_none webhook then Lane_addon_instance.note_keeper_call m e ~keeper_name
+      | Authenticated_agent _ | Host_actor _ | Operator | Anonymous -> () in
     Fun.protect ~finally:(fun () ->
       e.Lane_addon_instance.active_tool_calls <- e.Lane_addon_instance.active_tool_calls - in_flight;
       if !wake_after_return && not e.Lane_addon_instance.stopping then
         Eio.Cancel.protect (fun () -> Lane_addon_instance_inputs.wake_dependents m e)
       else Lane_addon_instance_inputs.resume_captures m e) (fun () ->
     try
-      let principal = match principal with
-        | Some principal -> principal
-        | None -> match access with
-          | Lane_addon_sources.Keeper name -> Lane_addon_call_context.Keeper name
-          | Lane_addon_sources.Operator_configuration -> Lane_addon_call_context.Operator
-          | Lane_addon_sources.Unauthenticated -> Lane_addon_call_context.Anonymous in
       let connection=original.Lane_addon_instance.worker in
       let result = connection.Lane_addon_instance.call_exported_tool ~on_result ~on_dispatch ~authorize ~principal ~name:export.Lane_addon_exports.tool.name ~arguments in
       (* Worker-owned state is not an input source, so source-change hints alone

@@ -8,25 +8,25 @@ open Result.Syntax
 type trouble =
   | Not_here of string
   | Refused of Protocol.no
-  | Not_yet of float
+  | Starting
+  | Not_yet
   | Took_too_long of float
   | Broke_off of string
   | Another_build of string
-
-let seconds = Printf.sprintf "%.0f s"
 
 let words_of = function
   | Not_here why -> why
   | Refused no when no.why = Protocol.Fault -> "something in the engine is wrong. Its log says what"
   | Refused no -> String.concat "; " no.say
-  | Not_yet limit -> "the engine did not answer in " ^ seconds limit
-  | Took_too_long limit -> "the engine was ended after " ^ seconds limit
+  | Starting -> "the engine is still starting, which can take a minute on a busy machine"
+  | Not_yet -> "the engine has not answered yet"
+  | Took_too_long seconds -> Printf.sprintf "the engine was ended after %.0f s" seconds
   | Broke_off why -> "the engine ended twice while it was at work, the last time because " ^ why
   | Another_build (_ : string) -> "this masc was updated and needs a restart"
 
 let is_final = function
   | Error (Refused no) -> no.why = Protocol.Too_heavy
-  | Error (Not_here _ | Not_yet _ | Took_too_long _ | Broke_off _ | Another_build _) | Ok _ -> false
+  | Error (Not_here _ | Starting | Not_yet | Took_too_long _ | Broke_off _ | Another_build _) | Ok _ -> false
 
 type maker = { engine : string; browser : string }
 
@@ -73,7 +73,7 @@ let complain why = prerr_endline ("Design Studio's engine: " ^ why)
 let note_down = function
   | Refused no when no.why = Protocol.Fault -> complain (String.concat "\n" no.say)
   | Another_build why -> complain ("it answers in a way that this worker does not know: " ^ why)
-  | Not_here _ | Refused _ | Not_yet _ | Took_too_long _ | Broke_off _ -> ()
+  | Not_here _ | Refused _ | Starting | Not_yet | Took_too_long _ | Broke_off _ -> ()
 
 (* -- One run of the program. -- *)
 
@@ -193,16 +193,21 @@ let rec ready engine = match engine.now with
     Promise.resolve tell found;
     found
 
+let no_browser why = Error (Refused { why = No_browser; say = [ why ] })
+
+(* An engine without a browser is started again for a drawing: somebody may have
+   installed one. Questions that it has open need none, so it stays for them. *)
 let with_browser engine =
   let* found = ready engine in
   match found.hello.browser with
   | Ok (_ : string) -> Ok found
+  | Error why when Hashtbl.length found.run.waiting > 0 -> no_browser why
   | Error (_ : string) ->
     end_run found.run "it has no browser";
     let* found = ready engine in
     (match found.hello.browser with
      | Ok (_ : string) -> Ok found
-     | Error why -> Error (Refused { why = No_browser; say = [ why ] }))
+     | Error why -> no_browser why)
 
 (* -- Questions. -- *)
 
@@ -241,40 +246,36 @@ let asked engine question =
         `Stop_daemon);
     answer
 
-(* How long somebody waits for an answer. *)
-let patience = function
-  | Protocol.Reading -> Some 10.
-  | Fetching -> Some 120.
-  | Greeting | Drawing -> None
+(* -- Whoever waits for an answer. -- *)
 
-(* Counted from when the program is there. *)
-let within engine seconds answer =
-  Fiber.first (fun () -> Promise.await answer) (fun () ->
-      Option.iter (fun now -> ignore (Promise.await now : (ready, trouble) result)) engine.now;
-      engine.sleep seconds;
-      Error (Not_yet seconds))
+let after engine seconds = lazy (
+  let over, tell = Promise.create () in
+  Fiber.fork_daemon ~sw:engine.sw (fun () -> engine.sleep seconds; Promise.resolve tell (); `Stop_daemon);
+  over)
 
-let answered engine question =
-  let answer = asked engine question in
-  let* { by; json } = match patience (Protocol.kind question) with
-    | Some seconds -> within engine seconds answer
-    | None -> Promise.await answer in
+let is_starting engine = match engine.now with
+  | Some now -> not (Promise.is_resolved now)
+  | None -> false
+
+let understood question json =
   let read = read question json in
   Result.iter_error note_down read;
-  Result.map (fun value -> value, by) read
+  read
 
-let ask engine question = Result.map fst (answered engine question)
+let ask engine ~until question =
+  let answer = asked engine question in
+  let* { by = _; json } = Fiber.first (fun () -> Promise.await answer) (fun () ->
+      Promise.await (Lazy.force until);
+      Error (if is_starting engine then Starting else Not_yet)) in
+  understood question json
 
 let made_by ({ engine; browser } : Protocol.hello) = match browser with
   | Ok browser -> Ok { engine; browser }
-  | Error why -> Error (Refused { why = No_browser; say = [ why ] })
-
-let maker engine =
-  let* { hello; run = _ } = with_browser engine in
-  made_by hello
+  | Error why -> no_browser why
 
 let drawn_by engine question =
-  let* value, by = answered engine question in
+  let* { by; json } = Promise.await (asked engine question) in
+  let* value = understood question json in
   let+ maker = made_by by in
   value, maker
 

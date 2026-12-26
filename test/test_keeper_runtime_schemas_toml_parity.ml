@@ -1,11 +1,9 @@
-(** The keeper_artifact_read bounds and keeper_analyze_image enum against their owners.
+(** The keeper_artifact_read bounds against their owner.
 
-    Two of the four build values from an owner module rather than literals:
     keeper_artifact_read takes its max_bytes bounds and default from
-    [Keeper_artifact_read], and analyze_image takes its media-type enum from
-    [Keeper_vision_tool]. A TOML literal would cut that derivation, so they
-    stay in OCaml until each has a test pinning the file against its owner, the
-    way [test_operator_surface_toml_parity] pins the masc_config category enum.
+    [Keeper_artifact_read]. A TOML literal cuts that derivation, so this suite
+    pins the file against its owner, the way [test_operator_surface_toml_parity]
+    pins the masc_config category enum.
 
     The descriptions and schemas this suite also pinned were literals read off
     the same published values before the declarations moved into
@@ -85,20 +83,6 @@ let test_artifact_search_bounds_match_their_owner () =
     ]
 ;;
 
-let test_analyze_image_enum_matches_its_owner () =
-  let declared_types =
-    match declared "keeper_analyze_image" ~field:"media_type" ~key:"enum" with
-    | Some (`List items) ->
-      List.filter_map (function `String value -> Some value | _ -> None) items
-    | _ -> []
-  in
-  check
-    (list string)
-    "keeper_analyze_image declares Keeper_vision_tool.supported_image_media_types"
-    Masc.Keeper_vision_tool.supported_image_media_types
-    declared_types
-;;
-
 (* keeper_music_render's outputs enum is the names its handler reads. *)
 let test_music_render_outputs_match_their_owner () =
   let declared_outputs =
@@ -129,10 +113,6 @@ let () =
             "keeper_artifact_read search bounds match their owner"
             `Quick
             test_artifact_search_bounds_match_their_owner
-        ; test_case
-            "keeper_analyze_image enum matches its owner"
-            `Quick
-            test_analyze_image_enum_matches_its_owner
         ; test_case
             "keeper_music_render outputs match their owner"
             `Quick

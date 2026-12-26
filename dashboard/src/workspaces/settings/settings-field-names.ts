@@ -99,7 +99,6 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'heartbeat.turn_tick_sec': ['모아서 깨우는 간격', '`at_tick`으로 표시한 일이 오면 이 간격의 다음 때에 깨웁니다. `off`면 바로 깨웁니다. 초로 적습니다.'],
   'heartbeat.stage_timing_ring_size': ['단계마다 걸린 시간을 기억하는 수', 'Keeper마다 최근 것부터 이만큼 둡니다.'],
   'turn.lane_admission_wait_budget_sec': ['Keeper에게 글을 넣으려고 기다리는 시간', '앞선 저장이 이 시간 안에 끝나지 않으면 보내기가 실패합니다.'],
-  'turn.crash_persist_drain_interval_sec': ['Keeper 오류 기록을 파일에 쓰는 간격'],
   'turn.checkpoint_save_min_interval_sec': ['턴 도중에 대화를 저장하는 간격', '0이면 단계마다 저장합니다. 모델이 답했을 때와 턴이 끝났을 때는 늘 저장합니다.'],
 
   // Keeper 기억, TypeSafe AI, 게시판 저장
@@ -113,7 +112,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'typesafeai.board_attention': ['새 글을 볼 Keeper 고르기', '새 게시글과 댓글의 내용, Keeper의 관심사를 보내 서로 관련 있는지 묻습니다. 끄면 모델이 고릅니다.', '지금은 TypeSafe AI를 쓰지 못해 모델이 고릅니다.'],
   'typesafeai.board_attention_confidence_floor': ['고른 답을 그대로 쓰는 최소 확신', '0부터 1까지입니다. 이보다 자신 없는 답은 모델이 다시 판단합니다. 올릴수록 모델을 더 자주 부릅니다.'],
   'typesafeai.context_review': ['하던 일 메모가 처음 부탁과 맞는지 묻기', '받은 부탁과 하던 일 메모를 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 묻지 않습니다.'],
-  'typesafeai.skill_applicability': ['Skill이 지금 일에 맞는지 묻기', 'Skill과 지금 하는 일의 내용을 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 묻지 않습니다.'],
+  'typesafeai.skill_applicability': ['Skill이 지금 일에 맞는지 묻기', 'Keeper가 읽은 Skill과 함께 그 턴의 대화, 앞서 부른 도구의 입력을 TypeSafe AI로 보냅니다. 비밀값은 가립니다.', '지금은 TypeSafe AI를 쓰지 못해 묻지 않습니다.'],
   'typesafeai.workspace_memory_selection_enabled': ['지금 일에 맞는 공유 기억 고르기', '지금 하는 일과 공유 기억의 내용을 TypeSafe AI로 보냅니다.', '지금은 TypeSafe AI를 쓰지 못해 고르지 않습니다.'],
   'typesafeai.excluded_keepers': ['TypeSafe AI로 보내지 않을 Keeper', '한 줄에 이름 하나를 적습니다. 이 Keeper의 일과 기억은 보내지 않습니다. 게시판에 쓴 글은 보냅니다.'],
   'board.flush_interval_sec': ['게시판을 파일에 쓰는 간격'],

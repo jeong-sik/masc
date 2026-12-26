@@ -47,10 +47,11 @@ let persist ?native_options ~base_path ~keeper_name json =
   if String.length encoded > ((max_bytes + 2) / 3) * 4 then Error "screenshot exceeds Vision image size limit"
   else
     let* bytes = match Base64.decode encoded with Ok bytes -> Ok bytes | Error (`Msg _) -> Error "invalid screenshot base64" in
-    let* () = Keeper_vision_tool.validate_image_size bytes in
-    let* mime = Keeper_vision_tool.sniff_image_media_type bytes in
-    if mime <> "image/png" then Error "browser screenshot must be PNG"
+    let* (image : Keeper_vision_tool.readable_image) = Keeper_vision_tool.readable_image bytes
+      |> Result.map_error Keeper_vision_tool.image_refusal_to_string in
+    if image.format <> Image_format.Png then Error "browser screenshot must be PNG"
     else
+      let mime = Image_format.wire_mime image.format in
       let* width, height = match Keeper_image_dimensions.image_dimensions bytes with
         | Some (width,height) when width > 0 && height > 0 -> Ok (width,height)
         | _ -> Error "invalid screenshot dimensions" in

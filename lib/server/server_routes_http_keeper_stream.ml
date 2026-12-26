@@ -257,44 +257,46 @@ let caller_refusal_kind : Runtime_account_access.refusal -> Server_keeper_chat_p
     Turn_not_allowed
 ;;
 
-(* The RUN_ERROR a refused submit answers with: the public failure, with the
-   detail in the server log under the same incident id. *)
+(* The public failure a refused submit answers with. Its detail is in the
+   server log under the same incident id. *)
+let submit_refusal ~keeper_name ~operation_id refusal =
+  match refusal with
+  | `Input detail ->
+    let public =
+      Server_keeper_chat_public_error.make ~incident_id:operation_id Invalid_input
+    in
+    Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
+      public.incident_id public.code detail;
+    public
+  | `Owner error ->
+    let public =
+      Server_keeper_chat_public_error.make ~incident_id:operation_id
+        (Keeper_chat_public_error.of_command_error error)
+    in
+    Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
+      public.incident_id public.code
+      (Keeper_owner_registry.command_error_to_string error);
+    public
+  | `Caller refusal ->
+    let public =
+      Server_keeper_chat_public_error.make ~incident_id:operation_id
+        (caller_refusal_kind refusal)
+    in
+    Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
+      public.incident_id public.code
+      (Runtime_account_access.refusal_to_string refusal);
+    public
+  | `Not_started ->
+    let public =
+      Server_keeper_chat_public_error.make ~incident_id:operation_id Keeper_not_started
+    in
+    Log.Keeper.info "keeper_chat_submit incident_id=%s code=%s keeper=%s"
+      public.incident_id public.code keeper_name;
+    public
+;;
+
 let submit_refusal_frame ~keeper_name ~operation_id refusal =
-  let public =
-    match refusal with
-    | `Input detail ->
-      let public =
-        Server_keeper_chat_public_error.make ~incident_id:operation_id Invalid_input
-      in
-      Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
-        public.incident_id public.code detail;
-      public
-    | `Owner error ->
-      let public =
-        Server_keeper_chat_public_error.make ~incident_id:operation_id
-          (Keeper_chat_public_error.of_command_error error)
-      in
-      Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
-        public.incident_id public.code
-        (Keeper_owner_registry.command_error_to_string error);
-      public
-    | `Caller refusal ->
-      let public =
-        Server_keeper_chat_public_error.make ~incident_id:operation_id
-          (caller_refusal_kind refusal)
-      in
-      Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
-        public.incident_id public.code
-        (Runtime_account_access.refusal_to_string refusal);
-      public
-    | `Not_started ->
-      let public =
-        Server_keeper_chat_public_error.make ~incident_id:operation_id Keeper_not_started
-      in
-      Log.Keeper.info "keeper_chat_submit incident_id=%s code=%s keeper=%s"
-        public.incident_id public.code keeper_name;
-      public
-  in
+  let public = submit_refusal ~keeper_name ~operation_id refusal in
   Ag_ui.chat_event_to_sse
     (Ag_ui.run_error ~message:public.Server_keeper_chat_public_error.message ~code:public.code ())
 ;;

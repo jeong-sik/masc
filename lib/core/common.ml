@@ -153,7 +153,6 @@ type keeper_runtime_store =
   | Keeper_memory_recall_artifacts
   | Keeper_reaction_ledger
   | Keeper_trajectories
-  | Keeper_crash_events
   | Keeper_shutdown_operations
   | Keeper_configuration_removals
 
@@ -169,7 +168,6 @@ let keeper_runtime_store_dirname = function
   | Keeper_memory_recall_artifacts -> "memory-recall-artifacts"
   | Keeper_reaction_ledger -> "reaction-ledger"
   | Keeper_trajectories -> "trajectories"
-  | Keeper_crash_events -> "crash-events"
   | Keeper_shutdown_operations -> ".shutdown-operations"
   | Keeper_configuration_removals -> ".configuration-removals"
 
@@ -185,7 +183,6 @@ let keeper_runtime_stores =
   ; Keeper_memory_recall_artifacts
   ; Keeper_reaction_ledger
   ; Keeper_trajectories
-  ; Keeper_crash_events
   ; Keeper_shutdown_operations
   ; Keeper_configuration_removals
   ]
@@ -204,8 +201,7 @@ let keeper_runtime_store_placement = function
   | Keeper_provider_inputs
   | Keeper_provider_input_message_rows
   | Keeper_prompt_captures
-  | Keeper_memory_recall_artifacts
-  | Keeper_crash_events -> Keeper_scoped_dated
+  | Keeper_memory_recall_artifacts -> Keeper_scoped_dated
   | Keeper_reaction_ledger -> Keeper_scoped_versioned
   | Keeper_runtime_manifests -> Keeper_scoped_rotated
   (* The two lifecycle record directories sit under keepers/ too. Read as
@@ -229,6 +225,14 @@ let keepers_root_store_dirnames =
 
 let is_keepers_root_store_dirname name =
   List.mem (String.lowercase_ascii name) keepers_root_store_dirnames
+
+let secrets_dirname = "secrets"
+
+(* What [.masc/secrets] holds beside the folder of each Keeper. *)
+let shared_secrets_dirname = "base"
+let webhook_grants_dirname = "webhook-keepers"
+let webhook_installation_keys_dirname = "lane-webhooks"
+
 let auth_dirname = "auth"
 
 let auth_dir_from_base_path ~base_path =
@@ -330,6 +334,13 @@ let is_tool_call_read_index_file path =
   List.mem (Filename.basename path) tool_call_read_index_filenames
 
 let tool_call_continuity_dirname = ".continuity"
+
+let activity_sequence_filename = "_seq"
+let activity_lock_name = "_stream"
+
+let is_activity_side_file name =
+  String.equal name activity_sequence_filename
+  || String.equal name (Storage_lock_path.sidecar activity_lock_name)
 
 let chat_operation_store_basename = "chat-operations.sqlite3"
 

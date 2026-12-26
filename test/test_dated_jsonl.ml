@@ -562,6 +562,25 @@ let test_strict_reads_pass_over_the_ledgers_read_index () =
           | Dated_jsonl.Malformed_json _ -> None)))
 ;;
 
+let test_strict_reads_pass_over_the_activity_counter_and_lock () =
+  let location =
+    Dated_jsonl.Store.(at (root_of_masc_dir (tmpdir "dated_jsonl_activity")) Root.Activity_events)
+  in
+  let base_dir = Dated_jsonl.Store.dir location in
+  write_dated_file base_dir "2026-02" "01" [ {|{"i":1}|} ];
+  List.iter
+    (fun name -> Fs_compat.save_file (Filename.concat base_dir name) "1")
+    [ "_seq"; "_stream.lock" ];
+  check
+    int
+    "the recent read returns the row"
+    1
+    (List.length
+       (require_recent_result
+          "recent read"
+          (Dated_jsonl.read_recent_result (Dated_jsonl.open_store location) 10)))
+;;
+
 (* A store answers for its own side files. The ledger's read index is not a
    side file of any other store, so there it is still a wrong entry. *)
 let test_a_side_file_name_fails_the_read_of_another_store () =
@@ -2114,6 +2133,8 @@ let () =
             test_read_recent_result_skips_dot_entries;
           test_case "strict reads pass over the ledger's read index" `Quick
             test_strict_reads_pass_over_the_ledgers_read_index;
+          test_case "strict reads pass over the activity counter and lock" `Quick
+            test_strict_reads_pass_over_the_activity_counter_and_lock;
           test_case "a side file name fails the read of another store" `Quick
             test_a_side_file_name_fails_the_read_of_another_store;
           test_case "the ledger still fails on what it did not declare" `Quick

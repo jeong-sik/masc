@@ -196,9 +196,14 @@ let change json =
     Set_spare order
   | "assign" ->
     let* _ = only [ "keepers"; "order" ] in
-    let* keepers = keepers_field json in
-    let+ order = Fields.required_nullable_nonblank_string_field json "order" in
-    Assign { keepers; order }
+    let* order = Fields.required_nullable_nonblank_string_field json "order" in
+    (match order with
+     | Some order ->
+       let+ keepers = keepers_field json in
+       Assign { keepers; order }
+     | None ->
+       let+ names = Fields.require_string_list json "keepers" in
+       Unassign names)
   | "replace_model" ->
     let* fields = only [ "service"; "model"; "effort"; "with" ] in
     let* service = service_field json in
@@ -352,8 +357,9 @@ let change_fields : change -> string * json_fields = function
   | Assign { keepers; order } ->
     ( "assign"
     , [ "keepers", texts (List.map Keeper_id.Keeper_name.to_string keepers)
-      ; "order", Json_encode.option text order
+      ; "order", text order
       ] )
+  | Unassign names -> "assign", [ "keepers", texts names; "order", `Null ]
   | Replace_model { service; model; effort; by } ->
     ( "replace_model"
     , [ "service", service_json service; "model", text model ]

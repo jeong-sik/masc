@@ -9,6 +9,8 @@ let at zone second =
 
 let to_string (year, month, day) = Printf.sprintf "%04d-%02d-%02d" year month day
 let month_to_string year month = Printf.sprintf "%04d-%02d" year month
+(* Every [t] is a day of the calendar, so the default is never needed. *)
+let day date = fst (Ptime.Span.to_d_ps (Ptime.to_span (Option.value (Ptime.of_date date) ~default:Ptime.epoch)))
 let year (year, _, _) = year
 let month (_, month, _) = month
 let compare (a : t) (b : t) = Stdlib.compare a b

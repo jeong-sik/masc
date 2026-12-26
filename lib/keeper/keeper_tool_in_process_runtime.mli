@@ -48,7 +48,8 @@ val network_read_gate_input : network_read_replay -> Yojson.Safe.t
     {!network_read_replay_of_gate_input} reads it back to the same value. *)
 
 val handle_web_search_with_outcome
-  :  config:Workspace.config
+  :  fits_ceiling:(string -> bool)
+  -> config:Workspace.config
   -> meta:keeper_meta
   -> ?continuation_channel:Keeper_continuation_channel.t
   -> ?gate_context:(unit -> Keeper_gate.causal_context)
@@ -58,7 +59,8 @@ val handle_web_search_with_outcome
   -> Keeper_tool_execution.t
 
 val handle_web_fetch_with_outcome
-  :  config:Workspace.config
+  :  fits_ceiling:(string -> bool)
+  -> config:Workspace.config
   -> meta:keeper_meta
   -> ?continuation_channel:Keeper_continuation_channel.t
   -> ?gate_context:(unit -> Keeper_gate.causal_context)

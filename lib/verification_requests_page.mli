@@ -6,7 +6,7 @@
     joined by exact submission/Task identity at read time. That observation is
     neither Task state nor evidence that a recorded verdict was committed.
 
-    [Query.verificationRequests] answers from {!read_page}. *)
+    [Query.verificationRequests] answers from {!answer}. *)
 
 (** Which question the caller asks of the request store. The store has no
     removal path, so reading it as one list answers "what was ever submitted"
@@ -118,9 +118,22 @@ val read_page :
   ?view:queue_view ->
   unit ->
   (page, string) result
-(** The page [Query.verificationRequests] answers from. [Error] is the
-    request directory itself failing to scan, where a projection would be
-    inventing knowledge; one unreadable file is in [unreadable] instead. *)
+(** [Error] is the request directory itself failing to scan, where a
+    projection would be inventing knowledge; one unreadable file is in
+    [unreadable] instead. *)
+
+(** Which requests a caller asks for, for which Task, and which page. *)
+type question =
+  { asked_view : requested_view
+  ; asked_task_id : string option
+  ; asked_limit : int option
+  ; asked_offset : int option
+  }
+
+val answer : config:Workspace.config -> question -> (page, string) result
+(** {!read_page} for the view [question] asks for, with the backlog join
+    {!queue_view} reads. The wait for the shared scan is the caller's: a worker
+    that waited for it would keep its slot from the scan itself. *)
 
 val summary_counts :
   base_path:string -> (int * Verification.unreadable_request list, string) result

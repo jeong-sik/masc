@@ -21,6 +21,7 @@ import {
   webhookGuide,
   webhookSelectionKey,
   type PokeWebhookReceipt,
+  type WebhookKey,
 } from '../runtime/addon-webhooks'
 import { splitInJack, splitOutJack } from './patchbay-address'
 import { buildAppsScriptExample } from './patchbay-apps-script'
@@ -134,7 +135,7 @@ export function WizardDone(props: WizardDoneProps) {
   const words = choice.source === 'webhook' && !choice.example
     ? webhookGuide(protocol, direction, completion.customSender)
     : choice
-  const secret = providerKeyPending ? '' : held.secret.trim()
+  const secret = providerKeyPending ? '' : held.secret
   const localEndpoint = endpointPath === null ? null : fullEndpointUrl(endpointPath)
   const publicOrigin = receivesWebhook ? tunnel.status?.effectivePublicOrigin ?? null : null
   const endpoint = publicOrigin === null ? localEndpoint : `${publicOrigin}${endpointPath}`
@@ -248,7 +249,7 @@ export function WizardDone(props: WizardDoneProps) {
           writes=${writes}
           onReplaced=${replaced}
           onForget=${forgetKeys}
-          onKey=${(key: string) => {
+          onKey=${(key: WebhookKey) => {
             setHeld((now) => ({ ...now, secret: key }))
             remote.forget()
             change({ keyProvisioned: true, providerKeyPending: false, keyCanRetry: false, keyError: null })
@@ -469,7 +470,7 @@ function SenderExample(props: {
   readonly completion: WizardCompletion
   readonly endpoint: string
   readonly held: HeldKeys
-  readonly secret: string
+  readonly secret: HeldKeys['secret']
 }) {
   const { held, secret } = props
   // The operator asked to see these keys. A key that replaces them starts hidden.

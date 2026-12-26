@@ -41,7 +41,6 @@ type bound_keyword = Tool_input_contract.bound_keyword =
     [Field_errors] paths are JSON Pointers ([/query]); range paths are dotted
     property paths ([query], [items[0]]). *)
 type violation = Tool_input_contract.violation =
-  | Schema_not_registered
   | Schema_declares_required_without_properties
   | Schema_unusable of { detail : string }
       (** Agent-Core refused the input schema itself. *)
@@ -68,18 +67,13 @@ type violation = Tool_input_contract.violation =
 (** [message] is the rendering shown to the caller; branch on [violation]. *)
 type rejection = private
   { tool_name : string
-  ; schema : Yojson.Safe.t option
+  ; schema : Yojson.Safe.t
   ; violation : violation
   ; message : string
   }
 
 (** Validate and normalize a tool argument object. Emits one validation
     telemetry event per call.
-
-    [?schema] lets direct AGENT_CORE tool handlers validate against the schema they
-    already hold, without depending on the global Tool_dispatch schema registry
-    being populated in that execution path. When omitted, validation falls back
-    to [Tool_dispatch.lookup_schema].
 
     [name] is the name the caller used; the message shows it. [?internal_name]
     is the tool that name resolves to when they differ, as a Keeper's public
@@ -88,7 +82,7 @@ type rejection = private
     [name] is the internal name. *)
 val validate :
   ?internal_name:string ->
-  ?schema:Yojson.Safe.t ->
+  schema:Yojson.Safe.t ->
   name:string ->
   args:Yojson.Safe.t ->
   unit ->
@@ -101,7 +95,7 @@ val rejection_result : start_time:Tool_timing.started -> rejection -> Tool_resul
 (** {!validate} with the rejection already rendered by {!rejection_result}. *)
 val validate_args :
   ?internal_name:string ->
-  ?schema:Yojson.Safe.t ->
+  schema:Yojson.Safe.t ->
   name:string ->
   args:Yojson.Safe.t ->
   unit ->

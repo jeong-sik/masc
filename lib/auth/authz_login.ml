@@ -21,6 +21,7 @@ type refusal =
   | Uncertain
   | Already_joined of User_id.t
   | Invitation_unknown
+  | Issuer_ended of Invite_id.t
   | Admission_refused of Principals.refusal
   | Not_bootstrapped
   | Not_written of Authz_write.error
@@ -35,6 +36,10 @@ let refusal_to_string = function
   | Already_joined user_id ->
     Printf.sprintf "this identity already joined as %s, so the invitation is left open" (User_id.to_string user_id)
   | Invitation_unknown -> "no invitation has this token"
+  | Issuer_ended invite_id ->
+    Printf.sprintf
+      "who issued the invitation %s is no longer an Admin that acts"
+      (Invite_id.to_string invite_id)
   | Admission_refused refusal -> Principals.refusal_to_string refusal
   | Not_bootstrapped -> "the installation has no workspace yet"
   | Not_written error -> Authz_write.error_to_string error
@@ -68,6 +73,7 @@ let refusal_label = function
   | Uncertain -> "uncertain"
   | Already_joined (_ : User_id.t) -> "already_joined"
   | Invitation_unknown -> "invitation_unknown"
+  | Issuer_ended (_ : Invite_id.t) -> "issuer_ended"
   | Admission_refused refusal -> "admission_refused/" ^ admission_refusal_label refusal
   | Not_bootstrapped -> "not_bootstrapped"
   | Not_written (Authz_write.Id_not_drawn (_ : Authz_id.error)) -> "id_not_drawn"
@@ -101,6 +107,7 @@ let is_conflict = function
   | Blocked _
   | Uncertain
   | Invitation_unknown
+  | Issuer_ended _
   | Not_bootstrapped
   | Not_written _ -> false
 ;;
@@ -118,8 +125,22 @@ let drawn of_string draw =
     (of_string (draw ()))
 ;;
 
+(* An entry of the allowlist names one identity, and every Admin sees it and can
+   remove it, so it outlives the Admin who wrote it. An invitation does not:
+   nobody sees who holds its token. *)
+let issuer_stands (state : Authz_state.t) = function
+  | Authz_admission_event.Registration (_ : Registration_id.t) -> Ok ()
+  | Authz_admission_event.Invite invite_id ->
+    (match Authz_invite_state.find state.invites invite_id with
+     | None -> Error Invitation_unknown
+     | Some invitation ->
+       if Authz_state.issuer_acts state invitation then Ok () else Error (Issuer_ended invite_id))
+;;
+
 (* One try: draw the ids, check the admission on [snapshot], then commit it.
-   [`Again] is a refusal that a new draw or a new snapshot can lift. *)
+   [`Again] is a refusal that a new draw or a new snapshot can lift. The issuer
+   is asked for on the state the record lands on, so an Admin who is demoted
+   while a person signs in lets nobody in. *)
 let try_admission zone ~(snapshot : Authz_zone.snapshot) ~now_ms ~draw ~identity ~through ~workspace_id =
   let state = snapshot.state in
   let* user_id = drawn User_id.of_string draw in
@@ -152,13 +173,15 @@ let try_admission zone ~(snapshot : Authz_zone.snapshot) ~now_ms ~draw ~identity
        | Principals.Workspace_differs _) as refusal) -> Error (Admission_refused refusal)
   | Ok { Principals.role; _ } ->
     (match
-       Authz_write.commit
+       Authz_write.commit_if
          zone
+         ~guard:(fun state ~at_ms:(_ : int) -> issuer_stands state through)
          ~author
          ~kind:Authz_record.Kind.Admission
          (Authz_admission_event.to_body event)
      with
-     | Ok committed ->
+     | Ok (Error refusal) -> Error refusal
+     | Ok (Ok committed) ->
        Ok
          (`Done
              (Admitted

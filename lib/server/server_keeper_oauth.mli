@@ -362,7 +362,9 @@ val disconnect :
     does not undo the deletion. Without it no request is sent. Google ends
     every login of a project when one of its tokens is revoked, so masc does
     not decide this on its own. The returned object is also written as a receipt under
-    [.masc/identity/disconnects/<keeper>/<provider>.json]. *)
+    [.masc/identity/disconnects/<keeper>/<provider>.json]. A [keeper] that is no
+    Keeper's name ({!Keeper_id.Keeper_name.of_string}) is an [Error], and nothing
+    is deleted. *)
 
 val account_named : string option -> (Keeper_oauth_account.t, string) result
 (** The account a request names: absent is {!Keeper_oauth_account.default},

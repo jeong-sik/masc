@@ -105,7 +105,7 @@ Slack 문서(2026-12-17 읽음):
 - 25개와 75자는 Slack 상한이다. masc 가 따로 정한 수가 아니다. 긴 라벨은 자르지 않는다. 자르면 사람이 본 글자와 기록이 달라진다.
 - 글 답 안내는 `free_text` 값과 상관없이 붙인다. 글 답은 어느 질문이나 받는다(§1).
 - 질문과 `context` 는 승인 메시지와 같은 길로 다룬다. 비밀을 가리고, mrkdwn 을 이스케이프하고, 블록 글자 상한을 지킨다.
-- 버튼 글자는 `plain_text` 라 이스케이프하지 않고 기록된 라벨 그대로 보낸다. `&` 를 `&amp;` 로 바꿔 보내면 D4 의 라벨 확인에서 정상 버튼이 거절될 수 있다. 비밀을 가려 라벨이 달라지면 버튼을 만들지 않고 셋째 줄로 보낸다.
+- 버튼 글자는 `plain_text` 라 이스케이프하지 않고 기록된 라벨 그대로 보낸다. `&` 를 `&amp;` 로 바꿔 보내면 D4 의 라벨 확인에서 정상 버튼이 거절될 수 있다. 비밀은 질문을 기록하기 전에 가린다. 그래서 버튼과 기록의 라벨이 같다.
 - 버튼 `action_id` 는 `masc_ask_choice:<n>`, `value` 는 `{keeper, ask_id, question_id, choice_id}` 를 담은 짧은 JSON 이다. 해석은 `Slack_tool_approval.of_value` 처럼 엄격하게 한다. 모르는 모양은 거절한다.
 - **Keeper 는 질문 버튼을 그릴 수 없다.** Keeper 가 쓴 `blocks` 를 보내기 전에, 안쪽 요소까지 모든 `action_id` 를 클릭 해석에 쓰는 바로 그 함수로 읽는다. 질문 버튼으로 읽히는 것이 하나라도 있으면 메시지 전체를 거절하고 이유를 Keeper 에게 돌려준다.
   - Keeper 가 쓴 블록을 masc 가 봇 토큰으로 보내는 길은 `keeper_surface_post` 의 `blocks` 인자 하나다(`Keeper_surface_post.blocks_of_args`). 답 글에서 나온 블록은 masc 가 만들어 `action_id` 를 Keeper 가 적을 수 없다(`lib/keeper/keeper_chat_slack.ml`). 템플릿으로 채운 블록을 보내는 길이 생기면 같은 검사를 거친다.

@@ -80,8 +80,8 @@
   border-left: 1px solid var(--line-1);
 }
 
-/* A runtime id or a Keeper name (up to 128 characters) can be wider than a
-   phone's row; it is cut, not the row. */
+/* A runtime id or a Keeper name can be wider than a phone's row; it is cut,
+   not the row. */
 .pulse-failed-turn-keeper,
 .pulse-failed-turn-runtime {
   min-width: 0;

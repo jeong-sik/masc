@@ -69,8 +69,9 @@ same name, and each of you lists, assigns and runs only your own.
 `masc_my_keeper_create` also writes the definition the server starts the
 Keeper from:
 
-- `instructions` is what the Keeper is told, up to 12 KiB. Without it the Keeper
-  is told to answer your messages.
+- `instructions` is what the Keeper is told, up to 12 KiB. You can also enter
+  them in **개별 지시문** when creating a personal Keeper in the dashboard.
+  Without them the Keeper is told to answer your messages.
 - `activation_mode` is `on_demand` (the default: the Keeper runs when your
   message or a patch wakes it) or `autonomous` (it also takes turns of its own,
   on your subscription). A post on the board, a schedule and a message from
@@ -82,10 +83,20 @@ one. To give a Keeper from before a definition, make it again with the same
 name. A call that gives other instructions or another mode than the Keeper has
 is a 409 and the Keeper keeps its own; make a Keeper of another name for them.
 
-The instructions hold when the server runs the Keeper: in the chat of the
-Keeper's own screen in the dashboard, for patches and in the turns it takes on
-its own. `masc_my_keeper_turn` and the dashboard's **개인 Keeper** page send
-your message to the client without them.
+**Personal chat requires Claude Code.** This covers `masc_my_keeper_turn`
+and the dashboard's **개인 Keeper** page. The account server refuses Codex
+with `403 native_tools_refused` before it starts a thread because its native
+tools could read other people's accounts.
+
+The server reads the definition on each Claude Code turn and passes its
+instructions separately from your message, including when you resume a
+conversation. The conversation records your message as you wrote it.
+
+If the server cannot read the definition for a Claude Code turn, it returns `503 server_unavailable`
+before opening a conversation or saving your message. If creation stopped
+after recording the name, repeat `masc_my_keeper_create` with the same name,
+instructions and activation mode to write the missing definition. Ask the
+operator to check an unreadable file.
 
 The server looks for new definitions every 30 seconds by default
 (`[supervisor]` in `runtime.toml`) and runs the Keeper in the Docker sandbox
@@ -108,9 +119,10 @@ A token with `read_state` calls the tools that need only `read_state`, such as
 2. Connect a subscription in **Account → My Model Accounts**
    (`/dashboard#/account/providers`). The endpoint has no tool for this
    step: the login of a CLI needs the browser.
-3. In **Account → Access Tokens** (`/dashboard#/account/pats`), pick the
-   **MCP Full** scope preset and press **Issue Token**. The token carries
-   this scope, which every tool needs:
+3. In **Account → Access Tokens** (`/dashboard#/account/pats`), give the
+   token a name that says where it goes, pick the **MCP Full** scope preset
+   and press **Issue Token**. The token carries this scope, which every tool
+   needs:
 
    ```json
    {"runtimes":"all","channels":["direct"],"allowed_effects":["invoke_model","manage_own_keeper","manage_own_provider","read_state","use_tool"]}
@@ -120,8 +132,11 @@ A token with `read_state` calls the tools that need only `read_state`, such as
    It calls `masc_whoami`, `masc_my_patches`, `masc_my_patch_jacks` and the
    server's tools that need only `read_state`, and the other tools above
    refuse it. A script that issues a token itself
-   (`POST /api/v1/auth/pats`) sends the labels of `allowed_effects` in
-   ascending order; another order is refused.
+   (`POST /api/v1/auth/pats`) sends
+   `{"name": "...", "scope": {...}, "expires_at_ms": ...}` with the members in
+   this order, and the labels of `allowed_effects` in ascending order; another
+   order is refused. `expires_at_ms` is `null` for a token that does not
+   expire.
 
    A turn runs on your subscription, so the token must allow it as a turn:
    its scope holds `invoke_model` and `use_tool`, the `direct` channel, and
@@ -141,9 +156,10 @@ Revoking the token in Account → Access Tokens takes effect on the next request
 request is judged by its token before the session is read, so a revoked token
 reaches no session. `DELETE /mcp` with the `Mcp-Session-Id` header ends a
 session (204). `GET /mcp` with the header opens the event stream of the
-session. A stream that was open at the revocation stays open: it judges the
-token again for Keeper and Operators events and stops them, but it still
-delivers Workspace events and the messages addressed to its session.
+session. A stream that was open at the revocation, that one or the answer of
+a `subscriptions/listen`, delivers nothing more: it judges the token again
+before each event, and ends at the next one, or at its next keepalive (30
+seconds) when it is quiet.
 
 ## Check it by hand
 
@@ -286,6 +302,13 @@ document, the same document the Patchbay screen edits.
   and the shared ones. Only its owner saves over a person's patch, and only
   the operator saves over the operator's. A document that names another
   owner is refused.
+- **Checking access in the dashboard.** The workflow list and the Patchbay
+  editor show the owner of a personal patch. A patch you cannot edit opens
+  in view mode. Applying a preset with that ID saves a disabled copy under
+  a new ID. The dashboard reads `authority.editable` and
+  `authority.deletable` separately from GraphQL. An operator can delete
+  another person's patch after confirmation, even though they cannot
+  edit it.
 - **Everyone reads every patch.** `masc_my_patches` lists each stored patch
   with `authority` (`operator`, `shared` or `owned`), the `owner` and `mine`
   of an owned one, and `editable`: whether a save of it, unchanged, would
@@ -380,7 +403,7 @@ read of the conversation shows for that turn.
 
 | Status | `code` | Meaning |
 | --- | --- | --- |
-| 400 | `invalid_request` | The arguments are not of the shape the tool reads, or the name is no Keeper name. |
+| 400 | `invalid_request` | The arguments are not of the shape the tool reads, or the name cannot be one of a Keeper. |
 | 400 | `message_too_long` | The message is longer than 4096 bytes. |
 | 400 | `message_blank` | The message is blank. |
 | 400 | `runtime_not_supported` | The Runtime of the Keeper is neither a Claude Code nor a Codex Runtime. |
@@ -409,7 +432,7 @@ read of the conversation shows for that turn.
 | 503 | `conversation_row_half_written` | A stopped server left the last row of the record half written. A new conversation, or the Keeper's next turn on a Claude Code Runtime, cuts it. |
 | 503 | `conversation_record_unavailable` | The server could not read or write the record of the conversation. |
 | 503 | `conversation_not_deleted` | The server could not remove all the files of the conversation. The list shows it with `"deletion": "failed"`. Ask again to delete it. |
-| 503 | `server_unavailable` | The server cannot decide now. Try again later. |
+| 503 | `server_unavailable` | If the message says the definition is missing, repeat `masc_my_keeper_create` with the original settings. Ask the operator to check a damaged definition. For a temporary outage, try again later. |
 | 504 | `silent` | The client sent nothing for 120 seconds. |
 
 A refusal before the tool reaches the route, such as a PAT without the

@@ -199,19 +199,6 @@ let respond_request_authority_bad_request ~error_code ~message reqd =
 
 let webhook_tunnel_prefix = "/api/v1/lane-webhooks/"
 
-let valid_webhook_tunnel_segment raw =
-  if raw = "" || String.equal raw "." || String.equal raw ".."
-  then false
-  else (
-    let decoded = Uri.pct_decode raw in
-    decoded <> ""
-    && not (String.equal decoded ".")
-    && not (String.equal decoded "..")
-    && not (String.contains decoded '/')
-    && not (String.contains decoded '\\')
-    && not (String.contains decoded '\x00'))
-;;
-
 let is_webhook_tunnel_allowed_request (request : Httpun.Request.t) =
   match request.Httpun.Request.meth with
   | `POST ->
@@ -233,8 +220,8 @@ let is_webhook_tunnel_allowed_request (request : Httpun.Request.t) =
         let rest = String.sub target prefix_len (String.length target - prefix_len) in
         match String.split_on_char '/' rest with
         | [ installation_id; binding_id ] ->
-          valid_webhook_tunnel_segment installation_id
-          && valid_webhook_tunnel_segment binding_id
+          Lane_webhook_config.is_one_segment (Uri.pct_decode installation_id)
+          && Lane_webhook_config.is_one_segment (Uri.pct_decode binding_id)
         | [] | [ _ ] | _ :: _ :: _ :: _ -> false))
   | _ -> false
 ;;

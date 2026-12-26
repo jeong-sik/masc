@@ -7,16 +7,11 @@ type id = string
 let id_of_string = Random_id.parse_uuid_v7
 let id_to_string id = id
 
-let digest_of_hex s =
-  match Digest.consistent_of_hex_opt s with
-  | Some digest when String.equal s (Digest.to_hex digest) -> Some digest
-  | Some _ | None -> None
-
 type settlement_key = string
 let settlement_key_of_string s =
-  match digest_of_hex s with
-  | Some _ -> Ok s
-  | None -> Error "Expected 32 bytes as lowercase hex"
+  match Digest.of_hex s with
+  | Ok (_ : Digest.t) -> Ok s
+  | Error _ -> Error "Expected 32 bytes as lowercase hex"
 
 let key_commitment key = Digest.digest_string key
 
@@ -211,7 +206,8 @@ let authorize_new db sender account =
 type stored = { owner : string; key_sha256 : Digest.t; receipt : receipt }
 
 let persisted_digest s =
-  match digest_of_hex s with Some digest -> Ok digest | None -> unavailable "Invalid stored SHA-256"
+  Digest.of_hex s
+  |> Result.map_error (fun (_ : Digest.hex_error) -> Store_unavailable "Invalid stored SHA-256")
 
 let find db call_id =
   statement db

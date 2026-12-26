@@ -84,7 +84,8 @@ let () =
      See #4579: keeper_tool_dispatch_runtime uses handler registry (Board tools only),
      this callback adds tag-registry dispatch for ~190 more tools. *)
   Keeper_tool_shared_runtime.tag_dispatch_fn := Keeper_tag_dispatch.dispatch;
-  Log.Mcp.info "Tag registry initialized: %d tools registered" (tag_registry_count ());
+  Log.Mcp.info "Tag registry initialized: %d tools registered"
+    (List.length Tool_dispatch.Snapshot.(registered_names (current ())));
   (* C-4: Register input schema validation pre-hook.
      Validates tool arguments against their declared input_schema
      before dispatch — catches missing required fields and type mismatches. *)
@@ -159,8 +160,15 @@ let handle_request
    tokens never carry [Admin]. The credential names the caller with the name
    HTTP gives it (Auth_gate.actor_of_principal), and that name replaces any a
    [tools/call]'s arguments carry (RFC keeper-events-reach-their-readers
-   D7). *)
+   D7). A credential that works is recorded here, as no HTTP request brings it
+   (RFC a-person-sees-and-ends-where-they-are-signed-in 2.4). *)
 let stdio_admission ~zone ~auth_token ~now_ms request_body =
+  let worked credential =
+    Authz_credential_use.note
+      (Authz_zone.uses zone)
+      credential
+      { Authz_credential_use.at_ms = now_ms; client = None }
+  in
   let principal =
     match auth_token with
     | None ->
@@ -174,6 +182,7 @@ let stdio_admission ~zone ~auth_token ~now_ms request_body =
           | Authz_credential_token.Pat_token pat ->
             (match Authz_pat.authenticate trusted ~now_ms pat with
              | Ok { Authz_pat.user_id; pat_id; pat_scope } ->
+               worked (Authz_credential_use.Pat pat_id);
                let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
                let principal = Authz_types.Principal.Human user_id in
                let role =
@@ -223,6 +232,7 @@ let stdio_admission ~zone ~auth_token ~now_ms request_body =
           | Authz_credential_token.Service_credential_token svc ->
             (match Authz_service_credential.authenticate trusted svc with
              | Ok { Authz_service_credential.service_id; credential_id } ->
+               worked (Authz_credential_use.Service_credential credential_id);
                let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
                let principal = Authz_types.Principal.Service service_id in
                let narrowing = Auth.narrowing_of_principal state principal in

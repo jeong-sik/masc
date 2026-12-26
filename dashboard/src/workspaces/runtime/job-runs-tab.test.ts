@@ -69,13 +69,13 @@ describe('the record of internal jobs', () => {
     await openTab()
     const table = within(screen.getByRole('table'))
     const row = (name: string) => within(table.getByText(name).closest('tr')!)
-    expect(row('하던 일 적어 두기').getByText('실패')).toBeTruthy()
-    expect(row('하던 일 적어 두기').getByText('provider_error · HTTP 500')).toBeTruthy()
-    expect(row('하던 일 적어 두기').getByText('alpha')).toBeTruthy()
+    expect(row('작업 요약 기록').getByText('실패')).toBeTruthy()
+    expect(row('작업 요약 기록').getByText('provider_error · HTTP 500')).toBeTruthy()
+    expect(row('작업 요약 기록').getByText('alpha')).toBeTruthy()
     // An appraiser's actor is a path and a review's is the verifier: neither is a Keeper.
     expect(screen.queryByText('/srv/masc')).toBeNull()
-    expect(row('일 검증').getByText('반려')).toBeTruthy()
-    expect(row('일 검증').queryByText('verifier')).toBeNull()
+    expect(row('작업 검증').getByText('반려')).toBeTruthy()
+    expect(row('작업 검증').queryByText('verifier')).toBeNull()
   })
 
   it('shows a job it has no words for by its id, and calls nobody its Keeper', async () => {
@@ -98,7 +98,7 @@ describe('the record of internal jobs', () => {
       skillEvidence: { state: 'no_keeper_skills' },
     }
     reads.run.mockResolvedValueOnce(ok(record))
-    const read = await inspect('하던 일 적어 두기')
+    const read = await inspect('작업 요약 기록')
     expect(reads.run.mock.calls[0]?.[0]).toBe('run-notes')
     expect(read.textContent).toContain('half done')
     expect(read.textContent).toContain('보낸 내용을 읽지 못했습니다. no registration row')

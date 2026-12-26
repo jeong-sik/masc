@@ -225,7 +225,7 @@ let test_delete_goal_prunes_goal_task_links () =
   Goal_store.write_state
     config
     { pending_events = []; measurement_revision_bound = None; version = 1; updated_at = iso_now (); goals = [ deleted; preserved ] };
-  Workspace_goal_index.write_goal_task_links
+  Masc_test_deps.write_goal_links
     config
     [ "g-1", [ "task-a"; "task-b" ]; "g-2", [ "task-c" ] ];
   (match Goal_store.delete_goal config ~goal_id:"g-1" with
@@ -233,7 +233,7 @@ let test_delete_goal_prunes_goal_task_links () =
    | Ok (Goal_store.Deleted_with_orphaned_links msg) ->
      fail ("unexpected partial cleanup failure: " ^ msg)
    | Error msg -> fail (Goal_store.delete_goal_error_to_string msg));
-  let links = Workspace_goal_index.read_goal_task_links config in
+  let links = Masc_test_deps.goal_links config in
   check bool
     "deleted goal links removed"
     false
@@ -256,7 +256,7 @@ let test_delete_refuses_duplicate_goal_identity () =
       { pending_events = []; measurement_revision_bound = None; version = 3; updated_at = iso_now ();
         goals = [goal; duplicate; independent] } with
    | Ok () -> () | Error detail -> fail detail);
-  Workspace_goal_index.write_goal_task_links config
+  Masc_test_deps.write_goal_links config
     [goal.id, ["task-a"]; independent.id, ["task-b"]];
   let primary = Goal_store.goals_path config in
   let mirror = goals_recovery_path config in
@@ -275,7 +275,7 @@ let test_delete_refuses_duplicate_goal_identity () =
    | Ok (Goal_store.Deleted_with_orphaned_links detail) -> fail detail
    | Error error -> fail (Goal_store.delete_goal_error_to_string error));
   check bool "independent delete keeps both decoded Goal rows" true ((available config).goals = [goal; duplicate]);
-  let remaining_links = Workspace_goal_index.read_goal_task_links config in
+  let remaining_links = Masc_test_deps.goal_links config in
   check bool "ambiguous Goal link remains" true
     (List.exists (fun (id, tasks) -> String.equal id goal.id && List.mem "task-a" tasks) remaining_links)
 
@@ -285,7 +285,7 @@ let test_delete_goal_wraps_prune_failure_after_goal_delete () =
   let deleted = make_goal "g-1" "deleted goal" in
   Goal_store.write_state config
     { pending_events = []; measurement_revision_bound = None; version = 1; updated_at = iso_now (); goals = [ deleted ] };
-  Workspace_goal_index.write_goal_task_links config [ "g-1", [ "task-a" ] ];
+  Masc_test_deps.write_goal_links config [ "g-1", [ "task-a" ] ];
   let links_path = Workspace_goal_index.goal_task_links_path config in
   Sys.remove links_path;
   Unix.mkdir links_path 0o755;
@@ -308,7 +308,7 @@ let test_delete_goal_reports_ambiguous_link_cleanup () =
   let goal = make_goal "g-1" "deleted goal" in
   Goal_store.write_state config
     { pending_events = []; measurement_revision_bound = None; version = 1; updated_at = iso_now (); goals = [goal] };
-  Workspace_goal_index.write_goal_task_links config [ "g-1", [ "task-a" ] ];
+  Masc_test_deps.write_goal_links config [ "g-1", [ "task-a" ] ];
   let path = Workspace_goal_index.goal_task_links_path config in
   let mirror = path ^ ".last-good" in
   let raw = {|{"links":[{"goal_id":" g-1 ","task_ids":["task-a"]}]}|} in
@@ -810,6 +810,27 @@ let test_write_state_sanitizes_invalid_utf8_before_persisting () =
     saved_goal.procedure;
   let stats = Safe_ops.persistence_utf8_repair_stats () in
   check int "read path did not repair goal store" 0 stats.repaired_reads
+
+(* The writer turns a control character into a space, so a procedure made of
+   nothing else would be blank to the reader, and one such row would stop
+   every Goal. *)
+let test_a_goal_the_reader_would_refuse_is_not_written () =
+  with_workspace @@ fun config ->
+  let upsert ~title ~procedure =
+    Goal_store.upsert_goal_with_events config ~actor:(Goal_event_row.Person "author")
+      ~title ~measure:(Goal_measure_fixture.done_when "1") ~procedure ()
+  in
+  (match upsert ~title:"Readable" ~procedure:"proof" with
+   | Ok _ -> ()
+   | Error error -> fail (write_error_msg error));
+  let before = Fs_compat.load_file (Goal_store.goals_path config) in
+  (match upsert ~title:"Unreadable" ~procedure:"\001" with
+   | Error (Goal_store.Persist_failed _) -> ()
+   | Error error -> fail (write_error_msg error)
+   | Ok _ -> fail "a Goal that goals.json cannot give back was accepted");
+  check string "goals.json is unchanged" before
+    (Fs_compat.load_file (Goal_store.goals_path config));
+  check int "the first Goal is still there" 1 (List.length (available config).goals)
 
 let test_goal_publication_uses_local_authority backend_kind () =
   with_goal_publication_backend backend_kind @@ fun config ->
@@ -2471,6 +2492,8 @@ let () =
             test_update_missing_goal_does_not_bump;
           test_case "write_state sanitizes invalid utf8" `Quick
             test_write_state_sanitizes_invalid_utf8_before_persisting;
+          test_case "a Goal the reader would refuse is not written" `Quick
+            test_a_goal_the_reader_would_refuse_is_not_written;
             test_case "local Goal publication uses FileSystem authority" `Quick
             (test_goal_publication_uses_local_authority Goal_file_system);
           test_case "local Goal publication leaves Memory documents independent" `Quick

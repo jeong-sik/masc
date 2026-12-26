@@ -94,6 +94,14 @@ let test_keys () =
         | Not_visible -> Error (not_visible protocol) in
       check (result string string) label expected (P.decode_key protocol key)) keys) P.all
 
+(* Links and queued events hold these names, so a new build gives the same ones. *)
+let test_event_names () =
+  List.iter (fun (installation_id, binding_id, expected) ->
+    check string installation_id expected (P.named_event_id ~installation_id ~binding_id ~delivery_id:"d1"))
+    [ "radio", "script_review", "webhook:57a02dd98410f7482314191d8346f15c4a927a3332b6443f272a0fffac85ca1a";
+      "거실 카메라", "changes", "webhook:40788653aa2bc89c992758acca9df65732fb6544d7fc5cd713a51414de5ac64b" ]
+
 let () =
   run "webhook_protocol"
-    [ ("protocol", [ test_case "names" `Quick test_names; test_case "keys" `Quick test_keys ]) ]
+    [ ("protocol", [ test_case "names" `Quick test_names; test_case "keys" `Quick test_keys;
+        test_case "event names" `Quick test_event_names ]) ]

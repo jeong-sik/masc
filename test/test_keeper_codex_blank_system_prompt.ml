@@ -347,7 +347,7 @@ let test_core_checkpoint_survives_codex_guidance_failure () =
         let id = Operation.Operation_id.of_string "core-checkpoint-codex-guidance" |> Result.get_ok in
         let trace_id = Keeper_id.Trace_id.of_string "original-core-trace" |> Result.get_ok in
         let reference = Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:1
-            ~sha256:(Agent_core_sha256.hex "original cooperative checkpoint")
+            ~sha256:(Agent_core_sha256.digest_string "original cooperative checkpoint")
           |> function Ok value -> value | Error _ -> fail "original Core checkpoint fixture" in
         let checkpoint = Semantic.Agent_core reference in
         let input = `Assoc ["message",`String "Return the fixture marker";

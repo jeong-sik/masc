@@ -1,15 +1,10 @@
-(** Tracing / Observability module.
+(** Where spans begin and end around an agent run, its model calls, its tools
+    and its hooks.
 
-    Defines a {!TRACER} module type and two built-in implementations:
-    - {!Null_tracer}: zero-allocation no-op (default)
-    - {!Fmt_tracer}: stderr output for development/debugging
+    agent_core only marks the spans. The host decides what becomes of them: it
+    puts a {!t} in the agent's options, and {!null} records nothing. *)
 
-    Uses first-class modules for runtime tracer selection.
-
-    @stability Evolving
-    @since 0.93.1 *)
-
-(** {1 Types} *)
+(** {1 Spans} *)
 
 type span_kind =
   | Agent_run
@@ -19,65 +14,38 @@ type span_kind =
 
 val span_kind_to_string : span_kind -> string
 
-type span_attrs =
+type span =
   { kind : span_kind
   ; name : string
   ; agent_name : string
   ; turn : int
-  ; extra : (string * string) list
-  ; links : (string * string) list
-    (** (trace_id, span_id) pairs for cross-trace linking. *)
   }
 
-(** {1 Tracer Interface} *)
+(** {1 Tracers} *)
 
 module type TRACER = sig
-  type span
+  (** Run the body once, inside a span, and return its result. A span opened
+      while the body runs is a child of this one. The body's exception ends
+      the span as failed and is raised again. {!Tracing.with_span} guards
+      the operation against a tracer that breaks this. *)
+  val with_span : span -> (unit -> 'a) -> 'a
 
-  val start_span : span_attrs -> span
-  val end_span : span -> ok:bool -> unit
-  val add_event : span -> string -> unit
-  val add_attrs : span -> (string * string) list -> unit
-  val add_link : span -> trace_id:string -> span_id:string -> unit
-  val trace_id : span -> string option
-  val span_id : span -> string option
+  (** Headers that carry the current span to another service, or [[]] outside
+      any span. *)
   val trace_context_headers : unit -> (string * string) list
-
-  (** Run [f] synchronously within a traced span. Implementations call [f]
-      once and return its result. The implementation can set up fiber-local context before
-      [start_span] and tear it down after [end_span].  [end_span] is
-      called on both normal return and exception, with [ok] set
-      accordingly. The body's exception is re-raised. Use the module-level
-      [Tracing.with_span] boundary to isolate failures of the tracer itself. *)
-  val with_span : span_attrs -> (unit -> 'a) -> 'a
 end
 
-(** {1 Built-in Tracers} *)
-
-module Null_tracer : TRACER with type span = unit
-module Fmt_tracer : TRACER
-
-(** {1 First-class Module API} *)
-
-(** A first-class tracer module. *)
 type t = (module TRACER)
 
-(** No-op tracer (zero allocation). *)
+(** Records nothing. *)
 val null : t
 
-(** Stderr-printing tracer for development. *)
-val fmt : t
-
-(** Return outbound W3C trace context headers for the current active span,
-    or [[]] when the tracer has no active context or its observation fails.
-    Reserved runtime exceptions still propagate. *)
+(** The headers of the current span, or [[]] when the tracer fails to give
+    them. Reserved runtime exceptions still propagate. *)
 val trace_context_headers : t -> (string * string) list
 
-(** Run [f] within a traced span, preserving the operation's result and
-    exception/backtrace when the tracer fails. A tracer failure before body
-    entry runs [f] untraced; a failure after entry never replays the operation.
-    Reserved runtime exceptions from the tracer still propagate.
-
-    Delegates span context management to [TRACER.with_span]. Low-level tracer
-    operations such as [TRACER.start_span] do not have this isolation boundary. *)
-val with_span : t -> span_attrs -> (t -> 'a) -> 'a
+(** Run [f] inside a span and keep its result, or its exception and backtrace,
+    when the tracer fails. A tracer failure before [f] is entered runs [f]
+    without a span; a failure after entry never runs [f] again. Reserved
+    runtime exceptions from the tracer still propagate. *)
+val with_span : t -> span -> (unit -> 'a) -> 'a

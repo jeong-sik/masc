@@ -76,10 +76,11 @@ val provenance_to_json : provenance -> Yojson.Safe.t
 val provenance_of_json : Yojson.Safe.t -> (provenance, string) result
 
 type scope =
-  | Private of Keeper_id.Keeper_name.t
-      (** Keeper-private: excluded from workspace-shared digests, FTS
-          indices and sibling Keeper views by construction, never by
-          re-reading a string prefix. *)
+  | Private of string
+      (** Keeper-private, with the name its owner had when the scope was
+          written: excluded from workspace-shared digests, FTS indices and
+          sibling Keeper views by construction, never by re-reading a string
+          prefix. *)
   | Shared of string
       (** A workspace-shared scope name (validated, non-empty, bounded). *)
 
@@ -111,13 +112,18 @@ val max_change_log_summary_bytes : int
     the whole scope is refused. Any other scope is [Shared]. *)
 val scope_of_string : string -> (scope, string) result
 
+(** {!scope_of_string} for a scope read back from the store: any owner that is
+    not empty is taken as it is written, also a name no Keeper can have any
+    more. *)
+val scope_of_stored : string -> (scope, string) result
+
 (** Render a scope for storage and wire. [Private] always renders with the
     canonical [keeper:] prefix, so the legacy [private:] spelling decodes
     once and is never re-emitted. *)
 val scope_to_string : scope -> string
 
-(** The owning Keeper when [scope] is [Private], [None] for [Shared]. *)
-val private_scope_owner : scope -> Keeper_id.Keeper_name.t option
+(** The owner's name when [scope] is [Private], [None] for [Shared]. *)
+val private_scope_owner : scope -> string option
 
 (** True exactly for [Private] scopes, which must never leak into
     workspace-shared digests, FTS indices, or sibling Keeper views. *)

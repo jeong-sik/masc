@@ -47,7 +47,7 @@ let also_from (kit : Kit.t) (draft : Drafts.t) = match draft.parent with
 
 let answer (kit : Kit.t) design (draft : Drafts.t) ~is_kept ~see ~remarks =
   let address = Kit.address draft in
-  let account = Account.of_draft kit design draft ~fetch:true ~until:(kit.patience ()) in
+  let account = Account.of_draft kit design draft ~fetch:true in
   let from, others = also_from kit draft in
   let first = Printf.sprintf "%s %s%s" address is_kept from in
   let first, pictures, unseen = match Account.drawn account with
@@ -90,8 +90,16 @@ let made_before (kit : Kit.t) (design : Designs.t) call ~see =
     let+ see = seen kit (see draft.frames) ~frames:draft.frames in
     Some (answer kit design draft ~is_kept:"is kept already" ~see ~remarks:[])
 
-let keep (kit : Kit.t) (design : Designs.t) call fresh ~see ~remarks =
-  let* numbered = Kit.down (Drafts.keep kit.store kit.names ~design:design.name ~now:(kit.now ()) call fresh) in
+(* A new design and its first draft are kept together or not at all. *)
+let keep (kit : Kit.t) (design : Designs.t) ~is_new call fresh ~see ~remarks =
+  let* kept = Kit.down (Store.write kit.store (fun db ->
+      let* made = if is_new then Designs.make db kit.names design else Ok Designs.Made in
+      match made with
+      | Designs.Used_before { draft; version = _ } -> Ok (Error draft)
+      | Made -> Result.map Result.ok (Drafts.keep db kit.names ~design:design.name ~now:(kit.now ()) call fresh))) in
+  let* numbered = Result.map_error (fun last ->
+      Reply.Wrong (Printf.sprintf "%s was the name of a design whose records are gone. Its drafts went up to %d, and a \
+                                   number never means two of them. Take another name." design.name last)) kept in
   let n, is_kept = match numbered with
     | Records.Next n -> n, "is kept"
     | Already n -> n, "is kept already" in
@@ -141,14 +149,6 @@ type whose =
   | There of Designs.t
   | New of string  (* What was asked for. *)
 
-let begin_ (kit : Kit.t) (design : Designs.t) =
-  let* made = Kit.down (Designs.make kit.store kit.names design) in
-  match made with
-  | Designs.Made -> Ok design
-  | Used_before last ->
-    wrong (Printf.sprintf "%s was the name of a design whose records are gone. Its drafts went up to %d, and a number \
-                           never means two of them. Take another name." design.name last.draft)
-
 let brief_stays (design : Designs.t) = function
   | Some brief when not (String.equal brief design.brief) ->
     [ Printf.sprintf "The brief stays as it was: %s." (Tools.to_read design.name ~what:Tools.Brief) ]
@@ -185,14 +185,14 @@ let draw_anew kit ~keeper (asked : Tools.draw) call pictures whose =
     parts = or_as_before given_parts (fun base -> base.words.parts) [];
     pictures = or_as_before pictures (fun base -> base.words.pictures) [] } in
   let* name = Kit.down (Words.put kit.kept words) in
-  let* design = match whose with
-    | There design -> Ok design
+  let design, is_new = match whose with
+    | There design -> design, false
     | New brief ->
-      begin_ kit { name = asked.design; brief; lang = words.lang; frames; owner = keeper; at = kit.now () } in
+      { Designs.name = asked.design; brief; lang = words.lang; frames; owner = keeper; at = kit.now () }, true in
   let came_from = Option.map (fun { draft; words = before } ->
       draft.n, { Drafts.marks = None; edited = "page" :: Foundation.changed before.foundation foundation; stayed = [] })
       base in
-  keep kit design call ~see ~remarks:(brief_stays design asked.brief)
+  keep kit design ~is_new call ~see ~remarks:(brief_stays design asked.brief)
     { Drafts.came_from; took = []; wears; words = name; frames; note = asked.note }
 
 let draw (kit : Kit.t) ~keeper ((asked : Tools.draw), sent) =
@@ -235,9 +235,9 @@ let amended kit parent lines foundation = match lines with
 
 (* What was in order stays in order. A draft that had a flaw may keep one, so
    that its lines can be mended one after the other. *)
-let in_order address ~before ~after = match Foundation.order before, Foundation.order after with
+let in_order ~before ~after = match Foundation.order before, Foundation.order after with
   | Ok _, Error flaw ->
-    let why, lines = Account.not_drawn address (Drawings.Flawed flaw) in
+    let why, lines = Account.of_a_flaw flaw in
     wrong (String.concat "\n" (Printf.sprintf "With this change, %s." why :: lines))
   | (Ok _ | Error _), (Ok _ | Error _) -> Ok ()
 
@@ -252,7 +252,7 @@ let edit_anew (kit : Kit.t) ~keeper (asked : Tools.edit) call (design : Designs.
     | _ :: _ -> Foundation.cross (List.map (fun (facet, _, foundation) -> facet, foundation) taken) before in
   let* after = amended kit address asked.lines crossed in
   let foundation = if after = before then words.foundation else Some after in
-  let* () = in_order address ~before:words.foundation ~after:foundation in
+  let* () = in_order ~before:words.foundation ~after:foundation in
   let* edited = Kit.ask kit (Protocol.edit ~sheet:words.sheet ~parts:words.parts asked.page) in
   let* sheet = put kit edited.sheet in
   let* parts = put_parts kit edited.parts in
@@ -266,7 +266,7 @@ let edit_anew (kit : Kit.t) ~keeper (asked : Tools.edit) call (design : Designs.
     let remarks = match stayed with
       | [] -> []
       | _ :: _ -> [ Printf.sprintf "Not decided in what you took, so they stay as they were: %s." (Reply.some stayed) ] in
-    keep kit design call ~see ~remarks
+    keep kit design ~is_new:false call ~see ~remarks
       { Drafts.came_from = Some (parent.n, change); took; words = name; frames = parent.frames; note = asked.note;
         wears = if after = before then parent.wears else None }
 

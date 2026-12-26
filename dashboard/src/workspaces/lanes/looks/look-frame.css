@@ -1,0 +1,127 @@
+/* The room of a look: edge to edge under the header. */
+.ln-root[data-look] {
+  height: 100%;
+  max-width: none;
+  gap: 0;
+  padding: 0;
+}
+
+.ln-root[data-look] > .ln-hero {
+  flex: none;
+  padding: var(--sp-1) var(--sp-3);
+  border: 0;
+  border-radius: 0;
+}
+
+.lk-line {
+  flex: none;
+  margin: 0;
+  padding: var(--sp-1) var(--sp-4);
+  overflow: hidden;
+  background: var(--warn-soft);
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-line button {
+  margin-inline-start: var(--sp-2);
+}
+
+/* Mixed again on each card, for a look that gives one of them other colours. */
+.lk-frame,
+.lk-card {
+  --lk-soft: color-mix(in oklab, var(--lk-ink) 72%, var(--lk-ground));
+  --lk-card: color-mix(in oklab, var(--lk-ink) 9%, var(--lk-ground));
+  --lk-touch: color-mix(in oklab, var(--lk-ink) 12%, transparent);
+  --lk-touch-on: color-mix(in oklab, var(--lk-ink) 20%, transparent);
+}
+
+/* The look's own colours, on everything the screen draws over it. */
+.lk-frame {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+  background: var(--lk-ground);
+  color: var(--lk-ink);
+}
+
+.lk-stage {
+  position: absolute;
+  inset: 0;
+}
+
+.lk-walk {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  outline: none;
+  white-space: nowrap;
+}
+
+.lk-ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: var(--radius-lg);
+  /* Dark on both sides, so that it is seen on a picture in its own colour too. */
+  box-shadow: 0 0 0 3px var(--lk-ground), 0 0 0 6px var(--lk-accent), 0 0 0 9px var(--lk-ground);
+  pointer-events: none;
+}
+
+.lk-newer {
+  position: absolute;
+  z-index: 3;
+  top: var(--sp-3);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+  border-radius: var(--radius-pill);
+  background: var(--lk-card);
+  box-shadow: var(--shadow-3);
+  font-size: var(--fs-14);
+  translate: -50% 0;
+}
+
+/* ── What hangs beside a thing ────────────────────────────────────── */
+
+.lk-over {
+  display: contents;
+}
+
+.lk-card,
+.lk-hung {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+}
+
+.lk-hung {
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  max-width: 480px;
+}
+
+.lk-card:focus-visible {
+  box-shadow: 0 0 0 3px var(--lk-accent), 0 24px 70px oklch(0 0 0 / 0.5);
+}
+
+@keyframes lk-arrive {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}

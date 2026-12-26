@@ -3073,7 +3073,7 @@ let test_one_review_before_the_whole_reply () =
   match reviews with
   | [draft, []] ->
     List.iter (fun word -> check bool word true (contains draft word))
-      [ answer; "Chart"; "Quarterly totals"; "https://example.org/hidden?sig=[REDACTED]" ];
+      [ answer; "Chart"; "Quarterly totals"; "https://example.org/hidden?sig=[credential]" ];
     List.iter (fun word -> check bool word false (contains draft word))
       [ "old link"; "early draft"; "private-work"; "private-link" ]
   | _ -> fail "expected one review before any Discord request"
@@ -3214,7 +3214,7 @@ let test_review_link_and_image () =
   match reviews with
   | [draft, []] ->
     List.iter (fun value -> check bool value true (contains draft value))
-      [ "https://docs.example.org/work?d=project"; "https://img.example.org/map.png?token=[REDACTED]" ];
+      [ "https://docs.example.org/work?d=project"; "https://img.example.org/map.png?token=[credential]" ];
     List.iter (fun value -> check bool value false (contains draft value))
       [ "private-map"; "files.example.org"; "private-id"; "private.example.org"; "private-source" ]
   | _ -> fail "expected the link and image to be reviewed in one draft"
@@ -3230,6 +3230,14 @@ let test_review_masks_confidential_text () =
     ^ "https://example.org/a?signature=secret-query&d=visible "
     ^ "<https://person:secret-pass@news.example.org/report?%73ig=signed-value|the report> "
     ^ "https://single-user@outside.example.org/x?client_secret=private-client&topic=public "
+    ^ "https://example.org/go?next=https://example.org/in?token=private-nested "
+    ^ "https://login.example.org/go?next=https%3A%2F%2Fexample.org%2Fin%3Ftoken%3Dghp_Zq81mmTPfk22 "
+    ^ "https://login.example.org/get?url=https%3A%2F%2Fbuild%3AZq81mmTPfk22%40example.org%2Flog "
+    ^ "https://login.example.org/go?next=https%3A%2F%2Fexample.org%2Fin%3Ftab%3D1%26token%3Dprivate-second "
+    ^ "https://example.org/signed-in#access_token=private-fragment "
+    ^ "https://example.org/b?token=[REDACTED] "
+    ^ "[build log](https://example.org/logs/42?token=ghp_Zq81mmTPfk22) "
+    ^ "https://example.org/logs/43?token=[REDACTED]에 있어요. 토큰 Bearer abc123def456 이 만료됐어요. "
     ^ "file:///private-file attachment://private-upload.png "
     ^ "https://masc.example.org/api/v1/attachments/private-download "
     ^ "https://masc.example.org/api%2Fv1%2Fvoice/audio/private-clip "
@@ -3247,12 +3255,24 @@ let test_review_masks_confidential_text () =
     check bool "the media label remains" true (contains draft "chart");
     List.iter (fun secret -> check bool "no private values" false (contains draft secret))
       [ id; other; alias; "secret-query"; "secret-header"; "person"; "secret-pass"
-      ; "single-user"; "signed-value"; "private-client"; "private-file"; "private-upload"
-      ; "masc.example.org"; "private-download"; "private-clip"; "private-media" ];
+      ; "single-user"; "signed-value"; "private-client"; "private-nested"; "private-second"
+      ; "private-fragment"; "private-file"; "private-upload"
+      ; "masc.example.org"; "private-download"; "private-clip"; "private-media"
+      ; "Zq81mmTPfk22"; "abc123def456" ];
+    (* What the answer still carries is told apart from what was taken out of it. *)
     List.iter (fun visible -> check bool visible true (contains draft visible))
-      [ "https://example.org/a?signature=[REDACTED]&d=visible"
-      ; "<https://news.example.org/report?sig=[REDACTED]|the report>"
-      ; "https://outside.example.org/x?client_secret=[REDACTED]&topic=public" ]
+      [ "https://example.org/a?signature=[credential]&d=visible"
+      ; "<https://news.example.org/report?sig=[credential]|the report>"
+      ; "[credential] https://outside.example.org/x?client_secret=[credential]&topic=public"
+      ; "https://example.org/go?next=https://example.org/in?token=[credential]"
+      ; "https://login.example.org/go?next=https://example.org/in?token=[credential]"
+      ; "https://login.example.org/get?url=https[credential]example.org/log"
+      ; "https://login.example.org/go?next=https://example.org/in?tab=1%26token=[credential]"
+      ; "https://example.org/signed-in#access_token=[credential]"
+      ; "https://example.org/b?token=[REDACTED]"
+      ; "[build log](https://example.org/logs/42?token=[REDACTED])"
+      ; "https://example.org/logs/43?token=[REDACTED]"
+      ; "토큰 Bearer [REDACTED] 이 만료됐어요." ]
   | _ -> fail "expected the selected answer once"
 ;;
 

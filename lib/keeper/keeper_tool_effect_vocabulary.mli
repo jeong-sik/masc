@@ -123,6 +123,10 @@ val artifact_draft : Yojson.Safe.t -> t
 (** [Tool_artifact_draft]: {!Keeper_artifact_draft.Action.t}. Publishing puts
     the document where people open it: [Posts_elsewhere]. *)
 
+val artifact_publish : Yojson.Safe.t -> t
+(** [Tool_artifact_publish]: [Posts_elsewhere]. The answer quotes the document:
+    the Keeper's own text, or a stored file's, whose writer is unknown. *)
+
 val browser_act : Yojson.Safe.t -> t
 (** [Tool_browser_act]: {!Browser_lane.Action.t}. Opening a tab, going back or
     forward, reloading and uploading are requests to addresses the page or
@@ -130,9 +134,13 @@ val browser_act : Yojson.Safe.t -> t
     dialogs, closing a tab and finishing a Space change the browser's state:
     [Writes_outside]. *)
 
-val image_read : Yojson.Safe.t -> t
+val image_read :
+  file_writers:(path:string -> cwd:string option -> Outside_text_writer.identity list known) ->
+  Yojson.Safe.t ->
+  t
 (** Reading or analysing one image. A sandbox image
-    ({!Keeper_image_source.sandbox_path}) is the workspace's ([Workspace]).
+    ({!Keeper_image_source.sandbox_path}) is a file like any other a tool
+    reads there: [file_writers] says whose, from its path.
     A stored attachment may be one a connector received, and the attachment
     store keeps no sender, so any other input is [Unknown_writer]. *)
 

@@ -1064,7 +1064,8 @@ enabled = true
                              | Ok () -> ()
                              | Error err -> fail (Authz_write.error_to_string err));
                             Masc.Workspace_dataset_event.announce Masc.Workspace_dataset_event.Play_seats;
-                            ignore (expect_event player_next "unavailable" : Yojson.Safe.t);
+                            (* A revoked viewer is owed no further frame, not even a
+                               last one that says why. *)
                             expect_eof player_finished;
                             check int "an explicit step still starts no spectator ticker" 0 !automatic_steps;
                             detach ();

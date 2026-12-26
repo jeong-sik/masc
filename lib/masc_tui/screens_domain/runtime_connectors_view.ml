@@ -96,10 +96,7 @@ let directory_state_display ~lang = function
   | Wire_connectors.Directory_partial ->
       Say.resolve lang (Say.make ~ko:"일부만 읽음" ~en:"partial")
 
-(* Status rows above the binding list, most urgent first: a short card keeps
-   the first ones. *)
-let connector_status_lines ~lang ~(theme : Theme.t)
-    (gateway : Wire_connectors.connector_gateway) =
+let socket_line ~lang ~(theme : Theme.t) (gateway : Wire_connectors.connector_gateway) =
   let ready =
     Option.value
       ~default:(Glyph.to_utf8 Glyph.Missing_absent)
@@ -136,110 +133,98 @@ let connector_status_lines ~lang ~(theme : Theme.t)
         , state
         , Say.resolve lang token )
   in
-  let socket_line =
-    ( Printf.sprintf "%s %s · %s · READY %s"
-        (Say.resolve lang (Say.make ~ko:"게이트웨이" ~en:"Gateway"))
-        state detail ready
-    , H.status_style ~theme tone )
-  in
-  let trigger =
-    Printf.sprintf "%s %s"
-      (Say.resolve lang (Say.make ~ko:"트리거" ~en:"Trigger"))
-      gateway.trigger_policy
-  in
-  match gateway.server_directory with
-  | None -> [ socket_line; (trigger, H.secondary_style ~theme ()) ]
-  | Some d ->
-      let failures =
-        List.filter_map
-          (fun (label, scopes) ->
-            match scopes with
-            | [] -> None
-            | _ :: _ ->
-                Some
-                  (Printf.sprintf "%s: %s" (Say.resolve lang label)
-                     (String.concat ", " scopes)))
-          [
-            ( Say.make ~ko:"권한 거절" ~en:"permission denied"
-            , d.permission_denied );
-            ( Say.make ~ko:"인증 실패" ~en:"auth failed"
-            , d.authentication_failed );
-            (Say.make ~ko:"오류" ~en:"errors", d.directory_errors);
-          ]
-      in
-      let directory_style =
-        match failures with
-        | [] -> H.secondary_style ~theme ()
-        | _ :: _ -> H.status_style ~theme Theme.Status_attention
-      in
-      let directory_line =
-        ( String.concat " · "
-            (Printf.sprintf "%s %s"
-               (Say.resolve lang (Say.make ~ko:"디렉터리" ~en:"Directory"))
-               (directory_state_display ~lang d.directory_state)
-            :: failures)
-        , directory_style )
-      in
-      let bot =
-        match d.bot_user_name with
-        | Some name -> "@" ^ name
-        | None -> Glyph.to_utf8 Glyph.Missing_absent
-      in
-      let identity_line =
-        ( Printf.sprintf "%s %s · %s %d · %s"
-            (Say.resolve lang (Say.make ~ko:"봇" ~en:"Bot"))
-            bot
-            (Say.resolve lang (Say.make ~ko:"서버" ~en:"Servers"))
-            d.guild_count trigger
-        , H.secondary_style ~theme () )
-      in
-      [ socket_line; directory_line; identity_line ]
+  ( Printf.sprintf "%s %s · %s · READY %s"
+      (Say.resolve lang (Say.make ~ko:"게이트웨이" ~en:"Gateway"))
+      state detail ready
+  , H.status_style ~theme tone )
 
-(* The binding table needs its header, the rule under it and one row. *)
-let connector_binding_table_min_h = 3
+let directory_line ~lang ~(theme : Theme.t) (d : Wire_connectors.server_directory) =
+  let failures =
+    List.filter_map
+      (fun (label, scopes) ->
+        match scopes with
+        | [] -> None
+        | _ :: _ ->
+            Some
+              (Printf.sprintf "%s: %s" (Say.resolve lang label)
+                 (String.concat ", " scopes)))
+      [
+        (Say.make ~ko:"권한 거절" ~en:"permission denied", d.permission_denied);
+        (Say.make ~ko:"인증 실패" ~en:"auth failed", d.authentication_failed);
+        (Say.make ~ko:"오류" ~en:"errors", d.directory_errors);
+      ]
+  in
+  ( String.concat " · "
+      (Printf.sprintf "%s %s"
+         (Say.resolve lang (Say.make ~ko:"디렉터리" ~en:"Directory"))
+         (directory_state_display ~lang d.directory_state)
+      :: failures)
+  , match failures with
+    | [] -> H.secondary_style ~theme ()
+    | _ :: _ -> H.status_style ~theme Theme.Status_attention )
+
+let trigger_words ~lang policy =
+  Printf.sprintf "%s %s"
+    (Say.resolve lang (Say.make ~ko:"트리거" ~en:"Trigger"))
+    policy
+
+let bot_words ~lang (d : Wire_connectors.server_directory) =
+  let bot =
+    match d.bot_user_name with
+    | Some name -> "@" ^ name
+    | None -> Glyph.to_utf8 Glyph.Missing_absent
+  in
+  Printf.sprintf "%s %s · %s %d"
+    (Say.resolve lang (Say.make ~ko:"봇" ~en:"Bot"))
+    bot
+    (Say.resolve lang (Say.make ~ko:"서버" ~en:"Servers"))
+    d.guild_count
+
+let gateway_line ~lang ~theme : Runtime_connectors_store.gateway_line -> string * Style.t =
+  function
+  | Socket gateway -> socket_line ~lang ~theme gateway
+  | Trigger policy -> (trigger_words ~lang policy, H.secondary_style ~theme ())
+  | Directory directory -> directory_line ~lang ~theme directory
+  | Bot_and_trigger (directory, policy) ->
+      ( bot_words ~lang directory ^ " · " ^ trigger_words ~lang policy
+      , H.secondary_style ~theme () )
+
+let draw_line ~grid (row : Rect.t) (text, style) =
+  ignore
+    (H.put_clipped ~grid ~clip:row ~x:row.x ~y:row.y ~max_w:row.w ~style text)
+
+let draw_gateway ~lang ~theme ~grid (rect : Rect.t) connector =
+  Runtime_connectors_store.gateway_lines connector
+  |> List.take rect.h
+  |> List.iteri (fun i line ->
+         draw_line ~grid
+           { rect with y = rect.y + i; h = 1 }
+           (gateway_line ~lang ~theme line))
+
+let stance_words ~lang (b : Wire_connectors.connector_binding) =
+  match b.stance with
+  | Some stance -> binding_stance_label ~lang stance
+  | None -> Glyph.to_utf8 Glyph.Missing_absent
 
 (* A half-width table clips a Discord id and a [user_only:<id>] trigger, so the
    selected row's full id and stance are written on their own lines under it. *)
-let connector_binding_detail_lines ~lang (b : Wire_connectors.connector_binding) =
+let draw_selected_binding ~lang ~theme ~grid (card : Runtime_panes.bindings)
+    (b : Wire_connectors.connector_binding) =
   let kind =
     match b.target with
     | Wire_connectors.Channel_target _ ->
         Say.resolve lang (Say.make ~ko:"채널" ~en:"channel")
     | Wire_connectors.Server_target _ -> server_word ~lang
   in
-  let stance =
-    match b.stance with
-    | Some stance -> binding_stance_label ~lang stance
-    | None -> Glyph.to_utf8 Glyph.Missing_absent
-  in
-  [
-    Printf.sprintf "%s ID %s" kind (Wire_connectors.binding_target_id b.target);
-    Printf.sprintf "%s %s"
-      (Say.resolve lang (Say.make ~ko:"반응" ~en:"Stance"))
-      stance;
-  ]
-
-(* Draws the status rows that leave the table its minimum, and returns what is
-   left for the table. *)
-let draw_connector_status ~lang ~theme ~grid ~(rect : Rect.t)
-    (gateway : Wire_connectors.connector_gateway option) =
-  match gateway with
-  | None -> rect
-  | Some gateway ->
-      let room = Int.max 0 (rect.h - connector_binding_table_min_h) in
-      let lines =
-        List.filteri
-          (fun i _ -> i < room)
-          (connector_status_lines ~lang ~theme gateway)
-      in
-      List.iteri
-        (fun i (line, style) ->
-          ignore
-            (H.put_clipped ~grid ~clip:rect ~x:rect.x ~y:(rect.y + i)
-               ~max_w:rect.w ~style line))
-        lines;
-      let used = List.length lines in
-      Rect.make ~x:rect.x ~y:(rect.y + used) ~w:rect.w ~h:(rect.h - used)
+  let style = H.secondary_style ~theme () in
+  draw_line ~grid card.id
+    ( Printf.sprintf "%s ID %s" kind (Wire_connectors.binding_target_id b.target)
+    , style );
+  draw_line ~grid card.stance
+    ( Printf.sprintf "%s %s"
+        (Say.resolve lang (Say.make ~ko:"반응" ~en:"Stance"))
+        (stance_words ~lang b)
+    , style )
 
 let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp ~focused grid =
@@ -263,12 +248,11 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
     match selected with
     | None -> ()
     | Some c -> (
-        let inner =
-          draw_connector_status ~lang ~theme ~grid ~rect:inner c.gateway
-        in
+        let card = Runtime_panes.connector_bindings inner c in
+        draw_gateway ~lang ~theme ~grid card.gateway c;
         match c.configured_bindings with
         | None ->
-            H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
+            H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp card.body) ~theme
               ~hint:
                 (Say.resolve lang
                    (Say.make ~ko:"Keeper마다 자체 앱으로 수신합니다"
@@ -277,13 +261,13 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                  (Say.make ~ko:"바인딩을 두지 않는 커넥터"
                     ~en:"This connector keeps no bindings"))
         | Some (Wire_connectors.Bindings_unreadable reason) ->
-            H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
+            H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp card.body) ~theme
               ~hint:reason
               (Say.resolve lang
                  (Say.make ~ko:"바인딩 저장소를 읽지 못함"
                     ~en:"Binding store unreadable"))
         | Some (Wire_connectors.Bindings_read []) ->
-            H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
+            H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp card.body) ~theme
               ~hint:
                 (Say.resolve lang
                    (Say.make ~ko:"[n] 키로 채널을 연결하세요"
@@ -291,46 +275,6 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
               (Say.resolve lang
                  (Say.make ~ko:"바인딩 없음" ~en:"No bound channels"))
         | Some (Wire_connectors.Bindings_read bindings) ->
-            let columns : Table.column list =
-              [
-                {
-                  id = "name";
-                  header = Say.make ~ko:"대상" ~en:"Target";
-                  priority = 1;
-                  min_width = 8;
-                  max_width = None;
-                  weight = 3;
-                  align = Table.Left;
-                };
-                {
-                  id = "id";
-                  header = Say.literal "ID";
-                  priority = 0;
-                  min_width = 8;
-                  max_width = None;
-                  weight = 3;
-                  align = Table.Left;
-                };
-                {
-                  id = "keeper";
-                  header = Say.make ~ko:"Keeper" ~en:"Keeper";
-                  priority = 0;
-                  min_width = 8;
-                  max_width = None;
-                  weight = 2;
-                  align = Table.Left;
-                };
-                {
-                  id = "stance";
-                  header = Say.make ~ko:"반응" ~en:"Stance";
-                  priority = 2;
-                  min_width = 10;
-                  max_width = None;
-                  weight = 3;
-                  align = Table.Left;
-                };
-              ]
-            in
             let rows =
               List.map
                 (fun (b : Wire_connectors.connector_binding) ->
@@ -347,11 +291,6 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                     | Wire_connectors.Server_target server_id ->
                         (server_word ~lang, "server:" ^ server_id)
                   in
-                  let stance =
-                    match b.stance with
-                    | Some stance -> binding_stance_label ~lang stance
-                    | None -> Glyph.to_utf8 Glyph.Missing_absent
-                  in
                   {
                     Table.id = row_id;
                     cells =
@@ -365,7 +304,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                         ( "stance"
                         , Table.text_cell
                             ~fg:(Color.of_rgb theme.text_secondary)
-                            stance );
+                            (stance_words ~lang b) );
                       ];
                   })
                 bindings
@@ -374,38 +313,16 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
               Text_util.clamp_index (List.length bindings)
                 rt.connector_binding_selected_index
             in
-            let detail_lines =
-              match List.nth_opt bindings selected_index with
-              | Some binding -> connector_binding_detail_lines ~lang binding
-              | None -> []
-            in
-            (* A card too short for both keeps the table. *)
-            let detail_lines =
-              if
-                inner.h
-                >= connector_binding_table_min_h + List.length detail_lines
-              then detail_lines
-              else []
-            in
-            let table_rect =
-              Rect.make ~x:inner.x ~y:inner.y ~w:inner.w
-                ~h:(inner.h - List.length detail_lines)
-            in
-            List.iteri
-              (fun i line ->
-                ignore
-                  (H.put_clipped ~grid ~clip:inner ~x:inner.x
-                     ~y:(table_rect.y + table_rect.h + i)
-                     ~max_w:inner.w
-                     ~style:(H.secondary_style ~theme ())
-                     line))
-              detail_lines;
+            Option.iter
+              (draw_selected_binding ~lang ~theme ~grid card)
+              (List.nth_opt bindings selected_index);
             ignore
-              (Table.draw grid ~rect:table_rect ~theme ~caps:H.default_caps
+              (Table.draw grid ~rect:card.body ~theme ~caps:H.default_caps
                  ~lang
                  ~col_gap:(Layout.table_col_gap bp)
                  ~scroll:rt.connector_binding_scroll_offset
-                 ~selected:selected_index ~focused ~columns rows))
+                 ~selected:selected_index ~focused
+                 ~columns:Runtime_table_columns.connector_bindings rows))
 
 let render ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
@@ -452,46 +369,6 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
     let cs = Runtime_connectors_store.filtered_connectors rt in
     match rt.connectors with
     | Observed.Value _ when cs <> [] ->
-        let columns : Table.column list =
-          [
-            {
-              id = "st";
-              header = Say.make ~ko:"상태" ~en:"Status";
-              priority = 0;
-              min_width = 9;
-              max_width = Some 14;
-              weight = 2;
-              align = Table.Left;
-            };
-            {
-              id = "name";
-              header = Say.make ~ko:"커넥터" ~en:"Connector";
-              priority = 0;
-              min_width = 12;
-              max_width = None;
-              weight = 3;
-              align = Table.Left;
-            };
-            {
-              id = "ch";
-              header = Say.make ~ko:"대상" ~en:"Target";
-              priority = 1;
-              min_width = 8;
-              max_width = Some 20;
-              weight = 2;
-              align = Table.Left;
-            };
-            {
-              id = "bind";
-              header = Say.make ~ko:"바인딩" ~en:"Binds";
-              priority = 1;
-              min_width = 5;
-              max_width = Some 7;
-              weight = 1;
-              align = Table.Right;
-            };
-          ]
-        in
         let rows =
           List.map
             (fun (c : Wire_connectors.connector_row) ->
@@ -558,7 +435,8 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
           (Table.draw grid ~rect:left_inner ~theme ~caps:H.default_caps ~lang
              ~col_gap:(Layout.table_col_gap bp)
              ~scroll:rt.connector_scroll_offset ~selected:sel
-             ~focused:list_focused ~columns rows)
+             ~focused:list_focused
+             ~columns:Runtime_table_columns.connectors rows)
     | Observed.Value _ ->
         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp left_inner) ~theme
           ~hint:
@@ -597,63 +475,10 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
                ~en:"MCP Clients & Browser Lane")))
   in
   if not (Rect.is_empty right_inner) then begin
-    let summary_h = if right_inner.h >= 8 then 3 else 0 in
-    let mcp_rect =
-      Rect.make ~x:right_inner.x ~y:right_inner.y ~w:right_inner.w
-        ~h:(Int.max 0 (right_inner.h - summary_h))
-    in
+    let mcp_rect, summary = Runtime_panes.mcp_clients right_inner in
     let clients = Runtime_mcp_store.filtered_mcp_clients rt in
     (match rt.mcp_clients with
      | Observed.Value _ when clients <> [] ->
-         let columns : Table.column list =
-           [
-             {
-               id = "name";
-               header = Say.make ~ko:"클라이언트" ~en:"Client";
-               priority = 0;
-               min_width = 12;
-               max_width = None;
-               weight = 3;
-               align = Table.Left;
-             };
-             {
-               id = "type";
-               header = Say.make ~ko:"유형" ~en:"Type";
-               priority = 1;
-               min_width = 8;
-               max_width = Some 14;
-               weight = 1;
-               align = Table.Left;
-             };
-             {
-               id = "st";
-               header = Say.make ~ko:"상태" ~en:"Status";
-               priority = 0;
-               min_width = 7;
-               max_width = Some 10;
-               weight = 1;
-               align = Table.Left;
-             };
-             {
-               id = "keeper";
-               header = Say.make ~ko:"Keeper" ~en:"Keeper";
-               priority = 1;
-               min_width = 8;
-               max_width = Some 16;
-               weight = 2;
-               align = Table.Left;
-             };
-             {
-               id = "caps";
-               header = Say.literal "Caps";
-               priority = 2;
-               min_width = 4;
-               max_width = Some 6;
-               weight = 1;
-               align = Table.Right;
-             };
-           ]
-         in
          let rows =
            List.map
              (fun (cl : Wire_mcp_clients.mcp_client_row) ->
@@ -692,7 +517,8 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
            (Table.draw grid ~rect:mcp_rect ~theme ~caps:H.default_caps ~lang
               ~col_gap:(Layout.table_col_gap bp)
               ~scroll:rt.mcp_client_scroll_offset ~selected:sel
-              ~focused:(Pane_focus.pane_focused model 2) ~columns rows)
+              ~focused:(Pane_focus.pane_focused model 2)
+              ~columns:Runtime_table_columns.mcp_clients rows)
      | Observed.Value { data = (snap : Wire_mcp_clients.mcp_clients_snapshot); _ } -> (
          match snap.clients, snap.read_failures with
          | _ :: _, failures ->
@@ -723,12 +549,8 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
        | Observed.Failed _ ) as obs ->
          H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp mcp_rect)
            ~theme ~lang obs);
-    if summary_h > 0 then begin
-      let sum_r =
-        Rect.make ~x:right_inner.x ~y:(right_inner.y + mcp_rect.h)
-          ~w:right_inner.w ~h:summary_h
-        |> H.pad_content ~bp
-      in
+    if not (Rect.is_empty summary) then begin
+      let sum_r = H.pad_content ~bp summary in
       let y = ref sum_r.y and bot = Rect.bottom sum_r in
       if !y < bot then begin
         H.draw_divider ~grid ~rect:sum_r ~y:!y ~theme

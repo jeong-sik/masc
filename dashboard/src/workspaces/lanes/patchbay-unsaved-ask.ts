@@ -6,6 +6,18 @@ import { pushShellToast } from '../../shell/shell-state'
 import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
 import { pendingMoveQuestion, type PendingMove } from './patchbay-rack-helpers'
 
+export function CopyDraftButton({ patch }: { readonly patch: PatchbayPatch }) {
+  const copy = async () => {
+    const copied = await copyToClipboard(renderPatchToml(patch))
+    pushShellToast(copied ? '초안 TOML을 복사했습니다.' : '초안을 복사하지 못했습니다.', copied ? 'success' : 'error')
+  }
+  return html`
+    <button type="button" className="pb-btn pb-btn--sm pb-btn--quiet" data-testid="patchbay-unsaved-copy" onClick=${copy}>
+      초안 TOML 복사
+    </button>
+  `
+}
+
 export function UnsavedAsk(props: {
   readonly move: PendingMove
   /** The patch whose edits are at stake. */
@@ -17,10 +29,6 @@ export function UnsavedAsk(props: {
   readonly onCancel: () => void
 }) {
   const { move, patch, saving } = props
-  const copyDraft = async () => {
-    const copied = await copyToClipboard(renderPatchToml(patch))
-    pushShellToast(copied ? '초안 TOML을 복사했습니다.' : '초안을 복사하지 못했습니다.', copied ? 'success' : 'error')
-  }
   return html`
     <div className="pb-bar2 pb-bar2--active" role="group" aria-label="저장하지 않은 변경" data-testid="patchbay-unsaved-ask">
       <span className="pb-bar-label">저장하지 않은 변경</span>
@@ -39,14 +47,7 @@ export function UnsavedAsk(props: {
           ${saving ? '저장 중…' : '저장하고 계속'}
         </button>
       `}
-      <button
-        type="button"
-        className="pb-btn pb-btn--sm pb-btn--quiet"
-        data-testid="patchbay-unsaved-copy"
-        onClick=${copyDraft}
-      >
-        초안 TOML 복사
-      </button>
+      <${CopyDraftButton} patch=${patch} />
       <button
         type="button"
         className="pb-btn pb-btn--sm pb-btn--danger"

@@ -255,6 +255,96 @@ enabled = true
          | Ok None -> Alcotest.fail "the clip is not in the attachment store"
          | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)))
 
+(* The sentence goes to a speech service, and its clip says it aloud wherever it
+   is posted. The service gets the Keeper's secret masked, and what is reviewed
+   before a speak is that same sentence. *)
+let test_a_secret_is_not_sent_to_be_spoken () =
+  let value = "Zq81mmTPfk22" in
+  let masked = "비밀번호는 [REDACTED] 입니다." in
+  (match
+     Masc.Keeper_secret_projection.set_env_entry ~base_path:base ~keeper_name:"speaker"
+       ~scope:Masc.Keeper_secret_projection.Keeper_secret ~name:"TEST_PASSWORD" ~value
+   with
+   | Ok () -> ()
+   | Error detail -> Alcotest.fail detail);
+  let service = Filename.concat base "speech-service" in
+  mkdir_p service;
+  let mp3 = Filename.concat service "clip.mp3" in
+  let request = Filename.concat service "request.json" in
+  (* Three silent MPEG-1 Layer III frames at 128 kbps, 44.1 kHz stereo. *)
+  let frame = "\xff\xfb\x90\x00" ^ String.make 413 '\000' in
+  write mp3 (frame ^ frame ^ frame);
+  write ~perm:0o755 (Filename.concat service "curl")
+    (Printf.sprintf
+       "#!/bin/sh\n\
+        while [ \"$#\" -gt 0 ]; do\n\
+        \  case \"$1\" in\n\
+        \    -o) output=\"$2\" ;;\n\
+        \    --data-binary) cp \"${2#@}\" %s ;;\n\
+        \  esac\n\
+        \  shift\n\
+        done\n\
+        cat > /dev/null\n\
+        cp %s \"$output\"\n\
+        printf '200\\naudio/mpeg'\n"
+       (Filename.quote request) (Filename.quote mp3));
+  write runtime_toml
+    {|[voice.tts]
+default_voice = "speaker"
+[[voice.tts.endpoints]]
+id = "speech-fixture"
+kind = "openai_compat"
+model = "speech"
+base_url = "https://voice.invalid"
+api_key_env = "MASC_TEST_SPEECH_KEY"
+enabled = true
+|};
+  Unix.putenv "MASC_TEST_SPEECH_KEY" "fixture-speech-key";
+  Config_dir_resolver.reset ();
+  let path = Sys.getenv "PATH" in
+  Fun.protect ~finally:(fun () -> Unix.putenv "PATH" path) @@ fun () ->
+  Unix.putenv "PATH" (service ^ ":/bin");
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Process_eio.init
+    ~cwd_default:(Eio.Stdenv.cwd env)
+    ~proc_mgr:(Eio.Stdenv.process_mgr env)
+    ~clock:(Eio.Stdenv.clock env);
+  Eio_context.with_test_env
+    ~net:(Eio.Stdenv.net env)
+    ~clock:(Eio.Stdenv.clock env)
+    ~mono_clock:(Eio.Stdenv.mono_clock env)
+    ~sw
+    (fun () ->
+      let reviewed = ref None in
+      let review ~operation:_ ~input ~call_summary ~continue =
+        reviewed := Some (field input "message", call_summary);
+        continue ()
+      in
+      List.iter
+        (fun name ->
+          let json =
+            Masc.Keeper_tool_voice_runtime.handle_voice_tool
+              ~config:(Masc.Workspace.default_config base)
+              ~meta
+              ~authorize_external_effect:review
+              ~start_exempt:(fun continue -> continue ())
+              ~name
+              ~args:(`Assoc [ "message", `String ("비밀번호는 " ^ value ^ " 입니다.") ])
+              ()
+            |> Yojson.Safe.from_string
+          in
+          Alcotest.(check (option string))
+            (Printf.sprintf "%s made its clip (%s)" name (Yojson.Safe.to_string json))
+            (Some "synthesized") (field json "status");
+          let sent = Yojson.Safe.from_file request in
+          Sys.remove request;
+          Alcotest.(check (option string)) (name ^ " sends the masked sentence")
+            (Some masked) (field sent "input"))
+        [ "keeper_voice_speak"; "keeper_voice_clip" ];
+      Alcotest.(check (option (pair (option string) (option string))))
+        "the review reads what is spoken" (Some (Some masked, Some masked)) !reviewed)
+
 let check_mcp_browser_audio ~reply ~check_calls ~mp3 =
   let module Speak = Masc.Voice_speak in
   let tts =
@@ -511,6 +601,8 @@ let () =
             test_a_clip_this_host_played_is_spoken
         ; Alcotest.test_case "a clip to send is kept and not played" `Quick
             test_a_clip_is_kept_and_not_played
+        ; Alcotest.test_case "a secret is not sent to be spoken" `Quick
+            test_a_secret_is_not_sent_to_be_spoken
         ; Alcotest.test_case "the status words read back" `Quick
             test_the_status_words_read_back
         ; Alcotest.test_case "runtime voice distinguishes private provider failures" `Quick

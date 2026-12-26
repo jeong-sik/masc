@@ -1,0 +1,99 @@
+/* The wardrobe: the button in the view bar and the pictures it opens. */
+
+.lk-wardrobe {
+  position: relative;
+  display: inline-flex;
+}
+
+.lk-swatch {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--lk-ground);
+}
+
+.lk-chevron {
+  width: 6px;
+  height: 6px;
+  margin-block-end: 3px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  rotate: 45deg;
+}
+
+.lk-looks {
+  position: absolute;
+  z-index: var(--z-dropdown);
+  top: calc(100% + var(--sp-2));
+  left: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--lk-in-a-row), minmax(0, var(--lk-tile)));
+  gap: var(--lk-gap);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 160px);
+  padding: var(--lk-gap);
+  overflow-y: auto;
+  border-radius: 22px;
+  background: color-mix(in oklab, var(--bg-0) 82%, transparent);
+  box-shadow: var(--shadow-3);
+  backdrop-filter: blur(18px);
+  animation: lk-arrive var(--t-fast) var(--ease-out);
+}
+
+.lk-look {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 14px;
+  outline: none;
+  background: var(--lk-ground);
+  color: var(--lk-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: scale var(--t-med) var(--ease-out);
+}
+
+.lk-look:is(:hover, :focus-visible) {
+  z-index: 1;
+  scale: 1.05;
+}
+
+.lk-look[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px var(--lk-ground), 0 0 0 6px var(--lk-accent);
+}
+
+.lk-look:focus-visible {
+  box-shadow: 0 0 0 3px var(--fg-1);
+}
+
+:is(.lk-swatch, .lk-look) > img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lk-look > span {
+  position: absolute;
+  inset: auto 0 0;
+  padding: var(--sp-5) var(--sp-3) var(--sp-2);
+  background: linear-gradient(transparent, color-mix(in oklab, var(--lk-ground) 92%, transparent) 62%);
+  font-size: var(--fs-16);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.lk-look[aria-pressed="true"] > span {
+  color: var(--lk-accent);
+}

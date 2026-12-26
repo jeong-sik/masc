@@ -73,7 +73,7 @@ proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_l
 proofs/radio_catalog	MascRadioCatalog	RadioCatalogLaws.v	radio_catalog_laws	lib/radio_catalog_laws	29
 proofs/radio_asks	MascRadioAsks	RadioAsksLaws.v	radio_asks_laws	lib/radio_asks_laws	11
 proofs/radio_briefs	MascRadioBriefs	RadioBriefsLaws.v	radio_briefs_laws	lib/radio_briefs_laws	16
-proofs/radio_shifts	MascRadioShifts	RadioShiftsLaws.v	radio_shifts_laws	lib/radio_shifts_laws	19
+proofs/radio_shifts	MascRadioShifts	RadioShiftsLaws.v	radio_shifts_laws	lib/radio_shifts_laws	38
 proofs/radio_schedule	MascRadioSchedule	RadioScheduleLaws.v	radio_schedule_laws	lib/radio_schedule_laws	24
 proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	17
 proofs/radio_signals	MascRadioSignals	RadioSignalsLaws.v	radio_signals_laws	lib/radio_signals_laws	12
@@ -88,8 +88,9 @@ proofs/radio_calls	MascRadioCalls	RadioCallsLaws.v	radio_calls_laws	lib/radio_ca
 proofs/radio_voices	MascRadioVoices	RadioVoicesLaws.v	radio_voices_laws	lib/radio_voices_laws	7
 proofs/radio_bulletins	MascRadioBulletins	RadioBulletinsLaws.v	radio_bulletins_laws	lib/radio_bulletins_laws	12
 proofs/radio_themes	MascRadioThemes	RadioThemesLaws.v	radio_themes_laws	lib/radio_themes_laws	10
+proofs/radio_player	MascRadioPlayer	RadioPlayerLaws.v	radio_player_laws	lib/radio_player_laws	11
 proofs/radio_searches	MascRadioSearches	RadioSearchesLaws.v	radio_searches_laws	lib/radio_searches_laws	14
-proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	20
+proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	22
 proofs/tail_window	MascTailWindow	TailWindowLaws.v	tail_window_laws	lib/runtime	7
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23
 proofs/browser_input	MascBrowserInput	BrowserInputLaws.v	browser_input_laws	lib/browser_input_laws	8
@@ -97,7 +98,7 @@ proofs/browser_opening	MascBrowserOpening	BrowserOpeningLaws.v	browser_opening_l
 proofs/browser_space	MascBrowserSpace	BrowserSpaceLaws.v	browser_space_laws	lib/browser_space_laws	11
 proofs/browser_outcome	MascBrowserOutcome	BrowserOutcomeLaws.v	browser_outcome_laws	lib/browser_outcome_laws	23
 proofs/quiz_grades	MascQuizGrades	QuizGradeLaws.v	quiz_grade_laws	lib/quiz_grade_laws	23
-proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	134
+proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	137
 proofs/camera_preview	MascCameraPreview	CameraPreviewLaws.v	camera_preview_laws	lib/camera_worker	13
 proofs/page_access	MascPageAccess	PageAccessLaws.v	page_access_laws	lib/page_access_laws	7
 proofs/machine_pad	MascMachinePad	MachinePadLaws.v	machine_pad_laws	lib/machine_pad_laws	20
@@ -122,4 +123,4 @@ proofs/studio_arrangements	MascStudioArrangements	StudioArrangementLaws.v	studio
 proofs/design_lines	MascDesignLines	DesignLinesLaws.v	design_lines_laws	lib/design_lines_laws	32
 proofs/login_sharing	MascLoginSharing	LoginSharingLaws.v	login_sharing_laws	lib/login_sharing_laws	21
 proofs/scoped_review	MascScopedReview	ScopedReviewLaws.v	scoped_review_laws	lib/keeper	32
-proofs/tool_cable	MascToolCable	ToolCableLaws.v	tool_cable_laws	lib/tool_cable_laws	18
+proofs/tool_cable	MascToolCable	ToolCableLaws.v	tool_cable_laws	lib/tool_cable_laws	20

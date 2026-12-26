@@ -737,7 +737,7 @@ let test_goal_reads_follow_task_commits () =
     let _, cancelled_planning = get ~headers:["if-none-match", planning_tag] planning_path in
     check int "first conditional Query.planning read observes cancellation" 1
       (backlog_field "cancelled" cancelled_planning);
-    (match Workspace_goal_index.unlink_task_from_goal_result config ~goal_id:goal.id ~task_id:task.task_id
+    (match Workspace_goal_index.prune_links_for_task_result config ~task_id:task.task_id
      with Ok () -> () | Error _ -> fail "Goal link removal failed");
     let _, unlinked_goals = get ~headers:["if-none-match", goals_tag_after_cancel] goals_path in
     check int "first conditional Query.goals read observes unlink" 0 (linked_task_count unlinked_goals);

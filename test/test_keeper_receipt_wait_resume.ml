@@ -126,7 +126,7 @@ let start_waiting_task ?hold_resume ~sw ~clock (config : Workspace.config) ~requ
       ; runtime_id = "codex.resume"
       ; session_id = "resume-session"
       ; turn_id = "resume-turn"
-      ; tool_surface_sha256 = Agent_core_sha256.hex "resume tools"
+      ; tool_surface_sha256 = Agent_core_sha256.digest_string "resume tools"
       ; frame
       }
   in
@@ -907,7 +907,7 @@ let test_a_turn_on_another_client_does_not_end_the_wait () =
        : waiting_task);
     settle_client_turn config ~client_kind:Keeper_semantic_execution.Codex
       ~runtime_id:"codex.resume" ~session_id:"resume-session" ~turn_id:"resume-turn"
-      ~tools:(Agent_core_sha256.hex "resume tools") ~at:1.;
+      ~tools:(Agent_core_sha256.digest_string "resume tools") ~at:1.;
     let goes_on_after turn =
       let admission =
         get
@@ -927,7 +927,7 @@ let test_a_turn_on_another_client_does_not_end_the_wait () =
     let other_client_turn write ~turn_id ~at =
       write config ~client_kind:Keeper_semantic_execution.Claude_code
         ~runtime_id:"claude.other" ~session_id:"other-session" ~turn_id
-        ~tools:(Agent_core_sha256.hex "other tools") ~at
+        ~tools:(Agent_core_sha256.digest_string "other tools") ~at
     in
     other_client_turn settle_client_turn ~turn_id:"settled-turn" ~at:2.;
     goes_on_after "a turn that settled";
@@ -960,7 +960,7 @@ let test_every_approval_wait_gets_its_answer () =
       | Some meta -> meta
       | None -> fail "missing fixture Keeper"
     in
-    let tools = Agent_core_sha256.hex "approval tools" in
+    let tools = Agent_core_sha256.digest_string "approval tools" in
     let storage result =
       get (Result.map_error Keeper_approval_queue_result.storage_error_to_string result)
     in
@@ -1010,7 +1010,8 @@ let test_every_approval_wait_gets_its_answer () =
         |> Result.get_ok
       in
       let obligation =
-        get (Semantic.gate_obligation ~approval_id ~tool_name ~input_hash)
+        get (Semantic.gate_obligation ~approval_id ~tool_name
+               ~input_hash:(Agent_core_sha256.of_hex input_hash |> Result.get_ok))
       in
       let waiting =
         get

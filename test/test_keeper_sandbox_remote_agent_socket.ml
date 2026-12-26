@@ -407,7 +407,8 @@ let test_an_agent_socket_guest_is_carried_by_its_agent () =
      check (pair int int) "the owner its hello must report"
        (expected.Keeper_guest_socket.uid, expected.Keeper_guest_socket.gid)
        (owner.Keeper_guest_socket.uid, owner.Keeper_guest_socket.gid)
-   | Remote.Local_process _ -> fail "an agent socket guest has no local process");
+   | Remote.Local_process _ | Remote.Ssh_client _ ->
+     fail "an agent socket guest has no local process");
   check string "the lane" "microvm_remote" (Remote.lane_prefix (Remote.transport endpoint));
   check string "named by its guest" guest_name (Remote.name endpoint)
 
@@ -435,7 +436,7 @@ module Agent = Keeper_microvm_agent_socket
 let host_socket_of session =
   match Remote.carrier session.endpoint with
   | Remote.Guest_agent { host_socket; _ } -> host_socket
-  | Remote.Local_process _ -> fail "an agent session has an agent socket"
+  | Remote.Local_process _ | Remote.Ssh_client _ -> fail "an agent session has an agent socket"
 
 let ask_agent host_socket =
   Agent.check_agent ~host_socket ~expected

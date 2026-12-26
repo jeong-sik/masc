@@ -16,10 +16,6 @@ type secret_root_info =
   ; scope : secret_scope
   }
 
-type keeper_secret_purge_target =
-  | Workspace_keeper_root of string
-  | Shared_base_scope
-
 type loaded_secret_root =
   { info : secret_root_info
   ; configured : bool
@@ -27,9 +23,7 @@ type loaded_secret_root =
   ; file_entries : (string * string) list
   }
 
-let shared_scope_dirname = "base"
-
-let secrets_dirname = "secrets"
+let secrets_dirname = Common.secrets_dirname
 
 let workspace_secret_root ~base_path ~keeper_dir =
   Filename.concat
@@ -37,40 +31,28 @@ let workspace_secret_root ~base_path ~keeper_dir =
     keeper_dir
 ;;
 
-let secret_root_info_of_dir ~base_path ~keeper_dir =
-  { root = workspace_secret_root ~base_path ~keeper_dir
-  ; scope =
-      (if String.equal keeper_dir shared_scope_dirname then Shared_secret else Keeper_secret)
-  }
-;;
-
 let keeper_secret_dir keeper_name = Workspace_utils.safe_filename keeper_name
 
-let keeper_secret_purge_target ~base_path ~keeper_name =
-  let keeper_dir = keeper_secret_dir keeper_name in
-  if String.equal keeper_dir shared_scope_dirname
-  then Shared_base_scope
-  else Workspace_keeper_root (workspace_secret_root ~base_path ~keeper_dir)
-;;
-
 let secret_root_info ~base_path ~keeper_name =
-  secret_root_info_of_dir ~base_path ~keeper_dir:(keeper_secret_dir keeper_name)
+  { root = workspace_secret_root ~base_path ~keeper_dir:(keeper_secret_dir keeper_name)
+  ; scope = Keeper_secret
+  }
 ;;
 
 let secret_root ~base_path ~keeper_name =
   (secret_root_info ~base_path ~keeper_name).root
 ;;
 
+let shared_secret_root ~base_path =
+  workspace_secret_root ~base_path ~keeper_dir:Common.shared_secrets_dirname
+;;
+
 let base_secret_root_info ~base_path =
-  secret_root_info_of_dir ~base_path ~keeper_dir:shared_scope_dirname
+  { root = shared_secret_root ~base_path; scope = Shared_secret }
 ;;
 
 let secret_roots ~base_path ~keeper_name =
-  let keeper_dir = keeper_secret_dir keeper_name in
-  let keeper_root = secret_root_info_of_dir ~base_path ~keeper_dir in
-  if String.equal keeper_dir shared_scope_dirname
-  then [ keeper_root ]
-  else [ base_secret_root_info ~base_path; keeper_root ]
+  [ base_secret_root_info ~base_path; secret_root_info ~base_path ~keeper_name ]
 ;;
 
 let secret_root_info_for_scope ~base_path ~keeper_name = function
@@ -699,12 +681,6 @@ let validate_env_entry_target path =
   | Unix.Unix_error (err, fn, arg) -> Error (unix_error_message err fn arg)
 ;;
 
-let reject_base_keeper_scope_mutation ~keeper_name ~scope =
-  if String.equal keeper_name "base" && scope = Keeper_secret
-  then Error "keeper-scope secret mutation is not permitted for the reserved 'base' keeper"
-  else Ok ()
-;;
-
 let env_entry_as_stored ~name ~value =
   let name = String.trim name in
   if not (valid_env_name name)
@@ -723,9 +699,6 @@ let save_secret_file ~create_only path value =
 ;;
 
 let write_env_entry ~create_only ~base_path ~keeper_name ~scope ~name ~value =
-  match reject_base_keeper_scope_mutation ~keeper_name ~scope with
-  | Error _ as err -> err
-  | Ok () ->
       match env_entry_as_stored ~name ~value with
       | Error _ as err -> err
       | Ok (name, value) ->
@@ -774,7 +747,6 @@ let create_env_entry = write_env_entry ~create_only:true
 
 let save_references ?(create_only = false) ~base_path ~keeper_name ~scope text =
   let open Result.Syntax in
-  let* () = reject_base_keeper_scope_mutation ~keeper_name ~scope in
   let root = (secret_root_info_for_scope ~base_path ~keeper_name scope).root in
   let* refs = Keeper_secret_ref.parse_refs_file text in
   let* files = load_env_entries (Filename.concat root "env") in
@@ -799,9 +771,6 @@ let save_references ?(create_only = false) ~base_path ~keeper_name ~scope text =
 ;;
 
 let delete_env_entry ~base_path ~keeper_name ~scope ~name =
-  match reject_base_keeper_scope_mutation ~keeper_name ~scope with
-  | Error _ as err -> err
-  | Ok () ->
     let name = String.trim name in
     if not (valid_env_name name)
     then Error (Printf.sprintf "invalid keeper secret env name: %s" name)
@@ -967,9 +936,6 @@ let holds_entry ~base_path ~keeper_name ~scope entry =
 ;;
 
 let write_file_entry ~create_only ~base_path ~keeper_name ~scope ~container_path ~value =
-  match reject_base_keeper_scope_mutation ~keeper_name ~scope with
-  | Error _ as err -> err
-  | Ok () ->
       match file_entry_components ~container_path ~value with
       | Error _ as err -> err
       | Ok components ->
@@ -1035,9 +1001,6 @@ let read_file_entry ~base_path ~keeper_name ~scope ~container_path =
 ;;
 
 let delete_file_entry ~base_path ~keeper_name ~scope ~container_path =
-  match reject_base_keeper_scope_mutation ~keeper_name ~scope with
-  | Error _ as err -> err
-  | Ok () ->
     match file_rel_components_of_container_path container_path with
     | Error _ as err -> err
     | Ok components ->
@@ -1187,14 +1150,9 @@ let env_entries_named ~base_path ~keeper_name ~names =
     env_entries ~only:names ~base_path ~keeper_name ())
 ;;
 
-(* The Keeper named base has no scope of its own: its directory is the shared
-   one, which every Keeper reads. *)
 let env_entry_in_scope ~base_path ~keeper_name ~scope name =
-  if String.equal (keeper_secret_dir keeper_name) shared_scope_dirname && scope = Keeper_secret
-  then Ok None
-  else
-    load_env_root ~only:[ name ] (secret_root_info_for_scope ~base_path ~keeper_name scope)
-    |> Result.map (List.assoc_opt name)
+  load_env_root ~only:[ name ] (secret_root_info_for_scope ~base_path ~keeper_name scope)
+  |> Result.map (List.assoc_opt name)
 ;;
 
 let docker_args_for_keeper ~base_path ~keeper_name ~container_name () =

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6cf76fe1583ef349da1bd1fc2af58cfa>>
+ * @generated SignedSource<<d06e9faf8a747692297e7afc3d6b08a8>>
  * @lightSyntaxTransform
  */
 
@@ -13,7 +13,6 @@ export type RuntimeAdmissionScope = "ADMISSION_ACCOUNT" | "ENDPOINT_CREDENTIAL" 
 export type RuntimeAttemptFailure = "NETWORK_TRANSIENT" | "PROVIDER_CAPACITY" | "PROVIDER_TIMEOUT" | "SERVER_ERROR" | "%future added value";
 export type RuntimeCredentialState = "CLIENT_MANAGED" | "CONFIGURED" | "MISSING" | "NOT_REQUIRED" | "PERSON_SCOPED" | "UNCONFIGURED" | "%future added value";
 export type RuntimeQuotaRestCause = "PAYMENT_REFUSED" | "PROVIDER_QUOTA_REFUSED" | "USAGE_READ" | "%future added value";
-export type RuntimeReviewModelStatus = "EFFORT_INVALID" | "ELIGIBLE" | "MODEL_UNSPECIFIED" | "MODEL_UNSUPPORTED" | "%future added value";
 export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROGRAM_MISSING" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
 export type RuntimeStandingState = "BLOCKED" | "BLOCKED_ACCOUNT" | "DEFERRED" | "UNVERIFIED" | "VERIFIED" | "%future added value";
 export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value";
@@ -51,11 +50,6 @@ export type RuntimeResolvedRuntime_runtime$data = {
     readonly resetStated: boolean;
     readonly until: number;
   } | null | undefined;
-  readonly reviewModel: {
-    readonly displayLabel: string;
-    readonly modelIdentity: string;
-    readonly status: RuntimeReviewModelStatus;
-  };
   readonly runtimeId: string;
   readonly standing: {
     readonly cause: RuntimeStandingCause | null | undefined;
@@ -79,6 +73,6 @@ const node: ReaderInlineDataFragment = {
   "name": "RuntimeResolvedRuntime_runtime"
 };
 
-(node as any).hash = "193a2b770e8c53fa2009d7489af9772f";
+(node as any).hash = "87e6db167e98d1574509afd106cd2d4e";
 
 export default node;

@@ -103,9 +103,6 @@ type session_info =
   ; reported_model_id : string option
       (** A model identified by the session itself. An acknowledgement
           without an updated identity cannot supply this field. *)
-  ; reported_effort : string option
-      (** Last explicit effort in this selection. A model-only update does
-          not retract it. A new selection starts without a reported level. *)
   ; available_models : string list
   ; config_options : config_option list
   ; antigravity_tier : string option

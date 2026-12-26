@@ -351,9 +351,10 @@ signs in through an Admin invitation becomes an Admin.
 ## 5. Let more people in
 
 An Admin does all of this in the Account workspace of the dashboard,
-signed in: its Invites, Allowlist and Members tabs
+signed in: its Invites, Allowlist, Members and Sign-ins & Tokens tabs
 (`/dashboard#/account/invites`, `/dashboard#/account/allowlist`,
-`/dashboard#/account/members`) send the requests below.
+`/dashboard#/account/members`, `/dashboard#/account/credentials`) send the
+requests below.
 
 - **An invitation.** An Admin issues a Member or an Admin invitation and
   hands over its link. See
@@ -385,6 +386,48 @@ signed in: its Invites, Allowlist and Members tabs
   away (`.../revoke-admin` with a cause). The new Admin acts as one on the
   next request. A grant of a disabled or held person, or of an Admin, is a
   409, and the last Admin that acts keeps the role.
+- **Where people are signed in.** `GET /api/v1/auth/sessions` lists the
+  sign-ins of the person who asks, and `GET /api/v1/auth/pats` their access
+  tokens. Each says when it last worked and from which program, a token that
+  has ended too. `recorded_since_ms` is when the server began to record that, so
+  an empty `last_used_at_ms` means "not since then". The server saves the record
+  every five minutes and when it stops, so a crash loses up to five minutes of
+  it. A person ends one with `DELETE
+  /api/v1/auth/sessions/<session_id>` or `DELETE /api/v1/auth/pats/<pat_id>`,
+  and every sign-in but the one they ask from with
+  `POST /api/v1/auth/sessions/end-others`. An Admin reads the sign-ins and
+  tokens of everybody at `GET /api/v1/auth/credentials` and ends any of them
+  with the same two requests. An Admin issues none for somebody else. In the
+  dashboard a person does this in Account → Profile & UI
+  (`/dashboard#/account/profile`) and Account → Access Tokens
+  (`/dashboard#/account/pats`), and an Admin for everybody in Account →
+  Sign-ins & Tokens.
+- **A lost laptop or a leaked token.**
+  `POST /api/v1/auth/members/<user_id>/end-credentials` ends every sign-in and
+  every access token of one person and leaves them a member: they sign in again
+  and issue new tokens. Account → Members in the dashboard has a button for it
+  beside the one that disables the person. The answer counts both. When the log
+  stops taking records half way, the `error` comes with the counts so far, and
+  every request that needs an account gets a 503 until the server is restarted.
+  The same request then goes on with the rest. What somebody did with the
+  cookie or the token before that stays. An Admin reads the access changes from
+  the time it was lost. With an Admin's cookie they could have invited
+  themselves: an invitation the person issued works for a day, and `DELETE
+  /api/v1/auth/invites/<invite_id>` takes it back. A Slack account they linked
+  acts as the person until the person unlinks it.
+- **Stopping a person.** `POST /api/v1/auth/members/<user_id>/disable` ends
+  every browser session and every PAT the person has, and every invitation
+  they issued. After `.../enable` they sign in again and issue new tokens: a
+  cookie, a token or an invitation from before does not come back. Taking the
+  Admin role away with the cause `security_incident` ends them too, and the
+  person signs in again as a Member. With the cause `operational` they stay
+  signed in, and their invitations end.
+- **What a stop does not undo.** After the enable, the Slack accounts linked
+  to the person, the guests of their Keepers' Slack apps and the people they
+  opened their Keepers to are as they were before. When the reason was that
+  someone else had a cookie of theirs, the person goes through these first:
+  whoever had it could have linked a Slack account of their own or let a
+  guest in.
 
 ## 6. Declare what people connect
 

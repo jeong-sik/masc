@@ -236,8 +236,8 @@ let test_formation_uses_only_the_captured_generation () =
     }
   in
   let plan =
-    Plan.of_answer ~shown:(Read question.shown) ~facts:(Store.memory store).facts
-      ~removed_since:[] ~at ~trace_id:trace answer
+    Plan.of_answer ~keeper:keeper_id ~shown:(Read question.shown)
+      ~facts:(Store.memory store).facts ~removed_since:[] ~at ~trace_id:trace answer
   in
   let store = Store.commit_read store ~at ~question ~slot:"fixture.librarian" plan |> committed in
   let memory_id = Types.memory_id_of_claim updated_claim in
@@ -333,8 +333,8 @@ let test_formation_uses_only_the_captured_generation () =
   in
   let at = 145. in
   let merge_plan =
-    Plan.of_answer ~shown:(Read merge_question.shown) ~facts:(Store.memory store).facts
-      ~removed_since:[] ~at ~trace_id:trace merge_answer
+    Plan.of_answer ~keeper:keeper_id ~shown:(Read merge_question.shown)
+      ~facts:(Store.memory store).facts ~removed_since:[] ~at ~trace_id:trace merge_answer
   in
   check int "the existing merge target remains in place" 0 (List.length merge_plan.effects.added);
   let store =
@@ -364,7 +364,7 @@ let test_formation_uses_only_the_captured_generation () =
   let room = Masc.Librarian_question.make_room ~lane ~from:(Store.tail store) ~memory ~trace () in
   let ref_ = fst (List.find (fun (_, id) -> String.equal memory_id id) room.question.memory) in
   let at = 146. in
-  let plan = Plan.of_answer ~shown:(Room { memory = room.question.memory })
+  let plan = Plan.of_answer ~keeper:keeper_id ~shown:(Room { memory = room.question.memory })
     ~facts:memory.facts ~removed_since:[] ~at ~trace_id:trace
     { question = room.question.id
     ; ops = [ Promote_to_world

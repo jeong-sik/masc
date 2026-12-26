@@ -100,6 +100,33 @@
   box-shadow: var(--focus-ring);
 }
 
+/* What a row says of a session or a token. It gives way to the button beside it, and a name of any length breaks. */
+.ap-credential {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The heading over the sessions or the tokens of one person. The card spaces its parts. */
+.ap-credential-kind {
+  margin: 0;
+}
+
+.ap-last-use {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-2);
+}
+
+/* A program sends its own name, of any length: one line of it shows, and the title holds the rest. */
+.ap-last-use-client {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ap-provider-list {
   display: flex;
   flex-direction: column;

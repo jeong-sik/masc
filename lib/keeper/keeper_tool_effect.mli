@@ -37,6 +37,9 @@ val of_call :
     {!Keeper_types_profile_sandbox.command_is_offline} holds and the call names
     no [stdin_result] ({!Outside_text_laws.command_writers}): a stored result
     is [Unknown_writer]'s here as [keeper_artifact_read] reads it.
+    A file read is the workspace's, except one that names a path in /tmp of an
+    SSH host ({!Keeper_sandbox_remote_lane.names_shared_tmp}): that is
+    [Unknown_writer]'s, as the output of a command there is.
 
     - [keeper_surface_post], [keeper_surface_react] and
       [keeper_surface_slack_session] are [At_handler] in kind: the handler

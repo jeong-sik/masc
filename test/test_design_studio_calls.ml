@@ -16,14 +16,11 @@ let numbers = Alcotest.(check (list int))
 let a_draft_is_kept_before_it_is_drawn ~sw folder =
   let run = start ~sw folder in
   holding "draw" run;
-  let answer = later ~sw (fun () -> call run "design_draw" first) in
-  Alcotest.(check bool) "it is still being drawn" true (Option.is_none (answer ()));
+  let told = after_ten_seconds ~sw run "design_draw" first in
+  Alcotest.(check bool) "it is kept, and is being drawn" false told.refused;
+  has told.text "slow-bread/1";
   let restarted = start ~sw folder in
-  numbers "and it is there" [ 1 ] (kept restarted);
-  pass run.clock 20.;
-  (match answer () with
-   | Some told -> Alcotest.(check bool) "the call does not wait for ever" false told.refused; has told.text "slow-bread/1"
-   | None -> Alcotest.fail "the call waits");
+  numbers "it is there" [ 1 ] (kept restarted);
   let again = call restarted "design_draw" first in
   texts "the same call to the next run draws it" [ "glance of " ^ page ^ " at 390" ] again.pictures;
   numbers "and makes no other one" [ 1 ] (kept restarted);
@@ -63,11 +60,46 @@ let a_refusal_keeps_nothing ~sw folder =
   all_are_refused [
     "design_edit", edit []; "design_edit", edit [ swap "빠른" "바쁜" ]; "design_edit", edit [ swap "느린" "느린" ];
     "design_edit", edit [ "foundation", string "paper white" ];
+    "design_edit", edit [ "foundation", string "title.size = 1\ntitle-size = 2" ];
     "design_edit", edit [ "take", `Assoc [ "colour", string "slow-bread/7" ] ];
     "design_edit", edit ~draft:"slow-bread/7" [ swap "느린" "바쁜" ] ];
   Alcotest.(check bool) "somebody who was not let in" true
     (refused ~keeper:"sign-painter" "design_edit" (edit [ swap "느린" "바쁜" ]));
   Alcotest.(check bool) "nor under the same name" true (refused ~keeper:"sign-painter" "design_draw" first);
+  numbers "one draft" [ 1 ] (kept run)
+
+let a_design_comes_with_its_first_draft ~sw folder =
+  let run = start ~sw folder in
+  let sql text = ok (Store.write run.kit.store (fun db -> Store.add db text [])) in
+  sql "CREATE TRIGGER no_room BEFORE INSERT ON drafts BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
+  Alcotest.(check bool) "its draft cannot be kept" true (call run "design_draw" first).refused;
+  sql "DROP TRIGGER no_room";
+  Alcotest.(check bool) "so there is no design" true
+    (ok (Store.read run.kit.store (fun db -> Designs.open_to db ~keeper:"bakery")) = []);
+  Alcotest.(check bool) "and anybody can have the name" false (call run ~keeper:"sign-painter" "design_draw" first).refused;
+  numbers "from its first number on" [ 1 ] (kept run)
+
+let pictures_come_out_of_the_shared_folder ~sw folder =
+  let shared = Filename.concat folder "shared" and gif = "GIF89a and what is on it" in
+  Sys.mkdir shared 0o700;
+  List.iter (fun (name, bytes) ->
+      Out_channel.with_open_bin (Filename.concat shared name) (fun out -> output_string out bytes))
+    [ "loaf.gif", gif; "notes.txt", "no picture" ];
+  let run = start ~sw folder ~shared in
+  let with_files files =
+    let one (name, file) = `Assoc [ "name", string name; "file", string file ] in
+    call run "design_draw" (("pictures", `List (List.map one files)) :: first) in
+  List.iter (fun (what, files) -> Alcotest.(check bool) what true (with_files files).refused) [
+    "two with one name", [ "loaf.gif", "loaf.gif"; "loaf.gif", "loaf.gif" ];
+    "a file that is not there", [ "loaf.gif", "bread.gif" ];
+    "a file that is no picture", [ "loaf.gif", "notes.txt" ];
+    "a file of somewhere else", [ "loaf.gif", "../kept" ] ];
+  numbers "nothing is kept" [] (kept run);
+  Alcotest.(check bool) "one that is there" false (with_files [ "loaf.gif", "loaf.gif" ]).refused;
+  List.iter (fun (draft : Drafts.t) ->
+      texts "its bytes are kept with the draft" [ gif ]
+        (List.map (fun (picture : Words.picture) -> ok (Bytes.get run.kit.kept picture.bytes))
+           (ok (Words.get run.kit.kept draft.words)).pictures)) (drafts run);
   numbers "one draft" [ 1 ] (kept run)
 
 let a_page_is_kept_without_the_engine ~sw folder =
@@ -80,7 +112,38 @@ let a_page_is_kept_without_the_engine ~sw folder =
   texts "and is drawn when there is one" [ "glance of " ^ page ^ " at 390" ]
     (call mended "design_look" [ "of", `List [ string "slow-bread/1" ] ]).pictures
 
-(* -- Together. -- *)
+let an_engine_that_is_slow_to_start_loses_nothing ~sw folder =
+  let there, comes = Eio.Promise.create () in
+  let run = start ~sw folder ~begins:(fun played () -> Eio.Promise.await there; Design_studio_played.start played ()) in
+  let told = after_ten_seconds ~sw run "design_draw" first in
+  Alcotest.(check bool) "nobody has read its foundation" true told.refused;
+  has told.text "still starting";
+  numbers "so nothing is kept" [] (kept run);
+  let told = after_ten_seconds ~sw run "design_draw" (List.remove_assoc "foundation" first) in
+  Alcotest.(check bool) "a page without one is kept" false told.refused;
+  numbers "and drawn later" [ 1 ] (kept run);
+  Eio.Promise.resolve comes ();
+  texts "when the engine is there" [ "glance of " ^ page ^ " at 390" ]
+    (call run "design_look" [ "of", `List [ string "slow-bread/1" ] ]).pictures;
+  Alcotest.(check bool) "and the same call is taken" false (call run "design_draw" first).refused;
+  numbers "for the next draft" [ 2; 1 ] (kept run)
+
+(* -- Together. The host lets in one call at a time. -- *)
+
+let a_call_waits_for_ten_seconds_in_all ~sw folder =
+  let run = start ~sw folder in
+  let knows = run.played.reply in
+  run.played.reply <- (fun _ -> Waits);
+  let answer = later ~sw (fun () -> call run "design_draw" first) in
+  pass run.clock 6.;
+  let asked = last run.played in
+  (match knows asked with
+   | Answers what_it_read -> answers run.played asked.id what_it_read; settle ()
+   | Refuses _ | Waits -> Alcotest.fail "it is not about the foundation");
+  numbers "six seconds for its foundation" [ 1 ] (kept run);
+  Alcotest.(check bool) "it waits for its drawing" true (Option.is_none (answer ()));
+  pass run.clock 4.;
+  Alcotest.(check bool) "but not for ten more" true (Option.is_some (answer ()))
 
 let two_keepers_go_on_from_one_draft ~sw folder =
   let run = start ~sw folder in
@@ -88,17 +151,14 @@ let two_keepers_go_on_from_one_draft ~sw folder =
   ok (Store.write run.kit.store (fun db ->
       Designs.let_in db ~design:"slow-bread" ~keeper:"sign-painter" ~now:1. true));
   holding "draw" run;
-  let edits keeper new_ = later ~sw (fun () -> call run ~keeper "design_edit" (edit [ swap "느린" new_ ])) in
-  let one = edits "bakery" "바쁜" in
-  let other = edits "sign-painter" "빠른" in
-  texts "both are kept, each with its number" [ "3 of 1 by sign-painter"; "2 of 1 by bakery"; "1 of 0 by bakery" ]
+  let edited keeper new_ = (after_ten_seconds ~sw run ~keeper "design_edit" (edit [ swap "느린" new_ ])).text in
+  let one = edited "bakery" "바쁜" in
+  let other = edited "sign-painter" "빠른" in
+  texts "both are kept while the first is still being drawn, each with its number"
+    [ "3 of 1 by sign-painter"; "2 of 1 by bakery"; "1 of 0 by bakery" ]
     (List.map (fun (draft : Drafts.t) ->
          Printf.sprintf "%d of %d by %s" draft.n (Option.value draft.parent ~default:0) draft.who) (drafts run));
-  pass run.clock 20.;
-  match one (), other () with
-  | Some one, Some other ->
-    has one.text "slow-bread/2"; has other.text "slow-bread/3"; has other.text "slow-bread/2"
-  | (Some _ | None), (Some _ | None) -> Alcotest.fail "somebody waits"
+  has one "slow-bread/2"; has other "slow-bread/3"; has other "slow-bread/2"
 
 let what_is_left_out_is_as_before ~sw folder =
   let run = start ~sw folder in
@@ -144,12 +204,15 @@ let a_long_text_is_read_to_its_end ~sw folder =
   let run = start ~sw folder in
   let lines = String.concat "\n" (List.init 700 (fun n -> Printf.sprintf "<p>%d번째 줄, 천천히 구운 빵</p>" n)) in
   let one_line = String.concat " " (List.init 3000 (fun _ -> "느린빵")) in
+  let note = String.concat " " (List.init 25 (fun _ -> "천천히 구운")) in
   List.iteri (fun n text ->
-      ignore (call run "design_draw" (("page", string text) :: List.remove_assoc "page" first) : told);
+      let anew = ("note", string note) :: ("page", string text) :: List.remove_assoc "page" first in
+      ignore (call run "design_draw" anew : told);
       let address = Printf.sprintf "slow-bread/%d" (n + 1) in
       check "all of it" text (read_on run [ "of", string address; "what", string "page" ] ~from:0);
       let whole = (call run "design_read" [ "of", string address ]).text in
       Alcotest.(check bool) "beside other things, too" true (String.length whole <= Reply.most);
+      has whole note;
       has whole (Printf.sprintf "design_read {\"of\":\"%s\",\"what\":\"page\",\"from\":" address);
       has whole "ink = #000") [ lines; one_line ]
 
@@ -189,8 +252,12 @@ let () =
       test "is kept before it is drawn" a_draft_is_kept_before_it_is_drawn;
       test "makes one draft" the_same_call_makes_one_draft;
       test "is not kept when it is refused" a_refusal_keeps_nothing;
-      test "is kept without the engine" a_page_is_kept_without_the_engine ];
+      test "is kept as a design with its first draft" a_design_comes_with_its_first_draft;
+      test "has its pictures" pictures_come_out_of_the_shared_folder;
+      test "is kept without the engine" a_page_is_kept_without_the_engine;
+      test "is not lost while the engine starts" an_engine_that_is_slow_to_start_loses_nothing ];
     "together", [
+      test "a call waits for ten seconds in all" a_call_waits_for_ten_seconds_in_all;
       test "two Keepers go on from one draft" two_keepers_go_on_from_one_draft;
       test "what is left out is as before" what_is_left_out_is_as_before ];
     "answers", [

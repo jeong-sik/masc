@@ -2,9 +2,8 @@
 
     A container runtime refuses a name that breaks its rules, and it refuses
     at the boot, so a name built outside those rules is a keeper that cannot
-    start -- on every turn, for the same reason. The only way to get a {!t}
-    is {!make}, and {!make} only returns names the runtime the {!spec} is
-    booted on accepts. *)
+    start -- on every turn, for the same reason. Use {!make} to find the
+    same guest or helper again and {!fresh_docker} for independent runs. *)
 
 type t = private string
 
@@ -37,18 +36,13 @@ type spec =
       }
       (** The keeper-lifetime Docker container. Stable like the guest, and
           also split by the resolved image reference. *)
-  | Docker_read of
-      { keeper_name : string
-      ; pid : int
-      ; started_ms : int
-      }
+
+type docker_launch =
+  | Docker_read of { keeper_name : string }
       (** A one-shot Docker container for one read. Unique per run. *)
   | Docker_managed of
       { keeper_name : string
       ; network_mode : Keeper_types_profile_sandbox.network_mode
-      ; pid : int
-      ; started_ms : int
-      ; seq : int
       }
       (** A Docker container started through sandbox control rather than by a
           turn. Unique per run. *)
@@ -63,5 +57,9 @@ val make : spec -> t
     mode and base-path hash (or the trim suffix), cuts the keeper segment,
     and ends in a digest of the full name, so two keepers that share the kept
     part of their names still get two guests. *)
+
+val fresh_docker : started_at:float -> docker_launch -> t
+(** Allocate a name per launch, including when two calls in one process
+    supply the same wall time [started_at] in seconds. *)
 
 val to_string : t -> string

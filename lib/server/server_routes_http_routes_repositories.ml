@@ -34,9 +34,8 @@ let status_json status =
   , Repo_manager_types.status_error_message status )
 
 let git_status_json ~base_path (repo : Repo_manager_types.repository) =
-  let abs_local_path = Repo_store.local_path ~base_path repo in
-  let repo_for_git = { repo with local_path = abs_local_path } in
-  match Repo_git.status_summary ~repository:repo_for_git () with
+  let local_path = Repo_store.local_path ~base_path repo in
+  match Repo_git.status_summary ~local_path () with
   | Ok summary ->
       `Assoc
         [
@@ -62,10 +61,9 @@ let git_status_json ~base_path (repo : Repo_manager_types.repository) =
    diff, blame) are looking at an out-of-date working tree — surfaced here so
    the dashboard can render staleness instead of implying "no changes". *)
 let sync_currency_json ~base_path (repo : Repo_manager_types.repository) =
-  let abs_local_path = Repo_store.local_path ~base_path repo in
-  let repo_for_git = { repo with local_path = abs_local_path } in
-  let target_ref = "origin/" ^ repo.default_branch in
-  match Repo_git.ahead_behind ~repository:repo_for_git ~target_ref () with
+  let local_path = Repo_store.local_path ~base_path repo in
+  let target_ref = Repo_git.origin_ref repo.default_branch in
+  match Repo_git.ahead_behind ~local_path ~branch:repo.default_branch () with
   | Ok (behind, ahead) ->
       `Assoc
         [
@@ -88,13 +86,13 @@ let repository_json ~base_path (repo : Repo_manager_types.repository) =
     [
       ("id", `String repo.id);
       ("name", `String repo.name);
-      ("url", `String repo.url);
+      ("url", `String (repo.url :> string));
       (* The server is the only slug mint — clients carry
          this value into co-view context and scope queries instead of
          re-deriving it from the url. [`Null] when the url cannot
-         canonicalize (blank or local-path remote). *)
+         canonicalize (a local-path remote). *)
       ( "codebase",
-        match Agent_observation.canonical_url_of_remote repo.url with
+        match Agent_observation.canonical_url_of_remote (repo.url :> string) with
         | Some slug -> `String slug
         | None -> `Null );
       ("local_path", `String repo.local_path);
@@ -104,11 +102,11 @@ let repository_json ~base_path (repo : Repo_manager_types.repository) =
       ( "resolved_local_path"
       , `String (Repo_store.local_path ~base_path repo) );
       ("aliases", `List (List.map (fun s -> `String s) repo.aliases));
-      ("default_branch", `String repo.default_branch);
+      ("default_branch", `String (repo.default_branch :> string));
       ("keepers", `List (List.map (fun s -> `String s) repo.keepers));
       ("status", `String status);
       ("auto_sync", `Bool repo.auto_sync);
-      ("sync_interval", `Int repo.sync_interval);
+      ("sync_interval", `Int (repo.sync_interval :> int));
       ("created_at", timestamp_json repo.created_at);
       ("updated_at", timestamp_json repo.updated_at);
     ]
@@ -137,7 +135,7 @@ let repository_observation_json ~base_path (repo : Repo_manager_types.repository
   | `Assoc fields -> `Assoc (fields @ git_fields)
   | other -> other
 
-let branch_json ~default_branch name =
+let branch_json ~(default_branch : Repo_manager_types.Branch.t) name =
   let remote_prefix = "remotes/" in
   let is_remote =
     String.starts_with ~prefix:remote_prefix name
@@ -149,7 +147,9 @@ let branch_json ~default_branch name =
         (String.length name - String.length remote_prefix)
     else name
   in
-  let default_names = [default_branch; "origin/" ^ default_branch] in
+  let default_names =
+    [ (default_branch :> string); Repo_git.origin_ref default_branch ]
+  in
   `Assoc
     [
       ("name", `String short_name);
@@ -218,22 +218,32 @@ let get_string_list_field fields key default =
       loop [] items
   | Some _ -> Error (Printf.sprintf "field %s must be an array of strings" key)
 
+let parsed_field key of_value value =
+  Result.map_error
+    (fun reason -> Printf.sprintf "field %s %s" key reason)
+    (of_value value)
+
+let get_sync_interval fields (default : Repo_manager_types.Sync_interval.t) =
+  Result.bind
+    (get_int_field fields "sync_interval" (default :> int))
+    (parsed_field "sync_interval" Repo_manager_types.Sync_interval.of_int)
+
 let parse_repository_json body_str =
   match Yojson.Safe.from_string body_str with
   | `Assoc fields ->
       let open Result.Syntax in
       let* raw_name = get_string_field fields "name" in
       let* raw_url = get_string_field fields "url" in
-      let url = Option.value ~default:"" raw_url |> String.trim in
-      if url = "" then Error "field url is required"
-      else
-        let* () = Repo_git.validate_argument ~field:"url" url in
+      (match raw_url with
+      | None -> Error "field url is required"
+      | Some raw_url ->
+        let* url = parsed_field "url" Repo_manager_types.Git_url.of_string raw_url in
         let inferred_name =
           match raw_name with
           | Some name ->
               let trimmed = String.trim name in
-              if trimmed <> "" then trimmed else repo_name_from_url url
-          | None -> repo_name_from_url url
+              if trimmed <> "" then trimmed else repo_name_from_url (url :> string)
+          | None -> repo_name_from_url (url :> string)
         in
         let* raw_id = get_string_field fields "id" in
         let id_source =
@@ -250,14 +260,18 @@ let parse_repository_json body_str =
             let* raw_default_branch =
               get_string_field fields "default_branch"
             in
-            let default_branch = Option.value ~default:"main" raw_default_branch in
-            let* () =
-              Repo_git.validate_argument ~field:"default_branch" default_branch
+            let* default_branch =
+              match raw_default_branch with
+              | None -> Ok Repo_manager_types.Branch.main
+              | Some raw ->
+                  parsed_field "default_branch" Repo_manager_types.Branch.of_string raw
             in
             let* aliases = get_string_list_field fields "aliases" [] in
             let* keepers = get_string_list_field fields "keepers" [] in
             let* auto_sync = get_bool_field fields "auto_sync" false in
-            let* sync_interval = get_int_field fields "sync_interval" 300 in
+            let* sync_interval =
+              get_sync_interval fields Repo_manager_types.Sync_interval.default
+            in
             Ok
               {
                 Repo_manager_types.id;
@@ -279,7 +293,7 @@ let parse_repository_json body_str =
                 sync_interval;
                 created_at = Int64.zero;
                 updated_at = Int64.zero;
-              })
+              }))
   | _ -> Error "invalid repository JSON: expected object"
   | exception Yojson.Json_error msg ->
       Error ("invalid JSON body: " ^ msg)
@@ -419,15 +433,11 @@ let apply_repository_update_json ~base_path ~(existing : Repo_manager_types.repo
       let* aliases = get_string_list_field fields "aliases" existing.aliases in
       let* keepers = get_string_list_field fields "keepers" existing.keepers in
       let* auto_sync = get_bool_field fields "auto_sync" existing.auto_sync in
-      let* sync_interval =
-        get_int_field fields "sync_interval" existing.sync_interval
-      in
+      let* sync_interval = get_sync_interval fields existing.sync_interval in
       let* url =
         match raw_url with
         | None -> Ok existing.url
-        | Some u ->
-          let t = String.trim u in
-          if t = "" then Error "field url must not be blank" else Ok t
+        | Some raw -> parsed_field "url" Repo_manager_types.Git_url.of_string raw
       in
       let name =
         match raw_name with
@@ -441,15 +451,13 @@ let apply_repository_update_json ~base_path ~(existing : Repo_manager_types.repo
         | None -> Ok existing.local_path
         | Some p -> validate_http_local_path ~base_path p
       in
-      let default_branch =
+      let* default_branch =
         match raw_default_branch with
-        | None -> existing.default_branch
-        | Some b ->
-          let t = String.trim b in
-          if t = "" then existing.default_branch else t
+        | None -> Ok existing.default_branch
+        | Some raw when String.trim raw = "" -> Ok existing.default_branch
+        | Some raw ->
+          parsed_field "default_branch" Repo_manager_types.Branch.of_string raw
       in
-      let* () = Repo_git.validate_argument ~field:"url" url in
-      let* () = Repo_git.validate_argument ~field:"default_branch" default_branch in
       let* status =
         match raw_status with
         | None -> Ok existing.status
@@ -523,9 +531,8 @@ let handle_update_repository state _agent_name req reqd =
           Http.Request.read_body_async reqd (fun body_str ->
               (* Check existence first so we can return 404 and merge partial updates *)
               match Repo_store.find ~base_path id with
-              | Error _ ->
-                  json_response ~status:`Not_found req reqd
-                    (json_error (Printf.sprintf "Repository not found: %s" id))
+              | Error msg ->
+                  json_response ~status:`Not_found req reqd (json_error msg)
               | Ok existing -> (
                   match apply_repository_update_json ~base_path ~existing body_str with
                   | Error msg ->

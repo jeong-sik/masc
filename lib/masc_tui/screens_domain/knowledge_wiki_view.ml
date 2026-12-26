@@ -500,6 +500,51 @@ let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_state.t) ~cache
               page_obs)
   end
 
+(* The pages that may say the same thing and those nothing links to, under the
+   topic tree. *)
+let draw_lint_findings ~grid ~(theme : Theme.t) ~pad_x (rect : Rect.t)
+    ({ duplicates; orphans; _ } : Knowledge_documents_store.wiki_lint) =
+  if not (Rect.is_empty rect) then begin
+    H.draw_divider ~grid ~rect ~y:rect.y ~theme ~pad_x ~label:"wiki-lint" ();
+    let duplicate (d : Wire_wiki.wiki_duplicate_candidate) =
+      Printf.sprintf "dup: %s / %s" d.page_a d.page_b
+    in
+    let orphan =
+      match orphans with
+      | [] -> []
+      | _ :: _ ->
+          [ Printf.sprintf "orphan: %s" (String.concat ", " (List.take 4 orphans)) ]
+    in
+    let x = rect.x + pad_x in
+    List.map duplicate duplicates @ orphan
+    |> List.take (rect.h - 1)
+    |> List.iteri (fun i finding ->
+           let y = rect.y + 1 + i in
+           Card.draw_left_rail ~tone:Theme.Status_attention grid ~x ~y ~h:1 ~theme;
+           ignore
+             (H.put_clipped ~grid ~clip:rect ~x:(x + 2) ~y
+                ~max_w:(Int.max 0 (rect.w - (2 * pad_x) - 2))
+                ~style:(H.status_style ~theme Theme.Status_attention)
+                finding))
+  end
+
+let draw_wiki_log ~grid ~(theme : Theme.t) ~pad_x ~now_unix (rect : Rect.t) entries =
+  if not (Rect.is_empty rect) then begin
+    H.draw_divider ~grid ~rect ~y:rect.y ~theme ~pad_x ~label:"log.md" ();
+    List.iteri
+      (fun i (e : Wire_wiki.wiki_log_entry) ->
+        H.put_left_right ~grid ~clip:rect ~x:(rect.x + pad_x)
+          ~right_x:(Rect.right rect - pad_x)
+          ~y:(rect.y + 1 + i)
+          ~min_left:4
+          ~left_style:(H.secondary_style ~theme ())
+          ~right_style:(H.whisper_style ~theme ())
+          ~left:(Printf.sprintf "r%d %s %s" e.revision e.action e.page)
+          ~right:(H.format_age ~now_unix e.written_at_unix)
+          ())
+      (List.take (rect.h - 1) entries)
+  end
+
 let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     grid =
   let lang = model.lang in
@@ -510,61 +555,15 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     | Some idx -> idx.pages_total
     | None -> 0
   in
-  let lint_summary =
-    match Observed.to_option k.wiki_lint with
-    | Some rep ->
-        let finding_orphans =
-          List.filter_map
-            (fun (f : Wire_wiki.wiki_lint_finding) ->
-              match f.kind with
-              | Wire_wiki.Orphan_page | Wire_wiki.Orphan_unconfirmed -> (
-                  match f.page with
-                  | Some p when not (String.equal (String.trim p) "") -> Some p
-                  | Some _ | None -> Some f.subject)
-              | Wire_wiki.Broken_link
-              | Wire_wiki.Unsupported_link
-              | Wire_wiki.Broken_media_embed
-              | Wire_wiki.Broken_wiki_embed
-              | Wire_wiki.Broken_artifact_embed
-              | Wire_wiki.Invalid_embed
-              | Wire_wiki.Unsupported_embed
-              | Wire_wiki.Missing_sources
-              | Wire_wiki.Hearsay_only
-              | Wire_wiki.Unreadable_page
-              | Wire_wiki.Revision_log_gap
-              | Wire_wiki.Revision_log_hole ->
-                  None)
-            rep.findings
-          |> Knowledge_board_view.unique_strings
-        in
-        let orphans =
-          if finding_orphans <> [] then finding_orphans
-          else
-            match Observed.to_option k.wiki_index with
-            | Some idx -> idx.lint.orphans
-            | None -> []
-        in
-        Some
-          ( Wire_wiki.wiki_lint_tally rep.counts
-          , rep.duplicate_title_candidates
-          , orphans )
-    | None -> (
-        match Observed.to_option k.wiki_index with
-        | Some idx ->
-            Some
-              ( Wire_wiki.wiki_lint_tally idx.lint.counts
-              , idx.lint.duplicate_title_candidates
-              , idx.lint.orphans )
-        | None -> None)
-  in
+  let lint = Knowledge_documents_store.wiki_lint k in
   let frame = Knowledge_panes.wiki ~bp rect model in
   let bar_rect = frame.bar in
   let lint_hint_str =
-    match lint_summary with
+    match lint with
     | None ->
         Say.resolve lang
           (Say.make ~ko:"wiki-lint: 미보고" ~en:"wiki-lint: Unreported")
-    | Some ({ Wire_wiki.duplicates; orphans; broken; other; informational }, _, _) ->
+    | Some { tally = { duplicates; orphans; broken; other; informational }; _ } ->
         let confirmed = orphans + broken + other in
         let glyph =
           if confirmed > 0 then Glyph.Warning_triangle else Glyph.Focus_caret
@@ -642,36 +641,14 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     in
     if not (Rect.is_empty left_inner) then begin
       let pad_x = H.pad_x ~bp left_inner in
-      let log_entries =
-        match Observed.to_option k.wiki_log with
-        | Some log -> log.entries
-        | None -> []
-      in
-      let lint_rows =
-        match lint_summary with
-        | Some ({ Wire_wiki.duplicates; orphans; _ }, dups, orphs)
-          when (duplicates > 0 || orphans > 0) && left_inner.h >= 10 ->
-            Int.min 3 (1 + List.length dups + if orphs <> [] then 1 else 0)
-        | Some _ | None -> 0
-      in
-      let log_rows =
-        if log_entries <> [] && left_inner.h >= 8 then
-          Int.min 4 (1 + List.length log_entries)
-        else 0
-      in
-      let list_h = Int.max 0 (left_inner.h - lint_rows - log_rows) in
-      let cur_y = ref left_inner.y in
-      let list_area =
-        Rect.make ~x:left_inner.x ~y:!cur_y ~w:left_inner.w ~h:list_h
-      in
-      cur_y := !cur_y + list_h;
+      let card = Knowledge_panes.wiki_tree left_inner k in
       let pad_r = if left_inner.w >= 24 then 2 else 1 in
       (match k.wiki_index with
        | Observed.Value _ ->
            let q = String.trim k.filter_query in
            let visible_pages = Knowledge_documents_store.wiki_pages_filtered k in
            if visible_pages = [] then
-             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp list_area) ~theme
+             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp card.pages) ~theme
                (Say.resolve lang
                   (if String.equal q "" then
                      Say.make ~ko:"Wiki 페이지가 없습니다" ~en:"No wiki pages"
@@ -717,17 +694,17 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
              in
              let start, _ =
                Table.compute_viewport ~total_rows:total
-                 ~viewport_rows:list_area.h ~scroll:k.scroll_offset
+                 ~viewport_rows:card.pages.h ~scroll:k.scroll_offset
                  ~selected:sel_row
              in
-             for i = 0 to list_area.h - 1 do
+             for i = 0 to card.pages.h - 1 do
                let idx_row = start + i in
                if idx_row < total then begin
-                 let py = list_area.y + i in
+                 let py = card.pages.y + i in
                  let r_rect =
-                   Rect.make ~x:list_area.x ~y:py ~w:list_area.w ~h:1
+                   Rect.make ~x:card.pages.x ~y:py ~w:card.pages.w ~h:1
                  in
-                 let right_edge = Rect.right list_area - pad_r in
+                 let right_edge = Rect.right card.pages - pad_r in
                  match arr.(idx_row) with
                  | `Topic (topic, cnt) ->
                      let hdr =
@@ -735,7 +712,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
                          (Glyph.to_utf8 Glyph.Expand_open) topic
                      in
                      let cnt_s = Printf.sprintf "(%d)" cnt in
-                     H.put_left_right ~grid ~clip:r_rect ~x:(list_area.x + 2)
+                     H.put_left_right ~grid ~clip:r_rect ~x:(card.pages.x + 2)
                        ~right_x:right_edge ~y:py ~min_left:6
                        ~left_style:(H.secondary_style ~theme ~attrs:Attr.bold ())
                        ~right_style:(H.whisper_style ~theme ())
@@ -748,14 +725,14 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
                        else theme.surface_1
                      in
                      if is_sel then
-                       H.paint_selected_row_bg ~grid ~clip:list_area
+                       H.paint_selected_row_bg ~grid ~clip:card.pages
                          ~row_rect:r_rect ~theme ~focused:left_focused ();
                      let meta =
                        Printf.sprintf "%s%d r%d"
                          (Glyph.to_utf8 Glyph.External_arrow)
                          p.backlink_count p.revision
                      in
-                     let tx = list_area.x + 4 in
+                     let tx = card.pages.x + 4 in
                      let title_style =
                        H.row_text_style ~theme ~selected:is_sel
                          ~focused:left_focused ~bg:row_bg
@@ -771,70 +748,11 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
          | Observed.Absent
          | Observed.Unreported
          | Observed.Failed _ ) as obs ->
-           H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp list_area)
+           H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp card.pages)
              ~theme ~lang obs);
-      if lint_rows > 0 then begin
-        let l_rect =
-          Rect.make ~x:left_inner.x ~y:!cur_y ~w:left_inner.w ~h:lint_rows
-        in
-        cur_y := !cur_y + lint_rows;
-        let ly = ref l_rect.y and l_bot = Rect.bottom l_rect in
-        H.draw_divider ~grid ~rect:l_rect ~y:!ly ~theme ~pad_x ~label:"wiki-lint"
-          ();
-        incr ly;
-        let tx = l_rect.x + pad_x in
-        let tw = Int.max 0 (l_rect.w - (2 * pad_x)) in
-        match lint_summary with
-        | Some (_, dups, orphs) ->
-            List.iter
-              (fun (d : Wire_wiki.wiki_duplicate_candidate) ->
-                if !ly < l_bot then begin
-                  Card.draw_left_rail ~tone:Theme.Status_attention grid ~x:tx
-                    ~y:!ly ~h:1 ~theme;
-                  let txt = Printf.sprintf "dup: %s / %s" d.page_a d.page_b in
-                  ignore
-                    (H.put_clipped ~grid ~clip:l_rect ~x:(tx + 2) ~y:!ly
-                       ~max_w:(Int.max 0 (tw - 2))
-                       ~style:(H.status_style ~theme Theme.Status_attention) txt);
-                  incr ly
-                end)
-              dups;
-            if orphs <> [] && !ly < l_bot then begin
-              Card.draw_left_rail ~tone:Theme.Status_attention grid ~x:tx ~y:!ly
-                ~h:1 ~theme;
-              let txt =
-                Printf.sprintf "orphan: %s"
-                  (String.concat ", " (List.take 4 orphs))
-              in
-              ignore
-                (H.put_clipped ~grid ~clip:l_rect ~x:(tx + 2) ~y:!ly
-                   ~max_w:(Int.max 0 (tw - 2))
-                   ~style:(H.status_style ~theme Theme.Status_attention) txt)
-            end
-        | None -> ()
-      end;
-      if log_rows > 0 then begin
-        let log_rect =
-          Rect.make ~x:left_inner.x ~y:!cur_y ~w:left_inner.w ~h:log_rows
-        in
-        let ly = ref log_rect.y and l_bot = Rect.bottom log_rect in
-        H.draw_divider ~grid ~rect:log_rect ~y:!ly ~theme ~pad_x ~label:"log.md"
-          ();
-        incr ly;
-        let tx = log_rect.x + pad_x in
-        let right_e = Rect.right log_rect - pad_x in
-        List.iter
-          (fun (e : Wire_wiki.wiki_log_entry) ->
-            if !ly < l_bot then begin
-              let age = H.format_age ~now_unix e.written_at_unix in
-              let line = Printf.sprintf "r%d %s %s" e.revision e.action e.page in
-              H.put_left_right ~grid ~clip:log_rect ~x:tx ~right_x:right_e
-                ~y:!ly ~min_left:4 ~left_style:(H.secondary_style ~theme ())
-                ~right_style:(H.whisper_style ~theme ()) ~left:line ~right:age ();
-              incr ly
-            end)
-          (List.take (log_rows - 1) log_entries)
-      end
+      Option.iter (draw_lint_findings ~grid ~theme ~pad_x card.lint) lint;
+      draw_wiki_log ~grid ~theme ~pad_x ~now_unix card.log
+        (Knowledge_documents_store.wiki_log_entries k)
     end;
     draw_wiki_preview ~show_inline_rail:frame.inline_rail ~zoomed:false
       ~scroll:k.detail_scroll_offset ~grid ~cache ~rect:right_rect ~theme ~bp

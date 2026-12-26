@@ -89,8 +89,8 @@ let error_to_string error =
 ;;
 
 let validate_request request =
-  if String.equal (String.trim request.operator_operation_id) ""
-  then Error "operator operation ID must not be empty"
+  if not (Keeper_event_queue_operation_id.is_storable request.operator_operation_id)
+  then Error "operator operation ID must be non-blank text without control characters"
   else Ok ()
 ;;
 

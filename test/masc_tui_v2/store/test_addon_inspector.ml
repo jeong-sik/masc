@@ -20,7 +20,7 @@ let press m text =
   Update.step ~now m (Msg.Key_event key)
 
 let has (m : Model.t) req commands =
-  List.mem (Cmd.Http_get { epoch = m.epoch; req }) (Cmd.flatten commands)
+  List.mem (Cmd.Http_get { epoch = m.epoch; req }) commands
 
 let declaration id instance_id : Wire_lane_addons.addon_declaration =
   { id; title = "Same package"; source_path = id ^ ".toml"; enabled = Option.is_some instance_id;
@@ -62,6 +62,13 @@ let test_inventory () =
      && not (has start Get_browser_lane reqs));
   let loaded, cmds = load start [active; disabled] in
   Alcotest.(check bool) "read the selected declaration" true (has loaded (Get_addon_impact target) cmds);
+  let waiting = { loaded with runtime = { loaded.runtime with addon_detail = None } } in
+  let read = Cmd.Http_get { epoch = loaded.epoch; req = Get_addon_impact target } in
+  let reserved, sent = Addon_inspector_reads.follow ~now waiting [read] in
+  Alcotest.(check bool) "an impact read already in the queue is sent once" true (sent = [read]);
+  let _, repeated = Addon_inspector_reads.follow ~now reserved [] in
+  Alcotest.(check bool) "the queued read reserves the selected installation" false
+    (has reserved (Get_addon_impact target) repeated);
   Alcotest.(check (option string)) "pair by instance and owner" (Some "current") (picked loaded);
   let reordered, _ = load loaded [disabled; active] in
   Alcotest.(check (option string)) "keep the selection across reorder" (Some "current") (picked reordered);
@@ -391,7 +398,7 @@ let test_inactive_removal () =
     let screen, _ = load (initial Rbac.admin_session) [{file with application_kind}] in
     let warned, cmds = press screen "x" in
     Alcotest.(check bool) "an unavailable removal leaves the file alone and warns the operator" true
-      (not (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten cmds))
+      (not (List.exists (function Cmd.Http_post _ -> true | _ -> false) cmds)
        && Option.is_none warned.inline_modal
        && match warned.toast with Some {level = Model.Toast_warning; _} -> true | _ -> false))
     [Wire_lane_addons.Cleaning; Failed; Unknown];
@@ -427,7 +434,7 @@ let test_inactive_removal () =
   let sending, commands = submit shown file.id in
   let posts = List.filter_map (function
     | Cmd.Http_post {req; _} -> Some (Cmd.post_request_path req, Cmd.post_request_body req)
-    | _ -> None) (Cmd.flatten commands) in
+    | _ -> None) commands in
   match posts with
   | [path, body] ->
       Alcotest.(check string) "file endpoint" "/api/v1/lane-addons/declaration" path;
@@ -460,7 +467,7 @@ let test_inactive_removal () =
 let submitted_attach commands =
   match List.find_map (function
     | Cmd.Http_post { req = (Post_lane_addon_attach _ as req); _ } -> Some (Cmd.post_request_body req)
-    | _ -> None) (Cmd.flatten commands) with
+    | _ -> None) commands with
   | Some body -> body
   | None -> Alcotest.fail "missing attachment"
 
@@ -563,7 +570,7 @@ let test_registration_address () =
     let text = List.find_map (function
       | Cmd.Http_post {req = Post_lane_addon_declaration_save {mode = `Create; source_text; _}; _} ->
           Some source_text
-      | _ -> None) (Cmd.flatten commands) in
+      | _ -> None) commands in
     match text with
     | None -> Alcotest.fail "missing registration"
     | Some value ->

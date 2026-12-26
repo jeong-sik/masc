@@ -1440,7 +1440,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
   Alcotest.(check bool) "same ask id in a different installation cannot revive an answer" false
     (List.exists (function
        | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer _; _ } -> true
-       | _ -> false) (Cmd.flatten stale));
+       | _ -> false) stale);
   let m_ask_sub, ask_cmds =
     Update.step ~now:t0 m_ask_sel (Msg.Key_event (key Keymap.Input.Enter))
   in

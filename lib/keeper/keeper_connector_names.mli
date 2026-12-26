@@ -39,6 +39,14 @@ val recall :
 (** Recall the most recently observed name. Each scoped connector file is
     loaded once per process, so fallback cost does not grow per message. *)
 
+val remember_slack_channels :
+  base_dir:string -> team_id:string -> (string * string) list -> unit
+(** Record observed channel names in the workspace of the receiving app. *)
+
+val recall_slack_channel :
+  base_dir:string -> team_id:string option -> channel_id:string -> string option
+(** No workspace or only a historic bare channel ID gives no name. *)
+
 val entries :
   base_dir:string -> connector:string -> scope:scope -> (string * string) list
 (** Current ID-to-name projection, sorted by ID. Name changes replace the

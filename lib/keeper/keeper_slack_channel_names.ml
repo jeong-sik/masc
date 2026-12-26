@@ -1,16 +1,37 @@
 module Names = Map.Make (String)
 module Keepers = Map.Make (String)
+module Cursors = Set.Make (String)
 
-(* Everything this process learned, by Keeper, behind one atomic, so a read
-   never sees half an update and a writer never blocks a fiber. *)
-let learned : string Names.t Keepers.t Atomic.t = Atomic.make Keepers.empty
+(* Each opening owns a fresh map, even if both the Keeper and the workspace
+   are unchanged. An outstanding read can only write to the map it started on. *)
+type directory =
+  { keeper_name : string
+  ; team_id : string
+  ; names : string Names.t Atomic.t
+  }
 
-let rec update change =
-  let seen = Atomic.get learned in
-  if not (Atomic.compare_and_set learned seen (change seen)) then update change
+let running : directory Keepers.t Atomic.t = Atomic.make Keepers.empty
 
-let names_of keeper_name learned =
-  Option.value ~default:Names.empty (Keepers.find_opt keeper_name learned)
+let rec update cell change =
+  let seen = Atomic.get cell in
+  if not (Atomic.compare_and_set cell seen (change seen)) then update cell change
+
+let open_app ~keeper_name ~team_id =
+  let app = { keeper_name; team_id; names = Atomic.make Names.empty } in
+  update running (Keepers.add keeper_name app);
+  app
+
+let close app =
+  update running (Keepers.update app.keeper_name (function
+    | Some current when current.names == app.names -> None
+    | other -> other))
+
+let current keeper_name = Keepers.find_opt keeper_name (Atomic.get running)
+
+let for_app ~keeper_name ~team_id =
+  match current keeper_name with
+  | Some app when String.equal app.team_id team_id -> Some app
+  | Some _ | None -> None
 
 let displayable pairs =
   List.filter_map
@@ -21,21 +42,21 @@ let displayable pairs =
        | Some _ | None -> None)
     pairs
 
-let add_names ~keeper_name pairs learned =
-  let names =
-    List.fold_left
-      (fun names (channel_id, name) -> Names.add channel_id name names)
-      (names_of keeper_name learned) pairs
-  in
-  Keepers.add keeper_name names learned
-
-let remember ~keeper_name ~channel_id ~name =
-  match displayable [ (channel_id, name) ] with
+let add_names app pairs =
+  match displayable pairs with
   | [] -> ()
-  | _ :: _ as pairs -> update (add_names ~keeper_name pairs)
+  | _ :: _ as entries ->
+    update app.names (fun names ->
+      List.fold_left
+        (fun names (channel_id, name) -> Names.add channel_id name names)
+        names entries)
+
+let remember app ~channel_id ~name = add_names app [ channel_id, name ]
+
+let lookup app ~channel_id = Names.find_opt channel_id (Atomic.get app.names)
 
 let recall ~keeper_name ~channel_id =
-  Names.find_opt channel_id (names_of keeper_name (Atomic.get learned))
+  Option.bind (current keeper_name) (fun app -> lookup app ~channel_id)
 
 let by_name (id_a, name_a) (id_b, name_b) =
   match String.compare name_a name_b with
@@ -43,7 +64,9 @@ let by_name (id_a, name_a) (id_b, name_b) =
   | order -> order
 
 let channels ~keeper_name =
-  List.sort by_name (Names.bindings (names_of keeper_name (Atomic.get learned)))
+  match current keeper_name with
+  | None -> []
+  | Some app -> List.sort by_name (Names.bindings (Atomic.get app.names))
 
 (* Public first: the scope it needs ([channels:read]) is the one an app is
    more likely to hold. *)
@@ -53,23 +76,23 @@ let type_label = function
   | Slack_rest_client.Public_channel -> "public channels"
   | Slack_rest_client.Private_channel -> "private channels"
 
-let learn ~keeper_name ~fetch_page =
-  update (Keepers.remove keeper_name);
+let learn app ~fetch_page =
   List.iter
     (fun types ->
-       let rec read_from cursor =
+       let rec read_from seen cursor =
          match fetch_page ~types ~cursor with
          | Error error ->
            Log.Keeper.warn "slack: the Slack app of keeper=%s could not read the names of its %s: %s"
-             keeper_name (type_label types)
+             app.keeper_name (type_label types)
              (Format.asprintf "%a" Slack_rest_client.pp_error error)
          | Ok { Slack_rest_client.channels; next_cursor } ->
-           (match displayable channels with
-            | [] -> ()
-            | pairs -> update (add_names ~keeper_name pairs));
+           add_names app channels;
            (match next_cursor with
-            | Some _ -> read_from next_cursor
+            | Some next when Cursors.mem next seen ->
+              Log.Keeper.warn "slack: repeated cursor reading %s for keeper=%s"
+                (type_label types) app.keeper_name
+            | Some next -> read_from (Cursors.add next seen) next_cursor
             | None -> ())
        in
-       read_from None)
+       read_from Cursors.empty None)
     conversation_types

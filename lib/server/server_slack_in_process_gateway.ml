@@ -207,7 +207,8 @@ let run_keeper_gateway_on_switch ~is_stopped ~sw ~env ~state ~ingress ~clock
     | Some (Ok (bot, initial)) ->
       if not (is_stopped ()) then begin
         Slack_apps.set_workspace_id ~keeper_name (Some bot.team_id);
-        Server_slack_names.learn_channel_names ~sw ~clock ~keeper_name ~bot_token:tokens.bot_token;
+        Server_slack_names.learn_channel_names ~sw ~clock ~keeper_name ~team_id:bot.team_id
+          ~bot_token:tokens.bot_token;
         Server_slack_names.learn_usergroup_names ~sw ~clock ~base_dir:gateway_base_path ~keeper_name
           ~bot_token:tokens.bot_token;
         run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cache

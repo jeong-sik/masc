@@ -26,6 +26,20 @@ let first_some primary fallback =
   | Some _ -> primary
   | None -> fallback ()
 
+let slack_location ~base_dir ~team_id ~channel_id ~channel_name =
+  let server_name =
+    Option.bind team_id
+      (recall_sanitized ?base_dir ~connector:Gate_connector_announce.slack
+         ~scope:Keeper_connector_names.Server)
+  in
+  let channel_name =
+    first_some (sanitize_name_opt channel_name) (fun () ->
+      Option.bind base_dir (fun base_dir ->
+        Option.bind channel_id (fun channel_id ->
+          Keeper_connector_names.recall_slack_channel ~base_dir ~team_id ~channel_id)))
+  in
+  { server_name; channel_name }
+
 let resolve_connector_location ?base_dir = function
   | Surface_ref.Discord { guild_id; channel_id; channel_name; parent_channel_id = _; thread_id = _ } ->
       let server_name =
@@ -39,16 +53,11 @@ let resolve_connector_location ?base_dir = function
       in
       { server_name; channel_name }
   | Surface_ref.Slack { team_id; channel_id; channel_name; thread_ts = _ } ->
-      let server_name =
-        Option.bind team_id
-          (recall_sanitized ?base_dir ~connector:"slack" ~scope:Keeper_connector_names.Server)
-      in
-      let channel_name =
-        first_some (sanitize_name_opt channel_name) (fun () ->
-          recall_sanitized ?base_dir ~connector:"slack"
-            ~scope:Keeper_connector_names.Channel channel_id)
-      in
-      { server_name; channel_name }
+      slack_location ~base_dir ~team_id ~channel_id:(Some channel_id) ~channel_name
+  | Surface_ref.Gate { label; address }
+    when Keeper_continuation_channel.kind_of_channel_word label = Keeper_continuation_channel.Kind_slack ->
+      slack_location ~base_dir ~team_id:(List.assoc_opt "team_id" address)
+        ~channel_id:(List.assoc_opt "channel_id" address) ~channel_name:None
   | Surface_ref.Gate { label; address } ->
       if
         Keeper_continuation_channel.kind_of_channel_word label

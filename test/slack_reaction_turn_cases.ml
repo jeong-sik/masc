@@ -93,9 +93,8 @@ let a_reply_after_the_turn_needs_no_mention ~asked_before () =
 let a_reaction_in_a_direct_message_finds_its_keeper () =
   Rig.with_rig @@ fun rig ->
   (* Known, so the app does not ask Slack for the name. *)
-  Keeper_connector_names.remember ~base_dir:(Env_config_core.base_path ())
-    ~connector:Channel_gate_slack_state.channel ~scope:Keeper_connector_names.Channel
-    ~id:"D0ADMIN1" ~name:"D0ADMIN1" ();
+  Keeper_connector_names.remember_slack_channels ~base_dir:(Env_config_core.base_path ())
+    ~team_id:Rig.team [ "D0ADMIN1", "D0ADMIN1" ];
   let in_dm ~event_ts conversation = reaction ~channel_id:"D0ADMIN1" ~conversation ~event_ts () in
   check string "the event says so" "durable"
     (react rig (in_dm ~event_ts:"1710000001.000100" (Some Gw.Direct_message)));

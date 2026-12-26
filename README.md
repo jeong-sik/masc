@@ -404,10 +404,11 @@ The native OCaml server runs locally and stores configuration and state under
 
 Each Keeper's instructions and operational settings live in
 `.masc/config/keepers/<name>.toml`. Model accounts and orders live in
-`.masc/config/runtime.toml`. Create your first Keeper in Patchbay or add
-Keepers from the CLI with `masc keeper-create --help`. Creating a Keeper starts
-it immediately; calling `keeper-create` with an existing name updates that
-Keeper.
+`.masc/config/runtime.toml`. Create your first Keeper in Patchbay or see
+`masc keeper-create --help` for the command line options. The command starts
+a new Keeper immediately. By default, an existing name updates that Keeper's
+settings, including its sandbox and network mode. Add `--create-only` to
+refuse an existing name. This also works with `masc keeper-create --create-only --edit`.
 
 <details>
 <summary>Activation, groups, sandbox access and configuration files</summary>

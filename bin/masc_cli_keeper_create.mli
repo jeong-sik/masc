@@ -117,6 +117,18 @@ val declaration_of_form : string -> (Yojson.Safe.t * string, string) result
     Nothing else is judged either: this is not a second copy of
     [Masc.Keeper_turn_up_args.parse]. *)
 
+type request = private
+  { keeper_name : string
+  ; body : string
+  ; create_only : bool
+  }
+
+val request_of_declaration :
+  create_only:bool -> Yojson.Safe.t * string -> (request, string) result
+(** Combine the flag with the edited or flag-built declaration before
+    contacting the server. A form may also select [create_only] itself.
+    Conflicting or repeated controls are refused before sending. *)
+
 type outcome =
   | Created of
       { name : string
@@ -124,51 +136,25 @@ type outcome =
       ; network_mode : string
       }
   | Reconfigured of { name : string }
+  | Name_taken
   | Revision_conflict
   | Unauthorized of string
   | Refused of string
   | Unreachable of string
 
-val successful_outcome : Yojson.Safe.t -> outcome
-(** Decode an accepted lifecycle receipt. [Created] requires the create
-    branch's isolation fields in [detail]; metadata-only receipts are
-    [Reconfigured]. Transport callers must validate their envelope first. *)
+val outcome_of_response : request -> status:int -> body:string -> outcome
+(** Check a successful [/up] response against the request. Creation reports
+    [detail.name] and the isolation pair. An update identifies the Keeper
+    in [detail.meta.name] and reports [runtime_sync]. Only a creation is
+    successful for a create-only request. A missing, ambiguous or mismatched
+    receipt returns [Refused].
 
-val creation_receipt : keeper_name:string -> Yojson.Safe.t -> outcome
-(** Strict creation admission: require one successful Up envelope, an exact
-    outer/detail Keeper name, and an object detail before decoding the closed
-    outcome. Malformed, duplicate or wrong-target fields return [Refused]. *)
+    [Name_taken] requires the create-only request's name, a matching up
+    refusal and {!Masc.Keeper_turn_up.name_conflict_code}. A revision conflict is identified by
+    {!Masc.Keeper_turn_up_update.config_revision_conflict_code}. HTTP 401 and
+    403 yield [Unauthorized]. The transport produces [Unreachable]. *)
 
-val outcome_of_response : status:int -> body:string -> outcome
-(** Classify one [/up] response. [Unreachable] is never produced here — it is
-    the transport's own failure, which the command constructs.
-
-    [Created] reads the isolation the create envelope names. Only the create
-    branch answers with those two fields: it returns
-    [Keeper_turn_up_create.create_response_json], while the update branch
-    returns [Keeper_meta_json.meta_to_json], which carries neither because
-    both are TOML-owned. A 2xx without them is therefore [Reconfigured] — a
-    keeper of that name already existed and the declaration was applied to it
-    — and not a create whose isolation went unread.
-
-    [Revision_conflict] is the retryable rejection, matched on the [code] the
-    server's [detail] carries, against
-    [Masc.Keeper_turn_up_update.config_revision_conflict_code]. An exported
-    constant, not the sentence around it. [Unauthorized] is 401 or 403.
-    Everything else is [Refused] carrying the server's own message verbatim:
-    this command does not re-classify server prose. *)
-
-val render : outcome -> string * int
-(** What to print and the exit code, produced together so they cannot
-    disagree. A non-zero code means the text belongs on stderr; the caller
-    routes it.
-
-    [Refused] exits 1 whether or not anything was written. The server reports
-    a keeper that was created and then failed to launch its lane as a
-    sentence, and reading that sentence is how a string classifier starts, so
-    this command does not claim to know which happened. The message says the
-    declaration may have been written, and says that re-running the same
-    command applies it to the keeper of that name rather than making a second
-    one. Only the refusals this module raises before a request — the ones
-    {!declaration_of_flags}, {!form_input_refusal} and {!declaration_of_form}
-    return — can say that nothing was created. *)
+val render : request -> outcome -> string * int
+(** A non-zero exit code routes the message to stderr. A refusal or lost
+    response can follow a committed write, so retry guidance reflects
+    whether the request permits an update. *)

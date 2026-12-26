@@ -138,6 +138,13 @@ let port_flag =
   in
   Masc_cli_workspace.resolved_port Arg.(value & opt (some int) None & info [ "p"; "port" ] ~docv:"PORT" ~doc)
 
+let create_only_flag =
+  let doc =
+    "Ask the server to refuse an existing name without changing its settings. \
+     Works with declaration flags and --edit."
+  in
+  Arg.(value & flag & info [ "create-only" ] ~doc)
+
 let edit_flag =
   let doc =
     "Fill the declaration in the editor named by the EDITOR or VISUAL \
@@ -256,7 +263,8 @@ let declaration_from_editor () =
    Authentication uses the workspace's loopback local-operator Admin session
    under [<base_path>/.masc/auth/local-operator.{session,key}] and fails closed
    when [--host] is non-loopback or no local-operator credential is available. *)
-let post_declaration ~base_path ~host ~port ~keeper_name ~declaration =
+let post_declaration ~base_path ~host ~port (request : Masc_cli_keeper_create.request) =
+  let keeper_name = request.keeper_name in
   match Masc_cli_keeper_create.target_origin ~host ~port with
   | Error message ->
     prerr_endline message;
@@ -265,7 +273,6 @@ let post_declaration ~base_path ~host ~port ~keeper_name ~declaration =
     let url =
       Printf.sprintf "%s/api/v1/keepers/%s/up" origin (Uri.pct_encode keeper_name)
     in
-    let body = Yojson.Safe.to_string declaration in
     (* The wait below has no fixed end, so say what it is waiting for. *)
     prerr_endline
       (Printf.sprintf
@@ -290,7 +297,7 @@ let post_declaration ~base_path ~host ~port ~keeper_name ~declaration =
           Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
             let clock = Eio.Stdenv.clock env in
             let post_with headers =
-              Masc_http_client.post_sync ~clock ~url ~headers ~body ()
+              Masc_http_client.post_sync ~clock ~url ~headers ~body:request.body ()
             in
             match
               Masc_cli_owner_upgrade.ensure_local_operator_session ~clock ~origin ~base_path
@@ -311,13 +318,13 @@ let post_declaration ~base_path ~host ~port ~keeper_name ~declaration =
               (match response with
                | Error message -> Masc_cli_keeper_create.Unreachable message
                | Ok (status, response_body) ->
-                 Masc_cli_keeper_create.outcome_of_response ~status ~body:response_body))))
+                 Masc_cli_keeper_create.outcome_of_response request ~status ~body:response_body))))
     in
-    let text, code = Masc_cli_keeper_create.render outcome in
+    let text, code = Masc_cli_keeper_create.render request outcome in
     if code = 0 then print_endline text else prerr_endline text;
     code
 
-let run base_path host port flags_result edit =
+let run base_path host port flags_result edit create_only =
   let declaration_result =
     match edit, flags_result with
     | true, Ok flags when not (flags_are_absent flags) ->
@@ -330,25 +337,26 @@ let run base_path host port flags_result edit =
        | Error message -> Error message
        | Ok declaration -> Ok (declaration, String.trim flags.name))
   in
-  match declaration_result with
+  match Result.bind declaration_result (Masc_cli_keeper_create.request_of_declaration ~create_only) with
   | Error message ->
     prerr_endline message;
     2
-  | Ok (declaration, keeper_name) ->
+  | Ok request ->
+    let keeper_name = request.keeper_name in
     if not (Keeper_config.validate_name keeper_name)
     then (
       prerr_endline (Keeper_config.invalid_name_error keeper_name);
       prerr_endline "Nothing was created.";
       2)
     else
-      post_declaration ~base_path ~host ~port ~keeper_name ~declaration
+      post_declaration ~base_path ~host ~port request
 
 let cmd =
   let doc = "Create a Keeper from the command line." in
   let example =
     String.concat
       "\n"
-      [ "  masc keeper-create --name scout --sandbox-profile docker"
+      [ "  masc keeper-create --create-only --name scout --sandbox-profile docker"
       ; "                     --sandbox-image base --network-mode inherit"
       ; "                     --instructions 'Search the web.'"
       ; ""
@@ -391,8 +399,11 @@ let cmd =
         (fun (spelling, behaviour) -> `I (spelling, behaviour))
         Masc_cli_keeper_create.network_mode_behaviours
     @ [ `P
-          "Naming a Keeper that already exists reconfigures it instead of \
-           making a second one, and this command says so. Read what the \
+          "Use --create-only to leave an existing Keeper unchanged. The \
+           server checks the name as part of the write. With --edit, an \
+           explicit create_only=false conflicts with this flag."
+      ; `P
+          "By default, naming an existing Keeper reconfigures it. Read what the \
            required flags do on that path: --sandbox-profile and \
            --network-mode are sent on every invocation, so they overwrite the \
            existing Keeper's isolation with whatever was typed. --instructions \
@@ -412,4 +423,5 @@ let cmd =
       $ host_flag
       $ port_flag
       $ flags_term
-      $ edit_flag)
+      $ edit_flag
+      $ create_only_flag)

@@ -68,7 +68,7 @@ export interface Hand {
 
 // A page for a phone is looked at larger than it is, so its picture has more pixels than the page.
 const NARROW = 480, FINE = 2
-const fineness = ({ frame, whole }: Seen): number => (frame.width > NARROW ? 1 : Math.max(1, Math.min(FINE, TALLEST / whole.height)))
+export const fineness = ({ frame, whole }: Pick<Seen, 'frame' | 'whole'>): number => (frame.width > NARROW ? 1 : Math.max(1, Math.min(FINE, TALLEST / whole.height)))
 
 const rules = (cuts: readonly Cut[], packed: boolean) => cuts.map(c => face(c, packed ? toWoff2(c.data) : undefined)).join('\n')
 /** The axes that a sheet moves by their own names. */

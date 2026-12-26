@@ -1,5 +1,7 @@
 // What this program answers, a function for each question.
 import { fold, side } from '../board.ts'
+import { carry } from '../carry/carry.ts'
+import { tar } from '../carry/tar.ts'
 import { differ } from '../difference/differ.ts'
 import { MARK, TooMuch } from '../expand.ts'
 import type { Eyes } from './browser.ts'
@@ -85,7 +87,12 @@ export function openAnswers({ bytes, eyes, fonts, fetcher }: Kit): Answerer {
       const { picture, width, height } = await side(eyes, pictures)
       return { picture: await bytes.put(picture), width, height }
     }),
-    carry: async () => refuse('bad_question', 'this program does not make releases yet'),
+    async carry({ draft, page, pictures, name, version, story }) {
+      const { html, lang, foundation, parts, assets } = await jobOf(draft, [], bytes), drawn = (await bytes.find(page, 'the page')).toString('utf8')
+      const drawings = await Promise.all(pictures.map(async p => ({ frame: nameOf(frameOf(p.frame)), picture: await bytes.find(p.picture, `the picture at ${p.frame}`) })))
+      const { files, lost } = await carry({ name, version, story, lang, foundation, sheet: html, parts, assets, page: drawn, drawings }, fonts).catch(heavy), packed = tar(files)
+      return { tar: await bytes.put(packed), bytes: packed.length, files: files.map(f => ({ name: f.name, bytes: f.data.length })), lost }
+    },
     lift: async () => refuse('bad_question', 'this program does not read other formats yet'),
   }
 }

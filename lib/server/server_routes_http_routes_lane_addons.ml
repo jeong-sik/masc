@@ -939,7 +939,7 @@ let asks_payload ~config ~access ~include_resolved =
          include_resolved || Keeper_ask_operator_projection.ask_row_is_open resolution)
     |> List.map (installation_ask_json ?study ~declaration_id)) questions)])
 
-let handle_asks state request reqd =
+let handle_asks state _caller request reqd =
   let config = Mcp_server.workspace_config state in
   match live_workspace_precondition ~config (query_fields request) with
   | Error (status, detail) -> respond_json_value_with_cors ~status request reqd (error_json detail)
@@ -947,7 +947,7 @@ let handle_asks state request reqd =
     match decode_asks_query fields with
     | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok include_resolved ->
-      let _, access = read_context request in
+      let access = source_access () in
       match asks_payload ~config ~access ~include_resolved with
       | Ok json -> respond_json_value_with_cors request reqd json
       | Error detail ->

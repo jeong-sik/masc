@@ -76,21 +76,36 @@ let query_fields request =
        match values with [] -> [name, ""] | values -> List.map (fun value -> name, value) values)
 
 let decode_inspect_query = function
-  | [] -> Ok (`Assoc [])
-  | ["instance_id", id] when String.trim id <> "" -> Ok (`Assoc ["instance_id", `String id])
-  | _ -> Error "inspect accepts one non-blank instance_id or no parameters"
+  | [] | ["include_retained", "true"] -> Ok (Lane_addon_operation.Inspect, `Assoc [])
+  | ["include_retained", "false"] -> Ok (Lane_addon_operation.Inspect_live, `Assoc [])
+  | ["instance_id", id] when String.trim id <> "" ->
+      Ok (Lane_addon_operation.Inspect, `Assoc ["instance_id", `String id])
+  | _ -> Error "inspect accepts one instance_id or include_retained=true|false"
 
 let get_inspect = (fun state request reqd ->
     let caller, access = read_context request in
       let result =
-        let* args =
+        let* operation, args =
           Result.map_error (fun detail -> Lane_addon_operation.Request_rejected detail)
             (decode_inspect_query (query_fields request))
         in
         dispatch ?caller ~access
           ~keeper_caller:(Server_auth_context.keeper_caller ())
-          state Lane_addon_operation.Inspect args in
+          state operation args in
       respond request reqd result)
+
+let get_impact state request reqd =
+  let fail status detail =
+    respond_json_value_with_cors ~status request reqd (error_json detail) in
+  match Server_auth_context.current () with
+  | None -> fail `Forbidden "Add-on inspection requires an authenticated caller"
+  | Some context ->
+      let config = Mcp_server.workspace_config state in
+      match Server_addon_impact.read ~config ~context (query_fields request) with
+      | Ok json -> respond_json_value_with_cors request reqd json
+      | Error Invalid_query -> fail `Bad_request "Expected one non-blank installation_id"
+      | Error Unavailable -> fail `Not_found "Installation unavailable"
+      | Error Unreadable -> fail `Service_unavailable "Cannot read the installation directory"
 
 (* An engine that does not answer is one wait. After the first control
    timeout the remaining container packages are reported as not asked, so a
@@ -214,6 +229,7 @@ let package_preview_payload state fields =
           | Error detail -> `Assoc ["state",`String "unverified";"detail",`String detail] in
         `Assoc ["kind",`String "container";"image_name",`String container.image;"image",image] in
   Ok (`Assoc ["manifest_path",`String path;"package",Lane_addon_types.package_to_json package;
+              "impact",Lane_addon_impact.preview package;
               "execution_revision",`String (Lane_addon_types.execution_package_revision package);
               "execution",execution])
 
@@ -1113,6 +1129,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/operator" operator_control
   |> Server_route.get (Server_route.Self_authenticated Route_access.External_oauth_callback) "/addons/oauth/callback" operator_callback
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons" get_inspect
+  |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/impact" get_impact
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/slice" get_slice
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/actions" get_action
   |> Server_route.get (Server_route.Permission Masc_domain.CanPlayMachine) "/api/v1/lane-addons/live" get_live

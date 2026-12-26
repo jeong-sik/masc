@@ -45,6 +45,15 @@ let query_boundaries () =
      ["lane_id", "a"; "lane_id", "b"]; ["run_id", ""]; ["guessed_target", "production"]];
   check bool "duplicate inspect target rejected" true
     (Result.is_error (Routes.decode_inspect_query ["instance_id", "first"; "instance_id", "second"]));
+  check bool "the current list does not request retained bindings" true
+    (match Routes.decode_inspect_query ["include_retained", "false"] with
+     | Ok (Lane_addon_operation.Inspect_live, `Assoc []) -> true
+     | Ok _ | Error _ -> false);
+  List.iter (fun query -> check bool "reject ambiguous or unknown history selection" true
+      (Result.is_error (Routes.decode_inspect_query query)))
+    [["include_retained", "false"; "instance_id", "an-instance"];
+     ["include_retained", "false"; "include_retained", "true"];
+     ["include_retained", "typo"]];
   check bool "duplicate body identity rejected" true
     (Result.is_error (Routes.decode_body {|{"instance_id":"first","instance_id":"second"}|}));
   check bool "non-object body rejected" true (Result.is_error (Routes.decode_body "[]"))

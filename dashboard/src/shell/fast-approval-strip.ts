@@ -19,7 +19,6 @@ import {
   useRef,
   useState,
 } from 'react'
-import { decisionFailureText } from '../api/keeper-tool-approvals'
 import { KeeperBadge } from '../components/keeper-badge'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../lib/copy'
 import { isDismissEscape, isEditableTarget, preventRepeatedEnter } from '../lib/keyboard'
@@ -31,6 +30,7 @@ import {
 import { TargetLockedAction, type TargetLockState } from '../components/primitives/target-locked-action'
 import { navigate } from '../routes/router'
 import { AskStripForm, AskStripRow, useAskStrip } from './ask-strip'
+import { ApprovalRecheck } from './approval-recheck'
 import {
   asksOnStage,
   commandPaletteOpen,
@@ -110,9 +110,7 @@ export function FastApprovalStrip(): ReactElement | null {
     setSubmittingId(approvalId)
     void submitFastToolApproval(approval, decision)
       .then((res) => {
-        if (res.ok) return
-        const label = decision === 'approve' ? '승인' : '거절'
-        pushShellToast(res.error ? decisionFailureText(label, res.error) : `${label} 실패: ${res.message}`, 'error')
+        if (!res.ok) pushShellToast(res.message, res.tone)
       })
       .finally(() => {
         if (submittingRef.current === approvalId) {
@@ -171,7 +169,7 @@ export function FastApprovalStrip(): ReactElement | null {
       if (!answering && event.altKey && key !== 'y' && key !== 'n') return
 
       // Respect the row's answer right + TargetLockedAction epoch, revision & workspace fence before firing keyboard action
-      if (!headApproval.viewerCanAnswer) return
+      if (!headApproval.viewerCanAnswer || headApproval.awaitingDecisionRead) return
       const epochLocked = sessionEpoch.peek() !== capturedEpoch
       const wsLocked = activeWorkspaceId.peek() !== headApproval.workspaceId
       const revisionLocked = lockedRevision !== null && headApproval.revision !== lockedRevision
@@ -244,7 +242,7 @@ export function FastApprovalStrip(): ReactElement | null {
               `}
             </div>
             <div className="ap-fast-actions" onKeyDown=${preventRepeatedEnter}>
-              ${approval.viewerCanAnswer
+              ${approval.awaitingDecisionRead ? html`<${ApprovalRecheck} />` : approval.viewerCanAnswer
                 ? html`
                     <button
                       type="button"

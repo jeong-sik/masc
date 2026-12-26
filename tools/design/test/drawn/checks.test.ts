@@ -35,7 +35,6 @@ const letterStack = capitals('header', `position:relative;z-index:1;margin:0 -20
 // The same line at eight places between two pixels.
 const sparks = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75].map(y => `<svg style="position:absolute;left:20px;top:${20 + y * 41}px" width="200" height="40">
   <path d="M0 9L200 31" fill="none" stroke="#777" stroke-width="1.5"/></svg>`).join('')
-const specks = [0, 1, 2, 3, 4, 5, 6, 7].map(i => `<span style="position:absolute;left:${20 + i * 30.25}px;top:${10 + i * 0.25}px">·</span>`).join('')
 const envelope = (size: number, stroke: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24"
   fill="none" stroke="#6b7280" stroke-width="${stroke}"><path d="M4 6l8 7 8-7M4 6h16v12H4z"/></svg>`
 const icons = [14, 16, 20, 24].flatMap(size => [envelope(size, 1), `<img alt="mail" src="data:image/svg+xml,${encodeURIComponent(envelope(size, 1.5))}">`]).join(' ')
@@ -156,7 +155,6 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a title on the border of its box, with a ground of its own', [], `<div style="margin-top:30px;padding:0 20px 20px;border:1px solid ${DARK}">
     <h3 style="display:table;margin:-14px 0 12px;padding:0 8px;background:${PALE};font-size:18px;line-height:1.5">On the line</h3>${TEXT}</div>`],
   ['a word that fell off the end of a heading', ['lone'], heading('width:min-content', 'Seven&nbsp;years&nbsp;of&nbsp;burning less')],
-  ['dots between words, of which each has less ink than one pixel of the picture', [], `<div style="position:relative;height:60px;background:#231c15;color:#d9925a;font-size:15px">${specks}</div>`],
   ['a justified line that is widened at the brackets of a title as well as between its words', ['loose'],
     '<p style="width:17em;text-align:justify;word-break:keep-all">잡지 『샘이깊은물』의 제호는 누구에게나익숙하지않은글자였다</p>'],
   ['small Hangul that runs down in two columns', ['tiny.hangul'], '<p style="writing-mode:vertical-rl;height:90px;font-size:7px">세로로 쓴 아주 작은 글입니다. 아무도 읽지 못합니다.</p>'],

@@ -397,6 +397,33 @@ let test_container_files_of_the_server_stay_out_of_the_tree () =
     [ "/etc/passwd"; "/etc/group" ]
 ;;
 
+let test_docker_identity_mounts_reuse_existing_files () =
+  setup ~sandbox:Keeper_types_profile_sandbox.Docker
+  @@ fun ~config ~meta:_ ~playground:_ ->
+  let base_path = config.Workspace.base_path in
+  let uid = Unix.getuid () and gid = Unix.getgid () in
+  let mount ~base_path =
+    Keeper_sandbox_runtime.docker_user_identity_mount_args ~base_path ~uid ~gid
+  in
+  let mounts () =
+    match mount ~base_path with
+    | Ok args -> args
+    | Error detail -> Alcotest.fail detail
+  in
+  let dir = Keeper_sandbox_runtime.docker_user_identity_dir ~base_path ~uid ~gid in
+  let inodes () =
+    List.map
+      (fun name -> (Unix.stat (Filename.concat dir name)).Unix.st_ino)
+      [ "passwd"; "group" ]
+  in
+  let first = mounts () in
+  let before = inodes () in
+  Alcotest.(check (list string)) "same mount sources" first (mounts ());
+  Alcotest.(check (list int)) "neither mounted file was replaced" before (inodes ());
+  Alcotest.(check bool) "a regular file cannot host the identity folder" true
+    (Result.is_error (mount ~base_path:(Filename.concat dir "group")))
+;;
+
 let suites =
   [ ( "secrets and snapshots mounted"
     , [ Alcotest.test_case
@@ -408,6 +435,9 @@ let suites =
       ; Alcotest.test_case
             "the server's files for a container stay out of the tree"
             `Quick test_container_files_of_the_server_stay_out_of_the_tree
+      ; Alcotest.test_case
+            "a second Docker user mount leaves both files in place"
+            `Quick test_docker_identity_mounts_reuse_existing_files
       ] )
   ; ( "exec argv"
     , [ Alcotest.test_case

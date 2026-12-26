@@ -123,13 +123,25 @@ it('asks whose a new account is when the answer was lost, and says nothing of it
       return answer
     }])
     // What may be connected already is not to be sent once more.
-    expect(await flow.connect(ROW, BY_KEY)).toBe(isAsked)
+    expect(await flow.connect(ROW, BY_KEY)).toBe(isAsked ? 'unconfirmed' : 'rejected')
 
     expect(row()).toMatchObject({ account: null, outcome: isAsked ? { kind: 'perhaps', account: 'glm-2' } : { kind: 'undone', act: 'connect', why: answer } })
     expect(server.check).not.toHaveBeenCalled()
     await flow.settle(ROW, true)
     expect(row()?.account?.name).toBe(isAsked ? 'glm-2' : undefined)
   }
+})
+
+it('reports an unconfirmed connection when both the reply and settings read are lost', async () => {
+  const { settings, flow, row, sent } = start(BEFORE, [async () => {
+    settings.isAway = true
+    return { kind: 'unheard', message: 'network' }
+  }])
+  settings.nextRead = () => Promise.resolve(null)
+
+  expect(await flow.connect(ROW, BY_KEY)).toBe('unconfirmed')
+  expect(row()?.outcome).toEqual({ kind: 'unheard', act: 'connect' })
+  expect(sent()).toHaveLength(1)
 })
 
 it('signs in anew once the login it was to go on from is forgotten, and keeps a question when the person moves on', async () => {
@@ -168,7 +180,7 @@ it('goes on from a login that was done when it is tried again, and signs in anew
 })
 
 it.each([
-  ['says that a key was not replaced while the settings are what they were', 'r1', { kind: 'undone', act: 'replace_key', why: { kind: 'failed', message: '' } }, 0],
+  ['keeps the result unconfirmed while the settings are what they were', 'r1', { kind: 'unheard', act: 'replace_key' }, 0],
   ['asks the account when nobody can say whether its key was replaced', 'r2', { kind: 'unheard', act: 'replace_key' }, 1],
 ])('%s', async (_, revision, outcome, asked) => {
   const { settings, server, flow, row } = start(BEFORE, [], { replaceKey: async () => {
@@ -187,11 +199,11 @@ it('sends a key once for each press, on the settings the screen shows', async ()
   })
   const sentOn = () => vi.mocked(server.replaceKey).mock.calls.map(([revision]) => revision)
   settings.now = AFTER
-  expect(await flow.replaceKey(ROW, 'glm-1', KEY)).toBe(false)
+  expect(await flow.replaceKey(ROW, 'glm-1', KEY)).toBe('rejected')
   expect(sentOn()).toEqual(['r1'])
   expect(row()?.outcome).toMatchObject({ kind: 'undone', act: 'replace_key', why: { kind: 'overtaken' } })
 
-  expect(await flow.replaceKey(ROW, 'glm-1', KEY)).toBe(true)
+  expect(await flow.replaceKey(ROW, 'glm-1', KEY)).toBe('accepted')
   expect(sentOn()).toEqual(['r1', 'r2'])
 })
 

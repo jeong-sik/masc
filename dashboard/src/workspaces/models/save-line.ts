@@ -127,9 +127,10 @@ export type Done<T, R> =
   | { readonly kind: 'done'; readonly value: T }
   | { readonly kind: 'refused'; readonly refusals: readonly R[] }
   | Failed
+  | { readonly kind: 'unconfirmed' }
 
 /** What the server answers to it. With `failed` it said so itself; `unheard` leaves open whether it was done. */
-export type UndrawnAnswer<T, R> = Done<T, R> | Extract<SaveAnswer, { readonly kind: 'moved_on' | 'turned_down' }> | { readonly kind: 'unheard'; readonly message: string }
+export type UndrawnAnswer<T, R> = Exclude<Done<T, R>, { readonly kind: 'unconfirmed' }> | Extract<SaveAnswer, { readonly kind: 'moved_on' | 'turned_down' }> | { readonly kind: 'unheard'; readonly message: string }
 
 export interface SaveLine {
   readonly now: ReadonlySignal<Out | null>
@@ -333,11 +334,11 @@ export function createSaveLine(server: LineServer): SaveLine {
           await server.reread()
           return answer
         case 'unheard': {
-          const { read, wasUnheard } = await readBack(sessionSignal)
-          // The settings of a later session say nothing of what was sent in this one.
-          if (sessionSignal.aborted || read === null) return failed()
+          const { read } = await readBack(sessionSignal)
+          // A missing or inconclusive observation does not rule out a committed change.
+          if (sessionSignal.aborted || read === null) return { kind: 'unconfirmed' }
           const value = seen(read)
-          return value === null ? failed(wasUnheard ? '' : answer.message) : { kind: 'done', value }
+          return value === null ? { kind: 'unconfirmed' } : { kind: 'done', value }
         }
         case 'moved_on':
         case 'turned_down': {

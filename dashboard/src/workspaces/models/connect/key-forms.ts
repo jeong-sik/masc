@@ -10,7 +10,7 @@ import { useModels } from '../models-view'
 import { say } from '../words'
 import { isFocusLost, OutcomeLines, PageLink, Press } from './connect-parts'
 import { isOfTheKey } from './connect-refusals'
-import type { RowOutcome } from './row-state'
+import type { KeyResult, RowOutcome } from './row-state'
 
 function KeyInput({ id, input, placeholder, isHeld, isBad, says }: {
   readonly id: string
@@ -60,8 +60,8 @@ export interface KeyFormProps {
   readonly press: string
   /** The words of the button while the key is out. */
   readonly waits: string
-  /** With `false` the key comes back to the field, to be sent once more. */
-  readonly onKey: (key: string) => Promise<boolean>
+  /** With `rejected` the key comes back to the field, to be sent once more. */
+  readonly onKey: (key: string) => Promise<KeyResult>
 }
 
 export function KeyForm({ label, outcome, isWaiting, page, press, waits, onKey }: KeyFormProps) {
@@ -76,7 +76,7 @@ export function KeyForm({ label, outcome, isWaiting, page, press, waits, onKey }
   // The key went with the request, so whatever came of it, the next one goes into the same field.
   useEffect(() => { if (outcome !== null) comeBack(form.current, input.current) }, [outcome])
   const send = async (key: string) => {
-    if (!await onKey(key)) giveKeyBack(input.current, key)
+    if (await onKey(key) === 'rejected') giveKeyBack(input.current, key)
   }
   return html`
     <form
@@ -124,8 +124,8 @@ const isOfTheAddress = (outcome: RowOutcome): boolean => outcome.kind === 'undon
 export function AddressForm({ outcome, isWaiting, onServer }: {
   readonly outcome: RowOutcome | null
   readonly isWaiting: boolean
-  /** With `false` the key comes back to its field, to be sent once more. */
-  readonly onServer: (server: { readonly address: string; readonly key: string | null }, label: string) => Promise<boolean>
+  /** With `rejected` the key comes back to its field, to be sent once more. */
+  readonly onServer: (server: { readonly address: string; readonly key: string | null }, label: string) => Promise<KeyResult>
 }) {
   const { canChange } = useModels()
   const [address, setAddress] = useState('')
@@ -143,7 +143,7 @@ export function AddressForm({ outcome, isWaiting, onServer }: {
   }, [outcome])
   const send = async (label: string) => {
     const key = takeKey(keyField.current)
-    if (!await onServer({ address: address.trim(), key: key === '' ? null : key }, label)) giveKeyBack(keyField.current, key)
+    if (await onServer({ address: address.trim(), key: key === '' ? null : key }, label) === 'rejected') giveKeyBack(keyField.current, key)
   }
   return html`
     <form

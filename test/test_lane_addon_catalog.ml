@@ -257,7 +257,7 @@ presentation = '''{"readings":[{"lane_id":"stats","label":"Packets","path":["cou
         ~source_path:(Filename.concat root (id ^ ".toml")) ~source_text |> ok in
     let declaration = declare "meter" "hall" "" in
     let input owner = Printf.sprintf
-      {|{source_id="feed",kind="lane_output",installation_id=%S,output_id="counters"}|} owner in
+      {|{source_id="feed",kind="lane_output",selection="latest_completed",installation_id=%S,output_id="counters"}|} owner in
     let peers = [declare "display" "hall" (input "meter");
                  declare "other-run" "kiosk" (input "meter");
                  declare "other-install" "hall" (input "second-meter")] in

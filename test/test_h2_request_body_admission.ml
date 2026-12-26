@@ -760,6 +760,79 @@ let get_h2 ~clock ~handler ?token path =
   exchange ~clock ~handler ~meth:`GET ~headers ~send:H2.Body.Writer.close path
 let query path key value = path ^ "?" ^ Uri.encoded_of_query [key,[value]]
 
+let test_installation_impact () = with_gateway (fun ~fx ~base_path ~clock handler ->
+  let module Carried = Masc.Lane_addon_carried in
+  let packages = Config_dir_resolver.packages_dir ~base_path in
+  let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+  let directory = Masc.Lane_addon_config.directory ~config_root in
+  Fs_compat.mkdir_p packages;
+  Fs_compat.mkdir_p directory;
+  let manifest = match Carried.install ~packages Carried.Webhook with
+    | Ok (path, _) -> path
+    | Error reason -> fail (Carried.install_error_to_string Carried.Webhook reason) in
+  let install id =
+    let path = Filename.concat directory (id ^ ".toml") in
+    write_file path (Printf.sprintf {|id=%S
+run_id="demo"
+package="webhook"
+operator_authority=true
+enabled=false
+[[webhooks]]
+id="intake"
+direction="inbound"
+protocol="masc_v1"
+identity={kind="installation"}
+output_id="arrived"
+secret_name="signing"
+[[webhooks]]
+id="deliver"
+direction="outbound"
+protocol="masc_v1"
+identity={kind="installation"}
+action_id="forward"
+destination="https://receiver.example:8443/private/route?code=no"
+secret_name="signing"
+[binding]
+sources=[]
+|} id);
+    path in
+  let first = install "first" in
+  let second = install "second" in
+  let endpoint = "/api/v1/lane-addons/impact" in
+  let inspect = query endpoint "installation_id" in
+  let read path =
+    exchange ~clock ~handler ~meth:`GET ~headers:(Masc_test_rbac_fixture.admin_headers fx)
+      ~send:H2.Body.Writer.close path in
+  let response reply =
+    check int "read succeeded" 200 reply.status;
+    Yojson.Safe.from_string reply.body in
+  let names kind json =
+    let open Yojson.Safe.Util in
+    member "items" json |> to_list |> List.filter_map (fun row ->
+      if member "kind" row = `String kind then Some (member "name" row |> to_string)
+      else None) in
+  check int "anonymous refusal" 401 (get_h2 ~clock ~handler (inspect "first")).status;
+  List.iter (fun path -> check int "exactly one requested installation" 400 (read path).status)
+    [endpoint; inspect ""; inspect "first" ^ "&installation_id=second"];
+  let preview = response (read (query preview_path "manifest_path" manifest))
+    |> Yojson.Safe.Util.member "impact" in
+  check (list string) "a package has no installation-specific endpoint" [] (names "endpoint" preview);
+  let installed = response (read (inspect "first")) in
+  let inbound = Masc.Lane_webhook_config.endpoint_path ~installation_id:"first" ~binding_id:"intake" in
+  check (list string) "only this installation's inbound path" ["POST " ^ inbound] (names "endpoint" installed);
+  check (list string) "no destination path or query" ["https://receiver.example:8443"] (names "external" installed);
+  let worker = Authz_credential_token.Pat.to_string fx.worker_pat in
+  let shared = response (get_h2 ~clock ~handler ~token:worker (inspect "first")) in
+  check (list string) "shared ports do not grant webhook addresses" []
+    (names "endpoint" shared @ names "external" shared);
+  check bool "the public output name remains readable" true (List.mem "arrived" (names "output" shared));
+  Sys.remove first;
+  check int "removal withdraws the address" 404 (read (inspect "first")).status;
+  let other = response (read (inspect "second")) in
+  check string "a sibling using the same package remains" "second"
+    Yojson.Safe.Util.(member "installation_id" other |> to_string);
+  check bool "reading did not modify the remaining declaration" true (Sys.file_exists second))
+
 let test_package_h2_read_auth_and_payloads () = with_gateway (fun ~fx ~base_path ~clock handler ->
   let packages = Config_dir_resolver.packages_dir ~base_path in
   let manifest = install_package ~base_path "catalog-fixture" "HTTP2 package" in
@@ -876,6 +949,7 @@ let () =
         test_case "RBAC tool refusal echoes numeric and string request ids" `Quick
           test_mcp_rbac_refusal_preserves_request_ids])
     ; ("package catalog", [
+        test_case "a declaration owns its addresses and their visibility" `Quick test_installation_impact;
         test_case "H2 read auth and payload parity" `Quick test_package_h2_read_auth_and_payloads;
         test_case "active linked worktree controls discovery and preview" `Quick test_package_active_worktree_payloads])
     ; ( "body ceiling"

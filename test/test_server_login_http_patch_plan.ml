@@ -27,6 +27,16 @@ let patch_id = "planned"
 let draft = "[patch]\nname = \"Work\"\ndescription = \"not model input\"\nenabled = true\n"
 let instruction = "제출된 작업은 담당자에게 알려줘."
 let bearer token = ["Authorization", "Bearer " ^ token]
+
+(* Use the same ordering and labels as an issued PAT. Creating the test
+   Keeper and saving a competing edit need a separate, wider authority. *)
+let effects values =
+  Authz_types.Effect.Set.of_list values
+  |> Authz_scope_body.effect_set_to_body |> get_ok |> Authz_body.to_string
+
+let planning = effects [Read_state; Invoke_model]
+let editing = effects [Read_state; Manage_own_keeper; Use_tool]
+
 let request ?(runtime=runtime) revision =
   Yojson.Safe.to_string (`Assoc ["plan", `String instruction; "runtime_id", `String runtime;
     "draft_toml", `String draft; "patch_id", `String patch_id; "expected_revision", revision])
@@ -67,8 +77,8 @@ let permissions () =
     Alcotest.(check int) "login before parsing a plan" 401 (ask guest [] "invalid").status;
     Alcotest.(check int) "browser must send CSRF" 403 (ask me [] (request `Null)).status;
     check "owner can choose their account" [runtime, "available"] (rows (choices me []));
-    let token = pat_with router me ~csrf {|["read_state","invoke_model"]|} in
-    let reader = pat_with router me ~csrf {|["read_state"]|} in
+    let token = pat_with router me ~csrf planning in
+    let reader = pat_with router me ~csrf (effects [Read_state]) in
     check "invocation and read suffice without save" [runtime, "available"]
       (rows (choices guest (bearer token)));
     check "read alone offers no account" [] (rows (choices guest (bearer reader)));
@@ -108,8 +118,8 @@ let codex_handoff ~isolated () =
   let module Client = Test_runtime_codex_app_server_fixture in
   with_person (fun t router me csrf ->
     with_zone_published t @@ fun () ->
-    let token = pat_with router me ~csrf {|["read_state","invoke_model","manage_own_keeper","use_tool"]|} in
-    let keeper = M.make_the_keeper router token in
+    let keeper = M.make_the_keeper router (pat_with router me ~csrf editing) in
+    let token = pat_with router me ~csrf planning in
     let user_id = user_of t me and account_id = String.make 64 'd' and model = "gpt-fixture" in
     connect t ~user_id ~login_id:account_id ~integration:"codex" [model];
     let zone = t.routes.R.zone in
@@ -165,12 +175,13 @@ let codex_handoff ~isolated () =
 let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
   with_person (fun t router me csrf ->
     with_zone_published t @@ fun () ->
-    let pat_id, token = issue_pat router me ~csrf {|["read_state","invoke_model","manage_own_keeper","use_tool"]|} in
+    let writer = pat_with router me ~csrf editing in
+    let pat_id, token = issue_pat router me ~csrf planning in
     let revoke () =
       let reply = send me router ~meth:"DELETE" ~path:("/api/v1/auth/pats/" ^ pat_id) ~headers:(changing ~csrf ()) in
       Alcotest.(check int) "revoke before the turn returns" 204 reply.status
     in
-    let keeper = M.make_the_keeper router token in
+    let keeper = M.make_the_keeper router writer in
     setup t router me csrf keeper;
     let gate = {
       Masc.Auth_gate.credentials = { Authz_credential_presentation.authorization = ["Bearer " ^ token];
@@ -188,7 +199,7 @@ let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
     let file = P.patch_file_path ~config_root ~id:patch_id in
     f ~plan ~keeper ~file ~revoke ~save:(fun toml ->
-      M.saved_patch (M.tool_answer router token "masc_my_patch_save"
+      M.saved_patch (M.tool_answer router writer "masc_my_patch_save"
         ~arguments:(`Assoc ["patch_id", `String patch_id; "toml", `String toml]))))
 
 let expect label success (result : Tool.dynamic_tool_result) =
@@ -200,7 +211,7 @@ let private_addons () =
     let other = fresh_browser () in
     Alcotest.(check int) "another Keeper owner" 200 (sign_in t other ~user_id:7).status;
     let theirs = M.make_the_keeper router
-        (pat_with router other ~csrf:(csrf_of t other) {|["read_state","manage_own_keeper","use_tool"]|}) in
+        (pat_with router other ~csrf:(csrf_of t other) editing) in
     let root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
     let folder = Filename.concat root "lane-addons" in
     Fs_compat.mkdir_p folder;
@@ -335,7 +346,9 @@ let failure () =
       accepted tools;
       ignore (save "[patch]\nname = \"Another draft\"\nenabled = false\n");
       Ok "done") in
-    Alcotest.(check bool) "another draft took this id" true (concurrent.status <> R.Ok_200);
+    Alcotest.(check bool) "another draft took this id" true (concurrent.status = R.Conflict_409);
+    Alcotest.(check bool) "do not return the superseded draft" true
+      (U.member "toml" (Yojson.Safe.from_string concurrent.body) = `Null);
     let stored = get_ok (P.parse_stored ~id:patch_id (Fs_compat.load_file file)) in
     Alcotest.(check string) "the concurrent save stands" "Another draft" stored.name)
 

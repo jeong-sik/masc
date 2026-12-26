@@ -93,8 +93,6 @@ let every_stimulus : (Log.stimulus * string) list =
     , {|{"kind":"workspace_message","request":"request-1","from":"erin"}|} )
   ; ( Delegate { operation = "operation-1"; keeper = "frank" }
     , {|{"kind":"delegate","operation":"operation-1","keeper":"frank"}|} )
-  ; ( Composition { request = "request-2"; tool = "compose" }
-    , {|{"kind":"composition","request":"request-2","tool":"compose"}|} )
   ; Fork { fork = "fork-1"; receipt = "result" },
     {|{"kind":"fork","fork":"fork-1","receipt":"result"}|}
   ; Check_run { run = "run-1" }, {|{"kind":"check_run","run":"run-1"}|}
@@ -227,6 +225,7 @@ let test_every_stimulus () =
          (Yojson.Safe.to_string (Stimulus_codec.to_json stimulus));
        match Stimulus_codec.of_json (Yojson.Safe.from_string expected) with
        | Ok read ->
+         check bool "decoded stimulus retains its data" true (read = stimulus);
          check string "read" expected (Yojson.Safe.to_string (Stimulus_codec.to_json read))
        | Error error -> failf "%s: %s" expected (Types.wire_error_to_string error))
     every_stimulus;
@@ -242,7 +241,8 @@ let test_every_stimulus () =
             | _ -> fail "a stimulus that is not an object")
          every_stimulus)
   in
-  check int "kinds on the wire" 18 (List.length kinds)
+  check (list string) "every accepted kind has a round-trip case"
+    (List.sort String.compare Stimulus_codec.kind_tokens) kinds
 ;;
 
 let replace_once ~old ~by source =
@@ -326,6 +326,11 @@ let test_rejections () =
     ~path:[ Wire_field "stimuli"; Wire_index 0; Wire_field "kind" ]
     ~reason:(Unknown_token "woke")
     (replace_once ~old:{|"kind":"bootstrap"|} ~by:{|"kind":"woke"|} woken_text);
+  expect_rejected "a removed composition cannot open a turn"
+    ~path:[ Wire_field "stimuli"; Wire_index 0; Wire_field "kind" ]
+    ~reason:(Unknown_token "composition")
+    (replace_once ~old:{|{"kind":"bootstrap"}|}
+       ~by:{|{"kind":"composition","request":"request-2","tool":"compose"}|} woken_text);
   expect_rejected "a stimulus with another kind's fields"
     ~path:[ Wire_field "stimuli"; Wire_index 1 ]
     ~reason:(Field_set_mismatch { missing = []; unexpected = [ "from"; "request" ] })

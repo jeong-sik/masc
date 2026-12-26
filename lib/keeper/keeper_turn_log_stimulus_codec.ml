@@ -86,6 +86,8 @@ let kinds =
   ]
 ;;
 
+let kind_tokens = List.map kind_token kinds
+
 type event_kind =
   | Event_post_created
   | Event_post_updated

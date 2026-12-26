@@ -128,7 +128,11 @@ let test_pending_carrier_keeps_all_originals_and_freezes_once () = with_fixture 
   let projector = M.projector ~media_store:media ~keeper_name:keeper
       ~resolve:(fun ~kind:_ ~media_type:_ -> fail "pending originals cannot select a reader") () in
   let read_media = Keeper_turn_media.retained_media_reader
-      ~source_reader:(fun ~kind:_ ~media_type:_ _ -> incr calls; M.Owned !current)
+      ~source_reader:(fun ~kind:_ ~media_type:_ reference ->
+        check string "the retained reference retrieves the producer's exact bytes"
+          raw (get H.show_media_error (media.get reference));
+        incr calls;
+        M.Owned !current)
       ~input_source:(Keeper_request_source.Keeper_history {trace_id="fixture"}) projector in
   let run = Outbox.run_carrier ~base_path:base ~keeper_name:keeper ~read_media
       ~artifact_reader_available:true ~viewer:Outbox.Unowned_only in

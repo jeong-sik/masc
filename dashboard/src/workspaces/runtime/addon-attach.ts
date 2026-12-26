@@ -10,7 +10,7 @@
  */
 
 import { describeWireType, expectRequiredRecordField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
-import { isRecord } from '../../lib/type-guards'
+import { isNonBlank, isRecord } from '../../lib/type-guards'
 import { decodeImpact, type AddonImpact } from './addon-impact'
 
 /** The binding every package accepts at the `sources` check: no observation sources. */
@@ -27,7 +27,7 @@ export interface PackagePreview {
     /** `[interface] binding_schema`: an object schema, or null when the package gives none. */
     readonly binding_schema: Readonly<Record<string, unknown>> | null
   }
-  readonly execution: { readonly kind: string; readonly imageIssue: string | null }
+  readonly execution: { readonly kind: 'container' | 'host_process'; readonly imageIssue: string | null }
 }
 
 const PREVIEW_PATH = '/api/v1/lane-addons/package-preview'
@@ -39,7 +39,10 @@ export function decodeImageIssue(raw: unknown, context: string): string | null {
   if (raw === undefined) return null
   const image = expectWireRecord(raw, context)
   if (image.state === 'available') return null
-  if (image.state === 'unverified') return expectRequiredStringField(image, 'detail', context)
+  if (image.state === 'unverified') {
+    if (!isNonBlank(image.detail)) throw new Error(`${context}: 이미지 확인 실패 이유가 없습니다.`)
+    return image.detail
+  }
   throw new Error(`${context}: 알 수 없는 이미지 상태 "${String(image.state)}"입니다.`)
 }
 
@@ -47,6 +50,9 @@ export function decodePackagePreview(raw: unknown): PackagePreview {
   const record = expectWireRecord(raw, PREVIEW_CONTEXT)
   const pkg = expectRequiredRecordField(record, 'package', PREVIEW_CONTEXT)
   const execution = expectRequiredRecordField(record, 'execution', PREVIEW_CONTEXT)
+  const kind = expectRequiredStringField(execution, 'kind', `${PREVIEW_CONTEXT} execution`)
+  if (kind !== 'host_process' && kind !== 'container') throw new Error(`알 수 없는 실행 방식 "${kind}"입니다.`)
+  if (kind === 'container' && execution.image === undefined) throw new Error('컨테이너 이미지 확인 결과가 없습니다.')
   const schema = pkg.binding_schema
   if (schema !== null && !isRecord(schema)) {
     throw new Error(`${PREVIEW_CONTEXT}: "package.binding_schema" 필드는 객체나 null 이어야 합니다 (${describeWireType(schema)} 수신).`)
@@ -62,7 +68,7 @@ export function decodePackagePreview(raw: unknown): PackagePreview {
       binding_schema: schema,
     },
     execution: {
-      kind: expectRequiredStringField(execution, 'kind', `${PREVIEW_CONTEXT} execution`),
+      kind,
       imageIssue: decodeImageIssue(execution.image, `${PREVIEW_CONTEXT} execution.image`),
     },
   }

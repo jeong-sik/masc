@@ -74,4 +74,14 @@ describe('decodePackagePreview', () => {
     const execution = { ...answer.execution, image: { state: 'pulling' } }
     expect(() => decodePackagePreview({ ...answer, execution })).toThrow(/pulling/)
   })
+
+  it('requires the image inspection for a container and distinguishes a host process', () => {
+    const answer = preview(null)
+    for (const execution of [
+      { kind: 'remote' }, { kind: 'container' },
+      { kind: 'container', image: { state: 'unverified', detail: '   ' } },
+    ]) expect(() => decodePackagePreview({ ...answer, execution })).toThrow()
+    expect(decodePackagePreview({ ...answer, execution: { kind: 'host_process' } }).execution)
+      .toEqual({ kind: 'host_process', imageIssue: null })
+  })
 })

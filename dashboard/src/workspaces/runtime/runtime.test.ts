@@ -3802,6 +3802,8 @@ describe('workspaces/runtime', () => {
     ])
     expect(matchingRows[0]?.parentElement?.textContent).not.toContain('No such image')
     expect(matchingRows[1]?.parentElement?.textContent).toContain('No such image')
+    expect(container.querySelectorAll('[data-testid="addon-catalog-create-declaration"]')).toHaveLength(1)
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="addon-preview-create-declaration"]')?.disabled).toBe(true)
     const otherBinding = '{"sources": [], "language": "en"}'
     expect((await bindingInput()).disabled).toBe(false)
     await write(await bindingInput(), otherBinding)
@@ -3818,6 +3820,7 @@ describe('workspaces/runtime', () => {
     delayedPreview = new Promise(resolve => { finishPreview = resolve })
     ;(await button('미리보기')).click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
+    expect(container.querySelector('[data-testid="addon-catalog-image-unverified"]')?.textContent).toContain(otherManifestPath)
     expect(container.querySelector('[data-testid="addon-preview-create-declaration"]')).toBeNull()
     finishPreview(jsonResponse({
       manifest_path: otherManifestPath,

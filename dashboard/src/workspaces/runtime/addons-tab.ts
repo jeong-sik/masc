@@ -770,7 +770,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const readyPackages = catalog ? catalogReadyPackages(catalog) : []
   const unverifiedPackages = catalog?.packages.filter((entry) => entry.imageIssue !== null) ?? []
   const previewCatalogEntry = preview !== null && catalog !== null
-    ? catalog.packages.find((entry) => entry.manifest_path === preview.manifest_path) ?? null
+    ? catalog.packages.find((entry) => matchesPackagePreview(entry, preview)) ?? null
     : null
   const attachRunId = previewRunChoice ?? previewCatalogEntry?.registration?.run_id ?? DEFAULT_RUN_ID
 
@@ -802,6 +802,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
     if (res.ok && !matchesPackagePreview(entry, res.value)) {
       setBanner({ kind: 'err', text: '선택한 패키지와 미리보기가 다릅니다. 목록을 다시 확인하세요.' })
     } else if (res.ok) {
+      // The engine inspected this exact file again. Keep its answer when the
+      // operator previews another version or opens a new registration.
+      const { imageIssue } = res.value.execution
+      if (entry.imageIssue !== imageIssue) {
+        setCatalog(current => current && ({
+          ...current,
+          packages: current.packages.map(item => item === entry ? { ...item, imageIssue } : item),
+        }))
+      }
       verifiedPreview.current = res.value
       setPreview(res.value)
       setBindingText(EMPTY_BINDING_TEXT)
@@ -1216,11 +1225,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <span className="mono" title=${entry.revision}>${entry.id} @ ${/^[0-9a-f]{24,64}$/i.test(entry.revision) ? `${entry.revision.slice(0, 12)}…` : entry.revision}</span>
         ${registered(entry.id).length > 0 && html`<small>같은 패키지 ID로 ${registered(entry.id).length}개 등록됨</small>`}
         <span className="mono" title=${entry.manifest_path} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.manifest_path}</span>
-        ${preview?.manifest_path === entry.manifest_path && preview.execution.imageIssue && html`
-          <span role="status" style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
-            이미지 확인 실패 · ${preview.execution.imageIssue}
-          </span>
-        `}
       </span>
       <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexShrink: 0 }}>
         ${canAdminAddons && html`
@@ -1850,7 +1854,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${unverifiedPackages.map((entry) => html`
                 <div key=${entry.manifest_path} role="status" data-testid="addon-catalog-image-unverified" style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
                   <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', minWidth: 0 }}>
-                    <span className="mono" style=${{ overflowWrap: 'anywhere' }}>${entry.id} @ ${entry.revision} · ${entry.title}</span>
+                    <strong>${entry.title}</strong>
+                    <span className="mono" style=${{ overflowWrap: 'anywhere' }}>${entry.id} @ ${entry.revision}</span>
                     <span style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>⚠ 이미지를 확인할 수 없음 · ${entry.imageIssue}</span>
                     <span className="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
                   </span>
@@ -1917,9 +1922,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         data-testid="addon-preview-create-declaration"
                         disabled=${!previewCatalogEntry || preview.execution.imageIssue !== null || createBusy}
                         title=${preview.execution.imageIssue === null ? undefined : '이미지를 확인할 수 없어 선언을 만들 수 없습니다'}
-                        onClick=${() => verifiedPreview.current === preview && previewCatalogEntry && openCreateDeclaration(
-                          readyPackages.includes(previewCatalogEntry) ? readyPackages : [...readyPackages, previewCatalogEntry],
-                          previewCatalogEntry, previewRunChoice === null && previewCatalogEntry.registration ? '' : attachRunId.trim() || DEFAULT_RUN_ID)}
+                        onClick=${() => verifiedPreview.current === preview && previewCatalogEntry && readyPackages.includes(previewCatalogEntry)
+                          && openCreateDeclaration(readyPackages, previewCatalogEntry,
+                            previewRunChoice === null && previewCatalogEntry.registration ? '' : attachRunId.trim() || DEFAULT_RUN_ID)}
                       >
                         등록 설정
                       </button>

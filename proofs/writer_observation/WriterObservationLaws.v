@@ -505,7 +505,9 @@ Proof. repeat split. Qed.
 (** Re-creating a lost log with a surviving snapshot is allowed. It
     does not reconstruct the earlier removals. Keep that uncertainty
     through subsequent appends and checkpoints, while allowing a
-    later positive retraction of the same fact to end its support. *)
+    later positive retraction of the same fact to end its support.
+    An adopted snapshot is a new origin in the middle of a journal:
+    the rows before it do not say what it lacks. *)
 Definition inherit_origin (known_before first_line empty_origin : bool) :=
   known_before && first_line && empty_origin.
 
@@ -536,17 +538,18 @@ Proof.
   unfold may_vanish. rewrite !andb_true_iff,!negb_true_iff,orb_true_iff. tauto.
 Qed.
 
-Inductive prefix_event := Restart (initial : bool) | Write | Fold.
+Inductive prefix_event := Restart (initial : bool) | Write | Fold | Adoption.
 Definition advance_origin (known : bool) (event : prefix_event) :=
   match event with
   | Restart empty => inherit_origin known true empty
   | Write | Fold => known
+  | Adoption => inherit_origin known false false
   end.
 
 Theorem lost_origin_stays_unknown events :
   fold_left advance_origin events false = false.
 Proof.
-  induction events as [|[[]| |] rest IH]; cbn; auto.
+  induction events as [|[[]| | |] rest IH]; cbn; auto.
 Qed.
 
 Theorem loss_and_later_retraction events :
@@ -554,6 +557,21 @@ Theorem loss_and_later_retraction events :
   may_vanish false false false known false = false /\
   may_vanish false false false known true = true.
 Proof. cbn. rewrite lost_origin_stays_unknown. split; reflexivity. Qed.
+
+(** Whatever came before an adoption and whatever follows it, a fact
+    that is merely absent keeps its support. A recorded exit ends it. *)
+Theorem adoption_and_recorded_exit earlier later :
+  let known := fold_left advance_origin (earlier ++ Adoption :: later) true in
+  may_vanish false false false known false = false /\
+  may_vanish false false false known true = true.
+Proof.
+  assert (K : fold_left advance_origin (earlier ++ Adoption :: later) true = false).
+  { rewrite fold_left_app. cbn [fold_left].
+    replace (advance_origin (fold_left advance_origin earlier true) Adoption) with false
+      by (destruct (fold_left advance_origin earlier true); reflexivity).
+    apply lost_origin_stays_unknown. }
+  cbn zeta. rewrite K. split; reflexivity.
+Qed.
 
 (** A compacted sidecar has older inherited removals followed by
     removals witnessed in this journal. The scanner accumulates rows

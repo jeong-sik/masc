@@ -130,7 +130,9 @@ type journal =
       departures may still be visible even if older ones are unknown. *)
   ; continuous : bool
   (** The merged sequence suffix is complete after a known prefix.
-      A legacy fold with only lower bounds cannot establish absence. *)
+      A legacy fold with only lower bounds cannot establish absence, and
+      neither can a journal in which an operator adopted a snapshot: what
+      that snapshot lacks left no exit. *)
   }
 
 (** The evidence comes from the same scan as the removed facts.

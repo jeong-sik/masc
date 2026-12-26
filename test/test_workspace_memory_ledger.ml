@@ -1020,9 +1020,33 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   Sys.remove archive_path;
   save log_path journal;
   save current_path bytes;
-  Alcotest.(check (list fact_ref)) "a complete read restores the original decision"
-    [ ordinary_ref keeper_id dropped_claim ]
-    (Ledger.reconcile_detailed ledger (collect ())).reconciliation.vanished
+  let only_the_dropped_fact_vanishes label =
+    Alcotest.(check (list fact_ref)) label [ ordinary_ref keeper_id dropped_claim ]
+      (Ledger.reconcile_detailed ledger (collect ())).reconciliation.vanished
+  in
+  only_the_dropped_fact_vanishes "a complete read restores the original decision";
+  (* An operator adopts a snapshot that lacks the current fact. No row of the
+     journal withdraws that fact. *)
+  let outside : Os_current.t =
+    { snapshot with
+      revision = snapshot.revision + 1
+    ; facts = []
+    ; change = { added = []; removed = []; retained = 0; invalidated = [] } }
+  in
+  save current_path (Masc.Keeper_memory_os_snapshot_codec.snapshot_bytes outside);
+  let store =
+    match
+      Store.adopt ~memory_dir:keepers_dir ~turns_dir ~keeper_id ~at:300. ~by:"operator"
+        ~observed:(Masc.Librarian_envelope.digest outside)
+    with
+    | Ok (store, _) -> store
+    | Error _ -> Alcotest.fail "the snapshot was not adopted"
+  in
+  only_the_dropped_fact_vanishes "an adopted snapshot withdraws nothing";
+  (match Store.compact_log store ~at:301. with
+   | Ok _ -> ()
+   | Error _ -> Alcotest.fail "a journal with an adoption allows checkpoints");
+  only_the_dropped_fact_vanishes "nor does it once the journal is compacted"
 
 let test_departures_after_a_cut_are_per_keeper () =
   let shared = "Previously supported" in

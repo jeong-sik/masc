@@ -615,11 +615,15 @@ let scan_unlocked path =
             Librarian_observation_laws.inherit_origin !origin_known (count = 0) fresh;
           changes, opaque, count + 1, Generation.next span (Started past), Some (past, line)
         | Ok (Committed commit as line) ->
-          (if count = 0 then
-             match commit.cause with
-             | Checkpoint _ -> checkpoint_first := true
-             | Direct _ | Read _ | Make_room _ | Skip _ | Adopt _ | Molt_and_synthesize _ ->
-               origin_known := false; broken_origin := true);
+          (match commit.cause with
+           | Checkpoint _ -> if count = 0 then checkpoint_first := true
+           | Adopt _ ->
+             (* The snapshot adopted here does not follow from the rows before
+                it: a fact it lacks left them no exit. *)
+             origin_known := false;
+             if count = 0 then broken_origin := true
+           | Direct _ | Read _ | Make_room _ | Skip _ | Molt_and_synthesize _ ->
+             if count = 0 then (origin_known := false; broken_origin := true));
           Change.of_commit ~line_at:row.at commit :: changes, opaque, count + 1,
           Generation.next span (Commit commit.seq), Some (past, line)
         | Error _ ->

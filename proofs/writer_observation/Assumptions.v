@@ -42,6 +42,7 @@ Print Assumptions evidence_after_cut.
 Print Assumptions loss_iff.
 Print Assumptions lost_origin_stays_unknown.
 Print Assumptions loss_and_later_retraction.
+Print Assumptions adoption_and_recorded_exit.
 Print Assumptions discard_old_exits.
 Print Assumptions restart_forgets_removals.
 Print Assumptions short_sidecar_withholds_exits.

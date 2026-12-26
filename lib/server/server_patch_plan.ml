@@ -26,8 +26,7 @@ type catalog = {
 (* The model only edits ordinary routes. A connector reply, tool judgement
    or owner mention needs its own editor and an explicit choice of policy. *)
 let managed (c : Signal.cable) =
-  Option.is_some (FC.path_source_of_port c.from_jack.port)
-  || FC.equal_out_port c.from_jack.port FC.Out_owner_mention
+  FC.followed_by_host c.from_jack.port
   || FC.is_connector_target c.to_jack.port
   || FC.equal_in_port c.to_jack.port FC.In_tool_run
 

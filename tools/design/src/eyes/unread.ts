@@ -3,12 +3,12 @@
 import type { Lettered } from './ink.ts'
 import type { Inside } from './inside.ts'
 import { meantIn } from './meant.ts'
-import type { Block, Facts } from './page.ts'
+import type { Facts } from './page.ts'
 import { isCovered, isInked } from './reading.ts'
 
 const SAYS = [
   ['absent', 'words that do not show in the picture, as when no font here has their letters'],
-  ['down', 'whether words that run downwards lie on others or under something, and how close their lines are'],
+  ['unset', 'whether some of the words lie on others, under something or too close to the next line'],
   ['rolls', 'whether anything lies over words that never stop moving'],
   ['over', 'whether anything lies over some of the words'],
   ['filled', 'the contrast of words that are filled with a gradient or a picture'],
@@ -38,7 +38,7 @@ export function readUnread({ style, shown, hidden, placeOf }: Inside): Unread[] 
 }
 
 const WORD = /[\p{L}\p{N}]/u
-const whyNot = (l: Lettered, { vertical }: Block): Unread['why'] | undefined => {
+const whyNot = (l: Lettered): Unread['why'] | undefined => {
   if (l.drawn) return WORD.test(l.text) ? 'drawn' : undefined
   if (l.behind) return 'behind'
   if (!l.within) return l.lost ? undefined : 'scrolled'
@@ -47,13 +47,14 @@ const whyNot = (l: Lettered, { vertical }: Block): Unread['why'] | undefined => 
   if (l.absent) return isCovered(l) ? undefined : 'absent'
   if (!isInked(l)) return l.filled ? 'filled' : 'clear'
   if (l.covered !== null) return undefined
-  return l.rolls ? 'rolls' : vertical ? 'down' : 'over'
+  // A canvas sets no words that run downwards, along a path or in some kinds of capitals, so nothing tells where their letters are.
+  return l.rolls ? 'rolls' : l.area ? 'over' : 'unset'
 }
 /** What a reading had to leave out. */
-export const unreadOf = ({ figures, typed, marked, meant, blocks }: Pick<Facts, 'figures' | 'typed' | 'marked' | 'meant' | 'blocks'>, lines: readonly Lettered[]): Unread[] => [
+export const unreadOf = ({ figures, typed, marked, meant }: Pick<Facts, 'figures' | 'typed' | 'marked' | 'meant'>, lines: readonly Lettered[]): Unread[] => [
   ...figures.filter(f => !f.mute && (f.behind || !f.w || !f.h)).map(({ at, behind }): Unread => ({ why: behind ? 'behind' : 'scrolled', at })),
   ...typed.filter(t => !t.drawn).map(({ at, behind, within }): Unread => ({ why: behind ? 'behind' : within ? 'typed' : 'scrolled', at })),
-  ...lines.flatMap((l): Unread[] => { const why = whyNot(l, blocks[l.block]!); return why ? [{ why, at: l.at }] : [] }),
+  ...lines.flatMap((l): Unread[] => { const why = whyNot(l); return why ? [{ why, at: l.at }] : [] }),
   ...marked.filter(at => !meantIn(meant[at]?.[0] ?? '')).map((at): Unread => ({ why: 'meant', at })),
 ]
 

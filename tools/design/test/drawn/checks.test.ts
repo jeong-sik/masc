@@ -157,8 +157,8 @@ test('each kind of damage is told by its name, and what only looks like it is no
 test('words that cannot be measured are told as not looked at, and not as free of faults', { skip: !program }, async () => {
   const browser = await startBrowser(program!)
   try {
-    const { measured, unread } = await see(browser, '<p style="writing-mode:vertical-rl;height:5em">Words that run down</p>')
-    assert.deepEqual([...new Set(unread.map(u => u.why))], ['down'])
+    const { measured, unread } = await see(browser, '<p style="writing-mode:vertical-rl;height:5em">Words that run down</p><p style="font-variant-caps:all-small-caps">Small Capitals</p>')
+    assert.deepEqual([...new Set(unread.map(u => `${u.at} ${u.why}`))], ['e1 unset', 'e2 unset'])
     assert.ok(!measured.some(m => m.check === 'covered' || m.check === 'overlap' || m.check === 'tight'))
     const others = await see(browser, `<p>${TEXT}</p><p style="color:transparent">Clear</p><p aria-hidden="true" style="color:#d8d0c4">12 loaves</p><p aria-hidden="true">→</p>`)
     assert.deepEqual(others.unread.map(u => u.why), ['clear', 'drawn'])

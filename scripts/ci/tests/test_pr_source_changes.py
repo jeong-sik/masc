@@ -374,8 +374,9 @@ class PullRequestChecks(unittest.TestCase):
     def test_a_link_in_place_of_a_proof_document_still_needs_the_inventory(self) -> None:
         path = "proofs/README.md"
         self.commit(path, "original\n")
-        self.run_git("rm", "-q", path)
-        (Path(self.git) / path).symlink_to("../README.md")
+        document = Path(self.git) / path
+        document.unlink()
+        document.symlink_to("../README.md")
         self.run_git("add", path)
         self.run_git("commit", "-q", "-m", "link guide")
         self.assertIs(self.decision(self.run_git("rev-parse", "HEAD"))["rocq"], True)

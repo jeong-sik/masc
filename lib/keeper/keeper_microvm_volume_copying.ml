@@ -264,7 +264,8 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
     let* () =
       Record.update ~base_path ~keeper_name ~expected (fun _ -> Some recorded)
     in
-    let* () = Record.require_current ~base_path ~keeper_name ~expected:(Some recorded) in
+    let pending () = Record.current_copy ~base_path ~keeper_name ~expected:recorded in
+    let* (_ : Record.t) = pending () in
     let made =
       (* Whether the volume was made is read from the listing: a command that ran
          out of time may still have made it. *)
@@ -276,7 +277,7 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
       let* () =
         check (List.mem copy listed) (fun () -> failure "container volume create" created)
       in
-      let* () = Record.require_current ~base_path ~keeper_name ~expected:(Some recorded) in
+      let* (_ : Record.t) = pending () in
       let ran =
         run_helper (Helper.apple_volume_copy_argv ~base_path ~keeper_name ~source ~copy ~image)
       in
@@ -285,8 +286,9 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
         check (Helper.copy_finished ~copy ~stdout) (fun () ->
           failure "the copy helper did not say that it finished" ran)
       in
+      let* latest = pending () in
       let+ () =
-        Record.update ~base_path ~keeper_name ~expected:(Some recorded) (fun record ->
+        Record.update ~base_path ~keeper_name ~expected:(Some latest) (fun record ->
           Some (Record.copied ~base_path ~created_at ~copy ~legacy_work ~at:(now ()) record))
       in
       copy
@@ -296,6 +298,10 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
     made
   in
   Result.map_error (fun detail -> "microvm_volume_copy_failed: " ^ detail) done_
+;;
+
+let on_disk ~run ~timeout_sec ~volume =
+  read_original ~run ~timeout_sec ~source:volume |> Result.map (fun original -> original.on_disk)
 ;;
 
 let room ~run ~available_bytes ~timeout_sec ~source ~going =

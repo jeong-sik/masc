@@ -53,10 +53,17 @@ type leftover_kind =
 type leftover =
   { left_volume : string
   ; kind : leftover_kind
+  ; origin_gone : bool
+      (** The operator said that no workspace comes back to the path the volume
+          was made at. Without it a path with no folder may be a disk that is not
+          attached. *)
   }
 
 type t =
   { workspace : string  (** The folder's path when the record was written. *)
+  ; earlier_paths : string list
+      (** Where the folder was before. A volume's name carries only a hash of the
+          path it was made at, and this says which path that is. *)
   ; used : used option
   ; copying_to : string option
       (** The copy being made of [used]. [used] stays the volume copied from
@@ -96,6 +103,12 @@ val require_current :
 (** Recheck the decision after an external command, before acting on a
     volume. [None] requires that there still be no record. *)
 
+val current_copy :
+  base_path:string -> keeper_name:string -> expected:t -> (t, string) result
+(** Read the same pending copy after a command. Only leftovers other than the
+    source and destination may have changed. Pass the returned record to
+    {!update} so those changes survive publication. *)
+
 val update :
   base_path:string -> keeper_name:string -> ?expected:t option -> (t option -> t option) ->
   (unit, string) result
@@ -117,6 +130,19 @@ val require_listed_work_volumes :
 (** Every numbered work volume and copy in this workspace's listing must
     appear in its record. Otherwise the default may be a preserved original.
     Use the local record returned by {!of_this_folder}. *)
+
+type at_path =
+  | No_folder
+  | This_folder  (** This workspace, by that path or a link there. *)
+  | Another_folder
+  | Not_known of string  (** The path could not be looked at. *)
+
+val at_path : base_path:string -> string -> at_path
+
+val path_of_volume : base_path:string -> t option -> volume:string -> string option
+(** The path of this workspace that [volume] was made at: the present one or an
+    earlier one. [None] when its name carries no path, or one the record does not
+    know. *)
 
 val left_by_removed_keeper : t option -> volume:string -> bool
 
@@ -244,6 +270,13 @@ val switching :
 
 val deleted : volume:string -> t option -> t option
 (** [volume], a leftover, is not on disk any more. *)
+
+val origin_gone : volume:string -> t option -> t option
+(** {!leftover.origin_gone} for [volume], a leftover. *)
+
+val origin_seen : base_path:string -> t option -> t option
+(** {!leftover.origin_gone} is taken back where another folder is at the path: it
+    was not gone, and may be out of sight again later. *)
 
 val left : volume:string -> t option -> t option
 (** [volume] now says itself that this workspace no longer uses it. *)

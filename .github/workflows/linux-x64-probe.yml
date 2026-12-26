@@ -104,7 +104,7 @@ jobs:
       - name: Exercise layout, interaction and display change behavior
         if: success() || failure()
         working-directory: dashboard
-        run: pnpm test design-system/flow-views.test.ts design-system/tokens/ src/lib/user-prefs.test.ts src/shell/phone-layout.test.ts src/flow-views/ src/workspaces/lanes/looks/ src/workspaces/lanes/lanes-keeper-section.test.ts src/workspaces/lanes/lanes.test.ts src/workspaces/keepers/turn-context.test.ts src/workspaces/lanes/patchbay-rack-status.test.ts
+        run: pnpm test design-system/flow-views.test.ts design-system/tokens/ src/lib/user-prefs.test.ts src/shell/phone-layout.test.ts src/flow-views/ src/workspaces/lanes/looks/ src/workspaces/lanes/lanes-keeper-section.test.ts src/workspaces/lanes/lanes.test.ts src/workspaces/keepers/turn-context.test.ts src/workspaces/keepers/turn-doing.test.ts src/workspaces/keepers/keepers.test.ts src/workspaces/lanes/patchbay-rack-status.test.ts
       - name: Type-check the dashboard
         if: success() || failure()
         working-directory: dashboard
@@ -112,7 +112,7 @@ jobs:
       - name: Check the dashboard conventions
         if: success() || failure()
         working-directory: dashboard
-        run: pnpm exec oxlint src/flow-views/ src/workspaces/lanes/ src/workspaces/keepers/turn-context.ts src/lib/keeper-activity.ts src/patchbay/patchbay-model.ts && pnpm check:text-sizes && pnpm check:unreached
+        run: pnpm exec oxlint src/flow-views/ src/workspaces/lanes/ src/workspaces/keepers/turn-context.ts src/workspaces/keepers/turn-doing.ts src/workspaces/keepers/chat-live-turn.ts src/lib/keeper-activity.ts src/patchbay/patchbay-model.ts && pnpm check:text-sizes && pnpm check:unreached
       - name: Save the measurements and synthetic previews
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

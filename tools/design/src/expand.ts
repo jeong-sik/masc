@@ -3,6 +3,7 @@
 // and what stands in it goes where the part has a slot. The trees that are read
 // stay as they are, so a part is read again for every place that names it.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { brief, type Built, hash, HOLE, ONE_HOLE, type Place, slotOf, writtenIn } from './built.ts'
 import { elementsIn } from './nodes.ts'
 import { attributeOf, isElement, isPlain, isText, nodesOf, partOf } from './tree.ts'
 
@@ -12,8 +13,8 @@ export interface Part { readonly name: string; readonly html: string }
 export const OURS = 'data-design-'
 /** Holds the mark of an element. */
 export const MARK = `${OURS}mark`
-/** The outermost elements of a part also say which parts draw them, the outer one first, and what the inner one was given there. */
-export const OF = `${OURS}of`, GIVEN = `${OURS}given`
+/** The outermost elements of a part also say which parts draw them, the outer one first. */
+export const OF = `${OURS}of`
 
 /** What was written in a part that has no place for it. */
 export interface Unplaced { readonly at: string; readonly part: string; readonly slot: string }
@@ -22,6 +23,7 @@ export interface Expanded {
   readonly unknown: readonly string[]
   readonly circular: readonly string[]
   readonly unplaced: readonly Unplaced[]
+  readonly built: Built
   /** Parts that are named inside a drawing, where only the elements of SVG are drawn. */
   readonly inDrawing: readonly string[]
 }
@@ -41,8 +43,6 @@ interface Scope {
     readonly mark: string | undefined; readonly attrs: Tree.Element['attrs']; readonly slots: ReadonlyMap<string, readonly Standing[]>
     /** The part, after those that it is the outermost element of. */
     readonly of: string
-    /** Its attributes, and its words under an empty name, as JSON. */
-    readonly said: string
   } | undefined
 }
 interface Standing {
@@ -52,28 +52,29 @@ interface Standing {
   readonly mark?: string | undefined
   /** It came through a slot, so it no longer says which one it goes to. */
   readonly slotted?: boolean
+  /** The places that it came out of, without an element around it that they draw. */
+  readonly from?: readonly string[]
 }
 
-export const HOLE = /\{([\w-]+)(?:=([^}]*))?\}/g, ONE_HOLE = /^\{[\w-]+\}$/
 /** What is in these is not text, so a brace in it is no hole. */
 const RAW = new Set(['style', 'script'])
-/** The name of a slot, '' for one without a name. */
-export const slotOf = (node: Tree.Node): string | undefined => (isPlain(node) && node.tagName === 'slot' ? attributeOf(node, 'name') ?? '' : undefined)
 const says = ({ node }: Standing) => isElement(node) || (isText(node) && node.value.trim() !== '')
 export const marksIn = (tree: Tree.Document | Tree.DocumentFragment): ReadonlyMap<number, string> => new Map(elementsIn(tree).map(e => [e.from, e.mark]))
 
 /** Builds what the body holds anew, with every part in its places. Gives the styles of the parts that are used, which belong into the head. */
 export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, texts: readonly Part[]): { readonly told: Expanded; readonly styles: readonly { readonly part: string; readonly style: Tree.Element }[] } {
-  const parts = new Map(texts.map(({ name, html }) => { const tree = partOf(html); return [name, { tree, marks: marksIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])) }] as const }))
+  const parts = new Map(texts.map(({ name, html }) => { const tree = partOf(html); return [name, { html, tree, marks: marksIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])) }] as const }))
   const used = new Set<string>(), unknown = new Set<string>(), circular = new Set<string>(), inDrawing = new Set<string>(), unplaced: Unplaced[] = []
+  const places = new Map<string, Omit<Place, 'draws' | 'bare'>>(), draws = new Map<string, string[]>(), bare = new Map<string, string[]>()
   let nodes = 0, letters = 0
 
+  const counted = (text: string): string => { if ((letters += text.length) > MOST_LETTERS) throw new TooMuch(`the parts of this page write out more than ${MOST_LETTERS} letters`); return text }
   const fill = (text: string, { given }: Scope) => {
     if (!given || !text.includes('{')) return text
-    const said = text.replace(HOLE, (_, name: string, otherwise = '') => given.attrs.find(a => a.name === name.toLowerCase())?.value ?? otherwise)
-    if ((letters += said.length) > MOST_LETTERS) throw new TooMuch(`the parts of this page write out more than ${MOST_LETTERS} letters`)
-    return said
+    return counted(text.replace(HOLE, (_, name: string, otherwise = '') => given.attrs.find(a => a.name === name.toLowerCase())?.value ?? otherwise))
   }
+  const note = (notes: Map<string, string[]>, at: string, one: string) => { const all = notes.get(at); if (all) all.push(one); else notes.set(at, [one]) }
+  const markOf = (node: Tree.Element, { marks, given }: Scope) => { const own = marks.get(node.sourceCodeLocation?.startOffset ?? -1); return given ? given.mark && own && `${given.mark}/${own}` : own }
   /** What a slot of a part becomes: what was given for it, or else what stands in it. */
   const comes = (slot: Tree.Element, scope: Scope, mark?: string): readonly Standing[] => scope.given!.slots.get(slotOf(slot)!) ?? slot.childNodes.map(node => ({ node, scope, mark }))
   /** What is given to a part, by the slot that it goes to. A slot of the text around it hands on what it was given itself. */
@@ -89,35 +90,53 @@ export function expand(body: Tree.Element, marks: ReadonlyMap<number, string>, t
   body.childNodes = []
   go(written.map(node => ({ node, scope: sheet })), body)
   for (let next = left.pop(); next; next = left.pop()) {
-    const { into, one: { node, scope, mark: outer, slotted } } = next, { given } = scope
+    const { into, one: { node, scope, mark: outer, slotted, from = [] } } = next, { given } = scope
     if (++nodes > MOST_NODES) throw new TooMuch(`this page holds more than ${MOST_NODES} elements and texts, with its parts in it`)
-    if (!isElement(node)) { into.childNodes.push({ ...node, ...(isText(node) && !(isElement(into) && RAW.has(into.tagName)) ? { value: fill(node.value, scope) } : {}), parentNode: into }); continue }
-    if (given && slotOf(node) !== undefined) { go(comes(node, scope, outer), into); continue }
+    if (!isElement(node)) {
+      const value = isText(node) ? isElement(into) && RAW.has(into.tagName) ? node.value : fill(node.value, scope) : undefined
+      into.childNodes.push({ ...node, ...(value === undefined ? {} : { value }), parentNode: into })
+      if (value?.trim()) for (const at of from) note(bare, at, counted(value.replace(/\s+/g, ' ').trim()))
+      continue
+    }
+    if (given && slotOf(node) !== undefined) { go(comes(node, scope, outer).map(one => ({ ...one, from })), into); continue }
     // The styles of a part stand once in the head of the page.
     if (given && isPlain(node) && node.tagName === 'style') continue
-    const own = scope.marks.get(node.sourceCodeLocation?.startOffset ?? -1), mark = outer ?? (given ? given.mark && own && `${given.mark}/${own}` : own)
+    const at = markOf(node, scope), mark = outer ?? at
     // An attribute that is one hole, and is given nothing, is not there.
     const attrs = node.attrs.flatMap(a => { const value = fill(a.value, scope); return a.name.startsWith(OURS) || (slotted && a.name === 'slot') || (!value && given && ONE_HOLE.test(a.value)) ? [] : [{ ...a, value }] })
     const name = node.tagName, part = isPlain(node) ? parts.get(name) : undefined
     if (!part) {
       if (isPlain(node) && name.includes('-')) unknown.add(name)
       else if (parts.has(name)) inDrawing.add(name)
-      const ours = mark ? [{ name: MARK, value: mark }, ...(outer && given ? [{ name: OF, value: given.of }, { name: GIVEN, value: given.said }] : [])] : []
+      if (outer && at) note(draws, outer, at)
+      const ours = mark ? [{ name: MARK, value: mark }, ...(outer && given ? [{ name: OF, value: given.of }] : [])] : []
       const made: Tree.Element = { ...node, attrs: [...attrs, ...ours], childNodes: [], parentNode: into }
       into.childNodes.push(made)
       go(node.childNodes.map(child => ({ node: child, scope })), made)
     } else if (scope.within.includes(name)) circular.add(name)
     else {
       const slots = new Map([...Map.groupBy(node.childNodes.flatMap(child => goes(child, scope)), g => g.to)].map(([to, all]) => [to, all.map(g => g.standing)]))
-      for (const [slot, all] of slots) if (!part.slots.has(slot) && all.some(says)) unplaced.push({ at: mark ?? name, part: name, slot })
+      for (const [slot, all] of slots) if (!part.slots.has(slot) && all.some(says)) unplaced.push({ at: at ?? name, part: name, slot })
       used.add(name)
-      const words = [...slots.values()].flat().map(g => (isText(g.node) ? fill(g.node.value, g.scope) : '')).join(' ').replace(/\s+/g, ' ').trim()
-      const said = JSON.stringify(Object.fromEntries([...attrs.map(a => [a.name, a.value] as const), ...(words ? [['', words] as const] : [])]))
-      go(part.tree.childNodes.map(child => ({ node: child, scope: { marks: part.marks, within: [...scope.within, name], given: { mark, attrs, slots, of: outer && given ? `${given.of} ${name}` : name, said } }, mark })), into)
+      if (at) {
+        const words = [...slots.values()].flat().map(g => (isText(g.node) ? fill(g.node.value, g.scope) : '')).join(' ').replace(/\s+/g, ' ').trim(), within = isElement(into) ? attributeOf(into, MARK) : undefined
+        const fills = [...part.slots].map(slot => [slot, slots.get(slot)?.flatMap(g => (isElement(g.node) && markOf(g.node, g.scope)) || []) ?? null] as const)
+        places.set(at, {
+          part: name, ...(within ? { within } : {}), given: Object.fromEntries([...attrs.map(a => [a.name, brief(a.value)] as const), ...(words ? [['', words] as const] : [])]),
+          fills: Object.fromEntries(fills),
+        })
+      }
+      go(part.tree.childNodes.map(child => ({ node: child, scope: { marks: part.marks, within: [...scope.within, name], given: { mark: at, attrs, slots, of: outer && given ? `${given.of} ${name}` : name } }, mark, from: at ? [...from, at] : from })), into)
     }
   }
   return {
-    told: { used: [...used], unknown: [...unknown], circular: [...circular], unplaced, inDrawing: [...inDrawing] },
+    told: {
+      used: [...used], unknown: [...unknown], circular: [...circular], unplaced, inDrawing: [...inDrawing],
+      built: {
+        places: Object.fromEntries([...places].map(([at, place]) => [at, { ...place, draws: draws.get(at) ?? [], ...(bare.has(at) ? { bare: hash(bare.get(at)!.join(' ')) } : {}) }])),
+        parts: Object.fromEntries([...parts].flatMap(([name, part]) => (used.has(name) ? [[name, writtenIn(part.html, part.tree)]] : []))),
+      },
+    },
     styles: [...parts].flatMap(([part, { tree }]) => (used.has(part) ? [...nodesOf(tree)].flatMap(n => (isPlain(n) && n.tagName === 'style' ? [{ part, style: n }] : [])) : [])),
   }
 }

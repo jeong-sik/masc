@@ -120,7 +120,7 @@ test('things are counted that stand beside each other', () => {
 /** How deep each element stands in the outline. */
 const depths = (text: string) => [...text.matchAll(/^( *)(e\d+) /gm)].map(([, before, mark]) => [mark, before!.length / 2])
 test('what stands in something without a box is told inside what is around that', () => {
-  const held = (mark: string, within?: string): Placed => ({ ...PLAIN, mark, within }), bare = (within: string) => ({ dress: 0, attributes: {}, bare: { tag: 'div', within } })
+  const held = (mark: string, within?: string): Placed => ({ ...PLAIN, mark, within }), bare = (within: string) => ({ dress: 0, attributes: {}, bare: { tag: 'div', within, words: '' } })
   // The second holds the third, and that one the fourth.
   const text = outline({ ...SEEN, nodes: [held('e1'), held('e4', 'e3'), held('e5', 'e4'), held('e6', 'e1')], worn: { rules: [], dresses: [{ style: {}, rules: [] }], looks: { e2: bare('e1'), e3: bare('e2') } } })
   assert.deepEqual(depths(text), [['e1', 0], ['e4', 1], ['e5', 2], ['e6', 1]])

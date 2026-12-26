@@ -3,7 +3,7 @@
 // without it. Any style of the sheet or of another part can change that: it puts
 // a block in a line, takes it out of its place, or says that every space counts.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { slotOf } from '../../expand.ts'
+import { slotOf } from '../../built.ts'
 import { COMMENT, WORDS } from '../../still.ts'
 import { attributeOf, isElement, nodesOf, pageOf } from '../../tree.ts'
 import { type Components, hasHole, partAt, textIn } from './part.ts'

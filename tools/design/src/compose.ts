@@ -2,7 +2,7 @@
 // it carries, the parts it is built from, and the markup its author wrote. All
 // of it is one tree, and what is drawn is what leaves.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { type Expanded, expand, GIVEN, MARK, marksIn, OURS, type Part } from './expand.ts'
+import { type Expanded, expand, MARK, marksIn, OURS, type Part } from './expand.ts'
 import { type Level, type Levelled, levelled } from './level.ts'
 import { still } from './still.ts'
 import { attributeOf, element, isElement, isStyles, nodesOf, pageOf, text, written } from './tree.ts'
@@ -87,7 +87,7 @@ export function picture(root: Tree.ParentNode, address: (name: string) => string
   const missing = new Set<string>()
   const filled = (source: string) => source.replace(ASSET, (whole, name: string) => { const at = address(name); if (at === undefined) missing.add(name); return at ?? whole })
   for (const node of nodesOf(root)) {
-    if (isElement(node)) node.attrs = node.attrs.map(a => (a.name === GIVEN ? a : { ...a, value: filled(a.value) }))
+    if (isElement(node)) node.attrs = node.attrs.map(a => ({ ...a, value: filled(a.value) }))
     if (isStyles(node)) node.value = filled(node.value)
   }
   return [...missing]

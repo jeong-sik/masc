@@ -1,8 +1,8 @@
 // A component of React 19 for each part. What an attribute of the part fills is
 // a prop, typed by where it goes, and its slots are children and props.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { slotOf } from '../../built.ts'
 import { ASSET } from '../../compose.ts'
-import { slotOf } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
 import { attributeOf, isElement, isText } from '../../tree.ts'
 import { type Kind, typedTag } from './attributes.ts'

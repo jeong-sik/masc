@@ -108,7 +108,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
   const written = (job: Job) => [css(job), job.html, ...job.parts.map(p => p.html)].join('\n')
 
   /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. The first one can name `more` frames, which are only seen. */
-  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen, dress: (frame: Frame) => Promise<void>) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>, more?: (first: Seen) => { readonly frames: readonly Frame[]; readonly glimpsed: (seen: Seen) => void }): Promise<R> => {
+  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen, dress: (frame: Frame) => Promise<void>, composed: Composed) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>, more?: (first: Seen) => { readonly frames: readonly Frame[]; readonly glimpsed: (seen: Seen) => void }): Promise<R> => {
     const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
     try {
       const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
@@ -133,7 +133,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
       const see = async (frame: Frame): Promise<Seen> => { await dress(frame); return drawing.see(frame) }
       for (const [i, frame] of job.frames.entries()) {
         const seen = await see(frame), also = i ? undefined : more?.(seen)
-        all.push(await at(drawing, seen, dress))
+        all.push(await at(drawing, seen, dress, composed))
         // The frame that was asked for last stays the last one, since the fonts are read from it.
         for (const other of also?.frames ?? []) also!.glimpsed(await see(other))
       }
@@ -143,7 +143,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
 
   /** Lays it out at one frame, and hands it to whoever does something to it there. */
   const once = <T>(job: Job, frame: Frame, work: (stage: Stage) => Promise<T>): Promise<T> => drawn({ ...job, frames: [frame] },
-    (drawing, seen, dress) => work({ browser, drawing, seen, dress, values: job.foundation?.values ?? new Map(), lang: job.lang }), async (_drawing, _composed, [came]) => came!)
+    (drawing, seen, dress, { parts: { built } }) => work({ browser, drawing, seen, dress, built, values: job.foundation?.values ?? new Map(), lang: job.lang }), async (_drawing, _composed, [came]) => came!)
 
   return {
     make: job => {

@@ -37,6 +37,16 @@ async function studio(t: TestContext, { html, foundation, parts = {} }: Page, fr
 }
 const keys = (all: readonly { readonly key: string }[]) => all.map(c => c.key)
 
+/** Nothing else was done to the page, so whatever is told has to lead back to the change. */
+async function leadBack(t: TestContext, { after }: Awaited<ReturnType<typeof studio>>, changes: Readonly<Record<string, Change>>) {
+  for (const [name, change] of Object.entries(changes)) await t.test(name, async () => {
+    const { asked, unasked } = await after(change)
+    assert.ok(asked.length > 0)
+    // Two that are no longer in line are the exception, and have a test of their own.
+    assert.deepEqual(unasked.filter(c => !/ (left|right|centre|top|bottom|middle|baseline)$/.test(c.key)), [])
+  })
+}
+
 const VALUES = `foundation bread
 colour
   ink = #2a1c12
@@ -73,8 +83,7 @@ const CARD = '<style>.card{border:1px solid var(--ink);padding:var(--gap)}</styl
 const PARTS = { 'day-card': CARD, 'day-name': '<b>{of}</b>', 'price-row': '<div><dt>{of}</dt><dd><slot></slot></dd></div>' }
 
 test('whatever comes of a change leads back to it', PATIENT, async t => {
-  const { after } = await studio(t, { html: BREAD, foundation: VALUES, parts: PARTS }, ['390', '1200'])
-  const changes: Readonly<Record<string, Change>> = {
+  await leadBack(t, await studio(t, { html: BREAD, foundation: VALUES, parts: PARTS }, ['390', '1200']), {
     'a name that another is made of': { foundation: VALUES.replace('gap = 8px', 'gap = 14px') },
     // It leaves less room to what is measured by it, and no room for two cards beside each other.
     'a rule of the sheet': { edits: [{ old: 'main{padding:16px', new: 'main{padding:50px' }] },
@@ -120,12 +129,27 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
     'a page typed anew that comes with another part': { html: BREAD, edits: [{ in: 'day-card', old: 'padding:var(--gap)', new: 'padding:20px' }, { in: 'day-card', old: '</day-name>', new: '</day-name> <em>soon</em>' }] },
     'a page typed anew in its styles alone': { html: BREAD.replace('main{padding:16px', 'main{padding:50px') },
     'a page typed anew with its rules in another order': { html: BREAD.replace(WIDE, '').replace('body{', `${WIDE} body{`) },
-  }
-  for (const [name, change] of Object.entries(changes)) await t.test(name, async () => {
-    const { asked, unasked } = await after(change)
-    assert.ok(asked.length > 0)
-    // Two that are no longer in line are the exception, and have a test of their own.
-    assert.deepEqual(unasked.filter(c => !/ (left|right|centre|top|bottom|middle|baseline)$/.test(c.key)), [])
+  })
+})
+
+test('what parts make of each other leads back to whoever wrote it', PATIENT, async t => {
+  // One part asks for another twice, and one is nothing but another.
+  await leadBack(t, await studio(t, {
+    html: '<main><h1>Bread</h1><day-list day="Thu"><p>Closed at noon</p></day-list><last-row></last-row></main>',
+    parts: {
+      'day-list': '<section><day-row day="{day}">Rye</day-row><day-row day="{day}"><slot>Oat</slot></day-row></section>',
+      'day-row': '<div><b>{day}</b> <span><slot>Nothing</slot></span> <i>{price=free}</i></div>',
+      'last-row': '<day-row day="{day=Sat}">Fig</day-row>',
+    },
+  }, ['390']), {
+    'what the page gives a part, which hands it on': { edits: [{ in: 'e3', old: 'Thu', new: 'Fri' }] },
+    'nothing given any more, so that a part shows its own words': { edits: [{ remove: 'e4' }] },
+    'something given that stands beside the part now': { edits: [{ move: 'e4', where: 'before', of: 'e3' }] },
+    'what one part gives another': { edits: [{ in: 'day-list', old: 'Rye', new: 'Fig' }] },
+    'a slot that is gone': { edits: [{ in: 'day-row', old: '<slot>Nothing</slot>', new: '' }] },
+    'what is given by a part that is nothing but another one': { edits: [{ in: 'last-row', old: 'Fig', new: 'Plum' }] },
+    'what the page gives that one': { edits: [{ in: 'e5', old: '<last-row>', new: '<last-row day="Sun">' }] },
+    'what that one says while nothing is given': { edits: [{ in: 'last-row', old: 'Sat', new: 'Sun' }] },
   })
 })
 
@@ -259,7 +283,7 @@ test('the picture is said to be the same only where most of it is', PATIENT, asy
 test('the facts of a drawing, which are kept for good, hold no picture and no style sheet', PATIENT, async t => {
   const picture = `data:image/png;base64,${'A'.repeat(5000)}needle`
   const html = `<style>/* needle */ main{background:url(${picture})}</style><main><img src="${picture}" alt="a loaf"><loaf-card photo="${picture}"></loaf-card></main>`
-  const { facts } = await studio(t, { html, parts: { 'loaf-card': '<figure><img src="{photo}" alt="a loaf"></figure>' } }, ['390'])
+  const { facts } = await studio(t, { html, parts: { 'loaf-card': `<figure><img src="{photo=${picture}}" alt="a loaf"></figure>` } }, ['390'])
   for (const text of await facts()) assert.ok(!text.includes('needle'))
 })
 

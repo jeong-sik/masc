@@ -140,7 +140,7 @@ function changesOf(texts: Texts, edit: SheetEdit): { readonly text: string; read
 }
 
 /** Everything that somebody wrote, with the mark of the element that holds it. What is in none of them is the page's, under ''. */
-function* heldIn({ tree }: Text, all: readonly Element[]): Generator<Span & { readonly node: Tree.Node; readonly holder: string }> {
+export function* heldIn({ tree }: Text, all: readonly Element[]): Generator<Span & { readonly node: Tree.Node; readonly holder: string }> {
   const marks = new Map(all.map(e => [e.from, e.mark])), holders = new Map<Tree.Node, string>()
   for (const node of nodesOf(tree)) {
     const at = 'sourceCodeLocation' in node ? node.sourceCodeLocation : undefined, holder = holders.get('parentNode' in node && node.parentNode ? node.parentNode : node) ?? ''
@@ -172,8 +172,8 @@ function told(piece: string): string {
   return words && edge(piece.slice(0, at)) + words.replace(/\s+/g, ' ') + edge(piece.slice(at + words.length))
 }
 
-/** What is written of each element itself, without the elements in it, by its mark. */
-function own(text: Text, all: readonly Element[]): Map<string, string> {
+/** What is written of each element itself, without the elements in it, by its mark. What no element holds goes by none. */
+export function own(text: Text, all: readonly Element[]): Map<string, string> {
   const { source } = text, unseen = [...heldIn(text, all)].filter(({ node }) => UNSEEN.has(node.nodeName)).map(({ from, to, holder }) => ({ from, to, holder, ends: false }))
   const holes = Map.groupBy([...all.map(({ from, to, holder = '' }) => ({ from, to, holder, ends: true })), ...unseen].sort((a, b) => a.from - b.from), hole => hole.holder)
   return new Map([{ mark: '', from: 0, to: source.length }, ...all].map(({ mark, from, to }) => {

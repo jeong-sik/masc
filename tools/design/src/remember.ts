@@ -1,6 +1,7 @@
 // What a drawing is remembered by, so that a later one can be told apart from
 // it in words, and a place on it can be pointed at. Plain JSON: it is kept as
 // long as its draft is.
+import type { Built } from './built.ts'
 import { toHex } from './colour.ts'
 import { plain } from './css.ts'
 import type { Placed } from './eyes/nodes.ts'
@@ -37,6 +38,8 @@ export interface Remembered {
   readonly names: Readonly<Record<string, Named>>
   readonly nodes: readonly Placed[]
   readonly worn: Worn
+  /** The parts in it. */
+  readonly built: Built
   /** By the mark of the element that holds them. */
   readonly lined: Readonly<Record<string, Lined>>
   readonly prints: Prints
@@ -65,11 +68,11 @@ function told(value: Value, values: Values, width: number): string {
   }
 }
 
-export function remember({ seen: { frame, whole, facts, nodes, worn, prints } }: Pick<Shown, 'seen'>, values: Values): Remembered {
+export function remember({ seen: { frame, whole, facts, nodes, worn, prints } }: Pick<Shown, 'seen'>, values: Values, built: Built): Remembered {
   const named = ({ light, dark, needs, text }: Settled): Named => {
     const value = (frame.dark ? dark : undefined) ?? light, fluid = value.kind === 'number' && value.narrow !== value.wide && values.has(SCREEN)
     return { kind: value.kind, is: told(value, values, frame.width), needs: fluid ? [...needs, SCREEN] : needs, text }
   }
   const names = Object.fromEntries([...values].map(([name, settled]) => [name, named(settled)]))
-  return { frame: nameOf(frame), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, lined: linedOf(facts), prints }
+  return { frame: nameOf(frame), width: whole.width, height: whole.height, long: lengthOf(frame, facts.height), names, nodes, worn, built, lined: linedOf(facts), prints }
 }

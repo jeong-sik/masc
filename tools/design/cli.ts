@@ -188,7 +188,7 @@ async function versionOf(draft: Draft, change: string): Promise<Version> {
 async function compare(sheet: string, change: string): Promise<void> {
   const before = await draftAt(sheet), { draft: after, marks, edited } = await versionOf(before, change)
   const { changes, same } = await drawing(async make => {
-    const facts = async (draft: Draft) => (await make(draft)).shown.map(shown => remember(shown, draft.foundation?.values ?? new Map()))
+    const facts = async (draft: Draft) => { const { shown, parts } = await make(draft); return shown.map(one => remember(one, draft.foundation?.values ?? new Map(), parts.built)) }
     return differ(await facts(before), await facts(after), marks)
   })
   const { asked, followed, unasked } = told(edited, changes), lines = (all: typeof changes) => all.map(c => c.say)

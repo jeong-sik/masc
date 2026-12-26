@@ -1,13 +1,12 @@
 // What the author of a sheet wrote otherwise in its elements: what is new, gone
 // or moved, and which words and attributes are other ones. Styles are told by
 // `causes.ts`.
-import type { Placed } from '../eyes/nodes.ts'
-import type { Look } from '../eyes/worn.ts'
 import type { Finding } from './finding.ts'
 import { PAGE, partKey } from './keys.ts'
-import type { Laid, One, Thing } from './laid.ts'
+import type { Laid, One, Paired, Thing } from './laid.ts'
 import { moved } from './order.ts'
 import { called, listed, pieces, px, quoted, sized } from './say.ts'
+import { writerOf } from './writer.ts'
 
 export interface Wrote {
   readonly findings: readonly Finding[]
@@ -52,30 +51,17 @@ const shut = ({ tag, look: { attributes } }: One): boolean =>
   tag === 'datalist' || attributes['type'] === 'hidden' || 'hidden' in attributes || 'popover' in attributes || (/^(details|dialog|select)$/.test(tag) && !('open' in attributes))
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-const wordsOf = (look: Look, node: Placed | undefined) => look.words ?? node?.words ?? ''
+const wordsOf = ({ look, node }: One) => look.words ?? node?.words ?? look.bare?.words ?? ''
 const isBoth = (t: Thing | undefined): t is Both => !!t?.was && !!t.is
 
-export function wroteIn({ before, things, page, text: { holder, inside } }: Laid, typed: boolean): Wrote {
-  const marked = (side: 'was' | 'is') => new Map(things.flatMap(t => { const one = t[side]; return one ? [[one.mark, t] as const] : [] }))
-  const byMark = { was: marked('was'), is: marked('is') }, findings: Finding[] = []
-  /** The element whose part draws this one, or drew it when it is gone. The outermost one of a part stands for the element that asked for it. */
-  const askedBy = ({ is, was }: Thing) => {
-    const mark = (is ?? was)!.mark, at = mark.lastIndexOf('/')
-    return at < 0 ? undefined : byMark[is ? 'is' : 'was'].get(mark.slice(0, at))
-  }
-  const partOf = (t: Thing | undefined) => (t?.is ?? t?.was)?.look.of?.at(-1)
-  const given = (t: Thing | undefined): t is Both => isBoth(t) && !same(t.was.look.given, t.is.look.given)
-  /** Who put it where it is: the part that it is drawn by, or the sheet. */
-  const put = (t: Thing): string => { const part = partOf(askedBy(t)); return part === undefined ? (typed ? PAGE : t.mark) : partKey(part) }
-  /** Who gave a part what it draws. An outer part hands on what it was given itself. */
-  const giver = (t: Thing): string => { const outer = askedBy(t); return given(outer) ? giver(outer) : put(t) }
-  /** Who wrote what stands in it. */
-  const writer = (t: Thing): string => { const part = partOf(t); return part === undefined || given(t) ? giver(t) : partKey(part) }
+export function wroteIn(both: Laid, which: Paired): Wrote {
+  const { before, after, things, page, text: { holder, inside } } = both, typed = which.typed !== undefined, writer = writerOf(both, which)
+  const findings: Finding[] = [], places = { was: before.built.places, is: after.built.places }, marked = new Set(things.map(t => t.mark))
   /** How an element is told that `by` wrote otherwise. */
   const told = (t: Thing, by: string): Pick<Finding, 'key' | 'kind' | 'root' | 'hangs' | 'thing'> => {
     if (by === PAGE) return { key: t.mark, kind: 'wrote', thing: t, hangs: [PAGE] }
-    // A sheet that is typed anew comes with its parts.
-    if (by === t.mark || by.startsWith('<')) return { key: by, kind: 'wrote', thing: t, root: true, hangs: typed ? [PAGE] : [] }
+    // A sheet that is typed anew comes with its parts. A place whose part is nothing but a slot has no element that could tell of it.
+    if (by === t.mark || !marked.has(by)) return { key: by, kind: 'wrote', thing: t, root: true, hangs: typed ? [PAGE] : [] }
     // What a part makes of what another element gave it only followed.
     return { key: `${t.mark} words`, kind: 'words', thing: t, hangs: [by] }
   }
@@ -103,12 +89,12 @@ export function wroteIn({ before, things, page, text: { holder, inside } }: Laid
   }
   for (const t of things) {
     if (isBoth(t)) continue
-    const { is } = t, above = holder(t), by = put(t)
+    const { is } = t, above = holder(t), along = above && !isBoth(above) && !above.is === !is ? other.get(above) : undefined
     // What is in something new or gone is told with it.
-    const along = above && !isBoth(above) && !above.is === !is ? other.get(above) : undefined
-    other.set(t, along ?? (by === PAGE ? t.mark : by))
-    if (along !== undefined) findings.push({ key: t.mark, kind: 'wrote', thing: t, untold: true, hangs: [along], what: { text: '' } })
-    else if (!is) findings.push({ ...told(t, by), what: { always: `is gone${inIt(t, 'was')}`, text: '' } })
+    if (along !== undefined) { other.set(t, along); findings.push({ key: t.mark, kind: 'wrote', thing: t, untold: true, hangs: [along], what: { text: '' } }); continue }
+    const by = writer.brought(t)
+    other.set(t, by === PAGE ? t.mark : by)
+    if (!is) findings.push({ ...told(t, by), what: { always: `is gone${inIt(t, 'was')}`, text: '' } })
     else if (is.node || !waits(t)) {
       const at = is.node ? `${sized(is.node.w, is.node.h)} at x ${px(is.node.x)}, y ${px(is.node.y)}` : heldBy(t, 'is').some(o => o.is?.node) ? 'without a box' : 'not drawn'
       findings.push({ ...told(t, by), what: { always: 'is new', text: `${at}${inIt(t, 'is')}` } })
@@ -117,31 +103,35 @@ export function wroteIn({ before, things, page, text: { holder, inside } }: Laid
   const swapped = new Set<Thing>()
   for (const [t, passed] of movers) {
     roomy.add(t)
-    const by = put(t), [one, ...more] = passed, or = by === t.mark ? passed : []
+    const { by, or } = writer.moved(t, passed), [one, ...more] = passed
     other.set(t, by === PAGE ? t.mark : by)
-    for (const o of or) swapped.add(o)
+    if (or.length) for (const o of passed) swapped.add(o)
     const past = passed.length > 2 ? `${passed.length} others` : listed(passed.map(called))
     const text = !one ? 'was moved in the page' : or.length && !more.length ? `and ${called(one)} changed places` : `was moved past ${past}`
-    findings.push({ ...told(t, by), or: or.map(o => o.mark), what: { text } })
+    findings.push({ ...told(t, by), or, what: { text } })
   }
 
   // -- What stands in those that were there and still are. --
   for (const t of things) {
     if (!isBoth(t)) continue
-    const { was, is } = t, by = writer(t)
-    const named = (one: typeof was) => Object.entries(one.look.attributes).filter(([name]) => !UNFELT.test(name))
-    const [said, says] = [wordsOf(was.look, was.node), wordsOf(is.look, is.node)], worded = !!was.node && !!is.node && said !== says
-    const text = [
-      ...attributes(was.look.given ?? {}, is.look.given ?? {}),
+    const { was, is } = t, [asked, asks] = [places.was[was.mark], places.is[is.mark]]
+    const given = [...(asked && asks && asked.part !== asks.part ? [`is ${partKey(asks.part)}, was ${partKey(asked.part)}`] : []), ...attributes(asked?.given ?? {}, asks?.given ?? {})]
+    // One that lost all its words, or had none, can be drawn on one side alone. Of others that are not drawn nothing is told.
+    const [said, says] = [wordsOf(was), wordsOf(is)], worded = said !== says && (was.node && is.node ? true : !!(was.node ?? is.node) && !(said && says))
+    const stands = [
       ...(was.tag !== is.tag ? [`is a ${is.tag}, was a ${was.tag}`] : []),
       ...attributes(was.look.attributes, is.look.attributes),
       ...(worded ? [words(said, says)] : []),
       ...(was.look.inner !== is.look.inner && !worded ? [is.tag === 'svg' ? 'is drawn with other strokes' : 'has other markup inside that has no mark'] : []),
-    ].join('; ')
-    if (!text) continue
-    other.set(t, by === PAGE ? t.mark : by)
+    ]
+    if (!given.length && !stands.length) continue
+    const by = given.length ? writer.gives(t) : undefined, { by: its, or } = stands.length ? writer.stands(t) : { by, or: [] }
+    // Where another one wrote what the part makes of it, the two are told apart.
+    const all = by === undefined || by === its ? [{ by: its!, or, text: [...given, ...stands] }] : [{ by, or: [], text: given }, { by: its!, or, text: stands }]
+    other.set(t, its === PAGE ? t.mark : its!)
+    const named = (one: typeof was) => Object.entries(one.look.attributes).filter(([name]) => !UNFELT.test(name))
     if (worded || was.look.inner !== is.look.inner || was.tag !== is.tag || !same(named(was), named(is))) roomy.add(t)
-    findings.push({ ...told(t, by), what: { text } })
+    for (const one of all) findings.push({ ...told(t, one.by), or: one.or, what: { text: one.text.join('; ') } })
   }
   for (const t of page) {
     const text = isBoth(t) && attributes(t.was.look.attributes, t.is.look.attributes).join('; ')
@@ -150,8 +140,11 @@ export function wroteIn({ before, things, page, text: { holder, inside } }: Laid
     findings.push({ key: PAGE, kind: 'page', root: true, hangs: [], what: { text: `its ${t.mark} tag: ${text}` } })
   }
 
+  // Of an element that only goes to another slot now, or draws nothing itself, nothing is told. What hangs on it names it all the same.
+  const keys = new Set(findings.map(f => f.key))
   return {
-    findings, key: t => other.get(t), room: t => (roomy.has(t) || !isBoth(t) ? other.get(t) : undefined), moving: t => movers.has(t), swapped: t => swapped.has(t),
+    findings: findings.map(f => (f.kind === 'words' ? { ...f, or: [...f.or ?? [], ...[...f.hangs].filter(key => !keys.has(key))] } : f)),
+    key: t => other.get(t), room: t => (roomy.has(t) || !isBoth(t) ? other.get(t) : undefined), moving: t => movers.has(t), swapped: t => swapped.has(t),
     around(t, anywhere) {
       const own = other.get(t)
       if (own !== undefined) return [own]

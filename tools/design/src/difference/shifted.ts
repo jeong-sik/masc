@@ -155,7 +155,7 @@ export function shifted(laid: Laid, causes: Causes, { room, moving }: Wrote): Fi
     const above = holder(t), hidden = !t.is?.node
     return {
       key: `${t.mark} shown`, kind: 'shown', thing: t, untold: !!above && !above[hidden ? 'is' : 'was']?.node, what: { text: hidden ? 'is no longer drawn' : 'is drawn now' },
-      hangs: [...own(t), ...causes.of(t, shows), ...(above ? [`${above.mark} shown`] : [])],
+      hangs: [...own(t), ...causes.of(t, shows), ...(above ? [`${above.mark} shown`] : []), ...inside(t).flatMap(c => [...own(c), `${c.mark} shown`])],
       far: [...laying(t, X), ...laying(t, Y), ...(above ? [`${above.mark} w`, `${above.mark} h`] : [])],
     }
   }

@@ -51,6 +51,8 @@ test('a part that does not close takes nothing of what follows it', () => {
 test('what a part draws is marked by its place, and what is given to it keeps its own mark', () => {
   assert.deepEqual(marks('<main><day-card><i>글</i></day-card></main>', { 'day-card': '<h2>목</h2><p>하루 <b>60</b> <slot></slot></p>' }),
     ['main e1', 'h2 e2', 'p e2', 'b e2/e3', 'i e3'])
+  // When a part is nothing but another one, a mark goes through both, as somebody would look for it.
+  assert.deepEqual(marks('<last-row></last-row>', { 'last-row': '<day-row>글</day-row>', 'day-row': '<p>하루 <b><slot></slot></b></p>' }), ['p e1', 'b e1/e1/e2'])
 })
 
 test('what a browser would move, and what is drawn nowhere, is told with its place', () => {

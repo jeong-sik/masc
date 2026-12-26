@@ -1,7 +1,8 @@
 // What a part is, read off its markup: what the attributes of its element fill,
 // where its content goes, and which other parts it is built from.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { HOLE, type Part, slotOf } from '../../expand.ts'
+import { HOLE, slotOf } from '../../built.ts'
+import type { Part } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
 import { attributeOf, isElement, isPlain, isStyles, isText, nodesOf, partOf, written } from '../../tree.ts'

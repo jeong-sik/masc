@@ -24,10 +24,6 @@ export interface Look {
   /** Its place in the list of dresses. */
   readonly dress: number
   readonly attributes: Readonly<Record<string, string>>
-  /** The parts that drew it, the outer one first, when it is the outermost element of one. */
-  readonly of?: readonly string[]
-  /** What such a part was given: its attributes, and its words under an empty name. */
-  readonly given?: Readonly<Record<string, string>>
   /** All of its own words, where `Placed` holds only the first of them. */
   readonly words?: string
   /** What is written in it without a mark, such as a line break or the strokes of a drawing, as a hash. */
@@ -38,8 +34,8 @@ export interface Look {
   readonly uses?: readonly string[]
   /** Where the first line of its own words stands. */
   readonly line?: Line
-  /** What `Placed` says of all others, for one that has no box itself, such as by `display: contents`. */
-  readonly bare?: Pick<Placed, 'tag' | 'within'>
+  /** What `Placed` says of all others, for one that is not drawn or has no box itself, such as by `display: contents`. */
+  readonly bare?: Pick<Placed, 'tag' | 'within' | 'words'>
 }
 
 export interface Worn {
@@ -49,8 +45,8 @@ export interface Worn {
   readonly looks: Readonly<Record<string, Look>>
 }
 
-/** The attributes hold the mark of an element, the parts that draw it, and what the inner one was given. */
-export function readWorn(MARK: string, OF: string, GIVEN: string): Worn {
+/** The attributes hold the mark of an element, and the parts that draw it. */
+export function readWorn(MARK: string, OF: string): Worn {
   const LONG = 100, MOST_WORDS = 200   // As in nodes.ts.
   // What an element begins with. What it comes to is kept where it is something else.
   const LETTERS: Record<string, string> = {
@@ -167,16 +163,15 @@ export function readWorn(MARK: string, OF: string, GIVEN: string): Worn {
   }
   /** Its words are not those of what holds it. */
   const apart = (n: Node) => !(n instanceof Element) || n.hasAttribute(MARK) || UNSEEN.test(n.localName) || n === document.head || n === document.body
-  /** The words that are written in an element itself, or in one that the browser added to it, such as tbody. */
+  /** The words that are written in an element itself, or in one that the browser added to it, such as tbody. They are put together as in nodes.ts. */
   const wordsIn = (e: Element): string => {
     const left: Node[] = [e]
     let text = ''
     for (let next = left.pop(); next; next = left.pop()) {
-      if (next instanceof Text) text += next.data
-      else if (next !== e && apart(next)) text += ' '
-      else for (let i = next.childNodes.length; i--;) left.push(next.childNodes[i]!)
+      if (next instanceof Text) { const said = next.data.replace(/\s+/g, ' '); if (said.trim()) text += (text && !text.endsWith(' ') && !said.startsWith(' ') ? ' ' : '') + said }
+      else if (next === e || !apart(next)) for (let i = next.childNodes.length; i--;) left.push(next.childNodes[i]!)
     }
-    return text.replace(/\s+/g, ' ').trim()
+    return text.trim()
   }
   /** How something without a mark is painted. */
   const paint = (e: Element) => {
@@ -191,24 +186,22 @@ export function readWorn(MARK: string, OF: string, GIVEN: string): Worn {
   const looks: Record<string, Look> = {}
   for (const e of [document.documentElement, document.body, ...document.body.querySelectorAll(`[${MARK}]`)]) {
     const mark = e.getAttribute(MARK) ?? e.localName, s = getComputedStyle(e), svg = e.localName === 'svg'
-    // A part whose markup begins with several elements is one thing; the first one speaks for it.
-    if (looks[mark]) continue
-    const inner = unmarked.get(e) ?? [], own = svg ? '' : wordsIn(e)
+    const inner = unmarked.get(e) ?? [], own = svg ? '' : wordsIn(e), first = looks[mark]
+    // A part whose markup begins with several elements is one thing; the first one speaks for it, and has the words of all.
+    if (first) { if (first.bare) looks[mark] = { ...first, bare: { ...first.bare, words: `${first.bare.words} ${own.slice(0, MOST_WORDS)}`.trim() } }; continue }
     const uses = [...new Set(inner.flatMap(c => attributesOf(c).flatMap(([, value]) => value.match(/--[\w\u0080-\uffff-]+(?=\s*[,)])/g) ?? [])))]
-    const of = e.getAttribute(OF), given = e.getAttribute(GIVEN), line = own ? lineOf(e, s) : undefined
+    const line = own ? lineOf(e, s) : undefined
     const style = comes(s, !!own)
     // Every element has it from what holds it, and only these are drawn with it.
     if (/^(input|progress)$/.test(e.localName) && s.accentColor !== 'auto') style['accent-color'] = hex(s.accentColor)
     const box = e.getBoundingClientRect(), bare = !(box.width || box.height) || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })
     looks[mark] = {
       dress: dressed({ style, ...beside(e, '::before'), ...beside(e, '::after'), rules: [...(applied.get(mark) ?? [])] }),
-      attributes: kept(attributesOf(e).filter(([name]) => ![MARK, OF, GIVEN, 'data-eyes'].includes(name))),
-      ...(of ? { of: of.split(' ') } : {}),
-      ...(given ? { given: kept(Object.entries(JSON.parse(given) as Record<string, string>)) } : {}),
+      attributes: kept(attributesOf(e).filter(([name]) => ![MARK, OF, 'data-eyes'].includes(name))),
       ...(own.length > MOST_WORDS ? { words: own } : {}),
       ...(uses.length ? { uses } : {}),
       ...(line ? { line } : {}),
-      ...(bare ? { bare: { tag: e.localName, within: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? undefined } } : {}),
+      ...(bare ? { bare: { tag: e.localName, within: e.parentElement?.closest(`[${MARK}]`)?.getAttribute(MARK) ?? undefined, words: own.slice(0, MOST_WORDS) } } : {}),
       ...(inner.length ? { inner: hash(inner.map(source).join('\n')) } : {}),
       ...(svg ? { paints: hash(inner.map(paint).join('\n')) } : {}),
     }

@@ -2,6 +2,7 @@
 // is put into a state, and told is what changes, how much of that is seen, and
 // what goes wrong only then. The draft stays as it is.
 import { type Cell, sets, type Sheet } from './board.ts'
+import type { Built } from './built.ts'
 import { inFrame } from './difference/differ.ts'
 import type { Finding, Kind } from './difference/finding.ts'
 import type { Laid } from './difference/laid.ts'
@@ -15,7 +16,7 @@ import { type Drawing, type Frame, type Region, type Seen, TALLEST } from './eye
 import { readNodes } from './eyes/nodes.ts'
 import { type Noticed, noticed } from './eyes/noticed.ts'
 import { readWorn } from './eyes/worn.ts'
-import { GIVEN, MARK, OF } from './expand.ts'
+import { MARK, OF } from './expand.ts'
 import { lengthOf } from './frames.ts'
 import { fresh, inPlace } from './fresh.ts'
 import type { State } from './protocol.ts'
@@ -37,6 +38,7 @@ export interface Stage {
   readonly seen: Seen
   /** Lays it out as it is now, with the fonts that it asks for now. */
   readonly dress: (frame: Frame) => Promise<void>
+  readonly built: Built
   readonly values: Values
   readonly lang: string
 }
@@ -140,7 +142,7 @@ const PALE: ReadonlySet<Check> = new Set(['contrast', 'contrast.large'])
 /** The spaces in a row are uneven while one of its cards is lifted, and what cannot be used may be pale (WCAG 1.4.3). */
 const allowed = (state: State, check: Check): boolean => check === 'uneven' || (state === 'disabled' && PALE.has(check))
 
-export async function inState({ browser, drawing, seen, dress, values }: Stage, { state, at, scale: wanted }: Asked): Promise<States | Nothing> {
+export async function inState({ browser, drawing, seen, dress, built, values }: Stage, { state, at, scale: wanted }: Asked): Promise<States | Nothing> {
   const { frame, whole, worn: { rules } } = seen
   // None of the pictures is larger than a screen, and that has to find room in one.
   const scale = Math.min(wanted, TALLEST / Math.max(frame.width, frame.height))
@@ -148,11 +150,11 @@ export async function inState({ browser, drawing, seen, dress, values }: Stage, 
   if (!found?.able.length) return { missing: !found, unseen: found?.unseen ?? [] }
   const able = found.able.slice(0, MOST), hold = await holding(drawing)
   // Where its lines break is not read again in each state, and its points are compared only where something changes.
-  const rest: Remembered = { ...remember({ seen }, values), lined: {} }, marks = { to: new Map(Object.keys(rest.worn.looks).map(m => [m, m])) }
+  const rest: Remembered = { ...remember({ seen }, values, built), lined: {} }, marks = { to: new Map(Object.keys(rest.worn.looks).map(m => [m, m])) }
   const lay = async (): Promise<void> => { await dress(frame); await drawing.settle() }
   const now = async (): Promise<Remembered> => {
     await lay()
-    const nodes = await drawing.run(readNodes, MARK), worn = await drawing.run(readWorn, MARK, OF, GIVEN)
+    const nodes = await drawing.run(readNodes, MARK), worn = await drawing.run(readWorn, MARK, OF)
     return { ...rest, nodes, worn, long: lengthOf(frame, await drawing.run(() => document.documentElement.scrollHeight)) }
   }
   const shoot = async (region: Region) => ({ pixels: await drawing.pixels(region), picture: await drawing.picture(region, scale) })

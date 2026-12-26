@@ -26,7 +26,7 @@ function ofPage(findings: readonly Finding[]): readonly Finding[] {
 const STILL_THERE = 0.5
 
 export function inFrame(before: Remembered, after: Remembered, which: Paired, told: ReadonlySet<string>): Framed {
-  const { to, typed: drawn } = which, typed = drawn !== undefined, both = laid(before, after, which), wrote = wroteIn(both, typed), causes = causesOf(both, typed, wrote)
+  const { to, typed: drawn } = which, typed = drawn !== undefined, both = laid(before, after, which), wrote = wroteIn(both, which), causes = causesOf(both, typed, wrote)
   const another = drawn !== undefined && to.size < STILL_THERE * drawn[0]
   const seen: Finding[] = another ? [] : [...wrote.findings, ...dressed(both, causes, wrote.room), ...shifted(both, causes, wrote), ...lost(both, causes, wrote)]
   // The rules know what hangs on them when all else has asked for its causes.

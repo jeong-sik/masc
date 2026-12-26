@@ -588,13 +588,20 @@ let filter_ordinary_snapshot_for_reader
     { snap with facts = surviving_facts; change }, withheld_count)
 ;;
 
-let authorize_keeper_memory_caller ~resource_label ~sender ~keeper =
-  if reads_keeper ~sender (Keeper_id.Keeper_name.to_string keeper)
-  then Ok ()
-  else
-    Error
-      ( Mcp_error_code.Insufficient_scope
-      , resource_label ^ ": " ^ Keeper_access.denial_to_string Keeper_access.Denied_access )
+let authorize_keeper_memory_caller ~resource_label ~(sender : Request_principal.t) ~keeper =
+  Keeper_access.judge_named_keeper
+    ~caller:(Keeper_access.Caller sender.caller)
+    ~scope:Keeper_access_scope.Private_read
+    ~allow_unregistered_for_admin:false
+    ~keeper:(Keeper_id.Keeper_name.to_string keeper)
+  |> Result.map_error (fun refusal ->
+    let code =
+      match refusal with
+      | Keeper_access.Denied (_ : Keeper_access.denial) -> Mcp_error_code.Insufficient_scope
+      (* Not the caller's scope: no code names the server's own records. *)
+      | Keeper_access.Unjudged (_ : Authz_zone.uncertain) -> Mcp_error_code.Internal_error
+    in
+    code, resource_label ^ ": " ^ Keeper_access.refusal_to_string refusal)
 ;;
 
 (* The board reader a keeper-memory read acts as: the one Keeper named in the

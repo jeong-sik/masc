@@ -249,8 +249,26 @@ let authorize_schedule_read ~config ~caller request =
     request
 ;;
 
+(* For a caller that an HTTP door let in. No door does while nobody's access can
+   be judged, so [false] is a refusal. *)
 let schedule_readable_by ~config ~caller request =
   Result.is_ok (authorize_schedule_read ~config ~caller request)
+;;
+
+(* The schedules [caller] may read. A Keeper's own turn asks also while nobody's
+   access can be judged. That is an error: the list without the rows would say
+   that there are none. *)
+let rec readable_schedules ~config ~caller = function
+  | [] -> Ok []
+  | (request : Schedule_domain.schedule_request) :: rest ->
+    let* readable =
+      match authorize_schedule_read ~config ~caller request with
+      | Ok () -> Ok true
+      | Error (Refusal (_ : string) | Policy_refusal (_ : string) | Typed_refusal _) -> Ok false
+      | Error (Authorization_unread (_ : string) as unread) -> Error unread
+    in
+    let* rest = readable_schedules ~config ~caller rest in
+    Ok (if readable then request :: rest else rest)
 ;;
 
 let plain result = Result.map_error (fun message -> Refusal message) result
@@ -1002,15 +1020,16 @@ let schedule_summary_json state (request : Schedule_domain.schedule_request) =
    begins with the given id is the schedule it meant. Call this only after the
    exact lookup found nothing. *)
 let id_begins_others_refusal ~config ~caller state ~schedule_id =
-  let visible_state =
-    { state with
-      Schedule_store.schedules =
-        List.filter (schedule_readable_by ~config ~caller) state.Schedule_store.schedules
-    }
-  in
-  match Schedule_store.schedules_beginning_with visible_state ~prefix:schedule_id with
-  | Schedule_store.Begins_no_schedule -> None
-  | Schedule_store.Begins_one_schedule request ->
+  match
+    let* schedules = readable_schedules ~config ~caller state.Schedule_store.schedules in
+    Ok
+      (Schedule_store.schedules_beginning_with
+         { state with Schedule_store.schedules }
+         ~prefix:schedule_id)
+  with
+  | Error unread -> Some unread
+  | Ok Schedule_store.Begins_no_schedule -> None
+  | Ok (Schedule_store.Begins_one_schedule request) ->
     Some
       (Typed_refusal
          { kind = Schedule_contract_values.Refusal_schedule_id_begins_another
@@ -1031,7 +1050,7 @@ let id_begins_others_refusal ~config ~caller state ~schedule_id =
              ; "schedule", schedule_summary_json state request
              ]
          })
-  | Schedule_store.Begins_several_schedules ->
+  | Ok Schedule_store.Begins_several_schedules ->
     Some
       (Refusal
          (Printf.sprintf
@@ -1846,42 +1865,48 @@ let handle_list ~keeper_caller ~tool_name ~start_time ctx args =
          | Some { after_schedule_id; _ } ->
            String.compare request.schedule_id after_schedule_id > 0
        in
-       let remaining =
-         state.Schedule_store.schedules
-         |> List.filter (fun request ->
-           after_cursor request
-           && status_selected status request
-           && owner_filter_matches owner request
-           && schedule_readable_by ~config:ctx.config ~caller:keeper_caller request)
-         |> List.sort
+       let selected =
+         List.filter
+           (fun request ->
+              after_cursor request
+              && status_selected status request
+              && owner_filter_matches owner request)
+           state.Schedule_store.schedules
+       in
+       (match readable_schedules ~config:ctx.config ~caller:keeper_caller selected with
+        | Error unread -> refusal_result ~tool_name ~start_time unread
+        | Ok readable ->
+          let remaining =
+            List.sort
               (fun
                   (left : Schedule_domain.schedule_request)
                   (right : Schedule_domain.schedule_request)
                 -> String.compare left.schedule_id right.schedule_id)
-       in
-       let page = List.take limit remaining in
-       let next_cursor =
-         match List.rev page with
-         | (last : Schedule_domain.schedule_request) :: _
-           when List.length remaining > List.length page ->
-           [ ( "next_cursor"
-             , `String
-                 (list_cursor_to_string
-                    { after_schedule_id = last.schedule_id
-                    ; cursor_owner = owner
-                    ; cursor_status = status
-                    }) )
-           ]
-         | _ :: _ | [] -> []
-       in
-       ok ~tool_name ~start_time
-         (`Assoc
-           ([ "status", `String "ok" ]
-            @ owner_filter_fields owner
-            @ [ "limit", `Int limit
-              ; "schedules", `List (List.map (schedule_summary_json state) page)
+              readable
+          in
+          let page = List.take limit remaining in
+          let next_cursor =
+            match List.rev page with
+            | (last : Schedule_domain.schedule_request) :: _
+              when List.length remaining > List.length page ->
+              [ ( "next_cursor"
+                , `String
+                    (list_cursor_to_string
+                       { after_schedule_id = last.schedule_id
+                       ; cursor_owner = owner
+                       ; cursor_status = status
+                       }) )
               ]
-            @ next_cursor)))
+            | _ :: _ | [] -> []
+          in
+          ok ~tool_name ~start_time
+            (`Assoc
+              ([ "status", `String "ok" ]
+               @ owner_filter_fields owner
+               @ [ "limit", `Int limit
+                 ; "schedules", `List (List.map (schedule_summary_json state) page)
+                 ]
+               @ next_cursor))))
 ;;
 
 let handle_get ~keeper_caller ~tool_name ~start_time ctx args =

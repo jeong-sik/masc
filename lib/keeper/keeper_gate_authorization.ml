@@ -362,7 +362,7 @@ let open_request (request : request) =
 (* The judge of a waiting call reads its row, and finds the place of the call
    beside the turn that made it. *)
 let request_context ?destination (context : causal_context) =
-  match context.snapshot, destination with
+  match context.snapshot (), destination with
   | `Assoc turn, Some place -> `Assoc (turn @ [ destination_key, place ])
   | snapshot, (Some _ | None) -> snapshot
 ;;

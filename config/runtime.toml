@@ -126,6 +126,13 @@ judge_thinking_blocks = 0
 # Bytes of a refused trial run's error output the judge is given, from 0 to
 # 65536. The end of the output is kept.
 judge_stderr_bytes = 4096
+# When enabled, approval and patch judges get tool results and the inputs of
+# Skill reads, tool listings and attached service calls. Media questions can
+# include calls since reader setup. The approval judge also gets Keeper and group
+# instructions and descriptions of tools with unknown effects.
+# A judge can use another provider. Stored secrets, token-like text and values
+# under secret names are masked. Passwords in ordinary sentences may remain.
+judge_reads_instructions_and_results = false
 
 [supervisor]
 # Seconds between Keeper supervisor sweeps, from 10 to 120.

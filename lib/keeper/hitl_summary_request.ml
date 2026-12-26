@@ -124,15 +124,99 @@ let drop_thinking_blocks ?(keep_newest = 0) context =
   stripped, !dropped
 ;;
 
-let project_context_bundle ~host_context ~keep_newest ~(entry : pending_approval) =
+(* A pending call may outlive permission to read its extra evidence. Select
+   the window and its omission count before either kind of judge sees it. *)
+let permitted_evidence ~reads_results context =
+  let open Keeper_gate_types in
+  let visible (key, _) =
+    not (String.equal key only_when_reading_results_key)
+    && (reads_results || not (String.equal key returned_key))
+  in
+  let call = function
+    | `Assoc fields ->
+      let selected =
+        match List.assoc_opt only_when_reading_results_key fields with
+        | None -> true
+        | Some (`Bool enabled) -> Bool.equal enabled reads_results
+        | Some _ -> false
+      in
+      if selected then Some (`Assoc (List.filter visible fields)) else None
+    | other -> Some other
+  in
+  match context with
+  | `Assoc fields ->
+    let field (key, value) =
+      if String.equal key ordinary_omitted_key
+         || (not reads_results && String.equal key tool_description_key)
+      then None
+      else if not reads_results && String.equal key omitted_calls_key
+      then Some (key, Option.value (List.assoc_opt ordinary_omitted_key fields) ~default:value)
+      else
+        match value with
+        | `List calls when String.equal key completed_calls_key ->
+          Some (key, `List (List.filter_map call calls))
+        | _ -> Some (key, value)
+    in
+    `Assoc (List.filter_map field fields)
+  | other -> other
+;;
+
+let shown_to_judge ~reads_results ~keep_newest context =
+  permitted_evidence ~reads_results context
+  |> drop_thinking_blocks ~keep_newest
+;;
+
+let instructions_key = "keeper_instructions"
+let request_context_key = "request_context"
+
+let instructions_told = Json_util.assoc_member_opt instructions_key
+let request_context_told = Json_util.assoc_member_opt request_context_key
+
+(* An attachment's saved turn can include later calls but never their results, and a call
+   that waits since before the operator allowed them holds none either. Before the first call
+   of a turn nothing is missing. *)
+let results_told ~reads_results turn =
+  let open Keeper_gate_types in
+  let holds_result call = Option.is_some (Json_util.assoc_member_opt returned_key call) in
+  match Json_util.assoc_member_opt completed_calls_key turn with
+  | Some (`List calls) -> reads_results && List.for_all holds_result calls
+  | None | Some _ -> false
+;;
+
+(* The judge weighs whether a call belongs to the work this Keeper was given.
+   Tasks and Goals say so for some of that work. The rest is written in the
+   Keeper's instructions, and without them the judge asked a person whether a
+   radio host may host the radio. Read when the judge is asked: the row holds no
+   copy, and the text in force is the one that counts. *)
+let declared_instructions (entry : pending_approval) =
+  let read () =
+    Keeper_declared_instructions.read
+      ~base_path:entry.audit_base_path
+      ~keeper_name:entry.keeper_name
+  in
+  match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read with
+  | Ok { keeper; group } ->
+    let group = Option.map (fun text -> "group", `String text) group in
+    [ instructions_key, `Assoc (("keeper", `String keeper) :: Option.to_list group) ]
+  | Error detail ->
+    Log.Keeper.warn
+      ~keeper_name:entry.keeper_name
+      "the judge of a call is not told what this Keeper is there to do: %s"
+      detail;
+    []
+;;
+
+let project_context_bundle ~host_context ~instructions ~reads_results ~keep_newest
+      ~(entry : pending_approval) =
   let request_identity =
-    [ "keeper_name", `String entry.keeper_name
-    ; "tool_name", `String entry.tool_name
-    ; "turn_id", Json_encode.int_opt entry.turn_id
-    ; "task_id", Json_encode.string_opt entry.task_id
-    ; "goal_id", Json_encode.string_opt entry.goal_id
-    ; "input", entry.input
-    ]
+    [ "keeper_name", `String entry.keeper_name ]
+    @ instructions
+    @ [ "tool_name", `String entry.tool_name
+      ; "turn_id", Json_encode.int_opt entry.turn_id
+      ; "task_id", Json_encode.string_opt entry.task_id
+      ; "goal_id", Json_encode.string_opt entry.goal_id
+      ; "input", entry.input
+      ]
     @
     (* When the Gate ran the request boxed first, the judge is
        shown what the box refused -- the status and the program's own stderr
@@ -147,16 +231,14 @@ let project_context_bundle ~host_context ~keep_newest ~(entry : pending_approval
   match entry.request_context with
   | Some request_context ->
     let request_context, thinking_dropped =
-      drop_thinking_blocks
-        ~keep_newest
-        request_context
+      shown_to_judge ~reads_results ~keep_newest request_context
     in
     `Assoc
       (request_identity
        @ [ "partial_context", `Bool false
          ; "thinking_blocks_omitted", `Int thinking_dropped
          ; "host_context", host_context
-         ; "request_context", request_context
+         ; request_context_key, request_context
          ])
   | None ->
     `Assoc
@@ -193,8 +275,9 @@ let rec redact_json_atoms ~redact_text = function
   | (`String _ | `Bool _ | `Null) as value -> value
 ;;
 
-let capture_context_bundle ~(entry : pending_approval) =
+let capture_context_bundle ~reads_results ~(entry : pending_approval) =
   let host_context = Keeper_gate_host_context.for_approval entry in
+  let instructions = if reads_results then declared_instructions entry else [] in
   let keep_newest =
     match entry.request_context with
     | Some _ -> File_setting.(read judge_thinking_blocks)
@@ -220,9 +303,44 @@ let capture_context_bundle ~(entry : pending_approval) =
     let masked = redact_text printed in
     name, (if String.equal printed masked then value else `String masked)
   in
-  match project_context_bundle ~host_context ~keep_newest ~entry with
-  | `Assoc fields -> `Assoc (List.map redact_field fields)
-  | value -> value
+  let projected =
+    project_context_bundle ~host_context ~instructions ~reads_results ~keep_newest ~entry
+  in
+  let tells_results =
+    match request_context_told projected with
+    | Some turn -> results_told ~reads_results turn
+    | None -> false
+  in
+  let bundle =
+    match projected with
+    | `Assoc fields -> `Assoc (List.map redact_field fields)
+    | value -> value
+  in
+  bundle, tells_results
+;;
+
+let named_first names fields =
+  List.filter_map
+    (fun name -> Option.map (fun value -> name, value) (List.assoc_opt name fields))
+    names
+  @ List.filter (fun (name, _) -> not (List.mem name names)) fields
+;;
+
+(* A provider whose cache goes by the start of a text reads there what the question before
+   began with, at a small part of the price. *)
+let shared_first bundle =
+  let of_field (name, value) =
+    match value with
+    | `Assoc fields when String.equal name request_context_key ->
+      name, `Assoc (named_first [ "initial"; Keeper_gate_types.completed_calls_key ] fields)
+    | _ -> name, value
+  in
+  match bundle with
+  | `Assoc fields ->
+    `Assoc
+      (List.map of_field fields
+       |> named_first [ "keeper_name"; instructions_key; request_context_key ])
+  | other -> other
 ;;
 
 (* ── MASC domain validation ─────────────────────── *)

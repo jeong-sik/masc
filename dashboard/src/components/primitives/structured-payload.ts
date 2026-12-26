@@ -12,10 +12,13 @@
 
 import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
 import { html } from '../../lib/html'
+import { isSecretJsonKey } from '../../lib/secret-key-name'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { CodeToken } from '../common/code-highlighter'
 import { copyToClipboard } from '../common/copyable-code'
 import '../common/rich-code-preview.css'
+
+export { isSecretJsonKey }
 
 export const DEFAULT_COLLAPSE_LINES = 8
 export const DEFAULT_COLLAPSE_CHARS = 600
@@ -53,41 +56,6 @@ export interface StructuredPayloadViewProps {
 const UTF8_ENCODER = new TextEncoder()
 const IDENTIFIER_KEY_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
-const EXACT_NON_SECRET_KEYS = new Set([
-  'tokens', 'token_usage', 'token_count', 'tokens_per_sec',
-  'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens',
-  'max_tokens', 'total_tokens', 'prompt_tokens', 'completion_tokens',
-  'context_tokens',
-])
-
-const SAFE_METADATA_SUFFIXES = [
-  '_env', '-env', '_file', '-file', '_path', '-path', '_count', '-count',
-  '_counts', '_limit', '-limit', '_budget', '_rate', '_per_sec', '_usage',
-  '-usage', '_tokens', '-tokens', '_len', '_length', '_size', '_hash',
-  '_sha256', '_id', '_ids', '_name', '_names', '_type', '_kind', '_mode',
-  '_source', '_header', '_prefix', '_set', '_present', '_configured',
-] as const
-
-/** The names OCaml `Secret_patterns.is_sensitive_key` answers true for. */
-const EXACT_SENSITIVE_KEYS = new Set([
-  'access_key', 'access_key_id', 'access_token', 'api_key', 'api_secret',
-  'api_token', 'apikey', 'auth_token', 'authorization', 'bearer_token',
-  'client_secret', 'cookie', 'credential', 'credentials', 'id_token',
-  'passphrase', 'password', 'passwd', 'private_key', 'proxy-authorization',
-  'refresh_token', 'secret', 'secret_access_key', 'secret_key',
-  'secretaccesskey', 'session_token', 'set-cookie', 'token',
-  'x-api-key', 'x-auth-token', 'x-goog-api-key',
-  'www-authenticate', 'proxy-authenticate', 'authentication-info',
-  'proxy-authentication-info',
-])
-
-const SECRET_KEY_NEEDLES = [
-  'secret', 'password', 'passwd', 'passphrase', 'credential',
-  'api_key', 'api-key', 'apikey', 'access_key', 'access-key',
-  'private_key', 'private-key', 'signing_key', 'signing-key',
-  'encryption_key', 'encryption-key', 'authorization', 'bearer',
-] as const
-
 /**
  * Mirrors OCaml `Secret_patterns.has_secret_token_shape` + `Json_tree.is_secret_value`:
  * unanchored word-bounded token matchers so secrets embedded mid-string (e.g. inside
@@ -117,19 +85,6 @@ function formatPayloadBytes(bytes: number): string {
 /** Whether a key names a command, whose value is what runs. Mirrors OCaml `Command_secret_mask.names_command`. */
 export function isCommandJsonKey(key: string): boolean {
   return /^arg[sv]$|(?:^|[_-])(?:command|cmd)$/.test(key.trim().toLowerCase())
-}
-
-/** Mirrors OCaml `Secret_key_name.is_secret`. */
-export function isSecretJsonKey(key: string): boolean {
-  const lower = key.trim().toLowerCase()
-  if (!lower) return false
-  if (EXACT_NON_SECRET_KEYS.has(lower)) return false
-  if (SAFE_METADATA_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return false
-  if (EXACT_SENSITIVE_KEYS.has(lower)) return true
-  if (SECRET_KEY_NEEDLES.some((needle) => lower.includes(needle))) return true
-  const segs = lower.split(/[_\-.\s/:]+/).filter(Boolean)
-  if (segs.includes('pat')) return true
-  return lower === 'token' || lower.endsWith('_token') || lower.endsWith('-token')
 }
 
 /** Mirrors OCaml `Json_tree.is_secret_value` + `Secret_patterns.has_secret_token_shape`. */

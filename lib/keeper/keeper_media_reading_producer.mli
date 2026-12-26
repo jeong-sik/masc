@@ -10,9 +10,11 @@ val create :
   turn_sandbox_factory:Keeper_sandbox_factory.t option ->
   media_store:Agent_core.History.media_store ->
   declarations:Runtime_schema.media_reader_decl list option ->
-  causal_context:Keeper_gate.causal_context option ->
+  gate_context:(unit -> Keeper_gate.causal_context) option ->
   continuation_channel:Keeper_continuation_channel.t option -> unit -> t
 (** Freeze these admitted turn values and the existing per-call Io timeout.
+    [gate_context] is asked when an original is made. The default evidence is
+    frozen at reader setup. Only an opted-in judge sees calls that ended later.
     No endpoint, original, approval, reader or replacement factory is created.
     The supplied declarations are a snapshot, never a Runtime lookup closure. *)
 
@@ -69,7 +71,7 @@ module For_testing : sig
     turn_sandbox_factory:Keeper_sandbox_factory.t option ->
     media_store:Agent_core.History.media_store ->
     declarations:Runtime_schema.media_reader_decl list option ->
-    causal_context:Keeper_gate.causal_context option ->
+    gate_context:(unit -> Keeper_gate.causal_context) option ->
     continuation_channel:Keeper_continuation_channel.t option -> unit -> t
   (** The production path with endpoint resolution and the actual original
       retention call replaceable. Gate, Channel, transport, blob publication

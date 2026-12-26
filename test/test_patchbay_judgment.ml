@@ -203,9 +203,9 @@ let judge ?order () : Judges.judge =
 let turn = {|{"initial":{"user_message":"when is the release <today>?"}}|}
 let call = {|{"tool":"post","effect":"answers_here","arguments":{"text":"tomorrow & <later>"}}|}
 
-let ask ?runner ?(tells_place = false) fixture judge =
+let ask ?runner ?(tells_place = false) ?(tells_results = false) fixture judge =
   Judgment.ask ?runner ~base_path:fixture.base_path ~keeper_name:"keeper-a" ~call_id:"a-call"
-    ~patch_id:"owner-mention" ~judge ~tells_place ~turn ~call ()
+    ~patch_id:"owner-mention" ~judge ~tells_place ~tells_results ~turn ~call ()
 ;;
 
 let answer ?(note = "") verdict = `Assoc [ "note", `String note; "verdict", `String verdict ]
@@ -374,25 +374,32 @@ let test_the_prompt_tells_every_name () =
      @ List.map Outside_text_vocabulary.effect_name Outside_text_vocabulary.askable_effects)
 ;;
 
-(* A judge that is told no place reads nothing of places, not even their field. *)
-let test_a_place_is_explained_where_one_is_told () =
+(* A judge that is not told a field reads nothing of it, not even its name. *)
+let test_a_field_is_explained_where_it_is_told () =
   with_fixture never_answers
   @@ fun fixture ->
   let judge = judge () in
-  let text_for tells_place =
+  let text_for ?tells_place ?tells_results () =
     let told = ref "" in
     let listens ~runtime:_ ~system_prompt ~output_schema:_ ~prompt:_ =
       told := system_prompt;
       Ok (Yojson.Safe.to_string (answer "run"))
     in
-    ignore (ask fixture judge ~tells_place ~runner:listens : Judgment.judgment);
-    check_holds "the judge was asked" judge.instructions !told;
+    check_judgment "its answer decides" (Laws.Said Laws.Run_it)
+      (ask fixture judge ?tells_place ?tells_results ~runner:listens);
+    check_holds "the judge's own instructions" judge.instructions !told;
     !told
   in
-  check_holds "what a place means, for a call that says its place"
-    (Prompt_registry.get_prompt Prompt_names.judge_destination) (text_for true);
-  check bool "nothing of places, for a call that does not" false
-    (holds ("`" ^ Keeper_gate.destination_key ^ "`") (text_for false))
+  let untold = text_for () in
+  List.iter
+    (fun (field, slot, told) ->
+       check_holds ("what " ^ field ^ " means") (Prompt_registry.get_prompt slot) told;
+       check bool ("nothing of " ^ field) false (holds ("`" ^ field ^ "`") untold))
+    [ Keeper_gate.destination_key, Prompt_names.judge_destination, text_for ~tells_place:true ()
+    ; ( Keeper_gate.returned_key
+      , Prompt_names.judge_tool_call_results
+      , text_for ~tells_results:true () )
+    ]
 ;;
 
 (* {1 Reading an answer} *)
@@ -445,7 +452,7 @@ let () =
     ; ( "question"
       , [ test_case "the same for every model" `Quick test_every_model_is_told_the_same
         ; test_case "every name told" `Quick test_the_prompt_tells_every_name
-        ; test_case "a place explained" `Quick test_a_place_is_explained_where_one_is_told
+        ; test_case "a field explained" `Quick test_a_field_is_explained_where_it_is_told
         ] )
     ]
 ;;

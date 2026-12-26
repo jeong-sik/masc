@@ -559,7 +559,7 @@ let approved_web_search_resolution
       ~gate_context:(fun () ->
         { Masc.Keeper_gate.turn_id = Some 18
         ; origin = Keeper_approval_origin.unavailable
-        ; snapshot = `Assoc []
+        ; snapshot = (fun () -> `Assoc [])
         })
       ~name:"WebSearch"
       ~input

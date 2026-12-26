@@ -293,8 +293,8 @@ audience = "api.atlassian.com"
     .Keeper_identity_tools.offered
 ;;
 
-(* [turn_context] is what the turn's gate context opens with. A bundle built
-   with it also has the clock and the HTTP pool a turn has. *)
+(* [turn_context] is the turn's evidence for a judge. A bundle built with it
+   also has the clock and the HTTP pool a turn has. *)
 let with_bundle_tools
       ?turn_context
       ?(agent_core = false)
@@ -393,12 +393,7 @@ let with_bundle_tools
            ~publication_recovery
            ~ctx_snapshot
            ?clock:(Option.bind turn_context (fun _ -> Eio_context.get_clock_opt ()))
-           ?gate_context:
-             (Option.map
-                (fun initial ->
-                   Keeper_gate_causal_context.create
-                     ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial)
-                turn_context)
+           ?gate_context:turn_context
            ~capability_surface
            ?identity_surface:
              (if with_identity_surface then Some
@@ -1331,8 +1326,15 @@ let test_the_bundle_asks_once_whether_a_read_skill_applies () =
   let current_work = "inspect the current task" in
   let secret = "synthetic-turn-secret" in
   let turn_context =
-    `Assoc [ "user_message", `String current_work; "password", `String secret ]
+    Keeper_gate_causal_context.create
+      ~origin:Keeper_approval_origin.unavailable
+      ~turn_id:(Some 1)
+      ~initial:(`Assoc [ "user_message", `String current_work; "password", `String secret ])
   in
+  Keeper_gate_causal_context.(
+    record turn_context
+      (completed_call ~operation:"read_notes" ~input:`Null ~returned:"ordinary result"
+         (Tool_result.Completed ())));
   with_bundle_tools ~turn_context ~install_eio_context:true
     ~check_bundle:(fun _config bundle net sw ->
       let clock =
@@ -1370,7 +1372,9 @@ let test_the_bundle_asks_once_whether_a_read_skill_applies () =
       check bool "with the setting off the body is served" true
         (contains ~needle:body (read ~skill_applicability:false));
       check int "and nobody is asked" 0 (Exact_output_fixture.post_count server);
-      let served = read ~skill_applicability:true in
+      let served =
+        Masc_test_deps.with_judges_told_more (fun () -> read ~skill_applicability:true)
+      in
       check bool "the answer reaches the Keeper" true (contains ~needle:"not_applicable" served);
       check bool "and does not withhold the body" true (contains ~needle:body served);
       match Atomic.get server.requests with
@@ -1386,8 +1390,61 @@ let test_the_bundle_asks_once_whether_a_read_skill_applies () =
             |> member "initial"
             |> member "user_message"
             |> to_string);
-        check bool "but no secret of the turn" false (contains ~needle:secret request)
+        check bool "but no secret of the turn" false (contains ~needle:secret request);
+        check (list string) "judge opt-in does not extend the applicability request"
+          [ "read_notes" ]
+          Yojson.Safe.Util.(
+            state |> member "turn_context" |> member "completed_tool_calls" |> to_list
+            |> List.map (fun call -> call |> member "operation" |> to_string));
+        check bool "and not of what that gave back" false
+          Yojson.Safe.(contains ~needle:body (to_string (Util.member "turn_context" state)))
       | requests -> failf "one read asked %d times" (List.length requests))
+    (fun _ _ _ _ _ _ -> ())
+;;
+
+(* The Skill reader and the listing answer the model without the handler of the
+   other tools. Their inputs and results are additional evidence. *)
+let test_the_judge_reads_the_calls_of_the_reader_and_the_listing () =
+  let turn_context =
+    Keeper_gate_causal_context.create
+      ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 1) ~initial:`Null
+  in
+  with_bundle_tools ~turn_context ~install_eio_context:true
+    ~check_bundle:(fun config bundle _net _sw ->
+      let calls =
+        [ Keeper_instruction_skill.skill_tool_name
+        , `Assoc [ "identity", `Assoc [ "name", `String "gate-instruction" ] ]
+        ; Keeper_identity_tool_search.tool_name, `Assoc [ "names", `List [ `String "no_such_tool" ] ]
+        ]
+      in
+      let told =
+        List.map
+          (fun (name, input) ->
+             let named (tool : Agent_core.Tool.t) = String.equal tool.schema.name name in
+             match
+               List.find_opt named
+                 (bundle.Keeper_tools_agent_core.tools @ bundle.agent_core_tools)
+             with
+             | Some tool -> name, run_tool tool input
+             | None -> failf "the bundle offers no %s" name)
+          calls
+      in
+      let context =
+        Keeper_gate_causal_context.for_judge
+          ~base_path:config.Workspace.base_path ~keeper_name:"bundle-classifiable" turn_context
+      in
+      let evidence = context.snapshot () in
+      let shown reads_results =
+        Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest:0 evidence
+        |> fst |> Yojson.Safe.Util.member "completed_tool_calls" |> Yojson.Safe.Util.to_list
+      in
+      check (list (testable Yojson.Safe.pp Yojson.Safe.equal))
+        "no Skill or listing inputs after opt-out" [] (shown false);
+      check (list (pair string string)) "each call and what the model was told" told
+        Yojson.Safe.Util.(
+          shown true
+          |> List.map (fun call ->
+               call |> member "operation" |> to_string, call |> member "returned" |> to_string)))
     (fun _ _ _ _ _ _ -> ())
 ;;
 
@@ -1559,6 +1616,8 @@ let () =
             test_the_bundle_reads_a_skill_outside_the_selection_by_name
         ; test_case "the bundle asks once whether a read Skill applies" `Quick
             test_the_bundle_asks_once_whether_a_read_skill_applies
+        ; test_case "the judge reads the calls of the reader and the listing" `Quick
+            test_the_judge_reads_the_calls_of_the_reader_and_the_listing
         ] )
     ; ( "the approval policy"
       , [ test_case "can classify every tool in it" `Quick

@@ -1,4 +1,5 @@
 import type { ConfigFieldSpec } from '../../api/config-schema'
+import { JUDGE_READS_MORE } from './judge-reading-name'
 
 /** A setting's Korean name, what its value decides when the name does not already say it, and why it does nothing
  *  when the server says so. */
@@ -80,6 +81,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'approval.judge_max_concurrent': ['동시에 도는 자동 승인 판단의 수', 'Keeper 하나에 적용됩니다.'],
   'approval.judge_thinking_blocks': ['자동 승인 판단에 보내는 Keeper의 생각', '최근 것부터 이만큼 보냅니다. 0이면 보내지 않습니다.'],
   'approval.judge_stderr_bytes': ['자동 승인 판단에 보내는 오류 출력', '미리 돌려 본 명령이 거절됐을 때 오류 출력의 끝부분을 보냅니다.'],
+  'approval.judge_reads_instructions_and_results': [JUDGE_READS_MORE, '켜면 자동 판정과 패치의 심판에게 도구 결과와 함께 스킬 읽기, 도구 찾기, 연결한 서비스 호출의 입력도 보냅니다. 첨부파일을 읽을지 물을 때는 그때까지 끝난 호출도 보냅니다. 자동 판정에는 Keeper와 그룹의 지시문, 효과를 모르는 도구의 설명도 보냅니다. 심판 모델의 제공자는 Keeper의 제공자와 다를 수 있습니다. 저장한 시크릿과 토큰은 가리지만 문장에 적힌 비밀번호는 가리지 못합니다.'],
   'keeper_readers.operator_keepers': ['운영 Keeper 기록을 읽는 사람', '대화와 도구 결과, 그 Keeper만 쓰는 Add-on 기록의 원문이 보이고, 그 안에 섞인 시크릿도 보입니다.'],
   'turn.redact_account_names': ['계정 이름도 가리기', '시크릿 파일에 있는 GitHub 계정 이름 같은 것을 대화와 도구 결과에서 가립니다. 토큰과 비밀번호는 늘 가립니다.'],
   'skills.available-list': ['Keeper에게 보여 주는 스킬 목록'],

@@ -361,11 +361,19 @@ let make_tool_bundle_for_capability_surface
      projects [meta.sandbox_profile], so every call in this turn gets the same
      answer from the [meta] captured here. *)
   let turn_sandbox_factory = Some (Keeper_sandbox_factory.create ~config ~meta ()) in
-  let gate_context_provider =
-    Option.map
-      (fun context () -> Keeper_gate_causal_context.snapshot context)
-      gate_context
+  (* While the judges may not read what the calls gave back, it is neither masked for them
+     nor kept in the row of a waiting call. *)
+  let for_judge ?tool_description context =
+    if File_setting.(read judge_reads_instructions_and_results)
+    then
+      Keeper_gate_causal_context.for_judge
+        ~base_path:config.base_path
+        ~keeper_name:meta.name
+        ?tool_description
+        context
+    else Keeper_gate_causal_context.snapshot context
   in
+  let gate_context_provider = Option.map (fun context () -> for_judge context) gate_context in
   (* Host replay binds each source to its own execution and stops at the first
      repair. *)
   let gate_replay_inputs =
@@ -393,15 +401,25 @@ let make_tool_bundle_for_capability_surface
     | [ _ ], [ grant ] -> Some grant
     | ([] | _ :: _), ([] | _ :: _) -> None
   in
-  let record_gate_result =
-    Option.map
-      (fun context ~operation ~input result ->
-         Keeper_gate_causal_context.record_tool_result
-           context
-           ~operation
-           ~input
-           result)
-      gate_context
+  let record_gate_result = Option.map Keeper_gate_causal_context.record gate_context in
+  (* For a tool that the model reaches without [Keeper_tools_agent_core_handler],
+     which writes down the calls of the others. *)
+  let with_recorded_calls (tool : Agent_core.Tool.t) =
+    match record_gate_result with
+    | None -> tool
+    | Some record ->
+      let operation = tool.schema.name in
+      Agent_core.Tool.map_handler
+        (fun handler env input ->
+           let answer = handler env input in
+           let disposition =
+             match answer with
+             | Ok (_ : Agent_core.Types.tool_output) -> Tool_result.Completed ()
+             | Error (_ : Agent_core.Types.tool_error) -> Tool_result.Failed ()
+           in
+           record (Keeper_gate_causal_context.answered_call ~operation ~input answer disposition);
+           answer)
+        tool
   in
   (* A post ends the turn because it is the turn's answer. A conversation that
      takes no posts, such as a Slack guest's, is not answered that way: a post
@@ -675,10 +693,10 @@ let make_tool_bundle_for_capability_surface
                           let handler execution input =
                             let causal = Option.map Keeper_gate_causal_context.fork gate_context in
                             let call_gate_context = Option.map
-                                (fun context () -> Keeper_gate_causal_context.snapshot context) causal in
-                            let call_record_gate_result = Option.map (fun context ~operation ~input result ->
-                              Keeper_gate_causal_context.record_tool_result context ~operation ~input result;
-                              Option.iter (fun record -> record ~operation ~input result) record_gate_result) causal in
+                                (fun context () -> for_judge context) causal in
+                            let call_record_gate_result = Option.map (fun context call ->
+                              Keeper_gate_causal_context.record context call;
+                              Option.iter (fun record -> record call) record_gate_result) causal in
                             let h = make_h ~prepared_file
                                 ~call_source_context:(fun () -> original_source)
                                 ~call_gate_context ~call_record_gate_result () in
@@ -733,12 +751,13 @@ let make_tool_bundle_for_capability_surface
             ~assess_applicability:(fun ~reference ~body ->
               let context =
                 Option.map
-                  (fun capture () ->
+                  (fun context () ->
+                     let turn = Keeper_gate_causal_context.snapshot context in
                      turn_sent_outside
                        ~config
                        ~keeper_name:meta.name
-                       (capture ()).Keeper_gate.snapshot)
-                  gate_context_provider
+                       (turn.Keeper_gate.snapshot ()))
+                  gate_context
               in
               Typesafeai_skill_applicability.assess
                 ?clock
@@ -766,6 +785,7 @@ let make_tool_bundle_for_capability_surface
            result's writers itself. *)
         let tool =
           Keeper_tool_entry.recorded_tool ~config ~meta Keeper_tool_effect.skill_reader tool
+          |> with_recorded_calls
         in
         [ tool, loading, projection ]
   in
@@ -788,6 +808,7 @@ let make_tool_bundle_for_capability_surface
       ~meta
       ?continuation_channel
       ?gate_context:gate_context_provider
+      ?record_gate_result
       ?gate_grant
       ~accepts_image_input
       ~inline_ceiling_bytes
@@ -977,6 +998,7 @@ let make_tool_bundle_for_capability_surface
                    ~meta
                    Keeper_tool_effect.tool_search
                    listing.tool
+                 |> with_recorded_calls
              })
           listing
       in
@@ -1147,8 +1169,23 @@ let make_tool_bundle_for_capability_surface
   ; gate_replay_inputs
   ; gate_outside_text =
       (fun review ->
+        (* Every other effect is the host's own word for what the call does. Beside it a
+           description only gives the judge new doubts. *)
+        let tool_description =
+          match Keeper_outside_text.effect_kind review with
+          | Outside_text_laws.Writes_outside ->
+            let called = Keeper_outside_text.tool_name review in
+            List.find_map
+              (fun (tool : Agent_core.Tool.t) ->
+                 if String.equal tool.schema.name called
+                 then Some tool.schema.description
+                 else None)
+              tools
+          | Within | Answers_here | Posts_elsewhere | Hands_off | Persists | Sends_to_network
+          | Runs_code -> None
+        in
         Keeper_outside_text.gate review ~cycle_grants:held_grants
-          ~causal_context:(Option.map (fun snapshot -> snapshot ()) gate_context_provider)
+          ~causal_context:(Option.map (for_judge ?tool_description) gate_context)
           ~on_deferred:mark_external_effect_deferred ())
   ; turn_sandbox_factory
   }

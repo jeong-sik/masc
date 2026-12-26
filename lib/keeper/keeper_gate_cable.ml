@@ -37,6 +37,7 @@ type host =
       judge:Patchbay_judges.judge ->
       call_id:string ->
       tells_place:bool ->
+      tells_results:bool ->
       turn:string ->
       call:string ->
       judgment
@@ -97,7 +98,7 @@ let read (request : Keeper_gate_types.request) =
      | Some _ | None -> Laws.Wired wired)
 ;;
 
-let evidence ~destination (request : Keeper_gate_types.request) =
+let evidence ~reads_results ~destination (request : Keeper_gate_types.request) =
   let keep_newest = File_setting.(read judge_thinking_blocks) in
   let refused_by_person =
     Keeper_approval_queue.person_refusal
@@ -124,7 +125,7 @@ let evidence ~destination (request : Keeper_gate_types.request) =
       match request.causal_context with
       | None -> `Null
       | Some { Keeper_gate_types.snapshot; _ } ->
-        fst (Hitl_summary_request.drop_thinking_blocks ~keep_newest snapshot)
+        fst (Hitl_summary_request.shown_to_judge ~reads_results ~keep_newest (snapshot ()))
     in
     let call =
       `Assoc
@@ -139,7 +140,7 @@ let evidence ~destination (request : Keeper_gate_types.request) =
          @ Option.to_list
              (Option.map (fun place -> Keeper_gate_types.destination_key, place) destination))
     in
-    masked turn, masked call)
+    masked turn, masked call, Hitl_summary_request.results_told ~reads_results turn)
 ;;
 
 let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch_id ~judge =
@@ -155,7 +156,8 @@ let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch
     (match
        Runtime_tool_withdrawal.wait (fun () ->
          let destination = Option.bind destination (fun look -> look ()) in
-         let turn, call = evidence ~destination request in
+         let reads_results = File_setting.(read judge_reads_instructions_and_results) in
+         let turn, call, tells_results = evidence ~reads_results ~destination request in
          host.judge
            ~base_path:request.base_path
            ~keeper_name:request.keeper_name
@@ -163,6 +165,7 @@ let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch
            ~judge
            ~call_id
            ~tells_place:(Option.is_some destination)
+           ~tells_results
            ~turn
            ~call)
      with

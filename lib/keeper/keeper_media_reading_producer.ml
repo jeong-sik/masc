@@ -23,7 +23,7 @@ type t = {
   meta : Keeper_meta_contract.keeper_meta;
   media_store : Agent_core.History.media_store;
   declarations : Runtime_schema.media_reader_decl list option;
-  causal_context : Keeper_gate.causal_context option;
+  gate_context : (unit -> Keeper_gate.causal_context) option;
   channel : Keeper_continuation_channel.t;
   timeout_sec : float;
   endpoint : unit -> (Remote.t, string) result;
@@ -36,10 +36,10 @@ type t = {
 }
 
 let create_with ~endpoint ~retain_original ~config ~(meta : Keeper_meta_contract.keeper_meta)
-    ~turn_sandbox_factory:_ ~media_store ~declarations ~causal_context
+    ~turn_sandbox_factory:_ ~media_store ~declarations ~gate_context
     ~continuation_channel () =
   { config; meta; media_store; declarations;
-    causal_context;
+    gate_context;
     channel = Option.value continuation_channel ~default:
       (Keeper_continuation_channel.unrouted "media reader has no continuation channel");
     timeout_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ();
@@ -49,12 +49,12 @@ let create_with ~endpoint ~retain_original ~config ~(meta : Keeper_meta_contract
     staged = Hashtbl.create 4 }
 
 let create ~config ~meta ~turn_sandbox_factory ~media_store ~declarations
-    ~causal_context ~continuation_channel () =
+    ~gate_context ~continuation_channel () =
   let endpoint () =
     let cwd = Keeper_sandbox_repo_path.playground_root_no_create ~config ~meta in
     Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory ~config ~meta ~cwd () in
   create_with ~endpoint ~retain_original:Owner.retain ~config ~meta ~turn_sandbox_factory
-    ~media_store ~declarations ~causal_context ~continuation_channel ()
+    ~media_store ~declarations ~gate_context ~continuation_channel ()
 
 let owner_result result = Result.map_error (fun error -> Media.Owner_failed error) result
 let original_result result = Result.map_error (fun error -> Media.Original_failed error) result
@@ -466,7 +466,8 @@ let create_original t ~key subject declaration =
       ~expected_argv:(declaration.Runtime_schema.command :: declaration.args)
       |> Result.map_error (fun error -> Media.Binding_refused error) in
   let* original = original_result (Original.create ~execution_id:(Agent_core.Event_bus.fresh_id ())
-      ~source ~declaration ~launch:binding ~causal_context:t.causal_context
+      ~source ~declaration ~launch:binding
+      ~causal_context:(Option.map (fun current -> current ()) t.gate_context)
       ~task_id:(Option.map Keeper_id.Task_id.to_string t.meta.current_task_id)
       ~continuation_channel:t.channel) in
   Hashtbl.replace t.staged key (original, prepared);
@@ -647,7 +648,7 @@ let replay ~config ~meta ~turn_sandbox_factory ~grant ~approval_id ~input =
     let t = create ~config ~meta ~turn_sandbox_factory
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.Workspace.base_path)
         ~declarations:(Runtime.media_reader_declarations ())
-        ~causal_context:(Original.causal_context (original retained))
+        ~gate_context:(Option.map Fun.const (Original.causal_context (original retained)))
         ~continuation_channel:(Some (Original.continuation_channel (original retained))) () in
     let* prepared = prepare_original t retained in
     let* admitted = admit t ~grant ~approval_id retained prepared in
@@ -663,7 +664,7 @@ let replay ~config ~meta ~turn_sandbox_factory ~grant ~approval_id ~input =
 
 module For_testing = struct
   let create ~endpoint ?(retain_original=Owner.retain) ~config ~meta ~turn_sandbox_factory
-      ~media_store ~declarations ~causal_context ~continuation_channel () =
+      ~media_store ~declarations ~gate_context ~continuation_channel () =
     create_with ~endpoint ~retain_original ~config ~meta ~turn_sandbox_factory
-      ~media_store ~declarations ~causal_context ~continuation_channel ()
+      ~media_store ~declarations ~gate_context ~continuation_channel ()
 end

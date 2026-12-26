@@ -10,10 +10,13 @@ module Schema = Masc.Keeper_structured_output_schema
 module Worker = Masc.Hitl_summary_worker
 module Request = Masc.Hitl_summary_request
 module Original = Masc.Hitl_judge_original
+module Declared = Masc.Keeper_declared_instructions
 
 let request_message_texts entry =
   let system_prompt =
-    match Original.system_prompt ~tells_place:false with
+    match
+      Original.system_prompt ~tells_place:false ~tells_instructions:false ~tells_results:false
+    with
     | Ok prompt -> prompt
     | Error detail -> fail detail
   in
@@ -111,8 +114,7 @@ let test_the_judge_is_not_shown_the_keepers_reasoning () =
   install_queue base_path;
   let entry = pending_entry ~base_path () in
   let bundle =
-    Request.capture_context_bundle
-      ~entry:{ entry with request_context = Some context_with_thinking }
+    captured { entry with request_context = Some context_with_thinking }
   in
   let open Yojson.Safe.Util in
   check (list string) "what the Keeper did survives; what it told itself does not"
@@ -121,6 +123,48 @@ let test_the_judge_is_not_shown_the_keepers_reasoning () =
      that never reasoned. *)
   check yojson "and the judge is told how much was cut" (`Int 1)
     (bundle |> member "thinking_blocks_omitted")
+
+(* A provider reads from its cache what the start of a question has in common with the
+   question before. For two calls of one turn that is all but the later of the calls. *)
+let test_the_questions_of_a_turn_share_their_start () =
+  with_temp_dir "hitl-shared-start" @@ fun base_path ->
+  install_queue base_path;
+  let instructions = "You look after the release notes." in
+  declare_keeper ~base_path ~instructions "keeper";
+  let entry = pending_entry ~base_path () in
+  let bundle ~input ~ended =
+    let ended = List.map (fun text -> `Assoc [ "returned", `String text ]) ended in
+    let request_context =
+      `Assoc
+        [ "initial", `Assoc [ "user_message", `String "write this week's notes" ]
+        ; "completed_tool_calls", `List ended
+        ]
+    in
+    context_bundle
+      ~reads_results:true
+      { entry with input; request_context = Some request_context }
+  in
+  let earlier = bundle ~input:(`Assoc [ "a", `Int 1 ]) ~ended:[ "the merged list" ] in
+  let later =
+    bundle ~input:(`Assoc [ "z", `Int 2 ]) ~ended:[ "the merged list"; "the old notes" ]
+  in
+  let asked bundle = Yojson.Safe.to_string (Request.shared_first bundle) in
+  let first = asked earlier in
+  let second = asked later in
+  let rec shared n =
+    if n < Int.min (String.length first) (String.length second)
+       && Char.equal first.[n] second.[n]
+    then shared (n + 1)
+    else n
+  in
+  let start = String.sub second 0 (shared 0) in
+  List.iter
+    (fun text ->
+       check bool (text ^ " is in the shared start") true
+         (Astring.String.is_infix ~affix:text start))
+    [ instructions; "write this week's notes"; "the merged list" ];
+  check yojson "the judge reads the same content" later (Yojson.Safe.from_string second)
+;;
 
 let test_the_judge_uses_the_approval_display_policy () =
   with_temp_dir "hitl-display-policy" @@ fun base_path ->
@@ -202,7 +246,7 @@ let test_a_turn_without_reasoning_reports_nothing_cut () =
   with_temp_dir "hitl-no-thinking" @@ fun base_path ->
   install_queue base_path;
   let entry = pending_entry ~base_path () in
-  let bundle = Request.capture_context_bundle ~entry in
+  let bundle = captured entry in
   let open Yojson.Safe.Util in
   check yojson "nothing was cut" (`Int 0)
     (bundle |> member "thinking_blocks_omitted")
@@ -222,12 +266,12 @@ let test_the_judge_sees_what_the_box_refused () =
   in
   let open Yojson.Safe.Util in
   let boxed =
-    Request.capture_context_bundle ~entry:{ entry with observation = Some refusal }
+    captured { entry with observation = Some refusal }
   in
   check yojson "the refusal travels whole"
     (QT.observed_refusal_to_yojson refusal)
     (boxed |> member "observation");
-  let unboxed = Request.capture_context_bundle ~entry in
+  let unboxed = captured entry in
   check yojson "no box run, no field" `Null (unboxed |> member "observation")
 ;;
 
@@ -239,8 +283,7 @@ let test_a_context_of_another_shape_is_carried_through () =
   let entry = pending_entry ~base_path () in
   let foreign = `Assoc [ "something_else", `List [ `String "kept" ] ] in
   let bundle =
-    Request.capture_context_bundle
-      ~entry:{ entry with request_context = Some foreign }
+    captured { entry with request_context = Some foreign }
   in
   let open Yojson.Safe.Util in
   check yojson "carried through unchanged" foreign
@@ -258,8 +301,7 @@ let test_the_newest_reasoning_can_be_kept () =
   let entry = pending_entry ~base_path () in
   with_thinking_blocks_kept 1 @@ fun () ->
   let bundle =
-    Request.capture_context_bundle
-      ~entry:{ entry with request_context = Some context_with_thinking }
+    captured { entry with request_context = Some context_with_thinking }
   in
   let open Yojson.Safe.Util in
   check (list string) "the reasoning survives beside what was done"
@@ -294,8 +336,7 @@ let test_the_budget_keeps_the_newest_not_the_first () =
   in
   with_thinking_blocks_kept 1 @@ fun () ->
   let bundle =
-    Request.capture_context_bundle
-      ~entry:{ entry with request_context = Some context }
+    captured { entry with request_context = Some context }
   in
   let open Yojson.Safe.Util in
   let kept =
@@ -317,7 +358,7 @@ let test_context_bundle_is_exact () =
   with_temp_dir "hitl-context" @@ fun base_path ->
   install_queue base_path;
   let entry = pending_entry ~base_path () in
-  let bundle = Request.capture_context_bundle ~entry in
+  let bundle = captured entry in
   let open Yojson.Safe.Util in
   check yojson "exact input" entry.input (bundle |> member "input");
   check yojson
@@ -326,6 +367,122 @@ let test_context_bundle_is_exact () =
     (bundle |> member "request_context");
   check yojson "context is whole" (`Bool false) (bundle |> member "partial_context");
   check yojson "no derived classification" `Null (bundle |> member "classification")
+;;
+
+(* An approval can wait while the operator edits the files, so the judge hears
+   the text of now, not one the row kept. *)
+let test_the_judge_is_told_what_the_keeper_is_there_to_do () =
+  with_temp_dir "hitl-instructions" @@ fun base_path ->
+  install_queue base_path;
+  let entry = pending_entry ~base_path () in
+  let declare ?group instructions =
+    declare_keeper ?group ~base_path ~instructions entry.keeper_name
+  in
+  let told label expected =
+    check (option yojson) label expected
+      (Request.instructions_told (captured ~reads_results:true entry))
+  in
+  let untold label =
+    let newest = (Log.Ring.bounds ()).total - 1 in
+    told label None;
+    let why =
+      match Declared.read ~base_path ~keeper_name:entry.keeper_name with
+      | Ok (_ : Declared.t) -> fail (label ^ ": both texts read")
+      | Error detail -> detail
+    in
+    check bool (label ^ ": the operator can read why") true
+      (List.exists
+         (fun (line : Log.Ring.entry) ->
+            Option.equal String.equal line.keeper_name (Some entry.keeper_name)
+            && Astring.String.is_infix ~affix:why line.message)
+         (Log.Ring.recent ~min_level:(Log.level_to_int Log.Warn) ~since_seq:newest ()))
+  in
+  untold "nothing is said of a declaration that is not there";
+  declare "Host the evening show.";
+  told "its own instructions" (Some (`Assoc [ "keeper", `String "Host the evening show." ]));
+  save_in_masc ~base_path "config/groups/radio.toml"
+    "[group]\nname = \"Radio\"\ninstructions = \"Read the queue first.\"\n";
+  save_in_masc ~base_path (Printf.sprintf "secrets/%s/env/STUDIO_TOKEN" entry.keeper_name)
+    "synthetic-value-of-the-studio-door\n";
+  declare ~group:"radio"
+    "Host the late show. The door opens with synthetic-value-of-the-studio-door.";
+  told "the edited text, its group's, and no secret"
+    (Some
+       (`Assoc
+         [ "keeper", `String "Host the late show. The door opens with [REDACTED]."
+         ; "group", `String "Read the queue first."
+         ]));
+  save_in_masc ~base_path "config/groups/radio.toml" "[group\n";
+  untold "no half of it while the group's file does not read";
+  declare ~group:"nobody" "Host the late show.";
+  untold "nor while its group has no file";
+  declare ~group:"Not a group id" "Host the show at noon.";
+  untold "nor while what it names is no group id"
+;;
+
+(* The model of a judge can belong to another provider than the Keeper's. What a turn holds
+   besides the calls and the conversation goes there when the operator says so, and a waiting
+   row can still hold it from a time when that was the case. *)
+let test_a_row_shows_more_only_where_the_operator_allows_it () =
+  with_temp_dir "hitl-told-more" @@ fun base_path ->
+  install_queue base_path;
+  let entry = pending_entry ~base_path () in
+  declare_keeper ~base_path ~instructions:"Host the evening show." entry.keeper_name;
+  let row ~returned ~described =
+    let call =
+      `Assoc ([ "operation", `String "WebFetch"; "disposition", `String "completed" ] @ returned)
+    in
+    let context =
+      `Assoc
+        ([ "initial", `Assoc [ "user_message", `String "what is on tonight?" ]
+         ; Masc.Keeper_gate.completed_calls_key, `List [ call ]
+         ]
+         @ described)
+    in
+    { entry with request_context = Some context }
+  in
+  let plain = row ~returned:[] ~described:[] in
+  let more =
+    row
+      ~returned:[ Masc.Keeper_gate.returned_key, `String "the page of the day" ]
+      ~described:[ Masc.Keeper_gate.tool_description_key, `String "Starts a show." ]
+  in
+  check yojson "asked as about a row that never held it" (captured plain) (captured more);
+  check (option yojson) "without the instructions" None
+    (Request.instructions_told (captured more));
+  let told = captured ~reads_results:true more in
+  check yojson "what the calls gave back and what the tool says of itself"
+    (Option.get more.request_context)
+    (Yojson.Safe.Util.member "request_context" told);
+  check (option yojson) "and the instructions"
+    (Some (`Assoc [ "keeper", `String "Host the evening show." ]))
+    (Request.instructions_told told)
+;;
+
+let test_result_notice_survives_redaction_of_the_turn () =
+  with_temp_dir "hitl-result-notice" @@ fun base_path ->
+  install_queue base_path;
+  let entry = pending_entry ~base_path () in
+  (* This fixture spans a JSON field boundary, so the last masking pass
+     changes the serialized turn even though its individual atoms did not. *)
+  save_in_masc ~base_path (Printf.sprintf "secrets/%s/env/TEST_TOKEN" entry.keeper_name)
+    ({|"returned":"fixture prefix|} ^ "\n");
+  let request_context =
+    `Assoc
+      [ "completed_tool_calls",
+        `List [ `Assoc [ "returned", `String "fixture prefix remaining result" ] ]
+      ]
+  in
+  let entry = { entry with request_context = Some request_context } in
+  let masked, tells_results = Request.capture_context_bundle ~reads_results:true ~entry in
+  (match Request.request_context_told masked with
+   | Some (`String text) ->
+     check bool "part of the result is still sent" true
+       (Astring.String.is_infix ~affix:"remaining result" text)
+   | Some _ | None -> fail "final masking should serialize the turn as text");
+  check bool "the prompt explains the result" true tells_results;
+  let _, tells_results = Request.capture_context_bundle ~reads_results:false ~entry in
+  check bool "the prompt omits the explanation when results are disabled" false tells_results
 ;;
 
 let write_registered_masc_catalog base_path =
@@ -384,7 +541,7 @@ let test_host_context_identifies_registered_clone_and_destination_state () =
     |> List.hd
     |> member "catalog_match"
   in
-  let first = Request.capture_context_bundle ~entry in
+  let first = captured entry in
   check string "host provenance" "host_observed"
     (host_context first |> member "provenance" |> to_string);
   check string "durable task link" "task-636"
@@ -419,7 +576,7 @@ let test_host_context_identifies_registered_clone_and_destination_state () =
      |> member "state"
      |> to_string);
   Fs_compat.mkdir_p (Filename.concat cwd "repos/masc");
-  let after_create = Request.capture_context_bundle ~entry in
+  let after_create = captured entry in
   check string "the same resolved destination is now present" "present"
     (host_context after_create
      |> member "execution"
@@ -449,7 +606,7 @@ let test_host_context_reads_repositories_from_remote_syntax_and_gh_repo_flag () 
       ; input = execute_gate_input ~cwd argv
       }
     in
-    Request.capture_context_bundle ~entry
+    captured entry
     |> member "host_context"
     |> member "execution"
     |> member "repository_references"
@@ -531,7 +688,7 @@ let test_host_context_reports_a_missing_durable_task_link () =
        let entry = pending_entry ~base_path ~keeper_name:"fixture-keeper" () in
        let open Yojson.Safe.Util in
        let read_task_link () =
-         Request.capture_context_bundle ~entry
+         captured entry
          |> member "host_context"
          |> member "task_link"
        in
@@ -558,8 +715,7 @@ let test_missing_context_is_reported_as_partial () =
   install_queue base_path;
   let entry = pending_entry ~base_path () in
   let bundle =
-    Request.capture_context_bundle
-      ~entry:{ entry with request_context = None }
+    captured { entry with request_context = None }
   in
   let open Yojson.Safe.Util in
   check yojson "context is partial" (`Bool true) (bundle |> member "partial_context");
@@ -805,7 +961,12 @@ let test_json_syntax_request_is_prompt_only_and_carries_canonical_domain_schema 
 let test_judge_effect_prompt_comes_from_registry () =
   Prompt_registry.set_markdown_dir
     (Masc_test_deps.source_path "config/prompts");
-  match Worker.For_testing.system_prompt ~tells_place:false with
+  match
+    Worker.For_testing.system_prompt
+      ~tells_place:false
+      ~tells_instructions:false
+      ~tells_results:false
+  with
   | Error detail -> fail ("Gate judgment prompt unavailable: " ^ detail)
   | Ok prompt ->
     check bool "prompt is non-empty" true (String.trim prompt <> "");
@@ -825,6 +986,9 @@ let test_judge_effect_prompt_comes_from_registry () =
       (Prompt_registry.render_prompt_template Prompt_names.judge_effect
          [ "input_speaker", Prompt_registry.get_prompt Prompt_names.judge_input_speaker
          ; "destination", ""
+         ; "keeper_instructions", ""
+         ; "results", Prompt_registry.get_prompt Prompt_names.judge_effect_results_unseen
+         ; "read_text", Prompt_registry.get_prompt Prompt_names.judge_effect_read_text_unseen
          ])
       (Ok prompt);
     (* A field name, not wording: the judge reads who sent a message under
@@ -876,6 +1040,12 @@ let suites =
     , [ test_case "typed judgments" `Quick test_parse_typed_judgments
       ; test_case "invalid judgment fails loud" `Quick test_invalid_judgment_fails_loud
       ; test_case "exact context bundle" `Quick test_context_bundle_is_exact
+      ; test_case "the judge is told what the Keeper is there to do" `Quick
+            test_the_judge_is_told_what_the_keeper_is_there_to_do
+      ; test_case "a row shows more only where the operator allows it" `Quick
+          test_a_row_shows_more_only_where_the_operator_allows_it
+      ; test_case "the result notice survives redaction of the turn" `Quick
+          test_result_notice_survives_redaction_of_the_turn
       ; test_case "host context identifies registered clone" `Quick
             test_host_context_identifies_registered_clone_and_destination_state
       ; test_case "host context reads repositories from remote syntax and gh --repo" `Quick
@@ -886,6 +1056,8 @@ let suites =
             test_the_judge_is_not_shown_the_keepers_reasoning
       ; test_case "the judge sees what the box refused" `Quick
             test_the_judge_sees_what_the_box_refused
+      ; test_case "the questions of a turn share their start" `Quick
+          test_the_questions_of_a_turn_share_their_start
       ; test_case "the judge uses the approval display policy" `Quick
             test_the_judge_uses_the_approval_display_policy
       ; test_case "a turn without reasoning reports nothing cut" `Quick

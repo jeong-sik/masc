@@ -85,7 +85,7 @@ let context () =
       ~snapshot_ref:(Agent_core_sha256.hex "fixture intake") ~admitted_revision:3L ~board_post_id:None) in
   let origin = strings (Keeper_approval_origin.admitted_sources ~sources:[admitted]
       ~turn_ref:(Ids.Turn_ref.make ~trace_id:"media-fixture" ~absolute_turn:7)) in
-  { Keeper_gate.turn_id=Some 7; origin; snapshot=`Assoc ["captured", `List [`String "first"; `Int 2]] }
+  { Keeper_gate.turn_id=Some 7; origin; snapshot=(fun () -> `Assoc ["captured", `List [`String "first"; `Int 2]]) }
 
 let capture ?(decl=declaration) ?(execution_id="reserved-media-1") ?channel fixture =
   let _, launch = binding fixture decl in

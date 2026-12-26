@@ -7,9 +7,10 @@
     is the same rule; [test/fixtures/secret-display.json] holds both to it. *)
 
 val is_secret : string -> bool
-(** Any case, trimmed. A count of LLM tokens ([input_tokens], [max_tokens]) and a
-    name that points at a secret ([api_key_env], [token_file], [secret_path]) are
-    no secrets. *)
+(** Any case, trimmed. The words of a name can stand apart as in [access_token],
+    [access-token], [access.token] or [accessToken]. A count of LLM tokens ([input_tokens],
+    [maxTokens]) and a name that points at a secret ([api_key_env], [token_file],
+    [secret_path]) are no secrets. *)
 
 val mask_json : Yojson.Safe.t -> Yojson.Safe.t
 (** For an approval. Every string, number, boolean and null at or below such a name as
@@ -26,3 +27,22 @@ val mask_json_text : string -> string
     is no JSON, stays as written. Only for a text the server printed from JSON
     itself. In a command it would hide what runs: the parser drops comments, and
     in [{"db_password":1} // ; ./run.sh] the shell runs what is behind one. *)
+
+val mask_read_text : redact:(string -> string) -> string -> string
+(** For a text that is read and that nothing runs, as what a tool gave back. [redact] is
+    {!Prose_text_mask.redact}, or one that also masks a Keeper's own values.
+
+    JSON is masked as by {!mask_json_text}. A string in it can be JSON again
+    ([{"output":"{\"db_password\":1}"}]), and so can a line of a text that is no JSON. What
+    holds a mask then is printed again, on one line and without comments. All other text
+    goes through [redact] and then, for the names of {!is_secret}, through
+    {!Prose_text_mask.redact_named}.
+
+    Not found is a value that stands apart from its name: on the next line, as in a block of
+    YAML, in another field ([{"name":"DB_PASSWORD","value":"x"}]) or cell of a table
+    ([| password | x |]), or with no sign between them ([password x],
+    [<password>x</password>]). So is one whose name a cut took away, or whose name is none
+    of {!is_secret} ([API key: x]).
+
+    JSON nested too deep to read is masked whole, and so is JSON that holds a secret and a
+    NaN or an infinity, for that cannot be printed again. *)

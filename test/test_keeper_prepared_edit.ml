@@ -320,7 +320,7 @@ let test_public_edits_overlap_through_handler_and_bridge () =
       Yojson.Safe.Util.(member "trace_id" row |> to_string);
     check bool "actual execution identity is present" true
       (match Yojson.Safe.Util.member "execution_id" row with `String id -> id <> "" | _ -> false)) rows;
-  let snapshot = (Keeper_gate_causal_context.snapshot causal).snapshot in
+  let snapshot = (Keeper_gate_causal_context.snapshot causal).snapshot () in
   check int "both public results reached the turn Gate aggregate" 2
     Yojson.Safe.Util.(member "completed_tool_calls" snapshot |> to_list |> List.length)
 ;;

@@ -6,9 +6,10 @@ let closed ~base_path ~keeper_name ({ patch; cable; _ } : Patchbay_tool_path.t) 
     ~config:(Workspace.default_config base_path)
     ~keeper_name patch cable
 
-let judge ~base_path ~keeper_name ~patch_id ~judge ~call_id ~tells_place ~turn ~call =
-  Patchbay_judgment.ask ~base_path ~keeper_name ~patch_id ~judge ~call_id ~tells_place ~turn
-    ~call ()
+let judge ~base_path ~keeper_name ~patch_id ~judge ~call_id ~tells_place ~tells_results ~turn
+    ~call =
+  Patchbay_judgment.ask ~base_path ~keeper_name ~patch_id ~judge ~call_id ~tells_place
+    ~tells_results ~turn ~call ()
 
 (* The client can take its call back after the verdict too, so that one does not
    say that there was none. *)

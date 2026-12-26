@@ -677,7 +677,9 @@ let test_text_addressed_to_the_assistant_alone_stays_out_of_what_a_person_reads 
   check (Alcotest.bool) "the model reads it" true
     (List.exists (contains ~needle:"assistant-only-words") (blocks_of execution));
   check (Alcotest.bool) "a person does not" false
-    (contains ~needle:"assistant-only-words" execution.Execution.raw_output)
+    (contains ~needle:"assistant-only-words" execution.Execution.raw_output);
+  check (Alcotest.bool) "the judge of a later call reads what the model reads" true
+    (Option.exists (contains ~needle:"assistant-only-words") execution.Execution.whole_text)
 ;;
 
 (* ---- failures and renewal ---- *)

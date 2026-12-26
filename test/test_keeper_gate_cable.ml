@@ -142,7 +142,7 @@ let asked_by operation (call : Gate.request) =
       ~operation_id:(Keeper_operation_id.of_string operation |> get Fun.id)
       ~turn_ref:(Ids.Turn_ref.make ~trace_id:operation ~absolute_turn:1)
   in
-  { call with causal_context = Some { Gate.turn_id = Some 1; origin; snapshot = `Null } }
+  { call with causal_context = Some { Gate.turn_id = Some 1; origin; snapshot = (fun () -> `Null) } }
 ;;
 
 let decide ?cycle_grant ?(keeper_always_allow = false) request =
@@ -583,7 +583,7 @@ let test_what_the_judge_is_shown () =
   with_gate (fun _config base_path ->
     Cable.write ~base_path (for_posts ());
     let token = "sk-abcdefghijklmnopqrstuvwx" in
-    let snapshot =
+    let snapshot () =
       `Assoc
         [ "user_message", `String "tell the others"
         ; "db_password", `String "plain snapshot fixture value"
@@ -628,6 +628,34 @@ let test_what_the_judge_is_shown () =
           (fun text -> check bool "without the secret" false (contains text token))
           [ turn; shown ]
       | judged -> failf "expected two judgments, got %d" (List.length judged)))
+;;
+
+(* Its model can belong to another provider than the Keeper's. The turn goes there because
+   the patch says so. What the tools gave back goes there when the operator says that too. *)
+let test_the_judge_is_shown_results_only_where_the_operator_says_so () =
+  with_gate (fun _config base_path ->
+    Cable.write ~base_path (for_posts ());
+    let turn = Masc_test_deps.Judge_turn.capture ~base_path ~keeper_name in
+    let check_shown label ~turn ~expected ~tells =
+      let call = { (post ~base_path "a post") with causal_context = Some turn } in
+      Cable.with_host (fun () -> lets_run) (fun heard ->
+        check string (label ^ ": its verdict counts") "first-judge let calls-to-run of calls run"
+          (said (decide call));
+        match heard.judged with
+        | [ shown, (_ : string) ] ->
+          check (testable Yojson.Safe.pp Yojson.Safe.equal) (label ^ ": the turn") expected
+            (Yojson.Safe.from_string shown);
+          check (list bool) (label ^ ": what its text is asked to explain") [ tells ]
+            heard.tells_results
+        | judged -> failf "%s: expected one judgment, got %d" label (List.length judged))
+    in
+    Masc_test_deps.with_judges_told_more (fun () ->
+      check_shown "while enabled" ~turn ~tells:true
+        ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:true);
+      let turn, expected = Masc_test_deps.Judge_turn.media () in
+      check_shown "attachment without results" ~turn ~expected ~tells:false);
+    check_shown "after the operator turns it off" ~turn ~tells:false
+      ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:false))
 ;;
 
 (* Finding out where a call goes can cost a request to a service, so the judge that
@@ -723,7 +751,7 @@ let test_the_servers_host_keeps_a_line_of_each_taken_call () =
       { Masc.Patchbay_tool_gate.host with
         Masc.Keeper_gate_cable.judge =
           (fun ~base_path:_ ~keeper_name:_ ~patch_id:_ ~judge:_ ~call_id:_ ~tells_place:_
-               ~turn:_ ~call:_ -> judgment)
+               ~tells_results:_ ~turn:_ ~call:_ -> judgment)
       }
     in
     let secret = "meet at noon" in
@@ -812,6 +840,8 @@ let () =
             test_a_withdrawn_call_does_not_run
         ; test_case "a closed cable asks nobody" `Quick test_a_closed_cable_asks_nobody
         ; test_case "what the judge is shown" `Quick test_what_the_judge_is_shown
+        ; test_case "results only where the operator says so" `Quick
+            test_the_judge_is_shown_results_only_where_the_operator_says_so
         ; test_case "where the call goes" `Quick test_the_judge_is_told_where_a_call_goes
         ; test_case "the tools say where their calls go" `Quick
             test_the_tools_say_where_their_calls_go

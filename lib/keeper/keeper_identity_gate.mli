@@ -86,6 +86,7 @@ val agent_tool :
   meta:Keeper_meta_contract.keeper_meta ->
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
+  ?record_gate_result:(Keeper_gate_causal_context.completed_call -> unit) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
   inline_ceiling_bytes:(unit -> int) ->
       (** The inline ceiling of the lane that runs the call, asked per call
@@ -105,9 +106,9 @@ val agent_tool :
     tool's calls run one at a time. The mark changes nothing else: the effect of
     a call stays possible.
 
-    Dispatch observers and the tool-call log receive the same disposition for
-    this invocation. A successful answer carrying an approval request therefore
-    records a deferred call even though Agent Core received [Ok].
+    Dispatch observers, the tool-call log and [record_gate_result] receive the
+    same disposition for this invocation. A successful answer carrying an approval
+    request therefore records a deferred call even though Agent Core received [Ok].
 
     The service's text is held to [inline_ceiling_bytes] by
     {!Keeper_identity_tools.tool_result_of_call}; admitted images stay typed,

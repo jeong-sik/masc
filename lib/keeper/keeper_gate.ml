@@ -592,6 +592,14 @@ let review_grant_unavailable error =
    on the same wake must leave the original approval available. *)
 let defer_review ?destination ~authorize ~channel (request : request) =
   let module Grants = Keeper_approval_queue_grant in
+  (* The evidence is written out once, for both questions that can follow. *)
+  let written_out (context : causal_context) =
+    let written = context.snapshot () in
+    { context with snapshot = (fun () -> written) }
+  in
+  let request =
+    { request with causal_context = Option.map written_out request.causal_context }
+  in
   let submitted =
     submit
       ?destination:(destination_for request (review_reason request.operation) destination)
@@ -621,8 +629,9 @@ let defer_review ?destination ~authorize ~channel (request : request) =
       | Ineligible ->
         (* Close the stale grant using the durable one-shot transition. No
            effect is released. Concurrent submissions share the replacement.
-           The place is looked up first: a service that answers slowly would
-           hold the call between the two without a grant or a question. *)
+           The place is looked up first, as the evidence is written out first: what
+           takes long would hold the call between the two without a grant or a
+           question. *)
         let place = Option.bind (judges_look reason destination) (fun look -> look ()) in
         match Grants.consume_review review with
         | Error error -> review_grant_unavailable error

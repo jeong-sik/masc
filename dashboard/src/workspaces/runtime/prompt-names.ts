@@ -76,7 +76,7 @@ const GROUPS: readonly PromptGroupSpec[] = [
     ],
   },
   {
-    title: { ko: '패널 심의', en: 'Panel deliberation' },
+    title: { ko: 'Patchbay 패널 심의', en: 'Patchbay panel deliberation' },
     prompts: [
       ['fusion.judge', '답을 모으는 심판', '여러 모델의 답을 하나로 모읍니다.'],
       ['fusion.judge.meta', '심판들의 답을 모으는 심판', '심판이 여럿일 때 심판들의 답을 다시 하나로 모읍니다.'],

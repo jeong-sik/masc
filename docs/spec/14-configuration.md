@@ -38,7 +38,7 @@ observable.
 | Gate mode and judge runtime | MASC Gate config | generic, no product/tool cases |
 | Scheduler conditions | MASC Scheduler | explicit time/event expressions |
 | Connector bindings | Connector config | typed external space identity |
-| Patchbay panel deliberation (`[fusion]`) | Patchbay config | explicit panel members, each the name of an order, plus Judge runtime |
+| Panel deliberation | Patchbay patch | model orders, instructions and cables for each panel and its judges |
 
 Checked-in constants are preferred when a value is an invariant rather than an
 operator choice. Configurability is not added speculatively.
@@ -191,18 +191,20 @@ space and channel identity. Secrets/credentials remain at the connector's
 credential boundary. Core MASC configuration does not recognize Discord,
 GitHub, or another product in authorization logic.
 
-## 6. Patchbay Panel Deliberation (`[fusion]`)
+## 6. Patchbay panel deliberation
 
-The `[fusion]` configuration table declares panel members and a Judge runtime
-explicitly for multi-model panel deliberation in Patchbay.
-Each member result or failure is durable; the Judge receives the complete
-available evidence asynchronously. There is no minimum response quorum,
-majority authority, fixed concurrency budget, token budget, or semantic timeout
-formula. The conclusion leaves through the `out.settled` or `out.degraded` jack
-of the preset's Patchbay module, and the cables there decide who receives it.
+An operator opens a panel template and saves a copy in `patches/<id>.toml`.
+Each model seat is one `[[utilities]]` entry with its own instructions.
+A seat can name a model order or follow the workspace default. An explicit
+order must exist when the operator enables the connected seat.
 
-Judge-of-Judges is a wiring of the same deliberation seats in Patchbay, not a new
-hierarchy.
+A cable to `fusion:<name>.in.deliberate` selects the seats of that name in
+the same patch. The event captures their declarations and wiring together.
+Only seats on a path from input to output run. Each judge receives the
+answers and earlier syntheses connected to it. If fewer than `min_answered`
+panelists answer, the judges do not run. The receipt routes the conclusion
+or failure through `out.settled` or `out.degraded` in the originating patch,
+including when delivery is retried.
 
 ## 7. Observability
 

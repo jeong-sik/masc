@@ -1,6 +1,7 @@
 /** What the trigger wizard's setup form holds, and how each choice in it changes the rest. */
 
 import type { WebhookIdentity, WebhookProtocol } from '../runtime/addon-inputs'
+import type { ConditionDraft } from '../runtime/webhook-condition'
 import {
   freeWebhookPort,
   generateBridgeToken,
@@ -97,6 +98,7 @@ export interface WizardDraft {
   readonly bindingId: string
   readonly port: string
   readonly tolerance: string
+  readonly conditions: readonly ConditionDraft[]
   readonly identity: WebhookIdentity
   readonly destination: string
   readonly signalArg: string
@@ -182,6 +184,7 @@ export function newDraft(choice: WizardTriggerChoice, installation: WebhookDecla
     waiting: null,
     notice: null,
     identity: lockedIdentity(installation) ?? { kind: 'installation' },
+    conditions: [],
     customSender: false,
     groupInPort: 'dispatch_one',
     outboundEvent: 'turn_closed',

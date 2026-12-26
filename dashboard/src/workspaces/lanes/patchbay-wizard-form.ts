@@ -5,6 +5,8 @@ import { ArrowLeft, ChevronDown, ChevronRight, Eye, EyeOff, KeyRound, RefreshCw,
 import { html } from '../../lib/html'
 import { isImeComposing } from '../../lib/keyboard'
 import { needsWebhookKey, WEBHOOK_PROTOCOL_INFO, webhookGuide, type WebhookDeclarationInventory } from '../runtime/addon-webhooks'
+import type { ConditionDraft } from '../runtime/webhook-condition'
+import { WebhookConditionEditor } from '../runtime/webhook-condition-editor'
 import type { WizardRefusal } from './patchbay-wizard-connect'
 import {
   awaitsServiceKey,
@@ -224,9 +226,16 @@ export function WizardForm(props: WizardFormProps) {
         >
           <${advancedOpen ? ChevronDown : ChevronRight} size=${14} aria-hidden="true" />
           <span>고급 설정 · <code className="mono">${draft.bindingId}</code> / <code className="mono">${draft.port}</code></span>
+          ${isWebhook && direction === 'inbound' && draft.conditions.length > 0 && html`
+            <span>전달 조건 ${draft.conditions.length}개</span>
+          `}
         </button>
         ${advancedOpen && html`
           <${AdvancedSection} ...${section} locked=${locked} defaultKeeper=${props.keepers[0] ?? ''} showSecret=${showSecret} />
+          ${isWebhook && direction === 'inbound' && html`
+            <${WebhookConditionEditor} rows=${draft.conditions} disabled=${busy}
+              onChange=${(conditions: readonly ConditionDraft[]) => section.edit({ conditions })} />
+          `}
         `}
       </div>
 

@@ -1103,6 +1103,13 @@
   test_keeper_cycle_failed_runtime_attribution
   test_keeper_degraded_retry_applied
   test_keeper_surface_post
+  test_keeper_surface_post_args
+  test_keeper_surface_post_conversation
+  test_keeper_surface_post_files
+  test_keeper_surface_post_fixture
+  test_keeper_surface_post_mentions
+  test_keeper_surface_post_replay
+  test_keeper_surface_post_target
   test_keeper_chat_store_append_result
   test_keeper_chat_store_approval_summary
   test_fact_retention_reachability
@@ -1343,7 +1350,14 @@
 
 (test
  (name test_keeper_event_queue_state_v2)
- (modules test_keeper_event_queue_state_v2)
+ (modules
+   test_keeper_event_queue_state_v2
+   test_keeper_event_queue_state_v2_durability
+   test_keeper_event_queue_state_v2_fixture
+   test_keeper_event_queue_state_v2_outbox
+   test_keeper_event_queue_state_v2_reads
+   test_keeper_event_queue_state_v2_state
+   test_keeper_event_queue_state_v2_turns)
  (deps (source_tree %{workspace_root}/config/prompts))
  (libraries alcotest masc_test_deps))
 
@@ -5753,7 +5767,15 @@
 
 (test
  (name test_patchbay_runtime)
- (modules test_patchbay_runtime)
+ (modules
+   test_patchbay_runtime
+   test_patchbay_runtime_fixture
+   test_patchbay_runtime_fusion
+   test_patchbay_runtime_kept_rows
+   test_patchbay_runtime_passage
+   test_patchbay_runtime_routing
+   test_patchbay_runtime_tasks
+   test_patchbay_runtime_unread)
  (libraries
   masc_test_deps
   masc.failure_progress_laws

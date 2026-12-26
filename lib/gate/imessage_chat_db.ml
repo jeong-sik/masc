@@ -158,9 +158,12 @@ let extract_attributed_body_text blob =
 
 let poll_batch_limit = 100
 
-(* Excludes outbound messages, Tapbacks/stickers (associated_message_type <> 0),
-   rows carrying neither text nor attributedBody, and SMS. The LIMIT bounds one
-   page; [read_new] scans past pages whose rows all decode to empty bodies. *)
+(* Excludes outbound messages, Tapbacks/stickers (associated_message_type <> 0)
+   and rows carrying neither text nor attributedBody. No service is left out:
+   an iPhone forwards its texts into the same table, and the binding of the
+   conversation already decides whose messages a Keeper gets. The LIMIT bounds
+   one page; [read_new] scans past pages whose rows all decode to empty
+   bodies. *)
 let poll_sql =
   {sql|
 SELECT DISTINCT
@@ -184,7 +187,6 @@ WHERE m.ROWID > ?
     (m.text IS NOT NULL AND m.text != '')
     OR m.attributedBody IS NOT NULL
   )
-  AND m.service = 'iMessage'
 ORDER BY m.ROWID ASC
 LIMIT ?
 |sql}

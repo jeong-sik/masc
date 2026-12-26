@@ -1068,6 +1068,8 @@ describe('SimpleConnectorSection', () => {
   it('guards against iMessage chat_guid pastes with 1-click chat_identifier extraction, says when no chat with oneself is known, and copies safe lookup command', async () => {
     expect(extractIMessageChatIdentifier('iMessage;-;+821012345678')).toBe('+821012345678')
     expect(extractIMessageChatIdentifier('any;+;chat42')).toBe('chat42')
+    expect(extractIMessageChatIdentifier('SMS;-;+821012345678')).toBe('+821012345678')
+    expect(extractIMessageChatIdentifier('RCS;-;+821012345678')).toBe('+821012345678')
     expect(extractIMessageChatIdentifier('+821012345678')).toBeNull()
 
     const view = render(

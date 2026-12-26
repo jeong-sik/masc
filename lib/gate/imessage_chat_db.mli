@@ -26,7 +26,10 @@ type inbound_row =
             loop advances. *)
   ; text : string  (** Message body. Never empty; the query excludes those. *)
   ; sent_at_unix : float  (** Unix seconds, converted from Apple's epoch. *)
-  ; service : string  (** Always ["iMessage"]; the query excludes SMS. *)
+  ; service : string
+        (** The word Messages.app stored for the way the message came:
+            ["iMessage"], ["SMS"], ["RCS"] or another one. Shown to the
+            Keeper, never compared. Empty when the row has none. *)
   ; sender : string  (** [handle.id] — a phone number or an email address. *)
   ; chat_guid : string  (** Messages.app chat handle, used to address replies. *)
   ; chat_identifier : string  (** Stable per-conversation id, used for binding. *)
@@ -85,7 +88,9 @@ val read_new : db_path:string -> after_rowid:int -> (inbound_row list, error) re
 (** Inbound messages with [ROWID > after_rowid], oldest first, at most 100 per
     batch. Reads [message.text] or decodes [message.attributedBody] when [text]
     is empty/[NULL], and excludes outbound rows, Tapbacks/stickers
-    ([associated_message_type <> 0]), empty/attachment-only bodies, and SMS. *)
+    ([associated_message_type <> 0]) and empty/attachment-only bodies. Texts
+    that an iPhone forwards to this Mac are rows of the same table and are
+    read like iMessages. *)
 
 val resolve_self_chat_guid : db_path:string -> (string option, error) result
 (** The chat guid of the note-to-self conversation — the one whose identifier

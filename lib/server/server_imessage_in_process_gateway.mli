@@ -52,6 +52,15 @@ module For_testing : sig
       from a gate outcome to "advance" or "leave it" is the whole delivery
       guarantee, so it is a function that can be tested rather than a shape
       buried in the loop. *)
+
+  val handle_row :
+    dispatch_for_delivery:
+      (Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
+    row:Imessage_chat_db.inbound_row ->
+    disposition
+  (** One row of a poll: find the Keeper bound to its conversation, hand the
+      message to [dispatch_for_delivery], and say whether the cursor may pass
+      it. A row of an unbound conversation is dropped without a trace. *)
 end
 
 val start :

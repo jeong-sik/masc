@@ -135,10 +135,12 @@ let create_fixture path =
      (2, 'iMessage;+;chat42', 'chat42', 'Lunch crew', 'iMessage', \
      'E:me@example.com'), \
      (3, 'iMessage;-;me@example.com', 'me@example.com', '', 'iMessage', \
-     'E:me@example.com')";
-  (* 1 inbound; 2 outbound; 3 empty; 4 NULL text & NULL attributedBody; 5 SMS;
-     6 inbound, group; 7 Tapback add (Liked 2001); 8 Tapback remove (3000);
-     9 Tapback emoji (2006); 10 Sticker (1000). *)
+     'E:me@example.com'), \
+     (4, 'SMS;-;+821012345678', '+821012345678', '', 'SMS', \
+     'P:+821055556666')";
+  (* 1 inbound; 2 outbound; 3 empty; 4 NULL text & NULL attributedBody; 5 a
+     text the iPhone forwarded; 6 inbound, group; 7 Tapback add (Liked 2001);
+     8 Tapback remove (3000); 9 Tapback emoji (2006); 10 Sticker (1000). *)
   exec
     "INSERT INTO message (ROWID, text, attributedBody, date, is_from_me, \
      service, handle_id, associated_message_type) VALUES \
@@ -154,7 +156,7 @@ let create_fixture path =
      (10, 'sticker', NULL, 10000000000, 0, 'iMessage', 1, 1000)";
   exec
     "INSERT INTO chat_message_join (chat_id, message_id) VALUES \
-     (1, 1), (1, 2), (1, 3), (1, 4), (2, 5), (2, 6), (1, 7), (1, 8), (1, 9), (1, 10)";
+     (1, 1), (1, 2), (1, 3), (1, 4), (4, 5), (2, 6), (1, 7), (1, 8), (1, 9), (1, 10)";
   (* 11 attachment-only attributedBody (U+FFFC with trailing attr key);
      12 attributedBody-only Korean UTF-8 message (macOS Ventura+ format);
      13 Tapback stored in attributedBody (must also be excluded). *)
@@ -331,19 +333,19 @@ let test_attributed_body_decoder () =
     ]
 ;;
 
-let test_poll_selects_only_inbound_imessages () =
+let test_poll_selects_only_inbound_messages () =
   with_temp_db @@ fun path ->
   create_fixture path;
   match Db.read_new ~db_path:path ~after_rowid:0 with
   | Error e -> failf "read_new failed: %s" (Db.error_to_string e)
   | Ok rows ->
     check (list int)
-      "own replies, empty bodies, NULL text, SMS, Tapbacks, stickers and \
+      "own replies, empty bodies, NULL text, Tapbacks, stickers and \
        attachment-only blobs are excluded; attributedBody rows are decoded"
-      [ 1; 6; 12 ]
+      [ 1; 5; 6; 12 ]
       (List.map (fun (r : Db.inbound_row) -> r.rowid) rows);
     (match rows with
-     | [ first; second; third ] ->
+     | [ first; text; group; decoded ] ->
        check string "sender comes from the handle" "friend@example.com"
          first.sender;
        check string "chat identifier is the binding key" "friend@example.com"
@@ -351,12 +353,51 @@ let test_poll_selects_only_inbound_imessages () =
        check string "chat guid addresses the reply"
          "iMessage;-;friend@example.com" first.chat_guid;
        check string "one-to-one chats have no display name" "" first.display_name;
-       check string "group chats do" "Lunch crew" second.display_name;
+       check string "a text is bound by the bare number" "+821012345678"
+         text.chat_identifier;
+       check string "a text is answered in its own conversation"
+         "SMS;-;+821012345678" text.chat_guid;
+       check string "group chats do" "Lunch crew" group.display_name;
        check (float 0.000001) "date is converted, not passed through"
          (978307200. +. 1.) first.sent_at_unix;
        check string "attributedBody row decodes UTF-8 and strips U+FFFC"
-         "안녕하세요 Keeper 🚀" third.text
-     | _ -> fail "expected exactly three rows")
+         "안녕하세요 Keeper 🚀" decoded.text
+     | _ -> fail "expected exactly four rows")
+;;
+
+(* The binding of a conversation decides whose messages a Keeper gets, so the
+   poll leaves no service out, not even one that Apple adds later. *)
+let test_poll_reads_every_service () =
+  with_temp_db @@ fun path ->
+  create_fixture path;
+  let db = Sqlite3.db_open path in
+  let exec sql =
+    let rc = Sqlite3.exec db sql in
+    if not (Sqlite3.Rc.is_success rc) then
+      failf "insert texts failed: %s (%s)" (Sqlite3.Rc.to_string rc)
+        (Sqlite3.errmsg db)
+  in
+  exec
+    "INSERT INTO message (ROWID, text, attributedBody, date, is_from_me, \
+     service, handle_id, associated_message_type) VALUES \
+     (14, 'over RCS', NULL, 14000000000, 0, 'RCS', 2, 0), \
+     (15, 'my own text', NULL, 15000000000, 1, 'SMS', 2, 0), \
+     (16, 'Liked a text', NULL, 16000000000, 0, 'RCS', 2, 2001), \
+     (17, 'a service this code does not know', NULL, 17000000000, 0, \
+     'Next', 2, 0), \
+     (18, 'a row that names no service', NULL, 18000000000, 0, NULL, 2, 0)";
+  exec
+    "INSERT INTO chat_message_join (chat_id, message_id) VALUES \
+     (4, 14), (4, 15), (4, 16), (4, 17), (4, 18)";
+  if not (Sqlite3.db_close db) then failf "fixture db did not close";
+  match Db.read_new ~db_path:path ~after_rowid:12 with
+  | Error e -> failf "read_new failed: %s" (Db.error_to_string e)
+  | Ok rows ->
+    check
+      (list (pair int string))
+      "each inbound message comes with the word Messages.app stored"
+      [ 14, "RCS"; 17, "Next"; 18, "" ]
+      (List.map (fun (r : Db.inbound_row) -> r.rowid, r.service) rows)
 ;;
 
 let test_cursor_excludes_what_was_delivered () =
@@ -365,7 +406,7 @@ let test_cursor_excludes_what_was_delivered () =
   match Db.read_new ~db_path:path ~after_rowid:1 with
   | Error e -> failf "read_new failed: %s" (Db.error_to_string e)
   | Ok rows ->
-    check (list int) "rows at or below the cursor are gone" [ 6; 12 ]
+    check (list int) "rows at or below the cursor are gone" [ 5; 6; 12 ]
       (List.map (fun (r : Db.inbound_row) -> r.rowid) rows);
     (match Db.read_new ~db_path:path ~after_rowid:12 with
      | Ok [] -> ()
@@ -702,8 +743,10 @@ let () =
         ; test_case "prepare the poll without reading messages" `Quick test_check_poll_schema
         ; test_case "attributedBody typedstream decoder" `Quick
             test_attributed_body_decoder
-        ; test_case "the poll selects only inbound iMessages" `Quick
-            test_poll_selects_only_inbound_imessages
+        ; test_case "the poll selects only inbound messages" `Quick
+            test_poll_selects_only_inbound_messages
+        ; test_case "the poll reads every service" `Quick
+            test_poll_reads_every_service
         ; test_case "the cursor excludes what was delivered" `Quick
             test_cursor_excludes_what_was_delivered
         ; test_case "poll scans past over 100 attachment-only rows" `Quick

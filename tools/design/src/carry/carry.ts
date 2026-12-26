@@ -6,9 +6,11 @@ import type { Part } from '../expand.ts'
 import type { WholeFonts } from '../fonts.ts'
 import type { Foundation } from '../foundation.ts'
 import type { Loss } from '../loss.ts'
+import { still, stillText } from '../still.ts'
+import { partOf, xmlOf } from '../tree.ts'
 import type { Values } from '../values.ts'
 import { elementFile } from './components/element.ts'
-import { componentsOf, NOTHING_RUNS } from './components/part.ts'
+import { asksIn, componentsOf, lossesOf } from './components/part.ts'
 import { reactFiles } from './components/react.ts'
 import { fontsOf } from './fonts.ts'
 import { GUIDE, guide } from './guide.ts'
@@ -65,14 +67,19 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   const { parts: { used }, missing, misplaced } = compose({ html: sheet, lang, css: '', parts, assets: new Map() })
   const shown = [...new Set([...missing, ...parts.flatMap(p => assetsIn(p.html))])].flatMap(asset => release.assets.get(asset) ?? [])
   const pictures = picturesOf(shown), from = (folder: string) => (asset: string) => { const file = pictures.get(asset); return file && `${folder}${file}` }
-  for (const { name: asset, data } of shown) files.set(`pictures/${pictures.get(asset)}`, data)
+  for (const { name: asset, type, data } of shown) {
+    const file = `pictures/${pictures.get(asset)}`, drawing = type === 'image/svg+xml' ? partOf(data.toString('utf8')) : undefined, left = drawing ? lossesOf(still(drawing), file) : []
+    // A drawing runs nothing as a picture, and somebody can open the file itself.
+    files.set(file, drawing && left.length ? xmlOf(drawing) : data)
+    lost.push(...left)
+  }
 
   const worn = await fontsOf(page, foundation?.values, fonts), styles: string[] = []
   for (const [file, data] of worn.files) files.set(file, data)
   if (foundation) {
     const css = foundationCss(foundation, worn.rules), format = tokens(foundation), theme = tailwind(foundation)
     styles.push(GROUND_CSS, FOUNDATION_CSS)
-    files.set('foundation.txt', write(foundation.read)).set(FOUNDATION_CSS, css.css).set(GROUND_CSS, groundCss(foundation.values)).set(TOKENS, format.light).set(TAILWIND, theme.css)
+    files.set('foundation.txt', write(foundation.read)).set(FOUNDATION_CSS, css.css).set(GROUND_CSS, groundCss(foundation)).set(TOKENS, format.light).set(TAILWIND, theme.css)
     if (format.dark) files.set(DARK_TOKENS, format.dark)
     lost.push(...css.lost, ...format.lost, ...theme.lost)
   } else if (worn.rules.length) {
@@ -80,8 +87,9 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
     files.set('fonts.css', `${worn.rules.join('\n')}\n`)
   }
 
-  const { components, lost: left } = componentsOf(parts), react = reactFiles(components, design, pictures, sheet)
-  for (const part of parts) files.set(`parts/${part.name}.html`, part.html)
+  const { components, lost: undone } = componentsOf(parts), react = reactFiles(components, design, pictures, sheet)
+  // What is left out of them is told for their components.
+  for (const part of parts) files.set(`parts/${part.name}.html`, stillText(part.html, partOf, asksIn(components)).text)
   for (const component of components.values()) {
     if (component.element) files.set(`components/${component.name}.js`, elementFile(component, components, design, pictures))
     if (component.css) files.set(`components/${component.name}.css`, `${component.css.replace(ASSET, (asked, asset: string) => from('../pictures/')(asset) ?? asked)}\n`)
@@ -97,9 +105,9 @@ export async function carry(release: Release, fonts: WholeFonts): Promise<{ read
   for (const { frame, picture } of release.drawings) files.set(`drawings/${inPath(frame)}.webp`, picture)
   if (story.length) files.set('story.txt', `${story.join('\n')}\n`)
 
-  for (const what of opens.stilled) lost.push({ in: SHEET, what, outcome: 'dropped', say: NOTHING_RUNS })
+  lost.push(...lossesOf(opens.stilled, SHEET))
   for (const what of new Set(misplaced.map(({ tag, holder }) => (holder ? `${tag} in ${holder.tag}` : tag)))) lost.push({ in: SHEET, what, outcome: 'approximated', say: 'No markup can say this, so a browser that reads page.html moves it out, as in the drawings. A part that builds itself does put it there, and that can look another way.' })
-  lost.push(...worn.lost, ...left, ...react.lost)
+  lost.push(...worn.lost, ...undone, ...react.lost)
   const list = 'release.json'
   files.set(GUIDE, guide({ name, version, decided: foundation, components, called: react.called, files: new Set([...files.keys(), list]), lost }))
   const parcels = [...files].map(([file, data]) => ({ name: file, data: typeof data === 'string' ? Buffer.from(data) : data })).sort((a, b) => (a.name < b.name ? -1 : 1))

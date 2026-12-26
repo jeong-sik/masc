@@ -40,10 +40,13 @@ const WHOLE = new Set(['wrote', 'shown', 'words', 'letters', 'colour', 'look'])
 /** All lengths of a value together. */
 const lengths = (value = ''): number => (value.match(/[\d.]+(?=px)/g) ?? []).reduce((sum, n) => sum + Number(n), 0)
 
+/** What is typed, chosen or framed in these is seen, and is none of the words of the page. */
+const FIELDS = new Set(['input', 'select', 'textarea', 'iframe'])
+
 /** Where something can be painted that is known to be other: the box, with room for shadows and for letters that reach out of it. */
 function reached(one: One, whole: boolean): Box | undefined {
   const { node, dress: { style, before, after } } = one
-  if (!node || !(whole || bounded(one) || node.words || before || after)) return undefined
+  if (!node || !(whole || bounded(one) || FIELDS.has(node.tag) || node.words || before || after)) return undefined
   // A filter blurs by a standard deviation, which is seen three times as far.
   const painted = ['box-shadow', 'text-shadow', 'outline'].reduce((sum, p) => sum + lengths(style[p]), 3 * lengths(style['filter']))
   const beside = Math.max(...[before, after].flatMap(s => [lengths(s?.['width']) + lengths(s?.['x']), lengths(s?.['height']) + lengths(s?.['y'])]))

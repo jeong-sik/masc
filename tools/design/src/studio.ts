@@ -40,7 +40,7 @@ export interface Font {
 
 export interface Shown { readonly seen: Seen; readonly picture: Buffer; readonly glance: Buffer }
 
-export interface Made extends Omit<Composed, 'drawn' | 'leaving'> {
+export interface Made extends Omit<Composed, 'drawn' | 'leaving' | 'outside'> {
   /** The page as it stands alone, with parts, fonts and pictures inside it. */
   readonly page: string
   readonly shown: readonly Shown[]
@@ -54,6 +54,7 @@ export interface Made extends Omit<Composed, 'drawn' | 'leaving'> {
   readonly stray: readonly Stray[]
   /** Custom properties that nothing gives a value. */
   readonly unnamed: readonly string[]
+  /** The addresses that it would fetch from outside, whether they were left out of it or the browser asked for them. */
   readonly refused: readonly string[]
   /** What it looks like in a few words that can be counted, read where it is widest. */
   readonly habits: readonly Habit[]
@@ -137,7 +138,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           // Only a page that is cut into columns has to be put together again.
           return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
         },
-        async (drawing, { leaving, parts, misplaced, stilled, missing }, shown, { cuts, unfetched, lacking }): Promise<Made> => {
+        async (drawing, { leaving, parts, misplaced, stilled, outside, missing }, shown, { cuts, unfetched, lacking }): Promise<Made> => {
           const widest = shown.map(s => s.seen).toSorted((a, b) => b.frame.width - a.frame.width)[0], habits = widest ? habitsOf(widest) : []
           const chosen = new Set(job.foundation?.read.definitions.filter(d => d.because !== undefined).map(d => d.name))
           const all = [...shown.map(s => s.seen), ...glimpsed].sort((a, b) => a.frame.width - b.frame.width), values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
@@ -150,7 +151,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
             between: { measured: glimpsed.map(g => g.frame), left },
             bounds: [...hold(job.foundation?.read.promises ?? [], values, all), ...house(all)],
             unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
-            refused: drawing.refused,
+            refused: [...new Set([...outside, ...drawing.refused])],
             habits, usual: widest && usualOf(habits, widest.frame.width, name => chosen.has(name)),
           }
         },

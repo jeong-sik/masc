@@ -10,9 +10,9 @@ import { partOf, written } from '../src/tree.ts'
 const HOSTILE = '`${stop()}` */ }} {\' \'} </script><!-- "q" \'s\' \\ \\n \u2028 // --> &amp; ]]>'
 const inMarkup = (words: string) => words.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 
-const made = (parts: Record<string, string>, pictures: ReadonlyMap<string, string> = new Map()) => {
+const made = (parts: Record<string, string>, { pictures = new Map(), sheet = '' }: { readonly pictures?: ReadonlyMap<string, string>; readonly sheet?: string } = {}) => {
   const { components, lost } = componentsOf(Object.entries(parts).map(([name, html]) => ({ name, html })))
-  const react = reactFiles(components, 'try 1.0.0', pictures, '')
+  const react = reactFiles(components, 'try 1.0.0', pictures, sheet)
   return {
     lost: [...lost, ...react.lost], react: new Map(react.files.map(f => [f.file, f.text])),
     elements: new Map([...components.values()].filter(c => c.element).map(c => [c.name, elementFile(c, components, `x\n${HOSTILE}`, pictures)])),
@@ -33,6 +33,7 @@ function run(files: ReadonlyMap<string, string>, name: string, props: Readonly<R
   }
   return load(`${name}.tsx`)[name]!(props)
 }
+const wordsIn = (one: unknown): string => (typeof one === 'string' ? one : (one as Drawn).inside.map(wordsIn).join(''))
 
 test('no word of a part ends the code that it is written into', () => {
   const html = `<!-- ${HOSTILE.replaceAll('-->', '')} --><p class="a {tone=${inMarkup(HOSTILE.replaceAll('}', ''))}}" title="${inMarkup(HOSTILE)}" style="--x: '${inMarkup(HOSTILE.replaceAll("'", ''))}'">${inMarkup(HOSTILE)}</p>`
@@ -42,6 +43,11 @@ test('no word of a part ends the code that it is written into', () => {
   const { props, inside } = run(react, 'DayRow', {})
   assert.deepEqual([props['title'], props['className'], inside.join('')], [HOSTILE, `a ${HOSTILE.replaceAll('}', '')}`, HOSTILE])
   assert.deepEqual(props['style'], { '--x': `'${HOSTILE.replaceAll("'", '')}'` })
+})
+
+test('what a style says twice counts where it stands last', () => {
+  const { react } = made({ 'day-row': '<p style="margin: 0; margin-top: 4px; margin: 8px"></p>' })
+  assert.deepEqual(Object.entries(run(react, 'DayRow', {}).props['style'] as object), [['marginTop', '4px'], ['margin', '8px']])
 })
 
 test('a component takes what the attributes and slots of its part take', () => {
@@ -74,15 +80,50 @@ test('a row of a table is a component and no element, and so is what is built fr
   assert.deepEqual([row.tag, cell.inside], ['tr', ['one']])
 })
 
+test('white space between tags is left out of a component only where no style of the design draws it', () => {
+  const LIST = '<ul class="a">\n  <li>rye</li>\n  <li>fig</li>\n</ul>'
+  const words = (css: string) => [
+    made({ 'a-list': `<style>${css}</style>${LIST}` }), made({ 'a-list': LIST, 'b-other': `<style>${css}</style><p></p>` }), made({ 'a-list': LIST }, { sheet: `<style>${css}</style><a-list></a-list>` }),
+  ].map(({ react }) => wordsIn(run(react, 'AList', {})))
+  for (const css of ['ul > li { display: inline-block }', '@media (max-width: 600px) { .b, .a > li:not(.b, .c) { float: left } }', '.a { color: red; & li { position: absolute } }']) assert.deepEqual(words(css), Array(3).fill('rye fig'), css)
+  for (const css of ['li { display: flex }', 'li::before { display: inline }', 'p, li.b { display: none }']) assert.deepEqual(words(css), Array(3).fill('ryefig'), css)
+  // What a part is given can come to stand where every space counts, and a part itself can be put there.
+  const HOURS = '<p>Thu 10 to 6\nFri 10 to 8</p>'
+  const hours = (sheet: string, note = '<div><slot></slot></div>') => wordsIn(run(made({ 'day-note': note, 'a-foot': `<footer><day-note>${HOURS}</day-note></footer>` }, { sheet }).react, 'AFoot', {}))
+  assert.equal(hours('<a-foot></a-foot>'), 'Thu 10 to 6 Fri 10 to 8')
+  assert.equal(hours('<a-foot></a-foot>', '<pre><slot></slot></pre>'), 'Thu 10 to 6\nFri 10 to 8')
+  assert.equal(hours('<style>main { white-space: pre-line }</style><main><a-foot></a-foot></main>'), 'Thu 10 to 6\nFri 10 to 8')
+  assert.equal(hours('<style>p.c { white-space: pre-line }</style><p class="c">x</p><a-foot></a-foot>'), 'Thu 10 to 6 Fri 10 to 8')
+})
+
 test('nothing that would run is in a component, and it is told', () => {
-  const { elements, lost, react } = made({ 'run-ner': '<a href="{to}" title="{only}" onclick="stop()">go</a><script>stop()</script>', 'out-er': '<p><run-ner to="#a" only="one" onclick="stop()"></run-ner></p>' })
+  const { elements, lost, react } = made({
+    'run-ner': '<a href="{to}" title="{only}" onclick="stop()">go</a><script>stop()</script>', 'out-er': '<p><run-ner to="#a" only="one" onclick="stop()"></run-ner></p>',
+    'fra-me': '<div><iframe srcdoc="<p>{words}</p>"></iframe><iframe srcdoc="<p>bread</p>"></iframe></div>',
+  })
   for (const code of [...elements.values(), ...react.values()]) assert.doesNotMatch(code, /stop\(\)(?!})|onclick/)
-  assert.deepEqual(new Set(lost.map(l => l.what)), new Set(['onclick of a', 'script', 'onclick of run-ner']))
+  assert.deepEqual(new Set(lost.map(l => l.what)), new Set(['onclick of a', 'script', 'onclick of run-ner', 'srcdoc']))
+  // Words that a site gives are never read as a page.
+  assert.deepEqual((run(react, 'FraMe', { words: '<script>stop()</script>' }).inside as readonly Drawn[]).map(frame => frame.props['srcDoc']), [undefined, '<p>bread</p>'])
+  assert.doesNotMatch(elements.get('fra-me')!, /\{words\}/)
   // An attribute that a part asks for is a word for it, whatever its name is.
   assert.equal((run(react, 'OutEr', {}).inside[0] as Drawn).props['title'], 'one')
 })
 
+test('a component fetches what a site gives it, and nothing else', () => {
+  const AT = 'https://there.example', { elements, lost, react } = made({
+    'loaf-pic': `<style>.a { background: url(${AT}/1) }</style><img class="a" src="{photo=${AT}/2}" alt="{word}">`,
+    'out-er': `<p><loaf-pic photo="${AT}/3" word="${AT}/word"></loaf-pic><loaf-pic photo="{first}"></loaf-pic><a href="${AT}/link">go</a></p>`,
+    // What it is given goes to a picture two parts further in.
+    'far-out': `<div><out-er first="${AT}/4"></out-er></div>`,
+  })
+  assert.deepEqual(lost.map(l => l.what).sort(), [1, 2, 3, 4].map(n => `${AT}/${n}`))
+  for (const code of [...elements.values(), ...react.values()]) assert.doesNotMatch(code, /there\.example\/\d/)
+  const [bare, given] = run(react, 'OutEr', { first: 'https://a.site/loaf.png' }).inside as readonly Drawn[]
+  assert.deepEqual([bare!.props['src'], bare!.props['alt'], given!.props['src']], [undefined, `${AT}/word`, 'https://a.site/loaf.png'])
+})
+
 test('a picture is found by the name that a component is given', () => {
-  const { react } = made({ 'loaf-pic': '<img src="asset:{file=loaf.svg}" alt="">' }, new Map([['loaf.svg', 'loaf.svg'], ['a/crust', 'a-crust.png']]))
+  const { react } = made({ 'loaf-pic': '<img src="asset:{file=loaf.svg}" alt="">' }, { pictures: new Map([['loaf.svg', 'loaf.svg'], ['a/crust', 'a-crust.png']]) })
   assert.deepEqual([{}, { file: 'a/crust' }].map(props => run(react, 'LoafPic', props).props['src']), ['file:///release/pictures/loaf.svg', 'file:///release/pictures/a-crust.png'])
 })

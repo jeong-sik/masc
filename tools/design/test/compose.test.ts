@@ -65,10 +65,24 @@ test('nothing that would run is drawn or leaves', () => {
     <body onload="x"><noscript>없음</noscript><run-ner to=" java\nscript:x()"></run-ner><svg><script>2</script><a xlink:href="javascript:x"></a></svg><template><p>글</p></template></body>`, { 'run-ner': '<a href="{to}" onclick="x">가기</a>' })
   assert.doesNotMatch(bare(drawn), /script|refresh|onload|onclick|없음|template/)
   for (const kind of ['script', 'refresh', 'noscript', 'template', 'onload', 'onclick', 'href']) assert.ok(stilled.some(told => told.includes(kind)), kind)
+  // An address can bring a page along, and an animation can put one into a link.
+  const { drawn: quiet, stilled: more } = made('<iframe src="data:text/html,글"></iframe><svg><a href="#a"><set attributeName="href" to="javascript:x"/><animate attributeName="opacity" values="0;1"/></a></svg>')
+  assert.deepEqual(more, ['src of e1', 'set of href'])
+  assert.match(bare(quiet), /<iframe><\/iframe><svg><a href="#a"><animate attributeName="opacity"/)
   const { drawn: framed, stilled: within } = made(`<iframe srcdoc="<p>글</p><script>1</script><iframe srcdoc='<b onclick=x>안</b>'></iframe>"></iframe><iframe srcdoc="<p>그대로"></iframe>`)
   assert.deepEqual(within, ['script in e1', 'onclick of b in iframe in e1'])
   assert.doesNotMatch(framed, /script|onclick/)
   assert.match(framed, /글.*안.*"&lt;p&gt;그대로"/)
+})
+
+test('what a page would fetch by itself is left out and told, and what waits for somebody stays', () => {
+  const AT = 'https://there.example', { drawn, outside } = made(`<head><link rel="stylesheet" href="${AT}/1"><base href="${AT}/2">
+    <style>@import url(${AT}/3;x) screen; .a { background: #eee url("${AT}/4)") } /* ${AT}/comment */ @namespace svg url(${AT}/name); .a::after { content: "url(${AT}/words)" }</style></head>
+    <body background="${AT}/5"><img src="${AT}/6"><img srcset="asset:loaf.png 1x, ${AT}/7 2x"><video poster="${AT}/8"></video><iframe src="${AT}/9"></iframe><iframe srcdoc="<img src=${AT}/10>"></iframe><object data="${AT}/11"></object>
+    <svg><image xlink:href="${AT}/12"/><use href="#own"/></svg><p style="background: image-set('${AT}/13' 1x)"></p><loaf-pic file="${AT}/14"></loaf-pic><img src="15.png"><a href="${AT}/link"></a><form action="${AT}/form"></form>`, { 'loaf-pic': '<img src="{file}">' })
+  assert.deepEqual(outside.map(address => parseInt(address.replace(`${AT}/`, ''), 10)).sort((a, b) => a - b), Array.from({ length: 15 }, (_, i) => i + 1))
+  assert.deepEqual([...bare(drawn).matchAll(/there\.example\/(\w+)/g)].map(m => m[1]), ['comment', 'name', 'words', 'link', 'form'])
+  assert.match(drawn, /#eee url\("data:,"\).*<use href="#own"/s)
 })
 
 test('in its head the foundation comes first, then the parts, then what the author wrote', () => {

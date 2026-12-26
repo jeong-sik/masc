@@ -70,7 +70,7 @@ test('a release holds what its list says, under paths that no name of an author 
 test('sheet.html stands on its files in the order of a drawing, and asks nobody else', async () => {
   const { held, lost, text } = await carried({
     sheet: `<!-- <head> --><html lang="en"><head><title>bread</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=A"><style>.sheet { background: url(asset:day.svg) }</style><script>stop()</script></head>
-      <body onload="stop()"><day-row only="one"></day-row><loaf-pic file="a-day.svg"/><table><tbody><day-cells day="two"/></tbody></table><p><day-box></day-box></p></body></html>`,
+      <body onload="stop()"><img src="https://there.example/a.png"><day-row only="one"></day-row><loaf-pic file="a-day.svg"/><table><tbody><day-cells day="two"/></tbody></table><p><day-box></day-box></p></body></html>`,
     parts: [
       { name: 'day-row', html: '<style>.row { background: url(asset:a/../../Day) }</style><p title="{only}"></p>' }, { name: 'loaf-pic', html: '<img src="asset:{file}" alt="">' },
       { name: 'day-cells', html: '<style>.cells { color: red }</style><tr><td>{day}</td></tr>' }, { name: 'day-box', html: '<div>a block</div>' },
@@ -78,7 +78,7 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
   }), sheet = text('sheet.html')
   const order = ['ground.css', 'foundation.css', 'components/day-row.css', 'components/day-cells.css', '<title>', 'pictures/day.svg'].map(one => sheet.indexOf(one))
   assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), JSON.stringify(order))
-  assert.doesNotMatch(sheet, /googleapis|stop\(\)/)
+  assert.doesNotMatch(sheet, /googleapis|there\.example|stop\(\)/)
   // What the page names is there, and what it does not is not.
   for (const [, file] of sheet.matchAll(/(?:href="|src="|url\()([^")]+)/g)) assert.ok(held.has(file!), file)
   assert.equal([...held.keys()].filter(name => name.startsWith('pictures/')).length, 3)
@@ -88,7 +88,20 @@ test('sheet.html stands on its files in the order of a drawing, and asks nobody 
   // A row of a table is written out, since no element can be one.
   assert.match(sheet, /<tbody><tr><td>two<\/td><\/tr><\/tbody>/)
   assert.deepEqual(['components/day-cells.js', 'components/DayCells.tsx'].map(name => held.has(name)), [false, true])
-  assert.deepEqual(lost.filter(l => l.in === 'sheet.html').map(l => l.what), ['script', 'onload of body', 'div in p'])
+  assert.deepEqual(lost.filter(l => l.in === 'sheet.html').map(l => l.what), ['script', 'onload of body', 'https://there.example/a.png', 'div in p'])
+})
+
+test('a part and a picture of a release run nothing either, and one that never did goes out as it came', async () => {
+  const drawing = (inside: string): Asset => ({ name: inside, type: 'image/svg+xml', data: Buffer.from(`<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">${inside}<foreignObject><p title='a &lt; b'>1<br/>2</p></foreignObject></svg>`) })
+  const { lost, held, text } = await carried({
+    sheet: '<img src="asset:a.svg"><img src="asset:b.svg"><day-row></day-row>', assets: new Map([['a.svg', { ...drawing('<script>stop()</script><image href="https://there.example/a.png"/>'), name: 'a.svg' }], ['b.svg', { ...drawing(''), name: 'b.svg' }]]),
+    parts: [{ name: 'day-row', html: '<P onclick="stop()">{day}</P><script>stop()</script>' }, { name: 'day-name', html: '<P>{day}' }],
+  })
+  assert.deepEqual([text('parts/day-row.html'), text('parts/day-name.html')], ['<p>{day}</p>', '<P>{day}'])
+  assert.deepEqual(held.get('pictures/b.svg'), drawing('').data)
+  // What has been written anew has to be a drawing still, and by the rules of XML.
+  assert.equal(text('pictures/a.svg').trim(), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><image></image><foreignObject><p title="a &#60; b">1<br></br>2</p></foreignObject></svg>')
+  assert.deepEqual(lost.filter(l => l.in === 'pictures/a.svg').map(l => l.what), ['script', 'https://there.example/a.png'])
 })
 
 test('a whole font goes out as it came, and with its licence', async t => {

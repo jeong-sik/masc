@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { type Decided, valueOf } from '../src/carry/decided.ts'
-import { foundationCss } from '../src/carry/styles.ts'
+import { foundationCss, groundCss } from '../src/carry/styles.ts'
 import { fitted } from '../src/colour.ts'
 import { cssName, toCss } from '../src/css.ts'
 import type { Span, Value } from '../src/expression.ts'
@@ -83,5 +83,29 @@ for (const [sheet, write] of Object.entries(SHEETS)) test(`every name in ${sheet
       const wanted = [colour.l, ...turned(colour.c, colour.h), colour.a], got = [l, ...(come.startsWith('oklab') ? [x, y] : turned(x, y)), a]
       assert.ok(got.every((n, k) => Math.abs(n - wanted[k]!) < 1e-3), `${colours[i]} ${where} is ${come}, not ${JSON.stringify(colour)}`)
     }
+  }
+})
+
+const PART = '<article><h2>목요일</h2><p>Baked <a href="#a">slowly</a>, <small>48 left</small></p><ul><li>rye</li></ul><input value="a name"><button>Take one</button></article>'
+// What stands beside the element is as high in every case.
+const around = (wears: string) => `<h2>A site</h2><p>Its <a href="#a">words</a></p><input value="a field"><div ${wears} style="height: 900px">${PART}</div>`
+
+test('an element that wears a foundation alone has all that a page has of it, and nothing around it changes', { ...drawing, timeout: 300_000 }, async t => {
+  const made = decided('foundation slow-bread\ncolour\n  paper = #fff | dark: #111\n  ink = #222 | dark: #eee\ntype\n  text.face = "Georgia", serif\n  text.lead = 1.6\nscale\n  text.size = 18px')
+  const eyes = await startBrowser(browser!), page = await eyes.open(), sheets = `${groundCss(made)}${foundationCss(made, []).css}`
+  t.after(() => eyes.close())
+  await page.call('Emulation.setDeviceMetricsOverride', { width: 700, height: 2000, deviceScaleFactor: 1, mobile: false })
+  /** Every property of every element that is asked for. */
+  const looks = (css: string, body: string, of: string) => page.run((css: string, body: string, of: string) => {
+    document.documentElement.lang = 'ko'
+    document.head.innerHTML = `<style>${css} body { margin: 0 }</style>`
+    document.body.innerHTML = body
+    return [...document.querySelectorAll(of)].map(e => { const look = getComputedStyle(e); return [e.tagName, ...[...look].map(name => `${name}: ${look.getPropertyValue(name)}`)] })
+  }, css, body, of)
+  for (const dark of [false, true]) {
+    await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
+    const alone = around('data-wear="slow-bread"'), site = 'html, body, body > :not(div), body > p *'
+    assert.deepEqual(await looks(sheets, alone, 'article, article *'), await looks(sheets, PART, 'article, article *'))
+    assert.deepEqual(await looks(sheets, alone, site), await looks('', around(''), site))
   }
 })

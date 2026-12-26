@@ -1,8 +1,9 @@
 // A custom element for each part, which a page takes as it is: no framework and
 // no build. It gives way to what the part draws, as in a drawing, so that the
 // styles of the page (`ul > li`, `:first-child`) mean the same there.
-import { ADDRESSES, ASSET, picture, RUNS } from '../../compose.ts'
+import { ASSET, picture } from '../../compose.ts'
 import { HOLE, ONE_HOLE, slotOf } from '../../expand.ts'
+import { ADDRESSES, RUNS } from '../../still.ts'
 import { isElement, nodesOf, partOf, written } from '../../tree.ts'
 import { ANY_PICTURE, type Component, type Components, elementOf, hasHole, partAt } from './part.ts'
 

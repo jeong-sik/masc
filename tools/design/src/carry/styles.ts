@@ -1,16 +1,19 @@
 // The style sheets of a release. foundation.css holds the names of the
-// foundation with their relations still in them, and why each was decided. It
-// sets nothing but names, so any site can load it. ground.css is what the sheet
-// stands on besides.
+// foundation with their relations still in them, and why each was decided.
+// ground.css is what the sheet stands on besides. A site can wear them as a
+// whole, or let one element wear them and stay as it was.
 import { cssName, cssValue, schemeOf } from '../css.ts'
-import { type Definition, FACETS } from '../foundation.ts'
-import { ground } from '../ground.ts'
+import { type Definition, FACETS, type Foundation } from '../foundation.ts'
+import { ground, pageStyle } from '../ground.ts'
 import type { Loss } from '../loss.ts'
-import { screenOf, type Values } from '../values.ts'
+import { screenOf } from '../values.ts'
 import { type Decided, hasDark, madeOf, valueOf, writtenOf } from './decided.ts'
 import { along, ALONG, alongName, alongWith, KNOWN_WIDTH, living, SCREEN_WIDTH } from './live.ts'
 
 export const FOUNDATION_CSS = 'foundation.css', GROUND_CSS = 'ground.css'
+
+/** An element that says so wears the foundation alone. The page does where there is none, and is left as it is where there is one. */
+const cornerOf = ({ name }: Foundation) => `[data-wear="${name}"]`, wearerOf = (read: Foundation) => `:root:where(:not(:has(${cornerOf(read)}))), ${cornerOf(read)}`
 
 /** Words that nobody can end a comment with, nor the page that the styles are written into. */
 const comment = (text: string) => `/* ${text.replaceAll('*/', '* /').replaceAll('</', '< /')} */`
@@ -48,17 +51,18 @@ export function foundationCss(decided: Decided, faces: readonly string[]): { rea
   const grows = `${light}${night}`.includes(ALONG)
   const helpers = grows ? `  ${comment(`How far this screen is on the way from ${screen.narrow}px to ${screen.wide}px, from 0 to 1. What is multiplied by a size that grows itself goes the way that is weighed by that size, and so grows in a straight line, as it was drawn.`)}
 ${lines([{ name: SCREEN_WIDTH, value: '100vw', note: '' }, { name: ALONG, value: along(screen), note: '' }, ...ways(false)], '  ')}\n` : ''
-  const dark = [lines(ways(true), '    '), night].filter(Boolean).join('\n'), worn = `:root, [data-wear="${read.name}"]`
+  const dark = [lines(ways(true), '    '), night].filter(Boolean).join('\n'), worn = wearerOf(read)
   const css = [
     comment(`${read.name}${read.about ? `, "${read.about}"` : ''}. Made from foundation.txt, and says the same. Write var(--name) in your styles, never the number.`),
     ...faces,
     ...(grows ? [KNOWN_WIDTH] : []),
     `${worn} {\n  color-scheme: ${schemeOf(values)};\n${helpers}${light}\n}`,
     ...(dark ? [`@media (prefers-color-scheme: dark) {\n  ${worn} {\n${dark}\n  }\n}`] : []),
+    `${comment('What the page itself wears in ground.css, for an element that wears this alone. A class of Tailwind on that element does not win over it, and one inside it does.')}\n${cornerOf(read)} { ${pageStyle(values)}; }`,
   ].join('\n\n')
   return { css: `${css}\n`, lost }
 }
 
-export const groundCss = (values: Values): string => `${comment(
-  'What sheet.html stands on: no leftovers of the look of the browser, and the page in the paper, ink and text of the foundation. Load it before every other style sheet. A site that has a ground of its own does not need it.',
-)}\n${ground(values)}`
+export const groundCss = ({ read, values }: Decided): string => `${comment(
+  'What sheet.html stands on: no leftovers of the look of the browser, and the page in the paper, ink and text of the foundation. Load it before every other style sheet. Around an element that wears the foundation alone it changes nothing.',
+)}\n${ground(values, wearerOf(read))}`

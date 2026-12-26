@@ -1,10 +1,10 @@
 // What a part is, read off its markup: what the attributes of its element fill,
 // where its content goes, and which other parts it is built from.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { still } from '../../compose.ts'
 import { HOLE, type Part, slotOf } from '../../expand.ts'
 import type { Loss } from '../../loss.ts'
-import { attributeOf, isElement, isPlain, isText, nodesOf, partOf } from '../../tree.ts'
+import { type Asked, still, type Stilled } from '../../still.ts'
+import { attributeOf, isElement, isPlain, isStyles, isText, nodesOf, partOf, written } from '../../tree.ts'
 
 /** `{name}` or `{name=otherwise}`, which the attribute of that name fills. */
 export interface Hole { readonly name: string; readonly otherwise: string | undefined }
@@ -16,6 +16,8 @@ export interface Component {
   readonly css: string
   /** What the attributes of its element fill, each with the words it has when there is none, in the order they are written. */
   readonly holes: ReadonlyMap<string, string | undefined>
+  /** Those of them that are an address which is fetched, here or in a part that they are handed on to. */
+  readonly addresses: ReadonlySet<string>
   /** The names of its slots, '' for the one without a name. */
   readonly slots: ReadonlySet<string>
   /** The parts that stand in its markup. */
@@ -27,8 +29,11 @@ export type Components = ReadonlyMap<string, Component>
 
 /** The part that an element stands for. Inside a drawing it stands for none. */
 export const partAt = (components: Components, node: Tree.Node): Component | undefined => (isPlain(node) ? components.get(node.tagName) : undefined)
-/** Whether an attribute is one that a part asks for. */
-export const asksIn = (components: Components) => (element: Tree.Element, attribute: string): boolean => partAt(components, element)?.holes.has(attribute) ?? false
+/** What the part of an element makes of an attribute. */
+export const asksIn = (components: Components) => (element: Tree.Element, attribute: string): Asked => {
+  const part = partAt(components, element)
+  return part?.addresses.has(attribute) ? 'address' : part?.holes.has(attribute) ? 'word' : undefined
+}
 
 export const hasHole = (text: string): boolean => text.search(HOLE) >= 0
 /** A picture whose name an attribute fills. */
@@ -49,8 +54,7 @@ export function piecesOf(text: string): readonly (string | Hole)[] {
 /** Its attributes as they are written. The parser takes xlink:href apart. */
 export const attributesOf = (element: Tree.Element) => element.attrs.map(({ prefix, name, value }) => ({ name: prefix ? `${prefix}:${name}` : name, value }))
 export const textIn = (element: Tree.Element): string => element.childNodes.map(c => (isText(c) ? c.value : '')).join('')
-/** Whether a text is words. In the style of a drawing it is none, and a brace there is no hole. */
-export const isWords = (node: Tree.Node): node is Tree.TextNode => isText(node) && !(node.parentNode && isElement(node.parentNode) && node.parentNode.tagName === 'style')
+export const isWords = (node: Tree.Node): node is Tree.TextNode => isText(node) && !isStyles(node)
 
 function holesIn(tree: Tree.DocumentFragment): ReadonlyMap<string, string | undefined> {
   const found = new Map<string, string | undefined>()
@@ -78,12 +82,19 @@ const ITS_OWN = new Set(['annotation-xml', 'color-profile', 'font-face', 'font-f
 const PIECES = new Set(['caption', 'colgroup', 'col', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th']), HOLDERS = new Set(['table', 'colgroup', 'thead', 'tbody', 'tfoot', 'tr'])
 const isIn = (names: ReadonlySet<string>, node: Tree.Node | null) => !!node && isPlain(node) && names.has(node.tagName)
 
-export const NOTHING_RUNS = 'Nothing runs in a design, so this is left out. What it did is still to be written, where somebody wants it.'
+const NOTHING_RUNS = 'Nothing runs in a design, so this is left out. What it did is still to be written, where somebody wants it.'
+const NOTHING_COMES = 'A drawing fetches nothing from elsewhere, so nobody saw this when the design was chosen, and it is left out.'
+export function lossesOf({ runs, fetched }: Stilled, file: string): readonly Loss[] {
+  const left = (say: string) => (what: string): Loss => ({ in: file, what, outcome: 'dropped', say })
+  return [...runs.map(left(NOTHING_RUNS)), ...fetched.map(left(NOTHING_COMES))]
+}
+/** Stands for whatever a site gives a part, to see what of it would be fetched. */
+const FROM_A_SITE = 'https://site.invalid/'
 
 export function componentsOf(parts: readonly Part[]): { readonly components: Components; readonly lost: readonly Loss[] } {
   const lost: Loss[] = [], trees = new Map(parts.map(({ name, html }) => [name, partOf(html)]))
-  const isPart = (node: Tree.Node): node is Tree.Element => isPlain(node) && trees.has(node.tagName)
-  const partsIn = (tree: Tree.DocumentFragment) => new Set([...nodesOf(tree)].flatMap(n => (isPart(n) ? [n.tagName] : [])))
+  const isPart = (element: Tree.Element): boolean => isPlain(element) && trees.has(element.tagName)
+  const partsIn = (tree: Tree.DocumentFragment) => new Set([...nodesOf(tree)].flatMap(n => (isElement(n) && isPart(n) ? [n.tagName] : [])))
   const uses = new Map([...trees].map(([name, tree]) => [name, partsIn(tree)]))
   /** Whether a part comes to stand inside another, however deep. */
   const holds = (outer: string, inner: string, seen = new Set<string>()): boolean =>
@@ -92,10 +103,30 @@ export function componentsOf(parts: readonly Part[]): { readonly components: Com
   const read = new Map([...trees].map(([name, tree]) => {
     const [endless] = taken(tree, e => isPart(e) && (e.tagName === name || holds(e.tagName, name)))
     if (endless) lost.push({ in: `components/${name}`, what: endless.tagName, outcome: 'dropped', say: 'It is built from this part itself and would never end, so it is left out there.' })
+    // A drawing takes out what runs in a frame after its words are in it, and in a site nobody does.
+    for (const node of nodesOf(tree)) if (isElement(node) && !isPart(node) && hasHole(attributeOf(node, 'srcdoc') ?? '')) {
+      node.attrs = node.attrs.filter(a => a.name !== 'srcdoc')
+      lost.push({ in: `components/${name}`, what: 'srcdoc', outcome: 'dropped', say: 'The words that fill it would be read as a page, and could run in the site, so it is left out.' })
+    }
     // Which attributes a part asks for is known when nothing is left in it that runs.
-    const stilled = still(tree, isPart), css = taken(tree, e => isPlain(e) && e.tagName === 'style').map(stylesOf).join('\n')
+    const stilled = still(tree, e => (isPart(e) ? 'word' : undefined)), css = taken(tree, e => isPlain(e) && e.tagName === 'style').map(stylesOf).join('\n')
     return [name, { name, tree, css, stilled, holes: holesIn(tree), slots: new Set([...nodesOf(tree)].flatMap(n => slotOf(n) ?? [])), needs: partsIn(tree) }]
   }))
+
+  const fetching = new Map<string, ReadonlySet<string>>()
+  const addressesOf = (name: string): ReadonlySet<string> => {
+    const known = fetching.get(name)
+    if (known) return known
+    const tree = partOf(written(read.get(name)!.tree))
+    for (const node of nodesOf(tree)) if (isElement(node)) node.attrs = node.attrs.map(a => ({ ...a, value: a.value.replace(HOLE, (_, hole: string) => `${FROM_A_SITE}${hole.toLowerCase()}/`) }))
+    const found = new Set(still(tree, asks).fetched.flatMap(address => (address.startsWith(FROM_A_SITE) ? address.slice(FROM_A_SITE.length).split('/', 1) : [])))
+    fetching.set(name, found)
+    return found
+  }
+  const asks = (element: Tree.Element, attribute: string): Asked => {
+    const holes = isPart(element) ? read.get(element.tagName)!.holes : undefined
+    return holes?.has(attribute) ? (addressesOf(element.tagName).has(attribute) ? 'address' : 'word') : undefined
+  }
 
   const answers = new Map<string, string | undefined>()
   /** Why no page can take a part as an element, if none can. */
@@ -112,10 +143,10 @@ export function componentsOf(parts: readonly Part[]): { readonly components: Com
   }
 
   const components = new Map([...read].map(([name, { stilled, ...part }]) => {
-    const why = whyNot(name), all = [...stilled, ...still(part.tree, (e, attribute) => read.get(e.tagName)?.holes.has(attribute) ?? false)]
+    const why = whyNot(name), addresses = addressesOf(name)
     if (why) lost.push({ in: 'components/', what: name, outcome: 'dropped', say: `${why} sheet.html has its markup written out, and React has it as a component.` })
-    for (const what of all) lost.push({ in: `components/${name}`, what, outcome: 'dropped', say: NOTHING_RUNS })
-    return [name, { ...part, element: why === undefined }]
+    for (const all of [stilled, still(part.tree, asks)]) lost.push(...lossesOf(all, `components/${name}`))
+    return [name, { ...part, holes: holesIn(part.tree), addresses, element: why === undefined }]
   }))
   return { components, lost }
 }

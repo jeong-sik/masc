@@ -20,8 +20,11 @@ export interface Edges {
 
 const SHOWN = /^(background-color|background-image|border|box-shadow|outline)/
 const PICTURES = new Set(['svg', 'img', 'picture', 'video', 'canvas'])
+/** A browser draws these itself, and no style tells of it. */
+const TICKS = /^(checkbox|radio|range)$/i, BARS = new Set(['progress', 'meter'])
 /** Somebody sees where it begins and ends. */
-export const bounded = (one: One): boolean => PICTURES.has(one.tag) || Object.keys(one.dress.style).some(p => SHOWN.test(p))
+export const bounded = ({ tag, look, dress }: One): boolean =>
+  PICTURES.has(tag) || BARS.has(tag) || (tag === 'input' && TICKS.test(look.attributes['type'] ?? '')) || Object.keys(dress.style).some(p => SHOWN.test(p))
 
 /** What of a line stays where it is when its words grow. */
 export type Anchor = 'left' | 'right' | 'centre'

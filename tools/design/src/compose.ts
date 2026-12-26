@@ -4,7 +4,8 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { type Expanded, expand, GIVEN, MARK, marksIn, OURS, type Part } from './expand.ts'
 import { type Level, type Levelled, levelled } from './level.ts'
-import { attributeOf, element, isElement, isText, nodesOf, pageOf, text, written } from './tree.ts'
+import { still } from './still.ts'
+import { attributeOf, element, isElement, isStyles, nodesOf, pageOf, text, written } from './tree.ts'
 
 export interface Asset { readonly name: string; readonly type: string; readonly data: Buffer }
 export interface Cut {
@@ -38,6 +39,8 @@ export interface Composed {
   readonly misplaced: readonly Misplaced[]
   /** What would run elsewhere and was left out. */
   readonly stilled: readonly string[]
+  /** The addresses that it would fetch something from by itself. They were left out too. */
+  readonly outside: readonly string[]
   /** The names of pictures that it asks for and does not have. */
   readonly missing: readonly string[]
 }
@@ -53,53 +56,8 @@ export function face({ family, weight, italic, stretch, level, data }: Cut, pack
   return `@font-face { font-family: "${family}"; font-weight: ${weight}; font-style: ${italic ? 'italic' : 'normal'};${stretch ? ` font-stretch: ${stretch};` : ''}${level ? even(levelled(level)) : ''} src: ${src}; }`
 }
 
-const isStyles = (node: Tree.Node): node is Tree.TextNode => isText(node) && !!node.parentNode && isElement(node.parentNode) && node.parentNode.tagName === 'style'
-
-// They run, or hold what a script would draw.
-const RUNNING = new Set(['script', 'noscript', 'template'])
-// They only call at other places ahead of time.
-const AHEAD = /\b(?:preconnect|dns-prefetch|prefetch|preload|modulepreload|prerender)\b/i
 /** Whoever opens the page that leaves sees what was drawn: nothing runs there, and nothing comes from outside. */
 const SEALED = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; base-uri 'none'; form-action 'none'"
-export const ADDRESSES: ReadonlySet<string> = new Set(['href', 'src', 'action', 'formaction', 'data'])
-/** An address that runs. A browser passes over the unseen letters before it. */
-export const RUNS = /^[\0- ]*javascript:/i
-const FONT_SERVICE = /^\s*(?:https?:)?\/\/fonts\.(?:googleapis|gstatic)\.com\b/i
-// An address of the service has semicolons in it, so the rule ends after its quotes.
-const FONT_IMPORT = /@import\s+(?:url\(\s*)?(?:"(?:https?:)?\/\/fonts\.googleapis\.com[^"]*"|'(?:https?:)?\/\/fonts\.googleapis\.com[^']*'|(?:https?:)?\/\/fonts\.googleapis\.com[^)\s]*)\s*\)?[^;]*;\s*/gi
-
-/**
- * Takes out what runs, also in the frames that are written out in it, and tells it. Says nothing of what draws nothing: the page has its letters in it and is written in UTF-8.
- * Where parts stand as elements, an attribute that one of them `asks` for is a word for it, whatever its name is.
- */
-export function still(root: Tree.ParentNode, asks: (element: Tree.Element, attribute: string) => boolean = () => false): string[] {
-  const out: string[] = []
-  const stays = (node: Tree.ChildNode): boolean => {
-    if (!isElement(node)) return true
-    const { tagName: name } = node, rule = name === 'meta' ? attributeOf(node, 'http-equiv')?.toLowerCase() : undefined
-    const runs = RUNNING.has(name) ? name : rule === 'refresh' || rule === 'content-security-policy' ? `meta ${rule}` : undefined
-    if (runs) out.push(runs)
-    return !runs && rule !== 'content-type' && !(name === 'meta' && attributeOf(node, 'charset') !== undefined) &&
-      !(name === 'link' && (FONT_SERVICE.test(attributeOf(node, 'href') ?? '') || AHEAD.test(attributeOf(node, 'rel') ?? '')))
-  }
-  for (const node of nodesOf(root)) {
-    if ('childNodes' in node) node.childNodes = node.childNodes.filter(stays)
-    if (isStyles(node)) node.value = node.value.replace(FONT_IMPORT, '')
-    if (!isElement(node)) continue
-    const at = attributeOf(node, MARK) ?? node.tagName
-    node.attrs = node.attrs.filter(({ name, value }) => {
-      const runs = !asks(node, name) && (/^on[a-z]+$/.test(name) || (ADDRESSES.has(name) && RUNS.test(value.replace(/[\t\n\r]/g, ''))))
-      if (runs) out.push(`${name} of ${at}`)
-      return !runs
-    }).map(one => {
-      if (one.name !== 'srcdoc' || asks(node, one.name)) return one
-      const frame = pageOf(one.value), inside = still(frame)
-      out.push(...inside.map(what => `${what} in ${at}`))
-      return inside.length ? { ...one, value: written(frame) } : one
-    })
-  }
-  return [...Map.groupBy(out, what => what)].map(([what, { length }]) => (length > 1 ? `${length}x ${what}` : what))
-}
 
 /** What holds each marked element, by its mark. */
 function holdersIn(page: Tree.Document) {
@@ -154,12 +112,12 @@ export function begin(page: Tree.Document, lang: string, first: readonly Tree.El
 export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
   const page = pageOf(html), head = headOf(page), { told, styles } = expand(bodyOf(page), marksIn(page), parts)
   head.childNodes.unshift(...onLines(styles.map(({ part, style }) => ({ ...style, attrs: [...style.attrs, { name: 'data-part-style', value: part }] }))))
-  const stilled = still(page), fonts = element('style', { 'data-from': 'fonts' })
+  const { runs: stilled, fetched: outside } = still(page), fonts = element('style', { 'data-from': 'fonts' })
   begin(page, lang, [element('style', { 'data-from': 'foundation' }, `\n${css}`), fonts])
 
   const misplaced = misplacedIn(page), missing = picture(page, name => { const a = assets.get(name); return a && dataUrl(a.type, a.data) }), markup = () => `<!doctype html>\n${written(page)}\n`, drawn = markup()
   for (const node of nodesOf(page)) if (isElement(node)) node.attrs = node.attrs.filter(a => !a.name.startsWith(OURS))
-  // While it is drawn, what it asks for is refused one by one, so that its author can hear of it.
+  // While it is drawn, what it still asks for is refused one by one, so that its author can hear of it.
   head.childNodes.unshift(...onLines([element('meta', { 'http-equiv': 'Content-Security-Policy', content: SEALED })]))
-  return { drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markup() }, parts: told, misplaced, stilled, missing }
+  return { drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markup() }, parts: told, misplaced, stilled, outside, missing }
 }

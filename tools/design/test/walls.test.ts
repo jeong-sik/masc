@@ -55,6 +55,10 @@ function framed(script: string): string {
   return `<!doctype html><p>안녕</p>${[...frames, ...others].join('\n')}`
 }
 
+const HERE = 'http://page.invalid/'
+/** What a browser asks for by itself, when no page names an icon. */
+const UNASKED = `${HERE}favicon.ico`
+
 /** Opens a page as a person does, where scripts can run. Tells its title, and what it asks for. */
 async function opened(eyes: Browser, html: string) {
   const page = await eyes.open(), asked: string[] = []
@@ -62,13 +66,13 @@ async function opened(eyes: Browser, html: string) {
   page.on('Fetch.requestPaused', ({ requestId, request }) => {
     const [first, { url }] = [!given, request as { url: string }]
     given = true
-    if (!first) asked.push(url)
+    if (!first && url !== UNASKED) asked.push(url)
     void (first ? page.call('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }], body: Buffer.from(html).toString('base64') })
       : page.call('Fetch.failRequest', { requestId, errorReason: 'Aborted' })).catch(() => undefined)
   })
   await page.call('Emulation.setScriptExecutionDisabled', { value: false })
   await page.call('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
-  await page.call('Page.navigate', { url: 'http://page.invalid/' })
+  await page.call('Page.navigate', { url: HERE })
   await setTimeout(SOON)
   const title = await page.run(() => document.title)
   await page.close()
@@ -94,10 +98,11 @@ test('a page reaches no address and no file, and runs no script', { ...drawing, 
   assert.equal(ear.calls(), 0)
 })
 
-test('no frame of a page runs a script or calls anybody, and none ends the browser', { ...drawing, timeout: 300_000 }, async t => {
+test('no page and no frame in it runs a script or calls anybody, and none ends the browser', { ...drawing, timeout: 300_000 }, async t => {
   const ear = await heard(), eyes = await startBrowser(browser!)
   t.after(async () => { ear.close(); await eyes.close() })
-  const page = await draw(eyes, framed(calling(ear.port))), { palette } = await page.see({ width: 390, height: 844, fixed: false, dark: false })
+  // Nothing of this is left in a page that is drawn, and the browser does not rely on that.
+  const page = await draw(eyes, `${framed(calling(ear.port))}${ways(`http://127.0.0.1:${ear.port}`)}`), { palette } = await page.see({ width: 390, height: 844, fixed: false, dark: false })
   await setTimeout(SOON)
   await page.close()
   assert.ok(!palette.some(p => p.hex === '#ff0000'), 'a script ran and coloured its frame')

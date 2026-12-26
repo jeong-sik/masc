@@ -1,7 +1,8 @@
 // sheet.html: the page as its author wrote it, which opens by itself. It is put
 // together as a drawing is, but what the engine adds lies in files beside it.
-import { begin, bodyOf, picture, still } from '../compose.ts'
+import { begin, bodyOf, picture } from '../compose.ts'
 import { expand, type Part } from '../expand.ts'
+import { still, type Stilled } from '../still.ts'
 import { attributeOf, element, isElement, pageOf, partOf, written } from '../tree.ts'
 import { asksIn, type Components } from './components/part.ts'
 
@@ -30,8 +31,8 @@ function handing({ name, html }: Part): Part {
   return { name, html: written(tree) }
 }
 
-/** Gives the page, and what would run in it and is left out. */
-export function sheetFile({ sheet, lang, parts, components, styles, scripts, address }: Stands): { readonly page: string; readonly stilled: readonly string[] } {
+/** Gives the page, and what is left out of it. */
+export function sheetFile({ sheet, lang, parts, components, styles, scripts, address }: Stands): { readonly page: string; readonly stilled: Stilled } {
   const page = pageOf(sheet)
   // Nothing has a mark here, so nothing is marked.
   expand(bodyOf(page), new Map(), parts.filter(p => !components.get(p.name)?.element).map(handing))

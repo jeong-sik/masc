@@ -71,9 +71,9 @@ export function guide({ name, version, decided, components, called, files, lost 
   const uses = [
     ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],
     ['sheet.html', 'is the page as it was written, with the files beside it. Begin with it for a site without a framework. A rule in its head lets it load those files and nothing else, so take that out when the site needs more.'],
-    ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site. It is worn by the whole page, or by an element with ${code(`data-wear="${decided?.read.name ?? ''}"`)} alone. ${code('foundation.txt')} says the same for Design Studio.`],
+    ['foundation.css', `has every name as a custom property, with what it is made of still in it, and the fonts with their measures. It goes before the styles of the site. The whole page wears it. Where an element has ${code(`data-wear="${decided?.read.name ?? ''}"`)}, that one wears it alone, with the paper, ink and text of the page, and the site around it stays as it was. ${code('foundation.txt')} says the same for Design Studio.`],
     ['fonts.css', 'has the fonts of the page with their measures.'],
-    ['ground.css', 'takes away the look of the browser and sets the page in its paper, ink and text. Everything else wins over it. A site that has such a sheet already does not need it.'],
+    ['ground.css', `takes away the look of the browser from whatever wears the foundation, and sets the page in its paper, ink and text. The parts were drawn on it. Everything else wins over it, so what a site says of every ${code('p')} or ${code('a')} shows in them too.`],
     ['tailwind.css', 'makes the names a theme of Tailwind v4. Its first lines say how to load it.'],
     ['tokens.json', `has the values for design tools that read the Design Tokens format${has('tokens.dark.json') ? `, and ${code('tokens.dark.json')} those of a dark screen` : ''}.`],
     ['components/', `has the parts as custom elements for any page and as components of React 19, with one style sheet for both. The parts as they were written are in ${code('parts/')}.`],

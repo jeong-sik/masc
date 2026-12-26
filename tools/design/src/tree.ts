@@ -61,6 +61,8 @@ export const isElement = (node: Tree.Node): node is Tree.Element => 'tagName' in
 /** An element of HTML, and not of a drawing or a formula in it. */
 export const isPlain = (node: Tree.Node): node is Tree.Element => isElement(node) && node.namespaceURI === NS.HTML
 export const isText = (node: Tree.Node): node is Tree.TextNode => node.nodeName === '#text'
+/** The text of a style sheet. It is no words, and a brace in it is no hole. */
+export const isStyles = (node: Tree.Node): node is Tree.TextNode => isText(node) && !!node.parentNode && isElement(node.parentNode) && node.parentNode.tagName === 'style'
 export const attributeOf = (element: Tree.Element, name: string): string | undefined => element.attrs.find(a => a.name === name)?.value
 
 /** Every node, each before the ones inside it. Some pages nest deeper than a function can call itself. */
@@ -90,4 +92,21 @@ export function written(root: Tree.ParentNode): string {
   const markup = serialize(root)
   for (const first of after) first.value = first.value.slice(1)
   return markup
+}
+
+const inXml = (text: string) => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
+/** The same by the rules of XML, for a drawing in a file of its own. Its comments are left out. */
+export function xmlOf(root: Tree.ParentNode): string {
+  let out = ''
+  const left: (Tree.ChildNode | string)[] = root.childNodes.toReversed()
+  for (let next = left.pop(); next !== undefined; next = left.pop()) {
+    if (typeof next === 'string') out += next
+    else if (isText(next)) out += inXml(next.value)
+    else if (isElement(next)) {
+      out += `<${next.tagName}${next.attrs.map(({ prefix, name, value }) => ` ${prefix ? `${prefix}:` : ''}${name}="${inXml(value)}"`).join('')}>`
+      left.push(`</${next.tagName}>`)
+      for (const child of next.childNodes.toReversed()) left.push(child)
+    }
+  }
+  return out
 }

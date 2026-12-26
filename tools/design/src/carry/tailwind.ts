@@ -58,9 +58,10 @@ export function tailwind(decided: Decided): { readonly css: string; readonly los
 
      @import "./ground.css";
      @import "./foundation.css";
-     @import "tailwindcss";
+     @import "tailwindcss/utilities.css" layer(utilities);
      @import "./tailwind.css";
 
+   These are the classes of Tailwind without its reset. That one would come over ground.css, which the parts were drawn on.
    What the foundation does not decide has no class, so neither p-4 nor text-sm is there. A width at which the layout changes is written out, as in min-[700px]:flex. */
 @theme reference inline {
   --*: initial;

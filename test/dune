@@ -5084,7 +5084,7 @@
  ; the relative manifest_path in each example resolves inside _build.
  (deps ../docs/examples/lane-addons/webhook.toml ../docs/examples/lane-addons/camera.toml
        ../docs/examples/lane-addons/signal-triggers.toml
-       ../addons/camera/lane.toml
+       ../addons/camera/lane.toml ../addons/design-studio/lane.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
        ; The DOS and MSX host manifests are compared with their lane.toml.
        ../addons/dos-machine/lane.toml ../addons/dos-machine/lane.host.toml
@@ -5823,6 +5823,7 @@
 (include stanzas/test_design_studio_records.inc)
 (include stanzas/test_design_studio_engine.inc)
 (include stanzas/test_design_studio_drawings.inc)
+(include stanzas/test_design_studio_calls.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

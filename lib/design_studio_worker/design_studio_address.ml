@@ -16,8 +16,10 @@ let release design number = design ^ "@" ^ version number
 
 let most_quoted = 80
 
+let one_line = String.map (function '\n' | '\r' | '\t' -> ' ' | letter -> letter)
+
 let quoted text =
-  let text = String.map (function '\n' | '\r' | '\t' -> ' ' | letter -> letter) text in
+  let text = one_line text in
   let shown = String_util.utf8_prefix ~max_bytes:most_quoted text in
   Printf.sprintf "\"%s%s\"" shown (if String.equal shown text then "" else "…")
 

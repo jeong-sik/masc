@@ -251,7 +251,7 @@ let test_responses_completed_with_unfinished_call () =
       [ "type", `String "function_call"
       ; "call_id", `String id
       ; "name", `String "lookup"
-      ; "status", `String status
+      ; "status", status
       ; "arguments", `String arguments
       ]
   in
@@ -260,7 +260,7 @@ let test_responses_completed_with_unfinished_call () =
     | Ok { response; _ } -> response
     | Error { detail; _ } -> Alcotest.fail detail
   in
-  let kept = call "kept" "completed" {|{"q":1}|} in
+  let kept = call "kept" (`String "completed") {|{"q":1}|} in
   let check_call status arguments =
     let skipped = call "skipped" status arguments in
     let alone = parse [ message; skipped ] in
@@ -280,8 +280,20 @@ let test_responses_completed_with_unfinished_call () =
            ; { Response_replay.kind = Function_call; content_count = 1 }
            ])
   in
-  List.iter (check_call "incomplete") [ ""; {|{"q":|}; {|{"q":2}|} ];
-  check_call "in_progress" "{}"
+  List.iter (check_call (`String "incomplete")) [ ""; {|{"q":|}; {|{"q":2}|} ];
+  check_call (`String "in_progress") "{}";
+  check_call `Null "{}";
+  let omitted =
+    `Assoc
+      [ "type", `String "function_call"
+      ; "call_id", `String "implicit"
+      ; "name", `String "lookup"
+      ; "arguments", `String "{}"
+      ]
+  in
+  check_bool "a provider may omit the status of a completed call" true
+    ((parse [ omitted ]).content =
+       [ ToolUse { id = "implicit"; name = "lookup"; input = `Assoc [] } ])
 ;;
 
 let test_responses_stop_reason_ssot_status_table () =

@@ -650,6 +650,34 @@ let test_responses_stream_incomplete_item_status_drops_function_call () =
     Alcotest.(check bool) "no request for a tool result" true (response.stop_reason = EndTurn)
 ;;
 
+let test_responses_null_status_withdraws_the_open_block () =
+  let state = S.create_openai_stream_state () in
+  let acc = Acc.create_stream_acc () in
+  let feed name data =
+    let events, _ = S.responses_sse_to_events state (Some name) data in
+    List.iter (Acc.accumulate_event acc) events;
+    events
+  in
+  ignore (feed "response.created"
+    {|{"type":"response.created","response":{"id":"r","model":"m","status":"in_progress"}}|});
+  ignore (feed "response.output_item.added"
+    {|{"type":"response.output_item.added","output_index":0,"item":{"id":"a","type":"function_call","call_id":"cut","name":"lookup"}}|});
+  let terminal = feed "response.completed"
+    {|{"type":"response.completed","response":{"id":"r","model":"m","status":"completed","output":[
+      {"type":"function_call","id":"a","call_id":"cut","name":"lookup","status":null,"arguments":"{}"},
+      {"type":"function_call","id":"b","call_id":"kept","name":"lookup","arguments":"{}"}
+    ]}}|} in
+  Alcotest.(check bool) "the preview receives the withdrawn block index" true
+    (List.mem (ResponsesOutputItems
+      [ Incomplete_function_call 0; Replay_item (Response_replay.Function_call, [ 1 ]) ]) terminal);
+  match Acc.finalize_stream_acc acc with
+  | Error _ -> Alcotest.fail "an unfinished item dropped its completed sibling"
+  | Ok response ->
+    Alcotest.(check bool) "only the omitted status admits the call" true
+      (response.content = [ ToolUse { id = "kept"; name = "lookup"; input = `Assoc [] } ]
+       && response.unreadable_tool_uses = [] && response.stop_reason = StopToolUse)
+;;
+
 let test_responses_stream_conflicting_reasoning_and_phase_fail_closed () =
   let state_phase =
     S.create_openai_stream_state ~provider:"openai_compat" ~model:"gpt-5.5" ()
@@ -1076,6 +1104,10 @@ let suites =
             "incomplete item status drops function_call"
             `Quick
             test_responses_stream_incomplete_item_status_drops_function_call
+      ; test_case
+            "null item status withdraws the open call without dropping its sibling"
+            `Quick
+            test_responses_null_status_withdraws_the_open_block
       ; test_case
             "conflicting reasoning and phase fail closed"
             `Quick

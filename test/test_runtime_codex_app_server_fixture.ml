@@ -13,6 +13,11 @@ let thread_result =
   {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture"}}|}
 ;;
 
+(* The answer of a Codex that took the thread as an isolated one. *)
+let isolated_thread_result =
+  {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture","isolatedDynamicTools":true}}|}
+;;
+
 let turn_result = {|{"id":4,"result":{"turn":{"id":"turn-1"}}}|}
 
 let agent_message_delta =
@@ -402,7 +407,7 @@ let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolat
     ?(thread = Runtime_codex_config.Persistent Runtime_codex_config.Start) ?(history = [])
     ?(developer_context = []) ?developer_instructions ?context_window ?(cwd = "/tmp")
     ?(admission_timeout_s = 2.0)
-    ?on_thread_ready ?on_thread_ready_delay_s ?on_turn_started_delay_s ?on_stream_event
+    ?on_thread_ready ?on_thread_ready_delay_s ?authorize_input ?on_turn_started_delay_s ?on_stream_event
     ?on_prompt_sent ?on_terminal_http_failure ?on_context_submission ?on_context_submission_delay_s ?on_reasoning_effort_resolved ?on_speed_resolved ?on_undelivered_tool_result ?(prompt = "Return the fixture marker")
     ?(images = []) ?output_schema ?(native = Runtime_native_tools.codex_default)
     ?(full_shell_boundary = full_shell_boundary_of_posture native)
@@ -464,6 +469,7 @@ let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolat
       ~history
       ~developer_context
       ~on_thread_ready
+      ?authorize_input
       ?on_turn_started
       ?on_stream_event
       ?on_prompt_sent
@@ -974,11 +980,14 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
     ?on_memory_capacity_refusal
     ?(initial_messages = []) ?base_path ?raw_trace_path ?session_id
     ?on_client_event ?on_event ?on_request_attribution ?(keeper_name = "codex-fixture")
+    ?(walk_owner = Masc.Keeper_walk_owner.One_shot_walk) ?input_source ?on_checkpoint_prepared
     ?(system_prompt = "pre-dispatch fixture system prompt")
     ?(goal = "Reply with exactly MASC_SUBSCRIPTION_OK and do not use tools.") ~cli_path
     ~model ?accept () =
-  let input_source = Masc.Keeper_request_source.Keeper_history
-      { trace_id = Option.value session_id ~default:fixture_trace_with_no_completed_turn } in
+  let input_source =
+    Option.value input_source
+      ~default:(Masc.Keeper_request_source.Keeper_history
+        { trace_id = Option.value session_id ~default:fixture_trace_with_no_completed_turn }) in
   let owns_base_path = Option.is_none base_path in
   let base_path =
     Option.value base_path ~default:(temp_workspace "masc-codex-session-")
@@ -1025,7 +1034,7 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
                       | [] -> None
                       | _ :: _ -> Some (Agent_core.Context.create ())
                     in
-                    Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
+                    Keeper_turn_driver.run_named ~input_source ~walk_owner ?on_checkpoint_prepared
                       ~runtime_id:"main"
                       ~keeper_name
                       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)

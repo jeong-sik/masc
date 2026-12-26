@@ -166,6 +166,8 @@ module Shared_json : sig
     :  stage:string
     -> (unit -> (unit, string) result)
     -> (unit, error) result
+
+  val admit_input : (unit -> (unit, string) result) option -> (unit, error) result
 end
 
 val required_string_any : string -> string -> (string * [> `String of 'a ]) list -> ('a, error) result

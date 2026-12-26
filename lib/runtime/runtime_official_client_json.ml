@@ -129,6 +129,13 @@ module Make (E : Error) = struct
     | exn -> protocol_error stage (Printexc.to_string exn)
   ;;
 
+  let admit_input = function
+    | None -> Ok ()
+    | Some check ->
+      let* () = invoke_state_callback ~stage:"client input admission" check in
+      Eio.Fiber.check ();
+      Ok ()
+  ;;
 end
 
 module Stderr = struct

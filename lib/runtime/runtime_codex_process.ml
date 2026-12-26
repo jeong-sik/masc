@@ -217,7 +217,7 @@ let real_program ~cli_path =
          Error (Runtime_codex_error.Spawn_refused (Process_eio.Spawn_failed { executable = cli_path; error }))))
 ;;
 
-let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd ~account config run =
+let with_spawned_client ?(on_context_submission = fun _ -> ()) ?authorize_input ~mgr ~clock ~cwd ~account config run =
   (* A job waits for a free worker, so the wait has the admission bound that a
      frame [send] writes has. *)
   let within_admission wait =
@@ -273,37 +273,46 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
       `Stop_daemon);
     let reader = Eio.Buf_read.of_flow ~max_size:max_wire_line_bytes stdout_r in
     let receive_phase = ref Runtime_codex_config.Awaiting_admission in
-    let send ?on_write_start ?on_response_sent frame json =
-      with_idle_timeout clock
-        config.Runtime_codex_config.admission_timeout_s
-        (fun () ->
-          (* Encoding and its worker queue wait share the write's admission
-             bound. Await the immutable payload before the
-             owner writes, preserving protocol order and callback ownership. *)
-          let payload =
-            Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-              let payload = Yojson.Safe.to_string json in
-              (* The child decodes stdin as UTF-8 and exits on an invalid sequence,
-                 which loses every in-flight turn and leaves the producer unnamed.
-                 Refuse the write instead: the child survives and the field is named. *)
-              if not (String_util.is_valid_utf8 payload)
-              then
-                failwith
-                  (Printf.sprintf
-                     "codex app-server stdin: refusing invalid UTF-8 payload (field %s)"
-                     (match Runtime_codex_error.invalid_utf8_field json with
-                      | Some field -> field
-                      | None -> "<unknown>"));
-              payload)
-          in
-          Option.iter (fun report -> report ()) on_write_start;
-          Process_eio.write_line stdin_w payload);
+    (* Encoding and its worker queue wait share the write's admission
+       bound. Await the immutable payload before the
+       owner writes, preserving protocol order and callback ownership. *)
+    let encode json =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        let payload = Yojson.Safe.to_string json in
+        (* The child decodes stdin as UTF-8 and exits on an invalid sequence,
+           which loses every in-flight turn and leaves the producer unnamed.
+           Refuse the write instead: the child survives and the field is named. *)
+        if not (String_util.is_valid_utf8 payload)
+        then
+          failwith
+            (Printf.sprintf
+               "codex app-server stdin: refusing invalid UTF-8 payload (field %s)"
+               (match Runtime_codex_error.invalid_utf8_field json with
+                | Some field -> field
+                | None -> "<unknown>"));
+        payload)
+    in
+    let send ?on_response_sent frame json =
+      within_admission (fun () -> Process_eio.write_line stdin_w (encode json));
       Runtime_official_client_tool.notify_response_sent on_response_sent;
       (* Outside the write deadline: a completed frame must not become an
          input-write failure because the callback is slow. *)
       match frame with
       | Runtime_codex_wire.Control -> ()
-      | Runtime_codex_wire.Context method_ -> on_context_submission method_
+      | Runtime_codex_wire.Tool_response ->
+        on_context_submission Runtime_codex_wire.Dynamic_tool_response
+    in
+    let send_context ?on_write_start request json =
+      let* () =
+        within_admission (fun () ->
+          let payload = encode json in
+          let* () = admit_input authorize_input in
+          Option.iter (fun report -> report ()) on_write_start;
+          Process_eio.write_line stdin_w payload;
+          Ok ())
+      in
+      on_context_submission (Runtime_codex_wire.context_request_method request);
+      Ok ()
     in
     let receive () =
       try
@@ -344,6 +353,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
       (fun () ->
          run
            { send
+           ; send_context
            ; receive
            ; Runtime_codex_wire.set_receive_phase = (fun phase -> receive_phase := phase)
            }))

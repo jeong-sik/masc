@@ -30,7 +30,7 @@ val login_environment : account_home:string -> (string array, Runtime_codex_erro
     creates the account in. It starts no CLI itself, and no turn or read runs
     on it: those take an {!authorized_account}. *)
 
-val with_spawned_client : ?on_context_submission:(Runtime_codex_wire.context_submission_method -> unit) -> mgr:[> [> `Generic ] Eio.Process.mgr_ty ] Eio.Resource.t -> clock:[> float Eio.Time.clock_ty ] Eio.Time.clock -> cwd:Eio.Fs.dir_ty Eio.Path.t -> account:Runtime_official_account.codex Runtime_account_access.authorized -> Runtime_codex_config.config -> (Runtime_codex_wire.io -> ('a, Runtime_codex_error.error) result) -> ('a, Runtime_codex_error.error) result
+val with_spawned_client : ?on_context_submission:(Runtime_codex_wire.context_submission_method -> unit) -> ?authorize_input:(unit -> (unit, string) result) -> mgr:[> [> `Generic ] Eio.Process.mgr_ty ] Eio.Resource.t -> clock:[> float Eio.Time.clock_ty ] Eio.Time.clock -> cwd:Eio.Fs.dir_ty Eio.Path.t -> account:Runtime_official_account.codex Runtime_account_access.authorized -> Runtime_codex_config.config -> (Runtime_codex_wire.io -> ('a, Runtime_codex_error.error) result) -> ('a, Runtime_codex_error.error) result
 
 val native_cwd : [> Eio__.Fs.dir_ty ] Eio.Path.t -> (string, Runtime_codex_error.error) result
 

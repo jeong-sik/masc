@@ -74,6 +74,13 @@ module Make (E : Error) : sig
       except for [Eio.Cancel.Cancelled], [Idle_timeout], and
       [Eio.Time.Timeout], which are re-raised so cancellation and deadlines
       stay control flow rather than turning into a reported protocol failure. *)
+
+  val admit_input : (unit -> (unit, string) result) option -> (unit, E.t) result
+  (** Ask whether a request that carries the owner's input may still be written.
+      A client calls this right before each such write, after the encoding: it
+      has waited for an answer, and for a worker, since the last one. A refusal
+      is a protocol error of its own stage. [None] is an input that needs no
+      second check. *)
 end
 
 module Stderr : sig

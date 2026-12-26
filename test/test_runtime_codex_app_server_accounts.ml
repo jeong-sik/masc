@@ -2,11 +2,6 @@ open Alcotest
 open Masc
 open Test_runtime_codex_app_server_fixture
 
-(* The answer of a Codex that took the thread as an isolated one. *)
-let isolated_thread_result =
-  {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture","isolatedDynamicTools":true}}|}
-;;
-
 (* A Keeper's turn names the Keeper as author and committer of the commits
    the app-server makes, over the names the server inherited (#38259). *)
 let test_keeper_names_the_git_author_of_the_turn () =

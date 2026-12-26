@@ -1264,6 +1264,31 @@ let suites =
               in
               Alcotest.(check bool) "Knowledge > Artifacts '>' steps to revision 3"
                 true (has_rev_get 3 cmds_gt);
+              let other = { art_entry with id = "other-publication" } in
+              let waiting =
+                let knowledge =
+                  k_art
+                  |> Knowledge_documents_store.apply_artifacts ~observed_at:t0
+                       [ art_entry; other ]
+                  |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t1
+                       art_detail
+                  |> Knowledge_documents_store.select_artifact_by_id ~id_or_sha:other.id
+                in
+                { m_art with knowledge }
+              in
+              let next, steps =
+                Update.step ~now:t2 waiting (Msg.Key_event (char_key "<"))
+              in
+              Alcotest.(check bool) "another publication cannot step the last body's history"
+                false (has_rev_get 1 steps);
+              Alcotest.(check bool) "a revision from the previous selection is not pending"
+                true (Option.is_none next.knowledge.pending_artifact_revision);
+              (match View_freshness.active_view_ssot_mode waiting with
+              | Model.Synced_snapshot { observed_at; _ } ->
+                  Alcotest.(check bool) "only the list has answered for the new selection"
+                    true (Option.equal Clock.Mono.equal (Some t0) observed_at)
+              | Model.Live_sse _ | Model.Snapshot_only _ ->
+                  Alcotest.fail "expected the artifact list observation");
               let _, cmds_lbrace =
                 Update.step ~now:t1 m_art (Msg.Key_event (char_key "{"))
               in

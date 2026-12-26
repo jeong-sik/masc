@@ -37,24 +37,18 @@ let draw_body ~grid ~(rect : Rect.t) ~theme ~scroll ?search rows history =
 
 let draw_absent_body ~grid ~rect ~theme ~lang (k : Knowledge_state.t) artifact =
   let notice text = H.draw_empty_notice ~grid ~rect ~theme (Say.resolve lang text) in
-  match
-    ( Knowledge_documents_store.artifact_detail_for_entry artifact k
-    , Knowledge_documents_store.artifact_detail_failure_for_entry artifact k )
-  with
-  | Some _, _ ->
+  let detail = Knowledge_documents_store.artifact_observation_for_entry artifact k in
+  match detail with
+  | Observed.Value _ ->
       notice (Say.make ~ko:"(산출물 본문이 비어 있습니다)" ~en:"(Empty artifact body)")
-  | None, Some reason ->
+  | Observed.Failed { reason; _ } ->
       notice
         (Say.make
            ~ko:(Printf.sprintf "본문 조회 실패: %s · [r] 재시도" reason)
            ~en:(Printf.sprintf "Body fetch failed: %s · [r] retry" reason))
-  | None, None -> (
-      match k.active_artifact_detail with
-      | Observed.Failed _ | Observed.Absent ->
-          H.draw_observed_placeholder ~grid ~rect ~theme ~lang k.active_artifact_detail
-      | Observed.Loading _ | Observed.Unreported | Observed.Value _ ->
-          notice
-            (Say.make ~ko:"산출물 본문을 불러오는 중..." ~en:"Loading artifact body..."))
+  | Observed.Absent -> H.draw_observed_placeholder ~grid ~rect ~theme ~lang detail
+  | Observed.Loading _ | Observed.Unreported ->
+      notice (Say.make ~ko:"산출물 본문을 불러오는 중..." ~en:"Loading artifact body...")
 
 let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     ~lang ~(k : Knowledge_state.t) ~scroll ~show_published_fallback ~focused

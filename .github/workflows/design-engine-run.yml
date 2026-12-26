@@ -22,10 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, what: specimen }
-          - { os: ubuntu-24.04, what: ground }
-          - { os: macos-26, what: ground }
-          - { os: ubuntu-24.04, what: lift-again }
+          - { os: ubuntu-24.04, what: line }
+          - { os: macos-26, what: line }
+          - { os: ubuntu-24.04, what: line-moving }
+          - { os: ubuntu-24.04, what: line-words }
+          - { os: ubuntu-24.04, what: planted-count }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

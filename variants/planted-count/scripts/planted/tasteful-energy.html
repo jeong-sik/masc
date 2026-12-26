@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How a small island town gave up most of its diesel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --hull:#b82a1c;
+  --sea:#10303f;
+  --sky:#c9dce0;
+  --sun:#f1b92b;
+  --foam:#f3f6f4;
+  --million:110px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:"Archivo","Helvetica Neue",Arial,sans-serif;
+  font-size:18px;line-height:1.5;color:var(--sea);background:var(--sky);
+  -webkit-font-smoothing:antialiased;
+}
+p{text-wrap:pretty}
+svg{display:block}
+.page{width:1280px;margin:0 auto;background:var(--foam);overflow:hidden}
+.wrap{padding:0 64px}
+
+/* ---------- opening chart ---------- */
+.hero{position:relative;height:900px;background:var(--sky)}
+h1{
+  position:absolute;left:496px;top:36px;
+  font-size:90px;line-height:1.01;font-weight:700;font-stretch:88%;letter-spacing:-.025em;
+}
+.standfirst{position:absolute;left:816px;top:428px;width:408px;font-size:19px;line-height:1.45}
+.unit{position:absolute;left:24px;top:174px;width:300px;font-size:16px;line-height:1.3;font-weight:600}
+.unit span{display:block;font-weight:400}
+.cols{position:absolute;inset:0;display:flex;align-items:flex-end;list-style:none}
+.cols li{
+  position:relative;width:160px;height:calc(var(--v)*var(--million));
+  padding:14px 0 0 24px;color:#fff;
+  background:
+    repeating-linear-gradient(to top,transparent 0 calc(var(--million) - 1px),rgba(40,0,0,.28) calc(var(--million) - 1px) var(--million)),
+    var(--hull);
+}
+.cols b{
+  display:block;font-size:50px;line-height:1;font-weight:700;font-stretch:112%;
+  letter-spacing:-.03em;font-variant-numeric:tabular-nums;
+}
+.cols small{display:block;margin-top:5px;font-size:16px;line-height:1.2}
+.cols time{position:absolute;left:24px;bottom:14px;font-size:18px;font-weight:600;line-height:1}
+.mark{
+  position:absolute;right:14px;bottom:calc(var(--m)*var(--million) - 13px);
+  font-size:26px;line-height:26px;font-weight:800;font-stretch:75%;font-style:normal;
+  background:var(--hull);padding:0 5px;
+}
+
+/* ---------- notes hung under the columns ---------- */
+.under{
+  background:var(--sea);color:var(--foam);
+  display:grid;grid-template-columns:repeat(8,160px);padding:30px 0 60px;
+}
+.under p{padding:0 24px;font-size:17px;line-height:1.5}
+.under strong{display:block;font-size:21px;line-height:1.25;margin-bottom:8px;font-weight:700}
+.under p:nth-child(1){grid-column:1/4}
+.under p:nth-child(2){grid-column:4/7;padding-right:56px}
+.under p:nth-child(3){grid-column:7/9}
+
+h2{font-size:52px;line-height:1.04;font-weight:700;font-stretch:90%;letter-spacing:-.02em;text-wrap:balance}
+
+/* ---------- drums ---------- */
+.drums{padding-top:92px;padding-bottom:96px}
+.drums .top{display:grid;grid-template-columns:640px 1fr;column-gap:72px;align-items:end;margin-bottom:60px}
+.rows{display:grid;grid-template-columns:860px 1fr}
+.fig{margin-top:22px;border-top:2px solid var(--sea);padding-top:12px;display:flex;align-items:baseline;gap:14px}
+.fig b{font-size:46px;line-height:1.1;font-weight:700;font-stretch:112%;letter-spacing:-.03em}
+.fig span{font-size:17px}
+.y19{width:738px}
+
+/* ---------- the day sketch ---------- */
+.day{background:var(--sun);padding-top:84px;padding-bottom:80px}
+.day h2{width:820px}
+.day .intro{width:620px;margin:20px 0 48px}
+.sketch{display:grid;grid-template-columns:292px 812px;column-gap:48px}
+.jobs{list-style:none}
+.jobs li{height:120px;padding-top:12px;border-top:2px solid var(--sea);font-size:16px;line-height:1.4}
+.jobs b{display:block;font-size:24px;line-height:1.2;margin-bottom:3px}
+.jobs li:last-child b{color:#8f1a0f}
+.hours{grid-column:2;display:flex;justify-content:space-between;font-size:16px;padding-top:10px}
+
+/* ---------- price ---------- */
+.price{padding-top:96px;padding-bottom:100px}
+.price .top{display:grid;grid-template-columns:1fr 400px;column-gap:80px;align-items:end;margin-bottom:56px}
+.scale{position:relative;height:84px;margin-top:16px}
+.scale div{position:absolute;top:0;text-align:right;line-height:1.2;font-size:17px}
+.scale b{display:block;font-size:46px;line-height:1.1;font-weight:700;font-stretch:112%;letter-spacing:-.03em}
+.scale .now{right:396px}
+.scale .then{right:4px}
+
+/* ---------- close ---------- */
+.end{background:var(--hull);color:#fff;padding-top:72px;padding-bottom:64px;display:grid;grid-template-columns:620px 1fr;column-gap:92px}
+.end h2{margin-bottom:22px}
+.end .last{font-size:20px;line-height:1.5;width:560px}
+.notes h3{font-size:18px;margin:8px 0 10px}
+.notes p{font-size:15px;line-height:1.55;margin-bottom:10px}
+@media (max-width:700px){
+  :root{--million:42px}
+  .page{width:100%}
+  .wrap{padding-left:20px;padding-right:20px}
+  .hero{height:auto;padding:32px 20px 0;display:flex;flex-direction:column}
+  h1{position:static;font-size:46px;order:0}
+  .standfirst{position:static;width:auto;margin-top:18px;order:1}
+  .unit{position:static;width:auto;margin:34px 0 22px;order:2}
+  .cols{position:static;order:3;margin:0 -20px}
+  .cols li{flex:1;width:auto;padding:8px 0 0;text-align:center}
+  .cols b{font-size:18px}
+  .cols small,.mark{display:none}
+  .cols time{left:0;right:0;bottom:10px;font-size:13px}
+  .under{display:block;padding:28px 0 24px}
+  .under p,.under p:nth-child(2){padding:0 20px 22px}
+  h2{font-size:33px}
+  .drums{padding-top:56px;padding-bottom:56px}
+  .drums .top,.price .top,.rows,.sketch,.end{grid-template-columns:minmax(0,1fr)}
+  .drums .top,.price .top{row-gap:18px;margin-bottom:36px}
+  .rows{row-gap:44px}
+  .rows svg{width:100%;height:auto}
+  .rows div:last-child svg{width:24%}
+  .y19{width:auto}
+  .day{padding-top:56px;padding-bottom:48px}
+  .day h2,.day .intro{width:auto}
+  .day .intro{margin:18px 0 30px}
+  .jobs,.sketch svg{grid-area:1/1}
+  .sketch svg{width:100%;height:336px}
+  .sketch svg text{display:none}
+  .jobs li{height:84px;padding-top:4px;font-size:0;border-top-color:transparent}
+  .jobs b{font-size:14px}
+  .hours{grid-column:1;font-size:13px}
+  .price{padding-top:56px;padding-bottom:56px}
+  .price svg{width:100%;height:auto}
+  .scale div{font-size:13px}
+  .scale b{font-size:27px}
+  .scale .now{right:34.5%}
+  .scale .then{right:0}
+  .end{padding-top:48px;padding-bottom:40px;row-gap:28px}
+  .end .last{width:auto;font-size:18px}
+}
+</style>
+</head>
+<body>
+<main class="page">
+
+  <header class="hero">
+    <ol class="cols" aria-label="Diesel burned each year in million litres">
+      <li style="--v:6.1"><b>6.1</b>
+        <i class="mark" style="--m:5" aria-hidden="true">5</i><i class="mark" style="--m:4" aria-hidden="true">4</i><i class="mark" style="--m:3" aria-hidden="true">3</i><i class="mark" style="--m:2" aria-hidden="true">2</i><i class="mark" style="--m:1" aria-hidden="true">1</i>
+        <time>2019</time></li>
+      <li style="--v:5.9"><b>5.9</b><small>down 0.2</small><time>2020</time></li>
+      <li style="--v:5.2"><b>5.2</b><small>down 0.7</small><time>2021</time></li>
+      <li style="--v:4.4"><b>4.4</b><small>down 0.8</small><time>2022</time></li>
+      <li style="--v:3.3"><b>3.3</b><small>down 1.1</small><time>2023</time></li>
+      <li style="--v:2.6"><b>2.6</b><small>down 0.7</small><time>2024</time></li>
+      <li style="--v:1.9"><b>1.9</b><small>down 0.7</small><time>2025</time></li>
+      <li style="--v:1.4"><b>1.4</b><small>down 0.5</small><time>2026</time></li>
+    </ol>
+    <p class="unit">Diesel burned each year<span>million litres</span></p>
+    <h1>How a small<br>island town<br>gave up most<br>of its diesel</h1>
+    <p class="standfirst">In 2019 a town of 4,200 people burned 6.1 million litres. Then it added wind, solar and a battery. This year it burned 1.4 million, a cut of 77 percent.</p>
+  </header>
+
+  <section class="under" aria-label="Notes on the chart">
+    <p><strong>The first year hardly showed</strong>Between 2019 and 2020 the town saved 0.2 million litres, about 3 percent. Anyone judging the project then would have seen very little.</p>
+    <p><strong>2023 was the big one</strong>Use fell by 1.1 million litres in a single year. Every year since, the town has cut between a fifth and just over a quarter of whatever was left.</p>
+    <p><strong>18 million litres unburned</strong>That is the running total since 2019, had use simply stayed at 6.1 million.</p>
+  </section>
+
+  <section class="drums wrap">
+    <div class="top">
+      <h2>Seven drums of diesel for every resident, now fewer than two</h2>
+      <p>Share the year’s fuel out equally and pour it into standard 200-litre drums. This is what would be standing outside each person’s door.</p>
+    </div>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <defs>
+        <g id="full">
+          <rect x="1" y="1" width="78" height="114" rx="5" fill="#b82a1c"/>
+          <path d="M1 39H79M1 77H79" stroke="#f3f6f4" stroke-width="2.5"/>
+          <path d="M9 10H71" stroke="#f3f6f4" stroke-width="2.5" stroke-linecap="round"/>
+        </g>
+        <g id="shell">
+          <rect x="2" y="2" width="76" height="112" rx="5" fill="none" stroke="#10303f" stroke-width="2"/>
+          <path d="M2 39H78M2 77H78" stroke="#10303f" stroke-width="1.5" opacity=".45"/>
+        </g>
+      </defs>
+    </svg>
+    <div class="rows">
+      <div class="y19">
+        <svg width="738" height="116" viewBox="0 0 738 116" role="img" aria-label="Seven full drums and one about a quarter full">
+          <use href="#full"/><use href="#full" x="94"/><use href="#full" x="188"/><use href="#full" x="282"/><use href="#full" x="376"/><use href="#full" x="470"/><use href="#full" x="564"/>
+          <path d="M660 85H734V109Q734 113 730 113H664Q660 113 660 109Z" fill="#b82a1c"/>
+          <use href="#shell" x="658"/>
+        </svg>
+        <p class="fig"><b>1,452</b><span>litres per person in 2019</span></p>
+      </div>
+      <div>
+        <svg width="174" height="116" viewBox="0 0 174 116" role="img" aria-label="One full drum and one two-thirds full">
+          <use href="#full"/>
+          <path d="M96 39H170V109Q170 113 166 113H100Q96 113 96 109Z" fill="#b82a1c"/>
+          <use href="#shell" x="94"/>
+        </svg>
+        <p class="fig"><b>333</b><span>litres in 2026</span></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="day wrap">
+    <h2>Three machines, each covering for the others</h2>
+    <p class="intro">Wind drops, the sun sets and batteries run flat. Together they leave the generators far fewer hours to fill. Here is a sketch of how one day might go; the shapes are illustrative, not meter readings.</p>
+    <div class="sketch">
+      <ul class="jobs">
+        <li><b>Wind</b>Works day and night, but on its own schedule.</li>
+        <li><b>Solar</b>Predictable, and strongest around noon.</li>
+        <li><b>Battery</b>Stores the midday surplus and returns it after dark.</li>
+        <li><b>Diesel</b>Starts when the other three fall short.</li>
+      </ul>
+      <svg width="812" height="480" viewBox="0 0 812 480" preserveAspectRatio="none" role="img" aria-label="Illustrative day: wind varies and lulls in the evening, solar peaks at noon, the battery charges at midday and discharges in the evening, diesel runs briefly late at night">
+        <g stroke="#10303f" stroke-width="1" opacity=".3"><path d="M.5 0V480M203 0V480M406 0V480M609 0V480M811.5 0V480"/></g>
+        <g stroke="#10303f" stroke-width="2"><path d="M0 1H812M0 121H812M0 241H812M0 361H812"/></g>
+        <g fill="#10303f">
+          <path d="M0 110V50C60 30 110 40 160 55S270 85 340 60S450 30 520 50S590 98 650 100S740 80 812 45V110Z"/>
+          <path d="M203 230C290 230 320 137 406 137S522 230 609 230Z"/>
+          <path d="M270 300C330 300 350 258 420 258S520 300 560 300Z"/>
+        </g>
+        <path d="M570 300C600 300 610 344 655 344S720 300 750 300Z" fill="#f3f6f4" stroke="#10303f" stroke-width="2"/>
+        <path d="M0 300H812" stroke="#10303f" stroke-width="1.5"/>
+        <path d="M690 470C720 470 725 420 755 420S790 470 812 470Z" fill="#b82a1c"/>
+        <path d="M0 470H812" stroke="#10303f" stroke-width="1.5"/>
+        <g font-family="Archivo,Helvetica Neue,Arial,sans-serif" font-size="16" fill="#10303f">
+          <text x="258" y="286" text-anchor="end">charging</text>
+          <text x="562" y="330" text-anchor="end">giving back</text>
+          <text x="684" y="452" text-anchor="end">generators on</text>
+        </g>
+      </svg>
+      <div class="hours"><span>Midnight</span><span>6 am</span><span>Noon</span><span>6 pm</span><span>Midnight</span></div>
+    </div>
+  </section>
+
+  <section class="price wrap">
+    <div class="top">
+      <h2>Power got 14 cents cheaper per kilowatt-hour</h2>
+      <p>Each dot is one cent. The hollow ones are what residents no longer pay, a drop of 34 percent. On 100 kWh, that turns $41 into $27.</p>
+    </div>
+    <svg width="1152" height="28" viewBox="0 0 1152 28" role="img" aria-label="41 dots, 27 filled and 14 hollow">
+      <defs>
+        <pattern id="on" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="14" cy="14" r="11.5" fill="#10303f"/></pattern>
+        <pattern id="off" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="14" cy="14" r="10.5" fill="none" stroke="#10303f" stroke-width="2"/></pattern>
+      </defs>
+      <rect width="756" height="28" fill="url(#on)"/>
+      <rect x="756" width="392" height="28" fill="url(#off)"/>
+    </svg>
+    <div class="scale">
+      <div class="now"><b>$0.27</b>per kWh in 2026</div>
+      <div class="then"><b>$0.41</b>per kWh in 2019</div>
+    </div>
+  </section>
+
+  <footer class="end wrap">
+    <div>
+      <h2>There are still 1.4 million litres to go</h2>
+      <p class="last">The generators have not been retired. They have become the backup, and the last litres cover the hours when there is little wind, no sun and an empty battery.</p>
+    </div>
+    <div class="notes">
+      <h3>How the figures were worked out</h3>
+      <p>Per-person figures divide each year’s litres by 4,200 residents, and assume the population was the same in both years.</p>
+      <p>The 18 million litres is the sum of each year’s gap below the 2019 level, from 2020 to 2026.</p>
+      <p>Annual totals show the combined effect of wind, solar and the battery. They do not separate how much each one saved.</p>
+    </div>
+  </footer>
+
+</main>
+</body>
+</html>

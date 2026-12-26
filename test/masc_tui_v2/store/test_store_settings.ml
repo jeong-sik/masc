@@ -723,10 +723,13 @@ let send_config ~dry_run m =
   | [ request ] when Bool.equal request.dry_run dry_run -> next, request
   | _ -> Alcotest.fail "expected one config request in the chosen mode"
 
-let config_reply (m : Model.t) (request : Wire_config.patch_request) result =
-  let reply = Msg.Reply_config_patch
-    { target = request.target; dry_run = request.dry_run; ops = request.ops; result } in
+let config_reply (m : Model.t) request result =
+  let reply = Msg.Reply_config_patch { request; result } in
   Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply })
+
+let keeper_save ops : Wire_config.patch_request =
+  { target = Wire_config.Target_keeper "alpha"; keeper_name = Some "alpha";
+    expected_sha256 = Some "a"; dry_run = false; ops }
 
 let config_result ~dry_run name : Wire_config.patch_response =
   { applied = not dry_run; dry_run; target = "keepers/" ^ name ^ ".toml";
@@ -1409,21 +1412,11 @@ let suites =
                 }
               in
               let m2, cmds2 =
-                Update.step ~now:t1 m1
-                  (Msg.Http_reply
-                     {
-                       epoch = m1.epoch;
-                       reply =
-                         Msg.Reply_config_patch
-                           {
-                             target = Wire_config.Target_keeper "alpha";
-                             dry_run = false;
-                             ops =
-                               [ Wire_config.Set_scalar
-                                   { table = "keeper"; key = "model"; value = "m1" } ];
-                             result = Ok resp;
-                           };
-                     })
+                config_reply m1
+                  (keeper_save
+                     [ Wire_config.Set_scalar
+                         { table = "keeper"; key = "model"; value = "m1" } ])
+                  (Ok resp)
               in
               Alcotest.(check int)
                 "beta dirty_fields preserved after alpha save" 1
@@ -1519,19 +1512,7 @@ let suites =
                 }
               in
               let saved, _ =
-                Update.step ~now:t1 { m0 with config }
-                  (Msg.Http_reply
-                     {
-                       epoch = m0.epoch;
-                       reply =
-                         Msg.Reply_config_patch
-                           {
-                             target = Wire_config.Target_keeper "alpha";
-                             dry_run = false;
-                             ops = sent;
-                             result = Ok resp;
-                           };
-                     })
+                config_reply { m0 with config } (keeper_save sent) (Ok resp)
               in
               let staged (config : Config_store.t) =
                 List.map fst (Config_store.String_map.bindings config.dirty_fields)

@@ -449,22 +449,6 @@ let addon_port_views ~rings { visible_rows = declarations; _ } : addon_port_view
          else String.compare a.installation_id b.installation_id)
 
 (* ------------------------------------------------------------------------- *)
-(* Fusion                                                                    *)
-(* ------------------------------------------------------------------------- *)
-
-let operator_fusion_policy ~base_path (access : Lane_addon_sources.access) =
-  match access with
-  | Lane_addon_sources.Operator_configuration -> Fusion_config_loader.load ~base_path
-  | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated ->
-      Ok Fusion_config.disabled
-
-let fusion_profiles = function
-  | Ok (policy : Fusion_policy.t) when policy.enabled ->
-      policy.presets |> List.filter_map (fun p ->
-        Result.to_option (Patchbay_fusion_wiring.profile_address (Fusion_policy.Validated_preset.preset p).name))
-  | Ok _ | Error _ -> []
-
-(* ------------------------------------------------------------------------- *)
 (* Goals, sub-boards and schedules                                           *)
 (* ------------------------------------------------------------------------- *)
 
@@ -537,7 +521,6 @@ type t = {
   group_scan : Keeper_group_config.directory_scan;
   groups : Keeper_group_config.t list;
   goals : Goal_store.goal list;
-  fusion_policy : (Fusion_policy.t, string) result;
   unread_stores : unread_store list;
   modules : module_port_view list;
   tools : tool_port_view list;
@@ -567,7 +550,6 @@ let load ~(config : Workspace_utils.config) ~(reader : Lane_addon_visibility.rea
   let schedules, unread_schedules =
     read_or_name Schedules (patchbay_schedules config ~reader:reader.keeper_caller)
   in
-  let fusion_policy = operator_fusion_policy ~base_path reader.access in
   let port_view ~finished module_addr =
     {
       module_addr;
@@ -583,7 +565,6 @@ let load ~(config : Workspace_utils.config) ~(reader : Lane_addon_visibility.rea
          Patchbay_first_class.Mod_verifier;
          Patchbay_first_class.Mod_board Patchbay_first_class.All_boards;
        ]
-      @ List.map (fun slug -> Patchbay_first_class.Mod_fusion slug) (fusion_profiles fusion_policy)
       @ List.filter_map
           (fun name ->
             match Patchbay_first_class.parse_module_addr ("keeper:" ^ name) with
@@ -623,7 +604,6 @@ let load ~(config : Workspace_utils.config) ~(reader : Lane_addon_visibility.rea
     group_scan;
     groups;
     goals;
-    fusion_policy;
     unread_stores = unread_goals @ unread_schedules @ unread_sub_boards;
     modules;
     tools;

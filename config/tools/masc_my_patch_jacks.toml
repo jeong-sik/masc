@@ -4,7 +4,7 @@ title = "My Patch Jacks"
 description = """
 List the jacks a cable may name outside a patch, as your token may read \
 them. An Admin's Patchbay screen reads as the operator and shows more, \
-such as Fusion profiles and add-ons only the operator sees. The answer \
+such as add-ons only the operator sees. The answer \
 is JSON.
 
 Without module, modules holds groups of modules that have the same \

@@ -929,7 +929,7 @@ let make_fields (type ctx)
               | Patchbay_loop.Action
                   { run_id = _; installation_id = _; action_id = _ }
               | Patchbay_loop.Refresh { run_id = _; installation_id = _ }
-              | Patchbay_loop.Deliberation (_ : Patchbay_first_class.slug)
+              | Patchbay_loop.Deliberation _
               | Patchbay_loop.Walk { patch_id = _; walk_id = _ } ->
                   None)
         ]

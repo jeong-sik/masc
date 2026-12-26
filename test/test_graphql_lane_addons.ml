@@ -698,11 +698,11 @@ visibilities = ["public"]
                 "mode":"single","free_text":{"kind":"choices_only"}}]|}))
   in
   let ask_id = "session-1" in
-  let record declaration_id context =
+  let record ?visibility ?(id = ask_id) declaration_id context =
     let ask =
       ok "ask"
-        (Lane_addon_asks.ask ~ask_id ~declaration_id ~title:"Events" ~questions
-           ~context ~asked_at:1700000001.0 ())
+        (Lane_addon_asks.ask ~ask_id:id ~declaration_id ~title:"Events" ~questions
+           ~context ?visibility ~asked_at:1700000001.0 ())
     in
     match ok "record" (Lane_addon_asks.record (Lane_addon_store.of_config config) ask) with
     | Lane_addon_asks.Recorded -> ()
@@ -711,8 +711,10 @@ visibilities = ["public"]
   in
   let shared = "The harbour bell rings at seven" in
   let granted = "The ferryman counts nine lanterns" in
-  record "shared-asker" shared;
-  record "granted-asker" granted;
+  let private_history = "A question recorded before the declaration became shared" in
+  record ~visibility:Lane_addon_visibility.Shared "shared-asker" shared;
+  record ~visibility:Lane_addon_visibility.Shared "granted-asker" granted;
+  record ~visibility:Lane_addon_visibility.Operator_only ~id:"historically-private" "shared-asker" private_history;
   let operator = Masc_test_deps.operator_caller () in
   let reader =
     { operator with
@@ -738,6 +740,8 @@ visibilities = ["public"]
   check_holds "and the one of the record grant" true (listed operator) granted;
   check_holds "a member lists the shared question" true (listed reader) shared;
   check_holds "and not the one of the record grant" false (listed reader) granted;
+  check_holds "the operator lists the previously private question" true (listed operator) private_history;
+  check_holds "a now-shared declaration does not expose its private history" false (listed reader) private_history;
   check_holds "the operator opens that one by its id" true
     (node operator "granted-asker") granted;
   check_holds "a member opens the shared one by its id" true

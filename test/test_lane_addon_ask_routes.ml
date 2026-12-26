@@ -456,12 +456,13 @@ let test_a_member_lists_the_questions_of_what_they_may_read () =
     let planner = "The pilot reads the third chart" in
     let granted = "The ferryman counts nine lanterns" in
     let removed = "The lighthouse stands on a moved rock" in
-    List.iter (fun (declaration_id, context) ->
+    List.iter (fun (declaration_id, context, visibility) ->
       let ask = require (Asks.ask ~ask_id:"session-1" ~declaration_id ~title:"HTTP Scope Fixture" ~questions
-                           ~context ~asked_at:1.0 ()) in
+                           ~context ~visibility ~asked_at:1.0 ()) in
       check bool ("asked by " ^ declaration_id) true (Asks.record store ask = Ok Asks.Recorded))
-      [ "shared-http", shared; "own-http", own; "planner-http", planner; "granted-http", granted
-      ; "removed-http", removed ];
+      Masc.Lane_addon_visibility.[ "shared-http", shared, Shared; "own-http", own, Keeper_only own_keeper
+      ; "planner-http", planner, Keeper_only "planner"; "granted-http", granted, Operator_only
+      ; "removed-http", removed, Shared ];
     let listed ?headers () = call ?headers "/api/v1/lane-addons/asks" in
     let holds (_, body) =
       List.map (String_util.contains_substring (Yojson.Safe.to_string body))

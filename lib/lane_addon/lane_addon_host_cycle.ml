@@ -219,7 +219,8 @@ let run_host_cycle m e (port : Lane_addon_instance.host_port) =
                {Lane_addon_asks.keeper; called = Lane_addon_instance.keeper_called m e
                  ~keeper_name:(Keeper_id.Keeper_name.to_string keeper)}) keeper in
              match Lane_addon_asks.ask ~ask_id:request_id ~declaration_id ~title:e.Lane_addon_instance.package.title ~questions
-                 ?context ?asked_for ~asked_at:(Time_compat.now ()) () with
+                 ?context ?asked_for ~visibility:e.Lane_addon_instance.visibility
+                 ~asked_at:(Time_compat.now ()) () with
              | Error reason -> Ok (not_allowed reason)
              | Ok asked ->
                  let failed detail = Lane_addon_instance.Ask_record_failed {request_id; detail} in
@@ -479,7 +480,13 @@ let installation_questions ~config ~(reader : Lane_addon_visibility.reader) =
               |> List.filter (fun ((_ : string), visibility) -> Lane_addon_visibility.reads reader visibility)
               |> List.map fst
               |> List.sort_uniq String.compare) in
-    Lane_addon_instance.offload (fun () ->
+    let* questions = Lane_addon_instance.offload (fun () ->
       Masc_result_list.map (fun declaration_id ->
-        let* rows = Lane_addon_asks.rows store ~declaration_id in
-        Ok (declaration_id, rows)) ids))
+        let* rows = Lane_addon_asks.rows store ~declaration_id
+          |> Result.map_error (fun detail -> match reader.access with
+            | Lane_addon_sources.Operator_configuration -> detail
+            | Keeper _ | Unauthenticated -> "could not read installation questions") in
+        Ok (declaration_id, rows)) ids) in
+    Ok (List.map (fun (declaration_id, rows) ->
+      declaration_id, List.filter (fun (_, ((ask : Lane_addon_asks.ask), _)) ->
+        Lane_addon_visibility.reads reader ask.visibility) rows) questions))

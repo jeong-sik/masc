@@ -86,6 +86,7 @@ streaming = true
 type workspace =
   { config : Workspace.config
   ; now : float
+  ; domain_mgr : Eio.Domain_manager.ty Eio.Resource.t
   }
 
 let with_workspace f =
@@ -117,7 +118,7 @@ let with_workspace f =
       let config = Workspace.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
       Ledger.init ~base_path ();
-      f { config; now = Unix.gettimeofday () })
+      f { config; now = Unix.gettimeofday (); domain_mgr = Eio.Stdenv.domain_mgr env })
 ;;
 
 (* {1 Records} *)
@@ -1180,6 +1181,40 @@ let test_the_page_and_the_node_answer_one_turn () =
     (Yojson.Safe.to_string node)
 ;;
 
+let graphql_pool_jobs () =
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> Yojson.Safe.Util.to_list (path [ lane; "by_name" ] lanes))
+  |> List.filter (fun job -> String.equal "Graphql_api.execute" (text_of (member "name" job)))
+  |> List.fold_left (fun total job -> total + Yojson.Safe.Util.to_int (member "count" job)) 0
+;;
+
+(* The page is read, and the Keeper and the Task its turn points at are loaded,
+   in one job on a worker. *)
+let test_a_worker_answers_the_page () =
+  with_workspace
+  @@ fun ws ->
+  persisted ws "alpha";
+  let backlog = Workspace_backlog.read_backlog ws.config in
+  Workspace_backlog.write_backlog ws.config
+    { backlog with tasks = [ a_task ~id:"task-1" ~title:"Ship it" ] };
+  finished ws "alpha" ~closes:1 1 ~task:(held "task-1") ~wrote:(text_block "Done.");
+  let page () =
+    query ws ~variables:[ "first", `Int 5 ] page_query
+    |> answered "the page"
+    |> Yojson.Safe.to_string
+  in
+  let expected = page () in
+  Eio.Switch.run
+  @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 ws.domain_mgr);
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+  @@ fun () ->
+  let jobs = graphql_pool_jobs () in
+  Alcotest.(check string) "a worker gives the same page" expected (page ());
+  Alcotest.(check int) "in one job" 1 (graphql_pool_jobs () - jobs)
+;;
+
 let test_a_cursor_goes_on_where_the_page_stopped () =
   with_workspace
   @@ fun ws ->
@@ -1380,6 +1415,7 @@ let () =
         ] )
     ; ( "GraphQL"
       , [ case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
+        ; case "a worker answers the page" test_a_worker_answers_the_page
         ; case "a cursor goes on where the page stopped"
             test_a_cursor_goes_on_where_the_page_stopped
         ; case "the start of a page leads to the newer ones"

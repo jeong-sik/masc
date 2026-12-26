@@ -769,7 +769,11 @@ let execution =
       (Graphql_mounted_fields.keepers_query_fields @ Graphql_mounted_fields.patchbay_query_fields @ Graphql_mounted_fields.lane_addons_bundle.pool_fields
       @ Graphql_mounted_fields.gate_bundle.pool_fields
       @ Graphql_mounted_fields.board_bundle.query_fields
+      @ Graphql_mounted_fields.dashboard_gate_fields
+      @ Graphql_mounted_fields.merged_activity_query_fields
+      @ Graphql_mounted_fields.connector_turns_bundle.query_fields
       @ [ Graphql_mounted_fields.world_memory_and_skills_fields.world_memory_field
+        ; Graphql_mounted_fields.keeper_cleanup_field
         ; Graphql_mounted_fields.runtime_resolved_query_field
         ; Graphql_mounted_fields.dashboard_shell_field
         ; Graphql_mounted_fields.host_disk_field

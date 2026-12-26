@@ -16,7 +16,7 @@ let temp_dir () =
   try Unix.realpath dir with Unix.Unix_error _ -> dir
 ;;
 
-let with_workspace f =
+let with_workspace_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
@@ -32,8 +32,10 @@ let with_workspace f =
     (fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None : string);
-      f ~base_path ~config)
+      f ~env ~base_path ~config)
 ;;
+
+let with_workspace f = with_workspace_env (fun ~env:_ -> f)
 
 let worker_caller () : Auth_gate.authenticated =
   { (Masc_test_deps.operator_caller ()) with Auth_gate.role = Masc_domain.Worker }
@@ -1042,6 +1044,60 @@ let test_warm_cache_hit_force_and_invalidation () =
     (List.map (fun r -> r |> member "approvalId" |> to_string) after)
 ;;
 
+let graphql_pool_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.equal "Graphql_api.execute" (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+(* A row masks its input and prints it when a field asks for it, and the modes,
+   the rules and the history come from files. All of it is one job on a worker,
+   for a caller that may decide and for one that may only read. *)
+let test_the_queue_is_answered_on_a_worker () =
+  with_workspace_env @@ fun ~env ~base_path ~config ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Keeper_approval_queue_result.install_error_to_string error));
+  (match
+     Keeper_approval_queue.submit_pending ~origin:Keeper_approval_origin.unavailable
+       ~keeper_name:"mine-keeper" ~tool_name:"migrates" ~call_summary:None
+       ~input:(`Assoc [ "db_password", `String "fake one"; "command", `String "migrate" ])
+       ~base_path ()
+   with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string error));
+  let answer caller =
+    exec_ok ~config ~caller ~reads_keeper:(String.equal "mine-keeper")
+      {|{ dashboardGate {
+            approvalQueue { ... on DashboardGateApprovalQueueReady {
+              items { toolName inputJson inputMasked originalInputJson inputPreview } } }
+            recentResolved { ... on DashboardGateRecentResolvedReady {
+              items { keeperName } page { returned matched } } }
+            approvalRules { ... on DashboardGateApprovalRulesReady { rules { keeperName } } }
+            hitl { gateMode { __typename } judgeLane { __typename } }
+          } }|}
+    |> Yojson.Safe.to_string
+  in
+  let callers =
+    [ "decides", Masc_test_deps.operator_caller (); "reads", worker_caller () ]
+  in
+  let expected = List.map (fun (_, caller) -> answer caller) callers in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  List.iter2
+    (fun (who, caller) expected ->
+       let jobs = graphql_pool_jobs () in
+       Alcotest.(check string) (who ^ ": a worker gives the same answer") expected
+         (answer caller);
+       Alcotest.(check int) (who ^ ": in one job") 1 (graphql_pool_jobs () - jobs))
+    callers expected
+;;
+
 let () =
   Alcotest.run
     "Graphql_dashboard_gate"
@@ -1054,6 +1110,8 @@ let () =
             test_a_reader_sees_its_own_keepers_rows
         ; Alcotest.test_case "only one that may decide gets the original input" `Quick
             test_only_a_decider_gets_the_original_input
+        ; Alcotest.test_case "the queue is answered on a worker" `Quick
+            test_the_queue_is_answered_on_a_worker
         ; Alcotest.test_case
             "modes, invalidation, invalid mode sanitization, and judge lane"
             `Quick

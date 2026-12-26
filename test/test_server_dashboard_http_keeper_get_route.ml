@@ -100,6 +100,34 @@ let test_the_handler_reads_the_route_the_router_matched () =
     ]
 ;;
 
+(* A key is judged the way a handler decodes it, so an escaped one is the same
+   key. What stays is handed on in the bytes it came in. *)
+let test_the_query_is_handed_on_without_credentials () =
+  List.iter
+    (fun (target, carries_token, handed) ->
+       let request = Httpun.Request.create `GET target in
+       check
+         bool
+         ("carries a token: " ^ target)
+         carries_token
+         (Server_auth_context.request_carries_any_query_token request);
+       check
+         string
+         target
+         handed
+         (Server_auth_context.strip_single_user_auth_headers request).Httpun.Request.target)
+    [ "/graphql", false, "/graphql"
+    ; "/graphql?token=leak", true, "/graphql"
+    ; "/graphql?%74ok%65n=leak&a=1", true, "/graphql?a=1"
+    ; "/graphql?a=1&Access%5FToken=leak&b=2", true, "/graphql?a=1&b=2"
+    ; "/graphql?a=1&token", true, "/graphql?a=1"
+    ; "/graphql?m%65=spoof&agent=spoof&agent_name=spoof", false, "/graphql"
+    ; ( "/graphql?query=%7Btoken%7D&v=%7B%22a%22%3A%5B1%2C2%5D%7D&s=a+b,c"
+      , false
+      , "/graphql?query=%7Btoken%7D&v=%7B%22a%22%3A%5B1%2C2%5D%7D&s=a+b,c" )
+    ]
+;;
+
 let () =
   run
     "keeper_get_route"
@@ -116,6 +144,10 @@ let () =
             "the handler reads the route the router matched"
             `Quick
             test_the_handler_reads_the_route_the_router_matched
+        ; test_case
+            "the query is handed on without credentials"
+            `Quick
+            test_the_query_is_handed_on_without_credentials
         ] )
     ]
 ;;

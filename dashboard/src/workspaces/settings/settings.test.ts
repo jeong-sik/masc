@@ -969,6 +969,58 @@ describe('workspaces/settings', () => {
     await vi.waitFor(() => { expect(container.querySelector('[data-testid="settings-home"]')).not.toBeNull() })
   })
 
+  it('offers to read again on the page whose own read failed', async () => {
+    let schemaFails = true
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith('/api/v1/config/schema') && !schemaFails
+        ? jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1, data: SAMPLE_SCHEMA })
+        : jsonResponse({}, 500)) as typeof fetch
+    const again = () => container.querySelector('[data-testid="read-again"] button')
+
+    navigate('/settings?section=server')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => { expect(again()).not.toBeNull() })
+    schemaFails = false
+    fireEvent.click(again()!)
+    await vi.waitFor(() => { expect(again()).toBeNull() })
+
+    // The settings of this page are read; what it says of Hive is not.
+    act(() => { navigate('/settings?section=records') })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-field-key="server.log_level"]')).not.toBeNull()
+      expect(again()).not.toBeNull()
+    })
+  })
+
+  it('leads by keyboard between the front page and a page, and shows on it where an edit waits', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith('/api/v1/config/schema')
+        ? jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1, data: SAMPLE_SCHEMA })
+        : jsonResponse({})) as typeof fetch
+    navigate('/settings')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    const records = () => container.querySelector('.set-home-page[data-page="records"]')
+    await vi.waitFor(() => { expect(records()?.querySelector('.set-change-card')).not.toBeNull() })
+    expect(records()!.querySelector('.set-nav-count')).toBeNull()
+    // Its changed values have key names, so the switch for them is here too.
+    expect(container.querySelector('[data-testid="settings-toggle-key-paths"]')).not.toBeNull()
+
+    fireEvent.click(records()!.querySelector('.set-home-open')!)
+    const level = await vi.waitFor(() => {
+      const select = container.querySelector('[data-field-key="server.log_level"] select')
+      expect(select).not.toBeNull()
+      return select!
+    })
+    const heading = () => container.querySelector('.set-page-head h2')
+    expect(document.activeElement).toBe(heading())
+    fireEvent.change(level, { target: { value: 'error' } })
+
+    fireEvent.click(container.querySelector('.set-nav-btn')!)
+    await vi.waitFor(() => { expect(records()).not.toBeNull() })
+    expect(document.activeElement).toBe(heading())
+    expect(records()!.querySelector('.set-nav-count')).not.toBeNull()
+  })
+
   // The menu counts only values that differ from this build's defaults. A
   // section of rarely changed values starts closed and says how many it holds;
   // one with a changed value is open.
@@ -1060,7 +1112,7 @@ describe('workspaces/settings', () => {
 
     // A page that holds more than settings is found by its name.
     type(SETTINGS_PAGES.find((page) => page.id === 'prompts')!.title.ko)
-    expect(container.querySelector('.set-home-page[data-page="prompts"] button')).not.toBeNull()
+    expect(container.querySelector('.set-home-page[data-page="prompts"] a')).not.toBeNull()
 
     // A link that names a rarely changed section opens it and puts focus on it.
     type('')

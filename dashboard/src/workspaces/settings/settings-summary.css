@@ -51,12 +51,17 @@
   font: inherit;
   font-size: var(--fs-13);
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 
 .set-home-open strong {
   color: var(--fg-1);
   font-size: var(--fs-14);
+}
+
+.set-home-open .set-nav-count {
+  margin-inline-start: var(--sp-2);
 }
 
 .set-home-open > svg {

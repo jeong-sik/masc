@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { makeExample, makeJob, makeOrder, makeStep } from '../../test-support/model-settings'
 import { stuckWords } from './job-gap'
 
-it('names the model of the order while the order answers and a job that follows it does not', () => {
+it('names what the order calls while the order answers and a job that follows it does not', () => {
   const steps = [makeStep('codex', 'sol'), makeStep('codex', 'terra')]
   const settings = (answersNow: { readonly step: number; readonly account: string } | null) => makeExample({
     defaultOrder: 'main',

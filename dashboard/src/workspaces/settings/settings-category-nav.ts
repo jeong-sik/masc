@@ -20,9 +20,26 @@ interface CategoryNavProps {
   readonly onSelect: (id: string) => void
 }
 
-/** What a page's badge says: its edits that are not saved yet. 「한눈에 보기」 lists the values that differ from the defaults. */
-function badge(item: CategoryChoice): { readonly text: string; readonly spoken: string } | null {
-  return item.edited ? { text: `고침 ${item.edited}`, spoken: `저장하지 않은 변경 ${item.edited}개` } : null
+/** What is said of the edits on a page that are not saved yet. 「한눈에 보기」 lists the values that differ from the defaults. */
+function badge(edited: number | undefined): { readonly text: string; readonly spoken: string } | null {
+  return edited ? { text: `고침 ${edited}`, spoken: `저장하지 않은 변경 ${edited}개` } : null
+}
+
+export function EditedCount({ edited }: { readonly edited: number | undefined }) {
+  const count = badge(edited)
+  return count && html`
+    <span className="mono tnum set-nav-count">
+      <span aria-hidden="true">${count.text}</span>
+      <span className="sr-only">${count.spoken}</span>
+    </span>
+  `
+}
+
+/** Opens a page here on a plain click. Any other click is the browser's own, such as one for a new tab. */
+export const openHere = (open: () => void) => (event: MouseEvent<HTMLAnchorElement>) => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  open()
 }
 
 export function SettingsCategoryNav({ items, current, onSelect }: CategoryNavProps) {
@@ -48,7 +65,7 @@ export function SettingsCategoryNav({ items, current, onSelect }: CategoryNavPro
         ${!current && html`<option disabled value="">검색 결과</option>`}
         ${parts.map(({ title, items: entries }) => {
           const options = entries.map((item) => {
-            const count = badge(item)
+            const count = badge(item.edited)
             return html`
               <option key=${item.id} value=${item.id}>
                 ${item.label}${count ? ` (${count.spoken})` : ''}
@@ -66,22 +83,12 @@ export function SettingsCategoryNav({ items, current, onSelect }: CategoryNavPro
               : at > 0 && html`<div className="set-nav-divider" role="separator" />`}
             ${entries.map((item) => {
               const selected = current === item.id
-              const count = badge(item)
               return html`
                 <a key=${item.id} className=${`set-nav-btn${selected ? ' is-active' : ''}`} href=${item.href}
                   aria-current=${selected ? 'page' : undefined}
-                  onClick=${(event: MouseEvent<HTMLAnchorElement>) => {
-                    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-                    event.preventDefault()
-                    onSelect(item.id)
-                  }}>
+                  onClick=${openHere(() => onSelect(item.id))}>
                   <span>${item.label}</span>
-                  ${count && html`
-                    <span className="mono tnum set-nav-count">
-                      <span aria-hidden="true">${count.text}</span>
-                      <span className="sr-only">${count.spoken}</span>
-                    </span>
-                  `}
+                  <${EditedCount} edited=${item.edited} />
                 </a>
               `
             })}

@@ -608,12 +608,18 @@ let test_gate_causal_initial_is_request_local () =
       ~gate_history:[ `String "recent" ]
       ~gate_history_omitted:4
       ~user_message:"inspect the request"
+      ~input_speaker:Masc.Keeper_input_speaker.(Person Owner)
       ~dynamic_context:"current state"
   in
   check
     (list string)
     "only request-local evidence fields are captured"
-    [ "history_messages"; "history_messages_omitted"; "user_message"; "dynamic_context" ]
+    [ "history_messages"
+    ; "history_messages_omitted"
+    ; "user_message"
+    ; "user_message_metadata"
+    ; "dynamic_context"
+    ]
     (initial |> to_assoc |> List.map fst);
   check string "trigger is preserved" "inspect the request"
     (initial |> member "user_message" |> to_string);
@@ -665,6 +671,47 @@ let test_gate_history_says_who_sent_a_message () =
           |> member "kind"
           |> to_string)
        kept)
+;;
+
+(* A judge reads who sent a message from its metadata, never from its text. The
+   message that opened the turn says it in the same words, or a request made now
+   is one of an unknown sender and the same request made earlier is not. *)
+let test_the_opening_message_says_who_sent_it_as_the_history_does () =
+  let text = "[1/1 · local_request · dashboard] the owner asks for this" in
+  let person =
+    { Masc.Keeper_input_speaker.channel = "slack"; user_id = Some "U0GUEST1"; user_name = None }
+  in
+  List.iter
+    (fun speaker ->
+      let earlier, _omitted =
+        Setup.gate_history_slice ~first_message:0
+          [ { (Agent_core.Types.text_message Agent_core.Types.User text) with
+              Agent_core.Types.metadata = Masc.Keeper_input_speaker.metadata speaker
+            }
+          ]
+      in
+      let opening =
+        Setup.gate_causal_initial
+          ~gate_history:earlier
+          ~gate_history_omitted:0
+          ~user_message:text
+          ~input_speaker:speaker
+          ~dynamic_context:""
+      in
+      check
+        (of_pp (fun fmt json -> Format.pp_print_string fmt (Yojson.Safe.to_string json)))
+        (Masc.Keeper_input_speaker.header_value (Masc.Keeper_input_speaker.Present speaker))
+        Yojson.Safe.Util.(List.hd earlier |> member "metadata")
+        Yojson.Safe.Util.(member "user_message_metadata" opening))
+    Masc.Keeper_input_speaker.
+      [ Person Owner
+      ; Person (Owner_account person)
+      ; Person (Guest person)
+      ; Person (External person)
+      ; Person (Agent_session "client")
+      ; Host_prompt (Autonomous_wake { answered_asks = [ Owner; External person ] })
+      ; Host_prompt Official_client_resume
+      ]
 ;;
 
 let test_gate_history_short_history_is_whole () =
@@ -2682,6 +2729,8 @@ let () =
             test_gate_history_short_history_is_whole
         ; test_case "says who sent a message" `Quick
             test_gate_history_says_who_sent_a_message
+        ; test_case "the opening message says who sent it" `Quick
+            test_the_opening_message_says_who_sent_it_as_the_history_does
         ; test_case "counts the messages before a tail" `Quick
             test_gate_history_counts_the_messages_before_a_tail
         ; test_case "encodes only the window and its boundary" `Quick

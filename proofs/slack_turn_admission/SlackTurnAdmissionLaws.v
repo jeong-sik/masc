@@ -210,17 +210,26 @@ Arguments Sent_by_keeper {K S C} k.
 Arguments Sent_by_session {K S C} s.
 Arguments Sent_by_route {K S C} account named.
 
-(** The speaker that the turn puts on its input message. *)
+(** The speaker that the turn puts on its input message.
+
+    - [By_owner_account]: the Keeper's owner, from the chat account they
+      registered with it. The link log allows no one else ([Allowed]).
+    - [By_account]: any other chat account. When its message opened a turn,
+      nobody checked whose it is
+      ([a_bare_account_that_opens_a_turn_was_not_judged]).
+    - [By_owner]: a message that names no chat account, as the dashboard's. *)
 Inductive spoken_by (K S C : Type) :=
   | By_keeper (k : K)
   | By_session (s : S)
   | By_guest (account : C)
+  | By_owner_account (account : C)
   | By_account (account : C)
   | By_owner.
 
 Arguments By_keeper {K S C} k.
 Arguments By_session {K S C} s.
 Arguments By_guest {K S C} account.
+Arguments By_owner_account {K S C} account.
 Arguments By_account {K S C} account.
 Arguments By_owner {K S C}.
 
@@ -232,7 +241,8 @@ Definition spoken_by_of {P K S C : Type} (from : sender K S C) (w : writer P)
   | Sent_by_route account named =>
       match w with
       | Guest => By_guest account
-      | Allowed _ | Refused | Zone_unreadable | Links_off | No_environment
+      | Allowed _ => By_owner_account account
+      | Refused | Zone_unreadable | Links_off | No_environment
       | Not_slack => if named then By_account account else By_owner
       end
   end.
@@ -255,6 +265,35 @@ Theorem only_a_guest_speaks_as_a_guest :
 Proof.
   intros P K S C w account named; destruct w, named; simpl; split; intro H;
     solve [ reflexivity | discriminate H ].
+Qed.
+
+(** The writer that the judgment allows speaks as the Keeper's owner, and
+    nobody else does. *)
+Theorem only_an_allowed_writer_speaks_as_the_owners_account :
+  forall (P K S C : Type) (w : writer P) (account : C) named,
+    spoken_by_of (@Sent_by_route K S C account named) w = By_owner_account account
+    <-> exists p, w = Allowed p.
+Proof.
+  intros P K S C w account named; destruct w, named; simpl; split; intro H;
+    solve [ reflexivity | discriminate H | eexists; reflexivity
+          | destruct H as [p H]; discriminate H ].
+Qed.
+
+(** A message that names only a chat account and opens a turn all the same
+    never came through a judgment of that account: it is not from Slack, or the
+    test operator let it in. So whoever reads the bare account is reading
+    neither a writer that the judgment allowed nor one that it refused. It can
+    still be the owner's own account in a place where nobody looks. A person's
+    Keeper runs no such message. *)
+Theorem a_bare_account_that_opens_a_turn_was_not_judged :
+  forall (P K S C : Type) (w : writer P) (account : C) named,
+    spoken_by_of (@Sent_by_route K S C account named) w = By_account account ->
+    (judge_operator w = Run tt -> w = Links_off \/ w = Not_slack)
+    /\ forall p, judge_person w <> Run p.
+Proof.
+  intros P K S C w account named spoken; split; [ intros run | intros p ];
+    destruct w, named; simpl in *;
+    solve [ discriminate spoken | discriminate run | auto | discriminate ].
 Qed.
 
 (** A guest, a refused writer and a writer nobody could place name no

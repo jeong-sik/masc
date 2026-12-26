@@ -664,12 +664,21 @@ let test_input_speaker_of_request_matches_chat_speaker () =
     stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"slack"
       ~channel_user_id:"U042" ~channel_user_name:"Crow" ~channel_workspace_id:"T001" ()
   in
+  let owner =
+    match Authz_types.User_id.of_string "owner-1" with
+    | Ok person -> person
+    | Error (_ : Authz_id.error) -> fail "person id fixture"
+  in
   let cases =
     [ ( "copilot"
       , not_slack
       , stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"copilot"
           ~channel_workspace_id:"session-7" ()
       , Keeper_input_speaker.Person Keeper_input_speaker.Owner )
+    ; ( "slack owner"
+      , Slack_turn_admission_laws.Allowed owner
+      , slack_payload ()
+      , Keeper_input_speaker.Person (Keeper_input_speaker.Owner_account slack_account) )
     ; ( "slack guest"
       , Slack_turn_admission_laws.Guest
       , slack_payload ()
@@ -728,7 +737,8 @@ let test_input_speaker_of_request_matches_chat_speaker () =
          | Keeper_input_speaker.Person Keeper_input_speaker.Owner -> Keeper_chat_store.Owner
          | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Keeper_chat_store.Keeper
          | Keeper_input_speaker.Person
-             (Keeper_input_speaker.External _ | Keeper_input_speaker.Guest _) ->
+             ( Keeper_input_speaker.Owner_account _ | Keeper_input_speaker.External _
+             | Keeper_input_speaker.Guest _ ) ->
            Keeper_chat_store.External
          | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) ->
            Keeper_chat_store.Agent_session

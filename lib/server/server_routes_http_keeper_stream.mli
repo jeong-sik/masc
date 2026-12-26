@@ -199,8 +199,8 @@ module For_testing : sig
     Server_keeper_chat_request.keeper_chat_stream_request ->
     Keeper_chat_store.speaker
   (** The speaker the chat row records: the person of
-      {!input_speaker_of_request}. A guest is written as the account that wrote,
-      with authority [External]. *)
+      {!input_speaker_of_request}. The owner's account and a guest are written
+      as the account that wrote, with authority [External]. *)
   val approval_gate_for_speaker :
     Keeper_chat_store.speaker -> create:(unit -> 'gate) -> 'gate option
   (** The tool approval gate a turn gets from who started it: [create ()]

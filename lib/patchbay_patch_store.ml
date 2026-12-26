@@ -326,8 +326,9 @@ let check_outside_text ~base_path (doc : Patchbay_toml.patch_doc) =
 
 (* Nothing is delivered along a tool cable, so no failed delivery tells that its
    Keeper does not exist or that its judge has no model left to ask. A patch that
-   is off takes no call, and turning one off must still work after a Keeper or an
-   order is renamed or gone. *)
+   is off takes no call, and a judge that no cable names is asked about none. So
+   turning the patch off or taking the cable out must still work after a Keeper or
+   an order is renamed or gone. *)
 let tool_cable_problems ~base_path (doc : Patchbay_toml.patch_doc) =
   let missing_keeper ({ keeper; patch_id } : Patchbay_tool_cables.wired_keeper) =
     match keeper_standing ~base_path keeper with
@@ -350,8 +351,12 @@ let tool_cable_problems ~base_path (doc : Patchbay_toml.patch_doc) =
   if not doc.enabled then []
   else
     let orders = List.map Runtime_lane.id (Runtime.lanes ()) in
+    let asked = Patchbay_tool_cables.judges_asked ~patch_id:doc.id doc.cables in
+    let is_asked (judge : Patchbay_judges.judge) =
+      List.exists (Patchbay_first_class.equal_slug judge.id) asked
+    in
     List.filter_map missing_keeper (Patchbay_tool_cables.wired ~patch_id:doc.id doc.cables)
-    @ List.filter_map (missing_order orders) doc.judges
+    @ List.filter_map (missing_order orders) (List.filter is_asked doc.judges)
 
 let check_tool_cables ~base_path doc =
   match tool_cable_problems ~base_path doc with

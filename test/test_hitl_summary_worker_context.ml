@@ -810,12 +810,52 @@ let test_judge_effect_prompt_comes_from_registry () =
       (Option.map Filename.basename resolution.file_path);
     check bool "no override stands in for the shipped text" false
       resolution.has_override;
-    check string "the worker renders the registry's text" resolution.effective
-      prompt;
+    check (result string string) "the worker renders the registry's text"
+      (Prompt_registry.render_prompt_template Prompt_names.judge_effect
+         [ "input_speaker", Prompt_registry.get_prompt Prompt_names.judge_input_speaker ])
+      (Ok prompt);
     (* A field name, not wording: the judge reads who sent a message under
        this key, so a renamed key must reach the prompt. *)
     check bool "the prompt names the field that says who sent a message" true
-      (String_util.contains_substring prompt Agent_core.Types.Input_speaker.key)
+      (String_util.contains_substring prompt Agent_core.Types.Input_speaker.key);
+    (* The other names the judge reads who sent a message by: where the message
+       that opened the turn has the same mark, and each kind the host writes. *)
+    let module Speaker = Masc.Keeper_input_speaker in
+    let account = { Speaker.channel = "slack"; user_id = Some "U1"; user_name = None } in
+    let keeper =
+      match Masc.Keeper_identity.Keeper_id.of_string "beta" with
+      | Some id -> id
+      | None -> fail "keeper id fixture"
+    in
+    (* A kind added to the type does not compile here until it is in the chain,
+       so none is left out of the prompt unseen. *)
+    let after : Speaker.t -> Speaker.t option = function
+      | Person Owner -> Some (Person (Owner_account account))
+      | Person (Owner_account _) -> Some (Person (External account))
+      | Person (External _) -> Some (Person (Guest account))
+      | Person (Guest _) -> Some (Person (Keeper keeper))
+      | Person (Keeper _) -> Some (Person (Agent_session "client"))
+      | Person (Agent_session _) -> Some (Host_prompt (Autonomous_wake { answered_asks = [] }))
+      | Host_prompt (Autonomous_wake _) -> Some (Host_prompt Official_client_resume)
+      | Host_prompt Official_client_resume ->
+        Some (Speaker.sent_again ~requested_by:Speaker.Owner ~request:"ask")
+      | Host_prompt (Request_sent_again _) -> None
+    in
+    let rec from speaker = speaker :: Option.fold ~none:[] ~some:from (after speaker) in
+    let words speaker =
+      let json = Speaker.to_json speaker in
+      List.filter_map
+        (fun key -> Yojson.Safe.Util.(member key json |> to_string_option))
+        [ "kind"; "host_prompt" ]
+    in
+    List.iter
+      (fun name ->
+        check bool ("the prompt names " ^ name) true
+          (String_util.contains_substring prompt ("`" ^ name ^ "`")))
+      ("request_context.initial.user_message_metadata"
+       :: "answered_asks"
+       :: "requested_by"
+       :: List.concat_map words (from (Speaker.Person Speaker.Owner)))
 ;;
 
 let suites =

@@ -428,10 +428,11 @@ let test_patchbay_tool_cable_names_a_keeper_that_exists () =
   Sys.remove (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "alpha");
   Alcotest.(check int) "the Keeper has left" 1 (problems ())
 
-(* A judge asks the models of an order, so an enabled patch names only one that
-   is loaded. An order that is renamed later stops every call of the judge, and the
-   list of problems says so. A Keeper that sends a judge is told about its
-   authority, even when the rest of the patch is malformed. *)
+(* A judge asks the models of an order, so a cable of an enabled patch names only a
+   judge whose order is loaded. An order that is renamed later stops every call of
+   the judge, and the list of problems says so. Without the cable the judge is asked
+   about nothing, so the order does not matter. A Keeper that sends a judge is told
+   about its authority, even when the rest of the patch is malformed. *)
 let test_patchbay_judge_asks_a_loaded_order () =
   with_workspace @@ fun ~base_path ~config ->
   let saved = Runtime_config_commit.For_testing.snapshot () in
@@ -441,13 +442,18 @@ let test_patchbay_judge_asks_a_loaded_order () =
   let config_path = Filename.concat base_path "runtime.toml" in
   write_raw config_path runtime_accounts_toml;
   ok_or_fail "load the orders" (Runtime.init_default ~config_path);
+  declare_keeper ~base_path "alpha";
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let judged ?(enabled = true) order =
+  let judged ?(enabled = true) ?(wired = true) ?(spare = "") order =
     Printf.sprintf
       "[patch]\nname = \"Judged\"\nenabled = %b\noperator_authority = true\n\n\
-       [[judges]]\nid = \"check\"\n%sinstructions = \"Read it.\"\n"
-      enabled order
+       [[judges]]\nid = \"check\"\n%sinstructions = \"Read it.\"\n%s%s"
+      enabled order spare
+      (if wired then
+         "\n[[cables]]\nid = \"calls\"\nfrom = \"keeper:alpha.out.tool_input\"\n\
+          to = \"keeper:alpha.in.tool_run\"\njudge = \"check\"\n"
+       else "")
   in
   let save ~caller toml =
     exec_ok ~config ~caller
@@ -480,6 +486,11 @@ let test_patchbay_judge_asks_a_loaded_order () =
     (List.map (gql_member "order") (judge_of default) = [ `Null ]);
   answers "an order that is not loaded" "PatchValidationFailure"
     (save ~caller:admin (judged "order = \"gone\"\n"));
+  answers "only a judge beside the cable names an order that is not loaded" "SavePatchSuccess"
+    (save ~caller:admin
+       (judged "order = \"codex\"\n"
+          ~spare:
+            "\n[[judges]]\nid = \"spare\"\norder = \"gone\"\ninstructions = \"Read it.\"\n"));
   answers "the same patch switched off" "SavePatchSuccess"
     (save ~caller:admin (judged ~enabled:false "order = \"gone\"\n"));
   answers "a Keeper's malformed patch with a judge" "PatchAuthorityDenied"
@@ -493,7 +504,10 @@ let test_patchbay_judge_asks_a_loaded_order () =
     (Str.global_replace (Str.regexp_string "orders.codex") "orders.renamed"
        runtime_accounts_toml);
   ok_or_fail "load the renamed order" (Runtime.init_default ~config_path);
-  Alcotest.(check int) "the order has another name now" 1 (problems ())
+  Alcotest.(check int) "the order has another name now" 1 (problems ());
+  answers "the cable taken out" "SavePatchSuccess"
+    (save ~caller:admin (judged ~wired:false "order = \"codex\"\n"));
+  Alcotest.(check int) "a judge that no cable names has no problem" 0 (problems ())
 
 let test_patchbay_save_and_delete_patch_authority () =
   with_workspace @@ fun ~base_path:_ ~config ->

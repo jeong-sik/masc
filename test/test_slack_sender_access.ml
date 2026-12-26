@@ -1686,10 +1686,17 @@ let principal_label = function
   | L.Nobody -> "nobody"
 ;;
 
-let slack_speaker account =
+(* A Slack account's message, marked as the server marks it: who spoke follows
+   from the one judgment of the writer. *)
+let slack_speaker ~chat_writer account =
   Keeper_input_speaker.Person
-    (Keeper_input_speaker.External
-       { channel = "slack"; user_id = Some account; user_name = None })
+    (Keeper_request_speaker.person_of_parts ~chat_writer
+       ~sender:Keeper_request_speaker.Route_speaker ~channel:"slack" ~channel_user_id:account
+       ~channel_user_name:"")
+;;
+
+let sent_on route ~keeper account =
+  slack_speaker ~chat_writer:(Keeper_chat_writer.of_route ~keeper_name:keeper (Some route)) account
 ;;
 
 let guest_speaker account =
@@ -1744,7 +1751,11 @@ let the_speaker_decides_the_principal () =
     (fun (label, input_speaker) ->
       check string ("a person's Keeper: " ^ label) (person owner)
         (principal ~chat_writer:(Slack_turn_admission_laws.Allowed owner) own_keeper input_speaker))
-    [ "dashboard", dashboard; "Slack", slack_speaker "U0OWNER"; "wake", wake; "resume", resume ];
+    [ "dashboard", dashboard
+    ; "Slack", slack_speaker ~chat_writer:(Slack_turn_admission_laws.Allowed owner) "U0OWNER"
+    ; "wake", wake
+    ; "resume", resume
+    ];
   List.iter
     (fun (label, walk_owner) ->
       check string (label ^ ": another Keeper") "nobody" (principal walk_owner other_keeper);
@@ -1764,15 +1775,16 @@ let the_speaker_decides_the_principal () =
     (principal ~dashboard_sender:linked fleet dashboard);
   check string "a person's Keeper works for its owner whoever the route names" (person owner)
     (principal ~dashboard_sender:linked own_keeper dashboard);
+  let judged ?dashboard_sender chat_writer account =
+    principal ?dashboard_sender ~chat_writer fleet (slack_speaker ~chat_writer account)
+  in
   check string "a route's person is not a channel message's writer" "nobody"
-    (principal ~dashboard_sender:linked ~chat_writer:Slack_turn_admission_laws.Refused fleet
-       (slack_speaker "U0STRANGER"));
+    (judged ~dashboard_sender:linked Slack_turn_admission_laws.Refused "U0STRANGER");
   check string "nor an agent session's" "nobody" (principal ~dashboard_sender:linked fleet agent);
   check string "a linked channel person" (person linked)
-    (principal ~chat_writer:(Slack_turn_admission_laws.Allowed linked) fleet
-       (slack_speaker "U0LINKED"));
+    (judged (Slack_turn_admission_laws.Allowed linked) "U0LINKED");
   check string "an unverified channel person" "nobody"
-    (principal ~chat_writer:Slack_turn_admission_laws.Not_slack fleet (slack_speaker "U0STRANGER"));
+    (judged Slack_turn_admission_laws.Not_slack "U0STRANGER");
   check string "an Operator Keeper's wake" "nobody" (principal fleet wake);
   check string "an Operator Keeper's resume" "nobody" (principal fleet resume)
 ;;
@@ -1813,8 +1825,9 @@ let fleet_principal
    their own Keeper works for the owner. *)
 let a_slack_turn_works_for_the_linked_person () =
   with_installation (fun t ->
-    let slack_turn ?(input_speaker = slack_speaker) account keeper =
-      turn_principal ~route:(dm_route t keeper account) ~input_speaker:(input_speaker account) keeper
+    let slack_turn account keeper =
+      let route = dm_route t keeper account in
+      turn_principal ~route ~input_speaker:(sent_on route ~keeper account) keeper
     in
     check string "the Admin, an Operator Keeper" (person t.admin_user_id)
       (slack_turn "U0ADMIN1" operator_keeper);
@@ -1822,13 +1835,12 @@ let a_slack_turn_works_for_the_linked_person () =
       (slack_turn "U0MEMBER1" operator_keeper);
     check string "a stranger" "refused" (slack_turn "U0STRANGER" operator_keeper);
     grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
-    check string "the stranger, now a guest" "nobody"
-      (slack_turn ~input_speaker:guest_speaker "U0STRANGER" operator_keeper);
+    check string "the stranger, now a guest" "nobody" (slack_turn "U0STRANGER" operator_keeper);
     check string "the owner, their Keeper" (person t.worker_user_id)
       (slack_turn "U0MEMBER1" person_keeper);
     grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
     check string "the stranger, a guest of the owner's Keeper" "nobody"
-      (slack_turn ~input_speaker:guest_speaker "U0STRANGER" person_keeper);
+      (slack_turn "U0STRANGER" person_keeper);
     let invited = dm_route t person_keeper "U0STRANGER" in
     check string "a resume of the guest's message" "nobody"
       (turn_principal ~resumes:(guest_speaker "U0STRANGER") ~route:invited
@@ -1852,14 +1864,36 @@ let a_slack_turn_works_for_the_linked_person () =
       (fun input_speaker ->
         check string "the owner's account on a message stored as a guest's" "refused"
           (turn_principal ~route:owner_account_by_invitation ~input_speaker person_keeper))
-      [ guest_speaker "U0MEMBER1"; slack_speaker "U0MEMBER1" ])
+      [ guest_speaker "U0MEMBER1"
+      ; sent_on owner_account_by_invitation ~keeper:person_keeper "U0MEMBER1"
+      ])
+;;
+
+(* The mark names the Keeper's owner only for the account that its owner
+   registered with it. The two Keepers here have different owners, and to each
+   the other's owner is an account like any other. *)
+let only_the_registered_account_is_marked_as_the_owners () =
+  with_installation (fun t ->
+    let marked keeper account =
+      sent_on (dm_route t keeper account) ~keeper account
+      |> Keeper_input_speaker.to_json
+      |> Yojson.Safe.Util.member "kind"
+      |> Yojson.Safe.Util.to_string
+    in
+    check string "the Operator Keeper's owner" "owner_account" (marked operator_keeper "U0ADMIN1");
+    check string "a member, to the Operator Keeper" "external" (marked operator_keeper "U0MEMBER1");
+    check string "the member's own Keeper" "owner_account" (marked person_keeper "U0MEMBER1");
+    check string "the Admin, to the member's Keeper" "external" (marked person_keeper "U0ADMIN1");
+    check string "a stranger" "external" (marked operator_keeper "U0STRANGER");
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject "U0STRANGER");
+    check string "the stranger, now a guest" "guest" (marked operator_keeper "U0STRANGER"))
 ;;
 
 let a_queued_slack_turn_requires_the_registered_installation () =
   with_installation (fun t ->
     let check_route keeper account owner ~channel_owner =
       let route = dm_route t keeper account in
-      let direct () = turn_principal ~route ~input_speaker:(slack_speaker account) keeper in
+      let direct () = turn_principal ~route ~input_speaker:(sent_on route ~keeper account) keeper in
       let channel () = turn_owner ~route:(room_route t keeper ~sender_team_id:team account) keeper in
       check string "the owner can speak" (person owner) (direct ());
       check string "the original channel is accepted" channel_owner (channel ());
@@ -1895,7 +1929,9 @@ let the_console_works_for_the_operator_only_without_accounts () =
     check string "a person disabled while the message waited" "nobody"
       (fleet_principal ~dashboard_sender:t.worker_user_id ~input_speaker:dashboard ());
     check string "a channel person without a Slack route" "nobody"
-      (fleet_principal ~input_speaker:(slack_speaker "U0ADMIN1") ());
+      (fleet_principal
+         ~input_speaker:(slack_speaker ~chat_writer:Slack_turn_admission_laws.Not_slack "U0ADMIN1")
+         ());
     turn_accounts_off t;
     check string "accounts off" "operator" (fleet_principal ~input_speaker:dashboard ()))
 ;;
@@ -2091,9 +2127,9 @@ let a_resume_works_for_the_turn_it_continues () =
   with_installation (fun t ->
     let resume = Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume in
     let admin_route = dm_route t operator_keeper "U0ADMIN1" in
+    let sent = sent_on admin_route ~keeper:operator_keeper "U0ADMIN1" in
     let resume_admin () =
-      turn_principal ~resumes:(slack_speaker "U0ADMIN1") ~route:admin_route ~input_speaker:resume
-        operator_keeper
+      turn_principal ~resumes:sent ~route:admin_route ~input_speaker:resume operator_keeper
     in
     check string "the Admin's Slack turn" (person t.admin_user_id) (resume_admin ());
     check string "no turn to continue" "nobody"
@@ -2177,6 +2213,8 @@ let () =
     ; ( "principal"
       , [ test_case "who spoke" `Quick the_speaker_decides_the_principal
         ; test_case "a Slack turn" `Quick a_slack_turn_works_for_the_linked_person
+        ; test_case "whose account a message is marked with" `Quick
+            only_the_registered_account_is_marked_as_the_owners
         ; test_case "the console" `Quick the_console_works_for_the_operator_only_without_accounts
         ; test_case "a held person" `Quick a_held_person_works_for_nobody
         ; test_case "the person an approved question was asked for" `Quick

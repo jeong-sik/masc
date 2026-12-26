@@ -22,6 +22,7 @@ Definition input_of {P K S C : Type} (by_ : A.spoken_by K S C) (w : A.writer P)
   | A.By_keeper _ => T.Keeper_spoke
   | A.By_session _ => T.Session_spoke
   | A.By_guest _ => T.Guest_spoke
+  | A.By_owner_account _ => T.Account_spoke (A.person_of w)
   | A.By_account _ => T.Account_spoke (A.person_of w)
   | A.By_owner => T.Owner_spoke verified accountless
   end.

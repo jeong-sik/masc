@@ -39,9 +39,9 @@ let live_stream_consumer_for_turn ~(turn_kind : Turn_record.turn_kind) ~on_event
 (* A person reads the reply as it comes. A message another Keeper or an agent
    session sent is Keeper work like any other. *)
 let caller_lane_of_speaker : Keeper_input_speaker.t -> Standalone_lane.caller_lane = function
-  | Person (Owner | External _ | Guest _) -> Interactive_chat
+  | Person (Owner | Owner_account _ | External _ | Guest _) -> Interactive_chat
   | Person (Keeper _ | Agent_session _)
-  | Host_prompt (Autonomous_wake _ | Official_client_resume) -> Keeper_work
+  | Host_prompt (Autonomous_wake _ | Official_client_resume | Request_sent_again _) -> Keeper_work
 ;;
 
 (* A terminal tool that fails inside the provider loop ends the run with Agent
@@ -238,10 +238,8 @@ let run_turn
       ~redaction:(Keeper_secret_redaction.snapshot ~base_path:config.base_path
                     ~keeper_name:meta.name)) in
   (* Section 1: Setup — sanitize input, build context, compose prompt. *)
-  (* The speaker of the User message this turn creates. Stamped
-     where that message is born and never changed afterwards. *)
+  (* Who sent the message this turn answers. *)
   let input_speaker = Keeper_turn_principal.input_speaker speaker in
-  let input_metadata = Keeper_input_speaker.metadata input_speaker in
   let run_facts = Keeper_run_facts.create () in
   (* A produced checkpoint is reported as the turn's history, so a tail
      turn's keeps the base and read proof its reference is made from. *)
@@ -402,13 +400,13 @@ let run_turn
     ~execution_scope:schema_execution_scope
     ~cause:None @@ fun () ->
   let turn_ref = Ids.Turn_ref.make ~trace_id ~absolute_turn:manifest_keeper_turn_id in
-  let input_metadata =
+  (* What a stored copy of this turn's User message carries: the turn it is of
+     and who wrote it. Stamped where the copy is born and never changed
+     afterwards. *)
+  let message_metadata writer =
     ( Keeper_canonical_turn_store.canonical_turn_id_metadata_key
     , `String (Ids.Turn_ref.to_string turn_ref) )
-    :: List.filter
-         (fun (k, _) ->
-            not (String.equal k Keeper_canonical_turn_store.canonical_turn_id_metadata_key))
-         input_metadata
+    :: Keeper_input_speaker.metadata writer
   in
   (* From here to the end of the function is the turn the log names. Its
      [Opened] is written once the turn's context is prepared and before
@@ -499,7 +497,7 @@ let run_turn
       ~ctx
       ~build_turn_prompt
       ~user_message
-      ~input_metadata
+      ~input_metadata:(message_metadata input_speaker)
       ~config
       ~meta
       ~turn_ref
@@ -581,6 +579,7 @@ let run_turn
       ~session
       ~turn_system
       ~user_message
+      ~input_speaker
       ~dynamic_context
       ~history_messages
       ~shared_context
@@ -641,7 +640,7 @@ let run_turn
       on_gate_inputs_prepared;
     let input =
       Keeper_turn_input.admit_answers ~resume ~answers:prepared_gate_input
-        ~answered_asks:answered_ask_inputs ~metadata:input_metadata ~keeper_name:meta.name ~session
+        ~answered_asks:answered_ask_inputs ~metadata:message_metadata ~keeper_name:meta.name ~session
         ?on_evidence_admitted:on_gate_evidence_admitted
         { context = ctx_work
         ; history = ctx.Keeper_run_context.history
@@ -649,6 +648,7 @@ let run_turn
         ; demotion_seed
         ; checkpoint = resume_agent_core_checkpoint
         ; user_message
+        ; speaker = input_speaker
         ; user_blocks
         ; already_in_history = false
         }
@@ -660,7 +660,13 @@ let run_turn
       Keeper_agent_result.not_dispatched
         (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
     | Ok input ->
-    let { Keeper_turn_input.context = ctx_work; history; messages = history_messages; user_message; _ } =
+    let { Keeper_turn_input.context = ctx_work
+        ; history
+        ; messages = history_messages
+        ; user_message
+        ; speaker = message_writer
+        ; _
+        } =
       input
     in
     let cleanup_agent_setup () =
@@ -837,7 +843,7 @@ let run_turn
                            repetition_execution)
                       ~goal:user_message
                       ?goal_blocks:input.user_blocks
-                      ~goal_metadata:input_metadata
+                      ~goal_metadata:(message_metadata message_writer)
                       ~keeper_turn_ref:turn_ref
                       ~input_source:(Keeper_request_source.Keeper_history
                         { trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id })
@@ -1051,7 +1057,7 @@ let run_turn
                      ~config ~meta ~turn_ref ~session ~append_manifest ~acc ~checkpoints ~turn_log
                      ~history_messages ~history_assistant_source ~prompt_metrics
                      ~attribution:(Requests.attribution requests)
-                     ~completion ~user_message ~input_speaker ~reply))
+                     ~completion ~user_message ~input_speaker:message_writer ~reply))
                in
        (* An official-client turn that fails never reaches [finalize], yet its
           input is already a fragment and its tools may already have acted.

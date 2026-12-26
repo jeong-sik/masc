@@ -881,8 +881,9 @@ let autonomous_input_speaker observation =
 ;;
 
 (* Whose words the row of one pending event carries. An Ask answer's
-   [answered_by] is a kind of speaker ({!Keeper_input_speaker.person}), not an
-   account anyone verified; a schedule row names no writer at all. *)
+   [answered_by] is a kind of speaker ({!Keeper_input_speaker.person}) and names
+   no workspace, so no account can be looked up by it; a schedule row names no
+   writer at all. *)
 let event_entry (event : Keeper_world_observation.pending_board_event) =
   match event.event_kind with
   | Keeper_world_observation.External_attention counterpart ->

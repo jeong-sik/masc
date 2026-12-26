@@ -48,6 +48,7 @@ type ('k, 's, 'c) spoken_by =
 | By_keeper of 'k
 | By_session of 's
 | By_guest of 'c
+| By_owner_account of 'c
 | By_account of 'c
 | By_owner
 
@@ -60,7 +61,7 @@ let spoken_by_of from w =
   | Sent_by_session s -> By_session s
   | Sent_by_route (account, named) ->
     (match w with
-     | Allowed _ -> if named then By_account account else By_owner
+     | Allowed _ -> By_owner_account account
      | Guest -> By_guest account
      | Refused -> if named then By_account account else By_owner
      | Zone_unreadable -> if named then By_account account else By_owner

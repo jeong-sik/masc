@@ -30,6 +30,7 @@ type ('k, 's, 'c) spoken_by =
 | By_keeper of 'k
 | By_session of 's
 | By_guest of 'c
+| By_owner_account of 'c
 | By_account of 'c
 | By_owner
 

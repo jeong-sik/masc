@@ -693,7 +693,6 @@ let perform_task_transition
           (* A projection error changes the public result, not what is told of
              the saved change. *)
           let result =
-            protect_backlog_commit_settlement @@ fun () ->
             try
               let run_post_commit label f =
                 try f () with
@@ -703,6 +702,7 @@ let perform_task_transition
                     "task transition committed but projection failed task_id=%s agent=%s action=%s label=%s detail=%s"
                     task_id agent_name action_s label (Printexc.to_string exn)
               in
+              protect_backlog_commit_settlement (fun () ->
               (* Clear stale agent task-cache entries AFTER the
                  commit so agents that cache the task don't emit stale broadcasts
                  referencing the old status. *)
@@ -800,7 +800,10 @@ let perform_task_transition
                    ~agent_name
                    ~task_id
                    ~kind:(Event_kind.Task.to_string Event_kind.Task.Submit_for_verification)
-                   ~payload));
+                   ~payload)));
+              (* Learning from the change is not part of writing its history.
+                 A learning hook can wait while holding the backlog lock and
+                 must be interruptible once the records are in place. *)
               (* Done hooks (relation/hebbian) fire for every transition
                  that PRODUCES Done, including a Done produced by an approval verdict.
                  The completer is the Done record's assignee — never the actor, which
@@ -872,6 +875,14 @@ let perform_task_transition
       Option.iter (fun (obligation, _) -> withdraw obligation) read;
       Error refusal
   in
+  (* A cancelled delivery must not skip the following one. Remember the first
+     cancellation and raise it only if the transition itself returned. Raising
+     in [finally] would mask a cancellation from [settle]. *)
+  let delivery_cancellation = ref None in
+  let remember_cancellation exn =
+    if Option.is_none !delivery_cancellation then
+      delivery_cancellation := Some (exn, Printexc.get_raw_backtrace ())
+  in
   let announce { system_broadcast; terminal; submission } =
     (* System records retain their explicit mention semantics, so broadcast
        delivery may acquire intake too. Keep the original broadcast -> terminal
@@ -888,6 +899,7 @@ let perform_task_transition
               "task transition committed but broadcast was not persisted task_id=%s agent=%s action=%s detail=%s"
               task_id from_agent action_s (broadcast_error_to_string error)
         with
+        | Eio.Cancel.Cancelled _ as exn -> remember_cancellation exn
         | exn ->
           Log.TaskState.error
             "task transition committed but broadcast failed task_id=%s agent=%s action=%s detail=%s"
@@ -898,17 +910,16 @@ let perform_task_transition
     (match terminal with
      | None -> ()
      | Some { actor; task } ->
-       let delivery =
-         try (Atomic.get Workspace_hooks.task_terminal_committed_fn) config ~actor ~task with
-         | exn -> Workspace_hooks.Task_terminal_delivery_degraded
-             { kind = "hook_exception"; detail = Printexc.to_string exn }
+       let degraded kind detail =
+         Log.TaskState.error
+           "task terminal commit succeeded but reconciliation delivery degraded task_id=%s agent=%s kind=%s detail=%s"
+           task.id agent_name kind detail
        in
-       (match delivery with
+       (match (Atomic.get Workspace_hooks.task_terminal_committed_fn) config ~actor ~task with
         | Workspace_hooks.Task_terminal_delivered -> ()
-        | Workspace_hooks.Task_terminal_delivery_degraded { kind; detail } ->
-          Log.TaskState.error
-            "task terminal commit succeeded but reconciliation delivery degraded task_id=%s agent=%s kind=%s detail=%s"
-            task.id agent_name kind detail));
+        | Workspace_hooks.Task_terminal_delivery_degraded { kind; detail } -> degraded kind detail
+        | exception (Eio.Cancel.Cancelled _ as exn) -> remember_cancellation exn
+        | exception exn -> degraded "hook_exception" (Printexc.to_string exn)));
     match submission with
     | None -> ()
     | Some
@@ -938,6 +949,7 @@ let perform_task_transition
            with
            | Ok () -> ()
            | Error detail -> degraded detail
+           | exception (Eio.Cancel.Cancelled _ as exn) -> remember_cancellation exn
            | exception exn -> degraded (Printexc.to_string exn))
         superseded_verification_id;
       (try
@@ -948,6 +960,7 @@ let perform_task_transition
            ~verification_id
            ~claim
        with
+       | Eio.Cancel.Cancelled _ as exn -> remember_cancellation exn
        | exn ->
          Log.TaskState.error
            "verification submit notification degraded after commit task_id=%s verification_id=%s detail=%s"
@@ -957,14 +970,18 @@ let perform_task_transition
   in
   (* Nothing tells of a saved change later. A turn that is stopped in a step
      after the save would leave the author of a cancelled Task waiting, so the
-     change is told of however [settle] ends. A failure to tell is logged and
-     not raised: the caller still ends the way [settle] did. *)
-  Fun.protect
-    ~finally:(fun () ->
-      Option.iter
-        (fun saved -> protect_backlog_commit_settlement (fun () -> announce saved))
-        !announcement)
-    (fun () -> settle None)
+     change is told of however [settle] ends. *)
+  let result =
+    Fun.protect
+      ~finally:(fun () ->
+        Option.iter
+          (fun saved -> protect_backlog_commit_settlement (fun () -> announce saved))
+          !announcement)
+      (fun () -> settle None)
+  in
+  match !delivery_cancellation with
+  | None -> result
+  | Some (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
 ;;
 
 let transition_task_outcome_r config ~agent_name ~task_id ~action

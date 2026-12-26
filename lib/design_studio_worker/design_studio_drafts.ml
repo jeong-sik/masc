@@ -42,14 +42,10 @@ let took_shape = Foundation.by_facet Argument_shape.text
 let took_json took : Yojson.Safe.t =
   `Assoc (List.map (fun (facet, address) -> Foundation.facet_text facet, `String address) took)
 
-let change_shape = Argument_shape.(
-    let pair = checked (function
-        | [ before; after ] -> Ok (before, after)
-        | [] | [ _ ] | _ :: _ :: _ :: _ -> Error "must be two marks") (many text) in
-    closed (
-      let+ marks = may "marks" (many pair) and+ edited = need "edited" (many text)
-      and+ stayed = need "stayed" (many text) in
-      { marks; edited; stayed }))
+let change_shape = Argument_shape.(closed (
+    let+ marks = may "marks" (many Design_studio_address.marks) and+ edited = need "edited" (many text)
+    and+ stayed = need "stayed" (many text) in
+    { marks; edited; stayed }))
 
 let change_json { marks; edited; stayed } : Yojson.Safe.t =
   let texts list = `List (List.map (fun text -> `String text) list) in

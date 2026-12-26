@@ -75,6 +75,10 @@ let mark_of_text text =
   if is_mark text then Ok text
   else Error (quoted text ^ " is not the mark of an element. Write it as the outline has it, such as e12")
 
+let marks = Argument_shape.(checked (function
+    | [ before; after ] -> Ok (before, after)
+    | [] | [ _ ] | _ :: _ :: _ :: _ -> Error "must be two marks") (many text))
+
 (* -- An address. -- *)
 
 let split letter text = match String.index_opt text letter with

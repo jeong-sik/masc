@@ -22,8 +22,8 @@ type sort =
   | Under of facet
   | Promise of facet option  (** The facet that it watches. [None] when it cannot be read. *)
 
+val sorts : sort list
 val sort_text : sort -> string
-val sort : sort Argument_shape.t
 
 type said = {
   written : string;  (** The whole line, without its indent. *)

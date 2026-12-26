@@ -30,15 +30,14 @@ let sort_text = function
   | Promise (Some facet) -> "keep " ^ facet_text facet
 
 let sorts = Top :: Promise None :: List.concat_map (fun facet -> [ Under facet; Promise (Some facet) ]) facets
-let sort = Argument_shape.one_of (List.map (fun sort -> sort_text sort, sort) sorts)
 
 type said = { written : string; wrong : string option }
 type line = (string, sort, said) Laws.line
 type t = { name : string; about : string option; lines : line list }
 
 let line : line Argument_shape.t = Argument_shape.(closed (
-    let+ key = need "key" text and+ sort = need "sort" sort and+ needs = need "needs" (many text)
-    and+ written = need "text" text and+ wrong = may "wrong" text in
+    let+ key = need "key" text and+ sort = need "sort" (one_of (List.map (fun sort -> sort_text sort, sort) sorts))
+    and+ needs = need "needs" (many text) and+ written = need "text" text and+ wrong = may "wrong" text in
     { Laws.key; sort; needs; text = { written; wrong } }))
 
 let shape = Argument_shape.(closed (

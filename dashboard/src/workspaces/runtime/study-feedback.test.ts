@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
@@ -44,7 +44,7 @@ it('repeats missed cards, finishes one practice pass and leaves the graded recor
   const view = render(html`<${StudyFeedback} data=${data} askId=${null} onLeave=${vi.fn()} />`)
   const press = (name: string | RegExp) => fireEvent.click(view.getByRole('button', { name }))
   press(/오답 복습/)
-  const progress = view.getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' })
+  const progress = within(view.container).getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' })
   expect(progress.max).toBe(data.review.length)
   expect(view.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Facts', 'Plans'])
   expect(view.queryByRole('button', { name: '기억났어요' })).toBeNull()
@@ -74,7 +74,7 @@ it('restricts practice to the chosen topic and reopens an amended result with it
   const view = render(html`<${StudyFeedback} data=${data} askId=${null} onLeave=${leave} />`)
   const press = (name: string) => fireEvent.click(view.getByRole('button', { name }))
   press('asks 2개 복습')
-  const progress = view.getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' })
+  const progress = within(view.container).getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' })
   expect(progress.max).toBe(2)
   press('답과 근거 보기')
   expect(view.getByText(/facts only/)).toBeTruthy()
@@ -101,7 +101,7 @@ it('opens the cited claim or exact artifact revision and retains the original qu
   ] }] }
   const leave = vi.fn()
   const view = render(html`<${StudyFeedback} data=${data} askId="s01-ask" onLeave=${leave} />`)
-  const links = view.getAllByRole<HTMLAnchorElement>('link')
+  const links = within(view.container).getAllByRole<HTMLAnchorElement>('link')
   expect(links).toHaveLength(2)
   const [memory, document] = links
   if (!memory || !document) throw new Error('no source links')

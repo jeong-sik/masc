@@ -170,7 +170,7 @@ describe('an operator in another workspace tab', () => {
       } } as const
     })
     const view = render(html`<${StudyControl} study=${study} instance=${source} unavailable=${null} send=${send} refresh=${vi.fn()} />`)
-    const newRound = view.getByRole<HTMLButtonElement>('button', { name: '지금 출제' })
+    const newRound = within(view.container).getByRole<HTMLButtonElement>('button', { name: '지금 출제' })
     fireEvent.click(newRound)
     const prepare = await view.findByRole('button', { name: /새 회차 준비/ })
     expect(newRound.disabled).toBe(true)

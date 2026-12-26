@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
@@ -50,7 +50,7 @@ it('keeps rehearsal through a temporary read failure and removes all results on 
   const view = render(html`<${StudyDialog} />`)
   fireEvent.click(await view.findByRole('button', { name: /오답 복습/ }))
   const click = (name: string) => fireEvent.click(view.getByRole('button', { name }))
-  const progress = () => view.getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' }).value
+  const progress = () => within(view.container).getByRole<HTMLProgressElement>('progressbar', { name: '이번 복습' }).value
   click('답과 근거 보기')
   click('기억났어요')
   expect(progress()).toBe(1)

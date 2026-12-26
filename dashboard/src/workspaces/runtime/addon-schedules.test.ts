@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
@@ -228,7 +228,7 @@ describe('AddonSchedulesCard', () => {
     }) as typeof fetch
     const view = render(html`<${AddonSchedulesCard} installationId="quiz" canAdmin=${true} studyZone="Asia/Seoul" />`)
     fireEvent.click(await view.findByLabelText('sched-1 설정으로 새 예약'))
-    const id = view.getByLabelText<HTMLInputElement>('예약 id')
+    const id = within(view.container).getByLabelText<HTMLInputElement>('예약 id')
     expect(id.value).toBe('')
     fireEvent.input(id, { target: { value: 'sched-1' } })
     const submit = view.getByTestId('addon-schedule-submit-btn')

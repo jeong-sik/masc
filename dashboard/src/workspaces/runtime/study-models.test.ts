@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -46,10 +46,10 @@ function Setup() {
 
 it('shows one installation, preserves a disabled job and sends just the selected order on confirmation', async () => {
   const view = render(html`<${Setup} />`)
-  const button = view.getByRole<HTMLButtonElement>('button', { name: 'quiz-seoul/author 모델 연결' })
+  const button = within(view.container).getByRole<HTMLButtonElement>('button', { name: 'quiz-seoul/author 모델 연결' })
   expect(button.disabled).toBe(true)
   expect(view.queryByRole('button', { name: /grade 모델 연결/ })).toBeNull()
-  const edit = view.getByRole<HTMLAnchorElement>('link', { name: /quiz-seoul\/grade/ })
+  const edit = within(view.container).getByRole<HTMLAnchorElement>('link', { name: /quiz-seoul\/grade/ })
   expect(resolveRoute(edit.hash)).toMatchObject({ workspace: 'models', query: { job: grade.name } })
   fireEvent.change(view.getByRole('combobox'), { target: { value: 'study' } })
   expect(view.getAllByRole('listitem').map(item => item.textContent)).toEqual(['one / first', 'two / second'])
@@ -94,8 +94,8 @@ it('confirms a lost receipt from the installed job without submitting it again',
 
 it('cannot send a connection while settings are behind or edited on disk', () => {
   const view = render(html`<${StudyModelFields} jobs=${jobs} settings=${settings} behind=${true} />`)
-  expect(view.getByRole<HTMLSelectElement>('combobox').disabled).toBe(true)
+  expect(within(view.container).getByRole<HTMLSelectElement>('combobox').disabled).toBe(true)
   view.rerender(html`<${StudyModelFields} jobs=${jobs} settings=${ { ...settings, changedRevision: 'outside' } } behind=${false} />`)
-  expect(view.getByRole<HTMLSelectElement>('combobox').disabled).toBe(true)
+  expect(within(view.container).getByRole<HTMLSelectElement>('combobox').disabled).toBe(true)
   expect(server.sent).toHaveLength(0)
 })

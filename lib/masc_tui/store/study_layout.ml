@@ -1,0 +1,144 @@
+open Masc_tui_core
+open Masc_tui_protocol
+open Masc_tui_term
+open Masc_tui_ui
+
+type line = Heading | Prompt | Text | Caption | Status of Theme.status_token
+type t = {
+  title : string;
+  badge : string option;
+  hint : string;
+  content : Rect.t;
+  visible : (line * string) list;
+  max_scroll : int;
+  offset : int;
+}
+
+let modal_rect ~(rect : Rect.t) =
+  let max_w = Int.max 0 (rect.w - 2) in
+  let max_h = Int.max 0 (rect.h - 2) in
+  let desired_w = Int.max 66 (rect.w * 3 / 4) in
+  let w = Int.min max_w (Int.min 96 desired_w) in
+  let desired_h = Int.max 16 (rect.h - 4) in
+  let h = Int.min max_h (Int.min 32 desired_h) in
+  Rect.centered ~outer:rect ~w ~h
+
+let say lang ko en = Say.resolve lang (Say.make ~ko ~en)
+
+let fraction (value : Wire_study.fraction) =
+  if value.d = 0 then "—"
+  else Printf.sprintf "%d/%d" value.n value.d
+
+let summary lang (stats : Wire_study.measures) =
+  let pair label value = label ^ " " ^ fraction value in
+  String.concat "   ·   "
+    [ pair (say lang "누적 정답" "Correct") stats.score;
+      pair (say lang "참여" "Participation") stats.participation;
+      pair (say lang "다른 날 다시 맞힘" "Recovered later") stats.recovery ]
+
+let grade lang = function
+  | Wire_study.Correct -> Status Theme.Status_ok, say lang "✓ 정답" "✓ Correct"
+  | Incorrect -> Status Theme.Status_attention, say lang "× 오답" "× Incorrect"
+  | Skipped -> Caption, say lang "건너뜀" "Skipped"
+  | Awaiting_judgment -> Status Theme.Status_ai, say lang "채점 대기" "Awaiting grade"
+  | Void -> Caption, say lang "무효" "Voided"
+
+let solution lang (card : Wire_study.card) =
+  let say = say lang in
+  let response = match card.response with
+    | Some choices -> String.concat " · " choices
+    | None -> say "건너뜀" "Skipped"
+  in
+  let expected =
+    match card.verdict, card.expected with
+    | Void, _ -> []
+    | _, Wire_study.Choices labels ->
+        [Heading, say "출제 때 정답   " "Original key   " ^ String.concat " · " labels]
+    | _, Wire_study.Rubric points ->
+        (Heading, say "채점 기준" "Rubric") :: List.map (fun p -> Text, "• " ^ p) points
+  in
+  let quote (c : Wire_study.citation) =
+    [ Caption, c.source_id ^ "  ·  " ^ c.pin; Text, "“" ^ c.quote ^ "”" ]
+  in
+  let trouble = match card.grading_problem with
+    | None -> []
+    | Some detail ->
+        [Status Theme.Status_critical, say "채점 중단   " "Grading blocked   " ^ detail]
+  in
+  [Text, say "내 답   " "Your answer   " ^ response]
+  @ trouble @ expected
+  @ List.map (fun reason -> Prompt, reason) (Option.to_list card.rationale)
+  @ [Caption, ""] @ List.concat_map quote card.sources
+
+let card_lines lang ~hidden (card : Wire_study.card) =
+  let heading =
+    if hidden then [ Heading, card.topic ]
+    else
+      let tone, verdict = grade lang card.verdict in
+      [ tone, verdict ^ "   ·   " ^ card.topic ]
+  in
+  let answer =
+    if hidden then
+      List.map (fun text -> Text, "• " ^ text) card.choices
+      @ [ Heading, say lang "기억을 떠올린 뒤 Space로 확인하세요." "Recall it, then press Space to check." ]
+    else solution lang card
+  in
+  heading @ [ Prompt, card.prompt; Caption, "" ] @ answer
+
+let contents lang (session : Study_session.t) =
+  match session.page with
+  | Dormant -> []
+  | Loading -> [Caption, say lang "풀이 기록을 읽고 있어요." "Loading your answers…"]
+  | Failed reason -> [Status Theme.Status_critical, Say.resolve lang reason]
+  | No_answers ->
+      [Caption, say lang "아직 답한 문제가 없어요." "No answered rounds yet."]
+  | Grades report ->
+      let banner =
+        match report.measures with
+        | Some stats -> Heading, summary lang stats
+        | None -> Caption, say lang "통계 대기" "Waiting for scores"
+      in
+      match Study_session.current session, session.section with
+      | None, Round ->
+          [Caption, say lang "답을 제출했어요. 풀이가 나오면 여기에 표시해요."
+                       "Answer recorded. Results will appear here when published."]
+      | None, Review ->
+          [banner; Caption, say lang "복습할 문제가 없어요." "No missed questions to review."]
+      | Some pos, section ->
+          let hidden = match section with Round -> false | Review -> not session.revealed in
+          [banner; Caption, ""] @ card_lines lang ~hidden pos.card
+
+let layout ~modal_rect (m : Model.t) =
+  let session = m.runtime.study_session in
+  let lang = m.lang in
+  let content = Card.content_rect ~pad_x:1 modal_rect in
+  let title, hint =
+    match session.section with
+    | Study_session.Round ->
+        say lang "이번 풀이" "Round", say lang "Tab 복습  ←→ 문제  ↑↓ 읽기  r 갱신"
+                                             "Tab Review  ←→ Cards  ↑↓ Scroll  r Reload"
+    | Review ->
+        say lang "오답 복습" "Review", say lang "Space 뒤집기  ←→ 문제  Tab 풀이  ↑↓ 읽기"
+                                              "Space Flip  ←→ Cards  Tab Round  ↑↓ Scroll"
+  in
+  let title =
+    match session.request.query with
+    | Latest -> title
+    | Snapshot target -> title ^ "  ·  " ^ target.title
+  in
+  let badge = Option.map (fun (p : Study_session.position) ->
+      Printf.sprintf "%d/%d" (p.index + 1) p.count) (Study_session.current session) in
+  let wrap (kind, text) =
+    Chat_secrets.scrub_secrets_in_text text |> String.split_on_char '\n'
+    |> List.concat_map (Grapheme.wrap_line ~width:content.w)
+    |> List.map (fun line -> kind, line)
+  in
+  let lines = List.concat_map wrap (contents lang session) in
+  let max_scroll = Int.max 0 (List.length lines - content.h) in
+  let offset = Int.min max_scroll session.scroll in
+  let visible = List.take content.h (List.drop offset lines) in
+  { title; badge; hint; content; visible; max_scroll; offset }
+
+let for_viewport (m : Model.t) =
+  let rect = Rect.make ~x:0 ~y:1 ~w:m.viewport.cols ~h:(Int.max 0 (m.viewport.rows - 2)) in
+  layout ~modal_rect:(modal_rect ~rect) m

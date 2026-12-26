@@ -7,14 +7,9 @@ let ask_modal_prompt_max_scroll (m : Model.t) (modal : Model.ask_modal) =
   | Some q ->
       let rect_w = Int.max 0 m.viewport.cols in
       let rect_h = Int.max 0 (m.viewport.rows - 2) in
-      let max_w = Int.max 0 (rect_w - 2) in
-      let max_h = Int.max 0 (rect_h - 2) in
-      let desired_w = Int.max 66 (rect_w * 3 / 4) in
-      let w = Int.min max_w (Int.min 96 desired_w) in
-      let desired_h = Int.max 16 (rect_h - 4) in
-      let h = Int.min max_h (Int.min 32 desired_h) in
-      let inner_w = if w >= 2 && h >= 2 then w - 2 else 0 in
-      let inner_h = if w >= 2 && h >= 2 then h - 2 else 0 in
+      let rect = Rect.make ~x:0 ~y:1 ~w:rect_w ~h:rect_h in
+      let inner = Masc_tui_ui.Card.inner_rect (Study_layout.modal_rect ~rect) in
+      let inner_w = inner.w and inner_h = inner.h in
       if inner_w <= 0 || inner_h <= 0 then 0
       else
         let pad_x = if inner_w >= 48 then 2 else 1 in
@@ -53,9 +48,34 @@ let ask_modal_prompt_max_scroll (m : Model.t) (modal : Model.ask_modal) =
           in
           Int.max 0 (total_lines - md_h)
 
+let study_key ~now (m : Model.t) (key : Keymap.Input.key_event) =
+  let change f =
+    let study_session = f m.runtime.study_session in
+    { m with runtime = { m.runtime with study_session } }, []
+  in
+  let scroll delta =
+    let layout = Study_layout.for_viewport m in
+    change (Study_session.scroll_by ~max_scroll:layout.max_scroll (delta layout.content.h))
+  in
+  if key.mods.ctrl || key.mods.alt then
+    Update_key_dispatch.quit_only ~now m key
+  else match key.key with
+    | Keymap.Input.Escape -> Update_actions.execute_action ~now m Keymap.Pop_back_or_close
+    | Tab -> change Study_session.toggle_section
+    | Char " " | Enter -> change Study_session.turn_over
+    | Left | Char "[" -> change (Study_session.move (-1))
+    | Right | Char "]" -> change (Study_session.move 1)
+    | Down | Char "j" -> scroll (fun _ -> 1)
+    | Up | Char "k" -> scroll (fun _ -> -1)
+    | Page_down -> scroll Fun.id
+    | Page_up -> scroll Int.neg
+    | Char "r" -> Study_window.refresh m
+    | Char _ | Home | End | Backspace | Delete | Insert | Function _ -> m, []
+
 let dispatch_ask_answer_overlay_key ~now (m : Model.t)
     (norm : Keymap.Input.key_event) =
   match m.ask_modal with
+  | None when Study_window.active m -> Some (study_key ~now m norm)
   | None -> (
       match norm.key with
       | Keymap.Input.Escape ->
@@ -234,7 +254,8 @@ let dispatch_ask_answer_overlay_key ~now (m : Model.t)
                       }
                     , [] )
               | Some _ | None -> Some (m, []))
-          | Keymap.Input.Char "C" when Update_key_text.is_printable_key norm ->
+          | Keymap.Input.Char "C" when Option.is_none modal.lane_addon_declaration_id
+                                       && Update_key_text.is_printable_key norm ->
               Some
                 (Nav_jump.jump_to_keeper ~preserve_return:true
                    ~tab:Nav.Keeper_chat m modal.ask.keeper)

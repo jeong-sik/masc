@@ -240,18 +240,22 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
         kind: 'finished', keeper: 'k-1', ref: 'turn-1', start: 10, end: 20, until: 21, outcome: 'ERRORED',
       } } },
       { ...lineOf('same-task', 1, true), keeperName: 'k-2', event: { ref: 'id-a', turn: { kind: 'running', at: 11 } } },
+      { ...lineOf('same-task', 1, true), keeperName: 'k-3', event: { ref: 'id-a', turn: { kind: 'unobserved' } } },
       { ...lineOf('same-task', 1, false), keeperName: 'other', event: { ref: 'id-b', turn: { kind: 'unobserved' } } },
     ]
     const view = render(h(CablePassageLog, {
       patchId: 'handoff', cableId: 'ab', fromJack: 'domain:tasks.out.task_submitted',
       toJack: 'group:review.in.broadcast', recordOldestAt: null, unreadableLines: 0, nowSec: NOW_SEC,
-      read: async () => ok({ kind: 'lines', newest, total: 3, waiting: null, unreadQueues: [] }),
+      read: async () => ok({ kind: 'lines', newest, total: newest.length, waiting: null, unreadQueues: [] }),
     }))
     fireEvent.click(view.getByTestId('pb-cable-passages-btn'))
     const choices = await view.findAllByRole('button', { name: 'same-task' })
     fireEvent.click(choices[0]!)
     expect(view.queryByText('other')).toBeNull()
     expect(view.getByText('k-2')).toBeTruthy()
+    const queued = view.getByText('k-3').closest('li')!
+    expect(queued.dataset.queued).toBe('true')
+    expect(queued.querySelector('[role="note"]')).toBeNull()
     const reference = view.getByText('id-a').closest('details')!
     expect(reference.open).toBe(false)
     fireEvent.click(reference.querySelector('summary')!)
@@ -265,6 +269,11 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     fireEvent.click(view.getByRole('button', { name: '전체 기록 보기' }))
     expect(view.getByText('other')).toBeTruthy()
     expect(view.queryByText('id-a')).toBeNull()
+    expect(view.queryByRole('link')).toBeNull()
+    fireEvent.click(view.getAllByRole('button', { name: 'same-task' }).at(-1)!)
+    const unobserved = view.getByText('other').closest('li')!
+    expect(unobserved.dataset.queued).toBe('false')
+    expect(unobserved.querySelector('[role="note"]')).not.toBeNull()
     expect(view.queryByRole('link')).toBeNull()
   })
 

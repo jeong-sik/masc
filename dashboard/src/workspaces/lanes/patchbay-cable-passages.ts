@@ -388,7 +388,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
             <div className="pb-passage-selection">
               <strong>이 케이블에서 같은 사건을 받은 기록</strong>
               <button type="button" className="pb-btn" onClick=${() => selectEvent(null)}>전체 기록 보기</button>
-              <span>불러온 기록에서 같은 사건만 모았습니다. 수신자별로 열람할 수 있는 최근 턴을 확인합니다.</span>
+              <span>불러온 기록에서 같은 사건만 모았습니다. 대기열을 떠난 사건은 열람할 수 있는 최근 턴 한 페이지에서 확인합니다.</span>
               <details><summary>사건 참조값 보기</summary><code>${event}</code></details>
             </div>
           `}
@@ -426,7 +426,7 @@ export function CablePassageLog(props: CablePassageLogProps) {
                       <code>${props.fromJack} → ${props.toJack}</code>
                       <span>${formatDateTimeKo(line.at)} · ${outcomeLabel}</span>
                       ${line.keeperName && line.outcome.kind === 'delivered' && html`
-                        <${PassageTurnDetail} turn=${line.event.turn} />
+                        <${PassageTurnDetail} turn=${line.event.turn} queued=${queued} />
                       `}
                     </div>
                   `}

@@ -851,6 +851,71 @@ let test_unified_bootstrap_and_demotion_cleanup () =
 (* 5. Dual-Mode Keepers (Operator Fleet + Fleet_personal) & Account Flows     *)
 (* -------------------------------------------------------------------------- *)
 
+let test_personal_keeper_create_instructions () =
+  let step msg m = fst (Update.step ~now:t0 m msg) in
+  let press key = step (Msg.Key_event key) in
+  let paste text = step (Msg.Paste_text text) in
+  let submit m =
+    let next, commands =
+      Update.step ~now:t1 m (Msg.Key_event (key_of Keymap.Input.Enter))
+    in
+    let posts =
+      Cmd.flatten commands
+      |> List.filter_map (function
+          | Cmd.Http_post { req; _ } ->
+              Some (Cmd.post_request_path req, Cmd.post_request_body req)
+          | _ -> None)
+    in
+    next, posts
+  in
+  let check_body label fields m =
+    let _, posts = submit m in
+    Alcotest.(check bool) label true
+      (match posts with
+      | [ ("/api/v1/auth/keepers", body) ] ->
+          Yojson.Safe.equal (`Assoc (("keeper_id", `String "alpha") :: fields)) body
+      | _ -> false)
+  in
+  let form =
+    Model.initial ~auth_session:Rbac.worker_session ()
+    |> press (char_key "@") |> press (char_key "p") |> press (char_key "n")
+  in
+  let named = paste "alpha" form in
+  check_body "a name alone asks for the default" [] named;
+  let instructions = press (key_of Keymap.Input.Tab) named in
+  check_body "a blank field omits instructions" [] (paste " \n " instructions);
+  let shift = { Keymap.Input.no_mods with shift = true } in
+  let written =
+    instructions |> paste "  기록을 읽어요."
+    |> press (key_of ~mods:shift Keymap.Input.Enter)
+    |> paste "  요약해요.\n끝  "
+  in
+  check_body "typing and pasting preserve line breaks and indentation"
+    [ ("instructions", `String "  기록을 읽어요.\n  요약해요.\n끝  ") ] written;
+  let no_post label m =
+    let next, posts = submit m in
+    Alcotest.(check int) label 0 (List.length posts);
+    next
+  in
+  let (_ : Model.t) = no_post "an ID is required" form in
+  let (_ : Model.t) =
+    no_post "a service cannot submit the person's form"
+      { written with auth_session = Rbac.service_worker }
+  in
+  let glyph = "한" in
+  let max_bytes = Wire_personal_keepers.Instructions.max_bytes in
+  let limit = String.make (max_bytes - String.length glyph) 'a' ^ glyph in
+  check_body "the UTF-8 byte limit is inclusive" [ ("instructions", `String limit) ]
+    (paste limit instructions);
+  let over = limit ^ "b" in
+  let blocked = no_post "one byte over the limit" (paste over instructions) in
+  Alcotest.(check bool) "the draft stays editable after rejection" true
+    (match blocked.inline_modal with
+    | Some modal ->
+        Option.is_some modal.error && Modal_form.is_editable blocked modal
+        && String.equal over (Modal_form.modal_active_field_value modal)
+    | None -> false)
+
 let test_dual_mode_keepers_and_account_flows () =
   (* All 4 fleet modes exist and have distinct policy gates *)
   Alcotest.(check int) "4 keepers fleet modes" 4
@@ -1552,6 +1617,8 @@ let () =
         ] );
       ( "dual_mode_keepers_and_account"
       , [
+          Alcotest.test_case "personal Keeper instructions from the creation form"
+            `Quick test_personal_keeper_create_instructions;
           Alcotest.test_case "dual-mode Keepers (Fleet + Fleet_personal) & account flows"
             `Quick test_dual_mode_keepers_and_account_flows;
           Alcotest.test_case "account dropped by a refresh" `Quick

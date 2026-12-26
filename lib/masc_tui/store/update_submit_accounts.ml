@@ -103,15 +103,32 @@ let check (form : Form.t) ~provider_account_id ~integration_id =
     (Cmd.Post_setup_account_verify request)
 
 let create_keeper form =
+  let module Instructions = Wire_personal_keepers.Instructions in
   let* keeper_name =
     Keeper_id.Keeper_name.of_string (Form.text form "ma_keeper_id")
+  in
+  let* instructions =
+    match Instructions.of_string (Form.raw_text form "ma_keeper_instructions") with
+    | Ok text -> Ok (Some text)
+    | Error Instructions.Blank -> Ok None
+    | Error (Instructions.Too_long { bytes }) ->
+        let reason =
+          Say.make
+            ~ko:
+              (Printf.sprintf "지시문이 너무 깁니다 (%d바이트, 최대 %d바이트)"
+                 bytes Instructions.max_bytes)
+            ~en:
+              (Printf.sprintf "Instructions are too long (%d bytes, max %d bytes)"
+                 bytes Instructions.max_bytes)
+        in
+        Error (Say.resolve form.m.lang reason)
   in
   let keeper_id = Keeper_id.Keeper_name.to_string keeper_name in
   Form.close_and_post form
     (Say.make
        ~ko:("개인 Keeper 생성 중: " ^ keeper_id)
        ~en:("Creating personal keeper: " ^ keeper_id))
-    (Cmd.Post_auth_keeper_create { keeper_id })
+    (Cmd.Post_auth_keeper_create { keeper_id; instructions })
 
 let connect_model form ~keeper_id =
   let* runtime_id =

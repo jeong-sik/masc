@@ -1,5 +1,6 @@
 /** The models on the patch's own panel and judge cards. Their wires keep the same seat IDs when an order changes. */
 import type { SyntheticEvent } from 'react'
+import { ConfirmButton } from '../../components/primitives/confirm-button'
 import { html } from '../../lib/html'
 import { Instructions, OrderField, orderLabel } from './patchbay-judges'
 import {
@@ -17,6 +18,7 @@ interface Props {
   readonly onChange: (seat: ModelUtility) => void
   readonly onAdd: (panel: string, kind: PanelMemberKind) => void
   readonly onRemove: (id: string) => void
+  readonly onRemovePanel: (panel: string) => void
 }
 
 function quorum(final: Extract<ModelUtility, { kind: 'FUSION_FINAL' }>, { utilities, onChange }: Props) {
@@ -125,6 +127,10 @@ export function ModelSeats(props: Props) {
               <button type="button" data-testid=${`pb-add-judge-${fusionPreset}`}
                 onClick=${() => props.onAdd(fusionPreset, 'FUSION_JUDGE')}>1차 심판 추가</button>
               <span>새 자리에 지시문을 적고 선반에서 연결하세요.</span>
+              <${ConfirmButton} className="pb-btn pb-btn--sm pb-btn--danger"
+                label=${`${fusionPreset} 패널 전체 삭제`}
+                question=${`초안에서 ${fusionPreset} 패널의 모든 자리와 패널 안팎의 연결을 삭제할까요?`}
+                onConfirm=${() => props.onRemovePanel(fusionPreset)}>패널 전체 삭제<//>
             </div>
           `)}
         </div>

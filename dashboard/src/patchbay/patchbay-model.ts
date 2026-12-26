@@ -899,9 +899,11 @@ function parseInPort(target: ParsedModuleAddr, name: string): ParsedInPort | nul
   return null
 }
 
-/** Whether a cable has an end in this module. A port the module no longer offers still counts. */
-export function cableTouches(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>, moduleKey: string): boolean {
-  return splitOutJack(cable.fromJack)?.module === moduleKey || splitInJack(cable.toJack)?.module === moduleKey
+/** A port the module no longer offers still counts when removing the module. */
+export function cableTouches(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>, addresses: ReadonlySet<string>): boolean {
+  const from = splitOutJack(cable.fromJack)
+  const to = splitInJack(cable.toJack)
+  return (from !== null && addresses.has(from.module)) || (to !== null && addresses.has(to.module))
 }
 
 /** Whether a new cable starts out passing over the Keeper that caused the event: it does where the event picks one
@@ -1690,8 +1692,22 @@ export function renderPatchToml(patch: PatchbayPatch): string {
 export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string): PatchbayPatch {
   const removed = patch.utilities.find((u) => u.id === utilityId)
   if (removed === undefined || !removableUtility(removed)) return patch
-  const cleared = withoutModule(patch, moduleAddrKey({ kind: 'utility', id: utilityId }))
-  return { ...cleared, utilities: cleared.utilities.filter((u) => u.id !== utilityId) }
+  return withoutModules(patch, new Set([moduleAddrKey({ kind: 'utility', id: utilityId })]))
+}
+
+/** A panel has an external dock and a utility for each seat inside it. */
+export function panelModuleKeys(patch: PatchbayPatch, preset: string): ReadonlySet<string> {
+  const keys = new Set<string>()
+  for (const seat of patch.utilities) {
+    if (isFusionSeat(seat) && seat.fusionPreset === preset) keys.add(moduleAddrKey({ kind: 'utility', id: seat.id }))
+  }
+  if (keys.size > 0) keys.add(moduleAddrKey({ kind: 'fusion', id: preset }))
+  return keys
+}
+
+export function removePanelFromPatch(patch: PatchbayPatch, preset: string): PatchbayPatch {
+  const addresses = panelModuleKeys(patch, preset)
+  return addresses.size === 0 ? patch : withoutModules(patch, addresses)
 }
 
 /**
@@ -1700,17 +1716,19 @@ export function removeUtilityFromPatch(patch: PatchbayPatch, utilityId: string):
  * the operator chooses what reviews it. Dropping the name would send the Keeper's answers unchecked.
  */
 export function removeWalkFromPatch(patch: PatchbayPatch, walkId: string): PatchbayPatch {
-  const cleared = withoutModule(patch, moduleAddrKey({ kind: 'walk', id: walkId }))
-  return { ...cleared, walks: cleared.walks.filter((w) => w.id !== walkId) }
+  return withoutModules(patch, new Set([moduleAddrKey({ kind: 'walk', id: walkId })]))
 }
 
-function withoutModule(patch: PatchbayPatch, address: string): PatchbayPatch {
+function withoutModules(patch: PatchbayPatch, addresses: ReadonlySet<string>): PatchbayPatch {
+  const keep = (address: string) => !addresses.has(address)
   return {
     ...patch,
-    cables: patch.cables.filter((c) => !cableTouches(c, address)),
-    mounted: (patch.mounted ?? []).filter((m) => m !== address),
+    utilities: patch.utilities.filter((u) => keep(moduleAddrKey({ kind: 'utility', id: u.id }))),
+    walks: patch.walks.filter((w) => keep(moduleAddrKey({ kind: 'walk', id: w.id }))),
+    cables: patch.cables.filter((c) => !cableTouches(c, addresses)),
+    mounted: (patch.mounted ?? []).filter(keep),
     bays: (patch.bays ?? [])
-      .map((bay) => ({ ...bay, modules: bay.modules.filter((m) => m !== address) }))
+      .map((bay) => ({ ...bay, modules: bay.modules.filter(keep) }))
       .filter((bay) => bay.modules.length > 0),
   }
 }

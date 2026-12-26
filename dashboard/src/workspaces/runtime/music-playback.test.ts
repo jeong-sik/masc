@@ -269,6 +269,46 @@ it('auditions the next note with its lead-in before committing it at the next ba
   })))
 })
 
+it('repaints the ruler when only a Dashboard picture changes without restarting playback or losing a picked note', async () => {
+  const midi = midiSourceFromTracks([track(0, 'Lead', 60)], { ppq: 480 })
+  const { host, field, asked, moveTo, command } = await studio(savedSong(midi).open(), 'Lead')
+  field('scoreView').click()
+  field('scoreTools').querySelector<HTMLButtonElement>('[data-tool=pick]')!.click()
+  field('play').click()
+  await vi.waitFor(() => expect(field('play').dataset.mode).toBe('playing'))
+  moveTo(120)
+  const paper = field('paper')
+  const picked = paper.querySelector('[data-part=staff].is-picked')
+  expect(picked).toBeTruthy()
+  const ruler = field('ruler').querySelector('canvas')!
+  const labels: string[] = []
+  Object.defineProperty(ruler, 'getBoundingClientRect', { value: () => new DOMRect(0, 0, 800, 30) })
+  Object.defineProperty(ruler, 'getContext', { value: () => ({
+    fillStyle: '', setTransform() {}, clearRect() {}, fillRect() {},
+    fillText() { labels.push(this.fillStyle) },
+  }) })
+  const root = document.documentElement
+  const previous = root.dataset.dashboardLook
+  try {
+    host.style.setProperty('--fg-2', 'indigo')
+    root.dataset.dashboardLook = 'ink'
+    await vi.waitFor(() => expect(labels.at(-1)).toBe('indigo'))
+    // High contrast hides the picture while the saved preset stays the same.
+    host.style.setProperty('--fg-2', 'black')
+    delete root.dataset.dashboardLook
+    await vi.waitFor(() => expect(labels.at(-1)).toBe('black'))
+    expect(paper.querySelector('[data-part=staff].is-picked')).toBe(picked)
+    expect(field('seek').valueAsNumber).toBe(120)
+    expect(field('play').dataset.mode).toBe('playing')
+    expect(asked.map(order => order.how)).toEqual(['play'])
+    expect(field('save').disabled).toBe(true)
+    expect(command.mock.calls.some(([request]) => request.op === 'save')).toBe(false)
+  } finally {
+    if (previous === undefined) delete root.dataset.dashboardLook
+    else root.dataset.dashboardLook = previous
+  }
+})
+
 it('extends a loop in either direction through a page and a meter change, then shortens it from the moving end', async () => {
   const ppq = 480
   const bar12 = 11 * 4 * ppq, bar13 = bar12 + 4 * ppq, bar14 = bar13 + 3 * ppq, bar15 = bar14 + 3 * ppq

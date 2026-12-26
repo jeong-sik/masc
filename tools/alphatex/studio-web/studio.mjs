@@ -2025,12 +2025,13 @@ export function mountStudio(host, bridge) {
     cubaseView?.repaint()
     drawScore()
   }
-  // Applying unrelated Dashboard preferences can reassign the same theme attributes.
+  // A system contrast change can hide a picture while the preset stays
+  // selected. Unrelated Dashboard preferences can reassign the same values.
   const theme = new MutationObserver(changes => {
     if (changes.some(change => change.oldValue !== change.target.getAttribute(change.attributeName))) repaintTheme()
   })
   theme.observe(document.documentElement, {
-    attributeOldValue: true, attributeFilter: ['data-theme', 'data-theme-preset', 'data-accent', 'data-contrast'],
+    attributeOldValue: true, attributeFilter: ['data-theme', 'data-theme-preset', 'data-dashboard-look', 'data-accent', 'data-contrast'],
   })
   const contrast = window.matchMedia?.('(prefers-contrast: more)')
   contrast?.addEventListener('change', repaintTheme)

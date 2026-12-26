@@ -28,21 +28,6 @@ let of_older_name volume =
   | Keeper_volume_gc.Foreign_volume _ -> None
 ;;
 
-let recorded_keepers ~base_path =
-  let directory = Filename.dirname (Record.path ~base_path ~keeper_name:"any") in
-  match Sys.readdir directory with
-  | exception Sys_error detail ->
-    if Sys.file_exists directory then Error ("volume records: " ^ detail) else Ok []
-  | names ->
-    Ok
-      (Array.to_list names
-       |> List.filter_map (fun name ->
-         let primary = Option.value (Filename.chop_suffix_opt ~suffix:".kept" name) ~default:name in
-         Filename.chop_suffix_opt ~suffix:".json" primary)
-       |> List.filter Keeper_sandbox_microvm_work_volume.valid_volume_segment
-       |> List.sort_uniq String.compare)
-;;
-
 (* A path the operator said was gone may have a folder again. That is written, or
    the volume would be free once more when the folder's disk is detached. Returned
    with the record: why it could not be written. *)
@@ -95,7 +80,7 @@ let of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record k
 let read ~run ~timeout_sec ~base_path ~image ~keeper_here =
   let open Result.Syntax in
   let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
-  let* recorded = recorded_keepers ~base_path in
+  let* recorded = Record.recorded_keepers ~base_path in
   let older = List.filter_map (fun volume -> Option.map fst (of_older_name volume)) listed in
   let+ rows =
     List.fold_right
@@ -136,7 +121,7 @@ type left_volumes =
 let left_volumes ~run ~timeout_sec ~base_path ~on_disk =
   let open Result.Syntax in
   let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
-  let* recorded = recorded_keepers ~base_path in
+  let* recorded = Record.recorded_keepers ~base_path in
   let records_not_read, records =
     List.partition_map
       (fun keeper_name ->
@@ -169,7 +154,7 @@ let keeper_of ~base_path volume =
   match of_older_name volume with
   | Some (keeper_name, _) -> Ok (Some keeper_name)
   | None ->
-    let+ recorded = recorded_keepers ~base_path in
+    let+ recorded = Record.recorded_keepers ~base_path in
     List.find_opt
       (fun keeper_name ->
          match Record.load ~base_path ~keeper_name with

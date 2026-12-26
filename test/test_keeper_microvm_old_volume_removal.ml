@@ -393,6 +393,42 @@ let test_a_preserved_record_is_listed_once () =
          (List.length listing.Removal.volumes))
 ;;
 
+let test_an_unreadable_inventory_is_not_empty () =
+  with_machine ~volumes:(fun ~base_path -> [ own ~base_path "alice" ])
+    (fun ~base_path ~other:_ ~gone:_ machine ->
+       let keeper_name = "alice" in
+       let volume = own ~base_path keeper_name in
+       let directory = Filename.dirname (Record.path ~base_path ~keeper_name) in
+       Alcotest.(check (pair names names)) "new workspace without records" ([], [])
+         (left_here ~base_path machine);
+       note ~base_path ~keeper_name volume;
+       ok
+         (Record.update ~base_path ~keeper_name
+            (Record.removed ~base_path ~deleted:[] ~kept:[ volume ]
+               ~legacy_work:(work keeper_name) ~legacy_present:false));
+       let saved = directory ^ ".saved" in
+       Unix.rename directory saved;
+       Unix.symlink directory directory;
+       Fun.protect
+         ~finally:(fun () -> Unix.unlink directory; Unix.rename saved directory)
+         (fun () ->
+            let status =
+              Removal.left_volumes ~run:(run machine) ~timeout_sec:5.0 ~base_path
+                ~on_disk:(fun _ -> Alcotest.fail "a known size was reported")
+            in
+            let listing =
+              Removal.read ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image"
+                ~keeper_here:(keeper_here machine)
+            in
+            Alcotest.(check bool) "status cannot report zero" true (Result.is_error status);
+            Alcotest.(check bool) "operator cannot see an empty inventory" true (Result.is_error listing);
+            Alcotest.check outcomes "deletion reports the failure" [ volume, "failed" ]
+              (delete ~base_path machine [ volume ]);
+            Alcotest.check names "no volume was deleted" [] machine.deleted);
+       Alcotest.(check (pair names names)) "the volume is visible again" ([ volume ], [])
+         (left_here ~base_path machine))
+;;
+
 let test_a_workspace_that_is_gone () =
   with_machine
     ~volumes:(fun ~base_path:_ -> [ work "alice" ])
@@ -679,6 +715,8 @@ let () =
         ; Alcotest.test_case "what Keepers here left" `Quick test_what_keepers_here_left
         ; Alcotest.test_case "a preserved record is listed once" `Quick
             test_a_preserved_record_is_listed_once
+        ; Alcotest.test_case "an unreadable record directory prevents a clean report and deletion" `Quick
+            test_an_unreadable_inventory_is_not_empty
         ; Alcotest.test_case "a workspace that is gone" `Quick test_a_workspace_that_is_gone
         ; Alcotest.test_case "a leftover made elsewhere" `Quick test_a_leftover_made_elsewhere
         ; Alcotest.test_case "a mark that cannot be taken back" `Quick

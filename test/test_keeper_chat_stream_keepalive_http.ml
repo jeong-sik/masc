@@ -166,6 +166,8 @@ let with_server ?(queue_runner = No_runner) ?(installed = true) f =
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect
     ~finally:(fun () ->
+      Board_dispatch.reset_for_test ();
+      Board.reset_global_for_test ();
       Server_auth.For_testing.restore_server_state previous_state;
       Fs_compat.clear_fs ();
       Fs_compat.remove_tree base_path)

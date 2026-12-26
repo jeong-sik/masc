@@ -75,7 +75,7 @@ fi
     {
       exec with
       Executor_state.cli =
-        { exec.Executor_state.cli with Cli_args.base_path = tmp };
+        { exec.Executor_state.cli with Cli_args.base_path = Ok tmp };
     }
   in
   let edit () =

@@ -954,7 +954,21 @@ let test_goal_block () =
   let ignores label m = Alcotest.(check bool) label true (posts m block = []) in
   let live = selected Wire_goals.Executing in
   check live block Wire_goals.Block;
-  check (selected ~zoomed:true Wire_goals.Verifying) (char_key "B") Wire_goals.Block;
+  let zoomed = selected ~zoomed:true Wire_goals.Verifying in
+  check zoomed (char_key "B") Wire_goals.Block;
+  let tab ?shift m = fst (Update.step ~now:t1 m (Msg.Key_event (key ?shift Keymap.Input.Tab))) in
+  let runs = tab zoomed in
+  (match Pane_layout.focused_dive_pane runs with
+   | Some (Work_dive_panes.Goal_verifications _) -> ()
+   | _ -> Alcotest.fail "Tab should focus the expanded Goal's verification list");
+  ignores "focus on a verification run cannot block the parent Goal" runs;
+  check (tab ~shift:true runs) block Wire_goals.Block;
+  let with_json = fst (Update.step ~now:t1 runs (Msg.Key_event (char_key " "))) in
+  let json = tab with_json in
+  (match Pane_layout.focused_dive_pane json with
+   | Some (Work_dive_panes.Raw_json _) -> ()
+   | _ -> Alcotest.fail "the last pane should hold the raw Goal");
+  ignores "reading raw data cannot block the Goal" json;
   check (selected Wire_goals.Awaiting_confirmation) block Wire_goals.Block;
   check (selected (Wire_goals.Paused Wire_goals.Resume_verifying)) block Wire_goals.Block;
   let blocked = selected (Wire_goals.Blocked Wire_goals.Resume_verifying) in

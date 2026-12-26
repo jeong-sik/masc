@@ -71,7 +71,7 @@ import {
   filterPatchByGoal,
   formatCableRecordKo,
   judgesToolCalls,
-  parseOutJack,
+  isFusionSeat,
   renderPatchToml,
   shortJackLabel,
   type PatchbayAddonPort,
@@ -1183,7 +1183,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           dock=${transport.dock}
           dockTargets=${transport.dockTargets}
           roster=${stageRosterOf(groups, draft?.cables ?? NO_CABLES, keeperCards)}
-          fusionAvailable=${isAdmin && snapshot?.outJacks.some(({ jack }) => parseOutJack(jack)?.owner.kind === 'fusion')}
+          fusionAvailable=${isAdmin && draft?.utilities.some(isFusionSeat)}
           reseat=${transport.reseat}
           seatOccupants=${seatOccupantsOf(groups, keepersWithProfile, groupNameById)}
           webhookByAddress=${webhooks.byModule}

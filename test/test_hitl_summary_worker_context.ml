@@ -13,7 +13,7 @@ module Original = Masc.Hitl_judge_original
 
 let request_message_texts entry =
   let system_prompt =
-    match Original.system_prompt () with
+    match Original.system_prompt ~tells_place:false with
     | Ok prompt -> prompt
     | Error detail -> fail detail
   in
@@ -805,7 +805,7 @@ let test_json_syntax_request_is_prompt_only_and_carries_canonical_domain_schema 
 let test_judge_effect_prompt_comes_from_registry () =
   Prompt_registry.set_markdown_dir
     (Masc_test_deps.source_path "config/prompts");
-  match Worker.For_testing.system_prompt () with
+  match Worker.For_testing.system_prompt ~tells_place:false with
   | Error detail -> fail ("Gate judgment prompt unavailable: " ^ detail)
   | Ok prompt ->
     check bool "prompt is non-empty" true (String.trim prompt <> "");
@@ -824,7 +824,7 @@ let test_judge_effect_prompt_comes_from_registry () =
     check (result string string) "the worker renders the registry's text"
       (Prompt_registry.render_prompt_template Prompt_names.judge_effect
          [ "input_speaker", Prompt_registry.get_prompt Prompt_names.judge_input_speaker
-         ; "destination", Prompt_registry.get_prompt Prompt_names.judge_destination
+         ; "destination", ""
          ])
       (Ok prompt);
     (* A field name, not wording: the judge reads who sent a message under
@@ -866,7 +866,6 @@ let test_judge_effect_prompt_comes_from_registry () =
         check bool ("the prompt names " ^ name) true
           (String_util.contains_substring prompt ("`" ^ name ^ "`")))
       ("request_context.initial.user_message_metadata"
-       :: ("request_context." ^ Masc.Keeper_gate.destination_key)
        :: "answered_asks"
        :: "requested_by"
        :: List.concat_map words (from (Speaker.Person Speaker.Owner)))

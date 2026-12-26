@@ -655,7 +655,9 @@ let test_the_judge_is_told_where_a_call_goes () =
         (said (Gate.decide ~destination ~keeper_always_allow:true (post ~base_path "to one")));
       check int "looked at once" 1 !looks;
       ignore (decide (post ~base_path "a call that leaves no words") : Gate.decision);
-      check json "no place" `Null (Cable.shown heard Gate.destination_key)))
+      check json "no place" `Null (Cable.shown heard Gate.destination_key);
+      check (list bool) "the judge's text is asked to explain a place where there is one"
+        [ true; false ] (List.rev heard.tells_place)))
 ;;
 
 (* The Keeper's own tools, up to the Gate. The judge stops each call, so none is
@@ -720,8 +722,8 @@ let test_the_servers_host_keeps_a_line_of_each_taken_call () =
     let host judgment =
       { Masc.Patchbay_tool_gate.host with
         Masc.Keeper_gate_cable.judge =
-          (fun ~base_path:_ ~keeper_name:_ ~patch_id:_ ~judge:_ ~call_id:_ ~turn:_ ~call:_ ->
-            judgment)
+          (fun ~base_path:_ ~keeper_name:_ ~patch_id:_ ~judge:_ ~call_id:_ ~tells_place:_
+               ~turn:_ ~call:_ -> judgment)
       }
     in
     let secret = "meet at noon" in

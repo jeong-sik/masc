@@ -27,6 +27,8 @@ type heard =
   { mutable judged : (string * string) list
         (** The turn and the call that a judge was shown each time, newest
             first. *)
+  ; mutable tells_place : bool list
+        (** Whether each of these calls was said to tell its place. *)
   ; mutable ends : string list
         (** What the passage record was told of each taken call, newest first:
             [ran], [asked a person], [waited already], [queue unread] or

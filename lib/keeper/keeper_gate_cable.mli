@@ -50,11 +50,13 @@ type host =
       patch_id:string ->
       judge:Patchbay_judges.judge ->
       call_id:string ->
+      tells_place:bool ->
       turn:string ->
       call:string ->
       judgment
       (** Asks [judge] about [call], made in [turn], and answers once a model gave
-          a verdict or none is left to ask. *)
+          a verdict or none is left to ask. [tells_place]: whether [call] says where
+          it leaves its words. *)
   ; record :
       base_path:string ->
       keeper_name:string ->

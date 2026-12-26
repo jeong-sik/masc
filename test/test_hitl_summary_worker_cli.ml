@@ -329,6 +329,50 @@ let test_cli_slot_answers_after_catalog_exhaustion ?(cli_only = false) () =
        | _ -> fail "the cli summary did not complete the durable attempt")
 ;;
 
+(* A judge that is told no place reads nothing of places, not even their field. *)
+let test_a_place_is_explained_where_the_row_has_one () =
+  run_eio @@ fun ~sw:_ ~net ~clock ->
+  with_temp_dir "hitl-cli-place" @@ fun base_path ->
+  Fun.protect
+    ~finally:Q.For_testing.reset_runtime_state
+    (fun () ->
+       install_queue base_path;
+       Prompt_registry.set_markdown_dir
+         (Masc_test_deps.source_path "config/prompts");
+       with_cli_runtimes @@ fun () ->
+       publish_unreachable_lane_with_cli ~cli_only:true
+         ~official_clients:[ cli_primary ]
+         ~source:"hitl-cli-place" ();
+       let text_for entry =
+         let told = ref None in
+         let runner ~runtime:_ ~system_prompt ~output_schema:_ ~prompt:_ =
+           told := Some system_prompt;
+           Ok (Yojson.Safe.to_string (judgment_json "approve"))
+         in
+         Worker.For_testing.execute_prepared_flow_with_queue_ops
+           ~queue_ops:(exact_queue_ops ())
+           ~cli_runner:runner
+           ~net
+           ~clock
+           ~on_summary:ignore
+           (prepare_exn entry)
+         |> require_executed;
+         match !told with
+         | None -> fail "the judge was not asked"
+         | Some text -> text
+       in
+       let holds affix text = Astring.String.is_infix ~affix text in
+       let place = `Assoc [ "place", `String "masc" ] in
+       check bool "what a place means, for a call that says its place" true
+         (holds
+            (Prompt_registry.get_prompt Prompt_names.judge_destination)
+            (text_for (pending_entry ~destination:place ~base_path ())));
+       check bool "nothing of places, for a call that does not" false
+         (holds
+            ("`" ^ Masc.Keeper_gate.destination_key ^ "`")
+            (text_for (pending_entry ~input_tag:"no place" ~base_path ()))))
+;;
+
 (* A body the provider parser cannot read is a failure of the provider's
    answer, not of masc, so the approval walks on to its CLI slot
    (RFC-exact-lane-walks-one-slot-list Q1). The HTTP binding is released
@@ -853,6 +897,8 @@ let suites =
             (fun () -> test_cli_slot_answers_after_catalog_exhaustion ())
       ; test_case "CLI-only Host Gate completes its durable judgment" `Quick
             (fun () -> test_cli_slot_answers_after_catalog_exhaustion ~cli_only:true ())
+      ; test_case "a place is explained where the row has one" `Quick
+            test_a_place_is_explained_where_the_row_has_one
       ; test_case "an invalid provider response runs the CLI slot" `Quick
             test_invalid_provider_response_runs_cli
       ; test_case

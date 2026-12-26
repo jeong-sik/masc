@@ -91,14 +91,16 @@ Definition describes (c : conversation) (a : answer) : Prop :=
   /\ (forall said, is_pending_ext_shared a = Some said -> about_to_be_shared c = said).
 
 (** The people who are in the conversation read it, whatever the judge is
-    told. These are the others who may. *)
+    told. These are the others who may. Workspaces of one organisation can
+    share a public channel. Slack's [is_org_shared] is not looked at, so every
+    public channel is told as one that the whole organisation reads. *)
 Inductive reader :=
-  | Anyone_in_the_workspace
+  | Anyone_in_the_organization
   | Another_organization.
 
 Definition reads (c : conversation) (who : reader) : bool :=
   match who with
-  | Anyone_in_the_workspace =>
+  | Anyone_in_the_organization =>
       match its_kind c with
       | Public_channel => true
       | Direct_message | Group_message | Private_channel => false
@@ -124,7 +126,7 @@ Definition told_by_sharing (others : option bool) : told :=
 
 Definition the_judge_is_told (a : answer) (who : reader) : told :=
   match who with
-  | Anyone_in_the_workspace => told_by_kind (kind_of a)
+  | Anyone_in_the_organization => told_by_kind (kind_of a)
   | Another_organization => told_by_sharing (other_organizations a)
   end.
 

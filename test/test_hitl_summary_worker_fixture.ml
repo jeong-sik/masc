@@ -70,19 +70,22 @@ let pending_entry
       ?(input_tag = "default")
       ?(keeper_name = "keeper")
       ?(include_request_context = true)
+      ?destination
       ~base_path
       ()
   =
+  let place = Option.map (fun place -> Masc.Keeper_gate.destination_key, place) destination in
   let request_context =
     `Assoc
-      [ ( "initial"
-        , `Assoc
-            [ "history_messages", `List [ `String "older turn" ]
-            ; "user_message", `String "inspect the exact requested operation"
-            ; "dynamic_context", `String "current context"
-            ] )
-      ; "completed_tool_calls", `List []
-      ]
+      ([ ( "initial"
+         , `Assoc
+             [ "history_messages", `List [ `String "older turn" ]
+             ; "user_message", `String "inspect the exact requested operation"
+             ; "dynamic_context", `String "current context"
+             ] )
+       ; "completed_tool_calls", `List []
+       ]
+       @ Option.to_list place)
   in
   let id =
     match

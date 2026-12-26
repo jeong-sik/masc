@@ -1,13 +1,11 @@
 module Schema = Keeper_structured_output_schema
 
-let system_prompt () =
+let system_prompt ~tells_place =
   let open Result.Syntax in
   let* input_speaker =
     Prompt_registry.render_prompt_template Prompt_names.judge_input_speaker []
   in
-  let* destination =
-    Prompt_registry.render_prompt_template Prompt_names.judge_destination []
-  in
+  let* destination = Keeper_call_destination.explained ~told:tells_place in
   Prompt_registry.render_prompt_template
     Prompt_names.judge_effect
     [ "input_speaker", input_speaker; "destination", destination ]

@@ -1,8 +1,8 @@
 ### Upgrade notes
 
 - If you changed the text of `judge.effect` or `judge.tool_call` in the prompt settings, your text
-  stays as it is and does not say what the places mean. Put `{{destination}}` in it where the judge
-  should read that.
+  stays as it is and does not say what the places mean. Put `{{destination}}` in it, on a line that
+  was blank. For a call whose place is not told, that line stays blank.
 - To find out who can read a Slack conversation, a Keeper's Slack app needs `channels:read`,
   `groups:read`, `im:read` and `mpim:read`. The manifest in the Slack app guide asks for them. With
   an app that has fewer, the model decides as before, and the server log says why Slack refused.

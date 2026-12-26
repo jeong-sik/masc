@@ -75,3 +75,10 @@ val slack_conversation :
 val to_yojson : t -> Yojson.Safe.t
 (** What [judge.destination] explains to the judge. A fact that is not known has
     no field. *)
+
+val explained : told:bool -> (string, string) result
+(** What a place means, as a paragraph of a judge's text. [told]: whether the judge
+    is shown a place. The paragraph is empty for one that is not: a judge that reads
+    of places and is shown none takes the place for missing, and leaves to a person
+    what it would have let run. Both texts hold it in the place of a blank line, so
+    without it they are the texts of a judge that knows of no places. *)

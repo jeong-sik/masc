@@ -99,7 +99,7 @@ module For_testing : sig
       failure except for source resolution with no prior failure, which is a
       cancellation with an explicit unrecorded-judgment reason. *)
 
-  val system_prompt : unit -> (string, string) result
+  val system_prompt : tells_place:bool -> (string, string) result
 
   type prepared_flow
 

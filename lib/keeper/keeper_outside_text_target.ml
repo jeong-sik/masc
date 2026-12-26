@@ -53,7 +53,8 @@ let resolve ~config ~(meta : Keeper_meta_contract.keeper_meta) ~continuation ~de
 
 (* The place of a call whose effect needed none. Its tool or its input names it,
    and both are part of the question already, so an approval holds for this
-   place only. *)
+   place only. A thread that names no channel is held by its message, which is in
+   one channel. *)
 let place_in_input ~base_path ~(meta : Keeper_meta_contract.keeper_meta) ~continuation descriptor args
   : Keeper_call_destination.look
   =

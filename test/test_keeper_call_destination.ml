@@ -369,11 +369,8 @@ let test_the_text_explains_every_name () =
   let words place =
     let facts = Yojson.Safe.Util.to_assoc (Destination.to_yojson place) in
     let named = List.filter_map Yojson.Safe.Util.to_string_option in
-    let keys =
-      (* These two are names of people's own, and say so. *)
-      List.filter (fun key -> not (List.mem key [ "name"; "server" ])) (List.map fst facts)
-    in
-    keys @ named (List.filter_map (fun key -> List.assoc_opt key facts) [ "place"; "kind" ])
+    List.map fst facts
+    @ named (List.filter_map (fun key -> List.assoc_opt key facts) [ "place"; "kind" ])
   in
   List.iter
     (fun word ->

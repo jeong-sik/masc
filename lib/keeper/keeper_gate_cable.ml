@@ -36,6 +36,7 @@ type host =
       patch_id:string ->
       judge:Patchbay_judges.judge ->
       call_id:string ->
+      tells_place:bool ->
       turn:string ->
       call:string ->
       judgment
@@ -96,8 +97,7 @@ let read (request : Keeper_gate_types.request) =
      | Some _ | None -> Laws.Wired wired)
 ;;
 
-let evidence ?destination (request : Keeper_gate_types.request) =
-  let destination = Option.bind destination (fun look -> look ()) in
+let evidence ~destination (request : Keeper_gate_types.request) =
   let keep_newest = File_setting.(read judge_thinking_blocks) in
   let refused_by_person =
     Keeper_approval_queue.person_refusal
@@ -154,13 +154,15 @@ let ask_judge ?destination (request : Keeper_gate_types.request) ~call_id ~patch
   | Some host ->
     (match
        Runtime_tool_withdrawal.wait (fun () ->
-         let turn, call = evidence ?destination request in
+         let destination = Option.bind destination (fun look -> look ()) in
+         let turn, call = evidence ~destination request in
          host.judge
            ~base_path:request.base_path
            ~keeper_name:request.keeper_name
            ~patch_id
            ~judge
            ~call_id
+           ~tells_place:(Option.is_some destination)
            ~turn
            ~call)
      with

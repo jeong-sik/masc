@@ -105,6 +105,7 @@ describe('the list', () => {
 
     const release = hold('BoardPostQuery')
     press(list().getByText('Title of p-2'))
+    expect(screen.getByRole('button', { name: '게시글 상세', pressed: true })).toBeTruthy()
     expect(post().getByText('Title of p-2')).toBeTruthy()
     expect(screen.queryByText('Body of p-1')).toBeNull()
     await release()

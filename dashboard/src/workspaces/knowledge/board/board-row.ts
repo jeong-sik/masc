@@ -39,6 +39,7 @@ export function BoardRow(props: {
     <button
       type="button"
       className="kn-row-btn kn-board-row"
+      data-opens-detail
       data-selected=${props.open ? 'true' : 'false'}
       data-kbd-cursor=${props.cursor ? 'true' : undefined}
       onFocus=${({ currentTarget, relatedTarget }: FocusEvent<HTMLButtonElement>) => {

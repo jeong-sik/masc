@@ -30,9 +30,13 @@ const LIGHT_DEFAULTS: Readonly<Record<string, string>> = { ...FOUNDATION_TOKENS.
 
 const BRIDGED_TOKEN_KEYS: readonly string[] = Object.keys(DARK_DEFAULTS)
 
+// These names are also common in standalone documents. Referencing one
+// alone does not opt a document with authored colours into our palette.
+const OPTIONAL_TOKENS = new Set(['--look-panel', '--look-shadow', '--focus', '--cta-bg', '--cta-fg', '--cta-bg-hover'])
 const MASC_SURFACE_COLOR_TOKEN_SET = new Set(
   BRIDGED_TOKEN_KEYS.filter(
     (key) =>
+      !OPTIONAL_TOKENS.has(key) &&
       !key.startsWith('--sp-') &&
       !key.startsWith('--radius-') &&
       key !== '--font-sans' &&
@@ -310,14 +314,16 @@ function indentCss(css: string): string {
 export function buildFoundationStylesheet(
   theme: ArtifactFoundationTheme,
   applyElementTheme: boolean,
+  includeSurfaces: boolean,
 ): string {
+  const keys = includeSurfaces ? BRIDGED_TOKEN_KEYS : BRIDGED_TOKEN_KEYS.filter(key => !OPTIONAL_TOKENS.has(key))
   const fallbackMap = theme.colorScheme === 'light' ? LIGHT_DEFAULTS : DARK_DEFAULTS
   const rootDecls = applyElementTheme
     ? [
         `color-scheme: ${theme.colorScheme};`,
-        ...BRIDGED_TOKEN_KEYS.map((key) => `${key}: ${theme.tokens[key] ?? fallbackMap[key]};`),
+        ...keys.map((key) => `${key}: ${theme.tokens[key] ?? fallbackMap[key]};`),
       ]
-    : BRIDGED_TOKEN_KEYS.map((key) => {
+    : keys.map((key) => {
         const val =
           key === '--font-sans' || key === '--font-mono'
             ? (theme.tokens[key] ?? LIGHT_DEFAULTS[key])

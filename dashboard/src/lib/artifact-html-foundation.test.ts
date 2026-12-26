@@ -22,6 +22,34 @@ function parseTable(htmlSnippet: string): HTMLTableElement {
 }
 
 describe('readArtifactFoundationTheme', () => {
+  it('shares local action and panel styling with an opted-in document and keeps artwork outside', () => {
+    const root = document.documentElement
+    root.style.setProperty('--cta-bg', '#112233')
+    root.style.setProperty('--focus', '#13579b')
+    root.style.setProperty('--look-shadow', '0 1px 0 #aaa')
+    root.style.setProperty('--look-panel', 'linear-gradient(#fff, #ccc)')
+    root.style.setProperty('--look-panorama', 'url(/dashboard/custom.svg)')
+    const theme = readArtifactFoundationTheme(root)
+    expect(theme.tokens).toMatchObject({
+      '--cta-bg': '#112233', '--focus': '#13579b', '--look-shadow': '0 1px 0 #aaa',
+      '--look-panel': 'linear-gradient(#fff, #ccc)',
+    })
+    expect(theme.tokens).not.toHaveProperty('--look-panorama')
+    const page = '<html data-masc-foundation="theme"><body><div class="masc-card">기록</div></body></html>'
+    const prepared = prepareArtifactHtmlPreviewWithMeta(page, theme)
+    expect(prepared.colorPreserving).toBe(false)
+    expect(prepared.html).not.toContain('custom.svg')
+    root.style.setProperty('--look-panel', 'url(/external.svg)')
+    expect(readArtifactFoundationTheme(root).tokens['--look-panel']).toBe('none')
+    const custom = '<style>body { background: #eee } a { color: var(--focus, #123) }</style><a>문서</a>'
+    const original = prepareArtifactHtmlPreviewWithMeta(custom, theme)
+    expect(original.colorPreserving).toBe(true)
+    expect(original.html).not.toContain('--focus:')
+    expect(original.html).not.toContain('--look-panel:')
+    const off = page.replace('="theme"', '="off"')
+    expect(prepareArtifactHtmlPreview(off, theme)).toBe(off)
+  })
+
   it('keeps the preset brightness when a preview only receives the preset', () => {
     const target = document.documentElement
     target.dataset.themePreset = 'ink'

@@ -86,6 +86,31 @@
   display: flow-root;
 }
 
+/* Only an explicit opt-in brings the dashboard surface into the document.
+   Author CSS continues to take priority over the foundation layer. */
+@media screen and (forced-colors: none) {
+  :where(html[data-masc-foundation="theme" i]) .masc-card {
+    background-image: var(--look-panel);
+    box-shadow: var(--look-shadow);
+  }
+
+  :where(html[data-masc-foundation="theme" i]) .masc-action {
+    color: var(--cta-fg);
+    background-color: var(--cta-bg);
+    border-radius: var(--radius-md);
+    padding: var(--sp-2) var(--sp-3);
+  }
+
+  :where(html[data-masc-foundation="theme" i]) .masc-action:hover {
+    background-color: var(--cta-bg-hover);
+  }
+
+  :where(html[data-masc-foundation="theme" i]) .masc-action:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: var(--sp-0);
+  }
+}
+
 .masc-kpi {
   background: var(--bg-1);
   border: 1px solid var(--line-1);

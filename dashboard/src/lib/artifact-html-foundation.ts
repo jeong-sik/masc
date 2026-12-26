@@ -126,7 +126,8 @@ export function prepareArtifactHtmlPreviewWithMeta(
   const htmlEl = parsed.documentElement
   if (!htmlEl) return { html: rawHtml, colorPreserving: false }
 
-  if (htmlEl.getAttribute('data-masc-foundation')?.trim().toLowerCase() === 'off') {
+  const preference = htmlEl.getAttribute('data-masc-foundation')?.trim().toLowerCase()
+  if (preference === 'off') {
     if (styleNonce === undefined) return { html: rawHtml, colorPreserving: false }
     applyStyleNonce(parsed, styleNonce)
     return { html: serializeDocument(parsed, htmlEl), colorPreserving: false }
@@ -134,7 +135,7 @@ export function prepareArtifactHtmlPreviewWithMeta(
 
   const activeTheme = theme ?? readArtifactFoundationTheme()
   const applyElementTheme = shouldApplyFoundationElementTheme(parsed)
-  const cssText = buildFoundationStylesheet(activeTheme, applyElementTheme)
+  const cssText = buildFoundationStylesheet(activeTheme, applyElementTheme, preference === 'theme')
 
   let head = parsed.head
   if (!head) {

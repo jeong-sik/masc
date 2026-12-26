@@ -22,8 +22,9 @@
 
 ## masc 밖의 앱과 감시 도구
 
-아래 이름을 읽는 앱이나 스크립트가 있으면 고친 판을 준비한 뒤에 올립니다. `WATCHERS`에는 그 파일이 있는
-폴더를 적습니다. 아무것도 나오지 않으면 이 절은 끝입니다.
+아래 이름을 읽는 앱이나 스크립트가 있으면 서버를 올리기 전에 고치거나 멈춥니다. `WATCHERS`에는 그 파일이 있는
+폴더를 적습니다. 이 검색으로는 앱이 실행하면서 만드는 쿼리나 다른 곳에 저장한 쿼리가 빠질 수 있습니다.
+그런 앱은 실제로 보내는 쿼리를 새 스키마와 대조합니다.
 
 ```sh
 WATCHERS=/path/to/scripts
@@ -32,6 +33,7 @@ grep -rnE \
   -e '(board/reactions|boardPosts?([^a-zA-Z]|$))' \
   -e '(goals/confirmation|goalConfirmation)' \
   -e '(keeper-memory-health|[kK]eeperMemoryHealth)' \
+  -e '(KeeperRosterDeclared|KeeperRosterReady|KeeperRosterUnreadable|SetupAccountRead)' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -79,9 +81,17 @@ grep -rnE \
 `writers`에서 봅니다. **이제 읽을 권한이 있는 Keeper만 나옵니다.** 개인 액세스 토큰으로 운영자 Keeper를
 읽으려면 범위에 `manage_operator_keeper`가 있는 관리자의 토큰을 씁니다.
 
-**GraphQL에서 대시보드와 TUI가 읽지 않던 칸 331개와 타입 65개가 없어집니다** (#62929). 화면에서 달라지는
-것은 없습니다. 직접 만든 쿼리가 없어진 것을 하나라도 물으면 쿼리 전체가 거절됩니다. 위 명령에 `/graphql`이
-나온 앱은 두 버전의 스키마를 비교해 그 앱이 묻는 칸이 남는지 봅니다.
+**GraphQL에서 칸 331개와 타입 65개가 없어집니다** (#62929). 없어진 칸을 하나라도 물으면 쿼리 전체가
+거절됩니다. 이전 배포본에서 쓰는 다음 네 칸은 0.92.0이 도는 동안에도 미리 바꿀 수 있습니다.
+
+- `KeeperRosterDeclared.name`, `KeeperRosterReady.name`, `KeeperRosterUnreadable.name`을 읽는다면
+  `observation` 안에서 묻던 `name`을 바깥의 `Keeper`에서 한 번만 묻습니다. 이름만 필요하면
+  `query { keepers { members { name } } }`으로 읽습니다. 응답을 읽는 코드도 각 항목의
+  `observation.name`에서 `name`으로 바꿉니다.
+- `setupInventory`에서 계정을 읽을 때 `SetupAccountRead.plan`을 빼고, 요금제에 의존하는 표시나 판단도
+  함께 바꿉니다. 이 타입에는 `email`만 남습니다. 요금제가 필요한 앱은 다른 출처를 마련할 때까지 멈춥니다.
+
+다른 칸도 두 버전의 스키마를 비교해 그 앱이 묻는 칸이 남는지 봅니다.
 
 ```sh
 for v in v0.92.0 v0.93.0; do

@@ -1,5 +1,6 @@
 type inbox_list =
   | Questions
+  | Addon_questions
   | Tool_approvals
   | Channel_gate
   | Goal_confirmations
@@ -35,6 +36,7 @@ let keeper name = "/keepers/" ^ segment name
    source as a question. *)
 let source_query = function
   | Questions -> []
+  | Addon_questions -> [ "source", "addon_ask" ]
   | Tool_approvals -> [ "source", "tool_approval" ]
   | Channel_gate -> [ "source", "channel_gate" ]
   | Goal_confirmations -> [ "source", "goal_confirmation" ]
@@ -47,7 +49,13 @@ let route = function
   | Patchbay -> with_query "/lanes" [ "view", "patchbay" ]
   | Addon installation -> "/lanes/addons/" ^ segment installation
   | Inbox -> inbox
-  | Inbox_item (list, id) -> with_query (inbox ^ "/" ^ segment id) (source_query list)
+  | Inbox_item (list, id) ->
+    (* Both the service worker and the page close a wait by its exact URL.
+       Match encodeURIComponent for the pair of installation and question. *)
+    let key = match list with
+      | Addon_questions -> Uri.pct_encode ~component:(`Custom (`Generic, "!'()*", "")) id
+      | Questions | Tool_approvals | Channel_gate | Goal_confirmations -> segment id in
+    with_query (inbox ^ "/" ^ key) (source_query list)
   | Artifact { id; revision } ->
     with_query
       ("/knowledge/artifacts/" ^ segment id)

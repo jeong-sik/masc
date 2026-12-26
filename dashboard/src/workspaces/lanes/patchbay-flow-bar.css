@@ -285,3 +285,15 @@
   color: var(--pb-muted);
   white-space: nowrap;
 }
+
+.pb-field--explained {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.pb-field--explained select { max-width: 100%; }
+.pb-field--explained [role="note"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 400;
+}

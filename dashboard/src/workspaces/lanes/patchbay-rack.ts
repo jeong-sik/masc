@@ -1116,6 +1116,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
           pendingField=${forms.pendingRuleField}
           rules=${draft.outsideText ?? []}
           policy=${snapshot.outsideTextPolicy}
+          saved=${onLivePatch ? {
+            patches: snapshot.patches,
+            hasRefusals: snapshot.refusedPatches.length > 0,
+            read: loading ? 'loading' : loadError === null ? 'loaded' : 'failed',
+          } : undefined}
           keepers=${snapshot.configuredKeeperNames ?? []}
           enabled=${draft.enabled}
           editable=${canEditRules}

@@ -1505,9 +1505,12 @@ describe('PatchbayRack DOM integration', () => {
     await pick('guest-out')
     expect(review().value).toBe('guest-answer-check')
     expect(review().disabled).toBe(true)
+    const scopeId = review().getAttribute('aria-describedby')!
+    expect(within(rack.getByTestId('patchbay-cable-strip')).getByRole('note').id).toBe(scopeId)
     // Only the channel answer names a reviewer.
     await pick('guest-in')
     expect(rack.queryByTestId('pb-cable-review')).toBeNull()
+    expect(document.getElementById(scopeId)).toBeNull()
 
     // The reviewer is in use though no cable touches it, and it takes no cable, so its strip offers no jack.
     await startEditing(container)
@@ -1522,11 +1525,12 @@ describe('PatchbayRack DOM integration', () => {
     expect(review().value).toBe('guest-answer-check')
     expect(within(review()).getByText('guest-answer-check (패치에 없음)')).toBeTruthy()
     await act(async () => { fireEvent.change(review(), { target: { value: '' } }) })
+    expect(review().hasAttribute('aria-describedby')).toBe(false)
 
     await act(async () => { fireEvent.click(rack.getByTestId('patchbay-save-btn')) })
-    expect(saved[0]!.toml).toContain('review = ""')
-    expect(saved[0]!.toml).not.toContain('review = "guest-answer-check"')
-    expect(saved[0]!.toml).toContain('from = "keeper:imp.out.connector_answer"')
+    const { cables } = parseToml(saved[0]!.toml)
+    expect(cables).toContainEqual(expect.objectContaining({ from: 'keeper:imp.out.connector_answer', review: '' }))
+    expect(cables).not.toContainEqual(expect.objectContaining({ review: 'guest-answer-check' }))
   })
 
   it('shows an operator the empty walk slot of a patch with no walk and starts a walk from it', async () => {
@@ -5785,6 +5789,25 @@ describe('PatchbayRack DOM integration', () => {
       if (q('pb-mode-toggle')?.dataset.mode === 'view') await startEditing(container)
       await click(container.querySelector('.pb-approval summary')!)
     }
+
+    it('inspects the saved choices without turning an unsaved removal into a server change', async () => {
+      const first = withRules([rule])
+      const transport = makeMockTransport([])
+      await mountRack(first, { transport })
+      await start()
+      await remove()
+      await click(control('저장된 승인 범위 보기'))
+      const scope = within(container).getByRole('group', { name: '저장된 승인 범위' })
+      const choose = async (name: string, value: string) => {
+        await act(async () => { fireEvent.change(within(scope).getByRole('combobox', { name }), { target: { value } }) })
+      }
+      await choose('승인 범위를 볼 Keeper', rule.keeper)
+      await choose('승인 범위를 볼 글의 출처', rule.writers[0]!)
+      expect(within(scope).getByText('코드 실행').parentElement?.textContent).toContain(first.patches[0]!.id)
+      expect(transport.savePatch).not.toHaveBeenCalled()
+      await save()
+      expect(parseToml(wrote(transport)).outside_text).toEqual([])
+    })
 
     it('saves the replacement rule and cable together, never just the removal', async () => {
       const first = withRules([rule])

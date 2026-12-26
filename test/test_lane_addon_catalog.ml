@@ -291,14 +291,26 @@ presentation = '''{"readings":[
       ["display";"hourly";"reader"] (names "consumer" "dependent" data);
     check bool "unreadable patch files prevent a complete answer" false
       Yojson.Safe.Util.(member "complete" data |> to_bool);
-    let restricted =
-      let downstream = declare "private-display" "hall" (input "meter") in
-      let binding = `Assoc (("records", `List [
-        `Assoc ["source_id", `String "review-notes"; "kind", `String "wiki"]])
-        :: Yojson.Safe.Util.to_assoc downstream.binding) in
+    let downstream = declare "private-display" "hall" (input "meter") in
+    let grant id kind fields = `Assoc (["source_id", `String id; "kind", `String kind] @ fields) in
+    let records = [
+      grant "review-notes" "wiki" [];
+      grant "reports" "artifacts" ["visibilities", `List [`String "shared"]];
+      grant "work" "tasks" [];
+      grant "goals-in-progress" "goals" [];
+      grant "shared-facts" "world_memory" []] in
+    let binding = `Assoc (("records", `List records) :: Yojson.Safe.Util.to_assoc downstream.binding) in
+    let inputs ~operator =
       Impact.installation ~declaration:{ downstream with binding } ~peers:[declaration]
-        ~operator:false ~observation:None ~patchbay:{patchbay with complete=true}
+        ~operator ~observation:None ~patchbay:{patchbay with complete=true}
         ~subscriptions:[] ~schedules:[] ~complete:true in
+    let authorized = inputs ~operator:true in
+    check (list string) "the operator sees the source connection and each record grant"
+      ["feed"; "goals-in-progress"; "reports"; "review-notes"; "shared-facts"; "work"]
+      (names "input" "provided" authorized);
+    check bool "the operator can account for all inputs" true
+      Yojson.Safe.Util.(member "complete" authorized |> to_bool);
+    let restricted = inputs ~operator:false in
     check (list string) "a restricted projection keeps lane inputs but withholds record grants"
       ["feed"] (names "input" "provided" restricted);
     check bool "unreadable grants do not count as a complete projection" false

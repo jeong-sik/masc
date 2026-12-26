@@ -4919,7 +4919,7 @@ describe('PatchbayRack DOM integration', () => {
     })
     const next = { current: withOwner({ id: 'user-1', mine: true }) }
     const { send } = await mountListening(withOwner(null), next)
-    const add = () => container.querySelector<HTMLButtonElement>('.pb-approval button')
+    const add = () => within(container).queryByRole<HTMLButtonElement>('button', { name: '승인 규칙 추가' })
     await act(async () => { fireEvent.click(powerButton()) })
     expect(add()?.disabled).toBe(false)
     await send(patchbayChanged())

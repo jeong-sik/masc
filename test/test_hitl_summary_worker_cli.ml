@@ -372,6 +372,13 @@ let sent_about ~net ~clock entry =
   | None -> fail "the judge was not asked"
 ;;
 
+(* It stands between the contract of the answer and the schema, a blank line apart. *)
+let question_in asked =
+  match Astring.String.cuts ~sep:"\n\n" asked with
+  | _ :: question :: _ :: _ -> Yojson.Safe.from_string question
+  | [] | [ _ ] | [ _; _ ] -> fail "the client was asked nothing between contract and schema"
+;;
+
 (* A judge that is not shown a field reads nothing of it, not even its name. *)
 let test_a_field_is_explained_where_the_question_has_it () =
   with_client_judge "hitl-cli-field"
@@ -401,9 +408,9 @@ let test_a_field_is_explained_where_the_question_has_it () =
   in
   explained Masc.Keeper_gate.returned_key ~slot:Prompt_names.judge_effect_results
     ~told:undeclared ~untold:shipped;
-  let empty = where_told_more (pending_entry ~input_tag:"first call" ~base_path ()) in
-  check bool "no results in an empty turn" true
-    (holds (Prompt_registry.get_prompt Prompt_names.judge_effect_results_unseen) empty);
+  (* Nothing is missing before the first call, so its judge is not told that it is. *)
+  check string "the first call of a turn is judged by the same text" undeclared
+    (where_told_more (pending_entry ~input_tag:"first call" ~base_path ()));
   declare_keeper ~base_path ~instructions:"Host the evening show." "declared";
   explained Request.instructions_key ~slot:Prompt_names.judge_keeper_instructions
     ~told:(where_told_more (pending_entry ~keeper_name:"declared" ~base_path ()))
@@ -426,11 +433,7 @@ let test_the_judge_is_sent_more_only_where_the_operator_says_so () =
   in
   let check_sent entry ~reads_results ~expected ~explains_results =
     let system, asked = sent_about ~net ~clock entry in
-    let question =
-      match Astring.String.cut ~rev:true ~sep:"\n" asked with
-      | Some (_, context) -> Yojson.Safe.from_string context
-      | None -> fail "the client received no context after the output contract"
-    in
+    let question = question_in asked in
     check (option yojson) "the declared instructions"
       (if reads_results then Some (`Assoc [ "keeper", `String instructions ]) else None)
       (Request.instructions_told question);
@@ -442,16 +445,30 @@ let test_the_judge_is_sent_more_only_where_the_operator_says_so () =
       else Prompt_names.judge_effect_results_unseen
     in
     check bool "the explanation matches the calls that were sent" true
-      (Astring.String.is_infix ~affix:(Prompt_registry.get_prompt slot) system)
+      (Astring.String.is_infix ~affix:(Prompt_registry.get_prompt slot) system);
+    asked
+  in
+  let check_results input_tag ~reads_results =
+    check_sent (waiting input_tag) ~reads_results ~explains_results:reads_results
+      ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results)
   in
   Masc_test_deps.with_judges_told_more (fun () ->
-    check_sent (waiting "still enabled") ~reads_results:true ~explains_results:true
-      ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:true);
+    let first = check_results "still enabled" ~reads_results:true in
+    let second = check_results "the next call of the turn" ~reads_results:true in
+    (* A provider whose cache goes by the start of a text reads the turn from there. *)
+    let rec same i =
+      if i < String.length first && i < String.length second && Char.equal first.[i] second.[i]
+      then same (i + 1)
+      else i
+    in
+    check bool "two questions of one turn are the same up to its last call" true
+      (Astring.String.is_infix ~affix:"recent page" (String.sub first 0 (same 0)));
     let turn, expected = Masc_test_deps.Judge_turn.media () in
-    check_sent (pending_entry ~turn ~keeper_name ~input_tag:"attachment" ~base_path ())
-      ~reads_results:true ~explains_results:false ~expected);
-  check_sent (waiting "permission withdrawn while pending") ~reads_results:false
-    ~explains_results:false ~expected:(Masc_test_deps.Judge_turn.expected ~reads_results:false)
+    ignore
+      (check_sent (pending_entry ~turn ~keeper_name ~input_tag:"attachment" ~base_path ())
+         ~reads_results:true ~explains_results:false ~expected
+       : string));
+  ignore (check_results "permission withdrawn while pending" ~reads_results:false : string)
 ;;
 
 (* The row keeps no copy of the instructions and their file can change, so the

@@ -172,17 +172,14 @@ let request_context_key = "request_context"
 let instructions_told = Json_util.assoc_member_opt instructions_key
 let request_context_told = Json_util.assoc_member_opt request_context_key
 
-(* An attachment's saved turn can include later calls but never their results. *)
-let results_told turn =
+(* An attachment's saved turn can include later calls but never their results, and a call
+   that waits since before the operator allowed them holds none either. Before the first call
+   of a turn nothing is missing. *)
+let results_told ~reads_results turn =
   let open Keeper_gate_types in
+  let holds_result call = Option.is_some (Json_util.assoc_member_opt returned_key call) in
   match Json_util.assoc_member_opt completed_calls_key turn with
-  | Some (`List calls) ->
-    List.exists
-      (fun call ->
-         match Json_util.assoc_member_opt returned_key call with
-         | Some (`String _) -> true
-         | None | Some _ -> false)
-      calls
+  | Some (`List calls) -> reads_results && List.for_all holds_result calls
   | None | Some _ -> false
 ;;
 
@@ -311,10 +308,7 @@ let capture_context_bundle ~reads_results ~(entry : pending_approval) =
   in
   let tells_results =
     match request_context_told projected with
-    | Some turn ->
-      (* The prompt also explains a tool description before the first call. *)
-      results_told turn
-      || Option.is_some (Json_util.assoc_member_opt Keeper_gate_types.tool_description_key turn)
+    | Some turn -> results_told ~reads_results turn
     | None -> false
   in
   let bundle =

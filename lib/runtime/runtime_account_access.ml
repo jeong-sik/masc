@@ -171,6 +171,11 @@ let host_client_name = function
 
 type t =
   | Host_tool of { base_path : string }
+  | Operator_keeper_process of
+      { base_path : string
+      ; keeper_name : string
+      ; person_runtimes : unit -> Authz_types.Runtime_id.t list
+      }
   | Multi_account of
       { zone : Authz_zone.t
       ; base_path : string
@@ -206,7 +211,8 @@ let publish access =
 let published_access (published : published) : t = published
 
 let published_base_path = function
-  | Host_tool { base_path } -> base_path
+  | Host_tool { base_path }
+  | Operator_keeper_process { base_path; keeper_name = _; person_runtimes = _ }
   | Multi_account { zone = _; base_path; now = _ } -> base_path
 ;;
 
@@ -219,14 +225,14 @@ let current () =
 let is_multi_account () =
   match Atomic.get state with
   | Published (Multi_account _) -> true
-  | Unpublished | Published (Host_tool _) | Test_operator _ -> false
+  | Unpublished | Published (Host_tool _ | Operator_keeper_process _) | Test_operator _ -> false
 ;;
 
 let current_multi_account_zone () =
   match Atomic.get state with
   | Published (Multi_account { zone; base_path = _; now }) ->
     Some (zone, fun () -> int_of_float (now () *. 1000.0))
-  | Unpublished | Published (Host_tool _) | Test_operator _ -> None
+  | Unpublished | Published (Host_tool _ | Operator_keeper_process _) | Test_operator _ -> None
 ;;
 
 type keeper_access_environment =
@@ -238,7 +244,14 @@ let keeper_access_environment () =
   match Atomic.get state with
   | Published (Multi_account { zone; base_path = _; now = _ }) -> Multi_account_zone zone
   | Test_operator _ -> Test_operator_access
-  | Unpublished | Published (Host_tool _) -> No_keeper_access
+  | Unpublished | Published (Host_tool _ | Operator_keeper_process _) -> No_keeper_access
+;;
+
+let is_own_operator_keeper engine_name =
+  match Atomic.get state with
+  | Published (Operator_keeper_process { keeper_name; base_path = _; person_runtimes = _ }) ->
+    String.equal keeper_name engine_name
+  | Unpublished | Published (Host_tool _ | Multi_account _) | Test_operator _ -> false
 ;;
 
 let is_person_home path =
@@ -578,7 +591,7 @@ let decided_guest_turn trusted ~owner ~keeper_id ~runtime_id ~now =
 let admit_by_engine_name ~engine_name ~owner ~channel ~pat =
   match Atomic.get state with
   | Unpublished -> Error Not_published
-  | Published (Host_tool _) | Test_operator _ -> Error No_operator
+  | Published (Host_tool _ | Operator_keeper_process _) | Test_operator _ -> Error No_operator
   | Published (Multi_account { zone; base_path = _; now }) ->
     on_trusted zone (fun trusted authz_state ->
       match Authz_keeper_state.find_by_engine_name authz_state.Authz_state.keepers engine_name with
@@ -603,7 +616,7 @@ let admit_by_engine_name ~engine_name ~owner ~channel ~pat =
 let person_keeper_of_engine_name engine_name =
   match Atomic.get state with
   | Unpublished -> Error Not_published
-  | Published (Host_tool _) | Test_operator _ -> Error No_operator
+  | Published (Host_tool _ | Operator_keeper_process _) | Test_operator _ -> Error No_operator
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     on_trusted zone (fun (_ : Authz_zone.trusted) authz_state ->
       match Authz_keeper_state.find_by_engine_name authz_state.Authz_state.keepers engine_name with
@@ -643,12 +656,15 @@ let trusted_engine_keeper_admission (trusted : Authz_zone.trusted) engine_name =
 
 type reading =
   | Without_people
+  | One_operator_keeper of string
   | Operator_only
   | Records_unread
   | Records of Authz_zone.trusted
 
 let reading_of = function
   | Unpublished | Published (Host_tool _) -> Without_people
+  | Published (Operator_keeper_process { keeper_name; base_path = _; person_runtimes = _ }) ->
+    One_operator_keeper keeper_name
   | Test_operator _ -> Operator_only
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     (match Authz_zone.read zone with
@@ -663,6 +679,8 @@ let reading_of_trusted trusted = Records trusted
 let engine_keeper_admission_of reading engine_name =
   match reading with
   | Without_people -> Unregistered_keeper
+  | One_operator_keeper own ->
+    if String.equal own engine_name then Registered_operator_keeper else Authz_uncertain
   | Operator_only -> Registered_operator_keeper
   | Records_unread -> Authz_uncertain
   | Records trusted -> trusted_engine_keeper_admission trusted engine_name
@@ -691,9 +709,10 @@ type patch_owner_standing =
    before people can be read. *)
 let patch_owner_standing_of reading owner =
   match reading, Authz_types.User_id.of_string owner with
-  | (Without_people | Operator_only), _ | (Records_unread | Records _), Error (_ : Authz_id.error)
+  | (Without_people | Operator_only), _
+  | (One_operator_keeper _ | Records_unread | Records _), Error (_ : Authz_id.error)
     -> Patch_owner_inactive
-  | Records_unread, Ok (_ : Authz_types.User_id.t) -> Patch_owner_unread
+  | (One_operator_keeper _ | Records_unread), Ok (_ : Authz_types.User_id.t) -> Patch_owner_unread
   | Records trusted, Ok user_id ->
     let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
     if Authz_state.acts authz_state user_id
@@ -704,6 +723,8 @@ let patch_owner_standing_of reading owner =
 let active_authz_keeper_names () =
   match Atomic.get state with
   | Unpublished | Published (Host_tool _) | Test_operator _ -> []
+  | Published (Operator_keeper_process { keeper_name; base_path = _; person_runtimes = _ }) ->
+    [ keeper_name ]
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     (match Authz_zone.read zone with
      | Error (_ : Authz_zone.uncertain) -> []
@@ -755,6 +776,22 @@ let check_operator_keeper ?home ~keeper_name ~runtime_id zone =
        | Some (base_path, claim) when is_person_declared_home ~base_path claim ->
          Error Operator_cannot_use_person_home
        | None | Some _ -> check_not_person_runtime state runtime_id))
+;;
+
+(* The same rule in the process of one Operator Keeper, on what the server
+   judged for it. *)
+let check_own_operator_keeper ?claim ~base_path ~own ~person_runtimes ~keeper_name ~runtime_id () =
+  if not (String.equal own keeper_name)
+  then Error (No_operator_keeper keeper_name)
+  else if Option.fold ~none:false ~some:(is_person_declared_home ~base_path) claim
+  then Error Operator_cannot_use_person_home
+  else (
+    match Option.map Authz_types.Runtime_id.of_string runtime_id with
+    | None | Some (Error (_ : Authz_id.error)) -> Ok ()
+    | Some (Ok runtime) ->
+      if List.exists (Authz_types.Runtime_id.equal runtime) (person_runtimes ())
+      then Error (Operator_cannot_use_person_runtime runtime)
+      else Ok ())
 ;;
 
 (* The account a decided turn runs on: the one the log gives the turn, under
@@ -831,6 +868,12 @@ let judge request claim =
        Error (No_operator_keeper keeper_name)
      | Operator_call ->
        if is_person_declared_home ~base_path claim then Error No_operator else Ok ())
+  | Published (Operator_keeper_process { base_path; keeper_name = own; person_runtimes }) ->
+    (match request with
+     | Keeper_turn _ | Guest_turn _ | Operator_call -> Error No_operator
+     | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
+     | Operator_keeper_turn { keeper_name; runtime_id } ->
+       check_own_operator_keeper ~claim ~base_path ~own ~person_runtimes ~keeper_name ~runtime_id ())
   | Published (Multi_account { zone; base_path; now }) ->
     multi_account ~zone ~base_path ~now request claim
 ;;
@@ -861,6 +904,13 @@ let admit request =
     , (Keeper_turn _ | Guest_turn _ | Operator_keeper_turn _ | Own_account _ | Operator_call) )
     -> Ok ()
   | Published (Host_tool _), Operator_call -> Ok ()
+  | ( Published (Operator_keeper_process { base_path; keeper_name = own; person_runtimes })
+    , Operator_keeper_turn { keeper_name; runtime_id } ) ->
+    check_own_operator_keeper ~base_path ~own ~person_runtimes ~keeper_name ~runtime_id ()
+  | Published (Operator_keeper_process _), Operator_call -> Ok ()
+  | Published (Operator_keeper_process _), (Keeper_turn _ | Guest_turn _) -> Error No_operator
+  | Published (Operator_keeper_process _), Own_account { user_id; provider_account_id = _ } ->
+    Error (Not_active user_id)
   | Published (Host_tool _), Operator_keeper_turn { keeper_name; runtime_id = _ } ->
     Error (No_operator_keeper keeper_name)
   | Published (Host_tool _), (Keeper_turn _ | Guest_turn _) ->
@@ -998,7 +1048,7 @@ let decided_turn_person_account
 let authorize_person request (person : _ person_sealed) =
   match Atomic.get state with
   | Unpublished -> Error Not_published
-  | Test_operator _ | Published (Host_tool _) ->
+  | Test_operator _ | Published (Host_tool _ | Operator_keeper_process _) ->
     (match request with
      | Operator_call -> Error No_operator
      | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
@@ -1100,6 +1150,13 @@ let host_root publication caller =
   | Test_operator { base_path }, (Unnamed | Operator | Operator_keeper _) -> Ok base_path
   | Published (Host_tool _), Operator_keeper { keeper_name; runtime_id = _ } ->
     Error (Denied (No_operator_keeper keeper_name))
+  | Published (Operator_keeper_process _), Unnamed -> Error (Unavailable Host_not_shared)
+  | Published (Operator_keeper_process { base_path; keeper_name = _; person_runtimes = _ }), Operator ->
+    Ok base_path
+  | ( Published (Operator_keeper_process { base_path; keeper_name = own; person_runtimes })
+    , Operator_keeper { keeper_name; runtime_id } ) ->
+    checked base_path
+      (check_own_operator_keeper ~base_path ~own ~person_runtimes ~keeper_name ~runtime_id ())
   | Published (Multi_account { zone; base_path; now = _ }), Operator ->
     checked base_path (on_trusted zone (fun _ _ -> Ok ()))
   | Published (Multi_account { zone; base_path; now = _ }), Operator_keeper { keeper_name; runtime_id } ->
@@ -1276,7 +1333,7 @@ let authorize_person_api ~provider_account_id request =
   | Unpublished -> Error Not_published
   | Published (Multi_account { zone; base_path; now }) ->
     authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id request
-  | Test_operator _ | Published (Host_tool _) ->
+  | Test_operator _ | Published (Host_tool _ | Operator_keeper_process _) ->
     (match request with
      | Operator_call -> Error No_operator
      | Operator_keeper_turn { keeper_name; runtime_id = _ } -> Error (No_operator_keeper keeper_name)
@@ -1415,7 +1472,7 @@ let authorize_native_for_keeper ~keeper_name posture =
   | Unpublished | Published (Host_tool _) | Test_operator _ ->
     native_access publication Unnamed posture
     |> Result.map_error (fun reason -> engine_keeper_admission_in publication keeper_name, reason)
-  | Published (Multi_account { base_path; _ }) ->
+  | Published (Operator_keeper_process { base_path; _ } | Multi_account { base_path; _ }) ->
     (match posture with
      | Runtime_native_tools.Native_none -> Ok ()
      | Native_read | Native_full ->

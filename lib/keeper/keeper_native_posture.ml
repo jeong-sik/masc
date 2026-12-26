@@ -251,7 +251,7 @@ let check_projected_account ~keeper_name ~runtime_id execution =
   | Unregistered_keeper ->
     (match current () with
      | Some (Host_tool _) -> check_account Operator_call execution
-     | Some (Multi_account _) -> refused Unknown_keeper
+     | Some (Operator_keeper_process _ | Multi_account _) -> refused Unknown_keeper
      | None -> refused Access_not_published)
 ;;
 

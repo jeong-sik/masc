@@ -641,7 +641,8 @@ let runtime_id_for_keeper (keeper_name : string) : string option =
         | Some Authz_keeper_state.Operator ->
           assigned (runtime_state ()).keeper_assignments keeper_name
         | None -> None))
-  | Some (Runtime_account_access.Host_tool _) | None ->
+  | Some (Runtime_account_access.Host_tool _ | Runtime_account_access.Operator_keeper_process _)
+  | None ->
     assigned (runtime_state ()).keeper_assignments keeper_name
 ;;
 
@@ -684,7 +685,8 @@ let get_runtime_by_id_in (state : loaded_state) (id : string) : t option =
        if is_registered_person_runtime authz id
        then lookup_person_runtime_in_trusted ~base_path state trusted id
        else Index.find state.runtimes id)
-  | Some (Runtime_account_access.Host_tool _) | None ->
+  | Some (Runtime_account_access.Host_tool _ | Runtime_account_access.Operator_keeper_process _)
+  | None ->
     Index.find state.runtimes id
 ;;
 
@@ -719,7 +721,8 @@ let resolve_assignment_in (state : loaded_state) (assigned_id : string) =
           | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
           | None -> `Missing)
        else resolve_host_assignment state assigned_id)
-  | Some (Runtime_account_access.Host_tool _) | None ->
+  | Some (Runtime_account_access.Host_tool _ | Runtime_account_access.Operator_keeper_process _)
+  | None ->
     resolve_host_assignment state assigned_id
 ;;
 
@@ -752,7 +755,8 @@ let resolve_assignment_for_keeper ~keeper_name (assigned_id : string) =
           then `Missing
           else resolve_host_assignment state assigned_id
         | None -> `Missing))
-  | Some (Runtime_account_access.Host_tool _) | None ->
+  | Some (Runtime_account_access.Host_tool _ | Runtime_account_access.Operator_keeper_process _)
+  | None ->
     resolve_host_assignment state assigned_id
 ;;
 
@@ -784,6 +788,9 @@ let person_runtime_test () =
      | Ok trusted ->
        let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
        Some (is_registered_person_runtime authz))
+  | Some (Runtime_account_access.Operator_keeper_process { person_runtimes; _ }) ->
+    let runtimes = List.map Authz_types.Runtime_id.to_string (person_runtimes ()) in
+    Some (fun id -> List.exists (String.equal id) runtimes)
   | Some (Runtime_account_access.Host_tool _) | None -> Some (fun (_ : string) -> false)
 ;;
 
@@ -905,7 +912,8 @@ let keeper_dispatch_snapshot ~keeper_name =
           host_keeper_dispatch_snapshot state ~keeper_name ~spill:Operator_keeper_spill
             ~person_runtime:(fun () -> Some (is_registered_person_runtime authz))
         | None -> { route = None; candidates = [] }))
-  | Some (Runtime_account_access.Host_tool _) | None ->
+  | Some (Runtime_account_access.Host_tool _ | Runtime_account_access.Operator_keeper_process _)
+  | None ->
     host_keeper_dispatch_snapshot state ~keeper_name ~spill:(spill_of_keeper ~keeper_name)
       ~person_runtime:person_runtime_test
 ;;

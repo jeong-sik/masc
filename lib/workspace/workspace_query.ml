@@ -49,22 +49,23 @@ let update_priority config ~task_id ~priority =
                 post-commit event or wake callback failure must be explicit in
                 telemetry, but must not be returned as a pre-commit error that
                 invites a caller to repeat an already committed update. *)
-             (try
-                log_event config
-                  (`Assoc
-                    [ ("type", `String "priority_change")
-                    ; ("task", `String task_id)
-                    ; ("old", `Int old_priority)
-                    ; ("new", `Int priority)
-                    ; ("ts", `String (now_iso ()))
-                    ])
-              with
-              | Eio.Cancel.Cancelled _ as e -> raise e
-              | exn ->
-                Log.Task.error
-                  "priority update committed but post-commit notification failed task=%s: %s"
-                  task_id
-                  (Printexc.to_string exn));
+             protect_backlog_commit_settlement (fun () ->
+               try
+                 log_event config
+                   (`Assoc
+                     [ ("type", `String "priority_change")
+                     ; ("task", `String task_id)
+                     ; ("old", `Int old_priority)
+                     ; ("new", `Int priority)
+                     ; ("ts", `String (now_iso ()))
+                     ])
+               with
+               | Eio.Cancel.Cancelled _ as e -> raise e
+               | exn ->
+                 Log.Task.error
+                   "priority update committed but post-commit notification failed task=%s: %s"
+                   task_id
+                   (Printexc.to_string exn));
              Ok (Updated { task_id; old_priority; new_priority = priority }))
       with
       | Eio.Cancel.Cancelled _ as e -> raise e

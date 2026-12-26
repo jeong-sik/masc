@@ -691,8 +691,9 @@ let perform_task_transition
           announcement := Some { system_broadcast; terminal; submission };
           record observation;
           (* A projection error changes the public result, not what is told of
-             the saved change. Cancellation still escapes. *)
+             the saved change. *)
           let result =
+            protect_backlog_commit_settlement @@ fun () ->
             try
               let run_post_commit label f =
                 try f () with
@@ -1325,6 +1326,36 @@ let commit_verdict_r
              writing := true;
              write_backlog ?after_primary_commit config new_backlog;
              Option.iter record observation;
+             protect_backlog_commit_settlement @@ fun () ->
+             (* The row and the activity event are written with the save. The
+                steps after this lock can take minutes, and a server that stops
+                during them would leave a decided Task without either. *)
+             run_post_commit ~authority_actor "verdict_audit" (fun () ->
+               log_event
+                 config
+                 (`Assoc
+                   (( Workspace_task_loop_event.Key.event_type
+                    , `String Workspace_task_loop_event.verdict_type )
+                    :: ( Workspace_task_loop_event.Key.from_status
+                       , `String (task_status_to_string task.task_status) )
+                    :: ( Workspace_task_loop_event.Key.to_status
+                       , `String (task_status_to_string new_status) )
+                    :: (Workspace_task_loop_event.Key.recorded_at, `String now)
+                    :: (completion_verdict_fields
+                        @ replaced_unreadable_handoff_fields))));
+             run_post_commit ~authority_actor "task_activity" (fun () ->
+               let event_kind =
+                 match verdict with
+                 | Masc_domain.Verdict_approved -> Event_kind.Task.Approved
+                 | Masc_domain.Verdict_rejected _ -> Event_kind.Task.Rejected
+               in
+               emit_task_activity
+                 config
+                 ~actor_kind:authority_actor_kind
+                 ~agent_name:authority_actor
+                 ~task_id
+                 ~kind:(Event_kind.Task.to_string event_kind)
+                 ~payload:(`Assoc completion_verdict_fields));
              run_post_commit ~authority_actor "producer_task_binding" (fun () ->
                match decided.Workspace_task_lifecycle.decision.set_current with
                | Some rejected_task ->
@@ -1355,13 +1386,9 @@ let commit_verdict_r
                , authority
                , authority_kind
                , authority_actor
-               , authority_actor_kind
                , producer
                , verification_id
-               , now
-               , verdict_fields
-               , completion_verdict_fields
-               , replaced_unreadable_handoff_fields ))
+               , verdict_fields ))
       with
       | Eio.Cancel.Cancelled _ as e -> raise e
       | e ->
@@ -1376,34 +1403,14 @@ let commit_verdict_r
       , authority
       , authority_kind
       , authority_actor
-      , authority_actor_kind
       , producer
       , verification_id
-      , now
-      , verdict_fields
-      , completion_verdict_fields
-      , replaced_unreadable_handoff_fields ) ->
+      , verdict_fields ) ->
     (* The backlog acquisition has ended. Run cross-subsystem projections and
        terminal reconciliation outside [backlog.json.lock] so Board writes,
        intake hooks, and notifications cannot deadlock or starve the backlog
        lock (matching [perform_task_transition]). *)
     let run_post_commit label f = run_post_commit ~authority_actor label f in
-    (* The history row first, as an ordinary move writes it. The steps below
-       can take minutes, and a server that stops during them would leave a
-       decided Task without the row of its verdict. *)
-    run_post_commit "verdict_audit" (fun () ->
-      log_event
-        config
-        (`Assoc
-          (( Workspace_task_loop_event.Key.event_type
-           , `String Workspace_task_loop_event.verdict_type )
-           :: ( Workspace_task_loop_event.Key.from_status
-              , `String (task_status_to_string task.task_status) )
-           :: ( Workspace_task_loop_event.Key.to_status
-              , `String (task_status_to_string new_status) )
-           :: (Workspace_task_loop_event.Key.recorded_at, `String now)
-           :: (completion_verdict_fields
-               @ replaced_unreadable_handoff_fields))));
     let reconcile_terminal () =
       run_post_commit "terminal_reconciliation" (fun () ->
         match
@@ -1454,19 +1461,6 @@ let commit_verdict_r
      | Masc_domain.Claimed _
      | Masc_domain.InProgress _
      | Masc_domain.AwaitingVerification _ -> ());
-    let event_kind =
-      match verdict with
-      | Masc_domain.Verdict_approved -> Event_kind.Task.Approved
-      | Masc_domain.Verdict_rejected _ -> Event_kind.Task.Rejected
-    in
-    run_post_commit "task_activity" (fun () ->
-      emit_task_activity
-        config
-        ~actor_kind:authority_actor_kind
-        ~agent_name:authority_actor
-        ~task_id
-        ~kind:(Event_kind.Task.to_string event_kind)
-        ~payload:(`Assoc completion_verdict_fields));
     run_post_commit "verification_notification" (fun () ->
       let decision =
         match verdict with

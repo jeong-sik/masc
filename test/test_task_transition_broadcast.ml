@@ -577,8 +577,9 @@ let held_with_the_previous_owners_note ~id =
   }
 ;;
 
-(* The activity event a cancel emits, captured through the hook the emitter
-   calls; this suite has no activity store. *)
+(* The activity events a change emits, captured through the hook the emitter
+   calls; this suite has no activity store. The server's own hook writes a
+   file, and a stopped turn does not get through that. *)
 let with_captured_activity f =
   let previous = Atomic.get Workspace_hooks.activity_emit_fn in
   let emitted = ref [] in
@@ -588,6 +589,7 @@ let with_captured_activity f =
        Atomic.set
          Workspace_hooks.activity_emit_fn
          (fun _config ~actor:_ ?subject:_ ~kind ~payload ~tags:_ () ->
+            Eio.Fiber.check ();
             emitted := (kind, payload) :: !emitted);
        f (fun () -> List.rev !emitted))
 ;;
@@ -612,6 +614,84 @@ let transition_log_reasons config ~task_id =
          let field name = Yojson.Safe.Util.member name row in
          if field "type" = `String "task_transition" then Some (field "reason") else None)
       changes
+;;
+
+(* What each row of this Task's history says happened, newest first. *)
+let history_row_types config ~task_id =
+  match Task.History.read config ~task_id with
+  | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+  | Ok { changes; unreadable_rows = _ } ->
+    List.map (fun row -> Yojson.Safe.Util.(to_string (member "type" row))) changes
+;;
+
+(* Nothing writes the history row or the activity event of a saved change later.
+   The dashboard counts submissions, verdicts and what followed a rejection from
+   the rows. *)
+let test_a_change_saved_by_a_stopped_turn_keeps_its_records () =
+  let task_id = "task-19" in
+  let claimed = D.Claimed { assignee = owner; claimed_at = now } in
+  let started = D.InProgress { assignee = owner; started_at = now } in
+  let submitted =
+    D.AwaitingVerification
+      { assignee = owner; started_at = now; submitted_at = now; verification_id = "vrf-19" }
+  in
+  let in_backlog status config = seed config (make_task ~id:task_id ~status) in
+  let in_archive status config =
+    match Workspace.append_archive_tasks config [ make_task ~id:task_id ~status ] with
+    | Ok () -> ()
+    | Error detail -> Alcotest.fail detail
+  in
+  List.iter
+    (fun (change, prepare, make, row_type, event) ->
+      with_test_env (fun config ~baseline_seq:_ ->
+      with_captured_activity (fun emitted ->
+        prepare config;
+        stopped_while_saving (fun () -> make config);
+        Alcotest.(check (list string)) (change ^ ": the history row") [ row_type ]
+          (history_row_types config ~task_id);
+        Alcotest.(check (list string)) (change ^ ": the activity event")
+          (List.map Event_kind.Task.to_string (Option.to_list event))
+          (List.filter
+             (fun kind -> Option.is_some (Event_kind.Task.of_string kind))
+             (List.map fst (emitted ()))))))
+    [ ( "a cancellation", in_backlog started
+      , (fun config -> ignore (transition config ~task_id ~action:D.Cancel ()))
+      , "task_transition", Some Event_kind.Task.Cancelled )
+    ; ( "a claim", in_backlog D.Todo
+      , (fun config -> ignore (Workspace.claim_task_r config ~agent_name:owner ~task_id ()))
+      , "task_claim", Some Event_kind.Task.Claimed )
+    ; ( "a start by the claimer", in_backlog claimed
+      , (fun config ->
+          ignore
+            (Workspace.claim_task_r config ~agent_name:owner ~task_id ~auto_start:true ()))
+      , "task_transition", Some Event_kind.Task.Started )
+    ; ( "an operator's recovery", in_backlog started
+      , (fun config ->
+          ignore
+            (Workspace.recover_owned_task_to_todo_r config ~operator_actor:"operator" ~task_id
+               ~expected_assignee:owner
+               ~expected_version:(Workspace.read_backlog config).version
+               ~reason:"its owner cannot continue" ()))
+      , "task_transition", Some Event_kind.Task.Released )
+    ; ( "a verdict", in_backlog submitted
+      , (fun config ->
+          ignore
+            (Workspace.commit_verdict_r config
+               ~authority:(D.Human_operator { operator_id = "operator" })
+               ~verdict:D.Verdict_approved ~task_id ~verification_id:"vrf-19" ()))
+      , "task_completion_verdict", Some Event_kind.Task.Approved )
+    ; ( "a link to its session", in_backlog started
+      , (fun config ->
+          ignore
+            (Workspace.link_task_execution_artifacts_r config ~task_id ~session_id:"session" ()))
+      , "task_linked", Some Event_kind.Task.Linked )
+    ; ( "a priority", in_backlog D.Todo
+      , (fun config -> ignore (Workspace.update_priority config ~task_id ~priority:1))
+      , "priority_change", None )
+    ; ( "a return from the archive", in_archive started
+      , (fun config -> ignore (Workspace.archive_terminal_tasks config ~days:1 ()))
+      , "task_restored_from_archive", Some Event_kind.Task.Restored_from_archive )
+    ]
 ;;
 
 let cancelled_reason config ~task_id =
@@ -987,6 +1067,8 @@ let () =
             test_cancel_of_an_unclaimed_task_is_announced_as_terminal
         ; Alcotest.test_case "a turn stopped while saving still tells of it" `Quick
             test_a_turn_stopped_while_saving_still_tells_of_it
+        ; Alcotest.test_case "a change saved by a stopped turn keeps its records" `Quick
+            test_a_change_saved_by_a_stopped_turn_keeps_its_records
         ; Alcotest.test_case "cancel without reason records none" `Quick
             test_cancel_without_reason_records_none
         ; Alcotest.test_case "release carries its reason" `Quick

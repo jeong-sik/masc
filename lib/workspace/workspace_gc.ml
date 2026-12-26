@@ -151,7 +151,25 @@ let archive_task_phase config {days; cutoff} =
       if archived_tasks <> [] || restored <> [] then begin
         (* [write_backlog] stamps version/last_updated at the commit point. *)
         let new_backlog = { backlog with tasks = live_tasks_after_gc } in
-        write_backlog config new_backlog
+        write_backlog config new_backlog;
+        protect_backlog_commit_settlement (fun () ->
+          List.iter (fun (t : task) ->
+            let status = Masc_domain.task_status_to_string t.task_status in
+            log_event config (`Assoc [
+              ("type", `String "task_restored_from_archive");
+              ("task_id", `String t.id);
+              ("status", `String status);
+              ("ts", `String (now_iso ()));
+            ]);
+            (Atomic.get Workspace_hooks.activity_emit_fn)
+              config
+              ~actor:Workspace_hooks.{ kind = "system"; id = "keeper-gc" }
+              ~subject:Workspace_hooks.{ kind = "task"; id = t.id }
+              ~kind:(Event_kind.Task.to_string Event_kind.Task.Restored_from_archive)
+              ~payload:(`Assoc [ ("status", `String status) ])
+              ~tags:[ "gc"; "self_heal"; "rfc-0220" ]
+              ()
+          ) restored)
       end;
       (* Drop the archive copy of every orphaned non-terminal entry, including
          any the backlog already held (a pure duplicate). Not the ones this
@@ -180,25 +198,8 @@ let archive_task_phase config {days; cutoff} =
   let stale_count = List.length archived_tasks in
   let restore_count = List.length restored in
   let task_results = ref [] in
-  List.iter (fun (t : task) ->
-    let status = Masc_domain.task_status_to_string t.task_status in
-    log_event config (`Assoc [
-      ("type", `String "task_restored_from_archive");
-      ("task_id", `String t.id);
-      ("status", `String status);
-      ("ts", `String (now_iso ()));
-    ]);
-    (Atomic.get Workspace_hooks.activity_emit_fn)
-      config
-      ~actor:Workspace_hooks.{ kind = "system"; id = "keeper-gc" }
-      ~subject:Workspace_hooks.{ kind = "task"; id = t.id }
-      ~kind:(Event_kind.Task.to_string Event_kind.Task.Restored_from_archive)
-      ~payload:(`Assoc [ ("status", `String status) ])
-      ~tags:[ "gc"; "self_heal"; "rfc-0220" ]
-      ()
-  ) restored;
-  (* The backlog already holds the restored tasks, so their events are written
-     first. A drop that failed then stops the pass: the archive copies stay and
+  (* The backlog already holds the restored tasks, and their events are
+     written. A drop that failed stops the pass: the archive copies stay and
      the next pass drops them. *)
   Result.iter_error
     (fun detail ->

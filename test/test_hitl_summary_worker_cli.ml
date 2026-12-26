@@ -411,43 +411,42 @@ let test_the_judge_is_sent_more_only_where_the_operator_says_so () =
   with_client_judge "hitl-cli-told-more"
   @@ fun ~sw:_ ~net ~clock ~base_path ->
   let keeper_name = "host"
-  and instructions = "Host the evening show."
-  and returned = "the page of the day"
-  and description = "Starts a show." in
+  and instructions = "Host the evening show." in
   declare_keeper ~base_path ~instructions keeper_name;
-  let sent input_tag =
-    let context =
-      `Assoc
-        [ ( Masc.Keeper_gate.completed_calls_key
-          , `List [ `Assoc [ Masc.Keeper_gate.returned_key, `String returned ] ] )
-        ; Masc.Keeper_gate.tool_description_key, `String description
-        ]
+  let turn = Masc_test_deps.Judge_turn.capture ~base_path ~keeper_name in
+  let waiting input_tag =
+    Masc_test_deps.with_judges_told_more (fun () ->
+      pending_entry ~turn ~keeper_name ~input_tag ~base_path ())
+  in
+  let check_sent entry ~reads_results =
+    let _, asked = sent_about ~net ~clock entry in
+    let question =
+      match Astring.String.cut ~rev:true ~sep:"\n" asked with
+      | Some (_, context) -> Yojson.Safe.from_string context
+      | None -> fail "the client received no context after the output contract"
     in
-    let entry = pending_entry ~keeper_name ~input_tag ~base_path () in
-    let told, asked = sent_about ~net ~clock { entry with request_context = Some context } in
-    told ^ asked
+    check (option yojson) "the declared instructions"
+      (if reads_results then Some (`Assoc [ "keeper", `String instructions ]) else None)
+      (Request.instructions_told question);
+    check (option yojson) "the permitted turn, including its omission count"
+      (Some (Masc_test_deps.Judge_turn.expected ~reads_results))
+      (Request.request_context_told question)
   in
-  let check_sent label expected text =
-    List.iter
-      (fun part ->
-         check bool (label ^ ": " ^ part) expected (Astring.String.is_infix ~affix:part text))
-      [ instructions; returned; description ]
-  in
-  check_sent "as shipped" false (sent "as shipped");
-  check_sent "where the operator says so" true
-    (Masc_test_deps.with_judges_told_more (fun () -> sent "told more"))
+  Masc_test_deps.with_judges_told_more (fun () ->
+    check_sent (waiting "still enabled") ~reads_results:true);
+  check_sent (waiting "permission withdrawn while pending") ~reads_results:false
 ;;
 
 (* The row keeps no copy of the instructions and their file can change, so the
    record of the run is where a verdict leads back to what the judge read. *)
-let test_a_run_records_the_instructions_that_the_judge_read () =
-  with_client_judge "hitl-cli-record"
-  @@ fun ~sw ~net:_ ~clock ~base_path ->
-  Masc_test_deps.with_judges_told_more
-  @@ fun () ->
-  let keeper_name = "recorded-host" in
+let check_run_record ~sw ~clock ~base_path ~keeper_name ~reads_results =
   let declare instructions = declare_keeper ~base_path ~instructions keeper_name in
   declare "Host the evening show.";
+  let turn = Masc_test_deps.Judge_turn.capture ~base_path ~keeper_name in
+  let entry =
+    Masc_test_deps.with_judges_told_more (fun () ->
+      pending_entry ~turn ~keeper_name ~base_path ())
+  in
   let asked = ref "" in
   let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt =
     asked := prompt;
@@ -460,7 +459,7 @@ let test_a_run_records_the_instructions_that_the_judge_read () =
        ~queue_ops:(exact_queue_ops ())
        ~cli_runner:runner
        ~sw
-       ~entry:(pending_entry ~keeper_name ~base_path ())
+       ~entry
        ~on_summary:ignore
        ~on_finish:(fun (_ : Worker.finish_outcome) -> finished := true)
        ()
@@ -475,14 +474,27 @@ let test_a_run_records_the_instructions_that_the_judge_read () =
       Runs.get runs ~run_id:run.run_id
       |> Option.map (fun (run : Runs.run) ->
         let (Runs.Exact_input payload) = run.input in
-        Yojson.Safe.Util.member Request.instructions_key payload)
+        ( Yojson.Safe.Util.member Request.instructions_key payload
+        , Request.request_context_told payload ))
     else None
   in
-  check bool "the judge reads the text of the moment it is asked" true
+  check bool "the judge reads the text of the moment it is asked" reads_results
     (Astring.String.is_infix ~affix:"Host the evening show." !asked);
-  check (list yojson) "what the judge read, not what the file says now"
-    [ `Assoc [ "keeper", `String "Host the evening show." ] ]
+  let told =
+    if reads_results then `Assoc [ "keeper", `String "Host the evening show." ] else `Null
+  in
+  check (list (pair yojson (option yojson))) "the evidence actually shown to the judge"
+    [ told, Some (Masc_test_deps.Judge_turn.expected ~reads_results) ]
     (List.filter_map recorded (Runs.list_runs runs))
+;;
+
+let test_a_run_records_the_instructions_that_the_judge_read () =
+  with_client_judge "hitl-cli-record"
+  @@ fun ~sw ~net:_ ~clock ~base_path ->
+  let run = check_run_record ~sw ~clock ~base_path in
+  run ~keeper_name:"recorded-basic" ~reads_results:false;
+  Masc_test_deps.with_judges_told_more (fun () ->
+    run ~keeper_name:"recorded-host" ~reads_results:true)
 ;;
 
 (* A body the provider parser cannot read is a failure of the provider's

@@ -355,9 +355,8 @@ let spawn_with
            [ "tool_name", `String entry.tool_name
            ; "tool_input", entry.input
            ; ( "request_context"
-             , match entry.request_context with
-               | Some context -> context
-               | None -> `Null )
+             , Hitl_summary_request.request_context_told prepared.context_bundle
+               |> Option.value ~default:`Null )
            ; "turn_id", Json_encode.int_opt entry.turn_id
            ; "task_id", Json_encode.string_opt entry.task_id
            ; "goal_id", Json_encode.string_opt entry.goal_id

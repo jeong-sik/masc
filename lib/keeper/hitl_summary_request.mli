@@ -16,7 +16,8 @@ val shown_to_judge
   -> Yojson.Safe.t * int
 (** {!drop_thinking_blocks} for the question to a judge. Unless it [reads_results],
     what {!Keeper_gate_causal_context.for_judge} added to the turn is left out too:
-    what the finished calls gave back, and the description of the called tool. *)
+    additional calls and their inputs, what the finished calls gave back, and
+    the description of the called tool. *)
 
 val instructions_key : string
 (** The field of the bundle that holds what the Keeper is there to do: [keeper]
@@ -25,6 +26,9 @@ val instructions_key : string
 
 val instructions_told : Yojson.Safe.t -> Yojson.Safe.t option
 (** What a bundle says there. *)
+
+val request_context_told : Yojson.Safe.t -> Yojson.Safe.t option
+(** The turn shown to the judge, after selecting and redacting its evidence. *)
 
 val capture_context_bundle
   :  reads_results:bool

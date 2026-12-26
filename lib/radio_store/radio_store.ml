@@ -31,6 +31,7 @@ module Reserve = Radio_store_reserve
 module Audience = Radio_store_audience
 module Listener_hours = Radio_store_listener_hours
 module Date = Radio_store_date
+module Reserve_plan = Radio_store_reserve_plan
 module Excerpt = Radio_store_excerpt
 module Research = Radio_store_research
 module Briefs = Radio_store_briefs

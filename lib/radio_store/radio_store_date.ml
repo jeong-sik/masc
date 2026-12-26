@@ -24,6 +24,7 @@ let minute zone second =
 
 let year (year, _, _) = year
 let month (_, month, _) = month
+let day_of_month (_, _, d) = d
 let compare (a : t) (b : t) = Stdlib.compare a b
 
 (* YYYY-MM-DD *)

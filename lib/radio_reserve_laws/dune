@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+;; The channel's selection of a reviewed recording for a gap.
+(library
+ (name masc_radio_reserve_laws)
+ (public_name masc.radio_reserve_laws)
+ (wrapped false))

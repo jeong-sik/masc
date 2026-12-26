@@ -49,6 +49,7 @@ val read : 'report t -> cli_path:string -> env:string array -> cwd:string -> ('r
     command, then its JSON decoded. *)
 
 val in_temporary_folder :
-  prefix:string -> remove:(string -> unit) -> (string -> ('a, error) result) -> ('a, error) result
-(** Runs the read in a new folder and removes the folder after it, a cancelled
-    read included. A system error on the way is {!Working_folder_unavailable}. *)
+  purpose:string -> remove:(string -> unit) -> (string -> ('a, error) result) -> ('a, error) result
+(** Runs the read in a new folder ({!Runtime_process_folder.create}) and
+    removes the folder after it, a cancelled read included. A system error on
+    the way is {!Working_folder_unavailable}. *)

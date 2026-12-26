@@ -76,7 +76,7 @@ let read ~cli_path ~strip_env =
       ~extra_strip_env:strip_env
   in
   Runtime_cli_usage_command.in_temporary_folder
-    ~prefix:"masc-muse-usage-"
+    ~purpose:"muse-usage"
     ~remove:remove_working_folder
     (fun cwd -> Runtime_cli_usage_command.read usage ~cli_path ~env ~cwd)
 ;;

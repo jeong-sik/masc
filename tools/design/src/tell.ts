@@ -19,7 +19,7 @@ const some = (lines: readonly string[], most = MOST_OF_A_KIND) => [...lines.slic
 const group = (title: string, lines: readonly string[]) => (lines.length ? [title, ...lines.map(l => `  ${l}`)] : [])
 
 /** What the draft refers to and is not there. A picture that stands empty tells of its file itself. */
-export function lackingIn({ shown, unnamed, missing, parts, misplaced, refused }: Pick<Made, 'shown' | 'unnamed' | 'missing' | 'parts' | 'misplaced' | 'refused'>): string[] {
+export function lackingIn({ shown, unnamed, missing, parts, misplaced, vain, refused }: Pick<Made, 'shown' | 'unnamed' | 'missing' | 'parts' | 'misplaced' | 'vain' | 'refused'>): string[] {
   const told = new Set(shown.flatMap(({ seen }) => seen.facts.pictures.map(p => p.lost))), files = new Map(missing.map(name => [`asset:${name}`, name]))
   const unmoved = new Map(shown.flatMap(({ seen }) => seen.facts.unmoved.map(({ name, at }) => [name, at] as const)))
   /** What is wrong in the text of a part is told by its place there, as `day-row/e2`, and once, however often the part is used. */
@@ -42,6 +42,9 @@ export function lackingIn({ shown, unnamed, missing, parts, misplaced, refused }
       const around = !holder ? 'the page itself' : at.startsWith(`${holder.at}/`) ? `the ${holder.tag} around it` : `${where(holder.at)}, a ${holder.tag}`
       return `${where(at)}, a ${tag}, cannot stand in ${around}; a browser takes it out`
     })),
+    ...some(vain.map(({ asks, name, of }) => (asks === 'element'
+      ? `the style${of ? ` of ${of}` : ''} speaks of ${name}, which is no element on the page: write the rule for what the part draws`
+      : `{${name}} in the style of ${of} is not filled, since that style stands once for all its places: put style="--${name}: {${name}}" on an element, and write var(--${name}) in the style`))),
     ...some(refused.filter(address => !told.has(address) && !files.has(address)).map(address => `nothing outside the page is loaded: ${quoted(address, MOST_OF_AN_ADDRESS)}`)),
   ]
 }

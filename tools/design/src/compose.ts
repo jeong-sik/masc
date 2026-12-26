@@ -6,6 +6,7 @@ import { type Expanded, expand, MARK, marksIn, OURS, type Part } from './expand.
 import { type Level, type Levelled, levelled } from './level.ts'
 import { still } from './still.ts'
 import { attributeOf, element, isElement, isStyles, nodesOf, pageOf, text, written } from './tree.ts'
+import { type Vain, vainIn } from './vain.ts'
 
 export interface Asset { readonly name: string; readonly type: string; readonly data: Buffer }
 export interface Cut {
@@ -37,6 +38,7 @@ export interface Composed {
   readonly leaving: (fonts: string) => string
   readonly parts: Expanded
   readonly misplaced: readonly Misplaced[]
+  readonly vain: readonly Vain[]
   /** What would run elsewhere and was left out. */
   readonly stilled: readonly string[]
   /** The addresses that it would fetch something from by itself. They were left out too. */
@@ -120,9 +122,9 @@ export function compose({ html, lang, css, parts, assets }: Sheet): Composed {
   const { runs: stilled, fetched: outside } = still(page), fonts = element('style', { 'data-from': 'fonts' })
   begin(page, lang, [element('style', { 'data-from': 'foundation' }, `\n${css}`), fonts])
 
-  const misplaced = misplacedIn(page), missing = picture(page, name => { const a = assets.get(name); return a && dataUrl(a.type, a.data) }), markup = () => `<!doctype html>\n${written(page)}\n`, drawn = markup()
+  const misplaced = misplacedIn(page), vain = vainIn(page, told.used), missing = picture(page, name => { const a = assets.get(name); return a && dataUrl(a.type, a.data) }), markup = () => `<!doctype html>\n${written(page)}\n`, drawn = markup()
   for (const node of nodesOf(page)) if (isElement(node)) node.attrs = node.attrs.filter(a => !a.name.startsWith(OURS))
   // While it is drawn, what it still asks for is refused one by one, so that its author can hear of it.
   head.childNodes.unshift(...onLines([element('meta', { 'http-equiv': 'Content-Security-Policy', content: SEALED })]))
-  return { drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markup() }, parts: told, misplaced, stilled, outside, missing }
+  return { drawn, leaving: rules => { fonts.childNodes = element('style', {}, rules).childNodes; return markup() }, parts: told, misplaced, vain, stilled, outside, missing }
 }

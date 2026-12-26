@@ -47,6 +47,16 @@ test('a part or a slot that another tag closes is told, in the text where that h
   assert.deepEqual(made('<slot><day-row day="목"></day-row><day-row/>', parts).parts.unclosed, [])
 })
 
+test('a style that asks for the element of a part, or for what its place gives it, is told', () => {
+  const styled = (css: string) => `<style>${css}</style>`, card = styled('day-card { margin: 8px } /* {note} */ .a { color: {tint} }')
+  // The same name can be that of a class, of an animation or in words.
+  const sheet = styled('main > :is(ul, Day-Card):hover { gap: 4px } .x { a, day-row + p { color: red } } .day-box, [data-of="day-box"], p::part(day-box) { color: red } @keyframes day-box { to { scale: 1 } } un-used { color: red }')
+  const parts = { 'day-card': `${card}<p class="a">글</p>`, 'day-row': '<p>글</p>', 'day-box': '<p>글</p>', 'un-used': '<p>글</p>' }
+  assert.deepEqual(made(`${sheet}<main><day-card></day-card><day-row></day-row><day-box></day-box></main>`, parts).vain, [
+    { asks: 'element', name: 'day-card', of: 'day-card' }, { asks: 'hole', name: 'tint', of: 'day-card' }, { asks: 'element', name: 'day-card', of: undefined }, { asks: 'element', name: 'day-row', of: undefined },
+  ])
+})
+
 test('a part can stand in itself through its slot, and not in its own markup', () => {
   assert.equal(body('<box-y><box-y>글</box-y></box-y>', { 'box-y': '<div><slot></slot></div>' }), '<div><div>글</div></div>')
   assert.deepEqual(made('<box-y></box-y>', { 'box-y': '<div><box-y></box-y></div>' }).parts.circular, ['box-y'])

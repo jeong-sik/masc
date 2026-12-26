@@ -177,6 +177,11 @@ let test_a_stale_revision_is_a_conflict () =
         ; "model", `String "whatever"
         ]
     in
+    (match Actions.apply ~base_path (request (String.uppercase_ascii stale) [ change ]) with
+     | Error (Actions.Invalid_request (_ : string)) -> ()
+     | Ok _ -> Alcotest.fail "a revision in capitals was taken"
+     | Error error ->
+       Alcotest.failf "a revision no file has is a bad request, got: %s" (Actions.error_message error));
     match Actions.apply ~base_path (request stale [ change ]) with
     | Ok _ -> Alcotest.fail "a stale revision must be refused"
     | Error error ->

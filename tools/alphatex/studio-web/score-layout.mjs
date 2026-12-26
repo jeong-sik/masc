@@ -2,6 +2,7 @@
 // line, the TAB number and the note in the roll all address the same ID.
 import { rhythmTicks } from './piano-roll.mjs'
 import { accidentalsFor, drumChannel } from './harmony.mjs'
+import { numberedKeys } from './score-numbered.mjs'
 export { fingersFor, fretAt } from './score-fingering.mjs'
 
 export const staffSpace = 10, stringSpace = 16
@@ -97,7 +98,7 @@ function tabIntervals(bar, notes) {
   return new Map(ticks.slice(1).map((end, i) => [ticks[i], end]))
 }
 
-function content(bar, notes, table, written, tabOnly) {
+function content(bar, notes, table, written, tabOnly, compact) {
   const columns = new Map(), accidental = new Map()
   const next = tabOnly ? tabIntervals(bar, notes) : null
   function add(tick, item) {
@@ -108,7 +109,7 @@ function content(bar, notes, table, written, tabOnly) {
   }
   function silence(from, until) {
     if (until <= from) return
-    if (from === bar.startTick && until === bar.endTick) {
+    if (from === bar.startTick && until === bar.endTick && compact?.part !== 'numbered') {
       add(from, { ...whole, fullBar: true })
       return
     }
@@ -137,6 +138,10 @@ function content(bar, notes, table, written, tabOnly) {
   silence(sounded, bar.endTick)
   const ordered = [...columns.values()].sort((a, b) => a.tick - b.tick)
   for (const column of ordered) {
+    if (compact) {
+      rhythmicColumn(compact, column)
+      continue
+    }
     const occupied = []
     let previous
     for (const head of column.heads.sort((a, b) => b.degree - a.degree || b.note.pitch - a.note.pitch)) {
@@ -159,14 +164,43 @@ function content(bar, notes, table, written, tabOnly) {
   return ordered
 }
 
-function measure({ song, track, bars, sections = [] }, written, tabOnly) {
+// The combined duration is split wherever a held chord gains or loses a
+// voice. A slash selects the new attack, or the held group on a continuation.
+const octaveSpacing = 5
+export const octaveY = (index, direction) => direction * (12 + index * octaveSpacing)
+function rhythmicColumn(compact, column) {
+  const { heads, tick } = column
+  column.before = 0
+  column.after = 8
+  if (compact.part === 'slash') {
+    const attacks = heads.filter(h => !h.incoming)
+    if (heads.length) compact.groups.set(tick, (attacks.length ? attacks : heads).map(h => h.note))
+    return
+  }
+  const key = compact.keyAt(tick)
+  let rise = 0
+  // Place the lowest chord member on the baseline. Leave room between
+  // adjacent digits for their independent upper and lower octave dots.
+  for (const [i, head] of heads.sort((a, b) => a.note.pitch - b.note.pitch).entries()) {
+    const value = key?.describe(head.note.pitch)
+    const up = Math.max(0, value?.shift ?? 0), down = Math.max(0, -(value?.shift ?? 0))
+    if (i) rise += 24 + down * octaveSpacing
+    else column.lower = down * octaveSpacing
+    head.number = { value, rise }
+    column.before = Math.max(column.before, 12 * Math.abs(value?.diff ?? 0))
+    rise += up * octaveSpacing
+  }
+  column.rise = rise
+}
+
+function measure({ song, track, bars, sections = [] }, written, tabOnly, compact) {
   if (!bars.length) return []
   const table = rhythmTable(song.ppq)
   const notes = track.notes.filter(note => visibleIn(note, bars[0].startTick, bars.at(-1).endTick))
     .sort((a, b) => a.tick - b.tick || a.pitch - b.pitch)
   return bars.map(bar => {
     const meter = song.meters.findLast(m => m.tick <= bar.startTick)
-    const columns = content(bar, notes.filter(n => visibleIn(n, bar.startTick, bar.endTick)), table, written, tabOnly)
+    const columns = content(bar, notes.filter(n => visibleIn(n, bar.startTick, bar.endTick)), table, written, tabOnly, compact)
     const harmony = sections.filter(s => s.startTick < bar.endTick && bar.startTick < s.endTick)
     const length = bar.endTick - bar.startTick
     const density = Math.max(minBarWidth / length, widthOfQuarter / song.ppq)
@@ -207,22 +241,29 @@ export function scoreLayout(state, width) {
   const { profile, instrument, track, fretboard } = state
   const clef = track.channel === drumChannel ? percussion : clefs[instrument.clef]
   const written = spelling(clef, state.sections ?? [])
-  const staff = clef.drum || profile !== 'tab', tab = !clef.drum && profile !== 'score'
+  const compact = clef.drum ? null : profile === 'numbered' ? { part: profile, keyAt: numberedKeys(state.song, state.sections) }
+    : profile === 'slash' ? { part: profile, groups: new Map() } : null
+  const staff = !compact && (clef.drum || profile !== 'tab'), tab = !compact && !clef.drum && profile !== 'score'
   const fingers = tab ? fretboard.positions() : new Map()
   const rows = [], available = width - margin * 2 - clefSpace
   let bars = [], occupied = 0, top = margin
   function finish() {
     const room = (Math.max(available, occupied) - occupied) / bars.length
     let x = margin + clefSpace
-    let high = 8, low = 0, missing = 0
+    let high = 8, low = 0, missing = 0, rise = 0, lower = 0
     for (const bar of bars) {
       bar.left = x
       const scale = (bar.width + room) / bar.width
       for (const point of bar.anchors) point.x = x + bar.lead + bar.signature + point.x * scale
       bar.right = x = bar.anchors.at(-1).x
-      for (const { heads } of bar.columns) {
+      for (const column of bar.columns) {
+        if (compact) {
+          rise = Math.max(rise, column.rise ?? 0)
+          lower = Math.max(lower, column.lower ?? 0)
+          continue
+        }
         let outside = 0
-        for (const head of heads) {
+        for (const head of column.heads) {
           high = Math.max(high, head.degree)
           low = Math.min(low, head.degree)
           if (!fingers.has(head.note.id)) outside++
@@ -235,8 +276,8 @@ export function scoreLayout(state, width) {
         low = Math.min(low, degree)
       }
     }
-    const bottomLine = top + 40 + high * staffSpace / 2
-    const tabTop = staff ? staffY({ bottomLine }, low) + 50 : top + 62
+    const bottomLine = compact ? top + 78 + rise : top + 40 + high * staffSpace / 2
+    const tabTop = compact ? bottomLine + lower + 42 : staff ? staffY({ bottomLine }, low) + 50 : top + 62
     const tabBottom = tab ? tabTop + (instrument.tuning.length - 1) * stringSpace : tabTop
     const bottom = tab ? tabBottom + 19 * missing + 32 : tabTop + 10
     rows.push({ top, bottom, bottomLine, tabTop, tabBottom, bars, left: margin })
@@ -244,7 +285,7 @@ export function scoreLayout(state, width) {
     occupied = 0
     top = bottom + margin
   }
-  for (const bar of measure(state, written, !staff)) {
+  for (const bar of measure(state, written, !staff, compact)) {
     const next = bar.lead + bar.width
     const meterSpace = Math.max(String(bar.meter.numerator).length, String(bar.meter.denominator).length) * 18 + 10
     const changed = bar.meter !== bars.at(-1)?.meter
@@ -255,5 +296,5 @@ export function scoreLayout(state, width) {
   }
   if (bars.length) finish()
   for (const row of rows) width = Math.max(width, row.bars.at(-1).right + margin)
-  return { rows, width, height: top, clef, staff, tab, fingers, written }
+  return { rows, width, height: top, clef, staff, tab, fingers, written, compact }
 }

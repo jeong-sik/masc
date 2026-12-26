@@ -1,6 +1,6 @@
 // SMuFL symbols use the Bravura face supplied by the Dashboard's score view.
 // Its em spans four spaces. Lines, stems and hit targets stay in SVG units.
-import { fretAt, staffSpace, staffY, stringY, xAt } from './score-layout.mjs'
+import { fretAt, octaveY, staffSpace, staffY, stringY, xAt } from './score-layout.mjs'
 import { attackDynamic } from '../studio-dynamics.mjs'
 
 const headWidth = staffSpace * 1.16, stemLength = staffSpace * 3.3
@@ -175,6 +175,87 @@ function staffRules(parent, row, page, instrument) {
   }
 }
 
+function compactRules(sheet, row, compact) {
+  const base = row.bottomLine, rules = group(sheet, 'ms-sheet-rules')
+  const start = row.top + 42, end = row.bottom - 19
+  line(rules, row.left, start, row.left, end)
+  let previous
+  for (const bar of row.bars) {
+    line(rules, bar.right, start, bar.right, end)
+    if (bar.signature) {
+      const x = bar.left + bar.signature / 2
+      glyph(sheet, x, base - staffSpace, meterText(bar.meter.numerator))
+      glyph(sheet, x, base + staffSpace, meterText(bar.meter.denominator))
+    }
+    if (compact.part === 'slash') continue
+    for (const column of bar.columns) {
+      const key = compact.keyAt(column.tick)
+      if (key === previous) continue
+      previous = key
+      const name = key ? '1=' + key.tonic + (key.scale === 'minor' ? 'm' : '') : '1=?'
+      const x = column.tick === bar.startTick ? bar.left + 6 : xAt(bar, column.tick) - 8
+      label(sheet, x, row.top + 35, name, 'ms-sheet-fine').setAttribute('text-anchor', 'start')
+    }
+  }
+}
+
+function compactTie(target, bar, column, x, y, value) {
+  if (value.incoming && column.tick === bar.startTick) arc(target, bar.left + bar.signature + 2, y, x - 7, 1)
+  if (value.outgoing) arc(target, x + 7, y, xAt(bar, column.tick + value.ticks) - 6, 1)
+}
+
+function numberedColumn(sheet, row, state, bar, column, x) {
+  const base = row.bottomLine
+  const rhythm = column.heads.find(head => head.ticks > 0) ?? column.heads[0] ?? column.rest
+  for (const head of column.heads) {
+    const { value, rise } = head.number
+    const y = base - rise
+    const digit = value ? String(value.number) : '?'
+    const target = noteTarget(sheet, head, state, 'numbered', x, y, digit + ' · ')
+    label(target, x, y + 6, digit, 'ms-sheet-degree')
+    if (value?.diff) {
+      const sign = value.diff < 0 ? '♭' : '♯'
+      label(target, x - 7, y + 2, sign.repeat(Math.abs(value.diff)), 'ms-sheet-alter').setAttribute('text-anchor', 'end')
+    }
+    const shift = value?.shift ?? 0
+    for (let i = 0; i < Math.abs(shift); i++)
+      svg(target, 'circle', { cx: x, cy: y + octaveY(i, Math.sign(shift) * -1), r: 1.65 })
+    compactTie(target, bar, column, x, y + 7, head)
+  }
+  if (!column.heads.length) label(sheet, x, base + 6, '0', 'ms-sheet-degree')
+  const quarters = rhythm.ticks / state.song.ppq
+  const under = base + 11 + (column.lower ?? 0)
+  for (let i = 0; i < flags(rhythm); i++) line(sheet, x - 8, under + i * 4, x + 8, under + i * 4, 1.4)
+  let at = x
+  if (!rhythm.exactTicks) {
+    for (let i = 1; i < Math.floor(quarters); i++) {
+      at = xAt(bar, column.tick + i * state.song.ppq)
+      line(sheet, at - 6, base, at + 6, base, 1.8)
+    }
+  }
+  if (rhythm.denominator >= 4) dots(sheet, x, base, rhythm)
+  else if (quarters % 1 === 0.5) dots(sheet, at, base, { dots: 1 })
+  markTime(sheet, x, base - column.rise - 19, rhythm)
+}
+
+function slashColumn(sheet, row, state, compact, bar, column, x) {
+  const y = row.bottomLine
+  const members = compact.groups.get(column.tick)
+  const head = column.heads.find(h => h.note === members[0])
+  const target = noteTarget(sheet, head, state, 'slash', x, y, members.length + '음 · ')
+  target.dataset.onset = column.tick
+  target.classList.toggle('is-picked', members.some(n => state.picked.has(n.id)))
+  svg(target, 'path', { d: 'M' + (x - 8) + ' ' + (y + 6) + 'l12 -15h4l-12 15Z',
+    fill: head.denominator > 2 ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': 1.4 })
+  if (head.denominator > 1) {
+    line(target, x + 7, y - 7, x + 7, y - stemLength, 1.4)
+    flag(target, x + 7, y - stemLength, head, true)
+  }
+  dots(target, x, y, head)
+  markTime(target, x, y - stemLength - 4, head)
+  compactTie(target, bar, column, x, y + 9, head)
+}
+
 export function paintScore(root, page, state) {
   const sheet = svg(root, 'svg', { width: page.width * state.scale, height: page.height * state.scale,
     viewBox: '0 0 ' + page.width + ' ' + page.height, class: 'ms-sheet' })
@@ -204,7 +285,8 @@ export function paintScore(root, page, state) {
         line(block, x, row.top + 18, x, row.top + 22)
       }
     }
-    staffRules(sheet, row, page, state.instrument)
+    if (page.compact) compactRules(sheet, row, page.compact)
+    else staffRules(sheet, row, page, state.instrument)
     let previousDynamic
     for (const bar of row.bars) {
       if (page.staff) staffNotes(sheet, page, state, bar, row)
@@ -215,11 +297,17 @@ export function paintScore(root, page, state) {
           label(sheet, x, row.bottom - 7, marking.mark, 'ms-sheet-dynamic')
           previousDynamic = marking
         }
+        if (page.compact?.part === 'numbered') {
+          numberedColumn(sheet, row, state, bar, column, x)
+          continue
+        }
+        if (page.compact?.part === 'slash' && column.heads.length)
+          slashColumn(sheet, row, state, page.compact, bar, column, x)
         if (column.rest) {
           const { rest } = column
           const center = rest.fullBar ? (bar.left + bar.signature + bar.right) / 2
             : column.heads.length ? (x + xAt(bar, column.tick + rest.ticks)) / 2 : x
-          const y = page.staff ? staffY(row, rest.denominator === 1 ? 6 : 4) : row.tabTop - 18
+          const y = page.compact ? row.bottomLine : page.staff ? staffY(row, rest.denominator === 1 ? 6 : 4) : row.tabTop - 18
           const glyphCode = 0xe4e3 + Math.log2(rest.denominator)
           glyph(sheet, center, y, String.fromCodePoint(glyphCode))
           dots(sheet, center, y - staffSpace / 2, rest)
@@ -258,6 +346,13 @@ export function paintScore(root, page, state) {
     if (page.staff) {
       const y = staffY(row, degree)
       box(cursor, x - 9, y - 8, 18, 16, 'ms-sheet-cell', 3)
+    }
+    if (page.compact) {
+      box(cursor, x - 10, row.bottomLine - 10, 20, 20, 'ms-sheet-cell', 3)
+      const degree = page.compact.keyAt?.(tick)?.describe(pitch)
+      const digit = degree ? (degree.diff < 0 ? '♭' : '♯').repeat(Math.abs(degree.diff)) + degree.number
+        : page.compact.part === 'slash' ? '╱' : '?'
+      label(cursor, x, row.bottomLine + 5, digit, 'ms-sheet-entry-name')
     }
     label(cursor, x, row.top + 26, name, 'ms-sheet-entry-name')
     if (page.tab && finger) {

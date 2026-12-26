@@ -7,10 +7,9 @@ import { batch, useComputed, useSignal, useSignalEffect, type ReadonlySignal } f
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { deepestActiveElement } from '../../../lib/focus-scope'
 import { useFocusScope } from '../../../lib/use-focus-scope'
-import { prefersReducedMotion } from '../../../components/common/pan-zoom'
 import { sessionEpoch } from '../../../core/auth'
 import { html } from '../../../lib/html'
-import { userPrefs } from '../../../lib/user-prefs'
+import { reducedMotion } from '../../../lib/user-prefs'
 import { asksOnStage, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
 import type { Candle } from './candle'
 import type { LookEntry } from './catalogue'
@@ -43,19 +42,6 @@ export interface LookFrameProps {
   readonly onFail: (why: LookFailure) => void
 }
 
-/** Whether the person wants less motion, followed while they change their mind. */
-function useStill(): ReadonlySignal<boolean> {
-  const still = useSignal(prefersReducedMotion())
-  useEffect(() => {
-    const read = () => { still.value = prefersReducedMotion() }
-    const system = window.matchMedia?.('(prefers-reduced-motion: reduce)')
-    system?.addEventListener('change', read)
-    const stop = userPrefs.subscribe(read)
-    return () => { system?.removeEventListener('change', read); stop() }
-  }, [still])
-  return still
-}
-
 function useFaces() {
   const [made] = useState(() => {
     const ends = new AbortController()
@@ -72,7 +58,6 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
   /** The card and the words by it: what a press counts as inside, and where Tab goes round. */
   const over = useRef<HTMLDivElement>(null)
   const faces = useFaces()
-  const still = useStill()
   const [pointer] = useState(createPointerLight)
   useEffect(() => pointer.end, [pointer])
   const reached = useSignal<Thing | null>(null)
@@ -127,7 +112,7 @@ export function LookFrame({ look, scene, clock, candles, moves, canWrite, until,
     }
   }, [moves, open, pointer, press, show])
 
-  const { drawing, worn, kept, AskCard } = useWornLook(look, stage, { scene, clock, candles, lit, still, faces, hand }, onFail)
+  const { drawing, worn, kept, AskCard } = useWornLook(look, stage, { scene, clock, candles, lit, still: reducedMotion, faces, hand }, onFail)
   const boxOf = (thing: Thing | null) => (thing === null ? null : drawing.current?.box(thing) ?? null)
 
   const question = moves.question.value

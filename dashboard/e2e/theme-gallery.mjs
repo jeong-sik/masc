@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { createServer, preview } from 'vite'
 import { PICTURE_THEMES, COLOR_THEMES } from '../src/lib/appearance-names.ts'
+import { USER_PREFS_STORAGE_KEY } from '../src/lib/user-prefs.ts'
 import { ROUTE, keeperPath } from '../src/routes/paths.ts'
 import { gqlScheduleRequestFromRest, gqlScheduledAutomationPageData, gqlScheduledAutomationDetailData } from '../src/test-support/gate-graphql.ts'
 import { graphqlOperation } from '../src/test-support/graphql-request.ts'
@@ -255,14 +256,16 @@ const screens = [
   ['tasks', ROUTE.workTasks, 'Task', task.title], ['schedule', ROUTE.workSchedules, '예약', '작업 예약 확인'],
   ['board', ROUTE.knowledgeBoard, '게시글', post.title],
 ]
-async function exercise(origin, viewport, phone, [name, path, label, title]) {
-  const c = await browser.newContext({ viewport, screen: viewport, reducedMotion: 'reduce', timezoneId: 'Asia/Seoul',
+async function exercise(origin, viewport, phone, [name, path, label, title], pref = 'system') {
+  const c = await browser.newContext({ viewport, screen: viewport, reducedMotion: pref === 'on' ? 'no-preference' : 'reduce', timezoneId: 'Asia/Seoul',
+    storageState: { cookies: [], origins: [{ origin, localStorage: [{ name: USER_PREFS_STORAGE_KEY, value: JSON.stringify({ reduceMotion: pref }) }] }] },
     isMobile: phone, hasTouch: phone, serviceWorkers: 'block' })
   const p = await c.newPage()
   p.setDefaultTimeout(10000)
-  const prefix = name + '-' + viewport.width
+  const prefix = name + '-' + viewport.width + (pref === 'system' ? '' : '-' + pref)
   const log = { name, viewport, phone, views: {}, clicks: [], uploads: [], pickers: 0, operations: [], passed: false }
   log.returns = []
+  log.preference = pref
   await p.addInitScript(() => {
     const events = window.__paneEvents = []
     const ids = new WeakMap()
@@ -280,7 +283,7 @@ async function exercise(origin, viewport, phone, [name, path, label, title]) {
         const style = getComputedStyle(this)
         events.push({ type: 'focus()', target: identify(this), active: identify(document.activeElement),
           visible: style.visibility, display: style.display, inert: !!this.closest('[inert]'), disabled: this.disabled,
-          rects: this.getClientRects().length, transition: style.transitionProperty,
+          rects: this.getClientRects().length, transition: style.transitionProperty, duration: style.transitionDuration,
           caller: new Error().stack?.split('\n').slice(2, 5) })
       }
       return result
@@ -472,6 +475,17 @@ async function exercise(origin, viewport, phone, [name, path, label, title]) {
     if (phone) await activate(back)
     else await detail.press('Escape')
     await row.waitFor()
+    const motion = () => row.evaluate((el, key) => ({
+      system: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      applied: document.documentElement.dataset.reduceMotion,
+      saved: JSON.parse(localStorage.getItem(key)).reduceMotion,
+      transition: getComputedStyle(el).transitionProperty,
+    }), USER_PREFS_STORAGE_KEY)
+    log.motion = [await motion()]
+    assert.equal(log.motion[0].saved, pref)
+    assert.equal(log.motion[0].applied, 'on')
+    assert.equal(log.motion[0].transition, 'none')
+    const original = await row.elementHandle()
     for (const key of ['Enter', 'Space']) {
       step('open-' + key)
       await row.press(key)
@@ -481,7 +495,7 @@ async function exercise(origin, viewport, phone, [name, path, label, title]) {
       await p.keyboard.press('Escape')
       await row.waitFor()
       await master.and(p.locator(':focus-within')).waitFor()
-      log.returns.push({ key, rowFocused: await row.evaluate(el => el === document.activeElement) })
+      log.returns.push({ key, rowFocused: await original.evaluate(el => el === document.activeElement) })
       log.clicks.push(key + '/Escape')
     }
     await take('returned', row)
@@ -493,6 +507,17 @@ async function exercise(origin, viewport, phone, [name, path, label, title]) {
       assert.ok(control.x >= 0 && control.x + control.width <= viewport.width + .5)
     }
     assert.deepEqual(log.returns.filter(entry => !entry.rowFocused), [])
+    if (pref === 'off') {
+      await p.emulateMedia({ reducedMotion: 'no-preference' })
+      await p.waitForFunction(() => document.documentElement.dataset.reduceMotion === 'off')
+      log.motion.push(await motion())
+      assert.equal(log.motion.at(-1).saved, 'off')
+      await p.keyboard.press('Enter')
+      await detail.and(p.locator(':focus')).waitFor()
+      await p.keyboard.press('Escape')
+      await master.and(p.locator(':focus-within')).waitFor()
+      assert(await original.evaluate(el => el === document.activeElement))
+    }
     if (name === 'board') assert.deepEqual(log.attachmentAlerts, [])
     log.passed = true
   } catch (e) {
@@ -519,10 +544,12 @@ try {
   browser = await chromium.launch()
   for (const [width, height, phone] of [[320, 784, true], [390, 844, true], [1280, 900, false]]) {
     for (const screen of screens) {
-      try {
-        await exercise(origin, { width, height }, phone, screen)
-      } catch (error) {
-        errors.push(error instanceof Error ? error.stack : String(error))
+      for (const pref of (screen[0] === 'tasks' ? ['system', 'on', 'off'] : ['system'])) {
+        try {
+          await exercise(origin, { width, height }, phone, screen, pref)
+        } catch (error) {
+          errors.push(error instanceof Error ? error.stack : String(error))
+        }
       }
     }
   }

@@ -432,9 +432,13 @@ describe('workspaces/work', () => {
     await flushUi()
   }
 
-  async function openWorkTab(subroute: 'tasks' | 'schedules', query = '') {
+  function renderWorkTab(subroute: 'tasks' | 'schedules', query = '') {
     navigate('/work/' + subroute + query)
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute=${subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+  }
+
+  async function openWorkTab(subroute: 'tasks' | 'schedules', query = '') {
+    renderWorkTab(subroute, query)
     await flushUi(4)
   }
 
@@ -4909,14 +4913,15 @@ describe('workspaces/work', () => {
 
   it('opens a Task, returns to its list and opens a schedule on a phone', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isPublishedArtifactsRead(url, init)) return gqlPublishedArtifacts()
       if (isTasksGql(url)) {
         return gqlTasks([
           gqlTask({ id: 'task-1', title: 'First task', status: 'in_progress', assignee: 'sangsu', priority: 1, goalId: null }),
         ])
       }
-      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
+      if (isTaskVerificationsRead(url, init)) return gqlVerificationRequests()
       const nightlyReq = gqlScheduleRequestFromRest({
         schedule_id: 'sched-1',
         status: 'pending',
@@ -4939,8 +4944,10 @@ describe('workspaces/work', () => {
     const active = (name: string) => view.getByRole('button', { name, pressed: true })
     const width = viewportWidth.value
     try {
-      await act(async () => { viewportWidth.value = 390 })
-      await openWorkTab('tasks')
+      await act(async () => {
+        viewportWidth.value = 390
+        renderWorkTab('tasks')
+      })
       // The first item is already selected. Picking it must still open the detail.
       const tasks = within(await view.findByRole('region', { name: 'Task 목록' }))
       const task = await tasks.findByRole('button', { name: /First task/ })
@@ -4951,7 +4958,7 @@ describe('workspaces/work', () => {
       fireEvent.click(view.getByRole('button', { name: 'Task 목록' }))
       expect(active('Task 목록')).toBeTruthy()
 
-      await openWorkTab('schedules')
+      await act(async () => { renderWorkTab('schedules') })
       const schedules = within(await view.findByRole('region', { name: '예약 목록' }))
       const schedule = await schedules.findByRole('button', { name: /Nightly run/ })
       expect(active('예약 목록')).toBeTruthy()

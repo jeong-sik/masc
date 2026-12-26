@@ -1362,24 +1362,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       |> Keeper_official_client_attempt.before_input
            ~input_started:!input_write_started ~on_input_never_sent
     in
-    (* Claude Code owns the native vocabulary. The prepared intent reaches
-       that admission directly, independent of a bare HTTP catalog row.
-       The same admitted value feeds raw trace and native argv. *)
-    let effective_reasoning_effort =
-      Option.map Runtime_claude_command.cli_admitted_reasoning_effort
-        prepared.reasoning_effort
-    in
-    (match prepared.reasoning_effort, effective_reasoning_effort with
-     | Some asked, Some snapped
-       when Llm_provider.Reasoning_effort.compare asked snapped <> 0 ->
-       Log.Keeper.info
-         ~keeper_name
-         "%s reasoning effort snapped to the CLI vocabulary: model=%s asked=%s effective=%s"
-         runtime_label
-         (Option.value config.model ~default:runtime_id)
-         (Llm_provider.Reasoning_effort.to_string asked)
-         (Llm_provider.Reasoning_effort.to_string snapped)
-     | _ -> ());
     let raw_trace_run =
       Host.start_raw_trace
         ~keeper_name
@@ -1389,7 +1371,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ?reasoning_effort:
           (Option.map
              Llm_provider.Reasoning_effort.to_string
-             effective_reasoning_effort)
+             prepared.reasoning_effort)
         ()
     in
     let* host_dynamic_tools, result_producer =
@@ -1587,7 +1569,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              ~clock
              ~cwd:process_cwd
              ~dynamic_tools
-             ?reasoning_effort:effective_reasoning_effort
+             ?reasoning_effort:prepared.reasoning_effort
              ~session_mode
              ~admitted_subscription
              ~on_session_ready:(Claim.mark_active claim)

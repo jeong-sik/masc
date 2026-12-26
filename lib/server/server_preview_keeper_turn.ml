@@ -403,10 +403,7 @@ let call_claude
       ~clock
       ~cwd:Eio.Path.(Eio.Stdenv.fs env / cwd)
       ~account
-      ?reasoning_effort:
-        (Option.map
-           Runtime_claude_command.cli_admitted_reasoning_effort
-           runtime.Runtime_instance.model.reasoning_effort)
+      ?reasoning_effort:runtime.Runtime_instance.model.reasoning_effort
       ~session_mode
       ~on_stream_event:(Server_preview_keeper_turn_progress.observe progress)
       config

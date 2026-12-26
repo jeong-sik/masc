@@ -689,7 +689,7 @@ let suites =
            "Keeper max ignores a colliding HTTP ladder", Some Max, Some "max", None]
         @ [test_case "Keeper hook override ignores a colliding HTTP ladder" `Quick
              (test_selected_claude_inference_survives_catalog_reload ~http_accepted:[Low]
-                ~hook_effort:(Some Ultra) ~selected:(Some High) ~replacement:(Some High)
+                ~hook_effort:(Some Max) ~selected:(Some High) ~replacement:(Some High)
                 ~expected_effort:(Some "max") ~expected_thinking:None);
            test_case "Keeper hook clear leaves native effort absent" `Quick
              (test_selected_claude_inference_survives_catalog_reload ~http_accepted:[Low]
@@ -712,7 +712,7 @@ let suites =
             (test_selected_claude_inference_survives_catalog_reload ~remove_runtime:true
                ~selected:(Some High) ~replacement:(Some Low) ~expected_effort:(Some "high") ~expected_thinking:None)
       ; test_case "a hook overrides selected high with native max" `Quick
-            (test_selected_claude_inference_survives_catalog_reload ~hook_effort:(Some Ultra)
+            (test_selected_claude_inference_survives_catalog_reload ~hook_effort:(Some Max)
                ~selected:(Some High) ~replacement:(Some Low) ~expected_effort:(Some "max") ~expected_thinking:None)
       ; test_case "a hook clears the selected effort" `Quick
             (test_selected_claude_inference_survives_catalog_reload ~hook_effort:None

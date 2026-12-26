@@ -170,22 +170,7 @@ let declared_server_tools server =
   Printf.sprintf "mcp__%s__*" (Runtime_external_mcp_server.name server)
 ;;
 
-
-(* Claude Code's CLI ladder is low/medium/high/xhigh/max. The canonical
-   vocabulary also serves other runtimes, so its unsupported endpoints must
-   be admitted here even when the selected model has no catalog row.
-   https://code.claude.com/docs/en/cli-reference#cli-flags *)
-let cli_admitted_reasoning_effort = function
-  | Llm_provider.Reasoning_effort.Minimal -> Llm_provider.Reasoning_effort.Low
-  | Llm_provider.Reasoning_effort.Ultra -> Llm_provider.Reasoning_effort.Max
-  | (Llm_provider.Reasoning_effort.None_
-    | Llm_provider.Reasoning_effort.Low
-    | Llm_provider.Reasoning_effort.Medium
-    | Llm_provider.Reasoning_effort.High
-    | Llm_provider.Reasoning_effort.XHigh
-    | Llm_provider.Reasoning_effort.Max) as effort -> effort
-;;
-
+(* The levels of [--effort]: https://code.claude.com/docs/en/cli-reference#cli-flags *)
 let reasoning_args = function
   | None -> Ok []
   | Some Llm_provider.Reasoning_effort.None_ ->

@@ -42,22 +42,25 @@ export function ClockInput({ label, dayMinute, second = 0, disabled, onChange, .
  * A date in figures, as `2027-01-04`. A day before `today` is only shown, for 2027 is typed by way of the year 202, and
  * the browser sends no form with it.
  */
-export function DateInput({ label, day, today, disabled, onPick }: {
+export function DateInput({ label, day, today, disabled, onPick, onClear }: {
   readonly label: string
   readonly day: string
-  readonly today: string
+  /** Null when only the server can read the region's calendar. */
+  readonly today: string | null
   readonly disabled: boolean
   readonly onPick: (day: string) => void
+  readonly onClear?: () => void
 }) {
   const [typed, setTyped] = useState<string | null>(null)
   return html`
     <input type="date" className="wk-input tnum wk-when-date" aria-label=${label} disabled=${disabled}
-      min=${day < today ? undefined : today} max=${LAST_DAY}
+      min=${today === null || (day !== '' && day < today) ? undefined : today} max=${LAST_DAY}
       value=${typed ?? day} onBlur=${() => setTyped(null)}
       onChange=${(event: SyntheticEvent) => {
         const text = textOf(event)
         setTyped(text)
-        if (text >= today && text.length === LAST_DAY.length) onPick(text)
+        if (text === '') onClear?.()
+        else if ((today === null || text >= today) && text.length === LAST_DAY.length) onPick(text)
       }} />
   `
 }

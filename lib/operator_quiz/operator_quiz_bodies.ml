@@ -44,11 +44,15 @@ let author_request_id (session : Session.t) =
 
 let author_body ~prompt (session : Session.t) ~history ~scope records =
   let history = Quiz_course_laws.told Grading.open_debt scope history in
+  let mode = match session.study with
+    | Some { mode = Study.Read { format = (Quick | Explain); _ } as mode; _ } ->
+      [ "mode", `String (Study.name mode) ]
+    | Some { mode = Study.Read { format = Mixed; _ } | Study.Review _; _ } | None -> [] in
   let payload =
-    `Assoc [ "language", `String session.language; "questions", `Int session.questions;
+    `Assoc (mode @ [ "language", `String session.language; "questions", `Int session.questions;
              "history_scope", `String (History_scope.to_string scope);
              "material", `List (List.map Material.to_json records);
-             "items", `List (List.map item_json history) ] in
+             "items", `List (List.map item_json history) ]) in
   let* text = message_text payload in
   Ok (exact_body ~request_id:(author_request_id session) ~output:Exact_output.Author ~system:prompt text)
 

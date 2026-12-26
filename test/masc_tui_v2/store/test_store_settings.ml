@@ -690,6 +690,87 @@ let test_help_overlay_live_filter_and_esc () =
     (Option.equal Nav.equal_overlay m_closed.nav.overlay
        (Some (Nav.Settings Nav.Settings_general_ui)))
 
+let name_keeper (m : Model.t) suffix =
+  let press model event = fst (Update.step ~now:t0 model (Msg.Key_event event)) in
+  let typing = press m (char_key "n") in
+  let typed =
+    String.fold_left (fun model c -> press model (char_key (String.make 1 c))) typing suffix
+  in
+  press typed (key Keymap.Input.Enter)
+
+let keeper_draft () =
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let tab = Nav.Settings_keepers_companies in
+  let m = name_keeper
+    { m with nav = { m.nav with overlay = Some (Nav.Settings tab) };
+             config = Config_store.set_tab tab Config_store.empty } "alpha" in
+  let stage key value =
+    Config_store.stage_patch ~full_key:("keeper." ^ key)
+      (Wire_config.Set_scalar { table = "keeper"; key; value })
+  in
+  let config =
+    m.config |> stage "instructions" "자료를 대조합니다."
+    |> stage "sandbox_profile" "docker" |> stage "sandbox_image" "base"
+  in
+  { m with config }
+
+let send_config ~dry_run m =
+  let event = if dry_run then char_key "d" else char_key ~ctrl:true "s" in
+  let next, cmds = Update.step ~now:t0 m (Msg.Key_event event) in
+  match List.filter_map (function
+      | Cmd.Http_post { req = Cmd.Post_config_patch req; _ } -> Some req
+      | _ -> None) (Cmd.flatten cmds) with
+  | [ request ] when Bool.equal request.dry_run dry_run -> next, request
+  | _ -> Alcotest.fail "expected one config request in the chosen mode"
+
+let config_reply (m : Model.t) (request : Wire_config.patch_request) result =
+  let reply = Msg.Reply_config_patch
+    { target = request.target; dry_run = request.dry_run; ops = request.ops; result } in
+  Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply })
+
+let config_result ~dry_run name : Wire_config.patch_response =
+  { applied = not dry_run; dry_run; target = "keepers/" ^ name ^ ".toml";
+    changed = true; before_sha256 = "before"; new_sha256 = "after";
+    snapshot_id = None; snapshot_path = None; reload_scope = Wire_config.Next_turn;
+    unified_diff = ""; diff_hunks = []; validation_warnings = [] }
+
+let test_renamed_keeper_reply ~dry_run () =
+  let sent, alpha = send_config ~dry_run (keeper_draft ()) in
+  let renamed = name_keeper sent "b" in
+  let waiting, beta = send_config ~dry_run renamed in
+  let check_name = Alcotest.check (Alcotest.option Alcotest.string) in
+  check_name "first request" (Some "alpha") alpha.keeper_name;
+  check_name "renamed request" (Some "alphab") beta.keeper_name;
+  Alcotest.(check int) "all creation settings carried forward" 3 (List.length beta.ops);
+  let late outcome =
+    let next, commands = config_reply waiting alpha outcome in
+    let _, retry = send_config ~dry_run:false next in
+    check_name "still saving the renamed Keeper" beta.keeper_name retry.keeper_name;
+    Alcotest.(check bool) "the next save keeps all submitted fields" true (retry.ops = beta.ops);
+    Alcotest.(check bool) "no refetch for the new name" false
+      (List.exists (function
+          | Cmd.Http_get { req = Cmd.Get_config_schema _; _ } -> true
+          | _ -> false) (Cmd.flatten commands));
+    Alcotest.(check bool) "the renamed request still awaits its own answer" true
+      (if dry_run then next.config.dry_run_preview = Config_store.Dry_run_loading
+       else match next.config.save_state with Config_store.Save_in_flight _ -> true | _ -> false);
+    next
+  in
+  let response = config_result ~dry_run "alpha" in
+  let after_old = late (Ok response) in
+  ignore (late (Error (Msg.Http_error { status = 409; body = ""; api_error = None })) : Model.t);
+  let own = config_result ~dry_run "alphab" in
+  let current, _ = config_reply after_old beta (Ok own) in
+  if dry_run then (
+    Alcotest.(check bool) "own preview available" true
+      (current.config.dry_run_preview = Config_store.Dry_run_ready own);
+    let renamed_again = name_keeper current "c" in
+    Alcotest.(check bool) "already shown preview cleared on rename" true
+      (renamed_again.config.dry_run_preview = Config_store.Dry_run_idle))
+  else
+    Alcotest.(check int) "own save clears the submitted fields" 0
+      (Config_store.dirty_count current.config)
+
 let suites =
   [ ( "domains"
     , [ Alcotest.test_case "knowledge defaults & config strict patch" `Quick
@@ -702,7 +783,11 @@ let suites =
             test_help_overlay_live_filter_and_esc
       ] )
   ; ( "settings"
-    , [ Alcotest.test_case "round1 Settings tabs/target reset & I->Esc->Ctrl+K/?"
+    , [ Alcotest.test_case "renamed Keeper keeps its draft across an earlier save" `Quick
+            (test_renamed_keeper_reply ~dry_run:false)
+      ; Alcotest.test_case "renamed Keeper keeps its own preview" `Quick
+            (test_renamed_keeper_reply ~dry_run:true)
+      ; Alcotest.test_case "round1 Settings tabs/target reset & I->Esc->Ctrl+K/?"
             `Quick test_round1_settings_and_overlay_transitions
       ; Alcotest.test_case
             "config schema+meta applied atomically (task-3789/#53658)" `Quick

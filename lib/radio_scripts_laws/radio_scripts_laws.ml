@@ -334,8 +334,10 @@ let reviewed_intro s editor reviewed introduced =
 let full_hearing introduced spoken played ended length before =
   (&&)
     ((&&)
-      ((&&) ((&&) ((<) introduced spoken) ((<=) spoken played)) ((<) 0
-        length)) ((<=) ((+) played length) ended)) ((<=) ended before)
+      ((&&) ((&&) ((<) introduced spoken) ((<=) spoken played))
+        ((<) 0 length))
+      ((<=) ((+) played length) ended))
+    ((<=) ended before)
 
 (** val reusable : bool -> bool -> bool -> bool -> bool **)
 

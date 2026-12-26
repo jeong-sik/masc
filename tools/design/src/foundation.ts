@@ -20,6 +20,7 @@
 // that is, and whether a name is missing or the names run in a circle, the
 // add-on decides with its proven code, and `order` on the command line.
 import { type Expression, namesIn, readValue, Refusal, refuse, tokens, type Unit } from './expression.ts'
+import { fits, type Share, written } from './share.ts'
 
 /**
  * The parts that a design can take from another one. The sizes of words are
@@ -121,6 +122,9 @@ function definition(name: string, rest: string, line: number, facet: Facet | und
   return { name, facet: name === SCREEN ? undefined : facet, line, value: readValue(light), dark: dark === undefined ? undefined : readValue(dark.slice('dark:'.length)), because, text }
 }
 
+/** A bound as it is compared. A share of the picture is written in percent. */
+export const boundOf = (measure: Measure, value: number): Share => { const [parts, whole] = written(value); return [parts, measure === 'area' ? whole * 100 : whole] }
+
 const PROMISE = /^([a-z]+)\s*(?:\(([^)]*)\))?\s*(<=|>=|=|in)\s*(.+)$/
 
 function promise(rest: string, line: number): Keep {
@@ -138,6 +142,7 @@ function promise(rest: string, line: number): Keep {
   const [low, high] = parts
   if (!low || parts.length > 2) return refuse('the bound is one number, or two as in "30..42"')
   if (measure === 'area' && parts.some(part => part.unit !== '%')) return refuse('write a share of the picture in %, as in 4%')
+  if (parts.some(part => !fits(boundOf(measure, part.value)))) return refuse('the bound has more digits than can be compared; seven are enough')
   if (relation === 'in') {
     if (!high) return refuse('after "in" come two numbers, as in "30..42"')
     if (high.unit !== low.unit && low.unit !== '') return refuse('the two bounds have different units')

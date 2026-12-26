@@ -12,7 +12,7 @@ type t =
 
 type inventory =
   | Listed of string list
-  | Unavailable  (** The last recorded volume has not been confirmed on disk. *)
+  | Unconfirmed  (** The last recorded volume has not been confirmed on disk. *)
 
 val offered :
   base_path:string ->

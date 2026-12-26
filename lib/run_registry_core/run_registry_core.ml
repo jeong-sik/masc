@@ -694,12 +694,6 @@ module Make (Payload : Payload) = struct
         `Registered (replace_entry_locked t ~payload_shed entry)))
   ;;
 
-  let register_if_absent t ~id ~started_at ~registration =
-    match register_if_absent_with_delta t ~id ~started_at ~registration with
-    | `Registered _ -> `Registered
-    | `Already_exists -> `Already_exists
-  ;;
-
   let complete_with_delta_internal t ~id ~make_completion =
     Cross_context_mutex.with_durable_lock t.mutation_mutex (fun () ->
       let current = Atomic.get t.state in

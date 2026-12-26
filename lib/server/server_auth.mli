@@ -210,10 +210,6 @@ val respond_no_store_json_value :
     adds [cache-control: private, no-store]. [cors] replaces the public-read
     headers computed from the request. *)
 
-val auth_error_json : Masc_domain.masc_error -> string
-(** Render a public auth error as the standard JSON envelope. Credential store
-    outages have a fixed message and code. *)
-
 val auth_error_headers :
   status:Httpun.Status.t -> cors:(string * string) list -> (string * string) list
 (** Shared HTTP/1 and HTTP/2 headers for generic auth errors. Unauthorized
@@ -251,7 +247,7 @@ val auth_refusal_response :
 
 val respond_auth_error :
   Httpun.Request.t -> Http_reqd.t -> Masc_domain.masc_error -> unit
-(** Compose [http_status_of_auth_error] + [auth_error_json] + generic Bearer
+(** Compose [http_status_of_auth_error] + the public error body + generic Bearer
     challenge + CORS, and log the refused path and status once for both
     protocols. *)
 

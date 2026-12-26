@@ -338,10 +338,6 @@ let decode_fact_ref_fields ~extra json =
   let* fact = fact_of_fields ~keeper_id ~claim_sha256 in
   Ok (fact, fields)
 
-let fact_ref_of_json json =
-  let* fact, _ = decode_fact_ref_fields ~extra:[] json in
-  Ok fact
-
 let decode_fact json =
   let* fact, fields = decode_fact_ref_fields ~extra:["disposition"] json in
   let* disposition = decode_disposition (List.assoc "disposition" fields) in

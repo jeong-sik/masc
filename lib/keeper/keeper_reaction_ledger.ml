@@ -2085,14 +2085,6 @@ let summary_read_error_count json =
   | _ -> 0
 ;;
 
-(* Written out so the exhaustive match is what fails when a case is added,
-   rather than a caller quietly missing the new string. *)
-let fleet_summary_status_strings =
-  List.map
-    keeper_summary_status_to_string
-    [ Summary_empty; Summary_ok; Summary_degraded; Summary_unknown; Summary_unavailable ]
-;;
-
 let unavailable_fleet_summary_json () =
   `Assoc
     [ "schema", `String fleet_summary_schema

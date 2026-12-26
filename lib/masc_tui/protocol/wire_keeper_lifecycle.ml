@@ -12,55 +12,6 @@ type keeper_lifecycle_op =
   | Keeper_shutdown
   | Keeper_reset
 
-let equal_keeper_lifecycle_op a b =
-  match (a, b) with
-  | Keeper_boot, Keeper_boot
-  | Keeper_wakeup, Keeper_wakeup
-  | Keeper_pause, Keeper_pause
-  | Keeper_shutdown, Keeper_shutdown
-  | Keeper_reset, Keeper_reset ->
-      true
-  | ( Keeper_resume { operator_operation_id = x }
-    , Keeper_resume { operator_operation_id = y } ) ->
-      String.equal x y
-  | ( Keeper_boot
-    , ( Keeper_wakeup
-      | Keeper_pause
-      | Keeper_resume _
-      | Keeper_shutdown
-      | Keeper_reset ) )
-  | ( Keeper_wakeup
-    , ( Keeper_boot
-      | Keeper_pause
-      | Keeper_resume _
-      | Keeper_shutdown
-      | Keeper_reset ) )
-  | ( Keeper_pause
-    , ( Keeper_boot
-      | Keeper_wakeup
-      | Keeper_resume _
-      | Keeper_shutdown
-      | Keeper_reset ) )
-  | ( Keeper_resume _
-    , ( Keeper_boot
-      | Keeper_wakeup
-      | Keeper_pause
-      | Keeper_shutdown
-      | Keeper_reset ) )
-  | ( Keeper_shutdown
-    , ( Keeper_boot
-      | Keeper_wakeup
-      | Keeper_pause
-      | Keeper_resume _
-      | Keeper_reset ) )
-  | ( Keeper_reset
-    , ( Keeper_boot
-      | Keeper_wakeup
-      | Keeper_pause
-      | Keeper_resume _
-      | Keeper_shutdown ) ) ->
-      false
-
 let keeper_lifecycle_path ~keeper = function
   | Keeper_boot ->
       Printf.sprintf "/api/v1/keepers/%s/boot" (percent_encode keeper)

@@ -21,11 +21,7 @@ module Mono : sig
   val after_ms : t -> int -> t
   (** [after_ms at ms] advances [at] by [max 0 ms] milliseconds. *)
 
-  val sub_ns : t -> since:t -> int64
-  (** Signed nanosecond difference [t - since]. *)
-
   val seconds_since : t -> since:t -> float
-  val ms_since : t -> since:t -> float
   val us_since : t -> since:t -> int
 
   val of_wall : now:t -> wall_now:float -> float -> t

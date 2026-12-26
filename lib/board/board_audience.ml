@@ -53,21 +53,6 @@ let address_of_text ~lookup content =
         | _ :: _ as recipients -> Ok (Explicit_targets recipients, unresolved)))
 ;;
 
-(* The Keeper side reads the text again for its explicit-mention flag; it
-   asks for names the way an author wrote them and does not decide who
-   receives the post. *)
-let direct_targets_of_text content =
-  match Board_addressing.parse content with
-  | Board_addressing.Raw_targets candidates ->
-    candidates
-    |> List.filter_map (fun candidate ->
-      match Agent_id.parse candidate with
-      | Ok target -> Some target
-      | Error _ -> None)
-    |> List.sort_uniq compare_agent_id
-  | Board_addressing.(Broadcast_all | Unsupported_broadcast _ | No_explicit_address) -> []
-;;
-
 let address_text ~title ~content =
   String.concat
     "\n"

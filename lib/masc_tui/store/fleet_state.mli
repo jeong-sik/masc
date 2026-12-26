@@ -187,8 +187,6 @@ type t = {
 
 val empty : t
 
-val equal_chat_display_origin : chat_display_origin -> chat_display_origin -> bool
-val equal_thinking_display : thinking_display -> thinking_display -> bool
 val equal_group_axis : group_axis -> group_axis -> bool
 val group_axis_label : group_axis -> Say.t
 

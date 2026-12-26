@@ -785,11 +785,6 @@ let wallet_balance_milli ~keeper_id state =
   raw_balance (Keeper_wallet keeper_id) state
 ;;
 
-let treasury_balance_milli ~corp_id state =
-  let* _book = get_corp_book corp_id state in
-  Ok (raw_balance (Corp_treasury corp_id) state)
-;;
-
 let share_balance ~corp_id ~holder_id state =
   match String_map.find_opt corp_id state.corps with
   | None -> Z.zero

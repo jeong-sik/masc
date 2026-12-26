@@ -890,14 +890,6 @@ let decode_sandboxes_fleet_read ~observed_at json =
              unobserved_reasons;
            })
 
-let decode_sandboxes_read ~observed_at json =
-  match decode_sandboxes_fleet_read ~observed_at json with
-  | Error _ as err -> err
-  | Ok Sandboxes_fleet_pending -> Ok None
-  | Ok (Sandboxes_fleet_ready snap) -> Ok (Some snap)
-  | Ok (Sandboxes_fleet_unavailable { message }) ->
-      Error ("sandboxes unavailable: " ^ message)
-
 let decode_sandboxes_snapshot ~observed_at json =
   match decode_sandboxes_fleet_read ~observed_at json with
   | Error _ as err -> err

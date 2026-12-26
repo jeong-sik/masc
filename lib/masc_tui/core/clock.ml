@@ -33,13 +33,8 @@ module Mono = struct
       if Int64.compare ms64 max_ms >= 0 then Int64.max_int
       else add_ns at (Int64.mul ms64 nanoseconds_per_ms)
 
-  let sub_ns at ~since = Int64.sub at since
-
   let seconds_since at ~since =
     Int64.to_float (Int64.sub at since) /. nanoseconds_per_second
-
-  let ms_since at ~since =
-    Int64.to_float (Int64.sub at since) /. 1e6
 
   let us_since at ~since =
     let diff = Int64.sub at since in

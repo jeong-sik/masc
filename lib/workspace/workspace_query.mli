@@ -136,11 +136,6 @@ val get_active_agents_observed :
     consume the names. A caller already reporting its own state observation
     can pass [known_state] to reuse that membership without a second read. *)
 
-(** Like {!get_agents_raw} but returns [[]] when not initialized
-    instead of raising.  Includes inactive agents.
-    Useful for keeper backlog-triage enrollment. *)
-val get_all_agents : config -> Masc_domain.agent list
-
 (** {1 Agent Membership} *)
 
 (** Check if an agent has an active session the current workspace. *)

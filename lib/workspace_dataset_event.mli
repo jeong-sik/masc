@@ -211,11 +211,6 @@ val try_announce : dataset -> (unit, exn) result
     neither counted nor logged. For a caller that keeps the last value it
     announced ({!Last_announced}). *)
 
-val try_announce_dashboard_observation :
-  scope:Sse_event.Types.dashboard_observation_scope ->
-  Sse_event.Types.dashboard_observation_topic -> (unit, exn) result
-(** {!try_announce} of the [Dashboard_observation] dataset. *)
-
 val announce_lane_addon : instance_id:string -> visibility:Yojson.Safe.t -> unit
 (** Announce an open Add-on with its durable reader visibility. Live and replay
     delivery rejects a missing or malformed visibility instead of exposing the

@@ -534,13 +534,6 @@ let get_active_agents_observed ?known_state config =
     Replaces the former [get_agents_raw_in_workspace]. *)
 let get_active_agents config = fst (get_active_agents_observed config)
 
-(** Like [get_agents_raw] but returns [[]] when not initialized
-    instead of raising.  Includes inactive agents.
-    Useful for keeper backlog-triage enrollment. *)
-let get_all_agents config =
-  if not (is_initialized config) then []
-  else all_agent_records config
-
 let is_agent_active_at_path config path =
   match read_json_opt config path with
   | None -> false

@@ -8,8 +8,6 @@ type t =
   ; outcome : outcome
   }
 
-let envelope_field = "sandbox_volume_gc_report"
-
 let steps ~ready ~resolve_claims_image ~judge =
   match ready () with
   | Error reason -> Skipped reason

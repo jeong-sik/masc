@@ -7,11 +7,6 @@ module For_testing : sig
   val claude_error_to_core_error :
     Runtime_claude_error.error -> Agent_core.Error.t
 
-  val claude_error_to_core_error_for_account :
-    account:Runtime_claude_account.authorized_account ->
-    Runtime_claude_error.error ->
-    Agent_core.Error.t
-
   val host_stop_turn_identity : session_id:string -> turn_count:int -> string
   (** Deterministic durable identity used when a dynamic-tool host stop arrives
       before Claude emits its terminal result-frame turn id. *)
@@ -36,17 +31,6 @@ module For_testing : sig
   val unbounded_capacity_bytes : int
   (** [capacity_bytes] of a turn's first attempt, before a typed overflow
       narrows it. *)
-
-  val observe_resume_shrink_capacity
-    :  input_source:Keeper_request_source.t
-    -> capacity_bytes:int
-    -> turn_start:Keeper_carried_front.turn_start
-    -> keeper_name:string
-    -> runtime_id:string
-    -> Agent_core.Types.message list
-    -> (int option * int option, Agent_core.Error.t) result
-  (** Run the projection under [Runtime_claude_turn.Resume] and return
-      the observed next capacity and floor, in bytes. *)
 
   val session_failure_of_client_error
     :  Runtime_claude_error.error

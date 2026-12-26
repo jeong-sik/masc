@@ -33,8 +33,6 @@ module Common : sig
   val loading : t
   val empty : t
   val no_data : t
-  val nothing_to_display : t
-  val select_item : t
   val retry : t
   val reload : t
   val apply : t

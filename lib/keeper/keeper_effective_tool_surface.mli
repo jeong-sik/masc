@@ -85,11 +85,6 @@ val approval_surface :
 (** The declared surface of the eligible head and its spares. [direct_mcp]
     identifies a client whose profile servers the review policy omits. *)
 
-val approval_posture :
-  base_path:string -> keeper_name:string -> (Runtime_native_tools.posture, string) result
-(** Strongest native posture among eligible clients on the current route.
-    Agent Core has no built-in tools. A missing route is a separate error. *)
-
 val resolve : config:Workspace.config -> keeper_name:string -> outcome
 
 module For_testing : sig

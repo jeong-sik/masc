@@ -159,8 +159,6 @@ type keeper_turn_row = {
   state : keeper_turn_state;
 }
 
-val turn_lane_of_string : string -> turn_lane option
-
 val turn_preview_activity_of_string : string -> turn_preview_activity option
 
 val turn_preparation_phase_of_string : string -> turn_preparation_phase option

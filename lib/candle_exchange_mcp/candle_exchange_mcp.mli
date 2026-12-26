@@ -56,4 +56,3 @@ type efficiency_report = {
 }
 
 val evaluate_token_efficiency : telemetry_sample -> efficiency_report
-val efficiency_report_to_yojson : efficiency_report -> Yojson.Safe.t

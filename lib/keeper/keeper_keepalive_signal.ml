@@ -340,13 +340,7 @@ let adaptive_idle_apply ~now action (state : adaptive_idle_state) =
   Cadence.advance idle_policy now (consume_periodic ~now) action state
 ;;
 
-let adaptive_idle_hold_stage ~now state = adaptive_idle_apply ~now Hold_stage state
 let adaptive_idle_after_self_wake ~now state = adaptive_idle_apply ~now Self_wake state
-let adaptive_idle_after_served_boundary ~now state = adaptive_idle_apply ~now Schedule_alone state
-
-let adaptive_idle_after_reaction_at_boundary ~now : adaptive_idle_state =
-  Cadence.reset (consume_periodic ~now) idle_policy.initial idle_policy.reacted
-;;
 
 let adaptive_idle_pull_in_on_reactive ~now state = adaptive_idle_apply ~now Pull_in state
 

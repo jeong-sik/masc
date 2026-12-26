@@ -1301,6 +1301,5 @@ let make_hooks
 module For_testing = struct
   let tool_input_shape_for_log = tool_input_shape_for_log
   let tool_input_keys_for_log = tool_input_keys_for_log
-  let cost_usd_json = Json_encode.float_opt
   let usage_missing_of_usage = usage_missing_of_usage
 end

@@ -323,10 +323,6 @@ let observe_cost_24h_usd_now ?(name = __FUNCTION__) ~base_path () =
   finish_cost_24h_observation ~base_path ~cache_was_absent shared
 ;;
 
-let read_cost_24h_usd ~base_path ~now =
-  (observe_cost_24h_usd ~base_path ~now).cost_usd
-;;
-
 let observation_dataset = Workspace_dataset_event.dataset_name
     (Workspace_dataset_event.Dashboard_observation { topic = `Model_metrics; scope = `Workspace })
 

@@ -12,8 +12,6 @@ type t =
 
 val to_string : t -> string
 
-val all_custom_events : t list
-
 (** {1 Unified lifecycle event sum type (#8856)}
 
     Wire vocabulary for [Keeper_event_publisher.publish_keeper_lifecycle]. The

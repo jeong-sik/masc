@@ -88,7 +88,6 @@ val disable_kitty_keyboard : string
 module Ime : sig
   val latin_keys : string -> string list option
   val single_latin_key : string -> string option
-  val latin_text : string -> string
 end
 
 type t

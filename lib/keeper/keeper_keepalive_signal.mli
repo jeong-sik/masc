@@ -253,19 +253,6 @@ val adaptive_idle_after_self_wake :
     up to [Idle_2h]. The turn's result does not matter: a failed self-wake
     backs off the same way. *)
 
-val adaptive_idle_after_served_boundary :
-  now:float -> adaptive_idle_state -> adaptive_idle_state
-(** A completed due schedule served the boundary (#54338). The stage returns to
-    [Idle_30m] and the next self-wake is one start interval after [now]. A
-    schedule served alone preserves any earlier reaction. When both run,
-    use {!adaptive_idle_after_reaction_at_boundary}. *)
-
-val adaptive_idle_after_reaction_at_boundary :
-  now:float -> adaptive_idle_state
-(** A reaction served a periodic boundary or a due schedule. The stage
-    returns to [Idle_30m], the next self-wake is one start interval after
-    [now], and that self-wake sees the reaction. *)
-
 val adaptive_idle_pull_in_on_reactive :
   now:float -> adaptive_idle_state -> adaptive_idle_state
 (** A reaction cycle off the boundary, whether its turn finished or failed. The
@@ -274,7 +261,6 @@ val adaptive_idle_pull_in_on_reactive :
     [min next_spontaneous_at (now + start)], so a boundary that came due
     during the reaction is still served. *)
 val adaptive_idle_stage : adaptive_idle_state -> idle_backoff_stage
-val adaptive_idle_hold_stage : now:float -> adaptive_idle_state -> adaptive_idle_state
 val adaptive_idle_due_at : base_interval_sec:float -> adaptive_idle_state -> float
 val adaptive_idle_remaining : now:float -> base_interval_sec:float -> adaptive_idle_state -> float
 val adaptive_idle_is_due : now:float -> base_interval_sec:float -> adaptive_idle_state -> bool

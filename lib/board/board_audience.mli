@@ -4,10 +4,6 @@ include module type of struct
   include Board_types
 end
 
-val direct_targets_of_text : string -> Agent_id.t list
-(** Exact single-at target tokens, canonicalized and deduplicated. Broadcast
-    and unsupported double-at selectors are not direct targets. *)
-
 val audience_for_post
   :  lookup:Recipient_lookup.t
   -> post_kind:post_kind

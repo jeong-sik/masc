@@ -106,6 +106,7 @@ let test_a_turn_row_as_written_is_a_point_of_the_chart () =
     Keeper_metrics_window.of_rows [ row "tool_execute"; row "tool_read" ]
   in
   check int "points" 2 (List.length series);
+  check int "samples" 2 summary.sample_points;
   check int "turns" 2 summary.turn_points;
   check int "tool calls" 2 summary.tool_call_count
 ;;

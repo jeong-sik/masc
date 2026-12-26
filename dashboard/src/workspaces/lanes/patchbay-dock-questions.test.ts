@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { h } from '../../lib/html'
-import type { DockAnswer, DockQuestion } from './patchbay-dock'
+import type { DockAnswer, DockQuestion } from '../../patchbay/patchbay-dock'
 import { PatchbayDockQuestions, type PatchbayDockQuestionsProps } from './patchbay-dock-questions'
 
 const QUESTIONS: readonly DockQuestion[] = [

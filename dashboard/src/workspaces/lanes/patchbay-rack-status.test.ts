@@ -7,7 +7,7 @@ import {
   type PatchbayGroup,
   type PatchbayUndelivered,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import {
   cableGateExpr,
   chipBlockedReasons,

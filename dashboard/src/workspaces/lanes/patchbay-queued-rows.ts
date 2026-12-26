@@ -9,7 +9,7 @@
  */
 
 import { PATCH_ACTIVITY, queuedCountText } from '../../lib/patchbay-delivery'
-import { formatRelativeTimeKo, type PatchbayCableWaiting } from './patchbay-model'
+import { formatRelativeTimeKo, type PatchbayCableWaiting } from '../../patchbay/patchbay-model'
 
 /** Several cables' rows read as one. */
 export interface QueuedRowsSummary {

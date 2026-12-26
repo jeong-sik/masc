@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { CableFlowState, PatchbayCable } from './patchbay-model'
+import type { CableFlowState, PatchbayCable } from '../../patchbay/patchbay-model'
 import {
   summarizeModule,
   summaryPosition,

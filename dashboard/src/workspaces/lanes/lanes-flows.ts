@@ -35,7 +35,7 @@ import {
   type PatchbayRefusedFile,
   type PatchbaySnapshot,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { drawnCableState, jackRingsFor, readPatchStatus, type PatchStatusParts } from './patchbay-rack-status'
 
 /** What a module on a flow's stage shows beside its name. */

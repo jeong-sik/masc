@@ -12,7 +12,7 @@ import {
   type PatchbayGroup,
   type PatchbayPatch,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { directCardKey, groupKey, keeperKey, keepersWiredBy, memberCardKey } from './patchbay-rack-helpers'
 import type { RackView } from './patchbay-rack-scope'
 import type { ShelfKeeper, ShelfModules } from './patchbay-shelf-modules'

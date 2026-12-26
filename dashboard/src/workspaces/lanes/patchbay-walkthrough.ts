@@ -9,18 +9,19 @@
  * pre-existing server groups/tools.
  */
 
-import type { BuiltInCoverSlug, LaneArchetype } from './lane-identity'
+import type { BuiltInCoverSlug } from './lane-identity'
 import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
 import {
   newCable,
   nextUniqueSlug,
   renderPatchToml,
   TOOL_RESULT_PORTS,
+  type LaneArchetype,
   type PatchbayCable,
   type PatchbayGroup,
   type PatchbayPatch,
   type PatchbayToolPort,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { wiredGroupIds } from './patchbay-rack-scope'
 import { toolKey } from './patchbay-rack-helpers'
 

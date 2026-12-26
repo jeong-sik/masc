@@ -79,7 +79,7 @@ import {
   type PatchbayUtility,
   nextFreePatchId,
   patchFromTemplate,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import {
   missingWalkthroughGroupIds,
   PATCHBAY_WALKTHROUGH_TRACKS,
@@ -88,7 +88,7 @@ import {
   walkthroughKeepBlockedCopy,
 } from './patchbay-walkthrough'
 import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
-import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
+import { forgetUnsavedPatch, keepUnsavedPatch } from '../../patchbay/patchbay-drafts'
 import { hiddenModulesByPatch } from './patchbay-hidden-modules'
 import { PatchbayRack } from './patchbay-rack'
 import { storageFailureMessage } from './patchbay-rack-helpers'
@@ -98,7 +98,7 @@ import {
   buildPresetPreviewGroups,
 } from './patchbay-presets'
 import { PATCHBAY_PRESETS, findPatchbayPreset, shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
-import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -107,7 +107,7 @@ import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowInde
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 import { WALK_FORM_TEXT } from './patchbay-walk-form'
 import { refusedReasonLabel } from '../../lib/patchbay-refused-reason'
-import { WALK_REFUSED_LEAD, walkLawText } from './patchbay-walk-law'
+import { WALK_REFUSED_LEAD, walkLawText } from '../../patchbay/patchbay-walk-law'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import {
   readKeeperIdentityConnections,

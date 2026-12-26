@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { h } from '../../lib/html'
 import { ApprovalRules, useApprovalEntry } from './patchbay-approval-rules'
-import { patchRequiresOperatorAuthority, renderPatchToml, type PatchbayOutsideTextRule } from './patchbay-model'
+import { patchRequiresOperatorAuthority, renderPatchToml, type PatchbayOutsideTextRule } from '../../patchbay/patchbay-model'
 
 afterEach(cleanup)
 

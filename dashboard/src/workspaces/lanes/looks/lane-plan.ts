@@ -10,7 +10,7 @@ import { moduleAddrKey } from '../../../lib/patchbay-address'
 import {
   cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseInJack, parseOutJack, wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
-} from '../patchbay-model'
+} from '../../../patchbay/patchbay-model'
 import { clonePatch } from '../patchbay-rack-helpers'
 import { eventLabel } from './event-name'
 import { receiverOf, senderOf } from './jack-ends'

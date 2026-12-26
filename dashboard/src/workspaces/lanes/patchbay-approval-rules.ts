@@ -1,9 +1,9 @@
 import { useId, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from './patchbay-model'
+import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { approvalRuleLabel as label } from '../../lib/patchbay-approval-labels'
 import { channelWriterLabels } from '../../lib/patchbay-channel-writers'
-import type { NewApprovalRule } from './patchbay-drafts'
+import type { NewApprovalRule } from '../../patchbay/patchbay-drafts'
 import './patchbay-approval-rules.css'
 
 type Policy = NonNullable<PatchbaySnapshot['outsideTextPolicy']>

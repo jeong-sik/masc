@@ -66,8 +66,8 @@ import { VirtualList } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
 import { createButtonFace } from '../../components/common/list-head-buttons'
 import { ReadState } from '../../components/common/read-state'
+import { GOAL_PHASES } from '../../lib/goal-phase-tone'
 import {
-  GOAL_PHASES,
   availableGoalActions,
   decodeGoalConfirmation,
   goalActivitySourceLabel,

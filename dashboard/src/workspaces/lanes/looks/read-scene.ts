@@ -18,7 +18,7 @@ import {
   type PatchbayCable,
   type PatchbayPatch,
   type PatchbaySnapshot,
-} from '../patchbay-model'
+} from '../../../patchbay/patchbay-model'
 import { eventLabel } from './event-name'
 import { tintFlows } from './flow-tints'
 import { receiverOf, senderOf } from './jack-ends'

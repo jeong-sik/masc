@@ -1,6 +1,6 @@
 /** What an event is called on the Lanes screen, wherever a look, a card or a question names one. */
 
-import { outEventLabel, parseOutJack, type ParsedOutJack } from '../patchbay-model'
+import { outEventLabel, parseOutJack, type ParsedOutJack } from '../../../patchbay/patchbay-model'
 
 /** An id without a space in it, such as `script_review`. A name somebody wrote stays as they wrote it. */
 const ID = /^[\x21-\x7e]+$/

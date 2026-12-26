@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, within } from '@testing-library/react'
 import { h } from '../../lib/html'
-import type { PatchbayWalk } from './patchbay-model'
+import type { PatchbayWalk } from '../../patchbay/patchbay-model'
 import { WALK_CARD_TEXT, WalkCard, isReviewer, onlyReviews, walkCardFacts, walkMemory } from './patchbay-walk-card'
 
 afterEach(cleanup)

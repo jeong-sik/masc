@@ -9,7 +9,7 @@ import type { RackForms } from './patchbay-rack-forms'
 import { moveKeeperBetweenGroups } from './patchbay-rack-helpers'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
 import type { RackWrites } from './patchbay-rack-writes'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 
 export interface GroupWrites {
   /** Adds the group the open form describes. */

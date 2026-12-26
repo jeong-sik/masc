@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sessionEpoch } from '../../../core/auth'
 import { ok } from '../../../lib/result'
 import { shellToasts } from '../../../shell/shell-state'
-import { forgetUnsavedPatch, keepUnsavedPatch } from '../patchbay-drafts'
+import { forgetUnsavedPatch, keepUnsavedPatch } from '../../../patchbay/patchbay-drafts'
 import { DESK, desk, DRAFT, FILED, flow, inbox, line, ownedBy, readDocument, TEAM_ALL } from './lane-desk.test-fixture'
 import { laneMovesFor } from './lane-hand'
 

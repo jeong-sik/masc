@@ -11,7 +11,7 @@ import {
   renderPatchToml,
   type PatchbayPatch,
   type PatchbayTemplate,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
 import type { RackForms } from './patchbay-rack-forms'

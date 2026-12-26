@@ -79,7 +79,7 @@ import {
   type PatchbayJudge,
   type PatchbayPatch,
   type PatchbaySnapshot,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { moduleEdits } from './patchbay-module-edits'
 import { ModuleSummaryLayer, useModuleSummary, type ModuleSummaryInput } from './patchbay-module-summary'
 import { IT_STUDIO_TEMPLATE_ID, PatchbayPracticeBar } from './patchbay-practice'
@@ -116,7 +116,7 @@ import { drawnCableStates, patchListLines, readPatchStatus } from './patchbay-ra
 import { useRackSync } from './patchbay-rack-sync'
 import { useRackWrites } from './patchbay-rack-writes'
 import { groupCard, groupSeats, groupSummary } from './patchbay-receiver-strips'
-import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { shelfLayoutSignature } from './patchbay-shelf-layout'
 import { useShelfModules, workspaceKeepers } from './patchbay-shelf-modules'
 import { useShelfView } from './patchbay-shelf-view'

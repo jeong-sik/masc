@@ -25,7 +25,7 @@ import {
   type PatchbayCable,
   type PatchbaySignalKind,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { wakeModeText } from './patchbay-keeper-card'
 import { drawnCableState, type CableDrawContext } from './patchbay-rack-status'
 import type { CableActivity } from './patchbay-cable-activity'

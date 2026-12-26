@@ -7,6 +7,7 @@
  */
 
 import { signal } from '@preact/signals-react'
+import type { CanonicalGoalPhase } from './goal-phase-tone'
 
 export type UiLang = 'ko' | 'en'
 
@@ -262,7 +263,7 @@ export const GOAL_PHASE_COPY = Object.freeze({
   Paused: { ko: '일시정지', en: 'Paused' },
   Completed: { ko: '완료', en: 'Completed' },
   Dropped: { ko: '중단', en: 'Dropped' },
-} as const satisfies Record<string, BilingualCopy>)
+} as const satisfies Record<CanonicalGoalPhase, BilingualCopy>)
 
 export type GoalPhaseCopyKey = keyof typeof GOAL_PHASE_COPY
 

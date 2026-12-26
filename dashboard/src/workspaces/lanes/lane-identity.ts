@@ -7,49 +7,40 @@
  * and strict CSP-safe cover validation matching `lib/patchbay/patchbay_toml.ml`.
  */
 
-import type { PatchbayPatch } from './patchbay-model'
-
-export type LaneArchetype = 'goal' | 'pipeline' | 'watch' | 'solo'
+import type { LaneArchetype, PatchbayPatch } from '../../patchbay/patchbay-model'
 
 /**
  * A patch's kind is a label a person chose: the `archetype` its TOML holds. Nothing guesses it, and the signal
  * flow never reads it. One name per value is used on every screen.
  */
-export interface LaneArchetypeMeta {
-  readonly id: LaneArchetype
-  readonly label: string
-  readonly description: string
+type ArchetypeLabels = {
+  readonly [K in LaneArchetype]: { readonly id: K; readonly label: string; readonly description: string }
 }
 
-export const LANE_ARCHETYPES: readonly LaneArchetypeMeta[] = [
-  {
+export const LANE_ARCHETYPE_META: ArchetypeLabels = {
+  goal: {
     id: 'goal',
     label: '목표 캠페인',
     description: '목표 달성을 중심으로 그룹·작업을 묶는 흐름',
   },
-  {
+  pipeline: {
     id: 'pipeline',
     label: '그룹 파이프라인',
     description: '여러 그룹·모듈을 거쳐 전달·검수하는 흐름',
   },
-  {
+  watch: {
     id: 'watch',
     label: '신호 반응',
     description: 'Add-on·도구 신호를 받아 움직이는 흐름',
   },
-  {
+  solo: {
     id: 'solo',
     label: '단독 작업',
     description: '단일 담당자가 자율적으로 처리하는 흐름',
   },
-] as const
-
-export const LANE_ARCHETYPE_META: Readonly<Record<LaneArchetype, LaneArchetypeMeta>> = {
-  goal: LANE_ARCHETYPES[0]!,
-  pipeline: LANE_ARCHETYPES[1]!,
-  watch: LANE_ARCHETYPES[2]!,
-  solo: LANE_ARCHETYPES[3]!,
 }
+
+export const LANE_ARCHETYPES = Object.values(LANE_ARCHETYPE_META)
 
 /** The covers the dashboard ships, in the order the picker shows them. */
 export const BUILT_IN_COVER_SLUGS = [

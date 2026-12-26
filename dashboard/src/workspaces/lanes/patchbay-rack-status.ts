@@ -8,7 +8,7 @@
  * sentence follow together.
  */
 
-import { everyGate, hasGate } from './patchbay-gate'
+import { everyGate, hasGate } from '../../patchbay/patchbay-gate'
 import {
   cableRecordOf,
   classifyCableSignal,
@@ -29,7 +29,7 @@ import {
   type PatchbayUtility,
   SILENT_JACK_WORD,
   UNDELIVERED_WORD,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { groupNames, NO_PULSE } from './patchbay-rack-helpers'
 
 type GateCable = Pick<PatchbayCable, 'fromJack' | 'gate'>

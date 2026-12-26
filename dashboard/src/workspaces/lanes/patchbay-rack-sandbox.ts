@@ -4,7 +4,7 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react'
-import type { PatchbayTemplate } from './patchbay-model'
+import type { PatchbayTemplate } from '../../patchbay/patchbay-model'
 import { findPatchbayPreset, resolvePatchbayPresets, type PatchbayPreset } from './patchbay-presets'
 import type { PatchOnRack } from './patchbay-rack-draft'
 import { clonePatch } from './patchbay-rack-helpers'

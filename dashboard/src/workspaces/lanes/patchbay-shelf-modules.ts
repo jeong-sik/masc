@@ -21,7 +21,7 @@ import {
   type PatchbayToolPort,
   type PatchbayUtility,
   type PatchbayWalk,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import {
   addonKey,
   fusionKey,

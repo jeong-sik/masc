@@ -24,7 +24,7 @@ import {
   type PatchbayPlacedModule,
   type PatchbayRackLayout,
   type PatchbayStageBay,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { combinedFlowState } from './patchbay-rack-status'
 import { slotKey } from './patchbay-stage-model'
 

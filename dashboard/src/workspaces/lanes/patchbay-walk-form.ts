@@ -11,7 +11,7 @@
 import { useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
-import { humanToolName, type PatchbayWalk, type PatchbayWalkVocabulary } from './patchbay-model'
+import { humanToolName, type PatchbayWalk, type PatchbayWalkVocabulary } from '../../patchbay/patchbay-model'
 import { WALK_CARD_TEXT, memoryText, walkMemory } from './patchbay-walk-card'
 import './patchbay-walk-card.css'
 

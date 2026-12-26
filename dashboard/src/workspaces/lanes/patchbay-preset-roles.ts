@@ -6,7 +6,7 @@ import {
   qualificationRank,
   type MemberQualification,
 } from './patchbay-group-qualification'
-import type { PatchbayGroup, PatchbayRefusedFile, PatchbayTemplateGroup } from './patchbay-model'
+import type { PatchbayGroup, PatchbayRefusedFile, PatchbayTemplateGroup } from '../../patchbay/patchbay-model'
 
 // The server moves one Keeper to one group. Only explicit changes may become
 // writes. Existing members, including assignments from a partial save, stay put.

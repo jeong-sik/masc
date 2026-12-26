@@ -80,9 +80,9 @@ import type { LookFailure } from './looks/look-stage'
 import { useTooSmall } from './looks/look-size'
 import { keeperNowIndex, turnReadNames } from './patchbay-keeper-card'
 import { usePatchbayLiveReread } from './patchbay-live'
-import type { PatchbaySnapshot } from './patchbay-model'
+import type { PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { PatchbayRack } from './patchbay-rack'
-import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport } from '../../patchbay/patchbay-relay'
 import {
   WORKFLOWS_GRAPHQL_KEY,
   prepareWorkflowsQuery,

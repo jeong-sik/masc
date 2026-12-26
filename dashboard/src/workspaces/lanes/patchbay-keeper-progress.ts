@@ -13,7 +13,7 @@ import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { patchbayMemberLabel, type KeeperCardFacts } from './patchbay-keeper-card'
-import type { PatchbayMemberStatus } from './patchbay-model'
+import type { PatchbayMemberStatus } from '../../patchbay/patchbay-model'
 import './patchbay-keeper-progress.css'
 
 /** What a chip's dot says. `unknown` draws the dot without a colour. */

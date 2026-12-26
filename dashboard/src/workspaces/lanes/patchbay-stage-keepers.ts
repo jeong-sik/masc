@@ -7,7 +7,7 @@
  */
 
 import { html } from '../../lib/html'
-import type { PatchbayGroup, PatchbayGroupMember } from './patchbay-model'
+import type { PatchbayGroup, PatchbayGroupMember } from '../../patchbay/patchbay-model'
 import {
   KeeperNowCard,
   keeperCardFacts,
@@ -16,7 +16,7 @@ import {
 } from './patchbay-keeper-card'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
 import { KeeperChip, keeperChipTitle, keeperDisclosureProps, keeperDot, KeeperProgressTag } from './patchbay-keeper-progress'
-import type { PatchbayMemberStatus } from './patchbay-model'
+import type { PatchbayMemberStatus } from '../../patchbay/patchbay-model'
 
 /** Who the Keepers on the stages are, as the rack lists them. The maps are
  *  keyed by module address, the way the rack keys its own cards, so the

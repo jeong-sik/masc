@@ -1,13 +1,13 @@
 /** Routing is by installation and run. An exact model output is not a Patchbay event. */
 import { inJack, moduleAddrKey } from '../../lib/patchbay-address'
-import { unsavedPatch } from '../lanes/patchbay-drafts'
+import { unsavedPatch } from '../../patchbay/patchbay-drafts'
 import {
   canConnectJacks, createEmptyPatch, newCable, nextUniqueSlug, parseInJack, parseOutJack,
   rejectReasonCode, renderPatchToml, wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
-} from '../lanes/patchbay-model'
-import type { PatchbayTransport } from '../lanes/patchbay-relay'
-import { walkRefusalsMessage } from '../lanes/patchbay-walk-law'
+} from '../../patchbay/patchbay-model'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
+import { walkRefusalsMessage } from '../../patchbay/patchbay-walk-law'
 import { modulesOf, rackOf, type RackModule } from './addon-rack'
 import { fetchLaneAddonsRelay } from './lane-addons-relay'
 import { isServingWorker, type LaneAddonsPayload } from './types'

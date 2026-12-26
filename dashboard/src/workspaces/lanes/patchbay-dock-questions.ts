@@ -10,8 +10,8 @@
 
 import { useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { NO_CHANNEL_YET, parseChannelFilter } from './patchbay-channel-filter'
-import type { DockAnswer, DockQuestion, DockRejected } from './patchbay-dock'
+import { NO_CHANNEL_YET, parseChannelFilter } from '../../patchbay/patchbay-channel-filter'
+import type { DockAnswer, DockQuestion, DockRejected } from '../../patchbay/patchbay-dock'
 import { OwnerMentionChannels } from './patchbay-owner-mention'
 import { useSlackChannelsForDrop } from './patchbay-slack-channels'
 

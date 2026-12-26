@@ -5,8 +5,8 @@ import { isEpochCurrent } from '../../core/auth'
 import { mergeApprovalRules } from './patchbay-approval-rules'
 import { recordSavedPatch } from './patchbay-cable-activity'
 import { storedTarget, type OverwriteBlock } from './patchbay-edit-rights'
-import { sameEffectFilter } from './patchbay-effect-filter'
-import { sameGate } from './patchbay-gate'
+import { sameEffectFilter } from '../../patchbay/patchbay-effect-filter'
+import { sameGate } from '../../patchbay/patchbay-gate'
 import { forgetUnwiredHidden } from './patchbay-hidden-modules'
 import {
   judgesToolCalls,
@@ -17,7 +17,7 @@ import {
   type PatchbayGroup,
   type PatchbayJudge,
   type PatchbayPatch,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { usePresetOutputs } from './patchbay-preset-outputs'
 import { presetRoster, type PresetRoster } from './patchbay-preset-roles'
 import type { PatchbayPreset } from './patchbay-presets'
@@ -27,7 +27,7 @@ import type { RackSandbox } from './patchbay-rack-sandbox'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
 import type { RackSync } from './patchbay-rack-sync'
 import { saveRefusalMessage, type RackWrites } from './patchbay-rack-writes'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { pushShellToast } from '../../shell/shell-state'
 
 /** What to do when a saved patch has the preset's id: save a copy that is switched off, or replace it. */

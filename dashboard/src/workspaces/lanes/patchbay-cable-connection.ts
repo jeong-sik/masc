@@ -17,7 +17,7 @@ import {
   type PatchbayCable,
   type PatchbayPatch,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import type { RackDraft } from './patchbay-rack-draft'
 import type { RackForms } from './patchbay-rack-forms'
 import { inactiveOutput } from './patchbay-rack-status'

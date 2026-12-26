@@ -10,7 +10,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { CablePassageLog } from './patchbay-cable-passages'
 import { OwnerMentionChannels } from './patchbay-owner-mention'
-import type { DockAnswer, DockQuestion } from './patchbay-dock'
+import type { DockAnswer, DockQuestion } from '../../patchbay/patchbay-dock'
 import { PatchbayDockQuestions } from './patchbay-dock-questions'
 import { slackChannelNames, useSlackAppChannels, type SlackAppChannels } from './patchbay-slack-channels'
 

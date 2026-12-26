@@ -2,9 +2,10 @@
 
 import type { SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { CablePassageLog, type ReadCablePassages } from './patchbay-cable-passages'
+import type { ReadCablePassages } from '../../patchbay/cable-passages'
+import { CablePassageLog } from './patchbay-cable-passages'
 import type { SavedPassageRoute } from './patchbay-rack-cables'
-import type { ChannelNames } from './patchbay-channel-filter'
+import type { ChannelNames } from '../../patchbay/patchbay-channel-filter'
 import { ConnectorFilter } from './patchbay-connector-filter'
 import {
   bringsOwnerMentions,
@@ -25,7 +26,7 @@ import {
   type PatchbayToolPort,
   type PatchbayUtility,
   type PatchbayWalk,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { OwnerMentionChannels } from './patchbay-owner-mention'
 import {
   FILTER_KIND_OPTIONS,

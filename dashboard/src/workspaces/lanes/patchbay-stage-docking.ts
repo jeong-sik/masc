@@ -14,7 +14,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { moduleAddrKey } from '../../lib/patchbay-address'
-import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
+import { renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type {
   DockAnswer,
   DockQuestion,
@@ -23,8 +23,8 @@ import type {
   DockTarget,
   DockTargetCheck,
   DockTemplate,
-} from './patchbay-dock'
-import type { PatchbayTransport } from './patchbay-relay'
+} from '../../patchbay/patchbay-dock'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import type { StageModel } from './patchbay-stage-model'
 
 /** What the reader is carrying. */

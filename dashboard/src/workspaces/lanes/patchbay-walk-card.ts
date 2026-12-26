@@ -13,7 +13,7 @@
 
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { html } from '../../lib/html'
-import { humanToolName, type PatchbayCable, type PatchbayWalk } from './patchbay-model'
+import { humanToolName, type PatchbayCable, type PatchbayWalk } from '../../patchbay/patchbay-model'
 import './patchbay-walk-card.css'
 
 /** The walk's `memory` key. The server sends the key's value as text; a value this screen does not know is

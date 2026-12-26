@@ -18,7 +18,7 @@ import { moduleAddrKey, splitInJack, splitOutJack } from '../../lib/patchbay-add
 import {
   nextUniqueSlug, parseOutJack, shortJackLabel,
   type PatchbayAddonPort, type PatchbayPatch,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import { namedGroupIds } from './patchbay-rack-scope'
 import './patchbay-preset-outputs.css'

@@ -13,7 +13,7 @@ import {
   WebhooksButton,
   type SaveButtonProps,
 } from './patchbay-header-buttons'
-import { patchOwnerLabel, type PatchbayPatch, type PatchbaySnapshot } from './patchbay-model'
+import { patchOwnerLabel, type PatchbayPatch, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import { LaneHeadMenu, PatchPicker, PatchStatusLine } from './patchbay-patch-bar'
 import type { PatchbayPreset } from './patchbay-presets'
 import type { RackDraft } from './patchbay-rack-draft'

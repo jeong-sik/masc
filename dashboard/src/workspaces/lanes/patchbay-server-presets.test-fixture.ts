@@ -2,7 +2,7 @@
  * parsing/graph validation and real routing are exercised by test_patchbay_templates. */
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
-import type { PatchbayTemplate } from './patchbay-model'
+import type { PatchbayTemplate } from '../../patchbay/patchbay-model'
 import { resolvePatchbayPresets, findPatchbayPreset as find } from './patchbay-presets'
 
 const directory = resolve(process.cwd(), '../config/patch-templates')

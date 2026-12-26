@@ -811,7 +811,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   Alcotest.(check bool) "AddonsBrowser Left End scrolls addon_scroll_offset > 0"
     true (m_ab_l_end.runtime.addon_scroll_offset > 0);
   let m_ab_cl =
-    { m_ab_base with nav = { m_ab_base.nav with pane_index = 1 } }
+    { m_ab_base with nav = { m_ab_base.nav with pane_index = 1 };
+      runtime = Runtime_addons_store.set_view Browser m_ab_base.runtime }
   in
   Alcotest.(check bool) "Enter leaves the DOS screen closed in the browser pane" false
     (enter_opens_dos_screen m_ab_cl);

@@ -1405,13 +1405,13 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       runtime =
         {
           (Runtime_state.set_tab Nav.Runtime_addons_browser base.runtime) with
-          addon_catalog_mode = true;
+          addon_view = Catalog;
         };
     }
   in
   let m_addon_esc, _ = step_k m_addon_cat (key Keymap.Input.Escape) in
-  Alcotest.(check bool) "#15e: Esc in Runtime > Addons exits addon_catalog_mode"
-    false m_addon_esc.runtime.addon_catalog_mode;
+  Alcotest.(check bool) "Esc returns to installed Add-ons"
+    true (m_addon_esc.runtime.addon_view = Installations);
 
   (* #16a & #16c: Media_viewer via [M] on Artifacts, Window_revs pin via [D] on Memory *)
   let art : Wire_artifacts.artifact_entry =

@@ -470,7 +470,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   in
   let m_add_cat, _ = step m_add (char_key "p") in
   Alcotest.(check bool) "Addons [p] toggles Package Catalog mode" true
-    m_add_cat.runtime.addon_catalog_mode;
+    (m_add_cat.runtime.addon_view = Catalog);
 
   let name_page connector_id kind mappings : Wire_connectors.connector_names_page =
     { connector_id; kind; mappings; total = List.length mappings; has_more = false }
@@ -751,7 +751,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check string) "activity backfill sorts newest-first" "turn.new"
     (List.hd inf_act.activity_events).summary;
 
-  (* 6c. Addons Package Preview scrolls when addon_catalog_mode=true & pane_index=1 *)
+  (* 6c. Addons Package Preview scrolls in the catalog detail pane *)
   let rt_cat_scroll =
     Runtime_store.move_selection ~pane_index:1 ~max_detail_scroll:(lazy 20) ~delta:5
       m_add_cat.runtime
@@ -862,6 +862,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
 
   let pkg_prev : Wire_lane_addon_packages.addon_package_preview =
     {
+      impact = { complete = true; items = [] };
       manifest_path = "addons/browser/lane.toml";
       id = "browser";
       revision = "1.0.0";

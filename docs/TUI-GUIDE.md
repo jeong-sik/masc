@@ -1007,9 +1007,10 @@ first of these that is set:
 4. `<base-path>/.masc/auth/local-operator.pat`
 
 It reads the two files only for a loopback host, and not for an explicit
-`--url` without `--base-path`. When the server refuses the saved session and
-offers local operator sign-in, the TUI signs in again with
-`.masc/auth/local-operator.key`.
+`--url` without `--base-path`. When the server refuses the saved session, the
+TUI reads the file again and uses a newer session that another terminal saved.
+If there is none and the server offers local operator sign-in, the TUI signs in
+again with `.masc/auth/local-operator.key`.
 When you connect to a remote server with a PAT, the TUI reads snapshots
 within your permissions. Observer SSE requires a session cookie.
 [Signing in](guides/sign-in.md) covers the other clients.

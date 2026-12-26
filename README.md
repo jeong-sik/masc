@@ -368,9 +368,12 @@ masc mcp-config --client env             # shell exports for any other client
 ```
 
 The command saves the PAT to `.masc/auth/local-operator.pat` (mode `0600`) and
-prints the configuration without modifying your client files. Tokens do not
-expire unless you pass `--expiring` (24 hours) or `--expiry-hours N`; revoke
-older tokens anytime in **Account → Access Tokens**.
+prints the configuration without modifying your client files. Tokens expire
+after 90 days unless you pass `--expiring` (24 hours), `--expiry-hours N` or
+`--no-expiry`. Each run issues another token and the earlier ones keep working;
+`--replace` revokes those of the same name. List and revoke tokens anytime with
+`masc auth pat list` and `masc auth pat revoke PAT_ID`, or in
+**Account → Access Tokens**.
 
 <details>
 <summary>Claude Code configuration and connection checks</summary>

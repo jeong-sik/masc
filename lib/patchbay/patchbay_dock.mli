@@ -13,7 +13,6 @@ type catalog =
   ; keepers : string list
   ; groups : Patchbay_first_class.slug list
   ; goals : string list
-  ; fusions : Patchbay_first_class.slug list
   ; sub_boards : Patchbay_first_class.slug list
   ; schedules : string list
   ; tools : string list

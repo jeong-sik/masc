@@ -8,7 +8,7 @@ import sys
 
 from ocaml_module_references import module_references, references_in
 from targeted_suites import (
-    StanzaError, _skip_dir, atoms, enumerate_suite_sources, fields, included_forms, suite_inputs,
+    StanzaError, _skip_dir, atoms, enumerate_suite_sources, fields, included_forms, suites_naming,
 )
 
 
@@ -139,12 +139,8 @@ def select_suites(repo_root, changed_paths):
     }
     modules = {changed_module(path) for path in module_paths}
     ocaml_changed = any(path.suffix in OCAML_SUFFIXES for path in changed)
-    input_changes = {
-        suite: named
-        for suite, inputs in suite_inputs(repo_root).items()
-        if (named := {str(path) for path in inputs & changed})
-    }
-    if not ocaml_changed and not input_changes:
+    named = suites_naming(repo_root, [path.as_posix() for path in changed])
+    if not ocaml_changed and not named:
         return {}
 
     suite_sources = enumerate_suite_sources(repo_root, system="linux")
@@ -156,7 +152,7 @@ def select_suites(repo_root, changed_paths):
     suite_dir_and_refs = {}
     covered_modules = set()
     for suite, sources in suite_sources.items():
-        reasons = set(input_changes.get(suite, ()))
+        reasons = set(named.get(suite, ()))
         for dep_module in declared.get(suite, ()):
             reasons.add(f"{dep_module} (declared integration dependency)")
         entries = []

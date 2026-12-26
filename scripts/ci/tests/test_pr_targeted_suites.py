@@ -145,13 +145,12 @@ let _ = {tag|Keeper_invocation_contract|tag}
             )
             self.assertEqual(select_suites(root, [Path("test/group/unused.ml")]), {})
 
+    # No named file exists in the two trees below: a removed file counts too.
+
     def test_a_script_suite_runs_when_a_file_its_rule_names_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for path in ("test/client.cjs", "test/notes.cjs", "test/pages/deep/a.json", "assets/page.mjs",
-                         "assets/page.css", "lib/page.ml"):
-                (root / path).parent.mkdir(parents=True, exist_ok=True)
-                (root / path).touch()
+            (root / "test").mkdir()
             (root / "test" / "dune").write_text("""
 (rule (alias runtest-page_client)
  (deps (:cases client.cjs) ../lib/page.ml ../bin/built.exe (:parts (glob_files ../assets/*.mjs)) (source_tree pages))
@@ -162,14 +161,13 @@ let _ = {tag|Keeper_invocation_contract|tag}
             for path in ("test/client.cjs", "assets/page.mjs", "lib/page.ml", "test/pages/deep/a.json"):
                 with self.subTest(path=path):
                     self.assertEqual(select_suites(root, [Path(path)]), {"page_client": [path]})
-            self.assertEqual(select_suites(root, [Path("test/notes.cjs"), Path("assets/page.css")]), {})
+            self.assertEqual(select_suites(root, [Path("test/notes.cjs"), Path("assets/page.css"),
+                                                  Path("assets/deep/page.mjs")]), {})
 
     def test_an_ocaml_suite_runs_when_a_script_it_names_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for path in ("test/group/child.cjs", "test/group/case.json", "prompts/judge.md"):
-                (root / path).parent.mkdir(parents=True, exist_ok=True)
-                (root / path).touch()
+            (root / "test" / "group").mkdir(parents=True)
             (root / "test" / "group" / "dune").write_text("""
 (test (name parent) (deps child.cjs case.json (source_tree %{workspace_root}/prompts)))
 """, encoding="utf-8")

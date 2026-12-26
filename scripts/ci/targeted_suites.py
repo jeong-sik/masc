@@ -27,6 +27,7 @@ declarations:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import os
 import pathlib
 import re
@@ -426,7 +427,11 @@ def enumerate_suite_sources(
 
 
 def _named_files(form: list[Sexp], directory: str) -> list[str]:
-    """The files and glob patterns a stanza of DIRECTORY depends on, from the checkout root."""
+    """What a stanza of DIRECTORY depends on, from the checkout root.
+
+    A file or a `glob_files` pattern is its path. A `source_tree` is its folder
+    and a last `**`.
+    """
     named = stanza_targets(form, directory)
     listed = [item for deps in fields(form, "deps") for item in deps[1:]]
     for item in listed:
@@ -434,7 +439,7 @@ def _named_files(form: list[Sexp], directory: str) -> list[str]:
             case str(path) | ["glob_files", str(path)]:
                 pattern = path
             case ["source_tree", str(folder)]:
-                pattern = f"{folder}/**/*"
+                pattern = f"{folder}/**"
             case [str(name), *bound] if name.startswith(":"):
                 listed.extend(bound)
                 continue
@@ -445,41 +450,48 @@ def _named_files(form: list[Sexp], directory: str) -> list[str]:
     return [os.path.normpath(os.path.join(directory, target)) for target in named]
 
 
-def suite_inputs(repo_root: pathlib.Path) -> dict[str, frozenset[pathlib.Path]]:
-    """The files outside a suite's OCaml sources whose change selects it.
+def _names(pattern: str, path: str) -> bool:
+    folder, leaf = os.path.split(pattern)
+    if leaf == "**":
+        return path.startswith(f"{folder}/")
+    return os.path.dirname(path) == folder and fnmatch.fnmatchcase(os.path.basename(path), leaf)
+
+
+def suites_naming(repo_root: pathlib.Path, changed: list[str]) -> dict[str, set[str]]:
+    """The suites whose stanza names a CHANGED file that is no OCaml source of theirs.
 
     A suite in Python, Node or a shell runs from a `runtest-<name>` rule of
     `test/dune` and has no OCaml driver, so every file the rule depends on
     counts. An OCaml suite counts the scripts it names. It does not count its
     data: 500 suites name one prompt.
+
+    CHANGED is compared with the names themselves, not with the files they
+    match in the checkout: a suite whose file the pull request removed has to
+    run, since only the run shows that it still needs the file.
     """
-    inputs: dict[str, frozenset[pathlib.Path]] = {}
+    selected: dict[str, set[str]] = {}
     for directory in discover_dune_dirs(repo_root):
         for form in included_forms(str(repo_root / directory / "dune")):
             match form[0]:
                 case "test" | "tests":
                     prefix = "" if directory == "test" else f"{directory}/"
                     suites = [prefix + name for name in stanza_test_names(form)]
-                    named = [
-                        path for path in _named_files(form, directory)
-                        if pathlib.PurePath(path).suffix in _SCRIPT_SUFFIXES
+                    patterns = [
+                        pattern for pattern in _named_files(form, directory)
+                        if os.path.splitext(pattern)[1] in _SCRIPT_SUFFIXES
                     ]
                 case "rule" if directory == "test":
                     suites = [
                         name[len("runtest-") :] for field in fields(form, "alias")
                         for name in atoms(field) if name.startswith("runtest-")
                     ]
-                    named = _named_files(form, directory) if suites else []
+                    patterns = _named_files(form, directory) if suites else []
                 case _:
                     continue
-            files = frozenset(
-                path.relative_to(repo_root)
-                for pattern in named if not pattern.startswith("..")
-                for path in repo_root.glob(pattern) if path.is_file()
-            )
-            for suite in suites:
-                inputs[suite] = inputs.get(suite, frozenset()) | files
-    return inputs
+            files = {path for path in changed for pattern in patterns if _names(pattern, path)}
+            for suite in suites if files else ():
+                selected.setdefault(suite, set()).update(files)
+    return selected
 
 
 def declared_tests_in_dir(repo_root: pathlib.Path, rel_dir: str) -> dict[str, list[Sexp]]:

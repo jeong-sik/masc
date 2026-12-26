@@ -3,6 +3,7 @@ import { addonAsks, addonAskKey, loadAddonAsks } from '../../api/addon-asks'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { resourceCache, RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { accessLost } from '../../core/transport'
 import { DialogOverlay } from '../../components/common/dialog'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
@@ -53,7 +54,7 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
     ${ask.study && error && html`<p className="study-error" role="alert">${error}</p>`}
     ${!current && !sending && (settled || read.kind === 'failed') && html`<div role="status" className="study-line">
       ${settled ? '더 이상 열려 있는 질문이 아닙니다.' : read.kind === 'failed' ? read.error.message : '질문 상태 확인 중…'}
-      ${settled && ask.study && html`<button type="button" className="btn-primary"
+      ${ask.study && (settled || (read.kind === 'failed' && !accessLost(read.error))) && html`<button type="button" className="btn-primary"
         onClick=${() => void checkClosedRound(ask)}>저장된 풀이 확인</button>`}
       <button type="button" className="btn-ghost" onClick=${() => void loadAddonAsks('manual')}>다시 읽기</button>
     </div>`}
@@ -106,7 +107,7 @@ function Results({ target }: { target: StudyTarget }) {
       if (data.dataset === 'lane_addon_declarations') return refresh()
       if (data.dataset !== 'lane_addons') return
       const address = latest.kind === 'value' ? latest.data.address : target.address
-      if (data.instance_id === address.instance_id || waitingForStudyWorker(latest)) return refresh()
+      if (data.instance_id === address?.instance_id || waitingForStudyWorker(latest)) return refresh()
       // A replacement can start while we are still looking up its predecessor.
       // Join the active read. An unrelated worker never reloads a healthy view.
       if (!checking && resourceCache.isFetching(key)) {
@@ -140,6 +141,8 @@ function Results({ target }: { target: StudyTarget }) {
     ${read.kind === 'value'
       ? html`<${StudyFeedback} data=${read.data.results} askId=${target.askId} onLeave=${closeStudy} />`
       : read.kind === 'loading' ? html`<p role="status">학습 기록을 읽는 중…</p>`
+        : read.kind === 'absent' && target.askId !== null
+          ? html`<p role="status">답을 기록했습니다. 워커가 연결되면 풀이를 불러옵니다.</p>`
         : html`<p className="study-error" role="alert">${read.kind === 'failed' ? read.error.message : '학습 기록을 확인하지 못했습니다.'}</p>`}
     <div className="study-line study-actions">
       <button type="button" className="btn-ghost" onClick=${reload}>${read.kind === 'value' && read.stale && !read.refreshError ? '갱신 중…' : '다시 읽기'}</button>

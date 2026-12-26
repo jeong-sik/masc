@@ -3,6 +3,7 @@
 import { apiGet, type ApiError } from '../../core/transport'
 import { findStudyAddress } from '../../api/addon-asks'
 import { isRecord } from '../../lib/type-guards'
+import { ok } from '../../lib/result'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { expectRequiredArrayField, expectRequiredNumberField, expectRequiredRecordField,
   expectRequiredStringField, expectStringElements, expectWireRecord } from '../../lib/wire-decode'
@@ -11,7 +12,8 @@ import type { StudyAddress } from './types'
 export interface StudyTarget {
   readonly declarationId: string
   readonly title: string
-  readonly address: StudyAddress
+  /** An answer can be confirmed while no live worker serves its score. */
+  readonly address: StudyAddress | null
   readonly askId: string | null
 }
 
@@ -251,11 +253,12 @@ export function loadStudy(target: StudyTarget, reason: FetchReason) {
   const cached = resourceCache.observeKeepingLastValue<StudySnapshot>(key).peek()
   const address = cached?.kind === 'value' ? cached.data.address : target.address
   return resourceCache.fetch<StudySnapshot>(key, async (signal) => {
-    const first = await snapshot(target.declarationId, address, signal)
-    if (first.ok || signal.aborted || !addressGone(first.error)) return first
+    const first = address && await snapshot(target.declarationId, address, signal)
+    if (first && (first.ok || signal.aborted || !addressGone(first.error))) return first
     const lookup = await findStudyAddress(target.declarationId, target.askId, signal)
     if (!lookup.ok) return lookup
-    if (signal.aborted || !lookup.value || lookup.value.instance_id === address.instance_id) return first
-    return snapshot(target.declarationId, lookup.value, signal)
+    const next = lookup.value.address
+    if (signal.aborted || !next || next.instance_id === address?.instance_id) return first ?? ok(null)
+    return snapshot(target.declarationId, next, signal)
   }, { reason })
 }

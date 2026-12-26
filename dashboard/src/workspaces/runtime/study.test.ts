@@ -349,6 +349,31 @@ describe('an operator in another workspace tab', () => {
     expect(progressOf(decoded).draft.size).toBe(0)
   })
 
+  it('confirms one recorded answer while the list and the grading worker are unavailable', async () => {
+    open = [{ ...quiz, questions: [quiz.questions[1]] }]
+    const receipt = { declaration_id: quiz.declaration_id, ask_id: quiz.ask_id, resolution: { state: 'answered' } }
+    record = () => {
+      nextList = Promise.resolve(json({ message: 'another installation is unreadable' }, 500))
+      resolved = { ...receipt, study: null }
+      return json({ message: 'connection lost' }, 503)
+    }
+    const view = render(html`<${StudyHost} />`)
+    fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))
+    const dialog = within(await view.findByRole('dialog'))
+    fireEvent.input(dialog.getByRole('textbox'), { target: { value: '내 답' } })
+    fireEvent.click(dialog.getByRole('button', { name: '제출하고 풀이 보기' }))
+    await view.findByText(/답을 기록했습니다. 워커가 연결되면/)
+    expect(reads).toBe(0)
+    expect(progressOf(decoded).draft.size).toBe(0)
+    expect(view.queryByRole('button', { name: '제출하고 풀이 보기' })).toBeNull()
+    resolved = { ...receipt, study: address }
+    graded = true
+    fireEvent.click(view.getByRole('button', { name: '다시 읽기' }))
+    await view.findByRole('status', { name: '이번 회차' })
+    expect(reads).toBe(1)
+    expect(sent).toHaveLength(1)
+  })
+
   it('keeps a refused draft, rejects a receipt for another installation, and refuses another installation’s grade', async () => {
     const view = render(html`<${StudyHost} />`)
     fireEvent.click(await view.findByRole('button', { name: '바로 풀기' }))

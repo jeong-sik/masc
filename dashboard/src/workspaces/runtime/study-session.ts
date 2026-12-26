@@ -2,6 +2,7 @@ import { batch, signal } from '@preact/signals-react'
 import { addonAsks, addonAskKey, findStudyAddress, loadAddonAsks, submitAddonAnswers } from '../../api/addon-asks'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { holdUnsaved } from '../../core/unsaved'
+import { accessLost } from '../../core/transport'
 import { pushShellToast } from '../../shell/shell-state'
 import { answersOf, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from '../work/ask-answer'
 import type { LaneAddonAskRow, StudyAddress } from './types'
@@ -122,7 +123,7 @@ function forgetDraft(ask: LaneAddonAskRow) {
   progress.value = remaining
 }
 
-function showRecorded(ask: LaneAddonAskRow, address: StudyAddress) {
+function showRecorded(ask: LaneAddonAskRow, address: StudyAddress | null) {
   const target = { declarationId: ask.declaration_id, title: ask.title, askId: ask.ask_id, address }
   lastStudy.value = target
   if (viewing(ask)) openFeedback(target)
@@ -137,9 +138,9 @@ export async function checkClosedRound(ask: LaneAddonAskRow) {
   const reply = await findStudyAddress(ask.declaration_id, ask.ask_id)
   if (!isEpochCurrent(epoch)) return
   batch(() => {
-    if (reply.ok && reply.value) {
+    if (reply.ok && reply.value.state === 'answered') {
       forgetDraft(ask)
-      showRecorded(ask, reply.value)
+      showRecorded(ask, reply.value.address)
     } else {
       change(ask, { sending: false, error: reply.ok
         ? '확인할 수 있는 풀이가 없습니다. 질문이 철회됐거나 출제 워커가 멈췄을 수 있습니다.'
@@ -164,7 +165,11 @@ export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string
     const fresh = await loadAddonAsks('manual')
     if (!isEpochCurrent(epoch)) return
     change(ask, { sending: false })
-    if (current.study && fresh.kind === 'value' && !fresh.stale && !currentQuestion(ask)) {
+    // One unreadable installation can break the global list. The scoped
+    // receipt still answers for this question unless access was revoked.
+    const missing = fresh.kind === 'value' && !fresh.stale && !currentQuestion(ask)
+    const unavailable = fresh.kind === 'failed' && !accessLost(fresh.error)
+    if (current.study && !accessLost(reply.error) && (missing || unavailable)) {
       await checkClosedRound(current)
     }
     return

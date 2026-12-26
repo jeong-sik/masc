@@ -4,7 +4,6 @@ import { followReads, noticeNamesFor } from '../core/observer-notice'
 import { authSession, canManageWorkspaceContent } from '../core/auth'
 import { subscribeObserverResync } from '../core/observer'
 import { asNonEmptyString } from '../lib/json-coerce'
-import { isRecord } from '../lib/type-guards'
 import type { AskAnswers } from '../workspaces/work/ask-answer'
 import type { AskChoiceItem, AskQuestionItem } from '../workspaces/work/types'
 import type { LaneAddonAskRow, LaneAddonAsksResponse, StudyAddress, StudyLanes } from '../workspaces/runtime/types'
@@ -154,18 +153,35 @@ export function decodeLaneAddonAsksResponse(raw: unknown): LaneAddonAsksResponse
 
 /** Only the installation id is needed for the whole history. To recover an
  *  individual receipt the server must confirm that exact answer as well. */
+type StudyLookup =
+  | { readonly state: 'installation' | 'answered'; readonly address: StudyAddress | null }
+  | { readonly state: 'missing' | 'open' | 'withdrawn'; readonly address: null }
+
 export function findStudyAddress(declarationId: string, askId: string | null, signal?: AbortSignal) {
   const query = new URLSearchParams({ declaration_id: declarationId })
   if (askId !== null) query.set('ask_id', askId)
   const route = `${ASK_PATH}?${query}`
-  return apiGet<StudyAddress | null>(route, {
+  return apiGet<StudyLookup>(route, {
     ...(signal && { signal }), cache: 'no-store',
     decode: raw => {
       const row = expectWireRecord(raw, route)
-      if (row.declaration_id !== declarationId || row.ask_id !== askId || row.study === null) return null
-      if (askId === null ? row.resolution !== null : !isRecord(row.resolution) || row.resolution.state !== 'answered') return null
+      if (row.declaration_id !== declarationId || row.ask_id !== askId) {
+        throw new Error('확인할 수 있는 풀이가 없습니다. 요청한 설치 또는 질문과 다른 응답입니다.')
+      }
+      let state: 'installation' | 'answered'
+      if (askId === null) {
+        if (row.resolution !== null) throw new Error('설치 기록과 질문 상태가 섞여 있습니다.')
+        state = 'installation'
+      } else {
+        if (row.resolution === null) return { state: 'missing', address: null }
+        const status = expectRequiredStringField(expectRequiredRecordField(row, 'resolution', route), 'state', route)
+        if (status === 'open' || status === 'withdrawn') return { state: status, address: null }
+        if (status !== 'answered') throw new Error('질문의 저장 상태를 읽을 수 없습니다.')
+        state = status
+      }
+      if (row.study === null) return { state, address: null }
       const study = expectWireRecord(row.study, route)
-      return { ...decodeStudyLanes(study), instance_id: expectRequiredStringField(study, 'instance_id', route) }
+      return { state, address: { ...decodeStudyLanes(study), instance_id: expectRequiredStringField(study, 'instance_id', route) } }
     },
   })
 }

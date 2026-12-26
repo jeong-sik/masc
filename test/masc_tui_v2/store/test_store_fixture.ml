@@ -159,13 +159,12 @@ let has_get_health cmds =
     (function
       | Cmd.Http_get { req = Cmd.Get_health; _ } -> true
       | _ -> false)
-    (Cmd.flatten cmds)
+    cmds
 
 let has_sync_streams cmds =
   List.exists
     (function
       | Cmd.Sync_streams _ -> true
-      | Cmd.Batch _
       | Cmd.Http_get _
       | Cmd.Http_post _
       | Cmd.Http_put _ | Cmd.Http_delete _
@@ -180,7 +179,7 @@ let has_sync_streams cmds =
       | Cmd.Restart_tui
       | Cmd.Quit _ ->
           false)
-    (Cmd.flatten cmds)
+    cmds
 
 (* --- Comprehensive Arrow Navigation, Display Order & Symmetric Scroll Regression Suite --- *)
 
@@ -258,7 +257,7 @@ let empty_verification_page ~awaiting_unresolved_total =
                   ("unreadableTotal", `Int 0) ] ) ] ) ]
 
 let board_form_reply commands result =
-  match Cmd.flatten commands with
+  match commands with
   | [Cmd.Http_post { req = Cmd.Post_board_comment { post_id; modal_submission_id; _ }; _ }] ->
       Msg.Reply_board_comment { post_id; modal_submission_id; result }
   | [Cmd.Http_post { req = Cmd.Post_board_delete { post_id; modal_submission_id }; _ }] ->

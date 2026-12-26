@@ -756,7 +756,7 @@ let test_menu_reachability () =
           let m_after, cmds = step m_s kev in
           Alcotest.(check int)
             (Printf.sprintf "Sidebar focus guard %s emits 0 cmds" surf)
-            0 (List.length (Cmd.flatten cmds));
+            0 (List.length cmds);
           Alcotest.(check bool)
             (Printf.sprintf "Sidebar focus guard %s keeps sidebar focus & no overlay" surf)
             true

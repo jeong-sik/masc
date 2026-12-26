@@ -686,7 +686,6 @@ type attachment_upload_target =
       (* The file of the Discord reply form that waits for this upload. *)
 
 type t =
-  | Batch of t list
   | Http_get of { epoch : Epoch.t; req : get_request }
   | Http_post of { epoch : Epoch.t; req : post_request }
   | Http_put of { epoch : Epoch.t; req : put_request }
@@ -784,10 +783,9 @@ val put_request_path : put_request -> string
 val put_request_body : put_request -> Yojson.Safe.t
 val delete_request_path : delete_request -> string
 val delete_request_body : delete_request -> Yojson.Safe.t
-val flatten : t list -> t list
 
 val reads : get_request -> t list -> bool
-(** Whether one of these commands, batches included, reads this already. *)
+(** Whether one of these commands reads this already. *)
 
 val standard_timeout_sec : float
 (** Default per-request HTTP timeout ([12.0]s) for lightweight state reads and
@@ -809,7 +807,7 @@ type post_wait =
           executor waits for that answer with no window of its own. *)
 
 val answered_requests : t list -> Answer_guard.request list
-(** The waiting requests that these commands decide, batches included. *)
+(** The waiting requests that these commands decide. *)
 
 val wait_for_post : post_request -> post_wait
 (** Exhaustive per-endpoint wait for {!post_request}. The executor gives each

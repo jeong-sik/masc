@@ -664,7 +664,7 @@ let test_reopen_keeper_queue_and_reconcile () =
   Alcotest.(check bool) "fresh drawer asks for the selected keeper's server queue" true
     (List.exists (function
       | Cmd.Http_get { req = Cmd.Get_chat_queue { keeper = "alpha" }; _ } -> true
-      | _ -> false) (Cmd.flatten cmds));
+      | _ -> false) cmds);
   let op : Wire_chat_operations.chat_operation = {
     id = Result.get_ok (Keeper_chat_operation.Operation_id.of_string "queued-from-another-session");
     state = Keeper_chat_operation.State_name.Queued;
@@ -695,7 +695,7 @@ let test_reopen_keeper_queue_and_reconcile () =
   let _, reopened = Nav_open.open_overlay loaded (Nav.Queue_context Nav.Drawer_queue) in
   Alcotest.(check bool) "reopening asks again even after a complete read"
     true (List.exists (function Cmd.Http_get { req = Cmd.Get_chat_queue { keeper = "alpha" }; _ } -> true | _ -> false)
-            (Cmd.flatten reopened));
+            reopened);
   let loaded = receive loaded ~keeper:"alpha" ~requested_at:t0 [] (Some (Ok ())) in
   let loaded = receive loaded ~keeper:"beta" ~requested_at:t2 [] (Some (Ok ())) in
   let queue, local = Model.drawer_queue ~keeper:"alpha" loaded in
@@ -796,7 +796,7 @@ let test_exact_operation_absence_recovery () =
     match List.filter_map (function
         | Cmd.Http_post_stream { req = Cmd.Stream_keeper_chat { request; is_btw = false }; _ } ->
             Some request.request_id
-        | _ -> None) (Cmd.flatten cmds) with
+        | _ -> None) cmds with
     | [id] -> sent, id
     | _ -> Alcotest.fail "expected one explicit chat POST" in
   let sent, id = send initial t0 in
@@ -811,7 +811,7 @@ let test_exact_operation_absence_recovery () =
   let detached, cmds = disconnect ~now:t1 sent in
   Alcotest.(check bool) "a disconnect asks about the original POST id" true
     (List.exists (function Cmd.Http_get { req = Cmd.Get_chat_status { operation_id; _ }; _ } ->
-                       String.equal operation_id id | _ -> false) (Cmd.flatten cmds));
+                       String.equal operation_id id | _ -> false) cmds);
   let op_id = Result.get_ok (Keeper_chat_operation.Operation_id.of_string id) in
   let scope = { Keeper_chat_operation_read.keeper_name = keeper; operation_id = op_id } in
   let envelope ?absence () = Keeper_chat_operation_read.public_error_json ?absence
@@ -839,7 +839,7 @@ let test_exact_operation_absence_recovery () =
   let after_disconnect, cmds = disconnect ~now:later missing in
   Alcotest.(check bool) "a delayed disconnect cannot restart polling the missing operation" true
     ((row after_disconnect).state = Drafts.No_operation_record &&
-     not (List.exists (function Cmd.Http_get { req = Cmd.Get_chat_status _; _ } -> true | _ -> false) (Cmd.flatten cmds)));
+     not (List.exists (function Cmd.Http_get { req = Cmd.Get_chat_status _; _ } -> true | _ -> false) cmds));
   let dismissed, _ = Update.execute_action ~now:later missing Keymap.Dismiss_errors in
   Alcotest.(check int) "the original unresolved input can be dismissed with X" 0
     (List.length (Drafts.pending_txs_for_keeper ~keeper dismissed.drafts));

@@ -6,7 +6,7 @@ open Test_store_fixture
 
 let test_feature_wave1_store_and_polish_nits () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
-  let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
+  let has_cmd pred cmds = List.exists pred cmds in
 
   (* === Feature 1: Artifacts auto-detail fetch, stale guard, [y]/[H]/[e]/[o] === *)
   let art_a : Wire_artifacts.artifact_entry =
@@ -647,7 +647,7 @@ let test_pr54465_p2_fixes () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let t1 = Clock.Mono.of_ns 2_000_000_000L in
-  let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
+  let has_cmd pred cmds = List.exists pred cmds in
 
   (* P2-1: Browser tabs keyed per client_id — client A failure never leaks to client B *)
   let mk_client cid : Wire_browser_lane.browser_client_row =
@@ -743,7 +743,7 @@ let test_pr54465_p2_fixes () =
       Alcotest.(check int)
         (Printf.sprintf "P2-2: Knowledge_artifacts [%s] emits 0 cmds when filtered empty"
            key)
-        0 (List.length (Cmd.flatten cmds)))
+        0 (List.length cmds))
     [ "y"; "o"; "e"; "H" ];
 
   (* P2-3 & P3-1: Artifact detail failure is target-scoped and non-retryable skips refire *)
@@ -829,7 +829,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let t1 = Clock.Mono.of_ns 2_000_000_000L in
-  let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
+  let has_cmd pred cmds = List.exists pred cmds in
   let art_a : Wire_artifacts.artifact_entry =
     {
       id = "art-alpha";
@@ -904,7 +904,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
   in
   Alcotest.(check int)
     "P2 #2: Reply_artifacts with unmatched filter emits 0 cmds" 0
-    (List.length (Cmd.flatten cmds_art_missing));
+    (List.length cmds_art_missing);
   (* P3-1: Reply_artifacts does not refire non-retryable failed artifact detail *)
   let m_non_retry =
     {
@@ -925,7 +925,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
   in
   Alcotest.(check int)
     "P3-1: Reply_artifacts skips refire on non-retryable detail failure" 0
-    (List.length (Cmd.flatten cmds_non_retry));
+    (List.length cmds_non_retry);
   (* P3-2: Moving browser client cursor to client with fresh/non-retryable tabs emits 0 cmds *)
   let mk_client cid : Wire_browser_lane.browser_client_row =
     {
@@ -973,7 +973,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
   in
   Alcotest.(check int)
     "P3-2: cursor move to client with non-retryable tab error emits 0 cmds" 0
-    (List.length (Cmd.flatten cmds_move_bl))
+    (List.length cmds_move_bl)
 
 let suites =
   [ ( "artifacts"

@@ -965,7 +965,7 @@ let test_compose_paste_and_inspector_flow () =
                  { target = Cmd.Upload_for_keeper k; path = p; _ } ->
                  String.equal k keeper && String.equal p path
              | _ -> false)
-           (Cmd.flatten paste_cmds));
+           paste_cmds);
       (* Complete upload -> chip appears *)
       let m_att, _ =
         Update.step ~now:t0 m_pasted
@@ -999,7 +999,7 @@ let test_compose_paste_and_inspector_flow () =
                  } ->
                  String.equal a.attachment_id sample_att_id
              | _ -> false)
-           (Cmd.flatten submit_cmds));
+           submit_cmds);
       (* Ctrl+V in focused composer emits Paste_clipboard_image *)
       let m_foc = { m1 with drafts = Drafts.set_focus true m1.drafts } in
       let _, cv_cmds =
@@ -1011,7 +1011,7 @@ let test_compose_paste_and_inspector_flow () =
              | Cmd.Paste_clipboard_image { target = Cmd.Upload_for_keeper k; _ } ->
                  String.equal k keeper
              | _ -> false)
-           (Cmd.flatten cv_cmds));
+           cv_cmds);
       (* Backspace on empty text pops last attachment chip *)
       let m_pop, _ =
         Update.step ~now:t0
@@ -1064,7 +1064,7 @@ let test_compose_paste_and_inspector_flow () =
          | Cmd.Fetch_inspector_image { url; format_png = true; _ } ->
              String.equal url sample_attachment.url
          | _ -> false)
-       (Cmd.flatten insp_cmds));
+       insp_cmds);
   (* Deliver PNG bytes -> zoom, pan, copy, export, close *)
   let m_loaded, _ =
     Update.step ~now:t0 m_insp
@@ -1085,7 +1085,7 @@ let test_compose_paste_and_inspector_flow () =
   check bool "[y] copies attachment_id" true
     (List.exists
        (function Cmd.Copy_clipboard s -> String.equal s sample_att_id | _ -> false)
-       (Cmd.flatten copy_cmds));
+       copy_cmds);
   let _, exp_cmds = Update.step ~now:t0 m_panned (Msg.Key_event (char_key "e")) in
   check bool "[e] exports attachment (open_after=false)" true
     (List.exists
@@ -1093,7 +1093,7 @@ let test_compose_paste_and_inspector_flow () =
          | Cmd.Export_attachment { url; open_after = false; _ } ->
              String.equal url sample_attachment.url
          | _ -> false)
-       (Cmd.flatten exp_cmds));
+       exp_cmds);
   let _, open_cmds = Update.step ~now:t0 m_panned (Msg.Key_event (char_key "o")) in
   check bool "[o] opens attachment externally (open_after=true)" true
     (List.exists
@@ -1101,7 +1101,7 @@ let test_compose_paste_and_inspector_flow () =
          | Cmd.Export_attachment { url; open_after = true; _ } ->
              String.equal url sample_attachment.url
          | _ -> false)
-       (Cmd.flatten open_cmds));
+       open_cmds);
   let m_closed, _ = Update.step ~now:t0 m_panned (Msg.Key_event (char_key "q")) in
   check bool "[q] closes inspector and clears image_inspector" true
     (Option.is_none m_closed.nav.overlay && Option.is_none m_closed.image_inspector)
@@ -1219,7 +1219,7 @@ let test_slash_and_mention_preserve_attachments () =
              { target = Cmd.Upload_for_keeper "alpha"; path = "/tmp/first.png"; _ }
            -> true
          | _ -> false)
-       (Cmd.flatten cmds_u1));
+       cmds_u1);
   let m_a1, _ =
     Update.step ~now:t0 m_u1
       (Msg.Attachment_uploaded
@@ -1342,7 +1342,7 @@ let test_slash_and_mention_preserve_attachments () =
              } ->
              String.equal a.attachment_id att1.attachment_id
          | _ -> false)
-       (Cmd.flatten mention_cmds));
+       mention_cmds);
   check int "alpha's attachments cleared after @beta look send" 0
     (List.length (Drafts.draft_for ~keeper:"alpha" m_mention_sent.drafts).attachments);
   let beta_after = Drafts.draft_for ~keeper:"beta" m_mention_sent.drafts in
@@ -1358,7 +1358,7 @@ let test_slash_and_mention_preserve_attachments () =
   check int "@beta /attach counts the upload for beta" 1 (uploading "beta" m_beta_up);
   let m_blocked, blocked_cmds = type_and_enter m_beta_up "see file" in
   check int "a message to beta waits for the upload" 0
-    (List.length (Cmd.flatten blocked_cmds));
+    (List.length blocked_cmds);
   check string "the waiting message stays in beta's draft" "see file"
     (Drafts.draft_for ~keeper:"beta" m_blocked.drafts).text;
   let with_beta_wip ~uploading_count (m : Model.t) =
@@ -1384,7 +1384,7 @@ let test_slash_and_mention_preserve_attachments () =
 (* --- 11. P2-1 & P2-2: Block submit while uploading + preserve board attachments on failure --- *)
 
 let board_submission_id cmds =
-  match Cmd.flatten cmds with
+  match cmds with
   | [ Cmd.Http_post { req = Cmd.Post_board_create { modal_submission_id; _ }; _ } ] ->
       modal_submission_id
   | _ -> fail "expected one Board POST"
@@ -1394,7 +1394,7 @@ let board_reply (m : Model.t) modal_submission_id result =
     (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_board_create { modal_submission_id; result } })
 
 let board_upload_target cmds =
-  match Cmd.flatten cmds with
+  match cmds with
   | [ Cmd.Upload_attachment_file { target = (Cmd.Upload_for_board _ as target); _ } ]
   | [ Cmd.Paste_clipboard_image { target = (Cmd.Upload_for_board _ as target); _ } ] -> target
   | _ -> fail "expected one Board attachment upload"
@@ -1437,7 +1437,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
     Update.step ~now:t0 m_up (Msg.Key_event (mk_key Keymap.Input.Enter))
   in
   check int "chat submit blocked while uploading emits 0 cmds" 0
-    (List.length (Cmd.flatten blocked_cmds));
+    (List.length blocked_cmds);
   check string "chat draft text preserved when blocked" "hello"
     (Drafts.current_draft m_blocked.drafts).text;
   (* Also block @mention send while source keeper is uploading *)
@@ -1455,7 +1455,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
     Update.step ~now:t0 m_up_mention (Msg.Key_event (mk_key Keymap.Input.Enter))
   in
   check int "@mention submit blocked while uploading emits 0 cmds" 0
-    (List.length (Cmd.flatten mention_blocked_cmds));
+    (List.length mention_blocked_cmds);
 
   (* Board_new_post: block submit while board_uploading_count > 0, keep attachments on failure, clear on Ok ack *)
   let m_modal0, _ = Nav_forms.open_inline_modal m0 Nav.Board_new_post in
@@ -1483,7 +1483,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
         Update_nav_submit.submit_inline_modal ~now:t0 m_b_up
       in
       check int "Board_new_post blocked while board_uploading_count > 0" 0
-        (List.length (Cmd.flatten b_blocked_cmds));
+        (List.length b_blocked_cmds);
       (* Complete board upload *)
       let m_b_ready, _ =
         Update.step ~now:t0 m_b_up
@@ -1515,7 +1515,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
                  } ->
                  String.equal id sample_att_id
              | _ -> false)
-           (Cmd.flatten b_sub_cmds));
+           b_sub_cmds);
       check int "board_attachments preserved while awaiting server ack" 1
         (List.length (board_files m_b_sub));
       (* Simulated server error -> modal stays open AND board_attachments preserved for retry *)
@@ -1544,7 +1544,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
                  { req = Cmd.Post_board_create { attachment_ids = [ id ]; _ }; _ }
                -> String.equal id sample_att_id
              | _ -> false)
-           (Cmd.flatten retry_cmds));
+           retry_cmds);
       let m_b_ok, _ = board_reply m_b_retry (board_submission_id retry_cmds) (Ok ()) in
       check bool "successful ack closes Board_new_post modal" true
         (Option.is_none m_b_ok.inline_modal))
@@ -1595,7 +1595,7 @@ let test_board_reply_owns_the_submitted_form () =
          | _ -> false);
       let saved, cmds = board_reply submitting new_id (Ok ()) in
       check bool "own success closes this form" true (Option.is_none saved.inline_modal);
-      check bool "committed Board post refreshes the active view" true (Cmd.flatten cmds <> []);
+      check bool "committed Board post refreshes the active view" true (cmds <> []);
       check bool "committed Board post shows the success toast" true
         (Option.fold ~none:false ~some:(fun (toast : Model.toast) -> toast.level = Model.Toast_success)
            saved.toast))
@@ -2120,7 +2120,7 @@ let test_rich_media_pele_alphatex_and_playback () =
         | Cmd.Play_media { source = `Remote (url, _); label; _ } ->
             String.equal url wav_img.media_path && String.equal label "clip.wav"
         | _ -> false)
-      (Cmd.flatten play_cmds)
+      play_cmds
   in
   check bool "/play emits Cmd.Play_media for newest attachment (clip.wav)" true
     played_latest;
@@ -2131,7 +2131,7 @@ let test_rich_media_pele_alphatex_and_playback () =
         | Cmd.Play_media { source = `Remote (url, _); label; _ } ->
             String.equal url mid_img.media_path && String.equal label "melody.mid"
         | _ -> false)
-      (Cmd.flatten play2_cmds)
+      play2_cmds
   in
   check bool "/play 2 emits Cmd.Play_media for 2nd newest (melody.mid)" true
     played_second;
@@ -2144,7 +2144,7 @@ let test_rich_media_pele_alphatex_and_playback () =
               when String.equal played path ->
                 mime_type
             | _ -> None)
-          (Cmd.flatten cmds))
+          cmds)
   in
   check (option string) "/play hands a recording with a picture on as a video"
     (Some "video/mp4") (played_file "vide");
@@ -2154,7 +2154,7 @@ let test_rich_media_pele_alphatex_and_playback () =
   let stopped =
     List.exists
       (function Cmd.Stop_media_playback -> true | _ -> false)
-      (Cmd.flatten stop_cmds)
+      stop_cmds
   in
   check bool "/stop emits Cmd.Stop_media_playback" true stopped;
 
@@ -2842,7 +2842,7 @@ let test_9format_document_preview_and_slash_page () =
   (* /page 3 targets latest document (docx_img). *)
   let m2, cmds2 = submit_line m_chat "/page 3" in
   check int "/page 3 emits no extra network cmd" 0
-    (List.length (Cmd.flatten cmds2));
+    (List.length cmds2);
   check int "/page 3 updates latest doc (docx) to page 3" 3
     (Fleet_transcript_view.document_page_for ~url:docx_url m2.fleet);
   check int "/page 3 leaves other doc (hwpx) at page 1" 1

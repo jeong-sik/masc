@@ -303,7 +303,6 @@ let find_render_cmd cmds =
   List.find_opt
     (function
       | Cmd.Render_memory_diagram _ -> true
-      | Cmd.Batch _
       | Cmd.Http_get _
       | Cmd.Http_post _
       | Cmd.Http_put _
@@ -331,13 +330,12 @@ let find_render_cmd cmds =
       | Cmd.Restart_tui
       | Cmd.Quit _ ->
           false)
-    (Cmd.flatten cmds)
+    cmds
 
 let has_cancel_diagram_cmd cmds =
   List.exists
     (function
       | Cmd.Cancel_memory_diagram -> true
-      | Cmd.Batch _
       | Cmd.Http_get _
       | Cmd.Http_post _
       | Cmd.Http_put _
@@ -365,7 +363,7 @@ let has_cancel_diagram_cmd cmds =
       | Cmd.Restart_tui
       | Cmd.Quit _ ->
           false)
-    (Cmd.flatten cmds)
+    cmds
 
 let has_substring s sub =
   let n = String.length s in
@@ -531,7 +529,6 @@ let test_store_diagram_keybindings_and_scope_safety () =
     List.find_map
       (function
         | Cmd.Copy_clipboard s -> Some s
-        | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_post _
         | Cmd.Http_put _
@@ -559,7 +556,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
         | Cmd.Restart_tui
         | Cmd.Quit _ ->
             None)
-      (Cmd.flatten copy_cmds)
+      copy_cmds
   in
   check (option string) "y copies diagram copy_source" (Some expected_copy)
     copied;
@@ -1253,7 +1250,6 @@ let test_visibility_enter_refresh_and_resize () =
         | Cmd.Copy_clipboard s ->
             String.equal s
               (Option.get m_hidden.knowledge.memory_diagram).copy_source
-        | Cmd.Batch _
         | Cmd.Http_get _
         | Cmd.Http_post _
         | Cmd.Http_put _
@@ -1281,7 +1277,7 @@ let test_visibility_enter_refresh_and_resize () =
         | Cmd.Restart_tui
         | Cmd.Quit _ ->
             false)
-      (Cmd.flatten cmds_hidden_y)
+      cmds_hidden_y
   in
   check bool "y does not copy hidden diagram" false copied_hidden;
   let m_hidden_esc, _ =
@@ -1295,7 +1291,7 @@ let test_visibility_enter_refresh_and_resize () =
   let m_dive_open, dive_open_cmds =
     Update.step ~now:now0 m_dive (Msg.Key_event (key_char "."))
   in
-  (match find_render_cmd (Cmd.flatten dive_open_cmds) with
+  (match find_render_cmd dive_open_cmds with
   | Some (Cmd.Render_memory_diagram { pele_timeout_s; _ }) ->
       check (float 0.0) "explicit Memory render has no default deadline" 0.0
         pele_timeout_s
@@ -1415,7 +1411,7 @@ let test_visibility_enter_refresh_and_resize () =
   check bool "missing selected fact cannot open another memory diagram" true
     (Option.is_none m_missing.knowledge.memory_diagram);
   check bool "missing selected fact sends no renderer command" true
-    (Option.is_none (find_render_cmd (Cmd.flatten missing_commands)));
+    (Option.is_none (find_render_cmd missing_commands));
 
   (* 7c. [r] retries a Failed diagram with incremented request_id *)
   let req_failed = (Option.get m_dive_open.knowledge.memory_diagram).request_id in
@@ -2460,7 +2456,7 @@ let test_dot_without_selected_event_opens_nothing () =
       (Option.is_none (find_render_cmd cmds)
       && List.for_all
            (function Cmd.Http_get _ -> false | _ -> true)
-           (Cmd.flatten cmds))
+           cmds)
   in
   (* Keeper dive: Health and Journal carry no selection of their own. *)
   let m_dive = model_in_keeper_memory_dive ~keeper:"alpha" in

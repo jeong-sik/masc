@@ -123,7 +123,7 @@ let test_cancelled_run_settles_without_an_error () =
        (function
          | Cmd.Http_get { req = Cmd.Get_chat_history { keeper = "alpha"; _ }; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds));
+       cmds);
   Alcotest.(check bool) "the request waits for the history" true
     (List.exists
        (fun (tx : Drafts.pending_message) ->
@@ -242,7 +242,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
        (function
          | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
          | _ -> false)
-       (Cmd.flatten dive_cmds));
+       dive_cmds);
 
   (* BUG-3, BUG-11, BUG-14: Idle submit gets Mode_direct, session-unique request_id, resets scroll *)
   let m1 = { m0 with drafts = Drafts.insert_text "음" m0.drafts } in
@@ -450,7 +450,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
         | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _ as req; _ } ->
             Some (Cmd.post_request_body req)
         | _ -> None)
-      (Cmd.flatten cmds_int)
+      cmds_int
   in
   (match int_body_opt with
   | Some (`Assoc fields) ->
@@ -595,7 +595,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          | Cmd.Http_get { req = Cmd.Get_chat_history { keeper = "alpha-leader"; _ }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten cmds_late_err));
+       cmds_late_err);
 
   (* BUG-6 & BUG-7: Persisted Role_user + Role_request_failure for A removes Failed_retryable A completely *)
   let m_reconciled, _ =
@@ -670,7 +670,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          | Cmd.Http_get { req = Cmd.Get_chat_history { keeper = "alpha-leader"; _ }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten emb_cmds));
+       emb_cmds);
 
   (* A clock tick has no operation or delivery evidence. *)
   let _, idle_tick_cmds =
@@ -702,7 +702,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
        (function
          | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_conf_esc));
+       cmds_conf_esc);
   Alcotest.(check bool) "Confirming_delivery tx state remains intact after Esc" true
     (match Drafts.active_tx_for_keeper ~keeper:"alpha-leader" m_conf_esc.drafts with
     | Some { state = Drafts.Confirming_delivery; _ } -> true
@@ -716,7 +716,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
        (function
          | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_conf_ctrlx));
+       cmds_conf_ctrlx);
   Alcotest.(check bool) "Confirming_delivery tx state remains intact after Ctrl+X" true
     (match Drafts.active_tx_for_keeper ~keeper:"alpha-leader" m_conf_ctrlx.drafts with
     | Some { state = Drafts.Confirming_delivery; _ } -> true
@@ -770,7 +770,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
        (function
          | Cmd.Http_post { req = Cmd.Post_keeper_turn_interrupt _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_q_esc));
+       cmds_q_esc);
   Alcotest.(check bool) "Queued tx state stays Queued after Esc" true
     (match Drafts.active_tx_for_keeper ~keeper:"alpha-leader" m_q_esc.drafts with
     | Some { state = Drafts.Queued; _ } -> true
@@ -808,7 +808,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          | Cmd.Http_get { req = Cmd.Get_chat_history { keeper = "alpha-leader"; _ }; _ } ->
              true
          | _ -> false)
-       (Cmd.flatten cmds_acc_done));
+       cmds_acc_done);
 
   let t_p9 = Clock.Mono.after_s t0 3600.0 in
   let pending, _ = Update.step ~now:t_p9 m_conf (Msg.Tick { wall_unix = 3800.0 }) in
@@ -924,7 +924,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
               { req = Cmd.Stream_keeper_chat { request; is_btw = false }; _ } ->
               Some request
           | _ -> None)
-        (Cmd.flatten cmds)
+        cmds
     with
     | [ request ] -> request
     | requests ->
@@ -1153,7 +1153,7 @@ let journal_gets cmds =
         ->
           Some (operation_id, from_label from)
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let journal_reply ~operation_id ~from result (m : Model.t) =
   Update.step ~now:t2 m

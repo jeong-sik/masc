@@ -7,7 +7,7 @@ open Test_store_fixture
 let test_p0_actions_settings_safety_and_wired_cmds () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
-  let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
+  let has_cmd pred cmds = List.exists pred cmds in
 
   (* 1. P1-11: Settings [n] NEVER triggers Save; Target_keeper_create edits name; Delete stages Remove_key *)
   let schema_edit : Wire_config.config_schema =
@@ -452,7 +452,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     List.filter_map
       (function
         | Cmd.Http_post { req; _ } -> Some req
-        | Cmd.Batch _ | Cmd.Http_get _ | Cmd.Http_put _ | Cmd.Http_delete _
+        | Cmd.Http_get _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
         | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
@@ -462,7 +462,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _ | Cmd.Start_local_server
         | Cmd.Restart_tui | Cmd.Quit _ ->
             None)
-      (Cmd.flatten cmds)
+      cmds
   in
   let posted_bodies cmds =
     List.map Cmd.post_request_body (posted_requests cmds)
@@ -684,7 +684,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   (* Empty proof submit is rejected without POST *)
   let m_gconf_err, cmds_gconf_empty = step m_gconf_mod (key Keymap.Input.Enter) in
   Alcotest.(check int) "empty proof modal emits 0 cmds" 0
-    (List.length (Cmd.flatten cmds_gconf_empty));
+    (List.length cmds_gconf_empty);
   Alcotest.(check bool) "empty proof modal sets validation error" true
     (match m_gconf_err.inline_modal with
     | Some { error = Some _; _ } -> true

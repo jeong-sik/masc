@@ -816,7 +816,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
                 ; _ } ->
                 true
             | _ -> false) [@warning "-4"])
-          (Cmd.flatten cmds)))
+          cmds))
 
 (* The server sends a snapshot although it could not read a Keeper's settings
    or find its endpoint, and the counts leave that Keeper out. *)

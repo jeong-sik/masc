@@ -21,7 +21,7 @@ let file_reads cmds =
     (function
       | Cmd.Http_get { req = Cmd.Get_workspace_file { path; _ }; _ } -> Some path
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let request ?(symbol = "run") () : Wire_infra.lsp_ask =
   Wire_infra.Lsp_at
@@ -151,7 +151,7 @@ let lsp_attempts cmds =
     (function
       | Cmd.Http_get { req = Cmd.Get_lsp_question attempt; _ } -> Some attempt
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let lsp_questions cmds = List.map (fun (a : Wire_infra.lsp_attempt) -> a.request) (lsp_attempts cmds)
 

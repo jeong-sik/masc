@@ -24,8 +24,7 @@ let inspector_fetch_path ~(probe : Probe.observation) ~term_program ~in_tmux
 
 let remove_midi_temp_quietly path =
   try Sys.remove path with Sys_error _ -> ()
-let rec execute t = function
-  | Cmd.Batch cmds -> List.iter (execute t) cmds
+let execute t = function
   | Cmd.Http_get { epoch; req } -> Cmd_reads.execute_get t ~epoch req
   | Cmd.Http_post { epoch; req } -> Cmd_writes.execute_post t ~epoch req
   | Cmd.Http_put { epoch; req } -> Cmd_writes.execute_put t ~epoch req
@@ -670,7 +669,7 @@ let rec execute t = function
   | Cmd.Restart_tui -> t.Executor_state.on_restart ()
   | Cmd.Quit reason -> t.Executor_state.on_quit reason
 
-let execute_all t cmds = List.iter (execute t) (Cmd.flatten cmds)
+let execute_all t cmds = List.iter (execute t) cmds
 
 let shutdown t =
   Atomic.set t.Executor_state.closed true;

@@ -682,7 +682,7 @@ let reads cmds =
           } ->
           Some (asked, generation)
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let retractions cmds =
   List.filter_map
@@ -691,7 +691,7 @@ let retractions cmds =
           { req = Cmd.Post_keeper_personal_memory_retraction request; _ } ->
           Some request
       | _ -> None)
-    (Cmd.flatten cmds)
+    cmds
 
 let personal (m : Model.t) = m.personal_memory
 let is_open m = Option.is_some (S.view (personal m))
@@ -732,7 +732,7 @@ let test_open_chosen_postcard () =
     let _, cmds = press model (Keymap.Input.Char "o") in
     List.filter_map (function
       | Cmd.Open_memory_postcard { keeper; memory_id } -> Some (keeper, memory_id)
-      | _ -> None) (Cmd.flatten cmds)
+      | _ -> None) cmds
   in
   Alcotest.(check (list (pair string string))) "selected fact"
     [keeper, "mem-b"] (commands m);
@@ -758,7 +758,7 @@ let test_entering_the_tab_reads_no_personal_rows () =
   Alcotest.(check bool) "on the Memory tab" true
     (Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory);
   Alcotest.(check bool) "the tab planned its reads" true
-    (match Cmd.flatten cmds with [] -> false | _ :: _ -> true);
+    (match cmds with [] -> false | _ :: _ -> true);
   Alcotest.(check int) "no personal read" 0 (List.length (reads cmds));
   Alcotest.(check bool) "no view" false (is_open m)
 
@@ -812,13 +812,13 @@ let test_typing_a_reason_reaches_no_hotkey_and_no_composer () =
   in
   Alcotest.(check (option string)) "every key is text" (Some "qrEci]")
     (reason_input (personal m));
-  Alcotest.(check int) "no command" 0 (List.length (Cmd.flatten cmds));
+  Alcotest.(check int) "no command" 0 (List.length cmds);
   let m, cmds = Update.step ~now m (Msg.Paste_text " pasted\nline") in
   Alcotest.(check (option string)) "paste goes to the reason"
     (Some "qrEci] pasted line")
     (reason_input (personal m));
   Alcotest.(check int) "paste sends nothing" 0
-    (List.length (Cmd.flatten cmds));
+    (List.length cmds);
   Alcotest.(check string) "the composer draft is untouched"
     (Drafts.current_draft before.drafts).text
     (Drafts.current_draft m.drafts).text;

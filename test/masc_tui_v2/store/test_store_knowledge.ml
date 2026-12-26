@@ -316,14 +316,14 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
       (function
         | Cmd.Http_get { req = Cmd.Get_wiki_page _; _ } -> true
         | _ -> false)
-      (Cmd.flatten cmds)
+      cmds
   in
   let asks_for_artifacts cmds =
     List.exists
       (function
         | Cmd.Http_get { req = Cmd.Get_artifacts _; _ } -> true
         | _ -> false)
-      (Cmd.flatten cmds)
+      cmds
   in
   let with_artifact = detail [ artifact_embed None ] in
   let landed, cmds = page_lands on_wiki_tab with_artifact in
@@ -348,7 +348,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
           | Cmd.Http_get { req = Cmd.Get_artifacts { generation }; _ } ->
               Some generation
           | _ -> None)
-        (Cmd.flatten member_cmds)
+        member_cmds
     with
     | [ generation ] -> generation
     | _ -> Alcotest.fail "the selected Wiki page must request the member catalog once"
@@ -499,7 +499,7 @@ let test_wiki_index_reply_requests_selected_page () =
       (function
         | Cmd.Http_get { req = Cmd.Get_wiki_page { page }; _ } -> Some page
         | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   let index_reply (m : Model.t) =
     snd
@@ -655,7 +655,7 @@ let test_media_viewer_follows_artifact_dive_target () =
        (function
          | Cmd.Copy_clipboard s -> String.equal s art_dive.body.sha256
          | _ -> false)
-       (Cmd.flatten cmds_h));
+       cmds_h);
   let _, cmds_e = step_char "e" m0 in
   Alcotest.(check bool) "Media_viewer [e] exports focused artifact" true
     (List.exists
@@ -663,7 +663,7 @@ let test_media_viewer_follows_artifact_dive_target () =
          | Cmd.Export_artifact { id; open_after = false; _ } ->
              String.equal id art_dive.id
          | _ -> false)
-       (Cmd.flatten cmds_e));
+       cmds_e);
   let _, cmds_o = step_char "o" m0 in
   Alcotest.(check bool) "Media_viewer [o] opens focused artifact" true
     (List.exists
@@ -671,14 +671,14 @@ let test_media_viewer_follows_artifact_dive_target () =
          | Cmd.Export_artifact { id; open_after = true; _ } ->
              String.equal id art_dive.id
          | _ -> false)
-       (Cmd.flatten cmds_o));
+       cmds_o);
   let _, cmds_y = step_char "y" m0 in
   Alcotest.(check bool) "Media_viewer [y] fetches/copies focused artifact" true
     (List.exists
        (function
          | Cmd.Fetch_artifact_and_copy { id; _ } -> String.equal id art_dive.id
          | _ -> false)
-       (Cmd.flatten cmds_y));
+       cmds_y);
   let ws_id : Wire_common.workspace_identity =
     {
       instance_id = Some "inst-media-test";
@@ -715,7 +715,7 @@ let test_media_viewer_follows_artifact_dive_target () =
        (function
          | Cmd.Copy_clipboard s -> String.equal s art_dive.body.sha256
          | _ -> false)
-       (Cmd.flatten cmds_hash));
+       cmds_hash);
   let _, cmds_url =
     Update_actions.execute_action ~now:t1 m_with_ws Keymap.Copy_public_url
   in
@@ -725,7 +725,7 @@ let test_media_viewer_follows_artifact_dive_target () =
          | Cmd.Copy_clipboard s ->
              String.equal s ("/published-artifacts/" ^ art_dive.id)
          | _ -> false)
-       (Cmd.flatten cmds_url));
+       cmds_url);
   let _, cmds_share =
     Update_actions.execute_action ~now:t1 m_with_ws Keymap.Toggle_artifact_share
   in
@@ -737,7 +737,7 @@ let test_media_viewer_follows_artifact_dive_target () =
              { req = Cmd.Post_artifact_share { id; expected_version = 1; _ }; _ } ->
              String.equal id art_dive.id
          | _ -> false)
-       (Cmd.flatten cmds_share));
+       cmds_share);
   let same_body_entry = { art_list with body = art_dive.body } in
   let other_publication =
     {
@@ -765,13 +765,13 @@ let test_media_viewer_follows_artifact_dive_target () =
          | Cmd.Http_get { req = Cmd.Get_artifact_detail { id; revision = Some 2 }; _ } ->
              String.equal id art_dive.id
          | _ -> false)
-       (Cmd.flatten cmds_wrong_detail));
+       cmds_wrong_detail);
   Alcotest.(check bool) "an equal digest cannot share a different publication" false
     (List.exists
        (function
          | Cmd.Http_post { req = Cmd.Post_artifact_share _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_wrong_detail));
+       cmds_wrong_detail);
   let withheld_detail = { dive_detail with sharing = None } in
   let m_withheld =
     {
@@ -789,7 +789,7 @@ let test_media_viewer_follows_artifact_dive_target () =
        (function
          | Cmd.Http_post { req = Cmd.Post_artifact_share _; _ } -> true
          | _ -> false)
-       (Cmd.flatten cmds_withheld));
+       cmds_withheld);
   (* Historical revision detail takes precedence over latest list metadata for [H] and [e]. *)
   let art_hist : Wire_artifacts.artifact_entry =
     {
@@ -819,7 +819,7 @@ let test_media_viewer_follows_artifact_dive_target () =
        (function
          | Cmd.Copy_clipboard s -> String.equal s "rev1-sha256-historical"
          | _ -> false)
-       (Cmd.flatten cmds_hist_hash));
+       cmds_hist_hash);
   let _, cmds_hist_export =
     Update_actions.execute_action ~now:t1 m_hist Keymap.Edit_or_export
   in
@@ -830,7 +830,7 @@ let test_media_viewer_follows_artifact_dive_target () =
          | Cmd.Export_artifact { revision = Some 1; filename_stem; _ } ->
              String.equal filename_stem "Historical Title"
          | _ -> false)
-       (Cmd.flatten cmds_hist_export));
+       cmds_hist_export);
   (* Filtered-empty list leaves focused_artifact = None and emits 0 cmds. *)
   let m_filtered_empty =
     {
@@ -847,30 +847,30 @@ let test_media_viewer_follows_artifact_dive_target () =
     true
     (m_v_empty.knowledge.artifact_view_mode = `Document);
   Alcotest.(check int) "filtered-empty [v] emits 0 cmds" 0
-    (List.length (Cmd.flatten cmds_v_empty));
+    (List.length cmds_v_empty);
   let _, cmds_y_empty = step_char "y" m_filtered_empty in
   Alcotest.(check int) "filtered-empty [y] emits 0 cmds" 0
-    (List.length (Cmd.flatten cmds_y_empty));
+    (List.length cmds_y_empty);
   let _, cmds_o_empty = step_char "o" m_filtered_empty in
   Alcotest.(check int) "filtered-empty [o] emits 0 cmds" 0
-    (List.length (Cmd.flatten cmds_o_empty));
+    (List.length cmds_o_empty);
   let _, cmds_share_empty =
     Update_actions.execute_action ~now:t1 m_filtered_empty
       Keymap.Toggle_artifact_share
   in
   Alcotest.(check int) "filtered-empty Toggle_artifact_share emits 0 cmds" 0
-    (List.length (Cmd.flatten cmds_share_empty));
+    (List.length cmds_share_empty);
   let _, cmds_hash_empty =
     Update_actions.execute_action ~now:t1 m_filtered_empty Keymap.Copy_hash
   in
   Alcotest.(check int) "filtered-empty Copy_hash emits 0 cmds" 0
-    (List.length (Cmd.flatten cmds_hash_empty));
+    (List.length cmds_hash_empty);
   let _, cmds_url_empty =
     Update_actions.execute_action ~now:t1 m_filtered_empty
       Keymap.Copy_public_url
   in
   Alcotest.(check int) "filtered-empty Copy_public_url emits 0 cmds" 0
-    (List.length (Cmd.flatten cmds_url_empty))
+    (List.length cmds_url_empty)
 
 (* #54820 review: a jump to a Board post the feed does not list must show and
    act on that post, and a wiki jump made before the index lands must still
@@ -929,7 +929,7 @@ let test_uncached_knowledge_jumps () =
       (function
         | Cmd.Http_get { req = Cmd.Get_board_thread { post_id; _ }; _ } -> Some post_id
         | _ -> None)
-      (Cmd.flatten cmds)
+      cmds
   in
   let detail_id (m : Model.t) =
     Option.map
@@ -1092,7 +1092,7 @@ let test_uncached_knowledge_jumps () =
   Alcotest.(check bool) "[y] copies the uncached post body" true
     (List.exists
        (function Cmd.Copy_clipboard s -> String.equal s far.body | _ -> false)
-       (Cmd.flatten copy_post_cmds));
+       copy_post_cmds);
   let _, copy_comment_cmds =
     Update.step ~now:t0 comments_view (Msg.Key_event (char_key "y"))
   in
@@ -1101,7 +1101,7 @@ let test_uncached_knowledge_jumps () =
        (function
          | Cmd.Copy_clipboard s -> String.equal s long_comment.body
          | _ -> false)
-       (Cmd.flatten copy_comment_cmds));
+       copy_comment_cmds);
   let _, open_url_cmds = Update.step ~now:t0 shown (Msg.Key_event (char_key "o")) in
   Alcotest.(check bool) "[o] opens the first URL from the uncached post body" true
     (List.exists
@@ -1109,7 +1109,7 @@ let test_uncached_knowledge_jumps () =
          | Cmd.Open_external_url u ->
              String.equal (u :> string) ("https://example.com/" ^ far.id)
          | _ -> false)
-       (Cmd.flatten open_url_cmds));
+       open_url_cmds);
   (* [M] media viewer inspects the uncached target post + thread comment images,
      not the feed list selection's images (both with feed loaded and absent). *)
   let mk_img_att id url : Wire_attachment.t =
@@ -1175,7 +1175,7 @@ let test_uncached_knowledge_jumps () =
         (function
           | Cmd.Fetch_inspector_image { url; format_png = true; _ } -> Some url
           | _ -> None)
-        (Cmd.flatten media_cmds)
+        media_cmds
     in
     Alcotest.(check (list string))
       (label ^ ": emits Fetch_inspector_image for uncached target's active attachment")
@@ -1298,7 +1298,7 @@ let test_uncached_knowledge_jumps () =
        (function
          | Cmd.Http_get { req = Cmd.Get_wiki_page { page }; _ } -> Some page
          | _ -> None)
-       (Cmd.flatten jump_cmds));
+       jump_cmds);
   Alcotest.(check (option string)) "the jump keeps the slug the index does not list yet"
     (Some "gamma") wiki_jumped.knowledge.pending_wiki_jump_slug;
   let indexed, index_cmds =
@@ -1316,7 +1316,7 @@ let test_uncached_knowledge_jumps () =
        (function
          | Cmd.Http_get { req = Cmd.Get_wiki_page { page }; _ } -> Some page
          | _ -> None)
-       (Cmd.flatten index_cmds));
+       index_cmds);
   Alcotest.(check (option string)) "the pending slug is spent" None
     indexed.knowledge.pending_wiki_jump_slug;
   let m_fresh_wiki =
@@ -1339,7 +1339,7 @@ let test_uncached_knowledge_jumps () =
        (function
          | Cmd.Http_get { req = Cmd.Get_wiki_index; _ } -> true
          | _ -> false)
-       (Cmd.flatten wiki_stale_cmds))
+       wiki_stale_cmds)
 
 let test_wiki_body_link_follow_and_back () =
   let m0, _ =
@@ -1547,7 +1547,7 @@ let test_wiki_body_link_follow_and_back () =
   in
   let followed, requests = step stale (key Keymap.Input.Enter) in
   let requested_wiki_pages commands =
-    Cmd.flatten commands
+    commands
     |> List.filter_map (function
       | Cmd.Http_get { req = Cmd.Get_wiki_page { page }; _ } -> Some page
       | _ -> None)
@@ -1559,7 +1559,7 @@ let test_wiki_body_link_follow_and_back () =
        (function
          | Cmd.Http_get { req = Cmd.Get_wiki_index; _ } -> true
          | _ -> false)
-       (Cmd.flatten requests));
+       requests);
   Alcotest.(check (option string)) "the detail target is B" (Some "page-b")
     (Knowledge_documents_store.selected_wiki_slug followed.knowledge);
   Alcotest.(check (option string)) "B has no summary yet" None (shown followed);

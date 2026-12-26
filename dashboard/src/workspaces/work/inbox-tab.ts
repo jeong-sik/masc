@@ -83,6 +83,7 @@ import {
   retryGateAutoJudge,
   setExternalGateMode,
   setGateMode,
+  type ResolveGateApprovalResponse,
 } from '../../api/dashboard-gate'
 import {
   ADMIN_DECISION_LOCKED,
@@ -151,8 +152,8 @@ type GoalEvidenceRead = {
 )
 
 /** A wait without a tool call id names no call an operator could answer, so it is not listed. */
-async function readToolApprovalWaits(signal: AbortSignal): Promise<Result<ToolApprovalWait[], ApiError>> {
-  const res = await readKeeperToolApprovals({ signal })
+async function readToolApprovalWaits(signal: AbortSignal, reason: FetchReason): Promise<Result<ToolApprovalWait[], ApiError>> {
+  const res = await readKeeperToolApprovals({ signal, noStore: reason === 'manual' })
   if (!res.ok) return res
   const waits: ToolApprovalWait[] = []
   for (const row of res.value) {
@@ -701,7 +702,7 @@ function refreshInboxSource(source: InboxSource, reason: FetchReason) {
   const topics = [...read.writeTopics, ...noticeNamesFor(INBOX_SOURCE_READS[source])]
   return resourceCache.fetch<unknown>(read.key, (signal) => {
     if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
-    if (source === 'tool_approval') return readToolApprovalWaits(signal)
+    if (source === 'tool_approval') return readToolApprovalWaits(signal, reason)
     if (source === 'keeper_ask') return readOpenKeeperAsksRelay(signal)
     if (source === 'channel_gate') return readInboxDashboardGate(signal)
     return apiGet<unknown>(read.path, { signal, decode: read.decode })
@@ -1264,7 +1265,15 @@ export function InboxTab(props: WorkspaceViewProps) {
       remember_rule: decision === 'approve' && item.outsideText === null ? gateRememberRule : false,
     }
     if (decision === 'reject') body.reason = reason
-    const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/gate/resolve', body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+    const res = await apiMutate<ResolveGateApprovalResponse>(
+      'POST',
+      '/api/v1/dashboard/gate/resolve',
+      body,
+      {
+        timeoutMs: DEFAULT_POST_TIMEOUT_MS,
+        decode: (raw) => decodeResolveGateApprovalResponse(raw, item.id, decision),
+      },
+    )
     if (!isEpochCurrent(epoch)) return
     end(key)
     if (!res.ok) {
@@ -1272,17 +1281,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       await loadInbox('manual', ['channel_gate'])
       return
     }
-    let auditFailed: boolean
-    try {
-      const receipt = decodeResolveGateApprovalResponse(res.value, item.id, decision)
-      auditFailed = receipt.audit_receipts.some((entry) => !entry.recorded)
-    } catch {
-      report(key, 'err', `${gateDecisionLabel(decision)} · 결정 접수를 확인하지 못했습니다.`)
-      rereadHitlAfterDecision(['gate'])
-      await loadInbox('manual', ['channel_gate'])
-      void refreshPendingHitl()
-      return
-    }
+    const auditFailed = res.value.audit_receipts.some((r) => !r.recorded)
     const outcome = `Gate ${item.id} (${heldToolName(item)}) → ${gateDecisionLabel(decision)}됨`
     // The request is decided either way, so what failed is told for the whole Inbox and not on the item it leaves.
     report(null, auditFailed ? 'err' : 'ok', auditFailed ? `${outcome} · 감사 기록 저장 실패` : outcome)

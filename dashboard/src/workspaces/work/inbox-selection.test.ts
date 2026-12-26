@@ -23,12 +23,18 @@ import { InboxTab } from './inbox-tab'
 
 const json = (payload: unknown, status = 200) =>
   new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+const gateReceipt = (
+  id: unknown,
+  decision: unknown,
+  auditReceipts: unknown = [{ event: 'resolved', recorded: true }],
+) => json({ ok: true, id, decision, rule_id: null, rule_expires_at: null, audit_receipts: auditReceipts })
 
 /** The server: the tools and the gates that wait, longest first, how it answers a read and a decision, and what was decided. */
 let tools: string[]
 let gates: string[]
+let gateReads: number
 let answerRead: (rows: unknown) => Response | Promise<Response>
-let answerDecision: () => Response | Promise<Response>
+let answerDecision: (url: string, body: Record<string, unknown>) => Response | Promise<Response>
 let decided: unknown[]
 let clock: ReturnType<typeof stillClock>
 
@@ -40,6 +46,7 @@ const row = (name: string) => [...document.querySelectorAll<HTMLElement>('.wk-ro
 const approve = () => within(detail()).queryByRole<HTMLButtonElement>('button', { name: /^승인/ })
 const over = () => detail().querySelector('[data-testid="inbox-over"]')
 const alertText = () => within(detail()).queryByRole('alert')?.textContent ?? null
+const statusText = () => document.querySelector('.wk-toolbar-end [role="status"]')?.textContent ?? null
 const press = async (target: HTMLElement | null) => {
   // A button takes no press in the moment after its item came on screen.
   clock.pass(500)
@@ -99,15 +106,18 @@ beforeEach(() => {
   clock = stillClock()
   tools = ['build', 'test', 'deploy']
   gates = []
+  gateReads = 0
   answerRead = json
-  answerDecision = () => json({ settled: true })
+  answerDecision = (url, body) => url === '/api/v1/dashboard/gate/resolve'
+    ? gateReceipt(body.id, body.decision)
+    : json({ settled: true })
   decided = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (['/api/v1/keepers/tool-approval', '/api/v1/dashboard/gate/resolve', '/api/v1/dashboard/gate/mode'].includes(url)) {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       decided.push(body.approval_id ?? body)
-      return answerDecision()
+      return answerDecision(url, body)
     }
     if (isKeeperToolApprovalsRead(url)) {
       return answerRead({
@@ -117,6 +127,7 @@ beforeEach(() => {
       })
     }
     if (isDashboardGateRead(url)) {
+      gateReads += 1
       return json({
         data: gqlDashboardGateData({
           approvalQueue: {
@@ -305,34 +316,6 @@ describe('the item the Inbox shows', () => {
 })
 
 describe('what the Inbox says of a decision', () => {
-  it.each([
-    { name: 'null body', payload: null },
-    { name: 'missing audit field', payload: {
-      ok: true, id: 'mail', decision: 'approve', rule_id: null, rule_expires_at: null,
-    } },
-    { name: 'wrong request', payload: {
-      ok: true, id: 'post', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: [],
-    } },
-    { name: 'invalid audit entry', payload: {
-      ok: true, id: 'mail', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: [{}],
-    } },
-  ])('keeps a Gate request open with $name', async ({ payload }) => {
-    tools = []
-    gates = ['mail', 'post']
-    await openInbox()
-    const readsBefore = vi.mocked(fetch).mock.calls.filter(([input]) => isDashboardGateRead(String(input))).length
-    answerDecision = () => json(payload)
-    await press(approve())
-    expect(decided).toEqual([expect.objectContaining({ id: 'mail', decision: 'approve' })])
-    expect(alertText()).toContain('결정 접수를 확인하지 못했습니다.')
-    expect(rows()).toEqual(['mail', 'post'])
-    expect(heading()).toBe('mail')
-    expect(approve()).toMatchObject({ disabled: false })
-    expect(shellToasts.value).toEqual([])
-    expect(vi.mocked(fetch).mock.calls.filter(([input]) => isDashboardGateRead(String(input))).length)
-      .toBeGreaterThan(readsBefore)
-  })
-
   it('stands with the item it is about', async () => {
     answerDecision = () => json({ error: 'not now' }, 503)
     await openInbox()
@@ -442,4 +425,87 @@ it('keeps the reason for a rejection with its request, and asks for one where it
   expect(alertText()).toBeNull()
   await press(reject())
   expect(decided).toEqual([expect.objectContaining({ id: 'mail', decision: 'reject', reason: '받는 사람이 달라요' })])
+})
+
+describe('Gate resolution receipt verification', () => {
+  it.each<[string, unknown]>([
+    ['non-object JSON (null)', null],
+    ['non-object JSON (array)', []],
+    ['non-object JSON (string)', 'ok'],
+    ['object missing audit_receipts', { ok: true, id: 'mail', decision: 'approve', rule_id: null, rule_expires_at: null }],
+    ['receipt for another request', { ok: true, id: 'post', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: [] }],
+    ['opposite decision', { ok: true, id: 'mail', decision: 'reject', rule_id: null, rule_expires_at: null, audit_receipts: [] }],
+    ['non-array audit_receipts', { ok: true, id: 'mail', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: 'none' }],
+    ['invalid audit receipt entry', { ok: true, id: 'mail', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: [{ event: 'resolved', recorded: 'yes' }] }],
+    ['unconfirmed ok flag', { ok: false, id: 'mail', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: [{ event: 'resolved', recorded: true }] }],
+  ])('treats a 2xx Gate response with %s as unconfirmed, reloads, and keeps the item until a valid receipt arrives', async (_kind, payload) => {
+    tools = []
+    gates = ['mail', 'post']
+    await openInbox(inboxItemPath('channel_gate', 'mail'))
+    expect(heading()).toBe('mail')
+    expect(rows()).toEqual(['mail', 'post'])
+
+    const readsBefore = gateReads
+    answerDecision = () => json(payload)
+    await press(approve())
+
+    expect(decided).toEqual([expect.objectContaining({ id: 'mail', decision: 'approve' })])
+    expect(alertText()).not.toBeNull()
+    expect(statusText()).toBeNull()
+    expect(shellToasts.value).toEqual([])
+    expect(gateReads).toBe(readsBefore + 1)
+    expect(rows()).toEqual(['mail', 'post'])
+    expect(heading()).toBe('mail')
+    expect(currentRoute.value.entityId).toBe('mail')
+    expect(approve()).toMatchObject({ disabled: false })
+
+    // A subsequent valid Gate receipt succeeds, marks decided, and advances to the next item.
+    answerDecision = () => gateReceipt('mail', 'approve')
+    await press(approve())
+
+    expect(decided).toHaveLength(2)
+    expect(alertText()).toBeNull()
+    expect(shellToasts.value).toEqual([])
+    expect(rows()).toEqual(['post'])
+    expect(heading()).toBe('post')
+    expect(currentRoute.value.entityId).toBe('post')
+  })
+
+  it('reloads without navigating away or claiming success when the server resolved the Gate item before an unreadable 2xx', async () => {
+    tools = []
+    gates = ['mail', 'post']
+    await openInbox(inboxItemPath('channel_gate', 'mail'))
+    const readsBefore = gateReads
+    answerDecision = () => {
+      gates = ['post']
+      return json({ ok: true })
+    }
+    await press(approve())
+
+    expect(gateReads).toBe(readsBefore + 1)
+    expect(alertText()).not.toBeNull()
+    expect(statusText()).toBeNull()
+    expect(shellToasts.value).toEqual([])
+    expect(rows()).toEqual(['post'])
+    expect(heading()).toBe('mail')
+    expect(currentRoute.value.entityId).toBe('mail')
+    expect(over()).not.toBeNull()
+  })
+
+  it('accepts a valid Gate receipt with a recorded audit append failure and still advances', async () => {
+    tools = []
+    gates = ['mail', 'post']
+    await openInbox(inboxItemPath('channel_gate', 'mail'))
+    answerDecision = () => gateReceipt('mail', 'approve', [
+      { event: 'resolved', recorded: false, stage: 'append', detail: 'disk full' },
+    ])
+    await press(approve())
+
+    expect(document.querySelector('.wk-inbox-shell > [role="alert"]')).not.toBeNull()
+    expect(statusText()).toBeNull()
+    expect(shellToasts.value).toEqual([])
+    expect(rows()).toEqual(['post'])
+    expect(heading()).toBe('post')
+    expect(currentRoute.value.entityId).toBe('post')
+  })
 })

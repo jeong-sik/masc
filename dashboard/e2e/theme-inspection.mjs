@@ -9,8 +9,7 @@ export async function inspect(page, mobile) {
       if (!el) throw new Error('Missing ' + selector)
       return el
     }
-    // Reduced motion still gives every element a short CSS transition. Wait
-    // for the actual background change before sampling the resulting colour.
+    // Sample the colour after any header transition has finished.
     const header = find('.ap-topbar')
     await Promise.all(header.getAnimations()
       .filter(effect => effect instanceof CSSTransition && effect.transitionProperty === 'background-color')

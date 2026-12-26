@@ -127,6 +127,34 @@ describe('ConnectorTimeline spatial & keyboard UX', () => {
     expect(view.queryByText('s3')).toBeNull()
   })
 
+  it('requests scrolling on keyboard moves and leaves the reader in place on live updates', () => {
+    const channel = { kind: 'conversation', id: 'room' } as const
+    const selected = [message('slack', 's2', 120, channel), message('slack', 's1', 110, channel)]
+    const expanded = [message('slack', 's3', 130, channel), ...selected]
+    const { view, update, press } = keyboardTimeline(selected, 'stream')
+    // jsdom has no layout. Record the actual target of a scroll request,
+    // including when a new conversation header replaces its DOM node.
+    const prototype = HTMLElement.prototype
+    const original = Object.getOwnPropertyDescriptor(prototype, 'scrollIntoView')
+    const scrolls: HTMLElement[] = []
+    Object.defineProperty(prototype, 'scrollIntoView', {
+      configurable: true,
+      value(this: HTMLElement) { scrolls.push(this) },
+    })
+    try {
+      press('Home')
+      expect(scrolls.pop()?.contains(view.getByText('s2'))).toBe(true)
+      update(expanded)
+      update([message('discord', 'd1', 150), ...expanded])
+      expect(scrolls).toEqual([])
+      press('ArrowUp')
+      expect(scrolls.pop()?.contains(view.getByText('d1'))).toBe(true)
+    } finally {
+      if (original) Object.defineProperty(prototype, 'scrollIntoView', original)
+      else Reflect.deleteProperty(prototype, 'scrollIntoView')
+    }
+  })
+
   it.each(['thread', 'conversation'] as const)('opens the selected %s when End loads the rest of it', kind => {
     const calls = connectorCalls(source, Array.from({ length: 50 }, (_, i) => makeCall(i, 300 + i)))
     const { view, update, press } = keyboardTimeline(calls, 'stream')

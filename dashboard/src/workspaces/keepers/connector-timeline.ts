@@ -396,17 +396,16 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   // Never open the new occupant of an old position.
   const navCount = items.length
   const cursorIndex = cursorRow === null ? -1 : itemForRow(items, cursorRow)
-  const cursorItem = items[cursorIndex]
-  const cursorKey = cursorItem && streamItemId(cursorItem)
+  useLayoutEffect(() => {
+    if (cursorRow !== null && cursorIndex < 0) setCursorRow(null)
+  }, [cursorRow, cursorIndex])
+  // Only a keyboard move chooses a new row. A live refresh can move that
+  // row while the reader has scrolled elsewhere.
   useLayoutEffect(() => {
     if (cursorRow === null) return
-    if (cursorKey === undefined) {
-      setCursorRow(null)
-      return
-    }
     const node = start.current?.querySelector<HTMLElement>('[data-kbd-cursor="true"]')
     node?.scrollIntoView?.({ block: 'nearest' })
-  }, [cursorRow, cursorIndex, cursorKey, mode, scale])
+  }, [cursorRow])
   useLayoutEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isImeComposing(event)) return

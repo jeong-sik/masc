@@ -1,6 +1,7 @@
 // What is told of a drawing beside its numbers, and the whole of it in the few
 // lines that its author needs to read. What is wrong comes first, and each line
 // says where. The add-on writes the same lines, with its own verdicts.
+import eyes from '../data/eyes.json' with { type: 'json' }
 import { cssName } from './css.ts'
 import { quoted } from './difference/say.ts'
 import { type Frame, type Seen, TALLEST } from './eyes/look.ts'
@@ -62,6 +63,9 @@ const byWidth = (frames: readonly Frame[]) => frames.toSorted((a, b) => a.width 
 /** For an answer that shows more of a page than the largest picture holds, which is the one that is measured. */
 export const MEASURED_TO = `whether words and drawings are too pale or covered was measured only in the first ${TALLEST}px of the page`
 
+/** What was planted into pages that look right and was not found, so that nobody takes silence for praise. */
+const UNSEEN = eyes.counted.kinds.flatMap(kind => ('unseen' in kind ? [kind.unseen] : []))
+
 /** What is worth knowing and breaks nothing. */
 export const notesOn = ({ shown, between, fonts, stray, unused, unfetched, lacking, stilled }: Made): string[] => [
   ...(between.measured.length ? [`measured without a picture too: ${byWidth(between.measured)}`] : []),
@@ -80,6 +84,7 @@ export const notesOn = ({ shown, between, fonts, stray, unused, unfetched, lacki
   ...group('written out instead of named', (['colour', 'size', 'face', 'time'] as const).flatMap(sort => some(stray.filter(s => s.sort === sort).map(sayStray)))),
   ...(unused.length ? [`decided and used nowhere: ${some(unused, MOST_IN_A_LINE).join(', ')}`] : []),
   ...sayUnread(shown.map(s => s.seen.unread)),
+  ...(UNSEEN.length ? [`not looked at: ${UNSEEN.join(', ')}`] : []),
 ]
 
 /** The readings that break a promise, and those that would if its author did not want them so. */

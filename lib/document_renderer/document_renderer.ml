@@ -29,7 +29,7 @@ let renderer_equal a b =
 ;;
 
 let renderer_key r =
-  Agent_core_sha256.hex
+  Agent_core_sha256.digest_string
     (Printf.sprintf
        "%s:%s:%s"
        (Lane_addon_types.runtime_to_string r.runtime)
@@ -61,13 +61,13 @@ type page_box =
 
 type page_image =
   { index : int
-  ; png_sha256 : string
+  ; png_sha256 : Agent_core_sha256.t
   ; width_px : int
   ; height_px : int
   }
 
 type text_source =
-  | Extracted of { sha256 : string }
+  | Extracted of { sha256 : Agent_core_sha256.t }
   | Builtin_pdf_reader
 
 type pages =
@@ -78,11 +78,11 @@ type pages =
   | Prerendered of { images : page_image list }
 
 type pdf =
-  | Pdf_ready of { sha256 : string }
+  | Pdf_ready of { sha256 : Agent_core_sha256.t }
   | Pdf_on_request
 
 type rendition =
-  { source_sha256 : string
+  { source_sha256 : Agent_core_sha256.t
   ; renderer : renderer
   ; format : Document_format.t
   ; pages : pages
@@ -135,18 +135,14 @@ let validate_page_box (box : page_box) =
 let validate_page_image (img : page_image) =
   if img.index <= 0
   then Error "page image index must be positive"
-  else if not (Attachment_store.is_valid_sha256 img.png_sha256)
-  then Error "page image sha256 is invalid"
   else if img.width_px <= 0 || img.height_px <= 0
   then Error "page image pixel dimensions must be positive"
   else Ok ()
 ;;
 
 let make_rendition ~source_sha256 ~renderer ~format ~pages ~pdf ~text =
-  if not (Attachment_store.is_valid_sha256 source_sha256)
-  then Error "invalid source_sha256"
-  else if String.equal (String.trim renderer.image_digest) ""
-          || String.equal (String.trim renderer.revision) ""
+  if String.equal (String.trim renderer.image_digest) ""
+     || String.equal (String.trim renderer.revision) ""
   then Error "renderer image_digest and revision must be non-empty"
   else (
     let* () =
@@ -173,22 +169,6 @@ let make_rendition ~source_sha256 ~renderer ~format ~pages ~pdf ~text =
              validate_page_image img)
           (Ok ())
           images
-    in
-    let* () =
-      match pdf with
-      | Pdf_ready { sha256 } ->
-        if Attachment_store.is_valid_sha256 sha256
-        then Ok ()
-        else Error "invalid pdf sha256"
-      | Pdf_on_request -> Ok ()
-    in
-    let* () =
-      match text with
-      | Extracted { sha256 } ->
-        if Attachment_store.is_valid_sha256 sha256
-        then Ok ()
-        else Error "invalid text sha256"
-      | Builtin_pdf_reader -> Ok ()
     in
     let shape_ok =
       match format, pages, pdf, text with
@@ -267,6 +247,14 @@ let expect_list name = function
     Error ("field " ^ name ^ " must be a list")
 ;;
 
+let sha256_field fields name ~invalid =
+  let* hex = assoc_field fields name >>= expect_string name in
+  Agent_core_sha256.of_hex hex
+  |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> invalid)
+;;
+
+let sha256_to_json sha256 = `String (Agent_core_sha256.to_hex sha256)
+
 let renderer_to_json r =
   `Assoc
     [ "runtime", `String (Lane_addon_types.runtime_to_string r.runtime)
@@ -311,7 +299,7 @@ let page_box_of_json json =
 let page_image_to_json (img : page_image) =
   `Assoc
     [ "index", `Int img.index
-    ; "png_sha256", `String img.png_sha256
+    ; "png_sha256", sha256_to_json img.png_sha256
     ; "width_px", `Int img.width_px
     ; "height_px", `Int img.height_px
     ]
@@ -320,7 +308,9 @@ let page_image_to_json (img : page_image) =
 let page_image_of_json json =
   let* fields = expect_object json in
   let* index = assoc_field fields "index" >>= expect_int "index" in
-  let* png_sha256 = assoc_field fields "png_sha256" >>= expect_string "png_sha256" in
+  let* png_sha256 =
+    sha256_field fields "png_sha256" ~invalid:"page image sha256 is invalid"
+  in
   let* width_px = assoc_field fields "width_px" >>= expect_int "width_px" in
   let* height_px = assoc_field fields "height_px" >>= expect_int "height_px" in
   let img = { index; png_sha256; width_px; height_px } in
@@ -361,7 +351,8 @@ let pages_of_json json =
 ;;
 
 let pdf_to_json = function
-  | Pdf_ready { sha256 } -> `Assoc [ "kind", `String "ready"; "sha256", `String sha256 ]
+  | Pdf_ready { sha256 } ->
+    `Assoc [ "kind", `String "ready"; "sha256", sha256_to_json sha256 ]
   | Pdf_on_request -> `Assoc [ "kind", `String "on_request" ]
 ;;
 
@@ -370,14 +361,15 @@ let pdf_of_json json =
   let* kind = assoc_field fields "kind" >>= expect_string "kind" in
   match kind with
   | "ready" ->
-    let* sha256 = assoc_field fields "sha256" >>= expect_string "sha256" in
+    let* sha256 = sha256_field fields "sha256" ~invalid:"invalid pdf sha256" in
     Ok (Pdf_ready { sha256 })
   | "on_request" -> Ok Pdf_on_request
   | other -> Error ("unknown pdf kind: " ^ other)
 ;;
 
 let text_source_to_json = function
-  | Extracted { sha256 } -> `Assoc [ "kind", `String "extracted"; "sha256", `String sha256 ]
+  | Extracted { sha256 } ->
+    `Assoc [ "kind", `String "extracted"; "sha256", sha256_to_json sha256 ]
   | Builtin_pdf_reader -> `Assoc [ "kind", `String "builtin_pdf_reader" ]
 ;;
 
@@ -386,7 +378,7 @@ let text_source_of_json json =
   let* kind = assoc_field fields "kind" >>= expect_string "kind" in
   match kind with
   | "extracted" ->
-    let* sha256 = assoc_field fields "sha256" >>= expect_string "sha256" in
+    let* sha256 = sha256_field fields "sha256" ~invalid:"invalid text sha256" in
     Ok (Extracted { sha256 })
   | "builtin_pdf_reader" -> Ok Builtin_pdf_reader
   | other -> Error ("unknown text_source kind: " ^ other)
@@ -394,7 +386,7 @@ let text_source_of_json json =
 
 let rendition_to_json (r : rendition) =
   `Assoc
-    [ "source_sha256", `String r.source_sha256
+    [ "source_sha256", sha256_to_json r.source_sha256
     ; "renderer", renderer_to_json r.renderer
     ; "format", `String (format_token r.format)
     ; "page_count", `Int (page_count r)
@@ -406,7 +398,9 @@ let rendition_to_json (r : rendition) =
 
 let rendition_of_json json =
   let* fields = expect_object json in
-  let* source_sha256 = assoc_field fields "source_sha256" >>= expect_string "source_sha256" in
+  let* source_sha256 =
+    sha256_field fields "source_sha256" ~invalid:"invalid source_sha256"
+  in
   let* renderer = assoc_field fields "renderer" >>= renderer_of_json in
   let* fmt_raw = assoc_field fields "format" >>= expect_string "format" in
   let* format =
@@ -492,9 +486,9 @@ let outcome_of_json json =
 ;;
 
 let rendition_etag ~renderer ~content_digest =
-  let rkey = renderer_key renderer in
+  let rkey = Agent_core_sha256.to_hex (renderer_key renderer) in
   let short_rkey = String.sub rkey 0 16 in
-  Printf.sprintf "r-%s-%s" short_rkey content_digest
+  Printf.sprintf "r-%s-%s" short_rkey (Agent_core_sha256.to_hex content_digest)
 ;;
 
 (* --- Worker operations & container arguments ----------------------------- *)
@@ -642,14 +636,14 @@ let verify_png_bytes ~index bytes =
   else (
     match Attachment_store.detect_image_dimensions bytes with
     | Some (width_px, height_px) ->
-      Ok { index; png_sha256 = Agent_core_sha256.hex bytes; width_px; height_px }
+      Ok { index; png_sha256 = Agent_core_sha256.digest_string bytes; width_px; height_px }
     | None ->
       Error (Output_invalid (Printf.sprintf "page-%d.png has invalid PNG dimensions" index)))
 ;;
 
 let verify_pdf_bytes bytes =
   match Media_format.detect bytes with
-  | Media_format.Document Document_format.Pdf -> Ok (Agent_core_sha256.hex bytes)
+  | Media_format.Document Document_format.Pdf -> Ok (Agent_core_sha256.digest_string bytes)
   | Media_format.Document
       ( Document_format.Hwp
       | Document_format.Hwpx
@@ -726,7 +720,8 @@ let validate_render_tar ~source_sha256 ~renderer ~format archive =
          | None -> Error (Output_invalid "missing text.md")
          | Some raw when not (is_valid_utf8 raw) ->
            Error (Output_invalid "text.md is not valid UTF-8")
-         | Some raw -> Ok (Extracted { sha256 = Agent_core_sha256.hex raw }, Some raw))
+         | Some raw ->
+           Ok (Extracted { sha256 = Agent_core_sha256.digest_string raw }, Some raw))
     in
     let* pdf, pdf_bytes =
       match format with
@@ -925,7 +920,7 @@ let validate_export_tar ~format archive =
     else (
       match Media_format.detect bytes with
       | Media_format.Document detected when document_format_equal detected expected_doc_fmt ->
-        Ok (bytes, Agent_core_sha256.hex bytes)
+        Ok (bytes, Agent_core_sha256.digest_string bytes)
       | Media_format.Document detected ->
         Error
           (Output_invalid
@@ -1477,8 +1472,9 @@ let with_single_flight ~key compute =
 
 let rendition_cache_dir ~base_path ~source_sha256 ~renderer =
   let store = Attachment_store.create ~base_path in
-  let* base_dir = Attachment_store.renditions_dir store ~sha256:source_sha256 in
-  Ok (Filename.concat base_dir (renderer_key renderer))
+  Filename.concat
+    (Attachment_store.renditions_dir store ~sha256:source_sha256)
+    (Agent_core_sha256.to_hex (renderer_key renderer))
 ;;
 
 let ensure_dir ~base_path dir =
@@ -1497,7 +1493,9 @@ let ensure_dir ~base_path dir =
 
 let read_verified_file ~base_path ~path ~expected_sha256 =
   match Fs_compat.load_owned_regular_file ~ownership_root:base_path path with
-  | Ok (Some bytes) when String.equal (Agent_core_sha256.hex bytes) expected_sha256 -> Some bytes
+  | Ok (Some bytes)
+    when Agent_core_sha256.equal (Agent_core_sha256.digest_string bytes) expected_sha256 ->
+    Some bytes
   | Ok (Some _ | None) | Error _ -> None
 ;;
 
@@ -1544,21 +1542,19 @@ let verify_cached_rendition ~base_path ~dir (r : rendition) =
 ;;
 
 let load_cached_outcome ~base_path ~source_sha256 ~renderer =
-  match rendition_cache_dir ~base_path ~source_sha256 ~renderer with
-  | Error _ -> None
-  | Ok dir ->
-    let outcome_path = Filename.concat dir "outcome.json" in
-    (match Fs_compat.load_owned_regular_file ~ownership_root:base_path outcome_path with
-     | Ok (Some raw) ->
-       (match Yojson.Safe.from_string raw with
-        | json ->
-          (match outcome_of_json json with
-           | Ok (Rendered r) when renderer_equal r.renderer renderer && verify_cached_rendition ~base_path ~dir r ->
-             Some (Rendered r)
-           | Ok (Refused reason) -> Some (Refused reason)
-           | Ok (Rendered _ | Unavailable _) | Error _ -> None)
-        | exception Yojson.Json_error _ -> None)
-     | Ok None | Error _ -> None)
+  let dir = rendition_cache_dir ~base_path ~source_sha256 ~renderer in
+  let outcome_path = Filename.concat dir "outcome.json" in
+  match Fs_compat.load_owned_regular_file ~ownership_root:base_path outcome_path with
+  | Ok (Some raw) ->
+    (match Yojson.Safe.from_string raw with
+     | json ->
+       (match outcome_of_json json with
+        | Ok (Rendered r) when renderer_equal r.renderer renderer && verify_cached_rendition ~base_path ~dir r ->
+          Some (Rendered r)
+        | Ok (Refused reason) -> Some (Refused reason)
+        | Ok (Rendered _ | Unavailable _) | Error _ -> None)
+     | exception Yojson.Json_error _ -> None)
+  | Ok None | Error _ -> None
 ;;
 
 let write_file_strict ~base_path ~dir ~name bytes =
@@ -1567,7 +1563,7 @@ let write_file_strict ~base_path ~dir ~name bytes =
 ;;
 
 let persist_rendered ~base_path ~source_sha256 (validated : validated_render) =
-  let* dir =
+  let dir =
     rendition_cache_dir ~base_path ~source_sha256 ~renderer:validated.rendition.renderer
   in
   let* () =
@@ -1593,7 +1589,7 @@ let persist_rendered ~base_path ~source_sha256 (validated : validated_render) =
 ;;
 
 let persist_refused ~base_path ~source_sha256 ~renderer refusal =
-  let* dir = rendition_cache_dir ~base_path ~source_sha256 ~renderer in
+  let dir = rendition_cache_dir ~base_path ~source_sha256 ~renderer in
   let outcome_raw = Yojson.Safe.to_string (outcome_to_json (Refused refusal)) in
   write_file_strict ~base_path ~dir ~name:"outcome.json" outcome_raw
 ;;
@@ -1606,34 +1602,35 @@ let ensure_rendition
       ~source_bytes
       ()
   =
-  if not (Attachment_store.is_valid_sha256 source_sha256)
-  then Unavailable (Output_invalid "invalid source_sha256")
-  else (
-    match runner.resolve_renderer () with
-    | Error reason -> Unavailable reason
-    | Ok renderer ->
-      (match load_cached_outcome ~base_path ~source_sha256 ~renderer with
-       | Some cached -> cached
-       | None ->
-         let key =
-           Printf.sprintf "render:%s:%s:%s" base_path source_sha256 (renderer_key renderer)
-         in
-         with_single_flight ~key (fun () ->
-           match load_cached_outcome ~base_path ~source_sha256 ~renderer with
-           | Some cached -> cached
-           | None ->
-             (match runner.run ~renderer ~base_path ~op:(Render format) ~stdin:source_bytes with
-              | Reply_unavailable reason -> Unavailable reason
-              | Reply_refused reason ->
-                ignore (persist_refused ~base_path ~source_sha256 ~renderer reason);
-                Refused reason
-              | Reply_tar { stdout; stderr = _ } ->
-                (match validate_render_tar ~source_sha256 ~renderer ~format stdout with
-                 | Error reason -> Unavailable reason
-                 | Ok validated ->
-                   (match persist_rendered ~base_path ~source_sha256 validated with
-                    | Ok () -> Rendered validated.rendition
-                    | Error msg -> Unavailable (Output_invalid ("cache persist failed: " ^ msg))))))))
+  match runner.resolve_renderer () with
+  | Error reason -> Unavailable reason
+  | Ok renderer ->
+    (match load_cached_outcome ~base_path ~source_sha256 ~renderer with
+     | Some cached -> cached
+     | None ->
+       let key =
+         Printf.sprintf
+           "render:%s:%s:%s"
+           base_path
+           (Agent_core_sha256.to_hex source_sha256)
+           (Agent_core_sha256.to_hex (renderer_key renderer))
+       in
+       with_single_flight ~key (fun () ->
+         match load_cached_outcome ~base_path ~source_sha256 ~renderer with
+         | Some cached -> cached
+         | None ->
+           (match runner.run ~renderer ~base_path ~op:(Render format) ~stdin:source_bytes with
+            | Reply_unavailable reason -> Unavailable reason
+            | Reply_refused reason ->
+              ignore (persist_refused ~base_path ~source_sha256 ~renderer reason);
+              Refused reason
+            | Reply_tar { stdout; stderr = _ } ->
+              (match validate_render_tar ~source_sha256 ~renderer ~format stdout with
+               | Error reason -> Unavailable reason
+               | Ok validated ->
+                 (match persist_rendered ~base_path ~source_sha256 validated with
+                  | Ok () -> Rendered validated.rendition
+                  | Error msg -> Unavailable (Output_invalid ("cache persist failed: " ^ msg)))))))
 ;;
 
 type page_error =
@@ -1661,66 +1658,64 @@ let get_page_png
     if page < 1 || page > count
     then Error (Page_out_of_range { page; page_count = count })
     else (
-      match rendition_cache_dir ~base_path ~source_sha256 ~renderer:r.renderer with
-      | Error msg -> Error (Page_unavailable (Output_invalid msg))
-      | Ok dir ->
-        let page_name = Printf.sprintf "page-%d.png" page in
-        let page_path = Filename.concat dir page_name in
-        let load_cached () =
-          match Fs_compat.load_owned_regular_file ~ownership_root:base_path page_path with
-          | Ok (Some bytes) when is_png_mime (Attachment_store.sniff_mime bytes) ->
-            Some (bytes, Agent_core_sha256.hex bytes)
-          | Ok (Some _ | None) | Error _ -> None
-        in
-        (match load_cached () with
-         | Some (bytes, sha) -> Ok (bytes, sha, r.renderer)
-         | None ->
-           (match r.pages with
-            | Prerendered _ ->
-              Error (Page_unavailable (Output_invalid "prerendered page missing from cache"))
-            | From_pdf _ ->
-              let pdf_bytes_opt =
-                match format with
-                | Document_format.Pdf -> Some source_bytes
-                | Document_format.Hwp
-                | Document_format.Hwpx
-                | Document_format.Doc
-                | Document_format.Docx
-                | Document_format.Xls
-                | Document_format.Xlsx
-                | Document_format.Ppt
-                | Document_format.Pptx ->
-                  (match r.pdf with
-                   | Pdf_ready { sha256 } ->
-                     read_verified_file
+      let dir = rendition_cache_dir ~base_path ~source_sha256 ~renderer:r.renderer in
+      let page_name = Printf.sprintf "page-%d.png" page in
+      let page_path = Filename.concat dir page_name in
+      let load_cached () =
+        match Fs_compat.load_owned_regular_file ~ownership_root:base_path page_path with
+        | Ok (Some bytes) when is_png_mime (Attachment_store.sniff_mime bytes) ->
+          Some (bytes, Agent_core_sha256.digest_string bytes)
+        | Ok (Some _ | None) | Error _ -> None
+      in
+      match load_cached () with
+      | Some (bytes, sha) -> Ok (bytes, sha, r.renderer)
+      | None ->
+        (match r.pages with
+         | Prerendered _ ->
+           Error (Page_unavailable (Output_invalid "prerendered page missing from cache"))
+         | From_pdf _ ->
+           let pdf_bytes_opt =
+             match format with
+             | Document_format.Pdf -> Some source_bytes
+             | Document_format.Hwp
+             | Document_format.Hwpx
+             | Document_format.Doc
+             | Document_format.Docx
+             | Document_format.Xls
+             | Document_format.Xlsx
+             | Document_format.Ppt
+             | Document_format.Pptx ->
+               (match r.pdf with
+                | Pdf_ready { sha256 } ->
+                  read_verified_file
+                    ~base_path
+                    ~path:(Filename.concat dir "document.pdf")
+                    ~expected_sha256:sha256
+                | Pdf_on_request -> None)
+           in
+           (match pdf_bytes_opt with
+            | None ->
+              Error (Page_unavailable (Output_invalid "cached document.pdf missing"))
+            | Some pdf_bytes ->
+              with_serial_turn (fun () ->
+                match load_cached () with
+                | Some (bytes, sha) -> Ok (bytes, sha, r.renderer)
+                | None ->
+                  (match
+                     runner.run
+                       ~renderer:r.renderer
                        ~base_path
-                       ~path:(Filename.concat dir "document.pdf")
-                       ~expected_sha256:sha256
-                   | Pdf_on_request -> None)
-              in
-              (match pdf_bytes_opt with
-               | None ->
-                 Error (Page_unavailable (Output_invalid "cached document.pdf missing"))
-               | Some pdf_bytes ->
-                 with_serial_turn (fun () ->
-                   match load_cached () with
-                   | Some (bytes, sha) -> Ok (bytes, sha, r.renderer)
-                   | None ->
-                     (match
-                        runner.run
-                          ~renderer:r.renderer
-                          ~base_path
-                          ~op:(Page page)
-                          ~stdin:pdf_bytes
-                      with
-                      | Reply_unavailable reason -> Error (Page_unavailable reason)
-                      | Reply_refused reason -> Error (Page_refused reason)
-                      | Reply_tar { stdout; stderr = _ } ->
-                        (match validate_page_tar ~page stdout with
-                         | Error reason -> Error (Page_unavailable reason)
-                         | Ok (png_bytes, img) ->
-                           ignore (write_file_strict ~base_path ~dir ~name:page_name png_bytes);
-                           Ok (png_bytes, img.png_sha256, r.renderer))))))))
+                       ~op:(Page page)
+                       ~stdin:pdf_bytes
+                   with
+                   | Reply_unavailable reason -> Error (Page_unavailable reason)
+                   | Reply_refused reason -> Error (Page_refused reason)
+                   | Reply_tar { stdout; stderr = _ } ->
+                     (match validate_page_tar ~page stdout with
+                      | Error reason -> Error (Page_unavailable reason)
+                      | Ok (png_bytes, img) ->
+                        ignore (write_file_strict ~base_path ~dir ~name:page_name png_bytes);
+                        Ok (png_bytes, img.png_sha256, r.renderer)))))))
 ;;
 
 let page_scaled_cache_path ~base_path ~source_sha256 ~renderer ~page ~max_px =
@@ -1730,7 +1725,7 @@ let page_scaled_cache_path ~base_path ~source_sha256 ~renderer ~page ~max_px =
   then Error (Printf.sprintf "invalid max_px: %d" max_px)
   else (
     let quantized = Attachment_store.quantize_thumb_px max_px in
-    let* dir = rendition_cache_dir ~base_path ~source_sha256 ~renderer in
+    let dir = rendition_cache_dir ~base_path ~source_sha256 ~renderer in
     Ok (Filename.concat dir (Printf.sprintf "page-%d_%d.png" page quantized)))
 ;;
 
@@ -1760,56 +1755,55 @@ let get_rendition_pdf
      | Document_format.Xlsx
      | Document_format.Ppt
      | Document_format.Pptx ->
-       (match rendition_cache_dir ~base_path ~source_sha256 ~renderer:r.renderer with
-        | Error msg -> Error (Pdf_unavailable (Output_invalid msg))
-        | Ok dir ->
-          let pdf_path = Filename.concat dir "document.pdf" in
-          let read_pdf () =
-            match Fs_compat.load_owned_regular_file ~ownership_root:base_path pdf_path with
-            | Ok (Some bytes) ->
-              (match Media_format.detect bytes with
-               | Media_format.Document Document_format.Pdf -> Some (bytes, Agent_core_sha256.hex bytes)
-               | Media_format.Document
-                   ( Document_format.Hwp
-                   | Document_format.Hwpx
-                   | Document_format.Doc
-                   | Document_format.Docx
-                   | Document_format.Xls
-                   | Document_format.Xlsx
-                   | Document_format.Ppt
-                   | Document_format.Pptx )
-               | Media_format.Encrypted _
-               | Media_format.Unknown _ ->
-                 None)
-            | Ok None | Error _ -> None
-          in
-          (match read_pdf () with
-           | Some (bytes, sha) -> Ok (bytes, sha, r.renderer)
-           | None ->
-             (match r.pdf with
-              | Pdf_ready _ ->
-                Error (Pdf_unavailable (Output_invalid "cached document.pdf missing"))
-              | Pdf_on_request ->
-                with_serial_turn (fun () ->
-                  match read_pdf () with
-                  | Some (bytes, sha) -> Ok (bytes, sha, r.renderer)
-                  | None ->
-                    (match
-                       runner.run
-                         ~renderer:r.renderer
-                         ~base_path
-                         ~op:(Pdf format)
-                         ~stdin:source_bytes
-                     with
-                     | Reply_unavailable reason -> Error (Pdf_unavailable reason)
-                     | Reply_refused reason -> Error (Pdf_refused reason)
-                     | Reply_tar { stdout; stderr = _ } ->
-                       (match validate_pdf_tar stdout with
-                        | Error reason -> Error (Pdf_unavailable reason)
-                        | Ok (pdf_bytes, pdf_sha) ->
-                          ignore
-                            (write_file_strict ~base_path ~dir ~name:"document.pdf" pdf_bytes);
-                          Ok (pdf_bytes, pdf_sha, r.renderer))))))))
+       let dir = rendition_cache_dir ~base_path ~source_sha256 ~renderer:r.renderer in
+       let pdf_path = Filename.concat dir "document.pdf" in
+       let read_pdf () =
+         match Fs_compat.load_owned_regular_file ~ownership_root:base_path pdf_path with
+         | Ok (Some bytes) ->
+           (match Media_format.detect bytes with
+            | Media_format.Document Document_format.Pdf ->
+              Some (bytes, Agent_core_sha256.digest_string bytes)
+            | Media_format.Document
+                ( Document_format.Hwp
+                | Document_format.Hwpx
+                | Document_format.Doc
+                | Document_format.Docx
+                | Document_format.Xls
+                | Document_format.Xlsx
+                | Document_format.Ppt
+                | Document_format.Pptx )
+            | Media_format.Encrypted _
+            | Media_format.Unknown _ ->
+              None)
+         | Ok None | Error _ -> None
+       in
+       (match read_pdf () with
+        | Some (bytes, sha) -> Ok (bytes, sha, r.renderer)
+        | None ->
+          (match r.pdf with
+           | Pdf_ready _ ->
+             Error (Pdf_unavailable (Output_invalid "cached document.pdf missing"))
+           | Pdf_on_request ->
+             with_serial_turn (fun () ->
+               match read_pdf () with
+               | Some (bytes, sha) -> Ok (bytes, sha, r.renderer)
+               | None ->
+                 (match
+                    runner.run
+                      ~renderer:r.renderer
+                      ~base_path
+                      ~op:(Pdf format)
+                      ~stdin:source_bytes
+                  with
+                  | Reply_unavailable reason -> Error (Pdf_unavailable reason)
+                  | Reply_refused reason -> Error (Pdf_refused reason)
+                  | Reply_tar { stdout; stderr = _ } ->
+                    (match validate_pdf_tar stdout with
+                     | Error reason -> Error (Pdf_unavailable reason)
+                     | Ok (pdf_bytes, pdf_sha) ->
+                       ignore
+                         (write_file_strict ~base_path ~dir ~name:"document.pdf" pdf_bytes);
+                       Ok (pdf_bytes, pdf_sha, r.renderer)))))))
 ;;
 
 type text_error =
@@ -1842,18 +1836,15 @@ let get_extracted_text
        (match r.text with
         | Builtin_pdf_reader -> Error Pdf_uses_builtin_reader
         | Extracted { sha256 } ->
-          (match rendition_cache_dir ~base_path ~source_sha256 ~renderer:r.renderer with
-           | Error msg -> Error (Text_unavailable (Output_invalid msg))
-           | Ok dir ->
-             (match
-                read_verified_file
-                  ~base_path
-                  ~path:(Filename.concat dir "text.md")
-                  ~expected_sha256:sha256
-              with
-              | Some text_md -> Ok (text_md, sha256, r.renderer)
-              | None ->
-                Error (Text_unavailable (Output_invalid "cached text.md missing"))))))
+          let dir = rendition_cache_dir ~base_path ~source_sha256 ~renderer:r.renderer in
+          (match
+             read_verified_file
+               ~base_path
+               ~path:(Filename.concat dir "text.md")
+               ~expected_sha256:sha256
+           with
+           | Some text_md -> Ok (text_md, sha256, r.renderer)
+           | None -> Error (Text_unavailable (Output_invalid "cached text.md missing")))))
 ;;
 
 type export_error =

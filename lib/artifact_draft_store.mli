@@ -68,7 +68,7 @@ type full_view =
 type delta_view =
   { target : Artifact_draft.target
   ; base_publication : int
-  ; base_sha256 : string
+  ; base_sha256 : Agent_core_sha256.t
   ; delta : Artifact_draft.delta
   ; threads : thread_view list
   ; exports : Artifact_draft.export_record list

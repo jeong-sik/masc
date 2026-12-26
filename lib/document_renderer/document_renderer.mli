@@ -27,8 +27,8 @@ type renderer =
   }
 
 val renderer_equal : renderer -> renderer -> bool
-val renderer_key : renderer -> string
-(** Validated 64-hex SHA-256 cache segment derived from [runtime],
+val renderer_key : renderer -> Agent_core_sha256.t
+(** The name of this renderer's cache folder, derived from [runtime],
     [image_digest], and [revision]. *)
 
 val renderer_to_json : renderer -> Yojson.Safe.t
@@ -42,13 +42,13 @@ type page_box =
 
 type page_image =
   { index : int
-  ; png_sha256 : string
+  ; png_sha256 : Agent_core_sha256.t
   ; width_px : int
   ; height_px : int
   }
 
 type text_source =
-  | Extracted of { sha256 : string }
+  | Extracted of { sha256 : Agent_core_sha256.t }
   | Builtin_pdf_reader
 
 type pages =
@@ -59,11 +59,11 @@ type pages =
   | Prerendered of { images : page_image list }
 
 type pdf =
-  | Pdf_ready of { sha256 : string }
+  | Pdf_ready of { sha256 : Agent_core_sha256.t }
   | Pdf_on_request
 
 type rendition = private
-  { source_sha256 : string
+  { source_sha256 : Agent_core_sha256.t
   ; renderer : renderer
   ; format : Document_format.t
   ; pages : pages
@@ -72,7 +72,7 @@ type rendition = private
   }
 
 val make_rendition :
-  source_sha256:string ->
+  source_sha256:Agent_core_sha256.t ->
   renderer:renderer ->
   format:Document_format.t ->
   pages:pages ->
@@ -116,7 +116,7 @@ val outcome_of_json : Yojson.Safe.t -> (outcome, string) result
 (** Decode a cached [Rendered] or [Refused] outcome. [Unavailable] is never
     persisted and is rejected by the decoder. *)
 
-val rendition_etag : renderer:renderer -> content_digest:string -> string
+val rendition_etag : renderer:renderer -> content_digest:Agent_core_sha256.t -> string
 (** Weak-free ETag value binding a derived response to both the active
     {!renderer} key and the response payload's digest. *)
 
@@ -148,7 +148,7 @@ type validated_render =
   }
 
 val validate_render_tar :
-  source_sha256:string ->
+  source_sha256:Agent_core_sha256.t ->
   renderer:renderer ->
   format:Document_format.t ->
   string ->
@@ -165,12 +165,12 @@ val validate_page_tar :
 (** Strictly validate a worker [page <n>] tar archive containing only
     [page-<n>.png]. *)
 
-val validate_pdf_tar : string -> (string * string, unavailable) result
+val validate_pdf_tar : string -> (string * Agent_core_sha256.t, unavailable) result
 (** Strictly validate a worker [pdf] tar archive containing only
     [document.pdf], returning [(pdf_bytes, pdf_sha256)]. *)
 
 val validate_export_tar :
-  format:Export_format.t -> string -> (string * string, unavailable) result
+  format:Export_format.t -> string -> (string * Agent_core_sha256.t, unavailable) result
 (** Strictly validate a worker [export <fmt>] tar archive containing only
     [manifest.json] and [Export_format.output_filename format]. Verifies the
     exported bytes via {!Media_format.detect} against
@@ -217,7 +217,7 @@ val sweep_orphan_containers :
 val ensure_rendition :
   ?runner:runner ->
   base_path:string ->
-  source_sha256:string ->
+  source_sha256:Agent_core_sha256.t ->
   format:Document_format.t ->
   source_bytes:string ->
   unit ->
@@ -239,19 +239,19 @@ type page_error =
 val get_page_png :
   ?runner:runner ->
   base_path:string ->
-  source_sha256:string ->
+  source_sha256:Agent_core_sha256.t ->
   format:Document_format.t ->
   source_bytes:string ->
   page:int ->
   unit ->
-  (string * string * renderer, page_error) result
+  (string * Agent_core_sha256.t * renderer, page_error) result
 (** Return [(png_bytes, png_sha256, renderer)] for 1-based page [page].
     Serves cached pages directly; renders on demand from cached PDF for
     [From_pdf] formats. *)
 
 val page_scaled_cache_path :
   base_path:string ->
-  source_sha256:string ->
+  source_sha256:Agent_core_sha256.t ->
   renderer:renderer ->
   page:int ->
   max_px:int ->
@@ -267,11 +267,11 @@ type pdf_error =
 val get_rendition_pdf :
   ?runner:runner ->
   base_path:string ->
-  source_sha256:string ->
+  source_sha256:Agent_core_sha256.t ->
   format:Document_format.t ->
   source_bytes:string ->
   unit ->
-  (string * string * renderer, pdf_error) result
+  (string * Agent_core_sha256.t * renderer, pdf_error) result
 (** Return [(pdf_bytes, pdf_sha256, renderer)] for a document. Returns original
     bytes for [Pdf], cached PDF for Office formats, and renders/caches PDF on
     demand for [Hwp | Hwpx]. *)
@@ -284,11 +284,11 @@ type text_error =
 val get_extracted_text :
   ?runner:runner ->
   base_path:string ->
-  source_sha256:string ->
+  source_sha256:Agent_core_sha256.t ->
   format:Document_format.t ->
   source_bytes:string ->
   unit ->
-  (string * string * renderer, text_error) result
+  (string * Agent_core_sha256.t * renderer, text_error) result
 (** Return [(text_md, text_sha256, renderer)] for non-PDF document formats.
     Returns [Error Pdf_uses_builtin_reader] for [Pdf]. *)
 
@@ -302,7 +302,7 @@ val export_document :
   format:Export_format.t ->
   input_tar:string ->
   unit ->
-  (string * string * renderer, export_error) result
+  (string * Agent_core_sha256.t * renderer, export_error) result
 (** Run an isolated container [export <format>] conversion under the FIFO serial
     queue, verifying the output tar and {!Media_format.detect} identity before
     returning [(exported_bytes, exported_sha256, renderer)]. *)

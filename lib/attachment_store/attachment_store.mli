@@ -110,10 +110,6 @@ val mime_of_string : string -> supported_mime option
     parameters. It also reads the aliases clients send ([image/jpg],
     [audio/mp3], ...). *)
 
-val is_canonical_mime : string -> bool
-(** Exactly a stored MIME type from {!mime_to_string} or the opaque binary
-    type from {!put_opaque}. Client aliases and parameters are excluded. *)
-
 val media_kind_of_mime : supported_mime -> media_kind
 val extension_of_mime : supported_mime -> string
 
@@ -125,11 +121,26 @@ val sniff_mime : string -> supported_mime option
 val detect_image_dimensions : string -> (int * int) option
 (** Extract positive [(width, height)] from PNG, JPEG, GIF, or WebP headers. *)
 
+type content =
+  | Known of supported_mime
+  | Opaque_binary
+      (** Bytes that only {!put_opaque} keeps: a format outside
+          {!supported_mime}, or one that their declaration contradicts. *)
+
+val mime_type_of_content : content -> string
+(** {!mime_to_string}, or [application/octet-stream] for an opaque binary. *)
+
+val content_of_mime_type : string -> content option
+(** The inverse of {!mime_type_of_content}. [None] for every other text,
+    client aliases and parameters included. *)
+
+val media_kind_of_content : content -> media_kind
+(** {!media_kind_of_mime}, or [Document] for an opaque binary. *)
+
 type meta =
   { id : string
-  ; sha256 : string
-  ; mime_type : string
-  ; kind : media_kind
+  ; sha256 : Agent_core_sha256.t
+  ; content : content
   ; bytes : int
   ; width : int option
   ; height : int option
@@ -162,7 +173,6 @@ type put_error =
 val put_error_to_string : put_error -> string
 
 type get_error =
-  | Invalid_id of string
   | Integrity_mismatch of
       { id : string
       ; expected : string
@@ -196,18 +206,14 @@ val create : base_path:string -> t
 val root_dir : t -> string
 val base_path : t -> string
 
-val is_valid_sha256 : string -> bool
-(** [true] iff the input is exactly 64 lowercase hexadecimal ASCII characters. *)
+val id_of_sha256 : Agent_core_sha256.t -> string
+(** The attachment id ["att_<64hex>"] of these bytes. *)
 
-val id_of_sha256 : string -> (string, string) result
-(** Wrap a validated 64-hex SHA-256 digest as ["att_<64hex>"]. *)
+val parse_id : string -> (Agent_core_sha256.t, string) result
+(** The digest that ["att_<64hex>"] names. *)
 
-val parse_id : string -> (string, string) result
-(** Validate ["att_<64hex>"] and return the bare 64-hex [sha256]. *)
-
-val parse_id_or_sha256 : string -> (string, string) result
-(** Accept either ["att_<64hex>"] or bare ["<64hex>"] and return the bare
-    64-hex [sha256]. *)
+val parse_id_or_sha256 : string -> (Agent_core_sha256.t, string) result
+(** The digest that ["att_<64hex>"] or bare ["<64hex>"] names. *)
 
 val url_of_id : string -> string
 (** Canonical HTTP URL ["/api/v1/attachments/<id>"]. *)
@@ -228,7 +234,7 @@ val served_content_type : meta -> string
 
 val is_opaque_binary : meta -> bool
 (** [true] iff [meta] is an internal opaque binary persisted via {!put_opaque}
-    ([mime_type = "application/octet-stream"]). HTTP responses MUST serve opaque
+    ([content = Opaque_binary]). HTTP responses MUST serve opaque
     binaries strictly with [Content-Type: application/octet-stream],
     [Content-Disposition: attachment], [X-Content-Type-Options: nosniff], and
     sandbox CSP — never inline. *)
@@ -270,19 +276,12 @@ val put_opaque :
   (meta, put_error) result
 (** Persist internal generated/captured binary media (e.g. FLAC/AAC/PCM/video)
     whose format is outside {!supported_mime} as downloadable
-    [application/octet-stream] evidence ([kind = Document]).
+    [application/octet-stream] evidence ({!Opaque_binary}).
     Strictly rejects [origin = User_upload] and active HTML/SVG/JS payloads.
     Public HTTP uploads MUST call {!put}, never {!put_opaque}. *)
 
-val get_meta : t -> id:string -> (meta option, get_error) result
-(** Read verified metadata sidecar for canonical [att_<64hex>] id. *)
-
-val get_meta_by_sha256 : t -> sha256:string -> (meta option, get_error) result
-(** Read verified metadata sidecar for bare 64-hex [sha256]. *)
-
-val get_bytes : t -> id:string -> (string option, get_error) result
-(** Read raw bytes for canonical [att_<64hex>] id with ownership and SHA-256
-    integrity verification. *)
+val get_meta_by_sha256 : t -> sha256:Agent_core_sha256.t -> (meta option, get_error) result
+(** Read the verified metadata sidecar of the attachment with this digest. *)
 
 type range_chunk =
   { chunk_data : string
@@ -290,7 +289,7 @@ type range_chunk =
   }
 
 val get_byte_range_chunks :
-  t -> id:string -> start:int -> length:int -> chunk_bytes:int ->
+  t -> sha256:Agent_core_sha256.t -> start:int -> length:int -> chunk_bytes:int ->
   (range_chunk option, get_error) result
 (** The first part of a validated range, or [None] for a missing attachment.
     Each call to [next_chunk] reads at most [chunk_bytes] from the same
@@ -298,13 +297,14 @@ val get_byte_range_chunks :
     A changed or missing file after the first read is an error. *)
 
 val get_byte_range :
-  t -> id:string -> start:int -> length:int -> (string option, get_error) result
-(** Read only the requested byte slice [[start, start + length)] for canonical
-    [att_<64hex>] id after verifying metadata, regular-file ownership, and
-    exact blob size. For streamed output use {!get_byte_range_chunks}. *)
+  t -> sha256:Agent_core_sha256.t -> start:int -> length:int -> (string option, get_error) result
+(** Read only the requested byte slice [[start, start + length)] of the
+    attachment with this digest after verifying metadata, regular-file
+    ownership, and exact blob size. For streamed output use
+    {!get_byte_range_chunks}. *)
 
-val get_bytes_by_sha256 : t -> sha256:string -> (string option, get_error) result
-(** Read raw bytes for bare 64-hex [sha256] (for [History.Stored] and
+val get_bytes_by_sha256 : t -> sha256:Agent_core_sha256.t -> (string option, get_error) result
+(** Read the raw bytes with this digest (for [History.Stored] and
     [/api/v1/media/<sha256>] lookups) with ownership and integrity checks. *)
 
 type blocking_runner = { run_blocking : 'a. (unit -> 'a) -> 'a }
@@ -359,38 +359,37 @@ val resize_png_to_cache_path :
     Returns [png_bytes] unchanged without writing [cache_path] when its
     dimensions are already within the quantized bound. *)
 
-type 'item promote_error =
-  | Not_readable of 'item
-      (** Its id names no attachment, or an [Ephemeral] one that no reader
-          holds. No attachment was changed. *)
+type promote_error =
+  | Not_readable of Agent_core_sha256.t
+      (** No attachment has this digest, or it is an [Ephemeral] one that no
+          reader holds. No attachment was changed. *)
   | Promote_failed of
-      { item : 'item
+      { sha256 : Agent_core_sha256.t
       ; error : get_error
       }
-      (** The store could not be read or written at [item]. An attachment before
+      (** The store could not be read or written at this attachment. One before
           it may be [Durable] already; asking again is safe. *)
 
 val promote_to_durable :
   t ->
   readers:string list ->
-  id:('item -> string) ->
-  'item list ->
-  (unit, 'item promote_error) result
-(** Make the attachments that [items] name [Durable], for a caller who goes by
-    the names [readers]. A [Durable] attachment is open to every member, so its
-    id is not enough: each must be {!readable_by} [readers]. All are checked
-    before the first one changes. *)
+  Agent_core_sha256.t list ->
+  (unit, promote_error) result
+(** Make these attachments [Durable], for a caller who goes by the names
+    [readers]. A [Durable] attachment is open to every member, so its digest is
+    not enough: each must be {!readable_by} [readers]. All are checked before
+    the first one changes. *)
 
-val check_ephemeral_pin : t -> keeper:string -> sha256:string -> (bool, string) result
-(** Whether [keeper] currently holds an owned regular ephemeral pin for the
-    validated 64-hex [sha256] under [ephemeral/<keeper>/<sha256>]: [Ok true]
-    when the pin file is present, [Ok false] when it is absent, [Error _] when
-    the check itself failed, so callers can tell "no pin" from "cannot
-    tell". *)
+val check_ephemeral_pin :
+  t -> keeper:string -> sha256:Agent_core_sha256.t -> (bool, string) result
+(** Whether [keeper] currently holds an owned regular ephemeral pin for
+    [sha256] under [ephemeral/<keeper>/<sha256>]: [Ok true] when the pin file is
+    present, [Ok false] when it is absent, [Error _] when the check itself
+    failed, so callers can tell "no pin" from "cannot tell". *)
 
-val evicted_marker_exists : t -> sha256:string -> bool
-(** Whether an ephemeral LRU eviction marker survives for the validated
-    64-hex [sha256]. The prune writes the marker after deleting an evicted
+val evicted_marker_exists : t -> sha256:Agent_core_sha256.t -> bool
+(** Whether an ephemeral LRU eviction marker survives for [sha256]. The prune
+    writes the marker after deleting an evicted
     attachment's pin, metadata and bytes, so [true] names eviction; a purge
     via {!delete_unreferenced} removes the marker with everything else. *)
 
@@ -401,7 +400,7 @@ val readable_by : t -> readers:string list -> meta -> (bool, get_error) result
     cannot be read and no other reader holds one. *)
 
 val can_keeper_read :
-  t -> keeper:string -> id_or_sha256:string -> (bool, get_error) result
+  t -> keeper:string -> sha256:Agent_core_sha256.t -> (bool, get_error) result
 (** [Ok true] iff the attachment exists and is either [Durable] or currently
     pinned as ephemeral by [keeper] (even if another keeper originally wrote
     the shared blob and later evicted its own pin). [Ok false] when absent
@@ -411,31 +410,34 @@ val can_keeper_read :
 val list_ephemeral : t -> keeper:string -> (meta list, string) result
 (** List currently pinned ephemeral attachments for [keeper], newest first. *)
 
-val list_all_ephemeral_pins : t -> (Set_util.StringSet.t, string) result
-(** Union of all 64-hex digests currently pinned under [ephemeral/*/].
+val list_all_ephemeral_pins : t -> (Set.Make(Agent_core_sha256).t, string) result
+(** Union of all digests currently pinned under [ephemeral/*/].
     Returns [Ok empty] only when [ephemeral/] does not exist ([ENOENT]).
     Fails closed with [Error _] on any directory or stat read failure. *)
 
-val list_all_blobs : t -> (string list, string) result
-(** List all valid 64-hex digests present under [blobs/00..ff].
+val list_all_blobs : t -> (Agent_core_sha256.t list, string) result
+(** List the digests of all blobs present under [blobs/00..ff].
     Fails closed with [Error _] on any directory or stat read failure. *)
 
-val blob_last_modified_at : t -> sha256:string -> (float option, string) result
+val blob_last_modified_at : t -> sha256:Agent_core_sha256.t -> (float option, string) result
 (** Latest filesystem mtime across the regular blob and metadata sidecar files
-    ([Ok None] when both are absent; [Error _] on invalid digest, non-regular
-    entry, or stat failure). Used by GC grace-period gating. *)
+    ([Ok None] when both are absent; [Error _] on a non-regular entry or stat
+    failure). Used by GC grace-period gating. *)
 
-val delete_unreferenced : t -> sha256:string -> (bool, string) result
+val delete_unreferenced : t -> sha256:Agent_core_sha256.t -> (bool, string) result
 (** Delete the blob, metadata sidecar, cached thumbnails, and derived document
     renditions for [sha256]. Callers pass only digests a reachability scan found
     unreferenced; this function does not check references itself. [Ok true] when
     a blob or sidecar existed, [Ok false] when neither did. *)
 
-val renditions_dir : t -> sha256:string -> (string, string) result
-(** Directory [<root>/renditions/<aa>/<sha256>] for a validated 64-hex source
-    digest. Does not touch the filesystem. *)
+val renditions_dir : t -> sha256:Agent_core_sha256.t -> string
+(** Directory [<root>/renditions/<aa>/<sha256>] of a source document. Does not
+    touch the filesystem. *)
 
-val prune_stale_renditions : t -> current_renderer_key:string -> (int, string) result
+val prune_stale_renditions
+  :  t
+  -> current_renderer_key:Agent_core_sha256.t
+  -> (int, string) result
 (** Remove cached document rendition subdirectories whose [<renderer_key>]
     differs from [current_renderer_key], leaving current renditions intact.
     Never removes renditions based on wall-clock age. Returns the number of
@@ -455,11 +457,11 @@ val prune_evicted_markers : ?retention_seconds:float -> t -> now:float -> (int, 
     the rest of that shard, and of the whole sweep, and returns [Error].
     Returns the number of removed marker files. *)
 
-val id_of_reference : string -> string option
-(** The attachment id a reference names: the id itself, or its relative
+val sha256_of_reference : string -> Agent_core_sha256.t option
+(** The attachment a reference names by its id, or by its relative
     {!url_prefix} route with an optional query. Anything else names none; an
     id is never searched for inside longer text. *)
 
-val referenced_sha256_of_json_text : string -> Set_util.StringSet.t
-(** Extract the set of referenced 64-hex SHA-256 digests named by canonical
-    [att_<64hex>] identifiers in arbitrary JSON/JSONL text. *)
+val referenced_sha256_of_json_text : string -> Set.Make(Agent_core_sha256).t
+(** The digests that canonical [att_<64hex>] identifiers name in arbitrary
+    JSON/JSONL text. *)

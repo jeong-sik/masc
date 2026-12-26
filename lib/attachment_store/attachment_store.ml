@@ -1,4 +1,4 @@
-module String_set = Set_util.StringSet
+module Digest_set = Set.Make (Agent_core_sha256)
 
 let dirname = "attachments"
 let renditions_dirname = "renditions"
@@ -297,11 +297,35 @@ let detect_image_dimensions bytes =
   | None -> None
 ;;
 
+let opaque_binary_mime = "application/octet-stream"
+
+type content =
+  | Known of supported_mime
+  | Opaque_binary
+
+let mime_type_of_content = function
+  | Known mime -> mime_to_string mime
+  | Opaque_binary -> opaque_binary_mime
+;;
+
+let content_of_mime_type mime_type =
+  if String.equal mime_type opaque_binary_mime
+  then Some Opaque_binary
+  else (
+    match supported_mime_of_normalized mime_type with
+    | Some mime when String.equal mime_type (mime_to_string mime) -> Some (Known mime)
+    | Some _ | None -> None)
+;;
+
+let media_kind_of_content : content -> media_kind = function
+  | Known mime -> media_kind_of_mime mime
+  | Opaque_binary -> Document
+;;
+
 type meta =
   { id : string
-  ; sha256 : string
-  ; mime_type : string
-  ; kind : media_kind
+  ; sha256 : Agent_core_sha256.t
+  ; content : content
   ; bytes : int
   ; width : int option
   ; height : int option
@@ -355,7 +379,6 @@ let put_error_to_string = function
 ;;
 
 type get_error =
-  | Invalid_id of string
   | Integrity_mismatch of
       { id : string
       ; expected : string
@@ -368,7 +391,6 @@ type get_error =
   | Read_failed of string
 
 let get_error_to_string = function
-  | Invalid_id raw -> Printf.sprintf "invalid attachment id: %S" raw
   | Integrity_mismatch { id; expected; actual } ->
     Printf.sprintf
       "attachment integrity mismatch for %s (expected %s, got %s)"
@@ -420,13 +442,7 @@ let is_hex_char = function
   | _ -> false
 ;;
 
-let is_valid_sha256 = String_util.is_lowercase_sha256_hex
-
-let id_of_sha256 sha256 =
-  if is_valid_sha256 sha256
-  then Ok (id_prefix ^ sha256)
-  else Error (Printf.sprintf "expected 64-char lowercase hex sha256, got %S" sha256)
-;;
+let id_of_sha256 sha256 = id_prefix ^ Agent_core_sha256.to_hex sha256
 
 let describe_sha256_shape raw =
   let len = String.length raw in
@@ -451,26 +467,23 @@ let parse_id raw =
   if String.starts_with ~prefix:id_prefix raw
   then (
     let sha = String.sub raw prefix_len (String.length raw - prefix_len) in
-    if is_valid_sha256 sha
-    then Ok sha
-    else
-      Error
-        (Printf.sprintf
-           "attachment id must be att_<64 lowercase hex chars> (%s)"
-           (describe_sha256_shape sha)))
+    Agent_core_sha256.of_hex sha
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      Printf.sprintf
+        "attachment id must be att_<64 lowercase hex chars> (%s)"
+        (describe_sha256_shape sha)))
   else Error "attachment id must start with att_"
 ;;
 
 let parse_id_or_sha256 raw =
   if String.starts_with ~prefix:id_prefix raw
   then parse_id raw
-  else if is_valid_sha256 raw
-  then Ok raw
   else
-    Error
-      (Printf.sprintf
-         "expected att_<64hex> or <64hex> (%s)"
-         (describe_sha256_shape raw))
+    Agent_core_sha256.of_hex raw
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      Printf.sprintf
+        "expected att_<64hex> or <64hex> (%s)"
+        (describe_sha256_shape raw))
 ;;
 
 let url_of_id id = url_prefix ^ id
@@ -550,43 +563,43 @@ let is_valid_keeper_name name =
   && not (String.contains trimmed '\000')
 ;;
 
-let shard_of_sha256 sha256 = String.sub sha256 0 2
+let shard_of_sha256 sha256 = String.sub (Agent_core_sha256.to_hex sha256) 0 2
 let blobs_root t = Filename.concat t.root "blobs"
 let meta_root t = Filename.concat t.root "meta"
 let ephemeral_root t = Filename.concat t.root "ephemeral"
 let thumbs_root t = Filename.concat t.root "thumbs"
 let renditions_root t = Filename.concat t.root renditions_dirname
 
-let renditions_dir_unchecked t sha256 =
-  Filename.concat (Filename.concat (renditions_root t) (shard_of_sha256 sha256)) sha256
-;;
-
 let renditions_dir t ~sha256 =
-  if not (is_valid_sha256 sha256)
-  then Error (Printf.sprintf "invalid sha256: %S" sha256)
-  else Ok (renditions_dir_unchecked t sha256)
+  Filename.concat
+    (Filename.concat (renditions_root t) (shard_of_sha256 sha256))
+    (Agent_core_sha256.to_hex sha256)
 ;;
 
 let blob_path t sha256 =
-  Filename.concat (Filename.concat (blobs_root t) (shard_of_sha256 sha256)) sha256
+  Filename.concat
+    (Filename.concat (blobs_root t) (shard_of_sha256 sha256))
+    (Agent_core_sha256.to_hex sha256)
 ;;
 
 let meta_path t sha256 =
   Filename.concat
     (Filename.concat (meta_root t) (shard_of_sha256 sha256))
-    (sha256 ^ ".json")
+    (Agent_core_sha256.to_hex sha256 ^ ".json")
 ;;
 
 let ephemeral_keeper_dir t keeper = Filename.concat (ephemeral_root t) keeper
 
 let ephemeral_pin_path t ~keeper sha256 =
-  Filename.concat (ephemeral_keeper_dir t keeper) sha256
+  Filename.concat (ephemeral_keeper_dir t keeper) (Agent_core_sha256.to_hex sha256)
 ;;
 
 let thumb_dir t sha256 = Filename.concat (thumbs_root t) (shard_of_sha256 sha256)
 
 let thumb_path t ~sha256 ~variant_key ~ext =
-  Filename.concat (thumb_dir t sha256) (Printf.sprintf "%s_%s%s" sha256 variant_key ext)
+  Filename.concat
+    (thumb_dir t sha256)
+    (Printf.sprintf "%s_%s%s" (Agent_core_sha256.to_hex sha256) variant_key ext)
 ;;
 
 (* Eviction trace: the ephemeral LRU prune writes this small marker next to the
@@ -625,10 +638,10 @@ let meta_to_wire_json (m : meta) : Yojson.Safe.t =
   `Assoc
     [ "id", `String m.id
     ; "attachment_id", `String m.id
-    ; "sha256", `String m.sha256
+    ; "sha256", `String (Agent_core_sha256.to_hex m.sha256)
     ; "url", `String (url_of_id m.id)
-    ; "mime_type", `String m.mime_type
-    ; "kind", `String (media_kind_to_string m.kind)
+    ; "mime_type", `String (mime_type_of_content m.content)
+    ; "kind", `String (media_kind_to_string (media_kind_of_content m.content))
     ; "bytes", `Int m.bytes
     ; "width", Json_encode.int_opt m.width
     ; "height", Json_encode.int_opt m.height
@@ -701,16 +714,22 @@ let meta_of_sidecar_json ~expected_sha256 json =
     let* id = assoc_string fields "id" in
     let* sha256 = assoc_string fields "sha256" in
     let* () =
-      if String.equal sha256 expected_sha256 && String.equal id (id_prefix ^ expected_sha256)
+      if String.equal sha256 (Agent_core_sha256.to_hex expected_sha256)
+         && String.equal id (id_of_sha256 expected_sha256)
       then Ok ()
       else Error "sidecar id/sha256 does not match digest path"
     in
     let* mime_type = assoc_string fields "mime_type" in
-    let* kind_s = assoc_string fields "kind" in
-    let* kind =
-      match media_kind_of_string kind_s with
-      | Some k -> Ok k
-      | None -> Error (Printf.sprintf "unknown media kind %S" kind_s)
+    let* content =
+      match content_of_mime_type mime_type with
+      | Some content -> Ok content
+      | None -> Error (Printf.sprintf "unknown stored media type %S" mime_type)
+    in
+    let* kind = assoc_string fields "kind" in
+    let* () =
+      if String.equal kind (media_kind_to_string (media_kind_of_content content))
+      then Ok ()
+      else Error (Printf.sprintf "media kind %S does not match media type %S" kind mime_type)
     in
     let* bytes = assoc_int fields "bytes" in
     let* width = assoc_int_opt fields "width" in
@@ -723,23 +742,20 @@ let meta_of_sidecar_json ~expected_sha256 json =
       | None -> Error (Printf.sprintf "unknown origin %S" origin_s)
     in
     let* created_at_unix = assoc_float fields "created_at_unix" in
-    let* created_by_opt = assoc_string_opt fields "created_by" in
-    let created_by = Option.value created_by_opt ~default:"unknown" in
+    let* created_by = assoc_string fields "created_by" in
     let* retention_s = assoc_string fields "retention" in
     let* retention =
       match retention_s with
       | "durable" -> Ok Durable
       | "ephemeral" ->
-        let* keeper_opt = assoc_string_opt fields "ephemeral_keeper" in
-        let keeper = Option.value keeper_opt ~default:"unknown" in
+        let* keeper = assoc_string fields "ephemeral_keeper" in
         Ok (Ephemeral { keeper })
       | other -> Error (Printf.sprintf "unknown retention %S" other)
     in
     Ok
       { id
-      ; sha256
-      ; mime_type
-      ; kind
+      ; sha256 = expected_sha256
+      ; content
       ; bytes
       ; width
       ; height
@@ -753,7 +769,8 @@ let meta_of_sidecar_json ~expected_sha256 json =
     Error "sidecar JSON must be an object"
 ;;
 
-let read_meta_by_validated_sha256 t ~id sha256 =
+let get_meta_by_sha256 t ~sha256 =
+  let id = id_of_sha256 sha256 in
   let path = meta_path t sha256 in
   match Fs_compat.load_owned_regular_file ~ownership_root:t.base_path path with
   | Ok None -> Ok None
@@ -769,41 +786,23 @@ let read_meta_by_validated_sha256 t ~id sha256 =
         | Error detail -> Error (Corrupt_metadata { id; detail })))
 ;;
 
-let get_meta_by_sha256 t ~sha256 =
-  if not (is_valid_sha256 sha256)
-  then Error (Invalid_id sha256)
-  else read_meta_by_validated_sha256 t ~id:(id_prefix ^ sha256) sha256
-;;
-
-let get_meta t ~id =
-  match parse_id id with
-  | Error _ -> Error (Invalid_id id)
-  | Ok sha256 -> read_meta_by_validated_sha256 t ~id sha256
-;;
-
-let read_bytes_by_validated_sha256 t ~id sha256 =
+let get_bytes_by_sha256 t ~sha256 =
   let path = blob_path t sha256 in
   match Fs_compat.load_owned_regular_file ~ownership_root:t.base_path path with
   | Ok None -> Ok None
   | Error err ->
     Error (Read_failed (Fs_compat.owned_regular_file_read_error_to_string err))
   | Ok (Some raw) ->
-    let actual = Agent_core_sha256.hex raw in
-    if String.equal actual sha256
+    let actual = Agent_core_sha256.digest_string raw in
+    if Agent_core_sha256.equal actual sha256
     then Ok (Some raw)
-    else Error (Integrity_mismatch { id; expected = sha256; actual })
-;;
-
-let get_bytes_by_sha256 t ~sha256 =
-  if not (is_valid_sha256 sha256)
-  then Error (Invalid_id sha256)
-  else read_bytes_by_validated_sha256 t ~id:(id_prefix ^ sha256) sha256
-;;
-
-let get_bytes t ~id =
-  match parse_id id with
-  | Error _ -> Error (Invalid_id id)
-  | Ok sha256 -> read_bytes_by_validated_sha256 t ~id sha256
+    else
+      Error
+        (Integrity_mismatch
+           { id = id_of_sha256 sha256
+           ; expected = Agent_core_sha256.to_hex sha256
+           ; actual = Agent_core_sha256.to_hex actual
+           })
 ;;
 
 type range_chunk =
@@ -811,62 +810,59 @@ type range_chunk =
   ; next_chunk : (unit -> (range_chunk, get_error) result) option
   }
 
-let get_byte_range_chunks t ~id ~start ~length ~chunk_bytes =
+let get_byte_range_chunks t ~sha256 ~start ~length ~chunk_bytes =
   let open Result.Syntax in
-  match parse_id id with
-  | Error _ -> Error (Invalid_id id)
-  | Ok sha256 ->
-    if chunk_bytes <= 0 then Error (Read_failed "byte range chunk size must be positive")
-    else if start < 0 || length < 0
-    then Error (Read_failed (Printf.sprintf "invalid byte range start=%d length=%d" start length))
-    else (
-      let* meta_opt = read_meta_by_validated_sha256 t ~id sha256 in
-      match meta_opt with
-      | None -> Ok None
-      | Some meta ->
-        if start > meta.bytes || length > meta.bytes - start
-        then
-          Error
-            (Read_failed
-               (Printf.sprintf
-                  "byte range [%d, +%d) exceeds blob size %d"
-                  start
-                  length
-                  meta.bytes))
-        else
-          let path = blob_path t sha256 in
-          let rec read previous offset remaining =
-            let max_bytes = min remaining chunk_bytes in
-            match Fs_compat.load_owned_regular_file_range
-                    ~ownership_root:t.base_path ~offset ~max_bytes path with
-            | Error error ->
-              Error (Read_failed (Fs_compat.owned_regular_file_read_error_to_string error))
-            | Ok None -> Ok None
-            | Ok (Some { content; snapshot }) ->
-              if snapshot.file_size <> meta.bytes then
-                Error (Integrity_mismatch
-                  { id; expected = Printf.sprintf "size:%d" meta.bytes
-                  ; actual = Printf.sprintf "size:%d" snapshot.file_size })
-              else if Option.exists
-                  (fun held -> not (Fs_compat.equal_owned_regular_file_snapshot held snapshot)) previous
-              then Error (Read_failed "attachment changed while sending a byte range")
-              else if String.length content <> max_bytes then
-                Error (Read_failed "short read while sending a byte range")
-              else
-                let next_chunk =
-                  if remaining = max_bytes then None
-                  else Some (fun () ->
-                    let* next = read (Some snapshot) (offset + max_bytes) (remaining - max_bytes) in
-                    Option.to_result ~none:(Read_failed "attachment removed while sending a byte range") next)
-                in
-                Ok (Some { chunk_data = content; next_chunk })
-          in
-          read None start length)
+  if chunk_bytes <= 0 then Error (Read_failed "byte range chunk size must be positive")
+  else if start < 0 || length < 0
+  then Error (Read_failed (Printf.sprintf "invalid byte range start=%d length=%d" start length))
+  else (
+    let* meta_opt = get_meta_by_sha256 t ~sha256 in
+    match meta_opt with
+    | None -> Ok None
+    | Some meta ->
+      if start > meta.bytes || length > meta.bytes - start
+      then
+        Error
+          (Read_failed
+             (Printf.sprintf
+                "byte range [%d, +%d) exceeds blob size %d"
+                start
+                length
+                meta.bytes))
+      else
+        let path = blob_path t sha256 in
+        let rec read previous offset remaining =
+          let max_bytes = min remaining chunk_bytes in
+          match Fs_compat.load_owned_regular_file_range
+                  ~ownership_root:t.base_path ~offset ~max_bytes path with
+          | Error error ->
+            Error (Read_failed (Fs_compat.owned_regular_file_read_error_to_string error))
+          | Ok None -> Ok None
+          | Ok (Some { content; snapshot }) ->
+            if snapshot.file_size <> meta.bytes then
+              Error (Integrity_mismatch
+                { id = meta.id; expected = Printf.sprintf "size:%d" meta.bytes
+                ; actual = Printf.sprintf "size:%d" snapshot.file_size })
+            else if Option.exists
+                (fun held -> not (Fs_compat.equal_owned_regular_file_snapshot held snapshot)) previous
+            then Error (Read_failed "attachment changed while sending a byte range")
+            else if String.length content <> max_bytes then
+              Error (Read_failed "short read while sending a byte range")
+            else
+              let next_chunk =
+                if remaining = max_bytes then None
+                else Some (fun () ->
+                  let* next = read (Some snapshot) (offset + max_bytes) (remaining - max_bytes) in
+                  Option.to_result ~none:(Read_failed "attachment removed while sending a byte range") next)
+              in
+              Ok (Some { chunk_data = content; next_chunk })
+        in
+        read None start length)
 ;;
 
-let get_byte_range t ~id ~start ~length =
+let get_byte_range t ~sha256 ~start ~length =
   Result.map (Option.map (fun chunk -> chunk.chunk_data))
-    (get_byte_range_chunks t ~id ~start ~length ~chunk_bytes:(max 1 length))
+    (get_byte_range_chunks t ~sha256 ~start ~length ~chunk_bytes:(max 1 length))
 ;;
 
 let remove_file_if_exists path =
@@ -876,7 +872,7 @@ let remove_file_if_exists path =
 
 let remove_thumbs_for_sha256 t sha256 =
   let dir = thumb_dir t sha256 in
-  let prefix = sha256 ^ "_" in
+  let prefix = Agent_core_sha256.to_hex sha256 ^ "_" in
   if Sys.file_exists dir && Sys.is_directory dir
   then (
     try
@@ -890,7 +886,7 @@ let remove_thumbs_for_sha256 t sha256 =
 ;;
 
 let remove_renditions_for_sha256 t sha256 =
-  let dir = renditions_dir_unchecked t sha256 in
+  let dir = renditions_dir t ~sha256 in
   match Fs_compat.inspect_owned_directory_chain ~ownership_root:t.base_path dir with
   | Ok (Fs_compat.Owned_directory _) ->
     (try Fs_compat.remove_tree dir with
@@ -899,23 +895,20 @@ let remove_renditions_for_sha256 t sha256 =
 ;;
 
 let delete_unreferenced_unlocked t ~sha256 =
-  if not (is_valid_sha256 sha256)
-  then Error (Printf.sprintf "invalid sha256: %S" sha256)
-  else (
-    let bpath = blob_path t sha256 in
-    let mpath = meta_path t sha256 in
-    let existed = Sys.file_exists bpath || Sys.file_exists mpath in
-    try
-      remove_thumbs_for_sha256 t sha256;
-      remove_renditions_for_sha256 t sha256;
-      remove_file_if_exists mpath;
-      remove_file_if_exists bpath;
-      remove_file_if_exists (evicted_marker_path t sha256);
-      Ok existed
-    with
-    | Unix.Unix_error (code, fn, arg) ->
-      Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-    | Sys_error msg -> Error msg)
+  let bpath = blob_path t sha256 in
+  let mpath = meta_path t sha256 in
+  let existed = Sys.file_exists bpath || Sys.file_exists mpath in
+  try
+    remove_thumbs_for_sha256 t sha256;
+    remove_renditions_for_sha256 t sha256;
+    remove_file_if_exists mpath;
+    remove_file_if_exists bpath;
+    remove_file_if_exists (evicted_marker_path t sha256);
+    Ok existed
+  with
+  | Unix.Unix_error (code, fn, arg) ->
+    Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
+  | Sys_error msg -> Error msg
 ;;
 
 let delete_unreferenced t ~sha256 =
@@ -923,15 +916,12 @@ let delete_unreferenced t ~sha256 =
 ;;
 
 let evicted_marker_exists t ~sha256 =
-  if not (is_valid_sha256 sha256)
-  then false
-  else
-    with_store_lock (fun () ->
-      match
-        Fs_compat.load_owned_regular_file ~ownership_root:t.base_path (evicted_marker_path t sha256)
-      with
-      | Ok (Some _) -> true
-      | Ok None | Error _ -> false)
+  with_store_lock (fun () ->
+    match
+      Fs_compat.load_owned_regular_file ~ownership_root:t.base_path (evicted_marker_path t sha256)
+    with
+    | Ok (Some _) -> true
+    | Ok None | Error _ -> false)
 ;;
 
 (* Eviction markers are a bounded diagnostic trace: the newest markers name
@@ -949,9 +939,7 @@ let evicted_marker_sha256_of_name name =
   let len = String.length name in
   if len > suffix_len
      && String.equal (String.sub name (len - suffix_len) suffix_len) evicted_marker_suffix
-  then (
-    let sha = String.sub name 0 (len - suffix_len) in
-    if is_valid_sha256 sha then Some sha else None)
+  then Result.to_option (Agent_core_sha256.of_hex (String.sub name 0 (len - suffix_len)))
   else None
 ;;
 
@@ -1074,91 +1062,89 @@ let is_safe_path_segment s =
 ;;
 
 let prune_stale_renditions t ~current_renderer_key =
-  if not (is_valid_sha256 current_renderer_key)
-  then Error (Printf.sprintf "invalid renderer key: %S" current_renderer_key)
-  else
-    with_store_lock (fun () ->
-      let root = renditions_root t in
-      match Fs_compat.inspect_owned_directory_chain ~ownership_root:t.base_path root with
-      | Ok Fs_compat.Owned_directory_missing -> Ok 0
-      | Error rej -> Error (Fs_compat.owned_directory_chain_rejection_to_string rej)
-      | Ok (Fs_compat.Owned_directory _) ->
-        let removed = ref 0 in
-        let list_dir dir =
-          try Ok (Sys.readdir dir) with
-          | Sys_error msg -> Error msg
-          | Unix.Unix_error (code, fn, arg) ->
-            Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-        in
-        let open Result.Syntax in
-        let* shards = list_dir root in
-        let* () =
-          Array.fold_left
-            (fun acc shard ->
-               let* () = acc in
-               if not (is_safe_path_segment shard)
-               then Ok ()
-               else (
-                 let shard_dir = Filename.concat root shard in
-                 match Fs_compat.exact_path_kind ~follow:false shard_dir with
-                 | Fs_compat.Exact_kind Unix.S_DIR ->
-                   let* shas = list_dir shard_dir in
-                   Array.fold_left
-                     (fun acc sha ->
-                        let* () = acc in
-                        if not (is_valid_sha256 sha)
-                        then Ok ()
-                        else (
-                          let sha_dir = Filename.concat shard_dir sha in
-                          match Fs_compat.exact_path_kind ~follow:false sha_dir with
-                          | Fs_compat.Exact_kind Unix.S_DIR ->
-                            let* keys = list_dir sha_dir in
-                            Array.fold_left
-                              (fun acc key ->
-                                 let* () = acc in
-                                 if String.equal key current_renderer_key
-                                    || not (is_safe_path_segment key)
-                                 then Ok ()
-                                 else (
-                                   let key_dir = Filename.concat sha_dir key in
-                                   match
-                                     Fs_compat.inspect_owned_directory_chain
-                                       ~ownership_root:t.base_path
-                                       key_dir
-                                   with
-                                   | Ok (Fs_compat.Owned_directory _) ->
-                                     (try
-                                        Fs_compat.remove_tree key_dir;
-                                        incr removed;
-                                        Ok ()
-                                      with
-                                      | Sys_error msg -> Error msg
-                                      | Unix.Unix_error (code, fn, arg) ->
-                                        Error
-                                          (Printf.sprintf
-                                             "%s(%s): %s"
-                                             fn
-                                             arg
-                                             (Unix.error_message code)))
-                                   | Ok Fs_compat.Owned_directory_missing | Error _ -> Ok ()))
-                              (Ok ())
-                              keys
-                          | Fs_compat.Exact_missing
-                          | Fs_compat.Exact_unknown
-                          | Fs_compat.Exact_kind
-                              (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
-                            Ok ()))
-                     (Ok ())
-                     shas
-                 | Fs_compat.Exact_missing
-                 | Fs_compat.Exact_unknown
-                 | Fs_compat.Exact_kind
-                     (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
-                   Ok ()))
-            (Ok ())
-            shards
-        in
-        Ok !removed)
+  let current_dir_name = Agent_core_sha256.to_hex current_renderer_key in
+  with_store_lock (fun () ->
+    let root = renditions_root t in
+    match Fs_compat.inspect_owned_directory_chain ~ownership_root:t.base_path root with
+    | Ok Fs_compat.Owned_directory_missing -> Ok 0
+    | Error rej -> Error (Fs_compat.owned_directory_chain_rejection_to_string rej)
+    | Ok (Fs_compat.Owned_directory _) ->
+      let removed = ref 0 in
+      let list_dir dir =
+        try Ok (Sys.readdir dir) with
+        | Sys_error msg -> Error msg
+        | Unix.Unix_error (code, fn, arg) ->
+          Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
+      in
+      let open Result.Syntax in
+      let* shards = list_dir root in
+      let* () =
+        Array.fold_left
+          (fun acc shard ->
+             let* () = acc in
+             if not (is_safe_path_segment shard)
+             then Ok ()
+             else (
+               let shard_dir = Filename.concat root shard in
+               match Fs_compat.exact_path_kind ~follow:false shard_dir with
+               | Fs_compat.Exact_kind Unix.S_DIR ->
+                 let* shas = list_dir shard_dir in
+                 Array.fold_left
+                   (fun acc sha ->
+                      let* () = acc in
+                      if Result.is_error (Agent_core_sha256.of_hex sha)
+                      then Ok ()
+                      else (
+                        let sha_dir = Filename.concat shard_dir sha in
+                        match Fs_compat.exact_path_kind ~follow:false sha_dir with
+                        | Fs_compat.Exact_kind Unix.S_DIR ->
+                          let* keys = list_dir sha_dir in
+                          Array.fold_left
+                            (fun acc key ->
+                               let* () = acc in
+                               if String.equal key current_dir_name
+                                  || not (is_safe_path_segment key)
+                               then Ok ()
+                               else (
+                                 let key_dir = Filename.concat sha_dir key in
+                                 match
+                                   Fs_compat.inspect_owned_directory_chain
+                                     ~ownership_root:t.base_path
+                                     key_dir
+                                 with
+                                 | Ok (Fs_compat.Owned_directory _) ->
+                                   (try
+                                      Fs_compat.remove_tree key_dir;
+                                      incr removed;
+                                      Ok ()
+                                    with
+                                    | Sys_error msg -> Error msg
+                                    | Unix.Unix_error (code, fn, arg) ->
+                                      Error
+                                        (Printf.sprintf
+                                           "%s(%s): %s"
+                                           fn
+                                           arg
+                                           (Unix.error_message code)))
+                                 | Ok Fs_compat.Owned_directory_missing | Error _ -> Ok ()))
+                            (Ok ())
+                            keys
+                        | Fs_compat.Exact_missing
+                        | Fs_compat.Exact_unknown
+                        | Fs_compat.Exact_kind
+                            (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+                          Ok ()))
+                   (Ok ())
+                   shas
+               | Fs_compat.Exact_missing
+               | Fs_compat.Exact_unknown
+               | Fs_compat.Exact_kind
+                   (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+                 Ok ()))
+          (Ok ())
+          shards
+      in
+      Ok !removed)
 ;;
 
 let pin_payload ~bytes ~pinned_at =
@@ -1187,7 +1173,7 @@ let read_pin_info t path =
 ;;
 
 let check_ephemeral_pin_unlocked t ~keeper ~sha256 =
-  if not (is_valid_keeper_name keeper && is_valid_sha256 sha256)
+  if not (is_valid_keeper_name keeper)
   then Ok false
   else (
     let keeper_dir = ephemeral_keeper_dir t keeper in
@@ -1233,15 +1219,12 @@ let readable_by t ~readers meta =
   with_store_lock (fun () -> readable_by_unlocked t ~readers meta)
 ;;
 
-let can_keeper_read t ~keeper ~id_or_sha256 =
-  match parse_id_or_sha256 id_or_sha256 with
-  | Error _ -> Error (Invalid_id id_or_sha256)
-  | Ok sha256 ->
-    with_store_lock (fun () ->
-      match read_meta_by_validated_sha256 t ~id:(id_prefix ^ sha256) sha256 with
-      | Error _ as err -> err
-      | Ok None -> Ok false
-      | Ok (Some meta) -> readable_by_unlocked t ~readers:[ keeper ] meta)
+let can_keeper_read t ~keeper ~sha256 =
+  with_store_lock (fun () ->
+    match get_meta_by_sha256 t ~sha256 with
+    | Error _ as err -> err
+    | Ok None -> Ok false
+    | Ok (Some meta) -> readable_by_unlocked t ~readers:[ keeper ] meta)
 ;;
 
 let is_pinned_elsewhere_unlocked t ~excluding_keeper sha256 =
@@ -1296,19 +1279,19 @@ let prune_ephemeral_keeper_unlocked
     let pins =
       List.filter_map
         (fun name ->
-           if not (is_valid_sha256 name)
-           then None
-           else (
+           match Agent_core_sha256.of_hex name with
+           | Error _ -> None
+           | Ok sha256 ->
              let path = Filename.concat dir name in
-             match read_pin_info t path with
-             | Some (bytes, pinned_at) -> Some (name, bytes, pinned_at, path)
-             | None ->
-               let mtime =
-                 match Unix.lstat path with
-                 | st -> st.Unix.st_mtime
-                 | exception Unix.Unix_error _ -> 0.0
-               in
-               Some (name, 0, mtime, path)))
+             (match read_pin_info t path with
+              | Some (bytes, pinned_at) -> Some (sha256, bytes, pinned_at, path)
+              | None ->
+                let mtime =
+                  match Unix.lstat path with
+                  | st -> st.Unix.st_mtime
+                  | exception Unix.Unix_error _ -> 0.0
+                in
+                Some (sha256, 0, mtime, path)))
         entries
     in
     (* Sort oldest first so we evict LRU pins first. *)
@@ -1316,7 +1299,7 @@ let prune_ephemeral_keeper_unlocked
       List.sort
         (fun (sha_a, _, ts_a, _) (sha_b, _, ts_b, _) ->
            match Float.compare ts_a ts_b with
-           | 0 -> String.compare sha_a sha_b
+           | 0 -> Agent_core_sha256.compare sha_a sha_b
            | c -> c)
         pins
     in
@@ -1329,7 +1312,7 @@ let prune_ephemeral_keeper_unlocked
          let over_limit =
            !total_count > max_entries || !total_bytes > max_total_bytes
          in
-         if over_limit && not (String.equal sha256 just_pinned_sha256)
+         if over_limit && not (Agent_core_sha256.equal sha256 just_pinned_sha256)
          then (
            (try remove_file_if_exists path with Unix.Unix_error _ -> ());
            decr total_count;
@@ -1344,7 +1327,7 @@ let prune_ephemeral_keeper_unlocked
              | Error err ->
                Printf.eprintf
                  "masc.attachment_store: skipping ephemeral blob deletion for %s: meta unreadable (%s)\n%!"
-                 sha256
+                 (Agent_core_sha256.to_hex sha256)
                  (get_error_to_string err);
                false
              | Ok (Some { retention = Ephemeral _; _ }) | Ok None ->
@@ -1354,7 +1337,7 @@ let prune_ephemeral_keeper_unlocked
                 | Error detail ->
                   Printf.eprintf
                     "masc.attachment_store: skipping ephemeral blob deletion for %s: sibling pin check failed (%s)\n%!"
-                    sha256
+                    (Agent_core_sha256.to_hex sha256)
                     detail;
                   false)
            in
@@ -1369,12 +1352,12 @@ let prune_ephemeral_keeper_unlocked
                  | Error detail ->
                    Printf.eprintf
                      "masc.attachment_store: could not write eviction marker for %s: %s\n%!"
-                     sha256
+                     (Agent_core_sha256.to_hex sha256)
                      detail)
               | Error detail ->
                 Printf.eprintf
                   "masc.attachment_store: failed deleting unreferenced ephemeral blob %s: %s\n%!"
-                  sha256
+                  (Agent_core_sha256.to_hex sha256)
                   detail);
              (* Keep the marker set bounded as evictions accumulate: a marker
                 older than the retention window is dropped on the shard this
@@ -1397,15 +1380,6 @@ let prune_ephemeral_keeper_unlocked
                   (shard_of_sha256 sha256)
                   detail))))
       sorted)
-;;
-
-let opaque_binary_mime = "application/octet-stream"
-
-let is_canonical_mime mime_type =
-  String.equal mime_type opaque_binary_mime
-  || match supported_mime_of_normalized mime_type with
-     | Some mime -> String.equal mime_type (mime_to_string mime)
-     | None -> false
 ;;
 
 (* Bytes no signature names are text only when the body is UTF-8 without
@@ -1453,30 +1427,28 @@ let validate_mime ~declared_mime ~bytes ~sniffed =
 ;;
 
 let is_opaque_binary (meta : meta) =
-  String.equal meta.mime_type opaque_binary_mime
+  match meta.content with
+  | Opaque_binary -> true
+  | Known _ -> false
 ;;
 
 let text_content_type = "text/plain; charset=utf-8"
 
 let served_content_type (meta : meta) =
-  if is_opaque_binary meta
-  then opaque_binary_mime
-  else (
-    match mime_of_string meta.mime_type with
-    | Some (Text _) -> text_content_type
-    | Some
-        ( Image_png | Image_jpeg | Image_webp | Image_gif | Document _ | Audio_mpeg
-        | Audio_wav | Audio_ogg | Audio_midi | Audio_mp4 | Audio_webm | Video_mp4
-        | Video_webm | Video_quicktime )
-    | None -> meta.mime_type)
+  match meta.content with
+  | Known (Text _) -> text_content_type
+  | Known
+      ( Image_png | Image_jpeg | Image_webp | Image_gif | Document _ | Audio_mpeg
+      | Audio_wav | Audio_ogg | Audio_midi | Audio_mp4 | Audio_webm | Video_mp4
+      | Video_webm | Video_quicktime )
+  | Opaque_binary -> mime_type_of_content meta.content
 ;;
 
 let persist_verified
       ~ephemeral_max_entries
       ~ephemeral_max_bytes
       ~now
-      ~mime_type
-      ~kind
+      ~content
       ~width
       ~height
       ~filename
@@ -1489,7 +1461,7 @@ let persist_verified
   =
   let open Result.Syntax in
   let actual = String.length bytes in
-  let id = id_prefix ^ sha256 in
+  let id = id_of_sha256 sha256 in
   let bpath = blob_path t sha256 in
   let mpath = meta_path t sha256 in
   let clean_filename = Option.bind filename sanitize_filename in
@@ -1513,7 +1485,7 @@ let persist_verified
        are corrupt/truncated, and fail closed on symlink/ownership/I/O errors. *)
     let* () =
       match Fs_compat.sha256_owned_regular_file ~ownership_root:t.base_path bpath with
-      | Ok (Some actual_sha) when String.equal actual_sha sha256 ->
+      | Ok (Some actual_sha) when String.equal actual_sha (Agent_core_sha256.to_hex sha256) ->
         (try Unix.utimes bpath now now with Unix.Unix_error _ -> ());
         Ok ()
       | Ok (Some _) ->
@@ -1527,10 +1499,10 @@ let persist_verified
         Error (Store_io_failed (Fs_compat.owned_regular_file_read_error_to_string err))
     in
     let* existing_meta =
-      match read_meta_by_validated_sha256 t ~id sha256 with
+      match get_meta_by_sha256 t ~sha256 with
       | Ok existing -> Ok existing
       | Error (Read_failed detail) -> Error (Store_io_failed detail)
-      | Error ((Corrupt_metadata _ | Invalid_id _ | Integrity_mismatch _) as err) ->
+      | Error ((Corrupt_metadata _ | Integrity_mismatch _) as err) ->
         Error (Store_io_failed (get_error_to_string err))
     in
     let final_meta, needs_meta_write =
@@ -1538,8 +1510,7 @@ let persist_verified
       | None ->
         ( { id
           ; sha256
-          ; mime_type
-          ; kind
+          ; content
           ; bytes = actual
           ; width
           ; height
@@ -1651,8 +1622,7 @@ let put
           else Error (Invalid_keeper_name keeper)
       in
       let* sniffed = validate_mime ~declared_mime ~bytes ~sniffed in
-      let kind = media_kind_of_mime sniffed in
-      let sha256 = Agent_core_sha256.hex bytes in
+      let sha256 = Agent_core_sha256.digest_string bytes in
       let width, height =
         match image_dimensions_of_mime sniffed bytes with
         | Some (w, h) -> Some w, Some h
@@ -1662,8 +1632,7 @@ let put
         ~ephemeral_max_entries
         ~ephemeral_max_bytes
         ~now
-        ~mime_type:(mime_to_string sniffed)
-        ~kind
+        ~content:(Known sniffed)
         ~width
         ~height
         ~filename
@@ -1720,7 +1689,7 @@ let put_opaque
          | Some forbidden -> Error (Forbidden_mime forbidden)
          | None -> Ok ())
     in
-    let mime_type, kind, (width, height) =
+    let content, (width, height) =
       match sniff_mime bytes with
       | Some known ->
         let agrees =
@@ -1738,17 +1707,16 @@ let put_opaque
             | Some (w, h) -> Some w, Some h
             | None -> None, None
           in
-          mime_to_string known, media_kind_of_mime known, dims)
-        else opaque_binary_mime, Document, (None, None)
-      | None -> opaque_binary_mime, Document, (None, None)
+          Known known, dims)
+        else Opaque_binary, (None, None)
+      | None -> Opaque_binary, (None, None)
     in
-    let sha256 = Agent_core_sha256.hex bytes in
+    let sha256 = Agent_core_sha256.digest_string bytes in
     persist_verified
       ~ephemeral_max_entries
       ~ephemeral_max_bytes
       ~now
-      ~mime_type
-      ~kind
+      ~content
       ~width
       ~height
       ~filename
@@ -1760,29 +1728,25 @@ let put_opaque
       ~sha256
 ;;
 
-type 'item promote_error =
-  | Not_readable of 'item
+type promote_error =
+  | Not_readable of Agent_core_sha256.t
   | Promote_failed of
-      { item : 'item
+      { sha256 : Agent_core_sha256.t
       ; error : get_error
       }
 
-let promote_to_durable t ~readers ~id items =
+let promote_to_durable t ~readers digests =
   let open Result.Syntax in
-  let failing item = Result.map_error (fun error -> Promote_failed { item; error }) in
-  let readable item =
-    let id = id item in
-    let* sha256 =
-      parse_id id |> Result.map_error (fun (_ : string) -> Invalid_id id) |> failing item
-    in
-    let* found = read_meta_by_validated_sha256 t ~id sha256 |> failing item in
+  let failing sha256 = Result.map_error (fun error -> Promote_failed { sha256; error }) in
+  let readable sha256 =
+    let* found = get_meta_by_sha256 t ~sha256 |> failing sha256 in
     match found with
-    | None -> Error (Not_readable item)
+    | None -> Error (Not_readable sha256)
     | Some meta ->
-      let* readable = readable_by_unlocked t ~readers meta |> failing item in
-      if readable then Ok (item, meta) else Error (Not_readable item)
+      let* readable = readable_by_unlocked t ~readers meta |> failing sha256 in
+      if readable then Ok meta else Error (Not_readable sha256)
   in
-  let keep (item, (meta : meta)) =
+  let keep (meta : meta) =
     match meta.retention with
     | Durable -> Ok ()
     | Ephemeral _ ->
@@ -1790,13 +1754,13 @@ let promote_to_durable t ~readers ~id items =
         (meta_path t meta.sha256)
         (Yojson.Safe.to_string (meta_to_sidecar_json { meta with retention = Durable }))
       |> Result.map_error (fun detail -> Read_failed ("promote write failed: " ^ detail))
-      |> failing item
+      |> failing meta.sha256
   in
-  match items with
+  match digests with
   | [] -> Ok ()
   | _ :: _ ->
     with_store_lock (fun () ->
-      let* found = Masc_result_list.map readable items in
+      let* found = Masc_result_list.map readable digests in
       Masc_result_list.iter keep found)
 ;;
 
@@ -1813,25 +1777,25 @@ let list_ephemeral t ~keeper =
         let items =
           List.filter_map
             (fun name ->
-               if not (is_valid_sha256 name)
-               then None
-               else (
+               match Agent_core_sha256.of_hex name with
+               | Error _ -> None
+               | Ok sha256 ->
                  let path = Filename.concat dir name in
                  let pinned_at =
                    match read_pin_info t path with
                    | Some (_, ts) -> ts
                    | None -> 0.0
                  in
-                 match get_meta_by_sha256 t ~sha256:name with
-                 | Ok (Some m) -> Some (pinned_at, m)
-                 | Ok None | Error _ -> None))
+                 (match get_meta_by_sha256 t ~sha256 with
+                  | Ok (Some m) -> Some (pinned_at, m)
+                  | Ok None | Error _ -> None))
             entries
         in
         let sorted =
           List.sort
             (fun (ts_a, (a : meta)) (ts_b, (b : meta)) ->
                match Float.compare ts_b ts_a with
-               | 0 -> String.compare a.sha256 b.sha256
+               | 0 -> Agent_core_sha256.compare a.sha256 b.sha256
                | c -> c)
             items
         in
@@ -1846,7 +1810,7 @@ let list_all_ephemeral_pins t =
   let open Result.Syntax in
   let root = ephemeral_root t in
   match Unix.lstat root with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok String_set.empty
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Digest_set.empty
   | exception Unix.Unix_error (code, fn, arg) ->
     Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
   | { Unix.st_kind =
@@ -1882,7 +1846,9 @@ let list_all_ephemeral_pins t =
              Ok
                (List.fold_left
                   (fun set name ->
-                     if is_valid_sha256 name then String_set.add name set else set)
+                     match Agent_core_sha256.of_hex name with
+                     | Ok sha256 -> Digest_set.add sha256 set
+                     | Error _ -> set)
                   acc
                   entries)
            | { Unix.st_kind =
@@ -1890,7 +1856,7 @@ let list_all_ephemeral_pins t =
              ; _
              } ->
              Error (Printf.sprintf "ephemeral entry %s is not a directory" dir)))
-      (Ok String_set.empty)
+      (Ok Digest_set.empty)
       keepers
 ;;
 
@@ -1935,9 +1901,9 @@ let list_all_blobs t =
                Ok
                  (List.fold_left
                     (fun acc name ->
-                       if is_valid_sha256 name && String.starts_with ~prefix:shard name
-                       then name :: acc
-                       else acc)
+                       match Agent_core_sha256.of_hex name with
+                       | Ok sha256 when String.starts_with ~prefix:shard name -> sha256 :: acc
+                       | Ok _ | Error _ -> acc)
                     acc
                     names)
              | { Unix.st_kind =
@@ -1966,16 +1932,13 @@ let regular_file_mtime path =
 
 let blob_last_modified_at t ~sha256 =
   let open Result.Syntax in
-  if not (is_valid_sha256 sha256)
-  then Error (Printf.sprintf "invalid sha256: %S" sha256)
-  else (
-    let* bm = regular_file_mtime (blob_path t sha256) in
-    let* mm = regular_file_mtime (meta_path t sha256) in
-    match bm, mm with
-    | None, None -> Ok None
-    | Some a, None -> Ok (Some a)
-    | None, Some b -> Ok (Some b)
-    | Some a, Some b -> Ok (Some (Float.max a b)))
+  let* bm = regular_file_mtime (blob_path t sha256) in
+  let* mm = regular_file_mtime (meta_path t sha256) in
+  match bm, mm with
+  | None, None -> Ok None
+  | Some a, None -> Ok (Some a)
+  | None, Some b -> Ok (Some b)
+  | Some a, Some b -> Ok (Some (Float.max a b))
 ;;
 
 (* --- Image derivative generation (downscale / PNG transcode + thumbs cache) --- *)
@@ -1990,12 +1953,31 @@ type raster_mime =
   | R_gif
   | R_webp
 
-let raster_mime_of_string = function
-  | "image/png" -> Some R_png
-  | "image/jpeg" -> Some R_jpeg
-  | "image/gif" -> Some R_gif
-  | "image/webp" -> Some R_webp
-  | _ -> None
+(* What a picture of an attachment is made from. ffmpeg reads the first frame
+   of a video from a file with this extension, through this demuxer. *)
+type picture_source =
+  | Raster of raster_mime
+  | Video_stream of
+      { src_ext : string
+      ; input_demuxer : string
+      }
+  | No_picture
+
+let picture_source = function
+  | Known Image_png -> Raster R_png
+  | Known Image_jpeg -> Raster R_jpeg
+  | Known Image_gif -> Raster R_gif
+  | Known Image_webp -> Raster R_webp
+  | Known Video_mp4 ->
+    Video_stream { src_ext = ".mp4"; input_demuxer = "mov,mp4,m4a,3gp,3g2,mj2" }
+  | Known Video_webm ->
+    Video_stream { src_ext = ".webm"; input_demuxer = "matroska,webm" }
+  | Known Video_quicktime ->
+    Video_stream { src_ext = ".mov"; input_demuxer = "mov,mp4,m4a,3gp,3g2,mj2" }
+  | Known
+      ( Document _ | Text _ | Audio_mpeg | Audio_wav | Audio_ogg | Audio_midi | Audio_mp4
+      | Audio_webm )
+  | Opaque_binary -> No_picture
 ;;
 
 let supported_mime_of_raster = function
@@ -2172,13 +2154,6 @@ let run_transform_argv ~blocking ~in_file ~out_file ~max_px ~src_raster ~out_ras
   try_plans [] plans
 ;;
 
-let video_input_spec_of_mime_string = function
-  | "video/mp4" -> Some (".mp4", "mov,mp4,m4a,3gp,3g2,mj2")
-  | "video/webm" -> Some (".webm", "matroska,webm")
-  | "video/quicktime" -> Some (".mov", "mov,mp4,m4a,3gp,3g2,mj2")
-  | _ -> None
-;;
-
 let remove_temp_quietly path =
   try Sys.remove path with
   | Sys_error _ | Unix.Unix_error _ -> ()
@@ -2209,10 +2184,14 @@ let transform_raster_bytes ~blocking ~raw_bytes ~max_px ~src_raster ~out_raster 
 let private_png_thumbnail ?(blocking = inline_blocking) ~max_px ~bytes () =
   if max_px <= 0 then Error (Invalid_max_px max_px)
   else
-    let mime = Option.map mime_to_string (sniff_mime bytes) in
-    match Option.bind mime raster_mime_of_string with
-    | None -> Error (Not_an_image (Option.value mime ~default:"application/octet-stream"))
-    | Some src_raster ->
+    let content =
+      match sniff_mime bytes with
+      | Some mime -> Known mime
+      | None -> Opaque_binary
+    in
+    match picture_source content with
+    | Video_stream _ | No_picture -> Error (Not_an_image (mime_type_of_content content))
+    | Raster src_raster ->
       let px = quantize_thumb_px max_px in
       match src_raster, detect_image_dimensions bytes with
       | R_png, Some (w, h) when w > 0 && h > 0 && max w h <= px -> Ok bytes
@@ -2274,9 +2253,9 @@ let get_video_poster
       ~(meta : meta)
       ~raw_bytes
   =
-  match meta.kind, video_input_spec_of_mime_string meta.mime_type with
-  | (Image | Audio | Document), _ | Video, None -> Error (Not_an_image meta.mime_type)
-  | Video, Some (src_ext, input_demuxer) ->
+  match picture_source meta.content with
+  | Raster _ | No_picture -> Error (Not_an_image (mime_type_of_content meta.content))
+  | Video_stream { src_ext; input_demuxer } ->
     (match max_px with
      | Some px when px <= 0 -> Error (Invalid_max_px px)
      | Some _ | None ->
@@ -2358,13 +2337,13 @@ let get_image_derivative
       ~(meta : meta)
       ~raw_bytes
   =
-  match meta.kind, raster_mime_of_string meta.mime_type with
-  | Video, _ ->
+  match picture_source meta.content with
+  | Video_stream _ ->
     (match target_format with
      | Force_png -> get_video_poster ~blocking ?max_px t ~meta ~raw_bytes
-     | Native_format -> Error (Not_an_image meta.mime_type))
-  | (Audio | Document), _ | Image, None -> Error (Not_an_image meta.mime_type)
-  | Image, Some src_raster ->
+     | Native_format -> Error (Not_an_image (mime_type_of_content meta.content)))
+  | No_picture -> Error (Not_an_image (mime_type_of_content meta.content))
+  | Raster src_raster ->
     (match max_px with
      | Some px when px <= 0 -> Error (Invalid_max_px px)
      | Some _ | None ->
@@ -2386,7 +2365,7 @@ let get_image_derivative
          | Some _, None, _ | Some _, _, None -> false
        in
        if dims_within_bound && src_raster = out_raster
-       then Ok (meta.mime_type, raw_bytes)
+       then Ok (mime_type_of_content meta.content, raw_bytes)
        else (
          let out_mime_supported = supported_mime_of_raster out_raster in
          let out_ext = extension_of_mime out_mime_supported in
@@ -2551,13 +2530,13 @@ let resize_png_to_cache_path
 
 (* --- Reachability scanning (att_<64hex> extractor) --- *)
 
-let extract_att_ids text =
+let referenced_sha256_of_json_text text =
   let len = String.length text in
   let prefix_len = String.length id_prefix in
   let id_len = prefix_len + 64 in
   let rec scan i acc =
     if i + id_len > len
-    then List.rev acc
+    then acc
     else if text.[i] = 'a'
             && text.[i + 1] = 't'
             && text.[i + 2] = 't'
@@ -2574,39 +2553,28 @@ let extract_att_ids text =
       in
       if prev_ok && next_ok
       then (
-        let sha = String.sub text (i + prefix_len) 64 in
-        if is_valid_sha256 sha
-        then scan (i + id_len) ((id_prefix ^ sha) :: acc)
-        else scan (i + 1) acc)
+        match Agent_core_sha256.of_hex (String.sub text (i + prefix_len) 64) with
+        | Ok sha256 -> scan (i + id_len) (Digest_set.add sha256 acc)
+        | Error _ -> scan (i + 1) acc)
       else scan (i + 1) acc)
     else scan (i + 1) acc
   in
-  scan 0 []
+  scan 0 Digest_set.empty
 ;;
 
-let id_of_reference reference =
+let sha256_of_reference reference =
   let reference = String.trim reference in
-  let valid id = if Result.is_ok (parse_id id) then Some id else None in
-  match valid reference with
-  | Some _ as id -> id
-  | None when String.starts_with ~prefix:url_prefix reference ->
+  match parse_id reference with
+  | Ok sha256 -> Some sha256
+  | Error _ when String.starts_with ~prefix:url_prefix reference ->
     let rest =
       String.sub reference (String.length url_prefix)
         (String.length reference - String.length url_prefix)
     in
-    valid
+    parse_id
       (match String.index_opt rest '?' with
        | Some idx -> String.sub rest 0 idx
        | None -> rest)
-  | None -> None
-;;
-
-let referenced_sha256_of_json_text text =
-  let prefix_len = String.length id_prefix in
-  List.fold_left
-    (fun acc id ->
-       let sha = String.sub id prefix_len 64 in
-       String_set.add sha acc)
-    String_set.empty
-    (extract_att_ids text)
+    |> Result.to_option
+  | Error _ -> None
 ;;

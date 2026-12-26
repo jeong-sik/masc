@@ -167,8 +167,6 @@ let embed_kind_to_string = function
   | Embed_artifact -> "artifact"
 ;;
 
-let is_valid_media_token = Media_ref_scan.is_valid_media_token
-
 let classify_wiki_embed raw =
   match Wiki_page_name.validate_page_name raw with
   | Ok slug -> Wiki_embed slug

@@ -3,7 +3,7 @@
 
     Every block body is [private] and constructed only through smart
     constructors that enforce structural invariants (non-empty lists,
-    rectangular tables, valid UTF-8, valid attachment/YouTube identifiers). *)
+    rectangular tables, valid UTF-8, valid YouTube identifiers). *)
 
 module Block_id : sig
   type t = private string
@@ -32,15 +32,6 @@ module Draft_request_id : sig
 
   val to_string : t -> string
   val compare : t -> t -> int
-end
-
-module Attachment_id : sig
-  type t = private string
-  (** Validated ["att_<64hex>"] identifier passing {!Attachment_store.parse_id}. *)
-
-  val of_string : string -> (t, string) result
-  val to_string : t -> string
-  val equal : t -> t -> bool
 end
 
 module Youtube_id : sig
@@ -118,7 +109,7 @@ type body = private
   | Quote of inline
   | Callout of { tone : callout_tone; text : inline }
   | Toggle of { summary : inline }
-  | Media of { attachment : Attachment_id.t; caption : inline }
+  | Media of { attachment : Agent_core_sha256.t; caption : inline }
   | Youtube of youtube_embed
   | Math of string
   | Divider
@@ -142,14 +133,14 @@ val code : ?language:string -> string -> (body, body_error) result
 val quote : inline -> (body, body_error) result
 val callout : tone:callout_tone -> text:inline -> (body, body_error) result
 val toggle : summary:inline -> (body, body_error) result
-val media : attachment:Attachment_id.t -> caption:inline -> (body, body_error) result
+val media : attachment:Agent_core_sha256.t -> caption:inline -> (body, body_error) result
 val youtube : youtube_embed -> body
 val math : string -> (body, body_error) result
 val divider : body
 
 val kind_of_body : body -> kind
 val equal_body : body -> body -> bool
-val attachments_of_body : body -> Attachment_id.t list
+val attachments_of_body : body -> Agent_core_sha256.t list
 
 val inline_to_json : inline -> Yojson.Safe.t
 val inline_of_json : Yojson.Safe.t -> (inline, string) result

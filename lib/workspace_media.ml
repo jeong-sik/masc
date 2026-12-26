@@ -1,13 +1,12 @@
 type reference = Media_ref_scan.reference =
-  | Attachment of string
-  | Media_alias of string
+  | Attachment of Agent_core_sha256.t
+  | Media_alias of Agent_core_sha256.t
 
 let sha256 = Media_ref_scan.reference_sha256
 
 let resolve_path ~base_path reference =
-  let sha256 = sha256 reference in
   let store = Attachment_store.create ~base_path in
-  match Attachment_store.get_meta_by_sha256 store ~sha256 with
+  match Attachment_store.get_meta_by_sha256 store ~sha256:(sha256 reference) with
   | Ok (Some meta) -> Ok (Some (Attachment_store.url_of_id meta.id))
   | Ok None -> Ok None
   | Error error -> Error (Attachment_store.get_error_to_string error)

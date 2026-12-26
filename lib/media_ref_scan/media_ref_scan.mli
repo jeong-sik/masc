@@ -14,19 +14,16 @@ val media_path_prefix : string
     model-generated retained media by SHA-256 content token. The server
     registers the route under it, and the scan reads media links under it. *)
 
-val media_path : string -> string
-(** [media_path token] is {!media_path_prefix} followed by [token]. *)
-
-val is_valid_media_token : string -> bool
-(** [true] iff [token] is a valid 64-char lowercase hex SHA-256 digest. *)
+val media_path : Agent_core_sha256.t -> string
+(** {!media_path_prefix} followed by the digest. *)
 
 type reference =
-  | Attachment of string
-  | Media_alias of string
+  | Attachment of Agent_core_sha256.t
+  | Media_alias of Agent_core_sha256.t
 (** An explicit attachment ID or a bare media alias, each carrying its SHA-256. *)
 
-val reference_sha256 : reference -> string
-val reference_digests : reference list -> string list
+val reference_sha256 : reference -> Agent_core_sha256.t
+val reference_digests : reference list -> Agent_core_sha256.t list
 (** Sorted, deduplicated SHA-256 digests. *)
 
 val parse_attachment_reference : string -> reference option
@@ -70,18 +67,18 @@ val blank_html_comments_and_scripts : string -> string
 val extract_markdown_media_references : string -> reference list
 (** Scan Markdown media links and embeds outside code, preserving reference kind. *)
 
-val extract_markdown_media_refs : string -> string list
-(** Extract sorted, deduplicated 64-hex workspace media digests from Markdown
+val extract_markdown_media_refs : string -> Agent_core_sha256.t list
+(** Extract sorted, deduplicated workspace media digests from Markdown
     outside fenced code blocks and inline code spans (covering Obsidian media
     embeds, Markdown image URLs, and inline HTML media URLs). *)
 
-val extract_html_media_refs : string -> string list
-(** Extract sorted, deduplicated 64-hex workspace media digests from HTML
+val extract_html_media_refs : string -> Agent_core_sha256.t list
+(** Extract sorted, deduplicated workspace media digests from HTML
     outside HTML comments and [<script>] blocks (including [<style>] CSS
     [url(...)] references). *)
 
-val extract_bare_media_digests : string -> string list
-(** Every 64-hex digest [text] names through a bare (no [att_]) media form,
+val extract_bare_media_digests : string -> Agent_core_sha256.t list
+(** Every digest [text] names through a bare (no [att_]) media form,
     anywhere in [text]: right after [/api/v1/media/], or after
     {!obsidian_media_scheme}, a colon and optional spaces. The digest must not
     run on into another hex digit. Nothing else around it is checked: no

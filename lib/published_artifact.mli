@@ -51,9 +51,9 @@ val link_update : string -> (string * Yojson.Safe.t) list -> (link_update, strin
 
 val format_name : format -> string
 val media_type : format -> string
-val extract_media_refs : format -> string -> string list
-(** Pure deterministic extractor of validated 64-char lowercase hexadecimal
-    workspace media digests ([/api/v1/media/<sha256>], and for {!Markdown}
+val extract_media_refs : format -> string -> Agent_core_sha256.t list
+(** Pure deterministic extractor of workspace media digests
+    ([/api/v1/media/<sha256>], and for {!Markdown}
     also [![[media:<sha256>]]] / [![[media:<sha256>|caption]]] outside code
     fences and inline code spans). Sorted and deduplicated. *)
 val required : string -> (string * Yojson.Safe.t) list -> (string, string) result
@@ -75,8 +75,8 @@ val list_summary_to_json : id:string -> revision -> Yojson.Safe.t
     to [""], keeping [sha256], [bytes] and [mime] intact while avoiding
     multi-hundred-kilobyte preview repetition across artifact listings. *)
 val publication_to_json :
-  ?media_refs:string list ->
-  ?missing_media_refs:string list ->
+  ?media_refs:Agent_core_sha256.t list ->
+  ?missing_media_refs:Agent_core_sha256.t list ->
   public_base:string option ->
   id:string ->
   revision ->

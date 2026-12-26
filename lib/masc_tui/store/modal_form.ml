@@ -565,14 +565,18 @@ let inline_modal_for kind =
             secret = false;
           };
         ]
-    | Nav.Addon_detach_confirm { instance_id; _ } ->
+    | Nav.Addon_detach_confirm { target; _ } ->
+        let id = Nav.addon_removal_id target in
+        let label = match target with
+          | Nav.Detach_worker _ ->
+              Say.make ~ko:("분리할 실행 ID 입력 · " ^ id) ~en:("Type the worker ID · " ^ id)
+          | Nav.Remove_inactive _ ->
+              Say.make ~ko:("해제할 설치 ID 입력 · " ^ id) ~en:("Type the installation ID · " ^ id)
+        in
         [
           {
             Model.key = "confirm_addon_detach";
-            label =
-              Say.make
-                ~ko:(Printf.sprintf "분리 확인: %s 입력" instance_id)
-                ~en:(Printf.sprintf "Confirm detach: type %s" instance_id);
+            label;
             value = "";
             required = true;
             secret = false;
@@ -1059,8 +1063,8 @@ let modal_field_help ~key =
   | "confirm_addon_detach" ->
       Some
         (Say.make
-           ~ko:"등록한 실행이면 설정 파일도 삭제합니다. ID 입력 후 Enter"
-           ~en:"For a registered worker this deletes its declaration. Type its ID and press Enter.")
+           ~ko:"대상과 설정 파일을 확인한 뒤 ID 입력 후 Enter"
+           ~en:"Review the target and its declaration. Type the ID and press Enter.")
   | "setup_login_input" ->
       Some
         (Say.make

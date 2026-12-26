@@ -25,13 +25,35 @@ let attach (form : Form.t) =
          from_modal = true;
        })
 
-let detach form ~instance_id =
-  let* () =
-    Form.require
-      (String.equal (Form.text form "confirm_addon_detach") instance_id)
-      (Printf.sprintf "Type exact instance ID '%s' to confirm" instance_id)
+let detach (form : Form.t) ~target =
+  let say ko en = Say.resolve form.m.lang (Say.make ~ko ~en) in
+  let id = Nav.addon_removal_id target in
+  let* () = Form.require (Rbac.is_allowed form.m.auth_session Rbac.Admin_only)
+      (say "관리자만 등록을 해제할 수 있습니다." "Only an administrator can remove this Add-on.") in
+  let* () = Form.require (String.equal (Form.text form "confirm_addon_detach") id)
+      (say ("확인하려면 " ^ id ^ " 입력") ("Type " ^ id ^ " to confirm.")) in
+  let* () = match target with
+    | Nav.Detach_worker _ -> Ok ()
+    | Nav.Remove_inactive _ ->
+        let rt = form.m.runtime in
+        let* () = Form.require
+            (not (Observed.is_stale rt.lane_addons)
+             && Option.exists (fun (selected, _) -> selected = target)
+                  (Addon_inspector_reads.selected_removal rt))
+            (say "설치가 바뀌었습니다. 목록에서 다시 선택하세요."
+               "Installation changed. Select it again in the list.") in
+        let inspected = match rt.addon_detail, Runtime_addon_rows.target rt with
+          | Some (Impact (held, slot)), Some current when Wire_addon_impact.equal_target held current ->
+              (match Runtime_addon_detail.display slot with
+               | Current _ | Unavailable _ -> true
+               | Checking | Not_read | Outdated -> false)
+          | (Some (Impact _ | Journal _) | None), _ -> false
+        in
+        Form.require inspected
+          (say "연결을 확인하고 있습니다. 확인이 끝나면 다시 누르세요."
+             "Reading the current connections. Confirm once that read finishes.")
   in
-  Form.post form (Cmd.Post_lane_addon_detach { instance_id })
+  Form.post form (Cmd.Post_lane_addon_detach target)
 
 (* The name chosen in the form goes in unless the payload names an action. *)
 let invoke_action (form : Form.t) ~instance_id =

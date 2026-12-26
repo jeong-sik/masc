@@ -894,11 +894,13 @@ let document_blocks ~att ~attachment_id ~media_type data =
             ~source:(Llm_provider.Types.Base64 data)
         ]
   | Unsupported_document ->
+      (* Another [type] helps a file sent inline. Beside the id of a stored
+         file it changes nothing, because the store decides that kind. *)
       Error (Invalid_input
         (Printf.sprintf
            "document user block %S has media type %S, which no Keeper reads as \
-            a document; send a picture as type \"image\" and a recording as \
-            type \"audio\""
+            a document; a picture or a recording sent inline needs type \
+            \"image\" or \"audio\""
            attachment_id media_type))
 
 let document_block_to_agent_core ?base_path ~attachments media =

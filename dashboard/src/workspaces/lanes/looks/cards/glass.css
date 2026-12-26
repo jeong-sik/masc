@@ -108,11 +108,14 @@
   margin: -24px -24px 0 -20px;
   padding: 14px 20px 14px 22px;
   border-bottom: 6px solid var(--lead);
+  /* Paint the pane as part of the image. A separate opaque background
+     colour can cut a vertically mirrored hole in the WebGL scene below. */
+  --pane: oklch(var(--glass));
   background:
     linear-gradient(103deg, transparent 0 73%, var(--lead) 73.2% 74.4%, oklch(var(--light) / 0.55) 74.6%),
     repeating-linear-gradient(97deg, transparent 0 11px, oklch(1 0 0 / 0.07) 13px 15px, transparent 18px 29px),
     linear-gradient(168deg, oklch(1 0 0 / 0.2), transparent 40%, oklch(0 0 0 / 0.28)),
-    oklch(var(--glass));
+    linear-gradient(var(--pane), var(--pane));
 }
 
 .lk-card[data-kind="flow"] .lk-head :is(h2, p) {

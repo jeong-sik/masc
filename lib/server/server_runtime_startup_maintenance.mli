@@ -134,10 +134,10 @@ val sweep_stale_temp_orphans :
   temp_orphan_sweep_report
 (** Sweep orphaned MASC temp files/directories owned by the effective UID under
     [temp_dir] (default {!Filename.get_temp_dir_name}). PID-tagged entries are
-    removed only when their creator PID is confirmed dead; untagged legacy
-    entries are removed only when their entire tree is older than
-    [min_age_seconds] (default 24h). Symlinks and unrelated entries are never
-    touched. *)
+    removed only when their creator PID is confirmed dead; the folder of an
+    Antigravity usage read names no PID and is removed only when its entire
+    tree is older than [min_age_seconds] (default 24h). Symlinks and unrelated
+    entries are never touched. *)
 
 val sweep_antigravity_folders : config_dir:string option -> base_path:string -> unit
 (** Removes what the Antigravity hosts of a server that was killed left in

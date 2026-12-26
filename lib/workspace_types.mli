@@ -16,6 +16,18 @@ type context =
   ; agent_name : string
   }
 
+(** How the planned task differs from the caller's first assigned task.
+
+    - [No_owned]: the caller has no assigned task.
+    - [Secondary_assignment]: the planned task is another task assigned to
+      the caller.
+    - [Stale_focus]: the planned task is not assigned to the caller, who has
+      other tasks. *)
+type drift_reason =
+  | No_owned
+  | Secondary_assignment
+  | Stale_focus
+
 (** Resolved binding between [current_task] and the assignee /
     planning state.
 
@@ -29,8 +41,8 @@ type context =
       field is in [assigned_task_ids].
     - [effective_current]: post-reconciliation task id used by
       status rendering.
-    - [drift_reason]: human-readable explanation when planning
-      and ownership disagree.
+    - [drift_reason]: how planning and ownership disagree, when
+      they do.
     - [current_task_set]: whether the workspace [current_task] field
       is non-empty.
     - [claim_first_suppressed]: whether the "claim_first"
@@ -41,7 +53,7 @@ type current_binding =
   ; planning_current : string option
   ; current_is_assigned : bool
   ; effective_current : string option
-  ; drift_reason : string option
+  ; drift_reason : drift_reason option
   ; current_task_set : bool
   ; claim_first_suppressed : bool
   }

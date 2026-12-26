@@ -1,5 +1,3 @@
-[@@@warning "-32-69"]
-
 module Mcp_eio = Masc.Mcp_server_eio
 module Server_startup_state = Masc.Server_startup_state
 module Shutdown_hooks = Masc.Shutdown_hooks
@@ -217,6 +215,17 @@ let run_cmd cli_base_path =
         (Printexc.to_string exn);
       exit 1
   in
+  (* The owner initialization above applied runtime.toml, so this reads the
+     workspace's [shutdown] settings. *)
+  let shutdown_cfg =
+    match Masc.Shutdown.config_from_env_result () with
+    | Ok config -> config
+    | Error error ->
+      Log.Server.error
+        "[FATAL] Invalid shutdown configuration: %s"
+        (Masc.Shutdown.config_error_to_string error);
+      exit 1
+  in
   let activated =
     try
       Server_runtime_bootstrap.activate_owner_state
@@ -258,6 +267,12 @@ let run_cmd cli_base_path =
   Fun.protect
     ~finally:(fun () ->
       Eio.Cancel.protect (fun () ->
+        (* It bounds everything up to the end of the process, so nothing
+           disarms it. *)
+        let (_ : Masc.Shutdown.watchdog) =
+          Masc.Shutdown.start_process_deadline_watchdog_or_exit
+            ~timeout_s:shutdown_cfg.force_timeout_s
+        in
         (try
            Eio.Time.with_timeout_exn clock 2.0 (fun () -> Board_dispatch.flush ())
          with
@@ -268,10 +283,14 @@ let run_cmd cli_base_path =
              "shutdown: board flush failed: %s"
              (Printexc.to_string exn));
         (try
-           Shutdown_hooks.run_all ~clock ~cleanup_timeout_s:(fun () -> 10.0)
+           Shutdown_hooks.run_all
+             ~clock
+             ~cleanup_timeout_s:(fun () -> shutdown_cfg.cleanup_timeout_s)
          with
          | Eio.Time.Timeout ->
-           Log.Misc.warn "shutdown: hooks timed out after 10.0s"
+           Log.Misc.warn
+             "shutdown: hooks timed out after %.1fs"
+             shutdown_cfg.cleanup_timeout_s
          | exn ->
            Log.Misc.warn
              "shutdown: hooks failed: %s"

@@ -365,16 +365,16 @@ let audit_text ?(max_bytes = 80) s =
 ;;
 
 let record_audit ~config ~actor ~action ~details ~outcome =
+  let action = Audit_log.Shared_storage action in
   try
-    Audit_log.log_action config ~agent_id:actor
-      ~action:(Audit_log.Custom action) ~details ~outcome ()
+    Audit_log.log_action config ~agent_id:actor ~action ~details ~outcome ()
   with
   | Eio.Cancel.Cancelled _ as exn ->
       let bt = Printexc.get_raw_backtrace () in
       Printexc.raise_with_backtrace exn bt
   | exn ->
       Log.Misc.warn "shared storage audit write failed action=%s actor=%s: %s"
-        action actor (Printexc.to_string exn)
+        (Audit_log.action_to_string action) actor (Printexc.to_string exn)
 ;;
 
 let grant_action_name = function
@@ -718,7 +718,7 @@ let make_grant_fields ~authorize =
         | Error err ->
             (match err with
              | Keeper_host_exchange.Storage_error Storage.Denied ->
-                 record_audit ~config ~actor ~action:"shared_storage_transfer"
+                 record_audit ~config ~actor ~action:Audit_log.Transfer
                    ~details:(`Assoc
                      [ "storage", `String (audit_text storage)
                      ; "directory", `String (audit_text (String.concat "/" directory))
@@ -783,7 +783,7 @@ let make_grant_fields ~authorize =
         match result with
         | Error err ->
             let code = Keeper_host_exchange.error_code err in
-            record_audit ~config ~actor ~action:"shared_storage_transfer"
+            record_audit ~config ~actor ~action:Audit_log.Transfer
               ~details:(`Assoc
                 [ "storage", `String (audit_text storage)
                 ; "directory", `String dir_label
@@ -797,7 +797,7 @@ let make_grant_fields ~authorize =
             let bytes = String.length content in
             let sha256 = Agent_core_sha256.hex content in
             let binary = String.contains content '\000' || not (String.is_valid_utf_8 content) in
-            record_audit ~config ~actor ~action:"shared_storage_transfer"
+            record_audit ~config ~actor ~action:Audit_log.Transfer
               ~details:(`Assoc
                 [ "storage", `String (audit_text storage)
                 ; "directory", `String dir_label
@@ -858,7 +858,7 @@ let make_grant_fields ~authorize =
           |> outcome
         in
         let result_str, audit_outcome = grant_outcome_audit reply in
-        record_audit ~config ~actor ~action:"shared_storage_grant"
+        record_audit ~config ~actor ~action:Audit_log.Grant
           ~details:(`Assoc
             [ "storage", `String (audit_text name)
             ; "target_kind", `String "keeper"
@@ -900,7 +900,7 @@ let make_grant_fields ~authorize =
               else Ok Addon_changed
         in
         let result_str, audit_outcome = grant_outcome_audit reply in
-        record_audit ~config ~actor:auth.actor ~action:"shared_storage_grant"
+        record_audit ~config ~actor:auth.actor ~action:Audit_log.Grant
           ~details:(`Assoc
             [ "storage", `String (audit_text name)
             ; "target_kind", `String "addon"
@@ -978,7 +978,7 @@ let make_grant_fields ~authorize =
              | Some s when reply <> Ok Invalid_subfolder -> [ "subfolder", `String (audit_text s) ]
              | Some _ | None -> [])
         in
-        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_register"
+        record_audit ~config:auth.config ~actor:auth.actor ~action:Audit_log.Register
           ~details:(`Assoc fields) ~outcome:audit_outcome;
         reply)
   in
@@ -998,7 +998,7 @@ let make_grant_fields ~authorize =
         in
         invalidate_presets_cache ~base_path:auth.config.Workspace.base_path;
         let result_str, audit_outcome = remove_outcome_audit reply in
-        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_remove"
+        record_audit ~config:auth.config ~actor:auth.actor ~action:Audit_log.Remove
           ~details:(`Assoc [ "storage", `String (audit_text name); "result", `String result_str ])
           ~outcome:audit_outcome;
         reply)
@@ -1113,7 +1113,7 @@ let make_grant_fields ~authorize =
           ]
           @ validated_fields
         in
-        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_register"
+        record_audit ~config:auth.config ~actor:auth.actor ~action:Audit_log.Register
           ~details:(`Assoc fields) ~outcome:audit_outcome;
         reply)
   in
@@ -1130,7 +1130,7 @@ let make_grant_fields ~authorize =
           |> s3_probe_reply
         in
         let result_str, audit_outcome = s3_probe_outcome_audit reply in
-        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_probe"
+        record_audit ~config:auth.config ~actor:auth.actor ~action:Audit_log.Probe
           ~details:(`Assoc
             [ "backend", `String "s3"
             ; "storage", `String (audit_text storage)

@@ -196,7 +196,7 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
     in
     try
       Audit_log.log_action config ~agent_id:keeper ~trace_id
-        ~action:(Audit_log.Custom "shared_storage_transfer")
+        ~action:Audit_log.(Shared_storage Transfer)
         ~details:(`Assoc fields) ~outcome ()
     with
     | Eio.Cancel.Cancelled _ as exn ->

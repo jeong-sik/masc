@@ -125,14 +125,14 @@ let try_handle_with_authority
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~(args : Yojson.Safe.t)
-      ~op
       ~raw_path
   =
+  let op = "rg" in
   (* The endpoint this search reaches is settled here, once: the call's own
      [endpoint] argument, or the authority its caller captured. *)
   match Keeper_tool_call_endpoint.read_route ~config ~meta ~args read_authority with
   | Error { Keeper_tool_call_endpoint.class_; detail } ->
-    Some (Keeper_tool_execution.failure ~class_ (error_json detail))
+    Keeper_tool_execution.failure ~class_ (error_json detail)
   | Ok { Keeper_tool_call_endpoint.authority = read_authority; named } ->
   let args = match read_authority with
     | None -> args
@@ -229,9 +229,6 @@ let try_handle_with_authority
           | Error msg -> Error (Tool_result.Runtime_failure, sandbox_read_error ~target msg)
           | Ok payload -> Ok (cpath, payload))
   in
-  match op with
-  | "rg" ->
-    Some
       (* A regex is source text: leading/trailing spaces and newlines have
          meaning. Let rg validate the original pattern instead of changing it. *)
       (let pattern = Safe_ops.json_string ~default:"" "pattern" args in
@@ -393,8 +390,7 @@ let try_handle_with_authority
            (* A keeper-tree path and a path under the endpoint's declared
               roots (#38593) are both searched through the backend. *)
            | Ok target -> rg_in_sandbox target)))
-  | _ -> None
 ;;
 
-let try_handle_with_outcome ~turn_sandbox_factory ~config ~meta ~args ~op ~raw_path =
-  try_handle_with_authority ~read_authority:None ~turn_sandbox_factory ~config ~meta ~args ~op ~raw_path
+let try_handle_with_outcome ~turn_sandbox_factory ~config ~meta ~args ~raw_path =
+  try_handle_with_authority ~read_authority:None ~turn_sandbox_factory ~config ~meta ~args ~raw_path

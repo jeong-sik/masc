@@ -916,7 +916,6 @@ type temp_orphan_sweep_report =
 type temp_entry_class =
   | Temp_pid_dir of int
   | Temp_pid_file of int
-  | Temp_aged_file
   | Temp_aged_any
   | Temp_unrelated
 
@@ -950,20 +949,9 @@ let classify_temp_entry name =
     (match parse_positive_pid_after ~prefix:"masc-claude-system-" ~sep:'-' ~suffix:".txt" name with
      | Some pid -> Temp_pid_file pid
      | None ->
-       (match
-          parse_positive_pid_after ~prefix:"masc_process_eio_stderr_" ~sep:'_' ~suffix:".tmp" name
-        with
-        | Some pid -> Temp_pid_file pid
-        | None ->
-          if String.starts_with ~prefix:"masc-antigravity-usage-" name
-          then Temp_aged_any
-          else if String.starts_with ~prefix:"masc-claude-system-" name
-                  && String.ends_with ~suffix:".txt" name
-          then Temp_aged_file
-          else if String.starts_with ~prefix:"masc_process_eio_stderr" name
-                  && String.ends_with ~suffix:".tmp" name
-          then Temp_aged_file
-          else Temp_unrelated))
+       if String.starts_with ~prefix:"masc-antigravity-usage-" name
+       then Temp_aged_any
+       else Temp_unrelated)
 ;;
 
 let sweep_stale_temp_orphans
@@ -1005,10 +993,10 @@ let sweep_stale_temp_orphans
                   (match remove_owned_tree_nofollow ~expected_uid path with
                    | Ok () -> { acc with removed_files = acc.removed_files + 1 }
                    | Error _ -> { acc with failed = acc.failed + 1 })
-                | (Temp_pid_dir _ | Temp_pid_file _ | Temp_aged_file | Temp_aged_any | Temp_unrelated),
+                | (Temp_pid_dir _ | Temp_pid_file _ | Temp_aged_any | Temp_unrelated),
                   (Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
                   acc))
-         | Temp_aged_file | Temp_aged_any ->
+         | Temp_aged_any ->
            let path = Filename.concat temp_dir name in
            (match Unix.lstat path with
             | exception Unix.Unix_error _ -> acc
@@ -1017,9 +1005,8 @@ let sweep_stale_temp_orphans
               let st_kind = stat.Unix.st_kind in
               let kind_matches =
                 match entry_class, st_kind with
-                | Temp_aged_file, Unix.S_REG -> true
                 | Temp_aged_any, (Unix.S_DIR | Unix.S_REG) -> true
-                | (Temp_aged_file | Temp_aged_any | Temp_pid_dir _ | Temp_pid_file _ | Temp_unrelated),
+                | (Temp_aged_any | Temp_pid_dir _ | Temp_pid_file _ | Temp_unrelated),
                   (Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
                   false
               in

@@ -683,9 +683,9 @@ let resolve_relative ~base uri =
 ;;
 
 let resolve_lang relative =
-  match Lsp_process_manager.lang_of_path relative with
-  | "unknown" -> Unknown_lang
-  | lang_id -> Known_lang lang_id
+  match Lsp_process_manager.language_of_path relative with
+  | None -> Unknown_lang
+  | Some language -> Known_lang (Lsp_process_manager.lang_id_of_language language)
 ;;
 
 let initialize_capabilities_json () =

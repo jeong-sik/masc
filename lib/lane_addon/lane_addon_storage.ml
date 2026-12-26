@@ -105,7 +105,7 @@ let record_audit ~base_path ~(lane : Storage.lane) ~loc ~direction ?name ?bytes 
     in
     try
       Audit_log.log_action config ~agent_id:("lane:" ^ lane.installation_id)
-        ~action:(Audit_log.Custom "shared_storage_transfer")
+        ~action:Audit_log.(Shared_storage Transfer)
         ~details:(`Assoc fields) ~outcome ()
     with
     | Eio.Cancel.Cancelled _ as exn ->

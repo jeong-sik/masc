@@ -750,7 +750,9 @@ let wakeup_relevant_keeper_for_board_signal
        (* A first cursor initializes at the current Board head. Preserve posts
           written during startup by recording only those exceptional
           lanes now; established lanes stay on the owner cursor path above. *)
-       let board_ym = Eio_guard.create_yield_meter () in
+       (* Each lane reads a Keeper's settings and is a turn of its own: the
+          default interval is longer than any fleet, so it never yielded. *)
+       let board_ym = Eio_guard.create_yield_meter ~interval:1 () in
        List.iter
          (fun (entry : Keeper_registry.registry_entry) ->
             (match read_effective_meta config entry.name with
@@ -877,7 +879,7 @@ let wakeup_relevant_keeper_for_board_signal
        in
        (* Every addressed lane is independent: persist and signal it without
           a fleet-wide cap, ordering dependency, or content debounce. *)
-       let board_ym = Eio_guard.create_yield_meter () in
+       let board_ym = Eio_guard.create_yield_meter ~interval:1 () in
        List.iter
       (fun (keeper_name, (entry_opt : Keeper_registry.registry_entry option)) ->
          (try

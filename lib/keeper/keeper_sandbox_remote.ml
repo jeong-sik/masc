@@ -2592,7 +2592,7 @@ let perform_endpoint_preflight ~probe t =
          record_dispatch_for t
            (Dispatch_failed
               { at = Unix.gettimeofday ()
-              ; failure = Transport_failed
+              ; failure = Not_sent
               ; detail = preflight_failure_text failure
               });
          failure)

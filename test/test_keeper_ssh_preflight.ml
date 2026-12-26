@@ -745,7 +745,8 @@ let test_a_probe_that_ran_out_of_time_got_no_answer () =
 
 (* A shim without the Effect box answers its probe, so the probe alone leaves
    the lane answering. No command runs on it, and the lane says so in the
-   words the caller got. *)
+   words the caller got. The status a Keeper reads next has to say that no
+   command left this server, or the Keeper looks for effects there are none of. *)
 let test_a_shim_without_the_box_fails_the_lane () =
   with_eio @@ fun () ->
   let base_path = temp_dir () in
@@ -760,7 +761,12 @@ let test_a_shim_without_the_box_fails_the_lane () =
        check string "the lane's reason" refusal detail
      | Some (Keeper_sandbox_remote.Lane_answering _) ->
        fail "the lane reads as answering while it takes no command"
-     | None -> fail "the check left no standing")
+     | None -> fail "the check left no standing");
+    check string "the status says nothing was sent" "not_sent"
+      (Keeper_tool_lane_status.json_of_report (Keeper_sandbox_remote.report state)
+       |> Yojson.Safe.Util.member "last_dispatch"
+       |> Yojson.Safe.Util.member "failure"
+       |> Yojson.Safe.Util.to_string)
 ;;
 
 (* The Keeper's answer carries which of the two it was. *)

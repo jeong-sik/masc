@@ -393,8 +393,8 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
   (* Core MCP validates its phase, call shape and argument object before
      guarded_call_tool. Resolve the per-session state and reserve the producer
      schedule while still owning this short protocol lock, then release it
-     before waiting or executing. The tools/call continuation only encodes its
-     result and mutates no session. *)
+     before waiting or executing. Keep the cancellation registration while
+     encoding and writing the response, independently of that reservation. *)
   let req_session_id =
     match session_id_header request with
     | No_session_id -> Ok None
@@ -407,14 +407,19 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
     let is_initialize = Runtime_official_client_mcp.is_initialize_request message in
     let fresh_sid = if is_initialize then Some (t.fresh_session_id ()) else None in
     Eio.Mutex.lock t.dispatch_mutex;
+    let release_call = ref (fun () -> ()) in
     let response_boundary = ref (fun () -> ()) in
+    let finish_response () =
+      !release_call ();
+      !response_boundary ()
+    in
     let boundary_transferred = ref false in
     let locked = ref true in
     let release_protocol () =
       if !locked then begin locked := false; Eio.Mutex.unlock t.dispatch_mutex end in
     Fun.protect ~finally:(fun () ->
       release_protocol ();
-      if not !boundary_transferred then !response_boundary ()) (fun () ->
+      if not !boundary_transferred then finish_response ()) (fun () ->
       let target_session =
         match fresh_sid, req_sid with
         | Some _, (None | Some _) ->
@@ -482,6 +487,7 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
            try
              match
                Runtime_official_client_mcp.handle_message
+                 ~defer_release:(fun release -> release_call := release)
                  ~session:target_session
                  ~server_name:t.server_name
                  ~tool_specs:guarded_tool_specs
@@ -522,7 +528,7 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
                  , snap.negotiated_protocol_version
                  , issued_session_id
                  , !after_response_sent
-                 , !response_boundary )
+                 , finish_response )
            with
            | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
            | Eio.Cancel.Cancelled _ as exn -> raise exn

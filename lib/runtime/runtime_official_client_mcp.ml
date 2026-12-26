@@ -38,6 +38,7 @@ type tool_call =
   ; arguments : Yojson.Safe.t
   ; withdrawal : Runtime_tool_withdrawal.t
   ; answer : tool_result option -> dispatch
+  ; release : unit -> unit
   }
 
 type received =
@@ -226,16 +227,12 @@ let tool_result_json ~id (result : tool_result) =
         @ if is_error then [ "isError", `Bool true ] else []))
 ;;
 
-(* The calls that ended since the last one leave the list here, so it holds no
-   history. Until then a notification still reaches a call whose answer is on its
-   way. *)
-let rec admit_call session request_id withdrawal =
+(* The tool can return before its reply is written. A cancellation during
+   that interval still tells the transport not to confirm delivery. *)
+let rec update_calls session change =
   let calls = Atomic.get session.calls in
-  let live =
-    List.filter (fun (_, call) -> Runtime_tool_withdrawal.can_be_withdrawn call) calls
-  in
-  if not (Atomic.compare_and_set session.calls calls ((request_id, withdrawal) :: live))
-  then admit_call session request_id withdrawal
+  if not (Atomic.compare_and_set session.calls calls (change calls))
+  then update_calls session change
 ;;
 
 (* MCP 2025-11-25, Cancellation: a client that stops waiting for a request names
@@ -288,8 +285,11 @@ let tools_call session ~id ~params =
       }
   in
   let withdrawal = Runtime_tool_withdrawal.create () in
-  admit_call session request_id withdrawal;
-  Ok (Tool_call { name; call_id; arguments; withdrawal; answer })
+  let release () =
+    update_calls session (List.filter (fun (_, call) -> call != withdrawal))
+  in
+  update_calls session (fun calls -> (request_id, withdrawal) :: calls);
+  Ok (Tool_call { name; call_id; arguments; withdrawal; answer; release })
 ;;
 
 (* TEL-OK: pure fail-closed protocol decoder; the runtime caller owns terminal
@@ -453,13 +453,21 @@ let is_initialize_request message_json =
   | Ok _ | Error _ -> false
 ;;
 
-let handle_message ~session ~server_name ~tool_specs ~call_tool message_json =
+let handle_message ?defer_release ~session ~server_name ~tool_specs ~call_tool message_json =
   let* received = receive_message ~session ~server_name ~tool_specs message_json in
   match received with
   | Answered dispatch -> Ok dispatch
-  | Tool_call { name; call_id; arguments; withdrawal; answer } ->
-    Ok
-      (answer
-         (Runtime_tool_withdrawal.during withdrawal (fun () ->
-            call_tool ~name ~call_id ~arguments)))
+  | Tool_call { name; call_id; arguments; withdrawal; answer; release } ->
+    let run () =
+      let outcome =
+        Runtime_tool_withdrawal.during withdrawal (fun () ->
+          call_tool ~name ~call_id ~arguments)
+      in
+      Ok (answer outcome)
+    in
+    (match defer_release with
+     | None -> Fun.protect ~finally:release run
+     | Some defer ->
+       defer release;
+       run ())
 ;;

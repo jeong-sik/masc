@@ -1156,7 +1156,7 @@ let test_a_closed_connection_takes_no_call_back () =
         ; delivery_observer =
             (fun () ->
               (match name with
-               | "fourth" | "fifth" -> Eio.Semaphore.release ran
+               | "fourth" | "fifth" | "sixth" -> Eio.Semaphore.release ran
                | _ -> ());
               fun () ->
                 delivered := name :: !delivered;
@@ -1242,13 +1242,17 @@ let test_a_closed_connection_takes_no_call_back () =
     Eio.Semaphore.release released;
     let fifth = Eio.Fiber.fork_promise ~sw (fun () -> send (asks_for 13 "fifth")) in
     Eio.Semaphore.acquire ran;
-    check int "the client takes the call back" 202
+    (* The worker still holds the fifth reply. Admitting another call in
+       the same session must leave that reply open to cancellation. *)
+    let sixth = Eio.Fiber.fork_promise ~sw (fun () -> send (asks_for 14 "sixth")) in
+    Eio.Semaphore.acquire ran;
+    check int "the client cancels only the fifth call after the sixth ran" 202
       (send
          {|{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":13}}|})
         .status;
     Eio.Semaphore.release released;
     check int "its answer is written all the same" 200 (Eio.Promise.await_exn fifth).status;
-    check int "the last call" 200 (send (asks_for 14 "sixth")).status;
+    check int "the last call" 200 (Eio.Promise.await_exn sixth).status;
     Eio.Promise.await taken;
     check (list string) "what started"
       [ "first"; "second"; "broken"; "half"; "third"; "fourth"; "fifth"; "sixth" ]

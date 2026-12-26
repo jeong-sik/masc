@@ -40,13 +40,15 @@ type dispatch =
 (** One decoded [tools/call]. [answer] builds the reply from the tool's result;
     [None] is a tool this server does not have. The client withdraws the call
     with [notifications/cancelled] in the same session, or in a way that its own
-    transport has. *)
+    transport has. Call [release] when the reply has been written or
+    abandoned, including on failure. *)
 type tool_call =
   { name : string
   ; call_id : string
   ; arguments : Yojson.Safe.t
   ; withdrawal : Runtime_tool_withdrawal.t
   ; answer : tool_result option -> dispatch
+  ; release : unit -> unit
   }
 
 type received =
@@ -91,6 +93,7 @@ val receive_message :
     {!Runtime_tool_withdrawal.during}. *)
 
 val handle_message :
+  ?defer_release:((unit -> unit) -> unit) ->
   session:session ->
   server_name:string ->
   tool_specs:(unit -> Yojson.Safe.t list) ->
@@ -102,4 +105,6 @@ val handle_message :
   Yojson.Safe.t ->
   (dispatch, error) result
 (** {!receive_message}, with a [tools/call] run by [call_tool] on the caller's
-    fiber. *)
+    fiber. By default the call leaves the session on return or exception.
+    A transport that writes the reply later registers the cleanup with
+    [defer_release] before execution and runs it when the write ends or fails. *)

@@ -266,7 +266,7 @@ let send_mcp_answer io ~control_phase ~request_id (dispatch : Runtime_official_c
    own fiber while the frames are still read, in the order the tools declare. *)
 let start_tool_call turn (tool : Runtime_claude_turn.dynamic_tool) call =
   Hashtbl.replace turn.unanswered call.control_request_id call;
-  let { Runtime_official_client_mcp.name; call_id; arguments; withdrawal; answer = _ } =
+  let { Runtime_official_client_mcp.name; call_id; arguments; withdrawal; _ } =
     call.call
   in
   Runtime_tool_overlap.admit turn.overlap (tool.Runtime_claude_turn.execution_mode arguments) (fun () ->
@@ -322,6 +322,7 @@ let start_tool_call turn (tool : Runtime_claude_turn.dynamic_tool) call =
    written only when the control request still waits for it. *)
 let settle_tool_call io turn (call, finished) =
   Hashtbl.remove turn.unanswered call.control_request_id;
+  Fun.protect ~finally:call.call.release @@ fun () ->
   let unheard = call.withdrawn || not turn.client_listening in
   let answer (result : Runtime_claude_turn.dynamic_tool_result) =
     call.call.answer
@@ -403,6 +404,12 @@ let with_turn_tools io ~assistant_usage ~on_stream_event run =
       ; client_listening = true
       }
     in
+    (* If reading or writing the control channel fails, some replies never
+       reach settle_tool_call. No reply can follow the end of this turn. *)
+    Fun.protect
+      ~finally:(fun () ->
+        Hashtbl.iter (fun _ pending -> pending.call.release ()) turn.unanswered)
+    @@ fun () ->
     let result =
       run { io with receive = (fun () -> receive_turn_frame io turn ~assistant_usage) } turn
     in
@@ -463,13 +470,15 @@ let handle_control_request
            ~read_at_ms
            ~answered_at_ms:(Time_compat.now_ms ());
          Ok ()
-       | Tool_call _, Before_turn_admission ->
+       | Tool_call call, Before_turn_admission ->
+         call.release ();
          Runtime_claude_error.protocol_error
            "MCP tools/call"
            "tool calls are not admitted before the owning turn is durable"
        | Tool_call call, Turn_admitted turn ->
          (match find_dynamic_tool tools call.name with
           | None ->
+            Fun.protect ~finally:call.release @@ fun () ->
             Runtime_tool_withdrawal.during call.withdrawal (fun () ->
               send_mcp_answer io ~control_phase ~request_id (call.answer None))
           | Some tool ->

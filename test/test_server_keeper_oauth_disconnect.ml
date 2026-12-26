@@ -116,7 +116,8 @@ let provider_or_fail id =
 
 let keeper = "disconnect-route-fixture"
 
-let with_disconnect_router f =
+(* The identity routes, with the accounts that call them. *)
+let with_identity_router f =
   let base_path = base_path () in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect
@@ -135,38 +136,44 @@ let with_disconnect_router f =
       let config = Masc.Mcp_server.workspace_config state in
       ignore (Masc.Workspace.init config ~agent_name:(Some "test"));
       Server_auth.For_testing.restore_server_state (Some state);
-      let headers =
-        Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
-      in
       let clock = Eio.Stdenv.clock env in
       let router =
         Server_keeper_oauth_http.add_routes ~clock (Http.Router.create ())
       in
-      f ~base_path ~clock ~router ~headers)
+      f ~fx ~base_path ~clock ~router)
+;;
+
+let with_disconnect_router f =
+  with_identity_router
+  @@ fun ~fx ~base_path ~clock ~router ->
+  let headers =
+    Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+  in
+  f ~base_path ~clock ~router ~headers
 ;;
 
 (* Put a Keeper in the state the login route would have left it in: a refresh
    token on file, an access token in the environment scope, and the tool
    catalog written for the provider. *)
-let seed_attachment ?(account = Keeper_oauth_account.default) base_path provider =
+let seed_attachment ?(account = Keeper_oauth_account.default) ?(name = keeper) base_path provider =
   let scope = Masc.Keeper_secret_projection.Keeper_secret in
   let places = Keeper_oauth_provider.places provider ~account in
   (match
-     Masc.Keeper_secret_projection.set_file_entry ~base_path ~keeper_name:keeper ~scope
+     Masc.Keeper_secret_projection.set_file_entry ~base_path ~keeper_name:name ~scope
        ~container_path:places.Keeper_oauth_provider.refresh_file
        ~value:"a-refresh-token"
    with
    | Ok () -> ()
    | Error message -> Alcotest.failf "seeding the refresh token failed: %s" message);
   (match
-     Masc.Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:keeper ~scope
+     Masc.Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:name ~scope
        ~name:places.Keeper_oauth_provider.token_env
        ~value:"an-access-token"
    with
    | Ok () -> ()
    | Error message -> Alcotest.failf "seeding the access token failed: %s" message);
   let attachment = Keeper_oauth_pending.capture_attachment ~account
-    (Keeper_oauth_pending.for_base_path base_path) ~keeper
+    (Keeper_oauth_pending.for_base_path base_path) ~keeper:name
     ~provider_id:provider.Keeper_oauth_provider.id in
   let publication = match Keeper_oauth_pending.begin_catalog attachment with
     | Some publication -> publication
@@ -477,7 +484,10 @@ let test_the_routes_share_a_login_and_delete_it () =
      | Ok (Some _) -> true
      | Ok None | Error _ -> false);
   let row =
-    match Server_keeper_oauth.attached_tools_json ~base_path ~keeper:"second" () with
+    match
+      Server_keeper_oauth.attached_tools_json ~base_path ~reads_keeper:(Fun.const true)
+        ~keeper:"second" ()
+    with
     | `List rows ->
       List.find (fun row -> member row "provider" = Some (`String provider_id)) rows
     | _ -> Alcotest.fail "the listing is not a list"
@@ -503,6 +513,109 @@ let test_the_routes_share_a_login_and_delete_it () =
   check bool "no token is in the answer" false
     (Str.string_match (Str.regexp ".*a-refresh-token") (Yojson.Safe.to_string answer) 0);
   check int "there is nothing to delete then" 400 (fst (post "logins/delete" []))
+;;
+
+(* Which services a Keeper is signed in to, and who else holds the login, is
+   for the readers of each of those Keepers. Three hold the service here: the
+   Admin may read the two that share a login, and the Member only the third. *)
+let test_attached_tools_name_only_keepers_the_reader_may_read () =
+  with_identity_router
+  @@ fun ~(fx : Masc_test_rbac_fixture.t) ~base_path ~clock:_ ~router ->
+  let previous_startup = Masc.Server_startup_state.snapshot () in
+  Fun.protect
+    ~finally:(fun () -> Masc.Server_startup_state.For_testing.restore previous_startup)
+  @@ fun () ->
+  (* The route answers 503 until the server says it is ready. *)
+  (match Masc.Server_startup_state.mark_state_ready () with
+   | Ok () -> ()
+   | Error error ->
+     Alcotest.fail (Masc.Server_startup_state.state_ready_error_to_string error));
+  let provider = provider_or_fail "slack" in
+  let provider_id = provider.Keeper_oauth_provider.id in
+  let account = Keeper_oauth_account.default in
+  let colleague = "colleague-fixture" in
+  let members_own = "members-own-fixture" in
+  Masc_test_rbac_fixture.register_operator_keeper fx colleague;
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"members-own-id" ~engine_name:members_own;
+  List.iter
+    (fun name -> seed_attachment ~name base_path provider)
+    [ keeper; colleague; members_own ];
+  let written = function
+    | Ok () -> ()
+    | Error message -> Alcotest.failf "the shared login was not written: %s" message
+  in
+  written
+    (Keeper_shared_login.save ~base_path ~provider_id ~account
+       { Keeper_shared_login.access_token = "a-shared-token"
+       ; expires_at = None
+       ; refresh_token = None
+       ; client =
+           { Keeper_oauth_client_store.binding =
+               Keeper_oauth_client_store.Bound_to_metadata_document
+                 { client_id = "https://masc.example.org/client" }
+           ; issuer = None
+           }
+       ; moving = false
+       });
+  List.iter
+    (fun keeper ->
+      written (Keeper_shared_login.write_use ~base_path ~keeper ~provider_id ~account))
+    [ keeper; colleague ];
+  let read headers name =
+    dispatch_json ~meth:"GET" ~router ~headers
+      ~path:("/api/v1/keepers/oauth/attached-tools?keeper=" ^ name)
+      ~body:"" ()
+  in
+  let service_in answer =
+    match member answer "providers" with
+    | Some (`List rows) ->
+      List.find (fun row -> member row "provider" = Some (`String provider_id)) rows
+    | Some _ | None -> Alcotest.fail "the answer lists no service"
+  in
+  let shared_login_in answer =
+    match member (service_in answer) "shared_logins" with
+    | Some (`List [ shared ]) -> shared
+    | Some _ | None -> Alcotest.fail "the service has no shared login"
+  in
+  let others_on answer =
+    ( strings (member (service_in answer) "also_on")
+    , strings (member (shared_login_in answer) "keepers") )
+  in
+  let mentions name json =
+    match Str.search_forward (Str.regexp_string name) (Yojson.Safe.to_string json) 0 with
+    | (_ : int) -> true
+    | exception Not_found -> false
+  in
+  List.iter
+    (fun (reader, headers, readable, others, refused) ->
+      let status, answer = read headers readable in
+      check int (reader ^ " reads a Keeper they may read") 200 status;
+      check (pair (list string) (list string))
+        (reader ^ " sees who else holds the service, and who uses the shared login")
+        others (others_on answer);
+      check bool (reader ^ " does not hear of the other Keeper") false (mentions refused answer);
+      let refusal = read headers refused in
+      check int (reader ^ " is refused the other Keeper") 403 (fst refusal);
+      check bool (reader ^ " is told no more than of a name nobody has") true
+        (refusal = read headers "nobody"))
+    [ ( "the Admin", Masc_test_rbac_fixture.admin_headers fx, keeper
+      , ([ colleague ], [ colleague; keeper ]), members_own )
+    ; ( "the Member", Masc_test_rbac_fixture.worker_headers fx, members_own
+      , ([], []), keeper )
+    ];
+  (* A record of who uses the login is filed in a folder with its Keeper's
+     name. One that does not read is told without saying whose it is. *)
+  Out_channel.with_open_bin
+    (Filename.concat
+       (Keeper_shared_login.uses_dir ~base_path ~keeper:colleague)
+       (provider_id ^ ".json"))
+    (fun channel -> Out_channel.output_string channel "[]");
+  let status, answer = read (Masc_test_rbac_fixture.worker_headers fx) members_own in
+  check int "the Member still reads their Keeper" 200 status;
+  check bool "the Member hears that the users cannot be read" true
+    (Option.is_some (member (shared_login_in answer) "problem"));
+  check bool "the Member does not hear whose record it is" false (mentions colleague answer)
 ;;
 
 let refresh_token_of base_path provider ~account =
@@ -1750,7 +1863,10 @@ let test_the_row_of_a_service_says_how_it_signs_in () =
   with_operator_bearer_provider
   @@ fun () ->
   let rows =
-    match Server_keeper_oauth.attached_tools_json ~base_path ~keeper () with
+    match
+      Server_keeper_oauth.attached_tools_json ~base_path ~reads_keeper:(String.equal keeper)
+        ~keeper ()
+    with
     | `List rows -> rows
     | _ -> Alcotest.fail "the listing is not a list"
   in
@@ -2357,6 +2473,8 @@ let () =
             test_the_route_hands_over_the_revoke_choice;
           Alcotest.test_case "the routes share a login and delete it" `Quick
             test_the_routes_share_a_login_and_delete_it;
+          Alcotest.test_case "attached tools name only Keepers the reader may read" `Quick
+            test_attached_tools_name_only_keepers_the_reader_may_read;
           Alcotest.test_case "a finished login records the client that redeemed it" `Quick
             test_a_finished_login_records_the_client_that_redeemed_it;
           Alcotest.test_case "disconnect revokes with the login's client and forgets it"

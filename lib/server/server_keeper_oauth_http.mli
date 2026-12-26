@@ -13,12 +13,14 @@
     ([POST /api/v1/keepers/<keeper>/oauth-login]); only the half the browser
     reaches is here.
 
-    Beside it, two reads that look like the rest of the operator snapshot:
-    [GET /api/v1/keepers/oauth/providers] lists what a Keeper can be attached
-    to -- file names and labels that ship with the binary -- and
+    Beside it, two reads. [GET /api/v1/keepers/oauth/providers] looks like the
+    rest of the operator snapshot: it lists what a Keeper can be attached
+    to -- file names and labels that ship with the binary.
     [GET /api/v1/keepers/oauth/attached-tools?keeper=<name>] lists what each
-    of them currently offers that Keeper. Tool names only: a screen has no
-    use for a credential and every use for knowing whether one is there.
+    of them currently offers that Keeper, to whoever may read the Keeper's
+    private records, and names other Keepers by the same rule. Tool names
+    only: a screen has no use for a credential and every use for knowing
+    whether one is there.
 
     [POST /api/v1/keepers/oauth/share] gives a login that was made already to
     more Keepers: the [keeper]'s own, or without it the shared one of that

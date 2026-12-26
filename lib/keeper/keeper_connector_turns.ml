@@ -569,34 +569,42 @@ let own_calls ~keeper_name calls =
 
 (* {1 A turn as the feed shows it} *)
 
-(* The title the schedule's wake was given. A wake without one has no name to
-   show: its message tells the Keeper what to do. *)
-let wake_title request =
+(* The title the schedule's wake was given, while it wakes [keeper_name]. A
+   schedule can be pointed at another Keeper after it woke this one, and its
+   title is then for that Keeper's readers. A wake without a title has no name
+   to show: its message tells the Keeper what to do. *)
+let wake_title ~keeper_name request =
   let module Payload = Schedule_payload_projection in
   match Payload.dispatch_view_detailed request with
-  | Ok (Payload.Keeper_wake, wake) -> Payload.body_optional_string wake "title"
+  | Ok (Payload.Keeper_wake, wake) ->
+    let* woken = Payload.body_required_string wake "keeper_name" in
+    if String.equal woken keeper_name
+    then Payload.body_optional_string wake "title"
+    else Ok None
   | Ok (Payload.Lane_act, _) -> Ok None
   | Error rejection -> Error (Payload.dispatch_rejection_message rejection)
 ;;
 
-(* What the schedules among [causes] are called, from one read of the store. *)
+(* What the readers of a Keeper see a schedule among [causes] called, from one
+   read of the store. *)
 let schedule_titles ~config causes =
   let names_schedule = function
     | Schedule _ -> true
     | Task _ | Board_post _ | Other _ -> false
   in
+  let untitled ~keeper_name:(_ : string) (_ : string) = None in
   if not (List.exists names_schedule causes)
-  then Fun.const None
+  then untitled
   else (
     match Schedule_store.read_state_result config with
     | Error error ->
       Log.Keeper.warn "connector turns show schedules without a title: %s"
         (Schedule_store.read_error_to_string error);
-      Fun.const None
+      untitled
     | Ok state ->
-      fun schedule_id ->
+      fun ~keeper_name schedule_id ->
         Option.bind (Schedule_store.find_schedule state ~schedule_id) (fun request ->
-          match wake_title request with
+          match wake_title ~keeper_name request with
           | Ok title -> title
           | Error reason ->
             Log.Keeper.warn "connector turns show schedule %s without a title: %s" schedule_id
@@ -625,7 +633,8 @@ let shown ~base_path ~redact ~schedule_title (finished : finished) used =
   ; opened_at = finished.started_at
   ; calls_until = calls_until finished
   ; outcome = finished.ended
-  ; cause = titled ~schedule_title ~redact finished.woken_by
+  ; cause =
+      titled ~schedule_title:(schedule_title ~keeper_name) ~redact finished.woken_by
   ; services = used.services
   ; subjects = List.filter holds_no_secret used.subjects
   ; closing =

@@ -3,7 +3,7 @@ import { daysAhead, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from
 import { dayName, inWeekOrder, sameDays, WEEK_DAYS, WORK_DAYS, type WeekDay } from './schedule-calendar'
 import type { ScheduleRepeat } from './schedule-observation'
 import { weeklyOfCron } from './schedule-when'
-import { hereOffset, twoDigits, zoneOffset } from './schedule-zone'
+import { hereZone, sameClock, twoDigits } from './schedule-zone'
 
 const AMOUNT_UNITS = [
   { seconds: SECONDS_PER_DAY, word: '일' },
@@ -32,8 +32,8 @@ function dayWords(days: readonly WeekDay[]): string {
 }
 
 /** How often it runs, in the words of a schedule's row. The zone is named only where its clock differs from this browser's. */
-export function repeatWords(repeat: ScheduleRepeat, here = hereOffset()): string | null {
-  const zoned = (words: string, zone: string) => (zoneOffset(zone) === here ? words : `${words} ${zone}`)
+export function repeatWords(repeat: ScheduleRepeat, here = hereZone()): string | null {
+  const zoned = (words: string, zone: string) => (sameClock(zone, here) ? words : `${words} ${zone}`)
   switch (repeat.kind) {
     case 'one_shot':
       return null

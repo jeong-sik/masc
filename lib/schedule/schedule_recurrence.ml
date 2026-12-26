@@ -47,51 +47,12 @@ let validate_interval interval_sec =
   else Ok interval_sec
 ;;
 
-(* Daily recurrence intentionally uses fixed offsets only. This keeps dispatch
-   deterministic across host timezone changes and avoids pretending to support
-   DST-aware IANA zone rules. *)
-let timezone_offset_seconds timezone =
-  let parse_fixed_offset raw =
-    let len = String.length raw in
-    if len <> 6 || raw.[3] <> ':' then
-      None
-    else (
-      let sign =
-        match raw.[0] with
-        | '+' -> Some 1
-        | '-' -> Some (-1)
-        | _ -> None
-      in
-      match sign with
-      | None -> None
-      | Some sign ->
-        let int_sub start len =
-          try Some (int_of_string (String.sub raw start len)) with
-          | Failure _ -> None
-        in
-        match int_sub 1 2, int_sub 4 2 with
-        | Some hour, Some minute when hour <= 23 && minute <= 59 ->
-          Some (sign * ((hour * 3600) + (minute * 60)))
-        | _ -> None)
-  in
-  match String.trim timezone with
-  | "UTC" | "Etc/UTC" | "Z" -> Some 0
-  | "Asia/Seoul" | "KST" -> Some (9 * 3600)
-  | raw ->
-    if String.length raw > 3 && String.starts_with ~prefix:"UTC" raw then
-      parse_fixed_offset (String.sub raw 3 (String.length raw - 3))
-    else
-      parse_fixed_offset raw
-;;
-
-let validate_daily ~hour ~minute ~second ~timezone =
+let validate_daily ~known ~hour ~minute ~second ~timezone =
   if hour < 0 || hour > 23 then Error Hour_out_of_range
   else if minute < 0 || minute > 59 then Error Minute_out_of_range
   else if second < 0 || second > 59 then Error Second_out_of_range
-  else (
-    match timezone_offset_seconds timezone with
-    | Some _ -> Ok (Daily { hour; minute; second; timezone })
-    | None -> Error Unsupported_timezone)
+  else if not (known timezone) then Error Unsupported_timezone
+  else Ok (Daily { hour; minute; second; timezone })
 ;;
 
 type cron_field =
@@ -264,42 +225,26 @@ let cron_has_possible_date spec =
        spec.month.values
 ;;
 
-let validate_cron ~expression ~timezone =
-  match timezone_offset_seconds timezone with
-  | None -> Error Unsupported_timezone
-  | Some _ ->
-    let* spec =
-      parse_cron_expression expression |> Result.map_error (fun detail -> Invalid_cron detail)
-    in
-    if cron_has_possible_date spec
-    then Ok (Cron { expression; timezone })
-    else Error Impossible_date
-;;
-
-let check_recurrence = function
+let check ~known = function
   | One_shot -> Ok One_shot
   | Interval { interval_sec } ->
     let* interval_sec = validate_interval interval_sec in
     Ok (Interval { interval_sec })
   | Daily { hour; minute; second; timezone } ->
-    validate_daily ~hour ~minute ~second ~timezone
-  | Cron { expression; timezone } -> validate_cron ~expression ~timezone
+    validate_daily ~known ~hour ~minute ~second ~timezone
+  | Cron { expression; timezone } ->
+    if not (known timezone) then Error Unsupported_timezone
+    else
+      let* spec =
+        parse_cron_expression expression |> Result.map_error (fun detail -> Invalid_cron detail)
+      in
+      if cron_has_possible_date spec
+      then Ok (Cron { expression; timezone })
+      else Error Impossible_date
 ;;
 
-let seconds_per_day = 86400.0
-
-let next_daily_due_after ~hour ~minute ~second ~timezone ~now =
-  match timezone_offset_seconds timezone with
-  | None -> None
-  | Some offset ->
-    let local_now = now +. float_of_int offset in
-    let day_start = floor (local_now /. seconds_per_day) *. seconds_per_day in
-    let target_second =
-      float_of_int ((hour * 3600) + (minute * 60) + second)
-    in
-    let target_utc = day_start +. target_second -. float_of_int offset in
-    if target_utc > now then Some target_utc else Some (target_utc +. seconds_per_day)
-;;
+let check_recurrence = check ~known:Schedule_calendar.available
+let check_recurrence_shape = check ~known:Schedule_calendar.valid_key
 
 let field_matches field value = List.mem value field.values
 
@@ -315,51 +260,28 @@ let cron_date_matches spec tm =
   field_matches spec.month (tm.Unix.tm_mon + 1) && cron_day_matches spec tm
 ;;
 
-let cron_slots spec =
+let second_of_day hour minute second = (hour * 3600) + (minute * 60) + second
+
+let cron_times spec =
   List.concat_map
-    (fun hour -> List.map (fun minute -> (hour * 60) + minute) spec.minute.values)
+    (fun hour -> List.map (fun minute -> second_of_day hour minute 0) spec.minute.values)
     spec.hour.values
 ;;
 
-let next_cron_due_after ~expression ~timezone ~now =
-  match parse_cron_expression expression, timezone_offset_seconds timezone with
-  | Error _, _ | _, None -> None
-  | Ok spec, Some offset ->
-    if not (cron_has_possible_date spec) || not (Float.is_finite now)
-    then None
-    else (
-      let offset = float_of_int offset in
-      let first_local = (floor (now /. 60.0) *. 60.0) +. 60.0 +. offset in
-      let first_day = floor (first_local /. seconds_per_day) *. seconds_per_day in
-      let first_slot = int_of_float ((first_local -. first_day) /. 60.0) in
-      let slots = cron_slots spec in
-      (* [cron_has_possible_date] plus non-empty parsed hour/minute fields
-         proves that some future day and slot exists. Search advances by
-         calendar day, so a sparse valid recurrence has no arbitrary time
-         horizon and cannot be confused with no occurrence. *)
-      let rec loop local_day not_before_slot =
-        let tm = Unix.gmtime local_day in
-        let slot =
-          if cron_date_matches spec tm
-          then List.find_opt (fun slot -> slot >= not_before_slot) slots
-          else None
-        in
-        match slot with
-        | Some slot ->
-          let candidate = local_day +. float_of_int (slot * 60) -. offset in
-          if candidate > now then Some candidate else None
-        | None ->
-          let next_day = local_day +. seconds_per_day in
-          if Float.is_finite next_day && next_day > local_day
-          then loop next_day 0
-          else None
-      in
-      loop first_day first_slot)
-;;
+type start_date = Schedule_calendar.date
 
-let first_due_after ~now = function
+let start_date = Schedule_calendar.date
+
+let first_due_after ?from_date ~now = function
   | One_shot | Interval _ -> None
   | Daily { hour; minute; second; timezone } ->
-    next_daily_due_after ~hour ~minute ~second ~timezone ~now
-  | Cron { expression; timezone } -> next_cron_due_after ~expression ~timezone ~now
+    Schedule_calendar.next ~from_date ~now ~timezone ~on_day:(fun _ -> true)
+      ~times:[ second_of_day hour minute second ]
+  | Cron { expression; timezone } ->
+    match parse_cron_expression expression with
+    | Error _ -> None
+    | Ok spec when not (cron_has_possible_date spec) -> None
+    | Ok spec ->
+      Schedule_calendar.next ~from_date ~now ~timezone ~on_day:(cron_date_matches spec)
+        ~times:(cron_times spec)
 ;;

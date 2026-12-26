@@ -251,7 +251,11 @@ describe('AddonSchedulesCard', () => {
 
     // Server refusal preserves draft and shows exact server message.
     fireEvent.change(rule, { target: { value: '30 10 1 * *' } })
-    fireEvent.change(getByRole('combobox', { name: '시간대' }), { target: { value: 'UTC' } })
+    fireEvent.change(getByRole('combobox', { name: '시간대' }), { target: { value: 'Europe/Paris' } })
+    fireEvent.click(getByRole('button', { name: '시작 날짜' }))
+    const start = container.querySelector<HTMLInputElement>('input[aria-label="시작 날짜"]')!
+    const startDate = `${new Date().getUTCFullYear() + 1}-06-01`
+    fireEvent.change(start, { target: { value: startDate } })
     await act(async () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-schedule-submit-btn"]')!)
     })
@@ -272,7 +276,8 @@ describe('AddonSchedulesCard', () => {
         action: { kind: 'compose', questions: 7 },
         recurrence_kind: 'cron',
         recurrence_cron: '30 10 1 * *',
-        recurrence_timezone: 'UTC',
+        recurrence_timezone: 'Europe/Paris',
+        recurrence_start_date: startDate,
       },
     })
     expect(container.querySelector('[data-testid="addon-schedule-form"]')).toBeNull()

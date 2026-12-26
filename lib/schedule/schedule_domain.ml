@@ -117,7 +117,7 @@ let nonempty field value =
    4-digit years. Bound Unix seconds to [0.0, 253_402_300_799.0]
    (1970-01-01T00:00:00Z..9999-12-31T23:59:59Z) so millisecond/nanosecond
    inputs and [EOVERFLOW]-triggering values fail cleanly before entering state. *)
-let max_unix_seconds = 253_402_300_799.0
+let max_unix_seconds = Schedule_calendar.max_unix_seconds
 
 let valid_unix_seconds field value =
   if not (Float.is_finite value) then
@@ -351,14 +351,14 @@ let recurrence_error_message = function
   | Minute_out_of_range -> "recurrence.minute must be in 0..59"
   | Second_out_of_range -> "recurrence.second must be in 0..59"
   | Unsupported_timezone ->
-    "recurrence.timezone must be UTC, Asia/Seoul, KST, or a fixed offset like +09:00; DST-aware IANA zones are not supported"
+    "recurrence.timezone must name an available IANA region such as America/New_York or a fixed clock such as UTC, KST or +09:00"
   | Invalid_cron detail -> detail
   | Impossible_date -> "recurrence.cron has no possible calendar date"
 ;;
 
 (* Use the same [nonempty] as other ledger fields before checking the calendar.
    The accepted text is what [recurrence_to_yojson] will write. *)
-let validate_recurrence recurrence =
+let checked_recurrence check recurrence =
   let* recurrence =
     match recurrence with
     | One_shot | Interval _ -> Ok recurrence
@@ -370,8 +370,11 @@ let validate_recurrence recurrence =
       let* timezone = nonempty "recurrence.timezone" cron.timezone in
       Ok (Cron { expression; timezone })
   in
-  check_recurrence recurrence |> Result.map_error recurrence_error_message
+  check recurrence |> Result.map_error recurrence_error_message
 ;;
+
+let validate_recurrence = checked_recurrence check_recurrence
+let stored_recurrence = checked_recurrence check_recurrence_shape
 
 let recurrence_to_yojson recurrence =
   let kind = recurrence_kind_to_string recurrence in
@@ -406,7 +409,7 @@ let recurrence_of_yojson = function
      | Schedule_contract_values.One_shot -> Ok One_shot
      | Schedule_contract_values.Interval ->
        let* interval_sec = int_field "interval_sec" fields in
-       validate_recurrence (Interval { interval_sec })
+       stored_recurrence (Interval { interval_sec })
      | Schedule_contract_values.Daily ->
        let* hour = int_field "hour" fields in
        let* minute = int_field "minute" fields in
@@ -419,11 +422,11 @@ let recurrence_of_yojson = function
             | Error err -> Error ("second: " ^ err))
        in
        let* timezone = string_field "timezone" fields in
-       validate_recurrence (Daily { hour; minute; second; timezone })
+       stored_recurrence (Daily { hour; minute; second; timezone })
      | Schedule_contract_values.Cron ->
        let* expression = string_field "expression" fields in
        let* timezone = string_field "timezone" fields in
-       validate_recurrence (Cron { expression; timezone }))
+       stored_recurrence (Cron { expression; timezone }))
   | _ -> Error "expected recurrence object"
 ;;
 
@@ -536,12 +539,18 @@ let next_due_after ~now (request : schedule_request) =
   | (Daily _ | Cron _) as recurrence -> first_due_after ~now recurrence
 ;;
 
+let reschedule_recurring ~now (request : schedule_request) =
+  match request.recurrence with
+  | One_shot -> None
+  | Daily _ | Cron _ | Interval _ ->
+    (match next_due_after ~now request with
+     | None -> Some { request with status = Failed }
+     | Some due_at -> Some { request with status = Scheduled; due_at })
+;;
+
 let reschedule_after_due_signal ~now (request : schedule_request) =
   match request.status with
-  | Due ->
-    (match next_due_after ~now request with
-     | None -> None
-     | Some due_at -> Some { request with status = Scheduled; due_at })
+  | Due -> reschedule_recurring ~now request
   | Scheduled | Running | Succeeded | Failed | Cancelled | Expired ->
     None
 ;;
@@ -758,7 +767,7 @@ let schedule_request_of_yojson = function
   | _ -> Error "expected schedule_request object"
 ;;
 
-let create_request
+let prepare_request
   ~schedule_id
   ~requested_by
   ~scheduled_by
@@ -782,7 +791,7 @@ let create_request
     | Some expires_at -> Result.map Option.some (valid_unix_seconds "expires_at" expires_at)
   in
   let* payload = payload_of_yojson payload in
-  let* recurrence = validate_recurrence recurrence in
+  let* recurrence = stored_recurrence recurrence in
   Ok
     { schedule_instance_id = Random_id.uuid_v7 ()
     ; schedule_id
@@ -802,6 +811,29 @@ let create_request
     ; cancellation = None
     ; cancelled_at = None
     }
+;;
+
+(* A proposed first instant can be independent of its calendar rule.
+   Check the final pair, after a partial edit has inherited the stored
+   recurrence. An unchanged pair needs no new time zone lookup. *)
+let validate_new_timing (request : schedule_request) =
+  let* recurrence = validate_recurrence request.recurrence in
+  match recurrence with
+  | One_shot | Interval _ -> Ok ()
+  | Daily _ | Cron _ ->
+    match first_due_after ~now:request.due_at recurrence with
+    | Some _ -> Ok ()
+    | None -> Error "recurrence has no occurrence after the first due time"
+;;
+
+let create_request ~schedule_id ~requested_by ~scheduled_by ~requested_at ~due_at
+    ?expires_at ?written_in ~payload ~source ?recurrence () =
+  let* request =
+    prepare_request ~schedule_id ~requested_by ~scheduled_by ~requested_at ~due_at
+      ?expires_at ?written_in ~payload ~source ?recurrence ()
+  in
+  let+ () = validate_new_timing request in
+  request
 ;;
 
 let expired_at ~now (request : schedule_request) =

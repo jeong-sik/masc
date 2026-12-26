@@ -123,7 +123,7 @@
 (test
  (name test_settings_arrival)
  (modules test_settings_arrival)
- (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
+ (libraries masc_test_deps masc.patchbay masc.patchbay_stage masc_schedule))
 
 (test
  (name test_line_diff)
@@ -2500,6 +2500,7 @@
   eio
   eio_main
   fs_compat
+  masc.time_codec
   masc_core
   masc_test_deps
   masc_workspace
@@ -2570,6 +2571,7 @@
  (name test_schedule_tool_wiring)
  (modules
    test_schedule_tool_wiring
+   test_schedule_tool_wiring_calendar
    test_schedule_tool_wiring_cancel
    test_schedule_tool_wiring_create
    test_schedule_tool_wiring_fixture

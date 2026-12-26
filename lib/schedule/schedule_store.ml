@@ -47,6 +47,7 @@ type store_error =
       ; wake_target : string option
       }
   | Invalid_initial_status of string
+  | Invalid_timing of string
   | Transition_refused of
       { schedule_id : string
       ; current : Schedule_domain.schedule_status
@@ -220,6 +221,7 @@ let store_error_to_string = function
        changes only the schedules it made or the ones that wake it"
       schedule_id scheduled_by_id caller
   | Invalid_initial_status reason -> "invalid initial schedule status: " ^ reason
+  | Invalid_timing reason -> "invalid schedule timing: " ^ reason
   | Transition_refused { schedule_id; current; attempted; last_wake = _ } ->
     let current = Schedule_domain.schedule_status_to_string current in
     (match attempted with
@@ -1689,6 +1691,10 @@ let validate_initial_request (request : Schedule_domain.schedule_request) =
            "new requests must start scheduled")
 ;;
 
+let check_new_timing request =
+  Schedule_domain.validate_new_timing request |> Result.map_error (fun reason -> Invalid_timing reason)
+;;
+
 let interval_fires_as_declared ~runner_tick_sec ?passes_per_run (request : schedule_request) =
   Schedule_domain.interval_fires_as_declared ~runner_tick_sec ?passes_per_run request.recurrence
   |> Result.map_error (fun below ->
@@ -1714,6 +1720,7 @@ let insert_request config ~runner_tick_sec ?passes_per_run
     | Some _ -> Error Schedule_already_exists
     | None ->
       let* () = validate_initial_request request in
+      let* () = check_new_timing request in
       let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in
       let* () = expiry_reaches_first_due ~runner_tick_sec request in
       (* Notes outlive pruning. Only an edit can inherit them. A new
@@ -1745,12 +1752,13 @@ let insert_request config ~runner_tick_sec ?passes_per_run
    fire at once for a time nobody chose. Judged under the ledger lock, against
    the row as stored, so a concurrent edit cannot make a stale "unchanged"
    true. *)
+let same_due_second ~(current : schedule_request) (request : schedule_request) =
+  Float.equal (Float.floor request.due_at) (Float.floor current.due_at)
+;;
+
 let changed_due_not_past ~now ~(current : schedule_request) (request : schedule_request) =
   let current_second = Float.floor now in
-  let unchanged =
-    Float.equal (Float.floor request.due_at) (Float.floor current.due_at)
-  in
-  if unchanged || Float.compare request.due_at current_second >= 0
+  if same_due_second ~current request || Float.compare request.due_at current_second >= 0
   then Ok ()
   else
     Error
@@ -1839,6 +1847,12 @@ let update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
         in
         let* () = validate_initial_request request in
         let* () = changed_due_not_past ~now ~current request in
+        let* () =
+          match timing_update with
+          | Keep_timing -> Ok ()
+          | Keep_recurrence when same_due_second ~current request -> Ok ()
+          | Keep_recurrence | Replace_timing -> check_new_timing request
+        in
         let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in
         let* () = expiry_reaches_first_due ~runner_tick_sec request in
         let known_instances = current.schedule_instance_id :: current.prior_instance_ids in
@@ -2148,17 +2162,17 @@ let start_due_candidate ?started_at config ~now ~(candidate : schedule_request) 
 type settlement = Accept of Yojson.Safe.t option | Fail of failure_scope * string
   | Retry of running_recovery_reason
 
-let settled_request ~now (request : schedule_request) = function
+let settled_request ~now (request : schedule_request) verdict =
+  let finish one_shot =
+    match Schedule_domain.reschedule_recurring ~now request with
+    | Some updated -> updated
+    | None -> { request with status = one_shot }
+  in
+  match verdict with
   | Retry _ -> { request with status = Due }
   | Fail (Schedule_failure, _) -> { request with status = Failed }
-  | Accept _ ->
-    (match Schedule_domain.next_due_after ~now request with
-     | Some due_at -> { request with status = Scheduled; due_at }
-     | None -> { request with status = Succeeded })
-  | Fail (Occurrence_failure, _) ->
-    (match Schedule_domain.next_due_after ~now request with
-     | Some due_at -> { request with status = Scheduled; due_at }
-     | None -> { request with status = Failed })
+  | Accept _ -> finish Succeeded
+  | Fail (Occurrence_failure, _) -> finish Failed
 ;;
 
 let settle_wake ~finished_at verdict wake =

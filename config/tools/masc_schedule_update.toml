@@ -171,8 +171,17 @@ Required when recurrence_kind is cron. Standard 5-field cron expression."""
 name = "recurrence_timezone"
 type = "string"
 description = """
-Required for daily or cron. Fixed-offset only: UTC, Asia/Seoul/KST, or an
-offset such as +09:00/UTC+09:00."""
+For daily and cron, give an IANA region such as America/New_York or \
+Asia/Seoul, or a fixed clock such as UTC, KST, +09:00 or UTC+09:00. \
+Skip missing local times and run a repeated time only on its first occurrence."""
+
+[[params]]
+name = "recurrence_start_date"
+type = "string"
+description = """
+Optional YYYY-MM-DD in recurrence_timezone. Give the daily or cron rule \
+in this call. The server finds the first future occurrence on or after \
+this local date. Omit due_at_unix, due_at_iso and due_in_sec."""
 
 [[params]]
 name = "allow_unregistered_keeper"

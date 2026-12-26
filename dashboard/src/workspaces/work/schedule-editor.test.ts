@@ -314,19 +314,83 @@ describe('ScheduleActionDialog', () => {
     expect(sent()).toMatchObject({ due_at_iso: iso(31, 8, 30, 15) })
   })
 
-  it('starts a repeat on a chosen day, and by the clock of the zone it is moved to', () => {
-    const { view, form, button, sent } = editor(editing({
-      repeat: { kind: 'daily', hour: 9, minute: 0, second: 0, zone: 'UTC' }, nextDueAt: null, dueAt: null,
+  it('keeps the server instant when a zone cannot be previewed and drops it from a changed rule', () => {
+    const due = '2027-02-01T03:12:00.000Z'
+    const { view, form, sent, send } = editor(editing({
+      repeat: { kind: 'daily', hour: 9, minute: 0, second: 0, zone: 'Pacific/Unknown' }, nextDueAt: due,
     }))
+    const saved = () => form.querySelector<HTMLTimeElement>('[data-source="server"] time')
+    const preview = () => form.querySelector<HTMLTimeElement>('[data-source="browser"] time')
+    expect(saved()?.dateTime).toBe(due)
+    expect(preview()).toBeNull()
+    expect(form.querySelector('.wk-when-next[role="status"]')).not.toBeNull()
+    fireEvent.submit(form)
+    expect(sent()).not.toHaveProperty('recurrence_timezone')
+    fireEvent.change(view.getByLabelText('실행 시각', { selector: 'input' }), { target: { value: '10:00' } })
+    fireEvent.submit(form)
+    expect(send).toHaveBeenCalledTimes(1)
+    fireEvent.change(view.getByRole('combobox', { name: '시간대' }), { target: { value: 'UTC' } })
+    expect(preview()).toBeNull()
+    expect(saved()).toBeNull()
+    fireEvent.submit(form)
+    expect(send).toHaveBeenCalledTimes(1)
+    const start = () => view.getByLabelText('시작 날짜', { selector: 'input' })
+    expect(start()).toHaveProperty('value', '')
+    fireEvent.change(start(), { target: { value: '2027-02-01' } })
+    expect(preview()?.dateTime).toBe('2027-02-01T10:00:00.000Z')
+    fireEvent.submit(form)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(sent()).toMatchObject({ recurrence_timezone: 'UTC', recurrence_start_date: '2027-02-01', recurrence_hour: 10 })
+    fireEvent.change(view.getByRole('combobox', { name: '시간대' }), { target: { value: 'Pacific/Unknown' } })
+    expect(start()).toHaveProperty('value', '2027-02-01')
+    fireEvent.change(start(), { target: { value: '2027-02-02' } })
+    fireEvent.submit(form)
+    expect(sent()).toMatchObject({ recurrence_timezone: 'Pacific/Unknown', recurrence_start_date: '2027-02-02' })
+  })
+
+  it('accepts an explicitly named region outside the browser list and leaves resolution to the server', () => {
+    const { view, form, prompt, repeat, send, sent } = editor()
+    fireEvent.change(prompt, { target: { value: '확인' } })
+    repeat('요일마다')
+    fireEvent.change(view.getByRole('combobox', { name: '시간대' }), { target: { value: '' } })
+    fireEvent.submit(form)
+    expect(send).not.toHaveBeenCalled()
+    fireEvent.input(view.getByLabelText('지역 이름'), { target: { value: 'Pacific/OnlyOnServer' } })
+    expect(form.querySelector('[data-source="browser"]')).toBeNull()
+    const start = view.getByLabelText('시작 날짜', { selector: 'input' })
+    fireEvent.change(start, { target: { value: '2027-03-22' } })
+    fireEvent.submit(form)
+    expect(sent()).toMatchObject({
+      recurrence_kind: 'cron', recurrence_timezone: 'Pacific/OnlyOnServer', recurrence_start_date: '2027-03-22',
+    })
+    fireEvent.change(start, { target: { value: '' } })
+    fireEvent.submit(form)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(sent()).not.toHaveProperty('recurrence_start_date')
+  })
+
+  it('previews each day on the chosen clock and sends the start date for the server to resolve', () => {
+    const { view, form, button, sent } = editor(editing({
+      repeat: { kind: 'daily', hour: 9, minute: 0, second: 17, zone: 'UTC' }, nextDueAt: null, dueAt: null,
+    }))
+    const instants = () => Array.from(form.querySelectorAll('time'), (time) => time.dateTime)
+    const zone = view.getByRole('combobox', { name: '시간대' })
     fireEvent.click(button('시작 날짜'))
-    fireEvent.change(view.getByLabelText('시작 날짜', { selector: 'input' }), { target: { value: '2027-01-04' } })
+    fireEvent.change(view.getByLabelText('시작 날짜', { selector: 'input' }), { target: { value: '2027-03-13' } })
     fireEvent.submit(form)
-    expect(sent()).toMatchObject({ recurrence_timezone: 'UTC', due_at_iso: '2027-01-04T09:00:00.000Z' })
-    fireEvent.change(view.getByRole('combobox', { name: '시간대' }), { target: { value: '-05:00' } })
+    expect(sent()).toMatchObject({ recurrence_timezone: 'UTC', recurrence_start_date: '2027-03-13' })
+    expect(sent()).not.toHaveProperty('due_at_iso')
+    expect(instants()[0]).toBe('2027-03-13T09:00:17.000Z')
+    fireEvent.change(zone, { target: { value: '-05:00' } })
+    expect(instants().slice(0, 2)).toEqual(['2027-03-13T14:00:17.000Z', '2027-03-14T14:00:17.000Z'])
+    fireEvent.change(zone, { target: { value: 'America/New_York' } })
+    expect(instants().slice(0, 2)).toEqual(['2027-03-13T14:00:17.000Z', '2027-03-14T13:00:17.000Z'])
     fireEvent.submit(form)
-    expect(sent()).toMatchObject({ recurrence_timezone: '-05:00', due_at_iso: '2027-01-04T14:00:00.000Z' })
+    expect(sent()).toMatchObject({ recurrence_timezone: 'America/New_York', recurrence_start_date: '2027-03-13', recurrence_second: 17 })
+    expect(sent()).not.toHaveProperty('due_at_iso')
     fireEvent.click(button('시작 날짜'))
     fireEvent.submit(form)
+    expect(sent()).not.toHaveProperty('recurrence_start_date')
     expect(sent()).not.toHaveProperty('due_at_iso')
   })
 

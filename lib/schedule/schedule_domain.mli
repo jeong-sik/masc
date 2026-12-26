@@ -173,6 +173,25 @@ val create_request :
   unit ->
   (schedule_request, string) result
 
+val prepare_request :
+  schedule_id:string ->
+  requested_by:actor ->
+  scheduled_by:actor ->
+  requested_at:float ->
+  due_at:float ->
+  ?expires_at:float ->
+  ?written_in:keeper_turn ->
+  payload:Yojson.Safe.t ->
+  source:schedule_source ->
+  ?recurrence:recurrence ->
+  unit ->
+  (schedule_request, string) result
+(** Parse fields before the store chooses which timing to keep under its lock.
+    Unlike {!create_request}, this accepts a stored zone that is unavailable. *)
+
+val validate_new_timing : schedule_request -> (unit, string) result
+(** Check the final due time and recurrence together on a new or changed timing. *)
+
 val make_cancellation :
   cancelled_by:actor -> reason:string -> (cancellation, string) result
 (** Refuses a blank [cancelled_by.id] or [reason]. The decoder applies the
@@ -229,6 +248,10 @@ val next_periodic_due_after : period:float -> now:float -> anchor:float -> float
     [due_at]. *)
 
 val next_due_after : now:float -> schedule_request -> float option
+val reschedule_recurring : now:float -> schedule_request -> schedule_request option
+(** [None] for one-shot. A calendar that can no longer produce an instant
+    fails its own schedule without invalidating the settled occurrence or
+    leaving the same occurrence due for another delivery. *)
 val reschedule_after_due_signal : now:float -> schedule_request -> schedule_request option
 
 val payload_of_yojson : Yojson.Safe.t -> (payload, string) result
@@ -258,8 +281,8 @@ val wake_status_to_string : wake_status -> string
 val actor_to_yojson : actor -> Yojson.Safe.t
 val recurrence_to_yojson : recurrence -> Yojson.Safe.t
 val recurrence_of_yojson : Yojson.Safe.t -> (recurrence, string) result
-(** Reads the shape {!recurrence_to_yojson} writes and checks it with
-    {!validate_recurrence}. *)
+(** Check the stored shape without depending on system zone files.
+    {!validate_recurrence} checks availability for new definitions. *)
 
 val wake_record_to_yojson : wake_record -> Yojson.Safe.t
 val wake_record_of_yojson :

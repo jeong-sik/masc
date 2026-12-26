@@ -1422,6 +1422,7 @@ let test_pending_settlements_replay_only_original_store_decision () =
          | Schedule_store.Schedule_not_found
          | Schedule_store.Not_schedule_owner _
          | Schedule_store.Invalid_initial_status _
+         | Schedule_store.Invalid_timing _
          | Schedule_store.Transition_refused _
          | Schedule_store.Occurrence_may_have_begun _
          | Schedule_store.Changed_due_already_past _
@@ -1564,6 +1565,7 @@ let test_pending_read_error_does_not_block_unrelated_due_work () =
        | Schedule_store.Schedule_not_found
        | Schedule_store.Not_schedule_owner _
        | Schedule_store.Invalid_initial_status _
+       | Schedule_store.Invalid_timing _
        | Schedule_store.Transition_refused _
        | Schedule_store.Occurrence_may_have_begun _
        | Schedule_store.Changed_due_already_past _

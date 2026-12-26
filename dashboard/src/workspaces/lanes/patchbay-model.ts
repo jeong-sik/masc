@@ -112,8 +112,9 @@ export type PatchbayCheckRunStatus =
       readonly failedSteps: readonly string[]
       /** Null when `failedSteps` is empty. */
       readonly progress: PatchbayCheckRunProgress | null
-      /** The sentence the Keeper that started the run read when it ended. */
-      readonly sentence: string
+      /** The sentence the Keeper that started the run read when it ended. Null when the reader may not read
+       *  that Keeper. */
+      readonly sentence: string | null
     }
 
 export interface PatchbayCheckRun {
@@ -122,7 +123,8 @@ export interface PatchbayCheckRun {
   readonly keeper: string
   readonly task: string
   readonly runner: string
-  readonly artifacts: readonly string[]
+  /** The submitted paths. Null when the reader may not read the Keeper that started the run. */
+  readonly artifacts: readonly string[] | null
   readonly startedAt: number
   readonly timeoutSec: number
   readonly status: PatchbayCheckRunStatus

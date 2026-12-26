@@ -51,7 +51,7 @@ let candle_event_summary ~lang = function
       , Printf.sprintf "%s +%s (%s)" keeper
           (Ops_common.format_milli_candles amount_milli)
           reason )
-  | Wire_candle.Candle_gifted { from_keeper; to_keeper; amount_milli; _ } ->
+  | Wire_candle.Candle_gifted { from_keeper; to_keeper; amount_milli } ->
       let amount = Ops_common.format_milli_candles amount_milli in
       ( tr ~lang ~ko:"선물" ~en:"gift"
       , Theme.Status_active

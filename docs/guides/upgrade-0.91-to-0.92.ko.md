@@ -192,6 +192,11 @@ Task를 맡을 수 없기 때문입니다.
 `runtimePathRest.status`가 `UNASSIGNED`이면 그 Keeper에 지정한 런타임이 없고, `NOT_LOADED`이면
 서버가 모델 설정을 읽어 쓰지 못한 것입니다. 두 값 모두 처리하도록 앱을 고친 뒤 서버를 올립니다.
 
+**검증 기록과 패치베이의 검사 실행을 GraphQL로 읽는 앱은 빈 칸도 받아야 합니다.**
+`VerificationToolObservation`의 `inputJson`과 `outputExcerpt`, `PatchbayCheckRun.artifacts`,
+`PatchbayCheckRunEnded.sentence`는 `null`일 수 있습니다. 그 Keeper를 읽을 수 없는 사람에게 그렇게 나옵니다. 나머지
+칸은 전과 같습니다.
+
 **플러그인 검수 팀 기능이 없어집니다** (#63096). GraphQL 요청에서 `ModelAccount.takesJobs`,
 `RuntimeResolved.reviewModelCatalog`, `RuntimeResolvedRuntime.reviewModel`을 뺍니다.
 플러그인의 출력 모델은 「모델」에서 정하고, 신호를 받을 Keeper나 팀은 Add-on의 「담당자 연결」에서 고릅니다.

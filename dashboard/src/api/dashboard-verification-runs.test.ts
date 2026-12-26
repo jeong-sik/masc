@@ -199,6 +199,35 @@ describe('mapRelayVerificationRunsResponse', () => {
     ])
   })
 
+  it('keeps a tool call whose words the reader may not read', () => {
+    const parsed = mapRelayVerificationRunsResponse(
+      snapshot([
+        makeCompletedRun({
+          tools: [
+            {
+              toolName: 'read_file',
+              inputJson: null,
+              disposition: 'COMPLETED',
+              outputExcerpt: null,
+              outputTruncated: false,
+              durationMs: 3,
+              finishedAt: 1_786_000_005,
+            },
+          ],
+        }),
+      ]),
+    )
+    expect(onlyRun(parsed).tools).toEqual([
+      {
+        toolName: 'read_file',
+        disposition: 'completed',
+        outputTruncated: false,
+        durationMs: 3,
+        finishedAt: 1_786_000_005,
+      },
+    ])
+  })
+
   it('decodes all terminal verification outcome union arms with their required payloads', () => {
     const cases: Array<{ status: string; outcome: RelayOutcome; cause: string; gate?: string; stage?: string }> = [
       { status: 'approved', outcome: { __typename: 'VerificationOutcomeApproved', reason: 'ran the suite: 9355/9355' }, cause: 'ran the suite: 9355/9355' },

@@ -99,11 +99,19 @@ let goal_verification_review_run_unavailable_as_result =
 (* Verification run & Task leaf types (shared by Schema.fix entity graph)    *)
 (* ------------------------------------------------------------------------- *)
 
+type verification_tool_call = {
+  tool : Verification_run_registry.tool_observation;
+  words_readable : bool;
+}
+
+let tool_calls ~words_readable tools =
+  List.map (fun tool -> { tool; words_readable }) tools
+
 type verification_run_completed_view = {
   vr_outcome : Verification_run_registry.outcome;
   vr_evaluator_runtime : string option;
   vr_elapsed_seconds : float;
-  vr_tools : Verification_run_registry.tool_observation list;
+  vr_tools : verification_tool_call list;
 }
 
 type verification_runs_snapshot = {
@@ -135,38 +143,42 @@ let verification_tool_observation_typ =
       [ Schema.field "toolName"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            t.tool_name)
+          ~resolve:(fun _ (call : verification_tool_call) ->
+            call.tool.tool_name)
       ; Schema.field "inputJson"
-          ~typ:(Schema.non_null Schema.string)
+          ~doc:"What the verifier asked the tool, as JSON. Null when the caller may not read the files the verifier read."
+          ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            Yojson.Safe.to_string t.input)
+          ~resolve:(fun _ (call : verification_tool_call) ->
+            if call.words_readable then
+              Some (Yojson.Safe.to_string call.tool.input)
+            else None)
       ; Schema.field "disposition"
           ~typ:(Schema.non_null verification_tool_disposition_typ)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            verification_tool_disposition_of t.disposition)
+          ~resolve:(fun _ (call : verification_tool_call) ->
+            verification_tool_disposition_of call.tool.disposition)
       ; Schema.field "outputExcerpt"
-          ~typ:(Schema.non_null Schema.string)
+          ~doc:"The start of the tool's answer. Null when the caller may not read the files the verifier read."
+          ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            t.output_excerpt)
+          ~resolve:(fun _ (call : verification_tool_call) ->
+            if call.words_readable then Some call.tool.output_excerpt else None)
       ; Schema.field "outputTruncated"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            t.output_truncated)
+          ~resolve:(fun _ (call : verification_tool_call) ->
+            call.tool.output_truncated)
       ; Schema.field "durationMs"
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            t.duration_ms)
+          ~resolve:(fun _ (call : verification_tool_call) ->
+            call.tool.duration_ms)
       ; Schema.field "finishedAt"
           ~typ:(Schema.non_null Schema.float)
           ~args:Arg.[]
-          ~resolve:(fun _ (t : Verification_run_registry.tool_observation) ->
-            t.finished_at)
+          ~resolve:(fun _ (call : verification_tool_call) ->
+            call.tool.finished_at)
       ]
 
 let string_field_obj type_name field_name =
@@ -339,7 +351,7 @@ type goal_verification_run_completed_view = {
   gvr_evaluated_verdict : Goal_verification_run_registry.evaluated_verdict option;
   gvr_evaluator_runtime : string option;
   gvr_elapsed_seconds : float;
-  gvr_tools : Verification_run_registry.tool_observation list;
+  gvr_tools : verification_tool_call list;
 }
 
 let goal_verification_review_kind_typ =

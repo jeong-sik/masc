@@ -110,11 +110,15 @@ export type VerificationRunStatusLabel =
 
 export type VerificationToolDisposition = 'completed' | 'deferred' | 'failed'
 
+/** One tool call of the verifier.
+
+    `input` and `outputExcerpt` quote the files the verifier read. They are
+    absent when the reader may not read those files. */
 export interface VerificationToolObservation {
   toolName: string
-  input: unknown
+  input?: unknown
   disposition: VerificationToolDisposition
-  outputExcerpt: string
+  outputExcerpt?: string
   outputTruncated: boolean
   durationMs: number
   finishedAt: number
@@ -213,16 +217,18 @@ function mapInfrastructureStage(
 
 function mapToolObservation(raw: RelayVerificationTool, context: string): VerificationToolObservation {
   let input: unknown
-  try {
-    input = JSON.parse(raw.inputJson)
-  } catch {
-    protocolError(`${context}.inputJson is not valid JSON`)
+  if (raw.inputJson != null) {
+    try {
+      input = JSON.parse(raw.inputJson)
+    } catch {
+      protocolError(`${context}.inputJson is not valid JSON`)
+    }
   }
   return {
     toolName: nonEmptyString(raw.toolName, `${context}.toolName`),
     input,
     disposition: mapToolDisposition(raw.disposition, context),
-    outputExcerpt: raw.outputExcerpt,
+    outputExcerpt: raw.outputExcerpt ?? undefined,
     outputTruncated: raw.outputTruncated,
     durationMs: finiteNonNegative(raw.durationMs, `${context}.durationMs`),
     finishedAt: finiteNonNegative(raw.finishedAt, `${context}.finishedAt`),

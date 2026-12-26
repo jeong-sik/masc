@@ -46,9 +46,9 @@ let with_workspace f =
     (fun () -> f ~base_path ~config)
 
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
-    ?variables_json query =
+    ?reads_keeper ?variables_json query =
   let resp =
-    Masc_test_graphql.handle_query ~config ~caller ?variables_json
+    Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ?variables_json
       ~allow_mutations:false ~query ()
   in
   (match resp.status with
@@ -464,7 +464,7 @@ let test_candle_ledger_populated_and_filters () =
       }
     }|}
   in
-  let resp = exec_ok ~config full_q in
+  let resp = exec_ok ~config ~reads_keeper:(Fun.const true) full_q in
   Alcotest.(check int) "no errors on populated ledger" 0
     (List.length (error_list resp));
   let ready = resp |> member "data" |> member "candleLedger" in
@@ -552,7 +552,8 @@ let test_candle_ledger_populated_and_filters () =
     }|}
   in
   let filtered =
-    exec_ok ~config filtered_q |> member "data" |> member "candleLedger"
+    exec_ok ~config ~reads_keeper:(Fun.const true) filtered_q
+    |> member "data" |> member "candleLedger"
   in
   let f_balances = filtered |> member "balances" |> to_list in
   Alcotest.(check int) "keeper filter narrows balances to beta" 1
@@ -657,6 +658,78 @@ let test_candle_ledger_populated_and_filters () =
     (none_resp |> member "ledger" |> member "payout" |> member "state"
    |> to_string)
 
+(* 3a. The giver wrote the reason of a gift to the receiver. Who gave what to
+       whom is the ledger's, and stays for every reader. *)
+let test_gift_reason_goes_to_a_reader_of_either_keeper () =
+  with_workspace @@ fun ~base_path ~config ->
+  enable_candle ~base_path ~half_life_toml:"\"off\"";
+  let reason = "thanks for counting the herons" in
+  let given =
+    { Candle_event.at = candle_time "2026-09-29T06:03:00Z"
+    ; body =
+        Candle_event.Gifted
+          { from_keeper = "alpha"
+          ; to_keeper = "beta"
+          ; amount_milli = 1_000
+          ; reason
+          }
+    }
+  in
+  append_events ~base_path
+    [ { Candle_event.at = candle_time "2026-09-20T00:00:00Z"
+      ; body = Candle_event.Half_life_set Candle_decay.Off
+      }
+    ; { Candle_event.at = candle_time "2026-09-29T06:01:00Z"
+      ; body =
+          Candle_event.Granted
+            { keeper = "alpha"; amount_milli = 5_000; reason = "seed" }
+      }
+    ; given
+    ];
+  let read_as reads_keeper =
+    exec_ok ~config ~caller:(make_worker_caller ()) ~reads_keeper
+      {|{
+        candleLedger {
+          ... on CandleLedgerReady {
+            recentEvents { kind fromKeeper toKeeper amountMilli reason }
+          }
+        }
+      }|}
+  in
+  let open Yojson.Safe.Util in
+  let gift_in answer =
+    answer |> member "data" |> member "candleLedger" |> member "recentEvents"
+    |> to_list
+    |> List.find (fun event -> member "kind" event = `String "GIFTED")
+  in
+  List.iter
+    (fun (reader, reads_keeper, expected) ->
+      let answer = read_as reads_keeper in
+      let gift = gift_in answer in
+      Alcotest.(check (list (option string))) (reader ^ " sees the gift")
+        [ Some "alpha"; Some "beta"; Some "1000"; expected ]
+        (List.map
+           (fun field -> gift |> member field |> to_string_option)
+           [ "fromKeeper"; "toKeeper"; "amountMilli"; "reason" ]);
+      Alcotest.(check bool) (reader ^ " finds the reason in the answer")
+        (Option.is_some expected)
+        (String_util.contains_substring (Yojson.Safe.to_string answer) reason))
+    [ ("a reader of the giver", String.equal "alpha", Some reason)
+    ; ("a reader of the receiver", String.equal "beta", Some reason)
+    ; ("a reader of neither", String.equal "gamma", None)
+    ];
+  (* A ledger that holds the same gift twice does not add up, and everybody is
+     told what is wrong with it. *)
+  append_events ~base_path [ given ];
+  let fault =
+    exec_ok ~config ~caller:(make_worker_caller ()) ~reads_keeper:(Fun.const false)
+      {|{ candleLedger { ... on CandleLedgerReady { balanceError } } }|}
+    |> member "data" |> member "candleLedger" |> member "balanceError"
+    |> to_string
+  in
+  Alcotest.(check bool) "what is wrong with the ledger does not quote the reason" false
+    (String_util.contains_substring fault reason)
+
 (* 4. GoalCandle workspace precondition arms: mismatch & invalid workspace,
       plus MISSING ledger observation. *)
 let test_goal_candle_workspace_preconditions_and_missing () =
@@ -713,6 +786,8 @@ let () =
             test_candle_ledger_missing_and_corrupt
         ; test_case "populated ledger, 64-bit decimal strings, diagnostics, filters, and goalCandle parity"
             `Quick test_candle_ledger_populated_and_filters
+        ; test_case "a gift's reason goes to a reader of the giver or the receiver"
+            `Quick test_gift_reason_goes_to_a_reader_of_either_keeper
         ] )
     ; ( "goalCandle"
       , [ test_case "workspace preconditions and missing ledger observation"

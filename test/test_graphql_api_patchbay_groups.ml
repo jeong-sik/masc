@@ -361,21 +361,27 @@ let test_check_harness_and_cancel_mutations () =
            checks: [{ name: "page", argv: ["sh", "harness/check.sh"], steps: ["render"] }]) { __typename } }|}
      |> gql_member "data" |> gql_member "saveKeeperGroup" |> gql_member "__typename"
      |> gql_string);
-  let check_runs () =
-    exec_ok ~config ~caller:admin
+  let read_groups ~caller ~reads_keeper =
+    exec_ok ~config ~caller ~reads_keeper
       {|{ patchbay { groups { id checkRuns {
           __typename
           ... on PatchbayCheckRunsUnavailable { reason }
           ... on PatchbayCheckRunsListing {
             unreadableRows
             endVerified
-            runs { id status {
+            runs { id artifacts status {
               __typename
               ... on PatchbayCheckRunRunning { stopRequestedBy }
               ... on PatchbayCheckRunEnded { endedAt ending failedSteps progress sentence } } } } } } } }|}
+  in
+  let page_desk_runs answer =
+    answer
     |> gql_member "data" |> gql_member "patchbay" |> gql_member "groups" |> gql_list
     |> List.find (fun g -> gql_string (gql_member "id" g) = "page-desk")
     |> gql_member "checkRuns"
+  in
+  let check_runs () =
+    page_desk_runs (read_groups ~caller:admin ~reads_keeper:(Fun.const true))
   in
   let unavailable = check_runs () in
   Alcotest.(check string) "no check service, no runs to read" "PatchbayCheckRunsUnavailable"
@@ -412,7 +418,7 @@ let test_check_harness_and_cancel_mutations () =
     | Ok archive -> Agent_core_sha256.hex archive
     | Error error -> Alcotest.fail (Masc.Keeper_check_deliverable.error_to_string error)
   in
-  let register ~group started_at =
+  let register ?(artifacts = [ "index.html" ]) ~group started_at =
     let run_id = Masc.Keeper_check_box_run.fresh_run_id () in
     written
       (Masc.Keeper_check_run_record.register record ~run_id ~started_at
@@ -424,7 +430,7 @@ let test_check_harness_and_cancel_mutations () =
          ; place = { host = "checker.example"; user = "masc"; port = 22; run_root = "/srv/run" }
          ; timeout_sec = 10
          ; task = "task-1"
-         ; artifacts = [ "index.html" ]
+         ; artifacts
          ; deliverable_sha256
          ; channel
          });
@@ -508,6 +514,42 @@ let test_check_harness_and_cancel_mutations () =
       Alcotest.(check string) "its progress" "NOT_SHRINKING"
         (gql_string (gql_member "progress" status))
   | runs -> Alcotest.failf "expected one run, got %d" (List.length runs));
+  (* The paths a Keeper gave a check and the output its sentence quotes go to
+     whoever may read that Keeper. That it ran a check, and how the check
+     ended, goes to every reader of the rack. *)
+  let submitted_path = "notes/heron-at-four.html" in
+  let last_line = "the osprey left at nine" in
+  let quoting = register ~artifacts:[ submitted_path ] ~group:"page-desk" 7. in
+  written
+    (Masc.Keeper_check_run_record.complete record ~run_id:quoting
+       (fun (_ : Masc.Keeper_check_run_record.completion option) ->
+         { ended_at = 8.
+         ; outcome = Not_judged { reason = last_line; status = Unix.WEXITED 0 }
+         ; cleanup = Removed
+         ; notice = Queued
+         ; signal = Routed
+         }));
+  List.iter
+    (fun (reader, reads_keeper, shown) ->
+      let answer = read_groups ~caller:worker ~reads_keeper in
+      let text = Yojson.Safe.to_string answer in
+      Alcotest.(check (list bool)) (reader ^ " finds the path and the quoted output")
+        [ shown; shown ]
+        (List.map (String_util.contains_substring text) [ submitted_path; last_line ]);
+      let run =
+        List.find
+          (fun run -> gql_string (gql_member "id" run) = quoting)
+          (gql_list (gql_member "runs" (page_desk_runs answer)))
+      in
+      let status = gql_member "status" run in
+      Alcotest.(check (list bool)) (reader ^ " gets null for what is withheld")
+        [ not shown; not shown ]
+        [ gql_member "artifacts" run = `Null; gql_member "sentence" status = `Null ];
+      Alcotest.(check string) (reader ^ " sees how the run ended") "NO_VERDICT"
+        (gql_string (gql_member "ending" status)))
+    [ ("a Member who may read its Keeper", String.equal "keeper-a", true)
+    ; ("a Member who may read another Keeper", String.equal "keeper-b", false)
+    ];
   (* Submissions that name the run. It saw [index.html]. *)
   Masc_test_deps.declare_fixture_keeper ~base_path
     ~sandbox_profile:(Some Masc.Keeper_types_profile.Docker) ~sandbox_image:"base" "keeper-a";

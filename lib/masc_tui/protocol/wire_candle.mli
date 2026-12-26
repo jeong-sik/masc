@@ -31,7 +31,6 @@ type candle_event_kind =
       from_keeper : string;
       to_keeper : string;
       amount_milli : int;
-      reason : string;
     }
   | Candle_gifted_item of {
       from_keeper : string;

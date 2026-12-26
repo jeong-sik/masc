@@ -87,6 +87,7 @@ let make_fields (type ctx)
        ctx -> (Workspace_utils.config * Lane_addon_visibility.reader, Gql_field_error.t) result)
     ~(authorize_cable_passages :
        ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
+    ~(reads_keeper : ctx -> string -> bool)
     :
     (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
   let jack_parts : ctx Graphql_patchbay_jack_parts.types =
@@ -329,11 +330,13 @@ let make_fields (type ctx)
               ~resolve:(fun _ ((_ : Record.run), (completion : Record.completion)) ->
                 Option.map snd (failure_of completion.outcome))
           ; Schema.field "sentence"
-              ~doc:"The sentence the Keeper that started the run reads when it ends."
-              ~typ:(Schema.non_null Schema.string)
+              ~doc:"The sentence the Keeper that started the run reads when it ends. It quotes the check's output: null when the caller may not read that Keeper."
+              ~typ:Schema.string
               ~args:Arg.[]
-              ~resolve:(fun _ ((run : Record.run), (completion : Record.completion)) ->
-                Keeper_check_run_wake.sentence run completion)
+              ~resolve:(fun info ((run : Record.run), (completion : Record.completion)) ->
+                if reads_keeper info.ctx run.registration.keeper then
+                  Some (Keeper_check_run_wake.sentence run completion)
+                else None)
           ]
     in
     let status_typ : (ctx, [ `PatchbayCheckRunStatus ]) Schema.abstract_typ =
@@ -362,11 +365,13 @@ let make_fields (type ctx)
           ; text "runner" ~doc:"The checker box the run went to." (fun run ->
                 run.registration.runner)
           ; Schema.field "artifacts"
-              ~doc:"The submitted paths, sorted."
-              ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+              ~doc:"The submitted paths, sorted. Null when the caller may not read the Keeper that started the run."
+              ~typ:(Schema.list (Schema.non_null Schema.string))
               ~args:Arg.[]
-              ~resolve:(fun _ ((run : Record.run), (_ : Record.canceller option)) ->
-                run.registration.artifacts)
+              ~resolve:(fun info ((run : Record.run), (_ : Record.canceller option)) ->
+                if reads_keeper info.ctx run.registration.keeper then
+                  Some run.registration.artifacts
+                else None)
           ; Schema.field "startedAt"
               ~typ:(Schema.non_null Schema.float)
               ~args:Arg.[]

@@ -24,6 +24,11 @@ let create_request config =
   in
   { config; snapshot }
 
+type authorized =
+  { request : request
+  ; reads_keeper : string -> bool
+  }
+
 let candle_time_of_float now =
   match Ptime.of_float_s now with
   | Some pt -> Candle_time.of_ptime pt
@@ -301,7 +306,7 @@ let empty_event_view ~seq ~at_unix ~at_rfc3339 ~kind =
   ; ev_allocations = []
   }
 
-let read_candle_ledger { cfg; ledger; now } ~limit ~keeper =
+let read_candle_ledger ~reads_keeper { cfg; ledger; now } ~limit ~keeper =
   let limit = max 1 (min 500 limit) in
   let config_state, disabled_reason, cfg_half_life, pricing_mode =
     match cfg with
@@ -661,7 +666,11 @@ let read_candle_ledger { cfg; ledger; now } ~limit ~keeper =
                      ev_from_keeper = Some g.from_keeper
                    ; ev_to_keeper = Some g.to_keeper
                    ; ev_amount_milli = Some (string_of_int g.amount_milli)
-                   ; ev_reason = Some g.reason
+                   ; ev_reason =
+                       (* The giver wrote it to the receiver. *)
+                       (if reads_keeper g.from_keeper || reads_keeper g.to_keeper
+                        then Some g.reason
+                        else None)
                    }
                | Candle_event.Gifted_item g ->
                    { (empty_event_view ~seq ~at_unix ~at_rfc3339
@@ -908,7 +917,7 @@ let read_goal_candle { config; snapshot } ~goal_id ~expected_base_path ~expected
 
 let make_fields (type ctx)
     ~(authorize :
-       ctx -> parent:string -> field:string -> (request, Gql_field_error.t) result) :
+       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) :
     (ctx, unit) Schema.field list =
   let ledger_state_typ =
     Schema.enum "CandleLedgerState"
@@ -1253,6 +1262,7 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (e : event_view) -> e.ev_total_milli)
         ; Schema.field "reason"
+            ~doc:"Why the event happened. The reason of a gift is null when the caller may read neither the giver nor the receiver."
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (e : event_view) -> e.ev_reason)
@@ -1777,7 +1787,9 @@ let make_fields (type ctx)
         let keeper = Option.bind keeper String_util.trim_nonempty in
         let res =
           Domain_pool_ref.submit_io_or_inline ~name:"Graphql_candle.candleLedger"
-            (fun () -> read_candle_ledger (Lazy.force auth.snapshot) ~limit ~keeper)
+            (fun () ->
+              read_candle_ledger ~reads_keeper:auth.reads_keeper
+                (Lazy.force auth.request.snapshot) ~limit ~keeper)
         in
         match res with
         | Ledger_ready view -> Ok (ledger_as_ready view)
@@ -1793,7 +1805,7 @@ let make_fields (type ctx)
       ~resolve:(fun info () goal_id expected_base_path expected_masc_root ->
         let* auth = authorize info.ctx ~parent:"Query" ~field:"goalCandle" in
         let* res =
-          read_goal_candle auth ~goal_id ~expected_base_path
+          read_goal_candle auth.request ~goal_id ~expected_base_path
             ~expected_masc_root
         in
         match res with

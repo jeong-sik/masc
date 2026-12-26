@@ -1114,7 +1114,7 @@ let answer_verifying_repeat ?evidence_refs ?expected_verification ~tool_name ~st
               refused Internal_error
                 ("Goal retry not staged: " ^ Goal_verifier_worker.error_to_string error)
             | (Goal_verifier_worker.Store_unavailable _ | Original_invalid _ | Destination_mismatch _
-              | Authority_changed _) as error ->
+              | Authority_changed _ | Owner_exited) as error ->
               Refused (refuse Internal_error
                 ("Goal retry publication unconfirmed: " ^ Goal_verifier_worker.error_to_string error))))
         | (Goal_phase.Executing | Awaiting_confirmation | Completed | Dropped | Paused _ | Blocked _), _

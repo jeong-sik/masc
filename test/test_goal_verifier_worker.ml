@@ -704,6 +704,38 @@ let test_a_retry_that_is_stopped_still_asks_for_its_review () = with_workspace (
   Alcotest.(check int) "the next attempt is kept" 2 (attempts_on_disk ());
   Alcotest.(check (list string)) "and its review is asked for" [goal_id] !asked)
 
+(* The attempt as a killed server leaves it: dispatched, with nobody to finish
+   it. *)
+let leave_dispatched store original =
+  let subject = V.subject original in
+  let request_id = Yojson.Safe.to_string
+    (`List [`String subject.goal_id; `String subject.request_id; `Int (V.attempt original)]) in
+  let record = match Lane_addon_tool_request_owner.load ~store ~scope:W.scope ~request_id with
+    | Ok (Some record) -> record
+    | Ok None -> Alcotest.fail "the fixture attempt is not retained"
+    | Error error -> Alcotest.fail (Lane_addon_tool_request_owner.error_to_string error) in
+  ignore (get (Lane_addon_tool_request_owner.advance ~store ~expected:record ~event:P.Dispatch_intended
+    |> Result.map_error Lane_addon_tool_request_owner.update_error_to_string))
+
+(* A review that was sent may still be running, so a request for another one
+   keeps nothing. Asking would end the wait that a provider told this Goal. *)
+let test_a_retry_refused_for_a_sent_review_asks_for_none () = with_workspace (fun config store _ ->
+  let _, retained = prepared ~installation_id:W.host_installation_id
+      ~package_id:W.host_package_id config store in
+  let goal_id = (V.subject (W.original retained)).goal_id in
+  leave_dispatched store (W.original retained);
+  let asked = ref [] in
+  let old = Atomic.exchange Workspace_hooks.goal_verification_pending_fn
+    (fun _ ~goal_id -> asked := goal_id :: !asked) in
+  Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.goal_verification_pending_fn old) (fun () ->
+    match Masc_test_deps.dispatch_workspace_as_person { Tool_workspace.config; agent_name = "planner" }
+            ~name:"masc_goal_transition"
+            ~args:(`Assoc [ "goal_id", `String goal_id; "action", `String "request_complete" ]) with
+    | Some result ->
+      Alcotest.(check bool) "the request is refused" false (Tool_result.is_success result)
+    | None -> Alcotest.fail "masc_goal_transition not handled");
+  Alcotest.(check (list string)) "no review is asked for" [] !asked)
+
 (* Attempt 0 as an earlier build would have left it: the same question with
    another lookup authority, another answer format, or both. *)
 let stale_original ~moved authority =
@@ -1797,45 +1829,46 @@ let test_raised_review_retains_actual_tool_observation () = with_workspace (fun 
       Alcotest.(check int) "raised reviewer is never replayed" 1 !calls))
 
 let test_subdivided_receiptless_refusals_do_not_block_recovery () =
-  (* 1. Owner_exited subdivided into attempt 1. *)
+  (* 1. Owner_exited subdivided into attempt 1. The processing that finds the
+     owner gone asks the next attempt itself, because nothing else wakes the
+     verifier for a review that a killed server left. *)
   with_workspace (fun config store _ ->
     let _, retained = host_prepared config store in
     let original = W.original retained in
     let subject = V.subject original in
-    let owner_key = Yojson.Safe.to_string
-      (`List [`String subject.goal_id; `String subject.request_id; `Int 0]) in
-    let record = match Lane_addon_tool_request_owner.load ~store
-        ~scope:"goal-proof-reviews" ~request_id:owner_key with
-      | Ok (Some record) -> record
-      | Ok None -> Alcotest.fail "owner-less fixture record missing"
-      | Error error -> Alcotest.fail (Lane_addon_tool_request_owner.error_to_string error) in
-    ignore (get (Lane_addon_tool_request_owner.advance ~store ~expected:record
-      ~event:P.Dispatch_intended
-      |> Result.map_error Lane_addon_tool_request_owner.update_error_to_string));
+    leave_dispatched store original;
     let calls = ref 0 in
     with_reviewer (actual_approve calls) (fun () ->
       (match Agent.process_pending_work config {Agent.goal_id=subject.goal_id} with
-       | Agent.Deferred _ -> ()
-       | Agent.Committed | Agent.Superseded ->
-         Alcotest.fail "owner-less dispatch should defer its first pass");
-      Alcotest.(check int) "owner-less reconciliation calls no reviewer" 0 !calls;
-      transition config subject.goal_id "request_complete";
+       | Agent.Committed -> ()
+       | Agent.Deferred _ | Agent.Superseded ->
+         Alcotest.fail "the review that a killed server left was not asked again");
+      Alcotest.(check int) "only the next attempt reaches the reviewer" 1 !calls;
+      Alcotest.(check bool) "successor reaches human confirmation" true
+        (phase config subject.goal_id = Goal_phase.Awaiting_confirmation);
       let parent = host_load store original in
       (match P.phase (W.progress parent) with
        | P.Subdivided _ -> ()
        | Captured | Admission_wait _ | Dispatch_pending _ | Judged _ | Committing _
        | Commit_unknown _ | Finished _ | Conflicted _ | Rejected _ | Subdividing _ ->
-         Alcotest.fail "explicit retry did not subdivide the owner-less parent");
+         Alcotest.fail "the owner-less parent was not subdivided");
       Alcotest.(check bool) "subdivided owner-less parent has no receipt" true
         (checked (W.restored_receipt parent) = None && checked (W.observed_receipt parent) = None);
       Alcotest.(check int) "subdivided owner-less parent has no tools" 0
         (List.length (checked (W.tool_observations parent)));
       Alcotest.(check bool) "subdivided owner-less parent is already published" false
         (hosted (H.needs_recovery ~registry:(R.global ()) parent));
+      let outcomes = List.filter_map (function
+        | R.Review {request_id; status=R.Completed {outcome; _}; _} when request_id=subject.request_id ->
+          Some (match outcome with
+            | R.Deferred _ -> "deferred"
+            | R.Committed -> "committed"
+            | R.Reviewed | R.Superseded _ | R.Raised _ | R.Review_cancelled _ -> "another outcome")
+        | R.Review _ | R.Scan_skipped _ -> None) (R.list_runs (R.global ())) in
+      Alcotest.(check (slist string String.compare)) "each attempt has the row of its own run"
+        ["committed"; "deferred"] outcomes;
       drain config;
-      Alcotest.(check int) "successor attempt runs once" 1 !calls;
-      Alcotest.(check bool) "successor reaches human confirmation" true
-        (phase config subject.goal_id = Goal_phase.Awaiting_confirmation)));
+      Alcotest.(check int) "a later scan asks nobody" 1 !calls));
   (* 2. Run_ended (with actual tool observation) subdivided into attempt 1. *)
   with_workspace (fun config store _ ->
     let exception Escape_after_lookup in
@@ -1985,6 +2018,8 @@ let () = match restart_probe with
     test_next_attempt_asks_the_parent_question_with_current_authority;
   Alcotest.test_case "a retry that is stopped still asks for its review" `Quick
     test_a_retry_that_is_stopped_still_asks_for_its_review;
+  Alcotest.test_case "a retry refused for a sent review asks for none" `Quick
+    test_a_retry_refused_for_a_sent_review_asks_for_none;
   Alcotest.test_case "moved authority is refused before dispatch and asked again" `Quick
     test_moved_authority_is_refused_before_dispatch_and_asked_again;
   Alcotest.test_case "agent asks a moved authority again in one processing" `Quick

@@ -216,9 +216,16 @@ val attached_tools_json :
     [shared_logins_problem]), every login of the service that Keepers can
     share with the Keepers that use it, and [several_accounts], whether the
     service keeps logins under several account names apart
-    ({!Keeper_oauth_provider.takes_several_accounts}). A provider declared
-    [callback = "loopback"] or [callback = "https"] carries its own
-    [callback: {kind: "loopback" | "https", url | problem}]. *)
+    ({!Keeper_oauth_provider.takes_several_accounts}).
+
+    Two fields say how the service signs in, so a screen need not know any
+    service by its id. [login_kept_here] is true where masc makes the login in
+    the browser and keeps its tokens, and only there does {!set_client} take
+    an app. [gh_hostname] is there only for a service that uses the Keeper's
+    [gh] login, and is the host of that login.
+
+    A provider declared [callback = "loopback"] or [callback = "https"]
+    carries its own [callback: {kind: "loopback" | "https", url | problem}]. *)
 
 val redirect_uri_for :
   ?request_authority:Server_request_authority.authority ->

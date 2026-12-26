@@ -794,8 +794,9 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
              | Ok (_ :: _) -> true
              | Ok [] | Error _ -> false
            in
-           (* What every row of a declared service says about its accounts and
-              their apps, whether or not the default catalog reads. *)
+           (* What every row of a declared service says about its accounts,
+              their apps and how it signs in, whether or not the default
+              catalog reads. *)
            let account_fields =
              [ ( "app_state"
                , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
@@ -805,6 +806,11 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
              ; "login_kept_here", `Bool (login_kept_here provider)
              ; shared_logins_field ~base_path provider
              ]
+             (* A gh login is made before the service is attached, so a screen
+                has to know that the service uses one, and at which host. *)
+             @ (match provider.Provider.credential_source with
+                | Provider.Github_cli { hostname } -> [ "gh_hostname", `String hostname ]
+                | Provider.Oauth_exchange | Provider.No_credential | Provider.Operator_bearer -> [])
              @ apps_fields ~base_path ~provider
            in
            (match

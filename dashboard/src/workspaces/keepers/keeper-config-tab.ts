@@ -384,9 +384,11 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     if (!canAdminOperatorKeeper(ownership, cur)) return
     oauthFlowRef.current?.cancel()
     setOauthError(null)
-    if (prov.provider === 'github') {
+    if (prov.gh_hostname !== undefined) {
       oauthFlowRef.current = startKeeperGithubDeviceFlow({
         keeper: keeperName,
+        provider: prov.provider,
+        hostname: prov.gh_hostname,
         providerLabel: prov.provider_label,
         onUpdate: (st) => {
           setActiveOAuthFlow(st)
@@ -789,7 +791,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     preferredProvider=${preferredProvider}
                     renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => html`
                       <div className="ap-service-actions">
-                        ${prov.provider !== 'github' && html`
+                        ${prov.login_kept_here && html`
                           <button
                             type="button"
                             className="btn-ghost"

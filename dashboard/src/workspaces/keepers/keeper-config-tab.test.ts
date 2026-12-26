@@ -676,7 +676,9 @@ describe('Keeper connections', () => {
       { account: 'default', app_state: { kind: 'on_file' } },
       { account: 'work', app_state: { kind: 'on_file' } },
     ]
-    const { view, writes } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: ['a'], accounts, apps }])
+    const { view, writes } = setupAccounts(() => [{
+      ...slack, attached: true, enabled: true, tools: ['a'], accounts, apps, login_kept_here: true,
+    }])
     const items = within(await view.findByRole('list', { name: 'Slack 계정' })).getAllByRole('listitem')
     expect(items.map(item => item.querySelector('[data-note=app]')?.getAttribute('data-app') ?? null))
       .toEqual([null, 'default', 'own'])
@@ -698,6 +700,7 @@ describe('Keeper connections', () => {
   it('says in the app form when the apps of other accounts could not be listed', async () => {
     const { view } = setupAccounts(() => [{
       ...slack,
+      login_kept_here: true,
       apps: [{ account: 'default', app_state: { kind: 'none' } }],
       apps_problem: 'Permission denied',
     }])
@@ -705,6 +708,42 @@ describe('Keeper connections', () => {
     fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
     const alert = view.getByText(/다른 계정의 앱 목록을 읽지 못했습니다/).closest('[role=alert]')
     expect(alert?.textContent).toContain('Permission denied')
+  })
+
+  // An operator may declare another way for GitHub to sign in, so its name does not say which one it uses.
+  it.each([
+    ['GitHub with an app of the operator', { provider: 'github', provider_label: 'GitHub', login_kept_here: true },
+      ['/oauth-login']],
+    ['GitHub with a token the operator filed', { provider: 'github', provider_label: 'GitHub', login_kept_here: false },
+      ['/oauth-login']],
+    ['GitHub with the gh login of another host',
+      { provider: 'github', provider_label: 'GitHub', login_kept_here: false, gh_hostname: 'git.example' },
+      ['/github-login?hostname=git.example', '/oauth-login']],
+    ['Figma Desktop, which has no login', { provider: 'figmadesktop', provider_label: 'Figma Desktop', login_kept_here: false },
+      ['/oauth-login']],
+  ] as const)('connects %s, and shows the app form only where an app is used', async (_way, service, calls) => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const posts: string[] = []
+    const view = setup((url, init) => {
+      if (init?.method !== 'POST') return json({ providers: [{ ...service, attached: false }] })
+      posts.push(url.replace('/api/v1/keepers/alpha', ''))
+      if (url.includes('/github-login')) {
+        return new Response(
+          'event: complete\ndata: {"observation":{"ok":true,"keeper":"alpha","stored":{"authenticated":true}}}\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        )
+      }
+      return json(service.login_kept_here
+        ? { authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 60 }
+        : { keeper: 'alpha', provider: service.provider, attached: true })
+    })
+    fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
+    const appForm = view.queryByRole('button', { name: `${service.provider_label} 앱 설정` })
+    expect(appForm !== null).toBe(service.login_kept_here)
+    fireEvent.click(view.getByRole('button', { name: `${service.provider_label} 연결` }))
+    await waitFor(() => expect(view.getByTestId('keeper-config-oauth-flow').textContent)
+      .toContain(service.login_kept_here ? 'awaiting_user' : 'completed'))
+    expect(posts).toEqual(calls)
   })
 
   it('refreshes one account\'s tools from its chip', async () => {
@@ -872,7 +911,7 @@ describe('Keeper connections', () => {
   it('keeps the shared app form accessible after a delayed rejection and an IME Escape', async () => {
     let answer!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { answer = resolve })
-    const view = setup(url => url.endsWith('/oauth/client') ? reply : json({ providers: [slack] }))
+    const view = setup(url => url.endsWith('/oauth/client') ? reply : json({ providers: [{ ...slack, login_kept_here: true }] }))
     fireEvent.click(await view.findByRole('button', { name: /서비스 추가/ }))
     const opener = view.getByRole('button', { name: 'Slack 앱 설정' })
     fireEvent.click(opener)

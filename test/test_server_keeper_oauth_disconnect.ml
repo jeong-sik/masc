@@ -1721,6 +1721,35 @@ let test_an_app_is_refused_for_a_service_that_signs_in_without_one () =
     [ "figmadesktop"; "github"; operator_bearer_id ]
 ;;
 
+(* The settings screen shows an app form, and starts a gh login before it
+   attaches the service, by these two fields. GitHub's row did not say that it
+   uses a gh login, so the screen went by the service's name. *)
+let test_the_row_of_a_service_says_how_it_signs_in () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock:_ ~router:_ ~headers:_ ->
+  with_operator_bearer_provider
+  @@ fun () ->
+  let rows =
+    match Server_keeper_oauth.attached_tools_json ~base_path ~keeper () with
+    | `List rows -> rows
+    | _ -> Alcotest.fail "the listing is not a list"
+  in
+  List.iter
+    (fun (provider_id, browser_login, gh_hostname) ->
+      let row =
+        List.find (fun row -> member row "provider" = Some (`String provider_id)) rows
+      in
+      check bool (provider_id ^ ": whether it uses an app") true
+        (member row "login_kept_here" = Some (`Bool browser_login));
+      check bool (provider_id ^ ": the host of its gh login") true
+        (member row "gh_hostname" = Option.map (fun host -> `String host) gh_hostname))
+    [ "linear", true, None
+    ; "github", false, Some "github.com"
+    ; "figmadesktop", false, None
+    ; operator_bearer_id, false, None
+    ]
+;;
+
 let test_google_drive_quota_route_and_cache () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router ~headers ->
@@ -2338,6 +2367,8 @@ let () =
             test_a_login_starts_with_the_app_filed_for_its_account;
           Alcotest.test_case "an app is refused for a service that signs in without one" `Quick
             test_an_app_is_refused_for_a_service_that_signs_in_without_one;
+          Alcotest.test_case "the row of a service says how it signs in" `Quick
+            test_the_row_of_a_service_says_how_it_signs_in;
           Alcotest.test_case "disconnecting one account leaves the other" `Quick
             test_disconnecting_one_account_leaves_the_other;
           Alcotest.test_case "a malformed account is refused" `Quick

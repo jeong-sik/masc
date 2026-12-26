@@ -500,18 +500,14 @@ let inspect_stats ~keepers_dir ~keeper_id =
 
 (* Unknown kinds can come from a newer writer. Keep the turn unattributed
    in memory and leave its original metadata in the journal. *)
-let decode_input_speaker_column ~turn_id stmt index =
+let decode_input_speaker_column ~warnings stmt index =
   match Sqlite3.column stmt index with
-  | Sqlite3.Data.NULL -> Ok None
+  | Sqlite3.Data.NULL -> Ok (None, warnings)
   | Sqlite3.Data.TEXT raw ->
     let* json = decode_json_column ~context:"input_speaker_json" raw in
     (match Keeper_input_speaker.of_json json with
-     | Ok speaker -> Ok (Some speaker)
-     | Error (Keeper_input_speaker.Unknown_kind _) ->
-       Log.Keeper.warn
-         "canonical turn %S has an unknown speaker kind and was read without attribution"
-         (Turn_id.to_string turn_id);
-       Ok None
+     | Ok speaker -> Ok (Some speaker, warnings)
+     | Error (Keeper_input_speaker.Unknown_kind detail) -> Ok (None, detail :: warnings)
      | Error (Keeper_input_speaker.Malformed detail) ->
        Error (Corrupt_record { context = "input_speaker_json"; detail }))
   | Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.FLOAT _ | Sqlite3.Data.BLOB _ ->
@@ -520,7 +516,7 @@ let decode_input_speaker_column ~turn_id stmt index =
          { context = "input_speaker_json"; detail = "expected TEXT or NULL for input_speaker_json" })
 ;;
 
-let decode_row stmt =
+let decode_row ~warnings stmt =
   let* turn_id =
     match Sqlite3.column stmt 0 with
     | Sqlite3.Data.TEXT s when not (String.equal (String.trim s) "") ->
@@ -581,8 +577,9 @@ let decode_row stmt =
            })
   in
   let created_at = Sqlite3.column_double stmt 9 in
-  let* input_speaker = decode_input_speaker_column ~turn_id stmt 10 in
-  Ok
+  let* input_speaker, warnings = decode_input_speaker_column ~warnings stmt 10 in
+  let* seq = decode_int64_column ~context:"canonical_turns.seq" stmt 11 in
+  let row =
     { turn_id
     ; parent_turn_id
     ; runtime_kind
@@ -595,6 +592,8 @@ let decode_row stmt =
     ; created_at
     ; input_speaker
     }
+  in
+  Ok (seq, row, warnings)
 ;;
 
 let select_columns =
@@ -943,7 +942,7 @@ let commit_turn
 
 (* Both the public listing and handoff must read exactly the same rows
    and apply the same corruption policy. Only handoff needs their sequence. *)
-let read_turns_in_tx db ~operation ~project =
+let read_turns_in_tx db ~keeper_id ~operation ~project =
   let* ready = Sql.table_exists db "canonical_turns" in
   if not ready
   then Ok []
@@ -953,25 +952,33 @@ let read_turns_in_tx db ~operation ~project =
       operation
       ("SELECT " ^ select_columns ^ " FROM canonical_turns ORDER BY seq ASC")
       (fun stmt ->
-         let rec loop acc =
+         let rec loop acc warnings =
            let rc = Sqlite3.step stmt in
            if rc = Sqlite3.Rc.ROW
            then (
-             let* row = decode_row stmt in
-             let* seq = decode_int64_column ~context:"canonical_turns.seq" stmt 11 in
-             loop (project seq row :: acc))
+             let* seq, row, warnings = decode_row ~warnings stmt in
+             loop (project seq row :: acc) warnings)
            else if rc = Sqlite3.Rc.DONE
-           then Ok (List.rev acc)
+           then (
+             (match warnings with
+              | [] -> ()
+              | _ :: _ ->
+                Log.Keeper.warn
+                  ~keeper_name:keeper_id
+                  "%d canonical turns read without attribution (%s)"
+                  (List.length warnings)
+                  (String.concat ", " (List.sort_uniq String.compare warnings)));
+             Ok (List.rev acc))
            else Error (Sql.failure db operation rc)
          in
-         loop [])
+         loop [] [])
 ;;
 
 let list_turns ~keepers_dir ~keeper_id =
   let* res =
     with_db ~access:Read_existing ~keepers_dir ~keeper_id (fun db ->
       with_transaction db ~begin_sql:"BEGIN DEFERRED;" (fun () ->
-        let* rows = read_turns_in_tx db ~operation:"list_turns" ~project:(fun _ row -> row) in
+        let* rows = read_turns_in_tx db ~keeper_id ~operation:"list_turns" ~project:(fun _ row -> row) in
         Ok (Some rows)))
   in
   Ok (Option.value ~default:[] res)
@@ -1236,7 +1243,7 @@ let load_handoff_context ~keepers_dir ~keeper_id =
           | Some _ | None -> None
         in
         let* all_rows =
-          read_turns_in_tx db ~operation:"list_turns_with_seq" ~project:(fun seq row -> seq, row)
+          read_turns_in_tx db ~keeper_id ~operation:"list_turns_with_seq" ~project:(fun seq row -> seq, row)
         in
         let post_reset_rows = List.filter (fun (seq, _) -> seq > reset_after_seq) all_rows in
         match effective_anchor with

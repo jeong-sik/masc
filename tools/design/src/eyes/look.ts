@@ -17,7 +17,7 @@ import { readPng } from './png.ts'
 import { type Prints, prints } from './prints.ts'
 import { largestRoom, type Room } from './room.ts'
 import { readStyles, type Written } from './styles.ts'
-import { type Unread, unreadLines } from './unread.ts'
+import { type Unread, unreadOf } from './unread.ts'
 import { readWorn, type Worn } from './worn.ts'
 
 export interface Frame {
@@ -178,7 +178,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       const own = PHOTOGRAPH.test(html) ? await ownColours(page, shot, pixels) : counted
       await page.run(paintLetters, 'transparent')
       const bare = await pixels(), figures: Figured[] = []
-      for (const f of facts.figures) {
+      for (const f of facts.figures.filter(f => !f.behind)) {
         const far = figured(f, bare, HALF)
         if (!far) continue
         if (far.strongest >= FAINT) { figures.push(far); continue }
@@ -193,7 +193,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
       // Letters that fade in would otherwise be fading when the picture is taken.
       await page.run(settle)
       const room = largestRoom(shot), lines = facts.lines.map(l => letters(l, drawn)), meetings = facts.meetings.filter(m => bothShow(m, facts.lines, drawn))
-      return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures, frame }), unread: [...facts.unread, ...unreadLines(lines)] }
+      return { frame, whole, facts, lines, nodes, worn, prints: prints(await pixels(whole, 1)), tally: own, palette, counts: countsOf(facts, patches(own), frame), room: room && { x: room.x / HALF, y: room.y / HALF, width: room.width / HALF, height: room.height / HALF }, measured: measure({ facts, lines, meetings, figures, frame }), unread: [...facts.unread, ...unreadOf(facts, lines)] }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

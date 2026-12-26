@@ -19,6 +19,8 @@ const row = (...gaps: readonly number[]) => `<div style="display:flex">${[0, ...
 const dots = [4, 12, 40, 47, 90].map(at => `<i style="position:absolute;left:${at}%;width:8px;height:8px;background:${DARK}"></i>`).join('')
 const menu = ['Bread', 'Shop', 'News', 'Way', 'Sign in'].map((word, i) => `<a style="${i === 4 ? 'margin-left:auto' : ''}">${word}</a>`).join('')
 const codes = 'First set <code>oven</code> and mix <code>flour</code> with water, then <code>rest</code>, <code>bake</code> and, in the end, <code>cool</code>.'
+/** Something that stays on the screen while the page moves below it. */
+const bar = (style: string) => `<nav style="position:fixed;left:0;right:0;padding:18px;background:${PALE};border:solid ${DARK};${style}">Menu</nav>`
 const heading = (style: string, words: string) => `<h1 style="font-size:26px;${style}">${words}</h1>`
 // The same line at eight places between two pixels.
 const sparks = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75].map(y => `<svg style="position:absolute;left:20px;top:${20 + y * 41}px" width="200" height="40">
@@ -49,6 +51,9 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['words that wait outside of their box until somebody asks for them, and the name of a picture', [], `<div style="position:relative;overflow:hidden;height:90px">
     <p style="position:absolute;inset:0;transform:translateX(100%)">Words of a drawer</p><p style="position:absolute;top:100%;transition:top .3s">Words of a caption</p></div>
     <a href="#" style="display:block;width:90px;height:40px;overflow:hidden;background:${DARK};text-indent:-9999px">Slow Bread</a>`],
+  ['a page that can be scrolled from under a bar at the bottom of the screen', [], TEXT.repeat(14) + bar('bottom:0')],
+  ['a page whose first lines stand under a bar', ['covered'], TEXT.repeat(14) + bar('top:0')],
+  ['a page behind a dark layer and a question', [], `${TEXT}<div style="position:fixed;inset:0;background:rgba(0,0,0,.6)"></div>${bar('top:30px')}`],
   ['a band of words that never stops, from one edge of the screen to the other', [], `<style>@keyframes run { to { transform: translateX(-50%) } }</style>
     <div style="overflow:hidden;margin:0 -20px"><p style="display:inline-block;margin:0;white-space:nowrap;animation:run 20s linear infinite">${TEXT}</p></div>`],
   ['a count on the last letter of a word', [], `<b style="position:relative;display:inline-block;margin-top:20px">Shopping cart

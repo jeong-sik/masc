@@ -20,7 +20,7 @@ function crowded(c: Control, all: readonly Control[]): boolean {
 }
 
 export function measureThings({ facts, figures }: Sight, note: Notes): void {
-  const { controls, pictures } = facts
+  const { pictures } = facts, controls = facts.controls.filter(c => !c.behind)
   for (const { at, by } of facts.sideways) note('sideways', [by, 1], `${at} hides ${by}px to its right until it is scrolled`, at)
 
   const tight = new Map(controls.filter(c => crowded(c, controls)).map(c => [c.at, c]))

@@ -1,6 +1,6 @@
 // The boxes of a page that show themselves, and what stands in them besides
 // words. Runs inside the page.
-import type { Inside, Paint, Rect } from './inside.ts'
+import type { Inside, Paint } from './inside.ts'
 
 export interface Box {
   readonly at: string
@@ -18,8 +18,10 @@ export interface Box {
 }
 
 interface Place { readonly at: string; readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+/** Something that stays on the screen can lie over it, until the page is scrolled. */
+interface Thing extends Place { readonly behind: boolean }
 
-export interface Control extends Place {
+export interface Control extends Thing {
   /** Something is typed or chosen in it, so its bounds have to be seen. */
   readonly field: boolean
   /** The colours that bound it, as far as there are any, and the one around it. */
@@ -29,7 +31,7 @@ export interface Control extends Place {
 }
 
 /** A drawing or an icon. */
-export interface Figure extends Place {
+export interface Figure extends Thing {
   /** Its author says that it means nothing. */
   readonly mute: boolean
 }
@@ -45,15 +47,13 @@ export interface Boxes {
   readonly pictures: readonly { readonly at: string; readonly broken: boolean; readonly named: boolean }[]
   /** Boxes with more to the side than they show. */
   readonly sideways: readonly { readonly at: string; readonly by: number }[]
-  /** Boxes that stay where they are while the page is scrolled under them. */
-  readonly floating: readonly Rect[]
   readonly moves: readonly number[]
   readonly spilling: readonly string[]
 }
 
-export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, hidden, ground, under, kids: inOrder, placeOf }: Inside): Boxes {
+export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, isBehind, kids: inOrder, placeOf }: Inside): Boxes {
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
-  const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = [], floating: Rect[] = []
+  const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = []
   const moves = new Set<number>(), spilling: string[] = [], sideways: { at: string; by: number }[] = []
   const FAINT = 0.05
   const seconds = (list: string) => list.split(',').map(t => (t.trim().endsWith('ms') ? parseFloat(t) : parseFloat(t) * 1000))
@@ -88,7 +88,7 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
     const r = e.getBoundingClientRect()
     if (r.width < 1 || r.height < 1) continue
     const fill = paint(s.backgroundColor), tag = e.localName
-    const place = () => ({ at: placeOf(e), x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height) })
+    const place = () => ({ at: placeOf(e), x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height) }), thing = () => ({ ...place(), behind: isBehind(e, onPage(r)) })
     const border = [sideOf(s, 'Top'), sideOf(s, 'Right'), sideOf(s, 'Bottom'), sideOf(s, 'Left')] as const
     const shadow = s.boxShadow !== 'none', gradient = s.backgroundImage.includes('gradient(')
     const framed = border.filter(Boolean).length >= 3 || shadow || (fill[3] > FAINT && parseFloat(s.borderTopLeftRadius) > 0)
@@ -100,19 +100,18 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
         ...place(), fill: fill[3] > 0.02 ? hex(over(fill, around ?? ground)) : null, on: around && hex(around), border, inline: s.display === 'inline',
         radius: Math.min(parseFloat(s.borderTopLeftRadius) || 0, r.height / 2), shadow, depth: above,
       })
-      if ((s.position === 'fixed' || s.position === 'sticky') && fill[3] > FAINT) floating.push({ left: r.left + scrollX, top: r.top + scrollY, right: r.right + scrollX, bottom: r.bottom + scrollY })
     }
     if (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1) sideways.push({ at: placeOf(e), by: e.scrollWidth - e.clientWidth })
     const broken = e instanceof HTMLImageElement && e.complete && e.naturalWidth === 0
     if (tag === 'img') pictures.push({ at: placeOf(e), broken, named: e.hasAttribute('alt') })
-    if (tag === 'svg' || (tag === 'img' && !broken)) figures.push({ ...place(), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
+    if (tag === 'svg' || (tag === 'img' && !broken)) figures.push({ ...thing(), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
     if (tag === 'button' || (tag === 'a' && e.hasAttribute('href') && !s.display.startsWith('inline')) || /^(input|select|textarea|summary)$/.test(tag) || e.getAttribute('role') === 'button') {
       const field = tag === 'select' || tag === 'textarea' || (e instanceof HTMLInputElement && !NOT_TYPED.test(e.type))
       // The box of a field can be drawn by an element that wraps it.
       let bounded = e
       const AROUND = 1.8
       while (field && bounded.parentElement && !bounds(bounded, 1).line && [null, bounds(bounded, 1).on].includes(bounds(bounded, 1).fill) && bounded.parentElement.getBoundingClientRect().height < r.height * AROUND) bounded = bounded.parentElement
-      controls.push({ ...place(), field, ...(e.matches(':disabled, [aria-disabled="true"]') ? { line: null, fill: null, on: null } : bounds(bounded, field ? 1 : 3)) })
+      controls.push({ ...thing(), field, ...(e.matches(':disabled, [aria-disabled="true"]') ? { line: null, fill: null, on: null } : bounds(bounded, field ? 1 : 3)) })
     }
     if (r.right > width + 1 && spilling.length < 5 && !(e.parentElement && e.parentElement.getBoundingClientRect().right > width + 1) && r.right + scrollX <= root.scrollWidth + 1) spilling.push(placeOf(e))
 
@@ -134,5 +133,5 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
       i = Math.max(end, i + 1)
     }
   }
-  return { boxes, runs, controls, figures, pictures, sideways, floating, moves: [...moves], spilling }
+  return { boxes, runs, controls, figures, pictures, sideways, moves: [...moves], spilling }
 }

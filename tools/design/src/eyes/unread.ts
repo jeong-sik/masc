@@ -2,12 +2,14 @@
 // wrong with it has to know what that was not said of.
 import type { Lettered } from './ink.ts'
 import type { Inside } from './inside.ts'
+import type { Facts } from './page.ts'
 import { isInked } from './reading.ts'
 
 const SAYS = [
   ['over', 'whether anything lies over words that run downwards or along a path, that never stop moving, or that a canvas sets in another way'],
   ['filled', 'the contrast of words that are filled with a gradient or a picture'],
   ['scrolled', 'words that come into view when something is scrolled or moved'],
+  ['behind', 'what lies under a bar or a layer that stays on the screen'],
   ['written', 'words that a style writes'],
   ['framed', 'what a frame shows'],
   ['rest', 'the words after the first 6000 lines'],
@@ -27,14 +29,18 @@ export function readUnread({ style, shown, hidden, placeOf }: Inside): Unread[] 
   return found
 }
 
-/** The lines that a reading had to leave out. */
-export const unreadLines = (lines: readonly Lettered[]): Unread[] => lines.filter(l => !l.drawn).flatMap((l): Unread[] => {
-  const { at } = l
-  if (!l.within) return l.lost ? [] : [{ why: 'scrolled', at }]
-  if (!l.shown) return []
-  if (!isInked(l)) return l.filled ? [{ why: 'filled', at }] : []
-  return l.covered === null ? [{ why: 'over', at }] : []
-})
+const whyNot = (l: Lettered): Unread['why'] | undefined => {
+  if (l.behind) return 'behind'
+  if (!l.within) return l.lost ? undefined : 'scrolled'
+  if (!l.shown) return undefined
+  if (!isInked(l)) return l.filled ? 'filled' : undefined
+  return l.covered === null ? 'over' : undefined
+}
+/** What a reading had to leave out. */
+export const unreadOf = ({ figures }: Pick<Facts, 'figures'>, lines: readonly Lettered[]): Unread[] => [
+  ...figures.filter(f => f.behind).map(({ at }): Unread => ({ why: 'behind', at })),
+  ...lines.filter(l => !l.drawn).flatMap((l): Unread[] => { const why = whyNot(l); return why ? [{ why, at: l.at }] : [] }),
+]
 
 const MOST = 3
 /** All of it in one line, for one page at several sizes of screen. */

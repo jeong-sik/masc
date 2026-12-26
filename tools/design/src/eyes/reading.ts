@@ -73,7 +73,7 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
     if (well) note(check, [0, 1], '', undefined)
   }
   each('clipped', lines.filter(l => !l.drawn), l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
-  const seen = lines.filter(l => l.shown && !l.drawn && isInked(l))
+  const seen = lines.filter(l => l.shown && !l.drawn && !l.behind && isInked(l))
   each('covered', seen, l => l.covered, HUNDREDTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.round(by * 100)}% of it`)
   each('outside', seen, l => (l.out?.by ?? 0) / l.size, HUNDREDTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)
 
@@ -81,7 +81,7 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   const on = new Map<string, { say: string; part: number }>(), tight = new Map<number, { say: string; needs: number; part: number; places: number }>()
   for (const { upper, lower, deep, part } of meetings) {
     const a = lines[upper]!, b = lines[lower]!
-    if ([a, b].some(l => isGround(l) || isCovered(l))) continue
+    if ([a, b].some(l => l.behind || isGround(l) || isCovered(l))) continue
     if (a.block !== b.block) {
       const before = on.get(at(b))
       if (!before || part > before.part) on.set(at(b), { say: `"${b.text}" lies on "${a.text}" at ${at(b)}`, part })

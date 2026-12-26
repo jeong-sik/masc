@@ -159,6 +159,38 @@ class Stations:
             self.test.assertTrue(json.loads(ours.body)["error"])
         return ours
 
+    async def get_and_head(self, target: str) -> None:
+        # Measure through EOF. Reading exactly the announced size would miss extra bytes,
+        # including a body sent in spite of HEAD.
+        async def fetch(port: int, method: str) -> Page:
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            try:
+                async with asyncio.timeout(PATIENCE):
+                    writer.write(written(method, target, [("Host", self.host), ("Connection", "close")]))
+                    page = await head_of(reader)
+                    return Page(page.status, page.headers, await reader.read())
+            finally:
+                writer.close()
+
+        async def read(port: int) -> Page:
+            get = await fetch(port, "GET")
+            head = await fetch(port, "HEAD")
+            self.test.assertEqual((head.status, head.body), (get.status, b""), target)
+            if get.status < 400:
+                # Encoders may space JSON differently. Each server must advertise
+                # the size in bytes of its own representation for both methods.
+                self.test.assertEqual(get.header("content-length"), str(len(get.body)), target)
+                for name in HEADERS:
+                    self.test.assertEqual(head.header(name), get.header(name), (target, name))
+            else:
+                self.test.assertEqual(meaning(head), meaning(get), target)
+            return get
+
+        ours, theirs = await asyncio.gather(read(self.ocaml), read(self.python))
+        self.test.assertEqual(meaning(ours), meaning(theirs), target)
+        if ours.status >= 400:
+            self.test.assertTrue(json.loads(ours.body)["error"])
+
     async def tell(self, what: str, **query: str) -> None:
         """Only to the OCaml station: what the test does to it."""
         text = "&".join(f"{name}={value}" for name, value in query.items())
@@ -391,8 +423,8 @@ class WebInOcaml(unittest.IsolatedAsyncioTestCase):
             async with stations(self, **scene) as both:
                 both.host = both.host.rstrip("/")
                 for target in targets:
-                    for method in ("GET", "HEAD", "POST"):
-                        await both.both(method, target)
+                    await both.get_and_head(target)
+                    await both.both("POST", target)
                 await both.both("HEAD", "/events")
                 await both.both("DELETE", "/")
 

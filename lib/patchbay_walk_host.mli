@@ -48,7 +48,9 @@ type exits = patch_id:string -> (reading, string) result
 (** What a walk runs on. *)
 type ground = {
   fork : (unit -> unit) -> unit;
-      (** Runs the work on a fiber that outlives the routing pass. *)
+      (** Runs the work on a fiber that outlives the routing pass. The
+          server's starts it with none of the caller's fiber-local values, so
+          a walk that a Keeper's tool call caused is not a part of that call. *)
   memory : keeper:string -> (Keeper_patch_walk_memory.t, string) result;
       (** What a walk hosted by [keeper] is given of its memory now. Asked
           only for a walk with [memory = "digest"], a reviewer included. *)
@@ -74,7 +76,8 @@ type ground = {
 }
 
 val live_ground : config:Workspace.config -> (ground, string) result
-(** The server's: its root switch, {!Keeper_patch_walk_memory.read}, and the
+(** The server's: its root switch, to which the walk is posted
+    ({!Eio_context.root_post}), {!Keeper_patch_walk_memory.read}, and the
     runs of {!Keeper_patch_walk_run} with one pool for every walk and review
     of this process. [Error] when no server switch takes work. *)
 

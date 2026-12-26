@@ -54,9 +54,10 @@ type taken = {
    patch asked for them. *)
 let pool = Eio.Lazy.from_fun ~cancel:`Protect Run.pool
 
-(* An event is routed on the domain where it happened. A walk outlives the
-   pass, so it is a fiber of the server switch, posted to the domain that owns
-   it from any other. *)
+(* An event is routed inside the act that caused it, which may be a Keeper's
+   tool call. A walk outlives the act and is the server's, so it is posted to
+   the server switch and starts with nothing the act has bound: the walk's
+   model runs are no children of that tool call. *)
 let live_ground ~config =
   let run ~patch_id walk ~memory ~reviewer ~event ~record_tool_call =
     Run.run ~pool:(Eio.Lazy.force pool) ~config ~patch_id walk ~memory
@@ -67,24 +68,9 @@ let live_ground ~config =
       ~reviewer ~event ~draft ~record_tool_call
   in
   let memory ~keeper = Memory.read ~config ~keeper in
-  match
-    (Eio_context.get_owner_root_switch_opt (), Eio_context.owner_post ())
-  with
-  | Some sw, (Some _ | None) ->
-      Ok
-        {
-          fork =
-            (fun work ->
-              try
-                Eio.Switch.check sw;
-                Eio.Fiber.fork ~sw work
-              with Eio.Cancel.Cancelled _ -> ());
-          memory;
-          run;
-          review_connector_answer;
-        }
-  | None, Some post -> Ok { fork = post; memory; run; review_connector_answer }
-  | None, None -> Error "patch walk: no server switch takes the run"
+  match Eio_context.root_post () with
+  | Some fork -> Ok { fork; memory; run; review_connector_answer }
+  | None -> Error "patch walk: no server switch takes the run"
 
 (* The receipts this server knows still owe their result, by key hex. *)
 let owed_signals = OS.create ()
@@ -340,10 +326,10 @@ let walked ~masc_dir ~(ground : ground) { walk; memory; reviewer }
       | Laws.Blocked reason -> R.Blocked reason
       | Laws.Failed failure -> R.Failed failure)
 
-(* The whole of one walk, from its claim to its result on the cables. It runs
-   on a fiber of the server switch, where an escaping exception would end more
-   than this walk. A walk the server's stop cancels leaves its receipt
-   claimed. *)
+(* The whole of one walk, from its claim to its result on the cables. The
+   dispatcher of the server switch drops what a posted task raises, so a
+   failure that is not caught here would be told nowhere. A walk the server's
+   stop cancels leaves its receipt claimed. *)
 let run_claimed ~masc_dir ~exits ~ground taken (receipt : R.t) =
   let hex = K.hex receipt.key in
   try

@@ -346,6 +346,9 @@ grep -nE '^[[:space:]]*url[[:space:]]*=.*https?://[^/"]+@' "$BASE/.masc/config/r
 - `… is not a folder of the current user, and masc keeps there what its programs read`라는 오류가 나오면, 임시 폴더의
   `masc-<사용자 번호>` 자리에 링크나 다른 사용자의 폴더가 있는 것입니다. 그것을 치우면 됩니다. 0.93.0은 공식
   클라이언트, 음성, 사진과 영상, 브라우저, Music Studio가 잠시 쓰는 파일을 그 자리의 폴더에 둡니다.
+- **macOS에서 작업 공간을 `/System/Volumes/Data/`로 시작하는 경로로 등록했으면** 서버를 멈춘 채로
+  `masc auth recover --base-path <작업 공간>`을 한 번 실행합니다 (#63529). 계정은 그대로입니다. Keeper마다 공식
+  클라이언트의 폴더와 microVM의 작업 볼륨이 새로 생기고, 옛것은 디스크에 남습니다.
 
 ## 되돌아가야 한다면
 

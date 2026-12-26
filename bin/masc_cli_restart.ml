@@ -1,5 +1,9 @@
+module Install_record = Authz_install_record
+module Presence = Authz_presence
 module Upgrade = Server_upgrade_preparation
 module Store_boot = Masc.Keeper_store_boot_reconcile
+
+open Result.Syntax
 
 (* What holds the workspace before anything is asked to stop, as the kernel
    says ([Upgrade.owner]): which process owns the lease and announces the port.
@@ -8,6 +12,15 @@ module Store_boot = Masc.Keeper_store_boot_reconcile
 type incumbent =
   | Nothing_running
   | This_workspace of { version : string option; pid : int }
+
+(* Why the external store that confirms the authorization log is not found
+   through a config directory. *)
+type account_store_missing =
+  | Record_not_located of Install_record.locate_error
+  | Record_unread of Install_record.read_error
+  | No_record
+  | Store_not_there of string
+  | Store_unchecked of string
 
 type refusal =
   | Host_not_an_address of string
@@ -18,6 +31,11 @@ type refusal =
   | Server_on_another_port of { pid : int; port : int }
   | Server_without_answer of { pid : int }
   | Owner_unverifiable of string
+  | Replacement_config_dir_unknown
+  | Replacement_account_store_refused of
+      { config_dir : string
+      ; missing : account_store_missing
+      }
   | Replacement_stores_refused of Store_boot.refusal list
   | Replacement_runtime_toml_refused of Keeper_runtime_config.load_failure
   | Replacement_login_refused of Server_account_login.boot_refusal
@@ -156,6 +174,15 @@ let start_command ~accept_store_quarantine =
   then "masc start " ^ Store_boot.accept_quarantine_argument
   else "masc start"
 
+let account_store_missing_to_string = function
+  | Record_not_located error -> Install_record.locate_error_to_string error
+  | Record_unread error -> Install_record.read_error_to_string error
+  | No_record -> "no install record of this workspace is there"
+  | Store_not_there store ->
+    Printf.sprintf "the install record names the external store %s, which is not there" store
+  | Store_unchecked detail ->
+    "the external store that the install record names cannot be checked: " ^ detail
+
 let refusal_message ~run_dir ~base_path ~port ~accept_store_quarantine = function
   | Host_not_an_address host ->
     Printf.sprintf "--host %s is not an IP address, and the replacement could not bind it. \
@@ -186,6 +213,22 @@ let refusal_message ~run_dir ~base_path ~port ~accept_store_quarantine = functio
   | Owner_unverifiable reason ->
     Printf.sprintf "The owner of %s could not be checked (%s). Nothing was stopped or started."
       base_path reason
+  | Replacement_config_dir_unknown ->
+    "Restart left the running server in place because the replacement would refuse to \
+     start: neither XDG_CONFIG_HOME nor HOME of this command says where the masc config \
+     directory is, and the install record of the workspace is in it. Run restart again \
+     with the variables the running server was started with."
+  | Replacement_account_store_refused { config_dir; missing } ->
+    Printf.sprintf
+      "Restart left the running server in place because the replacement would refuse to \
+       start without the external store that confirms the accounts of this workspace. It \
+       would look in %s, the masc config directory of this command: %s.\n\
+       If the running server was started with another XDG_CONFIG_HOME or HOME, run restart \
+       again with that one. If not, `masc auth status --base-path %s` says what the files \
+       hold and what to do next."
+      config_dir
+      (account_store_missing_to_string missing)
+      (Filename.quote base_path)
   | Replacement_stores_refused failures ->
     "Restart left the running server in place because the replacement cannot read its stores.\n"
     ^ Store_boot.refusal_to_string failures
@@ -339,6 +382,38 @@ let build_summary ~clock ~port =
   | Some version, None -> "masc " ^ version
   | None, (_ : string option) -> "masc"
 
+(* The replacement's boot serves an authorization log only when an external
+   store confirms it, and finds that store through the install record in the
+   config directory of its own environment ([Authz_boot_mode_read.boot]). It
+   gets this process's environment, and the running server may have been
+   started with another one. The record is read and the store is only looked
+   for: opening the store or the log cuts a last line that never ended
+   ([Authz_log.open_at_start]), and the running server may be writing one.
+   Whether the two agree is left to the boot. A workspace with no log has no
+   accounts to confirm, and the boot makes both files. *)
+let check_replacement_account_store ~base_path =
+  match Env_config_core.masc_config_dir_opt () with
+  | None -> Error Replacement_config_dir_unknown
+  | Some config_dir ->
+    let refused missing = Error (Replacement_account_store_refused { config_dir; missing }) in
+    let refused_with_a_log missing =
+      match Presence.of_path (Authz_log.path_of_base_path ~base_path) with
+      | Presence.Not_there -> Ok ()
+      | Presence.There | Presence.Cannot_check (_ : string) -> refused missing
+    in
+    (match Install_record.locate ~config_dir:(Some config_dir) ~base_path with
+     | Error error -> refused (Record_not_located error)
+     | Ok located ->
+       (match Install_record.read located with
+        | Error error -> refused (Record_unread error)
+        | Ok None -> refused_with_a_log No_record
+        | Ok (Some store) ->
+          let store = (store : Install_record.Store_path.t :> string) in
+          (match Presence.of_path store with
+           | Presence.There -> Ok ()
+           | Presence.Not_there -> refused_with_a_log (Store_not_there store)
+           | Presence.Cannot_check detail -> refused (Store_unchecked detail))))
+
 (* What the check before the stop found, as the operator's acceptance leaves
    it. *)
 type store_check =
@@ -404,7 +479,6 @@ let check_replacement_login_clients ~base_path ~host ~port =
   |> Result.map_error (fun refusal -> Replacement_login_refused refusal)
 
 let replace ~clock ~run_dir ~base_path ~port ~host ~log_path ~accept_store_quarantine =
-  let open Result.Syntax in
   let* () = check_host host in
   let* incumbent = observe ~clock ~run_dir ~base_path ~port in
   let* wait_flag =
@@ -421,6 +495,7 @@ let replace ~clock ~run_dir ~base_path ~port ~host ~log_path ~accept_store_quara
          else "");
       Ok []
     | This_workspace { version; pid } ->
+      let* () = check_replacement_account_store ~base_path in
       let* store_check = check_replacement_stores ~base_path ~accept_store_quarantine in
       let* () = check_replacement_runtime_toml ~base_path in
       let* () = check_replacement_login_clients ~base_path ~host ~port in

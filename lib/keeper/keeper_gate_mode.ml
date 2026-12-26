@@ -63,115 +63,28 @@ let mode_of_state_json = function
   | _ -> Error "keeper Gate mode state must be an object"
 ;;
 
-type mode_file_stamp =
-  { mfs_dev : int
-  ; mfs_ino : int
-  ; mfs_size : int
-  ; mfs_mtime : float
-  ; mfs_ctime : float
-  ; mfs_perm : int
-  ; mfs_uid : int
-  ; mfs_gid : int
-  }
-
-let equal_mode_file_stamp a b =
-  a.mfs_dev = b.mfs_dev
-  && a.mfs_ino = b.mfs_ino
-  && a.mfs_size = b.mfs_size
-  && Float.equal a.mfs_mtime b.mfs_mtime
-  && Float.equal a.mfs_ctime b.mfs_ctime
-  && a.mfs_perm = b.mfs_perm
-  && a.mfs_uid = b.mfs_uid
-  && a.mfs_gid = b.mfs_gid
+let kept : t File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:32 ()
 ;;
 
-let mode_lstat_regular path =
-  match Unix.lstat path with
-  | st ->
-    (match st.Unix.st_kind with
-     | Unix.S_REG ->
-       Some
-         { mfs_dev = st.Unix.st_dev
-         ; mfs_ino = st.Unix.st_ino
-         ; mfs_size = st.Unix.st_size
-         ; mfs_mtime = st.Unix.st_mtime
-         ; mfs_ctime = st.Unix.st_ctime
-         ; mfs_perm = st.Unix.st_perm
-         ; mfs_uid = st.Unix.st_uid
-         ; mfs_gid = st.Unix.st_gid
-         }
-     | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-       None)
-  | exception Unix.Unix_error _ -> None
-;;
-
-let mode_stamp_is_settled ~now stamp =
-  now -. stamp.mfs_mtime > 0.05 && now -. stamp.mfs_ctime > 0.05
-;;
-
-let mode_cache_max_entries = 32
-let mode_cache_mu = Stdlib.Mutex.create ()
-let mode_cache_forget_gen = Atomic.make 0
-let mode_cache : (string, mode_file_stamp * t) Hashtbl.t = Hashtbl.create 8
-
-let forget_mode_cache file =
-  Stdlib.Mutex.protect mode_cache_mu (fun () ->
-    Atomic.incr mode_cache_forget_gen;
-    Hashtbl.remove mode_cache file)
-;;
-
-let read_lane ~file ~absent =
-  let now_before = Unix.gettimeofday () in
-  let start_gen = Atomic.get mode_cache_forget_gen in
-  let before = mode_lstat_regular file in
-  let cached =
-    match before with
-    | Some stamp when mode_stamp_is_settled ~now:now_before stamp ->
-      Stdlib.Mutex.protect mode_cache_mu (fun () ->
-        match Hashtbl.find_opt mode_cache file with
-        | Some (cached_stamp, mode) when equal_mode_file_stamp cached_stamp stamp ->
-          Some mode
-        | Some _ | None -> None)
-    | Some _ | None -> None
-  in
-  match cached with
-  | Some mode ->
-    (match Eio_guard.execution_context () with
-     | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
-     | Eio_guard.Non_eio -> ());
-    Ok mode
-  | None ->
+let read_lane ~force ~file ~absent =
+  File_version_cache.Strict.load_lstat_regular ~force kept file ~decode:(fun () ->
     if not (Sys.file_exists file)
     then Ok absent
     else (
       match Safe_ops.read_json_file_safe file with
-      | Ok json ->
-        (match mode_of_state_json json with
-         | Ok mode ->
-           (match before, mode_lstat_regular file with
-            | Some s1, Some s2
-              when mode_stamp_is_settled ~now:now_before s1
-                   && equal_mode_file_stamp s1 s2
-                   && mode_stamp_is_settled ~now:(Unix.gettimeofday ()) s2 ->
-              Stdlib.Mutex.protect mode_cache_mu (fun () ->
-                if Atomic.get mode_cache_forget_gen = start_gen
-                then (
-                  if
-                    Hashtbl.length mode_cache >= mode_cache_max_entries
-                    && not (Hashtbl.mem mode_cache file)
-                  then Hashtbl.clear mode_cache;
-                  Hashtbl.replace mode_cache file (s2, mode)))
-            | (Some _ | None), (Some _ | None) -> ());
-           Ok mode
-         | Error _ as err -> err)
-      | Error detail -> Error (Printf.sprintf "keeper Gate mode read failed: %s" detail))
+      | Ok json -> mode_of_state_json json
+      | Error detail -> Error (Printf.sprintf "keeper Gate mode read failed: %s" detail)))
 ;;
 
-let read ~base_path = read_lane ~file:(path ~base_path) ~absent:default
+let read_with ~force ~base_path = read_lane ~force ~file:(path ~base_path) ~absent:default
+let read ~base_path = read_with ~force:false ~base_path
 
-let read_external ~base_path =
-  read_lane ~file:(external_path ~base_path) ~absent:default_external
+let read_external_with ~force ~base_path =
+  read_lane ~force ~file:(external_path ~base_path) ~absent:default_external
 ;;
+
+let read_external ~base_path = read_external_with ~force:false ~base_path
 
 type lane =
   { read_mode : base_path:string -> (t, string) result
@@ -200,12 +113,10 @@ let write_lane lane ~base_path ~actor ~previous ~replaced_read_error mode =
   Fs_compat.mkdir_p (Keeper_gate_path.dir ~base_path);
   let file = lane.file ~base_path in
   match
-    Fun.protect
-      ~finally:(fun () -> forget_mode_cache file)
-      (fun () ->
-        Fs_compat.save_file_atomic
-          file
-          (Yojson.Safe.pretty_to_string (state_json ~actor ~changed_at mode)))
+    Fun.protect ~finally:(fun () -> File_version_cache.Strict.forget kept file) (fun () ->
+      Fs_compat.save_file_atomic
+        file
+        (Yojson.Safe.pretty_to_string (state_json ~actor ~changed_at mode)))
   with
   | Error detail -> Error (Printf.sprintf "keeper Gate mode write failed: %s" detail)
   | Ok () -> Ok { previous; current = mode; actor; changed_at; replaced_read_error }

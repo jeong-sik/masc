@@ -62,107 +62,25 @@ let load_file_result path =
          (Printexc.to_string exn))
 ;;
 
-type config_obs_file_stamp =
-  { cofs_dev : int
-  ; cofs_ino : int
-  ; cofs_size : int
-  ; cofs_mtime : float
-  ; cofs_ctime : float
-  ; cofs_perm : int
-  ; cofs_uid : int
-  ; cofs_gid : int
-  }
-
-let equal_config_obs_file_stamp a b =
-  a.cofs_dev = b.cofs_dev
-  && a.cofs_ino = b.cofs_ino
-  && a.cofs_size = b.cofs_size
-  && Float.equal a.cofs_mtime b.cofs_mtime
-  && Float.equal a.cofs_ctime b.cofs_ctime
-  && a.cofs_perm = b.cofs_perm
-  && a.cofs_uid = b.cofs_uid
-  && a.cofs_gid = b.cofs_gid
-;;
-
-let config_obs_lstat_regular path =
-  match Unix.lstat path with
-  | st ->
-    (match st.Unix.st_kind with
-     | Unix.S_REG ->
-       Some
-         { cofs_dev = st.Unix.st_dev
-         ; cofs_ino = st.Unix.st_ino
-         ; cofs_size = st.Unix.st_size
-         ; cofs_mtime = st.Unix.st_mtime
-         ; cofs_ctime = st.Unix.st_ctime
-         ; cofs_perm = st.Unix.st_perm
-         ; cofs_uid = st.Unix.st_uid
-         ; cofs_gid = st.Unix.st_gid
-         }
-     | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-       None)
-  | exception Unix.Unix_error _ -> None
-;;
-
-let config_obs_stamp_is_settled ~now stamp =
-  now -. stamp.cofs_mtime > 0.05 && now -. stamp.cofs_ctime > 0.05
-;;
-
-let config_observation_cache_max_entries = 32
-let config_observation_cache_mu = Stdlib.Mutex.create ()
-let config_observation_cache_forget_gen = Atomic.make 0
-
-let config_observation_cache
-    : (string, config_obs_file_stamp * Runtime_config_projection.config_observation) Hashtbl.t
+let config_observations
+    : Runtime_config_projection.config_observation File_version_cache.Strict.t
   =
-  Hashtbl.create 8
+  File_version_cache.Strict.create ~max_entries:32 ()
 ;;
 
 let forget_config_observation_cache path =
-  Stdlib.Mutex.protect config_observation_cache_mu (fun () ->
-    Atomic.incr config_observation_cache_forget_gen;
-    Hashtbl.remove config_observation_cache path)
+  File_version_cache.Strict.forget config_observations path
 ;;
 
 let load_config_observation ?runtime_config_path () =
   let* path = runtime_config_path_result ?runtime_config_path () in
-  let now_before = Unix.gettimeofday () in
-  let start_gen = Atomic.get config_observation_cache_forget_gen in
-  let before = config_obs_lstat_regular path in
-  let cached =
-    match before with
-    | Some stamp when config_obs_stamp_is_settled ~now:now_before stamp ->
-      Stdlib.Mutex.protect config_observation_cache_mu (fun () ->
-        match Hashtbl.find_opt config_observation_cache path with
-        | Some (cached_stamp, obs) when equal_config_obs_file_stamp cached_stamp stamp ->
-          Some obs
-        | Some _ | None -> None)
-    | Some _ | None -> None
+  let on_hit () =
+    match Eio_guard.execution_context () with
+    | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
+    | Eio_guard.Non_eio -> ()
   in
-  match cached with
-  | Some obs ->
-    (match Eio_guard.execution_context () with
-     | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
-     | Eio_guard.Non_eio -> ());
-    Ok obs
-  | None ->
-    let* content = load_file_result path in
-    let obs = config_observation ~path content in
-    (match before, config_obs_lstat_regular path with
-     | Some s1, Some s2
-       when config_obs_stamp_is_settled ~now:now_before s1
-            && equal_config_obs_file_stamp s1 s2
-            && config_obs_stamp_is_settled ~now:(Unix.gettimeofday ()) s2 ->
-       Stdlib.Mutex.protect config_observation_cache_mu (fun () ->
-         if Atomic.get config_observation_cache_forget_gen = start_gen
-         then (
-           if
-             Hashtbl.length config_observation_cache >= config_observation_cache_max_entries
-             && not (Hashtbl.mem config_observation_cache path)
-           then Hashtbl.clear config_observation_cache;
-           Hashtbl.replace config_observation_cache path (s2, obs)))
-     | (Some _ | None), (Some _ | None) -> ());
-    Ok obs
+  File_version_cache.Strict.load_lstat_regular ~on_hit config_observations path ~decode:(fun () ->
+    Result.map (config_observation ~path) (load_file_result path))
 ;;
 
 let runtime_parse_errors_to_string errs =

@@ -23,6 +23,8 @@ val path : base_path:string -> string
 
 (** A missing state file selects [default]. An existing unreadable or invalid
     file is an explicit error; callers must not silently coerce it. *)
+val read_with : force:bool -> base_path:string -> (t, string) result
+
 val read : base_path:string -> (t, string) result
 
 val set :
@@ -39,6 +41,8 @@ val set :
     silence is not permission, in mode form. *)
 
 val default_external : t
+val read_external_with : force:bool -> base_path:string -> (t, string) result
+
 val read_external : base_path:string -> (t, string) result
 
 val set_external :

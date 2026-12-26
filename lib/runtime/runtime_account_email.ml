@@ -165,52 +165,15 @@ let of_google_oauth bytes =
           | Login.Issuer_not_google ) ) ->
     Error Source_unrecognized
 
-type login_file_stamp =
-  { lfs_dev : int
-  ; lfs_ino : int
-  ; lfs_size : int
-  ; lfs_mtime : float
-  ; lfs_ctime : float
-  ; lfs_perm : int
-  ; lfs_uid : int
-  ; lfs_gid : int
-  }
+(* One table for each kind of file, because each kind is parsed differently. *)
+let codex_accounts : account File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:32 ()
 
-let equal_login_file_stamp a b =
-  a.lfs_dev = b.lfs_dev
-  && a.lfs_ino = b.lfs_ino
-  && a.lfs_size = b.lfs_size
-  && Float.equal a.lfs_mtime b.lfs_mtime
-  && Float.equal a.lfs_ctime b.lfs_ctime
-  && a.lfs_perm = b.lfs_perm
-  && a.lfs_uid = b.lfs_uid
-  && a.lfs_gid = b.lfs_gid
+let claude_accounts : account File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:32 ()
 
-let login_lstat_regular path =
-  match Unix.lstat path with
-  | st ->
-    (match st.Unix.st_kind with
-     | Unix.S_REG ->
-       Some
-         { lfs_dev = st.Unix.st_dev
-         ; lfs_ino = st.Unix.st_ino
-         ; lfs_size = st.Unix.st_size
-         ; lfs_mtime = st.Unix.st_mtime
-         ; lfs_ctime = st.Unix.st_ctime
-         ; lfs_perm = st.Unix.st_perm
-         ; lfs_uid = st.Unix.st_uid
-         ; lfs_gid = st.Unix.st_gid
-         }
-     | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> None)
-  | exception Unix.Unix_error _ -> None
-
-let login_stamp_is_settled ~now stamp =
-  now -. stamp.lfs_mtime > 0.05 && now -. stamp.lfs_ctime > 0.05
-
-let login_cache_max_entries = 32
-let login_cache_mu = Stdlib.Mutex.create ()
-
-let account_login_cache : (string, login_file_stamp * account) Hashtbl.t = Hashtbl.create 8
+let google_accounts : account File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:32 ()
 
 (* A regular file only: opening a FIFO would block the reading thread. The
    bytes are parsed on that thread too. *)
@@ -227,40 +190,12 @@ let read_login_file path parse =
   | read -> read
   | exception (Unix.Unix_error _ | Sys_error _ | End_of_file) -> Error Source_unavailable
 
-let read_login_file_cached ~cache ~tag path parse =
+let read_login_file_cached cache path parse =
   (match Eio_guard.execution_context () with
    | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
    | Eio_guard.Non_eio -> ());
-  let key = tag ^ "\000" ^ path in
-  let now_before = Unix.gettimeofday () in
-  let before = login_lstat_regular path in
-  let cached =
-    match before with
-    | Some stamp when login_stamp_is_settled ~now:now_before stamp ->
-      Stdlib.Mutex.protect login_cache_mu (fun () ->
-        match Hashtbl.find_opt cache key with
-        | Some (cached_stamp, value) when equal_login_file_stamp cached_stamp stamp ->
-          Some value
-        | Some _ | None -> None)
-    | Some _ | None -> None
-  in
-  match cached with
-  | Some value -> Ok value
-  | None ->
-    (match read_login_file path parse with
-     | Error _ as err -> err
-     | Ok value ->
-       (match before, login_lstat_regular path with
-        | Some s1, Some s2
-          when login_stamp_is_settled ~now:now_before s1
-               && equal_login_file_stamp s1 s2
-               && login_stamp_is_settled ~now:(Unix.gettimeofday ()) s2 ->
-          Stdlib.Mutex.protect login_cache_mu (fun () ->
-            if Hashtbl.length cache >= login_cache_max_entries && not (Hashtbl.mem cache key)
-            then Hashtbl.clear cache;
-            Hashtbl.replace cache key (s2, value))
-        | (Some _ | None), (Some _ | None) -> ());
-       Ok value)
+  File_version_cache.Strict.load_lstat_regular cache path ~decode:(fun () ->
+    read_login_file path parse)
 
 type login_source =
   | Codex_auth of string
@@ -323,18 +258,14 @@ let home_source client ~account_home =
 
 let read_account = function
   | Codex_auth path ->
-    read_login_file_cached ~cache:account_login_cache ~tag:"codex_acct" path codex_account
+    read_login_file_cached codex_accounts path codex_account
   | Claude_account path ->
-    read_login_file_cached ~cache:account_login_cache ~tag:"claude_acct" path claude_account
+    read_login_file_cached claude_accounts path claude_account
   | Google_oauth path ->
-    read_login_file_cached
-      ~cache:account_login_cache
-      ~tag:"google_acct"
-      path
-      (fun bytes ->
-         Result.map
-           (fun email -> { email; plan = []; login = Some (Google_login (to_string email)) })
-           (of_google_oauth bytes))
+    read_login_file_cached google_accounts path (fun bytes ->
+      Result.map
+        (fun email -> { email; plan = []; login = Some (Google_login (to_string email)) })
+        (of_google_oauth bytes))
 
 let read_home client ~account_home = Result.bind (home_source client ~account_home) read_account
 

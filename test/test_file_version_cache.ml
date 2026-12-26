@@ -146,6 +146,9 @@ let test_a_forget_during_the_decode_is_not_undone () =
 let pinned_mtime = 1_700_000_000.0
 let pin_mtime path mtime = Unix.utimes path mtime mtime
 
+(* The strict cache keeps no file that changed within its settle window. *)
+let let_files_settle () = Unix.sleepf 0.06
+
 (* The same forget with a real write behind it: the file is rewritten in
    place at the same size and its modification time put back, so only the
    forget shows the write. The read after it returns what the file holds. *)
@@ -466,6 +469,26 @@ let test_concurrent_hot_hits_and_in_place_forget_see_latest () =
   check int "decoded once after explicit forget" (runs_after_first + 1) !runs
 ;;
 
+let test_strict_lstat_force_and_hit_callback () =
+  with_file
+  @@ fun path ->
+  write path "one";
+  let_files_settle ();
+  let cache = File_version_cache.Strict.create () in
+  let runs = ref 0 in
+  let decode () = incr runs; Ok !runs in
+  let load ?force ?on_hit () =
+    match File_version_cache.Strict.load_lstat_regular ?force ?on_hit cache path ~decode with
+    | Ok count -> count
+    | Error () -> fail "strict decode failed"
+  in
+  check int "cold decode" 1 (load ~on_hit:(fun () -> fail "unexpected hit") ());
+  check_raises "a hit propagates a cancellation check" Exit (fun () ->
+    ignore (load ~on_hit:(fun () -> raise Exit) ()));
+  check int "forced decode bypasses warm value" 2
+    (load ~force:true ~on_hit:(fun () -> fail "forced read hit the cache") ())
+;;
+
 let test_strict_unchanged_and_chmod_invalidates () =
   with_file
   @@ fun path ->
@@ -475,6 +498,7 @@ let test_strict_unchanged_and_chmod_invalidates () =
     ~finally:(fun () -> try Unix.chmod path 0o600 with Unix.Unix_error _ -> ())
     (fun () ->
       Unix.chmod path 0o644;
+      let_files_settle ();
       let cache = File_version_cache.Strict.create ~max_entries:4 () in
       let runs = ref 0 in
       let decode () =
@@ -503,6 +527,7 @@ let test_strict_lstat_rejects_symlinks () =
   write target "target-body";
   let link = target ^ ".link" in
   Unix.symlink target link;
+  let_files_settle ();
   Fun.protect
     ~finally:(fun () -> try Sys.remove link with Sys_error _ -> ())
     (fun () ->
@@ -531,6 +556,28 @@ let test_strict_lstat_rejects_symlinks () =
       check int "redecoded after target replacement" 2 !runs_stat)
 ;;
 
+(* A change stamped after the read began stands for one that a later write in
+   the same clock step could repeat. *)
+let test_strict_keeps_no_unsettled_file () =
+  with_file
+  @@ fun path ->
+  write path "one";
+  pin_mtime path (Unix.gettimeofday () +. 60.0);
+  let_files_settle ();
+  let cache = File_version_cache.Strict.create () in
+  let decode, runs = counting_decode path in
+  let read () =
+    match File_version_cache.Strict.load_regular cache path ~decode with
+    | Ok value -> value
+    | Error () -> fail "strict decode failed"
+  in
+  check string "the first read answers" "one" (read ());
+  check string "and so does the second" "one" (read ());
+  check int "each decodes" 2 !runs;
+  check bool "a manual read may not keep it either" true
+    (Option.is_none (File_version_cache.Strict.stamp_regular cache path))
+;;
+
 let test_strict_stamp_remember_and_bound () =
   with_file
   @@ fun p1 ->
@@ -541,6 +588,7 @@ let test_strict_stamp_remember_and_bound () =
   write p1 "a";
   write p2 "b";
   write p3 "c";
+  let_files_settle ();
   let cache = File_version_cache.Strict.create ~max_entries:2 () in
   let require_stamp path =
     match File_version_cache.Strict.stamp_regular cache path with
@@ -610,10 +658,14 @@ let () =
             test_a_written_value_for_a_missing_file_is_not_kept
         ] )
     ; ( "strict"
-      , [ test_case "unchanged file cached and chmod 000 invalidates" `Quick
+      , [ test_case "lstat cache hit checks and force decodes" `Quick
+            test_strict_lstat_force_and_hit_callback
+        ; test_case "unchanged file cached and chmod 000 invalidates" `Quick
             test_strict_unchanged_and_chmod_invalidates
         ; test_case "lstat rejects symlinks while stat tracks target" `Quick
             test_strict_lstat_rejects_symlinks
+        ; test_case "a file that changed as the read began is not kept" `Quick
+            test_strict_keeps_no_unsettled_file
         ; test_case "stamp/remember respects forget and max_entries bound" `Quick
             test_strict_stamp_remember_and_bound
         ] )

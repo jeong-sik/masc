@@ -220,6 +220,13 @@ module Strict = struct
     | exception Unix.Unix_error _ -> None
   ;;
 
+  (* Wider than one step of the coarsest file clock in use (4 ms on ext4). *)
+  let settle_window_s = 0.05
+
+  let settled ~now version =
+    now -. version.mtime >= settle_window_s && now -. version.ctime >= settle_window_s
+  ;;
+
   let same_version left right =
     left.device = right.device
     && left.inode = right.inode
@@ -335,12 +342,13 @@ module Strict = struct
       Hashtbl.clear t.slots)
   ;;
 
-  let rec load_slow ~inspect t path ~decode =
+  let rec load_slow ~inspect ~on_hit t path ~decode =
     let seen = Mutex.protect t.mutex (fun () -> Hashtbl.find_opt t.slots path) in
+    let now = Unix.gettimeofday () in
     let current = inspect path in
     match lookup t path ~seen current with
-    | None -> load_slow ~inspect t path ~decode
-    | Some (Kept value) -> Ok value
+    | None -> load_slow ~inspect ~on_hit t path ~decode
+    | Some (Kept value) -> on_hit (); Ok value
     | Some (Decode slot) ->
       let completion = ref Leave_unfilled in
       Fun.protect ~finally:(fun () -> finish t path slot !completion) (fun () ->
@@ -349,13 +357,14 @@ module Strict = struct
          | Ok value, Some before ->
            completion :=
              (match inspect path with
-              | Some after when same_version before after -> Publish value
+              | Some after when same_version before after ->
+                if settled ~now before then Publish value else Leave_unfilled
               | Some _ | None -> File_changed)
          | Ok _, None | Error _, (Some _ | None) -> ());
         decoded)
   ;;
 
-  let load_with ~stat_fn ~inspect t path ~decode =
+  let load_with ~stat_fn ~inspect ~on_hit t path ~decode =
     match stat_fn path with
     | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
       Mutex.lock t.mutex;
@@ -363,27 +372,31 @@ module Strict = struct
        | { version = Some cached; value = Some value; readers = _ }
          when same_stats_version stats cached ->
          Mutex.unlock t.mutex;
+         on_hit ();
          Ok value
        | { version = Some _ | None; value = Some _ | None; readers = _ } ->
          Mutex.unlock t.mutex;
-         load_slow ~inspect t path ~decode
+         load_slow ~inspect ~on_hit t path ~decode
        | exception Not_found ->
          Mutex.unlock t.mutex;
-         load_slow ~inspect t path ~decode
+         load_slow ~inspect ~on_hit t path ~decode
        | exception exn ->
          let bt = Printexc.get_raw_backtrace () in
          Mutex.unlock t.mutex;
          Printexc.raise_with_backtrace exn bt)
-    | _stats -> load_slow ~inspect t path ~decode
-    | exception Unix.Unix_error _ -> load_slow ~inspect t path ~decode
+    | _stats -> load_slow ~inspect ~on_hit t path ~decode
+    | exception Unix.Unix_error _ -> load_slow ~inspect ~on_hit t path ~decode
   ;;
 
   let load_regular t path ~decode =
-    load_with ~stat_fn:Unix.stat ~inspect:stat_regular t path ~decode
+    load_with ~stat_fn:Unix.stat ~inspect:stat_regular ~on_hit:ignore t path ~decode
   ;;
 
-  let load_lstat_regular t path ~decode =
-    load_with ~stat_fn:Unix.lstat ~inspect:lstat_regular t path ~decode
+  let load_lstat_regular ?(force = false) ?(on_hit = ignore) t path ~decode =
+    if force then (
+      forget t path;
+      decode ())
+    else load_with ~stat_fn:Unix.lstat ~inspect:lstat_regular ~on_hit t path ~decode
   ;;
 
   let find_regular t path =
@@ -411,9 +424,11 @@ module Strict = struct
 
   let stamp_regular t path =
     let stamp_forget_gen = Atomic.get t.forget_gen in
-    Option.map
-      (fun stamp_version -> { stamp_version; stamp_forget_gen })
-      (stat_regular path)
+    let now = Unix.gettimeofday () in
+    match stat_regular path with
+    | Some stamp_version when settled ~now stamp_version ->
+      Some { stamp_version; stamp_forget_gen }
+    | Some _ | None -> None
   ;;
 
   let remember_regular t path stamp value =

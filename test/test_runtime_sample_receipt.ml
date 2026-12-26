@@ -66,7 +66,10 @@ let wire_identity () =
     [fields (source ^ " ") ids; fields source (List.rev ids)];
   List.iter (fun extra ->
     Alcotest.(check bool) "invalid or duplicate request ID refused" true (Result.is_error (Sample.of_json (`Assoc (extra @ body)))))
-    [["request_id", `Null]; ["request_id", `String "../outside"]; ["request_id", `String id; "request_id", `String id]]
+    [["request_id", `Null]; ["request_id", `String "../outside"]; ["request_id", `String id; "request_id", `String id]];
+  (* A cut revision is a request that does not read. It was a conflict, as if runtime.toml had changed. *)
+  let cut = ("source_revision", `String (String.sub (digest request) 0 63)) :: List.remove_assoc "source_revision" body in
+  Alcotest.(check bool) "a cut revision is refused" true (Result.is_error (Sample.of_json (`Assoc cut)))
 
 let interrupted_stream () = fixture (fun root ->
   let module Client = Masc.Runtime_sample_client in

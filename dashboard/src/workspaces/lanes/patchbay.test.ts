@@ -1742,77 +1742,48 @@ describe('PatchbayRack DOM integration', () => {
     ).toBe('true')
   })
 
-  it('enforces 운영자 전용 read-only mode on operator_authority AND in.act patches for non-admins while keeping PULSE active', async () => {
-    const savedCalls: Array<{ id: string; toml: string }> = []
-    const transport = makeMockTransport(savedCalls)
-    const snap = makeFixtureSnapshot({ operatorAuthority: true })
-
-    await act(async () => {
-      render(
-        h(PatchbayRack, {
-          isAdmin: false,
-          canWrite: true,
-          initialSnapshot: snap,
-          transport,
-        }),
-        { container },
-      )
-    })
-    // 편집 shows the whole rack to a reader who cannot change it; each control there stays off.
-    await startEditing(container)
-
-    expect(container.querySelector('[data-testid="patchbay-lock-badge"]')?.textContent?.trim()).toBe('운영자 전용')
-    expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).disabled).toBe(true)
-
-    const outJack = container.querySelector('[data-testid="pb-jack-tool:masc_transition.out.succeeded"]') as HTMLButtonElement
+  it('keeps an operator patch in view mode for a member while allowing a cable preview', async () => {
+    const transport = makeMockTransport([])
+    const snapshot = makeFixtureSnapshot({ operatorAuthority: true })
+    const access = { editable: false, deletable: false, owner: null }
+    await mountRack({ ...snapshot, patches: [{ ...snapshot.patches[0]!, access }] }, { isAdmin: false, transport })
+    expect(q('pb-mode-toggle')).toBeNull()
+    expect((q('patchbay-toggle-enabled') as HTMLButtonElement).disabled).toBe(true)
+    const outJack = q('pb-jack-tool:masc_transition.out.succeeded')!
     expect(outJack.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => { fireEvent.click(outJack) })
+    expect(armedStrip()).toBeNull()
 
-    // Plain click does not arm editing when locked.
-    await act(async () => {
-      fireEvent.click(outJack)
-    })
-    expect(container.querySelector('[data-testid="patchbay-armed-strip"]')).toBeNull()
-
-    // Shift+click / double-click PULSE remains active even in read-only mode.
-    await act(async () => {
-      fireEvent.doubleClick(outJack)
-    })
-    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-pulsing')).toBe('true')
-    // A preview draws a packet only; the cable keeps the state its passage record gives, here no delivery yet.
-    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('standby')
-
-    // A patch with `operatorAuthority: false` that includes an `in.act:` cable is ALSO locked for non-admins.
-    const base = makeFixtureSnapshot({ operatorAuthority: false })
-    const actSnap: PatchbaySnapshot = {
-      ...base,
-      patches: [{
-        ...base.patches[0]!,
-        cables: [
-          ...base.patches[0]!.cables,
-          {
-            id: 'act-cable',
-            fromJack: 'tool:masc_transition.out.failed',
-            toJack: 'addon:run1/wkbl.in.act:publish_card',
-            wake: 'NOW',
-            whenFilter: 'any',
-            excludeActor: false,
-            gate: null,
-          },
-        ],
-      }],
+    // Read the preview before its own timer clears it, even on a busy host.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => { fireEvent.doubleClick(outJack) })
+      const cable = q('patchbay-cable-tool-to-refresh')!
+      expect(cable.getAttribute('data-pulsing')).toBe('true')
+      expect(cable.getAttribute('data-flow-state')).toBe('standby')
+      await act(async () => { vi.runOnlyPendingTimers() })
+      expect(q('patchbay-cable-tool-to-refresh')!.getAttribute('data-pulsing')).toBe('false')
+    } finally {
+      vi.useRealTimers()
     }
-    await act(async () => {
-      render(
-        h(PatchbayRack, {
-          isAdmin: false,
-          canWrite: true,
-          initialSnapshot: actSnap,
-          transport,
-        }),
-        { container },
-      )
-    })
-    expect(container.querySelector('[data-testid="patchbay-lock-badge"]')?.textContent?.trim()).toBe('운영자 전용')
+    expect(transport.savePatch).not.toHaveBeenCalled()
+  })
+
+  it('locks a local Add-on action for a member even without the operator flag', async () => {
+    const snapshot = blankRackSnapshot()
+    const patch = { ...snapshot.patches[0]!, cables: [{
+      id: 'act-cable',
+      fromJack: 'tool:masc_transition.out.failed',
+      toJack: 'addon:run1/wkbl.in.act:publish_card',
+      wake: 'NOW' as const,
+      whenFilter: 'any',
+      excludeActor: false,
+      gate: null,
+    }] }
+    await mountRack({ ...snapshot, patches: [patch] }, { isAdmin: false })
+    await startEditing(container)
+    expect((q('patchbay-toggle-enabled') as HTMLButtonElement).disabled).toBe(true)
+    expect(saveButton().disabled).toBe(true)
   })
 
   it('preserves dirty draft and renders role="alert" when savePatch returns authority_denied, and requires 2-click confirmation to delete', async () => {

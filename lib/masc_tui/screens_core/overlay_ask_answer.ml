@@ -73,7 +73,7 @@ let render_ask_answer_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       else
         let lang = model.lang in
         let q_count = List.length modal.ask.questions in
-        let live_status = Ask_modal_draft.ask_live_status model modal.ask.ask_id in
+        let live_status = Ask_modal_draft.ask_live_status model modal in
         let all_done = Ask_modal_draft.ask_modal_all_answered modal in
         let title =
           Say.resolve lang

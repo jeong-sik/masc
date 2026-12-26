@@ -1363,7 +1363,7 @@ let footer_right_status_hint ~(model : Model.t) =
     | Some Nav.Ask_answer -> (
         match model.ask_modal with
         | Some md -> (
-            let live = Ask_modal_draft.ask_live_status model md.ask.ask_id in
+            let live = Ask_modal_draft.ask_live_status model md in
             match live with
             | Model.Ask_live_closed ->
                 Say.resolve lang
@@ -1688,7 +1688,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               | Some md ->
                   (not md.submitting)
                   && Ask_modal_draft.equal_ask_live_status
-                       (Ask_modal_draft.ask_live_status model md.ask.ask_id)
+                       (Ask_modal_draft.ask_live_status model md)
                        Model.Ask_live_open
               | None -> false)
           | Some

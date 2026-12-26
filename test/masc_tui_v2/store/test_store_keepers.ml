@@ -1449,6 +1449,19 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
     (List.exists (function
        | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer _; _ } -> true
        | _ -> false) (Cmd.flatten stale));
+  let other_ask = { addon_ask with declaration_id = "other" } in
+  let m_closed, _ =
+    Update.step ~now:t0 m_ask_sel
+      (Msg.Http_reply
+         { epoch = m_ask_sel.epoch; reply = Msg.Reply_lane_addon_asks (Ok [ other_ask ]) })
+  in
+  let _, stale_cmds =
+    Update.step ~now:t0 m_closed (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "same ask id at another installation cannot be answered from this modal"
+    false (List.exists (function
+      | Cmd.Http_post { req = Cmd.Post_lane_addon_ask_answer _; _ } -> true
+      | _ -> false) (Cmd.flatten stale_cmds));
   let m_ask_sub, ask_cmds =
     Update.step ~now:t0 m_ask_sel (Msg.Key_event (key Keymap.Input.Enter))
   in

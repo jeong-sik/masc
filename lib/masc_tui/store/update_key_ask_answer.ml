@@ -19,7 +19,7 @@ let ask_modal_prompt_max_scroll (m : Model.t) (modal : Model.ask_modal) =
       else
         let pad_x = if inner_w >= 48 then 2 else 1 in
         let content_w = Int.max 1 (inner_w - (2 * pad_x)) in
-        let live_status = Ask_modal_draft.ask_live_status m modal.ask.ask_id in
+        let live_status = Ask_modal_draft.ask_live_status m modal in
         let banner_h =
           match live_status with
           | Model.Ask_live_closed | Model.Ask_live_in_flight -> 1

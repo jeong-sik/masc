@@ -1,7 +1,7 @@
 import type { ConfigCategorySpec, ConfigFieldSpec } from '../../api/config-schema'
 import { resolveCopy, type UiLang } from '../../lib/copy'
 import {
-  EDITED_ON_CONNECTION_CARDS, PAGE_OF_SERVER_CATEGORY, SETTINGS_PAGES, settingsGroupTitle,
+  EDITED_ON_CONNECTION_CARDS, KEEPER_HOSTS_TABLE, PAGE_OF_SERVER_CATEGORY, SETTINGS_PAGES, settingsGroupTitle,
   type SettingsPageId, type SettingsPageSpec, type SettingsSectionSpec,
 } from './settings-catalog'
 import { namedInKorean } from './settings-field-names'
@@ -31,7 +31,7 @@ const SECTIONS_ON_THE_MODELS_SCREEN: ReadonlySet<string> = new Set(['runtime:def
 
 /** Whether another screen or control edits the field, so these pages leave it out. */
 function isEditedElsewhere(field: ConfigFieldSpec): boolean {
-  if (EDITED_ON_CONNECTION_CARDS.has(field.full_key)) return true
+  if (EDITED_ON_CONNECTION_CARDS.has(field.full_key) || field.table.startsWith(`${KEEPER_HOSTS_TABLE}.`)) return true
   if (field.entity === null) return false
   const { entity } = field.entity
   switch (entity.kind) {

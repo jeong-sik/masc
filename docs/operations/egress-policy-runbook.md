@@ -31,7 +31,9 @@ for the execution and isolation boundaries.
 
 ## 1. Declare what the keeper may reach
 
-In the effective `<base>/.masc/config/runtime.toml`:
+In the Keeper's settings on the dashboard, under **접속을 허용한 주소**, which
+stands there once its network is **허용 목록만**, or in the effective
+`<base>/.masc/config/runtime.toml`:
 
 ```toml
 [egress.keepers.rondo]
@@ -107,6 +109,10 @@ sandbox_profile = "microvm"
 microvm_backend = "apple_container"
 network_mode = "policy"
 ```
+
+The proxy starts when the keeper is turned on. A keeper that was already
+running when its mode became `policy` has none, and its guest is refused
+(`microvm_policy_proxy_unknown`) until the keeper is turned off and on once.
 
 `network_mode` is the keeper's declaration; `[egress.keepers.<name>]` is the
 operator's answer to it. They are apart for the same reason

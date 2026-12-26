@@ -1,5 +1,8 @@
+### Changed
+
+- A save of a wiki page takes `expected_sha256` in lowercase, as the server gives it. Capitals were taken before and are refused now.
+
 ### Fixed
 
-- A save of a wiki page whose `expected_sha256` is not a SHA-256 (cut short, mistyped or in capitals) is refused as an invalid field. Before, the answer said that the page had changed since it was read, and a program that read it again found no change.
-- The same holds for a patch: `expectedRevision` of `savePatch` and `deletePatch`, and `expected_revision` of `masc_my_patch_save` and `masc_my_patch_delete`.
-- A damaged digest in the log of recorded model runs no longer makes the server delete the recorded input or output of that run when it starts. The damaged row is refused, and no file is deleted while a row cannot be read.
+- A program that changes something sends back the SHA-256 of the version it read. Text that is not 64 lowercase hex characters was answered like another version ("it changed, read it again"), and reading again showed no change. Such a request is now refused, and the answer names the wrong field. This holds for wiki pages, patches, the model settings, accounts and their keys, the voice settings, the token sample request, `skills/get` over MCP, an Add-on's webhooks (its key, a test delivery and the registration at GitHub or Linear), the subscriptions to an Add-on, an attach from a preview, the grants on a shared folder and its removal, and the retry of a waiting preparation.
+- When the server starts, it removes the stored input and output files that no row of `exact-lane-runs-v7.jsonl` names. One damaged digit in the row of an interrupted model run made its real input look like such a file. The start now leaves the files of a run alone when a file its row names is not there, and writes a warning.

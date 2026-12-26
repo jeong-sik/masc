@@ -1339,12 +1339,68 @@ let operator_page_answered policy =
 ;;
 let operator_script = "export const built = 'the operator dashboard of the case';\n"
 
+(* An Admin who joined and signed in before the server starts, by the clock that
+   the server reads. *)
+let an_admin_signed_in env ~base ~store =
+  let accepted = function
+    | Ok value -> value
+    | Error _ -> Alcotest.fail "the Admin of the case was refused"
+  in
+  let now_ms () = int_of_float (Eio.Time.now (Eio.Stdenv.clock env) *. 1000.) in
+  let zone =
+    accepted
+      (Authz_zone.open_at_start
+         ~changes:None
+         ~now_ms
+         ~log_path:(Authz_log.path_of_base_path ~base_path:base)
+         ~store_path:store)
+  in
+  let commit ~author ~kind body =
+    let (_ : Authz_zone.committed) =
+      accepted (Authz_zone.commit zone { Authz_zone.author; kind; body = accepted body })
+    in
+    ()
+  in
+  let user_id = accepted (Authz_types.User_id.of_string "user-of-the-case") in
+  let invite_id = accepted (Authz_types.Invite_id.of_string "invite-of-the-case") in
+  commit
+    ~author:Authz_records.Author.Local_operator
+    ~kind:Authz_record.Kind.Invite
+    (Authz_invite_event.to_body
+       (Authz_invite_event.Issued
+          { invite_id
+          ; token_digest = Authz_invite_event.Token_digest.of_token "token-of-the-case"
+          ; expires_at_ms = now_ms () + 3_600_000
+          ; role = Authz_invite_event.Admin
+          }));
+  commit
+    ~author:(Authz_records.Author.Authenticated (Authz_types.Principal.Human user_id))
+    ~kind:Authz_record.Kind.Admission
+    (Authz_admission_event.to_body
+       { Authz_admission_event.user_id
+       ; identity = accepted (Authz_external_identity.google ~sub:"admin-of-the-case")
+       ; through = Authz_admission_event.Invite invite_id
+       ; membership =
+           { workspace_id = workspace
+           ; account_home_namespace =
+               accepted (Authz_types.Account_home_namespace.of_string "ns-of-the-case")
+           }
+       });
+  accepted
+    (Authz_browser_session.issue
+       zone
+       ~user_id
+       ~draw:(fun () -> "session-of-the-case")
+       ~replaces:None)
+;;
+
 let test_serves_its_table_alone () =
   Unix.putenv github_secret_env "secret-of-the-case";
   with_installation
     ~auth_config:
       (with_github_client ~redirect_uri:https_redirect ~client_secret_env:github_secret_env)
-    (fun env { base; config = _; store = _; multi_account } ->
+    (fun env { base; config = _; store; multi_account } ->
+    let signed_in = an_admin_signed_in env ~base ~store in
     let port = free_port () in
     let net = Eio.Stdenv.net env in
     with_lease multi_account
@@ -1772,6 +1828,38 @@ let test_serves_its_table_alone () =
         "POST /api/v1/config/patch with no credential"
         401
         (fst (request ~net ~port ~meth:"POST" "/api/v1/config/patch"));
+      (* A request with a credential is recorded before it is answered, so the
+         person who reads the list finds the reading itself in it. *)
+      (let program = "the browser of the case" in
+       let status, (_ : string list), body =
+         exchange
+           ~net
+           ~port
+           ~headers:
+             [ ( "Cookie"
+               , Authz_browser_request.session_cookie
+                 ^ "="
+                 ^ Authz_browser_session.Cookie.to_value signed_in )
+             ; "User-Agent", program
+             ]
+           ~meth:"GET"
+           Login_session_routes.path
+       in
+       Alcotest.(check int) ("the sign-ins of the Admin: " ^ body) 200 status;
+       match Yojson.Safe.Util.(json_of "the sign-ins" body |> member "sessions" |> to_list) with
+       | [ session ] ->
+         let open Yojson.Safe.Util in
+         Alcotest.(check (option string))
+           "the program that asked"
+           (Some program)
+           (member "client" session |> to_string_option);
+         Alcotest.(check bool)
+           "worked since the server started"
+           true
+           (member "last_used_at_ms" session |> to_int
+            >= (json_of "the sign-ins" body |> member "recorded_since_ms" |> to_int))
+       | sessions ->
+         Alcotest.failf "%d sign-ins of an Admin with one: %s" (List.length sessions) body);
       Alcotest.(check int)
         "an MCP message with no credential"
         401

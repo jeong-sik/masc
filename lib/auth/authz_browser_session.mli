@@ -82,8 +82,10 @@ val refusal_to_string : refusal -> string
     stopped or disagree gives no such snapshot, so no cookie acts on one. *)
 val authenticate : Authz_zone.trusted -> now_ms:int -> Cookie.t -> (signed_in, refusal) result
 
-(** Ends the session of [user_id], who signs out. The caller matched the
-    cookie with {!authenticate} first. *)
+(** Ends the session [session_id]. [user_id] writes the record. The state refuses
+    the session of another person, unless [user_id] is an Admin. A session that
+    a stop of its person ended is refused as one that ended already
+    ({!Authz_session_state.Already_ended}). *)
 val sign_out
   :  Authz_zone.t
   -> user_id:Authz_types.User_id.t

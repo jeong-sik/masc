@@ -129,17 +129,21 @@ val read_pat : base_path:string -> (Authz_credential_token.Pat.t, pat_read_error
     keeper-events-reach-their-readers D7). *)
 val mcp_pat_scope : Authz_types.Authorization_scope.t
 
-(** Canonical JSON request body for [POST /api/v1/auth/pats] carrying
-    {!mcp_pat_scope} and [expires_at_ms] in the member order required by
-    {!Login_pat_routes}. *)
-val mcp_pat_issue_body : expires_at_ms:int option -> string
-
 type mcp_client =
   | Env
   | Codex
   | Claude_desktop
 
 val mcp_client_of_string : string -> mcp_client option
+
+(** Default PAT name for [masc mcp-config] ([mcp-config <client>], RFC
+    a-person-sees-and-ends-where-they-are-signed-in §2.5). *)
+val mcp_pat_name : mcp_client -> Authz_name.t
+
+(** Canonical JSON request body for [POST /api/v1/auth/pats] carrying [name],
+    {!mcp_pat_scope} and [expires_at_ms] in the member order required by
+    {!Login_pat_routes}. *)
+val mcp_pat_issue_body : name:Authz_name.t -> expires_at_ms:int option -> string
 
 (** Renders a ready MCP client configuration block carrying a Multi-Account
     scoped PAT and a token-free [dashboard_url]. *)

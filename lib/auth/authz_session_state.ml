@@ -55,6 +55,12 @@ let find_active t session_id ~now_ms =
     if now_ms - issued_at_ms >= lifetime_ms then Error Expired else Ok session
 ;;
 
+let active_of_user t user_id ~now_ms =
+  List.filter
+    (fun (session_id, (_ : session)) -> Result.is_ok (find_active t session_id ~now_ms))
+    (of_user t user_id)
+;;
+
 type refusal =
   | Already_issued of Session_id.t
   | Issued_for_another of

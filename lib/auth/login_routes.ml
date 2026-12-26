@@ -196,6 +196,12 @@ let json ?(cookies = []) status fields =
 
 let json_refused ?cookies failure text = json ?cookies (failure_status failure) [ "error", `String text ]
 
+let no_content = { status = No_content_204; headers = [ no_store ]; body = "" }
+
+let clearing_the_session answer =
+  { answer with headers = answer.headers @ [ set_cookie Q.clear_session_cookie ] }
+;;
+
 (* The reason names a path of the server (issue #50018), so it goes to the
    log and the person gets one fixed sentence. *)
 let zone_uncertain_message uncertain =
@@ -534,8 +540,7 @@ let logout t request =
      | Ok Q.No_session -> json_refused Unauthorized no_session
      | Ok (Q.Session { cookie = _; signed_in = { Bs.user_id; session_id; expires_at_ms = _ } }) ->
        (match Bs.sign_out t.zone ~user_id session_id with
-        | Ok () ->
-          { status = No_content_204; headers = [ no_store; set_cookie Q.clear_session_cookie ]; body = "" }
+        | Ok () -> clearing_the_session no_content
         | Error error -> json_refused (not_written error) (Authz_write.error_to_string error)))
 ;;
 

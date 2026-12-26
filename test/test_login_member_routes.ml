@@ -714,6 +714,54 @@ let a_change_names_its_author_and_what_it_changed () =
     | [] -> Alcotest.fail "no changes")
 ;;
 
+(* What an Admin did to somebody else is shown, with whose it was. What a
+   person did with their own is not, so the changes that matter are not lost
+   among sign-ins and sign-outs. *)
+let ending_what_is_somebody_elses_is_shown () =
+  with_ring (fun t ->
+    let member_id = a_member_joins t 7 in
+    let their_session () = Bs.Cookie.session_id (session_for t.zone member_id) in
+    let pat_of user_id =
+      match
+        Authz_pat.issue t.zone ~user_id ~draw ~scope:Authorization_scope.all ~expires_at_ms:None
+      with
+      | Ok token -> Authz_credential_token.Pat.id token
+      | Error error -> Alcotest.failf "no PAT: %s" (Authz_write.error_to_string error)
+    in
+    let written label = function
+      | Ok () -> ()
+      | Error error -> Alcotest.failf "%s: %s" label (Authz_write.error_to_string error)
+    in
+    let before = List.length (changes_of (read_changes t t.admin)) in
+    let shown () =
+      let changes = changes_of (read_changes t t.admin) in
+      List.filteri (fun index (_ : (string * Yojson.Safe.t) list) -> index < List.length changes - before) changes
+      |> List.map (fun fields -> `Assoc (object_field "change" fields))
+    in
+    written
+      "the Member signs out"
+      (Bs.sign_out t.zone ~user_id:member_id (their_session ()));
+    written
+      "the Member ends their PAT"
+      (Authz_pat.revoke t.zone ~user_id:member_id (pat_of member_id));
+    Alcotest.(check (list json)) "a person's own are not shown" [] (shown ());
+    let session_id = their_session () in
+    let pat_id = pat_of member_id in
+    written "the Admin ends the session" (Bs.sign_out t.zone ~user_id:t.admin_id session_id);
+    written "the Admin ends the PAT" (Authz_pat.revoke t.zone ~user_id:t.admin_id pat_id);
+    let whose = "user_id", `String (User_id.to_string member_id) in
+    Alcotest.(check (list json))
+      "what the Admin ended, newest first"
+      [ `Assoc [ "kind", `String "pat_revoked"; "pat_id", `String (Pat_id.to_string pat_id); whose ]
+      ; `Assoc
+          [ "kind", `String "session_ended"
+          ; "session_id", `String (Session_id.to_string session_id)
+          ; whose
+          ]
+      ]
+      (shown ()))
+;;
+
 (* [more] and [older] are two facts. A ring that holds two changes lets the
    oldest of the three go: its page shows the two it holds and nothing older is
    in the ring, so [more] is false, while the log file does hold an older one,
@@ -766,6 +814,10 @@ let () =
             "a change names its author and what it changed"
             `Quick
             a_change_names_its_author_and_what_it_changed
+        ; Alcotest.test_case
+            "ending what is somebody else's is shown"
+            `Quick
+            ending_what_is_somebody_elses_is_shown
         ; Alcotest.test_case
             "a ring that let a change go says older and not more"
             `Quick

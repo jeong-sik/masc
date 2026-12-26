@@ -661,7 +661,7 @@ let pat_with router browser ~csrf effects =
       ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
       ~body:
         (Printf.sprintf
-           {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":%s},"expires_at_ms":null}|}
+           {|{"name":"a test","scope":{"runtimes":"all","channels":["direct"],"allowed_effects":%s},"expires_at_ms":null}|}
            effects)
   in
   match member "token" issued with

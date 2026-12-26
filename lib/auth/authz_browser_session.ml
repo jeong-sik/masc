@@ -139,5 +139,21 @@ let authenticate (trusted : Authz_zone.trusted) ~now_ms (cookie : Cookie.t) =
 ;;
 
 let sign_out zone ~user_id session_id =
-  write zone ~user_id (Authz_session_event.Revoked { session_id })
+  let cut_off (state : Authz_state.t) =
+    match Authz_session_state.find state.sessions session_id with
+    | Some { Authz_session_state.status = Authz_session_state.Cut_off; _ } ->
+      Some (Authz_state.Session (Authz_session_state.Already_ended session_id))
+    | Some
+        { Authz_session_state.status =
+            Authz_session_state.Open | Authz_session_state.Revoked | Authz_session_state.Replaced _
+        ; _
+        }
+    | None -> None
+  in
+  Authz_write.write_unless
+    zone
+    ~refused:cut_off
+    ~author:(Author.person user_id)
+    ~kind:Authz_record.Kind.Session
+    (Authz_session_event.to_body (Authz_session_event.Revoked { session_id }))
 ;;

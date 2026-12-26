@@ -54,6 +54,12 @@ let find_active t pat_id ~now_ms =
   | Some ({ status = Open; expires_at_ms = None; _ } as pat) -> Ok pat
 ;;
 
+let active_of_user t user_id ~now_ms =
+  List.filter
+    (fun (pat_id, (_ : pat)) -> Result.is_ok (find_active t pat_id ~now_ms))
+    (of_user t user_id)
+;;
+
 type refusal =
   | Already_issued of Pat_id.t
   | Issued_for_another of

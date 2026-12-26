@@ -68,3 +68,15 @@ let write zone ~author ~kind body =
   let* (_ : Authz_zone.committed) = commit zone ~author ~kind body in
   Ok ()
 ;;
+
+let write_unless zone ~refused ~author ~kind body =
+  let guard state ~at_ms:(_ : int) =
+    match refused state with
+    | None -> Ok ()
+    | Some refusal -> Error refusal
+  in
+  let* committed = commit_if zone ~guard ~author ~kind body in
+  match committed with
+  | Ok (_ : Authz_zone.committed) -> Ok ()
+  | Error refusal -> Error (Commit_failed (Authz_zone.Refused refusal))
+;;

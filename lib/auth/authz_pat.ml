@@ -6,28 +6,32 @@ module Token = Authz_credential_token.Pat
 
 open Result.Syntax
 
-let write zone ~user_id event =
-  Authz_write.write
-    zone
-    ~author:(Author.person user_id)
-    ~kind:Authz_record.Kind.Pat
-    (Authz_pat_event.to_body event)
-;;
+let kind = Authz_record.Kind.Pat
 
-let issue ?name zone ~user_id ~draw ~scope ~expires_at_ms =
+(* The token of a new PAT, and the record that issues it. *)
+let prepare ?name zone ~user_id ~draw ~scope ~expires_at_ms =
   let* pat_id =
     Authz_write.draw_id ~draw ~of_string:Pat_id.of_string ~taken:(fun pat_id ->
       Option.is_some (Authz_pat_state.find (Authz_zone.snapshot zone).state.pats pat_id))
   in
   let token = Token.draw pat_id in
   let secret_digest = Token.secret_digest token in
-  let* () =
-    write
-      zone
-      ~user_id
-      (Authz_pat_event.Issued { pat_id; user_id; secret_digest; scope; expires_at_ms; name })
-  in
+  Ok
+    ( token
+    , Authz_pat_event.to_body
+        (Authz_pat_event.Issued { pat_id; user_id; secret_digest; scope; expires_at_ms; name }) )
+;;
+
+let issue ?name zone ~user_id ~draw ~scope ~expires_at_ms =
+  let* token, body = prepare ?name zone ~user_id ~draw ~scope ~expires_at_ms in
+  let* () = Authz_write.write zone ~author:(Author.person user_id) ~kind body in
   Ok token
+;;
+
+let issue_if ?name zone ~guard ~user_id ~draw ~scope ~expires_at_ms =
+  let* token, body = prepare ?name zone ~user_id ~draw ~scope ~expires_at_ms in
+  let* checked = Authz_write.commit_if zone ~guard ~author:(Author.person user_id) ~kind body in
+  Ok (Result.map (fun (_ : Authz_zone.committed) -> token) checked)
 ;;
 
 type signed_in =
@@ -92,4 +96,18 @@ let authenticate (trusted : Authz_zone.trusted) ~now_ms token =
         Ok { user_id; pat_id; pat_scope = { Pat_scope.scope; expires_at } })
 ;;
 
-let revoke zone ~user_id pat_id = write zone ~user_id (Authz_pat_event.Revoked { pat_id })
+let revoke zone ~user_id pat_id =
+  let cut_off (state : Authz_state.t) =
+    match Authz_pat_state.find state.pats pat_id with
+    | Some { Authz_pat_state.status = Authz_pat_state.Cut_off; _ } ->
+      Some (Authz_state.Pat (Authz_pat_state.Already_revoked pat_id))
+    | Some { Authz_pat_state.status = Authz_pat_state.Open | Authz_pat_state.Revoked; _ } | None ->
+      None
+  in
+  Authz_write.write_unless
+    zone
+    ~refused:cut_off
+    ~author:(Author.person user_id)
+    ~kind
+    (Authz_pat_event.to_body (Authz_pat_event.Revoked { pat_id }))
+;;

@@ -28,7 +28,7 @@ let a_pat_acts_until_it_is_revoked () =
         ~path:"/api/v1/auth/pats"
         ~headers:(("Content-Type", "application/json") :: headers)
         ~body:
-          {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
+          {|{"name":"a test","scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
     in
     let issued = issue admin (changing ~csrf ()) in
     Alcotest.(check int) ("issued: " ^ issued.body) 200 issued.status;
@@ -62,6 +62,68 @@ let a_pat_acts_until_it_is_revoked () =
       "the revoked PAT does not act"
       ("401 " ^ Masc.Auth_gate.reason_to_string (Masc.Auth_gate.Pat_refused Authz_pat.Ended))
       (whoami router (fresh_browser ()) ~headers:bearer ()))
+;;
+
+(* The routes of a person's sign-ins over HTTP: each path reaches its own
+   function, behind the checks of a browser session. What they answer in every
+   case is [test_login_session_routes]. *)
+let a_person_ends_sign_ins_over_http () =
+  with_installation (fun t ->
+    let sessions = "/api/v1/auth/sessions" in
+    let signed_in ?fields label =
+      let browser = fresh_browser () in
+      Alcotest.(check int) label 200 (sign_in ?fields t browser ~user_id:583231).status;
+      browser
+    in
+    let here = signed_in ~fields:[ "invite", admin_token ] "the Admin joins" in
+    let laptop = signed_in "the Admin signs in on a laptop" in
+    let phone = signed_in "and on a phone" in
+    let rows (reply : reply) list =
+      Alcotest.(check int) (list ^ ": " ^ reply.body) 200 reply.status;
+      Yojson.Safe.Util.(Yojson.Safe.from_string reply.body |> member list |> to_list)
+    in
+    let own_session browser =
+      let open Yojson.Safe.Util in
+      match
+        List.filter
+          (fun row -> member "current" row |> to_bool)
+          (rows (send browser t.router ~meth:"GET" ~path:sessions) "sessions")
+      with
+      | [ row ] -> member "session_id" row |> to_string
+      | current -> Alcotest.failf "%d current sessions" (List.length current)
+    in
+    let acts browser = (send browser t.router ~meth:"GET" ~path:"/auth/session").status = 200 in
+    check_owner_bound_read
+      ~router:t.router
+      ~browser:here
+      ~user_id:(user_of t here)
+      ~path:sessions
+      ~rows_field:"sessions";
+    let csrf = csrf_of t here in
+    let change ?(headers = changing ~csrf ()) ~meth path = send here t.router ~meth ~path ~headers in
+    let of_the_laptop = sessions ^ "/" ^ own_session laptop in
+    let end_all =
+      Printf.sprintf "/api/v1/auth/members/%s/end-credentials" (User_id.to_string (user_of t here))
+    in
+    List.iter
+      (fun (meth, path) ->
+        Alcotest.(check int)
+          (meth ^ " " ^ path ^ " with no CSRF token")
+          403
+          (change ~headers:(changing ()) ~meth path).status)
+      [ "DELETE", of_the_laptop; "POST", sessions ^ "/end-others"; "POST", end_all ];
+    Alcotest.(check int) "the laptop is ended" 204 (change ~meth:"DELETE" of_the_laptop).status;
+    Alcotest.(check (list bool))
+      "and nothing else is"
+      [ true; false; true ]
+      (List.map acts [ here; laptop; phone ]);
+    let others = change ~meth:"POST" (sessions ^ "/end-others") in
+    Alcotest.(check string) "the others are ended" {|{"ended":1}|} others.body;
+    let everybodys = send here t.router ~meth:"GET" ~path:"/api/v1/auth/credentials" in
+    Alcotest.(check int) "the one sign-in that is left" 1 (List.length (rows everybodys "sessions"));
+    let all = change ~meth:"POST" end_all in
+    Alcotest.(check int) ("the Admin's own are ended: " ^ all.body) 200 all.status;
+    Alcotest.(check (list string)) "with the cookie" [] (List.map fst here.cookies))
 ;;
 
 (* The status of the answer, and its code when it has one. *)
@@ -1359,6 +1421,7 @@ let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
                   { cookies = [ Q.session_cookie, Authz_browser_session.Cookie.to_value local_cookie ] }
                 in
                 let local_csrf = Authz_browser_session.csrf_token local_cookie in
+                let pat_name = Authz_local_operator.mcp_pat_name Authz_local_operator.Env in
                 let pat_reply =
                   send
                     local_browser
@@ -1366,18 +1429,45 @@ let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
                     ~meth:"POST"
                     ~path:Login_pat_routes.path
                     ~headers:(("Content-Type", "application/json") :: changing ~csrf:local_csrf ())
-                    ~body:(Authz_local_operator.mcp_pat_issue_body ~expires_at_ms:None)
+                    ~body:(Authz_local_operator.mcp_pat_issue_body ~name:pat_name ~expires_at_ms:None)
                 in
                 Alcotest.(check int)
                   ("Local_operator session issues MCP PAT via HTTP: " ^ pat_reply.body)
                   200
                   pat_reply.status;
-                match member "token" pat_reply with
-                | Some (`String raw_tok) ->
-                  (match Authz_credential_token.read raw_tok with
-                   | Authz_credential_token.Pat_token (_ : Authz_credential_token.Pat.t) -> ()
-                   | _ -> Alcotest.failf "expected mpat_ token, got %S" raw_tok)
-                | _ -> Alcotest.failf "PAT response omitted token: %s" pat_reply.body)))))
+                (match member "token" pat_reply with
+                 | Some (`String raw_tok) ->
+                   (match Authz_credential_token.read raw_tok with
+                    | Authz_credential_token.Pat_token (_ : Authz_credential_token.Pat.t) -> ()
+                    | _ -> Alcotest.failf "expected mpat_ token, got %S" raw_tok)
+                 | _ -> Alcotest.failf "PAT response omitted token: %s" pat_reply.body);
+                let expected_pat_id =
+                  match member "pat_id" pat_reply with
+                  | Some (`String id) -> id
+                  | _ -> Alcotest.failf "PAT response omitted pat_id: %s" pat_reply.body
+                in
+                let listed = send local_browser router ~meth:"GET" ~path:Login_pat_routes.path in
+                Alcotest.(check int) ("listed MCP PAT: " ^ listed.body) 200 listed.status;
+                let pat_rows =
+                  Yojson.Safe.from_string listed.body
+                  |> Yojson.Safe.Util.member "pats"
+                  |> Yojson.Safe.Util.to_list
+                in
+                match
+                  List.find_opt
+                    (fun row ->
+                      String.equal
+                        (Yojson.Safe.Util.member "pat_id" row |> Yojson.Safe.Util.to_string)
+                        expected_pat_id)
+                    pat_rows
+                with
+                | Some row ->
+                  Alcotest.(check (option string))
+                    "issued MCP PAT carries its mcp-config name"
+                    (Some "mcp-config env")
+                    (Yojson.Safe.Util.member "name" row |> Yojson.Safe.Util.to_string_option)
+                | None ->
+                  Alcotest.failf "issued MCP PAT %s not in list: %s" expected_pat_id listed.body)))))
   in
   check_oauth_admin_refused ();
   check_local_operator_allowed ()
@@ -1386,6 +1476,7 @@ let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
 let suites =
   [ ( "keys and members"
     , [ Alcotest.test_case "a PAT acts until it is revoked" `Quick a_pat_acts_until_it_is_revoked
+      ; Alcotest.test_case "a person ends sign-ins" `Quick a_person_ends_sign_ins_over_http
       ; Alcotest.test_case "a person removes a key account" `Quick a_person_removes_a_key_account
       ; Alcotest.test_case "a person registers a key" `Quick a_person_registers_a_key
       ; Alcotest.test_case "an HTTP provider key over the routes" `Quick an_http_provider_key_over_the_routes

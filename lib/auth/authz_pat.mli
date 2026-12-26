@@ -21,6 +21,20 @@ val issue
   -> expires_at_ms:int option
   -> (Authz_credential_token.Pat.t, Authz_write.error) result
 
+(** {!issue}, for a request that may be out of date by the time its record is
+    written: [guard] reads the state the record lands on
+    ({!Authz_write.commit_if}). [Ok (Error reason)] is its refusal, and there is
+    no PAT. *)
+val issue_if
+  :  ?name:Authz_name.t
+  -> Authz_zone.t
+  -> guard:(Authz_state.t -> at_ms:int -> (unit, 'reason) result)
+  -> user_id:Authz_types.User_id.t
+  -> draw:(unit -> string)
+  -> scope:Authz_types.Authorization_scope.t
+  -> expires_at_ms:int option
+  -> ((Authz_credential_token.Pat.t, 'reason) result, Authz_write.error) result
+
 (** What a PAT acts as. [pat_scope] is the scope of the PAT, with its expiry in
     seconds since the epoch, as {!Authz_decision} reads it. *)
 type signed_in =
@@ -53,7 +67,9 @@ val authenticate
   -> (signed_in, refusal) result
 
 (** Ends a PAT. [user_id] writes the record. The state refuses the PAT of
-    another Human, unless [user_id] is an Admin. *)
+    another Human, unless [user_id] is an Admin. A PAT that a stop of its Human
+    ended is refused as one that was revoked already
+    ({!Authz_pat_state.Already_revoked}). *)
 val revoke
   :  Authz_zone.t
   -> user_id:Authz_types.User_id.t

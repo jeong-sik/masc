@@ -66,6 +66,14 @@ val find_active
   -> now_ms:int
   -> (session, inactive) result
 
+(** Every session of [user_id] that {!find_active} gives, in the order of the
+    ids. *)
+val active_of_user
+  :  t
+  -> Authz_types.User_id.t
+  -> now_ms:int
+  -> (Authz_types.Session_id.t * session) list
+
 type refusal =
   | Already_issued of Authz_types.Session_id.t
       (** The id names a session, open or not. *)

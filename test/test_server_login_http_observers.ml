@@ -236,7 +236,7 @@ let whoami_carries_the_observer_position () =
         send admin router ~meth:"POST" ~path:"/api/v1/auth/pats"
           ~headers:(("Content-Type", "application/json") :: changing ~csrf:(csrf_of t admin) ())
           ~body:
-            {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
+            {|{"name":"a test","scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state"]},"expires_at_ms":null}|}
       in
       Alcotest.(check int) ("issue a PAT: " ^ issued.body) 200 issued.status;
       let token =
@@ -620,7 +620,8 @@ let play_events_sse_binding_revocation_and_expiry () =
           let body =
             Yojson.Safe.to_string
               (`Assoc
-                 [ ( "scope"
+                 [ "name", `String "a test"
+                 ; ( "scope"
                    , `Assoc
                        [ "runtimes", `String "all"
                        ; "channels", `List [ `String "direct" ]
@@ -971,7 +972,7 @@ let hub_keeper_events_reach_only_their_readers () =
               ~path:"/api/v1/auth/pats"
               ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
               ~body:
-                {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state","use_tool"]},"expires_at_ms":null}|}
+                {|{"name":"a test","scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state","use_tool"]},"expires_at_ms":null}|}
           in
           Alcotest.(check int) ("issue an Admin PAT: " ^ pat_reply.body) 200 pat_reply.status;
           let admin_pat =

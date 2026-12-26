@@ -119,9 +119,10 @@ A token with `read_state` calls the tools that need only `read_state`, such as
 2. Connect a subscription in **Account → My Model Accounts**
    (`/dashboard#/account/providers`). The endpoint has no tool for this
    step: the login of a CLI needs the browser.
-3. In **Account → Access Tokens** (`/dashboard#/account/pats`), pick the
-   **MCP Full** scope preset and press **Issue Token**. The token carries
-   this scope, which every tool needs:
+3. In **Account → Access Tokens** (`/dashboard#/account/pats`), give the
+   token a name that says where it goes, pick the **MCP Full** scope preset
+   and press **Issue Token**. The token carries this scope, which every tool
+   needs:
 
    ```json
    {"runtimes":"all","channels":["direct"],"allowed_effects":["invoke_model","manage_own_keeper","manage_own_provider","read_state","use_tool"]}
@@ -131,8 +132,11 @@ A token with `read_state` calls the tools that need only `read_state`, such as
    It calls `masc_whoami`, `masc_my_patches`, `masc_my_patch_jacks` and the
    server's tools that need only `read_state`, and the other tools above
    refuse it. A script that issues a token itself
-   (`POST /api/v1/auth/pats`) sends the labels of `allowed_effects` in
-   ascending order; another order is refused.
+   (`POST /api/v1/auth/pats`) sends
+   `{"name": "...", "scope": {...}, "expires_at_ms": ...}` with the members in
+   this order, and the labels of `allowed_effects` in ascending order; another
+   order is refused. `expires_at_ms` is `null` for a token that does not
+   expire.
 
    A turn runs on your subscription, so the token must allow it as a turn:
    its scope holds `invoke_model` and `use_tool`, the `direct` channel, and

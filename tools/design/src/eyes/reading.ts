@@ -25,6 +25,7 @@ export const ratio = (one: string, other: string): number => {
 const LARGE = 24, LARGE_BOLD = 18.66, BOLD = 700
 const isLarge = ({ size, weight }: Pick<Line, 'size' | 'weight'>): boolean => size >= LARGE || (size >= LARGE_BOLD && weight >= BOLD)
 const TOUCHES_BOX = 2.5
+const TENTH = 0.1       // Lengths come in tenths of a pixel.
 const FAINTEST = 0.05
 /** Whether its letters have an ink of their own to read. */
 export const isInked = ({ tints }: Pick<Line, 'tints'>): boolean => tints.some(t => t.strength > FAINTEST)
@@ -60,6 +61,9 @@ const cutTo = (value: number, digits: number) => Math.floor(value * 10 ** digits
 const times = (n: number) => (n > 1 ? `, ${n}x` : '')
 const most = <T>(list: readonly T[], of: (one: T) => number): T => list.reduce((a, b) => (of(b) > of(a) ? b : a))
 
+/** The page ends before this line, and cannot be scrolled down to it. */
+export const isBelow = (l: Line, { end }: Pick<Facts, 'end'>): boolean => end !== null && l.lost > 0 && l.lost <= l.ink.y + l.ink.h - end + TENTH
+
 export function measureWords({ facts, lines, meetings }: Sight, note: Notes): void {
   const { blocks } = facts, at = (l: Line) => l.at
   /** Each element by its worst line, and all those where the number is 0 in one. A line that was not measured is in neither. */
@@ -72,7 +76,7 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
     }
     if (well) note(check, [0, 1], '', undefined)
   }
-  each('clipped', lines.filter(l => !l.drawn), l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
+  each('clipped', lines.filter(l => !l.drawn && !isBelow(l, facts)), l => l.lost, HUNDREDTHS, l => `${l.lost}px of "${l.text}" cannot be seen: its box ends there, at ${at(l)}`)
   const seen = lines.filter(l => l.shown && !l.drawn && !l.behind && isInked(l))
   each('covered', seen, l => l.covered, HUNDREDTHS, (l, by) => `something lies over "${l.text}" at ${at(l)} and hides ${Math.round(by * 100)}% of it`)
   each('outside', seen, l => (l.out?.by ?? 0) / l.size, HUNDREDTHS, l => `"${l.text}" at ${at(l)} sticks out of ${l.out!.box} by ${l.out!.by}px`)

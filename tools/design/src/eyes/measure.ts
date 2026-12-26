@@ -1,12 +1,12 @@
 // Measures a drawing for all that every drawing promises. Nothing is judged:
 // every place is handed on with its number.
-import { type Check, CHECKS, type Measured, type Notes, type Sight } from './checks.ts'
-import { measureWords } from './reading.ts'
+import { type Check, CHECKS, HUNDREDTHS, type Measured, type Notes, type Sight } from './checks.ts'
+import { isBelow, measureWords } from './reading.ts'
 import { measureThings } from './things.ts'
-import type { Share } from '../share.ts'
+import { inParts, type Share } from '../share.ts'
 
 export function measure(sight: Sight): Measured[] {
-  const { facts, frame, blank } = sight, found: Measured[] = []
+  const { facts, frame, lines, blank } = sight, found: Measured[] = []
   const kinds = new Map(CHECKS.map(({ check, kind }) => [check, kind]))
   const meantAt = (check: Check, place: string) => { const said = facts.meant[place]; return said?.kinds.includes(kinds.get(check)!) ? said.why : undefined }
   const note: Notes = Object.assign((check: Check, value: Share, say: string, place: string | undefined, like: string | undefined = place) => {
@@ -17,6 +17,10 @@ export function measure(sight: Sight): Measured[] {
   const past = (list: readonly string[]) => (list.length ? ` at ${list.join(', ')}` : '')
   note('spill', [facts.spill, 1], `the page runs ${facts.spill}px past the right edge${past(facts.spilling)}`, facts.spilling[0])
   if (frame.fixed) { const by = Math.max(0, facts.height - frame.height); note('below', [by, 1], `the drawing runs ${by}px below its frame`, undefined) }
+  else if (facts.end !== null) {
+    const below = lines.filter(l => !l.drawn && isBelow(l, facts)), [first] = below, by = Math.max(0, ...below.map(l => l.lost))
+    note('below', inParts(by, HUNDREDTHS), first ? `the page cannot be scrolled, but goes on for ${by}px below the screen, from "${first.text}" at ${first.at}` : '', undefined)
+  }
   measureWords(sight, note)
   measureThings(sight, note)
   return found

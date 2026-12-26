@@ -19,6 +19,8 @@ export interface Facts extends Boxes {
   readonly height: number
   /** How far the page runs past the right edge of the screen. */
   readonly spill: number
+  /** Where it ends, if it cannot be scrolled down. */
+  readonly end: number | null
   /** The colour that everything stands on, and what lies over that colour. */
   readonly page: Hex
   readonly behind: Pattern | undefined
@@ -36,7 +38,7 @@ export interface Facts extends Boxes {
 export function readPage(mark: string): Facts {
   const tools = inside(mark), words = readWords(tools), { again, meetings } = readMeetings(words), { root, width } = tools
   return {
-    width, height: Math.ceil(root.scrollHeight), page: tools.hex(tools.under(document.body) ?? tools.ground),
+    width, height: Math.ceil(root.scrollHeight), end: tools.end, page: tools.hex(tools.under(document.body) ?? tools.ground),
     behind: [document.body, root].map(e => patternOf(tools.style(e).backgroundImage)).find(Boolean),
     // A page that cannot be scrolled sideways cuts off what runs past its edge.
     spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width),

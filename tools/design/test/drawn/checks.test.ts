@@ -56,6 +56,7 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     <a href="#" style="display:block;width:90px;height:40px;overflow:hidden;background:${DARK};text-indent:-9999px">Slow Bread</a>`],
   ['a page that can be scrolled from under a bar at the bottom of the screen', [], TEXT.repeat(14) + bar('bottom:0')],
   ['a page whose first lines stand under a bar', ['covered'], TEXT.repeat(14) + bar('top:0')],
+  ['a page that cannot be scrolled and goes on below the screen', ['below'], `<style>html, body { height: 100%; overflow: hidden }</style>${TEXT.repeat(14)}`],
   ['a page behind a dark layer and a question', [], `${TEXT}<div style="position:fixed;inset:0;background:rgba(0,0,0,.6)"></div>${bar('top:30px')}`],
   ['a band of words that never stops, from one edge of the screen to the other', [], `<style>@keyframes run { to { transform: translateX(-50%) } }</style>
     <div style="overflow:hidden;margin:0 -20px"><p style="display:inline-block;margin:0;white-space:nowrap;animation:run 20s linear infinite">${TEXT}</p></div>`],

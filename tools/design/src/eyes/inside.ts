@@ -73,6 +73,31 @@ export function inside(mark: string) {
   /** What two boxes share, and how much that is. */
   const both = (a: Rect, b: Rect): Rect => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) })
   const extent = (r: Rect) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top)
+
+  // -- What stays on the screen while the page moves below it. --
+  const DRAWN = 0.05      // How opaque a fill has to be.
+  const ROOM = 2          // Above a bar, in heights of the line that comes out there.
+  const MOST = 0.9        // Of the screen.
+  const isHeld = (e: Element | null): boolean => !!e && (/fixed|sticky/.test(style(e).position) || isHeld(e.parentElement))
+  const bars = [...document.body.querySelectorAll('*')].flatMap(e => {
+    const s = style(e), isDrawn = paint(s.backgroundColor)[3] > DRAWN || s.backgroundImage !== 'none'
+    return isDrawn && isHeld(e) && shown(e) && !hidden(e) ? [{ bar: e, box: onPage(e.getBoundingClientRect()) }] : []
+  })
+  const isLayer = ({ left, top, right, bottom }: Rect) => right - left >= MOST * width && bottom - top >= MOST * innerHeight
+  const stops = [root, document.body].some(e => /hidden|clip/.test(style(e).overflowY)), rest = stops ? 0 : root.scrollHeight - innerHeight
+  /** Where a page ends that cannot be scrolled down. One that only a dialog holds goes on. */
+  const end = stops && !bars.some(({ box }) => isLayer(box)) ? innerHeight : null
+  /** Whether one of them lies over this part of an element, and only for now: the page is scrolled from under a bar that
+   *  has room above it, and a layer over the whole screen is closed. */
+  const isBehind = (e: Element, part: Rect): boolean => bars.some(({ bar, box }) => {
+    const here = both(part, box), goes = part.bottom - box.top
+    if (!extent(here) || bar.contains(e)) return false
+    const passes = !isHeld(e) && box.top > ROOM * (part.bottom - part.top) && goes <= rest, closes = isLayer(box)
+    const stack = passes || closes ? document.elementsFromPoint((here.left + here.right) / 2 - scrollX, (here.top + here.bottom) / 2 - scrollY) : []
+    const over = stack.findIndex(o => bar.contains(o)), own = stack.findIndex(o => e.contains(o) && !bar.contains(o))
+    return over >= 0 && (own < 0 || over < own)
+  })
+
   interface View {
     /** Past it nothing is ever seen. */ readonly shut: Rect; /** Past it something has to be scrolled first. */ readonly open: Rect
     /** Something moves it within the box that cuts it off, or can. */ readonly shifts: boolean
@@ -87,7 +112,7 @@ export function inside(mark: string) {
   }
   const stays = [root, document.body].some(e => /hidden|clip/.test(style(e).overflowX))
   const EVERYWHERE: Rect = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
-  const all: View = { shut: { left: 0, top: 0, right: stays ? width : Infinity, bottom: Infinity }, open: { left: 0, top: 0, right: width, bottom: Infinity }, shifts: false, rolls: false }
+  const all: View = { shut: { left: 0, top: 0, right: stays ? width : Infinity, bottom: end ?? Infinity }, open: { left: 0, top: 0, right: width, bottom: end ?? Infinity }, shifts: false, rolls: false }
   const views = new Map<Element, View>()
   const cutTo = (view: Rect, r: Rect, wide: boolean, high: boolean): Rect =>
     both(view, { left: wide ? r.left : -Infinity, right: wide ? r.right : Infinity, top: high ? r.top : -Infinity, bottom: high ? r.bottom : Infinity })
@@ -120,28 +145,6 @@ export function inside(mark: string) {
     return viewIn(position === 'fixed' ? null : position === 'absolute' && e instanceof HTMLElement ? e.offsetParent : e.parentElement)
   }
 
-  // -- What stays on the screen while the page moves below it. --
-  const DRAWN = 0.05      // How opaque a fill has to be.
-  const ROOM = 2          // Above a bar, in heights of the line that comes out there.
-  const MOST = 0.9        // Of the screen.
-  /** How far the page can be scrolled down. */
-  const rest = [root, document.body].some(e => /hidden|clip/.test(style(e).overflowY)) ? 0 : root.scrollHeight - innerHeight
-  const isHeld = (e: Element | null): boolean => !!e && (/fixed|sticky/.test(style(e).position) || isHeld(e.parentElement))
-  const bars = [...document.body.querySelectorAll('*')].flatMap(e => {
-    const s = style(e), isDrawn = paint(s.backgroundColor)[3] > DRAWN || s.backgroundImage !== 'none'
-    return isDrawn && isHeld(e) && shown(e) && !hidden(e) ? [{ bar: e, box: onPage(e.getBoundingClientRect()) }] : []
-  })
-  /** Whether one of them lies over this part of an element, and only for now: the page is scrolled from under a bar that
-   *  has room above it, and a layer over the whole screen is closed. */
-  const isBehind = (e: Element, part: Rect): boolean => bars.some(({ bar, box }) => {
-    const here = both(part, box), goes = part.bottom - box.top
-    if (!extent(here) || bar.contains(e)) return false
-    const passes = !isHeld(e) && box.top > ROOM * (part.bottom - part.top) && goes <= rest, closes = box.right - box.left >= MOST * width && box.bottom - box.top >= MOST * innerHeight
-    const stack = passes || closes ? document.elementsFromPoint((here.left + here.right) / 2 - scrollX, (here.top + here.bottom) / 2 - scrollY) : []
-    const over = stack.findIndex(o => bar.contains(o)), own = stack.findIndex(o => e.contains(o) && !bar.contains(o))
-    return over >= 0 && (own < 0 || over < own)
-  })
-
   /** A field of a form can be named "children", and hides those of the form from whoever asks the form. */
   const kids = (e: Element): HTMLCollection => Reflect.get(Element.prototype, 'children', e)
 
@@ -166,5 +169,5 @@ export function inside(mark: string) {
     return at
   }
 
-  return { root, width, stays, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewIn, isBehind, kids, meant, placeOf }
+  return { root, width, stays, end, tenth, paint, over, hex, style, shown, hidden, ground, under, onPage, both, extent, viewIn, isBehind, kids, meant, placeOf }
 }

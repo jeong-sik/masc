@@ -3,7 +3,7 @@
   "checks": {
     "blank": { "kind": "blank", "text": "something is to be seen", "high": [0, 1], "why": "a style that is never closed, for one, swallows a page and leaves no other trace" },
     "spill": { "kind": "spill", "text": "the page is no wider than its screen", "high": [1, 1], "why": "a pixel comes of rounding" },
-    "below": { "kind": "spill", "text": "a poster, card or slide ends inside its frame", "high": [1, 1], "why": "a pixel comes of rounding" },
+    "below": { "kind": "spill", "text": "a poster, card or slide ends inside its frame, and a page that cannot be scrolled inside the screen", "high": [1, 1], "why": "a pixel comes of rounding" },
     "clipped": { "kind": "clipped", "text": "no box hides a part of its words", "high": [2, 1], "why": "ours: two pixels of the tallest letters come of rounding" },
     "covered": { "kind": "covered", "text": "nothing lies over words", "high": [15, 100], "why": "ours: a stroke that is thinner than a pixel can miss up to 4% of its points" },
     "outside": { "kind": "outside", "text": "words stay inside their box", "high": [15, 100], "why": "ours: in em; less is the overhang of a letter" },

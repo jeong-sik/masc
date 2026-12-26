@@ -216,6 +216,35 @@ let test_try_durable_lock_never_waits () =
       Eio.Promise.resolve signal_leave ());
   ran_once "the lock once released" (File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()))
 
+(* The file appears while a system thread takes the lock, and the caller is
+   cancelled then. A lock taken for it must not stay held: a record lock
+   belongs to the open file, so the next attempt here would find it. *)
+let test_durable_lock_cancelled_while_it_is_taken () =
+  Eio_main.run @@ fun _env ->
+  for _ = 1 to 20 do
+    with_temp_path @@ fun path ->
+    let lock_path = path ^ ".lock" in
+    let body_ran = ref false in
+    let rec until_the_file_appears () =
+      if not (Sys.file_exists lock_path) then (
+        Eio.Fiber.yield ();
+        until_the_file_appears ())
+    in
+    let cancelled =
+      Eio.Fiber.first
+        (fun () ->
+          match File_lock_eio.with_durable_lock ~lock_path (fun () -> body_ran := true) with
+          | Ok () -> false
+          | Error error -> fail (File_lock_eio.durable_lock_error_to_string error))
+        (fun () ->
+          until_the_file_appears ();
+          true)
+    in
+    check bool "the body runs unless the caller was cancelled first" (not cancelled) !body_ran;
+    ran_once "the lock afterwards"
+      (File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()))
+  done
+
 let test_try_durable_lock_held_by_another_process () =
   with_temp_path @@ fun path ->
   let lock_path = path ^ ".lock" in
@@ -527,6 +556,8 @@ let () =
             test_durable_lock_wait_is_cancellable;
           test_case "a durable lock attempt never waits" `Quick
             test_try_durable_lock_never_waits;
+          test_case "a caller cancelled while its lock is taken leaves it free" `Quick
+            test_durable_lock_cancelled_while_it_is_taken;
           test_case "a durable lock attempt sees another process" `Quick
             test_try_durable_lock_held_by_another_process;
           test_case "with_lock symlink convergence and cancelled release" `Quick

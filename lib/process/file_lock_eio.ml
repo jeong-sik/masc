@@ -436,96 +436,110 @@ let verify_locked_fd_matches_path ~lock_path fd =
     Error (unix_failure (error, operation, argument))
 ;;
 
+(* What one attempt at an open lock file found. *)
+type durable_attempt =
+  | Held
+  | Locked of [ `Current | `Stale_inode ]
+
 let acquire_durable_flock ~record ~execution_context lock_path =
   let rec acquire_current_inode retries spent =
-    match open_durable_lock_file ~execution_context lock_path with
+    let process_lock_held = Atomic.make false in
+    (* Verify the locked descriptor still matches the current directory
+       entry at [lock_path]. If another process unlinked the stale lock
+       file after our open and before our lock, release this unlinked
+       inode and re-open so mutual exclusion converges on one inode. *)
+    let verify fd =
+      Result.map (fun found -> Locked found) (verify_locked_fd_matches_path ~lock_path fd)
+    in
+    let attempt fd =
+      Result.bind (try_process_lock fd ~process_lock_held) (function
+        | true -> verify fd
+        | false -> Ok Held)
+    in
+    let first_attempt fd =
+      match execution_context with
+      | Eio_guard.Eio_fiber -> attempt fd
+      | Eio_guard.Non_eio ->
+        (match Storage_file_lock.lock fd Exclusive with
+         | () ->
+           Atomic.set process_lock_held true;
+           verify fd
+         | exception Unix.Unix_error (error, operation, argument) ->
+           Error (unix_failure (error, operation, argument)))
+    in
+    let give_back_after_exception execution_context fd =
+      if Atomic.get process_lock_held
+      then release_fd_after_exception ~lock_path execution_context fd
+      else close_fd_after_exception ~lock_path execution_context fd
+    in
+    (* A free lock takes four calls into the kernel. A fiber gives them to a
+       system thread as one job, where no Eio operation may run: the cleanup
+       inside it is the one for a caller outside Eio. *)
+    let opened =
+      run_blocking_lock_op (fun () ->
+        open_durable_lock_file ~execution_context:Eio_guard.Non_eio lock_path
+        |> Result.map (fun fd ->
+          let started_at = Monotonic_deadline.start () in
+          match first_attempt fd with
+          | found -> fd, started_at, found
+          | exception exn ->
+            let backtrace = Printexc.get_raw_backtrace () in
+            give_back_after_exception Eio_guard.Non_eio fd;
+            Printexc.raise_with_backtrace exn backtrace))
+    in
+    match opened with
     | Error cause ->
       Error (durable_lock_error ~lock_path ~phase:Open_lock_file cause)
-    | Ok fd ->
-      let started_at = Monotonic_deadline.start () in
-      let process_lock_held = Atomic.make false in
-      let rec acquire_eio retries =
-        match try_process_lock fd ~process_lock_held with
-        | Ok true ->
-          Eio.Fiber.check ();
-          Ok retries
-        | Ok false ->
+    | Ok (fd, started_at, found) ->
+      let rec settle retries = function
+        | Ok Held ->
           (* Record locks expose no readiness source to Eio. Pace unbounded
              cancellable retries with [retry_sleep_sec] on Eio Unix (falling
              back to [Fiber.yield] on non-Unix mock schedulers) so cross-process
              contention never spins a domain at 100% CPU while imposing no attempt
              cap or wall-clock timeout. *)
           pause_before_retry None ();
-          acquire_eio (retries + 1)
-        | Error _ as error -> error
+          settle (retries + 1) (run_blocking_lock_op (fun () -> attempt fd))
+        | Ok (Locked found) ->
+          (* The job does not hear a cancellation that came while it ran. *)
+          check_cancellation ();
+          retries, Ok found
+        | Error cause -> retries, Error cause
       in
-      let acquire () =
-        match execution_context with
-        | Eio_guard.Eio_fiber ->
-          Eio.Fiber.check ();
-          acquire_eio retries
-        | Eio_guard.Non_eio ->
-          (try
-             Storage_file_lock.lock fd Exclusive;
-             Atomic.set process_lock_held true;
-             Ok retries
-           with
-           | Unix.Unix_error (error, operation, argument) ->
-               Error (unix_failure (error, operation, argument)))
-      in
-      let acquired =
-        match acquire () with
-        | result -> result
+      let retries, settled =
+        match settle retries found with
+        | settled -> settled
         | exception exn ->
           let backtrace = Printexc.get_raw_backtrace () in
-          if Atomic.get process_lock_held
-          then release_fd_after_exception ~lock_path execution_context fd
-          else close_fd_after_exception ~lock_path execution_context fd;
+          give_back_after_exception execution_context fd;
           Printexc.raise_with_backtrace exn backtrace
       in
-      (match acquired with
-       | Ok retries ->
-         (* Verify the locked descriptor still matches the current directory
-            entry at [lock_path]. If another process unlinked the stale lock
-            file after our open and before our lock, release this unlinked
-            inode and re-open so mutual exclusion converges on one inode. *)
-         (match verify_locked_fd_matches_path ~lock_path fd with
-          | Ok `Current ->
-            (match execution_context with
-             | Eio_guard.Eio_fiber ->
-                 record ~caller:"File_lock_eio.durable" ~retries
-                   ~elapsed_s:(spent +. Monotonic_deadline.elapsed_seconds started_at)
-                   ~outcome:"acquired"
-             | Eio_guard.Non_eio -> ());
-            Ok fd
-          | Ok `Stale_inode ->
-            let spent = spent +. Monotonic_deadline.elapsed_seconds started_at in
-            release_fd_after_exception ~lock_path execution_context fd;
-            (match execution_context with
-             | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
-             | Eio_guard.Non_eio -> ());
-            acquire_current_inode (retries + 1) spent
-          | Error cause ->
-            let cleanup_failure =
-              match
-                protect_cleanup execution_context (fun () -> release_durable_fd_result fd)
-              with
-              | Ok () -> None
-              | Error (failure, _) -> Some failure
-            in
-            Error
-              (durable_lock_error
-                 ?cleanup_failure
-                 ~lock_path
-                 ~phase:Acquire_process_lock
-                 cause))
+      (match settled with
+       | Ok `Current ->
+         (match execution_context with
+          | Eio_guard.Eio_fiber ->
+              record ~caller:"File_lock_eio.durable" ~retries
+                ~elapsed_s:(spent +. Monotonic_deadline.elapsed_seconds started_at)
+                ~outcome:"acquired"
+          | Eio_guard.Non_eio -> ());
+         Ok fd
+       | Ok `Stale_inode ->
+         let spent = spent +. Monotonic_deadline.elapsed_seconds started_at in
+         release_fd_after_exception ~lock_path execution_context fd;
+         check_cancellation ();
+         acquire_current_inode (retries + 1) spent
        | Error cause ->
          let cleanup_failure =
-           match
-             protect_cleanup execution_context (fun () -> close_fd_result fd)
-           with
-           | Ok () -> None
-           | Error failure -> Some failure
+           protect_cleanup execution_context (fun () ->
+             if Atomic.get process_lock_held
+             then
+               (match release_durable_fd_result fd with
+                | Ok () -> None
+                | Error (failure, _) -> Some failure)
+             else
+               (match close_fd_result fd with
+                | Ok () -> None
+                | Error failure -> Some failure))
          in
          Error
            (durable_lock_error
@@ -593,7 +607,7 @@ let run_admitted ~release_fd ~lock_path execution_context fd f =
 
 let with_durable_lock_observed_with ~release_fd ~lock_path f =
   with_lock_observation @@ fun record ->
-  with_mutex lock_path (fun () ->
+  with_mutex_canonical (run_blocking_lock_op (fun () -> canonical_table_key lock_path)) (fun () ->
     let execution_context = Eio_guard.execution_context () in
     match acquire_durable_flock ~record ~execution_context lock_path with
     | Error error -> Lock_not_acquired error

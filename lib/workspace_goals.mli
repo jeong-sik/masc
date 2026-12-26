@@ -24,7 +24,8 @@ val handle_goal_list
     create-or-update a goal record. An optional [expected_workspace]
     precondition is checked before reading or mutating the Goal store.
     [if_absent:true] refuses an existing ID or trimmed alias under the Goal
-    lock instead of updating it.
+    lock instead of updating it. [expected_goal] updates an existing ID only
+    when its editable fields and lifecycle still match the caller's read.
     Explicit empty criterion strings are
     preserved for the store's locked effective-condition validation; omission
     retains the stored field. Validates priority and rejects lifecycle

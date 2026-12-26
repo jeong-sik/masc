@@ -992,7 +992,37 @@ let resolve_goal_id = function
           (validate_goal_id raw_id) in
       Ok raw_id
 
-type upsert_precondition = Unconditional | Require_absent
+type upsert_precondition =
+  | Unconditional
+  | Require_absent
+  | Require_current of
+      { criterion_revision : string
+      ; priority : int
+      ; due_date : string option
+      ; phase : Goal_phase.t
+      }
+
+(* The criterion revision covers title, measure and procedure. An edit to
+   priority or due date does not change it, and a phase transition can make
+   an edit withdraw a proof the editor never saw. Compare all four values
+   while holding the same lock as the write. *)
+let goal_for_upsert goals id = function
+  | Unconditional -> unique_goal_in goals id
+  | Require_absent ->
+      if List.exists (fun (goal : goal) -> String.equal (String.trim goal.id) id) goals
+      then Error (Rejected "goal ID is already present")
+      else Ok None
+  | Require_current expected ->
+      let* current = unique_goal_in goals id in
+      match current with
+      | None -> Error (Goal_not_found id)
+      | Some goal ->
+          if String.equal expected.criterion_revision goal.criterion_revision
+             && Int.equal expected.priority goal.priority
+             && Option.equal String.equal expected.due_date goal.due_date
+             && expected.phase = goal.phase
+          then Ok current
+          else Error (Rejected "the Goal changed while you were editing it. Read it again before saving")
 
 let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
     ?(due_date = Keep_due_date)
@@ -1007,15 +1037,7 @@ let upsert_goal_with_events config ~actor ?id ?title ?measure ?procedure
     | None ->
         commit_state config (fun state ->
           let now = Masc_domain.now_iso () in
-          let* () =
-            match precondition with
-            | Unconditional -> Ok ()
-            | Require_absent ->
-                if List.exists (fun (goal : goal) ->
-                  String.equal (String.trim goal.id) resolved_id) state.goals
-                then Error (Rejected "goal ID is already present")
-                else Ok () in
-          let* existing_goal = unique_goal_in state.goals resolved_id in
+          let* existing_goal = goal_for_upsert state.goals resolved_id precondition in
           let* goal, action =
             match existing_goal with
             | Some existing ->

@@ -402,7 +402,15 @@ val validate_state_json : Yojson.Safe.t -> (unit, string) result
 
 (** Persist audit attribution atomically with the upsert. Events retain the
     store revision assigned under the Goal lock and survive every mutation. *)
-type upsert_precondition = Unconditional | Require_absent
+type upsert_precondition =
+  | Unconditional
+  | Require_absent
+  | Require_current of
+      { criterion_revision : string
+      ; priority : int
+      ; due_date : string option
+      ; phase : Goal_phase.t
+      }
 
 type due_date_update = Keep_due_date | Clear_due_date | Set_due_date of string
 
@@ -450,7 +458,10 @@ val upsert_goal_with_events :
       UTC, independent of the operator's time zone.
 
     [Require_absent] refuses an existing raw ID or its trimmed alias under the
-    Goal write lock. It never updates an existing Goal. *)
+    Goal write lock. It never updates an existing Goal.
+    [Require_current] only updates the Goal whose criterion revision, priority,
+    due date and full lifecycle phase still match the caller's read. A missing
+    row is {!Goal_not_found} and a changed row is {!Rejected}. *)
 
 (** Idempotently publish pending audit rows and acknowledge them under the Goal
     lock. A failed append keeps all intents; an acknowledgement failure retains

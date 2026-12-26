@@ -410,7 +410,7 @@ let test_verifier_regressions () =
   let is_patch_post ~want_dry_run = function
     | Cmd.Http_post { req; _ } -> (
         match req with
-        | Cmd.Post_config_patch { dry_run; _ } -> Bool.equal dry_run want_dry_run
+        | Cmd.Post_config_patch { patch; _ } -> Bool.equal patch.dry_run want_dry_run
         | _ -> false)
     | _ -> false
   in

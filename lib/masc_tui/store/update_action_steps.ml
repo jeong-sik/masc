@@ -203,31 +203,26 @@ let rbac_denied_toast ~now reason (m : Model.t) =
       (Rbac.deny_reason_say reason) m
   , [] )
 
-let save_settings_config ~now (m : Model.t) =
+let submit_settings_config ~now ~dry_run (m : Model.t) =
   match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
   | Rbac.Allowed -> (
-      match Config_store.build_patch_request ~dry_run:false m.config with
-      | Ok req ->
-          let config = Config_store.mark_save_in_flight m.config in
-          ( { m with config }
-          , [ Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_config_patch req } ] )
+      match Config_store.build_patch_request ~dry_run m.config with
+      | Ok patch ->
+          let config =
+            if dry_run then Config_store.mark_dry_run_loading m.config
+            else Config_store.mark_save_in_flight m.config
+          in
+          let req =
+            Cmd.Post_config_patch { patch; preview_generation = config.preview_generation }
+          in
+          ({ m with config }, [ Cmd.Http_post { epoch = m.epoch; req } ])
       | Error reason ->
-          ( Model.with_toast ~now ~level:Model.Toast_warning (Say.literal reason) m
-          , [] ))
+          let level = if dry_run then Model.Toast_info else Model.Toast_warning in
+          (Model.with_toast ~now ~level (Say.literal reason) m, []))
 
-let dry_run_settings_config ~now (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Admin_only with
-  | Rbac.Denied reason -> rbac_denied_toast ~now reason m
-  | Rbac.Allowed -> (
-      match Config_store.build_patch_request ~dry_run:true m.config with
-      | Ok req ->
-          let config = Config_store.mark_dry_run_loading m.config in
-          ( { m with config }
-          , [ Cmd.Http_post { epoch = m.epoch; req = Cmd.Post_config_patch req } ] )
-      | Error reason ->
-          ( Model.with_toast ~now ~level:Model.Toast_info (Say.literal reason) m
-          , [] ))
+let save_settings_config ~now m = submit_settings_config ~now ~dry_run:false m
+let dry_run_settings_config ~now m = submit_settings_config ~now ~dry_run:true m
 
 let dry_run_keeper_config ~now (m : Model.t) =
   if Config_store.dirty_count m.config > 0 then dry_run_settings_config ~now m

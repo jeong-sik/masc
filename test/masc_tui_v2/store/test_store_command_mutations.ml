@@ -73,7 +73,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     (has_cmd
        (function
          | Cmd.Http_post
-             { req = Cmd.Post_config_patch { dry_run = false; _ }; _ } ->
+             { req = Cmd.Post_config_patch { patch = { dry_run = false; _ }; _ }; _ } ->
              true
          | _ -> false)
        cmds_ctrl_s);

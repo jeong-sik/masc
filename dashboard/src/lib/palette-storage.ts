@@ -5,39 +5,52 @@ import { err, ok, type Result } from './result'
 // never rewrites this file, including a file this version cannot decode.
 const PREFIX = 'masc:palette:v1:'
 
+interface UnreadablePalette {
+  readonly id: string
+  readonly original: string
+}
+
+export type PaletteFile = LocalPalette | UnreadablePalette
+
 export interface PaletteLibrary {
   readonly palettes: readonly LocalPalette[]
-  readonly unreadable: number
+  readonly unreadable: readonly UnreadablePalette[]
 }
 
 export const isPaletteFile = (key: string): boolean => key.startsWith(PREFIX)
 
-function decode(raw: string): LocalPalette | null {
+function decode(id: string, original: string): PaletteFile {
   let data: unknown
   try {
-    data = JSON.parse(raw)
+    data = JSON.parse(original)
   } catch {
-    return null
+    return { id, original }
   }
   const parsed = parsePalette(data)
-  return parsed.ok ? parsed.value : null
+  return parsed.ok && parsed.value.id === id ? parsed.value : { id, original }
+}
+
+export function samePaletteFile(a: PaletteFile, b: PaletteFile): boolean {
+  if ('original' in a) return 'original' in b && a.id === b.id && a.original === b.original
+  return !('original' in b) && samePalette(a, b)
 }
 
 export function readPaletteLibrary(): Result<PaletteLibrary, 'storage'> {
   try {
     const store = window.localStorage
     const palettes: LocalPalette[] = []
-    let unreadable = 0
+    const unreadable: UnreadablePalette[] = []
     for (let i = 0; i < store.length; i++) {
       const key = store.key(i)
       if (key === null || !isPaletteFile(key)) continue
       const raw = store.getItem(key)
       if (raw === null) continue
-      const file = decode(raw)
-      if (file && key === PREFIX + file.id) palettes.push(file)
-      else unreadable++
+      const file = decode(key.slice(PREFIX.length), raw)
+      if ('original' in file) unreadable.push(file)
+      else palettes.push(file)
     }
     palettes.sort((a, b) => a.id.localeCompare(b.id))
+    unreadable.sort((a, b) => a.id.localeCompare(b.id))
     return ok({ palettes, unreadable })
   } catch {
     return err('storage')
@@ -56,14 +69,13 @@ export function savePaletteFile(file: LocalPalette): Result<void, PaletteError> 
   }
 }
 
-export function deletePaletteFile(file: LocalPalette): Result<void, PaletteError> {
+export function deletePaletteFile(file: PaletteFile): Result<void, PaletteError> {
   try {
     const store = window.localStorage
     const key = PREFIX + file.id
     const raw = store.getItem(key)
     // Another tab might have replaced this ID after the confirmation opened.
-    const current = raw === null ? null : decode(raw)
-    if (!current || !samePalette(current, file)) return err('changed')
+    if (raw === null || !samePaletteFile(decode(file.id, raw), file)) return err('changed')
     store.removeItem(key)
     return ok(undefined)
   } catch {

@@ -67,7 +67,7 @@ describe('local palettes', () => {
     expect(saved().palettes).toEqual([day])
   })
 
-  it('does not replace a stored ID and discards corrupt or missing entries on load', () => {
+  it('preserves unreadable files and never selects them as themes', () => {
     expect(installPalette(night).ok).toBe(true)
     const collision = { ...day, id: night.id }
     expect(installPalette(collision)).toMatchObject({ ok: false, error: 'duplicate' })
@@ -80,6 +80,45 @@ describe('local palettes', () => {
     act(() => { updateUserPrefs({ uiScale: 1.25 }) })
     expect(saved().palettes).toEqual([night])
     expect(localStorage.getItem('masc:palette:v1:paper')).toBe('{')
+  })
+
+  it('lets the user recover a blocked ID without deleting another palette or changing themes', async () => {
+    installPalette(night)
+    render(h(AppearancePanel, {}))
+    fireEvent.click(screen.getByText('내 팔레트'))
+    const key = 'masc:palette:v1:paper'
+    localStorage.setItem(key, '{')
+    const file = { size: 240, text: () => Promise.resolve(JSON.stringify(day)) }
+    const pick = () => fireEvent.change(screen.getByLabelText('팔레트 가져오기'), { target: { files: [file] } })
+    pick()
+    const row = within(await screen.findByRole('group', { name: '읽을 수 없는 팔레트 · paper' }))
+    expect(screen.getByRole('alert').textContent).toContain('같은 ID')
+    fireEvent.click(row.getByRole('button', { name: '삭제' }))
+    fireEvent.click(row.getByRole('button', { name: '취소' }))
+    expect(localStorage.getItem(key)).toBe('{')
+    fireEvent.click(row.getByRole('button', { name: '삭제' }))
+    fireEvent.click(row.getByRole('button', { name: '삭제 확인' }))
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(saved()).toMatchObject({ theme: 'palette:ocean', palettes: [night] })
+    pick()
+    await screen.findByText('창호 팔레트를 골랐습니다.')
+    expect(saved()).toMatchObject({ theme: 'palette:paper', palettes: [night, day] })
+  })
+
+  it('refuses a stale removal if another tab repairs the unreadable file before its storage event', () => {
+    const key = 'masc:palette:v1:paper'
+    localStorage.setItem(key, JSON.stringify(night))
+    window.dispatchEvent(new StorageEvent('storage', { key }))
+    render(h(AppearancePanel, {}))
+    fireEvent.click(screen.getByText('내 팔레트'))
+    const row = within(screen.getByRole('group', { name: '읽을 수 없는 팔레트 · paper' }))
+    fireEvent.click(row.getByRole('button', { name: '삭제' }))
+    localStorage.setItem(key, JSON.stringify(day))
+    fireEvent.click(row.getByRole('button', { name: '삭제 확인' }))
+    expect(screen.getByRole('alert').textContent).toContain('다른 탭')
+    expect(userPrefs.value.palettes).toEqual([day])
+    expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual(day)
+    expect(screen.queryByRole('button', { name: '삭제 확인' })).toBeNull()
   })
 
   it('shares commands, picker focus and profile selection without altering the Lanes scene', () => {

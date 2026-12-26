@@ -12,7 +12,7 @@ import { batch, computed, effect, signal, type ReadonlySignal } from '@preact/si
 import { isPictureTheme, THEMES, type ThemePreset } from './appearance-names'
 import { DEFAULT_UI_LANG, parseUiLang, setUiLang, type UiLang } from './copy'
 import { applyLocalPalette, paletteKey, parseChoice, parsePalette, selectedChoice, type LocalPalette, type PaletteError, type ThemeChoice } from './local-palettes'
-import { deletePaletteFile, isPaletteFile, readPaletteLibrary, savePaletteFile, type PaletteLibrary } from './palette-storage'
+import { deletePaletteFile, isPaletteFile, readPaletteLibrary, savePaletteFile, type PaletteFile, type PaletteLibrary } from './palette-storage'
 import { readPersistedValue } from './persisted-ui-signal'
 import { ok, type Result } from './result'
 import { isRecord } from './type-guards'
@@ -208,7 +208,7 @@ export function sanitizeUserPrefs(raw: unknown, palettes: readonly LocalPalette[
   }
 }
 
-const library = signal<PaletteLibrary>({ palettes: [], unreadable: 0 })
+const library = signal<PaletteLibrary>({ palettes: [], unreadable: [] })
 const storageAvailable = signal(true)
 const prefsSaved = signal(true)
 export const userPrefsSaved: ReadonlySignal<boolean> = prefsSaved
@@ -347,7 +347,10 @@ export function installPalette(raw: unknown, select = true): Result<LocalPalette
   if (!parsed.ok) return parsed
   const next = parsed.value
   const saved = savePaletteFile(next)
-  if (!saved.ok) return saved
+  if (!saved.ok) {
+    if (saved.error === 'duplicate') refreshLibrary()
+    return saved
+  }
   batch(() => {
     refreshLibrary()
     if (select) updateUserPrefs({ theme: paletteKey(next) })
@@ -355,7 +358,7 @@ export function installPalette(raw: unknown, select = true): Result<LocalPalette
   return ok(next)
 }
 
-export function removePalette(palette: LocalPalette): Result<void, PaletteError> {
+export function removePalette(palette: PaletteFile): Result<void, PaletteError> {
   const current = userPrefs.peek()
   const removed = deletePaletteFile(palette)
   if (!removed.ok) {
@@ -364,7 +367,7 @@ export function removePalette(palette: LocalPalette): Result<void, PaletteError>
   }
   batch(() => {
     refreshLibrary()
-    if (current.theme === paletteKey(palette)) updateUserPrefs({ theme: palette.base })
+    if ('base' in palette && current.theme === paletteKey(palette)) updateUserPrefs({ theme: palette.base })
   })
   return removed
 }

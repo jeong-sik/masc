@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import { resolveCopy, type BilingualCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import type { LocalPalette, PaletteError } from '../lib/local-palettes'
+import { samePaletteFile, type PaletteFile } from '../lib/palette-storage'
 import {
   installPalette, paletteStorageAvailable, removePalette, unreadablePalettes, userPrefs, userPrefsSaved,
 } from '../lib/user-prefs'
@@ -14,7 +15,7 @@ const EXAMPLE: LocalPalette = {
 const ERRORS: Record<PaletteError, BilingualCopy> = {
   format: { ko: '예제 파일의 항목과 여섯 자리 색상 코드(#RRGGBB)를 확인하세요.', en: 'Check the example fields and use six-digit hex colours (#RRGGBB).' },
   contrast: { ko: '글자와 강조색이 배경이나 패널에 묻힙니다. 밝기 차이와 바탕 테마를 확인하세요.', en: 'Check the base theme and the contrast on both surfaces.' },
-  duplicate: { ko: '같은 ID의 팔레트가 있습니다. 파일의 ID를 바꾸세요.', en: 'This palette ID is in use. Change the ID in the file.' },
+  duplicate: { ko: '같은 ID의 저장본이 있습니다. 아래 목록을 확인하거나 파일의 ID를 바꾸세요.', en: 'This ID is in use. Check the saved files below or change the ID in the file.' },
   read: { ko: '파일을 읽을 수 없습니다.', en: 'Cannot read this file.' },
   storage: { ko: '팔레트를 저장하거나 삭제하지 못했습니다. 브라우저의 저장 공간과 권한을 확인하세요.', en: 'Could not change the saved palette. Check browser storage and permissions.' },
   changed: { ko: '다른 탭에서 이 팔레트를 바꿨습니다. 목록을 다시 확인하세요.', en: 'This palette changed in another tab. Check the list again.' },
@@ -25,22 +26,29 @@ const ERRORS: Record<PaletteError, BilingualCopy> = {
 // the file before decoding it so choosing a large attachment cannot block UI.
 const MAX_FILE_BYTES = 16 * 1024
 
-function download(palette: LocalPalette): void {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(palette, null, 2)], { type: 'application/json' }))
+function label(file: PaletteFile): string {
+  if ('name' in file) return file.name
+  return resolveCopy({ ko: '읽을 수 없는 팔레트', en: 'Unreadable palette' }) + ' · ' + file.id
+}
+
+function download(palette: PaletteFile): void {
+  const text = 'original' in palette ? palette.original : JSON.stringify(palette, null, 2)
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = `masc-${palette.id}.json`
+  link.download = 'original' in palette ? 'masc-unreadable.json' : `masc-${palette.id}.json`
   link.click()
   URL.revokeObjectURL(url)
 }
 
 export function PaletteFiles() {
   const [problem, setProblem] = useState<PaletteError | null>(null)
-  const [remove, setRemove] = useState<string | null>(null)
+  const [remove, setRemove] = useState<PaletteFile | null>(null)
   const [notice, setNotice] = useState('')
   const pending = useRef<File | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const palettes = userPrefs.value.palettes
+  const unreadable = unreadablePalettes.value
   const pick = resolveCopy({ ko: '팔레트 가져오기', en: 'Import palette' })
   async function read(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget
@@ -83,7 +91,7 @@ export function PaletteFiles() {
       : resolveCopy({ ko: `${name} 팔레트를 추가하고 지금 고른 테마를 유지했습니다.`, en: `Added ${name} and kept your current theme.` }))
   }
 
-  const discard = (palette: LocalPalette) => {
+  const discard = (palette: PaletteFile) => {
     pending.current = null
     const removed = removePalette(palette)
     setRemove(null)
@@ -93,7 +101,7 @@ export function PaletteFiles() {
       return
     }
     setProblem(null)
-    setNotice(resolveCopy({ ko: `${palette.name} 팔레트를 삭제했습니다.`, en: `Removed ${palette.name}.` }))
+    setNotice(resolveCopy({ ko: `‘${label(palette)}’ 저장본을 삭제했습니다.`, en: `Removed ${label(palette)}.` }))
     fileInput.current?.focus()
   }
 
@@ -117,22 +125,25 @@ export function PaletteFiles() {
         ko: '이 브라우저에서 저장한 팔레트를 읽을 수 없습니다.',
         en: 'Cannot read saved palettes in this browser.',
       })}</p>`}
-      ${unreadablePalettes.value > 0 && html`<p role="status" className="ap-muted">${resolveCopy({
-        ko: `팔레트 ${unreadablePalettes.value}개를 읽지 못했습니다. 저장한 원본은 그대로 두었습니다.`,
-        en: `Could not read ${unreadablePalettes.value} saved palettes. The original files are intact.`,
+      ${unreadable.length > 0 && html`<p role="status" className="ap-muted">${resolveCopy({
+        ko: `팔레트 ${unreadable.length}개를 읽지 못했습니다. 아래에서 원본을 저장한 뒤 삭제할 수 있습니다.`,
+        en: `Could not read ${unreadable.length} palettes. You can download the originals below before removing them.`,
       })}</p>`}
       ${!userPrefsSaved.value && html`<p role="alert" className="ap-error">${resolveCopy({
         ko: '브라우저에 화면 설정을 저장하지 못했습니다. 새로고침하면 선택이 사라집니다.',
         en: 'Could not save your appearance settings. Your selection will be lost on reload.',
       })}</p>`}
       <span aria-live="polite">${notice}</span>
-      ${palettes.map(p => html`
-        <div className="dl-files-row" key=${p.id} role="group" aria-label=${p.name}>
-          <span className="dl-file-name">${p.name} <small className="ap-muted">${p.id}</small></span>
+      ${[...palettes, ...unreadable].map(p => html`
+        <div className="dl-files-row" key=${p.id} role="group" aria-label=${label(p)}>
+          <span className="dl-file-name">
+            <bdi>${label(p)}</bdi>
+            ${'name' in p && html`<small className="ap-muted">${p.id}</small>`}
+          </span>
           <button type="button" className="btn-ghost" onClick=${() => download(p)}>
-            ${resolveCopy({ ko: '내보내기', en: 'Export' })}
+            ${resolveCopy('original' in p ? { ko: '원본 받기', en: 'Download original' } : { ko: '내보내기', en: 'Export' })}
           </button>
-          ${remove === p.id ? html`
+          ${remove && samePaletteFile(remove, p) ? html`
             <button type="button" className="btn-ghost" onClick=${() => setRemove(null)}>
               ${resolveCopy({ ko: '취소', en: 'Cancel' })}
             </button>
@@ -140,7 +151,7 @@ export function PaletteFiles() {
               ${resolveCopy({ ko: '삭제 확인', en: 'Confirm removal' })}
             </button>
           ` : html`
-            <button type="button" className="btn-ghost" onClick=${() => setRemove(p.id)}>
+            <button type="button" className="btn-ghost" onClick=${() => setRemove(p)}>
               ${resolveCopy({ ko: '삭제', en: 'Remove' })}
             </button>
           `}

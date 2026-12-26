@@ -1798,6 +1798,8 @@ let test_a_declaration_lists_the_directory_once () =
     | Error error -> failf "%s: %s" what (KTP.keeper_toml_load_error_to_string error)
   in
   List.iter declare [ "first"; "second" ];
+  (* A file that changed just before it was read is read again. *)
+  Unix.sleepf 0.06;
   List.iter (loads "a declared Keeper") [ "first"; "second" ];
   check int "one listing for each file" 2 !listings;
   (* The memory files beside the declarations come and go. *)

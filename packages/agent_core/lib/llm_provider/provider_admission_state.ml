@@ -1,14 +1,19 @@
-type endpoint =
-  { kind : string
-  ; base_url : string
-  ; secret : Secret.identity option
-  }
-
 type key =
-  | Endpoint of endpoint
-  | Account of { id : Provider_config.Admission_account.t; kind : string; base_url : string }
+  | Endpoint of
+      { kind : string
+      ; base_url : string
+      ; credential : string option
+      }
+  | Account of
+      { id : Provider_config.Admission_account.t
+      ; kind : string
+      ; base_url : string
+      }
 
-let key ~kind ~base_url ~secret = Endpoint { kind; base_url; secret }
+let key ~kind ~base_url ~secret =
+  Endpoint { kind; base_url; credential = Option.map Secret.shared_name secret }
+;;
+
 let account_key id ~kind ~base_url = Account { id; kind; base_url }
 
 let key_equal left right =
@@ -17,7 +22,7 @@ let key_equal left right =
   | Endpoint a, Endpoint b ->
     String.equal a.kind b.kind
     && String.equal a.base_url b.base_url
-    && Option.equal Secret.equal_identity a.secret b.secret
+    && Option.equal String.equal a.credential b.credential
   | Account _, Endpoint _ | Endpoint _, Account _ -> false
 ;;
 

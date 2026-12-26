@@ -1,6 +1,17 @@
 (** Pure immutable registry transitions for per-provider admission schedulers. *)
 
-type key
+(** The capacity a request counts against. *)
+type key =
+  | Endpoint of
+      { kind : string
+      ; base_url : string
+      ; credential : string option  (** {!Secret.shared_name} *)
+      }
+  | Account of
+      { id : Provider_config.Admission_account.t
+      ; kind : string
+      ; base_url : string
+      }  (** Equal by [id] alone. *)
 
 val key :
   kind:string -> base_url:string -> secret:Secret.identity option -> key

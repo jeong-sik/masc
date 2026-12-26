@@ -48,6 +48,7 @@ let is_empty s = String.trim s = ""
 let header_value s = s
 let length = String.length
 let identity s = if is_empty s then None else Some (Identity (Agent_core_sha256.hex s))
+let shared_name (Identity digest) = Agent_core_sha256.hex digest
 let equal_identity (Identity left) (Identity right) = String.equal left right
 
 let fingerprint s =

@@ -4,6 +4,7 @@ import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from './patchb
 import { approvalRuleLabel as label } from '../../lib/patchbay-approval-labels'
 import { channelWriterLabels } from '../../lib/patchbay-channel-writers'
 import type { NewApprovalRule } from './patchbay-drafts'
+import { SavedApprovalScope, type SavedRules } from './patchbay-saved-approvals'
 import './patchbay-approval-rules.css'
 
 type Policy = NonNullable<PatchbaySnapshot['outsideTextPolicy']>
@@ -47,6 +48,7 @@ export function useApprovalEntry(key: string, initial?: NewApprovalRule) {
 
 interface Props {
   policy: Policy
+  saved?: SavedRules
   keepers: readonly string[]
   rules: readonly Rule[]
   enabled: boolean
@@ -100,9 +102,9 @@ export function approvalProblems(policy: Policy | undefined): readonly string[] 
   return policy.problems
 }
 
-export function ApprovalRules({ policy, keepers, rules, enabled, editable, entry, pendingField, onChange }: Props) {
+export function ApprovalRules({ policy, saved, keepers, rules, enabled, editable, entry, pendingField, onChange }: Props) {
   const id = useId()
-  if (!editable && rules.length === 0) return null
+  if (!editable && rules.length === 0 && (!saved || keepers.length === 0)) return null
   const { adding, setAdding } = entry
   const pending = editable && entry.pending !== undefined
 
@@ -158,7 +160,7 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, entry
   return html`
     <div className="pb-approval">
       <details>
-        <summary>도구 실행 승인 · ${rules.length}개${!enabled && ' · 패치 꺼짐'}${pending && ' · 새 규칙 입력 중'}</summary>
+        <summary>도구 실행 승인 · 이 패치 ${rules.length}개${!enabled && ' · 패치 꺼짐'}${pending && ' · 새 규칙 입력 중'}</summary>
         <div className="pb-approval-body">
           <p>켜진 패치의 규칙 중 하나라도 해당하면 도구 실행 전에 한 번 묻습니다.
             ${policy.effects.includes('answers_here') && html`「${label('answers_here')}」는 도구로 올리는 글, 이모지 반응, 질문 카드에 적용됩니다.`}
@@ -175,6 +177,9 @@ export function ApprovalRules({ policy, keepers, rules, enabled, editable, entry
                 승인 규칙 추가
               </button>`)}
           ${editable && keepers.length === 0 && html`<p>등록한 Keeper가 없습니다.</p>`}
+          ${saved && keepers.length > 0 && html`
+            <${SavedApprovalScope} saved=${saved} policy=${policy} keepers=${keepers} />
+          `}
         </div>
       </details>
     </div>

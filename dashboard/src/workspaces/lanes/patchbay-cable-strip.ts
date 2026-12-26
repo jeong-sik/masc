@@ -1,6 +1,6 @@
 /** The second bar of the rack while a cable is picked: when it delivers, what it lets through, and its record. */
 
-import type { SyntheticEvent } from 'react'
+import { useId, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { CablePassageLog, type ReadCablePassages } from './patchbay-cable-passages'
 import type { SavedPassageRoute } from './patchbay-rack-cables'
@@ -140,6 +140,7 @@ function FilterField({ cable, locked, tools, gateChoices, onChange }:
 
 interface NamedFieldProps {
   readonly title: string
+  readonly description?: string
   readonly label: string
   readonly testId: string
   /** What the choice of no name says. */
@@ -154,15 +155,17 @@ interface NamedFieldProps {
 }
 
 /** What answers for the cable, by its id in the patch. */
-function NamedField({ title, label, testId, none, required, value, ids, locked, onPick }: NamedFieldProps) {
+function NamedField({ title, description, label, testId, none, required, value, ids, locked, onPick }: NamedFieldProps) {
+  const descriptionId = useId()
   // A name the patch does not declare stays visible until the operator chooses another.
   const missing = value !== null && !ids.includes(value)
-  return html`<label className="pb-field">
+  return html`<label className=${description ? 'pb-field pb-field--explained' : 'pb-field'}>
     <span>${title}</span>
     <select
       className="pb-dsl-select"
       data-testid=${testId}
       aria-label=${label}
+      aria-describedby=${description ? descriptionId : undefined}
       aria-invalid=${required === true && (value === null || missing)}
       disabled=${locked}
       value=${value ?? ''}
@@ -175,6 +178,7 @@ function NamedField({ title, label, testId, none, required, value, ids, locked, 
       ${ids.map((id) => html`<option key=${id} value=${id}>${id}</option>`)}
       ${missing && html`<option value=${value}>${value} (패치에 없음)</option>`}
     </select>
+    ${description && html`<span id=${descriptionId} role="note">${description}</span>`}
   </label>`
 }
 
@@ -218,6 +222,9 @@ export function CableStrip(props: CableStripProps) {
         <${NamedField}
           title=${WALK_CARD_TEXT.reviewer}
           label="채널 답변 검토자"
+          description=${cable.review
+            ? '검토자에게 답장 초안과 첨부 정보를 보냅니다. 파일 본문은 보내지 않습니다.'
+            : undefined}
           testId="pb-cable-review"
           none="검토 없음"
           value=${cable.review ?? null}

@@ -291,7 +291,11 @@ type post_request =
       input : Wire_setup_login.setup_login_input;
     }
   | Post_setup_login_cancel of { login_id : string }
-  | Post_auth_keeper_create of { keeper_id : string }
+  | Post_auth_keeper_create of {
+      modal_submission_id : int;
+      keeper_id : string;
+      instructions : Wire_personal_keepers.Instructions.t option;
+    }
   | Post_auth_keeper_assign of {
       keeper_id : string;
       runtime_id : string;
@@ -1200,8 +1204,8 @@ let post_request_body = function
   | Post_setup_login_input { login_id = _; input } ->
       Wire_setup_login.encode_setup_login_input input
   | Post_setup_login_cancel _ -> Wire_account.encode_login_cancel ()
-  | Post_auth_keeper_create { keeper_id } ->
-      Wire_personal_keepers.encode_make_keeper ~keeper_id
+  | Post_auth_keeper_create { keeper_id; instructions; _ } ->
+      Wire_personal_keepers.encode_make_keeper ~keeper_id ~instructions
   | Post_auth_keeper_assign { keeper_id; runtime_id } ->
       Wire_personal_keepers.encode_assign_keeper ~keeper_id ~runtime_id
   | Post_auth_keeper_conversation_start { keeper_id } ->

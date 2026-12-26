@@ -306,6 +306,13 @@ let inline_modal_for kind =
             required = true;
             secret = false;
           };
+          {
+            Model.key = "ma_keeper_instructions";
+            label = Say.make ~ko:"지시문 (선택)" ~en:"Instructions (optional)";
+            value = "";
+            required = false;
+            secret = false;
+          };
         ]
     | Nav.Ma_keeper_assign_form _ ->
         [
@@ -961,7 +968,7 @@ let modal_field_multiline (field : Model.modal_form_field) =
   | "wiki_summary" | "wiki_body" | "wiki_note"
   | "description" | "source_text" | "value" | "args_json" | "addon_binding_json"
   | "goal_measure_spec"
-  | "ma_turn_message"
+  | "ma_keeper_instructions" | "ma_turn_message"
   | "addon_action_payload" -> true
   | key -> (
       match Discord_reply_store.field_of_key key with
@@ -1094,6 +1101,17 @@ let modal_field_help ~key =
              (Printf.sprintf
                 "Lowercase letters, digits, '.', '_', '-' ([a-z0-9._-], 1..%d chars, no uppercase or reserved)"
                 Keeper_id.Keeper_name.max_length))
+  | "ma_keeper_instructions" ->
+      let max_bytes = Wire_personal_keepers.Instructions.max_bytes in
+      Some
+        (Say.make
+           ~ko:
+             (Printf.sprintf
+                "개인 대화는 Claude Code만 지원합니다. 비우면 기본값을 씁니다 (최대 %d바이트)."
+                max_bytes)
+           ~en:
+             (Printf.sprintf "Personal chat requires Claude Code. Leave blank for default (max %d bytes)."
+                max_bytes))
   | "ma_runtime_id" ->
       Some
         (Say.make

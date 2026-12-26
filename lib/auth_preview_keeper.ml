@@ -2,6 +2,7 @@
 
 module R = Login_routes
 module Ks = Authz_keeper_state
+module Instructions = Shared_types.Personal_keeper_instructions
 
 let keepers_path = "/api/v1/auth/keepers"
 let assign_path = keepers_path ^ "/assign"
@@ -21,15 +22,12 @@ let unknown_runtime = "No model of yours has this id."
 let not_recorded = "The Keeper could not be recorded."
 let blank_instructions = "The instructions are blank. Leave them out for the default ones."
 
-(* Bytes of UTF-8. The instructions are sent with every turn. *)
-let max_instructions_bytes = 12 * 1024
-
 (* JSON writes one byte of text as six at most ([\u0001]), and the other fields
    and the braces are short. *)
-let max_make_body_bytes = (6 * max_instructions_bytes) + 4096
+let max_make_body_bytes = (6 * Instructions.max_bytes) + 4096
 
 let long_instructions =
-  Printf.sprintf "The instructions are longer than %d bytes." max_instructions_bytes
+  Printf.sprintf "The instructions are longer than %d bytes." Instructions.max_bytes
 ;;
 
 let defined_before =
@@ -166,13 +164,14 @@ let draw_engine_name () =
 let make_request_of body =
   let bad_shape = Error (error R.Bad_request_400 make_shape) in
   let request ?instructions ?activation_mode name =
-    let* () =
+    let* instructions =
       match instructions with
-      | Some text when String.equal (String.trim text) "" ->
-        Error (error R.Bad_request_400 blank_instructions)
-      | Some text when String.length text > max_instructions_bytes ->
-        Error (error R.Bad_request_400 long_instructions)
-      | Some (_ : string) | None -> Ok ()
+      | None -> Ok None
+      | Some text ->
+        (match Instructions.of_string text with
+         | Ok value -> Ok (Some (Instructions.to_string value))
+         | Error Instructions.Blank -> Error (error R.Bad_request_400 blank_instructions)
+         | Error (Instructions.Too_long _) -> Error (error R.Bad_request_400 long_instructions))
     in
     let choice activation_mode =
       Ok (name, { Person_keeper_declaration.activation_mode; instructions })

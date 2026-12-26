@@ -218,7 +218,7 @@ function selected(tracks, count) {
 export const scoreMidi = (source, options) => playScore(source, options).midi
 
 // The score with its MIDI source document, and its bars in the order they play.
-export function playScore(source, { tracks, notation, onTabAttack } = {}) {
+export function playScore(source, { tracks, notation, onTabAttack, preserveSilentTracks = false } = {}) {
   const { score, settings } = readScore(source)
   const sounds = selected(tracks, score.tracks.length)
   const isDrums = track => track.staves.some(staff => staff.isPercussion)
@@ -242,10 +242,11 @@ export function playScore(source, { tracks, notation, onTabAttack } = {}) {
   }
   const ports = []
   const routes = parts.map((part, index) => part.drums ? [{ port: 0, channel: drumChannel }] : takeChannels(ports, lanes[index].length))
-  // A part without notes still names its instrument, on a channel no other part needs.
+  // Reserve sounding lanes first. Playback can stay on one port, but a
+  // Studio import needs a channel event to retain each editable staff.
   for (const [index, own] of routes.entries()) {
-    if (own.length || !ports[0].free.length) continue
-    own.push({ port: 0, channel: ports[0].free.shift() })
+    if (own.length || !preserveSilentTracks && !ports[0].free.length) continue
+    own.push(...takeChannels(ports, 1))
     lanes[index].push([])
   }
   const lists = parts.map(({ controls }, index) => trackEvents({ controls, lanes: lanes[index], routes: routes[index] }))

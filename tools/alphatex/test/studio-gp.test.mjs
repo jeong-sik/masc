@@ -132,6 +132,31 @@ test('a new part without strikes still opens as a full bar with a playable clock
   assert.deepEqual(heard(midi), [])
 })
 
+test('an empty guitar retains its instrument and tuning when sounding staves fill the first MIDI port', async t => {
+  const run = await workspace(t)
+  const tracks = Array.from({ length: 15 }, (_, i) => ({
+    id: 'keys-' + i, name: 'Keys ' + i, channel: i < 9 ? i : i + 1, program: 0,
+    notes: [strike('strike-' + i, 0, 48 + i, 960)],
+  }))
+  const silent = { id: 'guitar', name: 'Empty guitar', channel: 0, program: 27, notes: [] }
+  const instrument = { tuning: tunings['Drop D'], capo: 2, frets: 24, clef: 'treble8' }
+  const bytes = guitarProBytes({ title: 'Full port', kind: 'midi', ppq: 960, ticks: 3840,
+    tempos: [{ tick: 0, bpm: 120 }], meters: [{ tick: 0, numerator: 4, denominator: 4 }],
+    tracks: [...tracks, silent], parts: [], sheet: { ...emptySheet, staves: [{ id: silent.id, instrument, positions: [] }] } })
+  const song = await run({ op: 'import', name: 'full.gp', data: Buffer.from(bytes).toString('base64') })
+  const copy = await run({ op: 'save-as', id: song.id, revision: song.revision, format: 'midi', title: 'Copy' })
+  const editable = await run({ op: 'open', id: copy.id })
+  assert.deepEqual(editable.tracks.map(t => t.name), [...tracks, silent].map(t => t.name))
+  const guitar = editable.tracks.at(-1)
+  assert.equal(guitar.program, silent.program)
+  assert.deepEqual(guitar.notes, [])
+  assert.deepEqual(editable.sheet.staves.find(s => s.id === guitar.id).instrument, instrument)
+  const { score, midi } = await gp(run, editable)
+  assert.equal(score.tracks.length, 16)
+  assert.equal(score.tracks.at(-1).staves[0].capo, 2)
+  assert.deepEqual(heard(midi), tracks.map((track, i) => [i, 0, track.notes[0].pitch, 960]))
+})
+
 test('a silent pickup lasting a whole note before a new meter keeps the next attack in place', async t => {
   const run = await workspace(t)
   const song = await run({ op: 'new', title: 'Pickup', instrument: 'guitar' })

@@ -10,6 +10,7 @@
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../core/auth'
 import { createPreloadableLazy, type PreloadableLazy } from '../lib/lazy-component'
 import { KEEPER_TIMELINE, currentRoute, type ResolvedRoute } from '../routes/router'
+import { preloadRegisteredSubroute } from './subroute-preloaders'
 import { addonView } from './lanes/addon-route'
 import { connectorTimeline } from './keepers/connector-timeline-entry'
 import { preloadObservabilitySubroute } from './observability/subroutes'
@@ -135,14 +136,6 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
 })
 
 const workspaceViews = new Map<WorkspaceId, PreloadableLazy<WorkspaceViewProps>>()
-const subroutePreloaders = new Map<WorkspaceId, (subroute: string) => void>()
-
-export function registerSubroutePreloader(
-  id: WorkspaceId,
-  preloader: (subroute: string) => void,
-): void {
-  subroutePreloaders.set(id, preloader)
-}
 
 type Entry = Pick<ResolvedRoute, 'workspace' | 'subroute' | 'entityId' | 'entityTab'>
 
@@ -160,7 +153,7 @@ export function preloadEntrySubroute(id: WorkspaceId, subroute: string, cause: S
 /** A pointer or the keyboard focus reached a link to the subroute. */
 export function preloadWorkspaceSubroute(id: WorkspaceId, subroute: string): void {
   preloadEntrySubroute(id, subroute, 'link_reached')
-  subroutePreloaders.get(id)?.(subroute)
+  preloadRegisteredSubroute(id, subroute)
 }
 
 // One loader per workspace for its whole life. A view whose code has arrived

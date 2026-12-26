@@ -1,5 +1,5 @@
 /**
- * Why the patchbay did not make a delivery, as the passage record says it.
+ * Delivery outcomes shared by the Keeper activity feed and the cable log.
  *
  * The record keeps a line for each delivery a cable made and for each one it did not make. A line of the second
  * kind names one of these reasons (`PatchbayUndeliveredReason`). A cable's passage log lists the lines
@@ -7,8 +7,8 @@
  * (`PatchbayCable.passage`).
  */
 
-import type { PatchbayUndeliveredReason } from '../../__generated__/PatchbayCablePassagesQuery.graphql'
-import { err, ok, type Result } from '../../lib/result'
+import type { PatchbayUndeliveredReason } from '../__generated__/PatchbayCablePassagesQuery.graphql'
+import { err, ok, type Result } from './result'
 
 export type CableUndeliveredReason =
   | 'receiver_refused'
@@ -119,4 +119,19 @@ export function undeliveredText(reason: CableUndeliveredReason): string {
  */
 export function isUndeliveredFault(reason: CableUndeliveredReason): boolean {
   return reason !== 'gate_shut' && reason !== 'writer_filtered'
+}
+
+export const PATCH_ACTIVITY = {
+  signal: '마지막 신호',
+  pending: 'Keeper 대기열에 남음',
+  attention: '전하지 않음',
+} as const
+
+export function queuedCountText(count: number): string {
+  return `대기열에 남은 사건 ${count}건`
+}
+
+/** Says whose queue could not be read, so a missing mark is not read as "taken". */
+export function unreadQueuesText(keeperNames: readonly string[]): string {
+  return `대기열을 읽지 못한 Keeper가 있어 대기열에 남은 사건이 빠졌을 수 있습니다: ${keeperNames.join(', ')}`
 }

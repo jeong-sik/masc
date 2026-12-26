@@ -19,9 +19,9 @@ import {
   splitOutJack,
   type ParsedModuleAddr,
   type PatchbayDomainSource,
-} from './patchbay-address'
+} from '../../lib/patchbay-address'
 import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
-import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from './patchbay-undelivered'
+import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from '../../lib/patchbay-delivery'
 import { PATCH_SLUG_MAX_LEN } from '../../lib/patchbay-slug'
 import { GOAL_PHASE_COPY } from '../../lib/copy'
 import { formatDurationCompound } from '../../lib/format-time'

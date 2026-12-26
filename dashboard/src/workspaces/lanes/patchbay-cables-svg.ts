@@ -11,7 +11,7 @@
 
 import { html } from '../../lib/html'
 import { useLayoutEffect, useState } from 'react'
-import type { ParsedModuleAddr } from './patchbay-address'
+import type { ParsedModuleAddr } from '../../lib/patchbay-address'
 import {
   cableDelivery,
   cableFlowStateLabel,

@@ -44,7 +44,7 @@ import {
 } from './lane-identity'
 import { computeCableGeometry } from './patchbay-cables-svg'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
-import { moduleAddrKey, parseModuleAddr } from './patchbay-address'
+import { moduleAddrKey, parseModuleAddr } from '../../lib/patchbay-address'
 import {
   buildFlowSummaryChips,
   canConnectJacks,
@@ -106,7 +106,7 @@ import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 import { WALK_FORM_TEXT } from './patchbay-walk-form'
-import { refusedReasonLabel } from './patchbay-refused-reason'
+import { refusedReasonLabel } from '../../lib/patchbay-refused-reason'
 import { WALK_REFUSED_LEAD, walkLawText } from './patchbay-walk-law'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import {

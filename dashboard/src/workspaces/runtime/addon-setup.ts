@@ -5,7 +5,7 @@ import { authSession, canAccessAdmin, canWriteWorkspaceContent, isEpochCurrent }
 import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
 import { addonSettingsPath, entityPath, patchbayPath, ROUTE } from '../../routes/paths'
-import { moduleAddrKey, parseModuleAddr, splitInJack, splitOutJack } from '../lanes/patchbay-address'
+import { moduleAddrKey, parseModuleAddr, splitInJack, splitOutJack } from '../../lib/patchbay-address'
 import { patchRequiresOperatorAuthority, type PatchbaySnapshot } from '../lanes/patchbay-model'
 import type { RackModule } from './addon-rack'
 import { isServingWorker } from './types'

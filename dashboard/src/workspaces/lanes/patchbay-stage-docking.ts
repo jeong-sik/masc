@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { moduleAddrKey } from './patchbay-address'
+import { moduleAddrKey } from '../../lib/patchbay-address'
 import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
 import type {
   DockAnswer,

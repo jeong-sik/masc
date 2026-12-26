@@ -1,5 +1,5 @@
 /** Routing is by installation and run. An exact model output is not a Patchbay event. */
-import { inJack, moduleAddrKey } from '../lanes/patchbay-address'
+import { inJack, moduleAddrKey } from '../../lib/patchbay-address'
 import { unsavedPatch } from '../lanes/patchbay-drafts'
 import {
   canConnectJacks, createEmptyPatch, newCable, nextUniqueSlug, parseInJack, parseOutJack,

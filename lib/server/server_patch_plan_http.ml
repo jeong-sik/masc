@@ -23,7 +23,12 @@ let request body =
            let* runtime_id = Authz_types.Runtime_id.of_string runtime |> Result.map_error (fun _ -> bad) in
            let* expected_revision = match revision with
              | `Null -> Ok None
-             | `String s when not (String.equal "" (String.trim s)) -> Ok (Some s)
+             | `String text ->
+                 Agent_core_sha256.of_hex text
+                 |> Result.map Option.some
+                 |> Result.map_error (fun _ ->
+                      error R.Bad_request_400
+                        "expected_revision must be a saved patch revision or null for a new patch.")
              | _ -> Error bad
            in
            Ok (runtime_id, plan, patch_id, draft_toml, expected_revision)

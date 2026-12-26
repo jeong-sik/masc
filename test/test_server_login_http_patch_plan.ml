@@ -37,7 +37,7 @@ let effects values =
 let planning = effects [Read_state; Invoke_model]
 let editing = effects [Read_state; Manage_own_keeper; Use_tool]
 
-let request ?(runtime=runtime) revision =
+let request ?(runtime=runtime) ?(draft=draft) revision =
   Yojson.Safe.to_string (`Assoc ["plan", `String instruction; "runtime_id", `String runtime;
     "draft_toml", `String draft; "patch_id", `String patch_id; "expected_revision", revision])
 
@@ -84,10 +84,15 @@ let permissions () =
     check "read alone offers no account" [] (rows (choices guest (bearer reader)));
     Alcotest.(check int) "cannot spend a read-only PAT's account" 403
       (ask guest (bearer reader) (request `Null)).status;
-    Alcotest.(check int) "revision must be an explicit value" 400
-      (ask guest (bearer token) (request (`Bool false))).status;
-    Alcotest.(check int) "stale base fails before any model client starts" 409
-      (ask guest (bearer token) (request (`String "absent"))).status;
+    List.iter (fun revision ->
+      let reply = ask guest (bearer token) (request revision) in
+      Alcotest.(check int) "a malformed revision is a request error" 400 reply.status;
+      Alcotest.(check bool) "no draft with an invalid revision" true
+        (U.member "toml" (Yojson.Safe.from_string reply.body) = `Null))
+      [`Bool false; `String ""; `String "absent"; `String (String.make 64 'A');
+       `String (" " ^ String.make 64 'a')];
+    Alcotest.(check int) "a valid revision for an absent file conflicts before any turn" 409
+      (ask guest (bearer token) (request (`String (String.make 64 '0')))).status;
     let (_ : string) = registration_of (register t me ~csrf {|{"provider":"github","user_id":7}|}) in
     let other = fresh_browser () in
     Alcotest.(check int) "another joins" 200 (sign_in t other ~user_id:7).status;
@@ -111,15 +116,26 @@ let changes ?(remove=[]) ?(extra=[]) add =
 let propose tools ?remove ?extra add =
   call tools "patchbay_propose" (changes ?remove ?extra add)
 
+let save_patch router writer toml =
+  M.saved_patch (M.tool_answer router writer "masc_my_patch_save"
+    ~arguments:(`Assoc ["patch_id", `String patch_id; "toml", `String toml]))
+
 (* The normal login route and account layout, with the app-server's wire
    fixture replacing only the executable. A server that omits the isolation
    acknowledgment must not even see the request's input. *)
-let codex_handoff ~isolated () =
+let codex_handoff ~isolated ~existing () =
   let module Client = Test_runtime_codex_app_server_fixture in
   with_person (fun t router me csrf ->
     with_zone_published t @@ fun () ->
-    let keeper = M.make_the_keeper router (pat_with router me ~csrf editing) in
+    let writer = pat_with router me ~csrf editing in
+    let keeper = M.make_the_keeper router writer in
     let token = pat_with router me ~csrf planning in
+    let revision, input =
+      if existing then
+        let saved = save_patch router writer "[patch]\nname = \"Stored\"\nenabled = false\n" in
+        `String (U.to_string (U.member "revision" saved)), U.to_string (U.member "toml" saved)
+      else `Null, draft
+    in
     let user_id = user_of t me and account_id = String.make 64 'd' and model = "gpt-fixture" in
     connect t ~user_id ~login_id:account_id ~integration:"codex" [model];
     let zone = t.routes.R.zone in
@@ -143,10 +159,17 @@ let codex_handoff ~isolated () =
       [Client.init_result; Client.account_chatgpt; handshake; Client.turn_result;
        invoke; Client.item_completed; Client.turn_completed] (fun path ->
       declare_providers ~toml:(Client.codex_runtime_toml ~model path) t;
-      let body = request ~runtime:(account_id ^ "." ^ model) `Null in
+      let body = request ~runtime:(account_id ^ "." ^ model) ~draft:input revision in
       let reply = send (fresh_browser ()) router ~meth:"POST" ~path:Http_plan.path ~headers:(bearer token) ~body in
       let expected = if isolated then 200 else 502 in
       if reply.status <> expected then Alcotest.failf "HTTP %d: %s" reply.status reply.body;
+      if existing then begin
+        let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
+        let file = P.patch_file_path ~config_root ~id:patch_id in
+        let stored = get_ok (P.parse_stored ~id:patch_id (Fs_compat.load_file file)) in
+        Alcotest.(check bool) "the proposal left the saved patch untouched" true
+          (List.is_empty stored.cables && not stored.enabled && String.equal stored.name "Stored")
+      end;
       let sent = Client.captured_requests capture_path in
       let requests method_ =
         List.filter_map (fun frame ->
@@ -169,7 +192,8 @@ let codex_handoff ~isolated () =
           let answer = Yojson.Safe.from_string reply.body in
           Alcotest.(check string) "client's tool reached the checker" "proposed" (U.member "kind" answer |> U.to_string);
           let doc = get_ok (P.parse_toml ~id:patch_id (U.member "toml" answer |> U.to_string)) in
-          Alcotest.(check bool) "one unpowered draft" true (not doc.enabled && List.length doc.cables = 1)
+          Alcotest.(check bool) "one unpowered draft" true (not doc.enabled && List.length doc.cables = 1);
+          Alcotest.(check string) "the selected base" (if existing then "Stored" else "Work") doc.name
       | _ -> Alcotest.fail "unexpected delivery of the plan"))
 
 let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
@@ -198,9 +222,7 @@ let with_editor ?(setup = fun _ _ _ _ _ -> ()) f =
     in
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:t.base in
     let file = P.patch_file_path ~config_root ~id:patch_id in
-    f ~plan ~keeper ~file ~revoke ~save:(fun toml ->
-      M.saved_patch (M.tool_answer router writer "masc_my_patch_save"
-        ~arguments:(`Assoc ["patch_id", `String patch_id; "toml", `String toml]))))
+    f ~plan ~keeper ~file ~revoke ~save:(save_patch router writer))
 
 let expect label success (result : Tool.dynamic_tool_result) =
   if result.success <> success then Alcotest.failf "%s: %s" label result.content
@@ -402,9 +424,11 @@ let suites =
       Alcotest.test_case "schedule target and finished Goal" `Quick schedule_targets;
       Alcotest.test_case "only declared clients that support isolation" `Quick isolated_clients;
       Alcotest.test_case "a personal isolated client proposes through the HTTP route" `Quick
-        (codex_handoff ~isolated:true);
+        (codex_handoff ~isolated:true ~existing:false);
+      Alcotest.test_case "the HTTP planner accepts a saved revision and leaves its patch alone" `Quick
+        (codex_handoff ~isolated:true ~existing:true);
       Alcotest.test_case "a client that fails isolation receives no plan" `Quick
-        (codex_handoff ~isolated:false);
+        (codex_handoff ~isolated:false ~existing:false);
       Alcotest.test_case "revoked between proposal and return" `Quick revoked;
       Alcotest.test_case "direct own-account scope and CSRF" `Quick permissions;
       Alcotest.test_case "real catalogue, scripted turn, checked draft only" `Quick proposal;

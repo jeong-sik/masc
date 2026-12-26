@@ -1163,7 +1163,19 @@ enum DashboardLogLevel {
 }
 
 type DashboardLogs {
+  source: DashboardLogsSource!
+  query: DashboardLogsQuery!
   entries: [DashboardLogEntry!]!
+}
+
+type DashboardLogsQuery {
+  installation: String
+  unreadableRows: Int
+}
+
+enum DashboardLogsSource {
+  MASC_LOG_RING
+  SYSTEM_LOG_DAILY_FILES
 }
 
 type DashboardShell {

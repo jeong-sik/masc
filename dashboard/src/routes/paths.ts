@@ -210,6 +210,11 @@ export function designQuestionLink(
   return `${designBoardPath(installationId)}?${new URLSearchParams({ design, round: String(round) })}`
 }
 
+/** How one design came to be, on that board. */
+export function designStoryLink(installationId: string, design: string): string {
+  return `${designBoardPath(installationId)}?${new URLSearchParams({ design })}`
+}
+
 /** The same question, for a caller that knows only the id under which the host asks it. */
 export function designAskLink(installationId: string, ask: string): string {
   return `${designBoardPath(installationId)}?${new URLSearchParams({ ask })}`

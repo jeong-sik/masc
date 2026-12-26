@@ -19,6 +19,7 @@ import { openLine } from './design-line'
 import { openShelf, type Shelf } from './design-pictures'
 import { openPins, type Pins } from './design-pins'
 import { openStore, type DesignStore } from './design-store'
+import { DesignStory } from './design-story'
 import { designStudioAt, isTakenAway } from './design-studio'
 import { DesignAsked, DesignWaiting } from './design-waiting'
 
@@ -120,6 +121,7 @@ function DesignScreen({ board, query }: { board: Board; query: ResolvedRoute['qu
   if (design !== undefined && round !== undefined && /^[1-9]\d{0,8}$/.test(round)) {
     return html`<${DesignChoose} key=${`${design}/${round}`} board=${board} design=${design} round=${Number(round)} />`
   }
+  if (design !== undefined) return html`<${DesignStory} key=${design} board=${board} design=${design} />`
   return html`<${DesignWaiting} board=${board} />`
 }
 

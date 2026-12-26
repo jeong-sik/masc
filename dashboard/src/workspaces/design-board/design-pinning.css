@@ -1,7 +1,7 @@
 /* Words at places of the drafts: a glass-headed pin for each, with its paper tag. */
 
 /* Words of the person's own have a pin of milk glass. */
-:is(.db-pin, .db-ready-word) {
+:is(.db-pin, .db-ready-word, .db-remark) {
   --db-glass: #e9e4dc;
 }
 
@@ -51,7 +51,7 @@
   filter: drop-shadow(1px 1px 1px rgb(0 0 0 / 0.5));
 }
 
-:is(.db-pin, .db-ready-word) > i {
+:is(.db-pin, .db-ready-word, .db-remark) > i {
   flex: none;
   width: 16px;
   height: 16px;

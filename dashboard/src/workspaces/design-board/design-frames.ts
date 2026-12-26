@@ -1,6 +1,6 @@
 /** The frames in which the drafts of a question were drawn. */
 
-import type { Round, Shot } from './design-answers'
+import type { Draft, Round, Shot } from './design-answers'
 
 export interface Frame { readonly name: string; readonly width: number }
 
@@ -23,8 +23,12 @@ export function framesOf(round: Round): readonly Frame[] {
 }
 
 /** The frame that is most like this window: the widest that it has room for, or else the narrowest there is. */
-export const frameLike = (frames: readonly Frame[], window: number): Frame | undefined =>
+export const frameLike = <T extends { readonly width: number }>(frames: readonly T[], window: number): T | undefined =>
   frames.filter(({ width }) => width <= window * WIDER).at(-1) ?? frames[0]
+
+/** The page of a draft that stands for it where it is small. */
+export const faceOf = ({ shots }: Draft): Shot | undefined =>
+  frameLike([...shots].sort((one, other) => one.width - other.width), window.innerWidth)
 
 /** The pictures of these frames, all drafts of one frame before those of the next. */
 export const picturesIn = (round: Round, frames: readonly (Frame | undefined)[]): readonly string[] =>

@@ -8,9 +8,9 @@ import type { ToldKeeper } from '../runtime/addon-asks-read'
 import type { Answer, Facet, Round } from './design-answers'
 import { nameOf } from './design-frames'
 import type { HandIn } from './design-hand-in'
-import { saysSomething, type Marks, type Which } from './design-marks'
+import { sayingOf, saysSomething, type Marks, type Which } from './design-marks'
 
-const FACET_NAMES: Readonly<Record<Facet, string>> = {
+export const FACET_NAMES: Readonly<Record<Facet, string>> = {
   colour: '색', type: '글자', scale: '크기', space: '여백', shape: '모양', motion: '움직임',
 }
 
@@ -88,13 +88,9 @@ export function saidIn(answer: Answer): Said {
   }
 }
 
-function verdictOf({ order }: Round, which: Which): string {
-  const single = order.length === 1
-  switch (which.kind) {
-    case 'this': return single ? '이대로 좋습니다' : `${nameOf(order.indexOf(which.draft))}, 이것`
-    case 'alike': return '비슷합니다'
-    case 'none': return single ? '다시 그려 주세요' : '다 별로입니다'
-  }
+function verdictOf(round: Round, which: Which): string {
+  const saying = sayingOf(which.kind, round)
+  return which.kind === 'this' && round.order.length > 1 ? `${nameOf(round.order.indexOf(which.draft))}, ${saying}` : saying
 }
 
 function toldLine(told: ToldKeeper | null): ReactNode {
@@ -104,17 +100,16 @@ function toldLine(told: ToldKeeper | null): ReactNode {
     : html`<p className="db-note">답은 적혔지만 ${told.keeper}에게 전하지 못했습니다. ${told.detail}</p>`
 }
 
-function Answered({ round, said: { which, because, words, by }, told }: { round: Round; said: Said; told: ToldKeeper | null }) {
+/** The reasons and the words of an answer, and who gave it. */
+export function Reasons({ said: { because, words, by } }: { said: Said }) {
   return html`
-    ${which !== null && html`<p className="db-verdict">${verdictOf(round, which)}</p>`}
     ${because.length > 0 && html`
       <ul className="db-straps" aria-label="까닭">
         ${because.map(facet => html`
           <li key=${facet} className="db-strap" data-facet=${facet} data-tight="true"><span>${FACET_NAMES[facet]}</span></li>`)}
       </ul>`}
     ${words.trim() !== '' && html`<p className="db-quote">${words.trim()}</p>`}
-    ${by !== undefined && html`<p className="db-quiet">${by.who} · ${formatRelativeTime(by.at)}</p>`}
-    ${toldLine(told)}`
+    ${by !== undefined && html`<p className="db-quiet">${by.who} · ${formatRelativeTime(by.at)}</p>`}`
 }
 
 /** A question that takes no answer any more: `said` is the one that it has, `null` when it was taken back. */
@@ -131,7 +126,10 @@ export function DesignSaid({ round, said, told, left, children }: {
   return html`
     <div ref=${answer} className="db-hand db-said" role="group" aria-label="답" tabIndex=${-1}>
       ${said !== null
-        ? html`<${Answered} round=${round} said=${said} told=${told} />`
+        ? html`
+          ${said.which !== null && html`<p className="db-verdict">${verdictOf(round, said.which)}</p>`}
+          <${Reasons} said=${said} />
+          ${toldLine(told)}`
         : html`<p className="db-verdict">거둔 물음입니다</p><p className="db-quote">${round.withdrawn}</p>`}
       ${left !== '' && left !== said?.words.trim() && html`<p className="db-quote db-left"><small>맡기지 않은 말</small>${left}</p>`}
       <div className="db-next">${children}</div>

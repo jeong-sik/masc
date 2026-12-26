@@ -17,7 +17,7 @@ const READY = [
   { say: '빼 주세요', glass: 'onyx' },
   { say: '이대로 두세요', glass: 'emerald' },
 ] as const
-const glassOf = (say: string) => READY.find(ready => ready.say === say)?.glass
+export const glassOf = (say: string) => READY.find(ready => ready.say === say)?.glass
 
 type Place = Omit<Word, 'say'>
 

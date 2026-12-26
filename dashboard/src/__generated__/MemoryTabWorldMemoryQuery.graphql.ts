@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<29e23f72487082c68840705924326503>>
- * @relayHash a7104a881ce0706e7a0569f822bc4317
+ * @generated SignedSource<<8868ae7c797d25b122a5d69c0a14004b>>
+ * @relayHash 0a984b0f0e49000fef9f7e78035057cf
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 0c0d7789f90ac844710e49e734605faff02a414bd2e510861c466b7ac8bb165f
+// @relayRequestID e9ae940554525c22114b9411c7c647428ac14bfb0e225ed72d5343d903309c81
 
 import { ConcreteRequest } from 'relay-runtime';
 export type WorldMemoryAct = "ADOPT" | "RESTART_READING" | "RESUME" | "SKIP_ITEM" | "SKIP_LINE" | "%future added value";
@@ -25,37 +25,16 @@ export type MemoryTabWorldMemoryQuery$data = {
       readonly claim: string;
       readonly claimId: string;
       readonly facets: ReadonlyArray<string>;
-      readonly proposals: ReadonlyArray<{
-        readonly keeperId: string;
-        readonly sourceFactIds: ReadonlyArray<string>;
-      }>;
       readonly revision: number;
       readonly scope: string;
       readonly stage: WorldMemoryStage;
       readonly supportCount: number;
       readonly supportingKeepers: ReadonlyArray<string>;
     }>;
-    readonly conflicts: ReadonlyArray<{
-      readonly fromFactId: string;
-      readonly members: ReadonlyArray<{
-        readonly category: string;
-        readonly claim: string;
-        readonly claimId: string;
-        readonly stage: WorldMemoryStage;
-        readonly supportingKeepers: ReadonlyArray<string>;
-      }>;
-      readonly reason: string;
-      readonly toFactId: string;
-    }>;
     readonly digest: {
-      readonly artifactCount: number;
-      readonly canonicalCount: number;
       readonly digestRevision: number;
       readonly factCount: number;
-      readonly resourceCount: number;
-      readonly sha256: string;
       readonly text: string;
-      readonly wikiCount: number;
     } | null | undefined;
     readonly edges: ReadonlyArray<{
       readonly createdSeq: number;
@@ -64,7 +43,6 @@ export type MemoryTabWorldMemoryQuery$data = {
       readonly reason: string;
       readonly toFactId: string;
     }>;
-    readonly indexCount: number;
     readonly log: {
       readonly __typename: "WorldMemoryLogAvailable";
       readonly lastCommittedSeq: number;
@@ -111,66 +89,10 @@ v1 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "claimId",
-  "storageKey": null
-},
-v2 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "claim",
-  "storageKey": null
-},
-v3 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "stage",
-  "storageKey": null
-},
-v4 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "supportingKeepers",
-  "storageKey": null
-},
-v5 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "category",
-  "storageKey": null
-},
-v6 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "fromFactId",
-  "storageKey": null
-},
-v7 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "toFactId",
-  "storageKey": null
-},
-v8 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
   "name": "kind",
   "storageKey": null
 },
-v9 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "reason",
-  "storageKey": null
-},
-v10 = [
+v2 = [
   {
     "alias": null,
     "args": null,
@@ -183,25 +105,11 @@ v10 = [
       {
         "alias": null,
         "args": null,
-        "kind": "ScalarField",
-        "name": "indexCount",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
         "concreteType": "WorldMemoryDigest",
         "kind": "LinkedField",
         "name": "digest",
         "plural": false,
         "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "sha256",
-            "storageKey": null
-          },
           {
             "alias": null,
             "args": null,
@@ -222,34 +130,6 @@ v10 = [
             "kind": "ScalarField",
             "name": "digestRevision",
             "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "canonicalCount",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "wikiCount",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "artifactCount",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "resourceCount",
-            "storageKey": null
           }
         ],
         "storageKey": null
@@ -262,10 +142,34 @@ v10 = [
         "name": "claims",
         "plural": true,
         "selections": [
-          (v1/*:: as any*/),
-          (v2/*:: as any*/),
-          (v3/*:: as any*/),
-          (v4/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "claimId",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "claim",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "stage",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "supportingKeepers",
+            "storageKey": null
+          },
           {
             "alias": null,
             "args": null,
@@ -273,7 +177,13 @@ v10 = [
             "name": "supportCount",
             "storageKey": null
           },
-          (v5/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "category",
+            "storageKey": null
+          },
           {
             "alias": null,
             "args": null,
@@ -294,31 +204,6 @@ v10 = [
             "kind": "ScalarField",
             "name": "revision",
             "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": "WorldMemoryProposal",
-            "kind": "LinkedField",
-            "name": "proposals",
-            "plural": true,
-            "selections": [
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "keeperId",
-                "storageKey": null
-              },
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "sourceFactIds",
-                "storageKey": null
-              }
-            ],
-            "storageKey": null
           }
         ],
         "storageKey": null
@@ -331,45 +216,33 @@ v10 = [
         "name": "edges",
         "plural": true,
         "selections": [
-          (v6/*:: as any*/),
-          (v7/*:: as any*/),
-          (v8/*:: as any*/),
-          (v9/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "fromFactId",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "toFactId",
+            "storageKey": null
+          },
+          (v1/*:: as any*/),
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "reason",
+            "storageKey": null
+          },
           {
             "alias": null,
             "args": null,
             "kind": "ScalarField",
             "name": "createdSeq",
-            "storageKey": null
-          }
-        ],
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": "WorldMemoryConflict",
-        "kind": "LinkedField",
-        "name": "conflicts",
-        "plural": true,
-        "selections": [
-          (v6/*:: as any*/),
-          (v7/*:: as any*/),
-          (v9/*:: as any*/),
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": "WorldMemoryClaim",
-            "kind": "LinkedField",
-            "name": "members",
-            "plural": true,
-            "selections": [
-              (v1/*:: as any*/),
-              (v2/*:: as any*/),
-              (v3/*:: as any*/),
-              (v4/*:: as any*/),
-              (v5/*:: as any*/)
-            ],
             "storageKey": null
           }
         ],
@@ -435,7 +308,7 @@ v10 = [
                 "name": "snapshotFile",
                 "plural": false,
                 "selections": [
-                  (v8/*:: as any*/),
+                  (v1/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -515,7 +388,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "MemoryTabWorldMemoryQuery",
-    "selections": (v10/*:: as any*/),
+    "selections": (v2/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -524,19 +397,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "MemoryTabWorldMemoryQuery",
-    "selections": (v10/*:: as any*/)
+    "selections": (v2/*:: as any*/)
   },
   "params": {
-    "cacheID": "a7104a881ce0706e7a0569f822bc4317",
-    "id": "0c0d7789f90ac844710e49e734605faff02a414bd2e510861c466b7ac8bb165f",
+    "cacheID": "0a984b0f0e49000fef9f7e78035057cf",
+    "id": "e9ae940554525c22114b9411c7c647428ac14bfb0e225ed72d5343d903309c81",
     "metadata": {},
     "name": "MemoryTabWorldMemoryQuery",
     "operationKind": "query",
-    "text": "query MemoryTabWorldMemoryQuery {\n  worldMemory {\n    state\n    indexCount\n    digest {\n      sha256\n      text\n      factCount\n      digestRevision\n      canonicalCount\n      wikiCount\n      artifactCount\n      resourceCount\n    }\n    claims {\n      claimId\n      claim\n      stage\n      supportingKeepers\n      supportCount\n      category\n      scope\n      facets\n      revision\n      proposals {\n        keeperId\n        sourceFactIds\n      }\n    }\n    edges {\n      fromFactId\n      toFactId\n      kind\n      reason\n      createdSeq\n    }\n    conflicts {\n      fromFactId\n      toFactId\n      reason\n      members {\n        claimId\n        claim\n        stage\n        supportingKeepers\n        category\n      }\n    }\n    writers {\n      errorCount\n      warnCount\n      keepers {\n        keeper\n        state\n        stopReason\n        availableActs\n        snapshotFile {\n          kind\n          sha\n          bytes\n        }\n      }\n    }\n    log {\n      __typename\n      ... on WorldMemoryLogAvailable {\n        lastCommittedSeq\n      }\n      ... on WorldMemoryLogUnavailable {\n        error\n      }\n    }\n  }\n}\n"
+    "text": "query MemoryTabWorldMemoryQuery {\n  worldMemory {\n    state\n    digest {\n      text\n      factCount\n      digestRevision\n    }\n    claims {\n      claimId\n      claim\n      stage\n      supportingKeepers\n      supportCount\n      category\n      scope\n      facets\n      revision\n    }\n    edges {\n      fromFactId\n      toFactId\n      kind\n      reason\n      createdSeq\n    }\n    writers {\n      errorCount\n      warnCount\n      keepers {\n        keeper\n        state\n        stopReason\n        availableActs\n        snapshotFile {\n          kind\n          sha\n          bytes\n        }\n      }\n    }\n    log {\n      __typename\n      ... on WorldMemoryLogAvailable {\n        lastCommittedSeq\n      }\n      ... on WorldMemoryLogUnavailable {\n        error\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "9727293a49a9f03eba825dc83476cdb5";
+(node as any).hash = "44509d2c20c3c97c94a485978c7c57cd";
 
 export default node;

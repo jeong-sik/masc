@@ -197,7 +197,7 @@ let make_fields (type ctx)
 
     (* ------------------------------------------------------------------------- *)
     (* World Memory, read from World_memory_view. Only what a screen draws: the shared active claims,    *)
-    (* their edges and contradictions, the digest, and each Librarian writer.    *)
+    (* their edges, the digest, and each Librarian writer.                       *)
     (* ------------------------------------------------------------------------- *)
 
     type world_memory_state =
@@ -442,20 +442,6 @@ let make_fields (type ctx)
               ~resolve:(fun _ (w : world_memory_writers) -> w.wm_keepers)
           ]
 
-    let world_memory_proposal_typ =
-      Schema.obj "WorldMemoryProposal"
-        ~fields:
-          [ Schema.field "keeperId"
-              ~typ:(Schema.non_null Schema.string)
-              ~args:Arg.[]
-              ~resolve:(fun _ (p : World_memory_types.proposal) -> p.keeper_id)
-          ; Schema.field "sourceFactIds"
-              ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-              ~args:Arg.[]
-              ~resolve:(fun _ (p : World_memory_types.proposal) ->
-                p.source_fact_ids)
-          ]
-
     let world_memory_claim_typ =
       Schema.obj "WorldMemoryClaim"
         ~fields:
@@ -500,16 +486,6 @@ let make_fields (type ctx)
               ~typ:(Schema.non_null Schema.int)
               ~args:Arg.[]
               ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.revision)
-          ; Schema.field "proposals"
-              ~typ:
-                (Schema.non_null
-                   (Schema.list (Schema.non_null world_memory_proposal_typ)))
-              ~args:Arg.[]
-              ~resolve:(fun _ (f : World_memory_types.world_fact) ->
-                let scrubbed =
-                  World_memory_types.scrub_fact ~reads_keeper:(Fun.const false) f
-                in
-                World_memory_types.proposals_of_provenance scrubbed.provenance)
           ]
 
     let world_memory_edge_typ =
@@ -538,37 +514,10 @@ let make_fields (type ctx)
               ~resolve:(fun _ (e : World_memory_types.world_edge) -> e.created_seq)
           ]
 
-    let world_memory_conflict_typ =
-      Schema.obj "WorldMemoryConflict"
-        ~fields:
-          [ Schema.field "fromFactId"
-              ~typ:(Schema.non_null Schema.string)
-              ~args:Arg.[]
-              ~resolve:(fun _ (c : World_memory_view.conflict) -> c.from_fact_id)
-          ; Schema.field "toFactId"
-              ~typ:(Schema.non_null Schema.string)
-              ~args:Arg.[]
-              ~resolve:(fun _ (c : World_memory_view.conflict) -> c.to_fact_id)
-          ; Schema.field "reason"
-              ~typ:(Schema.non_null Schema.string)
-              ~args:Arg.[]
-              ~resolve:(fun _ (c : World_memory_view.conflict) -> c.reason)
-          ; Schema.field "members"
-              ~typ:
-                (Schema.non_null
-                   (Schema.list (Schema.non_null world_memory_claim_typ)))
-              ~args:Arg.[]
-              ~resolve:(fun _ (c : World_memory_view.conflict) -> c.members)
-          ]
-
     let world_memory_digest_typ =
       Schema.obj "WorldMemoryDigest"
         ~fields:
-          [ Schema.field "sha256"
-              ~typ:(Schema.non_null Schema.string)
-              ~args:Arg.[]
-              ~resolve:(fun _ (d : World_memory_types.world_digest) -> d.digest_sha256)
-          ; Schema.field "text"
+          [ Schema.field "text"
               ~typ:(Schema.non_null Schema.string)
               ~args:Arg.[]
               ~resolve:(fun _ (d : World_memory_types.world_digest) -> d.rendered)
@@ -581,26 +530,11 @@ let make_fields (type ctx)
               ~args:Arg.[]
               ~resolve:(fun _ (d : World_memory_types.world_digest) ->
                 d.digest_revision)
-          ; Schema.field "canonicalCount"
-              ~typ:(Schema.non_null Schema.int)
-              ~args:Arg.[]
-              ~resolve:(fun _ (d : World_memory_types.world_digest) ->
-                d.canonical_count)
           ; Schema.field "wikiCount"
               ~typ:(Schema.non_null Schema.int)
               ~args:Arg.[]
               ~resolve:(fun _ (d : World_memory_types.world_digest) ->
                 d.wiki_count)
-          ; Schema.field "artifactCount"
-              ~typ:(Schema.non_null Schema.int)
-              ~args:Arg.[]
-              ~resolve:(fun _ (d : World_memory_types.world_digest) ->
-                d.artifact_count)
-          ; Schema.field "resourceCount"
-              ~typ:(Schema.non_null Schema.int)
-              ~args:Arg.[]
-              ~resolve:(fun _ (d : World_memory_types.world_digest) ->
-                d.resource_count)
           ]
 
     let world_memory_log_available_typ =
@@ -680,15 +614,6 @@ let make_fields (type ctx)
                 match world_memory_available r with
                 | None -> []
                 | Some a -> a.edges)
-          ; Schema.field "conflicts"
-              ~typ:
-                (Schema.non_null
-                   (Schema.list (Schema.non_null world_memory_conflict_typ)))
-              ~args:Arg.[]
-              ~resolve:(fun _ (r : world_memory_read) ->
-                match world_memory_available r with
-                | None -> []
-                | Some a -> a.conflicts)
           ; Schema.field "writers"
               ~typ:world_memory_writers_typ
               ~args:Arg.[]
@@ -701,13 +626,6 @@ let make_fields (type ctx)
                       ; wm_warn_count = warn_count
                       ; wm_keepers = keepers
                     })
-          ; Schema.field "indexCount"
-              ~typ:(Schema.non_null Schema.int)
-              ~args:Arg.[]
-              ~resolve:(fun _ (r : world_memory_read) ->
-                match world_memory_available r with
-                | None -> 0
-                | Some a -> a.index_count)
           ; Schema.field "log"
               ~typ:world_memory_log_typ
               ~args:Arg.[]

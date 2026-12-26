@@ -8,7 +8,6 @@ import { WorldMemoryDirectRequestComparison, type DirectRequestAccess, type Dire
 import { projectWorldMemoryKeeperEvidence, type WorldMemoryKeeperRelation } from './world-memory-keeper-evidence'
 import type { WorldMemoryRelationRevisionRef } from './world-memory-chronology-model'
 import type { indexWorldMemoryParticipation } from './world-memory-participation'
-import { asNonEmptyString } from '../../lib/json-coerce'
 
 interface KeeperComparisonProps {
   readonly claims: readonly WorldClaimRow[]
@@ -42,24 +41,14 @@ function ClaimCard({ claim, pair, selectedClaimId, onOpenClaim }: {
   readonly onOpenClaim: (claimId: string) => void
 }) {
   if (!claim) return null
-  const provenance = claim.provenance
-  const proposals = !provenance ? [] : provenance.kind === 'proposed_by' ? [provenance] : provenance.proposals
-  const proposers = new Set(proposals.map((proposal) => asNonEmptyString(proposal.keeperId)))
-  const contributors = new Set(claim.supportingKeepers.map(asNonEmptyString))
   return html`
     <button type="button" className="wk-comparison-claim" aria-current=${claim.claimId === selectedClaimId ? 'true' : undefined}
       onClick=${() => onOpenClaim(claim.claimId)}>
       <span className="wk-comparison-claim-category">${claim.category ?? 'fact'}</span>
       <strong>${claim.claim}</strong>
-      <span className="wk-comparison-roles">
-        ${pair.map((keeper) => {
-          const proposed = proposers.has(keeper)
-          if (!proposed && !contributors.has(keeper)) return null
-          return html`<span key=${keeper} className="wk-comparison-role">
-            <${KeeperBadge} id=${keeper} />
-            <span>${proposed ? '제안' : '기여'}</span>
-          </span>`
-        })}
+      <span className="wk-comparison-keepers">
+        ${pair.filter((keeper) => claim.supportingKeepers.includes(keeper))
+          .map((keeper) => html`<${KeeperBadge} key=${keeper} id=${keeper} />`)}
       </span>
       <span className="wk-comparison-open">지도에서 원본 보기 <span aria-hidden="true">↗</span></span>
     </button>

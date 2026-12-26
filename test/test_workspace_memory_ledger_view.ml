@@ -748,7 +748,9 @@ let test_keeper_sees_only_shared_active_conflicts () = with_base @@ fun base_pat
     match V.read ~reads_keeper:reads_all ~base_path |> require_world with
     | V.Missing -> Alcotest.fail "the GraphQL view lost the World database"
     | V.Available view ->
-      Alcotest.(check int) (label ^ " in the GraphQL view") conflicts (List.length view.conflicts)
+      Alcotest.(check int) (label ^ " in the GraphQL view") conflicts
+        (List.length
+           (List.filter (fun (edge : World.world_edge) -> edge.kind = World.Contradicts) view.edges))
   in
   let edge now (source : World.world_fact) kind (target : World.world_fact) =
     Masc.World_memory_facts.add_edge ~base_path ~now ~actor:"writer" ~kind ~reason:"source comparison"
@@ -928,6 +930,10 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
        }
      |> require_world);
   ignore (Masc.World_memory_digest.commit ~base_path ~now:103. ~actor:"writer" () |> require_world);
+  let indexed (view : V.available) =
+    Option.fold view.digest ~none:0 ~some:(fun (digest : World.world_digest) ->
+      digest.wiki_count + digest.artifact_count + digest.resource_count)
+  in
   let before = view reads_writer in
   let before_whole = view reads_all in
   let changes reads_keeper since_seq =
@@ -938,7 +944,7 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
   let baseline, cursor = changes reads_writer 0 in
   Alcotest.(check bool) "public wiki entry is on the first page" true
     (List.exists (fun (e : World.change_event) -> e.target_id = "wiki:harbour") baseline);
-  Alcotest.(check int) "baseline visible index_count" 1 before.index_count;
+  Alcotest.(check int) "the digest counts the entry it may read" 1 (indexed before);
   Alcotest.(check int) "the view and the change log name the same newest change" cursor
     (require_world before.last_committed_seq);
   (* The World diff answers for the same reader. A range past the changes it gets
@@ -1021,8 +1027,8 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
   Alcotest.(check bool) "a reader of the other Keeper receives its index event" true
     (advanced > cursor
      && List.exists (fun (e : World.change_event) -> e.target_id = "resource:other-memory") visible);
-  Alcotest.(check bool) "authorized reader sees higher index_count after unreadable add" true
-    (after_add_whole.index_count > before_whole.index_count);
+  Alcotest.(check bool) "the digest of a reader of both Keepers counts more entries" true
+    (indexed after_add_whole > indexed before_whole);
   Alcotest.(check bool) "unauthorized view is identical after adding unreadable records" true
     (before = after_add);
   (* Retract the hidden fact and commit another store-wide digest. *)

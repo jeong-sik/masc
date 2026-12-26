@@ -9110,9 +9110,7 @@ type WorldMemory {
   digest: WorldMemoryDigest
   claims: [WorldMemoryClaim!]!
   edges: [WorldMemoryEdge!]!
-  conflicts: [WorldMemoryConflict!]!
   writers: WorldMemoryWriters
-  indexCount: Int!
   log: WorldMemoryLog
 }
 
@@ -9134,14 +9132,6 @@ type WorldMemoryClaim {
   scope: String!
   facets: [String!]!
   revision: Int!
-  proposals: [WorldMemoryProposal!]!
-}
-
-type WorldMemoryConflict {
-  fromFactId: String!
-  toFactId: String!
-  reason: String!
-  members: [WorldMemoryClaim!]!
 }
 
 type WorldMemoryDiff {
@@ -9196,14 +9186,10 @@ type WorldMemoryDiffUpdatedIndex {
 }
 
 type WorldMemoryDigest {
-  sha256: String!
   text: String!
   factCount: Int!
   digestRevision: Int!
-  canonicalCount: Int!
   wikiCount: Int!
-  artifactCount: Int!
-  resourceCount: Int!
 }
 
 type WorldMemoryEdge {
@@ -9228,11 +9214,6 @@ type WorldMemoryLogAvailable {
 
 type WorldMemoryLogUnavailable {
   error: String!
-}
-
-type WorldMemoryProposal {
-  keeperId: String!
-  sourceFactIds: [String!]!
 }
 
 type WorldMemorySnapshotFile {

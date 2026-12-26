@@ -320,20 +320,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
     globalThis.fetch = vi.fn<typeof fetch>(async (input, init) => {
       if (isWorldMemoryGraphql(input)) {
         return jsonResponse(worldMemoryGraphqlBody({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1_796_200_000,
-          data: {
-            source: 'world_memory_db',
-            ledger_state: 'available',
-            claims: [{
-              claim_id: 'claim-1',
-              claim: 'Alpha fact',
-              category: 'fact',
-              stage: 'canonical',
-              supporting_keepers: ['alpha'],
-            }],
-          },
+          claims: [{ claimId: 'claim-1', claim: 'Alpha fact', supportingKeepers: ['alpha'] }],
         }))
       }
       return log.answer(input, init)

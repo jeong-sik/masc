@@ -26,7 +26,6 @@ const visibleClaim: WorldClaimRow = {
   stage: 'verified',
   supportingKeepers: [],
   supportCount: 0,
-  hasSourceBound: false,
   category: 'review',
   scope: 'workspace',
   facets: [],
@@ -81,7 +80,7 @@ describe('World Memory chronology', () => {
   it('tells of a relation only what the map has under the same number, and takes its date from the log', () => {
     const edge = {
       fromFactId: 'visible-fact', toFactId: 'source', kind: 'refines' as const, reason: 'Recorded verification',
-      createdSeq: 20, createdAt: 42, actor: null,
+      createdSeq: 20 ,
     }
     const { events } = buildWorldMemoryChronology(answered({
       changes: [

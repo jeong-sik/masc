@@ -920,10 +920,12 @@ let test_wire_knowledge () =
   Alcotest.(check bool) "put create omits expected_revision" false
     (Wire_common.has_field put_create "expected_revision");
   (* Real World Memory *)
-  let world_claim_json id claim stage keeper category =
+  let world_claim_json id claim stage keepers category =
     Printf.sprintf
-      {|{ "claimId": "%s", "claim": "%s", "stage": "%s", "supportingKeepers": ["%s"], "supportCount": 1, "category": "%s", "scope": "workspace" }|}
-      id claim stage keeper category
+      {|{ "claimId": "%s", "claim": "%s", "stage": "%s", "supportingKeepers": [%s], "supportCount": %d, "category": "%s", "scope": "workspace" }|}
+      id claim stage
+      (String.concat ", " (List.map (Printf.sprintf "%S") keepers))
+      (List.length keepers) category
   in
   let writer_json keeper state =
     Printf.sprintf
@@ -939,35 +941,28 @@ let test_wire_knowledge () =
                 "state": "AVAILABLE",
                 "digest": null,
                 "claims": [ %s, %s ],
-                "edges": [],
-                "conflicts": [{
-                  "fromFactId": "c1", "toFactId": "c2", "reason": "Port conflict",
-                  "members": [ %s, %s ]
-                }],
+                "edges": [
+                  { "fromFactId": "c1", "toFactId": "c2", "kind": "CONTRADICTS", "reason": "Port conflict" }
+                ],
                 "writers": {
                   "errorCount": 0, "warnCount": 1,
                   "keepers": [ %s, %s, %s, %s ]
                 }
               } } }|}
-               (world_claim_json "c1" "OCaml 5.5" "CONSOLIDATED" "k1" "fact")
-               (world_claim_json "c2" "8935" "WORKING" "k2" "net")
-               (world_claim_json "c1" "OCaml 5.5" "CONSOLIDATED" "k1" "fact")
-               (world_claim_json "c2" "8935" "WORKING" "k2" "net")
+               (world_claim_json "c1" "The port is 8935" "CONSOLIDATED" [ "k1"; "k3" ] "fact")
+               (world_claim_json "c2" "The port is 8936" "WORKING" [ "k2" ] "net")
                (writer_json "k1" "IDLE") (writer_json "k2" "ASKING")
                (writer_json "k3" "RESTING") (writer_json "k4" "REFUSED_AT_BOTTOM"))))
   in
-  Alcotest.(check int) "claims_count" 2 world_mem.claims_count;
-  Alcotest.(check int) "no edges" 0 (List.length world_mem.edges);
   Alcotest.(check bool) "no digest is a missing briefing" true
-    (world_mem.briefing.status = Wire_world_memory.Briefing_missing
-     && world_mem.ledger_sha256 = None);
-  (match world_mem.active_conflicts with
-  | [ { conflict_id = "c1:c2"; description = "Port conflict"; member_count = 2;
-        competing_claims =
-          [ { keeper_id = "k1"; claim_sha256 = "c1"; claim = "OCaml 5.5";
-              origin = "consolidated" };
-            { keeper_id = "k2"; _ } ] } ] -> ()
-  | _ -> Alcotest.fail "expected one conflict between c1 and c2");
+    (world_mem.briefing.status = Wire_world_memory.Briefing_missing);
+  (match (world_mem.claims, world_mem.conflicts) with
+  | [ c1; c2 ], [ { from_claim; to_claim; reason = "Port conflict" } ] ->
+      Alcotest.(check bool) "a conflict holds the two claims as they are listed" true
+        (from_claim = c1 && to_claim = c2);
+      Alcotest.(check (list string)) "and every Keeper that supports each"
+        [ "k1"; "k3" ] from_claim.supporting_keepers
+  | _ -> Alcotest.fail "expected two claims and one conflict between them");
   (* World Memory with a digest, edges and a stopped writer *)
   let world_mem_mvcc =
     expect_ok "world memory mvcc edges"
@@ -976,21 +971,20 @@ let test_wire_knowledge () =
             (Printf.sprintf
                {|{ "data": { "worldMemory": {
                 "state": "AVAILABLE",
-                "digest": { "sha256": "dead", "text": "ok", "factCount": 2 },
+                "digest": { "text": "ok", "factCount": 2 },
                 "claims": [ %s, %s ],
                 "edges": [
                   { "fromFactId": "w1", "toFactId": "w2", "kind": "CONTRADICTS", "reason": "conflict" },
                   { "fromFactId": "w2", "toFactId": "w1", "kind": "REFINES", "reason": "narrows" }
                 ],
-                "conflicts": [],
                 "writers": { "errorCount": 1, "warnCount": 0, "keepers": [{
                   "keeper": "k5", "state": "STOPPED", "stopReason": "log diverged",
                   "availableActs": ["RESUME", "ADOPT"],
                   "snapshotFile": { "kind": "PRESENT", "sha": "abc", "bytes": 12 }
                 }] }
               } } }|}
-               (world_claim_json "w1" "Policy A" "CANONICAL" "k1" "constraint")
-               (world_claim_json "w2" "Policy B" "WORKING" "k2" "lesson"))))
+               (world_claim_json "w1" "Policy A" "CANONICAL" [ "k1" ] "constraint")
+               (world_claim_json "w2" "Policy B" "WORKING" [ "k2" ] "lesson"))))
   in
   Alcotest.(check string) "claim0 category" "constraint"
     (List.hd world_mem_mvcc.claims).category;
@@ -1004,8 +998,7 @@ let test_wire_knowledge () =
   Alcotest.(check bool) "a digest is the current briefing" true
     (world_mem_mvcc.briefing
      = { status = Wire_world_memory.Briefing_current; text = Some "ok";
-         source_ids_count = 2 }
-     && world_mem_mvcc.ledger_sha256 = Some "dead");
+         source_ids_count = 2 });
   (match world_mem_mvcc.librarian_writers with
   | Wire_world_memory.Writers_running
       { error_count = 1; keepers =
@@ -1023,7 +1016,16 @@ let test_wire_knowledge () =
              {|{ "data": { "worldMemory": {
                "state": "AVAILABLE", "digest": null, "claims": [],
                "edges": [{ "fromFactId": "w1", "toFactId": "w2", "kind": "INVENTED_EDGE", "reason": "bad" }],
-               "conflicts": [], "writers": null
+               "writers": null
+             } } }|})));
+  ignore
+    (expect_err "refuse a contradiction with a claim that is not listed"
+       (Wire_world_memory.decode_world_memory
+          (parse_json
+             {|{ "data": { "worldMemory": {
+               "state": "AVAILABLE", "digest": null, "claims": [],
+               "edges": [{ "fromFactId": "w1", "toFactId": "w2", "kind": "CONTRADICTS", "reason": "gone" }],
+               "writers": null
              } } }|})));
   ignore
     (expect_err "reject a stopped writer without its reason"
@@ -1031,7 +1033,6 @@ let test_wire_knowledge () =
           (parse_json
              {|{ "data": { "worldMemory": {
                "state": "AVAILABLE", "digest": null, "claims": [], "edges": [],
-               "conflicts": [],
                "writers": { "errorCount": 0, "warnCount": 0, "keepers": [{
                  "keeper": "k5", "state": "STOPPED", "stopReason": null,
                  "availableActs": [], "snapshotFile": null }] }

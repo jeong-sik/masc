@@ -414,7 +414,7 @@ let memory_diff_matches_filter t text =
 let filtered_memory_conflicts t =
   let all =
     match Observed.to_option t.Knowledge_state.world_memory with
-    | Some w -> w.active_conflicts
+    | Some w -> w.conflicts
     | None -> []
   in
   let q = String.trim t.Knowledge_state.filter_query in
@@ -422,13 +422,14 @@ let filtered_memory_conflicts t =
   else
     List.filter
       (fun (c : Wire_world_memory.memory_conflict) ->
-        Text_util.contains_ci ~needle:q c.conflict_id
-        || Text_util.contains_ci ~needle:q c.description
+        Text_util.contains_ci ~needle:q c.reason
         || List.exists
-             (fun (cl : Wire_world_memory.competing_claim) ->
-               Text_util.contains_ci ~needle:q cl.keeper_id
-               || Text_util.contains_ci ~needle:q cl.claim)
-             c.competing_claims)
+             (fun (claim : Wire_world_memory.world_claim) ->
+               Text_util.contains_ci ~needle:q claim.claim_id
+               || Text_util.contains_ci ~needle:q claim.claim
+               || List.exists (Text_util.contains_ci ~needle:q)
+                    claim.supporting_keepers)
+             [ c.from_claim; c.to_claim ])
       all
 
 let filtered_librarian_writers t =

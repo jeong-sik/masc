@@ -52,11 +52,15 @@ val of_tool_name : string -> tool option
 val create_task_review :
   config:Workspace.config -> verification_id:string -> task_id:string -> producer:string ->
   evidence_access:Workspace_verification_store.submitted_evidence_access ->
-  (task_review, string) result
+  (task_review, Keeper_sandbox_remote_lane.unavailable) result
 (** Validate the submitted header and freeze the actual descriptors, evidence
     snapshot, workspace, producer and root together. The root is a declared
     namespace, not a discovery result: inventory failure cannot veto a review
-    of the submitted evidence. Lookup availability is observed by each tool.
+    of the submitted evidence. An SSH producer's machine is asked whether it is
+    ready before the surface exists, unless readiness checks are off or an
+    answer it gave a moment ago still counts. [Unanswered] is a machine that did
+    not answer, and the same call can succeed once it does. After that, lookup
+    availability is observed by each tool.
     No caller dispatch closure can be substituted for this surface. *)
 
 val task_review_question_binding : task_review -> string

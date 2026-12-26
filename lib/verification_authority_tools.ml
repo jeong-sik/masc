@@ -274,6 +274,8 @@ let ownership_root t =
   | Keeper_producer {root; _} | Workspace_producer root -> Some root
   | Recorded_only -> None
 
+let refused = Keeper_sandbox_remote_lane.refused
+
 let surface ~config ~submitted_evidence producer_scope =
   let open Result.Syntax in
   let files = match producer_scope with
@@ -281,7 +283,7 @@ let surface ~config ~submitted_evidence producer_scope =
     | Workspace_producer _ -> [Read_file]
     | Recorded_only -> [] in
   let* tools = resolve_tools
-    (files @ [Web_fetch; Artifact_source] @ source_tools submitted_evidence) in
+    (files @ [Web_fetch; Artifact_source] @ source_tools submitted_evidence) |> refused in
   let* read_authority = match producer_scope with
     | Recorded_only | Workspace_producer _ -> Ok None
     | Keeper_producer {meta; _} ->
@@ -296,6 +298,7 @@ let create ~config ~producer ~submitted_evidence =
   let open Result.Syntax in
   let* source = Verification_producer.resolve ~config ~producer in
   surface ~config ~submitted_evidence (scope ~config source)
+  |> Result.map_error Keeper_sandbox_remote_lane.unavailable_text
 ;;
 
 (* Only a verified request may retain a review without live file access.
@@ -315,7 +318,7 @@ let review_surface ~config ~producer ~submitted_evidence =
   match E.choose_review resolution (List.map classify submitted_evidence) with
   | Live route -> surface ~config ~submitted_evidence (scope ~config route)
   | Evidence_only -> surface ~config ~submitted_evidence Recorded_only
-  | Unavailable detail -> Error detail
+  | Unavailable detail -> Error (Keeper_sandbox_remote_lane.Refused detail)
 ;;
 
 (* The Goal proof surface. A Goal names no producer: it is a shared intent
@@ -1117,17 +1120,19 @@ let create_task_review ~config ~verification_id ~task_id ~producer ~evidence_acc
   let open Result.Syntax in
   match evidence_access with
   | Workspace_verification_store.Evidence_unavailable {request_id; reason} ->
-    Error (Workspace_verification_store.evidence_access_failure_to_string ~request_id reason)
+    Error (Keeper_sandbox_remote_lane.Refused
+      (Workspace_verification_store.evidence_access_failure_to_string ~request_id reason))
   | Evidence_available {request; items} ->
     if not (String.equal request.id verification_id && String.equal request.task_id task_id
       && String.equal request.worker producer)
-    then Error "submitted evidence does not name this verification, task and producer"
+    then Error (Keeper_sandbox_remote_lane.Refused
+      "submitted evidence does not name this verification, task and producer")
     else
       let* review_tools = review_surface ~config ~producer ~submitted_evidence:items in
       let layout = match ownership_root review_tools with
         | Some root -> Task.Anti_rationalization.Producer_namespace {root}
         | None -> Task.Anti_rationalization.Producer_evidence_only in
-      let* route = captured_review_route review_tools in
+      let* route = captured_review_route review_tools |> refused in
       let tool_json (tool : Types_core.tool_schema) =
         `Assoc ["name", `String tool.name; "description", `String tool.description;
           "input_schema", tool.input_schema] in
@@ -1137,13 +1142,14 @@ let create_task_review ~config ~verification_id ~task_id ~producer ~evidence_acc
       let* question_binding = projection_digest (`Assoc ["purpose", `String "task_review_question";
         "subject", Workspace_verification_store.request_header_to_yojson request;
         "base_path", `String config.Workspace.base_path;
-        "submitted_evidence", `List (List.map Workspace_verification_store.submitted_evidence_item_to_yojson items)]) in
+        "submitted_evidence", `List (List.map Workspace_verification_store.submitted_evidence_item_to_yojson items)])
+        |> refused in
       let* authority_binding = projection_digest (`Assoc ["purpose", `String "task_review_authority";
         "ownership_root", Json_encode.string_opt (ownership_root review_tools);
         "route", route;
         "read_authority", (match review_tools.read_authority with None -> `Null
           | Some authority -> Keeper_sandbox_remote_lane.read_authority_identity authority);
-        "schemas", `List (List.map tool_json (schemas review_tools))]) in
+        "schemas", `List (List.map tool_json (schemas review_tools))]) |> refused in
       Ok {review_tools; subject=request; layout; route; question_binding; authority_binding}
 
 let task_review_question_binding t = t.question_binding

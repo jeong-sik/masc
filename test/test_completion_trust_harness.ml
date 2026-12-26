@@ -67,7 +67,8 @@ let make_meta ?(name = "keeper-completion-trust") () =
 let make_ctx () =
   Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"test"
 
-let with_ws name fn =
+(* [runs_processes]: the case starts a process, an SSH client. *)
+let with_ws ?(runs_processes = false) name fn =
   let dir = temp_dir name in
   (* The process-wide Board binds to the BasePath it first resolves and keeps
      it. Each case owns a different workspace, so it starts with no Board bound
@@ -81,10 +82,17 @@ let with_ws name fn =
   Fun.protect
     ~finally:(fun () ->
       unbind_board ();
+      Process_eio.reset_for_testing ();
       Time_compat.clear_clock ();
       cleanup_dir dir)
     (fun () ->
       Eio_main.run @@ fun env ->
+      if runs_processes
+      then
+        Process_eio.init
+          ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / dir)
+          ~proc_mgr:(Eio.Stdenv.process_mgr env)
+          ~clock:(Eio.Stdenv.clock env);
       (* Resubmission can contend with the authority's final workspace-lock
          release. The production lock retry needs the same Eio clock that
          server startup installs; never replace it with a blocking sleep. *)
@@ -839,8 +847,8 @@ let check_done ?(task_id = "task-001") config =
 
 (* Submits without waking the daemon, so the case itself takes the review's
    turn or sends the wake. *)
-let with_unreviewed_submissions name fn =
-  with_ws name
+let with_unreviewed_submissions ?runs_processes name fn =
+  with_ws ?runs_processes name
     (fun ~sw:_ ~net:_ ~clock ~config ~meta ~publication_recovery ~ctx_work ->
       let wake = Atomic.get Workspace_hooks.verification_submitted_fn in
       Fun.protect ~finally:(fun () -> Atomic.set Workspace_hooks.verification_submitted_fn wake)
@@ -857,8 +865,8 @@ let with_unreviewed_submissions name fn =
             awaiting_submission ~task_id config in
           fn ~clock ~config ~meta ~wake ~claim ~submit))
 
-let with_unreviewed_submission name fn =
-  with_unreviewed_submissions name (fun ~clock ~config ~meta ~wake:_ ~claim ~submit ->
+let with_unreviewed_submission ?runs_processes name fn =
+  with_unreviewed_submissions ?runs_processes name (fun ~clock ~config ~meta ~wake:_ ~claim ~submit ->
     claim "task-001";
     fn ~clock ~config ~meta ~submit:(fun result -> submit result))
 
@@ -879,7 +887,8 @@ let retain_first_attempt ?(authority_of = fun current -> current.V.authority_dig
     match Masc.Verification_authority_tools.create_task_review ~config ~verification_id
       ~task_id:task.id ~producer:meta.name ~evidence_access with
     | Ok authority -> V.lookup_of_authority authority
-    | Error detail -> fail ("current authority fixture failed: " ^ detail) in
+    | Error reason -> fail ("current authority fixture failed: "
+        ^ Masc.Keeper_sandbox_remote_lane.unavailable_text reason) in
   let original = match V.prepare ~generator_runtime:None ~verification_id ~attempt:0
       ~question:{AR.completion_contract=None;required_evidence=[];evidence_posture=AR.Note_only;few_shot_block=""; confirmation = None}
       ~lookup:{current with V.authority_digest=authority_of current}
@@ -1169,6 +1178,78 @@ let test_a_failed_backlog_read_keeps_what_it_was_asked_for () =
           check int "the refused review was not asked again" 2 !calls;
           check string "and still waits" refused (awaiting_submission config))))
 
+(* Moves the producer's files to an SSH machine and runs [fn]. The SSH client
+   ends with [failure] until [fn] calls [answer]. After that the machine's shim
+   answers its probe, and every command it is given ends well. [asked] says
+   whether the client was started at all. *)
+let with_producer_on_a_machine ~config ~meta ~failure fn =
+  let write path body = Out_channel.with_open_bin path (fun out -> output_string out body) in
+  let config_dir = Filename.concat (Workspace.masc_dir config) "config" in
+  write (Filename.concat config_dir "runtime.toml")
+    "[exec.ssh.endpoints.fixture]\nhost = \"fixture.invalid\"\nuser = \"masc\"\nremote_root = \"/srv/masc/playground\"\nconnect_timeout_sec = 1\n";
+  write
+    (Filename.concat config_dir
+       (Printf.sprintf "keepers/%s.toml" meta.Masc.Keeper_meta_contract.name))
+    "[keeper]\ninstructions = \"Submit task evidence for independent completion review.\"\nactivation_mode = \"manual\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = \"fixture\"\n";
+  let answering = Filename.concat config.Workspace.base_path "machine-answers" in
+  let started = Filename.concat config.Workspace.base_path "ssh-client-started" in
+  let client = Filename.concat config.Workspace.base_path "ssh-client" in
+  write client
+    (Printf.sprintf
+       "#!/bin/sh\n: > %s\n[ -e %s ] || exit %d\ncase \"$*\" in *--probe*) printf '%%s' %s; exit 0 ;; esac\necho ready\nprintf '%%s' %s >&2\n"
+       (Filename.quote started)
+       (Filename.quote answering)
+       failure
+       (Filename.quote
+          (Exec_ssh_protocol.render_probe
+             { name = "masc-exec-shim"
+             ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
+             ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
+             ; release = None
+             ; boot_id = None
+             }))
+       (Filename.quote
+          (Exec_ssh_protocol.render_trailer
+             { v = Exec_ssh_protocol.newest; exit = Some 0; signal = None
+             ; timed_out = false; shim_error = None; observed_syscalls = [] })));
+  Unix.chmod client 0o755;
+  let use_client = Masc.Keeper_sandbox_ssh.For_testing.set_ssh_bin_override in
+  Masc_test_deps.with_process_env Env_config_sandbox.Preflight.enabled_env (Some "true") (fun () ->
+    use_client (Some client);
+    Fun.protect ~finally:(fun () -> use_client None) (fun () ->
+      fn ~asked:(fun () -> Sys.file_exists started) ~answer:(fun () -> write answering "")))
+
+(* 255 is [ssh]'s own exit: this server got no answer from the machine, so
+   nobody said that the files cannot be read. No reviewer is asked, and the
+   review goes on by itself once the machine answers. *)
+let test_a_review_goes_on_once_its_machine_answers () =
+  with_shortest_pulse (fun () ->
+    with_unreviewed_submission ~runs_processes:true "completion_silent_machine"
+      (fun ~clock ~config ~meta ~submit ->
+        reviewer_response := Reviewer_verdict (AR.Approve "asked once the machine answered");
+        let verification_id = submit "ready while the machine is away" in
+        with_producer_on_a_machine ~config ~meta ~failure:255 (fun ~asked ~answer ->
+          take_turn ~verification_id ();
+          check bool "the machine was asked" true (asked ());
+          check int "no reviewer is asked before the machine answers" 0 (List.length !reviewer_calls);
+          check bool "the review is looked at again" true (retry_pending ~task_id:"task-001" ~verification_id);
+          answer ();
+          ignore (await_authority_verdict ~clock config "task-001" : Masc_domain.task option);
+          check_done config)))
+
+(* 127 comes from the machine, which has no shim. It says so until somebody
+   installs one, so no timer asks it. *)
+let test_a_machine_that_refused_is_not_asked_by_a_timer () =
+  with_unreviewed_submission ~runs_processes:true "completion_refusing_machine"
+    (fun ~clock:_ ~config ~meta ~submit ->
+      let verification_id = submit "ready on a machine without a shim" in
+      with_producer_on_a_machine ~config ~meta ~failure:127 (fun ~asked ~answer:_ ->
+        take_turn ~verification_id ();
+        check bool "the machine was asked" true (asked ());
+        check int "no reviewer is asked" 0 (List.length !reviewer_calls);
+        check bool "no timer asks a refusal that time does not change" false
+          (retry_pending ~task_id:"task-001" ~verification_id)))
+
 (* Puts a folder where the run log is, so no run row can be written. The
    function it returns puts the log back. *)
 let break_run_log () =
@@ -1284,6 +1365,10 @@ let () =
             test_a_verdict_that_could_not_be_saved_is_saved_later
         ; test_case "a failed backlog read keeps what it was asked for" `Quick
             test_a_failed_backlog_read_keeps_what_it_was_asked_for
+        ; test_case "a review goes on once its machine answers" `Quick
+            test_a_review_goes_on_once_its_machine_answers
+        ; test_case "a machine that refused is not asked by a timer" `Quick
+            test_a_machine_that_refused_is_not_asked_by_a_timer
         ; test_case "a review whose run row cannot be ended ends as it did" `Quick
             test_a_review_whose_run_row_cannot_be_ended_ends_as_it_did
         ; test_case "a review whose run row cannot be started comes back" `Quick

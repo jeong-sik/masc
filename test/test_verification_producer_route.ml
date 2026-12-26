@@ -166,7 +166,7 @@ let note_review ~producer config request_id =
   match Review.create_task_review ~config ~verification_id:request_id ~task_id
       ~producer ~evidence_access with
   | Ok review -> review
-  | Error reason -> fail reason
+  | Error reason -> fail (Masc.Keeper_sandbox_remote_lane.unavailable_text reason)
 ;;
 
 let assert_recorded review =

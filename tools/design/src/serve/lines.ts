@@ -1,7 +1,7 @@
 // The lines of a foundation, as the add-on keeps them. It orders, swaps and
 // takes them over without knowing what they say, and gives them back to be
 // drawn. Here they are read, and read again.
-import { BEGIN, type Facet, foundationOf, isFacet, type Foundation, needsOf, readRow, readRows, type Row, type Sort } from '../foundation.ts'
+import { BEGIN, type Facet, foundationOf, isFacet, type Foundation, linesIn, needsOf, readRow, readRows, type Row, type Sort } from '../foundation.ts'
 import type { Change, Foundation as Lines, Line } from '../protocol.ts'
 import { settle, type Values } from '../values.ts'
 import { refuse } from './refused.ts'
@@ -26,21 +26,23 @@ function droppedKey(text: string): string {
 
 /** The lines that change a foundation, all of them or none. */
 export function readChanges(text: string, known: readonly { readonly key: string; readonly sort: Sort }[]): Change[] {
-  const sorts = new Map(known.map(k => [k.key, k.sort])), changes: Change[] = [], wrong: string[] = []
+  const sorts = new Map(known.map(k => [k.key, k.sort])), dropped = new Set<string>(), changes: Change[] = [], wrong: string[] = []
   let facet: Facet | undefined
-  for (const [index, raw] of text.split(/\r?\n/).entries()) {
-    const line = raw.trim().replace(/\s+/g, ' ')
-    if (!line || line.startsWith('//')) continue
-    if (isFacet(line)) { facet = line; continue }
-    if (line.startsWith('drop ')) {
-      const what = line.slice('drop '.length)
+  for (const { text: said, line } of linesIn(text)) {
+    if (isFacet(said)) { facet = said; continue }
+    const what = /^drop (.*)$/.exec(said)?.[1]
+    // `drop = 8px` decides a name, unless it takes out a line that says "= 8px" and could not be read.
+    if (what !== undefined && (!what.startsWith('=') || sorts.has(what))) {
       // A line that could not be read is known by all that it says.
-      changes.push({ drop: sorts.has(what) ? what : droppedKey(what) })
+      const key = sorts.has(what) ? what : droppedKey(what)
+      changes.push({ drop: key })
+      dropped.add(key)
       continue
     }
-    // A name that is there already stays under its heading.
-    const row = readRow(line, index + 1, facet ?? headingOf(sorts.get(line.split('=')[0]!.trim())))
-    if (row.wrong === undefined) changes.push({ set: lineOf(row) }); else wrong.push(`line ${row.line}, "${line}": ${row.wrong}`)
+    // A name that is there already stays under its heading. Dropped and written again, it stands under the one that it is written under.
+    const name = said.split('=')[0]!.trim(), before = headingOf(sorts.get(name))
+    const row = readRow(said, line, dropped.has(name) ? facet ?? before : before ?? facet)
+    if (row.wrong === undefined) changes.push({ set: lineOf(row) }); else wrong.push(`line ${line}, "${said}": ${row.wrong}`)
   }
   if (wrong.length) refuse('unreadable', ...wrong)
   return changes

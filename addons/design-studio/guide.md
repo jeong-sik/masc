@@ -36,9 +36,11 @@ var(--title-size). A page without one is drawn too, but cannot be mixed with oth
     gap        = text.size * 0.75
   keep contrast(ink.soft, paper) >= 4.5    because it is read in the rain
 
-- A..B runs from the narrowest screen to the widest. Units are px em ms % deg, or none.
+- A..B runs from the narrowest screen to the widest. It has to come to px: 16px..18px, or
+  text.size * (1.3..1.1). Units are px em ms % deg, or none.
 - alpha(A, 20%)  over(ground, A, B) the one that reads better  clear(A, ground, 4.5) A until it reads
-  shadow(x, y, blur, A)  curve(4 numbers). The headings are colour type scale space shape motion.
+  shadow(x, y, blur, A)  curve(4 numbers). A ground lets nothing through, nor does A in area(A).
+  The headings are colour type scale space shape motion.
 - `because` is for a reason that can be checked: words of the brief, or the thing a value was taken
   from. No reason is better than one made up.
 - `keep` is a promise, measured on every drawing: contrast(A, B) area(A) hues faces weights sizes smallest

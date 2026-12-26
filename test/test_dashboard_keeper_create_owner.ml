@@ -660,16 +660,19 @@ let test_null_removes_only_when_the_op_says_so () =
 
 (* No settings file holds a setting above its tables. A switch written there
    under the name of a table was saved, and that table could not be written any
-   more. *)
+   more. One a person wrote by hand is shown, and no screen offers to change
+   what the server refuses. *)
 let test_a_setting_outside_every_table_is_refused () =
   with_fixture (fun ~config fx ->
-    write_runtime_toml ~config one_order;
+    write_runtime_toml ~config ("debug = true\n" ^ one_order);
+    let row = keeper_field ~config Config_schema_projection.Target_runtime "debug" in
+    Alcotest.(check bool) "the row is not one to change" false row.writable;
     let switch =
       `Assoc
         [ "op", `String "set_bool"
-        ; "table", `String ""
-        ; "key", `String "debug"
-        ; "value", `Bool true
+        ; "table", `String row.table
+        ; "key", `String row.key
+        ; "value", `Bool false
         ]
     in
     match preview ~config ~caller:(Some (admin_caller fx)) ~target:"runtime" switch with

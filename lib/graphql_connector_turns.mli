@@ -29,7 +29,10 @@ val load_turn :
     when the reader may not read the Keeper, [Failed] when a record of the turn
     could not be read. *)
 
+val make_outcome_typ : unit -> ('ctx, Keeper_turn_log.outcome option) Gql_field_error.Schema.typ
+
 val make_bundle :
+  outcome_typ:('ctx, Keeper_turn_log.outcome option) Gql_field_error.Schema.typ ->
   page_info_typ:
     ('ctx, Graphql_relay_connection.page_info option) Gql_field_error.Schema.typ ->
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->

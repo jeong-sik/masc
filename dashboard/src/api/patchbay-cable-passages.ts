@@ -17,6 +17,7 @@ const patchbayCablePassagesQuery = graphql`
       fromJack: $fromJack
       toJack: $toJack
       limit: $limit
+      readTurns: true
     ) {
       __typename
       ... on PatchbayCablePassageLines {
@@ -30,6 +31,13 @@ const patchbayCablePassagesQuery = graphql`
           undelivered
           refusalDetail
           inQueue
+          eventRef
+          turnOpenedAt
+          turnClosedAt
+          turnCallsUntil
+          turnRef
+          turnOutcome
+          turnLogUnreadable
         }
         waiting {
           rowCount

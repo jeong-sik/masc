@@ -59,3 +59,62 @@
 .pb-cable-passages-reread {
   margin-left: auto;
 }
+
+button.pb-cable-passage-subject {
+  min-width: 0;
+  padding: var(--sp-1) 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+  color: var(--pb-blue);
+}
+
+.pb-cable-passage-keeper {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pb-passage-selection,
+.pb-passage-trace {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-12);
+  color: var(--pb-ink-soft);
+}
+
+.pb-passage-selection {
+  flex-basis: 100%;
+}
+
+.pb-passage-trace {
+  grid-column: 1 / -1;
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--pb-hairline);
+}
+
+.pb-passage-selection code,
+.pb-passage-trace code {
+  white-space: normal;
+  flex-basis: 100%;
+}
+
+.ap-shell[data-mobile] .pb-cable-passage {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-1);
+}
+
+.ap-shell[data-mobile] .pb-cable-passage-keeper {
+  grid-row: 2;
+}
+
+.ap-shell[data-mobile] button.pb-cable-passage-subject {
+  min-height: 44px;
+}

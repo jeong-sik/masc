@@ -24,6 +24,7 @@
     Blocking filesystem work runs inside {!Domain_pool_ref.submit_io_or_inline}. *)
 
 val make_fields :
+  outcome_typ:('ctx, Keeper_turn_log.outcome option) Gql_field_error.Schema.typ ->
   authorize_read:
     ('ctx ->
     ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
@@ -80,6 +81,8 @@ val make_fields :
     placeholders.
     It also says, for each line that added a row to a Keeper's queue, whether
     the queue holds the row at the time of the call.
+    Turn details require both [readTurns: true] and [reads_keeper] for the
+    recipient. Otherwise the passage is returned without looking up the turn.
     A check run of a group shows its paths and its ending sentence, which
     quotes the check's output, only where [reads_keeper] admits the caller to
     the Keeper that started it, as the check tools answer no other Keeper.

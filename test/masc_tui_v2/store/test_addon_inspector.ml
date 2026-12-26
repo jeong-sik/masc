@@ -333,6 +333,66 @@ let preview listed package_data =
 let modal (m : Model.t) =
   match m.inline_modal with Some form -> form | None -> Alcotest.fail "expected an open form"
 
+let test_inactive_removal () =
+  let revision = String.make 64 'd' in
+  let file = {disabled with source_path = "/config/choice.toml"; source_revision = revision} in
+  let identity = Wire_addon_impact.target file in
+  let initial_read session = fst (load (initial session) [file; active]) in
+  let reader, _ = press (initial_read Rbac.worker_session) "x" in
+  Alcotest.(check bool) "a reader cannot open file removal" true (Option.is_none reader.inline_modal);
+  let opening, reads = press (initial_read Rbac.admin_session) "x" in
+  Alcotest.(check bool) "opening only refreshes the selected connections" true
+    (has opening (Cmd.Get_addon_impact identity) reads && not (modal opening).submitting);
+  let submit screen text =
+    let confirmed = Modal_form.modal_update_active_field (fun _ -> text) (modal screen) in
+    Update_nav_submit.submit_inline_modal ~now {screen with inline_modal = Some confirmed}
+  in
+  let refused m id =
+    let result, cmds = submit m id in
+    Alcotest.(check bool) "no deletion" true (cmds = [] && not (modal result).submitting)
+  in
+  refused opening file.id;
+  let shown, _ = reply opening (Msg.Reply_addon_impact
+    {target = identity; started_at = now; result = Ok {complete = true; items = []}}) in
+  refused shown "active";
+  refused {shown with auth_session = Rbac.worker_session} file.id;
+  let replacement, _ = load shown [{file with source_revision = String.make 64 'e'}; active] in
+  refused replacement file.id;
+  let reactivated, _ = load shown [{file with enabled = true; application_kind = Starting}; active] in
+  refused reactivated file.id;
+  let sending, commands = submit shown file.id in
+  let posts = List.filter_map (function
+    | Cmd.Http_post {req; _} -> Some (Cmd.post_request_path req, Cmd.post_request_body req)
+    | _ -> None) (Cmd.flatten commands) in
+  match posts with
+  | [path, body] ->
+      Alcotest.(check string) "file endpoint" "/api/v1/lane-addons/declaration" path;
+      let open Yojson.Safe.Util in
+      Alcotest.(check bool) "delete only the revision shown, without uploading any content" true
+        (member "mode" body = `String "remove" && member "file_name" body = `String "choice.toml"
+         && member "expected_source_revision" body = `String revision
+         && not (List.mem_assoc "source_text" (to_assoc body)));
+      let receipt ~owner ~state ~durability =
+        let target : Nav.addon_file = {installation_id = file.id; source_path = file.source_path;
+          desired_revision = file.desired_revision; source_revision = revision} in
+        Wire_addon_detach.decode_removal target
+          (`Assoc ["document", `Assoc ["source_path", `String file.source_path;
+                                      "source_revision", `String revision; "installation_id", `String owner];
+                   "write", `Assoc ["state", `String state; "durability", `String durability]])
+      in
+      let removed = receipt ~owner:file.id ~state:"removed" in
+      Alcotest.(check bool) "only a matching removal can confirm deletion" true
+        (removed ~durability:"durable" = Ok Wire_addon_detach.Durable
+         && removed ~durability:"unconfirmed" = Ok Wire_addon_detach.Unconfirmed
+         && Result.is_error (receipt ~owner:"other" ~state:"removed" ~durability:"durable")
+         && Result.is_error (receipt ~owner:file.id ~state:"saved" ~durability:"durable"));
+      let after, refresh = reply sending (Reply_action_ack {
+        ack_scope = Ack_close_modal_and_refresh; for_modal = Some (modal opening).kind;
+        label = Say.make ~ko:"해제" ~en:"Removed"; result = Ok () }) in
+      Alcotest.(check bool) "close this confirmation and reread the inventory" true
+        (Option.is_none after.inline_modal && has after Get_lane_addons refresh)
+  | _ -> Alcotest.fail "expected exactly one removal request"
+
 let submitted_attach commands =
   match List.find_map (function
     | Cmd.Http_post { req = (Post_lane_addon_attach _ as req); _ } -> Some (Cmd.post_request_body req)
@@ -468,7 +528,8 @@ let () =
                    Alcotest.test_case "image verdict" `Quick test_image_verdict;
                    Alcotest.test_case "registration address and folder" `Quick test_registration_address;
                    Alcotest.test_case "editable declaration" `Quick test_declaration_draft ];
-      "detach", [ Alcotest.test_case "declaration receipt" `Quick test_detach ];
+      "detach", [ Alcotest.test_case "declaration receipt" `Quick test_detach;
+                  Alcotest.test_case "unregister a disabled installation" `Quick test_inactive_removal ];
       "inventory", [ Alcotest.test_case "installation ownership" `Quick test_inventory;
                      Alcotest.test_case "independent list positions" `Quick test_list_cursors;
                      Alcotest.test_case "connection changes" `Quick test_connection_changes;

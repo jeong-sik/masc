@@ -83,6 +83,17 @@ type keeper_destructive_action =
   | Keeper_act_apply_purge
   | Keeper_act_delete_history
 
+type addon_file = {
+  installation_id : string;
+  source_path : string;
+  source_revision : string;
+  desired_revision : string;
+}
+
+type addon_removal = Detach_worker of string | Remove_inactive of addon_file
+
+val addon_removal_id : addon_removal -> string
+
 type inline_action_kind =
   | Btw_query
   | Gate_reject of string
@@ -114,7 +125,7 @@ type inline_action_kind =
   | Keeper_purge_confirm of { keeper : string }
   | Addon_attach_form
   | Addon_detach_confirm of {
-      instance_id : string;
+      target : addon_removal;
       title : string;
     }
   | Addon_invoke_action of {

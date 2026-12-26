@@ -5,20 +5,24 @@ import './design-draft.css'
 import { formatRelativeTime } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { designStoryLink } from '../../routes/paths'
-import type { Draft } from './design-answers'
+import type { Draft, DraftPromise } from './design-answers'
 import type { Board } from './design-board'
+import { whyNoPicture } from './design-frames'
 import { DesignAlone, DesignFrames, DesignThumbs } from './design-look'
 import { DesignWord } from './design-pinning'
 import { useSheets } from './design-sheets'
 import { DesignStage } from './design-stage'
 import { troubleIn, type Design } from './design-store'
 
-const PROMISES = [['broken', '깨진 약속'], ['not_measured', '재지 못한 약속'], ['kept', '지킨 약속']] as const
+/** In the order in which they stand there. */
+const PROMISES: Readonly<Record<DraftPromise['verdict'], string>> = {
+  broken: '깨진 약속', not_measured: '재지 못한 약속', not_comparable: '판정하지 못한 약속', kept: '지킨 약속',
+}
 
 function Findings({ draft: { faults, promises, report } }: { draft: Draft }) {
   return html`
     <div className="db-hand db-findings" role="region" aria-label="엔진이 찾은 것" tabIndex=${0}>
-      ${PROMISES.map(([verdict, name]) => {
+      ${Object.entries(PROMISES).map(([verdict, name]) => {
         const these = promises.filter(promise => promise.verdict === verdict)
         return these.length > 0 && html`
           <section key=${verdict}>
@@ -44,6 +48,7 @@ function Beside({ board, design, draft }: { board: Board; design: Design; draft:
     board, lot, drafts.length - 1, n => ({ name: `시안 ${n}`, number: n }),
   )
   const [open, setOpen] = useState(false)
+  const missing = whyNoPicture(draft)
   const picked = (n: number) => design.rounds.some(({ answer }) => answer?.answer === 'this' && answer.draft === n)
   const foot = (index: number) => {
     const { draft: n, name } = sheets[index]!
@@ -54,14 +59,13 @@ function Beside({ board, design, draft }: { board: Board; design: Design; draft:
   return html`
     <${DesignStage} shelf=${shelf} sheets=${sheets} tall=${tall} stand=${stand} pinning=${pinning} foot=${foot}>
       <h1>시안 ${draft.n}</h1>
-      ${draft.state === 'drawing' && html`<p>그리는 중입니다.</p>`}
-      ${draft.state === 'not_drawn' && html`<p>그리지 못했습니다. ${draft.why}</p>`}
+      ${missing !== null && html`<p>${missing}</p>`}
       ${draft.note !== '' && html`<p>${draft.note}</p>`}
       <p>${draft.who} · ${formatRelativeTime(draft.at)}</p>
     <//>
     <footer className="db-beam">
       <${DesignWord} pinning=${pinning} />
-      ${pinning.pointed === null && open && html`<${Findings} draft=${draft} />`}
+      ${missing === null && pinning.pointed === null && open && html`<${Findings} draft=${draft} />`}
       <div className="db-bar">
         <a className="db-sign db-back" href=${`#${designStoryLink(installationId, design.design)}`} aria-label="내력으로 돌아가기" title="내력">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
@@ -69,9 +73,10 @@ function Beside({ board, design, draft }: { board: Board; design: Design; draft:
         ${drafts.length > 1 && html`<${DesignThumbs} shelf=${shelf} sheets=${sheets} stand=${stand} chosen=${null} />`}
         <${DesignFrames} frames=${frames} frame=${frame} onFrame=${setFrame} />
         <${DesignAlone} stand=${stand} />
-        <button type="button" className="db-key db-soft" aria-expanded=${open} onClick=${() => setOpen(!open)}>
-          ${open ? '접기' : '자세히'}
-        </button>
+        ${missing === null && html`
+          <button type="button" className="db-key db-soft" aria-expanded=${open} onClick=${() => setOpen(!open)}>
+            ${open ? '접기' : '자세히'}
+          </button>`}
       </div>
     </footer>`
 }

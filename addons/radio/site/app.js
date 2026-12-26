@@ -218,7 +218,7 @@
         dialog: reportDialog, frame: $("report-frame"), heading: $("report-heading"),
         back: $("report-back"), replay: $("report-replay"), message: $("report-message"), load: window.RadioProviders.youTube,
         readyMs: window.RadioProviders.readyMs, level: window.RadioPlayer.reportLevel,
-        frameVisible: window.RadioPlayer.frameVisible, loaded: window.RadioPlayer.youtubeLoadedFraction,
+        frameVisible: window.RadioPlayer.frameVisible, loaded: window.RadioYouTube.loadedFraction,
         suspend() {
           window.RadioListening?.closePanel();
           $("report-back").textContent = window.RadioPlayer.isTuned() ? "생방송으로 돌아가기" : "영상 닫기";

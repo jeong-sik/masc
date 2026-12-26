@@ -29,6 +29,8 @@ import {
 } from '../lib/copy'
 import {
   CONNECTOR_VIEW, connectorTimelinePath,
+  DESIGN_BOARD_SEGMENT,
+  designBoardPath,
   entityPath,
   KEEPER_ENTITY_TABS,
   keeperPath,
@@ -117,6 +119,11 @@ export function isKeeperTimeline(route: ResolvedRoute): boolean {
 /** One Keeper's own screens (`/keepers/:name/*`). On a phone they cover the whole shell. */
 export function isKeeperDetail(route: ResolvedRoute): boolean {
   return route.workspace === 'keepers' && !!route.entityId
+}
+
+/** The design board (`/lanes/addons/:id/board`). On a phone it covers the whole shell, tabs too: it has its own way back. */
+export function isDesignBoard(route: ResolvedRoute): boolean {
+  return route.workspace === 'lanes' && route.entityTab === DESIGN_BOARD_SEGMENT
 }
 
 export type KeeperNavGroupId = 'chat' | 'memory' | 'workspace' | 'portrait-candle' | 'settings'
@@ -460,6 +467,12 @@ const LEGACY_PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   '/login': ROUTE.account,
 })
 
+/** The screens that open under an Add-on installation's address. Each asks for the admin role. */
+const ADDON_SCREENS = [
+  { segment: MUSIC_STUDIO_SEGMENT, path: musicStudioPath },
+  { segment: DESIGN_BOARD_SEGMENT, path: designBoardPath },
+] as const
+
 function parseQueryString(rawQuery: string): Record<string, string> {
   const out: Record<string, string> = {}
   if (!rawQuery) return out
@@ -531,13 +544,14 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
     const requested = (segments[1] ?? 'workflows').toLowerCase()
     const tab = valid.find((t) => t.id === requested) ?? valid[0]!
     const entityId = tab.id === 'addons' && segments[2] ? decodeURIComponent(segments[2]) : undefined
-    if (entityId !== undefined && segments[3]?.toLowerCase() === MUSIC_STUDIO_SEGMENT) {
+    const screen = ADDON_SCREENS.find(({ segment }) => segment === segments[3]?.toLowerCase())
+    if (entityId !== undefined && screen !== undefined) {
       return {
-        path: musicStudioPath(entityId),
+        path: screen.path(entityId),
         workspace: 'lanes',
         subroute: tab.id,
         entityId,
-        entityTab: MUSIC_STUDIO_SEGMENT,
+        entityTab: screen.segment,
         query,
         access: 'admin',
         defaultProvenance: 'SYNCED',

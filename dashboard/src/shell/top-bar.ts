@@ -51,6 +51,7 @@ import {
   WORKSPACE_NAV_BY_ID,
   currentRoute,
   evaluateRouteAccess,
+  isDesignBoard,
   isKeeperDetail,
   isRouteLockedForSession,
   isSubtabActive,
@@ -658,7 +659,7 @@ export function TopBar(): ReactElement {
     const past = active.getBoundingClientRect().right - nav.getBoundingClientRect().right
     if (past > 0) nav.scrollLeft += past
   }, [tabsInBar, route.path])
-  const mobileSubtabs = mobile && subtabs.length > 0 ? html`
+  const mobileSubtabs = mobile && subtabs.length > 0 && !isDesignBoard(route) ? html`
     <nav
       ref=${tabsInBar ? barTabsRef : undefined}
       className="ap-mobile-subtabs"

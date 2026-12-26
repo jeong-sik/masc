@@ -1,0 +1,200 @@
+/* The room of the design board. The pictures bring their own colours, so the room has few: a cutting mat, a beam to lean
+   on, ink, and emerald for what is chosen. */
+
+.db-room {
+  --db-mat: #0e4b41;
+  --db-mat-line: rgb(255 255 255 / 0.1);
+  --db-mat-fine: rgb(255 255 255 / 0.05);
+  --db-on-mat: #f7efe3;
+  --db-on-mat-quiet: #bfd8cd;
+  --db-beam: #271814;
+  --db-ink: #f7efe3;
+  --db-quiet: #cbbcab;
+  --db-key: #f7efe3;
+  --db-on-key: #1d1210;
+  --db-soft: #442e27;
+  --db-paper: #16312b;
+  --db-focus: #ffd24a;
+  --db-focus-gap: #1d1210;
+  --db-drop: rgb(0 0 0 / 0.5);
+  /* The same in both themes: they lie on the pages. */
+  --db-metal: #191c1b;
+  --db-tied: #0b7a5c;
+  --db-tied-edge: #075440;
+
+  container: db-room / inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  color: var(--db-ink);
+  /* The mat: a line every 20 pixels, a stronger one every 100. */
+  background:
+    linear-gradient(var(--db-mat-line) 1px, transparent 1px) 0 0 / 100px 100px,
+    linear-gradient(90deg, var(--db-mat-line) 1px, transparent 1px) 0 0 / 100px 100px,
+    linear-gradient(var(--db-mat-fine) 1px, transparent 1px) 0 0 / 20px 20px,
+    linear-gradient(90deg, var(--db-mat-fine) 1px, transparent 1px) 0 0 / 20px 20px,
+    var(--db-mat);
+  font-family: var(--font-sans);
+  word-break: keep-all;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-theme="light"] .db-room {
+  --db-mat: #8ecbbb;
+  --db-mat-line: rgb(255 255 255 / 0.42);
+  --db-mat-fine: rgb(255 255 255 / 0.2);
+  --db-on-mat: #191c1b;
+  --db-on-mat-quiet: #21423a;
+  --db-beam: #fbfbfa;
+  --db-ink: #191c1b;
+  --db-quiet: #515855;
+  --db-key: #191c1b;
+  --db-on-key: #ffffff;
+  --db-soft: #d5e8e0;
+  --db-paper: #fefefc;
+  --db-focus: #1747d1;
+  --db-focus-gap: #ffffff;
+  --db-drop: rgb(12 62 53 / 0.36);
+}
+
+/* Without the bars of the shell the room reaches the edge of a phone. */
+.ap-shell[data-dive="true"] .db-room {
+  height: calc(100% + env(safe-area-inset-bottom, 0px));
+  margin-bottom: calc(-1 * env(safe-area-inset-bottom, 0px));
+}
+
+.db-room :is(h1, p, ul, figure) {
+  margin: 0;
+  padding: 0;
+}
+
+/* Light on dark or dark on light, over any picture. */
+.db-room :focus-visible {
+  outline: 3px solid var(--db-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--db-focus-gap);
+}
+
+.db-room svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ── Buttons ── */
+
+.db-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 var(--sp-5);
+  border-radius: 4px;
+  color: var(--db-on-key);
+  background: var(--db-key);
+  font-size: var(--fs-16);
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.db-sign {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 48px;
+  border-radius: 4px;
+  color: var(--db-quiet);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* ── A few words in an empty room ── */
+
+.db-alone {
+  display: grid;
+  gap: var(--sp-4);
+  margin: auto;
+  padding: var(--sp-6);
+  color: var(--db-on-mat);
+  font-size: var(--fs-20);
+  font-weight: 600;
+  text-align: center;
+  justify-items: center;
+}
+
+/* ── 「볼 것」 ── */
+
+.db-table {
+  --db-side: clamp(16px, 4cqi, 48px);
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--sp-5) var(--db-side) 48px;
+  color: var(--db-on-mat);
+  font-size: var(--fs-16);
+}
+
+.db-title {
+  display: flex;
+  align-items: center;
+}
+
+/* On a phone the board covers the bars of the shell, so it has a way out of its own. */
+.db-title > .db-out {
+  display: none;
+  margin-left: -14px;
+  color: inherit;
+}
+
+.ap-shell[data-dive="true"] .db-title > .db-out {
+  display: grid;
+}
+
+.db-title > h1 {
+  font-size: calc(var(--fs-28) * 1.3);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.db-table > .db-key {
+  margin-top: var(--sp-4);
+}
+
+.db-bundles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+  gap: 44px var(--sp-6);
+  margin-top: 44px;
+}
+
+.db-bundle {
+  display: flex;
+  flex-direction: column;
+  border-radius: 4px;
+  text-wrap: pretty;
+}
+
+.db-bundle > strong {
+  font-size: var(--fs-20);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.db-bundle > .db-quiet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-3);
+  margin-top: var(--sp-1);
+  color: var(--db-on-mat-quiet);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}

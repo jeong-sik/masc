@@ -48,6 +48,7 @@ import {
   currentRoute,
   evaluateRouteAccess,
   initAPlusRouter,
+  isDesignBoard,
   isKeeperDetail,
   isRouteLockedForSession,
   isSubtabActive,
@@ -714,7 +715,7 @@ export function App(): ReactElement {
   const route = currentRoute.value
   // A phone dives into one Keeper the way a message thread opens: the
   // Keeper's own bar (with its way back) replaces the top bar and the tabs.
-  const dive = mobile && isKeeperDetail(route)
+  const dive = mobile && (isKeeperDetail(route) || isDesignBoard(route))
   const name = screenName(route)
   const paletteMounted = commandPaletteMounted.value
   const helpMounted = shortcutHelpMounted.value

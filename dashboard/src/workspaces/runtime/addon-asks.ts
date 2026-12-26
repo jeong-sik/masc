@@ -1,23 +1,21 @@
 /** The card that answers a question an installed Add-on asks the operator. */
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
-import { answersOf, type AskAnswerDraft, type AskDraft, type AskAnswers } from '../work/ask-answer'
+import { answersOf, type AskAnswerDraft } from '../work/ask-answer'
+import { currentQuestion, progressOf, putAnswer, sendRound } from './study-session'
 import { AskQuestionEditor } from '../work/ask-question-editor'
 import type { LaneAddonAskRow } from './types'
 
-/** [sending] while the answers are on their way: the card takes no other until they are recorded or refused. */
-export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, ownScreen, onAnswer, onSubmit }: {
+/** The installation and the dialog share one draft and one in-flight submission. */
+export function AddonAskCard({ ask, isAdmin, canAnswer, onRecorded }: {
   ask: LaneAddonAskRow
-  draft: AskDraft
   isAdmin: boolean
   canAnswer: boolean
-  sending: boolean
-  /** The Add-on's own screen for this question, when it has one: what is asked about can be seen there. */
-  ownScreen: AskPlace | undefined
-  onAnswer: (questionId: string, change: Partial<AskAnswerDraft>) => void
-  onSubmit: (answers: AskAnswers) => void
+  onRecorded?: (notice: string | null) => void
 }) {
+  const { draft, sending, error } = progressOf(ask)
   const answered = answersOf(ask.questions, draft)
+  const onAnswer = (id: string, change: Partial<AskAnswerDraft>) => putAnswer(ask, id, change)
   return html`
     <div data-testid="lane-addon-ask" data-answering style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
       <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${ask.title}</div>
@@ -40,13 +38,14 @@ export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, ownScree
         choiceOrWords=${true}
         onAnswer=${onAnswer}
       />
+      ${error && html`<div className="ap-error" role="alert">Add-on 질문 응답 실패 · ${error}</div>`}
       ${canAnswer && html`
         <div style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 'var(--sp-2)' }}>
           <button
             type="button"
             className="btn-primary"
-            disabled=${sending || answered.kind === 'missing'}
-            onClick=${() => { if (answered.kind === 'complete') onSubmit(answered.answers) }}
+            disabled=${sending || !currentQuestion(ask) || answered.kind === 'missing'}
+            onClick=${() => void sendRound(ask, onRecorded)}
           >
             질문 응답 제출
           </button>

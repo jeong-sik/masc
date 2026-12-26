@@ -80,7 +80,7 @@ export function currentQuestion(ask: LaneAddonAskRow): LaneAddonAskRow | undefin
   return read.data.asks.find((row) => row.declaration_id === ask.declaration_id && row.ask_id === ask.ask_id)
 }
 
-export async function sendRound(ask: LaneAddonAskRow) {
+export async function sendRound(ask: LaneAddonAskRow, onRecorded?: (note: string | null) => void) {
   const epoch = currentSessionEpoch()
   const now = progressOf(ask)
   const current = currentQuestion(ask)
@@ -102,9 +102,10 @@ export async function sendRound(ask: LaneAddonAskRow) {
     const remaining = new Map(progress.peek())
     remaining.delete(addonAskKey(ask))
     progress.value = remaining
-    if (reply.value !== null) {
-      pushShellToast(`답을 기록했지만 Keeper ${reply.value.keeper}에게 전하지 못했습니다. ${reply.value.detail}`, 'error')
-    }
+    const notice = reply.value === null ? null
+      : `답을 기록했지만 Keeper ${reply.value.keeper}에게 전하지 못했습니다. ${reply.value.detail}`
+    onRecorded?.(notice)
+    if (notice !== null) pushShellToast(notice, 'error')
     if (current.study) {
       const target = { declarationId: current.declaration_id, title: current.title, askId: current.ask_id, address: current.study }
       lastStudy.value = target

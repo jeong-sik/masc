@@ -9,6 +9,8 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { AddonsTab } from './addons-tab'
+import { StudyHost } from '../../shell/study-host'
+import { studyWindow } from './study-session'
 
 /** One question as `Keeper_ask_operator_projection.ask_question_json` writes it. */
 const question = (id: string, fields: Record<string, unknown> = {}) => ({
@@ -29,6 +31,7 @@ let record: () => Promise<Response>
 const originalFetch = globalThis.fetch
 
 beforeEach(() => {
+  bumpSessionEpoch()
   asks = []
   answered = []
   record = async () => {
@@ -195,6 +198,34 @@ it('takes nothing while an answer is on its way, and keeps it when the server re
   await view.findByText(/Add-on 질문 응답 실패/)
   expect(controls().some((control) => control.disabled)).toBe(false)
   expect([pressed(), words().value, answered.length]).toEqual(['true', 'Run', 1])
+})
+
+it('shares a draft and one submission with the dialog even when the account changes mid-request', async () => {
+  asks = [ask('table', '한 설치', [question('act')])]
+  let finish!: (response: Response) => void
+  record = () => new Promise((resolve) => { finish = resolve })
+  const view = openTab()
+  const card = within(await view.findByTestId('lane-addon-ask'))
+  fireEvent.input(card.getByRole('textbox'), { target: { value: '남은 작업' } })
+  const host = render(html`<${StudyHost} />`)
+  fireEvent.click(await host.findByRole('button', { name: /이어 풀기|답하기/ }))
+  const dialog = within(await host.findByRole('dialog'))
+  expect(dialog.getByRole<HTMLInputElement>('textbox').value).toBe('남은 작업')
+  const send = (scope: typeof card) => scope.getByRole<HTMLButtonElement>('button', { name: '질문 응답 제출' })
+  fireEvent.click(send(dialog))
+  expect(send(card).disabled).toBe(true)
+  fireEvent.click(send(card))
+  expect(answered).toHaveLength(1)
+  act(() => {
+    authSession.value = makeSignedInSession({ accountId: 'another-admin' })
+    bumpSessionEpoch()
+  })
+  await act(async () => {
+    finish(json({ recorded: true, declaration_id: 'table', ask_id: 'round-1', answer_count: 1 }))
+  })
+  expect(studyWindow.peek()).toBeNull()
+  await waitFor(() => expect(within(view.getByTestId('lane-addon-ask')).getByRole<HTMLInputElement>('textbox').value).toBe(''))
+  expect(answered).toHaveLength(1)
 })
 
 it('forgets what one session put down when another takes over', async () => {

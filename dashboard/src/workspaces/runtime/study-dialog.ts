@@ -41,13 +41,13 @@ function Round({ ask }: { ask: LaneAddonAskRow }) {
   const next = index + 1 < ask.questions.length ? index + 1 : missing
   if (!question) return html`<p role="alert">질문을 읽지 못했습니다.</p>`
   return html`
-    ${error && html`<p className="study-error" role="alert">${error}</p>`}
+    ${ask.study && error && html`<p className="study-error" role="alert">${error}</p>`}
     ${!current && !sending && (settled || read.kind === 'failed') && html`<div role="status" className="study-line">
       ${settled ? '더 이상 열려 있는 질문이 아닙니다.' : read.kind === 'failed' ? read.error.message : '질문 상태 확인 중…'}
       <button type="button" className="btn-ghost" onClick=${() => void loadAddonAsks('manual')}>다시 읽기</button>
     </div>`}
-    ${!ask.study ? html`<${AddonAskCard} ask=${ask} draft=${draft} isAdmin=${true}
-      canAnswer=${!disabled} sending=${sending} onAnswer=${answer} onSubmit=${submit} />` : html`
+    ${!ask.study ? html`<${AddonAskCard} ask=${ask} isAdmin=${true}
+      canAnswer=${!editingLocked || sending} />` : html`
       <h3 className="study-line" tabIndex=${-1} ref=${heading} aria-live="polite">
         <span>${index + 1} / ${ask.questions.length} 문제</span><small>${filled}개 응답</small>
       </h3>

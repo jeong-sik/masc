@@ -42,7 +42,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core'
-import { addonAsks, addonAskKey, loadAddonAsks, submitAddonAnswers, watchAddonAsks } from '../../api/addon-asks'
+import { addonAsks, addonAskKey, loadAddonAsks, watchAddonAsks } from '../../api/addon-asks'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
@@ -130,13 +130,11 @@ import { MachineSpectator, machineStreamSources, type MachineStreamSource } from
 import { PlayInvitesPanel } from './play-invites-panel'
 import { PlayRoomPanel } from './play-room-panel'
 import type {
-  LaneAddonAskRow,
   LaneAddonInstanceRow,
   LaneAddonsPayload,
   WorkspaceViewProps,
 } from './types'
 import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY, LANE_ADDONS_RETAINED_CACHE_KEY } from './types'
-import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-answer'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
@@ -303,9 +301,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
   const setShowPast = (next: boolean) => setPastOverride(next)
   const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
-  const [askDrafts, setAskDrafts] = useState<Readonly<Record<string, AskDraft>>>({})
-  /** The asks whose answers are on their way, by `addonAskKey`. Their cards may be drawn anew meanwhile. */
-  const [sendingAsks, setSendingAsks] = useState<ReadonlySet<string>>(new Set())
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
 
   const mountedRef = useRef(true)
@@ -404,8 +399,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setPreviewPending(false)
     attachingRef.current = null
     setAttaching(null)
-    setAskDrafts({})
-    setSendingAsks(new Set())
     setBanner(null)
     if (!canUseAddons) {
       catalogAbortRef.current?.abort()
@@ -997,32 +990,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const handleRowAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
     const result = await sendAction(inst, action)
     return result.kind === 'refused' ? result.reason : null
-  }
-
-  const handleAnswerAddonAsk = async (ask: LaneAddonAskRow, answers: AskAnswers) => {
-    if (!hasAdminAddonAccess() || rackError || !isEpochCurrent(epoch) || !shownAsks.includes(ask)) return
-    const startEpoch = currentSessionEpoch()
-    const key = addonAskKey(ask)
-    setSendingAsks((prev) => new Set(prev).add(key))
-    try {
-      const res = await submitAddonAnswers(ask, answers)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (res.ok) {
-        const told = res.value
-        setBanner(told?.delivered === false
-          ? { kind: 'err', text: `응답은 기록했지만 Keeper ${told.keeper} 에게 전하지 못했습니다: ${told.detail}` }
-          : null)
-        pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
-        await loadAddons('manual')
-      } else {
-        setBanner({ kind: 'err', text: `Add-on 질문 응답 실패: ${res.error.message}` })
-      }
-    } finally {
-      // A session that took over began with no answer on its way: the session effect emptied the set.
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
-        setSendingAsks((prev) => new Set([...prev].filter((sent) => sent !== key)))
-      }
-    }
   }
 
   // A catalog or preview still on its way must not reopen what was closed.
@@ -2075,13 +2042,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
               <${AddonAskCard}
                 key=${key}
                 ask=${ask}
-                draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
                 isAdmin=${isAdmin}
                 canAnswer=${canAdminAddons}
-                sending=${sendingAsks.has(key)}
-                onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
-                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
-                onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
+                onRecorded=${(notice: string | null) => {
+                  if (mountedRef.current && isEpochCurrent(epoch)) setBanner(notice === null ? null : { kind: 'err', text: notice })
+                }}
               />
             `
           })}

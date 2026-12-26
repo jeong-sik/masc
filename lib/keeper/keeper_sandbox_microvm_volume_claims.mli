@@ -24,20 +24,12 @@ type volume_workspaces =
   { claimed : string list  (** The workspaces the marker names. *)
   ; left : string list  (** Those that wrote that they no longer use the volume. *)
   ; gone : missing_workspace list
-      (** All missing-folder decisions on disk. Use [departures] to tell
-          which still apply to a current claim. *)
+      (** Missing-folder decisions on disk, including stale entries.
+          Only [observe_apple_volume_workspaces] decides which apply. *)
   }
 
 val volume_workspaces_of_output : string -> (volume_workspaces, string) result
 (** Anything but the whole answer of the read script is an [Error]. *)
-
-val departures :
-  base_path:string ->
-  volume_workspaces ->
-  (string list * missing_workspace list, string) result
-(** The workspaces still away, and the decisions to withdraw because a
-    claim ended or a folder returned. An unreadable path with a current
-    claim leaves this undecided. *)
 
 (* The release helper's stdout protocol: one outcome word, and for [kept]
    the marker content that remains. Pure, so the mapping is testable
@@ -91,23 +83,21 @@ val add_apple_work_volume_claim :
   -> claimant:string
   -> (unit, string) result
 
-val read_apple_volume_workspaces :
-  run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
-  -> timeout_sec:float
-  -> keeper_name:string
-  -> volume_name:string
-  -> image:string
-  -> (volume_workspaces, string) result
+type observation_error =
+  | Claims_unreadable of string
+  | Withdrawal_failed of string
 
-val withdraw_gone_workspace :
+val observe_apple_volume_workspaces :
   run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
   -> timeout_sec:float
+  -> base_path:string
   -> keeper_name:string
   -> volume_name:string
   -> image:string
-  -> missing_workspace
-  -> (unit, string) result
-(** Withdraw the exact missing-folder decision without rewriting any claims. *)
+  -> (Keeper_microvm_volume_choice.claims, observation_error) result
+(** Before choosing, listing or deleting, retire confirmations whose claim
+    ended or whose folder returned. Leave explicit departures intact.
+    A changed or unwritable decision stops the operation. *)
 
 val leave_apple_volume :
   run:(timeout_sec:float -> string list -> Unix.process_status * string * string)

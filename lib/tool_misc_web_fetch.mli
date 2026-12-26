@@ -17,6 +17,10 @@ val valid_url : string -> bool
 (** Whether the tool takes this URL: a nonblank one whose scheme is [http] or
     [https], in any letter case. *)
 
+val source_host : string -> string option
+(** A normalized HTTP(S) source host, with no credentials, port, path or
+    query. Does not resolve the host or admit a network request. *)
+
 val validate_redirect_target : string -> (unit, string) result
 (** [validate_redirect_target target] accepts a redirect hop only when
     it is a valid http(s) URL whose destination passes the literal
@@ -108,6 +112,24 @@ val handle :
     - [Runtime_failure]: missing status, too many redirects, or no network
       context to resolve the host. *)
 
+type 'a prepared = { source_urls : string list; publish : unit -> 'a }
+(** A fetched response before publication. Inspect all sources first, then
+    call [publish] once on the calling fiber. Dropping a preparation writes
+    no full text, index entry or response cache entry. *)
+
+val ready : ?source_urls:string list -> 'a -> 'a prepared
+val map_prepared : ('a -> 'b) -> 'a prepared -> 'b prepared
+
+val prepare :
+  ?base_path:string ->
+  fits_ceiling:(string -> bool) ->
+  tool_name:string ->
+  start_time:Tool_timing.started ->
+  Yojson.Safe.t ->
+  Tool_result.result prepared
+(** As {!handle}, with the effective URL of the page returned, including
+    a cached one. Failed calls have no page. *)
+
 type fetched
 (** A page that was fetched, as [maxChars] lets it come back. A web search with
     page texts makes one answer of several, so it has them all before it sees
@@ -118,7 +140,7 @@ val fetch :
   tool_name:string ->
   start_time:Tool_timing.started ->
   Yojson.Safe.t ->
-  (fetched, Tool_result.result) result
+  (fetched prepared, Tool_result.result) result
 (** The page that the arguments of {!handle} name, from the cache or from the
     site. [Error] is the failed result of {!handle}. *)
 

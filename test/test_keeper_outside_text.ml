@@ -117,6 +117,36 @@ let test_policy () =
   | Run -> fail "a missing session cannot clear the rule"
 ;;
 
+let test_web_read_changes_next_decision () =
+  with_session ~writers:{|"web"|} ~mode:Keeper_gate_mode.Auto_judge
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let config = Workspace.default_config installation.base_path in
+  let meta = ok (Masc_test_deps.meta_of_json_fixture
+    (`Assoc ["name", `String keeper_name; "trace_id", `String running_trace])) in
+  let check_call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  let fetch status =
+    Tool_misc_web_fetch.with_http_get_for_test
+      (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _ -> Ok (Some status, "page text"))
+    @@ fun () ->
+    Keeper_tool_in_process_runtime.handle_web_fetch_with_outcome
+      ~fits_ceiling:(fun _ -> true) ~config ~meta
+      ~args:(`Assoc ["url", `String "https://journal.example.org/article"]) ()
+  in
+  ok (Record.enter place [ L.Unknown_writer ]);
+  check bool "unknown alone does not match web" true (check_call () = Outside.Run);
+  check bool "the upstream request failed" true
+    ((fetch 404).disposition = Tool_result.Failed Tool_result.Dependency_unavailable);
+  check bool "a failed request returned no page" true (check_call () = Outside.Run);
+  let result = fetch 200 in
+  check bool "the page reached the caller" true (result.disposition = Tool_result.Completed ());
+  match check_call () with
+  | Run -> fail "the next command must ask after reading a web page"
+  | Reject detail -> fail detail
+  | Ask review ->
+    check bool "the question names the source" true
+      (String_util.contains_substring (Outside.because review) "journal.example.org")
+;;
+
 (* The turn's own list says what an exported tool does; the table of masc's
    tools holds none. *)
 let test_an_addon_read_runs () =
@@ -1572,6 +1602,8 @@ let test_the_file_a_call_publishes () =
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "a returned web page changes the next decision" `Quick
+                    test_web_read_changes_next_decision
                 ; test_case "an Add-on's named read runs" `Quick test_an_addon_read_runs
                 ; test_case "a call reads its rules on the pool" `Quick
                     test_a_call_reads_its_rules_on_the_pool

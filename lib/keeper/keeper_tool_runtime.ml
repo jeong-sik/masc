@@ -713,20 +713,9 @@ let handle_in_process ctx descriptor args =
   | Tool_ide_annotate -> None
 ;;
 
-let session_record_unwritten ~descriptor ~effect_disposition detail =
-  let data =
-    `Assoc
-      [ "ok", `Bool false
-      ; "error", `String "session_record_unwritten"
-      ; "tool", `String descriptor.Keeper_tool_descriptor.internal_name
-      ; "detail", `String detail
-      ]
-  in
-  Keeper_tool_execution.failure_data
-    ~class_:Tool_result.Runtime_failure
-    ~effect_disposition
-    ~message:(Yojson.Safe.to_string data)
-    data
+let session_record_unwritten ~descriptor =
+  Keeper_tool_execution.session_record_unwritten
+    ~tool_name:descriptor.Keeper_tool_descriptor.internal_name
 ;;
 
 (* [handle] hands itself to the shell-ir owner as a value: a masc stage

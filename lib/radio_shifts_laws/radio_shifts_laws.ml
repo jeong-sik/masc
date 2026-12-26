@@ -951,3 +951,75 @@ let listed til now m =
     then Some s.sh_host
     else m.mc_host
   | None -> m.mc_host
+
+type position = { at_name : string; at_mic : microphone; at_enabled : bool;
+                  at_scheduled : bool; at_open : bool; at_regular : bool;
+                  at_standby : bool; at_guest : bool; at_elsewhere : bool;
+                  at_cover : bool }
+
+type permission =
+| Can_present
+| Disabled
+| Already_presenting
+| Not_registered
+| Unassigned
+| Other_presenter of string
+
+(** val owns_mic : position -> bool **)
+
+let owns_mic p =
+  match p.at_mic.mc_host with
+  | Some who -> (=) who p.at_name
+  | None -> false
+
+(** val may_relieve : bool -> bool -> bool -> bool **)
+
+let may_relieve host standby guest =
+  (||) ((||) host standby) guest
+
+(** val participant : bool -> bool -> bool -> bool -> bool **)
+
+let participant host standby guest news =
+  (||) (may_relieve host standby guest) news
+
+(** val busy : position -> bool **)
+
+let busy p =
+  (||) p.at_elsewhere
+    ((&&) ((&&) p.at_cover (negb (owns_mic p)))
+      (may_relieve p.at_regular p.at_standby p.at_guest))
+
+(** val eligible : position -> bool **)
+
+let eligible p =
+  (||) p.at_regular
+    ((&&) ((&&) p.at_standby (owns_mic p))
+      (match p.at_mic.mc_shift with
+       | Some s -> holds s.sh_status
+       | None -> false))
+
+(** val assigned : position -> permission **)
+
+let assigned p =
+  match p.at_mic.mc_host with
+  | Some who ->
+    if (=) who p.at_name
+    then Can_present
+    else (match p.at_mic.mc_shift with
+          | Some _ -> Other_presenter who
+          | None -> if p.at_open then Can_present else Other_presenter who)
+  | None ->
+    (match p.at_mic.mc_shift with
+     | Some _ -> Unassigned
+     | None -> if p.at_scheduled then Unassigned else Can_present)
+
+(** val authority : position option -> permission **)
+
+let authority = function
+| Some p ->
+  if negb p.at_enabled
+  then Disabled
+  else if busy p
+       then Already_presenting
+       else if eligible p then assigned p else Not_registered
+| None -> Can_present

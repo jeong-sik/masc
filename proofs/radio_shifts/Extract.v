@@ -17,4 +17,4 @@ Extraction "radio_shifts_laws.ml"
   elsewhere booked with_status moved follows on_duty over outstanding observes
   held_at released answered lapsed asked_already relief_from
   may_cover presents tidied entering opened to_book to_accept to_decline to_release
-  listed.
+  listed participant authority.

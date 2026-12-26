@@ -15,4 +15,4 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_requests_laws.ml"
   unanswered holds_airtime has_room refuses outcome settles aired carries
-  before.
+  before respond.

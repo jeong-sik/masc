@@ -1,4 +1,5 @@
 module Config = Radio_station.Config
+module Db = Addon_database
 module Database = Radio_store_database
 module Instant = Radio_store_instant
 module Json = Addon_records.Json
@@ -68,6 +69,10 @@ let at_second db (station : Config.t) (channel : Config.channel) second =
 
 let now db station channel ~at = at_second db station channel (Instant.second at)
 
+let microphone { presenter; shift; _ } =
+  let mc_shift = Option.map (fun (kept : Shifts.kept) -> kept.shift) shift in
+  { Laws.mc_host = presenter; mc_shift }
+
 let key { channel; on_air; presenter; shift } =
   let slot = slot channel on_air in
   if Laws.airing slot then
@@ -109,11 +114,76 @@ let others (station : Config.t) id =
   List.filter (fun (channel : Config.channel) -> channel.air.ch_enabled && not (String.equal channel.id id))
     station.channels
 
+let other_places db station ~channel ~at =
+  Masc_result_list.map (fun other -> now db station other ~at) (others station channel)
+
 let elsewhere db station ~channel ~at =
-  let+ presenters =
-    Masc_result_list.map (fun other -> Result.map (fun now -> now.presenter) (now db station other ~at))
-      (others station channel) in
-  List.sort_uniq String.compare (List.filter_map Fun.id presenters)
+  let+ places = other_places db station ~channel ~at in
+  List.sort_uniq String.compare (List.filter_map (fun place -> place.presenter) places)
+
+(* Relief offers are accepted on the introduction. Its song still occupies
+   the relief presenter after the introduction finishes. A guest or a reader
+   speaking as such is not covering a microphone. *)
+let relief_work db ~channel ~who ~at =
+  Database.rows db
+    "SELECT DISTINCT s.channel, s.programme_key FROM segments s \
+     LEFT JOIN track_intros i ON i.track_segment_id = s.id \
+     JOIN standby_offers o ON o.accepted_segment_id = COALESCE(i.intro_segment_id, s.id) \
+       AND o.state = 'accepted' AND o.channel = s.channel AND o.relief_host = s.speaker \
+     WHERE s.speaker = ? AND s.channel <> ? AND s.programme_key IS NOT NULL AND s.is_panel = 0 \
+       AND (s.status = 'queued' OR (s.status = 'playing' AND s.ends_at > ?)) \
+       AND NOT EXISTS (SELECT 1 FROM newsroom_items n WHERE n.aired_segment_id = s.id AND n.handled_by = s.speaker) \
+       AND NOT EXISTS (SELECT 1 FROM radio_scripts r \
+         JOIN radio_script_versions v ON v.script_id = r.script_id AND v.revision = r.revision \
+         WHERE r.voice_segment_id = s.id AND r.state = 'queued' AND json_type(v.copy_json, '$.newsroom') IS NOT NULL)"
+    [ Db.text who; Db.text channel; Db.real at ] (fun row ->
+      let* other = Db.text_at row 0 in
+      let+ programme = Db.text_at row 1 in
+      other, programme)
+
+let guest (station : Config.t) who =
+  List.mem who station.panelists
+  || List.exists (fun (ch : Config.channel) ->
+       List.exists (fun (show : _ Radio_schedule_laws.show) -> List.mem who show.sh_panel) ch.air.ch_shows)
+       station.channels
+
+let require_participant station ~by =
+  match by with
+  | None -> Ok ()
+  | Some who ->
+    if Laws.participant (is_host station who) (List.mem who station.standby_hosts)
+         (guest station who) (List.mem who station.newsroom)
+    then Ok ()
+    else Radio_store_command.refused "unauthorized_participant"
+        (Printf.sprintf "'%s' is not in the station participant roster" who)
+
+let position db (station : Config.t) (channel : Config.channel) ~at who =
+  let* here = now db station channel ~at in
+  let* there = other_places db station ~channel:channel.id ~at in
+  let* work = relief_work db ~channel:channel.id ~who ~at in
+  let current (id, programme) =
+    match List.find_opt (fun place -> String.equal place.channel.id id) there with
+    | None -> Ok false
+    | Some place -> Result.map (Option.equal String.equal (Some programme)) (key place) in
+  let+ other = first_where current work in
+  { Laws.at_name = who; at_mic = microphone here; at_enabled = channel.air.ch_enabled;
+    at_scheduled = not (List.is_empty channel.air.ch_shows); at_open = station.allow_open_hosting;
+    at_regular = is_host station who; at_standby = List.mem who station.standby_hosts;
+    at_guest = guest station who; at_elsewhere = List.exists (presents who) there; at_cover = Option.is_some other }
+
+let require_authority db station channel ~by ~at =
+  let* evidence = Radio_store_command.failed (match by with
+    | None -> Ok None
+    | Some who -> Result.map Option.some (position db station channel ~at who)) in
+  let denied = Radio_store_command.refused "refused" in
+  let actor = Option.value by ~default:"operator" in
+  match Laws.authority evidence with
+  | Can_present -> Ok ()
+  | Disabled -> denied (Printf.sprintf "Channel '%s' is currently disabled" channel.id)
+  | Already_presenting -> denied (Printf.sprintf "'%s' is already hosting another channel" actor)
+  | Not_registered -> denied (Printf.sprintf "'%s' is not configured as a broadcast host" actor)
+  | Unassigned -> denied (Printf.sprintf "Channel '%s' has no assigned host for this time" channel.id)
+  | Other_presenter host -> denied (Printf.sprintf "Channel '%s' is currently hosted by '%s'" channel.id host)
 
 let in_the_way db station ~host ~channel ~start ~until =
   let* booked = Shifts.in_the_way db ~host ~channel ~start ~until () in

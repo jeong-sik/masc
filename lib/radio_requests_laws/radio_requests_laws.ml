@@ -153,3 +153,60 @@ let before since a b =
        else if fresh since a
             then if fresh since b then older a b else true
             else if fresh since b then false else older a b
+
+type claim =
+| Check_play
+| Say of settlement
+
+type resolution =
+| Unchanged
+| Not_played
+| Already_handled
+| Save of settlement
+
+(** val claimed : claim -> state **)
+
+let claimed = function
+| Check_play -> Played
+| Say how -> outcome how
+
+(** val same_state : state -> state -> bool **)
+
+let same_state s other =
+  match s with
+  | Pending ->
+    (match other with
+     | Pending -> true
+     | Played -> false
+     | Replied -> false
+     | Dismissed -> false)
+  | Played ->
+    (match other with
+     | Pending -> false
+     | Played -> true
+     | Replied -> false
+     | Dismissed -> false)
+  | Replied ->
+    (match other with
+     | Pending -> false
+     | Played -> false
+     | Replied -> true
+     | Dismissed -> false)
+  | Dismissed ->
+    (match other with
+     | Pending -> false
+     | Played -> false
+     | Replied -> false
+     | Dismissed -> true)
+
+(** val respond : claim -> request -> resolution **)
+
+let respond c r =
+  if same_state r.rq_state (claimed c)
+  then Unchanged
+  else (match c with
+        | Check_play -> Not_played
+        | Say how ->
+          (match settles how r with
+           | Some _ -> Save how
+           | None -> Already_handled))

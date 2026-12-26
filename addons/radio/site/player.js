@@ -29,6 +29,9 @@
   // The most of a song's opening that a late start may push past the station's
   // cut. It covers the protected end of a spoken line and one slow poll.
   const SONG_OPENING_LAG_SECONDS = 15;
+  // How long the next item may wait for the ending of a song that began late.
+  // The rest of the opening lag is left for the next song to load.
+  const SONG_ENDING_SECONDS = 8;
 
   let tuned = false;
   let awaitingTuneAt = null;
@@ -146,6 +149,19 @@
   let mkOwner = null;
   let mkNaturalEndSeq = null;
   let mkFailedSeq = null;
+  let mkStoppedSeq = null;
+  let mkDisplaced = false;
+  const APPLE_STATE = { playing: 2, paused: 3, ended: 5, completed: 10 };
+  // Apple's player sounds in one tab of a browser. When another tab starts
+  // it, or only opens this page, Apple pauses this tab's player without an
+  // error. The tab that holds this lock plays, and the browser passes the
+  // lock on when that tab closes.
+  const APPLE_TAB_LOCK = "masc.radio.apple_music";
+  const appleLocks = window.navigator?.locks;
+  let appleTurn = null;
+  let appleElsewhere = false;
+  // The listener's own press in this tab may take the player from another.
+  let claimApple = false;
   const BROWSER_APPLE_CACHE_MAX = 64;
   let stationCountry = "us";
   const browserAppleCache = new Map();
@@ -383,6 +399,110 @@
     return listening ? listening.appleUnavailable(song) : standaloneFailures.has("apple:" + song);
   }
 
+  function askForApple(options, answer) {
+    const turn = appleTurn = { held: false };
+    appleLocks.request(APPLE_TAB_LOCK, options, lock => {
+      if (turn !== appleTurn) return undefined;
+      turn.held = Boolean(lock);
+      appleElsewhere = !lock;
+      answer(turn.held);
+      return lock && new Promise(resolve => { turn.release = resolve; });
+    }).catch(() => {
+      if (turn !== appleTurn) return;
+      if (!turn.held) {
+        // A browser that refuses locks leaves this tab to play on its own.
+        appleTurn = null;
+        appleElsewhere = false;
+        answer(true);
+        return;
+      }
+      // The listener started Apple Music in another tab.
+      claimApple = false;
+      appleElsewhere = true;
+      waitForApple();
+      resyncApple();
+    });
+  }
+
+  function waitForApple() {
+    askForApple({}, () => {
+      if (awaitingFirstSnapshot && activeSource === "apple_music") resumeProvider = true;
+      else resyncApple();
+    });
+  }
+
+  // Whether this tab may start Apple's player, now or once the browser answers.
+  function takeAppleTurn() {
+    if (!appleLocks || appleTurn?.held) return true;
+    const steal = claimApple;
+    claimApple = false;
+    if (appleElsewhere && !steal) return false;
+    return new Promise(resolve => askForApple(steal ? { steal } : { ifAvailable: true }, held => {
+      if (!held) waitForApple();
+      resolve(held);
+    }));
+  }
+
+  function releaseAppleTurn() {
+    const turn = appleTurn;
+    appleTurn = null;
+    appleElsewhere = false;
+    turn?.release?.();
+  }
+
+  function resyncApple() {
+    if (!tuned || !lastSyncOnAir || awaitingFirstSnapshot
+        || ytBufferPause?.seq === seq || listening?.preferred === "youtube") return;
+    const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+    window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
+  }
+
+  // Say that the song stopped and offer the button that starts it again.
+  function showAppleStopped() {
+    mkPlaying = false;
+    mkStoppedSeq = seq;
+    requestGesture();
+    listening?.render(listening.slot(lastSyncOnAir));
+  }
+
+  function appleStateChanged(instance) {
+    if (activeSource !== "apple_music" || mkOwner !== seq) return;
+    const state = instance.playbackState;
+    if (!mkPlaying) {
+      // The listener resumed it from the keyboard or their headphones.
+      if (state !== APPLE_STATE.playing || mkStoppedSeq !== seq) return;
+      mkPlaying = true;
+      mkStoppedSeq = null;
+      gestureSeq = null;
+      if (hearBtn) hearBtn.hidden = true;
+      listening?.render(listening.slot(lastSyncOnAir));
+      return;
+    }
+    const dur = instance.currentPlaybackDuration;
+    const live = lastSyncOnAir?.playing || lastSyncOnAir?.stage;
+    const pos = live ? songPosition(playbackClock(live)) : NaN;
+    if (state === APPLE_STATE.completed || state === APPLE_STATE.ended
+        || (Number.isFinite(dur) && dur > 0 && Number.isFinite(pos)
+          && pos >= dur - 1.5 && instance.isPlaying === false)) {
+      mkNaturalEndSeq = seq;
+      flushPendingAfterVoice(seq);
+      return;
+    }
+    if (state !== APPLE_STATE.paused) return;
+    const displaced = mkDisplaced;
+    mkDisplaced = false;
+    // Without the lock two tabs would take the player from each other forever.
+    if (displaced && appleTurn?.held) resyncApple();
+    else showAppleStopped();
+  }
+
+  function appleBroke() {
+    if (activeSource !== "apple_music" || mkOwner !== seq || !mkPlaying) return;
+    const mySeq = seq;
+    stopAppleMusic();
+    if (!retryPlayer(mySeq)) showAppleStopped();
+  }
+
   function alternateVideos(track) {
     if (!Array.isArray(track?.alternatives)) return [];
     return track.alternatives.filter(item => item?.source === "youtube"
@@ -427,6 +547,25 @@
     }
     const remSpeech = voiceSpeechEndsAt - audioCtx.currentTime;
     return (remSpeech > 0.15 && remSpeech <= 6.5) ? remSpeech : null;
+  }
+
+  // A song that took seconds to load has not reached its ending when the
+  // station moves on. Nothing is owed to a song that a presenter cut short.
+  function remainingSongTailSec(onAir, drift) {
+    const song = lastSyncOnAir?.playing;
+    if (!tuned || awaitingFirstSnapshot || !onAir || onAir.continuity || lastSyncOnAir?.continuity
+        || !["live", "waiting", "off_schedule"].includes(onAir.state) || onAir.channel?.id !== activeChannelId
+        || song?.kind !== "track" || song.id !== activeSegId || onAir.playing?.id === song.id
+        || musicSilent()) return null;
+    const over = onAir.now + drift - song.ends_at;
+    if (!(over >= 0)) return null;
+    let position = NaN;
+    try {
+      if (activeSource === "youtube" && ytPlaying) position = ytPlayer.getCurrentTime();
+      if (activeSource === "apple_music" && mkPlaying && mkNaturalEndSeq !== seq) position = mkInstance.currentPlaybackTime;
+    } catch (_) { return null; }
+    const left = Math.min(song.duration - position, SONG_ENDING_SECONDS - over);
+    return left > 0.15 ? left : null;
   }
 
   function expiredTrack(seg, drift) {
@@ -1211,6 +1350,7 @@
     // Stop can be followed by Tune In before the return poll finishes.
     // Keep rejecting the old card until sync receives its replacement.
     retireAudio(keepBuffer);
+    if (!tuned) releaseAppleTurn();
     stopVaultVideo();
     refreshVisibleMeter();
     syncPipUi();
@@ -1310,7 +1450,7 @@
 
   // Someone who heard the introduction hears the song from its first note.
   // Loading takes a few seconds, so this deck stays that far behind the
-  // station and the scheduled cut takes them from the end instead.
+  // station. At the scheduled cut remainingSongTailSec gives them back.
   function openSongAt(position, clock = ytClock) {
     if (!songLag?.opening || songLag.id !== activeSegId) return false;
     const behind = clock.position() - position;
@@ -2083,25 +2223,11 @@
         try {
           instance.addEventListener("authorizationStatusDidChange", () => {
             syncAppleButton();
-            if (tuned && lastSyncOnAir && !awaitingFirstSnapshot
-                && ytBufferPause?.seq !== seq && listening?.preferred !== "youtube") {
-              const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-              window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
-            }
+            resyncApple();
           });
-          instance.addEventListener("playbackStateDidChange", () => {
-            if (activeSource === "apple_music" && mkOwner === seq && mkPlaying) {
-              const st = instance.playbackState;
-              const dur = instance.currentPlaybackDuration;
-              const live = lastSyncOnAir?.playing || lastSyncOnAir?.stage;
-              const pos = live ? songPosition(playbackClock(live)) : NaN;
-              if (st === 10 || st === 5
-                  || (Number.isFinite(dur) && dur > 0 && Number.isFinite(pos)
-                    && pos >= dur - 1.5 && instance.isPlaying === false)) {
-                mkNaturalEndSeq = seq;
-              }
-            }
-          });
+          instance.addEventListener("primaryPlayerDidChange", () => { mkDisplaced = true; });
+          instance.addEventListener("playbackStateDidChange", () => appleStateChanged(instance));
+          instance.addEventListener("mediaPlaybackError", appleBroke);
         } catch (_) {}
       }
       applyVolume();
@@ -2201,6 +2327,17 @@
     mkPlaying = false;
     let mkAttemptFailed = false;
     if (isAppleMusicReady() && !appleUnavailable(songId)) {
+      const turn = takeAppleTurn();
+      if (turn !== true) {
+        const mine = await turn;
+        if (!current()) return;
+        if (!mine) {
+          // Automatic selection may have another player for this song.
+          if (listening?.connected && listening.preferred !== "apple_music") return resyncApple();
+          stopAppleMusic();
+          return showAppleStopped();
+        }
+      }
       mkOwner = mySeq;
       mkStarting = mySeq;
       listening?.render(listening.slot(lastSyncOnAir));
@@ -2267,11 +2404,17 @@
         }
         pausedInterval = null;
         mkPlaying = true;
+        mkDisplaced = false;
         mkFailedSeq = null;
         appleSettled();
         return;
-      } catch (_) {
+      } catch (err) {
         if (superseded()) return;
+        // A reopened browser plays nothing until the listener presses something.
+        if (err?.errorCode === "USER_INTERACTION_REQUIRED") {
+          appleSettled();
+          return showAppleStopped();
+        }
         mkAttemptFailed = isAppleMusicReady();
         stopAppleMusic();
         const seg = lastSyncOnAir?.playing;
@@ -4391,6 +4534,11 @@
       return activeSource === "apple_music" ? mkStarting === seq
         : window.RadioPlayer.youtubePlayback() === "waiting" && ytLoading;
     },
+    // Why Apple Music is silent, or null while it is not.
+    appleStopped() {
+      if (activeSource !== "apple_music" || mkStoppedSeq !== seq || musicSilent()) return null;
+      return appleElsewhere ? "elsewhere" : "paused";
+    },
     soloistEnded(id) {
       return tuned && activeSource === "spotify" && endedSoloistId !== null && endedSoloistId === id;
     },
@@ -4409,11 +4557,12 @@
       if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
       return syncDesktop(spSoloist, true);
     },
-    reselect() {
+    reselect(chosen = false) {
+      if (chosen) claimApple = true;
       if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
       acceptYouTubeClick();
       const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-      window.RadioPlayer.sync(lastSyncOnAir, drift);
+      window.RadioPlayer.sync(lastSyncOnAir, drift, { force: chosen && mkStoppedSeq === seq });
     },
     setOnHandoff(fn) {
       onHandoffCb = typeof fn === "function" ? fn : null;
@@ -4450,11 +4599,7 @@
         if (capabilities.apple_music && !mkInstance && !mkInitPromise) {
           ensureMusicKitConfigured().then(() => {
             syncAppleButton();
-            if (tuned && isAppleMusicReady() && lastSyncOnAir && !awaitingFirstSnapshot
-                && ytBufferPause?.seq !== seq && listening?.preferred !== "youtube") {
-              const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-              window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
-            }
+            if (isAppleMusicReady()) resyncApple();
           }).catch(() => {});
         }
         if (spSoloist && !canUseDesktop()) {
@@ -4464,6 +4609,7 @@
       }
     },
     async connectAppleMusic() {
+      claimApple = true;
       const mySeq = seq;
       const fallback = activeFallbackMeta;
       const pause = ytBufferPause;
@@ -4549,6 +4695,7 @@
       if (tuned) {
         // An absent or expired card delays the first sync until a fresh poll.
         endedSoloist = null;
+        claimApple = true;
         awaitingTuneAt = performance.now();
         if (spApiFailure) {
           spApiFailure = null;
@@ -4628,6 +4775,7 @@
       reportPause = null;
       expireOfflineInterval();
       muted = false;
+      claimApple = true;
       rememberListening();
       const ctx = ensureAudioContext();
       applyVolume();
@@ -4727,8 +4875,8 @@
       }
       const previous = observation;
       const receivedAt = performance.now();
-      const remSpeech = remainingVoiceTailSec(onAir);
-      if (remSpeech !== null) {
+      const tail = remainingVoiceTailSec(onAir) ?? remainingSongTailSec(onAir, extraDrift);
+      if (tail !== null) {
         if (onAir.finished_voice_ids?.[0] === activeSegId) mixer?.finishCue(activeSegId);
         else mixer?.stopCue();
         // Keep the current stage and audio together. New polls can refresh the
@@ -4739,7 +4887,7 @@
           voiceTailTimer = window.setTimeout(() => {
             voiceTailTimer = null;
             flushPendingAfterVoice(deferSeq);
-          }, Math.ceil(remSpeech * 1000) + 60);
+          }, Math.ceil(tail * 1000) + 60);
         }
         return "deferred";
       }
@@ -4914,7 +5062,8 @@
         announced,
         playingRoute: sameSong && ((playing && !force) || keepStation) ? activeRoute : null,
         pausedRoute: paused ? activeRoute : null,
-        apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
+        apple: isAppleMusicReady()
+          && (!appleElsewhere || claimApple || listening?.preferred === "apple_music"),
         checkApple: Boolean(capabilities.apple_music && !mkInstance && (mkInitPromise || appleCheckedFor !== seg?.id)),
         soloist: canUseDesktop(),
       });

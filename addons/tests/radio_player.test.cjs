@@ -2634,6 +2634,72 @@ test("a listener who heard the introduction hears the song from its first note",
   assert.equal(ended, 1);
 });
 
+for (const [name, following] of [
+  ["a pause", { state: "waiting", playing: null }],
+  ["a presenter", { state: "live", playing: { ...voice(10, 0), id: "next-line", started_at: 292, ends_at: 302, remaining: 10 } }],
+]) {
+  test(`a song that began late reaches its ending before ${name}`, async t => {
+    const waits = [];
+    const r = viewReceiver(t, { timers: {
+      setTimeout: (fn, ms) => { waits.push({ fn, ms }); return waits.length; }, clearTimeout() {},
+    } });
+    r.radio.sync(introducedAt(105));
+    await flush();
+    r.radio.sync(songAt(113));
+    await flush();
+    r.advance(4);
+    r.playing(0);
+    r.advance(175);
+    r.position(175);
+    const next = { ...following, channel: { id: "main" }, now: 292, up_next: [] };
+    waits.length = 0;
+    assert.equal(r.radio.sync(next), "deferred");
+    assert.deepEqual(waits.map(w => w.ms), [5060]);
+    assert.deepEqual(r.stops, []);
+    // Another poll neither cuts the song nor gives it more time.
+    r.advance(3);
+    r.position(178);
+    assert.equal(r.radio.sync({ ...next, now: 295 }), "deferred");
+    assert.equal(waits.length, 1);
+    r.advance(2.06);
+    r.position(180);
+    waits[0].fn();
+    await flush();
+    assert.notEqual(r.radio.listeningState().source, "youtube");
+  });
+}
+
+test("a song that a presenter cuts short does not play on", async t => {
+  const r = viewReceiver(t);
+  r.radio.sync(introducedAt(105));
+  await flush();
+  r.radio.sync(songAt(113));
+  await flush();
+  r.advance(4);
+  r.playing(0);
+  r.advance(60);
+  r.position(60);
+  assert.notEqual(r.radio.sync({ state: "waiting", channel: { id: "main" }, now: 177, playing: null, up_next: [] }), "deferred");
+  assert.notEqual(r.radio.listeningState().source, "youtube");
+});
+
+test("a song far behind the station leaves room for the next one to load", async t => {
+  const r = viewReceiver(t);
+  r.radio.sync(introducedAt(105));
+  await flush();
+  r.radio.sync(songAt(113));
+  await flush();
+  r.advance(12);
+  r.playing(0);
+  r.advance(175);
+  r.position(167);
+  const gap = now => ({ state: "waiting", channel: { id: "main" }, now, playing: null, up_next: [] });
+  assert.equal(r.radio.sync(gap(292)), "deferred");
+  r.advance(8);
+  r.position(175);
+  assert.notEqual(r.radio.sync(gap(300)), "deferred");
+});
+
 test("a listener who joins during a song starts at the station's position", async t => {
   const r = viewReceiver(t);
   r.radio.sync(songAt(150));
@@ -12801,6 +12867,215 @@ test("MusicKit mkNaturalEndSeq prevents restart near end and on playbackStateDid
   r.radio.sync(ordinary(99, { id: "am-end-2", duration: 200, elapsed: 101, track: { source: "apple_music", apple_song: "602", seconds: 200 } }));
   await flush(); await flush();
   assert.equal(calls.filter(c => c === "play").length, 1);
+});
+
+// One browser with several tabs. Apple's own player, as its script does it,
+// pauses every other tab when one of them starts playing or only loads it.
+function appleBrowser(t) {
+  const tabs = [], queue = [];
+  let holder = null;
+  function grant() {
+    if (holder || !queue.length) return;
+    const next = holder = queue.shift();
+    Promise.resolve(next.run({})).then(() => {
+      if (holder !== next) return;
+      holder = null;
+      next.done();
+      grant();
+    });
+  }
+  const locks = {
+    request(name, options, run) {
+      return new Promise((done, fail) => {
+        const ask = { run, done, fail };
+        if (options.steal && holder) {
+          const robbed = holder;
+          holder = null;
+          robbed.fail(new Error("AbortError"));
+        }
+        if (options.ifAvailable && holder) return Promise.resolve(run(null)).then(done);
+        if (options.steal) queue.unshift(ask);
+        else queue.push(ask);
+        queueMicrotask(grant);
+      });
+    },
+  };
+  function displace(own) {
+    for (const tab of tabs) {
+      if (tab === own || !tab.primary) continue;
+      tab.primary = false;
+      tab.tell("primaryPlayerDidChange");
+      if (tab.kit.playbackState !== 2) continue;
+      tab.kit.playbackState = 3;
+      tab.kit.isPlaying = false;
+      tab.tell("playbackStateDidChange");
+    }
+  }
+  return {
+    displace,
+    async open({ preferred, tune = true, supported = true } = {}) {
+      const heard = {}, calls = [];
+      const tab = { calls, primary: true, tell: name => heard[name]?.(), kit: {
+        isAuthorized: true, isPlaying: false, playbackState: 0,
+        addEventListener(name, fn) { heard[name] = fn; },
+        authorize() {},
+        async setQueue({ song }) { calls.push(song); },
+        async play() {
+          tab.primary = true;
+          this.playbackState = 2;
+          this.isPlaying = true;
+          displace(tab);
+        },
+        async seekToTime(at) { calls.push(at); },
+        stop() { this.playbackState = 4; this.isPlaying = false; },
+      } };
+      const r = viewReceiver(t, { tune, timers: {
+        navigator: supported ? { locks } : {},
+        ...(preferred && { localStorage: { getItem: key => key === "masc.radio.player.v1" ? preferred : null, setItem() {} } }),
+        fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+        MusicKit: { configure: async () => tab.kit },
+      } });
+      Object.assign(tab, r, { playing: () => tab.kit.isPlaying });
+      tabs.push(tab);
+      displace(tab);
+      r.radio.setCapabilities({ apple_music: true });
+      await flush(); await flush();
+      return tab;
+    },
+  };
+}
+
+const appleSongAt = (elapsed, details = {
+  source: "youtube", video: "X".repeat(11), alternatives: [{ source: "apple_music", apple_song: "111" }],
+}) => {
+  const data = track("one-tab", details);
+  Object.assign(data.playing, { elapsed, duration: 180, remaining: 180 - elapsed });
+  data.channel = { id: "main" };
+  return data;
+};
+const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
+
+test("only opening the radio in another tab does not silence the song in this one", async t => {
+  const browser = appleBrowser(t);
+  const first = await browser.open();
+  first.radio.sync(appleSongAt(40));
+  await settle();
+  assert.equal(first.playing(), true);
+  first.advance(10);
+  const second = await browser.open({ tune: false });
+  await settle();
+  assert.equal(first.playing(), true);
+  assert.deepEqual(first.calls, ["111", 40, "111", 50]);
+  assert.deepEqual(second.calls, []);
+});
+
+test("the tab the listener tuned last has Apple Music and closing it gives the song back", async t => {
+  const browser = appleBrowser(t);
+  const first = await browser.open();
+  first.radio.sync(appleSongAt(40));
+  await settle();
+  const second = await browser.open();
+  second.radio.sync(appleSongAt(45));
+  await settle();
+  assert.equal(second.playing(), true);
+  assert.equal(first.playing(), false);
+  // The matching video is on screen here, so this tab is not silent either.
+  assert.equal(first.radio.listeningState().source, "youtube");
+  const calls = first.calls.length;
+  first.radio.sync(appleSongAt(46));
+  await settle();
+  assert.equal(first.calls.length, calls, "it must not take the player back");
+  assert.equal(second.playing(), true);
+  first.advance(20);
+  second.radio.toggleTune();
+  await settle();
+  assert.equal(first.playing(), true);
+  assert.equal(first.radio.listeningState().source, "apple_music");
+});
+
+test("a tab that chose Apple Music says that another tab has it and can take it back", async t => {
+  const browser = appleBrowser(t);
+  const first = await browser.open({ preferred: "apple_music" });
+  first.radio.sync(appleSongAt(40));
+  await settle();
+  const second = await browser.open({ preferred: "apple_music" });
+  second.radio.sync(appleSongAt(45));
+  await settle();
+  assert.equal(first.playing(), false);
+  assert.equal(first.radio.appleStopped(), "elsewhere");
+  assert.equal(first.elements.hear.hidden, false);
+  first.radio.unmuteNow();
+  await settle();
+  assert.equal(first.playing(), true);
+  assert.equal(first.radio.appleStopped(), null);
+  assert.equal(first.elements.hear.hidden, true);
+  assert.equal(second.radio.appleStopped(), "elsewhere");
+});
+
+test("a song that only Apple Music has waits for its tab without starting over and over", async t => {
+  const browser = appleBrowser(t);
+  const onlyApple = at => appleSongAt(at, { source: "apple_music", apple_song: "111" });
+  const first = await browser.open();
+  first.radio.sync(onlyApple(40));
+  await settle();
+  const second = await browser.open();
+  second.radio.sync(onlyApple(45));
+  await settle();
+  const calls = first.calls.length;
+  await settle();
+  assert.equal(first.calls.length, calls);
+  assert.equal(second.playing(), true);
+  assert.equal(first.radio.appleStopped(), "elsewhere");
+  second.radio.toggleTune();
+  await settle();
+  assert.equal(first.playing(), true);
+});
+
+test("without locks two tabs do not take Apple Music from each other forever", async t => {
+  const browser = appleBrowser(t);
+  const first = await browser.open({ supported: false });
+  first.radio.sync(appleSongAt(40));
+  await settle();
+  const second = await browser.open({ supported: false });
+  second.radio.sync(appleSongAt(45));
+  await settle();
+  assert.equal(second.playing(), true);
+  assert.equal(first.radio.appleStopped(), "paused");
+  assert.equal(first.elements.hear.hidden, false);
+});
+
+test("Apple Music that breaks in the middle of a song hands over to the video", async t => {
+  const tab = await appleBrowser(t).open();
+  tab.radio.sync(appleSongAt(40));
+  await settle();
+  tab.tell("mediaPlaybackError");
+  await settle();
+  assert.equal(tab.playing(), false);
+  assert.equal(tab.radio.listeningState().source, "youtube");
+});
+
+test("a pause from the keyboard shows the button and a resume hides it", async t => {
+  const tab = await appleBrowser(t).open();
+  tab.radio.sync(appleSongAt(40));
+  await settle();
+  Object.assign(tab.kit, { playbackState: 3, isPlaying: false });
+  tab.tell("playbackStateDidChange");
+  assert.equal(tab.radio.appleStopped(), "paused");
+  assert.equal(tab.elements.hear.hidden, false);
+  Object.assign(tab.kit, { playbackState: 2, isPlaying: true });
+  tab.tell("playbackStateDidChange");
+  assert.equal(tab.radio.appleStopped(), null);
+  assert.equal(tab.elements.hear.hidden, true);
+});
+
+test("a reopened browser that waits for a press shows the button instead of a silent card", async t => {
+  const tab = await appleBrowser(t).open();
+  tab.kit.play = async () => { throw Object.assign(new Error("press first"), { errorCode: "USER_INTERACTION_REQUIRED" }); };
+  tab.radio.sync(appleSongAt(40));
+  await settle();
+  assert.equal(tab.radio.appleStopped(), "paused");
+  assert.equal(tab.elements.hear.hidden, false);
+  assert.equal(tab.embed.children.length, 0);
 });
 
 test("MusicKit mkFailedSeq triggers recovery retry on onVisible()", async t => {

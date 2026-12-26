@@ -457,14 +457,11 @@ let with_workspace ?at_once ~keepers run =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs env#fs;
-  let base_path = Unix.realpath (Filename.temp_dir "masc-lending" "") in
+  let base_path = Process_test_workspace.create ~prefix:"masc-lending" in
   let provider, endpoint = provide ~sw ~net:env#net ~callers:keepers in
   configure ~base_path ~endpoint ~at_once ~keepers;
   let clock = (env#clock :> float Eio.Time.clock_ty Eio.Resource.t) in
-  (* A process that a failed case left behind ends without its workspace. *)
-  Fun.protect
-    (fun () -> run { clock; provider; endpoint; base_path })
-    ~finally:(fun () -> Fs_compat.remove_tree base_path)
+  run { clock; provider; endpoint; base_path }
 ;;
 
 let numbered count = List.init count (fun index -> Printf.sprintf "keeper-no%d" (index + 1))

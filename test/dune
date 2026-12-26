@@ -2271,6 +2271,12 @@
  (modules exact_output_fixture)
  (libraries masc_test_deps unix))
 
+; The workspace of the tests that start Keeper processes.
+(library
+ (name process_test_workspace)
+ (modules process_test_workspace)
+ (libraries unix))
+
 ; No client-side gate stands between the composed request and the peer: a
 ; large body reaches the real HTTP peer, and only the peer's refusal moves the
 ; lane to its next candidate.

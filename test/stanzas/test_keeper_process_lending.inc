@@ -4,4 +4,4 @@
  (deps ../bin/main_eio.exe)
  (action (run %{test} %{dep:../bin/main_eio.exe}))
  (libraries masc_test_deps masc.server masc.keeper_process masc.runtime masc.agent_core.llm_provider
-  alcotest astring cohttp cohttp-eio eio_main unix uri yojson))
+  process_test_workspace alcotest astring cohttp cohttp-eio eio_main unix uri yojson))

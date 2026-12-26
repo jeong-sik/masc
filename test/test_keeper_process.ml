@@ -281,7 +281,7 @@ let up { clock; _ } what host =
 let long_base_path () =
   let base_path =
     Filename.concat
-      (Unix.realpath (Filename.temp_dir "masc-keeper-process" ""))
+      (Process_test_workspace.create ~prefix:"masc-keeper-process")
       (String.make 80 'w')
   in
   Fs_compat.mkdir_p base_path;

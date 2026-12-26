@@ -56,6 +56,45 @@ type cause =
   | Refused of refusal  (** a refused call *)
   | Usage_read  (** a usage read that found the gating window spent *)
 
+(** {2 One standing for several processes}
+
+    Every write below is one {!noted} value. A Keeper process tells the server
+    each of its own, and the server tells the other processes, so all of them
+    apply the same notes by the same rules, whatever order they arrive in. *)
+
+type observed =
+  { cause : cause
+  ; noted_at : float
+  ; rests_until : float
+  }
+
+type noted =
+  | Spent_until of
+      { resets_at : float
+      ; cause : cause
+      }
+  | Spent of observed
+  | Room_left of float
+  | Succeeded of float
+  | Payment_answered of observed
+  | Small_request_answered of float
+
+val apply : scope:scope -> noted -> unit
+(** Take a note another process made. The observer is not told. *)
+
+val observe_notes : (scope -> noted -> unit) -> unit
+(** Called after each note this process makes itself, on whichever thread made
+    it. *)
+
+val standing_scopes : unit -> scope list
+(** The scopes with an entry, whether or not it has passed. *)
+
+val notes_of : scope:scope -> noted list
+(** Notes that, applied in this order, give another process what this one
+    holds of the scope. *)
+
+(** {2 Notes} *)
+
 val note_exhausted : scope:scope -> source:refusal -> resets_at:float -> unit
 (** Remember that a refusal of kind [source] stated [scope] is exhausted until
     [resets_at] (Unix epoch seconds).  A later [resets_at] for the same
@@ -266,6 +305,9 @@ type owner =
   | Person_api_key_of of Authz_types.Provider_account_id.t
 
 val owner : scope -> owner
+
+val scope_of_owner : owner -> (scope, string) result
+(** The inverse of {!owner}. [Error] for a client name this build lacks. *)
 
 val scope_of_person_api_key : Authz_types.Provider_account_id.t -> scope
 (** Quota charged to one person's API key on a template provider. Two people

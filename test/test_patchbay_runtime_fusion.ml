@@ -469,6 +469,8 @@ let suites =
   [ ( "fusion"
     , [ Alcotest.test_case "a cable runs one deliberation for one event"
             `Quick test_a_cable_runs_one_deliberation_for_one_event
+      ; Alcotest.test_case "edits and receipt replay stay with one panel"
+          `Quick test_panel_snapshot_and_replay
       ; Alcotest.test_case
             "a deliberation of a check run's end reads the run" `Quick
             test_a_deliberation_of_a_check_end_reads_its_run

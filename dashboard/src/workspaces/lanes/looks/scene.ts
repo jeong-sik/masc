@@ -163,6 +163,12 @@ export interface LanesScene {
 /** A Keeper with at least this much work waiting is worth a large place. */
 export const MUCH_BACKLOG = 20
 
+/** Only a personal jack attributes the passage to one Keeper. A group's
+ * roster is current, while its counters include earlier deliveries. */
+export function directKeeper(end: SceneEnd): string | undefined {
+  return end.kind === 'keeper' && end.keepers.length === 1 ? end.keepers[0] : undefined
+}
+
 /** Whether this end names a Keeper that the workspace no longer has: what is sent there is lost. */
 export function isGone(end: SceneEnd): boolean {
   return end.kind === 'keeper' && end.keepers.length === 0

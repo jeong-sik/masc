@@ -5,6 +5,10 @@ import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types
 import type { PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from '../patchbay-model'
 import { undeliveredText } from '../patchbay-undelivered'
 import { readScene, type SceneInput } from './read-scene'
+import { reachOf } from './btop/reach'
+import { reachesOf } from './cult/people'
+import { broughtBy } from './machine/board'
+import { reachedBy } from './machine/display'
 import { DAY_SLOTS, HALF_HOUR_SEC, type LanesScene, type SceneFlow, type SceneKeeper } from './scene'
 
 const THIS_HALF_HOUR = 1_800_000_000
@@ -246,6 +250,26 @@ describe('a flow', () => {
       ['Station', 'Night watch', ['ash', 'ember']],
       ['other', 'gone', []],
     ])
+  })
+
+  it.each([1, 2])('keeps group traffic at the saved address with %i current members', (count) => {
+    const flow = onlyFlow({
+      keepers: ['ember', 'ash'].slice(0, count).map(name => keeper(name, { group: 'night' })),
+      patches: patches([patch('f', [
+        busy(3, { waiting: { rowCount: 1, oldestAt: 100 } }),
+        busy(11, { toJack: 'group:night.in.broadcast', waiting: { rowCount: 7, oldestAt: 80 } }),
+      ])], { groups: [group('night', 'Night watch')] }),
+    })
+    expect(flow.delivered).toBe(14)
+    expect(flow.receivers.find(r => r.end.kind === 'group')).toMatchObject({
+      delivered: 11, waiting: { count: 7 }, end: { title: 'Night watch' },
+    })
+    const links = reachOf([flow]).get('ember')
+    expect(links?.find(r => r.end === 'group:night')).toMatchObject({ count: null, day: null, waiting: null })
+    expect(links?.find(r => r.end === 'keeper:ember')).toMatchObject({ count: 3, waiting: { count: 1 } })
+    expect(reachesOf(flow).filter(r => r.n !== null).map(r => [r.keeper, r.n])).toEqual([['ember', 3]])
+    expect([...broughtBy(flow)]).toEqual([['ember', 3]])
+    expect(reachedBy(flow)).toEqual({ keepers: ['ember'], others: [{ title: 'Night watch', gone: false }] })
   })
 
   it('stands with its rules alone, and under its id without a name', () => {

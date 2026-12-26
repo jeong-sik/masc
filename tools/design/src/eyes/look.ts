@@ -61,7 +61,7 @@ export interface Drawing {
   close(): Promise<void>
 }
 
-const TALLEST = 16_000   // Beyond this Chromium draws nothing.
+export const TALLEST = 16_000   // A picture of more rows is not drawn by Chromium.
 const HALF = 0.5         // Areas of colour are read from a picture half as wide.
 const QUALITY = 86
 

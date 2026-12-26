@@ -35,8 +35,9 @@ export const notesOn = ({ shown, bounds, fonts, stray, unfetched, lacking, still
   ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
   ...shown.flatMap(({ seen: { frame, facts, whole } }) => (!frame.fixed && facts.height > whole.height ? [`the page is ${facts.height}px long at ${nameOf(frame)}, and only its first ${whole.height}px were drawn`] : [])),
   ...group('fonts', [
-    ...fonts.filter(swapped).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
-    ...fonts.filter(local).filter(f => !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
+    ...fonts.filter(f => !f.named).map(f => `no style gives some words a font; this browser sets them in "${f.drew}", and another can take a different one`),
+    ...fonts.filter(f => f.named && swapped(f)).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
+    ...fonts.filter(f => f.named && local(f) && !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
     ...unfetched.map(({ family, why }) => `"${family}" could not be fetched: ${why}`),
     ...lacking.map(({ family, letters }) => `"${family}" has no ${[...letters].join(', ')}; another font draws ${[...letters].length > 1 ? 'them' : 'it'}`),
   ]),

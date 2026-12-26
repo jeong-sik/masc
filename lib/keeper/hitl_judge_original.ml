@@ -47,9 +47,9 @@ let named_first names fields =
   @ List.filter (fun (name, _) -> not (List.mem name names)) fields
 ;;
 
-(* A provider that got the same start a short time before reads it from its cache, at a
-   small part of the price. The questions of one turn share most of what they hold: the
-   instructions, the start of the turn and the calls that ended earlier. *)
+(* A provider whose cache goes by the start of a text reads there what the question before
+   began with, at a small part of the price. The questions of one turn share most of what
+   they hold: the instructions, the start of the turn and the calls that ended earlier. *)
 let question_text (context_bundle : Yojson.Safe.t) =
   let turn = "request_context" in
   let shared_first name value =

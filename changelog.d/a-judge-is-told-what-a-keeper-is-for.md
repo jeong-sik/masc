@@ -11,7 +11,8 @@
   someone else's text, what the called tool says of itself. What the tools gave back also goes to
   the model of a patch's judge. These models can belong to another provider than the Keeper's.
   Stored secrets, texts that look like tokens and JSON fields that are named like a secret are
-  masked. A password in other text, as in `DB_PASSWORD=x` or in a sentence, is not.
+  masked. A password in other text is not: `DB_PASSWORD=x`, a sentence, or JSON that the tool cut
+  before, such as a page of a long file or the preview of a long command output.
 - What the tools gave back is also written to disk in two more places: the files of the approval
   queue, until they are written anew after the answer, and the records of the `hitl_auto_judge`
   lane, which keep the last 2,000 runs.
@@ -42,5 +43,5 @@
 
 - What the questions of one turn have in common comes first in a question to the model that decides
   on an approval: the instructions, the start of the turn, the calls that ended earlier. A provider
-  that got the same start a short time before reads it from its cache. In 83 saved questions of one
-  afternoon that is 39% of the text. It is 12% in the old order.
+  whose cache goes by the start of a text reads that part from it when the next question follows
+  soon. In 83 saved questions of one afternoon it is 39% of the text. It is 12% in the old order.

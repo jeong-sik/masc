@@ -41,12 +41,22 @@ let is_secret key =
 
 let mask_json json = Command_secret_mask.mask_values ~names_secret:is_secret json
 
+let masked_whole = "[REDACTED]"
+
+(* The text as written when nothing in it was masked. [Yojson.Safe.equal] tells a NaN
+   from itself, [compare] does not. Yojson reads a NaN and an infinity, as Python prints
+   them, but refuses to print one. *)
+let print_masked ~text ~json masked =
+  if Stdlib.compare masked json = 0 then text
+  else
+    match Yojson.Safe.to_string masked with
+    | printed -> printed
+    | exception Yojson.Json_error _ -> masked_whole
+
 let mask_json_text text =
   match Yojson.Safe.from_string text with
   | exception Yojson.Json_error _ -> text
-  | json ->
-    let masked = mask_json json |> Command_secret_mask.redact_json in
-    if Yojson.Safe.equal masked json then text else Yojson.Safe.to_string masked
+  | json -> mask_json json |> Command_secret_mask.redact_json |> print_masked ~text ~json
 
 let rec mask_strings = function
   | `String text -> `String (mask_every_json text)
@@ -64,10 +74,10 @@ and mask_every_json text =
        | [] | [ _ ] -> text
        | lines -> List.map mask_every_json lines |> String.concat "\n")
     | json ->
-      let masked = mask_json json |> Command_secret_mask.redact_json |> mask_strings in
-      if Yojson.Safe.equal masked json then text else Yojson.Safe.to_string masked
+      mask_json json |> Command_secret_mask.redact_json |> mask_strings
+      |> print_masked ~text ~json
 
 let mask_read_text text =
   match mask_every_json text with
   | masked -> masked
-  | exception Stack_overflow -> "[REDACTED]"
+  | exception Stack_overflow -> masked_whole

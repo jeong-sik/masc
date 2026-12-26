@@ -34,4 +34,6 @@ val mask_read_text : string -> string
     value. What holds a mask then is printed again, on one line and without comments.
 
     A name and a value in other text are not found: [DB_PASSWORD=x], a line of YAML,
-    JSON with words in front of it. JSON nested too deep to read is masked whole. *)
+    JSON with words in front of it, a part of a JSON value that was cut before. JSON
+    nested too deep to read is masked whole, and so is JSON that holds a secret and a NaN
+    or an infinity, for that cannot be printed again. *)

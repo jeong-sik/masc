@@ -16,7 +16,7 @@ val canonical_output_contract : unit -> string
 
 val question_text : Yojson.Safe.t -> string
 (** The context bundle as a judge reads it. Same content. What the questions of one turn
-    share comes first, so that a provider can read it from its cache. *)
+    share comes first, for a provider whose cache goes by the start of a text. *)
 
 val messages_of
   :  system_prompt:string

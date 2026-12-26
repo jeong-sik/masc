@@ -5,7 +5,7 @@ import { bumpSessionEpoch, currentSessionEpoch } from '../../core/auth'
 import { h } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { inJack, outJack } from './patchbay-address'
-import { createEmptyPatch, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
+import { createEmptyPatch, describeCableFlow, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
 import { clonePatch } from './patchbay-rack-helpers'
 import { savePatchDocument } from './patchbay-rack-writes'
 import { defaultPatchbayTransport } from './patchbay-relay'
@@ -64,6 +64,9 @@ describe('rack versions', () => {
     const readOnly = versionsFor(draft, { ...current, access: { ...current.access!, editable: false } }, false, false)
     expect(unlisted).toEqual([])
     expect(readOnly).toEqual([])
+    const other = { ...current, access: { ...current.access!, owner: { id: 'another', mine: false } } }
+    expect(versionsFor(draft, other, false, false)).toEqual([])
+    expect(versionsFor(draft, { ...current, operatorAuthority: true }, false, false)).toEqual([])
     expect(versionsFor(draft, { ...current, revision: 'three' }, false, false)).toEqual([])
     expect(versions()[0]?.kind).toBe('previous')
     forgetPreviousSave(current.id)
@@ -105,6 +108,34 @@ describe('rack versions', () => {
     expect(apply).not.toHaveBeenCalled()
     fireEvent.click(view.getByRole('button', { name: '기준을 초안으로 복원' }))
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: current.name, revision: current.revision }))
+  })
+
+  it('reads removed and added endpoints from their own versions when a module id is reused', () => {
+    const toJack = inJack('utility:process', 'trigger')
+    const before: PatchbayPatch = {
+      ...current, utilities: [{ id: 'process', kind: 'GATE', gate: 'approval_clear', branches: [] }],
+      cables: [{ ...oldCable, toJack }],
+    }
+    const edited: PatchbayPatch = {
+      ...clonePatch(before), utilities: [{ id: 'process', kind: 'SWITCH', gate: null, branches: ['yes=verdict:approved'] }],
+      cables: [{ ...oldCable, id: 'new-route', toJack }],
+    }
+    const apply = vi.fn()
+    const groups = new Map<string, string>()
+    const view = render(h(ReviewVersions, {
+      epoch: currentSessionEpoch(), draft: edited, stored: before, isNew: false, dirty: true,
+      groups, disabled: false, apply,
+    }))
+    fireEvent.click(view.getByRole('button', { name: '변경 검토' }))
+    const flow = (patch: PatchbayPatch) => describeCableFlow(
+      patch.cables[0]!, groups, new Map(patch.utilities.map((utility) => [utility.id, utility])),
+    )
+    expect(view.getByText(flow(before)).closest('li')?.dataset.change).toBe('remove')
+    expect(view.getByText(flow(edited)).closest('li')?.dataset.change).toBe('add')
+    fireEvent.click(view.getByRole('button', { name: '기준을 초안으로 복원' }))
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({
+      utilities: before.utilities, cables: [expect.objectContaining({ id: oldCable.id, toJack })],
+    }))
   })
 
   it('requires an explicit choice, and refuses it if the server moves during review', () => {

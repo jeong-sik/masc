@@ -96,7 +96,7 @@ function ReviewSheet(props: Props & {
           <p><strong>${props.dirty ? '현재 초안' : '현재 저장본'}</strong> · ${summary(draft)}</p>
           ${(edits.added.length > 0 || edits.removed.length > 0) && html`
             <h3 className="pb-sheet-title">기준에서 현재까지 바뀐 연결</h3>
-            <${ConnectionChanges} patch=${draft} groups=${props.groups} ...${edits} />
+            <${ConnectionChanges} before=${before} patch=${draft} groups=${props.groups} ...${edits} />
           `}
           ${nonWiring(before) !== nonWiring(draft) && html`<p role="status">연결 외 설정도 바뀌었습니다. 두 문서를 비교하세요.</p>`}
           ${[

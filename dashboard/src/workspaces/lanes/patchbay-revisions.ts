@@ -2,11 +2,12 @@
  * revision. A snapshot is usable strictly on its direct successor. */
 import { sessionEpoch } from '../../core/auth'
 import { cablesWithActivity } from './patchbay-cable-activity'
+import { samePatchAuthority } from './patchbay-edit-rights'
 import {
-  cableSignature, createEmptyPatch, patchRequiresOperatorAuthority, renderPatchToml,
+  cableSignature, createEmptyPatch, renderPatchToml,
   type PatchbayPatch,
 } from './patchbay-model'
-import { patchWriteBase } from './patchbay-rack-writes'
+import { currentPatchEdit } from './patchbay-rack-writes'
 
 interface Previous {
   readonly before: PatchbayPatch
@@ -32,16 +33,11 @@ export function forgetPreviousSave(id: string): void {
   previous.delete(id)
 }
 
-function sameAuthority(left: PatchbayPatch, right: PatchbayPatch): boolean {
-  return left.access?.owner?.id === right.access?.owner?.id
-    && patchRequiresOperatorAuthority(left) === patchRequiresOperatorAuthority(right)
-}
-
 export function rememberReplaced(
   listed: PatchbayPatch | undefined, replaced: string | undefined, saved: PatchbayPatch,
 ): void {
   if (listed && listed.id === saved.id && listed.revision === replaced && replaced && saved.revision
-    && sameAuthority(listed, saved) && listed.access?.editable !== false && saved.access?.editable !== false) {
+    && samePatchAuthority(listed, saved) && listed.access?.editable !== false && saved.access?.editable !== false) {
     if (saved.revision !== replaced) previous.set(saved.id, { before: listed, successor: saved.revision })
   } else {
     forgetPreviousSave(saved.id)
@@ -57,13 +53,12 @@ export interface Version {
 export function versionsFor(
   draft: PatchbayPatch, stored: PatchbayPatch | null, dirty: boolean, isNew: boolean,
 ): readonly Version[] {
-  const start = patchWriteBase(draft, isNew)
-  if (!start || stored?.access?.editable === false) return []
-  if (start.creating ? stored !== null : stored?.id !== draft.id || stored.revision !== start.revision) return []
+  const start = currentPatchEdit(draft, isNew, stored)
+  if (!start) return []
   const choices: Version[] = []
   const rendered = new Set<string>()
   const take = (version: Version) => {
-    if (version.document.id !== draft.id || !sameAuthority(version.document, draft)) return
+    if (version.document.id !== draft.id || !samePatchAuthority(version.document, draft)) return
     if (rendered.size === 0) rendered.add(renderPatchToml(draft))
     const text = renderPatchToml(version.document)
     if (rendered.has(text)) return

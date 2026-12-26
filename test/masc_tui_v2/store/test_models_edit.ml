@@ -31,7 +31,7 @@ let at settings order step : Models_edit.at =
 let sent_for settings choice =
   match Models_decision.decide settings choice with
   | Save edit -> made settings edit
-  | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+  | Make _ | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
       Alcotest.fail "the choice can be saved as it is"
 
 let on_order (settings : Wire_models.t) name edit =
@@ -224,18 +224,21 @@ let test_keepers_on_no_order_take_the_default_along () =
 let test_everybody_goes_by_the_first_order () =
   let spec = List.hd (specs Fixture.settings "reviewers") in
   let settings = { (on_no_order Fixture.settings) with orders = [] } in
+  let first : Models_choice.chosen = { call = { spec; describe = None }; limit = None } in
+  let choice = Models_choice.start settings (New_order [ first ]) in
+  let edit =
+    match Models_decision.decide settings choice with
+    | Make { first; next } -> Models_decision.new_order settings ~first ~next ~for_everybody:false
+    | Save _ | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+        Alcotest.fail "finishing the selection should create the first order"
+  in
   Alcotest.check changes "it is the default, and whoever was given a name of none follows it"
     [
       Set_order { order = "main"; steps = [ spec ]; max_context = None };
       Setting (Set_default { order = "main" });
       Assign { keepers = set_apart settings; order = None };
     ]
-    (made settings
-       (New_order
-          {
-            name = "main"; first = { spec; describe = None }; next = []; limit = None;
-            for_everybody = false;
-          }));
+    (made settings edit);
   Alcotest.(check string) "and it is called what a first order always is" "main"
     (Models_decision.new_name settings ~first:spec.model)
 
@@ -291,7 +294,7 @@ let on_glm text settings purpose =
 let unknown settings purpose =
   match Models_decision.decide settings (on_glm "glm-6" settings purpose) with
   | Ask_first asked -> Models_choice.type_text "262k" asked
-  | Save _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+  | Save _ | Make _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
       Alcotest.fail "a model nobody knows asks for its window first"
 
 (* {1 What a step says stays until a person changes it} *)
@@ -415,7 +418,7 @@ let test_a_size_typed_after_the_name_is_not_asked_for () =
   | Ask_first { question = Some { window; tools = None; _ }; _ } ->
       Alcotest.(check string) "what is left to say is asked, with the size filled in"
         "262000" window
-  | Ask_first _ | Save _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+  | Ask_first _ | Save _ | Make _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
       Alcotest.fail "nobody knows whether the model takes tools"
 
 let test_a_job_asks_whether_the_model_takes_tools () =

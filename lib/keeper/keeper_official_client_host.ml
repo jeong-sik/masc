@@ -1665,15 +1665,59 @@ type original_capture =
 
 (* A retained receipt is a result of a vendor turn that ended, re-read on every
    later request, so its text bodies go as markers from the ended-turn floor. *)
-let retain_original_result producer ~invocation ~call_id ~tool_name ~input
+let retain_original_result producer ~invocation_index ~call_id ~tool_name ~input
     (original : dynamic_tool_result) =
-  let* response = Keeper_client_tool_outbox.host_response producer
-      ~min_result_bytes:Keeper_carried_range.aged_result_min_bytes
-      ~success:original.success ~content:original.content
-      ~content_blocks:original.content_blocks in
-  Keeper_client_tool_outbox.retain_host_result_with_delivery producer
-    ~invocation_index:(Agent_core.Tool_contract.Invocation.planned_index invocation)
-    ~call_id ~tool_name ~arguments:(Keeper_client_tool_outbox.Known input) ~response
+  Eio.Cancel.protect (fun () ->
+    try
+      let* response = Keeper_client_tool_outbox.host_response producer
+          ~min_result_bytes:Keeper_carried_range.aged_result_min_bytes
+          ~success:original.success ~content:original.content
+          ~content_blocks:original.content_blocks in
+      Keeper_client_tool_outbox.retain_host_result_with_delivery producer
+        ~invocation_index ~call_id ~tool_name
+        ~arguments:(Keeper_client_tool_outbox.Known input) ~response
+    with exn ->
+      if Keeper_operator_interrupt.is_operator_interrupt exn then raise exn;
+      Llm_provider.Reserved_exn.reraise_if_reserved exn;
+      Error (Printexc.to_string exn))
+;;
+
+(* The client drops whatever answers a call that it took back. So the word that such
+   a call did not run waits for the Keeper's next turn, beside the results that this
+   turn could not receive. Nothing else depends on that word: a call that did not run
+   leaves no effect to account for. *)
+let answer_withdrawn ~keeper_name ~result_producer ~next_dynamic_invocation_index
+    (tool : dynamic_tool) =
+  { tool with
+    call =
+      (fun ~call_id input ->
+        match Runtime_tool_withdrawal.start (fun () -> tool.call ~call_id input) with
+        | Some result -> result
+        | None ->
+          let result =
+            { success = false
+            ; content = Tool_guidance.to_string Tool_guidance.Withdrawn_before_start
+            ; content_blocks = None; abort_turn = None; on_response_sent = None
+            }
+          in
+          Option.iter
+            (fun producer ->
+               match
+                 retain_original_result producer
+                   ~invocation_index:(Atomic.fetch_and_add next_dynamic_invocation_index 1)
+                   ~call_id ~tool_name:tool.name ~input result
+               with
+               | Ok (_ : Keeper_client_tool_outbox.host_delivery) -> ()
+               | Error detail ->
+                 Log.Keeper.warn
+                   ~keeper_name
+                   "the next turn is not told that a withdrawn %s call did not run: %s"
+                   tool.name
+                   detail)
+            result_producer;
+          result)
+  }
+;;
 
 (* A queue is read when a turn starts, so a row that reaches it while an
    official client runs the turn waits for the turn to end.
@@ -1852,17 +1896,14 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
           match !captured_original, result_producer with
           | (Original_retained _ | Original_unavailable _), _ | Original_unseen, None -> ()
           | Original_unseen, Some producer ->
-            Eio.Cancel.protect (fun () ->
-              let saved = try
-                  retain_original_result producer ~invocation ~call_id
-                    ~tool_name:tool.schema.name ~input original
-                with exn ->
-                  if Keeper_operator_interrupt.is_operator_interrupt exn then raise exn;
-                  Llm_provider.Reserved_exn.reraise_if_reserved exn;
-                  Error (Printexc.to_string exn) in
-              captured_original := match saved with
-                | Ok delivery -> Original_retained (original, delivery)
-                | Error detail -> Original_unavailable {original;detail}) in
+            captured_original :=
+              match
+                retain_original_result producer
+                  ~invocation_index:(Agent_core.Tool_contract.Invocation.planned_index invocation)
+                  ~call_id ~tool_name:tool.schema.name ~input original
+              with
+              | Ok delivery -> Original_retained (original, delivery)
+              | Error detail -> Original_unavailable {original;detail} in
         let post_tool_use event =
           (match event with
            | Agent_core.Hooks.PostToolUse {invocation=source;output;_}
@@ -2295,27 +2336,30 @@ let dynamic_tools ~result_scope ?base_path ~continuation_channel ~arrived_stimul
     in
     Ok
       (List.map
-         (dynamic_tool_of_agent_core
-            ?base_path
-            ~content_transport
-            ~accepts_image_input
-            ~tool_approval
-            ~runtime_label
-            ~keeper_name
-            ~turn_count
-            ~context
-            ~loading_plan
-            ~hooks
-            ~event_bus
-            ~context_injector
-            ~terminal_effect_state
-            ~terminal_error
-            ~pre_tool_rejects
-            ~raw_trace_run
-            ~next_dynamic_invocation_index
-            ~on_tool_boundary
-            ~result_producer
-            ~arrival)
+         (fun tool ->
+            dynamic_tool_of_agent_core
+              ?base_path
+              ~content_transport
+              ~accepts_image_input
+              ~tool_approval
+              ~runtime_label
+              ~keeper_name
+              ~turn_count
+              ~context
+              ~loading_plan
+              ~hooks
+              ~event_bus
+              ~context_injector
+              ~terminal_effect_state
+              ~terminal_error
+              ~pre_tool_rejects
+              ~raw_trace_run
+              ~next_dynamic_invocation_index
+              ~on_tool_boundary
+              ~result_producer
+              ~arrival
+              tool
+            |> answer_withdrawn ~keeper_name ~result_producer ~next_dynamic_invocation_index)
          tools, result_producer)
 ;;
 

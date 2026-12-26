@@ -21,6 +21,9 @@ MCP tool outcome is unknown; do not retry this call id
 ### terminal_tool_completed
 A terminal tool already completed. No further tools are admitted in this turn. Preserve its result and finish with your progress reply.
 
+### withdrawn_before_start
+This call did not run. It was withdrawn before it started: the client stopped waiting for it. If the same call was not made since, it can be made again.
+
 ### reject_verdict_requires_reason
 REJECT verdict requires a non-empty reason
 

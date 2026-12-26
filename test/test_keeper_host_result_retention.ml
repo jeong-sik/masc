@@ -249,6 +249,39 @@ let test_disconnect_before_write_retains_ordinary_original () = with_workspace (
   check int "transport loss leaves the original for a later consumer" 1
     (List.length (Outbox.receipt_ids (load base_path))))
 
+(* The client drops the answer to a call that it withdrew. A Keeper that is told
+   nothing cannot know whether the effect it asked for happened. *)
+let test_a_withdrawn_call_leaves_the_word_that_it_did_not_run () = with_workspace (fun base_path ->
+  let effects = ref 0 and attempted = ref 0 in
+  let ask tool call_id =
+    let call = Runtime_tool_withdrawal.create () in
+    Runtime_tool_withdrawal.withdraw call;
+    Runtime_tool_withdrawal.during call (fun () ->
+      (tool : Host.dynamic_tool).call ~call_id (`Assoc ["input",`String "asked-for"])) in
+  let word = Eio.Switch.run (fun result_scope ->
+    let tool = project ~result_scope:(Some result_scope) ~base_path ~stop:(Some stop)
+      ~terminal_error:(ref None) (fun _ -> incr effects; returned ())
+      |> Keeper_official_client_attempt.fence_effect_capable_call
+           ~observe_effect_attempted:(fun () -> incr attempted) in
+    let answer = ask tool "withdrawn-call" in
+    check int "no effect" 0 !effects;
+    check int "and none that the turn must account for" 0 !attempted;
+    check bool "it is no success" false answer.success;
+    check bool "and stops no turn" true (Option.is_none answer.abort_turn);
+    check bool "nothing can mark it delivered" true (Option.is_none answer.on_response_sent);
+    ignore (tool.call ~call_id:"next-call" (`Assoc []));
+    check int "the next call runs" 1 !effects;
+    check int "and its effect counts" 1 !attempted;
+    answer.content) in
+  let pending = load base_path in
+  check int "the next turn gets both results" 2 (List.length (Outbox.receipt_ids pending));
+  let context = String.concat "\n" (Outbox.developer_context pending) in
+  List.iter
+    (fun bytes ->
+       check bool ("the next turn reads " ^ bytes) true
+         (String_util.contains_substring context bytes))
+    [ word; "withdrawn-call"; "CompleteEffect"; "asked-for" ])
+
 let test_post_hook_failure_preserves_original_before_substitution () = with_workspace (fun base_path ->
   let effects = ref 0 and terminal_error = ref None in
   let hooks = {Agent_core.Hooks.empty with post_tool_use=Some (fun _ ->
@@ -1597,6 +1630,7 @@ let () = run "Original official-client host result retention"
     test_case "ordinary completion ACKs only frozen physical writes" `Quick test_ordinary_tool_acknowledges_only_frozen_physical_writes;
     test_case "cut multibyte result is retained and sendable" `Quick test_cut_multibyte_result_is_retained_and_sendable;
     test_case "disconnect before write preserves ordinary original" `Quick test_disconnect_before_write_retains_ordinary_original;
+    test_case "a withdrawn call leaves the word that it did not run" `Quick test_a_withdrawn_call_leaves_the_word_that_it_did_not_run;
     test_case "original is retained before later post-hook failure" `Quick test_post_hook_failure_preserves_original_before_substitution;
     test_case "retention failure prevents safe consumption claim" `Quick test_retention_failure_cannot_claim_safe_consumption;
     test_case "retention failure keeps the proven committed effect" `Quick test_retention_failure_keeps_proven_effect;

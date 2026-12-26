@@ -29,6 +29,9 @@ type t =
   | Terminal_tool_completed
   (** A terminal tool already completed in this turn; a later tool call is
       refused without another host effect. *)
+  | Withdrawn_before_start
+  (** The client stopped waiting for a call that had not started, so it did
+      not run. *)
   | Reject_verdict_requires_reason
   (** A reviewer REJECT verdict arrived with an empty reason. *)
   | Reject_verdict_flaws_unusable of { detail : string }

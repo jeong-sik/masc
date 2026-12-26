@@ -1021,18 +1021,23 @@ let test_a_withdrawn_call_does_not_start () =
     let released, release = Eio.Promise.create () in
     let taken, mark_taken = Eio.Promise.create () in
     let started = ref [] and delivered = ref [] in
-    let call_tool ~name ~call_id:_ ~arguments:_ =
+    let run name =
       started := name :: !started;
+      if not (String.equal name "first")
+      then name
+      else (
+        Eio.Promise.resolve mark_entered ();
+        let waited = Runtime_tool_withdrawal.wait Eio.Fiber.await_cancel in
+        Eio.Promise.await released;
+        match waited with
+        | None -> "stopped waiting and went on"
+        | Some () -> "its wait ended by itself")
+    in
+    let call_tool ~name ~call_id:_ ~arguments:_ =
       let content =
-        if not (String.equal name "first")
-        then name
-        else (
-          Eio.Promise.resolve mark_entered ();
-          let waited = Runtime_tool_withdrawal.wait Eio.Fiber.await_cancel in
-          Eio.Promise.await released;
-          match waited with
-          | None -> "stopped waiting and went on"
-          | Some () -> "its wait ended by itself")
+        Option.value
+          (Runtime_tool_withdrawal.start (fun () -> run name))
+          ~default:"did not start"
       in
       Some
         { Runtime_official_client_mcp_http.outcome =
@@ -1084,9 +1089,7 @@ let test_a_withdrawn_call_does_not_start () =
     Eio.Promise.await queued;
     withdraw 8;
     (* The first still runs, so nothing but the withdrawal ends this one. *)
-    check string "a call that waits for its turn" "not_started"
-      (Yojson.Safe.from_string (content second)
-       |> member "execution" |> Yojson.Safe.Util.to_string);
+    check string "a call that waits for its turn" "did not start" (content second);
     withdraw 7;
     Eio.Promise.resolve release ();
     check string "a call that runs" "stopped waiting and went on" (content first);
@@ -1130,8 +1133,11 @@ let test_a_call_whose_connection_closed_is_withdrawn () =
       | _ -> ()
     in
     let call_tool ~name ~call_id:_ ~arguments:_ =
-      started := name :: !started;
-      run name;
+      ignore
+        (Runtime_tool_withdrawal.start (fun () ->
+           started := name :: !started;
+           run name)
+         : unit option);
       Some
         { Runtime_official_client_mcp_http.outcome =
             { Runtime_official_client_mcp.success = true; content = name; content_blocks = None }

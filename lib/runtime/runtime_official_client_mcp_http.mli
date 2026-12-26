@@ -62,8 +62,10 @@ val start :
     it never releases their effect boundary early.
     A client withdraws a call with [notifications/cancelled], or by closing the
     connection that the call came on. Closing only its sending half has the same
-    effect. A call that is withdrawn while it is queued does not start. One that has
-    started runs to its end, and {!Runtime_tool_withdrawal.wait} tells it. *)
+    effect. A call that is withdrawn while it is queued leaves the queue at once.
+    [call_tool] then answers it, and must not start what has an effect
+    ({!Runtime_tool_withdrawal.start}). A call that has started runs to its end, and
+    {!Runtime_tool_withdrawal.wait} tells it. *)
 
 type endpoint =
   { url : string

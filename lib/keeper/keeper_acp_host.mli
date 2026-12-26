@@ -61,6 +61,15 @@ val kill_abandoned_client : exn -> Runtime_acp_connection.t -> unit
 (** SIGKILL to the host when the exception that ended its turn is server
     shutdown's. Any other turn leaves the host its TERM grace. *)
 
+val answer_call
+  :  active_turn_binding
+  -> Keeper_official_client_host.dynamic_tool
+  -> call_id:string
+  -> arguments:Yojson.Safe.t
+  -> Runtime_official_client_mcp_http.tool_response
+(** Answers one call of the turn, which shows it from its start to its end. A call
+    that its client had withdrawn by then is not shown. *)
+
 val start_mcp_bridge : driver:Runtime_acp_driver.driver -> keeper_name:string -> sw:Eio.Switch.t -> env:< net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t; secure_random : Eio.Flow.source_ty Eio.Flow.source; .. > -> pinned_tool_specs:Yojson.Safe.t list -> turn_slot:active_turn_binding option ref -> turn_slot_mutex:Mutex.t -> Runtime_official_client_mcp_http.t
 
 val declared_skills_dirs : config_dir:string option -> base_path:string -> Runtime_execution.acp_client -> (String.t list, Agent_core.Error.t) result

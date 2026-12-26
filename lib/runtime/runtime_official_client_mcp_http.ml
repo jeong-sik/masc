@@ -318,25 +318,20 @@ let close_admission t (turn_stop : turn_stop_state) stop =
                Runtime_official_client_tool.prefer_host_stop ~previous stop)))
 ;;
 
+(* A withdrawn call leaves the line, and the host answers it without starting it. *)
 let run_reserved t turn_stop reservation ~on_stop ~on_withdrawn call =
   Fun.protect ~finally:reservation.finish (fun () ->
-    match
-      Runtime_tool_withdrawal.wait (fun () ->
-        List.iter Eio.Promise.await reservation.predecessors)
-    with
-    | None ->
-      on_withdrawn ();
-      Some
-        { outcome = Runtime_official_client_mcp.(not_started_result Withdrawn)
-        ; delivery_observer = (fun () -> ignore)
-        ; stop = None
-        }
-    | Some () ->
-      let response = call () in
-      Option.iter (fun response -> Option.iter (fun stop ->
-        on_stop stop;
-        close_admission t turn_stop stop) response.stop) response;
-      response)
+    (match
+       Runtime_tool_withdrawal.wait (fun () ->
+         List.iter Eio.Promise.await reservation.predecessors)
+     with
+     | None -> on_withdrawn ()
+     | Some () -> ());
+    let response = call () in
+    Option.iter (fun response -> Option.iter (fun stop ->
+      on_stop stop;
+      close_admission t turn_stop stop) response.stop) response;
+    response)
 ;;
 
 let begin_turn t =
@@ -453,7 +448,7 @@ let dispatch t ~client_left ~request ~tool_specs ~tool_execution_mode ~call_tool
                     (* The refusal is a result too, and printing one waits for
                        the pool. *)
                     release_protocol ();
-                    Some Runtime_official_client_mcp.(not_started_result Turn_closed)
+                    Some Runtime_official_client_mcp.turn_closed_result
                   | Admission_open ->
                     let turn_stop = t.turn_stop in
                     let reservation = reserve_tool t execution_mode in

@@ -9,20 +9,11 @@ type tool_result =
   ; content_blocks : Llm_provider.Types.content_block list option
   }
 
-type not_started =
-  | Turn_closed
-  | Withdrawn
-
-let not_started_result why =
-  let reason =
-    match why with
-    | Turn_closed -> "turn_closed"
-    | Withdrawn -> "withdrawn"
-  in
+let turn_closed_result =
   { success = false
   ; content =
       Yojson.Safe.to_string
-        (`Assoc [ "execution", `String "not_started"; "reason", `String reason ])
+        (`Assoc [ "execution", `String "not_started"; "reason", `String "turn_closed" ])
   ; content_blocks = None
   }
 ;;

@@ -7,6 +7,7 @@ type t =
   | Post_execution_hook_failed
   | Mcp_outcome_unknown
   | Terminal_tool_completed
+  | Withdrawn_before_start
   | Reject_verdict_requires_reason
   | Reject_verdict_flaws_unusable of { detail : string }
   | Approve_verdict_takes_no_flaws
@@ -25,6 +26,7 @@ let key = function
   | Post_execution_hook_failed -> Prompt_names.tool_guidance_post_execution_hook_failed
   | Mcp_outcome_unknown -> Prompt_names.tool_guidance_mcp_outcome_unknown
   | Terminal_tool_completed -> Prompt_names.tool_guidance_terminal_tool_completed
+  | Withdrawn_before_start -> Prompt_names.tool_guidance_withdrawn_before_start
   | Reject_verdict_requires_reason ->
     Prompt_names.tool_guidance_reject_verdict_requires_reason
   | Reject_verdict_flaws_unusable _ ->
@@ -41,6 +43,7 @@ let vars = function
   | Post_execution_hook_failed -> []
   | Mcp_outcome_unknown -> []
   | Terminal_tool_completed -> []
+  | Withdrawn_before_start -> []
   | Reject_verdict_requires_reason -> []
   | Reject_verdict_flaws_unusable { detail } -> [ "detail", detail ]
   | Approve_verdict_takes_no_flaws -> []
@@ -60,6 +63,7 @@ let fallback t =
   | Post_execution_hook_failed
   | Mcp_outcome_unknown
   | Terminal_tool_completed
+  | Withdrawn_before_start
   | Reject_verdict_requires_reason
   | Approve_verdict_takes_no_flaws -> key t
   | Reject_verdict_flaws_unusable { detail } -> "detail=" ^ detail

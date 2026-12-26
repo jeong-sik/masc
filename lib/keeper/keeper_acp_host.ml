@@ -256,19 +256,47 @@ let kill_abandoned_client exn client =
 ;;
 
 let inactive_turn_closed_response () : Runtime_official_client_mcp_http.tool_response =
-  { Runtime_official_client_mcp_http.outcome =
-      { Runtime_official_client_mcp.success = false
-      ; content =
-          Yojson.Safe.to_string
-            (`Assoc
-                [ "execution", `String "not_started"
-                ; "reason", `String "turn_closed"
-                ])
-      ; content_blocks = None
-      }
+  { Runtime_official_client_mcp_http.outcome = Runtime_official_client_mcp.turn_closed_result
   ; stop = None
   ; delivery_observer = (fun () -> ignore)
   }
+;;
+
+let answer_call (b : active_turn_binding) (tool : Host.dynamic_tool) ~call_id ~arguments =
+  let answer () =
+    let result = tool.call ~call_id arguments in
+    { Runtime_official_client_mcp_http.outcome = tool_result result
+    ; stop = result.abort_turn
+    ; delivery_observer =
+        (* Not prepared here: it waits for the pool, and [stop]
+           must reach the bridge without a wait. *)
+        (fun () ->
+          let observer = Runtime_official_client_tool.response_observer Mcp result in
+          fun () -> Runtime_official_client_tool.notify_response_sent observer)
+    }
+  in
+  match
+    Runtime_tool_withdrawal.start (fun () ->
+      b.on_tool_started ~call_id ~tool_name:tool.name ~arguments)
+  with
+  | None ->
+    (* The host does not start it. A block would show it as running, and no
+       result would come to close it. *)
+    answer ()
+  | Some false ->
+    { Runtime_official_client_mcp_http.outcome =
+        { Runtime_official_client_mcp.success = false
+        ; content =
+            "ACP turn has already closed or call_id is already active; tool call was not dispatched"
+        ; content_blocks = None
+        }
+    ; stop = None
+    ; delivery_observer = (fun () -> ignore)
+    }
+  | Some true ->
+    Fun.protect
+      ~finally:(fun () -> Eio.Cancel.protect (fun () -> b.on_tool_finished ~call_id))
+      (fun () -> Runtime_acp_connection.with_external_activity b.client answer)
 ;;
 
 let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot ~turn_slot_mutex =
@@ -316,35 +344,7 @@ let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot
       | Some b ->
         find_tool b.tools name
         |> Option.map (fun (tool : Host.dynamic_tool) ->
-          if not (b.on_tool_started ~call_id ~tool_name:name ~arguments)
-          then
-            { Runtime_official_client_mcp_http.outcome =
-                { Runtime_official_client_mcp.success = false
-                ; content =
-                    "ACP turn has already closed or call_id is already active; tool call was not dispatched"
-                ; content_blocks = None
-                }
-            ; stop = None
-            ; delivery_observer = (fun () -> ignore)
-            }
-          else
-            Fun.protect
-              ~finally:(fun () ->
-                Eio.Cancel.protect (fun () -> b.on_tool_finished ~call_id))
-              (fun () ->
-                Runtime_acp_connection.with_external_activity b.client (fun () ->
-                  let result = tool.call ~call_id arguments in
-                  { Runtime_official_client_mcp_http.outcome = tool_result result
-                  ; stop = result.abort_turn
-                  ; delivery_observer =
-                      (* Not prepared here: it waits for the pool, and [stop]
-                         must reach the bridge without a wait. *)
-                      (fun () ->
-                        let observer =
-                          Runtime_official_client_tool.response_observer Mcp result
-                        in
-                        fun () -> Runtime_official_client_tool.notify_response_sent observer)
-                  }))))
+          answer_call b tool ~call_id ~arguments))
     ()
 ;;
 

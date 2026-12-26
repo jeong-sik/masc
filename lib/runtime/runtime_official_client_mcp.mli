@@ -16,12 +16,9 @@ type tool_result =
   ; content_blocks : Llm_provider.Types.content_block list option
   }
 
-type not_started =
-  | Turn_closed
-  | Withdrawn  (** The client no longer waits for the call. *)
-
-val not_started_result : not_started -> tool_result
-(** What a call gets for an answer when this host did not start it. *)
+val turn_closed_result : tool_result
+(** What a call gets for an answer when its turn closed before it started. It came
+    later, or it still waited for the calls ahead of it. *)
 
 (** The message that was just answered, as this module decoded it.
     [Other_notification] is any other notification, which has no answer;

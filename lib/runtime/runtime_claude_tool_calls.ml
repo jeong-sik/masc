@@ -127,9 +127,10 @@ type tool_call =
 
 type finished_tool_call =
   | Not_started
-  | Withdrawn_before_start
-    (* The client cancelled the MCP request. The control request that carried it
-       still waits for an answer. *)
+  | Withdrawn_before_start of Runtime_claude_turn.dynamic_tool_result
+    (* What the host answers for a call that it did not start. A client that
+       cancelled the MCP request still waits for an answer to the control request
+       that carried it. *)
   | Returned of Runtime_claude_turn.dynamic_tool_result
 
 type turn_tools =
@@ -269,31 +270,37 @@ let start_tool_call turn (tool : Runtime_claude_turn.dynamic_tool) call =
     call.call
   in
   Runtime_tool_overlap.admit turn.overlap (tool.Runtime_claude_turn.execution_mode arguments) (fun () ->
-    if call.withdrawn || Option.is_some turn.stop || not turn.client_listening
+    let ask_host () =
+      try
+        Runtime_tool_withdrawal.during withdrawal (fun () ->
+          tool.Runtime_claude_turn.call ~call_id arguments)
+      with
+      | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | exn ->
+        Log.Runtime_agent.warn
+          "Claude Code MCP tool handler raised (tool=%s error=%s)"
+          name
+          (Printexc.to_string exn);
+        { Runtime_claude_turn.success = false
+        ; content = "MASC tool handler raised"
+        ; content_blocks = None; abort_turn = None; on_response_sent = None
+        }
+    in
+    let is_withdrawn () = Runtime_tool_withdrawal.is_withdrawn withdrawal in
+    (* Asked first: the host keeps the word that the call did not run for the
+       next turn, also when this one is ending. *)
+    if is_withdrawn ()
+    then call, Withdrawn_before_start (ask_host ())
+    else if Option.is_some turn.stop || not turn.client_listening
     then call, Not_started
-    else if Runtime_tool_withdrawal.is_withdrawn withdrawal
-    then call, Withdrawn_before_start
     else (
       Runtime_claude_stream_event.emit_stream_event
         turn.on_stream_event
         (Runtime_claude_stream_event.Dynamic_tool_started { call_id; tool_name = name; arguments });
-      let result =
-        try
-          Runtime_tool_withdrawal.during withdrawal (fun () ->
-            tool.Runtime_claude_turn.call ~call_id arguments)
-        with
-        | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn ->
-          Log.Runtime_agent.warn
-            "Claude Code MCP tool handler raised (tool=%s error=%s)"
-            name
-            (Printexc.to_string exn);
-          { Runtime_claude_turn.success = false
-          ; content = "MASC tool handler raised"
-          ; content_blocks = None; abort_turn = None; on_response_sent = None
-          }
-      in
+      (* The client can take the call back while its start is told. *)
+      let withdrawn_meanwhile = is_withdrawn () in
+      let result = ask_host () in
       (* Set here and not where the answer is taken: the calls that wait for
          this one start as soon as it returns. *)
       Option.iter
@@ -306,7 +313,7 @@ let start_tool_call turn (tool : Runtime_claude_turn.dynamic_tool) call =
                    Runtime_official_client_tool.prefer_host_stop ~previous stop))
         result.Runtime_claude_turn.abort_turn;
       Runtime_claude_stream_event.emit_stream_event turn.on_stream_event (Runtime_claude_stream_event.Dynamic_tool_finished { call_id });
-      call, Returned result))
+      call, if withdrawn_meanwhile then Withdrawn_before_start result else Returned result))
 ;;
 
 (* Only the fiber that reads the client's frames gets here, so one answer is
@@ -316,36 +323,34 @@ let start_tool_call turn (tool : Runtime_claude_turn.dynamic_tool) call =
 let settle_tool_call io turn (call, finished) =
   Hashtbl.remove turn.unanswered call.control_request_id;
   let unheard = call.withdrawn || not turn.client_listening in
+  let answer (result : Runtime_claude_turn.dynamic_tool_result) =
+    call.call.answer
+      (Some
+         { Runtime_official_client_mcp.success = result.success
+         ; content = result.content
+         ; content_blocks = result.content_blocks
+         })
+  in
+  let send dispatch =
+    send_mcp_answer
+      io
+      ~control_phase:(Turn_admitted turn)
+      ~request_id:call.control_request_id
+      dispatch
+  in
   match finished with
   | Not_started -> Ok ()
-  | Withdrawn_before_start ->
-    if unheard
+  | Withdrawn_before_start result ->
+    (* A turn that is ending answers no call that did not start. *)
+    if unheard || Option.is_some turn.stop
     then Ok ()
-    else
-      send_mcp_answer
-        io
-        ~control_phase:(Turn_admitted turn)
-        ~request_id:call.control_request_id
-        { (call.call.answer (Some Runtime_official_client_mcp.(not_started_result Withdrawn))) with
-          Runtime_official_client_mcp.tool_called = false
-        }
-  | Returned (result : Runtime_claude_turn.dynamic_tool_result) ->
+    else send { (answer result) with Runtime_official_client_mcp.tool_called = false }
+  | Returned result ->
     turn.returned <- turn.returned + 1;
     if unheard
     then Ok ()
     else
-      let* () =
-        send_mcp_answer
-          io
-          ~control_phase:(Turn_admitted turn)
-          ~request_id:call.control_request_id
-          (call.call.answer
-             (Some
-                { Runtime_official_client_mcp.success = result.Runtime_claude_turn.success
-                ; content = result.Runtime_claude_turn.content
-                ; content_blocks = result.Runtime_claude_turn.content_blocks
-                }))
-      in
+      let* () = send (answer result) in
       if not (Runtime_tool_withdrawal.is_withdrawn call.call.withdrawal)
       then
         Runtime_official_client_tool.notify_response_sent
@@ -492,7 +497,8 @@ let handle_control_request
 (* Claude Code withdraws a control request it sent when the call behind it is
    aborted, for example an MCP tool call it stopped waiting for. Like the
    official SDK host, MASC writes nothing back for it. A withdrawn call that
-   has not started does not start. One that is running finishes, because its
+   has not started does not start, and the host keeps the word that it did not
+   for the next turn. One that is running finishes, because its
    effect may already be under way, and its answer is not written. What it still
    waits for before its effect ends ([Runtime_tool_withdrawal.wait]). *)
 let observe_control_cancel_request ~control_phase fields =

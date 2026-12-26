@@ -1,0 +1,119 @@
+.ms-instrument {
+  --key-face:var(--fg-1);
+  --key-ink:var(--bg-0);
+  flex:none;
+  min-width:0;
+  color:var(--fg-2);
+  font-size:12px;
+  background:var(--bg-1);
+}
+:root[data-theme="light"] .ms-instrument {
+  --key-face:var(--bg-0);
+  --key-ink:var(--fg-1);
+}
+.music-studio .ms-instrument > summary {
+  background:var(--bg-2);
+  border:0;
+  border-bottom:1px solid var(--line-1);
+  padding:7px 11px;
+  font-weight:600;
+}
+.ms-in-row {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 10px;
+  padding:7px 11px;
+  font-variant-numeric:tabular-nums;
+}
+.ms-in-row > [role=group] {display:flex;flex-wrap:wrap;gap:2px}
+.music-studio .ms-instrument input {width:5.5rem; font-variant-numeric:tabular-nums}
+.ms-in-row > label {min-width:0;max-width:100%}
+.ms-in-row [data-midi=port] {max-width:min(15rem,50vw)}
+.ms-in-row [role=status] {overflow-wrap:anywhere}
+.ms-in-row [data-input=point] {color:var(--fg-3)}
+.music-studio .ms-instrument button[aria-pressed=true] {
+  color:var(--brass-1);
+  background:var(--selection-bg);
+  border-color:var(--selection-border);
+}
+.ms-in-keys, .ms-in-pads {
+  display:grid;
+  margin:0 11px;
+  max-width:64rem;
+  grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));
+}
+.ms-in-keys > div {display:grid;grid-template-columns:repeat(14, minmax(0,1fr))}
+.music-studio .ms-instrument .ms-in-keys button {
+  display:flex;
+  place-content:center;
+  align-items:flex-end;
+  position:relative;
+  grid-row:1;
+  padding:0 0 5px;
+  border:1px solid var(--line-3);
+  font-size:11px;
+  border-radius:2px 2px 5px 5px;
+  font-family:var(--font-mono,monospace);
+  min-width:0;
+  touch-action:manipulation;
+}
+.music-studio .ms-instrument .ms-in-keys .ms-in-white {
+  height:5.5rem;
+  color:var(--key-ink);
+  background:var(--key-face);
+}
+.music-studio .ms-instrument .ms-in-keys .ms-in-black {
+  z-index:1;
+  align-self:start;
+  justify-self:center;
+  width:72%;
+  height:3.35rem;
+  color:var(--key-face);
+  background:var(--key-ink);
+}
+.ms-in-pads {
+  grid-template-columns:repeat(auto-fill,minmax(min(6rem,100%),1fr));
+  max-height:12rem;
+  overflow-y:auto;
+  gap:3px;
+  padding:4px;
+}
+.music-studio .ms-in-pads button {
+  display:grid;
+  min-height:3rem;
+  text-align:start;
+  gap:3px;
+  padding-inline:6px;
+  touch-action:manipulation;
+}
+.ms-in-pads small {font-size:11px;color:var(--fg-3)}
+.ms-instrument .ms-in-picked {box-shadow:inset 0 -4px var(--brass-1)}
+.music-studio .ms-instrument [data-input=keys] button:is(:active,[aria-pressed=true]) {
+  color:var(--button-primary-fg);
+  background:var(--button-primary-bg);
+  border-color:var(--button-primary-bg);
+}
+.music-studio .ms-instrument [data-input=keys] button:hover {
+  box-shadow:inset 0 -5px var(--focus);
+}
+.music-studio .ms-instrument [data-input=keys] button:focus-visible {outline-offset:-3px}
+.ms-in-tuner {border-top:1px solid var(--line-1)}
+.ms-in-tuner meter {max-width:100%;width:6rem}
+.ms-in-tuner [data-tuned=true] {color:var(--ok-fg)}
+.ms-in-tuner [data-tuned=false] {color:var(--warn-fg)}
+.ms-in-strings {display:flex;gap:6px;flex-wrap:wrap;padding:2px 11px}
+.music-studio .ms-in-strings button {
+  display:grid;
+  gap:3px;
+  place-items:center;
+  min-width:5rem;
+  font-variant-numeric:tabular-nums;
+}
+.music-studio .ms-in-tuner p {padding:6px 11px;color:var(--fg-3)}
+@media (forced-colors:active) {
+  .music-studio .ms-instrument [data-input=keys] button:is(.ms-in-picked,[aria-pressed=true]) {
+    outline:2px solid Highlight;
+    outline-offset:-3px;
+  }
+}

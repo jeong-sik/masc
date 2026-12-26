@@ -11,7 +11,8 @@ let name_flag =
 
 let instructions_flag =
   let doc =
-    "What this Keeper is for, written verbatim into its TOML declaration."
+    "What this Keeper is for. Required for a new Keeper. Leave empty on an \
+     update to keep its existing instructions."
   in
   Arg.(value & opt string "" & info [ "instructions" ] ~docv:"TEXT" ~doc)
 
@@ -147,9 +148,10 @@ let create_only_flag =
 
 let edit_flag =
   let doc =
-    "Fill the declaration in the editor named by the EDITOR or VISUAL \
-     environment variable, instead of passing flags. Needs a terminal, and it \
-     cannot be combined with the declaration flags."
+    "Open the declaration in EDITOR or VISUAL. Requires a terminal and \
+     cannot be combined with declaration flags. For an existing Keeper, \
+     empty instructions keep its role. The other values left in the form \
+     are applied, including the activation mode, sandbox image and Board interests."
   in
   Arg.(value & flag & info [ "edit" ] ~doc)
 

@@ -14,6 +14,8 @@ _SCRIPTS = (
     "voice_files.js",
     "station_audio.js",
     "level_meter.js",
+    "embeds.js",
+    "spotify.js",
     "apple_music.js",
     "mini.js",
     "player.js",

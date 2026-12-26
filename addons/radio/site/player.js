@@ -6,7 +6,6 @@
   "use strict";
 
   const VIDEO_RE = /^[A-Za-z0-9_-]{11}$/;
-  const SPOTIFY_ID_RE = /^[A-Za-z0-9]{22}$/;
   const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const TRACK_PATH_RE = /^\/track\/local:[A-Za-z0-9_-]{8,80}$/;
   const INTERVAL_PATH_RE = /^\/interval\/[0-9a-f]{64}\.mp3$/;
@@ -122,17 +121,6 @@
   let ytBufferedSeq = null;
   let ytRetry = null;
 
-  let spPlaying = false;
-  let spManual = false;
-  let spotifyRequest = null;
-  let spSoloist = null;
-  let endedSoloistId = null;
-  // The card can be unmounted on mute or cache entry. Keep the last
-  // confirmed exit across those changes for this document's lifetime.
-  let endedSoloist = null;
-  let spCommands = Promise.resolve();
-  const soloistUnknown = Symbol("Soloist response lost");
-
   let mkInitPromise = null;
   let mkInstance = null;
   let mkListenerBound = null;
@@ -146,22 +134,8 @@
   let mkDisplaced = false;
   const APPLE_STATE = { playing: 2, paused: 3, ended: 5, completed: 10 };
 
-  let scWidget = null;
-  let scClock = null;
-  let scPlaying = false;
-  // Only a controller that actually played this selection can hold it.
-  // Neither a cold widget nor a pending desktop sync owns a pause.
-  let heldWidget = null;
   let reportPause = null;
-  let awaitingWidgetPause = false;
-
-  function holdWidget(owner, buffering = false) {
-    // A hidden tab can deliver its first pause after it becomes visible.
-    // A later play or buffer followed by a pause is a new listener choice.
-    heldWidget = { owner, buffering, awaitingOffer: awaitingWidgetPause };
-    awaitingWidgetPause = false;
-  }
-
+  const widgetHold = window.RadioEmbeds.widgetHold();
   const meter = window.RadioLevelMeter({ reading: meterReading, onFrame: () => mixer?.showCue() });
   const booth = document.getElementById("video-booth");
   const boothSlot = document.getElementById("video-booth-slot") || booth?.parentElement || null;
@@ -189,38 +163,18 @@
       rememberListening();
     },
   });
-  const spotifyStage = document.getElementById("spotify-stage");
-  const spotifySync = document.getElementById("spotify-sync-btn");
-  const embedStage = document.getElementById("embed-stage");
   const directElement = document.getElementById("direct-audio");
   let directAudio = directElement;
   const vaultVideo = document.getElementById("vault-video");
   const hearBtn = document.getElementById("hear");
-
-  function safeSoundCloudUrl(raw) {
-    if (typeof raw !== "string") return null;
-    try {
-      const u = new URL(raw);
-      const host = u.hostname.toLowerCase();
-      if (u.protocol !== "https:" || (host !== "soundcloud.com" && host !== "www.soundcloud.com")) return null;
-      const parts = u.pathname.split("/").filter(Boolean);
-      if (parts.length !== 2) return null;
-      return `https://soundcloud.com/${parts[0]}/${parts[1]}`;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function extractSpotifyId(raw) {
-    if (typeof raw !== "string") return null;
-    const s = raw.trim();
-    if (SPOTIFY_ID_RE.test(s)) return s;
-    if (s.startsWith("spotify:track:")) {
-      const id = s.slice("spotify:track:".length);
-      return SPOTIFY_ID_RE.test(id) ? id : null;
-    }
-    return null;
-  }
+  const spotify = window.RadioSpotify.player({
+    hold: widgetHold, providers, desktopAllowed: canUseDesktop,
+    now: () => ({ channel: activeChannelId, segment: activeSegId, silent: musicSilent() }),
+    changed: () => listening?.render(listening.slot(lastSyncOnAir)),
+  });
+  const embeds = window.RadioEmbeds.embeds({
+    stage: document.getElementById("embed-stage"), hold: widgetHold, providers,
+  });
 
   function clearPendingAfterVoice() {
     if (voiceTailTimer) {
@@ -654,9 +608,9 @@
   }
 
   function embeddedRecording(track) {
-    const spotify = extractSpotifyId(track?.spotify_id || track?.spotify_uri);
-    if (spotify) return `sp:${spotify}`;
-    const cloud = safeSoundCloudUrl(track?.soundcloud_url || (track?.source === "soundcloud" && track.url));
+    const spotifyId = window.RadioSpotify.trackId(track?.spotify_id || track?.spotify_uri);
+    if (spotifyId) return `sp:${spotifyId}`;
+    const cloud = window.RadioEmbeds.soundCloudPage(track?.soundcloud_url || (track?.source === "soundcloud" && track.url));
     return cloud ? `sc:${cloud}` : null;
   }
 
@@ -877,145 +831,9 @@
     mini.syncDock();
   }
 
-  // Stop and sync mutate the same desktop player. Serialize the requests,
-  // including explicit controls, so a delayed stop cannot undo a later tune.
-  function sendSoloist(path, payload, stillWanted = () => true) {
-    spCommands = spCommands.then(async () => {
-      if (!stillWanted()) return;
-      const abort = new AbortController();
-      try {
-        return await providers.ready(fetch(path, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          signal: abort.signal,
-          body: JSON.stringify(payload),
-        }).then(response => response.ok ? response.json() : false));
-      } catch (_) {
-        abort.abort();
-        // The device may have started before the reply was lost.
-        return soloistUnknown;
-      }
-    });
-    return spCommands;
-  }
-
   function canUseDesktop() {
     return Boolean(capabilities.spotify_soloist
       && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel));
-  }
-
-  function setDesktopOwner(owner) {
-    spSoloist = owner;
-    if (spotifySync) spotifySync.hidden = !owner;
-    if (spotifyStage) spotifyStage.inert = Boolean(owner);
-  }
-
-  function sameSoloistExit(key, uri) {
-    return endedSoloist?.channel === activeChannelId && endedSoloist.key === key && endedSoloist.uri === uri;
-  }
-
-  function releaseSoloistCard() {
-    spPlaying = false;
-    setDesktopOwner(null);
-    if (musicSilent()) stopSpotify();
-    else endedSoloistId = activeSegId;
-  }
-
-  function syncDesktop(owner, force) {
-    const { channel, uri, key, clock, current } = owner;
-    owner.pending = (owner.pending || 0) + 1;
-    return sendSoloist("/spotify/sync", { uri, key, force }, () => {
-      // A queued click may outlive both the selected recording and the channel.
-      if (owner !== spSoloist || !current() || !canUseDesktop()
-          || activeChannelId !== channel || clock.position() >= clock.end) return false;
-      owner.sent = true;
-      return true;
-    }).then(result => {
-      if (owner === spSoloist && current()) {
-        const synced = result?.synced === true && result.uri === uri;
-        if (result === soloistUnknown || synced) {
-          const uncertain = result === soloistUnknown;
-          if (uncertain !== owner.uncertain) {
-            owner.uncertain = uncertain;
-            listening?.render(listening.slot(lastSyncOnAir));
-          }
-        }
-        // Keep responsibility for stopping this device at the next handoff.
-        // A later refusal does not settle a previous ambiguous launch.
-        if (owner.uncertain) {
-          // An old poll can still report the previous child's exit after a
-          // replacement was requested. It says nothing about this launch.
-          spPlaying = false;
-          owner.attempt = null;
-          owner.checkStart = false;
-          return false;
-        }
-        if (sameSoloistExit(key, uri)) {
-          if (synced) endedSoloist = null;
-          else if (owner.pending === 1) {
-            // A rejected user retry must leave the previous controls usable.
-            releaseSoloistCard();
-            listening?.render(listening.slot(lastSyncOnAir));
-            return result;
-          }
-        }
-        if (synced || !owner.attempt) {
-          spPlaying = synced;
-          owner.attempt = synced && result.mode === "native" && typeof result.attempt_id === "string"
-            ? result.attempt_id : null;
-        }
-        owner.checkStart = Boolean(owner.attempt);
-      }
-      return result === soloistUnknown ? false : result;
-    }).finally(() => { owner.pending -= 1; });
-  }
-
-  function observeSoloistExit(onAir, seg) {
-    const owner = spSoloist;
-    if (!owner?.attempt || owner.pending || owner.attempt !== onAir.soloist_ended
-        || activeChannelId !== owner.channel || !owner.current()) return;
-    const key = seg ? `seg:${seg.id}` : `stage-sp:${onAir.stage?.id}`;
-    if (key !== owner.key) return;
-    // The managed child has already exited. Release the existing iframe.
-    // Do not send a late stop or start the recording over on refocus.
-    endedSoloist = { channel: owner.channel, key, uri: owner.uri };
-    releaseSoloistCard();
-  }
-
-  function discardSpotifyController(ctrl) {
-    try { ctrl?.pause(); } catch (_) {}
-    try { ctrl?.destroy?.(); } catch (_) {}
-  }
-
-  function showSpotifyPrompt(visible) {
-    if (spManual === visible) return;
-    spManual = visible;
-    listening?.render(listening.slot(lastSyncOnAir));
-  }
-
-  function clearSpotifyFrame() {
-    const request = spotifyRequest;
-    if (heldWidget?.owner === request) heldWidget = null;
-    spotifyRequest = null;
-    spPlaying = false;
-    request?.cancel?.();
-    discardSpotifyController(request?.ctrl);
-    const mount = document.getElementById("spotify-player");
-    if (mount) mount.textContent = "";
-    if (endedSoloistId !== null || spManual) {
-      endedSoloistId = null;
-      spManual = false;
-      listening?.render(listening.slot(lastSyncOnAir));
-    }
-  }
-
-  function stopSpotify() {
-    const owner = spSoloist;
-    setDesktopOwner(null);
-    clearSpotifyFrame();
-    if (spotifyStage) spotifyStage.hidden = true;
-    if (owner?.sent) sendSoloist("/spotify/stop", owner.channel ? { channel: owner.channel } : {});
   }
 
   function stopAppleMusic() {
@@ -1027,32 +845,13 @@
     }
   }
 
-  function stopEmbed() {
-    scPlaying = false;
-    scClock = null;
-    if (scWidget) {
-      const widget = scWidget;
-      if (heldWidget?.owner === widget) heldWidget = null;
-      scWidget = null;
-      try { widget.pause(); } catch (_) {}
-      const events = window.SC.Widget.Events;
-      for (const name of [events.READY, events.PLAY_PROGRESS, events.PAUSE, events.FINISH, events.ERROR]) {
-        try { widget.unbind(name); } catch (_) {}
-      }
-    }
-    if (embedStage) {
-      embedStage.textContent = "";
-      embedStage.hidden = true;
-    }
-  }
-
   function stopTrackDecks() {
     activeFallbackMeta = null;
     stopDirectAudio();
     stopYouTube();
-    stopSpotify();
+    spotify.stop();
     stopAppleMusic();
-    stopEmbed();
+    embeds.stop();
   }
 
   function waitingForVideoAudio() {
@@ -1080,7 +879,7 @@
 
   function retireAudio(keepBuffer = false, pendingYouTubeRetry = null) {
     resumeProvider = false;
-    awaitingWidgetPause = false;
+    widgetHold.forgetReturn();
     seq += 1;
     activeSegId = null;
     activeKind = null;
@@ -1667,75 +1466,12 @@
     return muted || volume === 0;
   }
 
+  function musicOutput() {
+    return muted ? 0 : musicLevel();
+  }
+
   function musicSilent() {
-    return muted || musicLevel() === 0;
-  }
-
-  function mountSpotifyFallbackIframe(spotifyId) {
-    if (!spotifyStage) return;
-    let mount = document.getElementById("spotify-player");
-    if (!mount) {
-      mount = document.createElement("div");
-      mount.id = "spotify-player";
-      spotifyStage.appendChild(mount);
-    }
-    mount.textContent = "";
-    const iframe = document.createElement("iframe");
-    iframe.className = "embed-iframe";
-    iframe.height = "152";
-    iframe.title = "Spotify";
-    iframe.allow = "autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture";
-    iframe.src = `https://open.spotify.com/embed/track/${spotifyId}?utm_source=generator`;
-    mount.appendChild(iframe);
-    showSpotifyPrompt(!spSoloist);
-  }
-
-  // READY has no track identifier. Give each selection its own controller,
-  // including when a different song takes over during initialization.
-  function spotifyController(api, request, uri) {
-    const mount = document.getElementById("spotify-player");
-    const target = document.createElement("div");
-    mount.appendChild(target);
-    return providers.ready(new Promise((resolve, reject) => {
-      request.cancel = () => resolve(null);
-      api.createController(target, { uri, width: "100%", height: 152 }, ctrl => {
-        if (request !== spotifyRequest) {
-          discardSpotifyController(ctrl);
-          return;
-        }
-        request.ctrl = ctrl;
-        try {
-          const observe = (ev, started) => {
-            const data = ev?.data;
-            if (!request.current()) {
-              if (request === spotifyRequest) spPlaying = false;
-              if (started || data?.isPaused === false) {
-                try { ctrl.pause(); } catch (_) {}
-              }
-              return;
-            }
-            if (data?.playingURI !== uri) return;
-            const finished = Number.isFinite(data.duration) && data.duration > 0
-              && Number.isFinite(data.position) && data.position >= data.duration;
-            const playing = started || (!finished && data.isPaused === false && !data.isBuffering);
-            if (playing || finished) heldWidget = null;
-            else if (spPlaying && (data.isPaused || data.isBuffering)) {
-              holdWidget(request, Boolean(data.isBuffering));
-            } else if (heldWidget?.owner === request && data.isBuffering) {
-              heldWidget.buffering = true;
-            } else if (heldWidget?.owner === request && heldWidget.buffering && data.isPaused) {
-              // A pause after the initial buffering event supersedes a
-              // queued rejoin. Repeated buffering alone leaves it intact.
-              holdWidget(request);
-            }
-            spPlaying = playing;
-          };
-          ctrl.addListener("playback_started", ev => observe(ev, true));
-          ctrl.addListener("playback_update", ev => observe(ev, false));
-          ctrl.addListener("ready", () => resolve(ctrl));
-        } catch (err) { reject(err); }
-      });
-    }));
+    return musicOutput() === 0;
   }
 
   // A retained controller can receive a late progress event long after a
@@ -1754,85 +1490,20 @@
     };
   }
 
-  async function playSpotify(spotifyId, clock, mySeq, syncKey, allowDesktop = true, retrySoloist = false) {
-    if (!SPOTIFY_ID_RE.test(spotifyId)) return;
+  function playSpotify(id, start, mySeq, key, allowDesktop = true, restart = false) {
     stopVoice();
     stopDirectAudio();
     stopYouTube();
     stopAppleMusic();
-    stopEmbed();
-    const desktop = allowDesktop && canUseDesktop();
-    const current = () => mySeq === seq && tuned && activeSource === "spotify"
-      && !outputSilent() && (desktop || musicLevel() > 0) && clock.position() < clock.end;
-    if (!current()) {
-      stopSpotify();
-      return;
-    }
-    const uri = `spotify:track:${spotifyId}`;
-    const key = syncKey || uri;
-    if (desktop && !retrySoloist && sameSoloistExit(key, uri)) {
-      if (musicSilent()) return stopSpotify();
-      if (endedSoloistId === activeSegId) return;
-      stopSpotify();
-      if (spotifyStage) spotifyStage.hidden = false;
-      mountSpotifyFallbackIframe(spotifyId);
-      endedSoloistId = activeSegId;
-      listening?.render(listening.slot(lastSyncOnAir));
-      return;
-    }
-    if (spSoloist && !desktop) stopSpotify();
-    else clearSpotifyFrame();
-    if (spotifyStage) spotifyStage.hidden = false;
-
-    if (desktop) {
-      const owner = {
-        channel: activeChannelId, uri, key, clock, current,
-        sent: Boolean(spSoloist?.sent), uncertain: Boolean(spSoloist?.uncertain),
-      };
-      setDesktopOwner(owner);
-      mountSpotifyFallbackIframe(spotifyId);
-      const result = await syncDesktop(owner, false);
-      if (result === false && !owner.uncertain && spSoloist === owner && current()) retryPlayer(mySeq);
-      return;
-    }
-
-    // A delayed script, READY or policy event can outlive the cut seen
-    // on a newer poll. Updating the clock never replays an active player.
-    clock = widgetClock(clock);
-    const request = {
-      current: () => spotifyRequest === request && current(),
-      observe: clock.observe,
-    };
-    spotifyRequest = request;
-    try {
-      spPlaying = false;
-      const api = await providers.spotify();
-      if (request !== spotifyRequest) return;
-      if (!current()) {
-        stopSpotify();
-        return;
-      }
-      const ctrl = await spotifyController(api, request, uri);
-      if (request !== spotifyRequest) return;
-      if (!current()) {
-        stopSpotify();
-        return;
-      }
-      const offset = Math.floor(clock.position());
-      if (offset > 0) ctrl.seek?.(offset);
-      ctrl.play();
-    } catch (err) {
-      if (request !== spotifyRequest) return;
-      if (!current()) {
-        stopSpotify();
-        return;
-      }
-      clearSpotifyFrame();
-      // A policy failure concerns the controller. The chosen recording
-      // is still available through Spotify's independent player.
-      if (err !== providers.spotifyPolicyError && retryPlayer(mySeq)) return;
-      mountSpotifyFallbackIframe(spotifyId);
-    }
+    embeds.stop();
+    const onDesktop = allowDesktop && canUseDesktop();
+    const clock = widgetClock(start);
+    return spotify.play(id, {
+      clock, key, onDesktop, restart,
+      current: () => mySeq === seq && tuned && activeSource === "spotify"
+        && !outputSilent() && (onDesktop || musicLevel() > 0) && clock.position() < clock.end,
+      retry: () => retryPlayer(mySeq),
+    });
   }
 
   async function ensureMusicKitConfigured() {
@@ -1913,18 +1584,11 @@
 
   function mountAppleEmbedIframe(songId) {
     appleSettled();
-    if (!embedStage || musicSilent()) return;
-    embedStage.textContent = "";
-    const iframe = document.createElement("iframe");
-    iframe.className = "embed-iframe";
-    iframe.height = "175";
-    iframe.allow = "autoplay *; encrypted-media *; fullscreen *; clipboard-write";
-    iframe.sandbox = "allow-forms allow-popups allow-same-origin allow-scripts allow-top-navigation-by-user-activation";
+    if (musicSilent()) return;
     const canStart = !restoringEmbed();
-    if (!canStart) embedStage.textContent = "현재 곡의 재생 위치는 Apple Music 연결 후 맞출 수 있습니다.";
-    iframe.src = "https://embed.music.apple.com/" + appleSongs.storefront() + "/song/" + songId + (canStart ? "?autoplay=1" : "");
-    embedStage.appendChild(iframe);
-    embedStage.hidden = false;
+    embeds.showApple(
+      "https://embed.music.apple.com/" + appleSongs.storefront() + "/song/" + songId + (canStart ? "?autoplay=1" : ""),
+      canStart ? "" : "현재 곡의 재생 위치는 Apple Music 연결 후 맞출 수 있습니다.");
   }
 
   async function playAppleMusic(songId, clock, mySeq, triedStorefrontFallback = false, appleSeconds = null) {
@@ -1932,8 +1596,8 @@
     stopVoice();
     stopDirectAudio();
     stopYouTube();
-    stopSpotify();
-    stopEmbed();
+    spotify.stop();
+    embeds.stop();
 
     // The station can move the cut without changing the selected song.
     const latestClock = () => {
@@ -2089,67 +1753,19 @@
     }
   }
 
-  async function playSoundCloud(scUrl, initialClock, mySeq) {
-    const safe = safeSoundCloudUrl(scUrl);
-    if (!safe || !embedStage) return;
+  function playSoundCloud(page, start, mySeq) {
     stopVoice();
     stopDirectAudio();
     stopYouTube();
-    stopSpotify();
+    spotify.stop();
     stopAppleMusic();
-    stopEmbed();
-    const clock = widgetClock(initialClock);
-    scClock = clock;
-    const current = () => mySeq === seq && tuned && activeSource === "soundcloud"
-      && !outputSilent() && clock.position() < clock.end;
-    if (!current()) return;
-    // Install the message listener before a cached iframe can emit READY.
-    const Widget = await providers.soundCloud().catch(() => null);
-    if (!current() || (!Widget && musicSilent())) return;
-    const iframe = document.createElement("iframe");
-    iframe.className = "embed-iframe";
-    iframe.height = "166";
-    iframe.allow = "autoplay";
-    iframe.src = `https://w.soundcloud.com/player/?url=${encodeURIComponent(safe)}&auto_play=false&visual=false`;
-    embedStage.appendChild(iframe);
-    embedStage.hidden = false;
-    // Keep the native controls usable even if the Widget API is unavailable.
-    if (!Widget) return;
-    try {
-      const widget = Widget(iframe);
-      scWidget = widget;
-      const { READY, PLAY_PROGRESS, PAUSE, FINISH, ERROR } = Widget.Events;
-      const owns = () => widget === scWidget && current();
-      let started = false;
-      widget.bind(PLAY_PROGRESS, () => {
-        if (widget !== scWidget) return;
-        if (!current()) {
-          stopEmbed();
-          return;
-        }
-        heldWidget = null;
-        scPlaying = true;
-      });
-      for (const event of [PAUSE, FINISH, ERROR]) {
-        widget.bind(event, () => {
-          if (widget !== scWidget) return;
-          if (event !== PAUSE) heldWidget = null;
-          else if (scPlaying && owns()) holdWidget(widget);
-          scPlaying = false;
-        });
-      }
-      widget.bind(READY, () => {
-        if (started || !owns()) return;
-        started = true;
-        try {
-          widget.setVolume(Math.round(musicLevel() * 100));
-          widget.seekTo(Math.floor(clock.position() * 1000));
-          widget.play();
-        } catch (_) {}
-      });
-    } catch (_) {
-      if (musicSilent()) stopEmbed();
-    }
+    embeds.stop();
+    const clock = widgetClock(start);
+    return embeds.playSoundCloud(page, {
+      clock, level: musicOutput,
+      current: () => mySeq === seq && tuned && activeSource === "soundcloud"
+        && !outputSilent() && clock.position() < clock.end,
+    });
   }
 
   function applyDirectVolume() {
@@ -2169,7 +1785,7 @@
   function applyVolume() {
     expireOfflineInterval();
     const eff = muted ? 0 : volume;
-    const music = muted ? 0 : musicLevel();
+    const music = musicOutput();
     if (gainNode && audioCtx) {
       gainNode.gain.setValueAtTime(eff, audioCtx.currentTime);
     }
@@ -2183,9 +1799,7 @@
     if (mkInstance) {
       try { mkInstance.volume = music; } catch (_) {}
     }
-    if (scWidget && !outputSilent()) {
-      try { scWidget.setVolume(Math.round(music * 100)); } catch (_) {}
-    }
+    if (!outputSilent()) embeds.setVolume(music);
     if (ytPlayer) {
       try {
         if (typeof ytPlayer.setVolume === "function") {
@@ -2203,8 +1817,9 @@
     if (musicSilent()) {
       // Spotify desktop belongs to its app. A receiver fader must not
       // issue play or stop commands to an already synced device.
-      if ((activeSource === "spotify" || spPlaying || spSoloist) && (!spSoloist || outputSilent())) stopSpotify();
-      if (embedStage && !embedStage.hidden && (!scWidget || outputSilent())) stopEmbed();
+      if ((activeSource === "spotify" || spotify.isPlaying() || spotify.onDesktop())
+          && (!spotify.onDesktop() || outputSilent())) spotify.stop();
+      if (embeds.isShown() && (!embeds.hasWidget() || outputSilent())) embeds.stop();
     }
   }
 
@@ -2219,12 +1834,10 @@
   }
 
   function providerStalled() {
-    if (heldWidget) return false;
+    if (widgetHold.isHeld()) return false;
     // The selected URI, ownership of a desktop sync and confirmed playback
     // are different states. Leave an unobservable manual iframe alone.
-    if (activeSource === "spotify") {
-      return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending && !spSoloist?.uncertain;
-    }
+    if (activeSource === "spotify") return spotify.isStalled();
     // A bare initial PAUSED can be an idle iframe. Once loading begins
     // keep its observation and any pause across a return.
     if (activeSource === "youtube") {
@@ -2244,7 +1857,7 @@
       if (mkFailedSeq === seq) return true;
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
     }
-    if (activeSource === "soundcloud") return !scPlaying && Boolean(scWidget || embedStage?.hidden);
+    if (activeSource === "soundcloud") return embeds.isStalled();
     return false;
   }
 
@@ -2700,9 +2313,9 @@
     if (!directAudio || (!TRACK_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url) && !repeat)) return;
     stopVoice();
     stopYouTube();
-    stopSpotify();
+    spotify.stop();
     stopAppleMusic();
-    stopEmbed();
+    embeds.stop();
     stopDirectAudio();
     const bus = route?.promo ? "station" : "music";
     if (directBus !== bus) {
@@ -3058,9 +2671,9 @@
     clearYouTubeBufferWatch();
     stopVoice();
     stopDirectAudio();
-    stopSpotify();
+    spotify.stop();
     stopAppleMusic();
-    stopEmbed();
+    embeds.stop();
     if (!videoVisible()) return waitForVideoView();
     ytWaitingForView = false;
     if (ytStage) ytStage.hidden = false;
@@ -3217,8 +2830,8 @@
       && (voiceSource || stationSignal.isSounding() || (direct && directInput)) && analyser && voiceData;
     if (measured) analyser.getFloatTimeDomainData(voiceData);
     const source = ({
-      youtube: ytPlaying && "YouTube", spotify: spPlaying && "Spotify",
-      apple_music: mkPlaying && "Apple Music", soundcloud: scPlaying && "SoundCloud",
+      youtube: ytPlaying && "YouTube", spotify: spotify.isPlaying() && "Spotify",
+      apple_music: mkPlaying && "Apple Music", soundcloud: embeds.isPlaying() && "SoundCloud",
     })[activeSource] || (direct && !directInput ? "Audio" : null)
       || (meterActive(vaultVideo, vaultPlaying) && !vaultVideo.muted && !outputSilent() ? "Video" : null);
     return { on: tuned, samples: measured ? voiceData : null, source, playing: Boolean(voiceSource || direct) };
@@ -3309,9 +2922,9 @@
   mixer?.onChange((bus, value, previous) => {
     if (bus === "music") {
       const suspended = previous === 0 && value > 0 && (
-        (activeSource === "spotify" && !spSoloist)
+        (activeSource === "spotify" && !spotify.onDesktop())
         || (activeSource === "apple_music" && mkOwner === null)
-        || (activeSource === "soundcloud" && !scWidget)
+        || (activeSource === "soundcloud" && !embeds.hasWidget())
         || (activeSource === "youtube" && !ytPlaying && (gestureSeq === seq || ytBufferWatch?.timer === null))
         || waitingForVideoAudio()
       );
@@ -3335,7 +2948,7 @@
     suspendForReport() {
       // Detach the pause from its player. An old widget can finish
       // buffering and start itself even after a listener pressed Pause.
-      if (activeSegId && (ytBufferPause?.seq === seq || (heldWidget && !heldWidget.buffering))) {
+      if (activeSegId && (ytBufferPause?.seq === seq || widgetHold.isPaused())) {
         reportPause = { channel: activeChannelId, id: activeSegId };
       }
       window.RadioPlayer.stop({ interrupted: true });
@@ -3379,23 +2992,16 @@
       return appleTab.isElsewhere() ? "elsewhere" : "paused";
     },
     soloistEnded(id) {
-      return tuned && activeSource === "spotify" && endedSoloistId !== null && endedSoloistId === id;
+      return tuned && activeSource === "spotify" && spotify.hasEnded(id);
     },
     soloistUncertain(id) {
-      return activeSegId === id && Boolean(spSoloist?.uncertain);
+      return activeSegId === id && spotify.isUncertain();
     },
-    takeSoloistCheck() {
-      if (!spSoloist?.checkStart || spSoloist.pending || !spSoloist.current()) return false;
-      spSoloist.checkStart = false;
-      return true;
-    },
+    takeSoloistCheck: spotify.takeStartCheck,
     manualSpotify(id) {
-      return spManual && tuned && activeSource === "spotify" && activeSegId === id;
+      return spotify.isManual() && tuned && activeSource === "spotify" && activeSegId === id;
     },
-    syncSoloist(channel) {
-      if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
-      return syncDesktop(spSoloist, true);
-    },
+    syncSoloist: spotify.syncAgain,
     reselect(chosen = false) {
       if (chosen) claimAppleTurn(prefersApple());
       if (tuned && listening?.slot(lastSyncOnAir)?.track && activeKind === "track") {
@@ -3442,8 +3048,8 @@
             if (isAppleMusicReady()) resyncApple();
           }).catch(() => {});
         }
-        if (spSoloist && !canUseDesktop()) {
-          stopSpotify();
+        if (spotify.onDesktop() && !canUseDesktop()) {
+          spotify.stop();
           window.RadioPlayer.reselect();
         }
       }
@@ -3485,8 +3091,7 @@
       expireOfflineInterval();
       mixer?.stopCue();
       if (!awaitingFirstSnapshot) snapshotBeforeReturn = lastSyncOnAir ?? observation?.idle ?? null;
-      awaitingWidgetPause = !heldWidget;
-      if (heldWidget) heldWidget.awaitingOffer = true;
+      widgetHold.tabReturned();
       awaitingFirstSnapshot = true;
       // An outro timer belongs to the poll that queued it. Only a fresh
       // snapshot can authorize a handover after the tab returns.
@@ -3501,7 +3106,7 @@
       // Initialization promises may still be reused by the next live item.
       // A pending desktop sync owns a separate player. Let it settle, then
       // retry a confirmed failure only on the fresh station response.
-      const retryProvider = !spSoloist && providerStalled();
+      const retryProvider = !spotify.onDesktop() && providerStalled();
       // A tab may already have resumed Web Audio after a long freeze.
       // Compare elapsed clocks, independent of the speech catch-up rate.
       const missedAudio = voiceClock && audioCtx &&
@@ -3534,7 +3139,7 @@
       rememberListening();
       if (tuned) {
         // An absent or expired card delays the first sync until a fresh poll.
-        endedSoloist = null;
+        spotify.forgetExit();
         claimAppleTurn();
         awaitingTuneAt = performance.now();
         providers.retrySpotify();
@@ -3788,7 +3393,7 @@
         return;
       }
       const seg = listening?.slot(onAir) || onAir.playing || null;
-      observeSoloistExit(onAir, seg);
+      spotify.observeExit(onAir.soloist_ended, seg ? `seg:${seg.id}` : `stage-sp:${onAir.stage?.id}`);
       const buffered = nextLine.follow(onAir, seg, lastSyncExtraDrift);
       const recovery = !onAir.continuity && seg?.kind === "voice" ? prior?.beforeBreak : null;
       const last = recovery && awaitingFirstSnapshot ? null : recovery || prior;
@@ -3806,17 +3411,7 @@
       observation = stamp && { ...stamp, witnessed };
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;
-      // A relay or a pending check cannot establish whether a speech
-      // alternative exists. Only a fresh origin poll can settle this return.
-      let rejoinWidget = false;
-      if (fresh) awaitingWidgetPause = false;
-      if (fresh && heldWidget?.awaitingOffer) {
-        heldWidget.awaitingOffer = Boolean(onAir.continuity || seg?.station_fallback_pending || seg?.station_music_pending);
-        if (!heldWidget.awaitingOffer && !Object.hasOwn(seg || {}, "station_fallback")) {
-          heldWidget = null;
-          rejoinWidget = true;
-        }
-      }
+      const rejoinWidget = fresh && widgetHold.settleReturn(onAir, seg);
       // A click before the first fresh poll belongs to that exact pause.
       // PLAYING or another PAUSED replaces it before this handoff.
       if (restoring && ytBufferPause?.seq === seq && ytBufferPause.retryOnReturn) {
@@ -3869,7 +3464,7 @@
         if (activeChannelId === reportPause.channel && id === reportPause.id) return requestGesture();
         reportPause = null;
       }
-      const keepDevice = spSoloist?.uncertain && activeChannelId === spSoloist.channel && spSoloist.current();
+      const keepDevice = spotify.keepsDesktop();
       const force = !keepDevice && (restartDirect || restartProvider || Boolean(opts && opts.force)
         || videoViewChanged());
       // A single missed poll can coincide with a failed media request.
@@ -3886,8 +3481,8 @@
       const retry = sameSong ? currentYouTubeRetry() : announced?.videoRetry;
       if (!sameSong && retry) ytRetry = retry;
       if (!listening && !sameSong) standaloneFailures.clear();
-      const paused = sameSong && (ytBufferPause?.seq === seq || Boolean(heldWidget));
-      const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
+      const paused = sameSong && (ytBufferPause?.seq === seq || widgetHold.isHeld());
+      const playing = ytPlaying || spotify.isPlaying() || mkPlaying || embeds.isPlaying() || directAudioPlaying;
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
       const relay = onAir.continuity === true && seg && !Object.hasOwn(seg, "station_fallback");
       const relayFallback = relay && announced?.once && announced.withinSlot();
@@ -3937,9 +3532,9 @@
       listening?.render(seg);
       const segHasYouTube = Boolean(tr && tr.video && VIDEO_RE.test(tr.video));
       const fallbackYt = listening ? null : fallbackVideo(tr);
-      const spId = tr ? extractSpotifyId(tr.spotify_id || tr.spotify_uri) : null;
+      const spId = tr ? window.RadioSpotify.trackId(tr.spotify_id || tr.spotify_uri) : null;
       const apId = isAppleSong(tr?.apple_song) ? tr.apple_song : null;
-      const scUrl = tr ? safeSoundCloudUrl(tr.soundcloud_url || tr.url) : null;
+      const scUrl = tr ? window.RadioEmbeds.soundCloudPage(tr.soundcloud_url || tr.url) : null;
       const directUrl = tr && typeof tr.audio_url === "string" && (TRACK_PATH_RE.test(tr.audio_url) || MEDIA_PATH_RE.test(tr.audio_url)
           || (route?.substitute && INTERVAL_PATH_RE.test(tr.audio_url)))
         ? tr.audio_url
@@ -3955,7 +3550,7 @@
         ? stage.audio_url
         : null;
       const stageSpId = (!seg && !stageAudioUrl && stage)
-        ? extractSpotifyId(stage.spotify_uri)
+        ? window.RadioSpotify.trackId(stage.spotify_uri)
         : null;
       const stageApId = (!seg && !stageAudioUrl && !stageSpId && isAppleSong(stage?.apple_music))
         ? stage.apple_music
@@ -4015,7 +3610,7 @@
           const spKey = `stage-sp:${stage.id}`;
           activeDeckKey = `sp:${stageSpId}`;
           if (!force && spKey === activeSegId && previousChannel === activeChannelId && previousDeck === activeDeckKey) {
-            if (fresh) spotifyRequest?.observe(stage);
+            if (fresh) spotify.observe(stage);
             return;
           }
           seq += 1;
@@ -4103,7 +3698,7 @@
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
       const retryDirect = retryNetwork && directAudioActive && Boolean(directAudio?.error);
-      const retrySoloist = route?.retrySoloist && sameSoloistExit(`seg:${seg.id}`, `spotify:track:${spId}`);
+      const retrySoloist = route?.retrySoloist && spotify.hasExited(`seg:${seg.id}`, spId);
       // A poll for the old cut can arrive after the audio stops but before
       // the timer. Only a longer slot needs a new source on this route.
       const waitingForCut = directAudio !== directElement && directAudio.cutReached
@@ -4113,8 +3708,8 @@
           && sameSong && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
-        if (fresh && activeSource === "spotify") spotifyRequest?.observe(seg);
-        if (fresh && activeSource === "soundcloud") scClock?.observe(seg);
+        if (fresh && activeSource === "spotify") spotify.observe(seg);
+        if (fresh && activeSource === "soundcloud") embeds.observe(seg);
         if (fresh && refreshInterval) refreshInterval(onceClock || playbackClock(seg));
         refreshYouTubeClock(stageYtKey ? stage : seg, restoring);
         return;

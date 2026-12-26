@@ -1,0 +1,29 @@
+<style>
+body{margin:0;font:16px/1.5 sans-serif;color:#21302b;background:#f3f7f5}
+form{max-width:560px;margin:32px auto;padding:28px;background:#fff;border-radius:14px;border:1px solid #cfdcd6}
+h1{font-size:26px;margin:0 0 6px}
+.hint{color:#5d7168;margin:0 0 24px}
+fieldset{border:0;margin:0 0 20px;padding:0}
+legend{font-weight:700;margin-bottom:8px}
+label{display:block;margin-bottom:14px}
+label span{display:block;font-size:14px;margin-bottom:4px}
+input,select,textarea{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid #9fb5ab;border-radius:8px;font:inherit}
+textarea{height:96px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pick{display:flex;flex-wrap:wrap;gap:8px}
+.pick i{font-style:normal;padding:6px 12px;border:1px solid #9fb5ab;border-radius:999px}
+.pick i.on{background:#1f6b52;border-color:#1f6b52;color:#fff}
+.end{display:flex;justify-content:flex-end;align-items:center;gap:16px}
+button{font:inherit;padding:10px 22px;border:0;border-radius:8px;background:#1f6b52;color:#fff}
+.quiet{opacity:.6;font-size:.9em}
+.wide{padding:20px;background:#eef5f1}
+label:not(:last-child){margin-bottom:18px}
+</style>
+<form>
+  <h1>Borrow a cargo bike</h1>
+  <p class="hint">For up to three days. We write back within an hour.</p>
+  <fieldset><legend>You</legend><div class="two"><label class="field"><span>Name</span><input name="who"></label><label class="field"><span>Telephone</span><input name="phone"></label></div><label class="field"><span>Where you will keep it at night</span><input name="place"></label></fieldset>
+  <fieldset><legend>What you carry</legend><div class="pick"><i class="on">Children</i><i>Groceries</i><i>A washing machine</i><i>Something that does not fit anywhere else</i></div></fieldset>
+  <label class="field"><span>Anything we should know</span><textarea name="more"></textarea></label>
+  <div class="end"><small class="left">Four bikes are free</small><button>Ask for one</button></div>
+</form>

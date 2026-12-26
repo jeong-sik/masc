@@ -1,0 +1,143 @@
+// Draws a sheet and tells its author what came of it.
+import type { Browser } from './eyes/browser.ts'
+import { draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
+import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
+import { toCss } from './css.ts'
+import { toWoff2 } from './cut.ts'
+import type { Part } from './expand.ts'
+import { families } from './faces.ts'
+import type { FontStore, Lacking, Unfetched } from './fonts.ts'
+import type { Foundation } from './foundation.ts'
+import { fold, folded, type Sized } from './board.ts'
+import { ground } from './ground.ts'
+import { house } from './house.ts'
+import { lettersOf } from './letters.ts'
+import { unnamed } from './names.ts'
+import { hold } from './promises.ts'
+import type { Bound } from './protocol.ts'
+import { type Stray, strays } from './stray.ts'
+import type { Values } from './values.ts'
+
+export interface Job {
+  readonly html: string
+  readonly lang: string
+  readonly foundation: { readonly read: Foundation; readonly values: Values } | undefined
+  readonly parts: readonly Part[]
+  readonly assets: ReadonlyMap<string, Asset>
+  readonly frames: readonly Frame[]
+}
+
+export interface Font {
+  readonly asked: string
+  readonly drew: string
+  /** Its letters are inside the page, so it looks the same everywhere. */
+  readonly carried: boolean
+  /** Somebody wrote its name. Any other is what a browser takes for words that no style gives a font. */
+  readonly named: boolean
+}
+
+export interface Shown { readonly seen: Seen; readonly picture: Buffer; readonly glance: Buffer }
+
+export interface Made extends Omit<Composed, 'drawn' | 'leaving'> {
+  /** The page as it stands alone, with parts, fonts and pictures inside it. */
+  readonly page: string
+  readonly shown: readonly Shown[]
+  /** What the foundation promises and what every drawing does, with all that was measured. */
+  readonly bounds: readonly Bound[]
+  readonly fonts: readonly Font[]
+  readonly unfetched: readonly Unfetched[]
+  readonly lacking: readonly Lacking[]
+  readonly stray: readonly Stray[]
+  /** Custom properties that nothing gives a value. */
+  readonly unnamed: readonly string[]
+  readonly refused: readonly string[]
+}
+
+const SYSTEM = /^(-apple-system|blinkmacsystemfont|system-ui|ui-\w+(-\w+)?|serif|sans-serif|monospace|cursive|fantasy|math|emoji)$/i
+
+const same = (asked: string, drew: string) => {
+  const plain = (name: string) => name.toLowerCase().replace(/[\s_-]/g, '')
+  return plain(drew).startsWith(plain(asked)) || plain(asked).startsWith(plain(drew))
+}
+
+export interface Hand {
+  make(job: Job): Promise<Made>
+  /** An element of a sheet at its own size or larger, by a selector, or the whole of it. None when it is not drawn there. */
+  look(job: Job, frame: Frame, where: string | undefined, scale: number): Promise<Sized | undefined>
+}
+
+// A page for a phone is looked at larger than it is, so its picture has more pixels than the page.
+const NARROW = 480, FINE = 2
+const fineness = ({ frame, whole }: Seen): number => (frame.width > NARROW ? 1 : Math.max(1, Math.min(FINE, TALLEST / whole.height)))
+
+const rules = (cuts: readonly Cut[], packed: boolean) => cuts.map(c => face(c, packed ? toWoff2(c.data) : undefined)).join('\n')
+/** The axes that a sheet moves by their own names. */
+const axesIn = (text: string) => [...new Set([...text.matchAll(/["']([A-Za-z]{4})["']\s+-?[\d.]/g)].map(m => m[1]!))]
+
+interface Dressed { readonly cuts: readonly Cut[]; readonly unfetched: readonly Unfetched[]; readonly lacking: readonly Lacking[] }
+
+export function openHand(browser: Browser, fonts: FontStore): Hand {
+  const css = ({ foundation }: Job) => (foundation ? toCss(foundation.read, foundation.values) + ground(foundation.values) : '')
+  const written = (job: Job) => [css(job), job.html, ...job.parts.map(p => p.html)].join('\n')
+
+  /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. */
+  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen) => Promise<T>, end: (drawing: Drawing, composed: Composed, all: readonly T[], dressed: Dressed) => Promise<R>): Promise<R> => {
+    const composed = compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }), drawing = await draw(browser, composed.drawn)
+    try {
+      const all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
+      const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), asked = new Set<string>()
+      for (const frame of job.frames) {
+        // Lines that are set in another font can end elsewhere and ask for more.
+        for (;;) {
+          const wanted = (await drawing.wants(frame)).filter(u => !asked.has(JSON.stringify(u)))
+          if (!wanted.length) break
+          const before = cuts.size
+          for (const used of wanted) {
+            asked.add(JSON.stringify(used))
+            const worn = await fonts.wear(used, letters, axes)
+            for (const c of worn.cuts) cuts.set(`${c.family}|${c.weight}|${c.italic}`, c)
+            for (const u of worn.unfetched) unfetched.set(u.family, u)
+            for (const l of worn.lacking) lacking.set(l.family, l)
+          }
+          if (cuts.size === before) break
+          await drawing.carry(rules([...cuts.values()], false))
+        }
+        all.push(await at(drawing, await drawing.see(frame)))
+      }
+      return await end(drawing, composed, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()] })
+    } finally { await drawing.close() }
+  }
+
+  return {
+    make: job => drawn(job,
+      async (drawing, seen): Promise<Shown> => {
+        const fine = fineness(seen), picture = await drawing.picture(undefined, fine), { width, height } = seen.whole, { columns, scale } = folded(width, height)
+        // Only a page that is cut into columns has to be put together again.
+        return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
+      },
+      async (drawing, { leaving, parts, misplaced, stilled, missing }, shown, { cuts, unfetched, lacking }): Promise<Made> => {
+        const values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
+        return {
+          // A family draws the letters that it has, which can be the fewer ones on a page.
+          fonts: (await drawing.fonts()).map(({ asked, drew }) => { const own = drew.find(d => same(asked, d)); return { asked, drew: own ?? drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && own !== undefined, named: SYSTEM.test(asked) || names.includes(asked.toLowerCase()) } }),
+          stray: strays(await drawing.styles(), values),
+          page: leaving(rules(cuts, true)),
+          shown, parts, misplaced, stilled, missing, unfetched, lacking,
+          bounds: [...hold(job.foundation?.read.promises ?? [], values, shown.map(s => s.seen)), ...house(shown.map(s => s.seen))],
+          unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
+          refused: drawing.refused,
+        }
+      }),
+    look: (job, frame, where, scale) => drawn({ ...job, frames: [frame] },
+      async (drawing, { whole }): Promise<Sized | undefined> => {
+        const region: Region | undefined = where === undefined ? whole : await drawing.find(where)
+        return region?.width && region.height ? { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale) } : undefined
+      },
+      async (_drawing, _composed, [seen]) => seen),
+  }
+}
+
+/** Whether a family was drawn by another one, which its author should know. */
+export const swapped = ({ asked, drew }: Font): boolean => !SYSTEM.test(asked) && !same(asked, drew)
+/** Whether a font is only on this machine. */
+export const local = ({ asked, carried }: Font): boolean => !carried && !SYSTEM.test(asked) && !families.has(asked.toLowerCase())

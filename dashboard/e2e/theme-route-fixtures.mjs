@@ -69,8 +69,7 @@ export function routeQuery(request) {
     case 'CandleTabLedgerQuery': return data(gqlCandleLedgerReady())
     case 'MemoryTabWorldMemoryQuery':
       return Response.json(worldMemoryGraphqlBody({
-        claims: [{ claim_id: 'c-1', claim: '오늘 일정', stage: 'canonical', supporting_keepers: ['dawn'], support_count: 1 }],
-        world_mvcc: { index_count: 1 },
+        claims: [{ claimId: 'c-1', claim: '오늘 일정', supportingKeepers: ['dawn'] }],
       }))
     case 'WorldMemoryDiffReadsQuery': {
       const toUnix = Date.parse(iso) / 1000

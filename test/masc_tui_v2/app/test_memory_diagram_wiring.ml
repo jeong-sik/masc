@@ -1866,10 +1866,6 @@ let test_multi_diagram_cycle_and_world_graph () =
   let wm : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = Some "sha-world";
-      claims_count = 2;
-      facts_count = 2;
-      conflicts_count = 1;
       claims =
         [
           {
@@ -1900,7 +1896,7 @@ let test_multi_diagram_cycle_and_world_graph () =
             reason = "scope mismatch";
           };
         ];
-      active_conflicts = [];
+      conflicts = [];
       briefing =
         {
           status = Wire_world_memory.Briefing_current;
@@ -2328,10 +2324,6 @@ let test_pure_multi_node_adapters () =
   let wm : Wire_world_memory.world_memory =
     {
       ledger_state = Wire_world_memory.World_ledger_available;
-      ledger_sha256 = None;
-      claims_count = 2;
-      facts_count = 2;
-      conflicts_count = 0;
       claims =
         [
           {
@@ -2354,7 +2346,7 @@ let test_pure_multi_node_adapters () =
           };
         ];
       edges = [];
-      active_conflicts = [];
+      conflicts = [];
       briefing =
         {
           status = Wire_world_memory.Briefing_missing;

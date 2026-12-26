@@ -428,6 +428,47 @@ let test_sync_all_resumes_an_unrecorded_sync () =
              | Error _ -> true
              | Active | Paused | Cloning -> false)))
 
+(* The operator pauses the repository that waits for its turn. *)
+let test_sync_all_leaves_a_repository_paused_meanwhile () =
+  with_temp_base_path (fun base_path ->
+      let save ~base_path rows =
+        match Repo_store.save_all ~base_path rows with
+        | Ok () -> ()
+        | Error e -> Alcotest.fail ("save_all failed: " ^ e)
+      in
+      let rows () =
+        match Repo_store.load_all ~base_path with
+        | Ok catalog -> catalog.Repo_store.repositories
+        | Error e -> Alcotest.fail ("load_all failed: " ^ e)
+      in
+      let catalog base = Filename.concat base ".masc/config/repositories.toml" in
+      let unreachable id =
+        { (sample_repo id) with
+          url = Result.get_ok (Git_url.of_string (Filename.concat base_path ("no-" ^ id)));
+          local_path = Filename.concat base_path id
+        }
+      in
+      save ~base_path [ unreachable "r1"; unreachable "r2" ];
+      let ignore_writes () = Repo_store.install_written_observer (fun ~base_path:_ -> ()) in
+      (* The first write says that one of them is being cloned. It is seen with
+         the catalog's lock held, so the pause is written beside the store. *)
+      Repo_store.install_written_observer (fun ~base_path:_ ->
+          ignore_writes ();
+          let elsewhere = Filename.concat base_path "elsewhere" in
+          save ~base_path:elsewhere
+            (List.map
+               (fun (repo : repository) ->
+                 if repo.status = Cloning then repo else { repo with status = Paused })
+               (rows ()));
+          write_file (catalog base_path) (read_file (catalog elsewhere)));
+      Fun.protect ~finally:ignore_writes (fun () ->
+          match Repo_sync.sync_all ~base_path ~now:(Int64.of_int 1700004000) with
+          | Error e -> Alcotest.fail ("sync_all failed: " ^ e)
+          | Ok results ->
+            Alcotest.(check int) "one repository was synced" 1 (List.length results));
+      Alcotest.(check int) "the other is still paused" 1
+        (List.length (List.filter (fun (repo : repository) -> repo.status = Paused) (rows ()))))
+
 let () =
   Alcotest.run "Repo_sync"
     [
@@ -450,6 +491,8 @@ let () =
             test_sync_all_resumes_an_unrecorded_sync;
           Alcotest.test_case "goes on beside a row it cannot read" `Quick
             test_sync_all_goes_on_beside_a_row_it_cannot_read;
+          Alcotest.test_case "leaves a repository paused meanwhile" `Quick
+            test_sync_all_leaves_a_repository_paused_meanwhile;
         ] );
       ( "advance_working_tree",
         [

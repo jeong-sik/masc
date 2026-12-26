@@ -95,25 +95,20 @@ let persist_sync_failure ~base_path repo_id reason =
 (* The folder to sync, or its refusal, which the row then shows as it shows a
    failed fetch. *)
 let folder_to_sync ~base_path repo =
-  match Repo_store.git_folder ~base_path repo with
-  | Stdlib.Ok _ as folder -> folder
-  | Stdlib.Error reason as refused ->
-      let* () = Repo_store.update_status ~base_path repo.id (Error reason) in
-      refused
+  let folder = Repo_store.git_folder ~base_path repo in
+  Result.iter_error (persist_sync_failure ~base_path repo.id) folder;
+  folder
 
 let cancelled = function
   | Eio.Cancel.Cancelled _ -> true
   | _ -> false
 
-(* A sync cancelled after it wrote [Cloning] stores that end, the wait for its
-   last status write included. A sync cancelled while it waits to write that row
-   has done nothing, and the row stays as it was: a paused repository stays
-   paused. *)
-let run_sync ~base_path repo : (advance_outcome, string) result =
-  let* local_path = folder_to_sync ~base_path repo in
-  let repo_with_path = { repo with local_path } in
-  let* () = Repo_store.update_status ~base_path repo.id Cloning in
+(* The sync of a repository whose row says [Cloning]. Cancelled, it stores that
+   end, the wait for its last status write included. *)
+let finish_sync ~base_path repo : (advance_outcome, string) result =
   try
+    let* local_path = folder_to_sync ~base_path repo in
+    let repo_with_path = { repo with local_path } in
     let sync_result =
       try
         if Sys.file_exists local_path then
@@ -145,8 +140,12 @@ let run_sync ~base_path repo : (advance_outcome, string) result =
       persist_sync_failure ~base_path repo.id "sync cancelled");
     Printexc.raise_with_backtrace exn bt
 
+(* A sync cancelled while it waits to write [Cloning] has done nothing, and the
+   row stays as it was: a paused repository stays paused. *)
 let sync_repository ~base_path repo =
-  while_syncing ~base_path repo.id (fun () -> run_sync ~base_path repo)
+  while_syncing ~base_path repo.id (fun () ->
+    let* () = Repo_store.update_status ~base_path repo.id Cloning in
+    finish_sync ~base_path repo)
 
 let should_sync repo ~syncing ~now =
   repo.auto_sync && (not syncing)
@@ -157,15 +156,23 @@ let should_sync repo ~syncing ~now =
   | Active | Error _ ->
     Int64.sub now repo.updated_at >= Int64.of_int (repo.sync_interval :> int)
 
+(* The repositories before this one can take minutes, so the row is read again
+   at its turn: one that was paused, edited or removed meanwhile is synced as it
+   is now, or not at all. *)
+let sync_if_due ~base_path ~now (repo : repository) =
+  let due = should_sync ~syncing:(is_syncing ~base_path repo.id) ~now in
+  if not (due repo) then None
+  else
+    while_syncing ~base_path repo.id (fun () ->
+      match Repo_store.start_sync_if ~base_path repo.id due with
+      | Stdlib.Ok None -> None
+      | Stdlib.Ok (Some started) -> Some (started, finish_sync ~base_path started)
+      | Stdlib.Error reason -> Some (repo, Stdlib.Error reason))
+
 let sync_all ~base_path ~now =
   let* catalog = Repo_store.load_all ~base_path in
   List.iter
     (fun row -> Log.Misc.warn "repo_sync: not synced: %s" row.Repo_store.reason)
     catalog.Repo_store.unreadable;
   Stdlib.Ok
-    (List.filter_map
-       (fun repo ->
-         if should_sync repo ~syncing:(is_syncing ~base_path repo.id) ~now then
-           Some (repo, sync_repository ~base_path repo)
-         else None)
-       catalog.Repo_store.repositories)
+    (List.filter_map (sync_if_due ~base_path ~now) catalog.Repo_store.repositories)

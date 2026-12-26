@@ -65,6 +65,15 @@ val update_status :
 (** [update_status ~base_path id status] updates the status of the repository
     with the given [id]. *)
 
+val start_sync_if :
+  base_path:string ->
+  repository_id ->
+  (repository -> bool) ->
+  (repository option, string) result
+(** [start_sync_if ~base_path id due] stores [Cloning] when [due] holds for the
+    row as it is stored now, and returns that row. [None] when it does not hold
+    or the repository is gone; nothing is written then. *)
+
 val end_sync :
   base_path:string -> repository_id -> repository_status -> (unit, string) result
 (** [end_sync ~base_path id status] stores how a sync ended, in place of a

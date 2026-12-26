@@ -107,7 +107,8 @@ those that you use, and add a name of your own when a decision fits none of them
 | motion | `quick` `slow` in ms, `ease` a curve |
 
 `paper`, `ink`, `text.face`, `text.size`, `text.weight`, `text.lead` and `text.track` are put on the page itself, so the
-page needs no rule for them.
+page needs no rule for them. Every other name holds only where the page uses it. A title without
+`font-family: var(--title-face)` keeps its letters when the page wears another foundation.
 
 ## Changing lines
 

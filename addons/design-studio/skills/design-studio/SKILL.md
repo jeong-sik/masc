@@ -70,26 +70,29 @@ nothing.
 - Write how values hang together, `title.size = text.size * (3..5)`, so that one edit moves all that belongs
   together.
 - Promise three to five things that you would be sorry to lose: how well the smallest words read, how
-  much of the page the loud colour may take, how many sizes there are. They are measured again on
-  every later draft. When one breaks, change the page. Change the promise only when you have
-  changed your mind, and say so in `note`.
+  much of the page the loud colour may take, how many sizes there are. Make each where this page is
+  likely to fail, such as the lightest place of the ground: one that is kept anyway tells you nothing.
+  They are measured again on every later draft. When one breaks, change the page. Change the promise
+  only when you have changed your mind, and say so in `note`.
 
 ## 4. Draw, look, repair, stop
 
-1. Draw early. Write the foundation and the skeleton, draw them, and bring in the rest with `design_edit`.
-   The first picture tells more than a long plan does. Ask for every width that the page has to hold, the
-   narrowest of `screen` too: what stands well at 390 can still collide at 360.
+1. Draw early. Write the foundation and the skeleton, draw them, and bring in the rest with `design_edit`,
+   pictures one at a time. The first drawing tells more than a long plan does. Ask for every width that the
+   page has to hold, the narrowest of `screen` too: what stands well at 390 can still collide at 360.
 2. Read the report from the top. What stands under `to fix` was measured, not judged. Repair it, or mark it
    as meant: `data-meant="overlap: the ticket is torn here"`.
 3. Look at the whole picture once, small, as somebody who has just come in. Is the thing seen first the one
    that you decided on? Is anything on it that you would not miss? Does a half of it stand empty? Then look
    at each thing that you drew yourself once, large: a nail can look like an eye. A silent report does not
    say that the design is good. The picture is compressed, so take places and sizes from the outline:
-   `design_read` with `"what": "outline"`.
+   `design_read` with `"what": "outline"`. It also says which words take more than one line, as in
+   `"17:50" in 2 lines`.
 4. Change it with `design_edit`, not by writing the page anew: a page that is written again loses what you had
    mended before. Then read `broken now` and `also, not asked for` first: there an edit breaks what was right.
 5. Stop after two rounds. They bring most of what there is to gain. Then go on from the best draft,
-   which is often not the last, or take another direction.
+   which is often not the last, or take another direction. Whatever you change last is something whose
+   result you know.
 
 Do not ask a model for a list of faults, yourself included. It finds some on good screens as well. Repair what
 was measured and what you saw.
@@ -102,6 +105,8 @@ was measured and what you saw.
 - Ask one question in their language, about what the page is for:
   「처음 온 손님이 무엇부터 보면 좋을까요?」. Name no favourite.
 - End the turn after `design_show`. The person answers when they are ready.
+- They can leave words at a place of a picture as well. Read those before you change anything: `design_read`
+  with `"of": "slow-bread"` and `"what": "pins"`.
 - "This one, with the letters of that one" is `take` in `design_edit`. It is computed; do not retype it.
 - If they name one thing, change that thing and leave the rest.
 - If they turn everything down, go back to the facts for one that you have not used. A variation of

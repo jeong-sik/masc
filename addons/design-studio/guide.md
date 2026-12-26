@@ -16,7 +16,7 @@ have no look of their own, and Korean lines break between words. Scripts do not 
 is loaded. Pictures are SVG in the page, with its filters, or <img src="asset:loaf.webp"> for a file sent
 in `pictures`. What repeats can be a part: <day-row day="목요일"></day-row>, with {day} and <slot> in its
 markup. The tag itself goes: what its part is made of stands in its place, so a grid lays out the outer
-element of the part.
+element of the part. A part takes only what it has a hole for: class="card {class}" lets a place add one.
 
 THE FOUNDATION holds the decisions, one a line. The page uses them by name: title.size is
 var(--title-size). A page without one is drawn too, but cannot be mixed with others.

@@ -3,7 +3,8 @@
  *
  * Covers:
  * - `GET /api/v1/auth/whoami`, `POST /auth/logout`
- * - `GET/POST/DELETE /api/v1/auth/pats`
+ * - `GET/POST/DELETE /api/v1/auth/pats`; the sessions of a person, and everybody's sessions and tokens for an
+ *   Admin, are in `credentials-wire.ts`
  * - `GET /api/v1/auth/members` + lifecycle (`disable`, `enable`, `grant-admin`, `revoke-admin`, `DELETE`);
  *   one person's access is in `member-access.ts`
  * - `GET/POST/DELETE /api/v1/auth/invites`
@@ -16,13 +17,58 @@ import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 import { asCount } from '../../lib/json-coerce'
 
-function nonEmptyString(v: unknown): string | null {
+export function nonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null
 }
 
 const MAX_DATE_MS = 8_640_000_000_000_000
-function safeTimestampMs(v: unknown): number | null {
+export function safeTimestampMs(v: unknown): number | null {
   return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= MAX_DATE_MS ? v : null
+}
+
+/** The rows of a list, each decoded. Two rows with one id are a wrong list. */
+export function decodeRows<T extends { readonly id: string }>(
+  raw: unknown,
+  what: string,
+  decode: (row: Record<string, unknown>) => T,
+): readonly T[] {
+  if (!Array.isArray(raw)) throw new Error(`Invalid ${what} list payload`)
+  const seen = new Set<string>()
+  return raw.map((row: unknown) => {
+    if (!isRecord(row)) throw new Error(`Invalid ${what} row`)
+    const decoded = decode(row)
+    if (seen.has(decoded.id)) throw new Error(`Duplicate ${what} id: ${decoded.id}`)
+    seen.add(decoded.id)
+    return decoded
+  })
+}
+
+// ── The last use of a credential ────────────────────────────────────────
+
+/** The last request that a credential worked for. */
+export interface CredentialUse {
+  readonly atMs: number
+  /** What the program called itself: text that the other side sent, of any length. */
+  readonly client: string | null
+}
+
+/** `null` for a credential that was not used since `recorded_since_ms`, which is not the same as never. */
+export function decodeLastUse(row: Record<string, unknown>): CredentialUse | null {
+  const { last_used_at_ms: usedAt, client } = row
+  // Whoever sends the requests writes `client`. Refusing an empty one would let them hide the whole list.
+  if (client !== null && typeof client !== 'string') throw new Error('Invalid last use: client')
+  if (usedAt === null) return null
+  const atMs = safeTimestampMs(usedAt)
+  if (atMs === null) throw new Error('Invalid last use: last_used_at_ms')
+  return { atMs, client }
+}
+
+/** Since when the server records uses; `null` when nobody records yet. */
+export function decodeRecordedSince(raw: Record<string, unknown>): number | null {
+  if (raw.recorded_since_ms === null) return null
+  const sinceMs = safeTimestampMs(raw.recorded_since_ms)
+  if (sinceMs === null) throw new Error('Invalid recorded_since_ms')
+  return sinceMs
 }
 
 // ── Whoami & Logout ─────────────────────────────────────────────────────
@@ -98,14 +144,22 @@ export interface PatScope {
 
 export type PatUsePreset = 'read_only' | 'mcp'
 
-export type PatStatus = 'open' | 'expired' | 'revoked' | 'unknown' | 'unrecognised'
+export type PatStatus = 'open' | 'expired' | 'revoked' | 'unknown' | 'revocation_pending' | 'unrecognised'
 
 export interface PatRecord {
   readonly id: string
+  /** `null` for a token from before tokens had names. */
+  readonly name: string | null
   readonly scope: PatScope
   readonly issuedAtMs: number
   readonly expiresAtMs: number | null
   readonly status: PatStatus
+  readonly lastUse: CredentialUse | null
+}
+
+export interface PatsList {
+  readonly recordedSinceMs: number | null
+  readonly pats: readonly PatRecord[]
 }
 
 export interface IssuedPat {
@@ -113,7 +167,7 @@ export interface IssuedPat {
   readonly token: string
 }
 
-const KNOWN_PAT_STATUSES: ReadonlySet<string> = new Set(['open', 'expired', 'revoked', 'unknown'])
+const KNOWN_PAT_STATUSES: ReadonlySet<string> = new Set(['open', 'expired', 'revoked', 'unknown', 'revocation_pending'])
 
 export function scopeForPatPreset(use: PatUsePreset): PatScope {
   if (use === 'read_only') {
@@ -138,39 +192,46 @@ function decodeReach(raw: unknown): PatReach {
   return items
 }
 
-export function decodePatsList(raw: unknown): readonly PatRecord[] {
-  if (!isRecord(raw) || !Array.isArray(raw.pats)) {
-    throw new Error('Invalid PAT list payload')
+export function decodePat(row: Record<string, unknown>): PatRecord {
+  if (!isRecord(row.scope)) throw new Error('Invalid PAT row')
+  const id = nonEmptyString(row.pat_id)
+  const name = row.name === null ? null : nonEmptyString(row.name)
+  const issuedAtMs = safeTimestampMs(row.issued_at_ms)
+  // Whoever makes a token picks its end, and the server takes one later than any Date. It reads as the last Date there
+  // is: refusing it would let one token hide everybody's from the Admin.
+  const expiresAtMs = typeof row.expires_at_ms === 'number'
+    ? safeTimestampMs(Math.min(row.expires_at_ms, MAX_DATE_MS))
+    : null
+  if (
+    !id
+    || (row.name !== null && name === null)
+    || issuedAtMs === null
+    || (row.expires_at_ms !== null && expiresAtMs === null)
+  ) {
+    throw new Error('Invalid PAT metadata')
   }
-  const seen = new Set<string>()
-  const out: PatRecord[] = []
-  for (const row of raw.pats) {
-    if (!isRecord(row) || !isRecord(row.scope)) throw new Error('Invalid PAT row')
-    const id = nonEmptyString(row.pat_id)
-    const issuedAtMs = safeTimestampMs(row.issued_at_ms)
-    const expiresAtMs = row.expires_at_ms === null ? null : safeTimestampMs(row.expires_at_ms)
-    if (!id || issuedAtMs === null || (row.expires_at_ms !== null && expiresAtMs === null)) {
-      throw new Error('Invalid PAT metadata')
-    }
-    if (seen.has(id)) throw new Error(`Duplicate PAT id: ${id}`)
-    seen.add(id)
-    const statusRaw = typeof row.status === 'string' ? row.status : ''
-    const status: PatStatus = KNOWN_PAT_STATUSES.has(statusRaw)
-      ? (statusRaw as PatStatus)
-      : 'unrecognised'
-    out.push({
-      id,
-      scope: {
-        runtimes: decodeReach(row.scope.runtimes),
-        channels: decodeReach(row.scope.channels),
-        effects: decodeReach(row.scope.allowed_effects),
-      },
-      issuedAtMs,
-      expiresAtMs,
-      status,
-    })
+  const statusRaw = typeof row.status === 'string' ? row.status : ''
+  const status: PatStatus = KNOWN_PAT_STATUSES.has(statusRaw)
+    ? (statusRaw as PatStatus)
+    : 'unrecognised'
+  return {
+    id,
+    name,
+    scope: {
+      runtimes: decodeReach(row.scope.runtimes),
+      channels: decodeReach(row.scope.channels),
+      effects: decodeReach(row.scope.allowed_effects),
+    },
+    issuedAtMs,
+    expiresAtMs,
+    status,
+    lastUse: decodeLastUse(row),
   }
-  return out
+}
+
+export function decodePatsList(raw: unknown): PatsList {
+  if (!isRecord(raw)) throw new Error('Invalid PAT list payload')
+  return { recordedSinceMs: decodeRecordedSince(raw), pats: decodeRows(raw.pats, 'PAT', decodePat) }
 }
 
 export function decodeIssuedPat(raw: unknown): IssuedPat {
@@ -181,11 +242,13 @@ export function decodeIssuedPat(raw: unknown): IssuedPat {
   return { id, token }
 }
 
-export function listPats(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<readonly PatRecord[], ApiError>> {
-  return apiGet<readonly PatRecord[]>('/api/v1/auth/pats', { fetchImpl, signal, decode: decodePatsList })
+export function listPats(fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<Result<PatsList, ApiError>> {
+  return apiGet<PatsList>('/api/v1/auth/pats', { fetchImpl, signal, decode: decodePatsList })
 }
 
+/** The server reads exactly these members in this order. A name has no white space at either end. */
 export function issuePat(
+  name: string,
   use: PatUsePreset,
   expiresAtMs: number | null,
   fetchImpl?: typeof fetch,
@@ -195,6 +258,7 @@ export function issuePat(
     'POST',
     '/api/v1/auth/pats',
     {
+      name,
       scope: {
         runtimes: scope.runtimes,
         channels: scope.channels,
@@ -847,6 +911,8 @@ export type AccessChange =
   | { readonly kind: 'permission_set_detached'; readonly userId: string }
   | { readonly kind: 'permission_revoked'; readonly subject: ChangeSubject }
   | { readonly kind: 'block_cancelled'; readonly subject: ChangeSubject }
+  | { readonly kind: 'session_ended'; readonly sessionId: string; readonly userId: string }
+  | { readonly kind: 'pat_revoked'; readonly patId: string; readonly userId: string }
   | { readonly kind: 'recovery_recorded' }
   | { readonly kind: 'unrecognised' }
 
@@ -999,6 +1065,18 @@ function decodeAccessChange(raw: unknown): AccessChange {
       return { kind: 'permission_revoked', subject: decodeChangeSubject(raw.subject) }
     case 'block_cancelled':
       return { kind: 'block_cancelled', subject: decodeChangeSubject(raw.subject) }
+    case 'session_ended':
+      return {
+        kind: 'session_ended',
+        sessionId: changeString(raw, 'session_id', kind),
+        userId: changeString(raw, 'user_id', kind),
+      }
+    case 'pat_revoked':
+      return {
+        kind: 'pat_revoked',
+        patId: changeString(raw, 'pat_id', kind),
+        userId: changeString(raw, 'user_id', kind),
+      }
     case 'recovery_recorded':
       return { kind: 'recovery_recorded' }
     default:

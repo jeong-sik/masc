@@ -213,6 +213,7 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(isSubtabActive(accountTabs[0]!, 'pats')).toBe(true)
     expect(isSubtabActive(accountTabs[0]!, 'providers')).toBe(true)
     expect(isSubtabActive(accountTabs[0]!, 'slack')).toBe(true)
+    expect(isSubtabActive(accountTabs[1]!, 'credentials')).toBe(true)
     expect(isSubtabActive(accountTabs[1]!, 'permission-sets')).toBe(true)
     expect(isSubtabActive(accountTabs[1]!, 'changes')).toBe(true)
 
@@ -222,6 +223,7 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(resolveRoute('/account/pats').access).toBe('member')
     expect(resolveRoute('/account/providers').access).toBe('member')
     expect(resolveRoute('/account/members').access).toBe('admin')
+    expect(resolveRoute('/account/credentials').access).toBe('admin')
     expect(resolveRoute('/account/changes').access).toBe('admin')
   })
 

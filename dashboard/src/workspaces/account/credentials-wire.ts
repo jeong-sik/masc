@@ -1,0 +1,213 @@
+/**
+ * Where a person is signed in, and what everybody is signed in with, for an Admin
+ * (lib/auth/login_session_routes.mli, lib/auth/login_credential_routes.mli).
+ *
+ * - `GET /api/v1/auth/sessions`: the sessions of the person who asks, newest first.
+ * - `DELETE /api/v1/auth/sessions/:id`: one of them; for an Admin, anybody's.
+ * - `POST /api/v1/auth/sessions/end-others`: all of them but the one that asks.
+ * - `GET /api/v1/auth/credentials`: every session, token, Service credential and player credential, for an Admin.
+ * - `POST /api/v1/auth/members/:id/end-credentials`: every session and token of one person, for an Admin.
+ *
+ * The lists hold only what still stands. One's own tokens, and the end of a token, are in `wire.ts`.
+ */
+
+import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { asCount } from '../../lib/json-coerce'
+import type { Result } from '../../lib/result'
+import { isRecord } from '../../lib/type-guards'
+import {
+  decodeLastUse,
+  decodePat,
+  decodeRecordedSince,
+  decodeRows,
+  nonEmptyString,
+  safeTimestampMs,
+  type CredentialUse,
+  type PatRecord,
+} from './wire'
+
+function requiredText(row: Record<string, unknown>, field: string): string {
+  const text = nonEmptyString(row[field])
+  if (text === null) throw new Error(`Invalid credential row: ${field}`)
+  return text
+}
+
+function requiredTime(row: Record<string, unknown>, field: string): number {
+  const ms = safeTimestampMs(row[field])
+  if (ms === null) throw new Error(`Invalid credential row: ${field}`)
+  return ms
+}
+
+/** The state of what still stands. `revocation_pending`: the server gave up an end of it. It does not act, and ending it
+ *  again closes that. */
+export type StandingStatus = 'open' | 'revocation_pending' | 'unrecognised'
+
+function decodeStatus(row: Record<string, unknown>): StandingStatus {
+  return row.status === 'open' || row.status === 'revocation_pending' ? row.status : 'unrecognised'
+}
+
+// ── Sessions ────────────────────────────────────────────────────────────
+
+export interface SessionRecord {
+  readonly id: string
+  readonly issuedAtMs: number
+  readonly expiresAtMs: number
+  readonly status: StandingStatus
+  /** The session of the request: the browser that reads the list. */
+  readonly current: boolean
+  readonly lastUse: CredentialUse | null
+}
+
+export interface SessionsList {
+  readonly recordedSinceMs: number | null
+  readonly sessions: readonly SessionRecord[]
+}
+
+function decodeSession(row: Record<string, unknown>): SessionRecord {
+  if (typeof row.current !== 'boolean') throw new Error('Invalid credential row: current')
+  return {
+    id: requiredText(row, 'session_id'),
+    issuedAtMs: requiredTime(row, 'issued_at_ms'),
+    expiresAtMs: requiredTime(row, 'expires_at_ms'),
+    status: decodeStatus(row),
+    current: row.current,
+    lastUse: decodeLastUse(row),
+  }
+}
+
+export function decodeSessionsList(raw: unknown): SessionsList {
+  if (!isRecord(raw)) throw new Error('Invalid session list payload')
+  return { recordedSinceMs: decodeRecordedSince(raw), sessions: decodeRows(raw.sessions, 'session', decodeSession) }
+}
+
+const SESSIONS_PATH = '/api/v1/auth/sessions'
+
+export function listSessions(signal: AbortSignal): Promise<Result<SessionsList, ApiError>> {
+  return apiGet<SessionsList>(SESSIONS_PATH, { signal, decode: decodeSessionsList })
+}
+
+export function endSession(id: string): Promise<Result<null, ApiError>> {
+  return apiMutate<null>('DELETE', `${SESSIONS_PATH}/${encodeURIComponent(id)}`)
+}
+
+/** Whether the refused end of a session or a token found nothing left to end: it ended meanwhile (409), or the server
+ *  has none with this id that this person may end (404). */
+export function endedAlready(error: ApiError): boolean {
+  return error.kind === 'not_found' || error.kind === 'conflict_cas'
+}
+
+function decodeCount(raw: unknown, field: string): number {
+  const count = isRecord(raw) ? asCount(raw[field]) : null
+  if (count === null) throw new Error(`The answer has no ${field}`)
+  return count
+}
+
+/** A request that ends several stops at the first one that fails, and says beside the error how many it had ended. It
+ *  says no count when it was refused before the first one, and there is none when no answer came: both read as 0. */
+function countBesideError(error: ApiError, field: string): number {
+  return (isRecord(error.body) ? asCount(error.body[field]) : null) ?? 0
+}
+
+/** Answers how many sessions it ended. */
+export function endOtherSessions(): Promise<Result<number, ApiError>> {
+  return apiMutate<number>('POST', `${SESSIONS_PATH}/end-others`, undefined, {
+    decode: (raw) => decodeCount(raw, 'ended'),
+  })
+}
+
+/** How many sessions {@link endOtherSessions} had ended when it failed. */
+export function sessionsEndedBefore(error: ApiError): number {
+  return countBesideError(error, 'ended')
+}
+
+// ── Everybody's credentials (Admin-only) ────────────────────────────────
+
+export interface PersonCredentials {
+  readonly userId: string
+  readonly sessions: readonly SessionRecord[]
+  readonly pats: readonly PatRecord[]
+}
+
+/** The credential of a service. It has no end of its own. */
+export interface ServiceCredentialRecord {
+  readonly id: string
+  readonly serviceId: string
+  readonly issuedAtMs: number
+  readonly status: StandingStatus
+  readonly lastUse: CredentialUse | null
+}
+
+/** The credential of a guest of the play room. */
+export interface PlayerCredentialRecord {
+  readonly id: string
+  readonly playerName: string
+  readonly issuedAtMs: number
+  readonly expiresAtMs: number
+  readonly status: StandingStatus
+  readonly lastUse: CredentialUse | null
+}
+
+export interface StandingCredentials {
+  readonly recordedSinceMs: number | null
+  /** In the order of their ids, so a person keeps the place while things of theirs end. What each has is newest first. */
+  readonly people: readonly PersonCredentials[]
+  readonly services: readonly ServiceCredentialRecord[]
+  readonly players: readonly PlayerCredentialRecord[]
+}
+
+function newestFirst(left: { readonly issuedAtMs: number }, right: { readonly issuedAtMs: number }): number {
+  return right.issuedAtMs - left.issuedAtMs
+}
+
+export function decodeStandingCredentials(raw: unknown): StandingCredentials {
+  if (!isRecord(raw)) throw new Error('Invalid credentials payload')
+  const owned = <T extends { readonly id: string }>(decode: (row: Record<string, unknown>) => T) =>
+    (row: Record<string, unknown>) => ({ ...decode(row), userId: requiredText(row, 'user_id') })
+  const sessions = decodeRows(raw.sessions, 'session', owned(decodeSession))
+  const pats = decodeRows(raw.pats, 'PAT', owned(decodePat))
+  const userIds = [...new Set([...sessions, ...pats].map((credential) => credential.userId))].sort()
+  return {
+    recordedSinceMs: decodeRecordedSince(raw),
+    people: userIds.map((userId) => ({
+      userId,
+      sessions: sessions.filter((session) => session.userId === userId).sort(newestFirst),
+      pats: pats.filter((pat) => pat.userId === userId).sort(newestFirst),
+    })),
+    services: decodeRows(raw.service_credentials, 'Service credential', (row) => ({
+      id: requiredText(row, 'credential_id'),
+      serviceId: requiredText(row, 'service_id'),
+      issuedAtMs: requiredTime(row, 'issued_at_ms'),
+      status: decodeStatus(row),
+      lastUse: decodeLastUse(row),
+    })),
+    players: decodeRows(raw.player_credentials, 'player credential', (row) => ({
+      id: requiredText(row, 'credential_id'),
+      playerName: requiredText(row, 'player_name'),
+      issuedAtMs: requiredTime(row, 'issued_at_ms'),
+      expiresAtMs: requiredTime(row, 'expires_at_ms'),
+      status: decodeStatus(row),
+      lastUse: decodeLastUse(row),
+    })),
+  }
+}
+
+export function listStandingCredentials(signal: AbortSignal): Promise<Result<StandingCredentials, ApiError>> {
+  return apiGet<StandingCredentials>('/api/v1/auth/credentials', { signal, decode: decodeStandingCredentials })
+}
+
+/** How many sessions and tokens of a person a request ended. */
+export interface EndedCredentials {
+  readonly sessions: number
+  readonly pats: number
+}
+
+export function endMemberCredentials(userId: string): Promise<Result<EndedCredentials, ApiError>> {
+  return apiMutate<EndedCredentials>('POST', `/api/v1/auth/members/${encodeURIComponent(userId)}/end-credentials`, undefined, {
+    decode: (raw) => ({ sessions: decodeCount(raw, 'ended_sessions'), pats: decodeCount(raw, 'ended_pats') }),
+  })
+}
+
+/** What {@link endMemberCredentials} had ended when it failed. */
+export function credentialsEndedBefore(error: ApiError): EndedCredentials {
+  return { sessions: countBesideError(error, 'ended_sessions'), pats: countBesideError(error, 'ended_pats') }
+}

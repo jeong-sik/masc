@@ -18,13 +18,13 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
 import { pushShellToast } from '../../shell/shell-state'
-import { patStatusWords } from './words'
+import { PatFacts, tellEnd } from './credential-rows'
 import {
   issuePat,
   listPats,
   revokePat,
   type IssuedPat,
-  type PatRecord,
+  type PatsList,
   type PatUsePreset,
 } from './wire'
 
@@ -40,16 +40,14 @@ function computeExpiresAtMs(choice: ExpiryChoice): number | null {
   }
 }
 
-function formatDate(ms: number | null): string {
-  if (ms === null) return '만료 없음'
-  return new Date(ms).toISOString().slice(0, 16).replace('T', ' ')
-}
+const NO_PATS: PatsList = Object.freeze({ recordedSinceMs: null, pats: [] })
 
 export function PatsTab(): ReactElement {
   const epoch = sessionEpoch.value
-  const [pats, setPats] = useState<readonly PatRecord[]>([])
+  const [{ recordedSinceMs, pats }, setList] = useState<PatsList>(NO_PATS)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [name, setName] = useState('')
   const [preset, setPreset] = useState<PatUsePreset>('read_only')
   const [expiry, setExpiry] = useState<ExpiryChoice>('30d')
   const [issuing, setIssuing] = useState(false)
@@ -69,7 +67,7 @@ export function PatsTab(): ReactElement {
     const res = await listPats(undefined, ctrl.signal)
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     if (res.ok) {
-      setPats(res.value)
+      setList(res.value)
       setLoadedOnce(true)
     } else if (res.error.kind !== 'epoch_stale' && res.error.kind !== 'aborted') {
       setError(res.error.message)
@@ -79,7 +77,7 @@ export function PatsTab(): ReactElement {
 
   useEffect(() => {
     mountedRef.current = true
-    setPats([])
+    setList(NO_PATS)
     setLoadedOnce(false)
     setError(null)
     setIssued(null)
@@ -96,20 +94,23 @@ export function PatsTab(): ReactElement {
   }, [reload, epoch])
   useUnnamedReads(() => { void reload() })
 
+  const trimmedName = name.trim()
+
   const handleIssue = async (event: SyntheticEvent) => {
     event.preventDefault()
-    if (issuing) return
+    if (issuing || trimmedName === '') return
     const startEpoch = currentSessionEpoch()
     setIssuing(true)
     setError(null)
     try {
-      const res = await issuePat(preset, computeExpiresAtMs(expiry))
+      const res = await issuePat(trimmedName, preset, computeExpiresAtMs(expiry))
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
         setError(res.error.message)
         return
       }
       setIssued(res.value)
+      setName('')
       pushShellToast('새 개인 액세스 토큰을 발급했습니다.', 'success')
       await reload()
     } finally {
@@ -123,11 +124,11 @@ export function PatsTab(): ReactElement {
     try {
       const res = await revokePat(id)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (!res.ok) {
-        setError(res.error.message)
+      const wrong = tellEnd('pat', res)
+      if (wrong !== null) {
+        setError(wrong)
         return
       }
-      pushShellToast(`토큰을 해지했습니다 (${id}).`, 'info')
       await reload()
     } finally {
       if (mountedRef.current) setRevokingId(null)
@@ -147,6 +148,17 @@ export function PatsTab(): ReactElement {
         </header>
 
         <form className="ap-form-row" onSubmit=${(e: SyntheticEvent) => { void handleIssue(e) }}>
+          <label className="ap-field">
+            <span>이름</span>
+            <input
+              type="text"
+              className="ap-input"
+              placeholder="예: 노트북 터미널"
+              value=${name}
+              onInput=${(e: SyntheticEvent) => setName((e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+
           <label className="ap-field">
             <span>권한 범위</span>
             <select
@@ -173,7 +185,7 @@ export function PatsTab(): ReactElement {
             </select>
           </label>
 
-          <button type="submit" className="btn-primary" disabled=${issuing}>
+          <button type="submit" className="btn-primary" disabled=${issuing || trimmedName === ''}>
             ${issuing ? '발급하는 중…' : '토큰 발급'}
           </button>
         </form>
@@ -221,21 +233,8 @@ export function PatsTab(): ReactElement {
                 <ul className="ap-acct-list">
                   ${pats.map((pat) => html`
                     <li key=${pat.id} className="ap-acct-row" data-pat-id=${pat.id}>
-                      <div>
-                        <div className="ap-acct-row-top">
-                          <code className="mono">${pat.id}</code>
-                          <span className=${`ap-badge ap-badge--${pat.status === 'open' ? 'ok' : pat.status === 'revoked' ? 'err' : 'muted'}`}>
-                            ${patStatusWords(pat.status)}
-                          </span>
-                        </div>
-                        <div className="ap-muted mono">
-                          발급 ${formatDate(pat.issuedAtMs)} · 만료 ${formatDate(pat.expiresAtMs)}
-                        </div>
-                        <div className="ap-muted mono">
-                          effect: ${pat.scope.effects === 'all' ? '전체' : pat.scope.effects.join(', ')}
-                        </div>
-                      </div>
-                      ${pat.status === 'open' && html`
+                      <${PatFacts} pat=${pat} recordedSinceMs=${recordedSinceMs} />
+                      ${(pat.status === 'open' || pat.status === 'revocation_pending') && html`
                         <button
                           type="button"
                           className="btn-ghost"

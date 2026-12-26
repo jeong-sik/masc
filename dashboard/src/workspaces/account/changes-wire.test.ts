@@ -23,7 +23,7 @@ function jsonResp(body: unknown, status = 200): Response {
   })
 }
 
-/** The 19 changes of `allKindsPage`, as the decoder is to read them. */
+/** The changes of `allKindsPage`, as the decoder is to read them. */
 const EXPECTED_CHANGES: readonly AccessChange[] = [
   { kind: 'mode_changed', mode: 'fresh_bootstrap' },
   { kind: 'invite_issued', inviteId: 'inv-0001', role: 'member', expiresAtMs: BASE_AT_MS + WEEK_MS },
@@ -48,6 +48,8 @@ const EXPECTED_CHANGES: readonly AccessChange[] = [
   { kind: 'permission_set_detached', userId: 'u-member-0001' },
   { kind: 'permission_revoked', subject: { kind: 'session', id: 'sess-0001' } },
   { kind: 'block_cancelled', subject: { kind: 'keeper_conversation', owner: 'u-member-0001', id: 'conv-0001' } },
+  { kind: 'session_ended', sessionId: 'sess-0002', userId: 'u-member-0001' },
+  { kind: 'pat_revoked', patId: 'pat-0001', userId: 'u-member-0001' },
   { kind: 'recovery_recorded' },
 ]
 
@@ -59,13 +61,13 @@ function decodeOne(change: Record<string, unknown>, author: Record<string, unkno
 }
 
 describe('GET /api/v1/auth/changes decoder', () => {
-  it('reads a page with one change of each of the 19 kinds, newest first', () => {
-    expect(CHANGE_WIRE_BY_KIND).toHaveLength(19)
+  it('reads a page with one change of each kind, newest first', () => {
+    const total = CHANGE_WIRE_BY_KIND.length
     const page = decodeChangesPage(allKindsPage())
     expect(page.changes.map((entry) => entry.change)).toEqual(EXPECTED_CHANGES)
-    expect(page.changes.map((entry) => entry.seq)).toEqual(Array.from({ length: 19 }, (_, i) => 19 - i))
-    expect(page.changes[0]?.atMs).toBe(BASE_AT_MS - 19 * 60_000)
-    expect(page.head).toEqual({ seq: 19, hash: 'a1b2c3d4' })
+    expect(page.changes.map((entry) => entry.seq)).toEqual(Array.from({ length: total }, (_, i) => total - i))
+    expect(page.changes[0]?.atMs).toBe(BASE_AT_MS - total * 60_000)
+    expect(page.head).toEqual({ seq: total, hash: 'a1b2c3d4' })
     expect(page.more).toBe(false)
     expect(page.older).toBe(false)
   })

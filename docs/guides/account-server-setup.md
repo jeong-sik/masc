@@ -351,9 +351,10 @@ signs in through an Admin invitation becomes an Admin.
 ## 5. Let more people in
 
 An Admin does all of this in the Account workspace of the dashboard,
-signed in: its Invites, Allowlist and Members tabs
+signed in: its Invites, Allowlist, Members and Sign-ins & Tokens tabs
 (`/dashboard#/account/invites`, `/dashboard#/account/allowlist`,
-`/dashboard#/account/members`) send the requests below.
+`/dashboard#/account/members`, `/dashboard#/account/credentials`) send the
+requests below.
 
 - **An invitation.** An Admin issues a Member or an Admin invitation and
   hands over its link. See
@@ -396,19 +397,24 @@ signed in: its Invites, Allowlist and Members tabs
   and every sign-in but the one they ask from with
   `POST /api/v1/auth/sessions/end-others`. An Admin reads the sign-ins and
   tokens of everybody at `GET /api/v1/auth/credentials` and ends any of them
-  with the same two requests. An Admin issues none for somebody else.
+  with the same two requests. An Admin issues none for somebody else. In the
+  dashboard a person does this in Account → Profile & UI
+  (`/dashboard#/account/profile`) and Account → Access Tokens
+  (`/dashboard#/account/pats`), and an Admin for everybody in Account →
+  Sign-ins & Tokens.
 - **A lost laptop or a leaked token.**
   `POST /api/v1/auth/members/<user_id>/end-credentials` ends every sign-in and
-  every access token of one person and leaves them a member: they sign in
-  again and issue new tokens. The answer counts both. When the log stops taking
-  records half way, the `error` comes with the counts so far, and every request
-  that needs an account gets a 503 until the server is restarted. The same
-  request then goes on with the rest.
-  What somebody did with the cookie or the token before that stays. An Admin
-  reads the access changes from the time it was lost. With an Admin's cookie
-  they could have invited themselves: an invitation the person issued works for
-  a day, and `DELETE /api/v1/auth/invites/<invite_id>` takes it back. A Slack
-  account they linked acts as the person until the person unlinks it.
+  every access token of one person and leaves them a member: they sign in again
+  and issue new tokens. Account → Members in the dashboard has a button for it
+  beside the one that disables the person. The answer counts both. When the log
+  stops taking records half way, the `error` comes with the counts so far, and
+  every request that needs an account gets a 503 until the server is restarted.
+  The same request then goes on with the rest. What somebody did with the
+  cookie or the token before that stays. An Admin reads the access changes from
+  the time it was lost. With an Admin's cookie they could have invited
+  themselves: an invitation the person issued works for a day, and `DELETE
+  /api/v1/auth/invites/<invite_id>` takes it back. A Slack account they linked
+  acts as the person until the person unlinks it.
 - **Stopping a person.** `POST /api/v1/auth/members/<user_id>/disable` ends
   every browser session and every PAT the person has, and every invitation
   they issued. After `.../enable` they sign in again and issue new tokens: a

@@ -8,6 +8,7 @@
  * - `POST /api/v1/auth/members/:id/grant-admin`
  * - `POST /api/v1/auth/members/:id/revoke-admin` (strict closed-sum `cause: 'security_incident' | 'operational'`)
  * - `DELETE /api/v1/auth/members/:id`
+ * - `POST /api/v1/auth/members/:id/end-credentials` (credentials-wire.ts)
  * - `GET /api/v1/auth/members/:id/access` (member-access.ts)
  */
 
@@ -22,8 +23,10 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { authSession, bootstrapAuthSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { useUnnamedReads } from '../../core/followed-reads'
+import type { ApiError } from '../../core/transport'
+import type { Result } from '../../lib/result'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
 import './account-ux.css'
@@ -32,8 +35,9 @@ import {
   useAccountListNav,
   useAccountSlashSearchFocus,
 } from './account-keyboard'
+import { credentialsEndedBefore, endMemberCredentials } from './credentials-wire'
 import { MemberAccessPanel } from './member-access'
-import { CAUSE_WORDS, ROLE_WORDS } from './words'
+import { CAUSE_WORDS, ROLE_WORDS, endedWords } from './words'
 import {
   REVOKE_ADMIN_CAUSES,
   attachMemberPermissionSet,
@@ -60,15 +64,27 @@ const STATUS_WORDS: Readonly<Record<MemberStatus, string>> = Object.freeze({
 
 // The row actions that wait for a second click. One confirmation is open at a
 // time, so opening one closes whichever was open.
-type ConfirmAction = 'grant-admin' | 'revoke-admin' | 'delete'
+type ConfirmAction = 'disable' | 'end-credentials' | 'grant-admin' | 'revoke-admin' | 'delete'
 
 interface Confirming {
   readonly action: ConfirmAction
   readonly userId: string
 }
 
+/** What a person who stops being an Admin takes along: the server ends the invitations they issued. */
+const INVITES_END_WORDS = '이 관리자가 낸, 아직 쓰지 않은 초대도 끝납니다.'
+
+function endCredentialsFailedWords(error: ApiError): string {
+  const ended = credentialsEndedBefore(error)
+  return ended.sessions + ended.pats === 0
+    ? `로그인과 토큰을 끝내지 못했습니다: ${error.message}`
+    : `${endedWords(ended)}를 끝낸 뒤 멈췄습니다. 나머지는 남아 있습니다: ${error.message}`
+}
+
 export function MembersTab(): ReactElement {
   const epoch = sessionEpoch.value
+  const session = authSession.value
+  const myUserId = session.kind === 'signed_in' ? session.accountId : null
   const [members, setMembers] = useState<readonly MemberRecord[]>([])
   const [permissionSets, setPermissionSets] = useState<readonly PermissionSetRecord[]>([])
   const [selectedSetByUser, setSelectedSetByUser] = useState<Readonly<Record<string, string>>>({})
@@ -147,7 +163,14 @@ export function MembersTab(): ReactElement {
   }, [reload, epoch])
   useUnnamedReads(() => { void reload() })
 
-  const runAction = async (userId: string, label: string, fn: () => Promise<{ readonly ok: boolean; readonly error?: { readonly message: string } }>) => {
+  // The buttons of a person are off while something is done to them. What an Admin does to themselves can end the session
+  // of this browser or take the Admin role from it, also when the answer is an error or comes after this screen closed. So
+  // who is signed in is read again first, as after 로그아웃. `shown` says whether this screen is still there.
+  const actOn = async <T>(
+    userId: string,
+    send: () => Promise<Result<T, ApiError>>,
+    tell: (res: Result<T, ApiError>, shown: boolean) => Promise<void>,
+  ) => {
     const startEpoch = currentSessionEpoch()
     setBusyUserIds((prev) => {
       const next = new Set(prev)
@@ -156,17 +179,11 @@ export function MembersTab(): ReactElement {
     })
     setError(null)
     try {
-      const res = await fn()
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      if (!res.ok) {
-        setError(res.error?.message ?? `${label} 실패`)
-        return
-      }
-      pushShellToast(`${label}: ${userId}`, 'success')
-      setConfirming(null)
-      setRevokeCause('')
-      setAccessRefreshSeq((prev) => prev + 1)
-      await reload()
+      const res = await send()
+      if (!isEpochCurrent(startEpoch)) return
+      if (userId === myUserId) await bootstrapAuthSession()
+      else if (!mountedRef.current) return
+      await tell(res, mountedRef.current && isEpochCurrent(startEpoch))
     } finally {
       if (mountedRef.current) {
         setBusyUserIds((prev) => {
@@ -178,6 +195,37 @@ export function MembersTab(): ReactElement {
       }
     }
   }
+
+  const showDone = async (said: string, shown: boolean) => {
+    pushShellToast(said, 'success')
+    if (!shown) return
+    setConfirming(null)
+    setRevokeCause('')
+    setAccessRefreshSeq((prev) => prev + 1)
+    await reload()
+  }
+
+  const runAction = (userId: string, label: string, send: () => Promise<Result<unknown, ApiError>>) =>
+    actOn(userId, send, async (res, shown) => {
+      if (res.ok) await showDone(`${label}: ${userId}`, shown)
+      else if (shown) setError(res.error.message)
+      else pushShellToast(`${label} 실패: ${res.error.message}`, 'error')
+    })
+
+  const endCredentials = (userId: string) => actOn(userId, () => endMemberCredentials(userId), async (res, shown) => {
+    if (res.ok) {
+      await showDone(`로그인과 토큰을 모두 끝냈습니다 (${endedWords(res.value)}): ${userId}`, shown)
+      return
+    }
+    const said = endCredentialsFailedWords(res.error)
+    if (shown) {
+      // Some may have ended before it stopped, and an open 권한 보기 counts the tokens.
+      setAccessRefreshSeq((prev) => prev + 1)
+      setError(said)
+    } else {
+      pushShellToast(said, 'error')
+    }
+  })
 
   const toggleConfirm = (action: ConfirmAction, userId: string) => {
     setRevokeCause('')
@@ -364,10 +412,19 @@ export function MembersTab(): ReactElement {
                                   type="button"
                                   className="btn-ghost"
                                   disabled=${busy}
-                                  data-action="disable"
-                                  onClick=${() => { void runAction(member.userId, '비활성화', () => disableMember(member.userId)) }}
+                                  data-action="open-disable"
+                                  onClick=${() => toggleConfirm('disable', member.userId)}
                                 >
                                   비활성화
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-ghost"
+                                  disabled=${busy}
+                                  data-action="open-end-credentials"
+                                  onClick=${() => toggleConfirm('end-credentials', member.userId)}
+                                >
+                                  로그인과 토큰 모두 끝내기
                                 </button>
                               `
                             : member.status === 'disabled'
@@ -422,6 +479,53 @@ export function MembersTab(): ReactElement {
 
                       ${accessOpenFor === member.userId && html`<${MemberAccessPanel} key=${`${member.userId}-${accessRefreshSeq}`} userId=${member.userId} />`}
 
+                      ${confirmingHere === 'disable' && html`
+                        <div className="ap-inline-panel ap-inline-panel--err">
+                          <span>
+                            <code className="mono">${member.userId}</code> 계정을 비활성화합니다. 로그인과 토큰이 모두 끝나고, 다시 켜도 돌아오지 않습니다. 다시 켤 때까지 로그인할 수 없습니다.
+                            ${member.role === 'admin' && ` ${INVITES_END_WORDS}`}
+                            ${member.userId === myUserId && ' 이 브라우저에서도 로그아웃됩니다.'}
+                          </span>
+                          <div className="ap-acct-actions">
+                            <button
+                              type="button"
+                              className="btn-primary ap-danger-solid"
+                              disabled=${busy}
+                              data-action="confirm-disable"
+                              onClick=${() => { void runAction(member.userId, '비활성화', () => disableMember(member.userId)) }}
+                            >
+                              비활성화 확인
+                            </button>
+                            <button type="button" className="btn-ghost" onClick=${() => setConfirming(null)}>
+                              취소
+                            </button>
+                          </div>
+                        </div>
+                      `}
+
+                      ${confirmingHere === 'end-credentials' && html`
+                        <div className="ap-inline-panel ap-inline-panel--err">
+                          <span>
+                            <code className="mono">${member.userId}</code> 계정의 로그인과 토큰을 모두 끝냅니다. 구성원으로 남고 다시 로그인할 수 있습니다. 이 계정이 낸 초대와 연결한 Slack 계정은 그대로 남습니다. 들어오지 못하게 하려면 비활성화하세요.
+                            ${member.userId === myUserId && ' 이 브라우저에서도 로그아웃됩니다.'}
+                          </span>
+                          <div className="ap-acct-actions">
+                            <button
+                              type="button"
+                              className="btn-primary ap-danger-solid"
+                              disabled=${busy}
+                              data-action="confirm-end-credentials"
+                              onClick=${() => { void endCredentials(member.userId) }}
+                            >
+                              로그인과 토큰 모두 끝내기 확인
+                            </button>
+                            <button type="button" className="btn-ghost" onClick=${() => setConfirming(null)}>
+                              취소
+                            </button>
+                          </div>
+                        </div>
+                      `}
+
                       ${confirmingHere === 'grant-admin' && html`
                         <div className="ap-inline-panel" data-testid="grant-admin-confirm">
                           <span>
@@ -469,6 +573,12 @@ export function MembersTab(): ReactElement {
                               `)}
                             </select>
                           </label>
+                          <span>${INVITES_END_WORDS}</span>
+                          ${revokeCause === 'security_incident' && html`
+                            <span data-testid="revoke-admin-ends-credentials">
+                              이 구성원의 로그인과 토큰도 모두 끝나고 돌아오지 않습니다. 일반 구성원으로 다시 로그인할 수 있습니다.
+                            </span>
+                          `}
                           <div className="ap-acct-actions">
                             <button
                               type="submit"
@@ -487,7 +597,9 @@ export function MembersTab(): ReactElement {
                       ${confirmingHere === 'delete' && html`
                         <div className="ap-inline-panel ap-inline-panel--err" data-testid="delete-member-confirm">
                           <span>
-                            <code className="mono">${member.userId}</code> 계정을 삭제합니다. 되돌릴 수 없으며, 마지막 관리자는 삭제할 수 없습니다.
+                            <code className="mono">${member.userId}</code> 계정을 삭제합니다. 로그인과 토큰도 모두 끝납니다. 되돌릴 수 없으며, 마지막 관리자는 삭제할 수 없습니다.
+                            ${member.role === 'admin' && ` ${INVITES_END_WORDS}`}
+                            ${member.userId === myUserId && ' 이 브라우저에서도 로그아웃됩니다.'}
                           </span>
                           <div className="ap-acct-actions">
                             <button

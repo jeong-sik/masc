@@ -1,4 +1,4 @@
-/** Account → 프로필 · 화면: who is signed in, how this browser shows the dashboard and hears, and the
+/** Account → 프로필 · 화면: who is signed in and where, how this browser shows the dashboard and hears, and the
  *  workspaces it can switch to. */
 
 import { html } from '../../lib/html'
@@ -22,6 +22,7 @@ import { ShortId } from '../../components/common/short-id'
 import { ROLE_WORDS } from './words'
 import { AppearancePanel } from './appearance-panel'
 import { MicrophonePanel } from './microphone-panel'
+import { SessionsPanel } from './sessions-panel'
 import { fetchWhoami, formatIdentityProviderName, postLogout, type WhoamiInfo } from './wire'
 
 const WRONG_ADDRESS = '이 사이트 안의 주소만 넣을 수 있습니다. /workspace-b처럼 적으세요. //와 \\는 쓸 수 없습니다.'
@@ -163,6 +164,7 @@ export function ProfileSessionsTab({
         `}
       </section>
 
+      <${SessionsPanel} />
       <${AppearancePanel} />
       <${MicrophonePanel} />
 

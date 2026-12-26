@@ -531,7 +531,7 @@ streaming = false
         check bool "the stored message says who wrote it" true
           (Option.equal Keeper_input_speaker.equal input_speaker
             (Some (if approved
-              then Keeper_input_speaker.(Host_prompt (Request_sent_again {requested_by = Owner}))
+              then Keeper_input_speaker.(sent_again ~requested_by:Owner ~request:goal)
               else speaker)))
       | [] -> fail "the turn left no stored message");
     check bool "a turn without a writer record starts one midway" true

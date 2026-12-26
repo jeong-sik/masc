@@ -44,6 +44,10 @@ type person =
 
 (** Text the host wrote. The kind is fixed where the host creates the message,
     never recovered from the wording, which an operator can change. *)
+type request_prefix
+(** The byte boundary and digest of the actual request before the host appends
+    an approval outcome. It holds no second copy of the request. *)
+
 type host_prompt =
   | Autonomous_wake of { answered_asks : person list }
       (** The autonomous-turn cue. An answered Ask is quoted in the same
@@ -54,11 +58,10 @@ type host_prompt =
       (** The host's cue that resumes an official-client turn from its
           checkpoint ({!Keeper_direct_checkpoint_continuation.official_resume_message}).
           The requester did not write it. *)
-  | Request_sent_again of { requested_by : person }
-      (** A request that waited for an approval, which the host sends again with
-          the outcome after it ({!Keeper_turn_input.admit_answers}). It opens
-          with the words of [requested_by]. Their own message is earlier in the
-          conversation, unless the run that asked for the approval failed. *)
+  | Request_sent_again of { requested_by : person; request : request_prefix option }
+      (** The host's message after an approval. [requested_by] identifies the
+          original requester. Without a bound prefix none of this message's
+          content can be attributed to that person. *)
 
 type t =
   | Host_prompt of host_prompt
@@ -72,6 +75,16 @@ type classification =
 
 val equal : t -> t -> bool
 val to_json : t -> Yojson.Safe.t
+
+val sent_again : requested_by:person -> request:string -> t
+(** Stamp a replay from the turn's original input, before adding host text. *)
+
+val split_request :
+  request_prefix option ->
+  Agent_core.Types.content_block list ->
+  (string * Agent_core.Types.content_block list) option
+(** The exact request and the remaining host content. Unbound, changed and
+    truncated inputs give [None], including a different first block. *)
 
 (** An unrecognized tag leaves the speaker unknown. A malformed object,
     including a broken known answer alongside an unrecognized answer, is

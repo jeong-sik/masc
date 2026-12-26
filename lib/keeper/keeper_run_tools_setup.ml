@@ -55,10 +55,50 @@ let tool_result_ids_of_message (message : Agent_core.Types.message) =
     message.content
 ;;
 
-(* Encodes one message the way the judge will see it and reports its size. *)
+(* A replay is one stored message. Show the two judges its request and the
+   host's additions separately, both as recovery, never as a fresh order.
+   Only this view is split. The saved message, its metadata and the prefix
+   the provider resumes from stay untouched. *)
+let gate_history_records (message : Agent_core.Types.message) =
+  let module Speaker = Keeper_input_speaker in
+  let recovery speaker_metadata content =
+    let other =
+      List.filter
+        (fun (key, _) -> not (String.equal key Agent_core.Types.Input_speaker.key))
+        message.metadata
+    in
+    { message with origin = Recovery_instruction; metadata = speaker_metadata @ other; content }
+  in
+  match message.role with
+  | System | Assistant | Tool -> [ message ]
+  | User ->
+    match Speaker.classify message.metadata with
+    | Absent | Present (Person _ | Host_prompt (Autonomous_wake _ | Official_client_resume)) ->
+      [ message ]
+    | Invalid _ | Duplicate -> [ recovery [] message.content ]
+    | Present (Host_prompt (Request_sent_again { requested_by; request })) ->
+      (match Speaker.split_request request message.content with
+       | None -> [ recovery [] message.content ]
+       | Some (original, additions) ->
+         let request_record =
+           Agent_core.Types.make_message ~origin:Recovery_instruction ~role:User
+             ~metadata:(Speaker.metadata (Person requested_by)) [ Text original ]
+         in
+         (match additions with
+          | [] -> [ request_record ]
+          | _ :: _ ->
+            let host = Speaker.Host_prompt (Request_sent_again { requested_by; request = None }) in
+            [ request_record; recovery (Speaker.metadata host) additions ]))
+;;
+
+(* Charge the whole group to the stored message. A history window cannot
+   leave a quote or a host outcome on its own by cutting between them. *)
 let measure_gate_history_message (message : Agent_core.Types.message) =
-  let json = Keeper_context_core.message_to_json message in
-  json, String.length (Yojson.Safe.to_string json)
+  let records = List.map Keeper_context_core.message_to_json (gate_history_records message) in
+  let size =
+    List.fold_left (fun n json -> n + String.length (Yojson.Safe.to_string json)) 0 records
+  in
+  records, size
 ;;
 
 (* Returns the newest messages that fit the budget, plus how many were left
@@ -93,7 +133,7 @@ let gate_history_slice_measured ~first_message ~measure
          |> List.for_all (fun id -> List.mem id visible_calls))
       kept
   in
-  List.map snd kept, first_message + List.length messages - List.length kept
+  List.concat_map snd kept, first_message + List.length messages - List.length kept
 ;;
 
 let gate_history_slice ~first_message messages =

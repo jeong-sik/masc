@@ -23,4 +23,6 @@
 - A request that goes on after an approval is stored as the host's text (`request_sent_again`) with
   who had asked, because the host sends it again with the outcome of the approval after it. It was
   stored as the message of the person who had asked, so a judge of a later turn could take the outcome
-  for their words. The message they sent stays theirs.
+  for their words. The judges now see the original request and the host's outcome separately.
+  Compaction uses only the verified request. If its boundary is absent or the text has changed,
+  the replay supplies no user intent.

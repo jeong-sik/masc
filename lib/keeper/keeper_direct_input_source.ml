@@ -26,7 +26,7 @@ let of_admitted_input ~operation_id ~speaker ~input_marker =
   let source = match speaker with
     | Keeper_input_speaker.Person person
     | Keeper_input_speaker.Host_prompt
-        (Keeper_input_speaker.Request_sent_again { requested_by = person }) -> of_person person
+        (Keeper_input_speaker.Request_sent_again { requested_by = person; _ }) -> of_person person
     | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake _) -> Host_cue Autonomous_wake
     | Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume -> Host_cue Official_client_resume in
   { operation_id; source; input_marker }

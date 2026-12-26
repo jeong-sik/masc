@@ -762,7 +762,7 @@ let test_judge_effect_prompt_comes_from_registry () =
       | Person (Agent_session _) -> Some (Host_prompt (Autonomous_wake { answered_asks = [] }))
       | Host_prompt (Autonomous_wake _) -> Some (Host_prompt Official_client_resume)
       | Host_prompt Official_client_resume ->
-        Some (Host_prompt (Request_sent_again { requested_by = Owner }))
+        Some (Speaker.sent_again ~requested_by:Speaker.Owner ~request:"ask")
       | Host_prompt (Request_sent_again _) -> None
     in
     let rec from speaker = speaker :: Option.fold ~none:[] ~some:from (after speaker) in

@@ -12,7 +12,7 @@ module Store = Keeper_canonical_turn_store
 let () = Prompt_defaults.init ()
 
 let keeper_name = "alpha"
-let asked = "Tell the team that the release is out."
+let asked = "알려 주세요.\n\nUse the release channel."
 let rationale = "Use the release channel."
 let account = { Speaker.channel = "slack"; user_id = Some "U1"; user_name = None }
 
@@ -33,7 +33,7 @@ let people =
 ;;
 
 (* A request sent again is the host's text and names who asked. *)
-let sent_again requested_by = Speaker.(Host_prompt (Request_sent_again { requested_by }))
+let sent_again requested_by = Speaker.sent_again ~requested_by ~request:asked
 
 let speaker =
   testable
@@ -41,8 +41,6 @@ let speaker =
        Format.pp_print_string fmt (Speaker.header_value (Speaker.Present speaker)))
     Speaker.equal
 ;;
-
-let json = of_pp (fun fmt json -> Format.pp_print_string fmt (Yojson.Safe.to_string json))
 
 let with_dir f =
   Eio_main.run
@@ -163,23 +161,67 @@ let test_a_later_judge_reads_the_request_and_the_outcome_apart () =
     |> Keeper_run_tools_setup.gate_history_slice ~first_message:0
   in
   check int "the judge is shown every message" 0 omitted;
-  let open Yojson.Safe.Util in
-  check
-    (list (pair json bool))
-    "who wrote each message, and whether it holds the outcome"
-    [ `Null, false
-    ; Speaker.to_json (Speaker.Person guest), false
-    ; Speaker.to_json (sent_again guest), true
-    ]
-    (List.filter_map
-       (fun message ->
-          if member "role" message = `String "user"
-          then
-            Some
-              ( message |> member "metadata" |> member Agent_core.Types.Input_speaker.key
-              , String_util.contains_substring (Yojson.Safe.to_string message) rationale )
-          else None)
-       shown)
+  let users =
+    List.map Keeper_context_core.message_of_json shown
+    |> List.filter (fun (m : Agent_core.Types.message) -> m.role = User)
+  in
+  match users with
+  | [ old; original; quote; outcome ] ->
+    check bool "the older request stays unattributed" true
+      (Speaker.classify old.metadata = Speaker.Absent);
+    check (list speaker) "only the request and its recovered copy are the guest's"
+      [ Speaker.Person guest; Speaker.Person guest
+      ; Speaker.Host_prompt (Speaker.Request_sent_again { requested_by = guest; request = None })
+      ]
+      (writers users);
+    check bool "the replay creates no fresh order" true
+      (original.origin = Conversation && quote.origin = Recovery_instruction
+       && outcome.origin = Recovery_instruction);
+    let text (message : Agent_core.Types.message) = Agent_core.Types.text_of_content message.content in
+    check string "the quote is exactly what was sent" asked (text quote);
+    check bool "the outcome is retained" true (not (String.equal (text outcome) ""));
+    check string "the split loses nothing" went_on.Input.user_message (text quote ^ text outcome)
+  | _ -> fail "the request and the host outcome were not recovered separately"
+;;
+
+let test_unverifiable_replay_has_no_person () =
+  let module Setup = Keeper_run_tools_setup in
+  let guest = Speaker.Guest account in
+  let replay speaker content =
+    Agent_core.Types.make_message ~metadata:(Speaker.metadata speaker) ~role:User content
+  in
+  let legacy =
+    Speaker.Host_prompt (Speaker.Request_sent_again { requested_by = guest; request = None })
+  in
+  let bound = sent_again guest in
+  List.iter
+    (fun (message : Agent_core.Types.message) ->
+       let shown, omitted = Setup.gate_history_slice ~first_message:0 [ message ] in
+       check int "kept as evidence" 0 omitted;
+       match List.map Keeper_context_core.message_of_json shown with
+       | [ evidence ] ->
+         check bool "unverified text belongs to no person" true
+           (evidence.origin = Recovery_instruction && Speaker.classify evidence.metadata = Speaker.Absent);
+         check bool "the evidence is still there" true (message.content = evidence.content)
+       | _ -> fail "unverified content was split or dropped")
+    [ replay legacy [ Text (asked ^ rationale) ]
+    ; replay bound [ Text (String.make (String.length asked) 'x' ^ rationale) ]
+    ; replay bound [ Text "short" ]
+    ; Agent_core.Types.make_message ~role:User
+        ~metadata:(Speaker.metadata bound @ Speaker.metadata (Speaker.Person Speaker.Owner))
+        [ Text (asked ^ rationale) ]
+    ];
+  let separated = replay bound [ Text asked; Text rationale ] in
+  let shown, _ = Setup.gate_history_slice ~first_message:0 [ separated ] in
+  (match List.map Keeper_context_core.message_of_json shown with
+   | [ quote; outcome ] ->
+     check bool "an existing block boundary preserves the outcome" true
+       (quote.content = [ Text asked ] && outcome.content = [ Text rationale ])
+   | _ -> fail "the host block was not separated");
+  let too_large = replay bound [ Text asked; Text (String.make Setup.gate_history_budget_bytes 'x') ] in
+  let shown, omitted = Setup.gate_history_slice ~first_message:0 [ too_large ] in
+  check bool "the judge cannot get half the replay" true (List.is_empty shown);
+  check int "one stored message was omitted" 1 omitted
 ;;
 
 let () =
@@ -194,6 +236,10 @@ let () =
             "a later judge reads the request and the outcome apart"
             `Quick
             test_a_later_judge_reads_the_request_and_the_outcome_apart
+        ; test_case
+            "an unverifiable replay has no person and the history budget keeps the pair together"
+            `Quick
+            test_unverifiable_replay_has_no_person
         ] )
     ]
 ;;

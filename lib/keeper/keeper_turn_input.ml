@@ -103,10 +103,10 @@ let go_on_from checkpoint input =
 
 (* A person's words with the outcome of an approval after them are the host's
    text: it sends the request again. *)
-let speaker_with_answers (answers : Keeper_gate_replay.model_message) speaker =
+let speaker_with_answers (answers : Keeper_gate_replay.model_message) ~request speaker =
   match speaker, answers.resolutions with
   | Keeper_input_speaker.Person requested_by, _ :: _ ->
-    Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Request_sent_again { requested_by })
+    Keeper_input_speaker.sent_again ~requested_by ~request
   | Keeper_input_speaker.Person _, [] | Keeper_input_speaker.Host_prompt _, (_ :: _ | []) ->
     speaker
 ;;
@@ -159,7 +159,7 @@ let admit_answers
   let input =
     { input with
       user_message = answers.text
-    ; speaker = speaker_with_answers answers input.speaker
+    ; speaker = speaker_with_answers answers ~request:input.user_message input.speaker
     ; user_blocks = Option.map (blocks_with_answers ~official_client answers) input.user_blocks
     }
   in

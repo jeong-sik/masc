@@ -43,8 +43,8 @@ let all_speakers =
   ; S.Person (S.Agent_session "codex-session")
   ; S.Host_prompt (S.Autonomous_wake { answered_asks = [] })
   ; S.Host_prompt S.Official_client_resume
-  ; S.Host_prompt (S.Request_sent_again { requested_by = S.Owner })
-  ; S.Host_prompt (S.Request_sent_again { requested_by = S.Guest account })
+  ; S.Host_prompt (S.Request_sent_again { requested_by = S.Owner; request = None })
+  ; S.sent_again ~requested_by:(S.Guest account) ~request:"요청\n\n본문"
   ; S.Host_prompt
       (S.Autonomous_wake
          { answered_asks =
@@ -91,6 +91,21 @@ let test_invalid_json_is_rejected () =
         ]);
   rejected "request sent again without who asked"
     (`Assoc [ "kind", `String "host_prompt"; "host_prompt", `String "request_sent_again" ]);
+  let replay fields =
+    `Assoc
+      ([ "kind", `String "host_prompt"
+       ; "host_prompt", `String "request_sent_again"
+       ; "requested_by", S.to_json (S.Person S.Owner)
+       ] @ fields)
+  in
+  let digest =
+    let valid = S.to_json (S.sent_again ~requested_by:S.Owner ~request:"x") in
+    "request_sha256", Yojson.Safe.Util.member "request_sha256" valid
+  in
+  rejected "missing prefix digest" (replay [ "request_bytes", `Int 1 ]);
+  rejected "missing prefix length" (replay [ digest ]);
+  rejected "negative prefix length" (replay [ "request_bytes", `Int (-1); digest ]);
+  rejected "invalid prefix digest" (replay [ "request_bytes", `Int 1; "request_sha256", `String "" ]);
   rejected "request sent again for a host prompt"
     (`Assoc
         [ "kind", `String "host_prompt"

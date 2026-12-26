@@ -21,6 +21,7 @@ let set (state : state) output_index item =
 ;;
 
 let refusal ~raw reason = SSEParseFailed { raw; reason }
+let invalid_block_identity = refusal ~raw:"" "responses_replay:invalid_block_identity"
 
 (* {1 What a refusal shows}
 
@@ -200,7 +201,7 @@ type reasoning =
 let reasoning state emit place ~channel ~part received =
   let output_index = place.output_index in
   let* () = claim state place in
-  let* kind = claim_kind state output_index Response_replay.Reasoning in
+  let* (_ : Response_replay.kind) = claim_kind state output_index Response_replay.Reasoning in
   match received with
   | None -> Ok ()
   | Some received ->
@@ -212,15 +213,10 @@ let reasoning state emit place ~channel ~part received =
       in
       Printf.sprintf "%s part=%d bytes=%d" what part (String.length text)
     in
-    let+ () =
-      add_reasoning state emit output_index ~incoming (fun held ->
-        match received with
-        | Piece text -> Responses_reasoning_stream.delta held ~channel ~part text
-        | Whole_part text -> Responses_reasoning_stream.part_done held ~channel ~part text)
-    in
-    Option.iter
-      (fun index -> replay_as state output_index kind [ index ])
-      (item state output_index).thinking_block
+    add_reasoning state emit output_index ~incoming (fun held ->
+      match received with
+      | Piece text -> Responses_reasoning_stream.delta held ~channel ~part text
+      | Whole_part text -> Responses_reasoning_stream.part_done held ~channel ~part text)
 ;;
 
 (* A call may be absent from the terminal array. Even complete argument
@@ -333,14 +329,23 @@ let reasoning_done state emit output_index json =
   replay_as state output_index kind (Option.to_list held.thinking_block)
 ;;
 
+let call_identity (state : state) output_index =
+  Option.bind
+    (held_tool_block state output_index)
+    (Hashtbl.find_opt state.tool_block_identities)
+;;
+
+(* An unfinished item need not have a complete call payload. *)
+let reported_call_id json =
+  match Json_util.assoc_member_opt "call_id" json with
+  | Some (`String id) -> Openai_stream_state.non_blank_provider_tool_id (Some id)
+  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) | None -> None
+;;
+
 (* The id this client gave a call whose events named none. The finished item
    may name none either. *)
-let allocated_call_id (state : state) output_index =
-  match
-    Option.bind
-      (held_tool_block state output_index)
-      (Hashtbl.find_opt state.tool_block_identities)
-  with
+let allocated_call_id state output_index =
+  match call_identity state output_index with
   | Some { id; origin = Agent_core_allocated } -> Some id
   | Some { origin = Provider_supplied; _ } | None -> None
 ;;
@@ -357,7 +362,14 @@ let function_call_done state emit output_index ~response_cut_off json =
      || not (Responses_function_call.is_complete json)
      || held.disposition = Unfinished_call
   then
-    Ok (set state output_index { held with disposition = Unfinished_call })
+    (* A withdrawn call skips the decoder and tool_block. Its call_id still
+       has to agree with the block that would lose its row. *)
+    (match call_identity state output_index, reported_call_id json with
+     | Some { origin = Provider_supplied; id }, Some incoming
+       when not response_cut_off && not (String.equal id incoming) ->
+       Error invalid_block_identity
+     | (Some _ | None), (Some _ | None) ->
+       Ok (set state output_index { held with disposition = Unfinished_call }))
   else (
     let call_id = Frame.nonblank "call_id" json in
     let item =
@@ -431,15 +443,29 @@ let place_of_id (state : state) id =
     if Option.equal String.equal item.id (Some id) then Some output_index else None)
 ;;
 
-(* Events name an item's place; the array of the finished response only orders
-   the items, and may leave one out. An item keeps the place its id is known
-   by. One without a known id takes the lowest place that no other claims, so
-   two items never share one. *)
+(* A sparse echo can identify a call by call_id alone. Only an identity the
+   provider supplied can match it across different array positions. *)
+let known_place state json =
+  match Option.bind (Frame.nonblank "id" json) (place_of_id state) with
+  | Some _ as place -> place
+  | None ->
+    (match Frame.string "type" json, reported_call_id json with
+     | Some "function_call", Some id ->
+       Index_map.to_seq state.responses_items
+       |> Seq.find_map (fun (output_index, _) ->
+         match call_identity state output_index with
+         | Some { origin = Provider_supplied; id = held } when String.equal held id ->
+           Some output_index
+         | Some _ | None -> None)
+     | (Some _ | None), (Some _ | None) -> None)
+;;
+
+(* Events name an item's place. A terminal array may omit or reorder items.
+   An item without a known identity takes the lowest unclaimed place. *)
 let places state items =
-  let known =
-    List.map (fun item -> Option.bind (Frame.nonblank "id" item) (place_of_id state)) items
-  in
-  let claimed = Index_set.of_list (List.filter_map Fun.id known) in
+  let known = List.map (known_place state) items in
+  let identified = List.filter_map Fun.id known in
+  let claimed = Index_set.of_list identified in
   let rec free place = if Index_set.mem place claimed then free (place + 1) else place in
   let number next = function
     | Some place -> next, place
@@ -447,34 +473,45 @@ let places state items =
       let place = free next in
       place + 1, place
   in
-  snd (List.fold_left_map number 0 known)
+  (* Two entries in one terminal array cannot replace the same group. *)
+  if Index_set.cardinal claimed <> List.length identified
+  then Error invalid_block_identity
+  else Ok (snd (List.fold_left_map number 0 known))
 ;;
 
-let forget_replayed (state : state) =
-  state.responses_items
-  <- Index_map.map
-       (fun (item : Responses_item.t) ->
-          (* The final array supplies the replay, but may omit an open call
-             or one an earlier output_item.done already marked incomplete. *)
-          match item.disposition with
-          | Replay _ -> { item with disposition = Pending }
-          | Pending | Open_call | Unfinished_call -> item)
-       state.responses_items
+(* The final array replaces only the groups it echoes. Other completed items
+   keep their output_item.done boundaries, even if the array is empty. *)
+let take_echo state emit ~response_cut_off (output_index, json) =
+  let held = item state output_index in
+  (match held.disposition with
+   | Replay _ -> set state output_index { held with disposition = Pending }
+   | Pending | Open_call | Unfinished_call -> ());
+  Result.iter_error emit (take_item state emit output_index ~response_cut_off json)
 ;;
 
 (* Blocks are numbered as items are taken, and the replay names them in that
    order. So the items are taken by place, not in the order of the array. *)
 let take_items state emit ~response_cut_off items =
-  forget_replayed state;
-  List.combine (places state items) items
-  |> List.stable_sort (fun (left, _) (right, _) -> Int.compare left right)
-  |> List.iter (fun (output_index, item) ->
-    Result.iter_error emit (take_item state emit output_index ~response_cut_off item))
+  match places state items with
+  | Error failure -> emit failure
+  | Ok indices ->
+    List.combine indices items
+    |> List.stable_sort (fun (left, _) (right, _) -> Int.compare left right)
+    |> List.iter (take_echo state emit ~response_cut_off)
 ;;
 
-let terminal_item (state : state) emit ~response_cut_off (output_index, (item : Responses_item.t)) =
+let terminal_item (state : state) emit ~response_cut_off ~explicit_output
+      (output_index, (item : Responses_item.t)) =
   match item.disposition with
-  | Pending -> None
+  | Pending ->
+    (* Reasoning fragments can stand alone only when output was omitted.
+       With an explicit array an uncovered fragment must still fail. *)
+    if explicit_output
+    then None
+    else
+      Option.map
+        (fun index -> Replay_item (Response_replay.Reasoning, [ index ]))
+        item.thinking_block
   | Replay (kind, indices) -> Some (Replay_item (kind, indices))
   | Open_call | Unfinished_call ->
     (match Hashtbl.find_opt state.tool_block_indices output_index with
@@ -484,7 +521,7 @@ let terminal_item (state : state) emit ~response_cut_off (output_index, (item : 
        Some (Replay_item (Response_replay.Function_call, [ index ]))
      | Some (Tool_index_single index) -> Some (Incomplete_function_call index)
      | Some (Tool_index_ambiguous _) ->
-       emit (refusal ~raw:"" "responses_replay:invalid_block_identity");
+       emit invalid_block_identity;
        None)
 ;;
 
@@ -496,13 +533,16 @@ let response_done (state : state) emit ~response_cut_off response =
   in
   Option.iter (take_items state emit ~response_cut_off) output;
   let items = Index_map.bindings state.responses_items in
-  let terminal = List.filter_map (terminal_item state emit ~response_cut_off) items in
+  let explicit_output = Option.is_some output in
+  let terminal =
+    List.filter_map (terminal_item state emit ~response_cut_off ~explicit_output) items
+  in
   let needs_empty_grouping =
     List.exists
       (fun (_, (item : Responses_item.t)) ->
          match item.disposition with
          | Open_call | Unfinished_call -> true
-         | Pending | Replay _ -> Option.is_some output && Option.is_some item.thinking_block)
+         | Pending | Replay _ -> explicit_output && Option.is_some item.thinking_block)
       items
   in
   if not (List.is_empty terminal) || needs_empty_grouping

@@ -169,29 +169,42 @@ let unfinished_item_done_survives_echo () =
      && response.content = [ ToolUse { id = "cut"; name = "test"; input = `Assoc [] } ])
 ;;
 
-let check_sibling_done_without_output ~done_seen pieces =
+let check_sibling_output ~done_seen pieces (label, echo) =
   let state, acc = start () in
   let cut = unfinished_call state acc pieces in
   if done_seen then done_item state acc 1 cut;
   done_item state acc 2 call;
-  let response = response_event [ "status", `String "completed" ] in
+  let response = response_event (("status", `String "completed") :: echo cut) in
   let events, _ =
     Stream.responses_sse_to_events state (Some "response.completed") (Yojson.Safe.to_string response)
   in
   List.iter (Acc.accumulate_event acc) events;
-  Alcotest.(check bool) "the wire stop includes a completed sibling from item.done" true
+  Alcotest.(check bool) (label ^ " retains the wire tool stop") true
     (List.exists
        (function MessageDelta { stop_reason = Some StopToolUse; _ } -> true | _ -> false)
        events);
-  Alcotest.(check bool) "only the sibling is replayed" true (equal_items (replay acc) [ call ])
+  let answer = result acc in
+  Alcotest.(check bool) (label ^ " keeps the completed call exactly once") true
+    (answer.stop_reason = StopToolUse && answer.unreadable_tool_uses = []
+     && answer.content = [ ToolUse { id = "call"; name = "test"; input = `Assoc [] } ]);
+  Alcotest.(check bool) (label ^ " replays only the sibling") true (equal_items (replay acc) [ call ])
 ;;
 
-let sibling_done_without_output () =
+let sibling_output () =
+  let output items = [ "output", `List items ] in
   List.iter
-    (fun pieces ->
-       check_sibling_done_without_output ~done_seen:false pieces;
-       check_sibling_done_without_output ~done_seen:true pieces)
-    [ []; [ {|{"q":|} ]; [ "{}" ] ]
+    (fun delivery ->
+       List.iter
+         (fun pieces ->
+            check_sibling_output ~done_seen:false pieces delivery;
+            check_sibling_output ~done_seen:true pieces delivery)
+         [ []; [ {|{"q":|} ]; [ "{}" ] ])
+    [ "absent output", (fun _ -> [])
+    ; "empty output", (fun _ -> output [])
+    ; "only the unfinished call", (fun cut -> output [ cut ])
+    ; "only the completed call by call_id", (fun _ -> output [ call ])
+    ; "both calls in reverse order", (fun cut -> output [ call; cut ])
+    ]
 ;;
 
 let conflicting_phase ()=let state,acc=start()in done_item state acc 0(item ~phase:(`String"commentary")["same"]);terminal state acc[item ~phase:(`String"final_answer")["same"]];match Acc.finalize_stream_acc acc with Error _->()|Ok _->Alcotest.fail"a completed item changed its phase"
@@ -228,6 +241,124 @@ let encrypted_reasoning_fields =
   ; "encrypted_content", `String "unchanged-opaque-ciphertext"
   ; "summary", `List []
   ]
+
+let sparse_done_groups () =
+  let message = named "msg" (item ~phase:(`String "commentary") [ "checking" ]) in
+  let reasoning = `Assoc encrypted_reasoning_fields in
+  let check echo =
+    let state, acc = start () in
+    done_item state acc 0 message;
+    let cut = unfinished_call state acc [ "{}" ] in
+    done_item state acc 1 cut;
+    done_item state acc 2 reasoning;
+    done_item state acc 3 call;
+    terminal state acc echo;
+    let answer = result acc in
+    Alcotest.(check bool) "a sparse echo retains all finished items in their original order" true
+      (answer.content =
+         [ Text "checking"
+         ; RedactedThinking (Yojson.Safe.to_string reasoning)
+         ; ToolUse { id = "call"; name = "test"; input = `Assoc [] }
+         ]);
+    Alcotest.(check bool) "saved groups keep the native message phase and reasoning" true
+      (Option.bind answer.telemetry (fun t -> t.response_replay)
+       = Some
+           [ { Response_replay.kind = Response_replay.Message Response_replay.Commentary
+             ; content_count = 1 }
+           ; { Response_replay.kind = Response_replay.Reasoning; content_count = 1 }
+           ; { Response_replay.kind = Response_replay.Function_call; content_count = 1 }
+           ])
+  in
+  List.iter check [ []; [ message ]; [ reasoning ]; [ call; message ] ]
+;;
+
+let terminal_call_correction () =
+  let first status =
+    `Assoc
+      [ "type", `String "function_call"
+      ; "call_id", `String "withdrawn"
+      ; "status", `String status
+      ; "name", `String "test"
+      ; "arguments", `String "{}"
+      ]
+  in
+  let check correction =
+    let state, acc = start () in
+    done_item state acc 0 call;
+    done_item state acc 1 (named "fc" (first "completed"));
+    terminal state acc [ correction ];
+    let answer = result acc in
+    Alcotest.(check bool) "a correction withdraws only the identified call" true
+      (answer.stop_reason = StopToolUse && answer.unreadable_tool_uses = []
+       && equal_items (replay acc) [ call ])
+  in
+  let correction = first "incomplete" in
+  check correction;
+  check (named "fc" correction);
+  let state, acc = start () in
+  done_item state acc 0 (first "completed");
+  terminal state acc [ correction ];
+  let answer = result acc in
+  Alcotest.(check bool) "withdrawing the last completed call ends the turn" true
+    (answer.stop_reason = EndTurn && answer.content = [] && answer.unreadable_tool_uses = [])
+;;
+
+let rejected_terminal_echo () =
+  let check (expected, output) =
+    let state, acc = start () in
+    done_item state acc 1 (named "fc" call);
+    terminal state acc output;
+    match Acc.finalize_stream_acc acc with
+    | Error (Stream_parse_failed { reason; _ }) ->
+      Alcotest.(check string) "invalid echo is still rejected" expected reason
+    | Error _ | Ok _ -> Alcotest.fail "an invalid echo reused the previous call"
+  in
+  List.iter check
+    [ "responses_replay:conflicting_output_item_identity", [ named "other" call ]
+    ; "responses_replay:conflicting_item_kind_or_phase", [ named "fc" (item [ "other" ]) ]
+    ; "responses_replay:malformed_function_call",
+      [ named "fc" (`Assoc [ "type", `String "function_call"; "call_id", `String "call" ]) ]
+    ; "responses_replay:invalid_block_identity", [ call; call ]
+    ; "responses_replay:invalid_block_identity",
+      [ named "fc"
+          (`Assoc
+             [ "type", `String "function_call"
+             ; "status", `String "incomplete"
+             ; "call_id", `String "different"
+             ])
+      ]
+    ]
+;;
+
+let empty_output_rules () =
+  let state, acc = start () in
+  terminal state acc [];
+  let empty = result acc in
+  Alcotest.(check bool) "no output leaves no replay" true
+    (empty.content = [] && empty.stop_reason = EndTurn
+     && Option.bind empty.telemetry (fun t -> t.response_replay) = None);
+  let state, acc = start () in
+  delta state acc 0 0 "visible";
+  terminal state acc [];
+  Alcotest.(check bool) "plain text survives without native item metadata" true
+    ((result acc).content = [ Text "visible" ]);
+  let fragment () =
+    let state, acc = start () in
+    feed state acc "response.reasoning_text.delta"
+      (`Assoc [ "output_index", `Int 0; "content_index", `Int 0; "delta", `String "fragment" ]);
+    state, acc
+  in
+  let state, acc = fragment () in
+  feed state acc "response.completed" (response_event [ "status", `String "completed" ]);
+  (match (result acc).content with
+   | [ Thinking { content = "fragment"; _ } ] -> ()
+   | _ -> Alcotest.fail "omitting output lost the streamed reasoning");
+  let state, acc = fragment () in
+  terminal state acc [];
+  match Acc.finalize_stream_acc acc with
+  | Error (Stream_parse_failed { reason = "responses_replay:uncovered_content"; _ }) -> ()
+  | Error _ | Ok _ -> Alcotest.fail "a reasoning fragment cannot stand in for a finished item"
+;;
 
 let encrypted_reasoning_reordered () =
   let state, acc = start () in
@@ -480,7 +611,11 @@ let () = Alcotest.run "provider replay conformance" [
   Alcotest.test_case "incomplete malformed call" `Quick Streams.incomplete_malformed_tool;
   Alcotest.test_case "unfinished sibling at every argument boundary" `Quick Streams.unfinished_sibling;
   Alcotest.test_case "unfinished item survives a partial terminal echo" `Quick Streams.unfinished_item_done_survives_echo;
-  Alcotest.test_case "sibling done without a terminal output" `Quick Streams.sibling_done_without_output;
+  Alcotest.test_case "completed sibling across sparse output" `Quick Streams.sibling_output;
+  Alcotest.test_case "sparse echoes retain done groups" `Quick Streams.sparse_done_groups;
+  Alcotest.test_case "terminal call correction" `Quick Streams.terminal_call_correction;
+  Alcotest.test_case "invalid terminal echo" `Quick Streams.rejected_terminal_echo;
+  Alcotest.test_case "empty output boundaries" `Quick Streams.empty_output_rules;
   Alcotest.test_case "encrypted reasoning key order" `Quick Streams.encrypted_reasoning_reordered;
   Alcotest.test_case "changed encrypted reasoning" `Quick Streams.encrypted_reasoning_changed;
   Alcotest.test_case "id-less encrypted reasoning echo" `Quick Streams.encrypted_reasoning_blank_echo_id;

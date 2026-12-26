@@ -68,6 +68,48 @@ let test_a_match_across_a_cut_is_in_the_row_it_starts_in () =
   Alcotest.(check (list int)) "a blank query matches nothing" []
     (Artifact_body.matches ~query:"  " rows)
 
+let test_two_widths_are_both_kept () =
+  let content = "one line\nand another" in
+  let tab = source_rows ~width:60 content in
+  let window = source_rows ~width:40 content in
+  Alcotest.(check bool) "the tab's rows are not wrapped again" true
+    (tab == source_rows ~width:60 content);
+  Alcotest.(check bool) "nor the window's" true
+    (window == source_rows ~width:40 content)
+
+let test_found_rows_stand_out_in_every_format () =
+  let html = "<p>needle</p>\n<p>plain</p>\n<p>needle</p>" in
+  let width = 40 in
+  let check format ~mime ~view content =
+    let artifact, knowledge = knowledge ~mime content in
+    let rows =
+      Artifact_body.rows ~theme ~lang:Say.Lang_en ~width (view knowledge) artifact
+    in
+    let height = List.length rows in
+    let grid = Cell_grid.create ~cols:width ~rows:height in
+    Masc_tui_screens_core.Artifact_body_view.draw grid
+      ~rect:(Rect.make ~x:0 ~y:0 ~w:width ~h:height)
+      ~theme ~scroll:0
+      ?search:(Artifact_body.search ~query:"needle" ~position:1 rows)
+      rows;
+    let background y = (Cell_grid.get grid ~x:0 ~y).style.bg in
+    let differ what a b =
+      Alcotest.(check bool) (format ^ ": " ^ what) false
+        (Color.equal (background a) (background b))
+    in
+    match
+      (Artifact_body.matches ~query:"needle" rows, Artifact_body.matches ~query:"plain" rows)
+    with
+    | [ found; current ], [ plain ] ->
+        differ "a found row stands out" found plain;
+        differ "the current row stands out more" current found
+    | _, _ -> Alcotest.failf "%s: the rows to find are missing" format
+  in
+  check "page" ~mime:"text/html" ~view:Fun.id html;
+  check "source" ~mime:"text/html"
+    ~view:Knowledge_documents_store.toggle_artifact_view_mode html;
+  check "prose" ~mime:"text/markdown" ~view:Fun.id "needle\n\nplain\n\nneedle"
+
 let row_text grid y =
   List.init (Cell_grid.cols grid) (fun x ->
       match (Cell_grid.get grid ~x ~y).glyph with
@@ -126,6 +168,10 @@ let () =
             test_a_long_source_line_keeps_every_character;
           Alcotest.test_case "a match across a cut is in the row it starts in" `Quick
             test_a_match_across_a_cut_is_in_the_row_it_starts_in;
+          Alcotest.test_case "two widths are both kept" `Quick
+            test_two_widths_are_both_kept;
+          Alcotest.test_case "found rows stand out in every format" `Quick
+            test_found_rows_stand_out_in_every_format;
         ] );
       ( "window",
         [

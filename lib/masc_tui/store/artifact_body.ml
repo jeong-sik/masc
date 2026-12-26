@@ -53,22 +53,27 @@ let source_rows ~width source =
     ~blank:(String.make (number_width + 1) ' ')
 
 (* A frame asks for these rows to draw them, to search them and to measure
-   their scroll, and a body can be a whole file. Pages and prose are kept by
-   their own renderers. *)
-let last_unstyled = Atomic.make None
+   their scroll, and a body can be a whole file. Two are kept because a frame
+   draws the Artifacts tab and the media viewer over it, which differ in width.
+   Pages and prose are kept by their own renderers. *)
+let max_kept_unstyled = 2
+let kept_unstyled = Atomic.make []
 
 let unstyled ~width kind source =
-  match Atomic.get last_unstyled with
-  | Some (kind', width', source', rows)
-    when kind = kind' && Int.equal width width' && String.equal source source' ->
-      rows
-  | Some _ | None ->
+  let kept = Atomic.get kept_unstyled in
+  let is_asked_for (kind', width', source', _) =
+    kind = kind' && Int.equal width width' && String.equal source source'
+  in
+  match List.find_opt is_asked_for kept with
+  | Some (_, _, _, rows) -> rows
+  | None ->
       let rows =
         match kind with
         | Json -> json_rows ~width source
         | Source -> source_rows ~width source
       in
-      Atomic.set last_unstyled (Some (kind, width, source, rows));
+      Atomic.set kept_unstyled
+        (List.take max_kept_unstyled ((kind, width, source, rows) :: kept));
       rows
 
 let is_blank =

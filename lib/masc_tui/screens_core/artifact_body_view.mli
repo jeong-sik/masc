@@ -12,5 +12,6 @@ val draw :
   ?search:Artifact_body.search ->
   Artifact_body.row list ->
   unit
-(** The rows from [scroll] on that fit [rect]. Rows that [search] found stand
-    out, and the current one more so. *)
+(** The rows from [scroll] on that fit [rect], on one background that also fills
+    what they leave of it. Rows that [search] found stand out, and the current
+    one more so. *)

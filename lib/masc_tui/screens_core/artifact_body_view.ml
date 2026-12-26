@@ -20,22 +20,25 @@ let styled (theme : Theme.t) standing (style : Style.t) =
       Style.make ~fg:(Color.of_rgb theme.surface_0) ~bg:(Color.of_rgb theme.accent)
         ~attrs:Attr.bold ()
 
+let background (theme : Theme.t) = Color.of_rgb theme.surface_1
+
+let fill grid ~rect ~theme standing =
+  Cell_grid.fill_rect ~clip:rect grid ~rect
+    ~style:(styled theme standing (Typography.primary ~bg:(background theme) theme))
+    ()
+
 let draw_row grid ~(rect : Rect.t) ~(theme : Theme.t) standing row =
-  let bg = Color.of_rgb theme.surface_1 in
+  let bg = background theme in
   let styled = styled theme standing in
-  let clear () =
-    Cell_grid.fill_rect ~clip:rect grid ~rect ~style:(styled (Typography.primary ~bg theme))
-      ()
-  in
   match row with
   | Artifact_body.Html line ->
       Html_doc.draw_line grid ~rect ~style_override:(styled line.style) line
   | Artifact_body.Markdown line ->
-      clear ();
+      fill grid ~rect ~theme standing;
       let restyled (span : Markdown.styled_span) = { span with style = styled span.style } in
       Markdown.draw_line grid ~rect { line with spans = List.map restyled line.spans }
   | Artifact_body.Plain { gutter; text; continues = _ } ->
-      clear ();
+      fill grid ~rect ~theme standing;
       let put ~x ~style text =
         Cell_grid.put_text ~clip:rect grid ~x ~y:rect.y ~style text
       in
@@ -45,10 +48,12 @@ let draw_row grid ~(rect : Rect.t) ~(theme : Theme.t) standing row =
           : int)
 
 let draw grid ~(rect : Rect.t) ~theme ~scroll ?search rows =
-  if not (Rect.is_empty rect) then
+  if not (Rect.is_empty rect) then begin
+    fill grid ~rect ~theme Usual;
     List.drop scroll rows |> List.take rect.h
     |> List.iteri (fun offset row ->
            draw_row grid ~theme
              ~rect:(Rect.make ~x:rect.x ~y:(rect.y + offset) ~w:rect.w ~h:1)
              (standing (scroll + offset) search)
              row)
+  end

@@ -1057,6 +1057,8 @@ export function openConnectionPanel(): void {
 
 export interface PendingApprovalItem {
   readonly approvalId: string
+  /** Only on the last displayed copy. A fresh queue reply replaces the whole row. */
+  readonly awaitingDecisionRead?: true
   readonly keeper: string
   readonly toolCallId: string
   readonly tool: string
@@ -1587,13 +1589,16 @@ function runHitlSource(
   inflightHitlBySource.set(key, entry)
   hitlLoading.value = true
 
+  const checkingDecision = key === 'approvals' && pendingApprovals.peek().some(row => row.awaitingDecisionRead)
+  if (checkingDecision) setHitlSourceState('approvals', { kind: 'unread' })
+
   const isCurrent = (): boolean =>
     inflightHitlBySource.get(key) === entry && isEpochCurrent(startEpoch)
   const reqOpts = {
     fetchImpl,
     signal: ctrl.signal,
     timeoutMs: timeoutMs ?? DEFAULT_GET_TIMEOUT_MS,
-    noStore: recheck,
+    noStore: recheck || checkingDecision,
   }
 
   const job = fetchSingleHitlSource(key, startEpoch, workspaceId, reqOpts, isCurrent).finally(() => {
@@ -1685,6 +1690,11 @@ export function readPendingHitlNow(fetchImpl?: typeof fetch): Promise<void> {
   return refreshPendingHitl(fetchImpl)
 }
 
+export function recheckToolApprovals(fetchImpl?: typeof fetch): void {
+  if (!canAccessMemberWorkspace(authSession.peek())) return
+  void runHitlSource('approvals', currentSessionEpoch(), activeWorkspaceId.peek(), fetchImpl, undefined, 'recheck')
+}
+
 export async function submitFastToolApproval(
   item: PendingApprovalItem,
   decision: 'approve' | 'deny',
@@ -1694,6 +1704,13 @@ export async function submitFastToolApproval(
   | { readonly ok: false; readonly message: string; readonly tone: 'warning' | 'error' }
 > {
   if (!item.viewerCanAnswer) return { ok: false, message: KEEPER_ANSWER_LOCKED, tone: 'error' }
+  const sameRequest = (row: PendingApprovalItem) => row.workspaceId === item.workspaceId
+    && row.keeper === item.keeper && row.approvalId === item.approvalId
+    && row.toolCallId === item.toolCallId && row.revision === item.revision
+  const current = pendingApprovals.peek().find(sameRequest)
+  if (!current || current.awaitingDecisionRead || !current.viewerCanAnswer) {
+    return { ok: false, message: '목록에서 승인 요청을 다시 확인하세요.', tone: 'warning' }
+  }
   const startEpoch = currentSessionEpoch()
   const res = await apiMutate<Record<string, unknown>>(
     'POST',
@@ -1723,15 +1740,16 @@ export async function submitFastToolApproval(
       summary: `${label} ${unconfirmed ? '미확인' : '실패'} (${item.keeper}/${item.tool || item.approvalId})`,
       detail: message,
     })
-    if (unconfirmed && canAccessMemberWorkspace(authSession.peek())) {
-      void runHitlSource('approvals', startEpoch, activeWorkspaceId.peek(), fetchImpl, undefined, 'recheck')
-    }
+    if (unconfirmed) batch(() => {
+      pendingApprovals.value = pendingApprovals.peek().map(row =>
+        sameRequest(row) ? { ...row, awaitingDecisionRead: true } : row,
+      )
+      recheckToolApprovals(fetchImpl)
+    })
     return { ok: false, message, tone: unconfirmed ? 'warning' : 'error' }
   }
   batch(() => {
-    pendingApprovals.value = pendingApprovals.peek().filter(
-      (row) => row.approvalId !== item.approvalId,
-    )
+    pendingApprovals.value = pendingApprovals.peek().filter(row => !sameRequest(row))
     rereadHitlAfterDecision(['approvals'], fetchImpl)
     resourceCache.invalidateTopic('tool_approval')
     pushShellToast(

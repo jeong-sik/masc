@@ -33,6 +33,7 @@ import { isImeComposing } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { err, ok, type Result } from '../../lib/result'
 import { useSettled } from '../../lib/settled-press'
+import { ApprovalRecheck } from '../../shell/approval-recheck'
 import { isRecord } from '../../lib/type-guards'
 import {
   isMobileViewport,
@@ -320,6 +321,7 @@ export function KeeperChatApprovals(props: {
 
   const replaced = (row: ChatApproval) => (shownRevisions[row.id] ?? revisionOf(row)) !== revisionOf(row)
   const decide = async (row: ChatApproval, decision: Decision): Promise<boolean> => {
+    if (row.kind === 'tool' && row.item.awaitingDecisionRead) return false
     if (!canDecide(row) || revisionOf(row) === null || replaced(row)) return false
     if (sendingRef.current.has(row.id)) return false
     sendingRef.current.add(row.id)
@@ -433,7 +435,7 @@ export function KeeperChatApprovals(props: {
                       ${row.askedAt !== null && html`<${WaitedFor} askedAt=${row.askedAt} />`}
                     </div>
                     <div className="ap-fast-actions">
-                      ${canDecide(row) ? html`
+                      ${row.kind === 'tool' && row.item.awaitingDecisionRead ? html`<${ApprovalRecheck} />` : canDecide(row) ? html`
                         <button
                           type="button"
                           className="btn-primary ap-fast-btn"

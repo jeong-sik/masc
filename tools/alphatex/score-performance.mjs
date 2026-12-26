@@ -211,6 +211,34 @@ function selected(tracks, count) {
   return index => tracks.includes(index)
 }
 
+// Standard MIDI carries one conductor key. Undo each staff's written
+// transposition in fifths and write only an unambiguous concert key.
+function concertKeys(score, bars, sounds) {
+  const staves = score.tracks.flatMap((track, i) => sounds(i) ? track.staves.filter(s => !s.isPercussion) : [])
+  if (!staves.length) return []
+  const events = []
+  let previous = { fifths: 0, minor: 0 }
+  for (const { tick, index } of bars) {
+    let key
+    for (const staff of staves) {
+      const bar = staff.bars[index], shift = staff.displayTranspositionPitch
+      if (!bar || !Number.isInteger(shift) || !Number.isInteger(bar.keySignature) ||
+          Math.abs(bar.keySignature) > 7 || ![0, 1].includes(bar.keySignatureType)) return []
+      // Seven fifths are one semitone modulo an octave. Keep the source
+      // spelling (e.g. C flat) when only the octave changes.
+      let fifths = bar.keySignature + 7 * (shift % 12)
+      if (Math.abs(fifths) > 7) fifths -= Math.round(fifths / 12) * 12
+      const minor = bar.keySignatureType
+      if (key && ((key.fifths - fifths) % 12 !== 0 || key.minor !== minor)) return []
+      key ??= { fifths, minor }
+    }
+    if (previous.fifths !== key.fifths || previous.minor !== key.minor)
+      events.push(meta(tick, 0x59, [key.fifths & 0xff, key.minor]))
+    previous = key
+  }
+  return events
+}
+
 // The score with its MIDI source document, and its bars in the order they play.
 export function scorePerformance(alphaTab, { score, settings }, { tracks, notation, onTabAttack, preserveSilentTracks = false } = {}) {
   const sounds = selected(tracks, score.tracks.length)
@@ -250,7 +278,7 @@ export function scorePerformance(alphaTab, { score, settings }, { tracks, notati
       onTabAttack({ track, ...routes[track][index], tick: on, pitch: key }, position)
     }
   }
-  lists[0] = [...played.conductor, ...lists[0]].sort((a, b) => a.tick - b.tick)
+  lists[0] = [...played.conductor, ...concertKeys(score, played.bars, sounds), ...lists[0]].sort((a, b) => a.tick - b.tick)
   const end = parts.flatMap(part => part.notes).reduce((end, note) => Math.max(end, note.off), played.end)
   const midi = midiSourceFromTracks(lists.map((events, index) => {
     const name = score.tracks[index].name

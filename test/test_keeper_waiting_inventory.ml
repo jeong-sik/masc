@@ -2730,10 +2730,10 @@ let () =
             test_public_board_rows_withhold_unverified_identity
         ; test_case "event queue pending is visible" `Quick
             test_event_queue_pending_is_visible
-        ; test_case "a person's patch is not quoted" `Quick
-            test_a_persons_patch_is_not_quoted
         ; test_case "a person's queue waits for a Runtime" `Quick
             test_a_persons_queue_waits_for_a_runtime
+        ; test_case "a person's patch is not quoted" `Quick
+            test_a_persons_patch_is_not_quoted
         ; test_case "a settled composition row names what finished" `Quick
             test_settled_composition_row_names_what_finished
         ; test_case "pending connector groups follow exact reprioritization" `Quick

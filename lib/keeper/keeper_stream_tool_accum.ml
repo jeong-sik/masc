@@ -1050,8 +1050,8 @@ let record_official_execution_id t ~block_index ~tool_call_id ~execution_id =
    separate from the identity check below lets the malformed-but-tool-typed
    case (deliverable, no id/name) be told apart from a genuinely non-tool
    start (not deliverable): the bridge voids the former
-   (Tool_start_missing_identity, keeper_chat_agent_core_stream_bridge.ml's
-   ContentBlockStart handler) and leaves the latter's index untouched. *)
+   (Tool_start_missing_identity, [Keeper_chat_bridge_tools.start]) and leaves
+   the latter's index untouched. *)
 let stream_start_is_tool_progress (evt : Agent_core.Types.sse_event) =
   match evt with
   | Agent_core.Types.ContentBlockStart _ ->

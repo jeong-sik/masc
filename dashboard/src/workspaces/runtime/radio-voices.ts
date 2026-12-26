@@ -3,7 +3,7 @@ import { Schema } from '../../lib/wire-schema'
 import { authSession, canManageWorkspaceContent, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
-import { isRecord, isStringArray } from '../../lib/type-guards'
+import { isRecord } from '../../lib/type-guards'
 import { parseStationSettings, type SettingChange } from './radio-station-settings'
 import { isServingWorker, type LaneAddonInstanceRow } from './types'
 
@@ -34,9 +34,9 @@ export type VoiceSection = 'models' | 'backchannel_models'
 
 export function radioVoiceCandidate(instance: LaneAddonInstanceRow) {
   // The installer uses the operator's installation name as the package ID.
-  const tools = instance.package?.exported_tools
+  const tools = instance.package?.exported_tools ?? []
   return instance.package?.ui_category === 'voice_media'
-    && isStringArray(tools) && tools.includes('radio_status') && tools.includes('radio_speak')
+    && tools.includes('radio_status') && tools.includes('radio_speak')
     && (!instance.package.id || instance.package.id === instance.addon_id)
     && isServingWorker(instance)
 }

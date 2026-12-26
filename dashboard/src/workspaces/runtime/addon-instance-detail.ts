@@ -93,9 +93,7 @@ export function LaneAddonReadings({ instance, rows }: {
   const presentation = instance.package?.presentation
   const readings = presentation?.readings ?? []
   const description = presentation?.description ?? null
-  const exportedTools = Array.isArray(instance.package?.exported_tools)
-    ? instance.package.exported_tools.filter((t): t is string => typeof t === 'string' && t.trim() !== '')
-    : []
+  const exportedTools = instance.package?.exported_tools ?? []
   const ownedRows = rows.filter(
     (row) => typeof row.lane_id === 'string' && row.lane_id.startsWith(`${instance.instance_id}/`),
   )

@@ -1,11 +1,12 @@
 /**
  * The Logs snapshot (`Query.dashboardLogs`): the newest rows of the live ring,
  * or, with an installation id, that installation's rows from the daily files.
+ * And the frames of the live stream, which hold the same rows.
  *
  * A row the screen cannot read fails the whole read. Dropping it or giving it
  * another level or time would leave a log list that looks complete and is not.
- * Only `details` has a way out: it is free-form JSON, so text that is not an
- * object stays in the row under `detailsJson` as the server sent it.
+ * Only `details` has a way out: it is free-form JSON, so anything that is not
+ * an object stays in the row as text under `detailsJson`.
  */
 
 import { graphql } from 'relay-runtime'
@@ -14,6 +15,14 @@ import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/rela
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
+import {
+  describeWireType,
+  expectRecordElements,
+  expectRequiredArrayField,
+  expectRequiredNumberField,
+  expectRequiredStringField,
+  expectWireRecord,
+} from '../../lib/wire-decode'
 import type { TimelineEntry, TimelineLevel } from './types'
 import { decodeFailed } from '../../core/transport'
 
@@ -61,19 +70,27 @@ function timelineLevel(level: LogRow['level']): TimelineLevel | null {
   }
 }
 
-/** The details object of a row; any other JSON, or text that is not JSON, stays whole. */
-function detailsOf(detailsJson: string): Readonly<Record<string, unknown>> {
-  let parsed: unknown
+/** The details object of a row; any other JSON stays whole. */
+function detailsOf(details: unknown): TimelineEntry['details'] {
+  if (details === null) return {}
+  return isRecord(details) ? details : { detailsJson: JSON.stringify(details) }
+}
+
+/** The snapshot sends the details as text; text that is not JSON stays whole too. */
+function detailsOfText(detailsJson: string): TimelineEntry['details'] {
+  let details: unknown
   try {
-    parsed = JSON.parse(detailsJson)
+    details = JSON.parse(detailsJson)
   } catch {
     return { detailsJson }
   }
-  if (parsed === null) return {}
-  return isRecord(parsed) ? parsed : { detailsJson }
+  return detailsOf(details)
 }
 
-function timelineEntryOf(row: LogRow): Result<TimelineEntry, ApiError> {
+function timelineEntryOf(
+  row: Omit<LogRow, 'detailsJson'>,
+  details: TimelineEntry['details'],
+): Result<TimelineEntry, ApiError> {
   const level = timelineLevel(row.level)
   if (level === null) {
     return err(decodeFailed(`로그 ${row.seq}번의 수준(${String(row.level)})을 알 수 없습니다.`))
@@ -93,8 +110,44 @@ function timelineEntryOf(row: LogRow): Result<TimelineEntry, ApiError> {
     keeper: row.keeperName === '' ? null : row.keeperName,
     turnId: row.turnId ?? null,
     message: row.message,
-    details: detailsOf(row.detailsJson),
+    details,
   })
+}
+
+const LOGS_STREAM = 'GET /api/v1/dashboard/logs/stream'
+
+/** One frame of the live stream. `reset` puts its rows in place of those the
+ *  client holds; without it they are newer than the last frame. */
+export function decodeLogsFrame(raw: unknown): {
+  readonly reset: boolean
+  readonly entries: readonly TimelineEntry[]
+} {
+  const frame = expectWireRecord(raw, LOGS_STREAM)
+  if (typeof frame.reset !== 'boolean') {
+    throw new Error(`${LOGS_STREAM}: "reset" 필드는 필수 불리언입니다 (${describeWireType(frame.reset)} 수신).`)
+  }
+  const lines = expectRecordElements<Record<string, unknown>>(
+    expectRequiredArrayField(frame, 'entries', LOGS_STREAM),
+    'entries',
+    LOGS_STREAM,
+  )
+  const entries = lines.map((line, index) => {
+    const where = `${LOGS_STREAM} entries[${index}]`
+    const entry = timelineEntryOf({
+      seq: expectRequiredNumberField(line, 'seq', where),
+      ts: expectRequiredStringField(line, 'ts', where),
+      // Relay's type calls a level it does not know '%future added value'; `timelineLevel` refuses it.
+      level: expectRequiredStringField(line, 'level', where) as LogRow['level'],
+      source: expectRequiredStringField(line, 'source', where),
+      module: expectRequiredStringField(line, 'module', where),
+      keeperName: expectRequiredStringField(line, 'keeper_name', where),
+      turnId: line.turn_id === null ? null : expectRequiredNumberField(line, 'turn_id', where),
+      message: expectRequiredStringField(line, 'message', where),
+    }, detailsOf(line.details))
+    if (!entry.ok) throw new Error(entry.error.message)
+    return entry.value
+  })
+  return { reset: frame.reset, entries }
 }
 
 export async function readLogsSnapshot(
@@ -114,7 +167,7 @@ export async function readLogsSnapshot(
   }
   const rows: TimelineEntry[] = []
   for (const row of res.value.dashboardLogs.entries) {
-    const entry = timelineEntryOf(row)
+    const entry = timelineEntryOf(row, detailsOfText(row.detailsJson))
     if (!entry.ok) return entry
     rows.push(entry.value)
   }

@@ -310,6 +310,24 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     expect(Array.from(packages.options, (option) => option.value)).toContain('camera')
   })
 
+  it.each([
+    ['an entry of a kind', { kind: 'bundle' }, 'bundle'],
+    ['an image state', { image: { state: 'pulling' } }, 'pulling'],
+  ])('opens no package list on %s it does not know, and names it', async (_what, field, named) => {
+    serveCatalogPackage({
+      manifest_path: '/ws/.masc/packages/alpha/lane.toml', id: 'alpha', title: 'Alpha', revision: '1.0.0', ...field,
+    })
+
+    const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await within(container).findByRole('button', { name: '패키지 탐색' }))
+
+    await vi.waitFor(() => {
+      const alerts = within(container).queryAllByRole('alert').map((alert) => alert.textContent)
+      expect(alerts.join('\n')).toContain(named)
+    })
+    expect(container.textContent).not.toContain('설치된 패키지 (')
+  })
+
   it('allows only the file it names to run on this computer', async () => {
     serveCatalogPackage({ manifest_path: '/ws/.masc/packages/alpha/lane.toml', id: 'alpha', title: 'Alpha', revision: '1.0.0' })
 

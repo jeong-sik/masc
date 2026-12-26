@@ -26,7 +26,6 @@ const clientRow = (id: string, name: string) => ({
   keeperName: null,
   keeperId: null,
   status: 'ACTIVE',
-  source: 'AGENT_RECORD',
   currentTask: null,
   sessionBoundAt: null,
   lastSeen: null,

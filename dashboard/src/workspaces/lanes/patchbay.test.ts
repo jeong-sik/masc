@@ -38,10 +38,8 @@ import {
   isPosterCoverSlug,
   isValidLaneCover,
   nextPosterCoverSlug,
-  normalizeLaneCover,
   LANE_ARCHETYPE_META,
   LANE_ARCHETYPES,
-  parseLaneArchetype,
   resolvePatchIdentity,
 } from './lane-identity'
 import { computeCableGeometry } from './patchbay-cables-svg'
@@ -9952,7 +9950,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     ]
     for (const bad of badCovers) {
       expect(isValidLaneCover(bad)).toBe(false)
-      expect(normalizeLaneCover(bad)).toBeNull()
       expect(resolveLaneCoverSrc(bad)).toBeNull()
     }
   })
@@ -9976,7 +9973,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(toml).toContain('archetype = "goal"')
     expect(toml).toContain('cover = "goal-campaign"')
 
-    const omitted = renderPatchToml({ ...patch, archetype: null, cover: 'https://evil.example/x.png' })
+    const omitted = renderPatchToml({ ...patch, archetype: null, cover: null })
     expect(omitted).not.toContain('archetype =')
     expect(omitted).not.toContain('cover =')
 
@@ -11565,17 +11562,16 @@ function parseCanonicalExamplePatchToml(id: string, raw: string): PatchbayPatch 
     patchFields.archetype !== undefined
       ? parseTomlStringLiteral(patchFields.archetype, `${id}.patch.archetype`)
       : null
-  const archetype = archetypeRaw !== null ? parseLaneArchetype(archetypeRaw) : null
+  const archetype = LANE_ARCHETYPES.find((meta) => meta.id === archetypeRaw)?.id ?? null
   if (archetypeRaw !== null && archetype === null) {
     throw new Error(`${id}: invalid archetype '${archetypeRaw}'`)
   }
-  const coverRaw =
+  const cover =
     patchFields.cover !== undefined
       ? parseTomlStringLiteral(patchFields.cover, `${id}.patch.cover`)
       : null
-  const cover = coverRaw !== null ? normalizeLaneCover(coverRaw) : null
-  if (coverRaw !== null && cover === null) {
-    throw new Error(`${id}: invalid cover '${coverRaw}'`)
+  if (cover !== null && !isValidLaneCover(cover)) {
+    throw new Error(`${id}: invalid cover '${cover}'`)
   }
 
   const utilities: PatchbayUtility[] = rawUtilities.map((entry, idx) => {

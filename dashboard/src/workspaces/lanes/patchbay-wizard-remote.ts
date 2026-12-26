@@ -33,7 +33,7 @@ function providerOf(protocol: WebhookProtocol): RemoteWebhookProvider | null {
 }
 
 function credentialKey(credential: RemoteWebhookCredentialOption): string {
-  return `${credential.kind}:${credential.keeper ?? ''}`
+  return credential.kind === 'keeper' ? `keeper:${credential.keeper}` : credential.kind
 }
 
 /** What the operator picked in the registration form. */
@@ -131,6 +131,10 @@ export function useRemoteWebhook(input: {
   }, [provider, load])
 
   const credential = targets?.credentials.find((c) => credentialKey(c) === choice.credential) ?? null
+  /** Who registers. Linear takes a Keeper that signed in there, GitHub also the server's own token. */
+  const registrant = credential !== null && provider === 'github'
+    ? { provider, credential }
+    : credential?.kind === 'keeper' && provider === 'linear' ? { provider, credentialKeeper: credential.keeper } : null
   const origin = tunnel.status !== null ? tunnel.status.effectivePublicOrigin : targets?.publicOrigin ?? null
   const requestKey = JSON.stringify([
     origin,
@@ -142,7 +146,7 @@ export function useRemoteWebhook(input: {
   const targetChosen = provider === 'github'
     ? /^[^/\s]+\/[^/\s]+$/.test(choice.repo.trim())
     : choice.allPublicTeams || targets?.teams.some((team) => team.id === choice.teamId) === true
-  const canRegister = targets?.supported === true && origin !== null && credential !== null && targetChosen
+  const canRegister = targets?.supported === true && origin !== null && registrant !== null && targetChosen
     && !same && !loading && loadError === null && writes.running === null && !tunnel.changing
 
   const choose = (patch: Partial<RemoteChoice>) => {
@@ -151,7 +155,7 @@ export function useRemoteWebhook(input: {
   }
 
   const register = () => {
-    if (targets === null || credential === null || !canRegister || tunnel.changeInFlight()
+    if (targets === null || registrant === null || !canRegister || tunnel.changeInFlight()
       || !isEpochCurrent(completion.createdEpoch)) return
     const binding = {
       installationId: completion.installationId,
@@ -161,19 +165,16 @@ export function useRemoteWebhook(input: {
     const events = choice.events.length > 0 ? choice.events : targets.defaultEvents
     void writes.run('register', async (wanted) => {
       setError(null)
-      const result = await registerRemoteWebhook(provider === 'github'
+      const result = await registerRemoteWebhook(registrant.provider === 'github'
         ? {
-            provider: 'github',
+            ...registrant,
             ...binding,
             repoSlug: choice.repo.trim(),
-            credentialKind: credential.kind,
-            credentialKeeper: credential.keeper,
             events,
           }
         : {
-            provider: 'linear',
+            ...registrant,
             ...binding,
-            credentialKeeper: credential.keeper ?? '',
             ...(choice.allPublicTeams
               ? { allPublicTeams: true as const }
               : { allPublicTeams: false as const, teamId: choice.teamId }),
@@ -203,13 +204,13 @@ export function useRemoteWebhook(input: {
     targets,
     loading,
     loadError,
-    reload: () => void load(provider === 'linear' ? credential?.keeper ?? null : null),
+    reload: () => void load(registrant?.provider === 'linear' ? registrant.credentialKeeper : null),
     choice,
     choose,
     chooseCredential: (key) => {
       choose({ credential: key })
       const next = targets?.credentials.find((c) => credentialKey(c) === key)
-      if (provider === 'linear' && next?.keeper) void load(next.keeper)
+      if (provider === 'linear' && next?.kind === 'keeper') void load(next.keeper)
     },
     origin,
     receipt,

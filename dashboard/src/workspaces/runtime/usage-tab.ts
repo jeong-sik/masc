@@ -82,41 +82,25 @@ const usageTabModelsMetricsQuery = graphql`
       totalEntries
       totalErrorEntries
       models {
-        modelId
         entryCount
         successCount
         errorCount
-        avgTokPerSec
-        p50LatencyMs
-        p95LatencyMs
-        totalInputTokens
-        totalOutputTokens
-        totalCacheReadTokens
-        totalCacheCreationTokens
         cachedInput {
           inputTokens
           cacheReadTokens
           sampleCount
         }
-        totalCostUsd
-        totalToolCalls
         buckets {
           tsStart
           entryCount
           successCount
           errorCount
-          p50LatencyMs
-          p95LatencyMs
-          errorRate
           totalCostUsd
-          cacheHitRatio
           cachedInput {
             inputTokens
             cacheReadTokens
             sampleCount
           }
-          inputTokens
-          outputTokens
         }
       }
     }
@@ -148,33 +132,17 @@ function mapModelsMetricsData(
     total_entries: data.totalEntries,
     total_error_entries: data.totalErrorEntries,
     models: data.models.map((m) => ({
-      model_id: m.modelId,
       entry_count: m.entryCount,
-      avg_tok_per_sec: m.avgTokPerSec ?? null,
-      p50_latency_ms: m.p50LatencyMs ?? null,
-      p95_latency_ms: m.p95LatencyMs ?? null,
-      total_input_tokens: m.totalInputTokens ?? null,
-      total_output_tokens: m.totalOutputTokens ?? null,
-      total_cache_read_tokens: m.totalCacheReadTokens ?? null,
       cached_input: mapRelayCachedInput(m.cachedInput),
-      total_cache_creation_tokens: m.totalCacheCreationTokens ?? null,
       success_count: m.successCount,
       error_count: m.errorCount,
-      total_cost_usd: m.totalCostUsd ?? null,
-      total_tool_calls: m.totalToolCalls,
       buckets: m.buckets.map((b: UsageTabModelsMetricsQuery$data['modelsMetrics']['models'][number]['buckets'][number]) => ({
         ts_start: b.tsStart,
         entry_count: b.entryCount,
         success_count: b.successCount,
         error_count: b.errorCount,
-        p50_latency_ms: b.p50LatencyMs ?? null,
-        p95_latency_ms: b.p95LatencyMs ?? null,
-        error_rate: b.errorRate,
         total_cost_usd: b.totalCostUsd ?? null,
-        cache_hit_ratio: b.cacheHitRatio ?? null,
         cached_input: mapRelayCachedInput(b.cachedInput),
-        input_tokens: b.inputTokens ?? null,
-        output_tokens: b.outputTokens ?? null,
       })),
     })),
   }

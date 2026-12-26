@@ -21,14 +21,7 @@ import type { PullFilter, PullsSnapshot } from './repos-pulls-model'
 import { activityKey, gitKey, loadActivity, loadGit, loadPulls, useRefetchWhenStale } from './repos-reads'
 import { Ago, Chip, SummaryRow } from './repos-sections'
 import { DiffLines, KeeperFilesSection } from './repos-writes'
-import {
-  extractChangeBeforeAfter,
-  extractChangePath,
-  type InfraRepository,
-  type RepoActivityChange,
-  type RepoActivityData,
-  type WorkspaceViewProps,
-} from './types'
+import type { InfraRepository, RepoActivityChange, RepoActivityData, WorkspaceViewProps } from './types'
 
 const INSPECT_DIFF_MAX_LINES = 500
 const HEAD_HEIGHT_VAR = '--rp-head-h'
@@ -43,11 +36,23 @@ export interface UnfinishedSync {
   readonly atSec: number
 }
 
-function buildUnifiedChangeDiff(change: RepoActivityChange): string {
-  const filePath = extractChangePath(change.location)
-  const { before, after, unified } = extractChangeBeforeAfter(change.change)
-  if (unified) return unified
-  return createTwoFilesPatch(`a/${filePath}`, `b/${filePath}`, before, after, 'before', 'after', { context: 3 })
+function buildUnifiedChangeDiff({ path, change }: RepoActivityChange): string {
+  const patch = (before: string, after: string) =>
+    createTwoFilesPatch(`a/${path}`, `b/${path}`, before, after, 'before', 'after', { context: 3 })
+  switch (change.kind) {
+    case 'edit':
+      return patch(change.before, change.after)
+    case 'write':
+      return patch('', change.content)
+    case 'insert': {
+      const lines = change.text.split('\n')
+      return [`@@ -${change.line},0 +${change.line},${lines.length} @@`, ...lines.map((line) => `+${line}`)].join('\n')
+    }
+    case 'from_host':
+      return patch('', '[received from host]')
+    case 'materialize':
+      return patch('', `[materialized content sha256=${change.sha256}]`)
+  }
 }
 
 /** The pull request table header sticks just below the repository head, so the
@@ -131,7 +136,7 @@ export function RepoDetail(props: {
 
   const files = useMemo(
     () => (activityObs.kind === 'value'
-      ? groupWritesByFile(activityObs.data.changes, (write) => extractChangePath(write.location))
+      ? groupWritesByFile(activityObs.data.changes, (write) => write.path)
       : []),
     [activityObs],
   )
@@ -139,7 +144,7 @@ export function RepoDetail(props: {
   const handleInspectDiff = (change: RepoActivityChange) => {
     const patch = buildUnifiedChangeDiff(change)
     props.onInspect({
-      title: extractChangePath(change.location),
+      title: change.path,
       subtitle: `${change.keeper} · ${formatTimestampKo(change.at)}${change.task_id ? ` · ${change.task_id}` : ''}`,
       kind: 'repo_diff',
       data: change,
@@ -150,7 +155,7 @@ export function RepoDetail(props: {
             <${Chip} tone=${change.succeeded ? 'ok' : 'bad'}>${change.succeeded ? '적용 성공' : '실패'}<//>
             ${change.turn !== null && html`<span className="rp-section-note">turn #${change.turn}</span>`}
           </div>
-          <${DiffLines} patch=${patch} path=${extractChangePath(change.location)} maxLines=${INSPECT_DIFF_MAX_LINES} />
+          <${DiffLines} patch=${patch} path=${change.path} maxLines=${INSPECT_DIFF_MAX_LINES} />
         </div>
       `,
     })

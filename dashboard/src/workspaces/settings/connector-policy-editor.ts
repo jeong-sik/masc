@@ -11,8 +11,8 @@ import { DiscordPolicyPreview, SlackPolicyPreview } from './connector-previews'
 import {
   formatTriggerPolicy,
   invalidStoredDiscordUser,
-  isKnownTriggerPolicy,
   parseTriggerPolicy,
+  type ParsedTriggerPolicy,
   type TriggerPolicyMode,
 } from './connectors-shared'
 
@@ -77,6 +77,9 @@ const DISCORD_COPY: ConnectorPolicyCopy = {
   ],
 }
 
+/** What the editor offers when it does not know the stored policy. */
+const UNKNOWN_POLICY_START: ParsedTriggerPolicy = { mode: 'mention_or_thread', userId: '' }
+
 export function ConnectorPolicyEditor({
   connector,
   currentPolicy,
@@ -93,8 +96,8 @@ export function ConnectorPolicyEditor({
   const copy = connector === 'slack' ? SLACK_COPY : DISCORD_COPY
   // Compare edits with the last read or successful save, before accepting a new server value.
   const [syncedPolicy, setSyncedPolicy] = useState(currentPolicy)
-  const parsedCurrent = parseTriggerPolicy(syncedPolicy)
-  const knownCurrent = isKnownTriggerPolicy(syncedPolicy)
+  const knownCurrent = parseTriggerPolicy(syncedPolicy)
+  const parsedCurrent = knownCurrent ?? UNKNOWN_POLICY_START
   const invalidStoredUser = connector === 'discord' && invalidStoredDiscordUser(syncedPolicy)
 
   const [mode, setMode] = useState<TriggerPolicyMode>(parsedCurrent.mode)
@@ -155,7 +158,7 @@ export function ConnectorPolicyEditor({
       if (hasLocalEdits) return
     }
 
-    const next = parseTriggerPolicy(currentPolicy)
+    const next = parseTriggerPolicy(currentPolicy) ?? UNKNOWN_POLICY_START
     setMode(next.mode)
     setUserId(next.userId)
     setError(null)
@@ -244,7 +247,7 @@ export function ConnectorPolicyEditor({
           ${canAdmin && '아래 사용자 ID를 확인하고 저장하세요.'}
         </div>
       `}
-      ${!invalidStoredUser && syncedPolicy !== '' && !knownCurrent && html`
+      ${knownCurrent === null && html`
         <div role="status" className="conn-muted" data-testid="connector-policy-unknown-notice">
           현재 서버에 기본 목록 외 정책(<code className="mono">${syncedPolicy}</code>)이 설정되어 있습니다.
         </div>

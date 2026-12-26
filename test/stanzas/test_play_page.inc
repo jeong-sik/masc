@@ -5,8 +5,10 @@
 (test
  (name test_play_page)
  (modules test_play_page)
- ; The agent guide renders config/prompts/play.agent_guide.md.
- (deps (source_tree %{workspace_root}/config/prompts))
+ ; The route embeds the markup, style and script assembled in lib/server.
+ (deps (source_tree %{workspace_root}/config/prompts)
+       (source_tree ../assets/play)
+       ../dashboard/src/lib/sse-wire.mjs)
  (action (run %{test}))
  (libraries machine_worker_fixture masc.machine_configuration masc_test_deps alcotest yojson h2 bigstringaf unix eio eio_main masc.masc_core masc.dos_lane masc.server))
 

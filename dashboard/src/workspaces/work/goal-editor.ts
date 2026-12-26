@@ -10,9 +10,10 @@ import {
   type GoalFormFields, type GoalItem, type GoalMeasure,
 } from './types'
 
-type EditableGoal = GoalItem & { readonly measure: GoalMeasure; readonly criterionRevision: string }
+type EditableGoal = Pick<GoalItem, 'id' | 'title' | 'procedure' | 'priority' | 'dueDate' | 'phase' | 'resumePhase'>
+  & { readonly measure: GoalMeasure; readonly criterionRevision: string }
 
-export function canEditGoal(goal: GoalItem): goal is EditableGoal {
+export function canEditGoal(goal: GoalItem): goal is GoalItem & EditableGoal {
   return goal.measure !== null && goal.criterionRevision !== null && goal.criterionRevision.trim() !== ''
 }
 
@@ -180,7 +181,7 @@ export function GoalEditor({ target, epoch, onClose, onSaved, onRefresh }: Props
             <div className="wk-form-grid">
               <div className="wk-field">
                 <label htmlFor="goal-measure-noun">셀 항목</label>
-                <input id="goal-measure-noun" className="wk-input" required ...${field('noun')} placeholder="예) 매장" />
+                <input id="goal-measure-noun" className="wk-input" required ...${field('noun')} placeholder="매장" />
               </div>
               <div className="wk-field">
                 <label htmlFor="goal-measure-total">목표 개수</label>
@@ -207,7 +208,7 @@ export function GoalEditor({ target, epoch, onClose, onSaved, onRefresh }: Props
               </div>
               <div className="wk-field">
                 <label htmlFor="goal-measure-unit">단위</label>
-                <input id="goal-measure-unit" className="wk-input" required ...${field('unit')} placeholder="예) ms, KB" />
+                <input id="goal-measure-unit" className="wk-input" required ...${field('unit')} placeholder="ms, KB" />
               </div>
             </div>
           `}

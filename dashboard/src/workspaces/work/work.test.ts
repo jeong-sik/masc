@@ -1,6 +1,7 @@
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { ADMIN_DECISION_LOCKED, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
+import { isRecord } from '../../lib/type-guards'
 import { act, fireEvent, within } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -658,6 +659,54 @@ describe('workspaces/work', () => {
     expect(checkTaskGoalLinkable(tasks[0]!).ok).toBe(true)
     expect(checkTaskGoalLinkable(tasks[1]!)).toEqual({ ok: false, error: 'Already_assigned' })
     expect(checkTaskGoalLinkable(tasks[4]!)).toEqual({ ok: false, error: 'Task_finished' })
+  })
+
+  it('edits the selected Goal through MCP and reads its stored deadline back', async () => {
+    const item = gqlGoal({ id: 'selected', title: 'Check dispatch', priority: 4 })
+    const writes: unknown[] = []
+    let dueDate: string | null = null
+    const workspace = { base_path: '/ws', masc_root: '/ws/.masc' }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
+      if (url.startsWith('/graphql')) {
+        return gqlGoals([gqlGoal({ id: 'first', title: 'Other' }), { ...item, dueDate }])
+      }
+      if (url.startsWith('/health')) return jsonResponse({ paths: workspace })
+      if (url === '/mcp') {
+        const rpc: unknown = JSON.parse(String(init?.body))
+        if (!isRecord(rpc) || !isRecord(rpc.params) || !isRecord(rpc.params.arguments)) {
+          throw new Error('expected an MCP tool request')
+        }
+        writes.push(rpc.params)
+        const args = rpc.params.arguments
+        if (typeof args.due_date === 'string') dueDate = args.due_date
+        const text = JSON.stringify({
+          status: 'ok', goal_id: args.id, action: 'updated',
+          goal: { id: args.id, title: item.title, due_date: dueDate },
+        })
+        return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text }] } })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="goals" entityId="selected"
+      onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const view = within(container)
+    fireEvent.click(view.getByRole('button', { name: '목표 수정' }))
+    const editor = within(view.getByRole('dialog'))
+    fireEvent.input(editor.getByLabelText(/마감일/), { target: { value: '2028-02-29' } })
+    fireEvent.click(editor.getByRole('button', { name: '목표 저장' }))
+    await flushUi()
+    expect(writes).toEqual([expect.objectContaining({
+      name: 'masc_goal_upsert',
+      arguments: {
+        id: 'selected', expected_workspace: workspace, due_date: '2028-02-29',
+        expected_goal: { criterion_revision: item.criterionRevision, priority: 4, phase: 'executing', due_date: null },
+      },
+    })])
+    expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.getByText(/2028-02-29/)).toBeTruthy()
   })
 
   it('Goals tab decodes nested proof_proven verdict + /health runtime_instance_id, scopes verifications strictly to linkedTasks, and dispatches confirmation via TargetLockedAction', async () => {

@@ -34,9 +34,21 @@ Resuming a verifying Goal explicitly wakes the verifier, which reconciles a
 retained verdict or continues the existing pending request. Successful proof
 still requires human confirmation. A paused Goal cannot be confirmed.
 
-Editing the title, metric or target while suspended preserves Pause/Block but
+Editing the title, measure or procedure while suspended preserves Pause/Block but
 changes the restore state to executing. The new criterion revision invalidates
 old proof bindings. Editing due date or priority does not reset the restore state.
+
+## Edit a Goal in the dashboard
+
+In **Work → Goals**, use **새 목표** to create a Goal or select the Goal
+and choose **목표 수정**. The optional deadline is a UTC calendar day. It
+falls due at 23:59:59 UTC. Clear the date input to remove the deadline.
+
+The editor submits only changed fields. It includes the observed criterion
+revision, priority, deadline and phase in `expected_goal`. For a suspended
+Goal this includes the phase it would resume. The server checks those values
+under the write lock. If they changed, the form keeps your input. Copy any
+edits you want to keep and reopen the current Goal before saving again.
 
 Goal JSON retains a string `phase`. A suspended row additionally requires a
 `resume_phase` naming one of the three live states; live/terminal rows omit it.

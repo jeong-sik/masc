@@ -177,7 +177,7 @@ let share ~base_path ~directory (g : Storage.grant) =
     ~access:g.access (Shared {storage = "team"; directory}) |> transferred
 ;;
 
-let test_lane_grants ~base_path ~root:_ ~path =
+let test_lane_grants ~base_path ~root ~path =
   let check = Alcotest.(check bool) and name = "team" in
   let keeper = grant "publisher" Read in
   let lane = Storage.{installation_id="publisher";
@@ -200,6 +200,13 @@ let test_lane_grants ~base_path ~root:_ ~path =
   expect_error "incomplete installation" Invalid_grants
     (edit (allow {lane with installation_id=" "} Read));
   ok (edit (allow lane Read_write));
+  let declaration = Filename.concat (Filename.concat root "storage") (name ^ ".toml") in
+  let saved = Fs_compat.load_file declaration in
+  Fs_compat.save_file declaration
+    (saved ^ "\n[[lane]]\naccess = \"read\"\ninstallation = \"listener\"\nrevision = \"bad\"\n");
+  expect_error "a stored worker named by no digest" Invalid_grants
+    (Storage.visible_to_lane ~base_path ~lane);
+  Fs_compat.save_file declaration saved;
   expect_error "stale operator edit" Registration_changed
     (Storage.change_lane ~base_path ~name ~expected_revision:initial.revision (allow other Read));
   ok (edit (allow other Read));

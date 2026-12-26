@@ -51,7 +51,7 @@ export function LoginRemoval({ found, id, onRemoved, onLook, onKeep }: {
       )}</p>`}
       ${removal.kind === 'failed' && html`<p className="ap-field-error" role="alert">${say('삭제하지 못했습니다.', 'Could not remove it.')} ${removal.message}</p>`}
       ${removal.kind === 'unheard' && html`<p className="mdl-hint" data-tone="rest" role="alert">${say(
-        '서버의 답을 받지 못해 삭제했는지 모릅니다. 한 번 더 누르세요.',
+        '서버의 응답을 받지 못해 삭제했는지 모릅니다. 한 번 더 누르세요.',
         'No answer came, so it is not known whether it was removed. Press once more.',
       )}</p>`}
       <div className="mdl-form-acts">

@@ -120,16 +120,16 @@ function causeWords(service: string, cause: Cause, renewal: Renewal): BilingualC
     case 'REQUEST':
       return { ko: '제공자가 요청을 모두 거절합니다', en: 'The service refuses every request' }
     case 'PROVIDER':
-      return { ko: '제공자가 답하지 않았습니다', en: 'The service did not answer' }
+      return { ko: '제공자가 응답하지 않았습니다', en: 'The service did not answer' }
     case 'CONNECTION':
       return { ko: '연결하지 못했습니다', en: 'Could not connect' }
     case null:
     case undefined:
-      return { ko: '답하지 못했습니다', en: 'It did not answer' }
+      return { ko: '응답하지 못했습니다', en: 'It did not answer' }
     default: {
       const unnamed: '%future added value' = cause
       void unnamed
-      return { ko: '답하지 못했습니다', en: 'It did not answer' }
+      return { ko: '응답하지 못했습니다', en: 'It did not answer' }
     }
   }
 }
@@ -197,7 +197,7 @@ export function accountFor(settings: ModelSettings, { service, model }: Pick<Mod
 export function accountWords(settings: ModelSettings, service: ModelService, account: ModelAccount, now: number): BilingualCopy {
   if (!account.enabled) return { ko: '꺼 두었습니다', en: 'Turned off' }
   if (account.standing) return standingWords(service.label, renewalOf(service.kind, account.billing), account.standing, now)
-  return isUncalled(settings, account) ? { ko: '부르는 곳이 없습니다', en: 'Nothing calls it' } : UNKNOWN
+  return isUncalled(settings, account) ? { ko: '호출하는 곳이 없습니다', en: 'Nothing calls it' } : UNKNOWN
 }
 
 export interface StepState {
@@ -241,7 +241,7 @@ function silentState(settings: ModelSettings, step: ModelStep): StepState {
     return { tone: 'bad', words: { ko: '계정 순서를 정하세요', en: 'Put its accounts in order' } }
   }
   return accountsFor(settings, step.service, step.ownAccounts).some((account) => account.enabled)
-    ? { tone: 'off', words: { ko: '앞 번호에서 이미 부릅니다', en: 'Already called by an earlier step' } }
+    ? { tone: 'off', words: { ko: '앞 단계에서 이미 호출합니다', en: 'Already called by an earlier step' } }
     : NO_ACCOUNT
 }
 

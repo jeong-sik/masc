@@ -42,12 +42,12 @@ export function placeWords(settings: ModelSettings, service: string, account: st
         : { ko: `첫 순서 「${FIRST_ORDER}」을 만들었습니다. 모든 Keeper가 이 계정을 씁니다.`, en: `Made the first order, “${FIRST_ORDER}”. Every Keeper uses this account.` }
     }
     if (orders.length === 0) {
-      return { ko: '아직 이 계정을 부르는 순서가 없습니다. 순서에 넣어야 Keeper가 씁니다.', en: 'No order calls this account yet. Keepers use it once it is in one.' }
+      return { ko: '아직 이 계정을 호출하는 순서가 없습니다. 순서에 넣어야 Keeper가 씁니다.', en: 'No order calls this account yet. Keepers use it once it is in one.' }
     }
     return number === null
       ? { ko: `${names.ko} 순서가 이 계정도 씁니다.`, en: `${names.en} ${orders.length === 1 ? 'uses' : 'use'} this account too.` }
       : {
-          ko: `${names.ko} 순서의 ${number}번입니다. 앞의 모델이 ${number === 2 ? '' : '모두 '}안 되면 부릅니다.`,
+          ko: `${names.ko} 순서의 ${number}번입니다. 앞의 모델이 ${number === 2 ? '' : '모두 '}안 되면 호출합니다.`,
           en: `It is number ${number} in ${names.en}, called when ${number === 2 ? 'the one before it cannot' : 'none of those before it can'} answer.`,
         }
   }

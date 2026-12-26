@@ -46,7 +46,7 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
       return { ko: refusal.detail, en: refusal.detail }
     case 'nobody_answers':
       return refusal.place.kind !== 'seat' && refusal.place.step === null
-        ? { ko: '부를 수 있는 모델이 하나도 안 남습니다.', en: 'This would leave no model that can be called.' }
+        ? { ko: '호출할 수 있는 모델이 하나도 안 남습니다.', en: 'This would leave no model that can be called.' }
         : { ko: '켜진 계정이 없습니다.', en: 'No account is on.' }
     case 'accounts_undecided': {
       const service = serviceNamed(settings, refusal.service)?.label ?? refusal.service
@@ -74,7 +74,7 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
     case 'model_in_use': {
       const others = [...refusal.jobs.map((job) => jobWords(job).name), ...refusal.seats.map((seat) => seatWords(seat).name)]
       return {
-        ko: `${refusal.model} 모델을 아직 부르는 곳이 있습니다: ${list([...refusal.orders, ...others.map((name) => name.ko)])}`,
+        ko: `${refusal.model} 모델을 아직 호출하는 곳이 있습니다: ${list([...refusal.orders, ...others.map((name) => name.ko)])}`,
         en: `${refusal.model} is still called by ${list([...refusal.orders, ...others.map((name) => name.en)])}.`,
       }
     }
@@ -89,13 +89,13 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
     case 'deadline_missing': {
       const account = accountName(settings, refusal.account)
       return {
-        ko: `${account.ko} 계정의 답을 언제까지 기다릴지 알아야 합니다. 설정 파일의 [providers.${refusal.account}] 아래에 exact-body-timeout-s 값을 적어 주세요.`,
+        ko: `${account.ko} 계정의 응답을 언제까지 기다릴지 알아야 합니다. 설정 파일의 [providers.${refusal.account}] 아래에 exact-body-timeout-s 값을 적어 주세요.`,
         en: `It has to know how long to wait for the ${account.en}. Write exact-body-timeout-s under [providers.${refusal.account}] in the settings file.`,
       }
     }
     case 'answer_form_unstated':
       return {
-        ko: '정해진 형식으로 답하는지 알 수 없어 내부 작업에 쓸 수 없습니다.',
+        ko: '정해진 형식으로 응답하는지 알 수 없어 내부 작업에 쓸 수 없습니다.',
         en: 'Not for internal jobs: nothing says whether it answers in a set form.',
       }
     case 'service_does_no_jobs':

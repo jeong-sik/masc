@@ -124,11 +124,11 @@ export function NewOrder({ keeper, onClose, onMade, onSaved }: {
     if (!everybody) {
       return isShared
         ? say('저장한 뒤 Keeper를 끌어서 넣습니다.', 'Drag Keepers onto it once it is saved.')
-        : say('저장한 뒤 Keeper를 끌어서 넣습니다. 지금 답하는 모델은 그대로입니다.', 'Drag Keepers onto it once it is saved. What answers now stays the same.')
+        : say('저장한 뒤 Keeper를 끌어서 넣습니다. 지금 응답하는 모델은 그대로입니다.', 'Drag Keepers onto it once it is saved. What answers now stays the same.')
     }
     return at === 0
-      ? say(`Keeper ${count}명이 이 모델을 먼저 부릅니다.`, `Called first for ${counted(count, 'Keeper')}.`)
-      : say(`Keeper ${count}명이 앞의 모델이 안 될 때 이 모델을 부릅니다.`, `Called for ${counted(count, 'Keeper')} when the ones before it fail.`)
+      ? say(`Keeper ${count}명이 이 모델을 먼저 호출합니다.`, `Called first for ${counted(count, 'Keeper')}.`)
+      : say(`Keeper ${count}명이 앞의 모델이 안 될 때 이 모델을 호출합니다.`, `Called for ${counted(count, 'Keeper')} when the ones before it fail.`)
   }
   return html`
     <article ref=${card} className="mdl-card" data-testid="models-new-order">

@@ -177,7 +177,7 @@ export function AddressForm({ outcome, isWaiting, onServer }: {
       <label className="mdl-label" htmlFor=${`${id}-name`}>${say('이름', 'Name')}</label>
       <input
         id=${`${id}-name`} className="ap-input" type="text" autoComplete="off" spellCheck=${false} value=${name} readOnly=${isWaiting}
-        placeholder=${host === null ? say('이 화면에서 부를 이름', 'What to call it here') : say(`비우면 ${host}`, `Left empty: ${host}`)}
+        placeholder=${host === null ? say('이 화면에서 쓸 이름', 'What to call it here') : say(`비우면 ${host}`, `Left empty: ${host}`)}
         onChange=${(event: SyntheticEvent<HTMLInputElement>) => setName(event.currentTarget.value)}
       />
       <label className="mdl-label" htmlFor=${`${id}-key`}>${say('키', 'Key')}</label>
@@ -189,7 +189,7 @@ export function AddressForm({ outcome, isWaiting, onServer }: {
         <div id=${`${id}-key-says`}>${!isAtAddress && html`<${OutcomeLines} outcome=${outcome} isWaiting=${isWaiting} />`}</div>
       </div>
       <p className="mdl-hint">${say(
-        '직접 띄운 모델 서버를 연결합니다. OpenAI API처럼 답하는 서버여야 합니다.',
+        '직접 띄운 모델 서버를 연결합니다. OpenAI API처럼 응답하는 서버여야 합니다.',
         'Connects a model server you run. It has to answer like the OpenAI API.',
       )}</p>
       <div className="mdl-form-acts">

@@ -120,7 +120,7 @@ export function callersIn({ orders, jobs, media }: ModelSettings, account: strin
   }
 }
 
-const AFTER_OTHERS: BilingualCopy = { ko: '이 계정은 먼저 있던 계정 다음에 부릅니다.', en: 'This account is called after the ones already there.' }
+const AFTER_OTHERS: BilingualCopy = { ko: '이 계정은 먼저 있던 계정 다음에 호출합니다.', en: 'This account is called after the ones already there.' }
 /** Which one a Keeper starts with goes by its name, so two of them can start with the same. */
 export const SPREAD: BilingualCopy = { ko: 'Keeper를 이 계정들에 나눠 둡니다.', en: 'Keepers are spread over these accounts.' }
 
@@ -159,25 +159,25 @@ export function planWords(settings: ModelSettings, plan: CallPlan): BilingualCop
       ko: '설정 파일에 순서가 없어서 계정만 연결할 수는 없습니다. 「새 순서」부터 만드세요.',
       en: 'The settings file has no order, so an account alone cannot be connected. Make a new order first.',
     }
-    : { ko: '연결만 합니다. 순서에 넣기 전에는 Keeper가 부르지 않습니다.', en: 'It is only connected. No Keeper calls it until it is in an order.' }
+    : { ko: '연결만 합니다. 순서에 넣기 전에는 Keeper가 호출하지 않습니다.', en: 'It is only connected. No Keeper calls it until it is in an order.' }
   switch (plan.kind) {
     case 'called': {
       const orders = quotedNames(plan.orders.map((name) => ({ ko: name, en: name })))
       return plan.orders.length === 0
         ? alone
-        : { ko: `${orders.ko} 순서가 이 계정도 부르게 됩니다.`, en: `${orders.en} will call this account too.` }
+        : { ko: `${orders.ko} 순서가 이 계정도 호출하게 됩니다.`, en: `${orders.en} will call this account too.` }
     }
     case 'join': {
       const model = modelWords(plan.first)
       return {
-        ko: `「${plan.order}」 순서의 맨 끝에 ${model.ko} 모델을 넣습니다. 앞의 모델이 모두 안 될 때 부릅니다.`,
+        ko: `「${plan.order}」 순서의 맨 끝에 ${model.ko} 모델을 넣습니다. 앞의 모델이 모두 안 될 때 호출합니다.`,
         en: `${model.en} goes to the end of “${plan.order}”, called when the ones before it cannot answer.`,
       }
     }
     case 'begin': {
       const model = modelWords(plan.first)
       return {
-        ko: `모든 Keeper가 ${model.ko} 모델로 답하게 됩니다.`,
+        ko: `모든 Keeper가 ${model.ko} 모델로 응답하게 됩니다.`,
         en: `Every Keeper will answer with ${model.en}.`,
       }
     }
@@ -194,7 +194,7 @@ export function turnWords(settings: ModelSettings, service: string, plan: CallPl
   const says = [
     ...(isCalled ? [turn === 'spread' ? SPREAD : AFTER_OTHERS] : []),
     ...(serviceNamed(settings, service)?.undecided
-      ? [{ ko: '계정은 파일에 적힌 차례로 부르게 됩니다.', en: 'The accounts will be called in the order the file has them.' }]
+      ? [{ ko: '계정은 파일에 적힌 차례로 호출하게 됩니다.', en: 'The accounts will be called in the order the file has them.' }]
       : []),
   ]
   return says.length === 0 ? null : { ko: says.map(({ ko }) => ko).join(' '), en: says.map(({ en }) => en).join(' ') }

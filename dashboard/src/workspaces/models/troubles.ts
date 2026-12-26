@@ -19,10 +19,10 @@ export interface Trouble {
 function haltWords(halt: Halt): string {
   switch (halt.kind) {
     case 'refused':
-      return say('서버가 이 설정을 받지 않아서 Keeper가 답하지 않습니다.', 'The server refuses these settings, so no Keeper answers.')
+      return say('서버가 이 설정을 받지 않아서 Keeper가 응답하지 않습니다.', 'The server refuses these settings, so no Keeper answers.')
     case 'unread':
       return say(
-        '설정 파일은 괜찮은데 서버가 아직 읽지 않아서 Keeper가 답하지 않습니다.',
+        '설정 파일은 괜찮은데 서버가 아직 읽지 않아서 Keeper가 응답하지 않습니다.',
         'The settings file is fine, but the server has not read it yet, so no Keeper answers.',
       )
   }
@@ -45,7 +45,7 @@ export function troublesOf(settings: ModelSettings): readonly Trouble[] {
   if (halt !== null) troubles.push({ about: 'halt', tone: 'bad', says: haltWords(halt) })
   if (stuck > 0) {
     troubles.push({ about: 'keepers', tone: 'bad', says: say(
-      `Keeper ${all}명 가운데 ${stuck}명은 지금 답할 수 없습니다.`,
+      `Keeper ${all}명 가운데 ${stuck}명은 지금 응답할 수 없습니다.`,
       `${stuck} of ${counted(all, 'Keeper')} cannot answer right now.`,
     ) })
   }
@@ -57,13 +57,13 @@ export function troublesOf(settings: ModelSettings): readonly Trouble[] {
   }
   if (unsure > 0) {
     troubles.push({ about: 'keepers', tone: 'rest', says: say(
-      `Keeper ${all}명 가운데 ${unsure}명은 지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다.`,
+      `Keeper ${all}명 가운데 ${unsure}명은 지난번에 응답하지 못한 계정만 남아 응답이 안 올 수 있습니다.`,
       `Only accounts that did not answer last time are left for ${unsure} of ${counted(all, 'Keeper')}, so there may be no answer.`,
     ) })
   }
   if (unknown > 0) {
     troubles.push({ about: 'keepers', tone: 'rest', says: say(
-      `Keeper ${all}명 가운데 ${unknown}명은 부를 계정의 상태를 알 수 없습니다. 화면을 새로고침하세요.`,
+      `Keeper ${all}명 가운데 ${unknown}명은 호출할 계정의 상태를 알 수 없습니다. 화면을 새로고침하세요.`,
       `This page does not know the state of the accounts it takes to answer ${unknown} of ${counted(all, 'Keeper')}. Reload the page.`,
     ) })
   }

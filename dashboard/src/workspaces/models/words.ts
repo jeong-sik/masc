@@ -150,7 +150,7 @@ export function seatWords(seat: SeatName): { readonly name: BilingualCopy; reado
       return {
         name: { ko: '이미지 만들기', en: 'Making images' },
         about: {
-          ko: 'Keeper가 이미지를 생성할 때 부릅니다. Keeper의 모델이 직접 생성할 수 있으면 그 모델이 먼저입니다.',
+          ko: 'Keeper가 이미지를 생성할 때 호출합니다. Keeper의 모델이 직접 생성할 수 있으면 그 모델이 먼저입니다.',
           en: 'Called when a Keeper generates images. The Keeper’s own model comes first when it can.',
         },
       }

@@ -35,8 +35,8 @@ function calledBy(settings: ModelSettings, account: string, places: readonly Mod
   ]
   const told = places.map((place) => callerSpot(place.in))
   const names = listWords(callers.filter((caller) => !told.includes(callerSpot(caller))).map((caller) => resolveCopy(callerWords(caller))))
-  if (places.length > 0) return names === '' ? null : say(`그 밖에 부르는 곳: ${names}.`, `Also called by ${names}.`)
-  return callers.length > 0 ? say(`부르는 곳: ${names}.`, `Called by ${names}.`) : say('부르는 곳이 없습니다.', 'Nothing calls it.')
+  if (places.length > 0) return names === '' ? null : say(`그 밖에 호출하는 곳: ${names}.`, `Also called by ${names}.`)
+  return callers.length > 0 ? say(`호출하는 곳: ${names}.`, `Called by ${names}.`) : say('호출하는 곳이 없습니다.', 'Nothing calls it.')
 }
 
 export interface AccountRemovalProps {

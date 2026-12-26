@@ -185,7 +185,7 @@ export function outcomeWords(outcome: RowOutcome, settings: ModelSettings): stri
     case 'perhaps': {
       const { ko, en } = accountName(settings, outcome.account)
       return say(
-        `연결하는 동안 서버의 답을 받지 못했습니다. 그 사이에 ${ko} 계정이 생겼습니다.`,
+        `연결하는 동안 서버의 응답을 받지 못했습니다. 그 사이에 ${ko} 계정이 생겼습니다.`,
         `No answer came while it was being connected. The ${en} is new since.`,
       )
     }

@@ -86,7 +86,7 @@ export function setAside(service: ModelService, account: ModelAccount, aside: bo
     service,
     aside
       ? {
-          says: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에서 제외했습니다. 이 계정을 직접 고른 단계에서만 부릅니다.`, en: `Excluded “${account.label}” from the ${service.label} account order. Only steps that name it call it.` },
+          says: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에서 제외했습니다. 이 계정을 직접 고른 단계에서만 호출합니다.`, en: `Excluded “${account.label}” from the ${service.label} account order. Only steps that name it call it.` },
           deed: { ko: `「${account.label}」 계정을 ${service.label} 계정 순서에서 제외한 것`, en: `excluding “${account.label}” from the ${service.label} account order` },
         }
       : {
@@ -106,8 +106,8 @@ export function setStart(service: ModelService, start: 'FIRST' | 'BY_KEEPER'): E
     service,
     start === 'FIRST'
       ? {
-          says: { ko: `${service.label} 제공자는 1번 계정부터 부릅니다.`, en: `${service.label} is now called from account 1.` },
-          deed: { ko: `${service.label} 제공자를 1번 계정부터 부르게 한 것`, en: `calling ${service.label} from account 1` },
+          says: { ko: `${service.label} 제공자는 1번 계정부터 호출합니다.`, en: `${service.label} is now called from account 1.` },
+          deed: { ko: `${service.label} 제공자를 1번 계정부터 호출하게 한 것`, en: `calling ${service.label} from account 1` },
         }
       : {
           says: { ko: `Keeper를 ${service.label} 계정들에 나눠 둡니다.`, en: `Keepers are now spread over the ${service.label} accounts.` },
@@ -148,7 +148,7 @@ const STEPS_NAMED = 3
 /** What was taken out, by what called it. */
 function takenOut(places: readonly ModelPlace[]): readonly BilingualCopy[] {
   if (places.length > STEPS_NAMED) {
-    return [{ ko: `이 계정만 부르던 단계 ${places.length}개를 제거했습니다.`, en: `Took out the ${places.length} steps that only it answered.` }]
+    return [{ ko: `이 계정만 호출하던 단계 ${places.length}개를 제거했습니다.`, en: `Took out the ${places.length} steps that only it answered.` }]
   }
   return places.flatMap(({ in: at }, index) => {
     const spot = callerSpot(at)
@@ -219,9 +219,9 @@ function accountSettingParts(account: ModelAccount, setting: AccountSetting): Pi
       }
     case 'max_concurrent':
       return {
-        title: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 부르기`, en: `Let “${account.label}” take ${setting.max} calls at once` },
-        says: { ko: `「${account.label}」 계정은 동시에 ${setting.max}개까지 부릅니다.`, en: `“${account.label}” now takes ${setting.max} calls at once.` },
-        deed: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 부르게 한 것`, en: `letting “${account.label}” take ${setting.max} calls at once` },
+        title: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 호출하기`, en: `Let “${account.label}” take ${setting.max} calls at once` },
+        says: { ko: `「${account.label}」 계정은 동시에 ${setting.max}개까지 호출합니다.`, en: `“${account.label}” now takes ${setting.max} calls at once.` },
+        deed: { ko: `「${account.label}」 계정을 동시에 ${setting.max}개까지 호출하게 한 것`, en: `letting “${account.label}” take ${setting.max} calls at once` },
         drawn: { maxConcurrent: setting.max },
         body: { max_concurrent: setting.max },
       }

@@ -116,7 +116,7 @@ it('names the job that could call nothing any more, instead of asking for the sa
   const form = await opened()
   server.next(nobodyAnswers({ kind: 'job', name: 'librarian_exact', step: null }))
   await disconnect(form)
-  expect(screen.getAllByRole('alert').map(({ textContent }) => textContent).join()).toContain('부를 수 있는 모델이 하나도 안 남습니다')
+  expect(screen.getAllByRole('alert').map(({ textContent }) => textContent).join()).toContain('호출할 수 있는 모델이 하나도 안 남습니다')
 })
 
 it('says that a key or a login stays only where it is known to', () => {

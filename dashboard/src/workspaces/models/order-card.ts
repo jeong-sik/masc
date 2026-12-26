@@ -23,7 +23,7 @@ function StuckLine({ order }: { readonly order: ModelOrder }) {
   const back = typeof saved.resumesAt === 'number' ? backWords(saved.resumesAt, now) : null
   return html`
     <p className="mdl-stuck">
-      ${say('지금은 이 순서로 답할 수 없습니다.', 'Nothing in this order can answer right now.')}
+      ${say('지금은 이 순서로 응답할 수 없습니다.', 'Nothing in this order can answer right now.')}
       ${back && ` ${resolveCopy(back)}.`}
     </p>
   `

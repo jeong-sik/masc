@@ -86,7 +86,7 @@ function menuItems(props: AccountRowProps, view: ModelsView, asking: Asking, onO
       separatorBefore: !canMove && answering.length > 0,
       ...(place === null
         ? { label: say(`${service.label} 계정 순서에 포함`, `Include in ${service.label} account order`) }
-        : { label: say(`${service.label} 계정 순서에서 제외`, `Exclude from ${service.label} account order`), description: say('이 계정을 직접 고른 단계에서만 부릅니다', 'Only steps that name it call it') }),
+        : { label: say(`${service.label} 계정 순서에서 제외`, `Exclude from ${service.label} account order`), description: say('이 계정을 직접 고른 단계에서만 호출합니다', 'Only steps that name it call it') }),
       ...saves(setAside(service, account, place !== null)),
     }]),
     { id: 'name', label: say('이름 변경', 'Rename'), separatorBefore: true, onSelect: () => onOpen('name') },
@@ -94,7 +94,7 @@ function menuItems(props: AccountRowProps, view: ModelsView, asking: Asking, onO
     {
       id: 'enabled',
       ...(account.enabled
-        ? { label: say('끄기', 'Turn off'), description: say('설정은 두고 부르지 않습니다', 'Keeps its settings, and is not called') }
+        ? { label: say('끄기', 'Turn off'), description: say('설정은 두고 호출하지 않습니다', 'Keeps its settings, and is not called') }
         : { label: say('켜기', 'Turn on') }),
       separatorBefore: true,
       ...saves(setAccount(account, { kind: 'enabled', enabled: !account.enabled })),

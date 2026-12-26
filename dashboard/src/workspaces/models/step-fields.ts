@@ -103,7 +103,7 @@ function AccountsField({ draft, service, onChange }: FieldProps & { readonly ser
     onChange({ ...draft, accounts: rest.length === named.length ? [...named, name] : rest.length === 0 ? null : rest })
   }
   return html`
-    <${Field} label=${label} note=${named !== null && named.length > 1 ? say('누른 차례대로 부릅니다.', 'Called in the order you press them.') : undefined}>
+    <${Field} label=${label} note=${named !== null && named.length > 1 ? say('누른 차례대로 호출합니다.', 'Called in the order you press them.') : undefined}>
       <div className="mdl-toggles" role="group" aria-label=${label}>
         ${inService > 0 && html`
           <button
@@ -209,7 +209,7 @@ function FoundOn({ draft }: { readonly draft: StepDraft }) {
       // It names them already, so they are off.
       return html`<p className="mdl-reach">${draft.foundOn?.every((name) => draft.accounts?.includes(name))
         ? say(`이 모델을 찾은 ${words.ko} 계정이 꺼져 있습니다. 그 계정을 켜세요.`, `${words.en}, where this model was found, is off. Turn it on.`)
-        : say(`이 단계는 ${words.ko} 계정을 부르지 않습니다. 계정에서 선택하세요.`, `This step does not call ${words.en}. Pick it under accounts.`)}</p>`
+        : say(`이 단계는 ${words.ko} 계정을 호출하지 않습니다. 계정에서 선택하세요.`, `This step does not call ${words.en}. Pick it under accounts.`)}</p>`
     case 'calls_others':
       return html`<p className="mdl-hint">${passedWords(words)}</p>`
   }

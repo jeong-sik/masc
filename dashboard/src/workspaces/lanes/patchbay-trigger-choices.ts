@@ -112,6 +112,7 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
       'Google Forms 의 폼 편집 화면에서 더보기(⋮) → Apps Script 를 열고 아래 코드를 붙여 넣습니다.',
       '보낼 질문의 제목을 SEND_QUESTIONS 에 그대로 적습니다. 여기 적은 질문의 답만 Keeper 와 Keeper 가 쓰는 모델에 전해집니다.',
       'installTriggers 를 한 번 실행하고 권한을 허용합니다. 그 뒤로 답이 들어올 때마다 이 주소로 보냅니다.',
+      'masc 에 닿지 못한 답은 다시 보내지 않고 설문에만 남습니다. Apps Script 의 실행 기록에 실패로 보입니다.',
       'Google 은 이 컴퓨터 밖에서 보냅니다. 위 수신 주소가 localhost 면 터널을 먼저 켜세요.',
       '폼 링크를 아는 사람은 누구나 답을 보낼 수 있고, 답 하나마다 Keeper 가 깨어납니다.',
     ],

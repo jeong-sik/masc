@@ -877,7 +877,7 @@ let adapter_loop_with_transport
            past the answer's first piece would not be its prefix. *)
         if String.equal candidate_wire ""
            || Keeper_chat_slack_text.fallback_chars preview + Keeper_chat_slack_text.fallback_chars drawn.visual_fallback > Keeper_chat_slack_text.slack_post_text_limit
-           || Keeper_chat_slack_text.utf8_codepoint_count
+           || Slack_limits.utf_16_units
                 (Keeper_chat_slack_text.markdown_of_text ~allow_subteam:false ~mentionable:[] preview)
               > Slack_limits.markdown_text_chars
         then ()
@@ -1197,7 +1197,7 @@ let adapter_loop_with_transport
         | [] -> drawn.text
         | _ :: _ -> Keeper_chat_slack_text.without_trailing_space drawn.text
       in
-      let render mentionable = Keeper_chat_slack_text.markdown_wire ~allow_subteam ~mentionable prose in
+      let render mentionable = Keeper_chat_slack_text.markdown_of_text ~allow_subteam ~mentionable prose in
       let target_wire = render turn_mentionable in
       (* A surviving preview may have escaped different people. Its original
          roster is evidence for comparison only. A replacement uses its own. *)
@@ -2148,10 +2148,8 @@ module For_testing = struct
     }
 
   let escape_mrkdwn_text = Keeper_chat_slack_text.escape_mrkdwn_text
-  let truncate_to_limit = Keeper_chat_slack_text.truncate_to_limit
   let limit_blocks_for_slack = Keeper_chat_slack_blocks.limit_blocks_for_slack
   let link_block_json = Keeper_chat_slack_blocks.link_block_json
-  let image_block_json = Keeper_chat_slack_blocks.image_block_json
   let content_blocks_of_text ?(allow_subteam = true) ?(mentionable = []) text =
     Keeper_chat_slack_blocks.content_blocks_of_text ~allow_subteam ~mentionable text
   let message_blocks_of_text = Keeper_chat_slack_blocks.message_blocks_of_text

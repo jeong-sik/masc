@@ -99,17 +99,24 @@ let with_surface_post
         requested_blocks
     in
     let files_result =
+      let open Result.Syntax in
       if
         Keeper_continuation_channel.kind_of_channel_word surface
         = Keeper_continuation_channel.Kind_slack
       then
-        Result.map
-          (fun slack_files -> (Keeper_surface_post.Text_only, slack_files))
-          (Keeper_surface_post.slack_files_of_args ~surface args)
+        let* slack_files = Keeper_surface_post.slack_files_of_args ~surface args in
+        let+ slack_blocks =
+          match ask with
+          (* A question's blocks come from its record, once the app is known. *)
+          | Some (_ : Keeper_ask.ask) -> Ok []
+          | None ->
+            Keeper_surface_slack_post.slack_post_blocks ~mention_user_ids
+              ~content:safe_content slack_files requested_blocks
+        in
+        Keeper_surface_post.Text_only, slack_files, slack_blocks
       else
-        Result.map
-          (fun discord_files -> (discord_files, Keeper_surface_post.Slack_text_only))
-          (Keeper_surface_post.discord_files_of_args ~surface args)
+        let+ discord_files = Keeper_surface_post.discord_files_of_args ~surface args in
+        discord_files, Keeper_surface_post.Slack_text_only, []
     in
     match files_result with
     | Error message ->
@@ -117,17 +124,7 @@ let with_surface_post
         ~class_:Tool_result.Policy_rejection
         ~effect_disposition:Tool_result.Proven_pre_effect
         (Keeper_surface_post.error_json message)
-    | Ok (discord_files, slack_files) ->
-    match
-      Keeper_surface_slack_post.slack_post_blocks_fit ~mention_user_ids ~content:safe_content slack_files
-        requested_blocks
-    with
-    | Error message ->
-      fail
-        ~class_:Tool_result.Policy_rejection
-        ~effect_disposition:Tool_result.Proven_pre_effect
-        (Keeper_surface_post.error_json message)
-    | Ok () ->
+    | Ok (discord_files, slack_files, slack_blocks) ->
     match Keeper_surface_post.reply_to_message_id_of_args ~surface args with
     | Error message ->
       fail
@@ -468,7 +465,7 @@ let with_surface_post
         ?gate_grant
         replay
       |> Keeper_tool_execution.with_surface_post_receipt target)
-         | Keeper_surface_post.To_slack { channel_id; thread_ts; blocks } ->
+         | Keeper_surface_post.To_slack { channel_id; thread_ts; blocks = _ } ->
       (match
          let open Result.Syntax in
          let* () = Keeper_surface_slack_post.slack_files_promoted ~base_path:config.Workspace.base_path slack_files in
@@ -477,7 +474,7 @@ let with_surface_post
            Keeper_surface_question.slack_question ~redaction ~app_team_id:team_id ~channel_id ~thread_ts ask
          | Some _, Unreachable reason -> Error (Slack_app.unreachable_to_string reason)
          | None, _ ->
-           Ok (safe_content, Keeper_surface_slack_post.slack_post_blocks ~mention_user_ids ~content:safe_content slack_files blocks)
+           Ok (safe_content, slack_blocks)
        with
        | Error message ->
          fail

@@ -23,31 +23,65 @@ let slack_files_promoted ~base_path = function
 
 (* Approval, replay and the chat receipt must see the same generated blocks
    as chat.postMessage, including any omission notice. *)
-let slack_text_blocks ~mention_user_ids content =
+let generated_blocks ~mention_user_ids content =
   Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids content
   |> Keeper_chat_slack_blocks.limit_blocks_for_slack
+
+let checked blocks =
+  Keeper_surface_post.validate_slack_blocks ~question:false blocks
+  |> Result.map (fun () -> blocks)
+
+let rest_on_dashboard =
+  `Assoc
+    [ "type", `String "section"
+    ; ( "text"
+      , `Assoc
+          [ "type", `String "mrkdwn"
+          ; "text", `String "글이 길어 앞부분만 보입니다. 나머지는 대시보드에서 볼 수 있습니다."
+          ] )
+    ]
+
+(* masc posts a question by itself, as one message. A refusal would leave the
+   person in Slack without a word of it, so a text that does not fit shows
+   the part that does. *)
+let slack_text_blocks ~mention_user_ids content =
+  let whole = generated_blocks ~mention_user_ids content in
+  match checked whole with
+  | Ok blocks -> blocks
+  | Error _ ->
+    (match
+       Keeper_chat_slack_pieces.reply_pieces ~expand_images:true ~reserved:1
+         (Keeper_chat_slack_text.redact content)
+     with
+     | [] -> whole
+     | first :: _ ->
+       Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids first
+       @ [ rest_on_dashboard ]
+       |> Keeper_chat_slack_blocks.limit_blocks_for_slack)
 
 (* The blocks a Slack post carries. A message that shares files has no text
    of its own, so beside custom blocks its mentions and content go first as
    blocks; without custom blocks it carries none and they go in its comment.
-   chat.postMessage keeps content as the fallback text of custom blocks. *)
+   chat.postMessage keeps content as the fallback text of custom blocks.
+   The list is checked as it will be sent, with every secret masked: a post
+   that Slack would refuse, or that would lose its end, never waits for an
+   approval. *)
 let slack_post_blocks ~mention_user_ids ~content slack_files blocks =
   match slack_files, blocks with
-  | Keeper_surface_post.Slack_files _, None -> []
+  | Keeper_surface_post.Slack_files _, None -> Ok []
   | Keeper_surface_post.Slack_files _, Some blocks ->
-    Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids content @ blocks
-  | Keeper_surface_post.Slack_text_only, Some blocks -> blocks
+    checked
+      (Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids content @ blocks)
+    |> Result.map_error (fun detail ->
+      detail ^ ". Beside attachment_ids, mentions and content are the first blocks")
+  | Keeper_surface_post.Slack_text_only, Some blocks -> checked blocks
   | Keeper_surface_post.Slack_text_only, None ->
-    slack_text_blocks ~mention_user_ids content
-
-(* Only a message that shares files is counted here: chat.postMessage keeps
-   49 blocks and says how many it left out (Keeper_chat_slack). *)
-let slack_post_blocks_fit ~mention_user_ids ~content slack_files blocks =
-  match slack_files with
-  | Keeper_surface_post.Slack_text_only -> Ok ()
-  | Keeper_surface_post.Slack_files _ ->
-    Keeper_surface_post.slack_file_message_blocks_fit
-      (slack_post_blocks ~mention_user_ids ~content slack_files blocks)
+    (* A post that goes out ends the turn, so a second part would not follow. *)
+    checked (generated_blocks ~mention_user_ids content)
+    |> Result.map_error (fun detail ->
+      detail
+      ^ ". content must fit one Slack message: shorten it, or send the whole text as a file \
+         with attachment_ids")
 
 let slack_upload_of_attachment ~approved ~index store id =
   let open Result.Syntax in

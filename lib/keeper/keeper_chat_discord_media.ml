@@ -106,7 +106,7 @@ let embed t (entry : Discord.embed) =
 
 let upload (item : Media.item) =
   let description =
-    Option.map (fun title -> fst (Discord.split_at_codepoint title ~limit:Discord.upload_description_limit))
+    Option.map (String_util.utf8_char_prefix ~max_chars:Discord.upload_description_limit)
       item.title
   in
   Discord.upload ~filename:item.filename ~media_type:item.content_type ?description item.bytes

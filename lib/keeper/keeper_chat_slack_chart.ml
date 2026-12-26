@@ -9,13 +9,12 @@ let max_series = 12
 let max_points = 20
 let max_pie_segments = 12
 
-let utf_16_units = Slack_limits.utf_16_units
 let charts_per_message = Slack_limits.charts_per_message
 
 open Result.Syntax
 
 let within ~what ~limit text =
-  let count = utf_16_units text in
+  let count = Slack_limits.utf_16_units text in
   if count <= limit
   then Ok text
   else Error (Printf.sprintf "%s is %d characters; Slack takes %d" what count limit)
@@ -201,7 +200,7 @@ let max_columns = Slack_limits.max_columns
 let max_body_rows = Slack_limits.data_table_rows - 1
 
 let row_chars =
-  List.fold_left (fun count cell -> count + utf_16_units (Blocks.table_cell_text cell)) 0
+  List.fold_left (fun count cell -> count + Slack_limits.utf_16_units (Blocks.table_cell_text cell)) 0
 ;;
 
 (* A data table shows [<@U1>] as written. Markdown shows the name. *)

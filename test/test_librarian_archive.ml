@@ -684,7 +684,8 @@ let test_compact_log_preserves_promotions_across_reboot_and_archive_read () =
   check bool "the same ID now has another version" true
     (Some shown_version <> Version.of_fact current_fact);
   let plan =
-    Masc.Librarian_plan.of_answer ~shown:(Molt { memory = question.memory; trigger })
+    Masc.Librarian_plan.of_answer ~keeper:keeper_id
+      ~shown:(Molt { memory = question.memory; trigger })
       ~facts:current.facts ~removed_since:[] ~at:210.0 ~trace_id:question.trace
       { question = question.id
       ; ops =

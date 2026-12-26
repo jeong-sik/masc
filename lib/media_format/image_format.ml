@@ -12,8 +12,6 @@ let wire_mime = function
   | Webp -> "image/webp"
 ;;
 
-let of_wire_mime mime = List.find_opt (fun t -> String.equal (wire_mime t) mime) all
-
 let of_bytes bytes =
   let starts prefix = String.starts_with ~prefix bytes in
   if starts "\x89PNG\r\n\x1a\n"

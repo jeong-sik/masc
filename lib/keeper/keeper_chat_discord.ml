@@ -53,20 +53,16 @@ let streaming_patch_content content =
 
 let content_limit = Discord_rest_client.message_content_limit
 
-let prefix_within text ~limit =
-  if limit <= 0 then ""
-  else fst (Discord_rest_client.split_at_codepoint text ~limit)
-
 let live_stable ~preview ~trail =
   let text = Observability_redact.redact_text preview in
   match trail with
   | None ->
-      let text = prefix_within text ~limit:content_limit in
+      let text = String_util.utf8_char_prefix ~max_chars:content_limit text in
       text, not (String.equal (String.trim text) "")
   | Some block ->
       let block = Observability_redact.redact_text block in
       let room = content_limit - String_util.utf8_length block - 1 in
-      (match prefix_within text ~limit:room with
+      (match String_util.utf8_char_prefix ~max_chars:room text with
        | "" -> block, false
        | text -> text ^ "\n" ^ block, not (String.equal (String.trim text) ""))
 

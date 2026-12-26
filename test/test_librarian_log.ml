@@ -132,6 +132,8 @@ let every_why : Effects.why_not list =
   ; Not_valid_in_room
   ; Successor_unsupported
   ; Promotion_refused
+  ; Refused_by_world_memory { reason = "the claim is too long" }
+  ; Too_many_promotions
   ]
 ;;
 
@@ -340,6 +342,8 @@ let test_pinned_text () =
     ; {|{"kind":"not_valid_in_room"}|}
     ; {|{"kind":"successor_unsupported"}|}
     ; {|{"kind":"promotion_refused"}|}
+    ; {|{"kind":"refused_by_world_memory","reason":"the claim is too long"}|}
+    ; {|{"kind":"too_many_promotions"}|}
     ]
     (List.map
        (fun left_out -> Yojson.Safe.to_string (member "why" left_out))

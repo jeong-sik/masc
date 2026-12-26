@@ -1110,8 +1110,11 @@ let start
                   ~args)
              carried))
   | Search_web args ->
+    (* What a replay gets is stored whole, and the Keeper reads it page by
+       page, so there is no message to fit. *)
     Ok
       (Keeper_tool_in_process_runtime.handle_web_search_with_outcome
+         ~fits_ceiling:(fun _ -> true)
          ~config
          ~meta
          ?continuation_channel
@@ -1122,6 +1125,7 @@ let start
   | Fetch_web args ->
     Ok
       (Keeper_tool_in_process_runtime.handle_web_fetch_with_outcome
+         ~fits_ceiling:(fun _ -> true)
          ~config
          ~meta
          ?continuation_channel

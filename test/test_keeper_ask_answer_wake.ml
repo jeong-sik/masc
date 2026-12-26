@@ -820,6 +820,63 @@ let test_slack_fallback_needs_the_current_owner_and_workspace () =
   List.iter run [ `Unchanged; `Unlinked; `Moved ]
 ;;
 
+(* masc posts a question as one message. What does not fit is on the
+   dashboard, and the message has to say so. *)
+let test_a_long_slack_question_says_that_it_goes_on () =
+  with_slack_owner @@ fun _clock config fixture _link ->
+  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+  let open Yojson.Safe.Util in
+  let long_question =
+    `Assoc
+      [ "header", `String "deploy"
+      ; "prompt", `String (String.make (Slack_limits.markdown_text_chars + 1) 'a')
+      ; "mode", `String "single"
+      ; "choices", `List [ `Assoc [ "label", `String "yes" ]; `Assoc [ "label", `String "no" ] ]
+      ]
+  in
+  let ask_id =
+    ask_result_in_turn ~config ~keeper_name ~questions:[ long_question ]
+      ~continuation_channel:(registered_thread fixture) ~turn_kind:Turn_record.Direct ()
+    |> member "ask_id" |> to_string
+  in
+  let input =
+    match pending_posts ~base_path with
+    | [ input ] -> input
+    | _ -> fail "expected one held Slack post"
+  in
+  let shown =
+    match input |> member "blocks" |> to_list with
+    | [ shown; _notice ] -> shown
+    | blocks ->
+      fail
+        (Printf.sprintf "expected the part that fits and a notice, got %d blocks"
+           (List.length blocks))
+  in
+  let still_goes blocks =
+    match
+      Keeper_surface_question.slack_question_target ~base_path ~keeper_name ~ask_id:(Some ask_id)
+        ~channel_id:"D0ALPHA1" ~thread_ts:(Some "1765960000.000100")
+        ~content:(input |> member "content" |> to_string) ~blocks
+    with
+    | Ok (Some _) -> true
+    | Ok None | Error _ -> false
+  in
+  check bool "an approval that drew the same text another way still goes out" true
+    (still_goes [ shown ]);
+  let control =
+    `Assoc
+      [ "type", `String "actions"
+      ; ( "elements"
+        , `List
+            [ `Assoc
+                [ "type", `String "button"; "action_id", `String (Slack_ask_choice.action_id 1) ]
+            ] )
+      ]
+  in
+  check bool "a control that the question does not have does not" false
+    (still_goes [ shown; control ])
+;;
+
 let test_post_history_survives_a_missing_receipt ~replace () =
   with_slack_owner @@ fun _clock config fixture _link ->
   let base_path = config.Workspace.base_path and keeper_name = "alpha" in
@@ -1843,6 +1900,8 @@ let () =
             test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate
         ; test_case "dashboard fallback verifies the owner and workspace after approval" `Quick
             test_slack_fallback_needs_the_current_owner_and_workspace
+        ; test_case "a long Slack question says that it goes on" `Quick
+            test_a_long_slack_question_says_that_it_goes_on
         ; test_case "Slack owner receives private refusals and answers the original post" `Quick
             test_slack_owner_submission_uses_the_posted_message
         ; test_case "post history survives a receipt failure" `Quick

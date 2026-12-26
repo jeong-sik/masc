@@ -1261,7 +1261,7 @@ let test_h5_selected_goal_image_shares_one_captured_reading () =
         ~prepare_media:(h5_preparer ~read:h5_reader_forbidden ())
         ~project_images:(Masc.Keeper_vision_ingest.For_testing.fallback_projector
           ~base_path ~media_store:test_media_store ~keeper_name:"selected-goal-image"
-          ~read:(fun ~exclude_runtime_ids:_ ~media_type:_ ~bytes:_ ->
+          ~read:(fun ~exclude_runtime_ids:_ (_ : Masc.Keeper_vision_tool.readable_image) ->
             incr calls; Some (Ok "captured goal image description")) ()) runtime in
       let project = match prepare [history; goal] with
         | Ok project -> project

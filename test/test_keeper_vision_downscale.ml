@@ -104,21 +104,6 @@ let test_detect_dimensions_webp () =
 
 (* {1 Media types} *)
 
-let test_media_type_round_trip () =
-  List.iter
-    (fun media_type ->
-      let name = Image_format.wire_mime media_type in
-      match Image_format.of_wire_mime name with
-      | Some parsed -> check bool ("round trip " ^ name) true (parsed = media_type)
-      | None -> failf "%s did not parse back" name)
-    Image_format.all;
-  check int "four formats and no more" 4 (List.length Image_format.all);
-  check bool "bmp is outside the closed set" true
-    (Option.is_none (Image_format.of_wire_mime "image/bmp"));
-  check bool "an empty string is outside the closed set" true
-    (Option.is_none (Image_format.of_wire_mime ""))
-;;
-
 let test_a_format_needs_its_whole_signature () =
   let format bytes = Option.map Image_format.wire_mime (Image_format.of_bytes bytes) in
   check (option string) "png" (Some "image/png") (format "\x89PNG\r\n\x1a\nrest");
@@ -161,9 +146,9 @@ let test_scaler_plans_shape () =
 let test_downscale_with_status_within_bounds () =
   let bytes = gif_header 800 600 in
   let (out_mt, out_bytes), status =
-    Vd.downscale_with_status ~max_dimension:1568 ~media_type:"image/gif" ~bytes ()
+    Vd.downscale_with_status ~max_dimension:1568 ~media_type:Image_format.Gif ~bytes ()
   in
-  check string "same media type" "image/gif" out_mt;
+  check string "same media type" "image/gif" (Image_format.wire_mime out_mt);
   check string "identical bytes" bytes out_bytes;
   match status with
   | Vd.Unchanged_within_bounds { width = 800; height = 600 } -> ()
@@ -176,38 +161,15 @@ let test_downscale_with_status_within_bounds () =
 let test_downscale_with_status_unknown () =
   let bytes = "random_unparseable_bytes" in
   let (out_mt, out_bytes), status =
-    Vd.downscale_with_status ~max_dimension:1568 ~media_type:"image/png" ~bytes ()
+    Vd.downscale_with_status ~max_dimension:1568 ~media_type:Image_format.Png ~bytes ()
   in
-  check string "same media type" "image/png" out_mt;
+  check string "same media type" "image/png" (Image_format.wire_mime out_mt);
   check string "identical bytes" bytes out_bytes;
   match status with
   | Vd.Unchanged_unknown_dimensions -> ()
   | Vd.Unchanged_within_bounds _
   | Vd.Downscaled _
   | Vd.Downscale_fallback_error _ -> fail "expected Unchanged_unknown_dimensions"
-;;
-
-(* A media type outside the closed set is refused before the plan is even
-   built, so no scaler can be spawned for it. *)
-let test_unsupported_media_type_is_refused_without_spawning () =
-  let planned = ref false in
-  let plans ~max_dim:_ ~in_file:_ ~out_file:_ _media_type =
-    planned := true;
-    []
-  in
-  let bytes = png_header 2000 1000 in
-  let (out_mt, out_bytes), status =
-    Vd.downscale_with_status ~max_dimension:1568 ~plans ~media_type:"image/bmp" ~bytes ()
-  in
-  check string "the caller's media type comes back" "image/bmp" out_mt;
-  check string "the bytes come back untouched" bytes out_bytes;
-  check bool "no plan was built" false !planned;
-  match status with
-  | Vd.Downscale_fallback_error (Vd.Unsupported_media_type "image/bmp") -> ()
-  | Vd.Downscale_fallback_error reason ->
-    failf "expected Unsupported_media_type, got %s" (Vd.failure_reason_to_string reason)
-  | Vd.Unchanged_within_bounds _ | Vd.Unchanged_unknown_dimensions | Vd.Downscaled _ ->
-    fail "expected Downscale_fallback_error"
 ;;
 
 (* {1 Downscale through controlled scalers}
@@ -290,12 +252,12 @@ let test_first_scaler_fails_second_succeeds () =
     [ refusing Vd.Sips; copying Vd.Magick ~fixture ~out_file ]
   in
   let (out_mt, out_bytes), status =
-    Vd.downscale_with_status ~max_dimension:1568 ~plans ~media_type:"image/png"
+    Vd.downscale_with_status ~max_dimension:1568 ~plans ~media_type:Image_format.Png
       ~bytes:oversized_input ()
   in
   match status with
   | Vd.Downscaled { original_dims; scaled_dims; scaler; failed_before } ->
-    check string "output media type" "image/png" out_mt;
+    check string "output media type" "image/png" (Image_format.wire_mime out_mt);
     check string "the output file's bytes come back" (png_header 800 600) out_bytes;
     check (pair int int) "original dims" (2000, 1000) (dims_pair original_dims);
     check (pair int int) "scaled dims read from the output" (800, 600) (dims_pair scaled_dims);
@@ -330,10 +292,10 @@ let test_every_scaler_fails_lists_every_attempt_in_order () =
     [ refusing Vd.Sips; silent Vd.Magick; copying Vd.Convert ~fixture:too_large ~out_file ]
   in
   let (out_mt, out_bytes), status =
-    Vd.downscale_with_status ~max_dimension:1568 ~plans ~media_type:"image/png"
+    Vd.downscale_with_status ~max_dimension:1568 ~plans ~media_type:Image_format.Png
       ~bytes:oversized_input ()
   in
-  check string "the caller's media type comes back" "image/png" out_mt;
+  check string "the caller's media type comes back" "image/png" (Image_format.wire_mime out_mt);
   check string "the original bytes come back" oversized_input out_bytes;
   match status with
   | Vd.Downscale_fallback_error (Vd.Scalers_exhausted attempts as reason) ->
@@ -410,7 +372,7 @@ let test_missing_executable_is_one_typed_attempt () =
   in
   let _, status =
     Vd.downscale_with_status ~max_dimension:1568 ~plans:only_missing
-      ~media_type:"image/png" ~bytes:oversized_input ()
+      ~media_type:Image_format.Png ~bytes:oversized_input ()
   in
   (match status with
    | Vd.Downscale_fallback_error (Vd.Scalers_exhausted [ only ]) ->
@@ -425,7 +387,7 @@ let test_missing_executable_is_one_typed_attempt () =
   in
   let _, status =
     Vd.downscale_with_status ~max_dimension:1568 ~plans:missing_then_copy
-      ~media_type:"image/png" ~bytes:oversized_input ()
+      ~media_type:Image_format.Png ~bytes:oversized_input ()
   in
   match status with
   | Vd.Downscaled { scaler; failed_before = [ first ]; original_dims = _; scaled_dims = _ } ->
@@ -443,8 +405,6 @@ let test_closed_sum_printers () =
   check string "sips to string" "sips" (Vd.scaler_to_string Vd.Sips);
   check string "magick to string" "magick" (Vd.scaler_to_string Vd.Magick);
   check string "convert to string" "convert" (Vd.scaler_to_string Vd.Convert);
-  check string "unsupported media type names the type" "unsupported_media_type:image/bmp"
-    (Vd.failure_reason_to_string (Vd.Unsupported_media_type "image/bmp"));
   check string "an empty chain says so" "scalers_exhausted: no scaler was planned"
     (Vd.failure_reason_to_string (Vd.Scalers_exhausted []));
   check string "exception to string" "exception:test"
@@ -471,8 +431,7 @@ let () =
             test_detect_dimensions_webp
         ] )
     ; ( "decision"
-      , [ test_case "media type closed set round trip" `Quick test_media_type_round_trip
-        ; test_case "a format needs its whole signature" `Quick
+      , [ test_case "a format needs its whole signature" `Quick
             test_a_format_needs_its_whole_signature
         ; test_case "scaler plans shape" `Quick test_scaler_plans_shape
         ] )
@@ -481,8 +440,6 @@ let () =
             test_downscale_with_status_within_bounds
         ; test_case "unknown format is unchanged" `Quick
             test_downscale_with_status_unknown
-        ; test_case "unsupported media type is refused without spawning" `Quick
-            test_unsupported_media_type_is_refused_without_spawning
         ; test_case "first scaler fails, second succeeds, first is kept" `Quick
             test_first_scaler_fails_second_succeeds
         ; test_case "every scaler fails, every attempt listed in order" `Quick

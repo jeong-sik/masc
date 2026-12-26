@@ -1,19 +1,28 @@
-(* The most [markdown_of_text] makes of the byte at [pos]: [<] before [@] or
-   [!] becomes [&lt;], unless it opens a mention that is kept as written. *)
+let character_width text pos =
+  Slack_limits.character_units (Uchar.utf_decode_uchar (String.get_utf_8_uchar text pos))
+
+(* The most [markdown_of_text] makes of the character at [pos]: [<] before
+   [@] or [!] becomes [&lt;], unless it opens a mention that is kept as
+   written. *)
 let escaped_width text pos =
   if
     text.[pos] = '<'
     && pos + 1 < String.length text
     && (text.[pos + 1] = '@' || text.[pos + 1] = '!')
   then String.length Keeper_chat_slack_text.escaped_angle
-  else 1
+  else character_width text pos
 
 (* The accessible text of a block post escapes every control character,
    including ampersands that cost just one character in Markdown. *)
 let fallback_width =
   let width c = Keeper_chat_slack_text.fallback_chars (String.make 1 c) in
   let amp = width '&' and lt = width '<' and gt = width '>' in
-  function '&' -> amp | '<' -> lt | '>' -> gt | _ -> 1
+  fun text pos ->
+    match text.[pos] with
+    | '&' -> amp
+    | '<' -> lt
+    | '>' -> gt
+    | _ -> character_width text pos
 
 (* A fenced code block's opening line, as the reply wrote it, where that
    line ends, and the fence that closes the block. *)
@@ -81,9 +90,9 @@ let reply_blocks text =
    so each piece renders on its own. Nested blocks are not looked into: a
    list longer than a piece can be cut inside a code block it holds.
 
-   The limit is counted in codepoints as if every mention were escaped, the
-   most [markdown_wire] makes of them. The escaping each piece gets later cuts
-   nothing off; the pieces themselves stay unescaped for the fallback text,
+   The limit is counted in UTF-16 units as if every mention were escaped, the
+   most [markdown_of_text] makes of them. So each piece still fits when it is
+   escaped later; the pieces themselves stay unescaped for the fallback text,
    which escapes them its own way. *)
 let markdown_pieces text =
   let length = String.length text in
@@ -116,7 +125,7 @@ let markdown_pieces text =
       if pos >= length then pos
       else
         let width = width + escaped_width text pos in
-        let fallback = fallback + fallback_width text.[pos] in
+        let fallback = fallback + fallback_width text pos in
         if width > room || fallback > fallback_room then pos
         else walk (pos + codepoint_step pos) width fallback
     in
@@ -202,7 +211,7 @@ let reply_pieces ~expand_images ~reserved text =
   let fits_one_message () =
     let block_budget = Keeper_chat_slack_blocks.slack_max_blocks - reserved - List.length (Keeper_chat_slack_blocks.media_blocks_of_text ~expand_images text) - 1 in
     let drawn = Keeper_chat_slack_text.draw_reply ~block_budget ~open_fence:Keep text in
-    Keeper_chat_slack_text.utf8_codepoint_count (Keeper_chat_slack_text.markdown_of_text ~mentionable:[] drawn.text)
+    Slack_limits.utf_16_units (Keeper_chat_slack_text.markdown_of_text ~mentionable:[] drawn.text)
     <= Slack_limits.markdown_text_chars
     && Keeper_chat_slack_text.fallback_chars drawn.visual_fallback <= Keeper_chat_slack_text.slack_post_text_limit
     && Keeper_chat_slack_text.fallback_chars (Keeper_chat_slack_text.accessible_reply text) <= Keeper_chat_slack_text.slack_post_text_limit

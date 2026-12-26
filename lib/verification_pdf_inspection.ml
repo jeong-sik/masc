@@ -213,9 +213,10 @@ let inspect_with_budget ~poppler_budget_sec ?(max_pages = max_pages) ?(max_total
       let size = String.length png in
       let* () = if size > max_image_bytes then
           Error (Image_policy_rejected {page=number;bytes=size;limit=max_image_bytes})
-        else match Keeper_vision_tool.sniff_image_media_type png with
-          | Ok "image/png" -> Ok ()
-          | Ok _ | Error _ -> Error (Invalid_output "Poppler page rendering is not a PNG") in
+        else match Image_format.of_bytes png with
+          | Some Image_format.Png -> Ok ()
+          | Some (Jpeg | Gif | Webp) | None ->
+            Error (Invalid_output "Poppler page rendering is not a PNG") in
       let total = total + size in
       let* () =
         if total > max_total_image_bytes

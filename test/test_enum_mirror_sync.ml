@@ -273,17 +273,9 @@ let test_keeper_status_bounds_match_their_owner () =
     ]
 ;;
 
-(* keeper_artifact_read states its max_bytes bounds and default, and
-   keeper_analyze_image its media-type vocabulary. [Keeper_artifact_read] and
-   [Keeper_vision_tool] own them; in config/tools/*.toml they are literals. *)
+(* keeper_artifact_read states its max_bytes bounds and default.
+   [Keeper_artifact_read] owns them; in config/tools/*.toml they are literals. *)
 let test_runtime_tool_owners_match () =
-  check
-    (list string)
-    "keeper_analyze_image media types match Keeper_vision_tool"
-    (List.sort_uniq String.compare Masc.Keeper_vision_tool.supported_image_media_types)
-    (advertised_values_for_schemas
-       Masc.Keeper_runtime_schemas_toml.schemas
-       ~property:"media_type");
   let artifact =
     match
       List.find_opt

@@ -254,10 +254,11 @@ let handle ?turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.keeper_me
       in
       let prepared =
         let* bytes = bytes in
-        let* () = Keeper_vision_tool.validate_image_size bytes
-          |> Result.map_error (fun detail -> Tool_result.Policy_rejection, "image_too_large", detail) in
-        let* media_type = Keeper_vision_tool.sniff_image_media_type bytes
-          |> Result.map_error (fun detail -> Tool_result.Policy_rejection, "invalid_media_type", detail) in
+        let* (image : Keeper_vision_tool.readable_image) = Keeper_vision_tool.readable_image bytes
+          |> Result.map_error (fun refusal ->
+            Tool_result.Policy_rejection, Keeper_vision_tool.image_refusal_code refusal,
+            Keeper_vision_tool.image_refusal_to_string refusal) in
+        let media_type = Image_format.wire_mime image.format in
         let* dimensions = match Keeper_image_dimensions.image_dimensions bytes with
           | Some (width, height) when width <= 0 || height <= 0 ->
               Error (Tool_result.Policy_rejection, "invalid_image", "Image dimensions must be positive.")

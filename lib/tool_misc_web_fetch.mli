@@ -22,12 +22,23 @@ val validate_redirect_target : string -> (unit, string) result
     address, no RFC 6761 localhost name).  Exposed so the per-hop
     boundary can be exercised without a network round trip. *)
 
-val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t -> Tool_result.result
-(** [handle ~tool_name ~start_time args] handles [masc_web_fetch] tool dispatch.
+val handle :
+  ?base_path:string ->
+  fits_ceiling:(string -> bool) ->
+  tool_name:string ->
+  start_time:Tool_timing.started ->
+  Yojson.Safe.t ->
+  Tool_result.result
+(** [handle ~fits_ceiling ~tool_name ~start_time args] handles [masc_web_fetch]
+    tool dispatch. [fits_ceiling] says whether the reader is sent a message
+    whole ({!Tool_projection.within_ceiling}). A page whose message does not fit
+    comes back as a window of fewer characters than [maxChars], the most that
+    fit.
     Required: [url] (string, http/https only).
     Optional: [timeout] (int, clamped to [\[1, 60\]], default {!default_timeout_sec}).
     Optional: [extractMode] ("markdown" or "text", default "markdown").
-    Optional: [maxChars] (int, clamped to [\[1, 100000\]], default {!default_max_chars}).
+    Optional: [maxChars] (int, clamped to [\[1, 100000\]], default {!default_max_chars}),
+    in the characters {!String_util.utf8_length} counts.
 
     On success [data] is the typed [Tool_args.ok_assoc] envelope holding:
 	    - [url]: the requested URL
@@ -42,7 +53,9 @@ val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.sta
 	      deterministic head/tail window (three quarters of the budget from
 	      the start, one quarter from the end, cut on line boundaries) around
 	      a [\[TRUNCATED ... full_text_sha256=<sha256>\]] marker naming the
-	      offloaded full text by content address.
+	      offloaded full text by content address. [kept_head_bytes] and
+	      [total_bytes] less [kept_tail_bytes] are the offsets in it between
+	      which the text was left out.
 	      When the extraction carries markdown ATX headings and the offload
 	      succeeded, the marker is followed by an [\[OUTLINE ...\]] block:
 	      up to 32 [<byte-offset> <heading-line>] rows addressing the
@@ -50,7 +63,7 @@ val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.sta
 	      [keeper_artifact_read(sha256, offset, max_bytes)] instead of
 	      paging blindly. Fenced-code [#] lines are excluded;
 	      heading-free documents carry no outline
-	    - [content_chars]: length of [text]
+	    - [content_chars]: characters of [text], the marker among them
 	    - [truncated]: whether output truncation was applied
 	    - [full_text_sha256]: present only when truncation offloaded the
 	      full extracted text into the content-addressed [Tool_blob_store]
@@ -59,9 +72,8 @@ val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.sta
 	      it; identical pages reuse one blob); absent when no truncation
 	      happened or the offload failed — the marker then says
 	      [full_text_unavailable=<reason>] instead of hiding it. MASC never
-	      deletes these blobs; retention is operator-managed. Cut points
-	      that fall away from a newline snap to UTF-8 codepoint starts, so
-	      a window never splits a multi-byte sequence. Each successful
+	      deletes these blobs; retention is operator-managed. A window never
+	      splits a multi-byte sequence. Each successful
 	      offload also appends one [masc.web_artifact.v1] fact row (sha256,
 	      source_url, optional title, bytes, fetched_at) to [index.jsonl]
 	      under [<base>/.masc/artifacts/web-fetch/]. The index is a
@@ -93,6 +105,40 @@ val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.sta
       authorize access to the resource. HTTP failures are not cached.
     - [Runtime_failure]: missing status, too many redirects, or no network
       context to resolve the host. *)
+
+type fetched
+(** A page that was fetched, as [maxChars] lets it come back. A web search with
+    page texts makes one answer of several, so it has them all before it sees
+    how much of each fits. *)
+
+val fetch :
+  ?base_path:string ->
+  tool_name:string ->
+  start_time:Tool_timing.started ->
+  Yojson.Safe.t ->
+  (fetched, Tool_result.result) result
+(** The page that the arguments of {!handle} name, from the cache or from the
+    site. [Error] is the failed result of {!handle}. *)
+
+val with_full_text_stored : fetched -> fetched
+(** Stores the text of a page that came back whole, so that {!answer_of} can
+    cut it. The full text of a window is stored already. *)
+
+val answer_of : fetched -> max_chars:int -> Yojson.Safe.t
+(** The [data] of {!handle} with at most [max_chars] characters of the page. A
+    page that came back whole and is not stored comes back whole. *)
+
+val widest_answer :
+  fits_ceiling:(string -> bool) ->
+  max_chars:int ->
+  store:('pages -> 'pages) ->
+  answer:('pages -> max_chars:int -> Yojson.Safe.t) ->
+  'pages ->
+  Yojson.Safe.t
+(** [answer pages ~max_chars] when [fits_ceiling] holds for its message.
+    Otherwise the pages are stored with [store], and [answer] is asked with the
+    most characters whose message fits. When none does, it is asked with
+    [max_chars]. *)
 
 type fetch_response =
   { http_status : int option

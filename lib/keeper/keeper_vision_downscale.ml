@@ -79,7 +79,6 @@ type attempt =
   }
 
 type failure_reason =
-  | Unsupported_media_type of string
   | Scalers_exhausted of attempt list
   | Scaler_exception of string
 
@@ -123,7 +122,6 @@ let attempt_to_string { attempted; failure } =
 ;;
 
 let failure_reason_to_string = function
-  | Unsupported_media_type media_type -> "unsupported_media_type:" ^ media_type
   | Scalers_exhausted [] -> "scalers_exhausted: no scaler was planned"
   | Scalers_exhausted attempts ->
     "scalers_exhausted: " ^ String.concat "; " (List.map attempt_to_string attempts)
@@ -151,7 +149,6 @@ type metric_reason =
   | Reason_unknown_dims
   | Reason_downscaled
   | Reason_downscale_failed
-  | Reason_unsupported_media_type
 
 let string_of_metric_result = function
   | Metric_ok -> "ok"
@@ -164,12 +161,6 @@ let string_of_metric_reason = function
   | Reason_unknown_dims -> "unknown_dims"
   | Reason_downscaled -> "downscaled"
   | Reason_downscale_failed -> "downscale_failed"
-  | Reason_unsupported_media_type -> "unsupported_media_type"
-;;
-
-let metric_reason_of_failure = function
-  | Unsupported_media_type _ -> Reason_unsupported_media_type
-  | Scalers_exhausted _ | Scaler_exception _ -> Reason_downscale_failed
 ;;
 
 let detect_dimensions bytes =
@@ -299,7 +290,7 @@ let fall_back ~media_type ~bytes reason =
   Log.Misc.warn
     "[Keeper_vision_downscale] Downscale failed (%s); using original bytes"
     (failure_reason_to_string reason);
-  record_downscale ~result:Metric_error ~reason:(metric_reason_of_failure reason);
+  record_downscale ~result:Metric_error ~reason:Reason_downscale_failed;
   ((media_type, bytes), Downscale_fallback_error reason)
 ;;
 
@@ -316,37 +307,30 @@ let downscale_with_status
   =
   try
     let max_dim = Option.value max_dim_opt ~default:(max_dimension ()) in
-    match Image_format.of_wire_mime media_type with
-    (* The scalers would be handed bytes whose result [detect_dimensions]
-       cannot check against the bound, so no process is spawned. *)
-    | None -> fall_back ~media_type ~bytes (Unsupported_media_type media_type)
-    | Some parsed_media_type ->
-      (match detect_dimensions bytes with
-       | None ->
-         record_downscale ~result:Metric_unchanged ~reason:Reason_unknown_dims;
-         ((media_type, bytes), Unchanged_unknown_dimensions)
-       | Some dims when max dims.width dims.height <= max_dim ->
-         record_downscale ~result:Metric_unchanged ~reason:Reason_within_bounds;
-         ((media_type, bytes), Unchanged_within_bounds dims)
-       | Some dims ->
-         (match
-            execute_downscale ~plans ~max_dim ~media_type:parsed_media_type ~bytes
-          with
-          | Ok (out_media_type, out_bytes, scaled_dims, scaler, failed_before) ->
-            (* Scalers that fell short before one succeeded are kept on the
-               status and logged at debug: on a host without sips every call
-               would otherwise warn about the same absent program. *)
-            (match failed_before with
-             | [] -> ()
-             | _ :: _ ->
-               Log.Misc.debug
-                 "[Keeper_vision_downscale] Downscaled with %s after: %s"
-                 (scaler_to_string scaler)
-                 (String.concat "; " (List.map attempt_to_string failed_before)));
-            record_downscale ~result:Metric_ok ~reason:Reason_downscaled;
-            ( (Image_format.wire_mime out_media_type, out_bytes)
-            , Downscaled { original_dims = dims; scaled_dims; scaler; failed_before } )
-          | Error reason -> fall_back ~media_type ~bytes reason))
+    match detect_dimensions bytes with
+    | None ->
+      record_downscale ~result:Metric_unchanged ~reason:Reason_unknown_dims;
+      ((media_type, bytes), Unchanged_unknown_dimensions)
+    | Some dims when max dims.width dims.height <= max_dim ->
+      record_downscale ~result:Metric_unchanged ~reason:Reason_within_bounds;
+      ((media_type, bytes), Unchanged_within_bounds dims)
+    | Some dims ->
+      (match execute_downscale ~plans ~max_dim ~media_type ~bytes with
+       | Ok (out_media_type, out_bytes, scaled_dims, scaler, failed_before) ->
+         (* Scalers that fell short before one succeeded are kept on the
+            status and logged at debug: on a host without sips every call
+            would otherwise warn about the same absent program. *)
+         (match failed_before with
+          | [] -> ()
+          | _ :: _ ->
+            Log.Misc.debug
+              "[Keeper_vision_downscale] Downscaled with %s after: %s"
+              (scaler_to_string scaler)
+              (String.concat "; " (List.map attempt_to_string failed_before)));
+         record_downscale ~result:Metric_ok ~reason:Reason_downscaled;
+         ( (out_media_type, out_bytes)
+         , Downscaled { original_dims = dims; scaled_dims; scaler; failed_before } )
+       | Error reason -> fall_back ~media_type ~bytes reason)
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn -> fall_back ~media_type ~bytes (Scaler_exception (Printexc.to_string exn))

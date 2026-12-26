@@ -695,6 +695,7 @@ let ended_read place t ~at store (asking : asking) ~(asked : Read_result.asked)
       Librarian_plan.of_answer
         ~is_public_board_post
         ~redact:(secret_redaction_of_place place)
+        ~keeper:place.keeper_id
         ~shown:(Read question.shown)
         ~personal_sources:question.personal_sources
         ~facts:before_facts
@@ -809,6 +810,22 @@ let envelope_refusal_text : Librarian_envelope.refusal -> string = function
   | Not_encodable detail -> "not_encodable: " ^ detail
 ;;
 
+(* What World Memory said about a promotion is in this text too: an answer
+   that changes nothing writes no line in the commit log. *)
+let left_out_text left_out =
+  List.map
+    (fun (number, (why : Librarian_effects.why_not), (_ : Librarian_answer.new_fact option)) ->
+       let kind = Librarian_effects.why_not_kind why in
+       match why with
+       | Refused_by_world_memory { reason } -> Printf.sprintf "%d:%s: %s" number kind reason
+       | Unknown_ref | Ref_used_twice | Source_outside_question
+       | Source_reserved_for_personal_memory | Removed_during_flight { seq = (_ : int) }
+       | Not_valid_alone | Not_valid_in_room | Successor_unsupported | Promotion_refused
+       | Too_many_promotions -> Printf.sprintf "%d:%s" number kind)
+    left_out
+  |> String.concat ", "
+;;
+
 let count_room place room_end =
   Otel_metric_store.inc_counter
     Keeper_metrics.(to_string LibrarianRoomOutcomes)
@@ -887,6 +904,7 @@ let ended_room place t ~at store (asking : asking) : Room_result.t -> t = functi
          Librarian_plan.of_answer
            ~is_public_board_post
            ~redact:(secret_redaction_of_place place)
+           ~keeper:place.keeper_id
            ~shown:(Room { memory = question.memory })
            ~facts:(Store.memory store).facts
            ~removed_since:[]
@@ -914,12 +932,7 @@ let ended_room place t ~at store (asking : asking) : Room_result.t -> t = functi
           | [] -> room_not_committed place Proposed_nothing ("the answer of " ^ slot)
           | _ :: _ as left_out ->
             room_not_committed place Left_out
-              (Printf.sprintf "the answer of %s: [%s]" slot
-                 (String.concat ", "
-                    (List.map
-                       (fun (number, why, (_ : Librarian_answer.new_fact option)) ->
-                          Printf.sprintf "%d:%s" number (Librarian_effects.why_not_kind why))
-                       left_out))));
+              (Printf.sprintf "the answer of %s: [%s]" slot (left_out_text left_out)));
          next_ask place { t with last_room = Some Last.Unchanged } ~at store))
   | Room_not_answered { question; slots } ->
     room_refusal place t ~at store asking ~molt_trigger:None question slots
@@ -947,6 +960,7 @@ let ended_molt place t ~at store (asking : asking) ~trigger : Room_result.t -> t
          Librarian_plan.of_answer
            ~is_public_board_post
            ~redact:(secret_redaction_of_place place)
+           ~keeper:place.keeper_id
            ~shown:(Molt { memory = question.memory; trigger })
            ~facts:(Store.memory store).facts
            ~removed_since:[]
@@ -986,12 +1000,7 @@ let ended_molt place t ~at store (asking : asking) ~trigger : Room_result.t -> t
           | [] -> room_not_committed place Proposed_nothing ("the molt answer of " ^ slot)
           | _ :: _ as left_out ->
             room_not_committed place Left_out
-              (Printf.sprintf "the molt answer of %s: [%s]" slot
-                 (String.concat ", "
-                    (List.map
-                       (fun (number, why, (_ : Librarian_answer.new_fact option)) ->
-                          Printf.sprintf "%d:%s" number (Librarian_effects.why_not_kind why))
-                       left_out))));
+              (Printf.sprintf "the molt answer of %s: [%s]" slot (left_out_text left_out)));
          next_ask place { t with last_room = Some Last.Unchanged } ~at store))
   | Room_not_answered { question; slots } ->
     room_refusal place t ~at store asking ~molt_trigger:(Some trigger) question slots

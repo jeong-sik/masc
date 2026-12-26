@@ -117,6 +117,9 @@ template_variables: []
    {"op": "promote_to_world", "refs": ["m1", "m4"], "scope": "workspace", "claim": "...", "category": "validated_approach", "facets": ["compaction", "sqlite_wal"]}
    ```
    - 지역 기억은 삭제되지 않으며, 검증된 `source_fact_ids` 출처와 함께 비동기 `World_curator`에 전달됩니다.
+   - `claim`은 UTF-8로 2,048바이트까지입니다. 한글은 한 글자가 3바이트라 한글만으로는 682자입니다.
+   - `scope`는 128바이트까지입니다. `keeper:`나 `private:`로 시작하는 `scope`에는 이 Memory의 Keeper 이름만 쓸 수 있습니다.
+   - `facets`는 16개까지, 하나에 64바이트까지입니다. 한 응답의 승격은 4개까지입니다. 이 한도를 넘긴 승격은 반영되지 않습니다.
 
 ### 와이어·계획 거부 방지 규칙
 

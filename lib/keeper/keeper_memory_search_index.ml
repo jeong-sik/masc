@@ -55,14 +55,6 @@ let with_database db f =
    [String_util.contains_query_term_ci]: the transient index once per term and
    index ([short_term_rows]), the persistent index over the Keeper's rows on
    each query. *)
-let utf8_char_count s =
-  let count = ref 0 in
-  String.iter
-    (fun c -> if Char.code c land 0xc0 <> 0x80 then incr count)
-    s;
-  !count
-;;
-
 type compiled_query =
   { trigram_expr : string option
   ; short_terms : string list
@@ -73,7 +65,7 @@ let compile_query query =
   | [] -> None
   | terms ->
     let trigram_terms, short_terms =
-      List.partition (fun term -> utf8_char_count term >= 3) terms
+      List.partition (fun term -> String_util.utf8_length term >= 3) terms
     in
     let trigram_expr =
       match trigram_terms with

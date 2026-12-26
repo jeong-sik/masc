@@ -34,7 +34,10 @@ rendering. Recommended for research."""
 [[params]]
 name = "contentMaxChars"
 type = "integer"
-description = "Maximum fetched characters per result inside content_text."
+description = """
+Maximum fetched characters per result inside content_text. When the pages are \
+too large for one tool result, each gets fewer: content_max_chars says how \
+many."""
 minimum = 100
 maximum = 20000
 default = 4000

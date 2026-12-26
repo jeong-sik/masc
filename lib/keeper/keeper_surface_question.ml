@@ -75,7 +75,9 @@ let slack_question ~redaction ~app_team_id ~channel_id ~thread_ts (ask : Keeper_
     Error "the Slack question no longer matches the app's workspace or conversation"
 
 (* Recheck the coordinates, open question and exact approved controls after a
-   wait. Use the token from the same app snapshot as the workspace check. *)
+   wait. Use the token from the same app snapshot as the workspace check.
+   Blocks without controls only draw the approved text, and a long text may be
+   drawn in another way than when its approval was asked for. *)
 let slack_question_target ~base_path ~keeper_name ~ask_id ~channel_id ~thread_ts ~content ~blocks =
   match ask_id with
   | None -> Ok None
@@ -89,6 +91,11 @@ let slack_question_target ~base_path ~keeper_name ~ask_id ~channel_id ~thread_ts
        let* expected_text, expected_blocks =
          slack_question ~redaction ~app_team_id:bot.team_id ~channel_id ~thread_ts ask
        in
-       if String.equal expected_text content && List.equal Yojson.Safe.equal expected_blocks blocks
+       let has_controls blocks = Option.is_some (Slack_ask_choice.first_action_id (`List blocks)) in
+       let same_controls =
+         List.equal Yojson.Safe.equal expected_blocks blocks
+         || not (has_controls expected_blocks || has_controls blocks)
+       in
+       if String.equal expected_text content && same_controls
        then Ok (Some (token, ask.continuation))
        else Error "the approved Slack question no longer matches its text or controls")

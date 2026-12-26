@@ -326,18 +326,6 @@ let validate_slack_blocks ~question blocks =
     | None -> Ok ()
     | Some reason -> Error reason
 
-let slack_file_message_blocks_fit blocks =
-  let open Result.Syntax in
-  let* count = Slack_block_structure.message_block_count blocks in
-  if count <= max_rich_blocks then Ok ()
-  else
-    Error
-      (Printf.sprintf
-         "a Slack post with attachment_ids and blocks carries %d blocks, \
-          its mentions and content included, and Slack takes at most %d per \
-          message; send fewer blocks"
-         count max_rich_blocks)
-
 let slack_files_to_fields = function
   | Slack_text_only -> []
   | Slack_files (first, rest) ->
@@ -355,7 +343,7 @@ let blocks_of_args ~surface args =
        then Error "blocks is supported only for Slack posts"
        else if items = [] then
          Error "blocks must not be empty; omit it to render content instead"
-       else Result.map (fun () -> Some items) (validate_slack_blocks ~question:false items)
+       else Ok (Some items)
      | [ _ ] -> Error "blocks must be an array of Block Kit block objects"
      | _ -> Error "blocks must not be repeated")
   | _ -> Error "keeper_surface_post arguments must be an object"

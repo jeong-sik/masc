@@ -23,6 +23,46 @@ let vision_default_max_tokens () = Env_config_keeper.KeeperVision.max_output_tok
 
 let max_image_bytes () = Env_config_keeper.KeeperVision.max_image_bytes ()
 
+(* The interface hides the constructor, so every image was judged here once:
+   its size, and its format from the bytes, whatever a caller or a sender wrote
+   beside them. *)
+type readable_image =
+  { format : Image_format.t
+  ; bytes : string
+  }
+
+type image_refusal =
+  | Too_large of
+      { bytes : int
+      ; max_bytes : int
+      }
+  | Unknown_format
+
+let readable_image bytes =
+  let size = String.length bytes in
+  let max_bytes = max_image_bytes () in
+  if size > max_bytes
+  then Error (Too_large { bytes = size; max_bytes })
+  else (
+    match Image_format.of_bytes bytes with
+    | Some format -> Ok { format; bytes }
+    | None -> Error Unknown_format)
+;;
+
+let image_refusal_code = function
+  | Too_large _ -> "image_too_large"
+  | Unknown_format -> "invalid_media_type"
+;;
+
+let image_refusal_to_string = function
+  | Too_large { bytes; max_bytes } ->
+    Printf.sprintf "image artifact is %d bytes; max allowed is %d bytes" bytes max_bytes
+  | Unknown_format ->
+    Printf.sprintf
+      "could not identify image media type; expected one of %s"
+      (String.concat ", " (List.map Image_format.wire_mime Image_format.all))
+;;
+
 let provider_for_vision ~stated_thinking (provider_cfg : Llm_provider.Provider_config.t) =
   { provider_cfg with
     max_tokens =
@@ -443,63 +483,9 @@ let string_member key json =
   | `String s -> Some s
   | _ -> None
 
-let normalize_media_type value =
-  String.trim value |> String.lowercase_ascii
-
-(* The downscaler's closed type is the one list of what a vision call may
-   carry: a type it cannot read would go to the provider at full size. *)
-let supported_image_media_types =
-  List.map
-    Image_format.wire_mime
-    Image_format.all
-
-let supported_image_media_type media_type =
-  List.mem media_type supported_image_media_types
-
-let supported_image_media_types_csv =
-  String.concat ", " supported_image_media_types
-
-let validate_media_type raw =
-  let media_type = normalize_media_type raw in
-  if String.equal media_type "" then Error "media_type must be non-empty"
-  else if supported_image_media_type media_type then Ok media_type
-  else
-    Error
-      (Printf.sprintf
-         "unsupported image media_type %S; expected one of %s"
-         raw
-         supported_image_media_types_csv)
-
-let validate_image_size bytes =
-  let size = String.length bytes in
-  let max_image_bytes = max_image_bytes () in
-  if size <= max_image_bytes then Ok ()
-  else
-    Error
-      (Printf.sprintf
-         "image artifact is %d bytes; max allowed is %d bytes"
-         size
-         max_image_bytes)
-
 let json_member_opt key = function
   | `Assoc fields -> List.assoc_opt key fields
   | _ -> None
-
-let sniff_image_media_type bytes =
-  match Image_format.of_bytes bytes with
-  | Some format -> Ok (Image_format.wire_mime format)
-  | None ->
-    Error
-      (Printf.sprintf
-         "could not identify image media type; expected one of %s"
-         supported_image_media_types_csv)
-;;
-
-let media_type_for_request ~bytes args =
-  match json_member_opt "media_type" args with
-  | None -> sniff_image_media_type bytes
-  | Some (`String raw) -> validate_media_type raw
-  | Some _ -> Error "media_type must be a string"
 
 type vision_reading =
   { text : string
@@ -1064,88 +1050,82 @@ let run_vision
     ~clock
     ~net
     ~query
-    ~media_type
-    ~bytes
+    ~(image : readable_image)
     () =
   try
-    match validate_image_size bytes with
-      | Error msg -> Vo_invalid_request msg
-      | Ok () ->
-        (match validate_media_type media_type with
-         | Error msg -> Vo_invalid_request msg
-         | Ok media_type ->
-           let media_type, bytes =
-             Keeper_vision_downscale.downscale_if_needed ~media_type ~bytes ()
-           in
-           (match
-              Va.make_request ~query ~image_media_type:media_type
-                ~image_bytes:bytes
-            with
-            | Error msg -> Vo_invalid_request msg
-            | Ok req ->
-              let { Runtime_candidate_standing.walk = all_walk; held = all_held } =
-                vision_runtime_candidates ~now:(Eio.Time.now clock)
-              in
-              (* Candidates the caller's own walk already spent this turn. The
-                 quota window pushes a candidate that answered a hard rejection
-                 behind the live ones but keeps it in the list, so without this
-                 the delegation calls the accounts that just refused to pay one
-                 more time before the text fallback starts (#34829). *)
-              let unspent (id, _, _) = not (List.mem id exclude_runtime_ids) in
-              let walk = List.filter unspent all_walk in
-              let held = List.filter (fun (candidate, _) -> unspent candidate) all_held in
-              if List.is_empty walk && List.is_empty held
-                 && not (List.is_empty all_walk && List.is_empty all_held)
-              then
-                (* Distinct from "none configured": there are capable runtimes
-                   and the walk has already asked all of them. *)
-                Vo_no_runtime
-                  "every capable image runtime was already attempted in this turn"
-              else
-              let selected = match runtime_id with
-                | None -> Ok (walk, earliest_hold held)
-                | Some requested ->
-                  let is_requested (id, _, _) = String.equal id requested in
-                  (match List.filter is_requested walk,
-                         List.filter (fun (candidate, _) -> is_requested candidate) held with
-                   | (_ :: _ as matching), _ -> Ok (matching, None)
-                   | [], (_ :: _ as waiting) -> Ok ([], earliest_hold waiting)
-                   | [], [] ->
-                     Error
-                       (match
-                          List.assoc_opt requested (Runtime_agent.vision_readers_not_callable ())
-                        with
-                        | Some why -> "requested runtime cannot be called: " ^ why
-                        | None -> "requested runtime is not a configured capable image candidate"))
-              in
-              match selected with
-              | Error detail -> Vo_invalid_request detail
-              (* Nothing callable now: the reader learns until when, instead
-                 of the held runtimes being called or reading as "none
-                 configured". *)
-              | Ok ([], Some until) -> Vo_runtimes_held { until }
-              | Ok (candidates, held_until) ->
-                (match load_guidance () with
-                 | Error detail -> Vo_provider
-                   {failure_class=Tool_result.Runtime_failure;
-                    detail="vision guidance unavailable: " ^ detail}
-                 | Ok guidance ->
-                let prompt = prompt_of_request ~guidance req in
-                run_candidates_outcome
-                ?base_path
-                ?complete
-                ?tool_use_id
-                ?trace_id
-                ~sw
-                ~clock
-                ~net
-                ~req
-                ~guidance
-                ~prompt
-                ~held_until
-                ~last_error:None
-                ~attempt_index:0
-                candidates)))
+    let format, bytes =
+      Keeper_vision_downscale.downscale_if_needed ~media_type:image.format
+        ~bytes:image.bytes ()
+    in
+    match
+      Va.make_request ~query ~image_media_type:(Image_format.wire_mime format)
+        ~image_bytes:bytes
+    with
+    | Error msg -> Vo_invalid_request msg
+    | Ok req ->
+      let { Runtime_candidate_standing.walk = all_walk; held = all_held } =
+        vision_runtime_candidates ~now:(Eio.Time.now clock)
+      in
+      (* Candidates the caller's own walk already spent this turn. The
+         quota window pushes a candidate that answered a hard rejection
+         behind the live ones but keeps it in the list, so without this
+         the delegation calls the accounts that just refused to pay one
+         more time before the text fallback starts (#34829). *)
+      let unspent (id, _, _) = not (List.mem id exclude_runtime_ids) in
+      let walk = List.filter unspent all_walk in
+      let held = List.filter (fun (candidate, _) -> unspent candidate) all_held in
+      if List.is_empty walk && List.is_empty held
+         && not (List.is_empty all_walk && List.is_empty all_held)
+      then
+        (* Distinct from "none configured": there are capable runtimes
+           and the walk has already asked all of them. *)
+        Vo_no_runtime
+          "every capable image runtime was already attempted in this turn"
+      else
+      let selected = match runtime_id with
+        | None -> Ok (walk, earliest_hold held)
+        | Some requested ->
+          let is_requested (id, _, _) = String.equal id requested in
+          (match List.filter is_requested walk,
+                 List.filter (fun (candidate, _) -> is_requested candidate) held with
+           | (_ :: _ as matching), _ -> Ok (matching, None)
+           | [], (_ :: _ as waiting) -> Ok ([], earliest_hold waiting)
+           | [], [] ->
+             Error
+               (match
+                  List.assoc_opt requested (Runtime_agent.vision_readers_not_callable ())
+                with
+                | Some why -> "requested runtime cannot be called: " ^ why
+                | None -> "requested runtime is not a configured capable image candidate"))
+      in
+      match selected with
+      | Error detail -> Vo_invalid_request detail
+      (* Nothing callable now: the reader learns until when, instead
+         of the held runtimes being called or reading as "none
+         configured". *)
+      | Ok ([], Some until) -> Vo_runtimes_held { until }
+      | Ok (candidates, held_until) ->
+        (match load_guidance () with
+         | Error detail -> Vo_provider
+           {failure_class=Tool_result.Runtime_failure;
+            detail="vision guidance unavailable: " ^ detail}
+         | Ok guidance ->
+        let prompt = prompt_of_request ~guidance req in
+        run_candidates_outcome
+        ?base_path
+        ?complete
+        ?tool_use_id
+        ?trace_id
+        ~sw
+        ~clock
+        ~net
+        ~req
+        ~guidance
+        ~prompt
+        ~held_until
+        ~last_error:None
+        ~attempt_index:0
+        candidates)
   with
   | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn ->
     raise exn
@@ -1292,47 +1272,42 @@ let handle_with_outcome
             ~detail:(Store.load_error_to_string error ^ " " ^ recovery)
             code
         | Ok bytes ->
-          (match validate_image_size bytes with
-             | Error msg ->
-               failed
-                 ~failure_class:Tool_result.Runtime_failure
-                 ~detail:msg
-                 "image_too_large"
-           | Ok () ->
-             (match media_type_for_request ~bytes args with
-              | Error msg ->
-                failed
-                  ~failure_class:Tool_result.Policy_rejection
-                  ~detail:msg
-                  "invalid_media_type"
-              | Ok media_type ->
-                (match
-                   run_vision
-                     ?base_path
-                     ?complete
-                     ?tool_use_id
-                     ?trace_id
-                     ?runtime_id
-                     ~sw
-                     ~clock
-                     ~net
-                     ~query
-                     ~media_type
-                     ~bytes
-                     ()
-                 with
-                 | Vo_ok _ as outcome ->
-                   (* A frame's handle is the Keeper's only durable reference.
-                      Keep the verified bytes before reporting a successful
-                      analysis, even if rotation removed the frame meanwhile. *)
-                   (match store_kept ?base_path ~keeper_name:meta.name bytes with
-                    | Ok stored -> execution_of_vision_outcome ~handle:stored.handle outcome
-                    | Error detail ->
-                      failed
-                        ~failure_class:Tool_result.Runtime_failure
-                        ~detail
-                        "artifact_store_failed")
-                 | (Vo_timeout | Vo_empty | Vo_truncated | Vo_invalid_request _ | Vo_no_runtime _ | Vo_runtimes_held _ | Vo_invalid_structured_response _ | Vo_provider _ | Vo_official_failure _) as outcome -> execution_of_vision_outcome outcome)))))
+          (match readable_image bytes with
+           | Error refusal ->
+             failed
+               ~failure_class:
+                 (match refusal with
+                  | Too_large _ -> Tool_result.Runtime_failure
+                  | Unknown_format -> Tool_result.Policy_rejection)
+               ~detail:(image_refusal_to_string refusal)
+               (image_refusal_code refusal)
+           | Ok image ->
+             (match
+                run_vision
+                  ?base_path
+                  ?complete
+                  ?tool_use_id
+                  ?trace_id
+                  ?runtime_id
+                  ~sw
+                  ~clock
+                  ~net
+                  ~query
+                  ~image
+                  ()
+              with
+              | Vo_ok _ as outcome ->
+                (* A frame's handle is the Keeper's only durable reference.
+                   Keep the verified bytes before reporting a successful
+                   analysis, even if rotation removed the frame meanwhile. *)
+                (match store_kept ?base_path ~keeper_name:meta.name image.bytes with
+                 | Ok stored -> execution_of_vision_outcome ~handle:stored.handle outcome
+                 | Error detail ->
+                   failed
+                     ~failure_class:Tool_result.Runtime_failure
+                     ~detail
+                     "artifact_store_failed")
+              | (Vo_timeout | Vo_empty | Vo_truncated | Vo_invalid_request _ | Vo_no_runtime _ | Vo_runtimes_held _ | Vo_invalid_structured_response _ | Vo_provider _ | Vo_official_failure _) as outcome -> execution_of_vision_outcome outcome))))
 
 let handle ?base_path ?complete ?tool_use_id ?trace_id ?sw ?clock ?net ~meta ~args () =
   (handle_with_outcome

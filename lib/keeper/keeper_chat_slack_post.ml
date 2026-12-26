@@ -127,7 +127,7 @@ let build_message_body
       in
       mentions ^ "\n" ^ fallback_content
   in
-  let content = Keeper_chat_slack_text.truncate_to_limit content Keeper_chat_slack_text.slack_post_text_limit in
+  let content = Slack_limits.cut ~limit:Keeper_chat_slack_text.slack_post_text_limit content in
   let blocks = Keeper_chat_slack_blocks.limit_blocks_for_slack blocks in
   message_body_json ~channel ~content ~blocks ?thread_ts ()
 
@@ -166,7 +166,7 @@ let edit_message_with_blocks ?authorize ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel ~ts ~content ~blocks () =
   let content =
-    Keeper_chat_slack_text.redact content |> fun s -> Keeper_chat_slack_text.truncate_to_limit s Keeper_chat_slack_text.slack_status_limit
+    Keeper_chat_slack_text.redact content |> Slack_limits.cut ~limit:Keeper_chat_slack_text.slack_status_limit
   in
   let blocks = Keeper_chat_slack_blocks.limit_blocks_for_slack blocks in
   Slack_rest_client.edit_message ?authorize ?clock ~timeout_sec ~token ~channel_id:channel

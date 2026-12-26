@@ -760,6 +760,14 @@ let held_text t sha256 =
     (fun text -> text.held)
 ;;
 
+(* The review loop sends the judge's results through [lookup_result_projection],
+   so a page is held to that projection's ceiling, the one the bridge applies to
+   it. *)
+let fits_ceiling =
+  Tool_projection.within_ceiling
+    ~model_projection:Task.Anti_rationalization.lookup_result_projection
+;;
+
 (* The producer's meta binds the jail. [turn_sandbox_factory] is a keeper-turn
    construct and the judge has no turn of its own, so it passes [None] — the
    one caller outside a turn. That names what the judge lacks, not what it may
@@ -776,14 +784,6 @@ let run t tool ~args =
   in
   match t.producer_scope, tool with
   | Keeper_producer {meta=producer_meta; _}, Read_file ->
-    (* The review loop sends the judge's results through
-       [lookup_result_projection], so a Read page is held to that projection's
-       ceiling, the one the bridge applies to it. *)
-    let fits_ceiling text =
-      Tool_projection.within_ceiling
-        ~model_projection:Task.Anti_rationalization.lookup_result_projection
-        text
-    in
     (match t.read_authority with
      | None -> Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
          ~fits_ceiling ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args
@@ -839,6 +839,7 @@ let run t tool ~args =
     let result =
       Tool_misc_web_fetch.handle
         ~base_path:t.config.Workspace.base_path
+        ~fits_ceiling
         ~tool_name:(tool_name Web_fetch)
         ~start_time:(Tool_timing.start ())
         args
@@ -886,12 +887,12 @@ let media_result t tool ~name ~args ~start_time =
                     ~max_bytes:(min (limit + 1) Tool_shard_limits.read_file_default_max_bytes) () with
             | Error _ as error -> error
             | Ok probe ->
-              (match (Verification_media_inspection.is_pdf path probe || Verification_media_inspection.is_presentation path || Verification_media_inspection.is_mp4 path probe), Keeper_vision_tool.sniff_image_media_type probe with
-               | false, Error _ -> Ok probe
+              (match (Verification_media_inspection.is_pdf path probe || Verification_media_inspection.is_presentation path || Verification_media_inspection.is_mp4 path probe), Image_format.of_bytes probe with
+               | false, None -> Ok probe
                | true, _ -> Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?read_authority:t.read_authority
                    ~config:t.config ~meta ~path ?cwd
                    ~max_bytes:(max_media_source_bytes + 1) ()
-               | false, Ok _ -> Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?read_authority:t.read_authority
+               | false, Some _ -> Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?read_authority:t.read_authority
                    ~config:t.config ~meta ~path ?cwd ~max_bytes:(limit + 1) ()))
          | Recorded_only ->
            Error (Keeper_sandbox_read_backend.Read_failed "no live producer tree was granted")
@@ -957,9 +958,10 @@ let media_result t tool ~name ~args ~start_time =
           else Some (Verification_media_inspection.pdf_result
             ~base_path:t.config.base_path ~name ~path ~bytes ~start_time ~max_image_bytes:limit)
         | Ok bytes ->
-          (match Keeper_vision_tool.sniff_image_media_type bytes with
-           | Error _ -> None
-           | Ok media_type ->
+          (match Image_format.of_bytes bytes with
+           | None -> None
+           | Some format ->
+             let media_type = Image_format.wire_mime format in
              let size = String.length bytes in
              if size > limit then
                Some (Tool_result.error ~failure_class:Tool_result.Policy_rejection

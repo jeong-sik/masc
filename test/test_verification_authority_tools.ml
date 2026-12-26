@@ -1303,6 +1303,40 @@ let test_web_fetch_refuses_a_private_target () =
     | Error _ -> ())
 ;;
 
+(* A lookup above the projection's ceiling is refused, not stored, so the judge
+   would get nothing of the page. Korean text takes three bytes a character: a
+   page of the most characters maxChars allows is above that ceiling. *)
+let test_a_korean_page_is_cut_to_what_the_judge_is_sent () =
+  with_surface (fun config surface ->
+    let page = String.concat "" (List.init 100_000 (fun _ -> "가")) in
+    Masc_test_deps.with_workspace config.base_path (fun () ->
+      Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+        (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ fetched ->
+          Ok
+            { Masc.Tool_misc_web_fetch.http_status = Some 200
+            ; final_url = fetched
+            ; redirect_count = 0
+            ; content_type = Some "text/plain"
+            ; downloaded_bytes = Some (String.length page)
+            ; body = page
+            })
+        (fun () ->
+          match
+            dispatch_text surface ~name:"masc_web_fetch"
+              ~args:(`Assoc [ "url", `String "https://example.com/korean-page"
+                            ; "extractMode", `String "text"
+                            ; "maxChars", `Int 100_000 ])
+          with
+          | Error reason -> Alcotest.failf "web fetch dispatch failed: %s" reason
+          | Ok output ->
+            Alcotest.(check bool) "the judge is sent the answer" true
+              (String.length output
+               <= Tool_output.inline_ceiling_bytes AR.lookup_result_projection);
+            Alcotest.(check bool) "it says that the page is cut" true
+              Yojson.Safe.Util.(
+                Yojson.Safe.from_string output |> member "truncated" = `Bool true))))
+;;
+
 (* The web fetch stores a long page and answers with a window around a marker.
    The judge reads the stored text through the artifact reader, and only
    through a sha256 its own surface's fetch was answered with: the blob store
@@ -1880,6 +1914,8 @@ let () =
             test_web_fetch_is_offered_and_dispatches
         ; Alcotest.test_case "web fetch refuses a private target" `Quick
             test_web_fetch_refuses_a_private_target
+        ; Alcotest.test_case "a Korean page is cut to what the judge is sent" `Quick
+            test_a_korean_page_is_cut_to_what_the_judge_is_sent
         ; Alcotest.test_case "a stored web page is read only through its own fetch" `Quick
             test_stored_web_page_is_read_only_through_its_own_fetch
         ] )

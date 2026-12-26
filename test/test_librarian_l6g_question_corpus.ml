@@ -482,8 +482,8 @@ let test_l6g_corpus_via_librarian_question_make () =
    | Error rej -> failf "bad unknowing answer failed decode: %s" (Answer.rejection_kind rej)
    | Ok decoded_bad ->
      let bad_plan =
-       Plan.of_answer ~shown:(Read q5.shown) ~facts:[ f_rule1; f_rule2; f_rule3 ]
-         ~removed_since:[] ~at:1_763_600_250.0 ~trace_id:"trace-l6g" decoded_bad
+       Plan.of_answer ~keeper:"keeper-a" ~shown:(Read q5.shown)
+         ~facts:[ f_rule1; f_rule2; f_rule3 ] ~removed_since:[] ~at:1_763_600_250.0 ~trace_id:"trace-l6g" decoded_bad
      in
      check bool "bad English overwrite erases rule1" false
        (List.exists (fun (f : Types.fact) -> String.equal f.claim f_rule1.claim) bad_plan.facts);
@@ -563,7 +563,7 @@ let test_l6g_corpus_via_librarian_question_make () =
    | Error rej -> failf "valid seen answer rejected: %s" (Answer.rejection_kind rej)
    | Ok decoded_seen ->
      let seen_plan =
-       Plan.of_answer ~shown:(Read q1.shown) ~facts:[ f_hold ] ~removed_since:[]
+       Plan.of_answer ~keeper:"keeper-a" ~shown:(Read q1.shown) ~facts:[ f_hold ] ~removed_since:[]
          ~at:1_763_600_500.0 ~trace_id:"trace-l6g" decoded_seen
      in
      check int "seen op has 0 not_applied" 0 (List.length seen_plan.effects.not_applied);

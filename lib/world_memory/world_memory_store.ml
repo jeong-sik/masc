@@ -894,12 +894,6 @@ let latest_digest ~base_path =
     Ok (Option.join res))
 ;;
 
-let utf8_char_count s =
-  let count = ref 0 in
-  String.iter (fun c -> if Char.code c land 0xc0 <> 0x80 then incr count) s;
-  !count
-;;
-
 let quote_fts term =
   let buf = Buffer.create (String.length term + 2) in
   Buffer.add_char buf '"';
@@ -992,8 +986,8 @@ let search_fts ~base_path ~query ~limit =
       let* res =
         open_db ~access:Read ~base_path (fun db ->
           let terms = String_util.query_tokens query |> dedupe_and_cap_tokens in
-          let trigram_terms = List.filter (fun t -> utf8_char_count t >= 3) terms in
-          let short_terms = List.filter (fun t -> utf8_char_count t < 3) terms in
+          let trigram_terms = List.filter (fun t -> String_util.utf8_length t >= 3) terms in
+          let short_terms = List.filter (fun t -> String_util.utf8_length t < 3) terms in
           let sql_candidate_limit =
             min max_sql_scan_candidates (max 200 (limit * 20))
           in

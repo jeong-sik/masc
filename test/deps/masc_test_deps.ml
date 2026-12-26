@@ -1519,6 +1519,7 @@ let commit_memory_read
   in
   let plan =
     Masc.Librarian_plan.of_answer
+      ~keeper:keeper_name
       ~shown:(Masc.Librarian_plan.Read question.Masc.Librarian_read_result.shown)
       ~facts:(Masc.Librarian_store.memory store).Masc.Keeper_memory_os_current_types.facts
       ~removed_since:[]

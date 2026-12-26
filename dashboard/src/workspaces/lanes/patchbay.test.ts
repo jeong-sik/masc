@@ -6022,6 +6022,51 @@ describe('PatchbayRack DOM integration', () => {
       expect(vi.mocked(transport.savePatch).mock.calls[0]![3]).toBe(first.patches[0]!.revision)
     })
 
+    it.each(['add', 'cancel'] as const)('keeps a pending rule through an id collision until %s', async action => {
+      const snapshot = withRules([])
+      const transport = makeMockTransport([])
+      const write = vi.mocked(transport.savePatch)
+      let finish!: () => void
+      const waiting = new Promise<void>(resolve => { finish = resolve })
+      write.mockImplementationOnce(async id => {
+        await waiting
+        return ok({ kind: 'already_exists', id })
+      })
+      await mountRack({ ...snapshot, patches: [] }, { transport })
+      await connectByDrag()
+      const taken = patchSelect().value
+      vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok({
+        ...snapshot, patches: [{ ...snapshot.patches[0]!, id: taken, name: 'another file' }],
+      }))
+      await start()
+      await save()
+      expect(write.mock.calls[0]).toEqual([taken, expect.any(String), true, undefined])
+      await click(control('승인 규칙 추가'))
+      await click(control('초대받은 손님'))
+      await act(async () => { finish() })
+      await waitFor(() => expect(patchSelect().value).not.toBe(taken))
+      const free = patchSelect().value
+      expect(free).toBeTruthy()
+      const section = container.querySelector<HTMLDetailsElement>('.pb-approval details')!
+      section.open = false
+      await save()
+      expect(write).toHaveBeenCalledOnce()
+      expect(section.open).toBe(true)
+      expect(document.activeElement).toBe(section.querySelector('select'))
+      expect(within(section).getByRole('checkbox', { name: '초대받은 손님', checked: true })).toBeTruthy()
+      if (action === 'add') {
+        await click(control('코드 실행'))
+        await click(control('패치에 추가'))
+      } else await click(control('취소'))
+      await save()
+      expect(write.mock.calls.map(([id, , create, base]) => [id, create, base])).toEqual([
+        [taken, true, undefined], [free, true, undefined],
+      ])
+      const written = parseToml(wrote(transport, 1))
+      expect(written.cables).toMatchObject([{ from: OUT_JACK, to: IN_JACK }])
+      expect(written.outside_text).toEqual(action === 'add' ? [rule] : undefined)
+    })
+
     it.each(['added', 'pending'] as const)('keeps a rule %s during deletion in a create-only draft', async state => {
       const first = withRules([])
       const transport = makeMockTransport([])

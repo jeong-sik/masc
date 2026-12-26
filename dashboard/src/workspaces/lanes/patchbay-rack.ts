@@ -209,7 +209,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   )
   const { draft, dirty } = desk
   const draftId = draft?.id ?? null
-  const ruleKey = JSON.stringify([epoch, presetId, draftId])
+  const ruleKey = JSON.stringify([epoch, presetId, walkthroughId, desk.documentNumber])
   const ruleEntry = useApprovalEntry(
     ruleKey, restored?.patch.id === draftId ? restored?.pending?.rule : undefined,
   )
@@ -255,7 +255,27 @@ export function PatchbayRack(input: PatchbayRackProps) {
     onConsumeRequested: props.onConsumeRequestedTriggers,
     mountedRef,
   })
-  const forms = useRackForms({ isAdmin, draft, closePopover: menu.close })
+  const wiring = useRackCables({ desk, preset, inSandbox: sandbox.chosen, patches, lastRead: store.lastRead, epoch })
+  const { savedPatchId, cables } = wiring
+  // A newer read can change permissions while the rack holds a dirty draft. Keep the
+  // revision it started from, but use the latest authority for that saved patch.
+  const target = savedPatchId === null ? null : storedTarget(wiring.savedPatch)
+  const viewOnly = target?.block != null
+  const shown = useRackMode({
+    shownKey: `${presetId ?? ''}|${walkthroughId ?? ''}|${draftId ?? ''}`,
+    patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty || ruleEntry.pending !== undefined },
+    viewOnly: viewOnly || practice === 'example' || practice === 'it-studio',
+  })
+  const viewing = shown.mode === 'view'
+  const rights = editRights({
+    draft, target, preset, inWalkthrough, practice, viewing, isAdmin, canWrite, patchesRead: snapshot !== null, loading,
+  })
+  const owned = rights.access?.owner != null
+  const canEditRules = isAdmin && !rights.shapeLocked && !owned && !inWalkthrough && snapshot?.outsideTextPolicy != null
+  const forms = useRackForms({
+    isAdmin, draft, closePopover: menu.close,
+    hasPendingRule: canEditRules && ruleEntry.pending !== undefined,
+  })
   const view = useShelfView()
   const focus = useCableFocus([epoch, draft?.id, presetId, walkthroughId, rackView].join('|'))
   const { armedOutJack, selectedCableId, dropCable, selectCable } = focus
@@ -372,23 +392,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /* ── What the patch is made of ── */
 
   const { groups, roleByGroupId, previewOnlyGroupIds, missingGroupIds } = useRackGroups(sandbox, liveGroups, draft)
-  const wiring = useRackCables({ desk, preset, inSandbox: sandbox.chosen, patches, lastRead: store.lastRead, epoch })
-  const { savedPatchId, cables } = wiring
-  // A newer read can change permissions while the rack holds a dirty draft. Keep the
-  // revision it started from, but use the latest authority for that saved patch.
-  const target = savedPatchId === null ? null : storedTarget(wiring.savedPatch)
-  const viewOnly = target?.block != null
-  const shown = useRackMode({
-    shownKey: `${presetId ?? ''}|${walkthroughId ?? ''}|${draftId ?? ''}`,
-    patch: { isNew: desk.isNew, sandbox: sandbox.chosen, cableCount: cables.length, unsaved: dirty || ruleEntry.pending !== undefined },
-    viewOnly: viewOnly || practice === 'example' || practice === 'it-studio',
-  })
-  const viewing = shown.mode === 'view'
-  const rights = editRights({
-    draft, target, preset, inWalkthrough, practice, viewing, isAdmin, canWrite, patchesRead: snapshot !== null, loading,
-  })
   const canBeginCable = rights.blockedReason === null
-  const owned = rights.access?.owner != null
   const renameLocked = rights.readOnly || saving || preset !== null || inWalkthrough
   // What a walk may hold, when this caller may write one: only an operator saves a patch that declares a walk.
   // Null leaves every walk as a card that shows what it declares.
@@ -1109,7 +1113,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           policy=${snapshot.outsideTextPolicy}
           keepers=${snapshot.configuredKeeperNames ?? []}
           enabled=${draft.enabled}
-          editable=${isAdmin && !rights.shapeLocked && !owned}
+          editable=${canEditRules}
           onChange=${(outsideText: PatchbayPatch['outsideText']) =>
             edit((prev) => ({
               ...prev, outsideText,

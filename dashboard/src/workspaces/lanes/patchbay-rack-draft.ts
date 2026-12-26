@@ -22,6 +22,9 @@ export const storedOnRack = (patch: PatchbayPatch | null): PatchOnRack => ({
 })
 
 export interface RackDraft extends PatchOnRack {
+  /** Changes when opening a different patch. Reallocating a taken file id
+   *  keeps the same document and its unsubmitted fields. */
+  readonly documentNumber: number
   /** Puts another patch on the rack. A deletion that waits for its second press is off. */
   readonly put: (next: PatchOnRack) => void
   /** Takes a newer stored copy of the patch on the rack. */
@@ -47,7 +50,7 @@ export interface RackDraft extends PatchOnRack {
 /** `fixed` is a patch the rack always shows instead of its own copy; undefined on a rack that can be edited. */
 export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | null | undefined): RackDraft {
   const [first] = useState(initial)
-  const [patchId, setPatchId] = useState(first.patchId)
+  const [{ patchId, documentNumber }, setIdentity] = useState({ patchId: first.patchId, documentNumber: 0 })
   const [copy, setCopy] = useState(first.draft)
   const [startedNew, setStartedNew] = useState(first.isNew)
   const [dirty, setDirty] = useState(first.dirty)
@@ -58,7 +61,8 @@ export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | 
 
   const dropDelete = useCallback(() => setDeleteTarget(null), [])
   const put = useCallback((next: PatchOnRack) => {
-    setPatchId(next.patchId)
+    setIdentity(current => current.patchId === next.patchId ? current
+      : { patchId: next.patchId, documentNumber: current.documentNumber + 1 })
     setCopy(next.draft)
     setStartedNew(next.isNew)
     setDirty(next.dirty)
@@ -67,6 +71,7 @@ export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | 
 
   return {
     patchId,
+    documentNumber,
     draft,
     dirty,
     isNew: startedNew && !draft?.editBase?.current,
@@ -91,11 +96,11 @@ export function useRackDraft(initial: () => PatchOnRack, fixed: PatchbayPatch | 
     markStored: () => setStartedNew(false),
     takeId: (takenId, freeId) => {
       setCopy((prev) => {
-        if (prev === null) return prev
+        if (prev?.id !== takenId) return prev
         const renamed = { ...prev, id: freeId, editBase: { current: null }, name: prev.name === takenId ? freeId : prev.name }
         return { ...renamed, toml: renderPatchToml(renamed) }
       })
-      setPatchId(freeId)
+      setIdentity(current => current.patchId === takenId ? { ...current, patchId: freeId } : current)
     },
     confirmsDelete: deleteTarget !== null && deleteTarget.id === draft?.id && deleteTarget.revision === revision,
     askDelete: () => {

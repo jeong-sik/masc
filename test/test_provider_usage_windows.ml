@@ -1775,7 +1775,7 @@ let reported scope =
 ;;
 
 let codex_exec : Runtime_execution.codex_app_server =
-  { Runtime_execution.cli_path = "/usr/bin/true"; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 1.0 }
+  { Runtime_execution.cli_path = "/usr/bin/true"; account_home = Masc_test_deps.codex_account (); model = None; speed = None; timeout_s = 1.0 }
 
 let antigravity_read : Read.antigravity_read =
   { Read.cli_path = "/usr/bin/true"; oauth_source = "/nonexistent/oauth" }

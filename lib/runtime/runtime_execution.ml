@@ -2,6 +2,7 @@ type codex_app_server =
   { cli_path : string
   ; account_home : Runtime_official_account.codex Runtime_account_access.sealed
   ; model : string option
+  ; speed : Runtime_speed.t option
   ; timeout_s : float
   }
 

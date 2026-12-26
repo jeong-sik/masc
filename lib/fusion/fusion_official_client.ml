@@ -101,6 +101,7 @@ let codex_config ~runtime ~system_prompt ~output_schema
   { cli_path = execution.cli_path
   ; isolated_home = None
   ; model = execution.model
+  ; speed = execution.speed
   ; context_window = Some (Runtime_instance.max_context_of_runtime runtime)
   ; native = Runtime_native_tools.codex_default
   ; developer_instructions = system_prompt

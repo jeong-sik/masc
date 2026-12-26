@@ -435,6 +435,28 @@ let agent_compaction_threshold_opt_field ~(path : string) (tbl : Otoml.t)
          (Printf.sprintf "%s must be a finite number in (0, 1); got %g" key value))
 ;;
 
+let speed_key = "speed"
+
+let speed_opt_field ~(path : string) (tbl : Otoml.t)
+  : (Runtime_speed.t option, parse_error list) result
+  =
+  match typed_find "a string" path tbl speed_key Otoml.get_string with
+  | Error errors -> Error errors
+  | Ok None -> Ok None
+  | Ok (Some raw) ->
+    (match Runtime_speed.of_string raw with
+     | Some _ as speed -> Ok speed
+     | None ->
+       Error
+         (error
+            (path ^ "." ^ speed_key)
+            (Printf.sprintf
+               "%s must be one of %s; got %S"
+               speed_key
+               (String.concat ", " (List.map Runtime_speed.to_string Runtime_speed.all))
+               raw)))
+;;
+
 let compaction_keep_ratio_opt_field ~(path : string) (tbl : Otoml.t)
   : (float option, parse_error list) result
   =
@@ -547,6 +569,7 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
     in
     let keep_ratio_result = compaction_keep_ratio_opt_field ~path tbl in
     let agent_compaction_result = agent_compaction_threshold_opt_field ~path tbl in
+    let speed_result = speed_opt_field ~path tbl in
     let explicit_context_cache_ttl_s_result =
       positive_int_opt_field
         ~path
@@ -568,6 +591,7 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
     let* tail_window_messages = tail_window_result in
     let* compaction_keep_ratio = keep_ratio_result in
     let* agent_compaction_threshold = agent_compaction_result in
+    let* speed = speed_result in
     let* explicit_context_cache_ttl_s = explicit_context_cache_ttl_s_result in
     Ok
       { Runtime_schema.id
@@ -587,6 +611,7 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
       ; tail_window_messages
       ; compaction_keep_ratio
       ; agent_compaction_threshold
+      ; speed
       ; explicit_context_cache_ttl_s
       ; capabilities
       })

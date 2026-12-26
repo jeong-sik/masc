@@ -25,6 +25,9 @@ val anthropic_thinking_control_key : string
 (** The capability that says how Claude's API is told to think, for a model the
     catalog does not say it of. *)
 
+val speed_key : string
+(** The key of a step that says how fast it asks to be answered. *)
+
 val supports_image_input_key : string
 val supports_image_output_key : string
 (** The capabilities that say a model reads or makes images. *)

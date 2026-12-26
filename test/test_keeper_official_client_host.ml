@@ -1848,7 +1848,7 @@ let test_native_read_is_effect_free_and_admitted () =
 
 let codex : Runtime_execution.codex_app_server =
   { cli_path = "codex"; account_home = Masc_test_deps.codex_account ()
-  ; model = None; timeout_s = 1. }
+  ; model = None; speed = None; timeout_s = 1. }
 ;;
 
 let claude : Runtime_execution.claude_code =

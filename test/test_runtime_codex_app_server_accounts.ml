@@ -69,13 +69,18 @@ let test_subscription_probe_stops_before_thread () =
         check (option string) "user agent" (Some "fixture/0.147.0") probe.user_agent)
 ;;
 
-let effort_page ~request_id ~model ~efforts ?cursor () =
+let effort_page ~request_id ~model ~efforts ?tiers ?cursor () =
   Yojson.Safe.to_string (`Assoc ["id", `Int request_id; "result", `Assoc [
-    "data", `List [`Assoc ["id", `String model; "model", `String model;
+    "data", `List [`Assoc (["id", `String model; "model", `String model;
       "displayName", `String model; "isDefault", `Bool true;
       "defaultReasoningEffort", `String "medium";
       "supportedReasoningEfforts", `List (List.map (fun effort ->
-        `Assoc ["reasoningEffort", `String effort; "description", `String effort]) efforts)]];
+        `Assoc ["reasoningEffort", `String effort; "description", `String effort]) efforts)]
+      @ (match tiers with
+         | None -> []
+         | Some ids ->
+           ["serviceTiers", `List (List.map (fun id ->
+              `Assoc ["id", `String id; "name", `String id; "description", `String id]) ids)]))];
     "nextCursor", (match cursor with None -> `Null | Some value -> `String value)]])
 ;;
 
@@ -131,6 +136,66 @@ let test_account_reasoning_effort_admission () =
           (List.map (fun request -> request |> member "method" |> to_string) requests);
         check (list int) "request IDs advance across pages and context" [4;5;6;7]
           (List.drop 4 requests |> List.map (fun request -> request |> member "id" |> to_int))))
+;;
+
+(* A faster answer uses more of the plan. Codex says nothing when it is asked for
+   a tier its list does not have, so a turn asks only for one that is there. *)
+let test_a_speed_is_asked_of_what_the_account_lists () =
+  let open Yojson.Safe.Util in
+  let speed_name = Option.map Runtime_speed.to_string in
+  let ran ?reasoning_effort ?speed ~model_pages_before_thread page =
+    let capture = Filename.temp_file "codex-speed-" ".jsonl" in
+    Fun.protect ~finally:(fun () -> Sys.remove capture) (fun () ->
+      let told = ref [] in
+      with_fixture ~capture_path:capture ~model_pages:[page] ~model_pages_before_thread
+        [init_result; account_chatgpt; thread_result;
+         {|{"id":5,"result":{"turn":{"id":"turn-1"}}}|}; item_completed; turn_completed]
+        (fun path ->
+          match run_fixture ?reasoning_effort ?speed
+            ~on_speed_resolved:(fun ~model:_ ~asked ~admitted ->
+              told := (Runtime_speed.to_string asked, speed_name admitted) :: !told) path with
+          | Ok _ -> ()
+          | Error error -> fail (Runtime_codex_error.error_to_string error));
+      captured_requests capture, !told) in
+  let methods requests = List.map (fun request -> request |> member "method" |> to_string) requests in
+  let params method_ requests =
+    List.find (fun request -> request |> member "method" = `String method_) requests |> member "params" in
+  let asked_of_the_turn requests =
+    List.iter (fun method_ ->
+      check bool "the thread keeps its own speed" true
+        (params method_ requests |> member "serviceTier" = `Null)) ["thread/start";"turn/start"];
+    params "turn/start" requests |> member "serviceTierForTurn" |> to_string_option in
+  let page ?(model = "gpt-fixture") ?tiers () =
+    effort_page ~request_id:4 ~model ~efforts:["medium"] ?tiers () in
+  let medium = Llm_provider.Reasoning_effort.Medium in
+  let told_of = list (pair string (option string)) in
+  List.iter (fun (tiers, speed, admitted, sent) ->
+    let requests, told =
+      ran ~reasoning_effort:medium ~speed ~model_pages_before_thread:true (page ?tiers ()) in
+    check (option string) "the tier of the turn" sent (asked_of_the_turn requests);
+    check told_of "the caller hears which speed it is"
+      [Runtime_speed.to_string speed, speed_name admitted] told)
+    Runtime_speed.[ Some ["priority";"ultrafast"], Ultrafast, Some Ultrafast, Some "ultrafast"
+    ; Some ["priority";"ultrafast"], Fast, Some Fast, Some "priority"
+    ; Some ["priority"], Ultrafast, Some Fast, Some "priority"
+    ; Some ["ultrafast"], Fast, None, None
+    ; Some [], Ultrafast, None, None
+    ; None, Ultrafast, None, None ];
+  let every_tier = page ~tiers:["priority";"ultrafast"] () in
+  let requests, told = ran ~reasoning_effort:medium ~model_pages_before_thread:true every_tier in
+  check (option string) "a turn that asks for no speed sends none" None (asked_of_the_turn requests);
+  check told_of "and nobody is told of one" [] told;
+  let requests, _ = ran ~speed:Runtime_speed.Fast ~model_pages_before_thread:false every_tier in
+  check (list string) "a speed alone reads the list too"
+    ["initialize";"initialized";"account/read";"thread/start";"model/list";"turn/start"]
+    (methods requests);
+  check (option string) "and is asked for" (Some "priority") (asked_of_the_turn requests);
+  let requests, told =
+    ran ~speed:Runtime_speed.Fast ~model_pages_before_thread:false
+      (page ~model:"another-model" ~tiers:["priority"] ()) in
+  check (option string) "a model the list does not have is asked for no speed" None
+    (asked_of_the_turn requests);
+  check told_of "and the caller hears so" ["fast", None] told
 ;;
 
 let test_reasoning_metadata_refusal_precedes_input () =
@@ -310,7 +375,7 @@ let read_after_spent_usage_refusal ~provider_id read_result =
         let clock = Eio.Stdenv.clock env in
         let cwd = Eio.Path.(Eio.Stdenv.fs env / "/tmp") in
         let codex =
-          ({ cli_path = path; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 2.0 } : Runtime_execution.codex_app_server)
+          ({ cli_path = path; account_home = Masc_test_deps.codex_account (); model = None; speed = None; timeout_s = 2.0 } : Runtime_execution.codex_app_server)
         in
         Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope;
         Eio.Switch.run (fun root_sw ->
@@ -401,7 +466,7 @@ let test_start_read_of_a_spent_account_rests_nothing () =
   with_fixture [init_result; account_chatgpt; codex_spent_window ~resets_at:(reset_a_week_ahead ()) ()] (fun path ->
     Eio_main.run (fun env ->
       let codex =
-        ({ cli_path = path; account_home = Masc_test_deps.codex_account (); model = None; timeout_s = 2.0 } : Runtime_execution.codex_app_server)
+        ({ cli_path = path; account_home = Masc_test_deps.codex_account (); model = None; speed = None; timeout_s = 2.0 } : Runtime_execution.codex_app_server)
       in
       match
         Runtime_provider_usage_read.read_codex ~mgr:(Eio.Stdenv.process_mgr env)
@@ -1221,6 +1286,7 @@ let suites =
             `Quick
             test_subscription_probe_stops_before_thread
       ; test_case "account reasoning effort admission" `Quick test_account_reasoning_effort_admission
+      ; test_case "a speed is asked of what the account lists" `Quick test_a_speed_is_asked_of_what_the_account_lists
       ; test_case "reasoning metadata refuses before input" `Quick test_reasoning_metadata_refusal_precedes_input
       ; test_case "rate limits read without turn" `Quick test_rate_limits_read_without_turn
       ; test_case "thread delete answers each id" `Quick test_thread_delete_answers_each_id

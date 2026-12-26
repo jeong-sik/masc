@@ -828,12 +828,14 @@ its conversation. Without one of them the service or MASC does what it does on i
 | `compaction-keep-ratio` | number from 0, below 1 | ACP clients | how much of the newest history such a summary leaves as it is; `[official_clients]` `compaction_keep_ratio` without it |
 | `tail-window-messages` | positive int | official clients | the start of the history a new session is given moves in steps of this many messages |
 | `agent-compaction-threshold` | number above 0, below 1 | Muse Code | how full of the step's window the client gets before it compacts its own session |
+| `speed` | `fast`\|`ultrafast` | Codex | answer faster, for more of the plan's usage ([Codex speed](https://learn.chatgpt.com/docs/agent-configuration/speed), [what it uses](https://learn.chatgpt.com/codex/pricing)). Without it MASC asks for nothing |
 
-A step of an order, or a media seat, may write any of these at an HTTP service, and the
-last four at an official client, which writes its own requests. A step of an internal
-job takes fewer (§6). A value its reader cannot carry is refused, with one exception:
-`context-rollover-threshold`, `compaction-keep-ratio` and `tail-window-messages` do
-nothing at a service that does not read them.
+A step of an order, or a media seat, may write any of these but `speed` at an HTTP
+service. An official client writes its own requests: it takes the four before `speed`,
+and Codex takes `speed` too. A step of an internal job takes fewer (§6). A value its
+reader cannot carry is refused, with one exception: `context-rollover-threshold`,
+`compaction-keep-ratio` and `tail-window-messages` do nothing at a service that does
+not read them.
 
 - `effort = "none"` or `thinking = false` goes out with the request or the step
   is refused. A model described under `[runtime.services]` that reasons
@@ -848,6 +850,12 @@ nothing at a service that does not read them.
   MASC asks for the highest one that is not above `effort`. When all are above it,
   Codex gets the lowest it offers and an ACP client keeps its own. Muse Code takes
   the level when it starts (§2).
+- An account of Codex says which speeds it offers for a model when it runs. MASC asks
+  for the fastest one that is not above `speed`, and for none when the account offers
+  none: the turn then runs as if the step had no `speed`, and is not refused. A list
+  that cannot be read fails the turn, as it does for `effort`. The log line `Codex speed`
+  of a Keeper's turn says what the step asked for and what MASC sent. The speed is of
+  that turn alone: a turn sent without one runs at the speed the conversation has.
 - Two steps that ask for the same thing share their calls. A walk calls each
   account with one model and one set of values once: a later step that comes to
   the same call goes past it.

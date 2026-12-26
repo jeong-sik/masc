@@ -63,7 +63,8 @@ for line in sys.stdin:
         emit({'id':ident,'result':{'data':[{'id':'context-fixture','model':'context-fixture',
             'displayName':'Context fixture','isDefault':True,'defaultReasoningEffort':accepted_efforts[0],
             'supportedReasoningEfforts':[{'reasoningEffort':effort,'description':effort}
-                for effort in accepted_efforts]}],'nextCursor':None}})
+                for effort in accepted_efforts],
+            'serviceTiers':[{'id':'priority','name':'Fast','description':'Fast'}]}],'nextCursor':None}})
     elif method in ('thread/start', 'thread/resume'):
         injected_bytes = 0
         if method == 'thread/resume':
@@ -135,14 +136,17 @@ for line in sys.stdin:
   Unix.chmod command 0o700;
   command, capture
 
-(* The fixture's runtime: a step's effort is part of its id. *)
-let codex_runtime_id ?(model = "context-fixture") reasoning_effort =
+(* The fixture's runtime: a step's effort and its speed are part of its id. *)
+let codex_runtime_id ?(model = "context-fixture") ?speed reasoning_effort =
   "codex." ^ model
   ^ (match reasoning_effort with
      | None -> ""
      | Some effort -> "-" ^ Llm_provider.Reasoning_effort.to_string effort)
+  ^ (match speed with
+     | None -> ""
+     | Some speed -> "-speed-" ^ Runtime_speed.to_string speed)
 
-let codex_toml ?(model = "context-fixture") ~command ~max_context reasoning_effort =
+let codex_toml ?(model = "context-fixture") ?speed ~command ~max_context reasoning_effort =
   Printf.sprintf {|
 [providers.codex]
 protocol = "codex-app-server"
@@ -150,7 +154,7 @@ command = %S
 [runtime]
 default = "main"
 [runtime.orders.main]
-steps = [{ service = "codex", model = %S%s }]
+steps = [{ service = "codex", model = %S%s%s }]
 [runtime.services.codex.models.%s]
 max-context = %d
 |} command model
@@ -158,10 +162,13 @@ max-context = %d
      | None -> ""
      | Some effort ->
        Printf.sprintf ", effort = %S" (Llm_provider.Reasoning_effort.to_string effort))
+    (match speed with
+     | None -> ""
+     | Some speed -> Printf.sprintf ", speed = %S" (Runtime_speed.to_string speed))
     model max_context
 
 let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_resume = false) ?overflow_over_injected_bytes ?(hold_first_resume = false) ?(compact_resume = false) ?(compact_item = false) ?(checkpoint_tool = false) ?catalog_context_window
-    ?(reasoning_effort = None) ?catalog_inference
+    ?(reasoning_effort = None) ?speed ?catalog_inference
     ?(remove_runtime = false) ?(usage_frame = No_usage_frame)
     ?(accepted_efforts = ["none"; "minimal"; "low"; "medium"; "high"; "xhigh"; "max"; "ultra"])
     test =
@@ -191,9 +198,9 @@ let with_fixture ?(worker_pool = false) ?(reject_context = false) ?(overflow_res
   Eio.Switch.on_release sw (fun () -> Runtime_config_commit.For_testing.restore saved; Fs_compat.remove_tree root);
   let command, capture = fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes ~hold_first_resume ~compact_resume ~compact_item ~checkpoint_tool ~accepted_efforts ~usage_frame in
   let config_path = Filename.concat root "runtime.toml" in
-  write config_path (codex_toml ~command ~max_context:400000 reasoning_effort);
+  write config_path (codex_toml ?speed ~command ~max_context:400000 reasoning_effort);
   Runtime.init_default ~config_path |> require;
-  let runtime = Runtime.get_runtime_by_id (codex_runtime_id reasoning_effort) |> Option.get in
+  let runtime = Runtime.get_runtime_by_id (codex_runtime_id ?speed reasoning_effort) |> Option.get in
   let config = match runtime.execution with
     | Runtime_execution.Codex_app_server config -> config
     | _ -> fail "fixture runtime missing" in
@@ -415,6 +422,15 @@ let test_selected_reasoning_survives_catalog_reload
   List.iter check_effort (turn_requests ());
   check int "explicit effort uses native model admission on each process"
     (if Option.is_some expected then 2 else 0) (count_method "model/list")
+
+let test_the_speed_of_the_step_reaches_the_turn () =
+  with_fixture ~reasoning_effort:(Some Medium) ~speed:Runtime_speed.Fast
+  @@ fun ~run ~capture ~reports:_ ->
+  successful (run ~instructions:"Follow the current context." ~world:"First turn" ());
+  let turn = List.find (fun row -> member "method" row = `String "turn/start")
+      (read_requests capture) in
+  check string "Codex is asked for the speed the step says" "priority"
+    (turn |> member "params" |> member "serviceTierForTurn" |> text)
 
 let test_routed_codex_uses_the_selected_model_after_attempt_callback () =
   with_fixture ~reasoning_effort:(Some High) @@ fun ~run:_ ~capture ~reports:_ ->
@@ -2051,6 +2067,7 @@ let () =
     (test_argument_projection_requires_the_prepared_reader ~disabled:true);
   test_case "history-only authority retains exact prefix guards" `Quick
     test_argument_projection_keeps_exact_history_prefix_guards;
+  test_case "the speed of the step reaches the turn" `Quick test_the_speed_of_the_step_reaches_the_turn;
   test_case "selected context window survives catalog reload on start and resume" `Quick test_captured_context_window_survives_catalog_reload;
   test_case "compaction item invalidates recall without usage estimate" `Quick test_compaction_item_invalidates_recall_without_usage_estimate;
   test_case "compaction invalidates recall despite later request usage" `Quick test_compaction_receipt_survives_later_request_usage;

@@ -52,6 +52,9 @@ type config =
         that home's config.toml declares; a config.toml that cannot be read
         or parsed fails as config. *)
   ; model : string option
+  ; speed : Runtime_speed.t option
+    (** The speed to ask for this turn. [None] sends nothing, and the turn runs
+        at the speed of its thread, which no turn's speed changes. *)
   ; context_window : int option
     (** Resolved MASC model window, passed to the actual client on both start
         and resume. [None] preserves the selected account's Codex setting. *)

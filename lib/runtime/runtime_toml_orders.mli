@@ -22,7 +22,7 @@ val thinking_key : string
 val request_keys : string list
 (** The keys of a step that are values its request sends. An official client
     takes the few that say when MASC compacts a conversation and how much of it
-    goes along. *)
+    goes along. Codex, and no other service, also takes [speed]. *)
 
 val as_taken : key:string -> Runtime_schema.request_value -> Runtime_schema.request_value
 (** The value as the key takes it. A whole number under a key of fractions is

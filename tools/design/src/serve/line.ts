@@ -13,6 +13,12 @@ const no = (problem: unknown): No => {
   return { why: 'fault', say: (problem instanceof Error ? problem.stack ?? problem.message : String(problem)).split('\n') }
 }
 
+/**
+ * A text that was cut short can end in half of an emoji. JSON can write that
+ * down, and a strict reader, like that of the worker, ends there.
+ */
+const told = (answer: unknown): string => JSON.stringify(answer, (_name, value: unknown) => typeof value === 'string' ? value.toWellFormed() : value)
+
 function answered(by: Answerer, question: Exclude<Question, Hello>): Promise<Answers[Ask]> {
   switch (question.ask) {
     case 'read': return by.read(question)
@@ -45,7 +51,7 @@ export function openLine(open: (hello: Hello) => Promise<Studio>, say: (line: st
   }
   return async line => {
     const { id, question } = readLine(line)
-    try { say(JSON.stringify({ id, ok: await ask(question()) })) }
-    catch (problem) { say(JSON.stringify({ id, no: no(problem) })) }
+    try { say(told({ id, ok: await ask(question()) })) }
+    catch (problem) { say(told({ id, no: no(problem) })) }
   }
 }

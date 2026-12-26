@@ -28,6 +28,7 @@ export interface Page {
 
 export interface Browser {
   readonly product: string
+  /** A page that runs none of its own scripts. */
   open(): Promise<Page>
   /** The numbers of its processes. */
   programs(): Promise<number[]>
@@ -38,11 +39,17 @@ export interface Browser {
 }
 
 const FLAGS = [
-  '--remote-debugging-pipe', '--no-first-run', '--hide-scrollbars', '--mute-audio', '--disable-extensions',
+  // A headless shell is so without being told. An installed Chrome would open a window.
+  '--headless', '--remote-debugging-pipe', '--no-first-run', '--hide-scrollbars', '--mute-audio', '--disable-extensions',
   '--disable-background-networking', '--disable-sync', '--disable-component-update', '--force-color-profile=srgb',
   // A drawing carries all it needs. No name resolves, and every connection,
   // to this machine too, goes to a proxy that is not there.
   '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
+  // Calls from page to page go over UDP and ask no proxy, unless they are told to. An installed Chrome knows the first name of this, a headless shell the second.
+  '--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+  // A frame with a sandbox lives in the process of its page, so that what is switched off for the page is off in there.
+  // In a process of its own such a frame ran its scripts, and one that was written out in its page ended the browser.
+  '--disable-features=IsolateSandboxedIframes',
   // One picture of one drawing is the same on every run.
   '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster',
 ]
@@ -147,6 +154,7 @@ export async function startBrowser(program: string, ending?: AbortSignal, timeou
       const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
       const { sessionId: session } = await send('Target.attachToTarget', { targetId, flatten: true })
       const id = String(session)
+      await send('Emulation.setScriptExecutionDisabled', { value: true }, id)
       let here = true
       // The process of a page can die alone, such as for want of memory. The
       // browser goes on then, and never answers what was asked of that page.

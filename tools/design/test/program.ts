@@ -3,11 +3,11 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { type Answer, type Answers, type Ask, type Question, PROTOCOL } from '../src/protocol.ts'
 import { findBrowser } from '../src/find-browser.ts'
+import { linesOf } from '../src/serve/input.ts'
 import { openStore } from '../src/store.ts'
 
 export const sources = fileURLToPath(new URL('../serve.ts', import.meta.url))
@@ -23,10 +23,13 @@ export async function start(t: TestContext, program = sources, env: NodeJS.Proce
   const ended = new Promise<number | null>(resolve => { child.once('exit', resolve) })
   t.after(async () => { child.stdin.end(); await ended; await rm(folder, { recursive: true, force: true }) })
   const waiting = new Map<number, (answer: Answer<Ask>) => void>(), strays: Answer<Ask>[] = []
-  createInterface({ input: child.stdout }).on('line', line => {
-    const answer = JSON.parse(line) as Answer<Ask>, heard = waiting.get(answer.id)
-    if (heard) { waiting.delete(answer.id); heard(answer) } else strays.push(answer)
-  })
+  const hear = async () => {
+    for await (const line of linesOf(child.stdout, t.signal)) {
+      const answer = JSON.parse(line) as Answer<Ask>, heard = waiting.get(answer.id)
+      if (heard) { waiting.delete(answer.id); heard(answer) } else strays.push(answer)
+    }
+  }
+  void hear()
   let last = 0
   const ask = <A extends Ask>(question: Asked<A>): Promise<Answer<A>> => {
     const id = ++last

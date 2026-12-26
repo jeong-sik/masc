@@ -58,7 +58,7 @@ export interface Drawing {
   find(selector: string): Promise<Region | undefined>
   fonts(): Promise<Drawn[]>
   styles(): Promise<Written[]>
-  /** Addresses the page asked for. None was answered. */
+  /** Addresses the page asked for, as they are written in it. None was answered. */
   readonly refused: readonly string[]
   close(): Promise<void>
 }
@@ -81,6 +81,27 @@ function placed(selector: string): Region | null {
   return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }
 }
 
+/**
+ * Where a page seems to come from. Nobody has this name (RFC 6761, 6.4), so
+ * what a page looks for beside itself is asked for like any other address, and
+ * its author hears that it is not there.
+ */
+const HERE = 'http://sheet.invalid/'
+/** What a browser asks for by itself: the icon of a site, and the page once more for its own tools when the fonts are read. */
+const UNASKED = new Set([HERE, `${HERE}favicon.ico`])
+/**
+ * No script runs, by a rule that the browser hands on to every frame whose
+ * content the page brings along. Switching scripts off, as `open` does, reaches
+ * only what lives in the process of the page.
+ */
+const POLICY = "script-src 'none'"
+
+/** An address as it was written: without the place of the page, and with its letters. */
+function asWritten(url: string): string {
+  const own = url.startsWith(HERE) ? url.slice(HERE.length) : url
+  try { return decodeURI(own) } catch { return own }
+}
+
 export async function draw(browser: Browser, html: string): Promise<Drawing> {
   const page: Page = await browser.open()
   const refused: string[] = []
@@ -98,19 +119,30 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   let whole: Region = { x: 0, y: 0, width: 0, height: 0 }
   try {
     await page.call('Page.enable')
-    await page.call('Emulation.setScriptExecutionDisabled', { value: true })
+    let given = false
     page.on('Fetch.requestPaused', ({ requestId, request, resourceType }) => {
       const { url } = request as { url: string }
-      if (!refused.includes(url)) refused.push(url)
+      // The first page that is asked for is the one to draw.
+      if (!given && resourceType === 'Document') {
+        given = true
+        const responseHeaders = [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }, { name: 'Content-Security-Policy', value: POLICY }]
+        void page.call('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders, body: Buffer.from(html).toString('base64') }).catch(() => undefined)
+        return
+      }
+      const address = asWritten(url)
+      if (!UNASKED.has(url) && !refused.includes(address)) refused.push(address)
       // A page that wants to be another one, by a refresh, stays where it is
       // when that is called off. Refused, it would become a page that tells of an error.
       void page.call('Fetch.failRequest', { requestId, errorReason: resourceType === 'Document' ? 'Aborted' : 'BlockedByClient' }).catch(() => undefined)
     })
     await page.call('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
-    const { frameTree } = await page.call('Page.getFrameTree') as { frameTree: { frame: { id: string } } }
-    const loaded = page.once('Page.loadEventFired')
-    await page.call('Page.setDocumentContent', { frameId: frameTree.frame.id, html })
-    await loaded
+    // The empty page that stands there first is loaded too, so it has to be known which one was.
+    const loads: unknown[] = []
+    page.on('Page.lifecycleEvent', ({ name, loaderId }) => { if (name === 'load') loads.push(loaderId) })
+    await page.call('Page.setLifecycleEventsEnabled', { enabled: true })
+    const { loaderId, errorText } = await page.call('Page.navigate', { url: HERE })
+    if (errorText) throw new Error(`the page was not laid out: ${String(errorText)}`)
+    while (!loads.includes(loaderId)) await page.once('Page.lifecycleEvent')
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 
   return {

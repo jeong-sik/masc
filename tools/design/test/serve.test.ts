@@ -24,6 +24,8 @@ test('every line is answered, also one that asks nothing', async t => {
   write('not json\n[1]\n{"id":901,"ask":"paint"}\n{"id":902,"ask":"draw","draft":{}}\n')
   assert.deepEqual((await told({ ask: 'frames', frames: ['390', ' 1080x1350 ', '390 dark'] })).frames, ['390', '1080x1350', '390 dark'])
   assert.deepEqual(strays.map(a => [a.id, 'no' in a && a.no.why]), [[0, 'bad_question'], [0, 'bad_question'], [901, 'bad_question'], [902, 'bad_question']])
+  // Some programs end a line at U+2028. In JSON it is a letter like any other.
+  assert.equal((await told({ ask: 'read', text: 'foundation a\ncolour\n  ink = #222222 because 앞\u2028뒤' })).lines.length, 1)
 })
 
 test('an element is read where it was written, in the page or in the part that draws it', async t => {
@@ -33,6 +35,15 @@ test('an element is read where it was written, in the page or in the part that d
   assert.deepEqual(await told({ ask: 'element', sheet, parts, mark: 'e3' }), { text: '<day-card day="목">60개</day-card>' })
   assert.deepEqual(await told({ ask: 'element', sheet, parts, mark: 'e3/e2' }), { text: '<h2>{day}</h2>', in: 'day-card' })
   for (const mark of ['e9', 'e3/e9', 'e2/e1', '']) { const none = await ask({ ask: 'element', sheet, parts, mark }); assert.ok('no' in none && none.no.why === 'no_place', mark) }
+})
+
+test('an answer holds no half of a letter, whatever it was cut out of', async t => {
+  const { ask, hello, kept } = await start(t)
+  await hello()
+  // The sixtieth unit, where what a refusal repeats is cut, is the first half of the bread.
+  const old = `${'가'.repeat(59)}🍞`, answer = await ask({ ask: 'edit', sheet: await kept.put(PAGE), parts: [], edits: [{ old, new: '' }] })
+  assert.ok('no' in answer && answer.no.why === 'not_applied')
+  assert.ok(answer.no.say.every(line => line.isWellFormed()), answer.no.say.join())
 })
 
 test('without an edit the texts come back as they are, and every mark stands for itself', async t => {

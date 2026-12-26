@@ -16,23 +16,16 @@ let efforts_taken = function
         ~ko:(Printf.sprintf "이 모델이 지원하는 추론 강도는 %s입니다." list)
         ~en:(Printf.sprintf "Supported reasoning effort values for this model: %s." list)
 
-let users ~keepers ~default ~spare ~fusion_seats =
+let users ~keepers ~default ~spare =
   Say.concat ~sep:", "
     (List.concat
        [
          (match keepers with
           | [] -> []
-          | _ :: _ ->
-              let who = Models_reach.keepers (List.length keepers) in
-              [ Say.make ~ko:who.ko ~en:who.en ]);
+          | _ :: _ -> [ Models_reach.keepers (List.length keepers) ]);
          (if default then [ Say.make ~ko:"기본 순서" ~en:"default order" ]
           else []);
          (if spare then [ Say.make ~ko:"예비 순서" ~en:"spare order" ] else []);
-         (match fusion_seats with
-          | [] -> []
-          | _ :: _ ->
-              let seats = Models_fusion.seats fusion_seats in
-              [ Say.make ~ko:seats.ko ~en:seats.en ]);
        ])
 
 let refusal settings = function
@@ -127,8 +120,8 @@ let refusal settings = function
       Say.make
         ~ko:(service ^ " 제공자의 계정 순서를 먼저 정해 주세요.")
         ~en:(Printf.sprintf "Set the account order for %s first." service)
-  | Order_in_use { order; keepers; default; spare; fusion_seats } ->
-      let users = users ~keepers ~default ~spare ~fusion_seats in
+  | Order_in_use { order; keepers; default; spare } ->
+      let users = users ~keepers ~default ~spare in
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서를 아직 사용하는 곳이 있습니다: %s" order users.ko)
         ~en:(Printf.sprintf "“%s” is still in use (%s)." order users.en)

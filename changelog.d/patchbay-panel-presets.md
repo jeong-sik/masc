@@ -4,5 +4,6 @@
 
 ### Upgrade notes
 
-- Finish pending panel deliveries on the running version before switching. Check `phase.state` in `.masc/patchbay/fusion-receipts/*.json`. A value of `emitted` means the signal was sent. The new version cannot replay a `gate_denied` signal from a disabled or unknown global preset.
-- Before deploying, save a copy of your panel instructions and model choices. Remove the `[fusion]` table and its nested tables from `runtime.toml`. Deployment preflight rejects unrecognized tables. Recreate panels in Patchbay and review the input and recipient before enabling each patch. If you rename an order, update the seats that name it.
+- Finish pending panel deliveries on the running version before switching. Check `phase.state` in `.masc/patchbay/fusion-receipts/*.json`. The sender has finished when the state is `emitted`. The new version cannot replay a `gate_denied` signal from a disabled or unknown global preset.
+- Before deploying, save a copy of your panel instructions and model choices. Remove the `[fusion]` table and its nested tables from `runtime.toml`. Deployment preflight rejects unrecognized tables. Rebuild saved patches that reference a global preset or lack `instructions` on a model seat. Keep the patch id and panel name for pending results. Review each input and recipient before enabling the patch. If you rename an order, update the seats that name it.
+- Update the dashboard and TUI with the server. GraphQL reads panel settings on `PatchbayUtility.modelSeat`. Queries that still request `ModelOrder.fusionSeats` fail validation.

@@ -183,20 +183,21 @@ let network_read_effect = function
 (* A network request already records Unknown before it runs. Its answer
    can add sources that were unknowable then, even on a cache hit or
    after a Gate approval. Keep both on the record that receives the text. *)
-let finish_web_read ~config ~meta ~tool_name (result, sources) =
-  match sources with
-  | [] -> Keeper_tool_execution.of_tool_result result
+let finish_web_read ~config ~meta ~tool_name (answer : Tool_result.result Tool_misc_web_fetch.prepared) =
+  let publish () = Keeper_tool_execution.of_tool_result (answer.publish ()) in
+  match answer.source_urls with
+  | [] -> publish ()
   | _ :: _ ->
     let domains =
       List.filter_map
         (fun url ->
            Tool_misc_web_fetch.source_host url
            |> Option.map (fun host -> Outside_text_laws.Web_domain host))
-        sources
+        answer.source_urls
     in
     let place = Keeper_tool_entry.place ~config ~meta in
     (match Keeper_session_record.enter place (Outside_text_laws.Unknown_writer :: domains) with
-     | Ok () -> Keeper_tool_execution.of_tool_result result
+     | Ok () -> publish ()
      | Error detail ->
        Keeper_tool_execution.session_record_unwritten
          ~tool_name
@@ -228,7 +229,7 @@ let handle_web_search_with_outcome
   @@ fun _ ->
   let tool_name = Tool_schemas_misc.web_search_schema.name in
   let start_time = Tool_timing.start () in
-  Tool_misc_web_enrichment.handle_with_sources
+  Tool_misc_web_enrichment.prepare
     ~base_path:config.Workspace_utils.base_path
     ~fits_ceiling
     ~host:
@@ -264,7 +265,7 @@ let handle_web_fetch_with_outcome
     ~call_summary:(network_read_call_summary replay)
   @@ fun _ ->
   let tool_name = Tool_schemas_misc.web_fetch_schema.name in
-  Tool_misc_web_fetch.handle_with_sources
+  Tool_misc_web_fetch.prepare
     ~base_path:config.Workspace_utils.base_path
     ~fits_ceiling
     ~tool_name

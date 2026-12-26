@@ -116,10 +116,12 @@ let test_unrecorded_session_gets_no_line () =
 
 (* A directory where the record's lock file goes: the lock cannot be taken on
    any platform, the root user included. *)
+let record_lock_path place =
+  Filename.concat (Filename.dirname (Record.path place)) "session-record.lock"
+;;
+
 let block_record_lock place =
-  let lock_path =
-    Filename.concat (Filename.dirname (Record.path place)) "session-record.lock"
-  in
+  let lock_path = record_lock_path place in
   if Sys.file_exists lock_path then Sys.remove lock_path;
   Unix.mkdir lock_path 0o700
 ;;
@@ -423,21 +425,67 @@ let test_web_search_sources () =
        (recorded_writers place))
 ;;
 
-let test_web_page_withheld () =
-  with_web @@ fun ctx place ->
-  with_page ~before_return:(fun () -> block_record_lock place)
-    ~final_url:"https://destination.example.org/result"
+let test_web_page_withheld ~search () =
+  Masc_test_deps.with_process_env "MASC_WEB_SEARCH_CACHE_TTL_SEC" (Some "600")
   @@ fun () ->
-  let result = web_call ctx "masc_web_fetch"
-    (`Assoc [ "url", `String "https://start.example.org/broken-record" ]) in
+  with_web @@ fun ctx place ->
+  let first = "https://first.example.org/article" in
+  let last = "https://last.example.org/article" in
+  let urls = if search then [first; last] else [last] in
+  let body url = "private article " ^ url ^ " " ^ String.make 500 'x' in
+  let store = Tool_blob_store.create ~base_path:ctx.config.base_path in
+  let index =
+    List.fold_left Filename.concat (Masc.Workspace.masc_dir ctx.config)
+      [ Masc.Tool_misc_web_fetch.artifacts_dirname; "web-fetch"; "index.jsonl" ]
+  in
+  let blob url =
+    let sha256 = Tool_blob_store.prepare_payload ~bytes:(body url) |> Tool_blob_store.prepared_sha256 in
+    match Tool_blob_store.fetch store ~sha256 with
+    | Ok found -> found
+    | Error error -> fail (Tool_blob_store.fetch_error_to_string error)
+  in
+  let calls = ref [] in
+  let run ~block =
+    Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+      (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ url ->
+         calls := url :: !calls;
+         if block && String.equal url last then block_record_lock place;
+         Ok
+           { Masc.Tool_misc_web_fetch.http_status = Some 200
+           ; final_url = url
+           ; redirect_count = 0
+           ; content_type = Some "text/plain"
+           ; downloaded_bytes = None
+           ; body = body url
+           })
+    @@ fun () ->
+    if search then
+      web_call ctx "masc_web_search"
+        (`Assoc [ "query", `String "long pages"; "includeContent", `Bool true; "contentMaxChars", `Int 100 ])
+    else
+      web_call ctx "masc_web_fetch" (`Assoc [ "url", `String last; "maxChars", `Int 100 ])
+  in
+  let hits = List.map (fun url -> url, url, "excerpt") urls in
+  Masc.Tool_misc_web_search.with_simulated_search_for_test ~outcomes:[ "brave", `Hits hits ]
+  @@ fun () ->
+  let result = run ~block:true in
+  check (list string) "all requests ran" urls (List.rev !calls);
   check string "the record failed" "session_record_unwritten" (error_code result);
   check bool "the request already ran" true
     (result.disposition = Tool_result.Failed Tool_result.Runtime_failure
      && result.failure_effect_disposition = Tool_result.Proven_post_effect);
   check bool "the page is withheld" false
-    (String_util.contains_substring result.raw_output "body.example.org");
+    (String_util.contains_substring result.raw_output "private article");
   check bool "no alternate payload" true
-    (result.content_blocks = None && result.retained_artifacts = [] && result.metadata = None)
+    (result.content_blocks = None && result.retained_artifacts = [] && result.metadata = None);
+  check bool "no source index" false (Sys.file_exists index);
+  List.iter (fun url -> check (option string) "not stored" None (blob url)) urls;
+  Unix.rmdir (record_lock_path place);
+  calls := [];
+  completed (run ~block:false);
+  check (list string) "a new request cannot reuse the withheld pages" urls (List.rev !calls);
+  check bool "indexed after recording" true (Sys.file_exists index);
+  List.iter (fun url -> check (option string) "full text available" (Some (body url)) (blob url)) urls
 ;;
 
 let test_a_read_needs_a_record_that_reads () =
@@ -864,8 +912,10 @@ let () =
             test_web_fetch_sources
         ; test_case "search results, pages and excerpts keep their sources" `Quick
             test_web_search_sources
-        ; test_case "a page whose source cannot be recorded is withheld" `Quick
-            test_web_page_withheld
+        ; test_case "a withheld fetch publishes no artifact" `Quick
+            (test_web_page_withheld ~search:false)
+        ; test_case "a withheld search publishes none of its pages" `Quick
+            (test_web_page_withheld ~search:true)
         ; test_case "a read needs a record that reads" `Quick
             test_a_read_needs_a_record_that_reads
         ; test_case "a read through handle adds the rows it shows" `Quick

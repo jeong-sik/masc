@@ -724,19 +724,19 @@ let test_review_keeps_the_words_and_slack_keeps_the_destinations () =
 let test_guest_upload_uses_the_reviewed_snapshot () =
   with_made_picture @@ fun ~base_path picture ->
   let module E = Masc.Keeper_chat_events in
-  let id =
+  let sha256 =
     match picture with
     | E.Attachment_emitted { attachment_id; _ } -> attachment_id
     | _ -> fail "fixture should emit a generated attachment"
   in
   let store = Attachment_store.create ~base_path in
   let original =
-    match Attachment_store.get_bytes store ~id with
+    match Attachment_store.get_bytes_by_sha256 store ~sha256 with
     | Ok (Some bytes) -> bytes
     | Ok None | Error _ -> fail "fixture picture is missing"
   in
   let duplicate = E.Attachment_emitted
-    { attachment_id = id; role = E.Attachment_assistant; tool_call_id = None
+    { attachment_id = sha256; role = E.Attachment_assistant; tool_call_id = None
     ; caption = Some "Caption" }
   in
   let bus = E.create () in
@@ -766,9 +766,6 @@ let test_guest_upload_uses_the_reviewed_snapshot () =
       check bool "no unreviewed fallback" true (Option.is_none file.stand_in);
       (* This temporary fixture has no persistent references. Remove it
          during the review so a second lookup would find nothing. *)
-      let sha256 = match Attachment_store.parse_id id with
-        | Ok key -> key | Error why -> fail why
-      in
       (match Attachment_store.delete_unreferenced store ~sha256 with
        | Ok true -> ()
        | Ok false | Error _ -> fail "failed to expire the temporary fixture");
@@ -857,7 +854,7 @@ let test_file_masking_failure_never_uploads () =
   let module E = Masc.Keeper_chat_events in
   let missing =
     E.Attachment_emitted
-      { attachment_id = String.make 64 'f'; role = E.Attachment_tool None
+      { attachment_id = Agent_core_sha256.digest_string "unavailable"; role = E.Attachment_tool None
       ; tool_call_id = None; caption = None }
   in
   let attempt ~with_body ~unread =

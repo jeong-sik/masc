@@ -259,11 +259,11 @@ let responses () =
     let audio =
       attachment store ~origin:User_upload "RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00"
     in
-    let absent_id = Attachment_store.id_of_sha256 (String.make 64 'a') |> or_fail in
+    let absent_id = Attachment_store.id_prefix ^ String.make 64 'a' in
     let stored =
       custom_value ~base_path Keeper_attachment
         (Events.Attachment_emitted
-           { attachment_id = image.id
+           { attachment_id = image.sha256
            ; role = Attachment_tool None
            ; tool_call_id = Some "tool-call-1"
            ; caption = Some "Chart"

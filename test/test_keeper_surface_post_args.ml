@@ -555,7 +555,7 @@ let test_approved_components () =
   let refuse label result = check bool label true (Result.is_error result) in
   refuse "Slack uses blocks" (decode ~surface:"slack" fields);
   refuse "host controls cannot be overridden" (decode ~question:true fields);
-  refuse "no voice components" (decode ~files:(SP.Voice_message "a") fields);
+  refuse "no voice components" (decode ~files:(SP.Voice_message (digest 'a')) fields);
   refuse "no duplicate input" (decode (fields @ fields));
   refuse "only MASC sets flags" (decode [ "flags", `Int 0 ]);
   refuse "redaction cannot invalidate layout" (decode ~redact:(fun _ -> `List []) fields);

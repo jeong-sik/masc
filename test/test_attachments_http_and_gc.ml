@@ -11,6 +11,9 @@ module Att = Attachment_store
 module Routes = Server_routes_http_routes_attachments
 module Voice_routes = Server_routes_http_routes_voice
 module Http = Masc.Http_server_eio
+module Digest_set = Set.Make (Agent_core_sha256)
+
+let hex (meta : Att.meta) = Agent_core_sha256.to_hex meta.sha256
 
 let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
 
@@ -835,7 +838,7 @@ let test_opaque_serve_and_ephemeral_scope () =
       let query =
         Printf.sprintf
           "{ node(id: %S) { ... on Attachment { attachmentId } } }"
-          Masc.Graphql_node_ref.(encode (Attachment eph_meta.id))
+          Masc.Graphql_node_ref.(encode (Attachment eph_meta.sha256))
       in
       let status, _, body =
         dispatch_in_eio
@@ -921,7 +924,7 @@ let test_opaque_serve_and_ephemeral_scope () =
     in
     Alcotest.(check int) "admin refused worker person-keeper ephemeral via /api/v1/media/ 403" 403 st_media_admin_private;
     let st_media_sha_admin_private, _, _ =
-      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ worker_eph.sha256) ~auth_headers:admin ~body:"" ()
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ hex worker_eph) ~auth_headers:admin ~body:"" ()
       |> split_response
     in
     Alcotest.(check int) "admin refused worker person-keeper ephemeral via /api/v1/media/<sha256> 403" 403 st_media_sha_admin_private)
@@ -998,23 +1001,23 @@ let test_gc_scope_non_halt_and_reachability () =
        Alcotest.(check bool)
          "chat-referenced blob is live"
          true
-         (Set_util.StringSet.mem m_chat.sha256 reach.live_sha256s);
+         (Digest_set.mem m_chat.sha256 reach.live_sha256s);
        Alcotest.(check bool)
          "board_comments.jsonl-referenced blob is live"
          true
-         (Set_util.StringSet.mem m_comment.sha256 reach.live_sha256s);
+         (Digest_set.mem m_comment.sha256 reach.live_sha256s);
        Alcotest.(check bool)
          "ephemeral-pinned blob is live"
          true
-         (Set_util.StringSet.mem m_eph.sha256 reach.live_sha256s);
+         (Digest_set.mem m_eph.sha256 reach.live_sha256s);
        Alcotest.(check bool)
          "orphan blob is unreferenced"
          true
-         (Set_util.StringSet.mem m_orphan.sha256 reach.unreferenced_sha256s);
+         (Digest_set.mem m_orphan.sha256 reach.unreferenced_sha256s);
        Alcotest.(check bool)
          "chat-referenced blob not unreferenced"
          false
-         (Set_util.StringSet.mem m_chat.sha256 reach.unreferenced_sha256s));
+         (Digest_set.mem m_chat.sha256 reach.unreferenced_sha256s));
     (* Grace period retains fresh unreferenced blob *)
     (match
        Tool_blob_sweep.sweep_attachments
@@ -1028,7 +1031,8 @@ let test_gc_scope_non_halt_and_reachability () =
        Alcotest.(check int) "fresh orphan not deleted" 0 rep.deleted;
        Alcotest.(check int) "fresh orphan retained within grace" 1 rep.retained_within_grace);
     (* Age m_orphan and m_comment past grace period; sweep deletes only m_orphan *)
-    let age_blob sha256 =
+    let age_blob meta =
+      let sha256 = hex meta in
       let shard = String.sub sha256 0 2 in
       let old_ts = Unix.gettimeofday () -. 7200.0 in
       let bpath = Filename.concat (Filename.concat (Filename.concat (Att.root_dir store) "blobs") shard) sha256 in
@@ -1036,8 +1040,8 @@ let test_gc_scope_non_halt_and_reachability () =
       Unix.utimes bpath old_ts old_ts;
       Unix.utimes mpath old_ts old_ts
     in
-    age_blob m_orphan.sha256;
-    age_blob m_comment.sha256;
+    age_blob m_orphan;
+    age_blob m_comment;
     (match
        Tool_blob_sweep.sweep_attachments
          ~min_age_seconds:3600.0
@@ -1049,17 +1053,17 @@ let test_gc_scope_non_halt_and_reachability () =
      | Ok rep ->
        Alcotest.(check int) "aged orphan deleted" 1 rep.deleted;
        Alcotest.(check bool) "not blocked" false rep.blocked_by_unclassified);
-    Alcotest.(check bool) "orphan removed" true (Att.get_bytes store ~id:m_orphan.id = Ok None);
-    Alcotest.(check bool) "referenced chat blob survived" true (Att.get_bytes store ~id:m_chat.id = Ok (Some p_chat));
-    Alcotest.(check bool) "board_comments.jsonl blob survived" true (Att.get_bytes store ~id:m_comment.id = Ok (Some p_comment));
-    Alcotest.(check bool) "ephemeral-pinned blob survived" true (Att.get_bytes store ~id:m_eph.id = Ok (Some p_eph));
+    Alcotest.(check bool) "orphan removed" true (Att.get_bytes_by_sha256 store ~sha256:m_orphan.sha256 = Ok None);
+    Alcotest.(check bool) "referenced chat blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_chat.sha256 = Ok (Some p_chat));
+    Alcotest.(check bool) "board_comments.jsonl blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_comment.sha256 = Ok (Some p_comment));
+    Alcotest.(check bool) "ephemeral-pinned blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_eph.sha256 = Ok (Some p_eph));
     (* Tool_blob_sweep.reclaim runs attachment sweep and surfaces outcome in report.attachment_sweep *)
     let p_orphan2 = make_png ~width:8 ~height:8 ~seed:4 in
     let m_orphan2 =
       Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_orphan2
       |> Result.get_ok
     in
-    age_blob m_orphan2.sha256;
+    age_blob m_orphan2;
     (match
        Tool_blob_sweep.reclaim
          ~min_age_seconds:3600.0
@@ -1073,16 +1077,16 @@ let test_gc_scope_non_halt_and_reachability () =
         | Some (Ok att) -> Alcotest.(check int) "reclaim report surfaces attachments deleted=1" 1 att.deleted
         | Some (Error err) -> Alcotest.fail ("unexpected attachment_sweep error: " ^ err)
         | None -> Alcotest.fail "expected reclaim report.attachment_sweep = Some _");
-       Alcotest.(check bool) "reclaim deleted aged orphan2" true (Att.get_bytes store ~id:m_orphan2.id = Ok None);
-       Alcotest.(check bool) "reclaim preserved m_chat" true (Att.get_bytes store ~id:m_chat.id = Ok (Some p_chat));
-       Alcotest.(check bool) "reclaim preserved m_comment" true (Att.get_bytes store ~id:m_comment.id = Ok (Some p_comment)));
+       Alcotest.(check bool) "reclaim deleted aged orphan2" true (Att.get_bytes_by_sha256 store ~sha256:m_orphan2.sha256 = Ok None);
+       Alcotest.(check bool) "reclaim preserved m_chat" true (Att.get_bytes_by_sha256 store ~sha256:m_chat.sha256 = Ok (Some p_chat));
+       Alcotest.(check bool) "reclaim preserved m_comment" true (Att.get_bytes_by_sha256 store ~sha256:m_comment.sha256 = Ok (Some p_comment)));
     (* Fail-closed: unreadable ephemeral dir surfaces Error in reclaim.attachment_sweep and deletes 0 *)
     let p_orphan3 = make_png ~width:8 ~height:8 ~seed:5 in
     let m_orphan3 =
       Att.put ~origin:Att.User_upload ~created_by:"op" ~retention:Att.Durable store ~bytes:p_orphan3
       |> Result.get_ok
     in
-    age_blob m_orphan3.sha256;
+    age_blob m_orphan3;
     let eph_k1_dir = Filename.concat (Filename.concat (Att.root_dir store) "ephemeral") "k1" in
     Unix.chmod eph_k1_dir 0o000;
     Fun.protect
@@ -1104,7 +1108,7 @@ let test_gc_scope_non_halt_and_reachability () =
     Alcotest.(check bool)
       "orphan3 survived fail-closed unreadable ephemeral dir"
       true
-      (Att.get_bytes store ~id:m_orphan3.id = Ok (Some p_orphan3));
+      (Att.get_bytes_by_sha256 store ~sha256:m_orphan3.sha256 = Ok (Some p_orphan3));
     (* Fail-closed: unreadable consumer dir aborts sweep_attachments and deletes nothing *)
     Unix.chmod chat_dir 0o000;
     Fun.protect
@@ -1122,7 +1126,7 @@ let test_gc_scope_non_halt_and_reachability () =
     Alcotest.(check bool)
       "orphan3 survived fail-closed unreadable dir"
       true
-      (Att.get_bytes store ~id:m_orphan3.id = Ok (Some p_orphan3)))
+      (Att.get_bytes_by_sha256 store ~sha256:m_orphan3.sha256 = Ok (Some p_orphan3)))
 ;;
 
 let test_mcp_attachment_resource () =
@@ -1534,7 +1538,7 @@ let test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies () =
       (Filename.concat wiki_dir "bare-embed.md")
       (Printf.sprintf
          "---\ntitle: Bare Embed\n---\n\n![[media:%s|chart]]\n"
-         m_bare_embed.sha256);
+         (hex m_bare_embed));
     (* 2. Task JSON referencing m_task *)
     let tasks_dir = Filename.concat masc_dir Workspace_utils_paths_backend.tasks_dirname in
     Fs_compat.mkdir_p tasks_dir;
@@ -1550,8 +1554,8 @@ let test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies () =
       (Filename.concat tasks_dir "task-2.json")
       (Printf.sprintf
          "{\"id\":\"task-2\",\"description\":\"<img src=\\\"/api/v1/media/%s\\\">\\n![[draft\\n![[media:%s]]\"}\n"
-         m_bare_url.sha256
-         m_bare_json_embed.sha256);
+         (hex m_bare_url)
+         (hex m_bare_json_embed));
     (* 3. Goals file referencing m_goal *)
     Fs_compat.save_file
       (Filename.concat masc_dir Goal_store.goals_filename)
@@ -1596,36 +1600,37 @@ let test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies () =
        Alcotest.(check bool)
          "wiki-referenced blob is live"
          true
-         (Set_util.StringSet.mem m_wiki.sha256 reach.live_sha256s);
+         (Digest_set.mem m_wiki.sha256 reach.live_sha256s);
        Alcotest.(check bool)
          "task-referenced blob is live"
          true
-         (Set_util.StringSet.mem m_task.sha256 reach.live_sha256s);
+         (Digest_set.mem m_task.sha256 reach.live_sha256s);
        Alcotest.(check bool)
          "goal-referenced blob is live"
          true
-         (Set_util.StringSet.mem m_goal.sha256 reach.live_sha256s);
+         (Digest_set.mem m_goal.sha256 reach.live_sha256s);
        Alcotest.(check bool)
          "published-artifact body blob is live"
          true
-         (Set_util.StringSet.mem m_artifact.sha256 reach.live_sha256s);
+         (Digest_set.mem m_artifact.sha256 reach.live_sha256s);
        Alcotest.(check bool)
          "bare Obsidian media embed keeps its blob live"
          true
-         (Set_util.StringSet.mem m_bare_embed.sha256 reach.live_sha256s);
+         (Digest_set.mem m_bare_embed.sha256 reach.live_sha256s);
        Alcotest.(check bool)
          "bare /api/v1/media URL before an escaped quote keeps its blob live"
          true
-         (Set_util.StringSet.mem m_bare_url.sha256 reach.live_sha256s);
+         (Digest_set.mem m_bare_url.sha256 reach.live_sha256s);
        Alcotest.(check bool)
          "bare embed after an escaped newline keeps its blob live"
          true
-         (Set_util.StringSet.mem m_bare_json_embed.sha256 reach.live_sha256s);
+         (Digest_set.mem m_bare_json_embed.sha256 reach.live_sha256s);
        Alcotest.(check bool)
          "orphan blob is unreferenced"
          true
-         (Set_util.StringSet.mem m_orphan.sha256 reach.unreferenced_sha256s));
-    let age_blob sha256 =
+         (Digest_set.mem m_orphan.sha256 reach.unreferenced_sha256s));
+    let age_blob meta =
+      let sha256 = hex meta in
       let shard = String.sub sha256 0 2 in
       let old_ts = Unix.gettimeofday () -. 7200.0 in
       let bpath =
@@ -1641,14 +1646,14 @@ let test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies () =
     in
     List.iter
       age_blob
-      [ m_wiki.sha256
-      ; m_task.sha256
-      ; m_goal.sha256
-      ; m_artifact.sha256
-      ; m_orphan.sha256
-      ; m_bare_embed.sha256
-      ; m_bare_url.sha256
-      ; m_bare_json_embed.sha256
+      [ m_wiki
+      ; m_task
+      ; m_goal
+      ; m_artifact
+      ; m_orphan
+      ; m_bare_embed
+      ; m_bare_url
+      ; m_bare_json_embed
       ];
     (match
        Tool_blob_sweep.sweep_attachments
@@ -1661,26 +1666,26 @@ let test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies () =
      | Ok rep ->
        Alcotest.(check int) "only aged orphan deleted" 1 rep.deleted;
        Alcotest.(check bool) "not blocked" false rep.blocked_by_unclassified);
-    Alcotest.(check bool) "orphan deleted" true (Att.get_bytes store ~id:m_orphan.id = Ok None);
-    Alcotest.(check bool) "wiki blob survived" true (Att.get_bytes store ~id:m_wiki.id = Ok (Some p_wiki));
-    Alcotest.(check bool) "task blob survived" true (Att.get_bytes store ~id:m_task.id = Ok (Some p_task));
-    Alcotest.(check bool) "goal blob survived" true (Att.get_bytes store ~id:m_goal.id = Ok (Some p_goal));
+    Alcotest.(check bool) "orphan deleted" true (Att.get_bytes_by_sha256 store ~sha256:m_orphan.sha256 = Ok None);
+    Alcotest.(check bool) "wiki blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_wiki.sha256 = Ok (Some p_wiki));
+    Alcotest.(check bool) "task blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_task.sha256 = Ok (Some p_task));
+    Alcotest.(check bool) "goal blob survived" true (Att.get_bytes_by_sha256 store ~sha256:m_goal.sha256 = Ok (Some p_goal));
     Alcotest.(check bool)
       "artifact body blob survived"
       true
-      (Att.get_bytes store ~id:m_artifact.id = Ok (Some p_artifact));
+      (Att.get_bytes_by_sha256 store ~sha256:m_artifact.sha256 = Ok (Some p_artifact));
     Alcotest.(check bool)
       "bare embed blob survived"
       true
-      (Att.get_bytes store ~id:m_bare_embed.id = Ok (Some p_bare_embed));
+      (Att.get_bytes_by_sha256 store ~sha256:m_bare_embed.sha256 = Ok (Some p_bare_embed));
     Alcotest.(check bool)
       "bare media URL blob survived"
       true
-      (Att.get_bytes store ~id:m_bare_url.id = Ok (Some p_bare_url));
+      (Att.get_bytes_by_sha256 store ~sha256:m_bare_url.sha256 = Ok (Some p_bare_url));
     Alcotest.(check bool)
       "bare JSON embed blob survived"
       true
-      (Att.get_bytes store ~id:m_bare_json_embed.id = Ok (Some p_bare_json_embed)))
+      (Att.get_bytes_by_sha256 store ~sha256:m_bare_json_embed.sha256 = Ok (Some p_bare_json_embed)))
 ;;
 
 let () =

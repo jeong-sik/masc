@@ -357,6 +357,34 @@ let test_parse_keeper_chat_stream_request_rejects_duplicate_attachment_id () =
       check bool "duplicated id is named" true
         (string_contains err {|"att-img"|})
 
+(* An address in [data] that is not the address of the attachment's own id
+   would give one attachment two files. *)
+let test_parse_attachments_takes_only_the_own_address () =
+  let own = Agent_core_sha256.digest_string "own" |> Attachment_store.id_of_sha256 in
+  let other = Agent_core_sha256.digest_string "other" |> Attachment_store.id_of_sha256 in
+  let address id = Attachment_store.url_prefix ^ id in
+  let parse id data =
+    Keeper_multimodal_input.parse_attachments
+      (`Assoc
+        [ ( "attachments"
+          , `List
+              [ `Assoc [ "id", `String id; "type", `String "image"; "data", `String data ] ] )
+        ])
+  in
+  List.iter
+    (fun (id, data) ->
+       match parse id data with
+       | Ok _ -> fail ("an address that does not name the attachment was taken: " ^ data)
+       | Error err ->
+         check bool "the field is named" true (string_contains err "attachments[0].data"))
+    [ own, address other; own, address "not-an-id"; "att-img", address own ];
+  List.iter
+    (fun data ->
+       match parse own data with
+       | Ok [ attachment ] -> check string "the own address" (address own) attachment.K.data
+       | Ok _ | Error _ -> fail "expected the attachment's own address to be taken")
+    [ ""; address own; address own ^ "?download=1" ]
+
 (* Attachments not explicitly referenced in user_blocks are synthesized as
    trailing media blocks so callers never lose uploaded attachments or hit
    HTTP 400 when omitting redundant user_blocks wrappers. *)
@@ -977,6 +1005,8 @@ let suites =
             test_parse_keeper_chat_stream_request_rejects_orphan_attachment
       ; test_case "stream request rejects duplicate attachment id" `Quick
             test_parse_keeper_chat_stream_request_rejects_duplicate_attachment_id
+      ; test_case "an attachment takes only its own address" `Quick
+            test_parse_attachments_takes_only_the_own_address
       ; test_case "stream request rejects orphan attachment with empty user blocks"
             `Quick
             test_parse_keeper_chat_stream_request_rejects_orphan_attachment_with_empty_user_blocks

@@ -6,18 +6,18 @@ module SP = Masc.Keeper_surface_post
 module Uploads = Masc.Keeper_post_uploads
 
 let test_discord_files_args_decode () =
-  let id c = "att_" ^ String.make 64 c in
+  let id = attachment_id in
   let decode ?(surface = "discord") fields = SP.discord_files_of_args ~surface (`Assoc fields) in
   let ids values = ("attachment_ids", `List (List.map (fun v -> `String v) values)) in
   check bool "absent decodes to text only" true (decode [] = Ok SP.Text_only);
   check bool "ids keep their order" true
-    (decode [ ids [ id 'b'; id 'a' ] ] = Ok (SP.Files (id 'b', [ id 'a' ])));
+    (decode [ ids [ id 'b'; id 'a' ] ] = Ok (SP.Files (digest 'b', [ digest 'a' ])));
   check bool "as_voice_message false is files" true
     (decode [ ids [ id 'a' ]; ("as_voice_message", `Bool false) ]
-     = Ok (SP.Files (id 'a', [])));
+     = Ok (SP.Files (digest 'a', [])));
   check bool "one id as a voice message" true
     (decode [ ids [ id 'a' ]; ("as_voice_message", `Bool true) ]
-     = Ok (SP.Voice_message (id 'a')));
+     = Ok (SP.Voice_message (digest 'a')));
   let refused label = function
     | Error (_ : string) -> ()
     | Ok _ -> fail (label ^ " was accepted")
@@ -62,37 +62,37 @@ let test_discord_attachments_held_before_approval () =
              ~retention:(Attachment_store.Ephemeral { keeper = "alice" })
              store ~bytes
          with
-         | Ok (meta : Attachment_store.meta) -> meta.id
+         | Ok (meta : Attachment_store.meta) -> meta.sha256
          | Error error -> fail (Attachment_store.put_error_to_string error)
        in
-       let ephemeral_id = alice_file ~mime:"image/png" ~filename:"cat.png" tiny_png in
-       let held keeper ids =
+       let cat = alice_file ~mime:"image/png" ~filename:"cat.png" tiny_png in
+       let held keeper named =
          let files =
-           match ids with
+           match named with
            | first :: rest -> SP.Files (first, rest)
            | [] -> SP.Text_only
          in
          Masc.Keeper_discord_post_files.held
            ~base_path ~keeper files
        in
-       let retention_of id =
-         match Attachment_store.get_meta store ~id with
+       let retention_of sha256 =
+         match Attachment_store.get_meta_by_sha256 store ~sha256 with
          | Ok (Some (meta : Attachment_store.meta)) -> meta.retention
          | Ok None -> fail "the attachment vanished"
          | Error error -> fail (Attachment_store.get_error_to_string error)
        in
-       let retention () = retention_of ephemeral_id in
+       let retention () = retention_of cat in
        let ephemeral = Attachment_store.Ephemeral { keeper = "alice" } in
        check bool "another keeper's ephemeral file is refused" true
-         (Result.is_error (held "bob" [ ephemeral_id ]));
+         (Result.is_error (held "bob" [ cat ]));
        check bool "a refused check leaves the file ephemeral" true
          (retention () = Attachment_store.Ephemeral { keeper = "alice" });
        check bool "an absent file is refused" true
-         (Result.is_error (held "alice" [ "att_" ^ String.make 64 'f' ]));
+         (Result.is_error (held "alice" [ digest 'f' ]));
        check bool "a post with one absent file is refused" true
-         (Result.is_error (held "alice" [ ephemeral_id; "att_" ^ String.make 64 'f' ]));
+         (Result.is_error (held "alice" [ cat; digest 'f' ]));
        check bool "its readable file stays ephemeral" true (retention () = ephemeral);
-       (match held "alice" [ ephemeral_id ] with
+       (match held "alice" [ cat ] with
         | Ok () -> ()
         | Error detail -> fail detail);
        check bool "a passed check changes no file" true (retention () = ephemeral);
@@ -100,33 +100,33 @@ let test_discord_attachments_held_before_approval () =
          Masc.Keeper_discord_post_files.promoted ~base_path ~keeper:"alice"
            files
        in
-       (match promoted (SP.Files (ephemeral_id, [])) with
+       (match promoted (SP.Files (cat, [])) with
         | Ok () -> ()
         | Error detail -> fail detail);
        check bool "the promoted file is durable" true
          (retention () = Attachment_store.Durable);
        (* A voice message must be sound MASC can transcode. *)
-       let voice id =
+       let voice sha256 =
          Masc.Keeper_discord_post_files.held
-           ~base_path ~keeper:"alice" (SP.Voice_message id)
+           ~base_path ~keeper:"alice" (SP.Voice_message sha256)
        in
-       let midi_id = alice_file ~mime:"audio/midi" ~filename:"riff.mid" tiny_midi in
-       check bool "a MIDI voice message is refused" true (Result.is_error (voice midi_id));
+       let midi = alice_file ~mime:"audio/midi" ~filename:"riff.mid" tiny_midi in
+       check bool "a MIDI voice message is refused" true (Result.is_error (voice midi));
        check bool "the refused MIDI file stays ephemeral" true
-         (retention_of midi_id = ephemeral);
-       let png_id = alice_file ~mime:"image/png" ~filename:"dog.png" (tiny_png ^ "dog") in
-       check bool "an image voice message is refused" true (Result.is_error (voice png_id));
-       check bool "the refused image stays ephemeral" true (retention_of png_id = ephemeral);
-       let wav_id = alice_file ~mime:"audio/wav" ~filename:"hello.wav" tiny_wav in
-       (match voice wav_id with
+         (retention_of midi = ephemeral);
+       let png = alice_file ~mime:"image/png" ~filename:"dog.png" (tiny_png ^ "dog") in
+       check bool "an image voice message is refused" true (Result.is_error (voice png));
+       check bool "the refused image stays ephemeral" true (retention_of png = ephemeral);
+       let wav = alice_file ~mime:"audio/wav" ~filename:"hello.wav" tiny_wav in
+       (match voice wav with
         | Ok () -> ()
         | Error detail -> fail detail);
-       check bool "the checked sound stays ephemeral" true (retention_of wav_id = ephemeral);
-       (match promoted (SP.Voice_message wav_id) with
+       check bool "the checked sound stays ephemeral" true (retention_of wav = ephemeral);
+       (match promoted (SP.Voice_message wav) with
         | Ok () -> ()
         | Error detail -> fail detail);
        check bool "the promoted sound is durable" true
-         (retention_of wav_id = Attachment_store.Durable))
+         (retention_of wav = Attachment_store.Durable))
 
 let test_files_become_durable_only_at_the_gate = staged_post ~rich:false
 
@@ -151,18 +151,22 @@ let test_spoken_clip_is_a_voice_message_file () =
        let result = spoken clip in
        check string "the speak result is kept" "spoken"
          (result |> member "status" |> to_string);
-       let id = result |> member "attachment_id" |> to_string in
+       let sha256 =
+         result |> member "attachment_id" |> to_string |> Attachment_store.parse_id
+         |> Result.get_ok
+       in
        let store = Attachment_store.create ~base_path in
-       (match Attachment_store.get_meta store ~id with
+       (match Attachment_store.get_meta_by_sha256 store ~sha256 with
         | Ok (Some (meta : Attachment_store.meta)) ->
-          check string "stored as WAV, read from the bytes" "audio/wav" meta.mime_type;
+          check string "stored as WAV, read from the bytes" "audio/wav"
+            (Attachment_store.mime_type_of_content meta.content);
           check bool "the Keeper's ephemeral file" true
             (meta.retention = Attachment_store.Ephemeral { keeper = "alice" })
         | Ok None -> fail "the clip is not in the attachment store"
         | Error error -> fail (Attachment_store.get_error_to_string error));
        (match
           Masc.Keeper_discord_post_files.held
-            ~base_path ~keeper:"alice" (SP.Voice_message id)
+            ~base_path ~keeper:"alice" (SP.Voice_message sha256)
         with
         | Ok () -> ()
         | Error detail -> fail detail);
@@ -175,7 +179,6 @@ let test_spoken_clip_is_a_voice_message_file () =
           | _ -> false))
 
 let test_approved_discord_input_carries_files () =
-  let id c = "att_" ^ String.make 64 c in
   let input files =
     Masc.Keeper_connector_post_replay.connector_post_gate_input
       ~connector:"discord" ~channel_id:"123" ~content:"그림이에요"
@@ -191,9 +194,9 @@ let test_approved_discord_input_carries_files () =
     | Error detail -> fail detail
   in
   check bool "approved files keep their order" true
-    (round_trip (SP.Files (id 'b', [ id 'a' ])) = SP.Files (id 'b', [ id 'a' ]));
+    (round_trip (SP.Files (digest 'b', [ digest 'a' ])) = SP.Files (digest 'b', [ digest 'a' ]));
   check bool "an approved voice message stays one" true
-    (round_trip (SP.Voice_message (id 'c')) = SP.Voice_message (id 'c'));
+    (round_trip (SP.Voice_message (digest 'c')) = SP.Voice_message (digest 'c'));
   (match input SP.Text_only with
    | `Assoc fields ->
      check bool "text-only input names no files" false
@@ -222,7 +225,7 @@ let test_upload_metadata () =
     | Error detail -> fail (Store.put_error_to_string detail)
   in
   let first = put ~filename:"private.txt" "first" and second = put "second" in
-  let ids = [first.id; second.id] in
+  let ids = [first.sha256; second.sha256] in
   let approved = Uploads.capture ~base_path ~redact:(fun _ -> "공유.txt") ids |> Result.get_ok in
   let fields = Uploads.fields approved in
   check bool "unredacted file name omitted" false
@@ -237,41 +240,45 @@ let test_upload_metadata () =
     (Uploads.filename old ~index:1 first);
   let refused label outcome = check bool label true (Result.is_error outcome) in
   refused "wrong file" (Uploads.filename reopened ~index:1 second);
-  refused "changed MIME" (Uploads.filename reopened ~index:1 {first with mime_type = "text/csv"});
+  refused "changed MIME" (Uploads.filename reopened ~index:1 {first with content = Store.Opaque_binary});
   refused "changed length" (Uploads.filename reopened ~index:1 {first with bytes = first.bytes + 1});
   refused "repeated metadata" (Uploads.decode ~ids (fields @ fields));
   refused "unexpected metadata" (Uploads.decode ~ids:[] fields);
   refused "different order" (Uploads.decode ~ids:(List.rev ids) fields);
-  refused "missing upload" (Uploads.decode ~ids:[first.id] fields);
+  refused "missing upload" (Uploads.decode ~ids:[first.sha256] fields);
   refused "wrong type" (Uploads.decode ~ids [Uploads.field, `String "file"]);
   let raw attrs = [Uploads.field, `List [`Assoc attrs]] in
-  let valid = ["id", `String first.id; "mime_type", `String first.mime_type; "bytes", `Int first.bytes] in
+  let valid = ["id", `String first.id; "bytes", `Int first.bytes;
+               "mime_type", `String (Store.mime_type_of_content first.content)] in
   let name value = "filename", `String value in
   List.iter (fun attrs -> refused "invalid name or extra field"
-    (Uploads.decode ~ids:[first.id] (raw (attrs @ valid))))
+    (Uploads.decode ~ids:[first.sha256] (raw (attrs @ valid))))
     [[name "../escape.txt"]; [name ""]; [name "a"; name "a"]; [name "a"; "unexpected", `Null]];
+  let hex = Agent_core_sha256.to_hex first.sha256 in
   let sidecar = Filename.concat (Store.root_dir store)
-      (Printf.sprintf "meta/%s/%s.json" (String.sub first.sha256 0 2) first.sha256) in
+      (Printf.sprintf "meta/%s/%s.json" (String.sub hex 0 2) hex) in
   let original = Yojson.Safe.from_file sidecar |> Yojson.Safe.Util.to_assoc in
   let replace key value =
     Yojson.Safe.to_file sidecar (`Assoc ((key, value) :: List.remove_assoc key original))
   in
-  let capture () = Uploads.capture ~base_path ~redact:Fun.id [first.id] in
+  let capture () = Uploads.capture ~base_path ~redact:Fun.id [first.sha256] in
   List.iter (fun mime ->
     replace "mime_type" (`String mime);
     refused "noncanonical MIME before approval" (capture ());
     let attrs = name "file.txt" :: ("mime_type", `String mime) :: List.remove_assoc "mime_type" valid in
-    refused "noncanonical MIME in approval" (Uploads.decode ~ids:[first.id] (raw attrs)))
+    refused "noncanonical MIME in approval" (Uploads.decode ~ids:[first.sha256] (raw attrs)))
     ["application/unknown"; "image/jpg"; "text/plain; charset=utf-8"; "APPLICATION/OCTET-STREAM"];
+  replace "kind" (`String "image");
+  refused "a stored kind that its MIME type contradicts" (capture ());
   (* The sidecar and approval agree, but the actual blob is shorter. *)
   replace "bytes" (`Int (first.bytes + 1));
   let approved = capture () |> Result.get_ok in
   refused "an inconsistent approved length cannot reach delivery"
-    (Uploads.load approved ~index:1 store ~id:first.id)
+    (Uploads.load approved ~index:1 store ~sha256:first.sha256)
 ;;
 
 let test_slack_files_args_and_replay () =
-  let id c = "att_" ^ String.make 64 c in
+  let id = attachment_id in
   let decode ?(surface = "slack") fields =
     SP.slack_files_of_args ~surface (`Assoc fields)
   in
@@ -280,7 +287,7 @@ let test_slack_files_args_and_replay () =
     (decode [] = Ok SP.Slack_text_only);
   check bool "ids keep their order on Slack" true
     (decode [ ids [ id 'b'; id 'a' ] ]
-     = Ok (SP.Slack_files (id 'b', [ id 'a' ])));
+     = Ok (SP.Slack_files (digest 'b', [ digest 'a' ])));
   let refused label = function
     | Error (_ : string) -> ()
     | Ok _ -> fail (label ^ " was accepted")
@@ -315,7 +322,7 @@ let test_slack_files_args_and_replay () =
   let file_post_blocks blocks =
     Masc.Keeper_surface_slack_post.slack_post_blocks
       ~mention_user_ids:[ "U123ABC" ] ~content:"차트 공유해요"
-      (SP.Slack_files (id 'b', [])) blocks
+      (SP.Slack_files (digest 'b', [])) blocks
   in
   check bool "files alone carry no blocks" true (file_post_blocks None = Ok []);
   let block_has affix block =
@@ -344,25 +351,25 @@ let test_slack_files_args_and_replay () =
     (Result.is_error (file_post_blocks (Some (dividers 49))));
   (match
      Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
-       (slack_input ~blocks:beside_files (SP.Slack_files (id 'b', [])))
+       (slack_input ~blocks:beside_files (SP.Slack_files (digest 'b', [])))
    with
    | Ok (Masc.Keeper_connector_post_replay.Replay_slack_post { blocks; files; _ }) ->
      check int "approved blocks beside files are kept" 3 (List.length blocks);
      check bool "approved files are kept beside blocks" true
-       (files = SP.Slack_files (id 'b', []))
+       (files = SP.Slack_files (digest 'b', []))
    | Ok _ -> fail "Slack post decoded as another connector"
    | Error detail -> fail detail);
   check bool "approved file post over 50 blocks is refused" true
     (Result.is_error
        (Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
-          (slack_input ~blocks:(dividers 51) (SP.Slack_files (id 'b', [])))));
+          (slack_input ~blocks:(dividers 51) (SP.Slack_files (digest 'b', [])))));
   (match
      Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
-       (slack_input (SP.Slack_files (id 'b', [ id 'a' ])))
+       (slack_input (SP.Slack_files (digest 'b', [ digest 'a' ])))
    with
    | Ok (Masc.Keeper_connector_post_replay.Replay_slack_post { files; _ } as replay) ->
      check bool "approved Slack files keep order" true
-       (files = SP.Slack_files (id 'b', [ id 'a' ]));
+       (files = SP.Slack_files (digest 'b', [ digest 'a' ]));
      check (option string) "call summary names file count"
        (Some "slack CFILES: 차트 공유해요 (+2 files)")
        (Masc.Keeper_connector_post_replay.connector_post_call_summary replay)
@@ -395,18 +402,18 @@ let test_slack_files_args_and_replay () =
          | Error detail -> fail detail
        in
        let store = Attachment_store.create ~base_path in
-       let ephemeral_id =
+       let draft =
          match
            Attachment_store.put ~declared_mime:"image/png" ~filename:"draft.png"
              ~origin:Attachment_store.Model_generated ~created_by:"alice"
              ~retention:(Attachment_store.Ephemeral { keeper = "alice" })
              store ~bytes:(tiny_png ^ "slack-ephemeral")
          with
-         | Ok (m : Attachment_store.meta) -> m.id
+         | Ok (m : Attachment_store.meta) -> m.sha256
          | Error err -> fail (Attachment_store.put_error_to_string err)
        in
-       let retention_of id =
-         match Attachment_store.get_meta store ~id with
+       let retention_of sha256 =
+         match Attachment_store.get_meta_by_sha256 store ~sha256 with
          | Ok (Some (m : Attachment_store.meta)) -> m.retention
          | Ok None -> fail "Slack ephemeral attachment vanished"
          | Error err -> fail (Attachment_store.get_error_to_string err)
@@ -415,32 +422,32 @@ let test_slack_files_args_and_replay () =
        check bool "another keeper's ephemeral Slack file is refused" true
          (Result.is_error
             (Masc.Keeper_surface_slack_post.slack_files_held
-               ~base_path ~keeper:"bob" (SP.Slack_files (ephemeral_id, []))));
+               ~base_path ~keeper:"bob" (SP.Slack_files (draft, []))));
        check bool "refused Slack check leaves file ephemeral" true
-         (retention_of ephemeral_id = ephemeral);
+         (retention_of draft = ephemeral);
        (match
           Masc.Keeper_surface_slack_post.slack_files_held
-            ~base_path ~keeper:"alice" (SP.Slack_files (ephemeral_id, []))
+            ~base_path ~keeper:"alice" (SP.Slack_files (draft, []))
         with
         | Ok () -> ()
         | Error detail -> fail detail);
        check bool "passed Slack hold check leaves file ephemeral" true
-         (retention_of ephemeral_id = ephemeral);
+         (retention_of draft = ephemeral);
        (match
           Masc.Keeper_surface_slack_post.slack_files_promoted
-            ~base_path ~keeper:"alice" (SP.Slack_files (ephemeral_id, []))
+            ~base_path ~keeper:"alice" (SP.Slack_files (draft, []))
         with
         | Ok () -> ()
         | Error detail -> fail detail);
        check bool "promoted Slack file becomes durable" true
-         (retention_of ephemeral_id = Attachment_store.Durable);
-       let png_id =
+         (retention_of draft = Attachment_store.Durable);
+       let png =
          match
            Attachment_store.put ~declared_mime:"image/png" ~filename:"chart.png"
              ~origin:Attachment_store.Model_generated ~created_by:"alice"
              ~retention:Attachment_store.Durable store ~bytes:tiny_png
          with
-         | Ok (m : Attachment_store.meta) -> m.id
+         | Ok (m : Attachment_store.meta) -> m.sha256
          | Error err -> fail (Attachment_store.put_error_to_string err)
        in
        (* 50 own blocks are allowed alone, but beside files the content is a
@@ -454,7 +461,7 @@ let test_slack_files_args_and_replay () =
                 [ "surface", `String "slack"
                 ; "content", `String "차트 공유해요"
                 ; "blocks", `List (dividers 50)
-                ; "attachment_ids", `List [ `String png_id ]
+                ; "attachment_ids", `List [ `String (Attachment_store.id_of_sha256 png) ]
                 ])
            ()
        in
@@ -501,7 +508,7 @@ let test_slack_files_args_and_replay () =
          | Ok replay -> replay
          | Error detail -> fail detail
        in
-       let approved = Uploads.capture ~base_path ~redact:Fun.id [png_id] |> Result.get_ok in
+       let approved = Uploads.capture ~base_path ~redact:Fun.id [png] |> Result.get_ok in
        let put ?filename () =
          match Attachment_store.put ?filename ~declared_mime:"text/plain"
              ~origin:Model_generated ~created_by:"alice" ~retention:Durable store ~bytes:"report" with
@@ -544,7 +551,7 @@ let test_slack_files_args_and_replay () =
          (List.concat_map uploaded_names (confirmed_uploads ~base_path));
        (* Reload a pre-registration request while the same account and app
           are open. Even an approval cannot bind it to today's installation. *)
-       let input = slack_input ~approved (SP.Slack_files (png_id, [])) in
+       let input = slack_input ~approved (SP.Slack_files (png, [])) in
        (match Masc.Keeper_approval_queue.submit_pending
                 ~origin:Keeper_approval_origin.unavailable ~base_path
                 ~keeper_name:meta.name ~tool_name:Masc.Keeper_gate.connector_post_gate_operation
@@ -587,7 +594,7 @@ let test_slack_files_args_and_replay () =
                            (f.filename, f.content_type))
                         files );
                 Ok [ "F_UPLOADED_1" ])
-           (replay ~approved (SP.Slack_files (png_id, [])))
+           (replay ~approved (SP.Slack_files (png, [])))
        in
        check bool "Slack file replay succeeded" true
          (res.disposition = Tool_result.Completed ());
@@ -608,7 +615,7 @@ let test_slack_files_args_and_replay () =
            ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message ~files ->
              shared_with := Some (message, List.length files);
              Ok [ "F_UPLOADED_2" ])
-           (replay ~blocks:beside_files (SP.Slack_files (png_id, [])))
+           (replay ~blocks:beside_files (SP.Slack_files (png, [])))
        in
        check bool "Slack blocks-and-file replay succeeded" true
          (with_blocks_res.disposition = Tool_result.Completed ());
@@ -627,7 +634,7 @@ let test_slack_files_args_and_replay () =
            ~slack_files_send:(fun ~channel_id:_ ~thread_ts ~message:_ ~files:_ ->
              check (option string) "top-level upload" None thread_ts;
              Ok [ "F_UPLOADED_3" ])
-           (replay ~thread_ts:None (SP.Slack_files (png_id, []))) in
+           (replay ~thread_ts:None (SP.Slack_files (png, []))) in
        check bool "top-level file posted" true (root_upload.disposition = Tool_result.Completed ());
        (match List.rev (Store.load ~base_dir:base_path ~keeper_name:meta.name) with
         | { surface = Some (Masc.Surface_ref.Slack { thread_ts; _ }); _ } :: _ ->
@@ -639,7 +646,7 @@ let test_slack_files_args_and_replay () =
            Masc.Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
              ~config ~meta ~continuation_channel:slack_cont
              ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files:_ -> Error failure)
-             (replay (SP.Slack_files (png_id, []))) in
+             (replay (SP.Slack_files (png, []))) in
          check bool "Slack declined or lost the request" true
            (match failed.disposition with Tool_result.Failed _ -> true | _ -> false);
          assert_post_group ~base_path ~keeper:meta.name ~service:"slack" ~expected ~count:1 [])
@@ -650,7 +657,7 @@ let test_slack_files_args_and_replay () =
            ~config ~meta ~continuation_channel:slack_cont
            ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files:_ ->
              fail "missing file must fail before calling Slack")
-           (replay (SP.Slack_files (id 'e', [])))
+           (replay (SP.Slack_files (digest 'e', [])))
        in
        assert_post_group ~base_path ~keeper:meta.name ~service:"slack" ~expected:"not_sent" ~count:1 [];
        (match missing_res.disposition, missing_res.failure_effect_disposition with

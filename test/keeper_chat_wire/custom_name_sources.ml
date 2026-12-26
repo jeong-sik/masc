@@ -50,7 +50,7 @@ let stored_attachment ~base_path =
   in
   Ok
     (E.Attachment_emitted
-       { attachment_id = meta.id
+       { attachment_id = meta.sha256
        ; role = E.Attachment_assistant
        ; tool_call_id = None
        ; caption = Some "chart"

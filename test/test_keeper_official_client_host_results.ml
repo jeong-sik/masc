@@ -119,7 +119,7 @@ let test_image_result_stores_an_artifact_handle_for_a_text_only_model () =
           in
           (match
              Keeper_vision_tool.load_artifact ~dir
-               (Multimodal.Vision_artifact_store.of_string handle)
+               (Result.get_ok (Agent_core_sha256.of_hex handle))
            with
            | Error error ->
              fail

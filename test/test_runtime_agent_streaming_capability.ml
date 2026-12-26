@@ -370,13 +370,10 @@ let completed_media_and_tools ?(execution_actor = Some "actual-keeper")
    | [media_ref] ->
      (* Generated media is stored as an attachment, and its reference is the
         attachment's URL. *)
-     let prefix = Attachment_store.url_prefix in
-     if not (String.starts_with ~prefix media_ref)
+     if not (String.starts_with ~prefix:Attachment_store.url_prefix media_ref)
      then failf "generated media reference is not an attachment URL: %s" media_ref;
-     let id =
-       String.sub media_ref (String.length prefix) (String.length media_ref - String.length prefix)
-     in
-     (match Attachment_store.get_bytes (Attachment_store.create ~base_path:path) ~id with
+     let sha256 = Option.get (Attachment_store.sha256_of_reference media_ref) in
+     (match Attachment_store.get_bytes_by_sha256 (Attachment_store.create ~base_path:path) ~sha256 with
       | Ok (Some stored) ->
         check string "base64 decodes to original stored payload" media_payload stored
       | Ok None -> fail "generated media reference does not name stored bytes"

@@ -3762,7 +3762,7 @@
 (test
  (name test_vision_kept_maintenance)
  (modules test_vision_kept_maintenance)
- (libraries alcotest masc.multimodal masc.fs_compat unix))
+ (libraries alcotest masc.multimodal masc.agent_core.digest masc.fs_compat unix))
 
 (test
  (name test_keeper_sandbox_mount_warrant)

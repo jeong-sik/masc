@@ -1291,7 +1291,8 @@ let test_connector_replay_uses_the_accepted_files () =
         (contains_secret secret rotated.message rotated.attachments)) [ old_secret; later_secret ];
     let remove (meta : Attachment_store.meta) =
       let blobs = Filename.concat (Attachment_store.root_dir store) "blobs" in
-      Sys.remove (Filename.concat (Filename.concat blobs (String.sub meta.sha256 0 2)) meta.sha256)
+      let hex = Agent_core_sha256.to_hex meta.sha256 in
+      Sys.remove (Filename.concat (Filename.concat blobs (String.sub hex 0 2)) hex)
     in
     remove video_meta;
     unavailable (replay admitted);

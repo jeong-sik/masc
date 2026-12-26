@@ -1306,13 +1306,16 @@ let test_turn_stream_shows_what_a_call_made_behind_its_result () =
     let published = ref [] in
     let reads = ref [] in
     let during_read = ref (fun () -> ()) in
+    let made_by execution_id =
+      Agent_core_sha256.digest_string (Ids.Execution_id.to_string execution_id)
+    in
     let stream =
       turn_stream ~base_dir ~keeper_name
         ~redaction:(Keeper_secret_redaction.snapshot ~base_path:base_dir ~keeper_name)
         ~stored_attachments:(fun execution_id ->
           reads := execution_id :: !reads;
           !during_read ();
-          [ "made-by-" ^ Ids.Execution_id.to_string execution_id ])
+          [ made_by execution_id ])
         ~publish:(fun event -> published := event :: !published)
         ()
     in
@@ -1324,12 +1327,14 @@ let test_turn_stream_shows_what_a_call_made_behind_its_result () =
     check
       (list (pair string (option string)))
       "the result, and then the file, under the same call"
-      [ "result", Some "call-1"; "made-by-exec-1", Some "call-1" ]
+      [ "result", Some "call-1"
+      ; Agent_core_sha256.to_hex (made_by (Ids.Execution_id.of_string "exec-1")), Some "call-1"
+      ]
       (List.rev !published
        |> List.filter_map (function
          | Keeper_chat_events.Tool_result_ready { tool_call_id; _ } -> Some ("result", tool_call_id)
          | Keeper_chat_events.Attachment_emitted { attachment_id; tool_call_id; _ } ->
-           Some (attachment_id, tool_call_id)
+           Some (Agent_core_sha256.to_hex attachment_id, tool_call_id)
          | _ -> None));
     let starts = List.filter_map (function
       | Keeper_chat_events.Tool_call_start { occurrence; _ } -> Some occurrence

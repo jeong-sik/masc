@@ -21,6 +21,10 @@ let tiny_wav = "RIFF\x24\x00\x00\x00WAVEfmt "
 
 let opaque_bytes = "\x00sample\xff"
 
+(* The digest that repeats one hex digit, and its attachment id. *)
+let digest c = String.make 64 c |> Agent_core_sha256.of_hex |> Result.get_ok
+let attachment_id c = Attachment_store.id_of_sha256 (digest c)
+
 let store_opaque ?filename store =
   match Attachment_store.put_opaque ?filename ~origin:Tool_capture ~created_by:"alice"
           ~retention:Durable store ~bytes:opaque_bytes with
@@ -309,7 +313,10 @@ let staged_post ~rich () =
            ()
        in
        let retention id =
-         match Attachment_store.get_meta store ~id with
+         match
+           Attachment_store.get_meta_by_sha256 store
+             ~sha256:(Result.get_ok (Attachment_store.parse_id id))
+         with
          | Ok (Some (stored : Attachment_store.meta)) -> stored.retention
          | Ok None -> fail "the file vanished"
          | Error error -> fail (Attachment_store.get_error_to_string error)

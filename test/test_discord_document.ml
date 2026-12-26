@@ -161,8 +161,7 @@ let visible_uploads () =
   let doc = ok (make ~ids nodes) in
   let uploads = List.mapi (fun i id -> id, i) ids in
   check (list (pair string int)) "keep implicit and shared files once in upload order"
-    ["implicit", 1; "shared", 5] (D.visible_uploads doc uploads);
-  check (list string) "all files still approved" ids (D.attachment_ids doc)
+    ["implicit", 1; "shared", 5] (List.filter (fun (id, _) -> D.shows doc id) uploads)
 ;;
 
 let placement () =

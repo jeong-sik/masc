@@ -3,7 +3,6 @@ open Test_keeper_vision_tool_fixture
 module Vt = Masc.Keeper_vision_tool
 
 module Va = Multimodal.Vision_analyze
-module Store = Multimodal.Vision_artifact_store
 
 let test_generated_sandbox_image_reaches_vision () =
   with_managed_prompt Prompt_names.keeper_vision_request_header "MANAGED_VISION_HEADER" @@ fun () ->
@@ -67,7 +66,7 @@ let test_generated_sandbox_image_reaches_vision () =
         let output = json_of_output result.raw_output in
         let handle = assoc_string "artifact" output in
         assert (assoc_string "text" output = "generated image read");
-        assert (Vt.load_artifact ~dir:(Vt.vision_store_dir ~keeper_name:meta.name ()) (Store.of_string handle) = Ok bytes);
+        assert (Vt.load_artifact ~dir:(Vt.vision_store_dir ~keeper_name:meta.name ()) (Result.get_ok (Agent_core_sha256.of_hex handle)) = Ok bytes);
         let again = invoke (`Assoc ["artifact", `String handle; "query", `String "read generated image"]) in
         assert (again.disposition = Tool_result.Completed ());
         assert (!calls = 2);
@@ -101,8 +100,10 @@ let test_native_image_read_artifact_and_authority () =
     let meta = make_meta "native-image-owner" in
     let encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
     let bytes = Base64.decode_exn encoded in
-    let handle = (Result.get_ok (Vt.store_frame ~keeper_name:meta.name bytes)).Vt.handle
-      |> Store.to_string in
+    let handle =
+      Agent_core_sha256.to_hex
+        (Result.get_ok (Vt.store_frame ~keeper_name:meta.name bytes)).Attachment_store.sha256
+    in
     let invoke meta args = Masc.Keeper_image_read.handle ~config ~meta ~args () in
     let args = `Assoc ["artifact", `String handle] in
     let result = invoke meta args in
@@ -118,11 +119,12 @@ let test_native_image_read_artifact_and_authority () =
     assert (Yojson.Safe.Util.member "height" output = `Int 1);
     (* Successful reads promote ephemeral frames to Durable in Attachment_store. *)
     let att_store = Attachment_store.create ~base_path in
-    (match Attachment_store.get_meta_by_sha256 att_store ~sha256:handle with
+    let sha256 = Agent_core_sha256.digest_string bytes in
+    (match Attachment_store.get_meta_by_sha256 att_store ~sha256 with
      | Ok (Some m) ->
        assert (String.equal (Attachment_store.retention_to_wire_string m.retention) "durable")
      | _ -> failwith "native read must promote frame to Durable in Attachment_store");
-    assert (Attachment_store.get_bytes_by_sha256 att_store ~sha256:handle = Ok (Some bytes));
+    assert (Attachment_store.get_bytes_by_sha256 att_store ~sha256 = Ok (Some bytes));
     assert ((invoke meta args).content_blocks = result.content_blocks);
     let expect_error meta args code =
       let rejected = invoke meta args in
@@ -135,8 +137,9 @@ let test_native_image_read_artifact_and_authority () =
     in
     let private_frame_bytes = bytes ^ "private-ephemeral" in
     let private_handle =
-      (Result.get_ok (Vt.store_frame ~keeper_name:meta.name private_frame_bytes)).Vt.handle
-      |> Store.to_string
+      Agent_core_sha256.to_hex
+        (Result.get_ok (Vt.store_frame ~keeper_name:meta.name private_frame_bytes))
+          .Attachment_store.sha256
     in
     expect_error (make_meta "other-image-owner")
       (`Assoc ["artifact", `String private_handle]) "artifact_not_found";
@@ -180,11 +183,12 @@ let test_native_image_read_history_media () =
     let bytes = Base64.decode_exn encoded in
     let put raw =
       match (Tool_blob_media_store.of_base_path ~base_path).put ~media_type:"image/png" ~raw with
-      | Ok stored -> Agent_core_sha256.to_hex stored.Agent_core.History.sha256
+      | Ok stored -> stored.Agent_core.History.sha256
       | Error error -> failwith (Agent_core.Error.to_string (Agent_core.Error.Media error))
     in
     let sha256 = put bytes in
-    let tampered = put (bytes ^ "tampered later") in
+    let handle = Agent_core_sha256.to_hex sha256 in
+    let tampered = Agent_core_sha256.to_hex (put (bytes ^ "tampered later")) in
     let attachments = Attachment_store.create ~base_path in
     assert (Attachment_store.get_bytes_by_sha256 attachments ~sha256 = Ok None);
     let invoke artifact =
@@ -199,7 +203,7 @@ let test_native_image_read_history_media () =
       | None -> failwith "history image read failure did not retain its typed data"
     in
     with_env "MASC_KEEPER_VISION_MAX_IMAGE_BYTES" "32" (fun () ->
-      expect_error sha256 "image_too_large");
+      expect_error handle "image_too_large");
     expect_error (String.make 64 'a') "artifact_not_found";
     let sha1_like = String.make 40 'b' in
     (match invoke sha1_like with
@@ -217,7 +221,7 @@ let test_native_image_read_history_media () =
     write_file tampered_path "tampered pixels";
     expect_error tampered "artifact_load_failed";
     assert (Attachment_store.get_bytes_by_sha256 attachments ~sha256 = Ok None);
-    let result = invoke sha256 in
+    let result = invoke handle in
     assert (result.disposition = Tool_result.Completed ());
     (match result.content_blocks with
      | Some [Llm_provider.Types.Text _;
@@ -355,14 +359,14 @@ let test_native_image_read_absent_cause () =
       assert (assoc_string "error" data = "artifact_not_found");
       assoc_string "detail" data
     in
-    let evicted_detail = detail_of first.sha256 in
+    let evicted_detail = detail_of (Agent_core_sha256.to_hex first.sha256) in
     assert (String_util.contains_substring evicted_detail "evicted by the store's LRU prune");
     assert (not (String_util.contains_substring evicted_detail "never stored"));
     let unknown_detail = detail_of (String.make 64 'a') in
     assert (String_util.contains_substring unknown_detail "never stored");
     assert (not (String_util.contains_substring unknown_detail "LRU prune"));
     let other = put_ephemeral ~keeper:"other-frame-owner" ~now:300.0 (png ^ "-other-owner") in
-    let other_detail = detail_of other.sha256 in
+    let other_detail = detail_of (Agent_core_sha256.to_hex other.sha256) in
     assert (String_util.contains_substring other_detail "reserved for Keeper other-frame-owner");
     assert (String_util.contains_substring other_detail "retention boundary, not eviction");
     (* Shared bytes: another Keeper still pins them, so evicting this Keeper's
@@ -372,7 +376,7 @@ let test_native_image_read_absent_cause () =
     ignore (put_ephemeral ~keeper:meta.name ~now:500.0 (png ^ "-next"));
     assert (Attachment_store.get_meta_by_sha256 store ~sha256:shared.sha256 <> Ok None);
     assert (not (Attachment_store.evicted_marker_exists store ~sha256:shared.sha256));
-    let shared_detail = detail_of shared.sha256 in
+    let shared_detail = detail_of (Agent_core_sha256.to_hex shared.sha256) in
     assert (String_util.contains_substring shared_detail "ephemeral pin for it is gone");
     assert (String_util.contains_substring shared_detail "not a read failure");
     assert (not (String_util.contains_substring shared_detail "eviction marker remains")))

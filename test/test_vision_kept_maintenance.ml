@@ -93,7 +93,7 @@ let test_deleted_handle_reads_as_missing () =
   check bool "the file is gone" false (exists ~dir handle_c);
   match
     Multimodal.Vision_artifact_store.load ~dir
-      (Multimodal.Vision_artifact_store.of_string handle_c)
+      (Result.get_ok (Agent_core_sha256.of_hex handle_c))
   with
   | Error (Multimodal.Vision_artifact_store.Missing_artifact _) -> ()
   | Error other ->

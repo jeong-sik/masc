@@ -198,9 +198,9 @@ let test_rejected_reply_keeps_ephemeral_attachment () =
   let parent = Board.Comment_id.to_string first.id in
   let attachments = Attachment_store.create ~base_path in
   let retention = Attachment_store.Ephemeral { keeper = "participant" } in
-  let id = match Attachment_store.put ~origin:Attachment_store.User_upload
+  let id, sha256 = match Attachment_store.put ~origin:Attachment_store.User_upload
       ~created_by:"participant" ~retention attachments ~bytes:"GIF89a\001\000\001\000\000\000\000;" with
-    | Ok metadata -> metadata.id
+    | Ok metadata -> metadata.id, metadata.sha256
     | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error) in
   let submit post_id parent_id =
     let args = `Assoc ["post_id", `String post_id; "parent_id", `String parent_id;
@@ -212,7 +212,7 @@ let test_rejected_reply_keeps_ephemeral_attachment () =
     let result = submit post_id parent_id in
     Alcotest.(check bool) "invalid reply refused before attachment promotion" true
       (Option.is_some (Tool_result.failure_class result));
-    match Attachment_store.get_meta attachments ~id with
+    match Attachment_store.get_meta_by_sha256 attachments ~sha256 with
     | Ok (Some metadata) -> Alcotest.(check bool) "attachment still ephemeral" true (metadata.retention = retention)
     | Ok None -> Alcotest.fail "ephemeral attachment disappeared"
     | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error) in
@@ -235,7 +235,7 @@ let test_rejected_reply_keeps_ephemeral_attachment () =
   let accepted = submit other (Board.Comment_id.to_string valid.id) in
   Alcotest.(check bool) "valid attached reply accepted" true
     (Option.is_none (Tool_result.failure_class accepted));
-  match Attachment_store.get_meta attachments ~id with
+  match Attachment_store.get_meta_by_sha256 attachments ~sha256 with
   | Ok (Some metadata) -> Alcotest.(check bool) "accepted attachment is durable" true
       (metadata.retention = Attachment_store.Durable)
   | Ok None -> Alcotest.fail "accepted attachment disappeared"
@@ -255,7 +255,10 @@ let test_attachment_of_another_reader_is_refused () =
   let retentions label expected =
     Alcotest.(check (list string)) label expected
       (List.map (fun id ->
-         match Attachment_store.get_meta attachments ~id with
+         match
+           Attachment_store.get_meta_by_sha256 attachments
+             ~sha256:(Result.get_ok (Attachment_store.parse_id id))
+         with
          | Ok (Some metadata) -> Attachment_store.retention_to_wire_string metadata.retention
          | Ok None -> Alcotest.fail "an attachment disappeared"
          | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error))

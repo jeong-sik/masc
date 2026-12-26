@@ -28,6 +28,8 @@ type grading_problem = Grade_failed of string | Grants_changed | Body_unavailabl
 
 type card = {
   item_id : string;
+  observed_at : float; (** The row's answer time distinguishes new attempts at the same item. *)
+  judgment_id : string option; (** Latest judgment request, even if the verdict stayed the same. *)
   topic : string;
   prompt : string;
   choices : string list;

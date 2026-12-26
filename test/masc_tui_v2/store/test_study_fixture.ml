@@ -85,7 +85,8 @@ let receipt model =
     { declaration_id = "learning"; ask_id = "round"; result = Ok () })
 
 let card item_id verdict : Wire_study.card =
-  { item_id; topic = "Wiki"; prompt = "What changed?"; choices = ["one"; "two"];
+  { item_id; observed_at = 1.; judgment_id = None;
+    topic = "Wiki"; prompt = "What changed?"; choices = ["one"; "two"];
     response = Some ["two"]; expected = Wire_study.Choices ["one"]; verdict;
     sources = [{ source_id = "wiki"; pin = "demo@1"; quote = "one" }];
     grading_problem = None; rationale = None; explanation = None }

@@ -53,7 +53,8 @@ let test_practice () =
     (shown empty = None && not (Study_session.finished empty.runtime.study_session))
 
 let test_practice_refresh () =
-  let first = card "a" Incorrect and second = card "b" Skipped in
+  let first = { (card "a" Incorrect) with judgment_id = Some "grade-1"; rationale = Some "Missing evidence" }
+  and second = card "b" Skipped in
   let narrow = Model.initial ~auth_session:Rbac.admin_session ~cols:44 ~rows:14 () in
   let one = narrow |> load target [first; second] |> tab |> flip |> enter in
   Alcotest.(check bool) "a narrow overlay handles its own practice keys" true
@@ -66,12 +67,18 @@ let test_practice_refresh () =
   Alcotest.(check bool) "unchanged lessons stay complete across reloads and reordering" true
     (count reordered = 1 && shown reordered = Some "b");
   let finished = reordered |> flip |> enter in
-  let updating, reads = grade_changed finished in
-  let revised = { first with rationale = Some "Revised by the grader" } in
-  let changed, effects = answer updating (request reads) (Results (report [second; revised])) in
-  Alcotest.(check bool) "a late judgment reopens only its own lesson, face down" true
-    (count changed = 1 && shown changed = Some "a" && not changed.runtime.study_session.revealed
-     && not (Study_session.finished changed.runtime.study_session) && not (posted effects));
+  let reconsider label changed_card other =
+    let updating, reads = grade_changed finished in
+    let next, effects = answer updating (request reads) (Results (report [other; changed_card])) in
+    Alcotest.(check bool) label true
+      (count next = 1 && shown next = Some changed_card.item_id && not next.runtime.study_session.revealed
+       && not (Study_session.finished next.runtime.study_session) && not (posted effects));
+    next
+  in
+  ignore (reconsider "an identical later attempt returns to the deck"
+            { second with observed_at = 2. } first);
+  let changed = reconsider "a new judgment with identical wording needs fresh recall"
+      { first with judgment_id = Some "grade-2" } second in
   let pending, reads = key changed (Keymap.Input.Char "r") in
   let closed, effects = key pending Keymap.Input.Escape in
   Alcotest.(check bool) "closing drops progress even during a refresh" true

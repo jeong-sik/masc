@@ -24,6 +24,8 @@ type grading_problem = Grade_failed of string | Grants_changed | Body_unavailabl
 
 type card = {
   item_id : string;
+  observed_at : float;
+  judgment_id : string option;
   topic : string;
   prompt : string;
   choices : string list;
@@ -120,7 +122,8 @@ let conflicts_with_key verdict (response : Wire_approvals.ask_response) ids =
   | (Correct | Incorrect), (Ask_wrote _ | Ask_skipped)
   | (Skipped | Awaiting_judgment | Void), (Ask_chose _ | Ask_wrote _ | Ask_skipped) -> false
 
-let card ~field fields =
+let card ~field ~row fields =
+  let* observed_at = required_finite_float row "observed_at" in
   let* item_id = required_nonblank_string fields "item_id" in
   let* topic = required_nonblank_string fields "topic" in
   let* verdict = decode_enum ~field verdict fields in
@@ -162,12 +165,12 @@ let card ~field fields =
   in
   let expected = if verdict = Void then Withheld else expected in
   let* judgments = required_list_field fields "judgments" in
-  let* judgment, rationale = match List.rev judgments with
+  let* judgment_id, rationale = match List.rev judgments with
     | [] -> Ok (None, None)
     | last :: _ ->
         let* id = required_nonblank_string last "request_id" in
         let* reason = required_nonblank_string last "rationale" in
-        Ok (Some (item_id, id), Some reason)
+        Ok (Some id, Some reason)
   in
   let* explanation = match expected with
     | Withheld -> Ok None
@@ -176,8 +179,8 @@ let card ~field fields =
   let* sources = required_list_field fields "sources" in
   let* sources = decode_list "sources" citation sources in
   let choices = List.map (fun (choice : Wire_approvals.ask_choice) -> choice.label) choices in
-  Ok ({ item_id; topic; prompt; choices; response; expected;
-        verdict; grading_problem; rationale; explanation; sources }, judgment)
+  Ok { item_id; observed_at; judgment_id; topic; prompt; choices; response; expected;
+       verdict; grading_problem; rationale; explanation; sources }
 
 let snapshot target json =
   let* _, body = unwrap_v2_or_raw json in
@@ -207,8 +210,9 @@ let snapshot target json =
      response while the graded row carries the last. Show the response and
      lesson from that exact judgment. Other attempts stay independent. *)
   let judged = Hashtbl.create 8 in
-  let review_card (card, judgment) =
-    match Option.bind judgment (Hashtbl.find_opt judged) with
+  let judgment_key card = Option.map (fun id -> card.item_id, id) card.judgment_id in
+  let review_card card =
+    match Option.bind (judgment_key card) (Hashtbl.find_opt judged) with
     | Some (answer : card) ->
         { card with response = answer.response; expected = answer.expected;
                     explanation = answer.explanation }
@@ -225,12 +229,12 @@ let snapshot target json =
           let selected = String.equal ask_id target.ask_id in
           let* judgments = optional_list_field fields "judgments" in
           if selected || judgments <> [] then
-            let* answer, judgment = card ~field:"verdict" fields in
-            Option.iter (fun id -> Hashtbl.replace judged id answer) judgment;
+            let* answer = card ~field:"verdict" ~row fields in
+            Option.iter (fun id -> Hashtbl.replace judged id answer) (judgment_key answer);
             read (if selected then answer :: round else round) review stats rest
           else read round review stats rest
         else if String.equal id review_lane then
-          let* missed = card ~field:"latest" fields in
+          let* missed = card ~field:"latest" ~row fields in
           read round (missed :: review) stats rest
         else if String.equal id scores then
           match stats with

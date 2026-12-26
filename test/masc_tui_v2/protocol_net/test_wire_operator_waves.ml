@@ -1073,11 +1073,12 @@ let test_study_observation () =
     | Latest_answer (Some target) -> target
     | Latest_answer None | Results _ -> Alcotest.fail "missing answer"
   in
-  let observe ?(grading = `Null) ?(written = false) ?(stopping = false) id kind =
+  let observe ?(grading = `Null) ?(written = false) ?(stopping = false)
+      ?(observed_at = `Float 2.25) id kind =
     let instance = `Assoc ["instance_id", `String id; "configuration", `Assoc ["id", `String "a"];
                            "runtime_presence", `String "live"; "stopping", `Bool stopping] in
     let row lane fields =
-      `Assoc ["lane_id", `String (id ^ "/" ^ lane); "fields", `Assoc fields]
+      `Assoc ["lane_id", `String (id ^ "/" ^ lane); "observed_at", observed_at; "fields", `Assoc fields]
     in
     let fields = Yojson.Safe.Util.to_assoc (parse_json
       {|{"topic":"cursor","item_id":"i1","question":{"question_id":"q","header":"Records",
@@ -1105,13 +1106,18 @@ let test_study_observation () =
   in
   (match expect_ok "latest installed observation" (observe "active" "incorrect") with
    | Results { round = [{ response = Some ["clock"]; expected = Choices ["session"];
+                           observed_at = at; judgment_id = Some "g2";
                            rationale = Some "This answer used time.";
                            explanation = Some "Only a posed session counts.";
                            verdict = Incorrect; sources = [{ pin = "demo@2"; _ }]; _ }];
-               review = [{ item_id = "i1"; rationale = Some "This answer used time.";
+               review = [{ item_id = "i1"; observed_at = reviewed_at; judgment_id = Some "g2";
+                           rationale = Some "This answer used time.";
                            explanation = Some "Only a posed session counts."; _ }];
-               measures = Some { score = { n = 2; d = 3 }; recovery = { d = 0; _ }; _ } } -> ()
+               measures = Some { score = { n = 2; d = 3 }; recovery = { d = 0; _ }; _ } }
+     when Float.equal at 2.25 && Float.equal reviewed_at 2.25 -> ()
    | Results _ | Latest_answer _ -> Alcotest.fail "the round, score or review came from the wrong record");
+  Alcotest.(check bool) "an unknown attempt time cannot stand in for an earlier answer" true
+    (Result.is_error (observe ~observed_at:`Null "active" "incorrect"));
   Alcotest.(check bool) "a replacement instance cannot supply this grade" true
     (Result.is_error (observe "replaced" "incorrect"));
   Alcotest.(check bool) "a retiring instance cannot supply this grade" true

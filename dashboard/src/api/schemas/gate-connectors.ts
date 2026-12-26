@@ -109,10 +109,17 @@ export interface ImessageConfig {
   readonly cursor_path: string
 }
 
+/** What the server knows of the chat with oneself, which self-chat mode answers in. */
+export type IMessageSelfChat =
+  | { readonly state: 'not_looked_up' }
+  | { readonly state: 'known' }
+  | { readonly state: 'absent' }
+  | { readonly state: 'unreadable'; readonly reason: string }
+
 export interface IMessageStatus {
   readonly poll_state: Decoded<GateConnectorImessagePollState>
   readonly reply_mode: 'self-chat' | 'source-chat'
-  readonly self_chat_guid: string
+  readonly self_chat: IMessageSelfChat
   readonly cursor_rowid: number
   readonly chat_db_readable: boolean
 }

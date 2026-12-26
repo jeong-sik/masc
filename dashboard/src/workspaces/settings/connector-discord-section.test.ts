@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
+import type { GateConnectorRow, IMessageSelfChat } from '../../api/schemas/gate-connectors'
 import type { GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
@@ -1065,7 +1065,49 @@ describe('SimpleConnectorSection', () => {
     expect(view.getByTestId('simple-binding-row').textContent).toContain('luna')
   })
 
-  it('guards against iMessage chat_guid pastes with 1-click chat_identifier extraction, says when no chat with oneself is known, and copies safe lookup command', async () => {
+  it('says apart that nobody looked for the chat with oneself, that there is none and that looking failed', () => {
+    const noteFor = (self_chat: IMessageSelfChat, overrides: Partial<GateConnectorRow> = {}) => {
+      const view = render(
+        html`
+          <${SimpleConnectorSection}
+            row=${sampleIMessageRow({
+              imessage: {
+                poll_state: 'polling',
+                reply_mode: 'self-chat',
+                self_chat,
+                cursor_rowid: 12,
+                chat_db_readable: true,
+              },
+              ...overrides,
+            })}
+            canAdmin=${true}
+            keeperNames=${['luna']}
+            refreshNonce=${0}
+            onMutated=${vi.fn()}
+          />
+        `,
+      )
+      const note = view.queryByTestId('imessage-selfchat-note')
+      const shown = note && { role: note.getAttribute('role'), text: note.textContent }
+      view.unmount()
+      return shown
+    }
+
+    const notLookedUp = noteFor({ state: 'not_looked_up' })
+    const absent = noteFor({ state: 'absent' })
+    const unreadable = noteFor({ state: 'unreadable', reason: 'chat.db read failed: step: BUSY' })
+    expect(notLookedUp?.role).toBe('status')
+    expect(absent?.role).toBe('alert')
+    expect(unreadable?.role).toBe('alert')
+    expect(unreadable?.text).toContain('chat.db read failed: step: BUSY')
+    expect(new Set([notLookedUp?.text, absent?.text, unreadable?.text]).size).toBe(3)
+
+    expect(noteFor({ state: 'known' })).toBeNull()
+    // Nobody looks for the chat while the connector is off, so an older answer says nothing now.
+    expect(noteFor({ state: 'absent' }, { enabled: false, config_state: { state: 'disabled' } })).toBeNull()
+  })
+
+  it('guards against iMessage chat_guid pastes with 1-click chat_identifier extraction and copies safe lookup command', async () => {
     expect(extractIMessageChatIdentifier('iMessage;-;+821012345678')).toBe('+821012345678')
     expect(extractIMessageChatIdentifier('any;+;chat42')).toBe('chat42')
     expect(extractIMessageChatIdentifier('SMS;-;+821012345678')).toBe('+821012345678')
@@ -1080,7 +1122,7 @@ describe('SimpleConnectorSection', () => {
             imessage: {
               poll_state: 'polling',
               reply_mode: 'self-chat',
-              self_chat_guid: '',
+              self_chat: { state: 'absent' },
               cursor_rowid: 12,
               chat_db_readable: true,
             },
@@ -1096,8 +1138,6 @@ describe('SimpleConnectorSection', () => {
 
     expect(view.getByTestId('simple-status-pill').textContent).toBe('응답 불가 · 확인 필요')
     expect(view.getByTestId('simple-status-pill').getAttribute('data-tone')).toBe('warn')
-
-    expect(view.getByTestId('imessage-selfchat-missing-pill').textContent).toBe('나와의 채팅 미감지')
 
     // Safe read-only lookup command copy
     fireEvent.click(view.getByTestId('imessage-copy-lookup-cmd'))

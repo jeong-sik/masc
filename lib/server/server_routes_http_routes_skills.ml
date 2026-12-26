@@ -191,6 +191,8 @@ let skill_delete_audit_of_outcome outcome =
         ~package_directory:(Some package_directory) )
 ;;
 
+(* Answers like [Server_skill_write_audit.record] does for a create and a
+   save, so the answer to a delete says when the row may be missing. *)
 let audit_skill_delete state agent_name ~details ~outcome =
   try
     Audit_log.log_action
@@ -199,11 +201,13 @@ let audit_skill_delete state agent_name ~details ~outcome =
       ~action:(Audit_log.Custom "skill_delete")
       ~details
       ~outcome
-      ()
+      ();
+    Workspace_skill_publish.Audit_call_returned
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
-    Log.Dashboard.warn "Skill delete audit failed: %s" (Printexc.to_string exn)
+    Log.Dashboard.warn "Skill delete audit failed: %s" (Printexc.to_string exn);
+    Workspace_skill_publish.Audit_unconfirmed
 ;;
 
 let skill_error_recovery error =
@@ -334,22 +338,28 @@ let add_routes router =
                  Eio.Cancel.protect (fun () ->
                   match result with
                   | Error error ->
-                    audit_skill_delete state agent_name
-                      ~details:
-                        (skill_delete_audit_details ~reference
-                           ~status:(Server_skill_editor.error_code error)
-                           ~recovery:(skill_error_recovery error)
-                           ~package_directory:None)
-                      ~outcome:
-                        (Audit_log.Failure (Server_skill_editor.error_to_string error));
-                    respond_skill_editor_error ~request:req reqd error
+                    let audit =
+                      audit_skill_delete state agent_name
+                        ~details:
+                          (skill_delete_audit_details ~reference
+                             ~status:(Server_skill_editor.error_code error)
+                             ~recovery:(skill_error_recovery error)
+                             ~package_directory:None)
+                        ~outcome:
+                          (Audit_log.Failure (Server_skill_editor.error_to_string error))
+                    in
+                    respond_skill_editor_error ~audit ~request:req reqd error
                   | Ok outcome ->
                     let audit_outcome, details = skill_delete_audit_of_outcome outcome in
-                    audit_skill_delete state agent_name ~details ~outcome:audit_outcome;
+                    let audit =
+                      audit_skill_delete state agent_name ~details ~outcome:audit_outcome
+                    in
                     Http.Response.json_value
                       ~compress:true
                       ~request:req
-                      (Server_skill_editor.delete_outcome_to_yojson outcome)
+                      (with_skill_audit_status
+                         (Some audit)
+                         (Server_skill_editor.delete_outcome_to_yojson outcome))
                       reqd))
              )
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/skills/editor/read" (fun state _agent_name req reqd ->

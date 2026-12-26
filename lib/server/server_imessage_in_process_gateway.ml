@@ -193,16 +193,13 @@ module For_testing = struct
   let handle_row = handle_row
 end
 
-let refresh_self_chat_guid ~db_path =
-  match Env_config_imessage.self_chat_guid_opt () with
-  | Some guid -> State.record_self_chat_guid guid
-  | None ->
-    (match
-       Eio_guard.run_in_systhread ~label:"imessage-self-chat-guid" (fun () ->
-         Db.resolve_self_chat_guid ~db_path)
-     with
-     | Ok (Some guid) -> State.record_self_chat_guid guid
-     | Ok None | Error _ -> ())
+(* A configured handle needs no look. *)
+let look_for_self_chat ~db_path =
+  if Option.is_none (Env_config_imessage.self_chat_guid_opt ()) then
+    Eio_guard.run_in_systhread ~label:"imessage-self-chat-guid" (fun () ->
+      Db.resolve_self_chat_guid ~db_path)
+    |> Result.map_error Db.error_to_string
+    |> State.record_self_chat_look
 ;;
 
 type host_runtime = {
@@ -235,7 +232,7 @@ let start_supervised_poll (host : host_runtime) ~db_path ~reply_mode ~poll_inter
           (* Self-chat mode needs a target; the conversation may not exist
              when the server boots, so keep looking rather than deciding
              once at startup that replies are impossible forever. *)
-          refresh_self_chat_guid ~db_path;
+          look_for_self_chat ~db_path;
           match
             Eio_guard.run_in_systhread ~label:"imessage-chat-db-poll" (fun () ->
               Db.read_new_batch ~db_path ~after_rowid:cursor)
@@ -304,8 +301,8 @@ let start_for_host_if_enabled (host : host_runtime) =
           Log.Server.warn "imessage: in-process gateway not started (%s)" detail;
           Ok ()
         | Ok () ->
-          State.record_self_chat_guid "";
-          refresh_self_chat_guid ~db_path;
+          State.forget_self_chat ();
+          look_for_self_chat ~db_path;
           (match read_cursor () with
            | Error detail ->
              let msg = "cursor unreadable: " ^ detail in

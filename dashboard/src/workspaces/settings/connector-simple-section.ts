@@ -103,6 +103,32 @@ function channelPlaceholderOf(kind: SimpleConnectorKind): string {
   }
 }
 
+/** What the card says of the chat with oneself, which self-chat mode answers in, and what to do about it. The
+ *  server looks for that chat only while the connector is on. */
+function selfChatNoteOf(row: GateConnectorRow): { readonly warn: boolean; readonly text: string } | null {
+  if (!row.enabled || row.imessage?.reply_mode !== 'self-chat') return null
+  const selfChat = row.imessage.self_chat
+  switch (selfChat.state) {
+    case 'known':
+      return null
+    case 'not_looked_up':
+      return {
+        warn: false,
+        text: '답장을 보낼 나와의 채팅을 아직 찾아보지 않았습니다. iMessage 연결이 시작되면 찾습니다.',
+      }
+    case 'absent':
+      return {
+        warn: true,
+        text: '메시지 앱에 나와의 채팅이 없어 답장을 보낼 수 없습니다. 메시지 앱에서 나에게 메시지를 하나 보내면 자동으로 찾습니다. 그래도 찾지 못하면 고급 경로 설정에 나와의 채팅 GUID를 적으세요.',
+      }
+    case 'unreadable':
+      return {
+        warn: true,
+        text: `나와의 채팅이 있는지 확인하지 못해 답장을 보낼 수 없습니다. 전체 디스크 접근 권한과 메시지 DB 경로를 확인하세요. 이유: ${selfChat.reason}`,
+      }
+  }
+}
+
 function normalizedImessageConfig(raw: ImessageConfig | undefined): ImessageConfig {
   const selfChatGuid = raw?.self_chat_guid ?? ''
   return {
@@ -457,6 +483,7 @@ export function SimpleConnectorSection({
   const audit = useConnectorAudit(row.connector_id, refreshNonce)
   const statusBadge = simpleConnectionSummary(row)
   const visibleError = invalidReason ?? row.error.trim()
+  const selfChatNote = selfChatNoteOf(row)
   const telegramTokenPresent = botTokenPresent(row)
   const telegramCredBadge = telegramCredentialBadgeOf(row)
   const telegramTokenBusy = telegramTokenSaving || telegramTokenDeleting
@@ -876,9 +903,6 @@ export function SimpleConnectorSection({
             <span className="kp-pill" data-tone=${statusBadge.tone} data-testid="simple-status-pill">
               ${statusBadge.label}
             </span>
-            ${kind === 'imessage' && row.imessage?.reply_mode === 'self-chat' && row.imessage.self_chat_guid.trim() === '' && html`
-              <span className="kp-pill" data-tone="warn" data-testid="imessage-selfchat-missing-pill">나와의 채팅 미감지</span>
-            `}
             ${kind === 'telegram' && telegramTokenPresent && html`
               <span className="kp-pill" data-tone=${telegramCredBadge.tone} data-testid="telegram-credential-pill">
                 ${telegramCredBadge.label}
@@ -893,6 +917,16 @@ export function SimpleConnectorSection({
         ${visibleError !== '' && html`
           <div role="alert" className="ap-error" data-testid="simple-status-error">
             ${visibleError}
+          </div>
+        `}
+
+        ${selfChatNote !== null && html`
+          <div
+            role=${selfChatNote.warn ? 'alert' : 'status'}
+            className=${selfChatNote.warn ? 'ap-error sev-warn' : 'conn-muted'}
+            data-testid="imessage-selfchat-note"
+          >
+            ${selfChatNote.text}
           </div>
         `}
 

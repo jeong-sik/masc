@@ -610,6 +610,50 @@ let gate_connector_imessage_reply_mode_typ =
              ~value:v)
          all_of_gate_connector_imessage_reply_mode)
 
+type gate_connector_imessage_self_chat_state =
+  | Gciscs_not_looked_up
+  | Gciscs_known
+  | Gciscs_absent
+  | Gciscs_unreadable
+[@@deriving enumerate]
+
+let gate_connector_imessage_self_chat_state_name = function
+  | Gciscs_not_looked_up -> "NOT_LOOKED_UP"
+  | Gciscs_known -> "KNOWN"
+  | Gciscs_absent -> "ABSENT"
+  | Gciscs_unreadable -> "UNREADABLE"
+
+let gate_connector_imessage_self_chat_state_typ =
+  Schema.enum "GateConnectorImessageSelfChatState"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value
+             (gate_connector_imessage_self_chat_state_name v)
+             ~value:v)
+         all_of_gate_connector_imessage_self_chat_state)
+
+let gate_connector_imessage_self_chat_typ =
+  Schema.obj "GateConnectorImessageSelfChat"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null gate_connector_imessage_self_chat_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (chat : Channel_gate_connector.imessage_self_chat) ->
+            match chat with
+            | Self_chat_not_looked_up -> Gciscs_not_looked_up
+            | Self_chat_known -> Gciscs_known
+            | Self_chat_absent -> Gciscs_absent
+            | Self_chat_unreadable _ -> Gciscs_unreadable)
+      ; Schema.field "reason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (chat : Channel_gate_connector.imessage_self_chat) ->
+            match chat with
+            | Self_chat_not_looked_up | Self_chat_known | Self_chat_absent -> None
+            | Self_chat_unreadable reason -> Some reason)
+      ]
+
 let gate_connector_imessage_status_typ =
   Schema.obj "GateConnectorImessageStatus"
     ~fields:
@@ -623,11 +667,11 @@ let gate_connector_imessage_status_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (im : Channel_gate_connector.imessage_status) ->
             gate_connector_imessage_reply_mode_of im.reply_mode)
-      ; Schema.field "selfChatGuid"
-          ~typ:(Schema.non_null Schema.string)
+      ; Schema.field "selfChat"
+          ~typ:(Schema.non_null gate_connector_imessage_self_chat_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (im : Channel_gate_connector.imessage_status) ->
-            im.self_chat_guid)
+            im.self_chat)
       ; Schema.field "cursorRowid"
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]

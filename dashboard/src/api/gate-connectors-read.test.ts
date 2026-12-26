@@ -148,7 +148,7 @@ const IMESSAGE_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] =
   imessage: {
     pollState: 'POLLING',
     replyMode: 'SELF_CHAT',
-    selfChatGuid: 'iMessage;-;+821000000000',
+    selfChat: { state: 'UNREADABLE', reason: 'chat.db is busy' },
     cursorRowid: 42,
     chatDbReadable: true,
   },
@@ -281,7 +281,7 @@ describe('api/gate-connectors-read', () => {
       imessage: {
         poll_state: 'polling',
         reply_mode: 'self-chat',
-        self_chat_guid: 'iMessage;-;+821000000000',
+        self_chat: { state: 'unreadable', reason: 'chat.db is busy' },
         cursor_rowid: 42,
         chat_db_readable: true,
       },
@@ -366,6 +366,16 @@ describe('api/gate-connectors-read', () => {
         },
       ]).ok,
     ).toBe(false)
+    for (const selfChat of [
+      { state: '%future added value', reason: null },
+      { state: 'UNREADABLE', reason: '  ' },
+    ] as const) {
+      expect(
+        decodeRelayGateConnectors([
+          { ...IMESSAGE_GQL_ROW, imessage: { ...IMESSAGE_GQL_ROW.imessage!, selfChat } },
+        ]).ok,
+      ).toBe(false)
+    }
     expect(
       decodeRelayGateConnectorNamesPage(
         {

@@ -446,6 +446,41 @@ let test_a_copy_can_become_current_during_an_external_command () =
     retained machine copy)
 ;;
 
+let test_a_copy_preserves_other_volume_decisions () =
+  with_machine (fun machine ->
+    let base_path = machine.base_path in
+    let former = Filename.concat base_path "no-longer-here" in
+    let old = copy_name ~base_path:former 1 in
+    let deleted = copy_name ~base_path 1 in
+    let update change = ok (Record.update ~base_path ~keeper_name change) in
+    update (fun record ->
+      Some (Record.partial_copy_left ~base_path:former ~copy:old record));
+    ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume:legacy);
+    update (fun record -> Some (Record.partial_copy_left ~base_path ~copy:deleted record));
+    machine.volumes <- [ legacy; old; deleted ];
+    let during_create machine ~timeout_sec argv =
+      let reply = run machine ~timeout_sec argv in
+      (match argv with
+       | "container" :: "volume" :: "create" :: _ -> update (Record.origin_gone ~volume:old)
+       | _ -> ());
+      reply
+    in
+    let during_copy argv =
+      let reply = run_helper machine argv in
+      machine.volumes <- List.filter (fun name -> not (String.equal name deleted)) machine.volumes;
+      update (Record.deleted ~volume:deleted);
+      reply
+    in
+    let copy = ok (copying_with ~run:during_create ~run_helper:during_copy machine) in
+    Alcotest.(check string) "used a free name" (copy_name ~base_path 2) copy;
+    Alcotest.(check (option string)) "the checked copy is current" (Some copy)
+      (volume_used (record machine));
+    match record machine with
+    | Some { Record.leftovers = [ { left_volume; origin_gone = true; _ } ]; _ } ->
+      Alcotest.(check string) "the old path stays marked, the deletion stands" old left_volume
+    | _ -> Alcotest.fail "publication overwrote the operator's other changes")
+;;
+
 let test_a_finished_copy_needs_the_same_record () =
   with_machine (fun machine ->
     let base_path = machine.base_path in
@@ -949,7 +984,9 @@ let () =
             test_a_copy_cannot_target_its_source
         ; Alcotest.test_case "a copy becomes current while a command runs" `Quick
             test_a_copy_can_become_current_during_an_external_command
-        ; Alcotest.test_case "a finished copy needs the same record" `Quick
+        ; Alcotest.test_case "a copy preserves decisions about other volumes" `Quick
+            test_a_copy_preserves_other_volume_decisions
+        ; Alcotest.test_case "a finished copy needs the same owner" `Quick
             test_a_finished_copy_needs_the_same_record
         ; Alcotest.test_case "forgetting one copy keeps an earlier one" `Quick
             test_forgetting_one_copy_keeps_an_earlier_one

@@ -293,6 +293,12 @@ const patchbayRelayPatchFragment = graphql`
     enabled
     authority {
       __typename
+      editable
+      deletable
+      ... on PatchbayOwnedPatch {
+        owner
+        mine
+      }
     }
     archetype
     cover

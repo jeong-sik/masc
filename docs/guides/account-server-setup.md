@@ -422,12 +422,15 @@ requests below.
   Admin role away with the cause `security_incident` ends them too, and the
   person signs in again as a Member. With the cause `operational` they stay
   signed in, and their invitations end.
-- **What a stop does not undo.** After the enable, the Slack accounts linked
-  to the person, the guests of their Keepers' Slack apps and the people they
-  opened their Keepers to are as they were before. When the reason was that
-  someone else had a cookie of theirs, the person goes through these first:
-  whoever had it could have linked a Slack account of their own or let a
-  guest in.
+- **What a stop does not undo.** An identity that an Admin added to the
+  allowlist stays on it when that Admin is stopped, and whoever signs in with
+  it becomes a Member. The access changes say who added each entry, and
+  `DELETE /api/v1/auth/allowlist/<registration_id>` takes one off. After the
+  enable, the Slack accounts linked to the person, the guests of their
+  Keepers' Slack apps and the people they opened their Keepers to are as they
+  were before. When the reason was that someone else had a cookie of theirs,
+  the person goes through these first: whoever had it could have linked a
+  Slack account of their own or let a guest in.
 
 ## 6. Declare what people connect
 

@@ -115,7 +115,7 @@ Slack 연결은 그대로 둔다. 연결은 Slack 계정의 이름일 뿐이고,
 | `GET /api/v1/auth/pats` | 본인 | 지금 답에 `recorded_since_ms` 와 토큰마다 `name`, `last_used_at_ms`, `client` 를 더한다 |
 | `POST /api/v1/auth/pats` | 본인 | 본문은 `{"name", "scope", "expires_at_ms"}` 이 순서로 셋 |
 | `DELETE /api/v1/auth/pats/<id>` | 본인, 관리자 | 지금과 같다. 관리자는 남의 것도 끝낸다 |
-| `GET /api/v1/auth/credentials` | 관리자 | 200 `{"recorded_since_ms", "sessions", "pats", "service_credentials", "player_credentials"}`. 통하는 것과, 끝내는 기록이 로그에 닿지 못한 것. 멈추는 기록이 닿지 못한 사람의 것은 없다 |
+| `GET /api/v1/auth/credentials` | 관리자 | 200 `{"recorded_since_ms", "people", "sessions", "pats", "service_credentials", "player_credentials"}`. 통하는 것과, 끝내는 기록이 로그에 닿지 못한 것. 멈추는 기록이 닿지 못한 사람의 것은 없다 |
 | `POST /api/v1/auth/members/<id>/end-credentials` | 관리자 | 200 `{"user_id", "ended_sessions": n, "ended_pats": m}`. 그 사람은 계속 구성원이다. 도중에 관리자가 아니게 되면 403 |
 
 세션 하나:
@@ -127,7 +127,7 @@ Slack 연결은 그대로 둔다. 연결은 Slack 계정의 이름일 뿐이고,
 
 - `status` 는 `open` 또는 `revocation_pending` 이다. 뒤의 것은 끝내는 기록이 로그에 닿지 못한 것이고, 그동안 통하지 않는다. 다시 끝내면 닫힌다. PAT, 서비스, 손님의 `status` 도 같은 값을 쓴다.
 - `last_used_at_ms` 와 `client` 는 본 적이 없으면 `null` 이다.
-- 모두의 것을 보는 답에서는 항목마다 `user_id`(서비스는 `service_id`, 손님은 `player_name`)가 있다.
+- 모두의 것을 보는 답에서는 항목마다 `user_id`(서비스는 `service_id`, 손님은 `player_name`)가 있다. `people` 은 지금 활동하는 사람마다 `{"user_id", "identity", "role"}` 이다. ID 만으로는 누구의 것인지 알 수 없기 때문이다.
 
 여러 개를 끝내는 요청은 하나마다 기록 한 줄을 쓴다. 그사이 다른 곳에서 먼저 끝난 것은 세지 않고 지나간다. 로그에 쓰지 못하면 그 자리에서 멈추고, 오류 답에 그때까지 끝낸 수를 같이 싣는다. 그런 로그는 서버를 다시 켜야 다시 쓸 수 있다. 다시 켠 뒤 같은 요청을 부르면 남은 것부터 이어진다.
 
@@ -137,7 +137,8 @@ Slack 연결은 그대로 둔다. 연결은 Slack 계정의 이름일 뿐이고,
 
 - 「내 정보」에 「로그인한 곳」을 둔다. 지금 이 브라우저, 마지막 사용, 프로그램, 끝나는 날과 「끝내기」, 「다른 곳 모두 로그아웃」.
 - 토큰 만들기에 이름 칸이 생긴다. 목록은 이름, 권한, 마지막 사용, 끝나는 날 순서다.
-- 관리자에게 「로그인과 토큰」 탭이 생긴다. 살아 있는 것 전부를 사람별로 보고 끝낸다.
+- 관리자에게 「로그인과 토큰」 탭이 생긴다. 살아 있는 것 전부를 사람별로 보고 끝낸다. 카드마다 그 사람의 신원과 역할이 있다. 되살릴 수 없으므로 「끝내기」는 누구의 어떤 토큰인지 말하고 한 번 더 확인을 받는다.
+- 목록을 다시 읽지 못하면 앞서 읽은 목록을 두고 까닭을 위에 보인다.
 - 구성원 줄의 「비활성화」 옆에 「로그인과 토큰 모두 끝내기」가 생긴다. 누르면 비활성화와 무엇이 다른지 먼저 알려 주고 확인을 받는다.
 - 멈추기와 관리자 내리기의 확인 문구에 로그인과 토큰이 끝난다는 말을 넣는다.
 

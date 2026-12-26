@@ -334,10 +334,11 @@ let issue_pat_offline ~base_path ~name ~expires_at_ms =
 ;;
 
 (** [mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~client]
-    issues a Multi-Account scoped PAT for the local operator, saves it to
-    [<base_path>/.masc/auth/local-operator.pat], and prints the requested client
-    configuration block ([env], [codex], or [claude-desktop]). Returns [0] on
-    success, [2] for an unknown [client], and [1] on refusal. *)
+    issues a Multi-Account scoped PAT for the local operator, named after
+    [client], saves it to [<base_path>/.masc/auth/local-operator.pat], and prints
+    the requested client configuration block ([env], [codex], or
+    [claude-desktop]). Returns [0] on success, [2] for an unknown [client], and
+    [1] on refusal. *)
 let mcp_config ~base_path ~host ~port ~client_env ~expiring ~expiry_hours ~client =
   match Authz_local_operator.mcp_client_of_string client with
   | None ->

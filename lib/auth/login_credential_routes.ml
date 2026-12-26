@@ -68,31 +68,42 @@ let list (t : R.t) request =
   as_admin t request (fun ~admin:(_ : T.User_id.t) ~current ~state ->
     let zone = t.R.zone in
     let now_ms = R.ms_of (t.R.now ()) in
-    let people = List.map fst (P.bindings state.S.principals) |> List.filter (S.acts state) in
+    let acting =
+      List.filter
+        (fun (user_id, (_ : P.principal)) -> S.acts state user_id)
+        (P.bindings state.S.principals)
+    in
+    let user_ids = List.map fst acting in
     let sessions =
       List.concat_map
         (fun user_id ->
           List.map
             (fun session -> owned_by user_id (A.session zone state ~current session))
             (Sessions.active_of_user state.S.sessions user_id ~now_ms))
-        people
+        user_ids
     in
-    let pats =
-      List.fold_right
-        (fun ((_ : T.Pat_id.t), (pat : Pats.pat) as listed) shown ->
-          let* fields = A.pat zone state ~now_ms listed in
-          let* shown = shown in
-          Ok (owned_by pat.user_id fields :: shown))
-        (List.concat_map (fun user_id -> Pats.active_of_user state.S.pats user_id ~now_ms) people)
-        (Ok [])
+    let owned_pat ((_ : T.Pat_id.t), (pat : Pats.pat) as listed) =
+      Result.map (owned_by pat.user_id) (A.pat zone state ~now_ms listed)
     in
-    match pats with
+    let shown =
+      (* An id alone does not tell the Admin whose a session or a PAT is. *)
+      let* people = Masc_result_list.map (Login_member_routes.named state) acting in
+      let* pats =
+        List.concat_map (fun user_id -> Pats.active_of_user state.S.pats user_id ~now_ms) user_ids
+        |> Masc_result_list.map owned_pat
+      in
+      Ok (people, pats)
+    in
+    match shown with
     | Error error ->
-      refused R.Internal_error_500 ("a scope was not written: " ^ Authz_body.error_to_string error)
-    | Ok pats ->
+      refused
+        R.Internal_error_500
+        ("an identity or a scope was not written: " ^ Authz_body.error_to_string error)
+    | Ok (people, pats) ->
       R.json
         R.Ok_200
         [ A.recorded_since zone
+        ; "people", `List (List.map (fun fields -> `Assoc fields) people)
         ; "sessions", `List sessions
         ; "pats", `List pats
         ; "service_credentials", `List (services zone state)

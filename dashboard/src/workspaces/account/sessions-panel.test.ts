@@ -137,6 +137,14 @@ describe('Account → 프로필: 로그인한 곳', () => {
     expect(alert()?.textContent).toContain('the log takes no records')
   })
 
+  it('keeps what it has read when it cannot be read again, and says why', async () => {
+    await openWith({ now: [HERE, wireSession('s-other')] })
+    answering({ [LIST]: () => answer({ error: 'the server is away' }, 503) })
+    await press(panel().querySelector<HTMLButtonElement>('.refresh-btn'))
+    await waitFor(() => expect(alert()?.textContent).toContain('the server is away'))
+    expect(rows()).toEqual(['s-here', 's-other'])
+  })
+
   it('says since when an unused session was not used', async () => {
     await openWith({ now: [HERE, wireSession('s-other', UNUSED)] })
     expect(row('s-other').textContent).toContain(formatUtcTime(RECORDED_SINCE_MS))

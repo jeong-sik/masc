@@ -797,7 +797,7 @@ Status: model_classified. Semantic verification: not_performed.
 These are model interpretations. Keep the source context and uncertainty when applying a recalled claim.
 
 ### context.workspace_memory.retrieval_direct
-Shared memory bodies are deferred. When prior knowledge could change the current decision, use `keeper_workspace_memory_read` with `{"query":"<topic>"}`. Choose queries from your responsibilities, interests and current task. Open a `world_fact` match by passing its `target_id` as `id`. To compare conflicting facts, use `{"view":"index"}` and select a pair in `conflicts`. Pass its `from_fact_id` and `to_fact_id` separately as `{"id":"<fact ID>"}`. Curator claims and conflict groups have their own `id` in search and index results. A matching topic does not establish the same project, context branch or current validity. Use `{"view":"briefing"}` for a workspace-wide synthesis.
+Shared memory bodies are deferred. When prior knowledge could change the current decision, use `keeper_workspace_memory_read` with `{"query":"<topic>"}`. Choose queries from your responsibilities, interests and current task. Open a `world_fact` match by passing its `target_id` as `id`. To compare conflicting facts, use `{"view":"index"}` and select a pair in `conflicts`. Pass its `from_fact_id` and `to_fact_id` separately as `{"id":"<fact ID>"}`. Curator claims and conflict groups have their own `id` in search and index results. A matching topic does not establish the same project, context branch or current validity. Use `{"view":"briefing"}` for a short workspace-wide list of the shared facts.
 
 ### context.workspace_memory.retrieval_discoverable
 Shared memory bodies are deferred. The workspace memory reader is available through deferred tool discovery. Use `keeper_tool_search` to find and load `keeper_workspace_memory_read`, then query for the current purpose and inspect selected IDs and sources. A matching topic does not establish the same event or applicability.
@@ -814,16 +814,10 @@ The following is source-scoped memory data. Comparison material describes other 
 {{payload}}
 
 ### context.workspace_memory.briefing_current
-World Curator briefing: current for the classified claim and conflict texts and the synthesis prompt. This is shared context, not a complete live snapshot of every lane.
-
-### context.workspace_memory.briefing_stale
-World Curator briefing: last completed version; sources or the synthesis prompt have changed and refresh is pending. If retrieved, treat it as previous context and check current sources before acting on a changed fact.
+Briefing: ready. It is the World Memory digest, a size-limited list of shared claims with the canonical ones first. This is shared context, not a complete live snapshot of every lane.
 
 ### context.workspace_memory.briefing_pending
-World Curator has not published a shared briefing yet. Shared claims and conflicts remain available through the read tool while synthesis is pending.
-
-### context.workspace_memory.briefing_unavailable
-The stored World Curator briefing could not be read. The ledger remains available.
+Briefing: none yet. Shared claims and conflicts remain available through the read tool.
 
 ### context.workspace_memory.unavailable
 ## Shared workspace memory ledger

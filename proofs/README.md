@@ -1025,8 +1025,8 @@ quiet halves, size provenance and stale replies.
 `test_workspace_memory_curator_lane` drives the serialized server through
 local HTTP. The linearization point for prompt and operator resets is the
 publication guard. Registry snapshots last until the next pass. OCaml map
-operations, provider behavior, physical identity, I/O, briefing content
-and Eio synchronization are outside the extracted kernel.
+operations, provider behavior, physical identity, I/O and Eio
+synchronization are outside the extracted kernel.
 
 ### Reviewing a submission without live files
 

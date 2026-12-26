@@ -238,115 +238,10 @@ let test_world_writes_announce_what_a_reader_then_sees () =
       Eio.Stream.take notices;
       check (list bool) "the ledger is readable at notification" [ true ] !seen;
       check string "the woken reader reads the new ledger" "AVAILABLE" (ledger_status ~config);
-      Workspace_memory_briefing.save
-        ~directory:(Workspace_memory_ledger.directory ~base_path)
-        Workspace_memory_briefing.empty |> require;
-      Eio.Stream.take notices;
-      check int "a briefing commit is announced too" 2 (List.length !seen);
       Workspace_memory_changed.written ~directory:elsewhere;
-      check int "another workspace is not announced here" 2 (List.length !seen));
+      check int "another workspace is not announced here" 1 (List.length !seen));
     Workspace_memory_ledger.save ~base_path Workspace_memory_ledger.empty |> require;
-    check int "a released server no longer announces" 2 (List.length !seen))
-;;
-
-let test_briefing_prompt_changes_invalidate_without_a_curator () =
-  with_workspace
-  @@ fun ~clock:_ ~mono_clock ~await_health:_ ~config ~elsewhere:_ ~config_keepers_dir:_
-       ~runtime_keepers_dir:_ ~heard:_ ->
-  let module Ledger = Workspace_memory_ledger in
-  let module Briefing = Workspace_memory_briefing in
-  let base_path = config.Workspace.base_path in
-  let key = Prompt_names.workspace_memory_briefing in
-  let prompts = Filename.concat base_path "prompts" in
-  Fs_compat.mkdir_p prompts;
-  Out_channel.with_open_text (Filename.concat prompts (key ^ ".md")) (fun channel ->
-    output_string channel
-      "---\ndescription: briefing fixture\ncategory: test\n---\nBriefing fixture contract");
-  Prompt_registry.clear ();
-  Fun.protect ~finally:Prompt_registry.clear (fun () ->
-    Prompt_registry.set_markdown_dir prompts;
-    let claim = "The workspace has one saved claim" in
-    let fact = Ledger.Ordinary {
-      keeper_id = "fixture";
-      claim_sha256 = Agent_core_sha256.hex claim;
-    } in
-    let ledger =
-      Ledger.apply Ledger.empty ~selected:[{ Ledger.fact = fact; claim }]
-        [{ Ledger.fact = fact; decision = Ledger.Create_claim claim }]
-      |> Result.map_error Ledger.apply_error_to_string |> require in
-    Ledger.save ~base_path ledger |> require;
-    let contract = Briefing.contract ~template:(Prompt_registry.get_prompt key) in
-    let saved =
-      match Briefing.prepare ~sources:(Ledger.briefing_sources ledger) ~contract
-          ~render:(fun json -> Ok (Yojson.Safe.to_string json)) Briefing.empty |> require with
-      | Briefing.Prepared batch -> Briefing.accept batch ~text:"Saved briefing" |> require
-      | Briefing.Unchanged | Briefing.Cleanup _ -> fail "the claim prepared no briefing" in
-    Briefing.save ~directory:(Ledger.directory ~base_path) saved |> require;
-    let status () =
-      match Ledger.observe ~base_path with
-      | Ledger.Missing -> fail "the saved ledger disappeared"
-      | Ledger.Unavailable detail -> fail detail
-      | Ledger.Available { briefing; _ } ->
-        match briefing with
-        | Error detail -> fail detail
-        | Ok Briefing.Missing -> fail "the saved briefing disappeared"
-        | Ok (Briefing.Current _) -> "current"
-        | Ok (Briefing.Stale _) -> "stale"
-    in
-    check string "the original contract is current" "current" (status ());
-    let seen = ref 0 in
-    let waiting = ref None in
-    let id = "world-memory-prompt-contract" in
-    Sse.subscribe_external ~may_read:(fun _ -> true)
-      ~id ~callback:(fun (event : Sse.external_event) ->
-        let world = match event.ext_payload with
-          | `Assoc fields ->
-            Workspace_dataset_event.of_fields fields = Ok Workspace_dataset_event.World_memory
-          | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false in
-        if world then begin
-          incr seen;
-          let observation = status () in
-          Option.iter (fun resolve -> Eio.Promise.resolve resolve observation) !waiting;
-          waiting := None
-        end) ();
-    Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
-      Eio.Switch.run (fun sw ->
-        Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
-        let unsubscribe_fault = Workspace_memory_changed.subscribe
-          (fun ~directory:_ -> raise (Eio.Cancel.Cancelled (Failure "subscriber failure"))) in
-        Eio.Switch.on_release sw unsubscribe_fault;
-        let applied request =
-          match Server_prompt_override_mutation.apply ~base_path request with
-          | Error (Validation detail | Persistence detail) -> fail detail
-          | Ok result ->
-            check bool "there is no curator owner" true
-              (result.curator_refresh = Some Server_workspace_memory_curator.No_owner) in
-        let change request expected =
-          let observed, resolve = Eio.Promise.create () in
-          waiting := Some resolve;
-          applied request;
-          let actual = Eio.Promise.await observed in
-          check string "the same durable briefing follows the effective contract" expected actual in
-        change (Server_prompt_override_request.Set { key; value = "Changed briefing contract" }) "stale";
-        applied (Server_prompt_override_request.Set { key; value = "Changed briefing contract" });
-        Eio.Fiber.yield ();
-        check int "an identical effective contract does not announce" 1 !seen;
-        let overrides = Filename.concat (Common.masc_dir_from_base_path ~base_path)
-            "prompt_overrides.json" in
-        Sys.remove overrides;
-        Unix.mkdir overrides 0o700;
-        (match Server_prompt_override_mutation.apply ~base_path
-            (Server_prompt_override_request.Set { key; value = "Cannot be persisted" }) with
-         | Error (Persistence _) -> ()
-         | Error (Validation detail) -> fail detail
-         | Ok _ -> fail "a directory accepted the prompt override file");
-        Eio.Fiber.yield ();
-        check int "a failed persistence with unchanged live contract does not announce" 1 !seen;
-        check string "the failed write preserves the live contract" "Changed briefing contract"
-          (Prompt_registry.get_prompt key);
-        Unix.rmdir overrides;
-        change (Server_prompt_override_request.Clear { key }) "current";
-        check int "set and clear each announce once without a curator" 2 !seen)))
+    check int "a released server no longer announces" 1 (List.length !seen))
 ;;
 
 let test_world_commit_keeps_its_result_when_a_subscriber_cancels () =
@@ -419,8 +314,6 @@ let () =
             test_writes_under_the_workspace_announce_their_keeper
         ; test_case "world writes invalidate before announcing" `Quick
             test_world_writes_announce_what_a_reader_then_sees
-        ; test_case "briefing contract invalidates without a curator" `Quick
-            test_briefing_prompt_changes_invalidate_without_a_curator
         ; test_case "World commit keeps its result when a subscriber cancels" `Quick
             test_world_commit_keeps_its_result_when_a_subscriber_cancels
         ; test_case "World writer never waits for SSE fanout" `Quick

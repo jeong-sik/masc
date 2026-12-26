@@ -15,7 +15,7 @@ side derives memory from a model-authored state envelope.
 | agent core checkpoint/context | agent core | active transcript and restartable agent context |
 | Memory OS current snapshot | MASC | supported current claims from librarian updates and direct writes, minus exact retractions |
 | Shared Wiki (`.masc/wiki/`) | MASC | workspace-wide Markdown pages, revision log, and structural lint surface |
-| Workspace Memory Ledger & Briefing (`.masc/workspace-memory/`) | MASC | shared cross-Keeper memory ledger (`ledger.json`) and curator briefing (`briefing.json`) |
+| Workspace Memory Ledger (`.masc/workspace-memory/ledger.json`) | MASC | which Keepers' facts state one claim or conflict, as the curator classified them |
 | Tool/history logs | MASC | observable evidence and recall source |
 
 Memory OS snapshot path:
@@ -273,18 +273,17 @@ and revision history (`log.md`).
   `revision_log_gap`, `revision_log_hole`) and reports `revision_log_hole_suppressed`
   when known historical log gaps are explicitly suppressed.
 
-## Workspace Memory Ledger and Curator Briefing
+## Workspace Memory Ledger
 
-Beyond per-Keeper Memory OS snapshots, MASC maintains a workspace-level memory
-ledger and curator briefing under `<base-path>/.masc/workspace-memory/`:
+Beyond per-Keeper Memory OS snapshots, MASC keeps a workspace-level memory
+ledger, `<base-path>/.masc/workspace-memory/ledger.json`: which current facts of
+which Keepers state one claim or belong to one conflict. The in-process
+Workspace Memory Curator (`lib/server/server_workspace_memory_curator.ml`) asks
+a model to classify each new fact. World Memory (`<base-path>/.masc/world_memory.db`)
+holds the facts Keepers share. It reads the ledger to fold the facts that state
+one claim into one.
 
-- `ledger.json`: durable workspace memory claims and cross-Keeper provenance
-  managed through `lib/workspace_memory/`.
-- `briefing.json`: structured workspace briefing synthesized by the in-process
-  Workspace Memory Curator (`lib/server/server_workspace_memory_curator.ml`)
-  from the ledger's claims and conflicts.
-
-Both files use strict atomic replacement and strict schema decoding. Malformed
+The file uses strict atomic replacement and strict schema decoding. Malformed
 state is an error; a missing file reads as empty.
 
 ## See also

@@ -1,6 +1,6 @@
 # Prompt Map
 
-`config/prompts` 의 전체 50개 파일이 각각 누구에게 읽히고 wire 의 어느 자리에 붙는지 정리한다.
+`config/prompts` 의 전체 48개 파일이 각각 누구에게 읽히고 wire 의 어느 자리에 붙는지 정리한다.
 
 ## 원칙
 
@@ -81,8 +81,7 @@ Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 |---|---|---|
 | `librarian.ask.md` | `librarian/librarian_ask.ml` — 대화에서 기억으로 남길 것과 지금 하는 일을 정리하기 | user (system 은 빈 문자열) |
 | `librarian.md` | `keeper_librarian_runtime.ml` — 아직 처리하지 않은 입력을 상황별로 묶기 | user (system 은 빈 문자열) |
-| `workspace_memory_curator.md` | `server/server_workspace_memory_curator.ml` — 공유 작업 공간 기억 합성 | system / user |
-| `workspace_memory_briefing.md` | 공유 기억 브리핑 서식 | 조립용 슬롯 |
+| `workspace_memory_curator.md` | `server/server_workspace_memory_curator.ml` — 여러 Keeper의 기억에서 같은 것과 어긋나는 것 가려내기 | system / user |
 | `verification.md` | `task/anti_rationalization.ml` — Task 완료 검증 | system. 계약·증거·조회도구 슬롯이 본문에 끼워짐 |
 | `judge.md ### effect` | `keeper/hitl_summary_flow_prepare.ml` — 외부 효과 승인 판정 | system. `effect.output_contract` 가 JSON 계약 |
 | `judge.md ### board` | `keeper/keeper_board_attention_exact_flow.ml` | system |

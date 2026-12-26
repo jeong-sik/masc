@@ -17,6 +17,10 @@ let search_limit = 5
 
 let is_shared_workspace_scope scope = not (World_memory_types.is_private_scope scope)
 
+(* The briefing is the World Memory digest. The World store has not rendered
+   one yet, or there is no World store. *)
+let no_digest_yet = `Assoc [ "status", `String "pending"; "briefing", `Null ]
+
 let handle_mvcc ~keeper_name ~base_path selection =
   let fact_json fact =
     World_memory_types.scrub_fact ~reads_keeper:(String.equal keeper_name) fact
@@ -65,7 +69,7 @@ let handle_mvcc ~keeper_name ~base_path selection =
         ])
   | Briefing ->
     (match World_memory_store.latest_digest ~base_path with
-     | Ok None -> ok_data (`Assoc [ "status", `String "pending"; "briefing", `Null ])
+     | Ok None -> ok_data no_digest_yet
      | Ok (Some digest) ->
        ok_data
          (`Assoc
@@ -107,7 +111,7 @@ let handle_curator ~base_path selection =
     match selection with
     | Inventory -> View.inventory ~base_path ()
     | Index -> View.summary ~base_path
-    | Briefing -> View.briefing ~base_path ()
+    | Briefing -> Ok no_digest_yet
     | Search query -> View.search ~base_path ~query ~limit:search_limit
     | Detail id -> View.detail ~base_path ~id
   in

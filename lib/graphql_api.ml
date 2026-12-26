@@ -918,6 +918,122 @@ let tool_series_query_field =
             ~width ?utc_offset_min ?tool_name ()
           |> Result.map_error Gql_field_error.failed)
 
+let graphql_hive_status_query_field =
+  Schema.io_field "graphqlHiveStatus"
+    ~doc:
+      "The [graphql_hive] settings, where this server's schema publish \
+       stands, and where its usage report stands. Operator only."
+    ~typ:(Schema.non_null (Graphql_hive_status.status_type ()))
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"graphqlHiveStatus" with
+      | Error msg -> Error msg
+      | Ok _live -> Ok (Graphql_hive_status.snapshot ()))
+
+let person_integrations_query_field =
+  Schema.io_field "personIntegrations"
+    ~typ:
+      (Schema.non_null (Schema.list (Schema.non_null Graphql_integrations.person_integration_typ)))
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"personIntegrations"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          (* Reads runtime.toml; an unreadable file is the error. *)
+          Person_integrations_view.load
+            ~base_path:live.Graphql_request_context.workspace_config.base_path
+          |> Result.map_error Gql_field_error.failed)
+
+let personal_keepers_query_field =
+  Schema.io_field "personalKeepers"
+    ~typ:
+      (Schema.non_null (Schema.list (Schema.non_null Graphql_integrations.personal_keeper_typ)))
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"personalKeepers"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          (* The Keepers of the person the caller is, read from the
+             authorization state of the request. The gate has refused a
+             service already; the match names it all the same. *)
+          (match live.Graphql_request_context.caller.Auth_gate.principal with
+           | Authz_types.Principal.Service _ ->
+               Error (Gql_field_error.Forbidden "only a person owns Keepers")
+           | Authz_types.Principal.Human user_id ->
+               Ok
+                 (Personal_keepers_view.load
+                    live.Graphql_request_context.sources.authz_state user_id)))
+
+let provider_accounts_query_field =
+  Schema.io_field "providerAccounts"
+    ~typ:(Schema.non_null Graphql_accounts.provider_accounts_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"providerAccounts"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          (* The accounts and Runtimes of the person the caller is. The
+             gate has refused a service already; the match names it all
+             the same. *)
+          (match live.Graphql_request_context.caller.Auth_gate.principal with
+           | Authz_types.Principal.Service _ ->
+               Error (Gql_field_error.Forbidden "only a person owns provider accounts")
+           | Authz_types.Principal.Human user_id ->
+               Provider_accounts_view.load_of_person
+                 ~base_path:live.Graphql_request_context.workspace_config.base_path
+                 live.Graphql_request_context.sources.authz_state user_id
+               |> Result.map_error (fun error ->
+                      Gql_field_error.Failed (Provider_accounts_view.error_message error))))
+
+let runtime_accounts_query_field =
+  Schema.io_field "runtimeAccounts"
+    ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_accounts.runtime_account_typ)))
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"runtimeAccounts"
+      with
+      | Error msg -> Error msg
+      | Ok _live ->
+          (* The runtime snapshot, the quota cells and the usage table are held
+             in memory. The program of each client is looked for on disk, and
+             so is a key file a Codex runtime names. *)
+          let view = Runtime_accounts_view.load ~now:(Time_compat.now ()) in
+          Ok
+            (List.map
+               (fun account ->
+                 { Graphql_accounts.ra_since = view.Runtime_accounts_view.since
+                 ; ra_account = account
+                 })
+               view.Runtime_accounts_view.accounts))
+
+let gate_slack_app_channels_query_field =
+  Schema.io_field "gateSlackAppChannels"
+    ~doc:
+      "The channels the Keeper's own Slack app is in, by name, as the app \
+       learned them since it last opened. Empty while no app of the \
+       Keeper has opened. A channel whose name Slack did not give is not \
+       listed."
+    ~typ:
+      (Schema.non_null
+         (Schema.list (Schema.non_null Graphql_gate_connectors.gate_connector_name_mapping_typ)))
+    ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
+    ~resolve:(fun info () keeper ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"gateSlackAppChannels"
+      with
+      | Error msg -> Error msg
+      | Ok _ ->
+          Ok
+            (Keeper_slack_channel_names.channels
+               ~keeper_name:(String.trim keeper)))
+
 let execution =
   Graphql_execution.create ~introspection:Graphql_request_context.Introspection_only
     ~query_name:"Query" ~mutation_name:"Mutation"
@@ -971,6 +1087,14 @@ let execution =
         ; repository_pulls_query_field
         ; Graphql_mounted_fields.runtime_observables_field
         ; Graphql_mounted_fields.world_memory_and_skills_fields.skills_field
+        ; Graphql_mounted_fields.keeper_identity_connections_field
+        ; Graphql_mounted_fields.keeper_addon_subscriptions_field
+        ; graphql_hive_status_query_field
+        ; person_integrations_query_field
+        ; personal_keepers_query_field
+        ; provider_accounts_query_field
+        ; runtime_accounts_query_field
+        ; gate_slack_app_channels_query_field
         ; board_hearths_query_field
         ; keeper_board_attention_query_field
         ; keeper_waiting_inventory_query_field
@@ -982,6 +1106,7 @@ let execution =
         ])
     ~read_first_fields:
       (Graphql_mounted_fields.models_metrics_query_field :: keeper_costs_query_field
+       :: Graphql_mounted_fields.board_post_memories_field
        :: Graphql_mounted_fields.world_memory_and_skills_fields.verification_requests_field
        :: runtime_metrics_query_field :: tool_quality_query_field :: tool_series_query_field
        :: (Graphql_mounted_fields.sandboxes_query_fields
@@ -1002,16 +1127,7 @@ let execution =
     ; goals_query_field
     ; keeper_groups_query_field
     ; verification_runs_query_field
-    ; Schema.io_field "graphqlHiveStatus"
-        ~doc:
-          "The [graphql_hive] settings, where this server's schema publish \
-           stands, and where its usage report stands. Operator only."
-        ~typ:(Schema.non_null (Graphql_hive_status.status_type ()))
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"graphqlHiveStatus" with
-          | Error msg -> Error msg
-          | Ok _live -> Ok (Graphql_hive_status.snapshot ()))
+    ; graphql_hive_status_query_field
     ; verification_rocq_query_field
     ; verification_evidence_query_field
     ; Schema.io_field "verificationSummary"
@@ -1252,107 +1368,17 @@ let execution =
                    (Models_connect_view.load
                       ~base_path:live.Graphql_request_context.workspace_config.base_path)
               |> Result.map_error Gql_field_error.failed)
-    ; Schema.io_field "personIntegrations"
-        ~typ:
-          (Schema.non_null (Schema.list (Schema.non_null Graphql_integrations.person_integration_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"personIntegrations"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              (* Reads runtime.toml; an unreadable file is the error. *)
-              Person_integrations_view.load
-                ~base_path:live.Graphql_request_context.workspace_config.base_path
-              |> Result.map_error Gql_field_error.failed)
-    ; Schema.io_field "personalKeepers"
-        ~typ:
-          (Schema.non_null (Schema.list (Schema.non_null Graphql_integrations.personal_keeper_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"personalKeepers"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              (* The Keepers of the person the caller is, read from the
-                 authorization state of the request. The gate has refused a
-                 service already; the match names it all the same. *)
-              (match live.Graphql_request_context.caller.Auth_gate.principal with
-               | Authz_types.Principal.Service _ ->
-                   Error (Gql_field_error.Forbidden "only a person owns Keepers")
-               | Authz_types.Principal.Human user_id ->
-                   Ok
-                     (Personal_keepers_view.load
-                        live.Graphql_request_context.sources.authz_state user_id)))
-    ; Schema.io_field "providerAccounts"
-        ~typ:(Schema.non_null Graphql_accounts.provider_accounts_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"providerAccounts"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              (* The accounts and Runtimes of the person the caller is. The
-                 gate has refused a service already; the match names it all
-                 the same. *)
-              (match live.Graphql_request_context.caller.Auth_gate.principal with
-               | Authz_types.Principal.Service _ ->
-                   Error (Gql_field_error.Forbidden "only a person owns provider accounts")
-               | Authz_types.Principal.Human user_id ->
-                   Provider_accounts_view.load_of_person
-                     ~base_path:live.Graphql_request_context.workspace_config.base_path
-                     live.Graphql_request_context.sources.authz_state user_id
-                   |> Result.map_error (fun error ->
-                          Gql_field_error.Failed (Provider_accounts_view.error_message error))))
-    ; Schema.io_field "runtimeAccounts"
-        ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_accounts.runtime_account_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"runtimeAccounts"
-          with
-          | Error msg -> Error msg
-          | Ok _live ->
-              (* Reads the runtime snapshot, the quota cells and the usage
-                 table held in memory. No file is read. Each program of a
-                 client is looked for once, by its path, so this does not go
-                 to the I/O pool. *)
-              let view = Runtime_accounts_view.load ~now:(Time_compat.now ()) in
-              Ok
-                (List.map
-                   (fun account ->
-                     { Graphql_accounts.ra_since = view.Runtime_accounts_view.since
-                     ; ra_account = account
-                     })
-                   view.Runtime_accounts_view.accounts))
+    ; person_integrations_query_field
+    ; personal_keepers_query_field
+    ; provider_accounts_query_field
+    ; runtime_accounts_query_field
     ; presets_query_field
     ; preset_query_field
     ; Graphql_mounted_fields.world_memory_and_skills_fields.skills_field
     ; runtime_metrics_query_field
     ; gate_connectors_query_field
     ; gate_connector_names_query_field
-    ; Schema.io_field "gateSlackAppChannels"
-        ~doc:
-          "The channels the Keeper's own Slack app is in, by name, as the app \
-           learned them since it last opened. Empty while no app of the \
-           Keeper has opened. A channel whose name Slack did not give is not \
-           listed."
-        ~typ:
-          (Schema.non_null
-             (Schema.list (Schema.non_null Graphql_gate_connectors.gate_connector_name_mapping_typ)))
-        ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]
-        ~resolve:(fun info () keeper ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"gateSlackAppChannels"
-          with
-          | Error msg -> Error msg
-          | Ok _ ->
-              Ok
-                (Keeper_slack_channel_names.channels
-                   ~keeper_name:(String.trim keeper)))
+    ; gate_slack_app_channels_query_field
     ; keeper_board_attention_query_field
     ; keeper_waiting_inventory_query_field
     ; keeper_tool_stats_query_field

@@ -401,15 +401,17 @@ let read_post_root ~config ~caller ~board_reader ~fields post_id =
   |> fun response ->
   Yojson.Safe.Util.(response |> member "data" |> member "boardPost")
 
-let graphql_pool_jobs () =
+let pool_jobs name =
   let open Yojson.Safe.Util in
   let lanes = Pool_wait.to_json () in
   [ "read"; "background" ]
   |> List.concat_map (fun lane ->
     lanes |> member lane |> member "by_name" |> to_list)
   |> List.filter (fun job ->
-    String.equal "Graphql_api.execute" (job |> member "name" |> to_string))
+    String.equal name (job |> member "name" |> to_string))
   |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+let graphql_pool_jobs () = pool_jobs "Graphql_api.execute"
 
 (* The roots read the Board, and a row reads its reactions, the karma and the
    chains when a field asks for them. All of it is one job on a worker. *)
@@ -1611,6 +1613,34 @@ let test_memories_of_one_post_are_put_together () =
     ([], [])
     (read (fun keeper -> keeper = "alice" || keeper = "carol"))
 
+(* Every asked name reads one answer: the request's own fiber has the memories
+   decoded, once, and the job that names them finds them there. *)
+let test_memories_are_decoded_once_for_a_request () =
+  with_board_workspace_env @@ fun ~env ~base_path ~config ->
+  let shared = create_post ~author:"alice" ~title:"Release plan" "v2 on Friday" in
+  remember ~base_path ~keeper:"alice" [ ("the release is on Friday", Some shared) ];
+  remember ~base_path ~keeper:"bob" [ ("v2 ships this week", Some shared) ];
+  let answer () =
+    let json =
+      exec_ok ~config ~board_reader:Board_access.Operator ~reads_keeper:(fun _ -> true)
+        "{ first: boardPostMemories { groups { postId memories { keeper memoryId } } } \
+         second: boardPostMemories { unreadableKeepers groups { title } } }"
+    in
+    Alcotest.(check (list string)) "no error" [] (error_messages json);
+    Yojson.Safe.to_string json
+  in
+  let expected = answer () in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let decodes = pool_jobs "Graphql_api.board_post_memories" in
+  let jobs = graphql_pool_jobs () in
+  Alcotest.(check string) "a worker gives the same answer" expected (answer ());
+  Alcotest.(check int) "the memories are decoded once" 1
+    (pool_jobs "Graphql_api.board_post_memories" - decodes);
+  Alcotest.(check int) "one job makes the answer" 1 (graphql_pool_jobs () - jobs)
+
 let () =
   Alcotest.run "graphql_board"
     [ ( "schema_and_auth"
@@ -1650,5 +1680,7 @@ let () =
             test_attachment_node_is_the_posts_attachment
         ; Alcotest.test_case "memories of one post are put together" `Quick
             test_memories_of_one_post_are_put_together
+        ; Alcotest.test_case "memories are decoded once for a request" `Quick
+            test_memories_are_decoded_once_for_a_request
         ] )
     ]

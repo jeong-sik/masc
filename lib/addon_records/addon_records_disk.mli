@@ -50,3 +50,12 @@ val replace :
     what it held before. The text is written to [temporary], a file in the same
     folder, synced and renamed, and then the folder is synced. After an error
     either of the two can be there after a crash. *)
+
+val replace_checked :
+  fsync:(Unix.file_descr -> unit) ->
+  check:(unit -> (unit, ([> Addon_records_errors.io_error ] as 'e)) result) ->
+  string -> string -> (unit, 'e) result
+(** Stage in a fresh private file beside the destination. After syncing the
+    bytes, run [check] immediately before rename. A refusal or write failure
+    removes the staged file. An error syncing the directory after rename
+    leaves the new file visible. *)

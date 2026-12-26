@@ -8,7 +8,6 @@ back must have the change and nothing else, and all the comments.
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Callable
 import json
 from pathlib import Path
@@ -218,18 +217,33 @@ class EditsInOcaml(unittest.TestCase):
         changes = [some_change(rng, document) for rng, document, _ in files]
         said = records.ask(self.folder(), [request for (_, _, text), values in zip(files, changes, strict=True)
                                            for request in (["settings", text], ["change settings", text, values])])
-        done: Counter[str] = Counter()
         for number, ((_, document, text), values) in enumerate(zip(files, changes, strict=True)):
             shown, answer = said[2 * number:2 * number + 2]
             wanted = changed(document, values)
-            done["refused" if wanted is None else "changed"] += 1
             with self.subTest(number, text=text, values=values, refused=answer.get("refused")):
                 self.assertEqual(shown, {"ok": settings_of(document)})
-                after = answer.get("ok")
-                self.assertEqual(tomllib.loads(after) if isinstance(after, str) else None, wanted)
-                if isinstance(after, str):
+                if wanted is None:
+                    self.assertIn("refused", answer)
+                    self.assertNotIn("ok", answer)
+                else:
+                    after = answer["ok"]
+                    self.assertEqual(tomllib.loads(after), wanted)
                     self.assertEqual([note for note in re.findall("# note [0-9]+;", text) if note not in after], [])
-        self.assertGreater(min(done["refused"], done["changed"]), 60, done)
+
+    def test_a_settings_batch_is_validated_as_a_whole(self) -> None:
+        source = ('[station]\nname = "첫 방송"\ntimezone = "Asia/Seoul"\n'
+                  '[participants]\nhosts = ["dj"]\n')
+        same = {"name": "첫 방송", "timezone": "Asia/Seoul"}
+        both = {"name": "다음 방송", "timezone": "America/New_York"}
+        invalid = [both | {"timezone": "No/Such_Zone"}, both | {"timezone": True}, both | {"absent": 1}]
+        kept, saved, *refused = records.ask(self.folder(), [
+            ["change settings", source, values] for values in (same, both, *invalid)])
+        self.assertEqual(kept, {"ok": source})
+        self.assertEqual(tomllib.loads(saved["ok"]), {"station": both, "participants": {"hosts": ["dj"]}})
+        for values, answer in zip(invalid, refused, strict=True):
+            with self.subTest(values=values):
+                self.assertIn("refused", answer)
+                self.assertNotIn("ok", answer)
 
     def test_a_speaker_changes_and_nobody_else(self) -> None:
         files = self.files(82_000, SPEAKERS)
@@ -242,7 +256,6 @@ class EditsInOcaml(unittest.TestCase):
             asked.append((who, some_profile(rng, document) if same is None else same))
         said = records.ask(self.folder(), [["change speaker", text, who, f"speech = {stations.toml(profile)}"]
                                            for (_, _, text), (who, profile) in zip(files, asked, strict=True)])
-        done: Counter[str] = Counter()
         for number, ((_, document, text), (who, profile), answer) in enumerate(zip(files, asked, said, strict=True)):
             before = profile_of(document, who)
             try:
@@ -250,20 +263,84 @@ class EditsInOcaml(unittest.TestCase):
             except ValueError:
                 wanted = None
             kind = "refused" if wanted is None else "the same" if wanted == before else "changed"
-            done[kind] += 1
             with self.subTest(number, text=text, who=who, profile=profile, refused=answer.get("refused")):
                 after = answer.get("ok")
                 match kind:
                     case "refused":
-                        self.assertIsNone(after)
+                        self.assertIn("refused", answer)
+                        self.assertNotIn("ok", answer)
                     case "the same":
                         self.assertEqual(after, text)
                     case _:
                         assert isinstance(after, str)
                         self.assertEqual(profile_of(tomllib.loads(after), who), wanted)
                         self.assertEqual(without(tomllib.loads(after), who), without(document, who))
-        self.assertGreater(min(done.values()), 15, done)
-        self.assertEqual(len(done), 3, done)
+
+    def test_changing_direction_preserves_the_existing_models_and_preset(self) -> None:
+        source = ('[station]\ntimezone = "Asia/Seoul"\n[participants.speech.ann]\n'
+                  'models = [ "supertonic", "runtime" ] # in this order\n'
+                  'backchannel_models = ["eleven_v4_turbo"]\nsupertonic_voice = "F1"\ndirection = "보통"\n')
+        before = tomllib.loads(source)["participants"]["speech"]["ann"]
+        same_models = {**before, "direction": "천천히"}
+        different = {"models": ["runtime"], "direction": "천천히"}
+        asked = [same_models, before, different, {"models": []}]
+        changed, kept, replaced, refused = records.ask(self.folder(), [
+            ["change speaker", source, "ann", f"speech = {stations.toml(profile)}"] for profile in asked])
+        after = tomllib.loads(changed["ok"])
+        self.assertEqual(after["participants"]["speech"]["ann"], same_models)
+        self.assertEqual(profile_of(after, "ann"), SpeechProfile.parse(same_models, {}))
+        self.assertEqual(kept, {"ok": source})
+        updated = tomllib.loads(replaced["ok"])
+        self.assertEqual(profile_of(updated, "ann"), SpeechProfile.parse(different, {}))
+        self.assertNotIn("supertonic_voice", updated["participants"]["speech"]["ann"])
+        self.assertIn("refused", refused)
+
+    def test_the_original_is_checked_after_sync_and_staging_files_are_private(self) -> None:
+        root = self.folder()
+        before, ours, theirs = (f'[station]\nname = "{name}"\n' for name in ("첫 방송", "새 편성", "다른 편성"))
+        cases = (("raced", ["another", theirs], theirs, "started", False),
+                 ("file failure", "file", before, "started", False),
+                 ("directory failure", "directory", ours, "started", False),
+                 ("saved", None, ours, "done", True))
+        for label, event, wanted, state, saved in cases:
+            with self.subTest(case=label):
+                parent = root / label
+                parent.mkdir(mode=0o700)
+                path = parent / "station.toml"
+                path.write_text(before)
+                path.chmod(0o600)
+                unrelated = parent / "unrelated"
+                unrelated.write_text("untouched")
+                stale = parent / "station.toml.new"
+                stale.symlink_to(unrelated)
+                [answer] = records.ask(root / "store", [["observe save", str(path), before, ours, event]])
+                self.assertEqual(answer, {"ok": {"saved": saved, "changed": state}})
+                self.assertEqual(tomllib.loads(path.read_text()), tomllib.loads(wanted))
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertTrue(stale.is_symlink())
+                self.assertEqual(unrelated.read_text(), "untouched")
+                self.assertEqual(set(parent.iterdir()), {path, unrelated, stale})
+
+    def test_a_no_op_keeps_the_original_and_still_checks_the_revision(self) -> None:
+        root = self.folder()
+        path = root / "station.toml"
+        text = '[station]\ntimezone = "Asia/Seoul"\n'
+        path.write_text(text)
+        path.chmod(0o600)
+        old_inode = path.stat().st_ino
+        other = '[station]\ntimezone = "Asia/Tokyo"\n'
+        answers = records.ask(root / "store", [
+            ["observe save", str(path), text, text, "file"],
+            ["observe save", str(path), other, other, None],
+            ["change settings", text, {"timezone": False}],
+            ["change settings", text, {"unknown": False}],
+        ])
+        self.assertEqual(answers[0], {"ok": {"saved": True, "changed": "nothing"}})
+        self.assertEqual(answers[1], {"ok": {"saved": False, "changed": "nothing"}})
+        self.assertIn("refused", answers[2])
+        self.assertIn("refused", answers[3])
+        self.assertEqual(path.stat().st_ino, old_inode)
+        self.assertEqual(path.read_text(), text)
 
     def test_a_file_that_somebody_else_changed_is_not_overwritten(self) -> None:
         folder = self.folder()

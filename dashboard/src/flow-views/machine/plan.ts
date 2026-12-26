@@ -6,7 +6,7 @@ import type { Measure } from '../kit/words'
 import type { Box, StageSize, Thing } from '../look'
 import type { FlowScene } from '../scene'
 import { boardOf, type Board, type HeldBoard } from './board'
-import { awayFrom, cablesOf, tagRoom, thicknessFor, trunkPath, type Cables, type Point } from './cables'
+import { awayFrom, cablesOf, thicknessFor, trunkPath, type Cables, type Lead, type Point } from './cables'
 import { paperOf, type Paper } from './paper'
 import { rackOf, type HeldRack, type Rack } from './rack'
 import { DOT, GLASS_EDGE, candleSlots, type Seats } from './display'
@@ -54,7 +54,7 @@ export function planOf(scene: FlowScene, { width, height }: Pick<StageSize, 'wid
 
   const desk = boardBody.x - rackBox.x - rackBox.w, size = clamp(120, Math.min(desk * 0.64, tall * 0.32), 240)
   const clock = desk < size - 2 * RIM ? null : { x: rackBox.x + rackBox.w + desk / 2 + 2, y: body + size / 2 + 8, size }
-  const cables = cablesOf(scene, rack, board, boardBody.x, height - 12, clock === null ? body + 8 : clock.y + size / 2 + 16, fresh, thick)
+  const cables = cablesOf(scene, rack, board, boardBody.x, height - 12, clock === null ? body + 8 : clock.y + size / 2 + 16, fresh, thick, measure)
   return {
     plan: { width, height, paper, display, glass, rack, boardBody, board, clock, cables, paths: cables.trunks.map((t) => trunkPath(t, cables.floor)) },
     held: { room, board: boardHeld, rack: rackHeld },
@@ -75,15 +75,21 @@ const PLUG_REACH = 5
 const LEAST_REACH = 26
 const widened = ({ x, y, w, h }: Rect, least: number): Rect => { const wide = Math.max(w + 6, least), high = Math.max(h + 6, least); return { x: x + (w - wide) / 2, y: y + (h - high) / 2, w: wide, h: high } }
 
-/** The plug under a hand, with the tag beside it. */
-function plugAt(plan: Plan, x: number, y: number) {
+/** Prefer a visible plug or tag over any neighbouring plug's extra reach. */
+function plugAt(plan: Plan, x: number, y: number): Lead | null {
+  let nearest: Lead | null = null, distance = Infinity
   for (const trunk of plan.cables.trunks) {
     if (trunk.laying) continue
     for (const lead of trunk.leads) {
-      if (Math.hypot(lead.x - x, lead.y - y) <= Math.min(12, lead.r + PLUG_REACH) || within({ x: lead.x, y: lead.y - 9, w: lead.r + tagRoom(lead.tag), h: 18 }, x, y)) return lead
+      const d = Math.hypot(lead.x - x, lead.y - y)
+      if (d <= lead.r || (lead.tag !== null && within(lead.tag, x, y))) return lead
+      if (d < distance && d <= Math.min(12, lead.r + PLUG_REACH)) {
+        nearest = lead
+        distance = d
+      }
     }
   }
-  return null
+  return nearest
 }
 
 function flowAt(plan: Plan, x: number, y: number): string | null {

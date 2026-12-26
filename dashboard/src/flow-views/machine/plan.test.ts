@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { branchKey, MUCH_BACKLOG, type FlowScene, type SceneEnd } from '../scene'
 import { NOW, end, flow, keeper, sample, scene, working } from '../kit/scenes.test-fixture'
-import { FIGURE_ROW, freshLines, NO_LINES, plugRow } from './cables'
+import { FIGURE_ROW, freshLines, NO_LINES, plugRow, TAG_FONT } from './cables'
 import { reachedBy } from './display'
 import { boxOf, groundOf, planOf, type Held } from './plan'
 import type { Rect } from './type'
@@ -25,6 +25,23 @@ const apart = (a: Rect, b: Rect): boolean => a.x + a.w <= b.x + 0.01 || b.x + b.
 const inside = (a: Rect, b: Rect): boolean => a.x >= b.x - 0.01 && a.y >= b.y - 0.01 && a.x + a.w <= b.x + b.w + 0.01 && a.y + a.h <= b.y + b.h + 0.01
 
 describe('the places of the machine', () => {
+  it('hits the visible end of a measured tag and drops the tag when its font cannot fit', () => {
+    const facts = scene([working('ada')], [flow('news', 0, [['ada', 42]])])
+    const draw = (width: number) => planOf(facts, SIZES[0], NOW, null, false, new Set(),
+      (text, font) => font === TAG_FONT ? width : measure(text, font)).plan
+    const board = draw(70)
+    const tag = board.cables.trunks[0]?.leads[0]?.tag
+    if (!tag) throw new Error('delivery tag missing')
+    const ground = pressed(board, facts)
+    expect(ground.gripAt(tag.x + tag.w - 1, tag.y + tag.h / 2)).toEqual({
+      kind: 'end', flow: 'news', end: end('ada').key,
+    })
+    expect(ground.gripAt(tag.x + tag.w + 1, tag.y + tag.h / 2)).toBeNull()
+    const resized = draw(SIZES[0].width)
+    expect(resized.cables.trunks[0]?.leads[0]?.tag).toBeNull()
+    expect(pressed(resized, facts).gripAt(tag.x + tag.w - 1, tag.y + tag.h / 2)).toBeNull()
+  })
+
   it('keeps each flow and its own switch usable when the large meters no longer fit', () => {
     const facts = sample(140, 45), first = plan(facts)
     const { plan: made } = plan(facts, { width: 1040, height: 504 }, first.held)

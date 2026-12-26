@@ -3,7 +3,7 @@
 import { branchKey } from '../scene'
 import { el, keyed, put } from '../kit/elements'
 import type { Lighting } from '../kit/lighting'
-import type { Lead, Trunk } from './cables'
+import { TAG_FONT, type Lead, type Trunk } from './cables'
 import type { Plan } from './plan'
 import { hueFor } from './wires'
 
@@ -26,16 +26,18 @@ export function plugsIn(layer: HTMLElement): Plugs {
   })
   const tags = keyed<Plug>(layer, key, () => el('b', 'tag'), (plug, tag) => {
     const { lead } = plug
+    if (lead.tag === null) return
+    const { x, y, w, h, text } = lead.tag
     tag.classList.toggle('torn', lead.torn)
-    tag.style.cssText = `left:${lead.x + lead.r - 3}px;top:${lead.y}px`
+    tag.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;font:${TAG_FONT}`
     colours(tag, plug)
-    put(tag, lead.tag)
+    put(tag, text)
   })
   return {
     place(plan) {
       const all = plan.cables.trunks.flatMap((trunk) => trunk.leads.map((lead) => ({ trunk, lead })))
       caps.sync(all)
-      tags.sync(all.filter(({ lead }) => lead.tag !== ''))
+      tags.sync(all.filter(({ lead }) => lead.tag !== null))
     },
     shine(light, without) {
       const set = ({ trunk, lead }: Plug, part: HTMLElement) => {

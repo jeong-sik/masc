@@ -12,7 +12,7 @@
 
 | Surface | 경로 | 스타일 시스템 | Active 테마 |
 |---------|------|----------------|------|
-| `dashboard/` | `/dashboard/*` | React + Tailwind v4 (`src/styles/tokens.generated.css`) + 7개 lean CSS (`base`, `primitives`, `shell`, `charts`, `chat`, `surfaces`, `user-prefs`) | `dark` (기본), `light`, `high-contrast-dark`, `high-contrast-light` (+ `userPrefs` 프리셋 `midnight` / `ash` / `paper-sepia`) |
+| `dashboard/` | `/dashboard/*` | React + Tailwind v4 (`src/styles/tokens.generated.css`)와 화면별 CSS | `dark` (기본), `light`, 고대비, 색상과 그림 프리셋(§4) |
 | `lib/masc_tui/` | OCaml 5.5 + Eio TUI | `Theme.t` (Oklab 대비 보정 ≥ 4.5:1) + `Typography` 4-tier + `Say.t` | 14개 프리셋 (`config/themes/*.toml`) |
 
 디자인 시스템 토큰 정의는 `dashboard/design-system/tokens/source.ts` SSOT에서 codegen(`pnpm --dir dashboard tokens:build`)으로 2개 artifact를 emit한다 (§6.1). 대시보드는 생성된 토큰과 사용자 설정 스타일을 `src/main.ts`에서 읽는다. [CSS 구조](../CSS-ARCHITECTURE.md)를 참고한다.
@@ -163,6 +163,27 @@
 - 모습 하나는 `src/workspaces/lanes/looks/<id>/` 안의 코드로, 자기 shadow root 안에만 그린다. 이 폴더는 raw hex를 쓸 수 있고 §6.2의 간격 눈금을 따르지 않아도 되며, 자기 글꼴을 쓸 수 있다. `<id>/<id>.css`는 shadow root 안에만 들어가 디자인 규칙 시험이 읽지 않는다. 카드에 닿는 `<id>/cards.css`와 `looks/*.css`는 다른 화면처럼 읽는다. 다른 화면은 이 폴더의 색과 글꼴을 가져다 쓰지 않는다.
 - 카드, 질문, 되돌리기는 화면이 한 번만 만들고 모든 모습에 같이 쓴다. 색은 모습이 정한 셋(바탕, 글자, 강조)만 입는다. 셋은 `looks/catalogue.ts`에 있다.
 - 나머지 규칙은 그대로 따른다. 글자는 11px 이상이다. 모션을 줄인 사람에게는 멈춘 그림을 보이고, 전달이 지나가는 표시는 만들지 않는다. 자리가 모자라 접힌 질문도 하나씩 가리키고 열 수 있다. 누르는 것은 키보드로도 닿는다.
+
+### 4.4 대시보드 그림 테마
+
+상단의 테마 선택기와 계정 화면, 명령 팔레트에서 같은 `userPrefs.theme`을 바꾼다.
+처음에는 `dark`다. 전체 테마를 바꿔도 `lanesLook`은 그대로다.
+
+| ID | 이름 | 바탕 | 그림 |
+|---|---|---|---|
+| `glass` | 유리 | 어두움 | 색유리, 장미창, 빛줄기 |
+| `cult` | 촛불 | 어두움 | 아치, 촛대, 불꽃 |
+| `btop` | 터미널 | 어두움 | 인광, 문자 격자, 주사선 |
+| `machine` | 기계 | 밝음 | 케이블, 금속, 스위치 |
+| `ink` | 먹 | 밝음 | 산수, 한지, 낙관 |
+
+- `data-theme-preset`은 고른 프리셋이다. 그림을 입힐 때만 문서 루트에 `data-dashboard-look`을 붙인다.
+  직접 고른 고대비, 시스템을 따를 때의 고대비, 강제 색에서는 떼고 명암을 유지한다.
+- `src/styles/looks/`에서 기존 표면·글자·경계·상태 토큰을 바꾼다.
+  기본 강조색일 때는 각 그림의 강조색을 쓴다. 따로 고른 강조색은 유지한다.
+- 머리글의 글꼴과 배경 그림은 테마 내부에서만 정한다. 본문과 코드는 사용자 설정을 따른다.
+  장식은 클릭이나 읽기 순서에 들어가지 않는다. 움직임을 줄이면 정지 화면을 쓴다.
+  그림과 애니메이션을 뺀 상태에서도 상태와 선택을 알 수 있어야 한다.
 
 ---
 

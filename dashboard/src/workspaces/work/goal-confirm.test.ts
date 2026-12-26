@@ -1,5 +1,6 @@
 import { act, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
@@ -362,30 +363,64 @@ describe('confirming a proven Goal', () => {
     expect(inbox.row('Goal b')).toBeDefined()
   })
 
-  it('leaves the person at the Goal they went on to, and tells a refusal where they are', async () => {
-    const refusal = gate()
-    serve(
+  it('lets a second Goal be confirmed before the first answers, keeping each decision with its Goal', async () => {
+    const first = gate()
+    const second = gate()
+    const replies = [first.opened, second.opened]
+    const confirmations = serve(
       [goal('a', 'AWAITING_CONFIRMATION', proven('a')), goal('b', 'AWAITING_CONFIRMATION', proven('b'))],
-      () => ({ __typename: 'GoalConfirmationFailed', detail: 'the Goal has another proof now' }),
-      { hold: (operation) => (operation === 'GoalConfirmMutation' ? refusal.opened : null) },
+      () => ({ __typename: 'GoalConfirmationFailed', detail: replies.length === 2 ? 'a changed' : 'b changed' }),
+      { hold: (operation) => (operation === 'GoalConfirmMutation' ? replies.shift() ?? null : null) },
     )
     const inbox = await openInbox(2)
     fireEvent.click(inbox.row('Goal a')!)
-    inbox.press()
+    await act(async () => inbox.press())
     fireEvent.click(inbox.row('Goal b')!)
-    // One decision at a time.
-    expect(inbox.button().disabled).toBe(true)
-    await act(async () => refusal.open())
-    await waitFor(() => expect(inbox.button().disabled).toBe(false))
+    expect(inbox.button().disabled).toBe(false)
+    await act(async () => inbox.press())
+    expect(confirmations).toMatchObject([
+      { input: { goalId: nodeId('a'), requestId: 'vr-a' } },
+      { input: { goalId: nodeId('b'), requestId: 'vr-b' } },
+    ])
+    await act(async () => first.open())
+    await waitFor(() => expect(shellToasts.value.some((toast) => toast.message.includes('a changed'))).toBe(true))
+    expect(within(inbox.detail()).getByRole('button', { name: '확정 중…' })).toMatchObject({ disabled: true })
     expect(inbox.detail().textContent).toContain('Rows of b counted')
     expect(within(inbox.detail()).queryByRole('alert')).toBeNull()
-    expect(shellToasts.value.map((toast) => toast.message).join('\n')).toContain('the Goal has another proof now')
-
-    await act(async () => inbox.press())
+    await act(async () => second.open())
     await waitFor(() => {
-      expect(within(inbox.detail()).getByRole('alert').textContent).toContain('the Goal has another proof now')
+      expect(within(inbox.detail()).getByRole('alert').textContent).toContain('b changed')
+      expect(inbox.button().disabled).toBe(false)
     })
+  })
+
+  it('checks the Goal again when the answer is lost and lets a still pending decision be retried', async () => {
+    const lost = gate()
+    const confirmations = serve(
+      [goal('a', 'AWAITING_CONFIRMATION', proven('a'))],
+      () => ({ __typename: 'GoalConfirmed', goal: goal('a', 'COMPLETED', confirmed('a')) }),
+      { hold: (operation) => (operation === 'GoalConfirmMutation' ? lost.opened : null) },
+    )
+    const inbox = await openInbox(1)
+    const before = inboxGoalsRead.answers.peek()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => inbox.press())
+      await act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_POST_TIMEOUT_MS - 1) })
+      expect(within(inbox.detail()).getByRole('button', { name: '확정 중…' })).toMatchObject({ disabled: true })
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    } finally {
+      vi.useRealTimers()
+      lost.open()
+    }
+    await waitFor(() => expect(inboxGoalsRead.answers.peek()).toBeGreaterThan(before))
+    const alert = within(inbox.detail()).getByRole('alert').textContent
+    expect(alert).toContain('결과를 확인하지 못했습니다')
+    expect(alert).not.toContain('실패')
     expect(inbox.button().disabled).toBe(false)
+    await act(async () => inbox.press())
+    await waitFor(() => expect(inbox.row('Goal a')).toBeUndefined())
+    expect(confirmations).toHaveLength(2)
   })
 
   it('opens the next request when the person comes back to an Inbox they left before the answer', async () => {

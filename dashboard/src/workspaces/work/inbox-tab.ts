@@ -1222,7 +1222,11 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const goalAnswered = (key: string, title: string, refusal: string | null) => {
     end(key)
-    if (refusal !== null) return report(key, 'err', `목표 "${title}" 완료 확정 실패: ${refusal}`)
+    if (refusal !== null) {
+      report(key, 'err', `목표 "${title}" · ${refusal}`)
+      void loadInbox('manual', ['goal_confirmation'])
+      return
+    }
     report(key, 'ok', `목표 "${title}" 완료 확정됨`)
     // The answer has moved the Goal in the Relay store, which its list follows, so nothing marks it as decided here.
     goOnFrom(key)

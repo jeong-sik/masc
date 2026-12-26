@@ -337,8 +337,49 @@ async function changeReceiver(page) {
   record({ label: 'move-and-undo', restored })
 }
 
-async function checkCards(page, engine) {
+async function examineBelow(page, card, phase) {
+  const rects = await card.evaluate(node => {
+    const bounds = element => {
+      const { x, y, width, height } = element.getBoundingClientRect()
+      return [x, y, width, height]
+    }
+    const [x, y, w, h] = bounds(node)
+    const layers = document.elementsFromPoint(x + w/2, y + h + 32).map(e => [e.tagName, String(e.className).slice(0,36)])
+    return { x, y, w, h, foot: bounds(node.querySelector('.lk-foot')), layers,
+      overflow: node.scrollHeight - node.clientHeight, transform: getComputedStyle(node).transform }
+  })
+  const png = await page.screenshot({ path: join(out, 'below-' + phase + '.png') })
+  const pixels = await page.evaluate(async ({ png, rect }) => {
+    const image = new Image()
+    image.src = 'data:image/png;base64,' + png
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    canvas.height = image.height
+    const c = canvas.getContext('2d')
+    c.drawImage(image, 0, 0)
+    const row = Math.ceil(rect.y + rect.h)
+    const height = canvas.height - row
+    const data = c.getImageData(0, row, canvas.width, height).data
+    let n=0, x0=canvas.width, y0=canvas.height, x1=-1, y1=-1
+    for (let j=0;j<height;j++) for (let i=0;i<canvas.width;i++) {
+      const start = 4*(j*canvas.width+i)
+      if (data[start] || data[start+1] || data[start+2] || data[start+3]!==255) continue
+      n++
+      x0=Math.min(i,x0); x1=Math.max(i,x1); y0=Math.min(j+row,y0); y1=Math.max(j+row,y1)
+    }
+    return { n, rect: n ? [x0,y0,x1+1,y1+1] : null }
+  }, { png: png.toString('base64'), rect: rects })
+  record({ label: 'below-' + phase, ...rects, pixels })
+}
+
+async function checkCards(page, engine, variant) {
   await page.setViewportSize({ width: 1460, height: 932 })
+  if (variant?.css) await page.evaluate(css => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync(css)
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+  }, variant.css)
   const initial = await page.evaluate(() => document.adoptedStyleSheets.length)
   const frame = page.getByTestId('lanes-look')
   const walk = frame.getByRole('listbox')
@@ -373,8 +414,21 @@ async function checkCards(page, engine) {
   const last = glass.locator('.lk-bars i:last-child b')
   await older.waitFor()
   const before = await style(older.locator('b')), now = await style(last), windowCard = await style(glass)
+  if (variant?.name === 'trace') await examineBelow(page, glass, 'before')
   await older.hover()
   await settled(older.locator('b'))
+  if (variant) {
+    await examineBelow(page, glass, variant.name)
+    if (variant.name === 'trace') {
+      await page.mouse.move(1, 1)
+      await settled(older.locator('b'))
+      await examineBelow(page, glass, 'unhover')
+      await page.keyboard.press('Escape')
+      await glass.waitFor({ state: 'hidden' })
+      await page.screenshot({ path: join(out, 'below-closed.png') })
+    }
+    return
+  }
   const after = await style(older.locator('b'))
   record({ label: engine + '-glass-csp', windowCard, before, now, after, sheets: await sheets() - initial })
   await screenshot('glass')
@@ -498,6 +552,21 @@ async function run(engine, url, tab) {
     try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name())) }
     catch (error) { report.failures.push(engine.name() + ' csp: ' + error.message); console.error(error) }
     if (engine !== chromium) return
+    for (const [name, css] of [
+      ['trace', ''],
+      ['no-scroll-animation', '.lk-card > .lk-foot::before { content: none !important }'],
+      ['no-sticky', '.lk-card > .lk-foot { position: relative !important; bottom: auto !important }'],
+      ['no-transform', '.lk-card { transform: none !important; left: 317px !important; top: 84px !important }'],
+      ['no-shadow', '.lk-card { box-shadow: none !important }'],
+      ['no-canvas', '.lk-stage { opacity: 0 !important }'],
+      ['no-arrival', '.lk-card { animation: none !important }'],
+      ['separate', '.lk-card { isolation: isolate !important }'],
+      ['clip', '.lk-card { overflow: clip !important }'],
+      ['no-gradient', '.lk-card > .lk-foot { background: transparent !important }'],
+    ]) {
+      try { await isolated(browser, new URL('?transfer&bars', tab), page => checkCards(page, engine.name(), {name, css})) }
+      catch (error) { report.failures.push('below ' + name + ': ' + error.message); console.error(error) }
+    }
     try {
       await checkFlowFrames(browser, new URL('../', url))
       record({label: 'first-frame', visibleAtMount: false, clickedAfterResize: true})

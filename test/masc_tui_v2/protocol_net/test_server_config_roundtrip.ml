@@ -83,6 +83,10 @@ let test_config_schema_server_to_tui_roundtrip () =
           code_reviewer = \"review\"\n\
           [runtime.orders.primary]\n\
           max-context = 64000\n\
+          [fusion]\n\
+          enabled = true\n\
+          [fusion.presets.trio]\n\
+          judge = \"primary\"\n\
           [workspace_only.presets.main]\n\
           seats = [\"local.sample\"]\n\
           [graphql_hive]\n\
@@ -140,8 +144,11 @@ let test_config_schema_server_to_tui_roundtrip () =
          in
          Alcotest.(check bool) "the server offers the order's written context limit" true
            (offered_value "runtime.orders.primary.max-context" = Some (`Int 64000));
-         Alcotest.(check bool) "no setting edits a table outside the runtime schema" true
-           (Option.is_none (offered_value "workspace_only.presets.main.seats"));
+         List.iter
+           (fun key ->
+              Alcotest.(check bool) (key ^ " has no global editor") true
+                (Option.is_none (offered_value key)))
+           [ "fusion.enabled"; "fusion.presets.trio.judge"; "workspace_only.presets.main.seats" ];
          let decoded =
            match Wc.decode_config_schema raw_runtime_json with
            | Ok s -> s

@@ -1,0 +1,12 @@
+From MascRadioReel Require Import RadioReelLaws.
+
+Print Assumptions every_booking_names_a_valid_minute_and_a_period.
+Print Assumptions only_an_original_contains_music.
+Print Assumptions a_notice_never_names_a_minute.
+Print Assumptions suspension_bars_new_starts.
+Print Assumptions suspension_only_spares_an_unrestricted_notice.
+Print Assumptions the_entire_recording_is_allowed.
+Print Assumptions the_closing_second_is_outside.
+Print Assumptions a_late_start_cannot_backdate_a_campaign.
+Print Assumptions a_served_booking_never_plays_again.
+Print Assumptions each_booking_fits_and_has_rested.

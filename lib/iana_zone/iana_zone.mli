@@ -40,3 +40,10 @@ val offset_seconds : t -> int -> int
 
 val local_day : t -> int -> int
 (** The local date of an instant as days since 1970-01-01. *)
+
+val hourly : t -> minute:int -> (int -> int * int)
+(** [hourly zone ~minute] locates the last occurrence at or before a
+    Unix second and the first strictly after it, for minute 0 to 59 of
+    every local hour. A skipped minute has no occurrence. A repeated
+    minute has both, including when the offset changes by half an hour.
+    Build the lookup once per minute and zone. *)

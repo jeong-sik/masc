@@ -81,14 +81,6 @@ let timing kind (row : Table.table) ~seconds = match kind with
     else Table.error "%s does not last for a whole beat" row.place
   | Backgrounds -> Ok Background
 
-let approved t (row : Table.table) sha256 =
-  let master = Filename.concat (Filename.dirname t.manifest) (Filename.concat "programme-music" (sha256 ^ ".mp3")) in
-  let* sound = Radio_station.File.read master ~most:Voice.most_bytes in
-  match sound with
-  | None -> Table.error "%s names a recording that is not there" row.place
-  | Some sound when String.equal Digestif.SHA256.(to_hex (digest_string sound)) sha256 -> Ok sound
-  | Some _ -> Table.error "%s names a recording with other contents" row.place
-
 (* A file has the name of everything the list says of it. *)
 let file kind (row : Table.table) =
   let field (key, value) = match Table.text_of value, Table.whole_of value, Table.number_of value with
@@ -100,24 +92,18 @@ let file kind (row : Table.table) =
   let* digest = Addon_records.Json.digest_of_values [ `String (name kind); `Assoc fields ] in
   Option.to_result ~none:"a recording has no such name" (Voice.of_string ("theme-" ^ digest ^ ".mp3"))
 
-let copied ~folder file sound =
-  let* () = match Voice.read ~folder file ~most:Voice.most_bytes with
-    | Ok (Some { content; _ }) when String.equal content sound -> Ok ()
-    | Ok (Some _ | None) | Error _ -> Voice.save ~folder file sound in
-  let* checked = Voice.look ~folder file in
-  Option.to_result ~none:"the copy of a recording is gone" checked
-
 let cue t kind row =
   let* row = Table.table (name kind) row in
   let* () = all_of (keys kind) row in
   let* channel = Table.required Text.slug row "channel" in
   let* title = title row "title" in
   let* sha256 = Table.required Text.sha256 row "sha256" in
-  let* sound = approved t row sha256 in
+  let folder = Filename.concat (Filename.dirname t.manifest) "programme-music" in
+  let* sound = Voice.master ~folder ~sha256 in
   let* seconds = Mp3.seconds ~live:false sound in
   let* timing = timing kind row ~seconds in
   let* file = file kind row in
-  let+ checked = copied ~folder:t.folder file sound in
+  let+ checked = Voice.install ~folder:t.folder file sound in
   { channel; title; file; sha256; seconds; timing; checked }
 
 (* A programme has one opening. The others may be several, but not the same one twice. *)

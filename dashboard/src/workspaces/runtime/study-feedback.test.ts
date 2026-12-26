@@ -84,7 +84,9 @@ it('compares practice with a rubric or multiple selections locally and clears it
   if (!missed) throw new Error('missing practice card')
   const rubric = ['사실을 기록한다', '계획과 구분한다']
   const essay = { ...missed, item: 'essay', mode: 'written' as const, choices: [], expected: rubric }
-  const multiple = { ...missed, mode: 'multi' as const, expected: ['Facts', 'Plans'] }
+  const multiple = data.answers.find(entry => entry.item === 'multi')
+  if (!multiple) throw new Error('missing multiple-choice question')
+  expect(multiple).toMatchObject({ mode: 'multi', expected: ['Facts', 'Plans'] })
   const request = vi.spyOn(globalThis, 'fetch')
   try {
     const deck = { ...data, review: [multiple, essay] }

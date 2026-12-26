@@ -16,6 +16,7 @@
      a refused ask, a superseded session and two scopes. For twice and
      twice-judged the two review responses were corrected to match the
      last answers graded from the log, as in the question rows.
+     The log and question row use the worker's [multi] mode for [s01-ask/q1].
    - ties: UTC. Two sessions answering one item at one time, more missed
      topics than the scorecard lists with tied counts, sources posed twice
      and two quotes of one blob, a topic whose last item was judged void,

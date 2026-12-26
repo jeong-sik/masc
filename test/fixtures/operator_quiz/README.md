@@ -7,7 +7,10 @@
 복습에도 각각 `a`와 `b`가 있어야 한다.
 채점자가 판정을 바꿔도 답을 다시 쓰지 않는다.
 
-저장소 루트에서 아래 명령으로 두 복습 행의 응답을 다시 만든다.
+`s01-ask`의 복수 선택 문항은 현재 워커가 쓰는 `multi`로 맞췄다.
+로그와 `quiz/questions`가 같은 값을 쓴다.
+
+저장소 루트에서 아래 명령으로 복수 선택 문항과 두 복습 행의 응답을 다시 만든다.
 현재 워커를 호출하지 않는다. 최초 출력과 답안 로그에서 계산한다.
 결과를 표준 출력으로 내보내니 파일을 바꾸기 전에 차이를 확인한다.
 
@@ -21,6 +24,12 @@ folder = Path("test/fixtures/operator_quiz/grading")
 original = "c5f2b7d49132310fb792f3ffebfb7e5029fe1f29"
 output = json.loads(check_output(["git", "show", f"{original}:{folder}/observation.json"]))
 events = [json.loads(line) for line in (folder / "operator-quiz/log.jsonl").read_text().splitlines()]
+
+pose, = (e for e in events if e["event"] == "posed" and e["item_id"] == "multi")
+question, = (r["fields"]["question"] for r in output["rows"]
+             if r["lane_id"] == "quiz/questions" and r["fields"]["item_id"] == pose["item_id"])
+assert question["mode"] == "multiple" and pose["question"]["mode"] == "multi"
+question["mode"] = pose["question"]["mode"]
 
 for ask_id in ("s03-ask", "s04-ask"):
     pose, = (e for e in events if e["event"] == "posed" and e["ask_id"] == ask_id)

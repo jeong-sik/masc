@@ -51,16 +51,19 @@ export interface FontFolder extends FontStore {
   miss(family: Family, why: string): void
 }
 
+const REGULAR = 400, MEDIUM = 500
 /** The one CSS takes for a weight: level or lighter below 400, level or heavier above 500, and up to 500 first between them. */
 export function weightFor(weights: readonly number[], wanted: number): number {
   const up = weights.filter(w => w >= wanted).sort((a, b) => a - b), down = weights.filter(w => w < wanted).sort((a, b) => b - a)
-  const REGULAR = 400, MEDIUM = 500
   const order = wanted > MEDIUM ? [...up, ...down] : wanted < REGULAR ? [...up.filter(w => w === wanted), ...down, ...up] : [...up.filter(w => w <= MEDIUM), ...down, ...up]
   return order[0]!
 }
 
-export const styleFor = (family: Family, { weight, italic }: Pick<Used, 'weight' | 'italic'>): Style =>
-  ({ weight: family.axes.wght ? family.axes.wght.join(' ') : String(weightFor(family.weights, weight)), italic: italic && family.italic })
+export function styleFor(family: Family, { weight, italic }: Pick<Used, 'weight' | 'italic'>): Style {
+  // Molle has one file, which leans, and a browser sets every word in it.
+  if (!family.weights.length) return { weight: String(REGULAR), italic: true }
+  return { weight: family.axes.wght ? family.axes.wght.join(' ') : String(weightFor(family.weights, weight)), italic: italic && family.italic }
+}
 
 export const same = (a: Style, b: Style): boolean => a.weight === b.weight && a.italic === b.italic
 

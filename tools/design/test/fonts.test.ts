@@ -27,6 +27,8 @@ test('the files of a family are told apart by the names Google Fonts gives them'
   // What is asked for is written the same way, so that the two can be held against each other.
   assert.deepEqual(styleFor(varies, { weight: 550, italic: true }), { weight: '100 900', italic: true })
   assert.deepEqual(styleFor(plain, { weight: 600, italic: true }), { weight: '700', italic: false })
+  // Molle has an italic and nothing else.
+  assert.deepEqual(styleFor(families.get('molle')!, { weight: 700, italic: false }), styleOf('Molle-Italic.ttf', families.get('molle')!))
 })
 
 test('concurrent weights of the same family are both stored with their licence', async () => {

@@ -609,24 +609,23 @@ let dispatch_keeper_wake config ~now signal request ~commit_acceptance _payload 
 ;;
 
 (* RFC operator-quiz §4.7. The schedule's scheduler acts with the access a
-   direct masc_lane_act call of theirs would have. The occurrence id is the
-   request id of every receipt the act gets, so asking again finds them. The
-   occurrence stays due until a receipt says that the act started, and then
-   succeeds; what came of the act is the receipt's to say. *)
-let lane_act_access (actor : Schedule_domain.actor) =
-  match actor.kind with
-  | Schedule_domain.Human_operator -> Lane_addon_sources.Operator_configuration
-  | Schedule_domain.Automated_actor -> Lane_addon_sources.Keeper actor.id
-  | Schedule_domain.System -> Lane_addon_sources.Unauthenticated
-;;
-
-let lane_act_dispatch_error = function
+   direct masc_lane_act call of theirs would have now
+   ([Schedule_lane_act.acts_as]). The occurrence id is the request id of every
+   receipt the act gets, so asking again finds them. The occurrence stays due
+   until a receipt says that the act started, and then succeeds; what came of
+   the act is the receipt's to say. *)
+let lane_act_dispatch_error ~scheduler = function
   | Lane_addon_action_dispatch.Scheduled_act_failed detail ->
-    Schedule_runner.Retryable_dispatch_failure ("lane_act store failure: " ^ detail)
+    Schedule_runner.Retryable_dispatch_failure ("lane_act not started yet: " ^ detail)
   | Lane_addon_action_dispatch.Scheduled_act_refused reason ->
     let label = Lane_addon_action_dispatch.scheduled_act_refusal_label reason in
     Schedule_runner.Occurrence_dispatch_rejection
       (match reason with
+       | Lane_addon_action_dispatch.Scheduler_not_allowed detail ->
+         Printf.sprintf
+           "lane_act %s: %s made this schedule and may not use the Add-on now (%s). Somebody \
+            who may use it has to make the schedule again; then cancel this one."
+           label scheduler detail
        | Lane_addon_action_dispatch.Action_refused detail -> Printf.sprintf "lane_act %s: %s" label detail
        | Lane_addon_action_dispatch.Given_up _ | Lane_addon_action_dispatch.Request_id_reused ->
          "lane_act " ^ label)
@@ -641,11 +640,12 @@ let scheduled_lane_act config ~occurrence_id (request : Schedule_domain.schedule
   let requester =
     Printf.sprintf "schedule:%s:%s" request.schedule_id request.scheduled_by.id
   in
+  let access, keeper_caller = Schedule_lane_act.acts_as request.scheduled_by in
   let* answer =
-    Lane_addon_action_dispatch.scheduled_act ~config ~access:(lane_act_access request.scheduled_by)
+    Lane_addon_action_dispatch.scheduled_act ~config ~access ~keeper_caller
       ~requester ~declaration_id:installation_id
       ~request_id:(Schedule_occurrence_id.to_string occurrence_id) ~action
-    |> Result.map_error lane_act_dispatch_error
+    |> Result.map_error (lane_act_dispatch_error ~scheduler:request.scheduled_by.id)
   in
   Ok (installation_id, answer)
 ;;
@@ -927,7 +927,7 @@ let cancel_keeper_schedules config ~keeper_name =
       (match body_keeper_name payload with
        | Error _ -> false
        | Ok target -> String.equal target keeper_name)
-    (* A Lane action acts with its scheduler's access ([lane_act_access]), so
+    (* A Lane action acts as its scheduler ([Schedule_lane_act.acts_as]), so
        one a Keeper scheduled ends with that Keeper. *)
     | Ok (Schedule_payload_projection.Lane_act, _) ->
       (match request.scheduled_by.kind with

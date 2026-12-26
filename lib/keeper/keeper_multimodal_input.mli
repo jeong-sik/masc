@@ -59,13 +59,16 @@ val normalize_user_blocks :
 
 val hydrate_attachments :
   base_path:string ->
+  readers:string list ->
   attachments:Keeper_chat_store.attachment list ->
   user_input_block list ->
   (Keeper_chat_store.attachment list, string) result
 (** Resolve any upload-first [att_<64hex>] ids referenced in [user_blocks] or
     [attachments] against {!Attachment_store}, promoting them to [Durable] and
     filling canonical metadata so persisted chat history rows carry complete
-    [attachments] arrays without inline base64. *)
+    [attachments] arrays without inline base64. [readers] are the names the
+    sender goes by: an id the sender may not read is refused like an absent
+    one, and then no file is changed ({!Attachment_store.promote_to_durable}). *)
 
 val fallback_message :
   attachments:Keeper_chat_store.attachment list -> user_input_block list -> string

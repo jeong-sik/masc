@@ -201,6 +201,67 @@ let test_only_current_administrators_are_sent_to () =
   Alcotest.(check (list string)) "kept" [ admin.id; unknown.id ] (listed_ids dir)
 ;;
 
+(* [installation] after an administrator disabled its worker and the record of
+   that could not be appended: the log is read-only while the zone writes it,
+   so the store keeps an intent no record follows, and the next start holds
+   the person. *)
+let with_held_worker (installation : Masc_test_rbac_fixture.t) check =
+  let body =
+    Result.get_ok
+      (Authz_principal_event.to_body
+         (Authz_principal_event.Disabled { user_id = installation.worker_user_id }))
+  in
+  let author =
+    Authz_records.Author.Authenticated (Authz_types.Principal.Human installation.admin_user_id)
+  in
+  Unix.chmod installation.log_path 0o400;
+  Fun.protect
+    ~finally:(fun () -> Unix.chmod installation.log_path 0o600)
+    (fun () ->
+      match
+        Authz_zone.commit installation.zone
+          { Authz_zone.author; kind = Authz_record.Kind.Principal; body }
+      with
+      | Ok (_ : Authz_zone.committed) -> Alcotest.fail "the read-only log took the record"
+      | Error (_ : Authz_zone.error) -> ());
+  let zone =
+    ok_or_fail Authz_zone.open_error_to_string
+      (Authz_zone.open_at_start ~changes:None ~now_ms:installation.now_ms ~log_path:installation.log_path
+         ~store_path:installation.store_path)
+  in
+  Runtime_account_access.For_testing.with_published
+    (Runtime_account_access.Multi_account
+       { zone
+       ; base_path = installation.base_path
+       ; now = (fun () -> Float.of_int (installation.now_ms ()) /. 1000.)
+       })
+    check
+;;
+
+let test_a_held_administrator_is_sent_nothing () =
+  (* The superuser writes a read-only file. *)
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  in_dir
+  @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
+  Masc_test_rbac_fixture.with_fixture
+  @@ fun installation ->
+  let account = Authz_types.User_id.to_string installation.worker_user_id in
+  let saved = save ~dir ~account () in
+  let requests, post = recording () in
+  let sent_in label expected =
+    requests := [];
+    teller ~admin_of:Server_web_push.zone_admin_of ~dir post (Waiting.Began question);
+    Alcotest.(check int) label expected (List.length !requests)
+  in
+  (match Masc_test_rbac_fixture.grant_worker_admin installation with
+   | Ok (_ : Authz_zone.committed) -> ()
+   | Error error -> Alcotest.fail (Authz_zone.error_detail error));
+  sent_in "an administrator is sent the question" 1;
+  with_held_worker installation (fun () ->
+    sent_in "a held administrator is not" 0;
+    Alcotest.(check (list string)) "and the subscription is kept" [ saved.id ] (listed_ids dir))
+;;
+
 let test_a_token_is_reused_until_an_hour_is_left () =
   in_dir
   @@ fun ~env:(_ : Eio_unix.Stdenv.base) dir ->
@@ -267,6 +328,8 @@ let () =
         ; Alcotest.test_case "each answer keeps or removes" `Quick test_each_answer_keeps_or_removes
         ; Alcotest.test_case "only current administrators are sent to" `Quick
             test_only_current_administrators_are_sent_to
+        ; Alcotest.test_case "an administrator whose removal is pending is sent nothing" `Quick
+            test_a_held_administrator_is_sent_nothing
         ; Alcotest.test_case "a token is reused until an hour is left" `Quick
             test_a_token_is_reused_until_an_hour_is_left
         ; Alcotest.test_case "a long body is cut on a character" `Quick

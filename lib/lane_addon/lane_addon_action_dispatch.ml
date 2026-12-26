@@ -451,6 +451,7 @@ let dispatch_patchbay_act ~config ~run_id ~installation_id ~action_id ~executor 
 type scheduled_act_refusal =
   | Given_up of Lane_action_laws.ending
   | Request_id_reused
+  | Scheduler_not_allowed of string
   | Action_refused of string
 type scheduled_act_error =
   | Scheduled_act_refused of scheduled_act_refusal
@@ -463,6 +464,7 @@ let scheduled_act_refusal_label = function
   | Given_up Lane_action_laws.Declaration_off -> "declaration_disabled"
   | Given_up Lane_action_laws.Start_not_recorded -> "start_not_recorded"
   | Request_id_reused -> "request_id_reused"
+  | Scheduler_not_allowed _ -> "scheduler_not_allowed"
   | Action_refused _ -> "action_refused"
 let scheduled_installation m ~declaration_id =
   match m.Lane_addon_instance.configuration_status with
@@ -528,7 +530,7 @@ let scheduled_act_may_have_started ~config ~request_id =
 (* The answer is [Lane_action_laws.due_act_of] over the receipts. One hold of
    [action_mutex] covers the receipts, the answer and the hand-over: no receipt
    is written without that mutex. *)
-let scheduled_act ~config ~access ~requester ~declaration_id ~request_id ~action =
+let scheduled_act ~config ~access ~keeper_caller ~requester ~declaration_id ~request_id ~action =
   Eio_context.run_on_owner_domain (fun () ->
     let m = Lane_addon_instance.manager config in
     let refused reason = Error (Scheduled_act_refused reason) in
@@ -550,8 +552,12 @@ let scheduled_act ~config ~access ~requester ~declaration_id ~request_id ~action
           | Lane_action_laws.Wait wait -> Ok (Act_waits wait)
           | Lane_action_laws.Give_up ending -> refused (Given_up ending)
           | Lane_action_laws.Give_to e ->
-            match Lane_addon_visibility.require_read access e.Lane_addon_instance.visibility with
-            | Error detail -> refused (Action_refused detail)
+            match Lane_addon_visibility.require_visibility_for_caller ~access ~keeper_caller
+                    ~scope:Keeper_access_scope.Private_mutate e.Lane_addon_instance.visibility with
+            | Error (Lane_addon_operation.Request_rejected detail | Lane_addon_operation.Policy_rejected detail) -> refused (Scheduler_not_allowed detail)
+            (* [Authorization_unread]: who may act is not known now, which
+               refuses nobody. The occurrence is asked for again. *)
+            | Error (Lane_addon_operation.Runtime_failed detail | Lane_addon_operation.Authorization_unread detail) -> Error (Scheduled_act_failed detail)
             | Ok () ->
               let args = [ "instance_id", `String e.Lane_addon_instance.instance_id; "expected_incarnation", `String e.Lane_addon_instance.instance_id
                          ; "request_id", `String request_id; "action", action ] in

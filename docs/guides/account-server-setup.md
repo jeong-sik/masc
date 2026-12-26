@@ -22,8 +22,8 @@ guides go on from here:
   permissions).
 - Operator Keepers (from `<base>/.masc/config/keepers/*.toml`) and personal
   Keepers created by signed-in members run concurrently in the same engine.
-  A person's private Keeper memory, addons, and SSE streams remain strictly
-  owner-only.
+  A person's private Keeper memory, addons, and SSE streams remain
+  owner-only until the owner puts that Keeper in the shared pool.
 - Every signed-in member reads what the workspace shares: Board posts with
   their comments, hearths and sub-boards, wiki pages, published artifacts
   and durable attachments. A `Direct` post opens only to the member who

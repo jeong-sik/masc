@@ -1375,6 +1375,27 @@ let check_ephemeral_pin t ~keeper ~sha256 =
   with_store_lock (fun () -> check_ephemeral_pin_unlocked t ~keeper ~sha256)
 ;;
 
+(* One held pin is enough, so a pin that cannot be read decides the answer only
+   when no other one is held. *)
+let readable_by_unlocked t ~readers (meta : meta) =
+  match meta.retention with
+  | Durable -> Ok true
+  | Ephemeral _ ->
+    let rec any_held otherwise = function
+      | [] -> otherwise
+      | reader :: rest ->
+        (match check_ephemeral_pin_unlocked t ~keeper:reader ~sha256:meta.sha256 with
+         | Ok true -> Ok true
+         | Ok false -> any_held otherwise rest
+         | Error detail -> any_held (Error (Read_failed detail)) rest)
+    in
+    any_held (Ok false) readers
+;;
+
+let readable_by t ~readers meta =
+  with_store_lock (fun () -> readable_by_unlocked t ~readers meta)
+;;
+
 let can_keeper_read t ~keeper ~id_or_sha256 =
   match parse_id_or_sha256 id_or_sha256 with
   | Error _ -> Error (Invalid_id id_or_sha256)
@@ -1383,10 +1404,7 @@ let can_keeper_read t ~keeper ~id_or_sha256 =
       match read_meta_by_validated_sha256 t ~id:(id_prefix ^ sha256) sha256 with
       | Error _ as err -> err
       | Ok None -> Ok false
-      | Ok (Some { retention = Durable; _ }) -> Ok true
-      | Ok (Some { retention = Ephemeral _; _ }) ->
-        check_ephemeral_pin_unlocked t ~keeper ~sha256
-        |> Result.map_error (fun detail -> Read_failed detail))
+      | Ok (Some meta) -> readable_by_unlocked t ~readers:[ keeper ] meta)
 ;;
 
 let is_pinned_elsewhere_unlocked t ~excluding_keeper sha256 =
@@ -1905,27 +1923,44 @@ let put_opaque
       ~sha256
 ;;
 
-let promote_to_durable t ~id =
+type 'item promote_error =
+  | Not_readable of 'item
+  | Promote_failed of
+      { item : 'item
+      ; error : get_error
+      }
+
+let promote_to_durable t ~readers ~id items =
   let open Result.Syntax in
-  let* sha256 =
-    match parse_id id with
-    | Ok s -> Ok s
-    | Error _ -> Error (Invalid_id id)
+  let failing item = Result.map_error (fun error -> Promote_failed { item; error }) in
+  let readable item =
+    let id = id item in
+    let* sha256 =
+      parse_id id |> Result.map_error (fun (_ : string) -> Invalid_id id) |> failing item
+    in
+    let* found = read_meta_by_validated_sha256 t ~id sha256 |> failing item in
+    match found with
+    | None -> Error (Not_readable item)
+    | Some meta ->
+      let* readable = readable_by_unlocked t ~readers meta |> failing item in
+      if readable then Ok (item, meta) else Error (Not_readable item)
   in
-  with_store_lock (fun () ->
-    let* meta_opt = read_meta_by_validated_sha256 t ~id sha256 in
-    match meta_opt with
-    | None -> Ok None
-    | Some m ->
-      (match m.retention with
-       | Durable -> Ok (Some m)
-       | Ephemeral _ ->
-         let promoted = { m with retention = Durable } in
-         let mpath = meta_path t sha256 in
-         let payload = Yojson.Safe.to_string (meta_to_sidecar_json promoted) in
-         (match Fs_compat.save_file_atomic_strict mpath payload with
-          | Ok () -> Ok (Some promoted)
-          | Error detail -> Error (Read_failed ("promote write failed: " ^ detail)))))
+  let keep (item, (meta : meta)) =
+    match meta.retention with
+    | Durable -> Ok ()
+    | Ephemeral _ ->
+      Fs_compat.save_file_atomic_strict
+        (meta_path t meta.sha256)
+        (Yojson.Safe.to_string (meta_to_sidecar_json { meta with retention = Durable }))
+      |> Result.map_error (fun detail -> Read_failed ("promote write failed: " ^ detail))
+      |> failing item
+  in
+  match items with
+  | [] -> Ok ()
+  | _ :: _ ->
+    with_store_lock (fun () ->
+      let* found = Masc_result_list.map readable items in
+      Masc_result_list.iter keep found)
 ;;
 
 let list_ephemeral t ~keeper =

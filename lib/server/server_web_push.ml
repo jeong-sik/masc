@@ -256,15 +256,11 @@ let zone_admin_of account =
     | Some (zone, (_ : unit -> int)) -> (
       match Authz_zone.read zone with
       | Error uncertain -> Unknown (Authz_zone.uncertain_to_string uncertain)
-      | Ok trusted -> (
+      | Ok trusted ->
         let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-        let principal = Authz_types.Principal.Human user_id in
-        match
-          Auth.check_permission ~role:(Auth_gate.role_of state principal)
-            ~narrowing:(Auth.narrowing_of_principal state principal)
-            ~permission:Masc_domain.CanAdmin
-        with
-        | Auth.Permission_allowed -> Admin
-        | Auth.Permission_outside_role | Auth.Permission_outside_set { name = (_ : string) } ->
-          Not_admin)))
+        if Authz_state.acts_as_admin state user_id
+        then Admin
+        else if Authz_principal_state.is_admin state.Authz_state.principals user_id
+        then Unknown "a change that ends its account's access has not reached the authorization log"
+        else Not_admin))
 ;;

@@ -80,7 +80,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'approval.judge_max_concurrent': ['동시에 도는 자동 승인 판단의 수', 'Keeper 하나에 적용됩니다.'],
   'approval.judge_thinking_blocks': ['자동 승인 판단에 보내는 Keeper의 생각', '최근 것부터 이만큼 보냅니다. 0이면 보내지 않습니다.'],
   'approval.judge_stderr_bytes': ['자동 승인 판단에 보내는 오류 출력', '미리 돌려 본 명령이 거절됐을 때 오류 출력의 끝부분을 보냅니다.'],
-  'keeper_readers.operator_keepers': ['운영자 Keeper 기록을 읽는 사람', '채팅과 도구 결과의 원문이 보이고, 그 안에 섞인 비밀값도 보입니다.'],
+  'keeper_readers.operator_keepers': ['운영자 Keeper 기록을 읽는 사람', '채팅과 도구 결과, 그 Keeper만 쓰는 Add-on 기록의 원문이 보이고, 그 안에 섞인 비밀값도 보입니다.'],
   'turn.redact_account_names': ['계정 이름도 가리기', '시크릿 파일에 있는 GitHub 계정 이름 같은 것을 채팅과 도구 결과에서 가립니다. 토큰과 비밀번호는 늘 가립니다.'],
   'skills.available-list': ['Keeper에게 보여 주는 Skill 목록'],
   'skills.sources': ['Skill을 찾는 곳', '적은 차례대로 찾습니다.'],

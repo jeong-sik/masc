@@ -84,23 +84,41 @@ let add_routes ~sw ~clock router =
                match Workspace.validate_expected_workspace
                    ~config:(Mcp_server.workspace_config state)
                    (Yojson.Safe.from_string body_str) with
-               | Ok payload -> Ok (Yojson.Safe.to_string payload)
+               | Ok payload ->
+                 keeper_name_of_request payload
+                 |> Result.map (fun keeper -> keeper, Yojson.Safe.to_string payload)
                | Error error -> Error (Workspace.expected_workspace_error_message error)
              with Yojson.Json_error _ -> Error "invalid JSON body"
            in
-           match
-             Result.bind admitted_body
-               (let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-                parse_keeper_chat_stream_request
-                  ~base_path
-                  ~media_store:(Tool_blob_media_store.of_base_path ~base_path))
-           with
-           | Ok payload ->
-               Server_auth_gate_wrappers.with_keeper_access
-                 reqd
-                 ~scope:Server_auth_context.Private_mutate
-                 ~keeper:payload.name
-                 (fun () ->
+           let refuse message =
+             respond_json_value_with_cors ~status:`Bad_request request reqd
+               (keeper_chat_stream_error_json message)
+           in
+           match admitted_body with
+           | Error message -> refuse message
+           | Ok (keeper, body) ->
+             (* Parsing keeps the stored files the body names, so who may use the
+                Keeper is asked first. *)
+             Server_auth_gate_wrappers.with_keeper_access
+               reqd
+               ~scope:Server_auth_context.Private_mutate
+               ~keeper
+               (fun () ->
+                 let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+                 let readers =
+                   match Server_auth_context.current () with
+                   | None -> []
+                   | Some { Server_auth_context.caller; state = authz_state } ->
+                     Server_auth_context.attachment_readers ~state:authz_state caller
+                 in
+                 match
+                   parse_keeper_chat_stream_request
+                     ~stored_files:{ base_path; readers }
+                     ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+                     body
+                 with
+                 | Error message -> refuse message
+                 | Ok payload ->
                    handle_keeper_chat_stream
                      ~sw
                      ~clock
@@ -110,9 +128,6 @@ let add_routes ~sw ~clock router =
                      request
                      reqd
                      payload)
-           | Error message ->
-               respond_json_value_with_cors ~status:`Bad_request request reqd
-                 (keeper_chat_stream_error_json message)
          )
        )
 

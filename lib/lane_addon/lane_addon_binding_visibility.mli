@@ -1,12 +1,13 @@
 (** Who may read an installation, worked out from what its binding reads. *)
 
 val filter_visible_declarations :
-  access:Lane_addon_sources.access ->
+  reader:Lane_addon_visibility.reader ->
   Lane_addon_config.declaration list ->
   Lane_addon_config.declaration list
-(** Filter declarative add-on definitions by caller read visibility, reusing the
-    same desired-visibility resolution and [can_read] gate as
-    {!Lane_addon_configuration_pass.reconcile_configuration}. [Operator_configuration] sees every declaration;
+(** Filter declarative add-on definitions by what [reader] reads, with the
+    desired-visibility resolution of
+    {!Lane_addon_configuration_pass.reconcile_configuration} and the rule of
+    the Lane listings ({!Lane_addon_visibility.reads}). [Operator_configuration] sees every declaration;
     non-operator callers see only declarations whose resolved desired visibility
     admits them (unresolved upstream dependencies or cycles fail closed). *)
 

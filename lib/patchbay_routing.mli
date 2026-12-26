@@ -30,7 +30,8 @@
       reading would start work whose end leads back to that turn with nobody
       choosing a step.
     - [Trigger_addon_refresh] -> live [Observe] dispatch via
-      {!Lane_addon_runtime} (non-fatal if no worker is running).
+      {!Lane_addon_runtime} (non-fatal if no worker is running), judged as
+      {!Patchbay_caller.acts_as} the patch.
     - [Trigger_addon_act] -> one [Act] to the add-on's live worker through
       {!Patchbay_addon_host}, recorded in a receipt under
       [<masc_dir>/patchbay/addon-receipts]. Nothing is sent unless exactly one

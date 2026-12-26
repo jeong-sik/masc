@@ -205,14 +205,14 @@ let inventory_issue_message (issue : inventory_issue) =
 (* The same owner-domain observation serves Inspect and the common inventory.
    The supplied inventory was captured after retained filesystem reads; no work
    is started, reconciled or cleaned by this projection. *)
-let configuration_application m ~access ~(reading : Lane_addon_instance.configuration_reading)
+let configuration_application m ~reader ~(reading : Lane_addon_instance.configuration_reading)
     ~(inventory : inventory option) (d : Lane_addon_config.declaration) =
   match inventory with
   | None ->
       let live_running =
         Hashtbl.to_seq_values m.Lane_addon_instance.entries
         |> Seq.exists (fun (e : Lane_addon_instance.entry) ->
-          Lane_addon_visibility.can_read access e.Lane_addon_instance.visibility
+          Lane_addon_visibility.reads reader e.Lane_addon_instance.visibility
           && e.Lane_addon_instance.running && e.Lane_addon_instance.started && not e.Lane_addon_instance.stopping
           && match e.Lane_addon_instance.configuration with
              | Some owner -> owner.Lane_addon_retained_binding.id = d.id || owner.Lane_addon_retained_binding.source_path = d.source_path

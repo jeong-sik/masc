@@ -7,19 +7,22 @@ val keeper_names : Workspace.config -> (string list, string) result
     yet, sorted and deduplicated. A fleet that does not list is an [Error],
     not an empty fleet. *)
 
-(** Whether a seated person can use the browser play page: an Admin or a
-    Player can, a Member cannot. *)
+(** Whether a holder can use the browser play page: an Admin or a Player can,
+    a Member or a service cannot. *)
 type account_participation = Browser_seat | No_browser_seat
 
 type account_presence =
   | Not_multi_account  (** No multi-account access is published. *)
   | Account_zone_uncertain of string  (** The authorization log cannot be read. *)
   | Account_holder_present of account_participation
-      (** An active person under its User_id, or an invited player with an
-          active Player credential under its player name. *)
+      (** An active person under its User_id, an invited player with an active
+          Player credential under its player name, or a service with an open
+          Service credential under its service id. A service is no seat, so
+          {!participants} leaves it out. *)
   | Account_holder_expired
       (** An invited player whose open Player credentials have all expired. *)
-  | Account_holder_absent  (** Neither a person nor an invited player. *)
+  | Account_holder_absent
+      (** Neither a person nor an invited player nor a service. *)
 
 val account_presence : string -> account_presence
 (** What the authorization log says about a seat name. Revoked people and

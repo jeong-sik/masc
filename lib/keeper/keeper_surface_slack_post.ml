@@ -15,10 +15,10 @@ let slack_files_held ~base_path ~keeper = function
     Keeper_discord_post_files.held ~base_path ~keeper
       (Keeper_surface_post.Files (first, rest))
 
-let slack_files_promoted ~base_path = function
+let slack_files_promoted ~base_path ~keeper = function
   | Keeper_surface_post.Slack_text_only -> Ok ()
   | Keeper_surface_post.Slack_files (first, rest) ->
-    Keeper_discord_post_files.promoted ~base_path
+    Keeper_discord_post_files.promoted ~base_path ~keeper
       (Keeper_surface_post.Files (first, rest))
 
 (* Approval, replay and the chat receipt must see the same generated blocks

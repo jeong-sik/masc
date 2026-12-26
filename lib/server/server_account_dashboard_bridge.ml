@@ -63,7 +63,6 @@ let authorize (trusted : Authz_zone.trusted) ~now_ms tier (request : Auth_gate.r
 ;;
 
 let is_admin = Server_auth_context.is_admin_session
-let board_reader_of = Server_auth_context.board_reader_of
 let can_read_keeper_private = Server_auth_context.can_read_keeper_private
 let can_read_keeper_memory = Server_auth_context.can_read_keeper_private
 let can_read_keeper_sandbox = Server_auth_context.can_read_keeper_sandbox
@@ -189,7 +188,7 @@ let handle_direct_request_peers ~login request reqd =
   with_authorized ~forbid_query_token:true ~login ~tier:Member_read request reqd
     (fun _gate_request { caller; state } ->
        let keepers =
-         Server_auth_context.visible_keeper_names ~state caller
+         Keeper_access.visible_keeper_names ~state caller
          |> List.map (fun name -> `String name)
        in
        Server_auth.respond_no_store_json_value

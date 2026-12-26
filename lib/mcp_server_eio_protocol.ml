@@ -374,17 +374,11 @@ let addon_exports_for_request ~profile ~(bearer : Request_principal.t) state =
       access, principal, reserved,
       ({ exports; conflicts; unready } : Lane_addon_exports.export_snapshot) in
   let admitted () =
-    let access = match bearer.role with
-      | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
-      | Masc_domain.Worker ->
-          (match Keeper_meta_store.read_meta_resolved config bearer.agent_name with
-           | Ok (Some (keeper, _)) -> Lane_addon_sources.Keeper keeper
-           | Ok None | Error _ -> Lane_addon_sources.Unauthenticated)
-      | Masc_domain.Player -> Lane_addon_sources.Unauthenticated in
-    let principal = match access with
-      | Lane_addon_sources.Keeper keeper -> Lane_addon_call_context.Keeper keeper
-      | Operator_configuration | Unauthenticated ->
-          Lane_addon_call_context.Authenticated_agent bearer.agent_name in
+    let access =
+      Mcp_server_eio_caller_identity.lane_access bearer ~owner_keeper:(fun () ->
+        Mcp_server_eio_caller_identity.resolve_owner_keeper_identity config
+          bearer.agent_name) in
+    let principal = Mcp_server_eio_caller_identity.lane_principal ~access bearer in
     permitted ~principal access in
   match profile with
   | Managed_agent | Operator_remote ->

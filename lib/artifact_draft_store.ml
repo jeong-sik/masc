@@ -656,36 +656,20 @@ let read
         Ok (Full view))
 
 let ensure_attachments_durable ~base_path ~actor ~actor_is_keeper attachments =
-  if attachments = [] then Ok ()
-  else
-    let store = Attachment_store.create ~base_path in
-    let rec loop = function
-      | [] -> Ok ()
-      | att :: rest ->
-        let id = Draft_block.Attachment_id.to_string att in
-        if actor_is_keeper then
-          match Attachment_store.can_keeper_read store ~keeper:actor ~id_or_sha256:id with
-          | Error err ->
-            Error (`Unavailable (Attachment_read err))
-          | Ok false -> Error (`Invalid (Draft.Attachment_unreadable att))
-          | Ok true ->
-            (match Attachment_store.promote_to_durable store ~id with
-             | Error err ->
-               Error (`Unavailable (Attachment_read err))
-             | Ok None -> Error (`Invalid (Draft.Attachment_unreadable att))
-             | Ok (Some _) -> loop rest)
-        else
-          match Attachment_store.get_meta store ~id with
-          | Error err ->
-            Error (`Unavailable (Attachment_read err))
-          | Ok None -> Error (`Invalid (Draft.Attachment_unreadable att))
-          | Ok (Some meta) ->
-            (match meta.Attachment_store.retention with
-             | Attachment_store.Durable -> loop rest
-             | Attachment_store.Ephemeral _ ->
-               Error (`Invalid (Draft.Attachment_unreadable att)))
-    in
-    loop attachments
+  (* A person names only what is durable already. *)
+  let readers = if actor_is_keeper then [ actor ] else [] in
+  match
+    Attachment_store.promote_to_durable
+      (Attachment_store.create ~base_path)
+      ~readers
+      ~id:Draft_block.Attachment_id.to_string
+      attachments
+  with
+  | Ok () -> Ok ()
+  | Error (Attachment_store.Not_readable att) ->
+    Error (`Invalid (Draft.Attachment_unreadable att))
+  | Error (Attachment_store.Promote_failed { item = _; error }) ->
+    Error (`Unavailable (Attachment_read error))
 
 let save_impl ~max_bytes ?(actor_is_keeper = false) ~base_path ~actor (save : Draft.save) =
   let unavailable diagnostic = Draft.Unavailable (Draft.Storage_failure diagnostic) in

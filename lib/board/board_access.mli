@@ -15,6 +15,9 @@ type reader =
 val named : string -> reader
 (** An authenticated exact-name reader, without Keeper aliases. *)
 val name : reader -> string option
+val names : reader -> string list
+(** Every name the reader goes by: its own, and for a member those of the
+    Keepers whose deliveries it reads. [Anonymous] and [Operator] name nobody. *)
 val is_operator : reader -> bool
 val cache_key : reader -> string
 (** For HTTP readers whose [Named] address predicate is exact-name equality. *)

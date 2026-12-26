@@ -535,7 +535,8 @@ let attach ~config ~directory installation_id =
   if not (List.mem installation_id (live_installations config)) then
     failf "%s has no attached run; reconcile issues: %s" installation_id
       (Lane_addon_snapshot.configuration_json (Lane_addon_instance.manager config)
-         ~access:Lane_addon_sources.Operator_configuration
+         ~reader:{ Lane_addon_visibility.access = Lane_addon_sources.Operator_configuration;
+           keeper_caller = Keeper_access.Unresolved_turn }
        |> Yojson.Safe.Util.member "issues" |> Yojson.Safe.to_string)
 (* Removes the declarations and waits until their runs are gone, so the test's switch can end. *)
 let detach_all ~clock ~config ~directory =
@@ -745,6 +746,78 @@ let test_installation_http_provision_and_inventory () =
                           "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:"gh-secret" delivery))]
                       ~body:delivery in
                   check int "a sender reaches the installation at its address" 202 delivery_status;
+                  detach_all ~clock ~config ~directory))))))))
+
+(* A connection with a Keeper's identity makes the installation private to that
+   Keeper. Its owner is a person, not the Keeper, and may act on it by id. *)
+let test_a_person_is_shown_the_installations_of_their_own_keeper () =
+  with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
+    Eio_main.run (fun env ->
+      Masc_test_deps.with_server_eio_ready @@ fun () ->
+      Masc_test_deps.init_eio_clock env;
+      let clock = Eio.Stdenv.clock env in
+      Eio.Time.with_timeout_exn clock 15. (fun () -> Eio.Switch.run (fun sw ->
+        Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+          ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+          Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:["mailer"] (fun accounts ->
+            Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
+              ~keeper_id:"own" ~engine_name:"maker";
+            let config = Workspace.default_config base_path in
+            let directory = Lane_addon_config.directory ~config_root:(Filename.concat base_path ".masc/config") in
+            Fs_compat.mkdir_p directory;
+            let declare id keeper =
+              let source_text = source ~identity:(Printf.sprintf "{kind=\"keeper\",keeper=%S}" keeper) ()
+                |> String.split_on_char '\n'
+                |> List.map (fun line ->
+                  if String.equal line {|id="installation"|} then Printf.sprintf "id=%S" id
+                  else if String.starts_with ~prefix:"manifest_path=" line then
+                    Printf.sprintf "manifest_path=%S" (Filename.concat packages "lane.toml")
+                  else line)
+                |> String.concat "\n" in
+              let path = Filename.concat directory (id ^ ".toml") in
+              write path source_text;
+              let declaration = Lane_addon_config.load_source ~packages
+                ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text |> ok in
+              List.iter (fun binding_id ->
+                Lane_webhook_grant.provision ~config ~caller:(Keeper_access.caller_of_keeper_turn keeper)
+                  ~keeper ~declaration ~binding_id ~expected_source_revision:declaration.source_revision
+                  ~key:"synthetic-list-key"
+                |> Result.map_error Lane_webhook_grant.error_to_string |> ok) ["receive";"send"] in
+            declare "of-the-member" "maker";
+            declare "of-the-operator" "mailer";
+            Masc_test_deps.with_workspace base_path (fun () ->
+                let previous = Server_auth.For_testing.snapshot_server_state () in
+                Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
+                  Server_auth.For_testing.restore_server_state
+                    (Some (Mcp_server.For_testing.create_state ~base_path));
+                  Masc_test_deps.with_server_state_ready @@ fun () ->
+                  Lane_addon_runtime.For_testing.reset ();
+                  Lane_addon_runtime.For_testing.with_backend idle_worker_backend @@ fun () ->
+                  attach ~config ~directory "of-the-member";
+                  attach ~config ~directory "of-the-operator";
+                  let router = Server_routes_http_routes_lane_addons.add_routes ~sw ~clock
+                    (Http_server_eio.Router.create ()) in
+                  let get headers query =
+                    http_request router ~meth:"GET" ~path:("/api/v1/lane-addons" ^ query) ~headers ~body:"" in
+                  let listed headers =
+                    let status, response = get headers "" in
+                    check int "the list answers" 200 status;
+                    let open Yojson.Safe.Util in
+                    Yojson.Safe.from_string (response_body response) |> member "instances" |> to_list
+                    |> List.map (fun instance ->
+                      instance |> member "configuration" |> member "id" |> to_string,
+                      instance |> member "instance_id" |> to_string)
+                    |> List.sort compare in
+                  let member_headers = Masc_test_rbac_fixture.worker_headers accounts in
+                  let all = listed (Masc_test_rbac_fixture.admin_headers accounts) in
+                  check (list string) "an administrator is shown both" ["of-the-member"; "of-the-operator"]
+                    (List.map fst all);
+                  check (list string) "the member is shown their own Keeper's" ["of-the-member"]
+                    (List.map fst (listed member_headers));
+                  List.iter (fun (label, path) ->
+                    check (list int) label [200; 400]
+                      (List.map (fun (_, id) -> fst (get member_headers (path ^ "?instance_id=" ^ id))) all))
+                    ["and opens only that one by its id", ""; "and only its lanes", "/slice"];
                   detach_all ~clock ~config ~directory))))))))
 
 let test_all_webhook_protocols_and_dynamic_ports () =
@@ -1001,6 +1074,8 @@ let () = run "lane webhook binding" [
   test_case "only the original Keeper owner can provision a connection" `Quick test_personal_provision_and_name_reuse;
   test_case "personal HTTP method and CSRF" `Quick test_personal_http_method_and_csrf;
   test_case "installation HTTP inventory and provision" `Quick test_installation_http_provision_and_inventory;
+  test_case "a person is shown the installations of their own Keeper" `Quick
+    test_a_person_is_shown_the_installations_of_their_own_keeper;
   test_case "standard protocol and HMAC vector" `Quick test_standard_keys_and_protocol];
   "wire", [
     test_case "Standard Webhooks v1 accepts an independent sender" `Quick test_standard_webhook_wire;

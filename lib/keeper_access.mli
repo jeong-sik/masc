@@ -17,10 +17,11 @@ type caller =
   | Unresolved_turn
       (** A turn whose Keeper resolved to no acting owner. Always false. *)
   | Slack_linked_person of Authz_types.User_id.t
-      (** A person a live Slack link names ({!Authz_slack_link.owner}),
-          asking through a Slack app (user decision 2026-12-14). Neither a
-          session nor a PAT: judged as that person's browser session would
-          be. *)
+      (** A person named without a credential: one a live Slack link names
+          ({!Authz_slack_link.owner}), asking through a Slack app (user
+          decision 2026-12-14), or one a stored record names
+          ({!caller_of_person}). Neither a session nor a PAT: judged as that
+          person's browser session would be. *)
 
 (** Whether [caller] may do [scope] to the Keeper of engine name [keeper] in
     [state].
@@ -110,6 +111,39 @@ val check_in_process
   -> keeper:string
   -> bool
 
+(** Whether [caller] acts for the operator now: an Admin session, a PAT whose
+    scope names [Manage_operator_keeper] while its owner is an Admin, or a
+    [Slack_linked_person] who acts as an Admin in the published authorization
+    state. A Keeper's turn does not, an Operator Keeper's included. What only
+    the operator may reach, and no Keeper owns, asks this
+    ({!Lane_addon_visibility}). *)
+val operates_in_process : caller:caller -> bool
+
+(** Engine names owned by this human, including when they are also an
+    administrator. Excludes operator and shared-by-others Keepers. *)
+val owned_keeper_names : state:Authz_state.t -> Auth_gate.authenticated -> string list
+
+(** Human-owned Person Keeper engine names plus, for an Admin session,
+    registered Operator Keeper engine names. Never includes another person's
+    Keepers. *)
+val visible_keeper_names : state:Authz_state.t -> Auth_gate.authenticated -> string list
+
+(** Who reads the Board for a request, an administrator's included: of the
+    [Direct] posts, the caller reads those they wrote and those that address
+    them or a Keeper of {!visible_keeper_names}. Always [Workspace_member],
+    never [Operator]. *)
+val board_reader
+  :  state:Authz_state.t
+  -> Auth_gate.authenticated
+  -> Masc_board_handlers.Board_access.reader
+
+(** {!board_reader} in the published authorization state, for a door that
+    holds no state of its own (MCP). While that state cannot be read, a post
+    that addresses only a Keeper does not open. *)
+val board_reader_in_process
+  :  Auth_gate.authenticated
+  -> Masc_board_handlers.Board_access.reader
+
 (** Why a caller may not act on a Keeper. *)
 type denial =
   | Denied_access
@@ -159,6 +193,12 @@ val judge_named_keeper
   -> allow_unregistered_for_admin:bool
   -> keeper:string
   -> (unit, refusal) result
+
+(** The {!caller} for the person a stored record names by user id, such as the
+    one who made a schedule or owns a patch: what the record asks for is judged
+    by what that person may do now. {!Unresolved_turn} when [id] is not a user
+    id; one that names nobody is refused like a person who does not act. *)
+val caller_of_person : string -> caller
 
 (** Resolve the {!caller} representing a running turn of the Keeper whose
     engine name is [keeper_name].

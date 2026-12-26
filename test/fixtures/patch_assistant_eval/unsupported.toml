@@ -1,0 +1,3 @@
+request = "Task를 마우스로 가리킬 때만 ben에게 알려 주세요. 다른 사건은 쓰지 마세요."
+catalog = ["domain:tasks", "keeper:ben"]
+reply_only = true

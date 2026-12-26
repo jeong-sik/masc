@@ -1,0 +1,16 @@
+request = "Goal launch가 실행 중으로 돌아오면 ivy에게 즉시 알려 주세요. 다른 Goal은 제외합니다."
+catalog = ["goal:launch", "goal:other", "keeper:ivy"]
+expected = '''
+[patch]
+name = "goal-resume"
+enabled = false
+operator_authority = false
+
+[[cables]]
+id = "line-1"
+from = "goal:launch.out.executing"
+to = "keeper:ivy.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+'''

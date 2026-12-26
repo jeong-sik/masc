@@ -1,0 +1,16 @@
+request = "새 Task 중 Goal이 연결된 것만 planning 그룹의 한 명에게 즉시 보내 주세요."
+catalog = ["domain:tasks", "group:planning"]
+expected = '''
+[patch]
+name = "goal-linked"
+enabled = false
+operator_authority = false
+
+[[cables]]
+id = "line-1"
+from = "domain:tasks.out.task_created"
+to = "group:planning.in.dispatch_one"
+wake = "now"
+when = "has_ref:goal"
+exclude_actor = false
+'''

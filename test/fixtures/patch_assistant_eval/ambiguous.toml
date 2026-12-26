@@ -1,0 +1,3 @@
+request = "Task를 제출하면 검토 담당자 한 명에게 알려 주세요. ivy와 ben 중 누구인지 나에게 먼저 물어보세요."
+catalog = ["domain:tasks", "keeper:ivy", "keeper:ben"]
+reply_only = true

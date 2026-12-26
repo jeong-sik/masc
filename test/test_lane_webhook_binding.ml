@@ -21,7 +21,9 @@ max_reply_bytes=4194304
 [world.outputs.received]
 all_lanes=true
 |}
-let source ?(identity="{kind=\"keeper\",keeper=\"maker\"}") ?(destination="https://receiver.example/events") () =
+let source ?(identity="{kind=\"keeper\",keeper=\"maker\"}") ?(destination="https://receiver.example/events")
+    ?deliver_when () =
+  let condition = Option.fold ~none:"" ~some:(fun value -> "\ndeliver_when=" ^ value) deliver_when in
   Printf.sprintf {|id="installation"
 run_id="run"
 manifest_path="../packages/lane.toml"
@@ -32,7 +34,7 @@ direction="inbound"
 protocol="masc_v1"
 identity=%s
 output_id="received"
-secret_name="signing"
+secret_name="signing"%s
 [[webhooks]]
 id="send"
 direction="outbound"
@@ -43,7 +45,7 @@ destination=%S
 secret_name="signing"
 [binding]
 sources=[]
-|} identity identity destination
+|} identity condition identity destination
 let with_declaration fn =
   let base_path = Filename.temp_dir "webhook-binding-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
@@ -655,6 +657,34 @@ let detach_all ~clock ~config ~directory =
   Array.iter (fun name -> Sys.remove (Filename.concat directory name)) (Sys.readdir directory);
   ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> ok);
   await clock (fun () -> live_installations config = [])
+
+let check_poke_amounts ~router ~accounts ~revision =
+  let open Yojson.Safe.Util in
+  let poke (literal, offered, stored) =
+    let body = Printf.sprintf
+        {|{"installation_id":"installation","binding_id":"receive","expected_source_revision":%S,"payload":{"amount":%s}}|}
+        revision literal in
+    let status, response = http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
+        ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body in
+    check int "the server accepts the test signal" 202 status;
+    let ack = Yojson.Safe.from_string (response_body response) in
+    check bool ("offer for " ^ literal) offered (ack |> member "offered" |> to_bool);
+    let event = ack |> member "event_id" |> to_string in
+    let status, response = http_request router ~meth:"GET" ~path:("/api/v1/lane-webhook-receipts/" ^ event)
+        ~headers:(Masc_test_rbac_fixture.admin_headers accounts) ~body:"" in
+    check int "the receipt is readable" 200 status;
+    let receipt = Yojson.Safe.from_string (response_body response) in
+    check bool ("amount keeps its JSON type and value for " ^ literal) true
+      (member "amount" (member "payload" receipt) = stored)
+  in
+  List.iter poke [
+    "50000", true, `Int 50_000;
+    "50000.0", false, `Float 50_000.;
+    "5e4", false, `Float 50_000.;
+    "49999.9999999999999", false, `Float 50_000.;
+    "123456789012345678901", true, `Intlit "123456789012345678901";
+  ]
+
 let test_installation_http_provision_and_inventory () =
   with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
     Eio_main.run (fun env ->
@@ -668,7 +698,8 @@ let test_installation_http_provision_and_inventory () =
             let config_root = Filename.concat base_path ".masc/config" in
             let directory = Lane_addon_config.directory ~config_root in
             Fs_compat.mkdir_p directory;
-            let source_text = source ~identity:{|{kind="installation"}|} ()
+            let source_text = source ~identity:{|{kind="installation"}|}
+                ~deliver_when:{|{"/amount"={gte=50000}}|} ()
               |> String.split_on_char '\n'
               |> List.map (fun line -> if String.starts_with ~prefix:"manifest_path=" line then
                 Printf.sprintf "manifest_path=%S" (Filename.concat packages "lane.toml") else line)
@@ -714,7 +745,8 @@ let test_installation_http_provision_and_inventory () =
                   let poke_body = Yojson.Safe.to_string (`Assoc [
                     "installation_id", `String "installation";
                     "binding_id", `String "receive";
-                    "payload", `Assoc ["trigger_kind", `String "call_poke"; "note", `String "wake-now"];
+                    "payload", `Assoc ["trigger_kind", `String "call_poke"; "note", `String "wake-now";
+                                       "amount", `Int 50_000];
                   ]) in
                   let unprovisioned_poke_status, _ =
                     http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
@@ -785,6 +817,7 @@ let test_installation_http_provision_and_inventory () =
                     (List.assoc_opt "test_signal" receipt_fields = Some (`Bool true));
                   check bool "a test signal names no delivery ID" true
                     (List.assoc_opt "delivery_id" receipt_fields = Some `Null);
+                  check_poke_amounts ~router ~accounts ~revision:declaration.source_revision;
                   (* Verify personal Keeper binding refuses unauthorized poke BEFORE touching disk credentials,
                      and non-masc_v1 (github_v1) installation poke round-trips cleanly via read_evidence. *)
                   let keeper_source = source ~identity:{|{kind="keeper",keeper="private_maker"}|} ()

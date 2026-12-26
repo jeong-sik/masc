@@ -264,10 +264,13 @@ async function attachmentScenario(origin, viewport, phone) {
       await p.evaluate(() => document.fonts.ready)
       const trigger = await button.boundingBox()
       const geometry = await zone.evaluate(el => {
-        const input = el.querySelector('input[type=file]')
         const nodes = Array.from(el.querySelectorAll('input[type=file]'))
+        const attachments = nodes.filter(node => node.dataset.testid === 'attachment-file-input')
+        const voice = nodes.filter(node => node.accept === 'audio/*')
+        const [input] = attachments
         const active = nodes.filter(node => node.getClientRects().length > 0)
-        return { count: nodes.length, visible: active.length, native: input.getBoundingClientRect().toJSON(),
+        return { count: attachments.length, voice: voice.length, total: nodes.length,
+          visible: active.length, native: input.getBoundingClientRect().toJSON(),
           rendered: input.checkVisibility(), display: window.getComputedStyle(input).display,
           zone: el.getBoundingClientRect().toJSON(), zoneOverflow: el.scrollWidth - el.clientWidth,
           rootOverflow: document.documentElement.scrollWidth - innerWidth }
@@ -275,6 +278,9 @@ async function attachmentScenario(origin, viewport, phone) {
       summary.views.push({ name, trigger, ...geometry })
       await capture(p, name + '-' + width)
       assert.equal(geometry.count, 1)
+      // Desktop administrators have a second, independent VoiceInput for transcription.
+      assert.equal(geometry.voice, name === 'keeper' && !phone ? 1 : 0)
+      assert.equal(geometry.total, geometry.count + geometry.voice)
       assert.equal(geometry.visible, 0)
       assert.equal(geometry.rootOverflow, 0)
       assert.equal(geometry.zoneOverflow, 0)
@@ -282,6 +288,8 @@ async function attachmentScenario(origin, viewport, phone) {
       step(name + '-picker')
       const [chooser] = await Promise.all([p.waitForEvent('filechooser'), button.click()])
       assert.equal(chooser.isMultiple(), true)
+      assert.equal(await chooser.element().evaluate((node, expected) => node === expected,
+        await zone.getByTestId('attachment-file-input').elementHandle()), true)
       assert.equal(await chooser.element().evaluate(el => el.getClientRects().length), 0)
       if (!select) {
         await chooser.setFiles([])

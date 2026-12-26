@@ -106,7 +106,8 @@ export function inside(mark: string) {
     const passes = !isHeld(e) && box.top > ROOM * (part.bottom - part.top) && goes <= rest, closes = isLayer(box)
     const stack = passes || closes ? document.elementsFromPoint((here.left + here.right) / 2 - scrollX, (here.top + here.bottom) / 2 - scrollY) : []
     // An element can hold words of its own and also what lies over them, such as another bar, so only its own place in the stack tells.
-    const over = stack.findIndex(o => bar.contains(o)), own = stack.indexOf(e)
+    // One that lets clicks through is not in there. It lies as deep as the box around it.
+    const over = stack.findIndex(o => bar.contains(o)), own = stack.findIndex(o => o.contains(e))
     return over >= 0 && (own < 0 || over < own)
   })
 

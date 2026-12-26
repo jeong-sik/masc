@@ -88,6 +88,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a page whose first lines stand under a bar', ['covered'], TEXT.repeat(14) + bar('top:0')],
   ['a page that cannot be scrolled and goes on below the screen', ['below'], `<style>html, body { height: 100%; overflow: hidden }</style>${TEXT.repeat(14)}`],
   ['a page behind a dark layer and a question', [], `${TEXT}<div style="position:fixed;inset:0;background:rgba(0,0,0,.6)"></div>${bar('top:30px')}`],
+  ['the pale name of a field that lets clicks through, in a question on a dark layer', ['contrast'], `${TEXT}<div style="position:fixed;inset:0;background:rgba(0,0,0,.6)"></div>
+    <div style="position:fixed;left:20px;top:30px;padding:20px;background:${PALE}"><label style="color:#d8d0c4;pointer-events:none">Where to bring the bread</label></div>`],
   ['a menu that is folded until somebody opens it', [], `<nav style="transform:scaleY(0)">Bread and coffee</nav><p>${TEXT}</p>`],
   ['pale words that come and go without an end, and are clear when they begin', ['contrast'],
     `<style>@keyframes blink { from, to { opacity: 0 } 50% { opacity: 1 } }</style><p style="color:#d8d0c4;animation:blink 2s infinite">${TEXT}</p>`],

@@ -133,8 +133,9 @@ let fetch_tools_blob ~base json =
 
 let tools_blob_path ~base (reference : Tool_output.artifact_ref) =
   let store = Tool_blob_store.create ~base_path:base in
+  let hex = Agent_core_sha256.to_hex reference.sha256 in
   Filename.concat (Tool_blob_store.root_dir store)
-    (Filename.concat (String.sub reference.sha256 0 2) reference.sha256)
+    (Filename.concat (String.sub hex 0 2) hex)
 ;;
 
 let request_rows base =
@@ -396,8 +397,8 @@ let tools_blob_is_shared_across_requests () =
     in
     match List.map (fetch_tools_blob ~base) rows with
     | [ (first_ref, first_bytes); (second_ref, second_bytes) ] ->
-      Alcotest.(check string) "both rows share one content address"
-        first_ref.Tool_output.sha256 second_ref.Tool_output.sha256;
+      Alcotest.(check bool) "both rows share one content address" true
+        (Agent_core_sha256.equal first_ref.Tool_output.sha256 second_ref.Tool_output.sha256);
       Alcotest.(check string) "both rows resolve the same bytes" first_bytes
         second_bytes
     | rows -> Alcotest.failf "expected two request rows, got %d" (List.length rows))
@@ -418,7 +419,8 @@ let tools_blob_is_repaired_before_new_rows () =
       Alcotest.(check int) "each successful repair publishes one request row" turn_id (List.length rows);
       let row = List.find (fun json -> json_member "turn_id" json = `Int turn_id) rows in
       let restored, bytes = fetch_tools_blob ~base row in
-      Alcotest.(check string) "repair preserves the content address" reference.sha256 restored.sha256;
+      Alcotest.(check bool) "repair preserves the content address" true
+        (Agent_core_sha256.equal reference.sha256 restored.sha256);
       Alcotest.(check string) "published row resolves repaired bytes" expected bytes
     in
     (* Same-size corruption must not inherit the cached publication evidence. *)

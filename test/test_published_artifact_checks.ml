@@ -25,7 +25,8 @@ let publish ?id ?expected_revision ~base_path content =
 
 let change_json ?(expected = None) ~checked id (revision : A.revision) =
   `Assoc ["id", `String id; "revision", `Int revision.revision;
-    "body_sha256", `String revision.body.sha256; "checked", `Bool checked;
+    "body_sha256", `String (Agent_core_sha256.to_hex revision.body.sha256);
+    "checked", `Bool checked;
     "expected_change_id", Option.fold ~none:`Null ~some:(fun id -> `String id) expected]
 
 let change ?expected ~checked id revision =
@@ -48,7 +49,8 @@ let test_revision_and_shared_state () = with_base (fun base_path ->
   Alcotest.(check string) "authenticated actor retained" "dashboard-human" reread.changed_by;
   Alcotest.(check string) "opaque CAS identity survives reread" checked.change_id reread.change_id;
   let _, second = publish ~id:artifact.id ~expected_revision:1 ~base_path "# original\r\n" in
-  Alcotest.(check string) "same bytes in next revision" first.body.sha256 second.body.sha256;
+  Alcotest.(check bool) "same bytes in next revision" true
+    (Agent_core_sha256.equal first.body.sha256 second.body.sha256);
   let second_change = change ~checked:true artifact.id second in
   Alcotest.(check bool) "new revision cannot inherit the old check" false
     (C.same_target checked.target second_change.target);

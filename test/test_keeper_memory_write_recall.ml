@@ -162,7 +162,7 @@ let test_demand_recall_does_not_materialize_or_verify_all_memory () =
     match reference with
     | Tool_output.Decoded_normalized_artifact_ref artifact ->
       let _, page = Masc.Keeper_artifact_read.handle_with_page
-        ~base_path ~args:(`Assoc ["sha256", `String artifact.sha256]) in
+        ~base_path ~args:(`Assoc ["sha256", `String (Agent_core_sha256.to_hex artifact.sha256)]) in
       let body = match page with
         | Some page -> page.Masc.Keeper_artifact_read.content
         | None -> Alcotest.fail "expected readable memory recall artifact"
@@ -334,7 +334,7 @@ let test_recall_artifacts_follow_history_retention () =
   write "A later decision changes the complete snapshot.";
   let latest = artifact (render 2.) in
   Alcotest.(check bool) "changed memory creates a distinct snapshot" false
-    (String.equal first.sha256 latest.sha256);
+    (Agent_core_sha256.equal first.sha256 latest.sha256);
   sweep Tool_blob_maintenance.Observe_only;
   sweep Tool_blob_maintenance.Delete_previous_candidates;
   Alcotest.(check bool) "historical snapshot survives GC" true (present first);

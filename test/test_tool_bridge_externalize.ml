@@ -184,8 +184,8 @@ let test_typed_artifact_result_becomes_durable_manifest () =
             Alcotest.(check int) "one child ownership edge" 1 (List.length artifact_refs);
             Alcotest.(check string)
               "child identity is exact"
-              child.sha256
-              (List.hd artifact_refs).sha256
+              (Agent_core_sha256.to_hex child.sha256)
+              (Agent_core_sha256.to_hex (List.hd artifact_refs).sha256)
           | O.Not_artifact_manifest -> Alcotest.fail "manifest schema is absent"
           | O.Invalid_artifact_manifest { detail } -> Alcotest.fail detail)))
 
@@ -214,7 +214,8 @@ let test_opt_in_artifact_inline_respects_projection () =
      | Ok output ->
        (match O.decode_from_agent_core output.content with
         | O.Decoded reference -> Alcotest.(check string) "bounded fallback keeps the same identity"
-            manifest.sha256 reference.sha256
+            (Agent_core_sha256.to_hex manifest.sha256)
+            (Agent_core_sha256.to_hex reference.sha256)
         | O.Not_marker -> Alcotest.fail "over-ceiling inline envelope escaped"
         | O.Invalid_marker { detail } -> Alcotest.fail detail)
      | Error error -> Alcotest.fail error.message);
@@ -279,7 +280,7 @@ let test_manifest_producer_rejects_mixed_malformed_reference () =
         ~data:
           (`Assoc
              [ "valid", O.normalized_artifact_ref_to_json child
-             ; "malformed", `Assoc [ "_blob", `Assoc [ "sha256", `String child.sha256 ] ]
+             ; "malformed", `Assoc [ "_blob", `Assoc [ "sha256", `String (Agent_core_sha256.to_hex child.sha256) ] ]
              ])
         ()
     in
@@ -679,7 +680,8 @@ let test_externalize_with_temp_base_path () =
       match O.decode_from_agent_core result with
       | O.Decoded { sha256; bytes; _ } ->
         Alcotest.(check int) "byte count" (String.length payload) bytes;
-        Alcotest.(check int) "sha length" 64 (String.length sha256)
+        Alcotest.(check bool) "digest of the payload" true
+          (Agent_core_sha256.equal sha256 (Agent_core_sha256.digest_string payload))
       | O.Not_marker -> Alcotest.fail "expected Decoded after externalize"
       | O.Invalid_marker { detail } ->
           Alcotest.failf
@@ -755,7 +757,7 @@ let test_post_effect_manifest_failure_respects_each_projection () =
 let test_bounded_read_page_is_not_nested () =
   with_temp_base_path (fun _dir ->
     let request : Masc.Keeper_artifact_read.request =
-      { sha256 = String.make 64 'a'
+      { sha256 = Agent_core_sha256.digest_string "the paged artifact"
       ; offset = 0
       ; max_bytes = Masc.Keeper_artifact_read.maximum_max_bytes
       }

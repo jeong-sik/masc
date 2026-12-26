@@ -920,7 +920,7 @@ module Argument_start_fixture = struct
         let bytes = Buffer.create reference.bytes in
         let rec read offset =
           let result = match Agent_core.Tool.execute reader
-              (`Assoc ["sha256",`String reference.sha256;"offset",`Int offset]) with
+              (`Assoc ["sha256",`String (Agent_core_sha256.to_hex reference.sha256);"offset",`Int offset]) with
             | Ok result -> result | Error error -> fail error.message in
           let page = Yojson.Safe.from_string result.content in
           let open Yojson.Safe.Util in
@@ -934,7 +934,7 @@ module Argument_start_fixture = struct
         check string "canonical tool reconstructs exact original JSON"
           (Yojson.Safe.to_string old_input) (Buffer.contents bytes)
   let check_resume_did_not_store base_path =
-    let sha256=Agent_core_sha256.hex (Yojson.Safe.to_string current_input) in
+    let sha256=Agent_core_sha256.digest_string (Yojson.Safe.to_string current_input) in
     match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256 with
     | Ok None -> ()
     | Ok (Some _) -> fail "Resume materialized the newly eligible argument"

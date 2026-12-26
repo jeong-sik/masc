@@ -10,6 +10,9 @@ let ok = function Ok value -> value | Error detail -> fail detail
 let private_root prefix = Unix.realpath (Filename.temp_dir ~perms:0o700 prefix "")
 let write path bytes = Out_channel.with_open_bin path (fun out -> output_string out bytes)
 let member key = Yojson.Safe.Util.member key
+let digest_named hex = match Agent_core_sha256.of_hex hex with
+  | Ok digest -> digest
+  | Error error -> fail (Agent_core_sha256.hex_error_to_string error)
 let descriptor_ingestion () =
   let root=private_root "browser-artifact-descriptor-" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
@@ -19,15 +22,16 @@ let descriptor_ingestion () =
     Fun.protect ~finally:(fun () -> Unix.close source) (fun () ->
       Unix.rename path (path ^ ".original");write path "replacement";
       let store=Tool_blob_store.create ~base_path:root in
-      let digest=Agent_core_sha256.hex bytes in
-      let wrong_digest=String.make 64 '0' in
+      let digest=Agent_core_sha256.digest_string bytes in
+      let wrong_digest=Agent_core_sha256.digest_string "other bytes" in
       check bool "a mismatched grant cannot publish another digest" true
         (try ignore (Tool_blob_store.put_file_descriptor_durable_blocking store ~source
           ~expected_sha256:wrong_digest ~mime:"application/octet-stream");false with Sys_error _ -> true);
       check bool "rejected bytes were not published" false (Sys.file_exists (Tool_blob_store.root_dir store));
       let artifact=Tool_blob_store.put_file_descriptor_durable_blocking store ~source
         ~expected_sha256:digest ~mime:"application/octet-stream" in
-      check string "ingestion uses the held original descriptor" digest artifact.sha256;
+      check bool "ingestion uses the held original descriptor" true
+        (Agent_core_sha256.equal digest artifact.sha256);
       check int "the caller retains its open source" (String.length bytes) (Unix.fstat source).st_size;
       check (option string) "path replacement cannot change stored bytes" (Some bytes)
         (Tool_blob_store.fetch store ~sha256:artifact.sha256 |> Result.map_error Tool_blob_store.fetch_error_to_string |> ok)))
@@ -107,7 +111,7 @@ let scenario () = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
         | _ -> fail "missing final download" in
       let sha256=member "arguments" artifact |> member "sha256" |> Yojson.Safe.Util.to_string in
       check (option string) "artifact reader restores the exact binary content" (Some bytes)
-        (Tool_blob_store.fetch store ~sha256 |> Result.map_error Tool_blob_store.fetch_error_to_string |> ok);
+        (Tool_blob_store.fetch store ~sha256:(digest_named sha256) |> Result.map_error Tool_blob_store.fetch_error_to_string |> ok);
       let blob=Filename.concat (Filename.concat (Tool_blob_store.root_dir store) (String.sub sha256 0 2)) sha256 in
       let inode=(Unix.stat blob).Unix.st_ino in
       ignore (finalize (command ()));
@@ -170,10 +174,10 @@ let scenario () = Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
       check bool "settlement cannot clear the original cleanup refusal" true
         (Owner.dispatch owner {W.incarnation;command=Retire}=Eio.Promise.await retired);
       check int "no browser read is replayed during transfer" 3 !calls;
-      check bool "published bytes outlive worker cleanup" true (Result.is_ok (Tool_blob_store.fetch store ~sha256));
+      check bool "published bytes outlive worker cleanup" true (Result.is_ok (Tool_blob_store.fetch store ~sha256:(digest_named sha256)));
       let later_sha256=member "arguments" receipt |> member "sha256" |> Yojson.Safe.Util.to_string in
       check (option string) "the held transfer publishes after retirement refusal" (Some "later")
-        (Tool_blob_store.fetch store ~sha256:later_sha256 |> Result.map_error Tool_blob_store.fetch_error_to_string |> ok);
+        (Tool_blob_store.fetch store ~sha256:(digest_named later_sha256) |> Result.map_error Tool_blob_store.fetch_error_to_string |> ok);
       check string "cleanup refusal preserves the earlier source" bytes
         (In_channel.with_open_bin source In_channel.input_all);
       check string "settlement preserves the held source" "later"

@@ -33,6 +33,18 @@ let fetch_ok store ~sha256 =
 
 let stored_ref_exn (O.Stored reference) = reference
 
+(* A digest no bytes of these tests have: one digit, 64 times. *)
+let digest_of_digit digit = Result.get_ok (Agent_core_sha256.of_hex (String.make 64 digit))
+
+let digest =
+  Alcotest.testable
+    (fun ppf value -> Format.pp_print_string ppf (Agent_core_sha256.to_hex value))
+    Agent_core_sha256.equal
+
+let blob_path store sha256 =
+  let hex = Agent_core_sha256.to_hex sha256 in
+  Filename.concat (Filename.concat (B.root_dir store) (String.sub hex 0 2)) hex
+
 let with_temp_dir f =
   let dir = Filename.temp_file "masc_blob_test" "" in
   Sys.remove dir;
@@ -59,7 +71,7 @@ let with_temp_dir f =
    decoder had stopped mime at the space and met "charset=" where it wanted
    "preview=". The value is rejected where it is built now. *)
 let test_spaced_mime_is_refused_at_construction () =
-  let sha256 = String.make 64 'b' in
+  let sha256 = digest_of_digit 'b' in
   match
     O.make_artifact_ref ~sha256 ~bytes:12 ~preview:"p"
       ~mime:"text/plain; charset=utf-8"
@@ -74,7 +86,7 @@ let test_spaced_mime_is_refused_at_construction () =
 
 (* The unspaced form every caller now writes must still survive the trip. *)
 let test_parameterised_mime_roundtrips_without_a_space () =
-  let sha256 = String.make 64 'c' in
+  let sha256 = digest_of_digit 'c' in
   let artifact_ref =
     ref_exn ~sha256 ~bytes:7 ~preview:"body" ~mime:"text/plain;charset=utf-8"
   in
@@ -88,7 +100,7 @@ let test_parameterised_mime_roundtrips_without_a_space () =
       Alcotest.failf "round trip failed: %s" detail
 
 let test_stored_roundtrip () =
-  let sha256 = String.make 64 'a' in
+  let sha256 = digest_of_digit 'a' in
   let artifact_ref =
     ref_exn ~sha256 ~bytes:128934 ~preview:"first 200 chars\nwith newline"
       ~mime:"text/plain"
@@ -101,7 +113,7 @@ let test_stored_roundtrip () =
     (O.is_marker encoded);
   match O.decode_from_agent_core encoded with
   | O.Decoded { sha256 = decoded_sha; bytes; preview; mime } ->
-      Alcotest.(check string) "sha256" sha256 decoded_sha;
+      Alcotest.check digest "sha256" sha256 decoded_sha;
       Alcotest.(check int) "bytes" 128934 bytes;
       Alcotest.(check string)
         "preview" "first 200 chars\nwith newline" preview;
@@ -114,7 +126,7 @@ let test_stored_roundtrip () =
    malformed marker, not a valid one with a tail to drop. *)
 let test_trailing_bytes_after_the_marker_are_rejected () =
   let artifact_ref =
-    ref_exn ~sha256:(String.make 64 'c') ~bytes:7 ~preview:"hi"
+    ref_exn ~sha256:(digest_of_digit 'c') ~bytes:7 ~preview:"hi"
       ~mime:"text/plain"
   in
   let encoded = O.encode_for_agent_core (O.Stored artifact_ref) in
@@ -126,14 +138,14 @@ let test_trailing_bytes_after_the_marker_are_rejected () =
 let test_normalized_artifact_ref_roundtrip () =
   let reference =
     ref_exn
-      ~sha256:(String.make 64 'b')
+      ~sha256:(digest_of_digit 'b')
       ~bytes:4096
       ~mime:"application/json"
       ~preview:"{\"ok\":true}"
   in
   match O.normalized_artifact_ref_of_json (O.normalized_artifact_ref_to_json reference) with
   | O.Decoded_normalized_artifact_ref decoded ->
-    Alcotest.(check string) "sha256" reference.sha256 decoded.sha256;
+    Alcotest.check digest "sha256" reference.sha256 decoded.sha256;
     Alcotest.(check int) "bytes" reference.bytes decoded.bytes;
     Alcotest.(check string) "mime" reference.mime decoded.mime;
     Alcotest.(check string) "preview" reference.preview decoded.preview
@@ -228,7 +240,7 @@ let test_preview_keeps_its_text () =
     !ok
   in
   let written label ~raw ~escaped preview =
-    let artifact_ref = ref_exn ~sha256:(String.make 64 'e') ~bytes:1 ~preview ~mime:"text/plain" in
+    let artifact_ref = ref_exn ~sha256:(digest_of_digit 'e') ~bytes:1 ~preview ~mime:"text/plain" in
     let encoded = O.encode_for_agent_core (O.Stored artifact_ref) in
     Alcotest.(check bool) (label ^ ": the marker is valid UTF-8") true (valid_utf8 encoded);
     List.iter
@@ -269,7 +281,7 @@ let test_put_returns_stored () =
       let payload = "hello tool output" in
       match B.put store ~bytes:payload ~mime:"text/plain" with
       | O.Stored { sha256; bytes; preview; mime } ->
-          Alcotest.(check int) "sha length" 64 (String.length sha256);
+          Alcotest.check digest "sha256" (Agent_core_sha256.digest_string payload) sha256;
           Alcotest.(check int) "bytes" (String.length payload) bytes;
           Alcotest.(check string) "preview" payload preview;
           Alcotest.(check string) "mime" "text/plain" mime)
@@ -429,11 +441,7 @@ let test_fetch_range_revalidates_changed_snapshot () =
           | Some snapshot -> snapshot
           | None -> Alcotest.fail "expected warm snapshot after initial fetch_range"
         in
-        let path =
-          Filename.concat
-            (Filename.concat (B.root_dir store) (String.sub sha256 0 2))
-            sha256
-        in
+        let path = blob_path store sha256 in
         (* Rewriting the valid payload produces a new inode/snapshot. A
            range read must revalidate via the streaming digest path (invoking
            after_window_read), update the cached snapshot, and return the
@@ -510,7 +518,7 @@ let test_fetch_range_revalidates_changed_snapshot () =
 let test_fetch_miss () =
   with_temp_dir (fun dir ->
       let store = B.create ~base_path:dir in
-      match B.fetch store ~sha256:(String.make 64 '0') with
+      match B.fetch store ~sha256:(digest_of_digit '0') with
       | Ok None -> ()
       | Ok (Some _) -> Alcotest.fail "expected None for unknown sha"
       | Error error ->
@@ -523,7 +531,7 @@ let test_fetch_range_miss_returns_none_fast () =
      file contents. *)
   with_temp_dir (fun dir ->
       let store = B.create ~base_path:dir in
-      let missing = String.make 64 '0' in
+      let missing = digest_of_digit '0' in
       match B.fetch_range store ~sha256:missing ~offset:0 ~max_bytes:64 with
       | Ok None -> ()
       | Ok (Some _) ->
@@ -628,11 +636,6 @@ let test_cancel_queued_cold_range_read_leaves_cache_empty () =
     | Ok None -> Alcotest.fail "artifact vanished after cancellation"
     | Error error -> Alcotest.fail (B.fetch_error_to_string error))
 
-let shard_path_of store sha256 =
-  Filename.concat
-    (Filename.concat (B.root_dir store) (String.sub sha256 0 2))
-    sha256
-
 let test_fetch_range_cold_returns_only_bytes_it_hashed () =
   (* #38972. A put that repairs a corrupt address (temp+rename) can land
      while a cold range read is in flight. The shard holds corrupt bytes C
@@ -650,7 +653,7 @@ let test_fetch_range_cold_returns_only_bytes_it_hashed () =
       let corrupt = String.make 8_192 'c' in
       match B.put store ~bytes:payload ~mime:"text/plain" with
       | O.Stored { sha256; _ } ->
-        let path = shard_path_of store sha256 in
+        let path = blob_path store sha256 in
         let write bytes =
           match Fs_compat.save_file_atomic path bytes with
           | Ok () -> ()
@@ -729,7 +732,7 @@ let test_range_with_sha256_window_is_a_slice_of_the_hashed_bytes () =
       let payload = String.init size (fun i -> Char.chr ((i * 7 + (i / 251)) mod 256)) in
       match B.put store ~bytes:payload ~mime:"application/octet-stream" with
       | O.Stored { sha256; _ } ->
-        let path = shard_path_of store sha256 in
+        let path = blob_path store sha256 in
         List.iter
           (fun (offset, max_bytes) ->
              let label = Printf.sprintf "offset %d, max %d" offset max_bytes in
@@ -748,7 +751,7 @@ let test_range_with_sha256_window_is_a_slice_of_the_hashed_bytes () =
                  observed.content;
                Alcotest.(check string)
                  (label ^ ": digest covers the whole file")
-                 sha256
+                 (Agent_core_sha256.to_hex sha256)
                  observed.sha256;
                Alcotest.(check int)
                  (label ^ ": snapshot size")
@@ -781,7 +784,7 @@ let test_idempotent_put () =
       let sha_of = function
         | O.Stored { sha256; _ } -> sha256
       in
-      Alcotest.(check string)
+      Alcotest.check digest
         "same content -> same sha" (sha_of r1) (sha_of r2);
       Alcotest.(check int) "single entry" 1 (List.length (Result.get_ok (B.list_all store))))
 
@@ -798,11 +801,7 @@ let test_put_writes_an_address_again_only_after_fetch_finds_it_gone () =
         stored_ref_exn (B.put store ~bytes:payload ~mime:"text/plain")
       in
       let sha256 = reference.O.sha256 in
-      let path =
-        Filename.concat
-          (Filename.concat (B.root_dir store) (String.sub sha256 0 2))
-          sha256
-      in
+      let path = blob_path store sha256 in
       let inode () = (Unix.stat path).Unix.st_ino in
       let written = inode () in
       put ();
@@ -829,9 +828,6 @@ let test_put_writes_an_address_again_only_after_fetch_finds_it_gone () =
 (* The model reads markers through [fetch_range], and a blob path can end up
    holding something that is not the blob. Any read that does not return
    validated bytes lets the next put write the address again. *)
-let blob_path store sha256 =
-  Filename.concat (Filename.concat (B.root_dir store) (String.sub sha256 0 2)) sha256
-
 let test_a_range_read_that_finds_the_blob_gone_lets_the_next_put_write_it () =
   with_temp_dir (fun dir ->
       let store = B.create ~base_path:dir in
@@ -931,8 +927,8 @@ let test_prepared_payload_preserves_reference_across_roots () =
   List.iter (fun bytes ->
     let payload = B.prepare_payload ~bytes in
     Alcotest.(check string) "prepared bytes are unchanged" bytes (B.prepared_bytes payload);
-    Alcotest.(check string) "owner computed the exact digest"
-      (Agent_core_sha256.hex bytes) (B.prepared_sha256 payload);
+    Alcotest.check digest "owner computed the exact digest"
+      (Agent_core_sha256.digest_string bytes) (B.prepared_sha256 payload);
     with_temp_dir (fun first -> with_temp_dir (fun second ->
       let first_store = B.create ~base_path:first and second_store = B.create ~base_path:second in
       let prepared = B.put_prepared_durable_reuse first_store ~payload ~mime:"text/plain" in
@@ -998,14 +994,9 @@ let test_sharding_layout () =
       let stored = B.put store ~bytes:payload ~mime:"text/plain" in
       match stored with
       | O.Stored { sha256; _ } ->
-          let prefix = String.sub sha256 0 2 in
-          let expected =
-            Filename.concat (B.root_dir store)
-              (Filename.concat prefix sha256)
-          in
           Alcotest.(check bool)
             "sharded path exists" true
-            (Sys.file_exists expected))
+            (Sys.file_exists (blob_path store sha256)))
 
 (* Fixtures here hold a handful of small files and compete with no startup
    watchdog, so they scan unbounded; the budget path has its own tests. *)
@@ -1221,7 +1212,7 @@ let test_maintenance_keeps_history_media_of_a_checkpoint () =
       Alcotest.(check int) "the stored image is the only live reference" 1 result.live_references
     done;
     Alcotest.(check (option string)) "the checkpoint image survives" (Some raw)
-      (fetch_ok store ~sha256:(Agent_core_sha256.to_hex stored.sha256));
+      (fetch_ok store ~sha256:stored.sha256);
     Alcotest.(check (option string)) "the unreferenced blob is deleted" None
       (fetch_ok store ~sha256:dead.sha256))
 
@@ -1257,7 +1248,7 @@ let test_maintenance_preserves_sole_snapshot_media_owner () =
     Alcotest.(check int) "only unrelated candidate is deleted" 1 second.deleted;
     Alcotest.(check (option string)) "snapshot media list remains an ownership edge"
       (Some "snapshot-only image")
-      (fetch_ok store ~sha256:(Agent_core_sha256.to_hex media.sha256));
+      (fetch_ok store ~sha256:media.sha256);
     Alcotest.(check (option string)) "unrelated candidate is gone" None
       (fetch_ok store ~sha256:dead.sha256))
 ;;
@@ -1278,7 +1269,8 @@ let test_maintenance_outbox_payloads_are_tool_data () =
     let marker = B.put_durable store ~bytes:"outbox reserved marker" ~mime:"text/plain" in
     let dead_raw = "outbox data does not own media" in
     let dead = B.put_durable store ~bytes:dead_raw ~mime:"image/png" in
-    let partial = `Assoc ["type",`String "stored";"sha256",`String dead.sha256] in
+    let partial = `Assoc ["type",`String "stored";
+      "sha256",`String (Agent_core_sha256.to_hex dead.sha256)] in
     let full = Agent_core.History.stored_source_to_json ~media_type:"image/png"
         (Agent_core.History.stored_of_raw dead_raw) in
     let payload = `List [`List [partial;full;
@@ -1314,7 +1306,7 @@ let test_maintenance_outbox_payloads_are_tool_data () =
       None (fetch_ok store ~sha256:dead.sha256);
     List.iter (fun (sha256,bytes) ->
       Alcotest.(check (option string)) "actual owned bytes survive" (Some bytes) (fetch_ok store ~sha256))
-      [Agent_core_sha256.to_hex media.sha256,"sole sibling media";
+      [media.sha256,"sole sibling media";
        artifact.sha256,"outbox structured artifact";
        marker.sha256,"outbox reserved marker"])) [false; true]
 ;;
@@ -1350,7 +1342,7 @@ let test_maintenance_keeps_host_receipt_blob_addresses () =
       (fetch_ok store ~sha256:unnamed.sha256);
     List.iter (fun bytes ->
       Alcotest.(check (option string)) "receipt-named bytes survive" (Some bytes)
-        (fetch_ok store ~sha256:(Agent_core_sha256.hex bytes)))
+        (fetch_ok store ~sha256:(Agent_core_sha256.digest_string bytes)))
       [image; document; text])
 ;;
 
@@ -1400,7 +1392,7 @@ let test_maintenance_keeps_codex_receipt_blob_addresses () =
       (fetch_ok store ~sha256:unnamed.sha256);
     List.iter (fun bytes ->
       Alcotest.(check (option string)) "receipt-named bytes survive" (Some bytes)
-        (fetch_ok store ~sha256:(Agent_core_sha256.hex bytes)))
+        (fetch_ok store ~sha256:(Agent_core_sha256.digest_string bytes)))
       [image; text])
 ;;
 
@@ -1413,7 +1405,8 @@ let test_maintenance_outbox_opacity_requires_complete_receipt_authority () =
     let snapshot_path = M.candidate_snapshot_path ~base_path in
     let snapshot () = In_channel.with_open_bin snapshot_path In_channel.input_all in
     let before = snapshot () in
-    let partial = `Assoc ["type",`String "stored";"sha256",`String survivor.sha256] in
+    let partial = `Assoc ["type",`String "stored";
+      "sha256",`String (Agent_core_sha256.to_hex survivor.sha256)] in
     let vendor = Codec.to_json ~origin:(Keeper_continuation_channel.to_yojson (Keeper_continuation_channel.unrouted "test receipt")) {thread_id="thread";turn_id="turn";call_id="call";
       tool_name="fixture";arguments=Codec.Known partial;response=`Null} in
     let change f = match vendor with `Assoc fields -> `Assoc (f fields)
@@ -1458,7 +1451,8 @@ let test_maintenance_outbox_payloads_preserve_reserved_reference_failures () =
     let snapshot_path = M.candidate_snapshot_path ~base_path in
     let snapshot () = In_channel.with_open_bin snapshot_path In_channel.input_all in
     let before = snapshot () in
-    let payload = `List [`List [`Assoc ["_blob",`Assoc ["sha256",`String survivor.sha256]]]] in
+    let payload = `List [`List [`Assoc ["_blob",`Assoc [
+      "sha256",`String (Agent_core_sha256.to_hex survivor.sha256)]]]] in
     if host then (
       let producer = require (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt") ~base_path ~keeper_name:"reviewer"
           ~runtime_label:"host fixture" ~turn_count:1) in
@@ -1502,7 +1496,7 @@ let test_maintenance_receipt_shaped_messages_keep_history_ownership () =
     let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
     Alcotest.(check int) "receipt-shaped message is still a generic media owner" 0 second.deleted;
     Alcotest.(check (option string)) "source location prevents losing the sole owner"
-      (Some raw) (fetch_ok store ~sha256:(Agent_core_sha256.to_hex media.sha256)))) [false;true]
+      (Some raw) (fetch_ok store ~sha256:media.sha256))) [false;true]
 ;;
 
 let test_maintenance_outbox_source_authority_is_exact_and_top_level () =
@@ -1536,7 +1530,7 @@ let test_maintenance_outbox_source_authority_is_exact_and_top_level () =
     let second = maintenance_ok ~base_path ~mode:M.Delete_previous_candidates in
     Alcotest.(check int) "only a whole receipt at its actual source may become opaque" 0 second.deleted;
     Alcotest.(check (option string)) "generic reference remains live after two scans"
-      (Some raw) (fetch_ok store ~sha256:(Agent_core_sha256.to_hex media.sha256))))
+      (Some raw) (fetch_ok store ~sha256:media.sha256)))
     [`Wrong_root;`Invalid_keeper;`Nested_keeper;`Wrong_runtime;`Wrong_outbox;
      `Nested_outbox;`Wrong_filename;`Nested_json;`Jsonl])
     ["undelivered-tools"; "consumed-tool-results"]
@@ -1675,7 +1669,7 @@ let test_maintenance_keeps_a_blob_whose_marker_escapes_its_preview () =
     let blob = B.put store ~bytes:"결과 — 끝" ~mime:"text/plain" |> stored_ref_exn in
     let marker =
       Printf.sprintf "[masc:blob sha256=%s bytes=%d mime=%s preview=%S]"
-        blob.sha256 blob.bytes blob.mime blob.preview
+        (Agent_core_sha256.to_hex blob.sha256) blob.bytes blob.mime blob.preview
     in
     Alcotest.(check bool) "the marker is not what this build writes" false
       (String.equal marker (O.encode_for_agent_core (O.Stored blob)));
@@ -1884,7 +1878,7 @@ let test_maintenance_keeps_normalized_tool_call_blob_reference () =
                , `Assoc
                    [ ( "_blob"
                      , `Assoc
-                         [ "sha256", `String reference.sha256
+                         [ "sha256", `String (Agent_core_sha256.to_hex reference.sha256)
                          ; "bytes", `Int reference.bytes
                          ; "mime", `String reference.mime
                          ; "preview", `String reference.preview
@@ -2010,7 +2004,7 @@ let test_maintenance_skips_atomic_staging_files () =
                , `Assoc
                    [ ( "_blob"
                      , `Assoc
-                         [ "sha256", `String reference.sha256
+                         [ "sha256", `String (Agent_core_sha256.to_hex reference.sha256)
                          ; "bytes", `Int reference.bytes
                          ; "mime", `String reference.mime
                          ; "preview", `String reference.preview
@@ -2370,7 +2364,7 @@ let test_maintenance_follows_inline_result_envelope () =
       in
       (match O.decode_structured_reference envelope with
        | O.Result_envelope_manifest reference ->
-         Alcotest.(check string)
+         Alcotest.check digest
            "the envelope names its manifest"
            manifest.sha256
            reference.sha256
@@ -2494,14 +2488,14 @@ let test_maintenance_fails_closed_on_an_envelope_without_a_manifest_reference ()
           "the resilient scan pins the blob the field names"
           true
           (M.fold_live_sha256 live ~init:false ~f:(fun found sha256 ->
-             found || String.equal sha256 text.sha256));
+             found || Agent_core_sha256.equal sha256 text.sha256));
         Alcotest.(check bool)
           "and warns that it pinned that digest"
           true
           (List.exists
              (function
                | M.Pinned_legacy_blob_ref { pinned_sha256 = Some sha256; _ } ->
-                 String.equal sha256 text.sha256
+                 Agent_core_sha256.equal sha256 text.sha256
                | M.Pinned_legacy_blob_ref { pinned_sha256 = None; _ }
                | M.Unpinnable_malformed_blob_ref _ -> false)
              warnings));
@@ -2520,7 +2514,7 @@ let test_maintenance_stops_on_an_envelope_naming_an_absent_manifest () =
       let absent =
         match
           O.make_artifact_ref
-            ~sha256:(String.make 64 'b')
+            ~sha256:(digest_of_digit 'b')
             ~bytes:2
             ~preview:""
             ~mime:O.artifact_manifest_mime
@@ -2538,13 +2532,13 @@ let test_maintenance_stops_on_an_envelope_naming_an_absent_manifest () =
       ignore (checkpoint_holding ~base_path (`Assoc [ "tool_result", `String envelope ]) : string);
       (match M.run ~base_path ~scope ~mode:M.Observe_only with
        | Error (M.Artifact_manifest_read_failed { sha256; _ }) ->
-         Alcotest.(check string) "the scan names the manifest" absent.sha256 sha256
+         Alcotest.check digest "the scan names the manifest" absent.sha256 sha256
        | Error error ->
          Alcotest.failf "unexpected error: %s" (M.error_to_string error)
        | Ok _ -> Alcotest.fail "the strict scan passed");
       match M.live_references_resilient ~base_path ~scope with
       | Error (M.Artifact_manifest_read_failed { sha256; _ }) ->
-        Alcotest.(check string) "the resilient scan names it too" absent.sha256 sha256
+        Alcotest.check digest "the resilient scan names it too" absent.sha256 sha256
       | Error error ->
         Alcotest.failf "unexpected resilient error: %s" (M.error_to_string error)
       | Ok _ -> Alcotest.fail "the resilient scan passed")
@@ -2561,7 +2555,11 @@ let test_maintenance_rejects_malformed_typed_result_manifest () =
           ~structured_content:
             (`Assoc
                [ ( "output_artifact"
-                 , `Assoc [ "_blob", `Assoc [ "sha256", `String survivor.sha256 ] ]
+                 , `Assoc
+                     [ ( "_blob"
+                       , `Assoc
+                           [ "sha256", `String (Agent_core_sha256.to_hex survivor.sha256) ] )
+                     ]
                  )
                ])
         |> Yojson.Safe.to_string
@@ -2581,7 +2579,7 @@ let test_maintenance_rejects_malformed_typed_result_manifest () =
            (`String (O.encode_for_agent_core (O.Stored manifest))));
       (match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
        | Error (M.Artifact_manifest_invalid { sha256; _ }) ->
-         Alcotest.(check string) "exact malformed manifest" manifest.sha256 sha256
+         Alcotest.check digest "exact malformed manifest" manifest.sha256 sha256
        | Error error ->
          Alcotest.failf "unexpected maintenance error: %s" (M.error_to_string error)
        | Ok _ -> Alcotest.fail "malformed typed manifest reached deletion");
@@ -2610,7 +2608,8 @@ let test_maintenance_malformed_normalized_blob_fails_closed () =
              [ ( "output"
                , `Assoc
                    [ ( "_blob"
-                     , `Assoc [ "sha256", `String reference.sha256 ] )
+                     , `Assoc
+                         [ "sha256", `String (Agent_core_sha256.to_hex reference.sha256) ] )
                    ] )
              ])
          ^ "\n");
@@ -2782,18 +2781,16 @@ let test_maintenance_accepts_canonical_marker_and_blank_rows () =
 let test_maintenance_unlink_failure_is_typed () =
   with_temp_dir (fun base_path ->
       let store = B.create ~base_path in
-      let sha256 = String.make 64 'a' in
-      let shard_dir =
-        Filename.concat (B.root_dir store) (String.sub sha256 0 2)
-      in
-      Fs_compat.mkdir_p shard_dir;
-      Unix.mkdir (Filename.concat shard_dir sha256) 0o755;
+      let sha256 = digest_of_digit 'a' in
+      let path = blob_path store sha256 in
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Unix.mkdir path 0o755;
       ignore (maintenance_ok ~base_path ~mode:M.Observe_only);
       match M.run ~base_path ~scope ~mode:M.Delete_previous_candidates with
       | Error
           (M.Blob_delete_failed
             { Tool_blob_store.sha256 = actual; _ }) ->
-        Alcotest.(check string) "exact failed blob" sha256 actual
+        Alcotest.check digest "exact failed blob" sha256 actual
       | Error error ->
         Alcotest.failf
           "unexpected unlink error: %s"
@@ -2870,7 +2867,8 @@ let test_maintenance_rejects_symbolic_link_candidate_snapshot () =
         (Yojson.Safe.to_string
            (`Assoc
              [ "schema_version", `Int 1
-             ; "unreferenced_candidates", `List [ `String blob.sha256 ]
+             ; ( "unreferenced_candidates"
+               , `List [ `String (Agent_core_sha256.to_hex blob.sha256) ] )
              ]));
       Sys.remove candidate_path;
       Unix.symlink outside candidate_path;
@@ -2932,12 +2930,9 @@ let test_fetch_rejects_non_regular_paths () =
   with_temp_dir (fun dir ->
       let store = B.create ~base_path:dir in
       let assert_rejected character expected_kind create_path =
-        let sha256 = String.make 64 character in
-        let shard_dir =
-          Filename.concat (B.root_dir store) (String.make 2 character)
-        in
-        Fs_compat.mkdir_p shard_dir;
-        let path = Filename.concat shard_dir sha256 in
+        let sha256 = digest_of_digit character in
+        let path = blob_path store sha256 in
+        Fs_compat.mkdir_p (Filename.dirname path);
         create_path path;
         match B.fetch store ~sha256 with
         | Error
@@ -2959,7 +2954,7 @@ let test_fetch_rejects_non_regular_paths () =
 let test_fetch_reports_inspection_failure () =
   let base_path = Filename.temp_file "masc_blob_parent_file" "" in
   let store = B.create ~base_path in
-  let sha256 = String.make 64 'b' in
+  let sha256 = digest_of_digit 'b' in
   let result = B.fetch store ~sha256 in
   (try Sys.remove base_path with _ -> ());
   match result with
@@ -2983,7 +2978,7 @@ let test_writers_refuse_symbolic_link_root_and_shard () =
         B.put (B.create ~base_path:dir) ~bytes:payload ~mime:"text/plain"
         |> stored_ref_exn
       in
-      String.sub reference.sha256 0 2)
+      String.sub (Agent_core_sha256.to_hex reference.sha256) 0 2)
   in
   let writers =
     [ ( "put"
@@ -3050,7 +3045,7 @@ let test_fetch_rejects_symbolic_link_parent () =
       ~finally:(fun () -> Unix.unlink linked_parent)
       (fun () ->
          let store = B.create ~base_path:dir in
-         match B.fetch store ~sha256:(String.make 64 '0') with
+         match B.fetch store ~sha256:(digest_of_digit '0') with
          | Error
              (B.Owned_read_failed
                { failure = Fs_compat.Ownership_boundary_rejected _; _ }) -> ()
@@ -3066,12 +3061,7 @@ let test_fetch_reports_integrity_mismatch () =
       let original = "content-addressed bytes" in
       match B.put store ~bytes:original ~mime:"text/plain" with
       | O.Stored { sha256; _ } ->
-          let path =
-            Filename.concat
-              (Filename.concat (B.root_dir store) (String.sub sha256 0 2))
-              sha256
-          in
-          Fs_compat.save_file path "tampered bytes";
+          Fs_compat.save_file (blob_path store sha256) "tampered bytes";
           (match B.fetch store ~sha256 with
            | Error (B.Integrity_mismatch _) -> ()
            | Error error ->
@@ -3080,17 +3070,6 @@ let test_fetch_reports_integrity_mismatch () =
                  (B.fetch_error_to_string error)
            | Ok None -> Alcotest.fail "tampered blob was reported as missing"
            | Ok (Some _) -> Alcotest.fail "tampered blob passed digest verification"))
-
-let test_sha256_rejects_path_component () =
-  with_temp_dir (fun dir ->
-      let store = B.create ~base_path:dir in
-      match B.fetch store ~sha256:("../" ^ String.make 61 'a') with
-      | Error (B.Invalid_sha256 _) -> ()
-      | Error error ->
-          Alcotest.failf
-            "unexpected fetch error: %s"
-            (B.fetch_error_to_string error)
-      | Ok _ -> Alcotest.fail "path-like digest reached blob lookup")
 
 (* --- Entry point --- *)
 
@@ -3106,9 +3085,9 @@ let test_durable_puts_run_hashing_off_main_domain () =
       let r1 = B.put_durable store ~bytes:payload ~mime:"application/octet-stream" in
       let r2 = B.put_durable_reuse store ~bytes:payload ~mime:"application/octet-stream" in
       let r3 = B.put_durable_reuse store ~bytes:payload ~mime:"application/octet-stream" in
-      Alcotest.(check string) "put_durable and put_durable_reuse agree on sha256"
+      Alcotest.check digest "put_durable and put_durable_reuse agree on sha256"
         r1.O.sha256 r2.O.sha256;
-      Alcotest.(check string) "warm streaming put_durable_reuse agrees on sha256"
+      Alcotest.check digest "warm streaming put_durable_reuse agrees on sha256"
         r2.O.sha256 r3.O.sha256;
       Alcotest.(check (option string)) "stored payload fetches cleanly" (Some payload)
         (fetch_ok store ~sha256:r1.O.sha256)))
@@ -3353,7 +3332,5 @@ let () =
             test_writers_refuse_symbolic_link_root_and_shard;
           Alcotest.test_case "fetch reports integrity mismatch" `Quick
             test_fetch_reports_integrity_mismatch;
-          Alcotest.test_case "sha256 rejects path component" `Quick
-            test_sha256_rejects_path_component;
         ] );
     ]

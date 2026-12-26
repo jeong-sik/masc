@@ -1264,8 +1264,8 @@ let test_retained_observation_commits_through_production_hook () =
       let root = match Tool_output.normalized_artifact_refs_in_json
           (row |> member "artifact_refs") with
         | [root] -> root | _ -> fail "production hook lost retained artifact" in
-      check string "durable row retains exact bytes" reference.sha256
-        root.sha256;
+      check bool "durable row retains exact bytes" true
+        (Agent_core_sha256.equal reference.sha256 root.sha256);
       check int "receipt joins the original scheduled occurrence" 0
         (row |> member "planned_index" |> to_int))
 ;;

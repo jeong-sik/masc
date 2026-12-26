@@ -137,8 +137,8 @@ let test_a_tool_artifact_of_the_same_bytes_does_not_keep_a_reading () =
   write ~dir:(Common.masc_dir_from_base_path ~base_path) ~rel:"tool_calls/2026-12/24.jsonl"
     (Yojson.Safe.to_string
        (`Assoc [ "artifact", Tool_output.normalized_artifact_ref_to_json artifact ]));
-  check string "the artifact names the same digest" (Agent_core_sha256.to_hex stored.sha256)
-    artifact.Tool_output.sha256;
+  check bool "the artifact names the same digest" true
+    (Agent_core_sha256.equal stored.sha256 artifact.Tool_output.sha256);
   let first = report_of (sweep ~base_path ~dir) in
   check int "the reading is not live" 0 first.live;
   let second = report_of (sweep ~base_path ~dir) in

@@ -337,7 +337,8 @@ let test_addon_grants ~base_path (_query : query) =
   let path = Filename.concat base_path "Studio" in
   Unix.mkdir path 0o700;
   let name = "studio" and installation_id = "review" in
-  let lane = Storage.{installation_id;worker_revision=String.make 64 'b'} in
+  let lane = Storage.{installation_id;worker_revision=Agent_core_sha256.digest_string "worker"} in
+  let worker_revision = Agent_core_sha256.to_hex lane.worker_revision in
   Result.get_ok (Storage.set ~base_path ~name ~path ~grants:[]);
   let before = revision ~base_path in
   let edit ?caller ?allow_mutations ?worker_revision ~expected action =
@@ -364,16 +365,16 @@ let test_addon_grants ~base_path (_query : query) =
     "{ sharedStorageAddons { installationId } }");
   denied "a grant needs a revision" (edit ~expected:before "ALLOW_READ");
   denied "text that is no revision names no worker" (edit ~expected:before ~worker_revision:"a worker" "ALLOW_READ");
-  status "ADDON_CHANGED" (edit ~expected:before ~worker_revision:lane.worker_revision "ALLOW_READ_WRITE");
+  status "ADDON_CHANGED" (edit ~expected:before ~worker_revision "ALLOW_READ_WRITE");
   Result.get_ok (Storage.change_lane ~base_path ~name ~expected_revision:(revision_of_text before)
     (Allow_lane {lane; permission=Read}));
   let expected = revision ~base_path in
   let saved = run ~base_path "{ sharedStorage { laneGrants { installationId access workerRevision } } }"
     |> rows |> List.hd |> Json.member "laneGrants" |> Json.to_list |> List.hd in
-  Alcotest.(check string) "saved identity" lane.worker_revision (Json.member "workerRevision" saved |> Json.to_string);
+  Alcotest.(check string) "saved identity" worker_revision (Json.member "workerRevision" saved |> Json.to_string);
   denied "worker cannot revoke" (edit ~caller:worker ~expected "REVOKE");
   denied "GET cannot revoke" (edit ~allow_mutations:false ~expected "REVOKE");
-  denied "no replacement identity on revoke" (edit ~worker_revision:lane.worker_revision ~expected "REVOKE");
+  denied "no replacement identity on revoke" (edit ~worker_revision ~expected "REVOKE");
   status "REGISTRATION_CHANGED" (edit ~expected:before "REVOKE");
   Unix.rename path (path ^ ".offline");
   status "SAVED" (edit ~expected "REVOKE");
@@ -806,7 +807,7 @@ let test_audit_logging ~base_path (_query : query) =
         ])
   in
   (* Lane Add-on transfer: grant read_write, write then read *)
-  let lane = Storage.{ installation_id = "worker-1"; worker_revision = String.make 64 'c' } in
+  let lane = Storage.{ installation_id = "worker-1"; worker_revision = Agent_core_sha256.digest_string "worker" } in
   Result.get_ok
     (Storage.change_lane ~base_path ~name:"team-files" ~expected_revision:(revision_of_text (revision ~base_path))
        (Allow_lane { lane; permission = Read_write }));

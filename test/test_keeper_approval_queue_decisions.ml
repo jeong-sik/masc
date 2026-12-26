@@ -268,11 +268,12 @@ let test_resolution_is_durable_and_origin_scoped () =
                 { artifact_ref = output_ref; retained_artifacts })); _ } ->
           Alcotest.(check string)
             "replay output identity survives restart"
-            replay_output_ref.sha256
-            output_ref.sha256;
+            (Agent_core_sha256.to_hex replay_output_ref.sha256)
+            (Agent_core_sha256.to_hex output_ref.sha256);
           Alcotest.(check (list string)) "private roots survive restart"
-            [ private_ref.sha256 ]
-            (List.map (fun (reference : Tool_output.artifact_ref) -> reference.sha256)
+            [ Agent_core_sha256.to_hex private_ref.sha256 ]
+            (List.map (fun (reference : Tool_output.artifact_ref) ->
+               Agent_core_sha256.to_hex reference.sha256)
                retained_artifacts);
           Alcotest.(check (list string)) "private previews stay empty after restart"
             [ "" ]
@@ -346,7 +347,7 @@ let test_resolution_is_durable_and_origin_scoped () =
        List.iter (fun private_value ->
          Alcotest.(check bool) "private roots and bytes never reach model replay"
            false (String_util.contains_substring projected_text private_value))
-         [ private_ref.sha256; private_output ];
+         [ Agent_core_sha256.to_hex private_ref.sha256; private_output ];
        Alcotest.(check yojson)
          "provider-only projection preserves the exact replay artifact identity"
          (Tool_output.normalized_artifact_ref_to_json

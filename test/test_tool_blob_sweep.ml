@@ -29,10 +29,12 @@ let put store bytes =
   let (O.Stored reference) = B.put store ~bytes ~mime:"text/plain" in
   reference
 
-let blob_path store (reference : O.artifact_ref) =
+let hex (reference : O.artifact_ref) = Agent_core_sha256.to_hex reference.sha256
+
+let blob_path store reference =
   Filename.concat
-    (Filename.concat (B.root_dir store) (String.sub reference.sha256 0 2))
-    reference.sha256
+    (Filename.concat (B.root_dir store) (String.sub (hex reference) 0 2))
+    (hex reference)
 
 let set_mtime store reference at = Unix.utimes (blob_path store reference) at at
 
@@ -159,7 +161,7 @@ let test_previous_deletable_now_live_is_classified () =
         Alcotest.(check int) "no candidates now" 0 third.candidates;
         let record = In_channel.with_open_bin (S.record_path ~base_path) In_channel.input_all in
         Alcotest.(check bool) "the record names the reference left without a file" true
-          (List.mem ("u " ^ left_alone.sha256) (String.split_on_char '\n' record)))
+          (List.mem ("u " ^ hex left_alone) (String.split_on_char '\n' record)))
 
 let test_invalid_record_is_replaced_and_compares_nothing () =
   with_temp_dir (fun base_path ->
@@ -438,7 +440,7 @@ let test_request_records_keep_stored_text_bodies_live () =
         `Assoc
           [ "_blob",
             `Assoc
-              [ "sha256", `String orphan.sha256
+              [ "sha256", `String (hex orphan)
               ; "bytes", `Int orphan.bytes
               ; "mime", `String "text/plain"
               ; "preview", `String ""
@@ -614,7 +616,7 @@ let test_malformed_legacy_blob_pins_valid_sha256_and_allows_reclaim () =
       let legacy_line =
         Yojson.Safe.to_string
           (`Assoc
-            [ "_blob", `Assoc [ "sha256", `String pinned.sha256; "bytes", `Int pinned.bytes ]
+            [ "_blob", `Assoc [ "sha256", `String (hex pinned); "bytes", `Int pinned.bytes ]
             ; "extra_sibling", `String (O.encode_for_agent_core (O.Stored sibling_live))
             ])
         ^ "\n"
@@ -710,7 +712,7 @@ let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
       let stringified_malformed =
         Yojson.Safe.to_string
           (`Assoc
-             [ "_blob", `Assoc [ "sha256", `String blob_a.sha256; "bytes", `Int blob_a.bytes ]
+             [ "_blob", `Assoc [ "sha256", `String (hex blob_a); "bytes", `Int blob_a.bytes ]
              ; "extra", `String marker_b
              ])
       in
@@ -718,7 +720,7 @@ let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
       let line2 =
         Printf.sprintf
           "{\"_blob\":{\"sha256\":\"%s\",\"bytes\":%d,\"mime\":\"text/plain\",\"preview\":\"\"},\"_blob\":{\"sha256\":\"%s\",\"bytes\":%d,\"mime\":\"text/plain\",\"preview\":\"\"}}"
-          blob_c.sha256 blob_c.bytes blob_d.sha256 blob_d.bytes
+          (hex blob_c) blob_c.bytes (hex blob_d) blob_d.bytes
       in
       Fs_compat.save_file history (line1 ^ "\n" ^ line2 ^ "\n");
       forget_marks ();
@@ -740,7 +742,7 @@ let test_stringified_malformed_blob_siblings_and_duplicate_blob_keys () =
       let line3 =
         Printf.sprintf
           "{\"_blob\":{\"sha256\":\"%s\",\"bytes\":%d},\"_blob\":{\"sha256\":\"not-hex\"}}"
-          blob_c.sha256 blob_c.bytes
+          (hex blob_c) blob_c.bytes
       in
       Fs_compat.save_file history (line1 ^ "\n" ^ line2 ^ "\n" ^ line3 ^ "\n");
       forget_marks ();
@@ -760,7 +762,7 @@ let test_touch_ledger_overflow_blocks_reclaim_fail_closed () =
       (* Exceed the 8,192-entry touch-ledger capacity via real [fetch] marks so
          FIFO eviction sets [current_evicted = true]. *)
       for i = 1 to 8_195 do
-        let sha256 = Printf.sprintf "%064x" i in
+        let sha256 = Result.get_ok (Agent_core_sha256.of_hex (Printf.sprintf "%064x" i)) in
         ignore (B.fetch store ~sha256)
       done;
       let overflow_current = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
@@ -828,7 +830,7 @@ let test_touch_ledger_overflow_blocks_reclaim_fail_closed () =
              ])
       in
       Fs_compat.save_file (S.record_path ~base_path)
-        (legacy_header ^ "\nc " ^ dead_legacy.sha256 ^ "\n");
+        (legacy_header ^ "\nc " ^ hex dead_legacy ^ "\n");
       let from_legacy = reclaim_ok ~min_age_seconds:0.0 ~base_path () in
       (match from_legacy.previous with
        | S.Previous_record_invalid _ -> ()
@@ -907,7 +909,7 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
           (`Assoc
              [ ( "_blob"
                , `Assoc
-                   [ "sha256", `String manifest_missing_mime.sha256
+                   [ "sha256", `String (hex manifest_missing_mime)
                    ; "bytes", `Int manifest_missing_mime.bytes
                    ] )
              ])
@@ -917,7 +919,7 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
           (`Assoc
              [ ( "_blob"
                , `Assoc
-                   [ "sha256", `String manifest_invalid_mime.sha256
+                   [ "sha256", `String (hex manifest_invalid_mime)
                    ; "bytes", `Int manifest_invalid_mime.bytes
                    ; "mime", `Int 42
                    ] )
@@ -928,7 +930,7 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
           (`Assoc
              [ ( "_blob"
                , `Assoc
-                   [ "sha256", `String manifest_empty_mime.sha256
+                   [ "sha256", `String (hex manifest_empty_mime)
                    ; "bytes", `Int manifest_empty_mime.bytes
                    ; "mime", `String ""
                    ] )
@@ -986,7 +988,7 @@ let test_legacy_untyped_blob_manifest_expands_children_and_unreadable_fails_clos
       let row_corrupt =
         Yojson.Safe.to_string
           (`Assoc
-             [ "_blob", `Assoc [ "sha256", `String corrupt_blob.sha256; "bytes", `Int 10 ] ])
+             [ "_blob", `Assoc [ "sha256", `String (hex corrupt_blob); "bytes", `Int 10 ] ])
       in
       Fs_compat.save_file history (row_corrupt ^ "\n");
       forget_marks ();
@@ -1032,7 +1034,7 @@ let test_hand_saved_capture_keeps_the_bodies_it_names () =
       Fs_compat.save_file capture
         (Printf.sprintf
            "event: delta\ndata: {\"text\":\"\\u003c%s\\u003e\"}\n\ndata: [masc:blob sha256=%s cut"
-           named.sha256 manifest.sha256);
+           (hex named) (hex manifest));
       let offline mode = Tool_blob_maintenance.run ~base_path ~scope ~mode in
       forget_marks ();
       let first = reclaim_ok ~base_path () in
@@ -1074,7 +1076,7 @@ let test_reclaim_absent_invalid_record_and_delete_failure_reporting () =
       let dead_a = put store "reclaim candidate A" in
       let rec make_distinct_shard n =
         let candidate = put store (Printf.sprintf "reclaim candidate B-%d" n) in
-        if not (String.equal (String.sub candidate.sha256 0 2) (String.sub dead_a.sha256 0 2))
+        if not (String.equal (String.sub (hex candidate) 0 2) (String.sub (hex dead_a) 0 2))
         then candidate
         else (
           ignore (B.delete store ~sha256:candidate.sha256);
@@ -1165,12 +1167,12 @@ let test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed () =
       let dup_blob_row =
         Printf.sprintf
           "{\"_blob\":{\"sha256\":\"%s\",\"sha256\":\"%s\",\"bytes\":10,\"mime\":\"text/plain\",\"preview\":\"\"}}"
-          blob_a.sha256 blob_b.sha256
+          (hex blob_a) (hex blob_b)
       in
       let dup_media_row =
         Printf.sprintf
           "{\"type\":\"stored\",\"sha256\":\"%s\",\"sha256\":\"%s\",\"media_type\":123}"
-          media_c.sha256 media_d.sha256
+          (hex media_c) (hex media_d)
       in
       Fs_compat.save_file history (dup_blob_row ^ "\n" ^ dup_media_row ^ "\n");
       forget_marks ();
@@ -1193,7 +1195,7 @@ let test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed () =
       let bad_dup_blob_row =
         Printf.sprintf
           "{\"_blob\":{\"sha256\":\"%s\",\"sha256\":\"not-hex\",\"bytes\":10,\"mime\":\"text/plain\",\"preview\":\"\"}}"
-          blob_a.sha256
+          (hex blob_a)
       in
       Fs_compat.save_file history (bad_dup_blob_row ^ "\n");
       forget_marks ();
@@ -1213,7 +1215,7 @@ let test_duplicate_sha256_keys_in_malformed_blob_pin_all_or_fail_closed () =
       let bad_dup_media_row =
         Printf.sprintf
           "{\"type\":\"stored\",\"sha256\":\"%s\",\"sha256\":\"not-hex\",\"media_type\":123}"
-          media_c.sha256
+          (hex media_c)
       in
       Fs_compat.save_file history (bad_dup_media_row ^ "\n");
       forget_marks ();
@@ -1259,7 +1261,7 @@ let test_server_sweep_keeps_a_deletable_blob () =
       Alcotest.(check bool) "blob file kept" true
         (Sys.file_exists (blob_path store dead));
       Alcotest.(check bool) "record names it as deletable" true
-        (List.mem ("d " ^ dead.sha256) (String.split_on_char '\n' (read_record ()))))
+        (List.mem ("d " ^ hex dead) (String.split_on_char '\n' (read_record ()))))
 
 let () =
   Alcotest.run "tool_blob_sweep"

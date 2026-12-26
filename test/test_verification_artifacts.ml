@@ -409,7 +409,7 @@ let test_a_binary_payload_is_adopted_and_filed () =
                  (VS.Binary_payload
                     { data = png_bytes
                     ; bytes = String.length png_bytes
-                    ; sha256 = Agent_core_sha256.hex png_bytes
+                    ; sha256 = Agent_core_sha256.digest_string png_bytes
                     ; format = Option.get (VS.binary_format_of_string "png")
                     })
              else Error (VS.Evidence_read_error "backend: not found"))
@@ -462,7 +462,7 @@ let test_a_filed_binary_body_reads_back_and_only_images_attach () =
         VS.Evidence_artifact_binary
           { reference = "artifact:shot.png"
           ; bytes = String.length png_bytes
-          ; sha256 = Agent_core_sha256.hex png_bytes
+          ; sha256 = Agent_core_sha256.digest_string png_bytes
           ; format = Option.get (VS.binary_format_of_string "png")
           ; body
           }
@@ -484,7 +484,7 @@ let test_a_filed_binary_body_reads_back_and_only_images_attach () =
            (VS.Evidence_artifact_binary
               { reference = "artifact:gone.bin"
               ; bytes = 1
-              ; sha256 = "x"
+              ; sha256 = Agent_core_sha256.digest_string "x"
               ; format = VS.binary_format_of_word "bin"
               ; body = None
               })
@@ -511,7 +511,7 @@ let test_a_filed_binary_body_reads_back_and_only_images_attach () =
            (VS.Evidence_artifact_binary
               { reference = "artifact:big.png"
               ; bytes = String.length oversized
-              ; sha256 = Agent_core_sha256.hex oversized
+              ; sha256 = Agent_core_sha256.digest_string oversized
               ; format = Option.get (VS.binary_format_of_string "png")
               ; body = big_body
               })
@@ -545,7 +545,7 @@ let test_a_filed_binary_body_reads_back_and_only_images_attach () =
 let test_changed_filed_binary_bodies_do_not_reach_the_judge () =
   with_temp_dir (fun base_path ->
       let original = "\x89PNG\r\n\x1a\nA" in
-      let sha256 data = Agent_core_sha256.hex data in
+      let sha256 = Agent_core_sha256.digest_string and hex = Agent_core_sha256.to_hex in
       let changed = [ "\x89PNG\r\n\x1a\nB"; "short"; original ^ "extra" ] in
       let items = List.mapi
         (fun index replacement ->
@@ -563,8 +563,8 @@ let test_changed_filed_binary_bodies_do_not_reach_the_judge () =
                (String.length original, String.length replacement)
                (mismatch.expected_bytes, mismatch.actual_bytes);
              Alcotest.(check (pair string string)) "both content digests are retained"
-               (sha256 original, sha256 replacement)
-               (mismatch.expected_sha256, mismatch.actual_sha256)
+               (hex (sha256 original), hex (sha256 replacement))
+               (hex mismatch.expected_sha256, hex mismatch.actual_sha256)
            | Ok _ -> Alcotest.fail "changed bytes must not be delivered"
            | Error (VS.Not_binary | VS.Body_not_filed | VS.Body_unreadable _
                    | VS.Over_delivery_ceiling _) ->
@@ -595,7 +595,7 @@ let test_filed_binary_symlinks_are_not_read () =
       Unix.symlink target path;
       let item = VS.Evidence_artifact_binary
         { reference = "artifact:shot.png"; bytes = String.length data
-        ; sha256 = Agent_core_sha256.hex data; format = Option.get (VS.binary_format_of_string "png"); body } in
+        ; sha256 = Agent_core_sha256.digest_string data; format = Option.get (VS.binary_format_of_string "png"); body } in
       match VS.read_binary_body_base64 ~base_path item with
       | Error (VS.Body_unreadable _) -> ()
       | Ok _ -> Alcotest.fail "a symlink must not borrow a matching file's bytes"
@@ -629,7 +629,7 @@ let test_an_unreadable_image_body_is_named_in_the_review_record () =
         VS.Evidence_artifact_binary
           { reference
           ; bytes = String.length png_bytes
-          ; sha256 = Agent_core_sha256.hex png_bytes
+          ; sha256 = Agent_core_sha256.digest_string png_bytes
           ; format = Option.get (VS.binary_format_of_string "png")
           ; body
           }

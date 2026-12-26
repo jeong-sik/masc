@@ -734,7 +734,8 @@ const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
           check int "descriptor counts binary bytes" (String.length bytes) descriptor.bytes;
           check string "broker snapshot preserves binary content" bytes (In_channel.with_open_bin snapshot_path In_channel.input_all);
           let stats=exchange (obj ["stats",`Bool true]) in
-          check string "snapshot digest matches the saved binary" (text (field "sha256" stats)) descriptor.sha256;
+          check string "snapshot digest matches the saved binary" (text (field "sha256" stats))
+            (Agent_core_sha256.to_hex descriptor.sha256);
           check int "listing never retries native fetch" 1 (Yojson.Safe.Util.to_int (field "fetchCalls" stats));
           check int "download recovery needs no new snapshot" 1 (Yojson.Safe.Util.to_int (field "snapshots" stats)));
         check (list string) "one persistent SDK session executes production wrappers without replay"

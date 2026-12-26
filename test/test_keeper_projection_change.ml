@@ -446,7 +446,8 @@ let snapshot_parts ?(tools = fixture_tools) messages =
   List.mapi
     (fun part_index (part_kind, part_bytes, part_sha256) ->
        { Snapshot.part_index; part_kind; part_bytes; part_sha256 })
-    (((Snapshot.System_prompt, 0, "system") :: List.map message_part messages)
+    (((Snapshot.System_prompt, 0, Agent_core_sha256.digest_string "system")
+      :: List.map message_part messages)
      @ List.map tool_part tools)
 ;;
 

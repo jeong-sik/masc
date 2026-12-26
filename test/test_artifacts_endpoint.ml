@@ -17,30 +17,7 @@ let with_temp_base_path f =
   cleanup ();
   match r with Ok v -> v | Error e -> raise e
 
-(* --- sha256 validation --- *)
-
-let test_valid_sha256 () =
-  Alcotest.(check bool) "exact 64 lowercase hex" true
-    (Result.is_ok
-       (B.validate_sha256
-          "abc1234567890123456789012345678901234567890123456789012345678901"));
-  Alcotest.(check bool) "uppercase hex" false
-    (Result.is_ok
-       (B.validate_sha256
-          "ABC1234567890123456789012345678901234567890123456789012345678901"));
-  Alcotest.(check bool) "63 chars" false
-    (Result.is_ok
-       (B.validate_sha256
-          "abc123456789012345678901234567890123456789012345678901234567890"));
-  Alcotest.(check bool) "65 chars" false
-    (Result.is_ok
-       (B.validate_sha256
-          "abc12345678901234567890123456789012345678901234567890123456789012"));
-  Alcotest.(check bool) "non-hex char" false
-    (Result.is_ok
-       (B.validate_sha256
-          "ghi1234567890123456789012345678901234567890123456789012345678901"));
-  Alcotest.(check bool) "empty" false (Result.is_ok (B.validate_sha256 ""))
+(* --- authority of the routes --- *)
 
 let test_artifact_bytes_require_operator_auth () =
   Alcotest.(check bool)
@@ -191,7 +168,7 @@ let test_artifact_route_enforces_admin_token () =
              let binary = "\000\255board\128attachment" in
              let binary_sha =
                match B.put store ~bytes:binary ~mime:"application/octet-stream" with
-               | O.Stored { sha256; _ } -> sha256
+               | O.Stored { sha256; _ } -> Agent_core_sha256.to_hex sha256
              in
              let raw_path = "/api/v1/artifact-bytes/" ^ binary_sha in
              let anonymous_raw = dispatch router (http_request ~path:raw_path ()) in
@@ -212,6 +189,12 @@ let test_artifact_route_enforces_admin_token () =
              Alcotest.(check int) "raw Admin allowed" 200 (status_of_response admin_raw);
              Alcotest.(check int) "a digest the store lacks is not found" 404
                (status_of_response absent_raw);
+             Alcotest.(check int) "a digest in capitals names no artifact" 400
+               (status_of_response
+                  (dispatch router
+                     (http_request
+                        ~path:("/api/v1/artifact-bytes/" ^ String.uppercase_ascii binary_sha)
+                        ~headers:admin ())));
              Alcotest.(check bool) "raw response keeps binary bytes" true
                (Astring.String.is_infix ~affix:binary admin_raw);
              Alcotest.(check bool) "raw response is a download" true
@@ -270,7 +253,8 @@ let test_artifact_route_enforces_admin_token () =
              let oversized : O.artifact_ref =
                B.put_file_durable store ~path:source ~mime:"application/octet-stream"
              in
-             let oversized_path = "/api/v1/artifact-bytes/" ^ oversized.sha256 in
+             let oversized_path =
+               "/api/v1/artifact-bytes/" ^ Agent_core_sha256.to_hex oversized.sha256 in
              let oversized_response =
                dispatch router (http_request ~path:oversized_path ~headers:admin ())
              in
@@ -469,9 +453,8 @@ let test_corporation_farm_http () =
 let () =
   Alcotest.run "artifacts_endpoint"
     [
-      ( "sha256 validation",
-        [ Alcotest.test_case "valid + invalid forms" `Quick test_valid_sha256
-        ; Alcotest.test_case "exact bytes require operator auth" `Quick
+      ( "routes",
+        [ Alcotest.test_case "exact bytes require operator auth" `Quick
             test_artifact_bytes_require_operator_auth
         ; Alcotest.test_case "route enforces Admin bearer" `Quick
             test_artifact_route_enforces_admin_token

@@ -15,6 +15,9 @@ let eio_test name fn =
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     fn ())
 
+let digest_of_digit digit =
+  Result.get_ok (Agent_core_sha256.of_hex (String.make 64 digit))
+
 let counter = ref 0
 
 let with_tmp_log f =

@@ -171,28 +171,36 @@ let test_fallback_does_not_wait_on_the_mutation_lock () =
    | Error detail -> fail detail);
   Prompt_registry.clear ()
 
-let test_captured_template_replays_in_systhread () =
+let test_live_and_captured_templates_in_systhread () =
   Prompt_registry.clear ();
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
   Eio_guard.enable ();
   Eio.Switch.on_release sw Eio_guard.disable;
+  Eio.Switch.on_release sw Prompt_registry.clear;
   let key = Prompt_names.workspace_memory_curator in
   let captured = Prompt_registry.resolve_prompt key in
-  let vars = ["workspace_memory_changes", "{\"new_facts\":[]}"] in
+  let changes = "{\"new_facts\":[]}" in
+  let vars = ["workspace_memory_changes", changes] in
   let rendered = match Prompt_registry.render_resolved_prompt_template key captured vars with
     | Ok rendered -> rendered | Error detail -> fail detail in
   (match Prompt_registry.set_override key "Replacement {{workspace_memory_changes}}" with
    | Ok () -> () | Error detail -> fail detail);
-  let replayed, missing = Eio_unix.run_in_systhread (fun () ->
+  (* Only a live lookup takes the registry lock. Replaying the captured
+     template alone cannot detect a lock that requires an Eio fiber. *)
+  let live, replayed, missing = Eio_unix.run_in_systhread (fun () ->
+    Prompt_registry.render_prompt_template key vars,
     Prompt_registry.render_resolved_prompt_template key captured vars,
     Prompt_registry.render_resolved_prompt_template key captured []) in
+  (match live with
+   | Ok text -> check string "the thread reads the current override" ("Replacement " ^ changes) text
+   | Error detail -> fail detail);
   (match replayed with
    | Ok text -> check string "replay uses the captured bytes with runtime guards enabled" rendered text
    | Error detail -> fail detail);
-  (match missing with
-   | Error _ -> () | Ok _ -> fail "captured replay accepted a missing substitution");
-  Prompt_registry.clear ()
+  match missing with
+  | Error _ -> ()
+  | Ok _ -> fail "captured replay accepted a missing substitution"
 
 let () =
   run "prompt_registry_dune_fallback"
@@ -215,7 +223,7 @@ let () =
             test_explicit_pin_loads_the_directory;
           test_case "the fallback does not wait on the mutation lock" `Quick
             test_fallback_does_not_wait_on_the_mutation_lock;
-          test_case "captured Curator template replays in a guarded system thread" `Quick
-            test_captured_template_replays_in_systhread;
+          test_case "a guarded system thread reads the override and replays the original" `Quick
+            test_live_and_captured_templates_in_systhread;
         ] );
     ]

@@ -8,7 +8,7 @@ import { type Pattern, patternOf } from './nodes.ts'
 import { setting } from './setting.ts'
 import { readTyped } from './typed.ts'
 import { readUnread, type Unread } from './unread.ts'
-import { type Block, type Line, readWords, type Words, type Writing } from './words.ts'
+import { type Block, type Line, readWords, type Writing } from './words.ts'
 
 export type { Area, Box, Control, Figure } from './boxes.ts'
 export type { Rect } from './inside.ts'
@@ -35,7 +35,6 @@ export interface Facts extends Boxes {
   /** The places where they wrote it. */
   readonly marked: readonly string[]
   readonly blocks: readonly Block[]
-  readonly families: Words['families']
   /** What stands on the page and is in none of the above. */
   readonly unread: readonly Unread[]
 }
@@ -48,7 +47,7 @@ export function readPage(mark: string): Facts {
     behind: [document.body, root].map(e => patternOf(tools.style(e).backgroundImage)).find(Boolean),
     // A page that cannot be scrolled sideways cuts off what runs past its edge.
     spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width), back: tools.back,
-    lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), typed: readTyped(tools), meetings, blocks: words.blocks, families: words.families,
+    lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), typed: readTyped(tools), meetings, blocks: words.blocks,
     ...readBoxes(tools, words.lines),
     unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
     marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant,

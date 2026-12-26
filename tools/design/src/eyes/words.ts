@@ -91,7 +91,6 @@ export interface Words {
   /** Where the letters of each line can be seen at all before anything is scrolled. */
   readonly windows: readonly Rect[]
   readonly blocks: readonly Block[]
-  readonly families: readonly { readonly family: string; readonly marks: readonly string[] }[]
   /** There are more lines than are read. */
   readonly more: boolean
 }
@@ -225,12 +224,9 @@ export function readWords(tools: Inside): Words {
       rows: b.rows.map(r => ({ x: tenth(r.x), right: tenth(r.right), y: tenth(r.y), h: tenth(r.h), chars: r.chars })),
     }
   })
-  // The marks of an earlier frame can lie on other elements.
+  // These elements tell later which fonts drew the letters. The marks of an earlier frame can lie on others.
   for (const e of document.querySelectorAll('[data-eyes]')) e.removeAttribute('data-eyes')
-  let marks = 0
-  const mark = (e: Element): string => { const has = e.getAttribute('data-eyes'); if (has) return has; const now = `f${marks++}`; e.setAttribute('data-eyes', now); return now }
-  return {
-    lines, settings, windows, blocks, more: !!node,
-    families: [...families].map(([family, { plain, hangul }]) => ({ family, marks: [...new Set([plain, hangul].flatMap(e => (e ? [mark(e)] : [])))] })),
-  }
+  const drawn = [...new Set([...families.values()].flatMap(({ plain, hangul }) => [plain, hangul]))]
+  drawn.forEach((e, i) => e?.setAttribute('data-eyes', `f${i}`))
+  return { lines, settings, windows, blocks, more: !!node }
 }

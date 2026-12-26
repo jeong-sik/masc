@@ -10,6 +10,7 @@
 import { graphql } from 'relay-runtime'
 import type { KeeperToolApprovalsQuery } from '../__generated__/KeeperToolApprovalsQuery.graphql'
 import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
+import { SERVER_BOOTING_CODE } from '../core/server-boot'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 import { decodeFailed } from '../core/transport'
@@ -23,6 +24,21 @@ export function toolApprovalRefusalMessage({ status, code }: ApiError): string |
     return '권한을 확인할 수 없어 결정을 적용하지 않았습니다. 잠시 후 다시 시도해 주세요.'
   }
   return null
+}
+
+/**
+ * What to say of a person's decision that did not come through. It may stand all the same: when no readable answer came
+ * back, and when the server failed after it had saved it (`Delivery_failed` in keeper_approval_queue_resolve.ml). A
+ * server that is still starting, or that says why it refused, has taken nothing.
+ */
+export function decisionFailureText(label: string, error: ApiError): string {
+  const { kind, code, message } = error
+  const refusal = toolApprovalRefusalMessage(error)
+  const isUnanswered = kind === 'timeout' || kind === 'network' || kind === 'decode'
+  const isOpen = isUnanswered || (kind === 'server' && code !== SERVER_BOOTING_CODE && refusal === null)
+  return isOpen
+    ? `${label} 결과를 확인하지 못했습니다. 요청이 남아 있으면 다시 결정하세요.${isUnanswered ? '' : ` (${message})`}`
+    : `${label} 실패: ${refusal ?? message}`
 }
 
 const keeperToolApprovalsQuery = graphql`

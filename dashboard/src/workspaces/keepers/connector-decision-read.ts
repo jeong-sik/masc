@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { decodeGateTimeline, resolveGateApproval } from '../../api/dashboard-gate'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canManageWorkspaceContent, canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { followReads, type ServerRead } from '../../core/observer-notice'
@@ -204,7 +205,7 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
   if (decision.kind === 'ask' && submission.kind === 'ask') {
     const result = await apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', {
       name: keeper, ask_id: requestId, answers: submission.answers,
-    })
+    }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     if (result.ok) return readAskAnswerRecorded(result.value, requestId) === true
       ? { ok: true, message: '답변이 기록되었습니다.' } : unconfirmed
     switch (decodeAskAnswerRefusal(result.error.status, result.error.body, requestId)) {
@@ -219,7 +220,7 @@ async function send({ decision, keeper, requestId }: TimelineDecision, submissio
   if (decision.kind === 'approval' && submission.kind === 'approval') {
     const res = await apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', {
       name: keeper, approval_id: requestId, tool_call_id: decision.item.toolCallId, decision: submission.decision,
-    })
+    }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     if (!res.ok) return { ok: false, message: toolApprovalRefusalMessage(res.error) ?? unconfirmed.message }
     if (!isRecord(res.value) || res.value.decision !== submission.decision) return unconfirmed
     const { settled, remembered } = res.value

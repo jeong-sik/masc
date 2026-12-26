@@ -46,8 +46,11 @@ import { resourceCache } from '../core/resource-cache'
 import { observerSseInstanceId, subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
 import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
+import { readFailureMessage } from '../lib/read-failure'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
-import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
+import {
+  DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS,
+} from '../config/constants'
 import type { ReviewObservation } from '../lib/review-observation'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
@@ -1695,7 +1698,7 @@ export async function submitFastToolApproval(
       approval_id: item.approvalId,
       decision,
     },
-    { fetchImpl },
+    { fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
   )
   if (!isEpochCurrent(startEpoch)) {
     return { ok: false, message: '세션 또는 워크스페이스가 변경되어 요청이 취소되었습니다.' }
@@ -1707,7 +1710,7 @@ export async function submitFastToolApproval(
       summary: `${decision === 'approve' ? '승인' : '거절'} 실패 (${item.keeper}/${item.tool || item.approvalId})`,
       detail: res.error.message,
     })
-    return { ok: false, message: toolApprovalRefusalMessage(res.error) ?? res.error.message, error: res.error }
+    return { ok: false, message: toolApprovalRefusalMessage(res.error) ?? readFailureMessage(res.error), error: res.error }
   }
   const receipt = isRecord(res.value) ? res.value : null
   const settled = receipt?.settled === true

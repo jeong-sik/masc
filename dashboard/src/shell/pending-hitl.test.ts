@@ -1,18 +1,46 @@
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FastApprovalStrip } from './fast-approval-strip'
 import {
   hitlSourceStatus,
   pendingApprovals,
   refreshPendingHitl,
   resetShellStateForTests,
+  shellToasts,
   submitFastToolApproval,
 } from './shell-state'
+import { DEFAULT_POST_TIMEOUT_MS } from '../config/constants'
 import { authSession, resetAuthStateForTests } from '../core/auth'
+import { h } from '../lib/html'
+import { makeSignedInSession } from '../test-support/auth-session'
 import {
   gqlDashboardGateQueueData,
   gqlKeeperAsksListData,
   isDashboardGateQueueRead,
 } from '../test-support/gate-graphql'
 import { keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
+import { stillClock } from '../test-support/still-clock'
+
+const item = {
+  approvalId: 'ap-1',
+  keeper: 'sangsu',
+  toolCallId: 'tc-1',
+  tool: 'bash',
+  args: '{}',
+  question: 'Run?',
+  because: 'guard',
+  askedAt: 1700000000,
+  timeoutSec: 600,
+  workspaceId: 'default', pushedToOperator: null,
+  revision: '1', viewerCanAnswer: true,
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  resetShellStateForTests()
+  resetAuthStateForTests()
+})
 
 describe('pending approvals in the Shell', () => {
   it('fails the gate source on a row without its fields, and keeps an approval the server did not confirm', async () => {
@@ -60,19 +88,6 @@ describe('pending approvals in the Shell', () => {
     await refreshPendingHitl(malformedGateFetch as unknown as typeof fetch)
     expect(hitlSourceStatus.value.gate.kind).toBe('failed')
 
-    const item = {
-      approvalId: 'ap-1',
-      keeper: 'sangsu',
-      toolCallId: 'tc-1',
-      tool: 'bash',
-      args: '{}',
-      question: 'Run?',
-      because: 'guard',
-      askedAt: 1700000000,
-      timeoutSec: 600,
-      workspaceId: 'default', pushedToOperator: null,
-      revision: '1', viewerCanAnswer: true,
-    }
     pendingApprovals.value = [item]
     const unconfirmedFetch = vi.fn(async () =>
       new Response(JSON.stringify({ settled: false, remembered: false }), { status: 200, headers: { 'content-type': 'application/json' } }),
@@ -93,5 +108,31 @@ describe('pending approvals in the Shell', () => {
     const okReceipt = await submitFastToolApproval(item, 'approve', rememberedFetch as unknown as typeof fetch)
     expect(okReceipt.ok).toBe(true)
     expect(pendingApprovals.value).toHaveLength(0)
+  })
+
+  it('takes another decision on the line once the first got no answer in time, and does not call that a failure', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    let sent = 0
+    vi.stubGlobal('fetch', (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') sent += 1
+      return new Promise<Response>(() => {})
+    })
+    const clock = stillClock()
+    pendingApprovals.value = [item]
+    render(h(FastApprovalStrip, {}))
+    clock.pass(1_000)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const pressY = () => act(async () => { fireEvent.keyDown(document.body, { key: 'y', code: 'KeyY' }) })
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+    await pressY()
+    await wait(DEFAULT_POST_TIMEOUT_MS - 1)
+    await pressY()
+    expect(sent).toBe(1)
+    await wait(1)
+    expect(shellToasts.value.map(({ tone, message }) => [tone, message.includes('실패')])).toEqual([['error', false]])
+    expect(pendingApprovals.value).toEqual([item])
+    await pressY()
+    expect(sent).toBe(2)
   })
 })

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import { DEFAULT_POST_TIMEOUT_MS, WORK_READ_COALESCE_MS } from '../../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { rereadMountedViews, resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -66,6 +66,8 @@ const reread = async () => {
 const Inbox = () => html`
   <${InboxTab} route=${currentRoute.value} entityId=${currentRoute.value.entityId} onNavigate=${navigate} onInspect=${() => {}} />
 `
+/** Lets time pass with nothing from the server in it. */
+const wait = async (ms: number) => { await act(() => vi.advanceTimersByTimeAsync(ms)) }
 /** Holds the answer to the next decision until the test gives it. */
 const holdDecision = () => {
   let answer!: (response: Response) => void
@@ -326,6 +328,47 @@ describe('what the Inbox says of a decision', () => {
     await answer({ error: 'not now' }, 503)
     expect(shellToasts.value.map(({ tone, message }) => [tone, message.includes('not now')])).toEqual([['error', true]])
     expect(document.querySelector('.md-detail [role="alert"]')).toBeNull()
+  })
+})
+
+describe('a decision on its way', () => {
+  it('holds up no other request, and what comes of each stands with its own', async () => {
+    await openInbox()
+    const answer = holdDecision()
+    await press(approve())
+    expect(approve()).toMatchObject({ disabled: true })
+
+    await press(row('test'))
+    expect(approve()).toMatchObject({ disabled: false })
+    answerDecision = () => json({ error: 'not now' }, 409)
+    await press(approve())
+    expect(decided).toEqual(['build', 'test'])
+    expect(alertText()).toContain('not now')
+
+    await answer({ settled: true })
+    expect(rows()).toEqual(['test', 'deploy'])
+    expect(heading()).toBe('test')
+    expect(alertText()).toContain('not now')
+  })
+
+  it('is given up when no answer comes. It may stand, so it is not called a failure, and it can be made again', async () => {
+    await openInbox()
+    clock.pass(500)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    holdDecision()
+    await act(async () => { fireEvent.click(approve()!) })
+    await wait(DEFAULT_POST_TIMEOUT_MS - 1)
+    expect(approve()).toMatchObject({ disabled: true })
+    await wait(1)
+    vi.useRealTimers()
+    await settle()
+    expect(alertText()).not.toBeNull()
+    expect(alertText()).not.toContain('실패')
+
+    answerDecision = () => json({ settled: true })
+    await press(approve())
+    expect(decided).toEqual(['build', 'build'])
+    expect(rows()).toEqual(['test', 'deploy'])
   })
 })
 

@@ -193,6 +193,28 @@ describe('patchDiagram', () => {
     expect(parse(drawing.overview.text).edges.map(edge => edge.line)).toEqual(['-.'])
   })
 
+  it('resolves each edge against its own source when channel ids coincide', () => {
+    const keepers = ['desk', 'studio']
+    const mentions = keepers.map((name) =>
+      cable(name, `keeper:${name}.out.owner_mention`, `keeper:${name}.in.inbox`, { whenFilter: 'channel:C12' }))
+    const rack: PatchbayRackLayout = {
+      bays: [{ index: 0, bayId: 'apps', title: '채널', pinned: false, modules: keepers.map((name, slotIndex) =>
+        ({ address: `keeper:${name}`, kind: 'KEEPER', slotIndex })) }],
+      cables: mentions.map(({ id }, slot) => ({
+        cableId: id, geometry: 'INTRA_BAY', fromBay: 0, fromSlot: slot, toBay: 0, toSlot: slot,
+      })),
+    }
+    const lookups = new Map(mentions.map(({ fromJack, id }) => [fromJack, new Map([['C12', id]])] as const))
+    const result = patchDiagram({ cables: mentions, utilities: [] }, rack, new Map(),
+      ({ fromJack }) => lookups.get(fromJack) ?? new Map())
+    const { edges } = parse(textOf(result))
+    expect(edges).toHaveLength(keepers.length)
+    for (const [i, name] of keepers.entries()) {
+      const edge = edges.find((candidate) => candidate.from === `n${i}` && candidate.to === `n${i}`)
+      expect(edge?.label).toContain(mermaidLabel(`#${name}`))
+    }
+  })
+
   it('draws incoming messages and outgoing answers separately even when both have the same writer filter', () => {
     const whenFilter = 'writer:guest,linked_person'
     const channel = [

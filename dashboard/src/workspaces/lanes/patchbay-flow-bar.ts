@@ -4,7 +4,8 @@ import type { Ref } from 'react'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
 import type { CableFocus } from './patchbay-cable-focus'
-import { channelFilterLabel, type ChannelNames } from './patchbay-channel-filter'
+import { channelFilterLabel } from './patchbay-channel-filter'
+import type { ChannelNamesForCable } from './patchbay-slack-channels'
 import { effectFilterLabel } from './patchbay-effect-filter'
 import {
   bringsOwnerMentions,
@@ -60,7 +61,7 @@ export interface FlowBarProps {
   readonly chips: readonly FlowSummaryChip[]
   readonly cables: readonly PatchbayCable[]
   readonly states: ReadonlyMap<string, CableFlowState>
-  readonly channelNames: ChannelNames
+  readonly channelNamesFor: ChannelNamesForCable
   /** What the patch's status is read from; null with no patch on the rack. */
   readonly status: PatchStatusInput | null
   readonly nowSec: number
@@ -101,7 +102,7 @@ export function FlowBar(props: FlowBarProps) {
               const actTip = primaryCable ? formatCableRecordKo(primaryCable, props.nowSec) : null
               const chipState = chipFlowState(chip.cableIds, states)
               const takes = primaryCable === undefined ? null
-                : bringsOwnerMentions(primaryCable) ? channelFilterLabel(primaryCable.whenFilter, props.channelNames)
+                : bringsOwnerMentions(primaryCable) ? channelFilterLabel(primaryCable.whenFilter, props.channelNamesFor(primaryCable))
                 : judgesToolCalls(primaryCable) ? effectFilterLabel(primaryCable.whenFilter)
                 : null
               const chipTip = [

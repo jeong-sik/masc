@@ -12,7 +12,7 @@
  */
 
 import './patchbay-diagram-view.css'
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { PeleCanvas } from '../../components/common/pele-canvas'
 import { html } from '../../lib/html'
 import { diagramEdgeId, diagramEdgeIds, patchDiagram, type PatchDiagramOverview } from './patchbay-diagram'
@@ -116,7 +116,8 @@ export function PatchDiagram(props: {
 }) {
   const { patch, layout } = props
   const [individual, setIndividual] = useState(false)
-  const channelNames = slackChannelNames(useSlackAppChannels(patch.cables))
+  const slackChannels = useSlackAppChannels(patch.cables)
+  const channelNamesFor = useMemo(() => slackChannelNames(slackChannels), [slackChannels])
   if (layout === undefined) {
     return html`<${DiagramNote}
       text="서버가 이 패치의 단 배치를 보내지 않아 그림을 그릴 수 없습니다."
@@ -124,7 +125,7 @@ export function PatchDiagram(props: {
       testId="pb-diagram-no-layout"
     />`
   }
-  const diagram = patchDiagram(patch, layout, props.groupNameById, channelNames)
+  const diagram = patchDiagram(patch, layout, props.groupNameById, channelNamesFor)
   switch (diagram.kind) {
     case 'text': {
       const { overview } = diagram

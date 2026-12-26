@@ -1,6 +1,7 @@
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module FC = Patchbay_first_class
+module In_jacks = Patchbay_offered_in_jacks
 
 type module_kind =
   | Module_keeper
@@ -242,51 +243,20 @@ let out_port_argument : FC.out_port -> string option = function
   | FC.Out_connector_answer _ | FC.Out_tool_input _ ->
       None
 
-type in_port_kind =
-  | In_keeper_inbox
-  | In_group_dispatch_one
-  | In_group_route_owner
-  | In_group_broadcast
-  | In_group_quorum
-  | In_fusion_deliberate
-  | In_addon_refresh
-  | In_addon_act
-  | In_utility_trigger
-  | In_walk_run
-  | In_connector_turn
-  | In_connector_reply
-  | In_tool_run
-[@@deriving enumerate]
-
 let in_port_kind_name = function
-  | In_keeper_inbox -> "KEEPER_INBOX"
-  | In_group_dispatch_one -> "GROUP_DISPATCH_ONE"
-  | In_group_route_owner -> "GROUP_ROUTE_OWNER"
-  | In_group_broadcast -> "GROUP_BROADCAST"
-  | In_group_quorum -> "GROUP_QUORUM"
-  | In_fusion_deliberate -> "FUSION_DELIBERATE"
-  | In_addon_refresh -> "ADDON_REFRESH"
-  | In_addon_act -> "ADDON_ACT"
-  | In_utility_trigger -> "UTILITY_TRIGGER"
-  | In_walk_run -> "WALK_RUN"
-  | In_connector_turn -> "CONNECTOR_TURN"
-  | In_connector_reply -> "CONNECTOR_REPLY"
-  | In_tool_run -> "TOOL_RUN"
-
-let in_port_kind : FC.in_port -> in_port_kind = function
-  | FC.In_keeper_inbox -> In_keeper_inbox
-  | FC.In_group_dispatch_one -> In_group_dispatch_one
-  | FC.In_group_route_owner -> In_group_route_owner
-  | FC.In_group_broadcast -> In_group_broadcast
-  | FC.In_group_quorum _ -> In_group_quorum
-  | FC.In_fusion_deliberate -> In_fusion_deliberate
-  | FC.In_addon_refresh -> In_addon_refresh
-  | FC.In_addon_act _ -> In_addon_act
-  | FC.In_utility_trigger -> In_utility_trigger
-  | FC.In_walk_run -> In_walk_run
-  | FC.In_connector_turn -> In_connector_turn
-  | FC.In_connector_reply -> In_connector_reply
-  | FC.In_tool_run -> In_tool_run
+  | In_jacks.Kind_keeper_inbox -> "KEEPER_INBOX"
+  | In_jacks.Kind_group_dispatch_one -> "GROUP_DISPATCH_ONE"
+  | In_jacks.Kind_group_route_owner -> "GROUP_ROUTE_OWNER"
+  | In_jacks.Kind_group_broadcast -> "GROUP_BROADCAST"
+  | In_jacks.Kind_group_quorum -> "GROUP_QUORUM"
+  | In_jacks.Kind_fusion_deliberate -> "FUSION_DELIBERATE"
+  | In_jacks.Kind_addon_refresh -> "ADDON_REFRESH"
+  | In_jacks.Kind_addon_act -> "ADDON_ACT"
+  | In_jacks.Kind_utility_trigger -> "UTILITY_TRIGGER"
+  | In_jacks.Kind_walk_run -> "WALK_RUN"
+  | In_jacks.Kind_connector_turn -> "CONNECTOR_TURN"
+  | In_jacks.Kind_connector_reply -> "CONNECTOR_REPLY"
+  | In_jacks.Kind_tool_run -> "TOOL_RUN"
 
 let in_port_argument : FC.in_port -> string option = function
   | FC.In_addon_act action_id -> Some action_id
@@ -326,7 +296,7 @@ let make_types () =
   in
   let in_port_typ =
     enum_of ~name:"PatchbayInPort" ~value_name:in_port_kind_name
-      all_of_in_port_kind
+      In_jacks.all_of_in_port_kind
   in
   let module_addr_typ =
     Schema.obj "PatchbayModuleAddr"
@@ -376,7 +346,8 @@ let make_types () =
         ; Schema.field "port"
             ~typ:(Schema.non_null in_port_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (j : FC.in_jack) -> in_port_kind j.FC.port)
+            ~resolve:(fun _ (j : FC.in_jack) ->
+              In_jacks.kind_of_in_port j.FC.port)
         ; Schema.field "argument" ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (j : FC.in_jack) -> in_port_argument j.FC.port)

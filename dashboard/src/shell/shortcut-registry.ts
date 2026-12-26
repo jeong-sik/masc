@@ -172,8 +172,8 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     keys: ['j', 'k'],
     label: { ko: '목록 · 타임라인 이동', en: 'Move through list / timeline' },
     description: {
-      ko: '다음·이전 항목으로 커서를 이동합니다 (↓ / ↑, 한글 IME 조합 상태에서도 동작).',
-      en: 'Move the cursor to next or previous items (or ArrowDown / ArrowUp; IME-safe).',
+      ko: '다음·이전 항목으로 커서를 이동합니다 (↓ / ↑, 한글 IME 조합 상태에서도 동작, 대화 입력칸에서는 Esc 를 누른 뒤).',
+      en: 'Move the cursor to next or previous items (or ArrowDown / ArrowUp; IME-safe; after Esc in the message box).',
     },
     keywords: ['j', 'k', 'arrow', 'list', 'timeline', '이동', '커서', '타임라인', '목록'],
     workspaces: ['lanes', 'work', 'keepers', 'knowledge', 'observability', 'account'],

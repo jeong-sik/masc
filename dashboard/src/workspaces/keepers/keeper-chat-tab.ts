@@ -511,7 +511,6 @@ function KeeperChatView(props: KeeperChatTabProps) {
           canAdmin=${canAdminKeeper}
           onRetry=${() => reads.restart('queue')}
         />
-        ${isSideOpen && html`<${KeeperChatBtwBox} btw=${btw} draft=${draft} />`}
 
         <!-- Hermes-style Composer Footer -->
         <${KeeperChatComposer}
@@ -523,7 +522,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
           inputRef=${composerRef}
           approvalsRef=${approvalsRef}
           onSubmit=${send.submit}
-        />
+        >
+          ${isSideOpen && html`<${KeeperChatBtwBox} btw=${btw} draft=${draft} />`}
+        <//>
       </div>
 
       <${KeeperChatSidePanel}

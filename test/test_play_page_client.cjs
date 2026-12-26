@@ -5,12 +5,11 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const zlib = require('node:zlib');
-const { createSseParser, isSseResponse } = require('../dashboard/src/lib/sse-wire.mjs');
 
-const source = fs.readFileSync(path.join(__dirname,
-  '../lib/server/server_routes_http_routes_play_page.ml'), 'utf8');
-const script = source.match(/let page_script =\s*\{play\|([\s\S]*?)<\/script>/)?.[1];
-assert.ok(script, 'the script served by /play exists');
+// The build joins the page's parts into this file (lib/server/dune), so the
+// test runs from the build tree. A vm script takes no `export`.
+const script = fs.readFileSync(path.join(__dirname, '../lib/server/play-client.mjs'), 'utf8')
+  .replace(/^export /gm, '');
 
 // Frames are PNGs (#49804): eight-bit RGB, one filter-None row per scanline,
 // the layout the server's encoder writes.
@@ -185,7 +184,6 @@ function fixture(reply, { storage = new Map(), hash = '#fixture-token', streamTy
   const location = { hash, pathname: '/play', search: '', reload() { reloads += 1; } };
   get('play-client').dataset.retryMs = "3000";
   const context = vm.createContext({
-    createSseParser, isSseResponse,
     document: {
       getElementById: get,
       createElement: element,

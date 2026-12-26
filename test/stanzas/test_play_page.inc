@@ -12,8 +12,9 @@
 
 (rule
  (alias runtest-test_play_page_client)
- (deps test_play_page_client.cjs ../lib/server/server_routes_http_routes_play_page.ml
-       ../dashboard/src/lib/sse-wire.mjs)
+ ; The build joins the parts; they are named so that a change to one runs this.
+ (deps test_play_page_client.cjs ../lib/server/play-client.mjs
+       (glob_files ../assets/play/*.mjs))
  (action (run node --test %{dep:test_play_page_client.cjs})))
 
 (alias

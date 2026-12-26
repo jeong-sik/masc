@@ -6,7 +6,7 @@
  (wrapped false)
  (private_modules
   artifact_foundation_source
-  browser_sse_source
+  play_page_source
   music_companion_expected
   keeper_stream_media_state
   server_dashboard_runtime_declaration_projection
@@ -272,15 +272,37 @@
     (cat %{dep:../../dashboard/src/lib/artifact-foundation/components.css})
     (echo "|foundation}\n")))))
 
-; Inline the browser wire reader in the nonce-authorized Play page.
+; The script of the Play page. The page admits only its own inline script, so
+; its parts are joined into one module and share one scope. A part that needs
+; nothing from the page exports what it gives and can be read alone.
 (rule
- (target browser_sse_source.ml)
+ (target play-client.mjs)
  (action
   (with-stdout-to %{target}
    (progn
-    (echo "let module_source = {browser_sse|")
     (cat %{dep:../../dashboard/src/lib/sse-wire.mjs})
-    (echo "|browser_sse}")))))
+    (cat %{dep:../../assets/play/play-keys.mjs})
+    (cat %{dep:../../assets/play/play-answers.mjs})
+    (cat %{dep:../../assets/play/play-sound.mjs})
+    (cat %{dep:../../assets/play/play-session.mjs})
+    (cat %{dep:../../assets/play/play-room.mjs})
+    (cat %{dep:../../assets/play/play-seat.mjs})
+    (cat %{dep:../../assets/play/play-pad.mjs})
+    (cat %{dep:../../assets/play/play-frame.mjs})
+    (cat %{dep:../../assets/play/play-input.mjs})))))
+
+(rule
+ (target play_page_source.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "let css = {play|")
+    (cat %{dep:../../assets/play/page.css})
+    (echo "|play}\nlet body = {play|")
+    (cat %{dep:../../assets/play/body.html})
+    (echo "|play}\nlet client = {play|")
+    (cat %{dep:play-client.mjs})
+    (echo "|play}\n")))))
 
 ; The revision of the music programs this build was made from.
 ; scripts/install-alphatex.sh names each installed bundle by the same value, so

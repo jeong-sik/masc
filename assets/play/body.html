@@ -1,0 +1,54 @@
+<main>
+  <div class="row"><strong>MASC · 같이 보기</strong>
+    <select id="machine-view" aria-label="관전할 게임"><option value="dos">DOS</option><option value="msx">MSX</option></select>
+    <button id="leave" type="button">연결 끊기</button></div>
+  <div id="play-layout">
+  <section id="game-pane" aria-label="게임 관전">
+  <div id="turn">연결하는 중입니다</div>
+  <div id="screen-wrap" tabindex="0" aria-label="게임 화면. 누르고 키보드로 조작합니다"><canvas id="screen" width="320" height="200"></canvas></div>
+  <div class="row"><button id="sound-toggle" type="button">소리 켜기</button><button id="sound-resume" type="button" hidden>소리가 멈췄습니다 · 다시 켜기</button><span id="sound-status" role="status"></span></div>
+  <div id="status"></div>
+  <div id="game-controls">
+  <div id="pad" hidden aria-label="masc 패드">
+    <div class="shoulders"><button data-button="BTN_TL"></button><button data-button="BTN_TR"></button></div>
+    <div class="body">
+      <div class="dpad">
+        <button data-button="BTN_DPAD_UP"></button><button data-button="BTN_DPAD_LEFT"></button>
+        <button data-button="BTN_DPAD_RIGHT"></button><button data-button="BTN_DPAD_DOWN"></button>
+      </div>
+      <div class="center"><button data-button="BTN_SELECT"></button><button data-button="BTN_START"></button></div>
+      <div class="face">
+        <button data-button="BTN_NORTH"></button><button data-button="BTN_WEST"></button>
+        <button data-button="BTN_EAST"></button><button data-button="BTN_SOUTH"></button>
+      </div>
+    </div>
+  </div>
+  <div class="row" id="keys">
+    <button data-key="up">↑</button><button data-key="down">↓</button>
+    <button data-key="left">←</button><button data-key="right">→</button>
+    <button data-key="return">결정</button><button data-key="esc">취소</button>
+    <button data-key="space">공백</button>
+  </div>
+  <div class="row">
+    <input id="text" autocomplete="off" placeholder="숫자나 이름을 입력하세요">
+    <button id="send-text">입력</button>
+  </div>
+  <div class="row">
+    <select id="pass-to"></select>
+    <button id="pass">차례 넘기기</button>
+  </div>
+  </div>
+  <h2>최근 기록</h2>
+  <ol id="activity"></ol>
+  </section>
+  <section id="room-pane" aria-label="공용 게임 대화">
+    <h2>공용 게임 대화</h2>
+    <p class="room-note">이 방에 보낸 말은 Keeper와 초대된 참여자 모두에게 보입니다.</p>
+    <p id="room-members">참여자를 읽고 있습니다.</p>
+    <div class="row"><button id="room-older" type="button" disabled>이전 대화</button><button id="room-latest" type="button" hidden>최근 대화</button></div>
+    <ol id="room-messages" aria-label="대화 기록" aria-live="polite"></ol>
+    <div id="room-status" role="status"></div>
+    <textarea id="chat-text" rows="2" aria-label="공용 대화 입력" placeholder="함께 보는 사람에게 말을 남기세요. Enter로 전송, Shift+Enter로 줄바꿈"></textarea>
+    <button id="chat-send" type="button">대화 보내기</button>
+  </section>
+  </div>

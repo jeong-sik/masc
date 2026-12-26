@@ -37,6 +37,17 @@ type operation =
 val operation_label : operation -> string
 (** ["replace"] or ["insert_before_line"], for the audit line. *)
 
+val operation_of_args : Yojson.Safe.t -> operation option
+(** The patch that a call asks for. The Edit tool names [old_string]; the memo
+    tool names [insert_before_line]. [None] when the call names neither. *)
+
+val args_of_operation : operation -> (string * Yojson.Safe.t) list
+(** The fields {!operation_of_args} reads. A Gate input carries them, so the
+    approved patch is the one a replay makes. *)
+
+val result_fields : operation -> (string * Yojson.Safe.t) list
+(** What the tool's answer says about the operation. *)
+
 val apply : operation -> string -> (patch_application, string) result
 (** [Replace] is {!apply_patch}. [Insert_before_line] requires the line to
     exist (an empty file has none) and the text to be one non-empty line;

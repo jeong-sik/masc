@@ -47,11 +47,7 @@ val file_write_gate_input :
   requested_target:string ->
   content:string ->
   ?content_source:Keeper_write_content.t ->
-  ?old_string:string ->
-  ?new_string:string ->
-  ?replace_all:bool ->
-  ?insert_before_line:int ->
-  ?insert_text:string -> unit -> Yojson.Safe.t
+  ?patch:Keeper_tool_patch.operation -> unit -> Yojson.Safe.t
 
 val decide_file_write :
   config:Workspace_utils_backend_setup.config ->
@@ -68,7 +64,7 @@ val declared_root_write_gate_input :
   mode:Keeper_tool_write_mode.t ->
   content_source:Keeper_write_content.t ->
   content:string ->
-  patch:Keeper_tool_filesystem_remote_write.patch_request option ->
+  patch:Keeper_tool_patch.operation option ->
   Yojson.Safe.t
 
 val declared_root_writes :

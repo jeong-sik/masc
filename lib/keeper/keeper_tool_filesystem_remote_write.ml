@@ -280,19 +280,13 @@ let success_payload ~target ~(meta : keeper_meta) ~named fields : Yojson.Safe.t 
        @ Keeper_tool_call_endpoint.named_result_fields named)
 ;;
 
-type patch_request =
-  { old_string : string
-  ; new_string : string
-  ; replace_all : bool
-  }
-
 type authorize_declared_root =
   endpoint:Exec_ssh_endpoint.t
   -> requested_target:string
   -> mode:Keeper_tool_write_mode.t
   -> content_source:Keeper_write_content.t
   -> content:string
-  -> patch:patch_request option
+  -> patch:Keeper_tool_patch.operation option
   -> (Keeper_gate.decision, unit) result
 
 type declared_root_writes =
@@ -300,7 +294,10 @@ type declared_root_writes =
   | Replay_declared_root of
       { endpoint_matches : Exec_ssh_endpoint.t -> bool
       ; patch_source_matches :
-          endpoint:Exec_ssh_endpoint.t -> requested_target:string -> patch:patch_request -> bool
+          endpoint:Exec_ssh_endpoint.t
+          -> requested_target:string
+          -> patch:Keeper_tool_patch.operation
+          -> bool
       ; authorize : authorize_declared_root
       }
 
@@ -617,21 +614,23 @@ let handle_content_with_endpoint
          or_withdrawn ~target
          @@ Keeper_external_resource_lease.with_lease resource
            (fun () ->
-             match mode with
-             | Overwrite ->
+             match mode, Keeper_tool_patch.operation_of_args args with
+             | Overwrite, (Some _ | None) ->
                write ~content_mode:Replace_whole ~mode_label:"overwrite" ~body:(content ())
                  ~extra_fields:[]
                  ~evidence:(Some (Keeper_file_change_evidence.written (content ())))
                  ~patch:None ~while_unchanged:(fun write -> write ())
-             | Append ->
+             | Append, (Some _ | None) ->
                write ~content_mode:Append_tail ~mode_label:"append" ~body:(content ())
                  ~extra_fields:[] ~evidence:None ~patch:None
                  ~while_unchanged:(fun write -> write ())
-             | Patch ->
-               let old_string = Safe_ops.json_string ~default:"" "old_string" args in
-               let new_string = Safe_ops.json_string ~default:"" "new_string" args in
-               let replace_all = Safe_ops.json_bool ~default:false "replace_all" args in
-               let patch = { old_string; new_string; replace_all } in
+             | Patch, None ->
+               Keeper_tool_execution.failure
+                 ~class_:Tool_result.Policy_rejection
+                 ~effect_disposition:Tool_result.Proven_pre_effect
+                 (error_json
+                    (Keeper_tool_filesystem_guidance.patch_requires_old_string_text ()))
+             | Patch, Some patch ->
                let source_matches =
                  match declared_root_writes, remote_target with
                  | Replay_declared_root { patch_source_matches; _ },
@@ -642,13 +641,6 @@ let handle_content_with_endpoint
                    (Keeper_tree_target _ | Declared_root_target _) -> true
                in
                if not source_matches then approval_input_drifted ~target
-               else if old_string = ""
-               then
-                 Keeper_tool_execution.failure
-                   ~class_:Tool_result.Policy_rejection
-                   ~effect_disposition:Tool_result.Proven_pre_effect
-                   (error_json
-                      (Keeper_tool_filesystem_guidance.patch_requires_old_string_text ()))
                else
                  let argv =
                    match remote_target with
@@ -713,18 +705,17 @@ let handle_content_with_endpoint
                     in
                     (match
                        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-                         Keeper_tool_patch.apply_patch ~old_string ~new_string ~replace_all
-                           current)
+                         Keeper_tool_patch.apply patch current)
                      with
                      | Error message ->
                        failure ~class_:Tool_result.Workflow_rejection message
                      | Ok application when String.equal current application.updated ->
                        Keeper_tool_execution.success_data
                          (success_payload ~target:response_target ~meta ~named
-                            [ "mode", `String "patch"; "changed", `Bool false
-                            ; "occurrences", `Int application.occurrence_count
-                            ; "replace_all", `Bool replace_all
-                            ; "bytes_written", `Int 0 ])
+                            ([ "mode", `String "patch"; "changed", `Bool false
+                             ; "occurrences", `Int application.occurrence_count
+                             ; "bytes_written", `Int 0 ]
+                             @ Keeper_tool_patch.result_fields patch))
                        |> with_file_target None
                      | Ok application ->
                        write
@@ -732,10 +723,10 @@ let handle_content_with_endpoint
                          ~mode_label:"patch"
                          ~body:application.updated
                          ~extra_fields:
-                           [ "changed", `Bool true
-                           ; "occurrences", `Int application.occurrence_count
-                           ; "replace_all", `Bool replace_all
-                           ]
+                           ([ "changed", `Bool true
+                            ; "occurrences", `Int application.occurrence_count
+                            ]
+                            @ Keeper_tool_patch.result_fields patch)
                          ~evidence:(Some (Keeper_tool_patch.file_change_evidence application))
                          ~patch:(Some patch) ~while_unchanged))))
 ;;

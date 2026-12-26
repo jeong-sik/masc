@@ -1,5 +1,6 @@
 import { checkedInstrument, tunings } from '../studio-sheet.mjs'
 import { pitchName } from './piano-roll.mjs'
+import { barsSelection, selectionSpan } from './proposal-audition.mjs'
 
 const choice = (text, value) => new Option(text, String(value))
 const clefs = { treble8: '기타 𝄞 8vb', bass8: '베이스 𝄢 8vb', treble: '높은음자리표', bass: '낮은음자리표' }
@@ -11,7 +12,18 @@ export function scoreTools(host, actions) {
   host.innerHTML = `
     <div class="ms-group">
       <button data-tool="prev" aria-label="이전 마디">‹</button>
-      <output data-tool="scope" aria-label="선택한 마디"></output>
+      <details class="ms-popover" data-tool="jump">
+        <summary title="마디 번호로 구간 선택"><output data-tool="scope" aria-label="선택한 마디"></output>⌄</summary>
+        <div>
+          <form data-tool="chooseBars">
+            <label>시작<input type="number" min="1" required data-tool="from"></label>
+            <label>끝<input type="number" min="1" data-tool="until" placeholder="한 마디"></label>
+            <button type="submit">이동</button>
+          </form>
+          <select aria-label="저장한 구간으로 이동" data-tool="sections"></select>
+          <p data-tool="repeatHint" hidden>원본 악보는 반복 순서에 맞게 마디를 직접 고르세요.</p>
+        </div>
+      </details>
       <button data-tool="next" aria-label="다음 마디">›</button>
     </div>
     <button data-tool="loop" aria-pressed="false" title="선택한 마디를 처음부터 반복 재생">↻ 선택 반복</button>
@@ -105,6 +117,16 @@ export function scoreTools(host, actions) {
     ui.clef.value = instrument.clef
     showTuning()
     const where = range?.startTick ?? 0
+    ui.from.value = range?.firstBar ?? ''
+    ui.until.value = range && range.lastBar !== range.firstBar ? range.lastBar : ''
+    ui.chooseBars.hidden = !!song.bars?.length
+    ui.repeatHint.hidden = !song.bars?.length
+    ui.sections.hidden = !state.sections.length
+    ui.sections.replaceChildren(choice('저장한 구간으로 이동', ''), ...state.sections.map((section, index) => {
+      const span = selectionSpan(song, section.startTick, section.endTick - 1, state.horizon)
+      const title = section.label ?? section.chord ?? section.tonic + ' ' + section.scale
+      return choice((span ? span.firstBar + '–' + span.lastBar + ' · ' : '') + title, index)
+    }))
     const meter = song.meters.findLast(item => item.tick <= where)
     ui.beats.value = meter.numerator
     ui.unit.value = String(meter.denominator)
@@ -127,6 +149,18 @@ export function scoreTools(host, actions) {
   }
   on('prev', () => actions.go(-1))
   on('next', () => actions.go(1))
+  function jump(range) {
+    if (!range) throw new Error('곡에 있는 마디를 시작부터 끝 순서로 입력하세요.')
+    actions.selectRange(range.startTick, range.endTick - 1)
+    actions.seek(range.startTick)
+  }
+  on('chooseBars', () => {
+    const first = ui.from.valueAsNumber, last = ui.until.value ? ui.until.valueAsNumber : first
+    jump(barsSelection(state.song, first, last, state.horizon))
+  })
+  ui.sections.onchange = () => {
+    if (ui.sections.value !== '') run(() => jump(state.sections[Number(ui.sections.value)]))
+  }
   on('loop', actions.loop)
   on('pick', actions.pick)
   on('convert', actions.convert)

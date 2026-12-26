@@ -187,8 +187,14 @@ export function paintScore(root, page, state) {
       for (const section of bar.harmony) {
         const x = section.startTick <= bar.startTick ? bar.left + 28 : xAt(bar, section.startTick)
         const name = section.tonic + ' ' + section.scale
-        label(block, x, row.top + 13, section.chord ? section.chord + '   ·   ' + name : name, 'ms-sheet-harmony')
-          .setAttribute('text-anchor', 'start')
+        const heading = [section.label, section.chord, name].filter(Boolean).join(' · ')
+        const text = label(block, x, row.top + 13, heading, 'ms-sheet-harmony')
+        text.setAttribute('text-anchor', 'start')
+        const room = Math.min(bar.right, xAt(bar, section.endTick)) - x - 6
+        if (room > 0 && heading.length * 8 > room) {
+          text.setAttribute('textLength', room)
+          text.setAttribute('lengthAdjust', 'spacingAndGlyphs')
+        }
       }
       const beat = state.song.ppq * 4 / bar.meter.denominator
       for (let i = 1; i < bar.meter.numerator && bar.startTick + beat * i < bar.endTick; i++) {

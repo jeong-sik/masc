@@ -102,6 +102,7 @@ export function compositionPanel(host, actions) {
     <section class="ms-harmony">
       <form>
         <strong data-compose="passage"></strong>
+        <label>구간 이름<input data-compose="label" placeholder="예시 후렴" autocomplete="off"></label>
         <label>으뜸음<select required data-compose="tonic"></select></label>
         <label>음계<select required data-compose="scale"></select></label>
         <select data-compose="candidates" aria-label="구간의 음을 모두 포함하는 음계 후보" hidden></select>
@@ -216,6 +217,7 @@ export function compositionPanel(host, actions) {
       ui.tonic.value = scale?.tonic ?? ''
       ui.scale.value = scale?.scale ?? ''
       ui.chord.value = selected?.chord ?? ''
+      ui.label.value = selected?.label ?? ''
       ui.notice.textContent = canSetSection === false ? 'Studio 사본에서 구간을 지정할 수 있어요.'
         : mixed ? '커서 위치의 설정입니다. 지정하면 선택 구간 전체가 바뀝니다.' : ''
     }
@@ -269,7 +271,9 @@ export function compositionPanel(host, actions) {
     event.preventDefault()
     if (!state || ui.apply.disabled) return
     try {
-      const fields = checkedHarmony({ tonic: ui.tonic.value, scale: ui.scale.value, chord: ui.chord.value.trim() || null })
+      const label = ui.label.value.trim()
+      const fields = checkedHarmony({ tonic: ui.tonic.value, scale: ui.scale.value, chord: ui.chord.value.trim() || null,
+        ...(label && { label }) })
       pending = undefined
       ahead = false
       setWriting(false)

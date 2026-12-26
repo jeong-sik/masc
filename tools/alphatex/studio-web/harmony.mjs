@@ -58,10 +58,11 @@ function readChord(symbol) {
   return { symbol, tonic: found.tonic, notes }
 }
 
-export function checkedHarmony({ tonic, scale, chord }) {
+export function checkedHarmony({ tonic, scale, chord, label }) {
   if (!tones.has(tonic) || !scales.has(scale)) throw new Error('목록에서 으뜸음과 음계를 고르세요.')
   if (chord !== null) readChord(chord)
-  return { tonic, scale, chord }
+  if (label !== undefined && (typeof label !== 'string' || !label.trim())) throw new Error('구간 이름을 확인하세요.')
+  return { tonic, scale, chord, ...(label !== undefined && { label: label.trim() }) }
 }
 
 function spell(tonic, intervals) {

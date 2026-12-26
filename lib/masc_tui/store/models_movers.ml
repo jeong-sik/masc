@@ -20,7 +20,8 @@ let moves (settings : Wire_models.t) (edit : Models_edit.t) =
       , List.filter (fun keeper -> goes keeper && not (is_on order keeper)) settings.keepers )
   in
   match edit with
-  | For_everybody order -> to_ order (fun _ -> true)
+  | For_everybody order | New_order { name = order; for_everybody = true; _ } ->
+      to_ order (fun _ -> true)
   | Put_keepers { keepers; order } -> to_ order (fun k -> List.mem k.name keepers)
   | Set (Set_default { order }) -> to_ order (fun k -> k.follows_default)
   | Remove_order { order; keepers_to = Some target } -> to_ target (is_on order)
@@ -29,7 +30,8 @@ let moves (settings : Wire_models.t) (edit : Models_edit.t) =
       ( Rename_order _ | Set_spare _ | Set_context_cap _ | Describe_model _ | Forget_model _
       | Enable_account _ | Label_account _ | Limit_account _ | Disconnect_account _
       | Enable_job _ | Limit_job _ )
-  | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
+  | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _
+  | New_order { for_everybody = false; _ }
   | Limit_order _ | Replace_model _ | Move_account _ | Keep_aside _ | Put_in_order _
   | Start_from _ | Leave_default _ | Follow_default _ ->
       None

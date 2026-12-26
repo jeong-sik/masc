@@ -141,13 +141,6 @@ val load_pending_result :
   base_path:string -> keeper_name:string -> (Keeper_event_queue.t, string) result
 (** Strict pending projection. Durable read failures remain explicit. *)
 
-val peek_when_result :
-  base_path:string ->
-  keeper_name:string ->
-  now:float ->
-  ready:(Keeper_event_queue.stimulus -> bool) ->
-  (Keeper_event_queue.stimulus option, string) result
-
 val pending_selections_result :
   base_path:string ->
   keeper_name:string ->

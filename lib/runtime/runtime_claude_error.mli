@@ -140,6 +140,8 @@ module Shared_json : sig
     :  stage:string
     -> (unit -> (unit, string) result)
     -> (unit, error) result
+
+  val admit_input : (unit -> (unit, string) result) option -> (unit, error) result
 end
 
 val parse_json_value : stage:string -> string -> (Yojson.Safe.t, error) result

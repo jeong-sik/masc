@@ -721,6 +721,66 @@ let test_poll_interval_is_bounded ~fs () =
     [ "not a number", "soon"; "below the floor", "0.01"; "absurdly slow", "86400" ]
 ;;
 
+(* The settings card draws what the status says of the note-to-self
+   conversation, which the connector looks for when it starts. A chat.db that is
+   missing, one that cannot be read and one without the conversation used to
+   read the same there, as if there were none. *)
+let test_a_start_says_what_became_of_the_self_chat ~env () =
+  Masc_test_deps.with_scratch_workspace ~fs:(Eio.Stdenv.fs env)
+  @@ fun (config : Masc.Workspace.config) ->
+  let connector = Env_config_imessage.connector_state () in
+  let settings = Env_config_imessage.runtime_config () in
+  Fun.protect
+    ~finally:(fun () ->
+      Env_config_imessage.configure_connector connector;
+      Env_config_imessage.configure_runtime_config settings)
+  @@ fun () ->
+  let start_on path =
+    Env_config_imessage.configure_connector Env_config_imessage.Enabled;
+    Env_config_imessage.configure_runtime_config
+      { Env_config_imessage.empty_runtime_config with
+        reply_mode = Some "self-chat"
+      ; chat_db_path = Some path
+      };
+    Eio.Switch.run @@ fun sw ->
+    Gw.start ~sw ~env
+      ~state:(Masc.Mcp_server.For_testing.create_state ~base_path:config.base_path);
+    let status = Channel_gate_imessage_state.status_json () in
+    let reply = Channel_gate_imessage_state.reply_target ~chat_guid:None in
+    check (result unit string) "the gateway stops" (Ok ())
+      (Gw.set_enabled ~enabled:false ());
+    Yojson.Safe.(to_string (Util.member "self_chat" status)), reply
+  in
+  let refuses label path answer =
+    let self_chat, reply = start_on path in
+    check string label (Yojson.Safe.to_string (`Assoc answer)) self_chat;
+    check bool (label ^ ": no reply goes out") true (Result.is_error reply)
+  in
+  with_temp_db (fun path ->
+    refuses "nobody looks while chat.db is missing" path
+      [ "state", `String "not_looked_up" ]);
+  with_temp_db (fun path ->
+    Fs_compat.save_file path "not a database";
+    match Db.resolve_self_chat_guid ~db_path:path with
+    | Ok _ -> fail "a file that is no database was read"
+    | Error error ->
+      refuses "the look failed, for this reason" path
+        [ "state", `String "unreadable"; "reason", `String (Db.error_to_string error) ]);
+  with_temp_db (fun path ->
+    create_fixture path;
+    let db = Sqlite3.db_open path in
+    check bool "the fixture forgets the conversation" true
+      (Sqlite3.Rc.is_success
+         (Sqlite3.exec db "DELETE FROM chat WHERE chat_identifier = 'me@example.com'"));
+    check bool "the fixture closes" true (Sqlite3.db_close db);
+    refuses "Messages.app holds no such conversation" path [ "state", `String "absent" ]);
+  with_temp_db (fun path ->
+    create_fixture path;
+    let self_chat, reply = start_on path in
+    check string "the conversation is known" {|{"state":"known"}|} self_chat;
+    check (result string string) "a reply goes there" (Ok "iMessage;-;me@example.com") reply)
+;;
+
 let () =
   Eio_main.run @@ fun env ->
   let cursor_cases fs =
@@ -773,5 +833,7 @@ let () =
             test_cursor_advances_only_on_a_terminal_outcome
         ; test_case "the poll interval is bounded" `Quick
             (test_poll_interval_is_bounded ~fs:(Eio.Stdenv.fs env))
+        ; test_case "a start says what became of the self chat" `Quick
+            (test_a_start_says_what_became_of_the_self_chat ~env)
         ] )
     ]

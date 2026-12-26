@@ -179,7 +179,7 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
             <span className="kp-pill" data-tone="bad" role="status" data-testid="kgb-settings-error">
               그룹 설정을 읽지 못했습니다: ${load.message}
             </span>
-            <button type="button" className="btn-ghost btn-compact" onClick=${() => request('reload')}>다시 읽기</button>
+            <button type="button" className="btn-ghost btn-compact" onClick=${() => request('reload')}>다시 불러오기</button>
           `}
       </div>
     `)
@@ -276,7 +276,7 @@ export function KeeperGroupSettings(props: KeeperGroupSettingsProps) {
           data-testid="kgb-settings-reload"
           onClick=${() => request('reload')}
         >
-          다시 읽기
+          다시 불러오기
         </button>
         ${!canEdit && html`<span className="kp-pill">읽기 전용</span>`}
         ${status && html`

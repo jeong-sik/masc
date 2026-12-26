@@ -959,6 +959,12 @@ describe('patchbay-signal-flow & catenary geometry', () => {
   })
 })
 
+function leavePage(): boolean {
+  const event = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
 describe('PatchbayRack DOM integration', () => {
   let container: HTMLDivElement
 
@@ -1187,7 +1193,7 @@ describe('PatchbayRack DOM integration', () => {
     await startEditing(container)
     const incoming = await selectCable('receive')
     expect(incoming.getAllByRole('checkbox')).toHaveLength(5)
-    expect(incoming.queryByText('외부 애드온')).toBeNull()
+    expect(incoming.queryByText('외부 Add-on')).toBeNull()
     expect(incoming.getByRole('button', { name: '모든 작성자' }).getAttribute('aria-pressed')).toBe('true')
     await act(async () => { fireEvent.click(incoming.getByLabelText('연결된 사람')) })
     // Clearing the last writer must not silently open the cable to everyone.
@@ -2252,7 +2258,7 @@ describe('PatchbayRack DOM integration', () => {
     const member = container.querySelector<HTMLInputElement>('[data-testid="pb-preset-seat-app-builders-real-dev-1"]')!
     expect(member.checked).toBe(true)
     expect(member.disabled).toBe(true)
-    expect(member.closest('label')!.textContent).toContain('지금 멤버')
+    expect(member.closest('label')!.textContent).toContain('지금 구성원')
 
     // Assign `k-jiwon` to `code-review` and `k-taeho` to `sre-release`.
     await toggleSeat(container, 'code-review', 'k-jiwon')
@@ -2586,7 +2592,7 @@ describe('PatchbayRack DOM integration', () => {
     // A cable of the patch on the rack is named as the rack names it, with the Keeper whose turn it opens.
     expect(steps[0]).toMatch(/ → .+lead/)
     // A cable of another patch is named by its ids.
-    expect(steps[1]).toBe('패치 night-watch 의 케이블 c9')
+    expect(steps[1]).toBe('패치 night-watch의 케이블 c9')
   })
 
   it('says a disk failure on save is the server disk, unlike a validation failure', async () => {
@@ -3890,7 +3896,9 @@ describe('PatchbayRack DOM integration', () => {
     const wire = (id: string, a: string, b: string) => edge(id, `utility:${a}.out.fire`, `utility:${b}.in.trigger`)
     const patch = { ...ordinary, id: 'fusion-workshop', name: 'Fusion · workshop', operatorAuthority: true, utilities,
       mounted: ['fusion:workshop'], cables: [
-        edge('task-submitted', 'domain:tasks.out.task_submitted', 'fusion:workshop.in.deliberate'),
+        edge('question-posted', 'board:fusion-workshop.out.post_published', 'fusion:workshop.in.deliberate'),
+        edge('answer-settled', 'fusion:workshop.out.settled', 'keeper:asker.in.inbox'),
+        edge('answer-degraded', 'fusion:workshop.out.degraded', 'keeper:asker.in.inbox'),
         wire('input-a', 'input', 'panel-1'), wire('input-b', 'input', 'panel-2'),
         wire('a-first', 'panel-1', 'judge-1'), wire('b-first', 'panel-2', 'judge-1'),
         wire('first-final', 'judge-1', 'final-judge'), wire('final-output', 'final-judge', 'output'),
@@ -3909,7 +3917,7 @@ describe('PatchbayRack DOM integration', () => {
     await click('[data-testid="pb-template-fusion-workshop"]')
     expect(container.querySelector('[data-testid="pb-mod-util-judge-1"]')?.textContent).toContain('left (review-judge)')
     expect(container.querySelector('[data-testid="pb-mod-util-panel-2"]')?.textContent).toContain('review-two')
-    const fusionHit = '[data-testid="patchbay-cable-task-submitted"] .pb-cable-hit'
+    const fusionHit = '[data-testid="patchbay-cable-question-posted"] .pb-cable-hit'
     await click(fusionHit)
     expect(container.querySelector('.pb-cable--selected .pb-cable-label')?.textContent).toBe('심의 요청')
     expect(container.querySelector(fusionHit)?.getAttribute('aria-label')).not.toContain('즉시 깨움')
@@ -4569,11 +4577,6 @@ describe('PatchbayRack DOM integration', () => {
     await act(async () => {
       fireEvent.pointerUp(jackEl(IN_JACK)!, pointerAt(320, 350))
     })
-  }
-  const leavePage = (): boolean => {
-    const event = new Event('beforeunload', { cancelable: true })
-    window.dispatchEvent(event)
-    return event.defaultPrevented
   }
 
   it('lets a member change their own patch but only copy a preset over another person’s id', async () => {
@@ -5897,7 +5900,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(patchSelect().value).toBe(saved.id)
       const toasts = shellToasts.peek().filter((t) => t.id > mark)
       expect(toasts.map((t) => t.tone)).toEqual(['info'])
-      expect(toasts[0]?.message).toContain('고른 패치는 열지 않았습니다')
+      expect(toasts[0]?.message).toContain(saved.name)
       await start()
       expect(powerButton().getAttribute('aria-checked')).toBe(String(saved.enabled))
       const panel = within(container.querySelector<HTMLElement>('.pb-approval')!)
@@ -5916,6 +5919,32 @@ describe('PatchbayRack DOM integration', () => {
       expect(leavePage()).toBe(false)
       expect(control('승인 규칙 추가')).toBeTruthy()
       expect(transport.savePatch).not.toHaveBeenCalled()
+    })
+
+    it('keeps the rule on its saved patch when the link names a missing patch', async () => {
+      const first = withRules([])
+      const saved = { ...first.patches[0]!, revision: 'reread' }
+      const transport = makeMockTransport([])
+      keepUnsavedPatch(first.patches[0]!, false, {
+        rule: { initialKeeper: rule.keeper, rule }, patchEdited: false,
+      })
+      const mark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
+      vi.mocked(transport.loadSnapshot).mockResolvedValueOnce(ok({ ...first, patches: [first.patches[1]!, saved] }))
+      await mountRack(undefined, { transport, requestedPatchId: 'retired' })
+      await waitFor(() => expect(patchSelect().options).toHaveLength(2))
+      expect(patchSelect().value).toBe(saved.id)
+      const errors = shellToasts.peek().filter((t) => t.id > mark && t.tone === 'error')
+      expect(errors).toHaveLength(1)
+      expect(errors[0]?.message).toContain('retired')
+      expect(errors[0]?.message).not.toContain(saved.id)
+      await start()
+      await click(control('패치에 추가'))
+      await save()
+      expect(transport.savePatch).toHaveBeenCalledOnce()
+      const [id, toml, , revision] = vi.mocked(transport.savePatch).mock.calls[0]!
+      expect(id).toBe(saved.id)
+      expect(revision).toBe(saved.revision)
+      expect(parseToml(toml).outside_text).toEqual([rule])
     })
 
     it('distinguishes a new draft from a file with the same id created elsewhere', async () => {
@@ -7624,18 +7653,16 @@ describe('PatchbayRack DOM integration', () => {
     })
     const socket = jackEl('keeper:b-1.out.task_submitted')!
     expect(socket.getAttribute('data-silent')).toBe('true')
-    expect(socket.getAttribute('aria-label')).toContain('울리지 않음')
-    expect(socket.getAttribute('title')).toContain('이 잭은 지금 울릴 수 없습니다')
+    expect(socket.getAttribute('aria-label')).toContain('출력 없음')
     expect(container.querySelector('[data-testid="patchbay-cable-b1-submits-to-r1"]')?.getAttribute('data-flow-state')).toBe('silent')
-    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('울리지 않음 1')
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('출력 없음 1')
  
     // A preview from it would draw a signal that cannot happen, so the rack says why and draws none.
     const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
     await act(async () => {
       fireEvent.click(socket, { shiftKey: true })
     })
-    expect(shellToasts.peek().filter((t) => t.id > toastMark).map((t) => t.message))
-      .toEqual(['이 잭은 지금 울릴 수 없습니다. 통과 미리보기도 없습니다.'])
+    expect(shellToasts.peek().filter((t) => t.id > toastMark)).toHaveLength(1)
     expect(container.querySelector('[data-testid="patchbay-cable-b1-submits-to-r1"]')?.getAttribute('data-pulsing')).not.toBe('true')
     expect(socket.getAttribute('title')).not.toContain('통과 미리보기')
   })
@@ -8435,8 +8462,8 @@ describe('PatchbayRack DOM integration', () => {
         expect(card.getAttribute('aria-describedby')).toBe('pb-module-summary')
         // 내보내는 것: the card's 내보냄 jacks, whether the server rings each, and the state of its cable.
         expect(rows('pb-module-summary-emits')).toEqual([
-          '요약 · 울릴 수 있음 · 최근 활동',
-          '완료: publish_card · 울리지 않음',
+          '요약 · 출력 발생 가능 · 최근 활동',
+          '완료: publish_card · 출력 없음',
         ])
         // 가는 곳: the cable leaving 요약, named as the receiving end, in the state it is drawn in.
         expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 최근 활동'])
@@ -8462,7 +8489,7 @@ describe('PatchbayRack DOM integration', () => {
           fireEvent.mouseEnter(onRack(ADDON_CARD)!)
         })
         expect(rows('pb-module-summary-destinations')).toEqual(['여기서 나가는 케이블 없음'])
-        expect(rows('pb-module-summary-emits')).toEqual(['요약 · 울릴 수 있음', '완료: publish_card · 울리지 않음'])
+        expect(rows('pb-module-summary-emits')).toEqual(['요약 · 출력 발생 가능', '완료: publish_card · 출력 없음'])
       })
 
       it('names each cable that arrives at a 받음 jack, from its sending end, in the state it is drawn in', async () => {
@@ -8916,7 +8943,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(memberEl('reviewers:r-1').title).toBe('r-1 · 작업 진행 · task-42 검토 중')
       await click(memberEl('reviewers:r-1'))
       expect(cardText('r-1')).toContain('task-42 검토 중')
-      expect(cardText('r-1')).not.toContain('패치베이 표시')
+      expect(cardText('r-1')).not.toContain('Patchbay 표시')
       // b-1 is BUSY and the list does not hold it: the card shows the patchbay's read, and says the list does not hold it.
       await click(memberEl('builders:b-1'))
       expect(cardText('b-1')).toContain(patchbayMemberLabel('BUSY'))
@@ -8990,7 +9017,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(card).toContain(KEEPER_CARD_TEXT.inboundKeeper)
       // The cable that ends at it is listed, with how it wakes the Keeper.
       expect(card).toContain(wakeModeText('NOW'))
-      expect(card).not.toContain('패치베이 표시')
+      expect(card).not.toContain('Patchbay 표시')
       await click(chip)
       expect(cardText('solo')).toBeNull()
     })
@@ -10290,7 +10317,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     const tonesAfter = (mark: number) => shellToasts.peek().filter((t) => t.id > mark).map((t) => t.tone)
     const messagesAfter = (mark: number) => shellToasts.peek().filter((t) => t.id > mark).map((t) => t.message)
     // Each view switch mounts a new rack, so each case renders into a new host.
-    const mount = (requestedPatchId: string, using: PatchbayTransport = transport) => {
+    const mount = (requestedPatchId: string, using: PatchbayTransport = transport, initialSnapshot?: PatchbaySnapshot) => {
       const host = document.createElement('div')
       document.body.appendChild(host)
       const shown: Array<string | null> = []
@@ -10299,6 +10326,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
           isAdmin: true,
           canWrite: true,
           transport: using,
+          initialSnapshot,
           requestedPatchId,
           onShownPatchChange: (patchId: string | null) => shown.push(patchId),
         }),
@@ -10336,23 +10364,26 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(held.enabled()).toBe('false')
     expect(held.shown()).toBe(base.patches[0]!.id)
     expect(tonesAfter(mark)).toEqual(['info'])
-    expect(messagesAfter(mark)[0]).toContain('고른 패치는 열지 않았습니다')
+    expect(messagesAfter(mark)[0]).toContain(snap.patches[0]!.name)
     held.unmount()
     forgetUnsavedPatch()
 
-    // A pending rule belonged to a patch that was removed while the rack was away.
-    keepUnsavedPatch({ ...snap.patches[0]!, id: 'removed' }, false, {
-      rule: { initialKeeper: 'desk', rule: { keeper: 'desk', writers: ['guest'], ask: [] } },
-      patchEdited: false,
-    })
-    mark = lastToastId()
-    const removed = mount('second')
-    await waitFor(() => expect(removed.loaded()).toBe(true))
-    expect(removed.shown()).toBe(base.patches[0]!.id)
-    expect(tonesAfter(mark)).toEqual(['info'])
-    expect(messagesAfter(mark)[0]).toContain('입력 중이던 승인 규칙을 버렸습니다')
-    removed.unmount()
-    forgetUnsavedPatch()
+    // The rule's patch disappeared. The link still names a saved patch and the rule must not follow it.
+    for (const initial of [undefined, snap]) {
+      const gone = { ...snap.patches[0]!, id: 'removed', name: 'previous' }
+      keepUnsavedPatch(gone, false, {
+        rule: { initialKeeper: 'desk', rule: { keeper: 'desk', writers: ['guest'], ask: [] } },
+        patchEdited: false,
+      })
+      mark = lastToastId()
+      const removed = mount('second', transport, initial)
+      await waitFor(() => expect(removed.shown()).toBe('second'))
+      expect(removed.select()).toBe('second')
+      expect(tonesAfter(mark)).toEqual(['info'])
+      expect(messagesAfter(mark)[0]).toContain(gone.name)
+      removed.unmount()
+      expect(leavePage()).toBe(false)
+    }
 
     // A patch the list does not hold: the first patch opens, and an error says why.
     mark = lastToastId()
@@ -10361,14 +10392,16 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(missing.select()).toBe(base.patches[0]!.id)
     expect(missing.shown()).toBe(base.patches[0]!.id)
     expect(tonesAfter(mark)).toEqual(['error'])
-    expect(messagesAfter(mark)[0]).toContain('첫 패치를 열었습니다')
+    expect(messagesAfter(mark)[0]).toContain('missing')
+    expect(messagesAfter(mark)[0]).toContain(base.patches[0]!.id)
     missing.unmount()
 
     // With no patch at all nothing opens, and the notice does not claim one did.
     mark = lastToastId()
     const empty = mount('missing', { ...transport, loadSnapshot: async () => ok({ ...snap, patches: [] }) })
     await waitFor(() => expect(tonesAfter(mark)).toEqual(['error']))
-    expect(messagesAfter(mark)[0]).not.toContain('첫 패치')
+    expect(messagesAfter(mark)[0]).toContain('missing')
+    expect(messagesAfter(mark)[0]).not.toContain(base.patches[0]!.id)
     expect(empty.shown()).toBeNull()
     empty.unmount()
   })

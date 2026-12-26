@@ -41,7 +41,8 @@ let reference owner (doc : Patchbay_toml.patch_doc) =
 let offer ~(visible : Offered.visible_declarations) (d : Lane_addon_config.declaration) =
   let current (row : Lane_addon_config.declaration) =
     String.equal d.id row.id && String.equal d.run_id row.run_id
-    && String.equal d.source_revision row.source_revision && String.equal d.revision row.revision
+    && Agent_core_sha256.equal d.source_revision row.source_revision
+    && String.equal d.revision row.revision
   in
   if not (List.exists current visible.visible_rows) then None
   else

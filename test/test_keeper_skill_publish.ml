@@ -907,7 +907,7 @@ let with_board ~base_path f =
 ;;
 
 let skill_update_receipts () =
-  Board_dispatch.list_posts_unchecked ~exclude_system:false ~exclude_automation:false ()
+  Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ~exclude_system:false ~exclude_automation:false ()
   |> List.filter_map (fun (post : Board.post) ->
     match post.meta_json with
     | Some json

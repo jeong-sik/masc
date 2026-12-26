@@ -14,7 +14,7 @@ let request_of_body body =
   let* _ =
     Fields.object_fields ~context:"the request" ~required:[ "expected_revision"; "changes" ] request
   in
-  let* revision = Fields.required_nonempty_string_field request "expected_revision" in
+  let* revision = Connection.expected_revision request in
   let* changes = Fields.required_member request "changes" in
   let+ changes = Wire.changes_of_yojson changes in
   revision, changes

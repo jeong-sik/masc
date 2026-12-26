@@ -1,6 +1,7 @@
-(** Completed dynamic-tool receipts that the ended vendor turn could not
-    receive. The outbox is Keeper-owned, independent of vendor process and
-    session identity. It does not authorize executing or replaying tools. *)
+(** Dynamic-tool receipts that the ended vendor turn could not receive: the
+    result of a call that returned one, or the word that a call did not run or
+    was interrupted. The outbox is Keeper-owned, independent of vendor process
+    and session identity. It does not authorize executing or replaying tools. *)
 
 type snapshot
 
@@ -111,6 +112,14 @@ val retain_host_result :
     nonnegative physical invocation index assigned by this host projection;
     a client may reuse [call_id] for a later physical invocation. *)
 
+val retain_word :
+  host_producer ->
+  invocation_index:int -> call_id:string -> tool_name:string -> arguments:arguments ->
+  string -> (unit, string) result
+(** Retain word of a call that has no result, because it was interrupted or never
+    started. The next turn reads it beside the results, and a completed turn
+    acknowledges it as it does them. *)
+
 val host_response :
   host_producer -> min_result_bytes:int -> success:bool -> content:string ->
   content_blocks:Llm_provider.Types.content_block list option ->
@@ -195,6 +204,10 @@ val receipt_ids : snapshot -> string list
     removes the hidden identities from every point lookup. *)
 
 val contains_receipt : snapshot -> receipt_id:string -> bool
+
+val words : snapshot -> string list
+(** The receipts that hold word of a call without a result ({!retain_word}). *)
+
 val contains_call : snapshot -> call_id:string -> bool
 (** Whether a retained receipt, vendor or host, carries this [call_id]. A
     producer that mints its own call ids uses it to see that the Keeper already

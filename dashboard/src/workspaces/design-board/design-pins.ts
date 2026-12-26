@@ -1,0 +1,184 @@
+/** The words that people leave at places of the drafts. Each goes to the studio as soon as it is left. Until the studio is
+ *  known to have it, this browser keeps it for that person alone (`Board.marksScope`): it is sent once more by itself, and
+ *  must not go out as the word of whoever signs in next. */
+
+import { signal, type Signal } from '@preact/signals-react'
+import { readPersistedValue } from '../../lib/persisted-ui-signal'
+import { Schema, type WireSchema } from '../../lib/wire-schema'
+import type { Pin, Word } from './design-answers'
+import type { Line } from './design-line'
+import { troubleIn, type DesignStore } from './design-store'
+
+/** How far a word has come. Nothing says whether a `lost` one is there. */
+type Way =
+  | { readonly kind: 'kept'; readonly pin: Pin }
+  | { readonly kind: 'sending' }
+  | { readonly kind: 'refused' | 'lost'; readonly say: string }
+
+/** A word as the screen shows it. */
+export interface Left extends Word {
+  readonly key: string
+  readonly way: Way
+}
+
+interface Going {
+  readonly word: Word
+  /** A tab can still send its own word when the browser refused to save it. */
+  readonly inStorage: boolean
+  readonly way: Exclude<Way, { readonly kind: 'kept' }>
+}
+
+/** The same words at the same place are one. */
+const keyOf = ({ draft, frame, x, y, say }: Word) => JSON.stringify([draft, frame, x, y, say])
+const wordOf = ({ draft, frame, x, y, say }: Word): Word => ({ draft, frame, x, y, say })
+
+const WordShape: WireSchema<Word> = Schema.Struct({
+  draft: Schema.Int, frame: Schema.String, x: Schema.Int, y: Schema.Int, say: Schema.String,
+})
+const readWord = Schema.decodeUnknownSync(WordShape)
+
+export interface Pins {
+  /** Every word of a design. */
+  of(design: string): readonly Left[]
+  leave(design: string, word: Word): void
+  /** Takes a word back. Says why when it is still there. */
+  takeBack(design: string, word: Left): Promise<string | null>
+  /** Sends once more what is not known to be there. */
+  send(design: string): Promise<void>
+  /** The same for every design that was open. */
+  sendAll(): void
+}
+
+export function openPins(scope: string, line: Line, store: DesignStore): Pins {
+  const going = new Map<string, Signal<readonly Going[]>>()
+  /** Every word has an entry of its own: two tabs with one list between them would wipe out each other's words. */
+  const wordPrefix = (design: string) => `dashboard:design-pins:${JSON.stringify([scope, design])}:`
+  const wordKey = (design: string, key: string) => `${wordPrefix(design)}${key}`
+
+  function goingOf(design: string): Signal<readonly Going[]> {
+    const had = going.get(design)
+    if (had !== undefined) return had
+    let kept: readonly Word[] = []
+    try {
+      const storage = window.localStorage
+      kept = Object.keys(storage).filter(key => key.startsWith(wordPrefix(design))).flatMap((key) => {
+        const word = readPersistedValue<Word | null>(storage.getItem(key), null, raw => readWord(JSON.parse(raw)))
+        return word === null ? [] : [word]
+      })
+    } catch {
+      // A browser that lets nothing be stored has kept nothing.
+    }
+    const words = signal<readonly Going[]>(kept.map(word => ({ word, inStorage: true, way: { kind: 'lost', say: '' } })))
+    going.set(design, words)
+    return words
+  }
+
+  function change(design: string, to: (words: readonly Going[]) => readonly Going[]): void {
+    const words = goingOf(design)
+    words.value = to(words.peek())
+  }
+
+  function drop(design: string, key: string): string | null {
+    const local = goingOf(design).peek().find(({ word }) => keyOf(word) === key)
+    // A different tab can have saved a copy since this one opened the design.
+    if (local === undefined || local.inStorage) {
+      try {
+        window.localStorage.removeItem(wordKey(design, key))
+      } catch {
+        // A server pin with no pending copy here can still be removed in a storage-free browser.
+        if (local !== undefined) {
+          const say = '브라우저에 저장한 말을 지우지 못했습니다. 다른 탭에서 다시 보낼 수 있습니다.'
+          turn(design, local.word, { kind: 'refused', say })
+          return say
+        }
+      }
+    }
+    change(design, had => had.filter(({ word }) => keyOf(word) !== key))
+    return null
+  }
+  const turn = (design: string, word: Word, way: Going['way']) =>
+    change(design, had => had.map(one => (one.word === word ? { ...one, way } : one)))
+
+  /** Another tab may have withdrawn or delivered this word during the read or while another call was ahead of it. */
+  function stillPending(design: string, word: Word): boolean {
+    const local = goingOf(design).peek().find(one => one.word === word)
+    if (local === undefined) return false
+    if (!local.inStorage) return true
+    try {
+      if (window.localStorage.getItem(wordKey(design, keyOf(word))) !== null) return true
+    } catch {
+      turn(design, word, { kind: 'lost', say: '브라우저에 저장한 말을 확인하지 못했습니다.' })
+      return false
+    }
+    change(design, had => had.filter(one => one.word !== word))
+    return false
+  }
+
+  function wordsOf(design: string): readonly Left[] {
+    const known = store.design(design).value
+    const words = new Map<string, Left>()
+    for (const { word, way } of goingOf(design).value) words.set(keyOf(word), { ...word, key: keyOf(word), way })
+    if (known.kind !== 'known') return [...words.values()]
+    for (const pin of known.value.pins) words.set(keyOf(pin), { ...wordOf(pin), key: keyOf(pin), way: { kind: 'kept', pin } })
+    return [...words.values()]
+  }
+
+  async function sendOne(design: string, word: Word): Promise<void> {
+    const became = await line.actIfCurrent('pin', { design, ...word }, () => stillPending(design, word))
+    if (became === null) return
+    if (became.kind !== 'done') { turn(design, word, became); return }
+    const { value: pin } = became
+    // Until the design is known, the word has no other place on the screen.
+    if (store.design(design).peek().kind !== 'known') await store.readDesign(design)
+    store.amend(design, had => ({ ...had, pins: [...had.pins.filter(({ id }) => id !== pin.id), pin] }))
+    drop(design, keyOf(word))
+    // The way is open again, for those that were lost before this one too.
+    void send(design)
+  }
+
+  /** A word whose answer was lost may be there. So the design is read before it is sent once more. */
+  async function send(design: string): Promise<void> {
+    const words = goingOf(design).peek().filter(({ way }) => way.kind === 'lost').map(({ word }) => word)
+    if (words.length === 0) return
+    for (const word of words) turn(design, word, { kind: 'sending' })
+    await store.readDesign(design)
+    const known = store.design(design).peek()
+    const say = troubleIn(known)
+    const there = new Set(known.kind === 'known' ? known.value.pins.map(keyOf) : [])
+    for (const word of words) {
+      if (there.has(keyOf(word))) drop(design, keyOf(word))
+      else if (say !== undefined) turn(design, word, { kind: 'lost', say })
+      else void sendOne(design, word)
+    }
+  }
+
+  return {
+    of: wordsOf,
+    leave(design, word) {
+      if (wordsOf(design).some(({ key }) => key === keyOf(word))) return
+      let inStorage = false
+      try {
+        window.localStorage.setItem(wordKey(design, keyOf(word)), JSON.stringify(word))
+        inStorage = true
+      } catch {
+        // It is sent all the same, as long as the page is open.
+      }
+      change(design, had => [...had, { word, inStorage, way: { kind: 'sending' } }])
+      void sendOne(design, word)
+    },
+    async takeBack(design, { key, way }) {
+      // A pending copy must not outlive an unpin, even when the server already has the pin.
+      const trouble = drop(design, key)
+      if (trouble !== null) return trouble
+      if (way.kind === 'kept') {
+        const { id } = way.pin
+        const became = await line.act('unpin', { design, id })
+        if (became.kind !== 'done') return became.say
+        store.amend(design, had => ({ ...had, pins: had.pins.filter(pin => pin.id !== id) }))
+      }
+      return null
+    },
+    send,
+    sendAll() { for (const design of going.keys()) void send(design) },
+  }
+}

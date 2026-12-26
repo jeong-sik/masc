@@ -354,6 +354,30 @@ let close_a_turn_with_an_item config =
   | Error (_ : Masc.Keeper_turn_log_store.append_error) -> fail "the turn was not appended"
 ;;
 
+let test_paused_reading () =
+  let key = Env_config.KeeperMemoryOs.librarian_env_key in
+  Deps.with_file_owned_values [ key, "false" ] @@ fun () ->
+  in_workspace (fun ~sw config ->
+    let (_ : Writer.view) = Deps.booted_memory_writer_view ~sw ~config keeper in
+    close_a_turn_with_an_item config;
+    let paused = row_of config in
+    check bool "the unread turn stays visible" true (member "unread" paused = `Bool true);
+    check (list string) "no model is expected" [] (alarms paused);
+    Deps.with_saved_value key "true" (fun () ->
+      check (list string) "a missing model still warns" [ "W1" ] (alarms (row_of config))))
+    ()
+;;
+
+let test_paused_reading_with_a_broken_log () =
+  Deps.with_file_owned_values [ Env_config.KeeperMemoryOs.librarian_env_key, "false" ] @@ fun () ->
+  in_workspace (fun ~sw config ->
+    let (_ : Writer.view) = Deps.booted_memory_writer_view ~sw ~config keeper in
+    Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 (turns_path config) (fun channel ->
+      output_string channel "not json\n");
+    check (list string) "an unreadable log still warns" [ "W1" ] (alarms (row_of config)))
+    ()
+;;
+
 let test_worker_reads_the_current_writer_and_request () =
   let module Start = Masc.Keeper_request_start in
   Eio_main.run (fun env ->
@@ -499,6 +523,8 @@ let () =
       , [ test_case "a process without writers" `Quick test_a_process_without_writers
         ; test_case "a registered Keeper before its writer" `Quick test_a_keeper_before_its_writer
         ; test_case "an open writer" `Quick test_an_open_writer
+        ; test_case "paused reading keeps unread turns visible" `Quick test_paused_reading
+        ; test_case "paused reading reports a broken log" `Quick test_paused_reading_with_a_broken_log
         ; test_case "worker reads the current writer and request" `Quick
             test_worker_reads_the_current_writer_and_request
         ; test_case "a stopped writer" `Quick test_a_stopped_writer

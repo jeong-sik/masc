@@ -193,7 +193,9 @@ read_max_turns = 20
 digest_max_bytes = 32768
 # Whether a Keeper turn's prompt carries what memory recall found.
 recall = true
-# Whether the Librarian extracts memory after each Keeper turn.
+# Read at startup. Off pauses the Librarian's automatic reading, including
+# unread turns. Explicit memory writes still work. Turning it back on lets
+# the Librarian continue from its last read.
 librarian = true
 
 [vision]

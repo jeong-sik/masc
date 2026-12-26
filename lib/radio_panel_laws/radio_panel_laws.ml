@@ -151,6 +151,15 @@ let reached now = function
 let too_old oldest p =
   (&&) (queued p) ((<) p.pc_created oldest)
 
+(** val expires : int -> piece -> piece option -> bool **)
+
+let expires oldest p intro =
+  (||) (too_old oldest p)
+    ((&&) (queued p)
+      (match intro with
+       | Some line -> too_old oldest line
+       | None -> false))
+
 (** val never_played : int -> piece -> bool **)
 
 let never_played oldest p =
@@ -212,6 +221,15 @@ let undecided = function
 
 let decides to0 from =
   (&&) (undecided from) (negb (undecided to0))
+
+(** val answered : state -> bool **)
+
+let answered = function
+| Open -> false
+| Answered -> true
+| Declined -> false
+| Withdrawn -> false
+| Expired -> false
 
 (** val said_by : ask -> string -> piece -> bool **)
 

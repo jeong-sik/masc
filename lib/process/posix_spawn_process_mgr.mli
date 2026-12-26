@@ -16,8 +16,9 @@
     process handle before its reaper exits, including when a caller is already
     awaiting it under cancellation protection. Reaper failure is propagated to
     waiters separately from physical exit; it cannot confirm child cleanup. A spawn failure raises
-    [Unix.Unix_error (errno, "posix_spawn", executable)]; the executable
-    lookup on PATH and its [Eio.Io] error stay with [Eio_unix.Process]. *)
+    [Unix.Unix_error (errno, "posix_spawn", executable)]. [Eio.Process.spawn]
+    looks for the executable as [Eio_unix.Process] does and raises the same
+    [Eio.Io] error, but on a thread of the system-thread host. *)
 
 exception Stop_without_grace
 (** A cancellation reason that ends a child at once. When the cancellation

@@ -648,10 +648,9 @@ Proof.
 Qed.
 End Focus.
 
-(** The server serializes publication and reset. Classification uses a
-    fresh revision for every outstanding question. Briefing has one owner
-    and one walk at a time and uses a fresh revision on each reset. The
-    comparison is physical identity in both cases. *)
+(** The server serializes publication and reset. Every outstanding
+    question has a fresh revision, and the comparison is physical
+    identity. *)
 Definition may_publish {T} (eq : T -> T -> bool) (stopped : bool) issued current :=
   if stopped then false else eq issued current.
 

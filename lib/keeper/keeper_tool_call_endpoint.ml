@@ -123,8 +123,10 @@ let plan_read ~config ~(meta : keeper_meta) ~args captured =
         ; acquire = (fun () ->
             Lane.ssh_read_authority ~config ~meta declaration
             |> Result.map Option.some
-            |> Result.map_error (fun detail ->
-              { class_ = Tool_result.Dependency_unavailable; detail }))
+            |> Result.map_error (fun reason ->
+              { class_ = Tool_result.Dependency_unavailable
+              ; detail = Lane.unavailable_text reason
+              }))
         }
 ;;
 
@@ -169,7 +171,8 @@ let write_route ?turn_sandbox_factory ?approved_endpoint_matches ~(config : Work
     | Some declaration ->
       unavailable
         (Keeper_sandbox_remote_lane.ssh_endpoint
-           ~access:Keeper_sandbox_remote.Read_write ~config ~meta declaration)
+           ~access:Keeper_sandbox_remote.Read_write ~config ~meta declaration
+         |> Result.map_error Keeper_sandbox_remote_lane.unavailable_text)
     (* No SSH declaration decides this call: the lane finds the endpoint
        that owns the Keeper's tree, a microVM guest. *)
     | None ->

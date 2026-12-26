@@ -3,7 +3,7 @@ import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { accessLost, isMoot } from '../../core/transport'
 import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import type { AssistantStreamHost } from './chat-assistant-stream'
-import { createObserverFollower } from './chat-observer-follower'
+import { createObserverFollower, type ObserverFollower } from './chat-observer-follower'
 import type { ChatOperations } from './chat-operations'
 import {
   confirmSubmission,
@@ -24,20 +24,28 @@ import { parseKeeperLiveObserverEvent } from './keeper-observer-events'
 import { fetchKeeperWaitingInventoryApi } from './keeper-waiting-inventory-api'
 import type { KeeperOwnership, KeeperWaitingInventoryData } from './types'
 
-/** Asks for reads from anywhere in the chat. It does nothing while no Keeper is followed. */
+/** What keeps the chat of the Keeper on screen current. */
+interface FollowedChat {
+  readonly reads: ChatReads
+  readonly observed: ObserverFollower
+}
+
+/** Reaches what keeps the chat current from anywhere in it. It does nothing while no Keeper is followed. */
 interface ChatRefresh {
   readonly refresh: (...reads: ChatRead[]) => void
   readonly restart: (read: ChatRead) => void
-  readonly follow: (reads: ChatReads | null) => void
+  readonly followCut: ObserverFollower['followCut']
+  readonly follow: (chat: FollowedChat | null) => void
 }
 
 export function useChatRefresh(): ChatRefresh {
-  const followed = useRef<ChatReads | null>(null)
+  const followed = useRef<FollowedChat | null>(null)
   return {
-    refresh: useCallback((...reads: ChatRead[]) => followed.current?.refresh(...reads), []),
-    restart: useCallback((read: ChatRead) => followed.current?.restart(read), []),
-    follow: useCallback((reads: ChatReads | null) => {
-      followed.current = reads
+    refresh: useCallback((...reads: ChatRead[]) => followed.current?.reads.refresh(...reads), []),
+    restart: useCallback((read: ChatRead) => followed.current?.reads.restart(read), []),
+    followCut: useCallback((cut) => followed.current?.observed.followCut(cut), []),
+    follow: useCallback((chat: FollowedChat | null) => {
+      followed.current = chat
     }, []),
   }
 }
@@ -133,7 +141,6 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
         }
       },
     })
-    follow(reads)
 
     const recover = () => {
       // The preceding connection's reads cannot settle this observation.
@@ -153,6 +160,7 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
       streamHost,
       refresh: reads.refresh,
     })
+    follow({ reads, observed })
     const unsubscribeFrames = subscribeObserverFrames((frame) => {
       const event = parseKeeperLiveObserverEvent(frame.data, keeperName)
       switch (event?.kind) {

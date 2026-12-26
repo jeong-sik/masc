@@ -214,7 +214,7 @@ let start_session t ~timeout_s =
                     | Some seconds -> `Int (Float.to_int (seconds *. 1000.))
                     | None -> `Null in
                   Eio.Flow.copy_string (Yojson.Safe.to_string (`Assoc ["id",`Int id;"script",`String script;"leftMs",left_ms]) ^ "\n") flow;
-                  Ok (Eio.Buf_read.line reader) in
+                  Ok (Wire_line.line reader) in
                 match (match timeout_s with None -> exchange ()
                   | Some seconds -> Eio.Time.with_timeout clock seconds exchange) with
                 | Ok line -> (match answer_of ~id line with Ok output -> Ok output | Error failure -> failed failure)

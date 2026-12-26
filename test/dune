@@ -1296,7 +1296,14 @@
 
 (test
  (name test_keeper_sandbox_docker_route)
- (modules test_keeper_sandbox_docker_route)
+ (modules
+   test_keeper_sandbox_docker_route
+   test_keeper_sandbox_docker_route_container
+   test_keeper_sandbox_docker_route_contract
+   test_keeper_sandbox_docker_route_execute
+   test_keeper_sandbox_docker_route_fixture
+   test_keeper_sandbox_docker_route_mounts
+   test_keeper_sandbox_docker_route_output)
  (libraries
   sandbox_read_fixture masc_test_deps
   masc.embedded_config))
@@ -1602,7 +1609,14 @@
 
 (test
  (name test_keeper_connector_attention_batch)
- (modules test_keeper_connector_attention_batch)
+ (modules
+   test_keeper_connector_attention_batch
+   test_keeper_connector_attention_batch_approvals
+   test_keeper_connector_attention_batch_clock
+   test_keeper_connector_attention_batch_cohorts
+   test_keeper_connector_attention_batch_fixture
+   test_keeper_connector_attention_batch_settlement
+   test_keeper_connector_attention_batch_unread)
  (libraries masc_test_deps masc.outside_text_laws masc.patchbay))
 
 ; #28809: an approved Gate resolution reaches a turn woken by a different
@@ -2462,7 +2476,7 @@
  (name test_completion_trust_harness)
  (modules test_completion_trust_harness)
  (deps (source_tree %{workspace_root}/config/prompts))
- (libraries masc_test_deps))
+ (libraries masc_test_deps exec_ssh_protocol))
 
 ; Scheduled internal automation domain guardrails.
 
@@ -2660,6 +2674,8 @@
 (test
  (name test_verification_presentation)
  (modules test_verification_presentation)
+ (deps ../assets/verification/presentation_inspection.py
+       ../scripts/tests/test_presentation_inspection_parser.py)
  (libraries masc_test_deps))
 (include stanzas/test_verification_collaboration_evidence.inc)
 (include stanzas/test_verification_evidence_reads.inc)
@@ -2792,6 +2808,7 @@
 (include stanzas/test_patchbay_producer.inc)
 (include stanzas/test_patchbay_jack_rings.inc)
 (include stanzas/test_patchbay_loop.inc)
+(include stanzas/test_patchbay_run_from_a_tool_call.inc)
 (include stanzas/test_patchbay_patch_owner.inc)
 (include stanzas/test_patchbay_stateless_routing.inc)
 (include stanzas/test_graphql_patchbay_jack_parts.inc)
@@ -3695,8 +3712,16 @@
 
 (test
  (name test_keeper_vision_tool)
- (modules test_keeper_vision_tool)
- (libraries browser_addon_fixture sandbox_read_fixture masc_test_deps masc.runtime masc.browser_lane masc.lane_addon_call_context)
+ (modules
+   test_keeper_vision_tool
+   test_keeper_vision_tool_browser
+   test_keeper_vision_tool_eviction
+   test_keeper_vision_tool_failover
+   test_keeper_vision_tool_fixture
+   test_keeper_vision_tool_native_image
+   test_keeper_vision_tool_request
+   test_keeper_vision_tool_standing)
+ (libraries alcotest browser_addon_fixture sandbox_read_fixture masc_test_deps masc.runtime masc.browser_lane masc.lane_addon_call_context)
  (deps ../bin/masc_native_addon_launcher.exe (source_tree %{workspace_root}/config/prompts)))
 
 (rule
@@ -3838,7 +3863,9 @@
   masc.config_dir_resolver
   masc.egress_host
   masc.fs_compat
-  unix))
+  masc_test_deps
+  unix
+  yojson))
 
 (test
  (name test_egress_allowlist_toml)
@@ -3873,6 +3900,7 @@
  (libraries
   alcotest
   masc
+  masc.tool_types
   masc_cli_keeper_create
   masc_keeper_types_profile_sandbox
   yojson))
@@ -4087,7 +4115,7 @@
 (test
  (name test_skill_reference)
  (modules test_skill_reference)
- (libraries alcotest masc.skill_config masc.skill_reference yojson))
+ (libraries alcotest masc.agent_core.digest masc.skill_config masc.skill_reference yojson))
 
 (test
  (name test_keeper_skill_exact_reference)
@@ -4514,7 +4542,7 @@
  (alias runtest-test_browser_elements)
  (deps
   test_browser_elements.cjs
-  ../lib/browser_page_script.ml)
+  ../assets/browser/page-elements.js)
  (action (run node --test %{dep:test_browser_elements.cjs})))
 
 (alias
@@ -4570,6 +4598,7 @@
 (include stanzas/test_h2_request_fibers.inc)
 (include stanzas/test_dashboard_asset_worker.inc)
 
+(include stanzas/test_wire_line.inc)
 (include stanzas/test_h2_response_window.inc)
 (include stanzas/test_h2_response_resources.inc)
 (include stanzas/test_h2_listener_response_resources.inc)
@@ -4640,6 +4669,7 @@
  (alias runtest-test_install_local_build)
  (deps
   test_install_local_build.py
+  ../start-masc.sh
   ../scripts/install-local-build.sh
   ../scripts/check-runtime-deployment-preflight.sh
   ../scripts/dune-local.sh
@@ -4813,18 +4843,13 @@
 (test
  (name test_workspace_memory_ledger)
  (modules test_workspace_memory_ledger)
- (libraries alcotest unix masc.agent_core.digest yojson masc masc.fs_compat masc.prompt_registry
+ (libraries alcotest unix masc.agent_core.digest yojson masc masc.fs_compat
   masc.config_dir_resolver))
 
 (test
  (name test_keeper_memory_search_index)
  (modules test_keeper_memory_search_index)
  (libraries alcotest masc masc_core eio eio_main sqlite3 unix masc.fs_compat))
-
-(test
- (name test_workspace_memory_briefing)
- (modules test_workspace_memory_briefing)
- (libraries alcotest yojson masc unix))
 
 (test
  (name test_keeper_workspace_memory_observation_metrics)

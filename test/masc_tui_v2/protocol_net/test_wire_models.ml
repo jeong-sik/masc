@@ -203,6 +203,10 @@ let test_what_is_not_said_stays_unsaid () =
      ] ->
          true
      | _ -> false);
+  Alcotest.(check bool) "an Add-on's job that the settings say nothing of is told from both" true
+    (match read (with_ {|"lacks": "OUTPUT_LIMIT"|} {|"lacks": "TABLE"|}) with
+     | Ok { jobs = [ _; { steps = No_steps; lacks = Some Table; _ } ]; _ } -> true
+     | Ok _ | Error _ -> false);
   Alcotest.(check bool) "what MASC picked to read images" true
     (List.map (fun (m : media) -> m.picked) settings.media
      = [ Some { model = "inkling-2-mini"; effort = None; account = "backup" }; None ]);

@@ -27,7 +27,7 @@ const INTEGER = /^-?\d+$/
 
 export function parseStationSettings(value: unknown): StationSettings {
   const parsed = Schema.decodeUnknownResult(status, { onExcessProperty: 'error' })(value)
-  if (!parsed.ok) throw new Error('방송국 설정 형식을 확인할 수 없습니다. 애드온 버전을 확인해 주세요.')
+  if (!parsed.ok) throw new Error('방송국 설정 형식을 확인할 수 없습니다. Add-on 버전을 확인해 주세요.')
   const { settings } = parsed.value
   if (new Set(settings.map(item => item.key)).size !== settings.length
       || settings.some(item => item.kind === 'integer' && !Number.isSafeInteger(item.value))) {

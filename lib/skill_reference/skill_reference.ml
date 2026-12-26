@@ -17,14 +17,7 @@ let package_id_error_to_string = function
   | Package_id_contains_nul -> "must not contain NUL"
 ;;
 
-type content_revision = string
-
-type revision_error =
-  | Invalid_revision_length of { actual : int }
-  | Invalid_revision_character of
-      { index : int
-      ; found : char
-      }
+type content_revision = Agent_core_sha256.t
 
 type identity =
   { source_id : Skill_source_config.source_id
@@ -57,7 +50,7 @@ type decode_error =
       }
   | Invalid_source_id of string
   | Invalid_package_id of package_id_error
-  | Invalid_content_revision of revision_error
+  | Invalid_content_revision of Agent_core_sha256.hex_error
 
 let package_id_of_directory directory =
   if String.equal directory ""
@@ -75,26 +68,7 @@ let package_id_of_directory directory =
 
 let package_id_to_string package_id = package_id
 
-let validate_revision_string value =
-  let expected_length = 64 in
-  let actual = String.length value in
-  if actual <> expected_length
-  then Error (Invalid_revision_length { actual })
-  else
-    let rec validate index =
-      if index = actual
-      then Ok ()
-      else
-        match value.[index] with
-        | '0' .. '9' | 'a' .. 'f' -> validate (index + 1)
-        | found -> Error (Invalid_revision_character { index; found })
-    in
-    validate 0
-;;
-
-let content_revision_of_string value =
-  Result.map (fun () -> value) (validate_revision_string value)
-;;
+let content_revision_of_string = Agent_core_sha256.of_hex
 
 let digest_fields fields =
   let buffer = Buffer.create (List.length fields) in
@@ -107,15 +81,15 @@ let digest_fields fields =
        Buffer.add_char buffer ':';
        Buffer.add_string buffer value)
     fields;
-  Agent_core_sha256.hex (Buffer.contents buffer)
+  Agent_core_sha256.digest_string (Buffer.contents buffer)
 ;;
 
 let content_revision_of_source_text source_text =
   digest_fields [ "skill_document", source_text ]
 ;;
 
-let content_revision_to_string revision = revision
-let equal_content_revision = String.equal
+let content_revision_to_string = Agent_core_sha256.to_hex
+let equal_content_revision = Agent_core_sha256.equal
 let make_identity ~source_id ~package_id ~name = { source_id; package_id; name }
 let make ~identity ~content_revision = { identity; content_revision }
 
@@ -162,7 +136,7 @@ let identity_to_yojson identity =
 let to_yojson reference =
   `Assoc
     [ "identity", identity_to_yojson reference.identity
-    ; "content_revision", `String reference.content_revision
+    ; "content_revision", `String (content_revision_to_string reference.content_revision)
     ]
 ;;
 

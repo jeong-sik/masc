@@ -171,8 +171,7 @@ let add_comment_with_audience
            | Ok () ->
              let now = Time_compat.now () in
              Ok
-               { patchbay_work = None
-               ; id = Comment_id.generate ()
+               { id = Comment_id.generate ()
                ; post_id = pid
                ; parent_id = parent_cid
                ; author = author_id
@@ -194,7 +193,6 @@ let add_comment_with_audience
     (match staged with
      | Error _ as e -> e
      | Ok comment ->
-        let comment = Board_work.stage_comment comment in
         with_persist_lock store (fun () ->
           (* A display-only parent cannot authorize a durable comment or its
              later participant routing. Check before the append while holding
@@ -261,21 +259,11 @@ let add_comment_with_audience
              known receipt. An exception leaves publication unfinished. *)
           (match committed with
            | Ok _ -> ()
-           | Error _ ->
-             Board_work.report_resolution (New_comment comment) Rejected;
-             mark_rewrite store Rewrites.Comments);
+           | Error _ -> mark_rewrite store Rewrites.Comments);
           (match committed with
            | Ok creation ->
-             (match comment.patchbay_work with
-              | None -> let* () = publish_comment_append store receipt in Ok creation
-              | Some (Confirmed_work _) -> Error (Io_error "Unexpected staged Board comment")
-              | Some (Provisional_work origin) ->
-                (* Every rejecting model check is complete. Source facts can
-                   now depend on the exact confirmation write for this row. *)
-                Board_work.report_resolution (New_comment comment) Awaiting_confirmation;
-                let confirmed = { comment with patchbay_work = Some (Confirmed_work origin) } in
-                let* () = confirm_comment_work store receipt confirmed in
-                Ok { creation with comment = confirmed })
+             let* () = publish_comment_append store receipt in
+             Ok creation
            | Error _ as error ->
              let* () = publish_comment_append store receipt in
              (* Do not leave it to the next flush: a restart or a
@@ -353,108 +341,4 @@ let get_comment store ~comment_id : (comment, board_error) Result.t =
           match Hashtbl.find_opt store.comments comment_key with
           | Some comment -> Ok comment
           | None -> Error (Comment_not_found comment_id)))
-;;
-
-let list_newest_comments_unlocked store ?predicate ~limit () : comment list =
-  let limit = max 0 limit in
-  let total = Hashtbl.length store.comments in
-  if limit = 0 || total = 0 then []
-  else
-    let matches comment =
-      match predicate with
-      | None -> true
-      | Some pred -> pred comment
-    in
-    if limit >= 4096 || limit >= total / 4 then
-      let all =
-        Hashtbl.fold
-          (fun _ (c : comment) acc -> if matches c then c :: acc else acc)
-          store.comments
-          []
-      in
-      let sorted =
-        List.sort
-          (fun (a : comment) (b : comment) -> compare_comments_oldest_first b a)
-          all
-      in
-      List.take limit sorted
-    else begin
-      (* Bounded min-heap of the [limit] newest matching comments so the root
-         holds the oldest kept comment. Non-qualifying older rows perform a
-         single comparison with zero heap allocation. *)
-      let heap_opt : comment array option ref = ref None in
-      let size = ref 0 in
-      let sift_up heap idx =
-        let i = ref idx in
-        while !i > 0 do
-          let p = (!i - 1) lsr 1 in
-          if compare_comments_oldest_first heap.(!i) heap.(p) < 0 then begin
-            let tmp = heap.(!i) in
-            heap.(!i) <- heap.(p);
-            heap.(p) <- tmp;
-            i := p
-          end else
-            i := 0
-        done
-      in
-      let sift_down heap len =
-        let i = ref 0 in
-        let continue = ref true in
-        while !continue do
-          let left = (!i lsl 1) + 1 in
-          if left >= len then
-            continue := false
-          else begin
-            let right = left + 1 in
-            let smallest =
-              if right < len && compare_comments_oldest_first heap.(right) heap.(left) < 0
-              then right
-              else left
-            in
-            if compare_comments_oldest_first heap.(smallest) heap.(!i) < 0 then begin
-              let tmp = heap.(!i) in
-              heap.(!i) <- heap.(smallest);
-              heap.(smallest) <- tmp;
-              i := smallest
-            end else
-              continue := false
-          end
-        done
-      in
-      Hashtbl.iter
-        (fun _ (c : comment) ->
-           if matches c then
-             match !heap_opt with
-             | None ->
-               let heap = Array.make limit c in
-               heap_opt := Some heap;
-               size := 1
-             | Some heap ->
-               if !size < limit then begin
-                 let idx = !size in
-                 heap.(idx) <- c;
-                 size := idx + 1;
-                 sift_up heap idx
-               end else if compare_comments_oldest_first c heap.(0) > 0 then begin
-                 heap.(0) <- c;
-                 sift_down heap limit
-               end)
-        store.comments;
-      match !heap_opt with
-      | None -> []
-      | Some heap ->
-        let acc = ref [] in
-        for i = 0 to !size - 1 do
-          acc := heap.(i) :: !acc
-        done;
-        List.sort
-          (fun (a : comment) (b : comment) -> compare_comments_oldest_first b a)
-          !acc
-    end
-;;
-
-(** List all comments (for profile aggregation) *)
-let list_comments store ?(limit = 1000) () : comment list =
-  maybe_sweep store;
-  with_lock store (fun () -> list_newest_comments_unlocked store ~limit ())
 ;;

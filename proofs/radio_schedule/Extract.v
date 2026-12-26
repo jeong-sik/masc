@@ -18,4 +18,4 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "radio_schedule_laws.ml"
   show_at schedule_ok host_during host_at double_booked panel_during popped_up
-  retimed minutes_ok.
+  retimed minutes_ok replacing target editor.

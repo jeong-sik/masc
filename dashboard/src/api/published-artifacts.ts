@@ -254,7 +254,7 @@ export function mapPublishedArtifactFormat(format: RelayPublishedArtifactFormat)
       return 'html'
     default: {
       const unnamed: '%future added value' = format
-      throw new Error(`알 수 없는 아티팩트 형식입니다: ${String(unnamed)}`)
+      throw new Error(`알 수 없는 산출물 형식입니다: ${String(unnamed)}`)
     }
   }
 }
@@ -325,7 +325,7 @@ export async function fetchPublishedArtifactsGql(
   if (!res.ok) return res
   const result = res.value.publishedArtifacts
   if (!result) {
-    return err(decodeFailed('아티팩트 목록 응답이 비어 있습니다.', 'decode'))
+    return err(decodeFailed('산출물 목록 응답이 비어 있습니다.', 'decode'))
   }
   switch (result.__typename) {
     case 'PublishedArtifactsListing':
@@ -340,7 +340,7 @@ export async function fetchPublishedArtifactsGql(
       })
     default: {
       const unnamed: '%other' = result.__typename
-      return err(decodeFailed(`알 수 없는 아티팩트 목록 응답 형식입니다: ${String(unnamed)}`, 'decode'))
+      return err(decodeFailed(`알 수 없는 산출물 목록 응답 형식입니다: ${String(unnamed)}`, 'decode'))
     }
   }
 }
@@ -370,7 +370,7 @@ export async function fetchPublishedArtifactGql(
   if (!res.ok) return res
   const result = res.value.publishedArtifact
   if (!result) {
-    return err(decodeFailed('아티팩트 문서 응답이 비어 있습니다.', 'decode'))
+    return err(decodeFailed('산출물 문서 응답이 비어 있습니다.', 'decode'))
   }
   switch (result.__typename) {
     case 'PublishedArtifactDocument':
@@ -380,7 +380,7 @@ export async function fetchPublishedArtifactGql(
         kind: 'not_found',
         status: 404,
         code: 'artifact_not_found',
-        message: `아티팩트(${result.artifactId})를 찾을 수 없습니다.`,
+        message: `산출물(${result.artifactId})를 찾을 수 없습니다.`,
         retryable: false,
       })
     case 'PublishedArtifactInvalidRequest':
@@ -409,7 +409,7 @@ export async function fetchPublishedArtifactGql(
       })
     default: {
       const unnamed: '%other' = result.__typename
-      return err(decodeFailed(`알 수 없는 아티팩트 문서 응답 형식입니다: ${String(unnamed)}`, 'decode'))
+      return err(decodeFailed(`알 수 없는 산출물 문서 응답 형식입니다: ${String(unnamed)}`, 'decode'))
     }
   }
 }

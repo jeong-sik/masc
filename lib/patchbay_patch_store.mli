@@ -64,11 +64,11 @@ val tool_cable_problems : base_path:string -> Patchbay_toml.patch_doc -> string 
     loaded. {!save} refuses such a patch. A file written by hand can hold one, and a Keeper or an
     order can leave after the save. *)
 
-val revision : Patchbay_toml.patch_doc -> string
-(** The SHA-256, in lowercase hex, of the document as the server writes it
+val revision : Patchbay_toml.patch_doc -> Agent_core_sha256.t
+(** The SHA-256 of the document as the server writes it
     ({!Patchbay_toml.to_toml_string}). *)
 
-val revision_of_canonical_toml : string -> string
+val revision_of_canonical_toml : string -> Agent_core_sha256.t
 (** For a view that already holds {!Patchbay_toml.to_toml_string}'s output.
     Pass the rendered document, never a submission or raw file bytes. *)
 
@@ -76,9 +76,10 @@ val revision_of_canonical_toml : string -> string
 type replaces =
   | Whatever_is_stored  (** Not checked. *)
   | Nothing  (** The save of a patch the editor started itself. *)
-  | Revision of string  (** The {!revision} the caller read. *)
+  | Revision of Agent_core_sha256.t  (** The {!revision} the caller read. *)
 
-val replacement : create_only:bool -> expected_revision:string option -> replaces option
+val replacement :
+  create_only:bool -> expected_revision:Agent_core_sha256.t option -> replaces option
 (** [None] when the caller asks to create a new patch and replace a known
     revision at the same time. *)
 
@@ -147,7 +148,7 @@ val delete :
   config:Workspace_utils.config ->
   caller:Patchbay_toml.caller ->
   id:string ->
-  expected_revision:string option ->
+  expected_revision:Agent_core_sha256.t option ->
   delete_outcome
 (** Validates [id] and, under the patches lock, removes [<id>.toml] when
     {!Patchbay_toml.authorize_delete} lets [caller] delete it. A missing

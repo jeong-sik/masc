@@ -1,0 +1,154 @@
+module Call = Lane_addon_call_context
+module Command = Radio_store.Command
+module Config = Radio_station.Config
+module Fields = Json_decode_fields
+module Hours = Radio_store.Listener_hours
+module Laws = Radio_worker_laws
+module Reply = Radio_worker_reply
+module Requests = Radio_store.Requests
+module Rota = Radio_store.Rota
+module Settings = Radio_station.Desk
+module Voices = Radio_voices.Desk
+
+open Result.Syntax
+
+type t = {
+  db : Radio_store.Database.t;
+  station : string;
+  voices : Voices.t;
+  audience : unit -> Radio_store.Audience.t;
+  now : unit -> float;
+  mic : string -> string;
+  returns : string -> string option;
+  settings_changed : unit -> unit;
+  max_reply_bytes : int;
+}
+
+let create env ~sw ~db ~station ~voices ~live ~audience ~now ~mic ~returns ~settings_changed ~max_reply_bytes =
+  let on_air base = Radio_store.Database.snapshot db (fun reading -> Radio_store.Channels.on_air reading base) in
+  let most_bytes = Reply.voice_room ~max_reply_bytes in
+  let voices = Voices.create env ~sw voices ~live ~station ~on_air ~most_bytes in
+  { db; station; voices; audience; now; mic; returns; settings_changed; max_reply_bytes }
+
+let desk : string -> Laws.desk option = function
+  | "radio_settings" -> Some Settings
+  | "radio_voices" -> Some Voices
+  | "radio_listeners" -> Some Listeners
+  | "radio_shifts" -> Some Shifts
+  | "radio_request_reply" -> Some Request_reply
+  | _ -> None
+
+let invalid result = Result.map_error (fun reason -> Command.Refused { code = "invalid_input"; reason }) result
+
+(* This is the private port named by the host, never a tool argument.
+   In particular a caller named "operator" on lane_call is still a Keeper. *)
+let operator args =
+  let* _ = Fields.object_fields ~context:Call.operator_tool ~required:[ "tool"; "arguments" ] args in
+  let* tool = Fields.required_string_field args "tool" in
+  let+ fields = Fields.required_object_field args "arguments" in
+  Laws.Operator, None, false, tool, fields
+
+let keeper args =
+  let* envelope = Call.of_json args in
+  let+ who, by = match envelope.principal, envelope.controller with
+    | Keeper name, None -> Result.map (fun name -> Laws.Keeper, Some name) (Radio_station.Text.handle name)
+    | Keeper _, Some _ | (Authenticated_agent _ | Host_actor _ | Anonymous | Operator), _ ->
+      Ok (Laws.Unverified, None) in
+  who, by, Option.is_some envelope.webhook_event_id, envelope.tool, envelope.arguments
+
+let admitted port ~previous_pending args =
+  let* who, by, delivery, name, arguments =
+    invalid (match (port : Reply.port) with Operator -> operator args | Keeper -> keeper args) in
+  match Laws.ask who previous_pending delivery (desk name) with
+  | Invalid_caller -> Command.refused "invalid_caller" "A Keeper identity is required"
+  | Busy -> Command.refused "controller_busy" "Check radio_status again after the previous operation settles."
+  | Unknown_tool -> Command.refused "unknown_tool" "Unknown radio tool"
+  | Operator_only -> Command.refused "operator_only" (name ^ " is restricted to operator authority")
+  | Unexpected_delivery -> Command.refused "unexpected_delivery" "No webhook event was requested"
+  | Receive target -> Ok (target, by, arguments)
+
+let load worker () = Config.load worker.station
+
+let listeners worker ~by ~fits args =
+  let* request = Hours.request args in
+  Command.read worker.db (fun db ->
+    let* station = Radio_store.Presenters.for_participant db ~load:(load worker) ~by in
+    let now = worker.now () in
+    Hours.answer db station (worker.audience ()) ~now ~fits request)
+
+(* Only these two pages write files. A failed write or voice launch may
+   already have taken effect. Details of the filesystem and service stay
+   private, including when the revision could not be read. *)
+let edit worker ~desk change run =
+  let transfer, outcome =
+    Addon_records.Writes.observe (fun writes ->
+      match run writes with
+      | result -> Ok result
+      | exception exn -> Error (exn, Printexc.get_raw_backtrace ())) in
+  let attempted = match transfer with
+    | Lane_action_laws.Not_attempted -> false
+    | Started | Completed -> true in
+  if Laws.refresh change attempted then worker.settings_changed ();
+  let result = match outcome with
+    | Ok result -> result
+    | Error (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace in
+  (match result with
+   | Error (Settings.Private why) ->
+     Log.LaneAddon.warn ~category:Tool "radio %s could not complete the request (%S)"
+       desk (Radio_station.Text.beginning ~most:512 why)
+   | Ok _ | Error (Settings.Invalid _) -> ());
+  match Lane_action_laws.worker_status transfer (Result.is_ok result), result with
+  | Package_confirmed, Ok page -> Ok page
+  | Package_failed_before_effect, Error (Settings.Invalid why) -> Command.refused "refused" why
+  | Package_failed_before_effect, Error (Settings.Private _) ->
+    Command.refused "refused" "The station could not apply this request. Read the current settings before retrying."
+  | Package_outcome_unknown, (Ok _ | Error _) | Package_confirmed, Error _ | Package_failed_before_effect, Ok _ ->
+    Error (Command.Failed "incomplete radio operation")
+
+let respond worker port ?id ~previous_pending args =
+  let* target, by, fields = admitted port ~previous_pending args in
+  let send what run =
+    let change = Laws.after_call target what in
+    let confirmed = Reply.confirmed port target change in
+    let fits value = Lane_worker_reply.bytes ?id (confirmed value) <= worker.max_reply_bytes in
+    let+ answer = run change ~fits in
+    confirmed answer in
+  match target with
+  | Settings ->
+    let* request = invalid (Settings.request fields) in
+    send (Settings.edit request) (fun change ~fits ->
+      edit worker ~desk:"settings" change (fun writes -> Settings.perform ~fits (Some writes) worker.station request))
+  | Voices ->
+    let* request = invalid (Voices.request fields) in
+    send (Voices.edit request) (fun change ~fits ->
+      edit worker ~desk:"voices" change (fun writes -> Voices.perform ~fits worker.voices writes request))
+  | Listeners -> send No_edit (fun _ ~fits -> listeners worker ~by ~fits fields)
+  | Shifts ->
+    let* request = Rota.request fields in
+    send No_edit (fun _ ~fits:_ ->
+      Rota.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mic:worker.mic ~returns:worker.returns request)
+  | Request_reply ->
+    let* request = Requests.reply fields in
+    let started = ref false in
+    let mark_effect () = started := true in
+    send No_edit (fun _ ~fits:_ ->
+      match Requests.invoke worker.db ~load:(load worker) ~by ~now:worker.now ~mark_effect request with
+      | Error (Refused _) when !started -> Error (Command.Failed "listener reply already started")
+      | (Ok _ | Error (Refused _ | Failed _)) as result -> result)
+
+let call worker ~previous_pending ?id name arguments =
+  let port = if String.equal name Call.operator_tool then Reply.Operator else Reply.Keeper in
+  let reply =
+    try
+      if not (String.equal name Call.operator_tool || String.equal name Call.tool_name)
+      then Reply.refused port ~code:"invalid_entrypoint" ~reason:"Use a MASC host connection"
+      else
+        let args = Option.value arguments ~default:(`Assoc []) in
+        match respond worker port ?id ~previous_pending args with
+        | Ok ready -> ready
+        | Error (Refused { code; reason }) -> Reply.refused port ~code ~reason
+        | Error (Failed _) -> Reply.unavailable port
+    with
+    | (Eio.Cancel.Cancelled _ | Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
+    | _ -> Reply.unavailable port in
+  Lane_worker_server.bounded ?id ~max_reply_bytes:worker.max_reply_bytes reply

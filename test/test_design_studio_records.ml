@@ -189,7 +189,7 @@ let a_flaw_is_mended (_ : string) =
     match amend (List.map change mending) flawed with
     | Error name -> Alcotest.fail ("there is no " ^ name)
     | Ok mended -> Alcotest.(check bool) "it is in order then" true (Result.is_ok (order (Some mended))) in
-  let ink = line "ink" (Under Colour) ~needs:[ "paper" ] and paper = line "paper" (Under Colour) in
+  let ink = line "ink" (Under Colour) ~needs:[ "paper" ] in
   mends "names and promises" [ "paper = 1"; "drop keep sizes = ?"; "keep 1" ] [ wrong "paper" (Under Colour); ink; promise ];
   mends "one line written twice" [ "drop keep sizes = ?"; "keep 1" ] [ promise; promise ];
   mends "one name for the page" [ "drop title-size" ]

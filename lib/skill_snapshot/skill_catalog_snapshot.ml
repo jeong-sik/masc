@@ -8,14 +8,10 @@ type package_id_error = Skill_reference.package_id_error =
   | Package_id_contains_nul
 
 type content_revision = Skill_reference.content_revision
-type config_source_revision = string
-type config_revision = string
-type catalog_revision = string
-type snapshot_revision = string
-
-type revision_error = Skill_reference.revision_error =
-  | Invalid_revision_length of { actual : int }
-  | Invalid_revision_character of { index : int; found : char }
+type config_source_revision = Agent_core_sha256.t
+type config_revision = Agent_core_sha256.t
+type catalog_revision = Agent_core_sha256.t
+type snapshot_revision = Agent_core_sha256.t
 
 type identity = Skill_reference.identity
 
@@ -134,8 +130,8 @@ let package_id_of_directory = Skill_reference.package_id_of_directory
 let package_id_to_string = Skill_reference.package_id_to_string
 let make_identity = Skill_reference.make_identity
 let content_revision_to_string = Skill_reference.content_revision_to_string
-let config_source_revision_to_string revision = revision
-let config_revision_to_string revision = revision
+let config_source_revision_to_string = Agent_core_sha256.to_hex
+let config_revision_to_string = Agent_core_sha256.to_hex
 
 let config_state_to_string = function
   | Configured _ -> "configured"
@@ -143,9 +139,9 @@ let config_state_to_string = function
   | Config_unreadable _ -> "unreadable"
 ;;
 
-let catalog_revision_to_string revision = revision
-let snapshot_revision_to_string revision = revision
-let equal_snapshot_revision = String.equal
+let catalog_revision_to_string = Agent_core_sha256.to_hex
+let snapshot_revision_to_string = Agent_core_sha256.to_hex
+let equal_snapshot_revision = Agent_core_sha256.equal
 
 let content_revision_of_string = Skill_reference.content_revision_of_string
 
@@ -410,11 +406,14 @@ let build_entries sources =
 
 let config_state_private_yojson = function
   | Configured { revision; _ } ->
-    `Assoc [ "kind", `String "configured"; "revision", `String revision ]
+    `Assoc
+      [ "kind", `String "configured"
+      ; "revision", `String (config_revision_to_string revision)
+      ]
   | Config_rejected { source_revision; diagnostics } ->
     `Assoc
       [ "kind", `String "rejected"
-      ; "source_revision", `String source_revision
+      ; "source_revision", `String (config_source_revision_to_string source_revision)
       ; ( "diagnostics"
         , `List
             (List.map
@@ -444,7 +443,7 @@ let make ~config_state sources =
     Skill_reference.digest_fields
       [ ( "skill_config_state"
         , Yojson.Safe.to_string (config_state_private_yojson config_state) )
-      ; "skill_catalog_revision", catalog_revision
+      ; "skill_catalog_revision", catalog_revision_to_string catalog_revision
       ]
   in
   { config_state

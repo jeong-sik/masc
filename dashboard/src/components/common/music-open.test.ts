@@ -94,7 +94,7 @@ describe('MusicOpenButton', () => {
     ['the server says why it has no Add-on list', () => addons.read.mockResolvedValue(observedAbsent('lane add-ons are off')), 'lane add-ons are off'],
     ['the Add-on list read failed', () => addons.read.mockResolvedValue(failedRead), 'GET /api/v1/lane-addons timed out'],
     ['no installation holds the lane', () => addons.read.mockResolvedValue(observedValue(noHolder)), '설치를 찾지 못해'],
-    ['no Music lane is active', () => { music.state.lane = undefined }, '실행 중인 Music Studio Lane 이 없어'],
+    ['no Music lane is active', () => { music.state.lane = undefined }, '실행 중인 Music Studio Lane이 없어'],
   ])('imports nothing and says why when %s', async (_case, arrange, reason) => {
     arrange()
     await press()

@@ -1,0 +1,7 @@
+(include_subdirs no)
+
+;; Which recordings can air in an hourly station window.
+(library
+ (name masc_radio_reel_laws)
+ (public_name masc.radio_reel_laws)
+ (wrapped false))

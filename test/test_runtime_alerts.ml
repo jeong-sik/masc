@@ -671,8 +671,7 @@ let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_kee
   (match
      Runtime_models_commit.edit_models ~runtime_config_path:path
        ~expected_source_revision:
-         (Runtime_config_projection.config_source_revision_to_string
-            (Runtime_config_projection.config_observation ~path runtime_toml).source_revision)
+         (Runtime_config_projection.config_observation ~path runtime_toml).source_revision
        [ Runtime_models_edit.Set_default "elsewhere_e" ]
    with
    | Ok (_ : Runtime_models_commit.models_edit) -> ()

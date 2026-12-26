@@ -31,7 +31,7 @@ import {
   type ParsedTranscriptEntry,
 } from './chat-blocks'
 import type { LiveTurn, TurnSnapshot } from './chat-live-turn'
-import { createChatOperations, isFollowedReplyId } from './chat-operations'
+import { createChatOperations } from './chat-operations'
 import { connectorCards, toolResultsToRead } from './chat-tool-reading'
 import type { ConnectorPresentation } from './connector-recorded'
 import {
@@ -103,7 +103,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               ? '개인 Keeper의 대화·이력·승인·질문은 소유자 전용입니다.'
               : unknownOwnership
                 ? 'Keeper 소유권을 확인할 수 없어 대화 접근이 차단되었습니다.'
-                : '워크스페이스 구성원(Admin/Worker)만 Keeper 대화에 접근할 수 있습니다.'}
+                : '작업 공간 구성원(Admin/Worker)만 Keeper 대화에 접근할 수 있습니다.'}
           </p>
         </div>
       </div>
@@ -258,7 +258,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   })
   const send = useChatSend(keeper, {
     scope, messages, operations, streamHost, draft, draftScope, controlToken, btw, approvalsRef, composerRef,
-    forceBottom: scroll.forceBottom, refresh: reads.refresh, onMutated,
+    forceBottom: scroll.forceBottom, refresh: reads.refresh, followCut: reads.followCut, onMutated,
   })
 
   useEffect(() => {
@@ -365,8 +365,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   // follows through the observer.
   const isOwnReplyQueued = send.isStreaming && entries.some((entry) => entry.role === 'assistant'
     && entry.operationId === operations.streaming()?.operationId && entry.deliveryState === 'Queued')
-  const isFollowingReply = entries.some((entry) => entry.role === 'assistant'
-    && isFollowedReplyId(entry.id) && entry.deliveryState === 'Streaming')
+  const isFollowingReply = entries.some((entry) => entry.isFollowed && entry.deliveryState === 'Streaming')
   const isTurnCardShown = (!send.isStreaming || isOwnReplyQueued)
     && !isFollowingReply
     && turn.isObserved
@@ -435,7 +434,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           discord=${discord}
           turn=${turn}
           isTurnCardShown=${isTurnCardShown}
-          onRecoverCut=${(assistantId: string, operationId: string) => void send.recoverCut(assistantId, operationId)}
+          onCheckDelivery=${() => reads.refresh('delivery')}
         />
       `
     })

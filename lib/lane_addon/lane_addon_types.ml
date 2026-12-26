@@ -97,7 +97,7 @@ type package = {
   shared_storage : bool; host_request_listing : host_request_listing;
 }
 let host_requests_tool = "lane_host_requests"
-let operator_tool = "lane_operator"
+let operator_tool = Lane_addon_call_context.operator_tool
 let host_result_tool = "lane_host_result"
 let exact_protocol = 1
 let uses_host_requests package = package.exact_outputs <> [] || package.operator_asks
@@ -383,7 +383,6 @@ let package_to_json (p : package) =
 let execution_package_json package =
   Yojson.Safe.sort (package_to_json {package with ui_category=None})
 let execution_package_revision package =
-  execution_package_json package |> Yojson.Safe.to_string
-  |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+  execution_package_json package |> Yojson.Safe.to_string |> Agent_core_sha256.digest_string
 let same_execution_package left right =
   Yojson.Safe.equal (execution_package_json left) (execution_package_json right)

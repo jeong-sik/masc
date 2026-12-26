@@ -245,6 +245,9 @@ type job_lack =
           order. *)
   | Model  (** It has none, and there is no default order to follow. *)
   | Able_account  (** Nobody its steps call can do the job. *)
+  | Table
+      (** The settings say nothing of this job of an Add-on. It follows the default
+          order only after a person has it do so. *)
 
 type job = {
   name : string;

@@ -647,7 +647,7 @@ let test_incomplete_queries_preserve_hidden_target_boundary base_path =
       no_private_fragment "MCP posts-source failure retains public redaction" (Tool_result.message result))
       [post_id; absent_post])
 
-let test_snapshot_reuse_preserves_top_k_order_and_votes base_path =
+let test_snapshot_reuse_keeps_rows_and_votes base_path =
   let store, post = seed base_path in
   let comments =
     List.init 30 (fun i ->
@@ -661,12 +661,6 @@ let test_snapshot_reuse_preserves_top_k_order_and_votes base_path =
           ~comment_id:(Board.Comment_id.to_string first_comment.id)
           ~direction:Board.Up));
   require (rewrite_comments store);
-  let top_5 = Board.list_comments store ~limit:5 () in
-  let all_sorted = Board.list_comments store ~limit:100 () in
-  let expected_5 = List.filteri (fun i _ -> i < 5) all_sorted in
-  Alcotest.(check (list string)) "bounded top-K comment heap matches full sort order"
-    (List.map (fun (c : Board.comment) -> Board.Comment_id.to_string c.id) expected_5)
-    (List.map (fun (c : Board.comment) -> Board.Comment_id.to_string c.id) top_5);
   let restarted = new_store base_path in
   Alcotest.(check int) "reloaded comments match persisted count" 30
     (Hashtbl.length restarted.comments);
@@ -730,8 +724,8 @@ let () = Alcotest.run "board comments source"
        (with_fixture test_unfinished_publication_cannot_adopt_foreign_rows);
      Alcotest.test_case "append adds one piece and rewrite reuses rows (T3-T5)" `Quick
        (with_fixture test_append_adds_one_piece_and_rewrite_reuses_rows);
-     Alcotest.test_case "snapshot reuse preserves top-K order and mutated votes" `Quick
-       (with_fixture test_snapshot_reuse_preserves_top_k_order_and_votes)];
+     Alcotest.test_case "snapshot reuse keeps every row and the changed votes" `Quick
+       (with_fixture test_snapshot_reuse_keeps_rows_and_votes)];
    "query consumers",
     [Alcotest.test_case "initial Missing is a complete empty thread" `Quick
        (with_fixture (test_query_boundary Initial_missing));

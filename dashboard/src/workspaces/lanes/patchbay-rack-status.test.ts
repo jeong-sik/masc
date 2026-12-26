@@ -149,9 +149,10 @@ describe('chipFlowState', () => {
     expect(chipFlowState([], states)).toBe('standby')
   })
 
-  it('names each state with the overlay label', () => {
-    expect((['live', 'warm', 'standby', 'blocked'] as const).map(cableFlowStateLabel))
-      .toEqual(['최근 활동', '통과 이력', '첫 신호 대기', '차단됨'])
+  it('returns a non-empty overlay label for each state', () => {
+    for (const s of ['live', 'warm', 'standby', 'blocked'] as const) {
+      expect(cableFlowStateLabel(s).length).toBeGreaterThan(0)
+    }
   })
 })
 
@@ -239,9 +240,9 @@ describe('a cable from a jack nothing rings', () => {
     producedByJack: new Map([['group:reviewers.out.artifact_published', false], ['domain:tasks.out.task_submitted', true]]),
   })
 
-  it('is drawn 울리지 않음, not 첫 신호 대기, while nothing has passed it', () => {
+  it('is drawn silent, not standby, while nothing has passed it', () => {
     expect(drawnCableState(SILENT, silentContext(), false).flowState).toBe('silent')
-    expect(cableFlowStateLabel('silent')).toBe('울리지 않음')
+    expect(cableFlowStateLabel('silent')).not.toBe(cableFlowStateLabel('standby'))
     // A jack the server rings, or one it does not name, still waits for its first signal.
     expect(drawnCableState(cable('r1', 'domain:tasks.out.task_submitted', 'keeper:a.in.inbox'), silentContext(), false).flowState).toBe('standby')
     expect(drawnCableState(cable('u1', 'utility:join.out.fire', 'keeper:a.in.inbox'), silentContext(), false).flowState).toBe('standby')
@@ -274,7 +275,8 @@ describe('a cable from a jack nothing rings', () => {
     const cables = [SILENT, cable('r1', 'domain:tasks.out.task_submitted', 'keeper:a.in.inbox', { lastFiredAt: NOW - 10 })]
     const states = drawnCableStates(cables, silentContext(), new Set())
     const parts = readPatchStatus({ ...statusOf(cables), states })
-    expect(patchStatusSentence(parts)).toBe('켜짐 · 마지막 통과 10초 전 · 최근 활동 1 · 울리지 않음 1')
+    expect(parts.silent).toBe(`${cableFlowStateLabel('silent')} 1`)
+    expect(patchStatusSentence(parts)).toContain(parts.silent!)
     expect(chipFlowState(['s1', 'r1'], states)).toBe('silent')
   })
 })

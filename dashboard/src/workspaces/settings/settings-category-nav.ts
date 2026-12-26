@@ -22,7 +22,7 @@ interface CategoryNavProps {
 
 /** What is said of the edits on a page that are not saved yet. 「한눈에 보기」 lists the values that differ from the defaults. */
 function badge(edited: number | undefined): { readonly text: string; readonly spoken: string } | null {
-  return edited ? { text: `고침 ${edited}`, spoken: `저장하지 않은 변경 ${edited}개` } : null
+  return edited ? { text: `수정 ${edited}`, spoken: `저장하지 않은 변경 ${edited}개` } : null
 }
 
 export function EditedCount({ edited }: { readonly edited: number | undefined }) {

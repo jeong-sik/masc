@@ -567,7 +567,9 @@ worker 요청의 선택적인 `schema` JSON object를 모델 요구사항으로 
 입력·출력 tool hook의 선택은 이 모델 권한과 별개다. Worker 설정에도 baseline과 권한을
 함께 고정하므로, 권한 변경은 이전 incarnation의 요청에 조용히 적용되지 않는다.
 
-어떤 모델로 답을 받을지는 운영자가 `runtime.toml` 에서 설치마다 정한다.
+어떤 모델로 답을 받을지는 운영자가 설치마다 정한다. 켜 둔 설치가 선언한 출력은 표가 없어도 「모델」 화면의
+「내부 작업」에 나온다. 거기서 모델을 고르거나 기본 순서를 따르게 하면 `runtime.toml` 에 표가 생긴다. 직접 적을
+때는 이렇게 쓴다.
 
 ```toml
 [runtime.addon_exact_lanes.operator-quiz.author]

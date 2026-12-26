@@ -28,7 +28,7 @@ export async function saveRuntimeValue(
   const file = await fetchConfigSchemaApi(RUNTIME_TARGET)
   if (!file.ok) throw new Error(file.error.message)
   // The write would reach the workspace opened meanwhile.
-  if (!isEpochCurrent(epoch)) throw new Error('저장하는 동안 다른 워크스페이스가 열렸습니다.')
+  if (!isEpochCurrent(epoch)) throw new Error('저장하는 동안 다른 작업 공간이 열렸습니다.')
   const refusal = refuse(file.value)
   if (refusal !== null) throw new Error(refusal)
   const saved = await postConfigPatchApi({

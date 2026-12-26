@@ -397,7 +397,8 @@ let active_view_ssot_mode m =
                     latest_observed_at
                       [
                         observed_at_opt m.Model.knowledge.artifacts;
-                        observed_at_opt m.Model.knowledge.active_artifact_detail;
+                        observed_at_opt
+                          (Knowledge_documents_store.selected_artifact_detail m.Model.knowledge);
                       ];
                 }
           | Nav.Knowledge_studio ->

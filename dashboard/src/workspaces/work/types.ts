@@ -25,6 +25,8 @@ import type {
   KeeperSummaryAttemptDisposition,
 } from '../../types/gate'
 import { goalPhaseSemanticTone } from '../../lib/goal-phase-tone'
+import { GOAL_PHASE_COPY } from '../../lib/copy'
+import type { LaneAddonAskRow } from '../runtime/types'
 import type { OutsideTextQuestion } from './outside-text-question'
 import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
@@ -87,7 +89,7 @@ export async function readWorkspacePrecondition(
       kind: 'forbidden',
       status: null,
       code: 'member_only',
-      message: '워크스페이스 구성원(Admin/Worker)만 작업 공간 경로를 조회할 수 있습니다.',
+      message: '작업 공간 구성원(Admin/Worker)만 작업 공간 경로를 조회할 수 있습니다.',
       retryable: false,
     })
   }
@@ -193,7 +195,7 @@ export async function callMcpToolViaCore(
       kind: 'forbidden',
       status: null,
       code: 'member_only',
-      message: '워크스페이스 MCP 도구 호출은 구성원(Admin/Worker) 세션 전용입니다.',
+      message: '작업 공간 MCP 도구 호출은 구성원(Admin/Worker) 세션 전용입니다.',
       retryable: false,
     })
   }
@@ -530,15 +532,7 @@ export function availableGoalActions(phase: GoalPhase): readonly GoalAction[] {
 }
 
 export function goalPhaseLabel(phase: GoalPhase): string {
-  switch (phase) {
-    case 'Executing': return 'Executing'
-    case 'Verifying': return 'Verifying'
-    case 'Awaiting_confirmation': return 'Awaiting Confirmation'
-    case 'Blocked': return 'Blocked'
-    case 'Paused': return 'Paused'
-    case 'Completed': return 'Completed'
-    case 'Dropped': return 'Dropped'
-  }
+  return GOAL_PHASE_COPY[phase].ko
 }
 
 /** Whether a Goal in this phase is not finished yet. Completed and Dropped
@@ -1035,6 +1029,7 @@ export interface OpenInboxRequest {
 export type InboxEntry =
   | { readonly kind: 'tool_approval'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: ToolApprovalWait }
   | { readonly kind: 'keeper_ask'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: KeeperAskItem }
+  | { readonly kind: 'addon_ask'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: LaneAddonAskRow }
   | { readonly kind: 'channel_gate'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: GatePendingItem }
   | { readonly kind: 'goal_confirmation'; readonly key: string; readonly waitingSinceMs: number | null; readonly goal: GoalItem }
   | { readonly kind: 'schedule_failure'; readonly key: string; readonly waitingSinceMs: number | null; readonly item: ScheduleFailureItem }

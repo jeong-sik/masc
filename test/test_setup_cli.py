@@ -844,7 +844,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             def keeper_declarations():
                 return {path.name: path.read_bytes() for path in (config / 'keepers').glob('*.toml')}
             declared = keeper_declarations()
-            revision = 'fixture-revision'
+            revision = 'f' * 64
             loaded = ('/api/v1/runtime/models', {'expected_revision': revision, 'changes': []})
             fixture_key = 'a' * 64
             revoked_session = 'sess-revoked.' + 'c' * 64

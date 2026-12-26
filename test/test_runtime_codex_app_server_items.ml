@@ -744,6 +744,66 @@ module Phase_frames = struct
       (List.map reply cases)
 end
 
+let run_item_frames frames =
+  let events = ref [] in
+  let on_stream_event event = events := event :: !events in
+  let handshake = [init_result; account_chatgpt; thread_result; turn_result] in
+  let result = with_fixture (handshake @ frames) (fun path -> run_fixture ~on_stream_event path) in
+  result, List.rev !events
+;;
+
+let image_item fields payload =
+  `Assoc (["type", `String "imageGeneration"; "result", `String payload] @ fields)
+;;
+
+let test_images_without_ids_are_numbered_in_the_turn () =
+  let open Phase_frames in
+  let first = image_item [] "b25l" and second = image_item [] "dHdv" in
+  let named = image_item ["id", `String "provider"] "bWlk" in
+  let output (image : Runtime_codex_turn.media_output) = image.item_id, image.data_bytes in
+  let expected = ["image_generation_0", "one"; "provider", "mid"; "image_generation_1", "two"] in
+  let check_images label images =
+    check (list (pair string string)) label expected (List.map output images)
+  in
+  List.iter (fun listed ->
+    let result, events =
+      run_item_frames
+        [completed first; started named; completed named; completed second; terminal listed]
+    in
+    (match result with
+     | Ok turn -> check_images "the final list does not replay the live outputs" turn.media_outputs
+     | Error error -> fail (Runtime_codex_error.error_to_string error));
+    match events with
+    | [Runtime_codex_turn.Turn_started _; Media_output a; Native_tool_started _;
+       Media_output b; Native_tool_finished _; Media_output c; Turn_finished _] ->
+      check_images "both unnamed images arrive and the named tool keeps its identity" [a; b; c]
+    | _ -> fail "incorrect image or native tool events")
+    [[]; [first; named; second]];
+  match run_item_frames [completed first; completed second; turn_failed] with
+  | Error _, [Runtime_codex_turn.Turn_started _; Media_output a; Media_output b] ->
+    check (list (pair string string)) "a failed turn already delivered both images"
+      ["image_generation_0", "one"; "image_generation_1", "two"] [output a; output b]
+  | _ -> fail "a later failure must not lose either live image"
+;;
+
+let test_rejected_items_do_not_stream_a_prefix () =
+  let open Phase_frames in
+  let broken_parts =
+    `Assoc ["type", `String "reasoning"; "id", `String "r";
+            "summary", `List [`String "valid"]; "content", `List [`Int 1]]
+  in
+  let broken_message = `Assoc ["type", `String "agentMessage"; "text", `Int 1] in
+  List.iter (fun frame ->
+    match run_item_frames [frame] with
+    | Error (Runtime_codex_error.Protocol_error _), [Runtime_codex_turn.Turn_started _] -> ()
+    | Error error, _ -> fail (Runtime_codex_error.error_to_string error)
+    | Ok _, _ -> fail "a malformed frame was accepted")
+    [completed broken_parts;
+     completed (image_item ["status", `Int 1] "b25l");
+     completed (image_item ["id", `Int 1] "b25l");
+     terminal [image_item [] "b25l"; message "valid" "prefix"; broken_message]]
+;;
+
 let test_reply_is_read_from_message_phase () =
   let open Phase_frames in
   let narration_text = "Running the suite now." in
@@ -849,6 +909,10 @@ let suites =
       ; test_case "native progress through provider, adapter and TUI" `Quick test_native_progress_reaches_tui
       ; test_case "native progress validates active turn and payload" `Quick test_native_progress_rejects_wrong_turn_and_malformed_message
       ; test_case "reasoning belongs to the active turn" `Quick test_codex_reasoning_rejects_wrong_turn
+      ; test_case "unnamed images keep their order across live and final items" `Quick
+            test_images_without_ids_are_numbered_in_the_turn
+      ; test_case "a rejected item or final list streams no prefix" `Quick
+            test_rejected_items_do_not_stream_a_prefix
       ] )
   ; ( "RPC capacity"
     , [ test_case "blank completion closes identity across four messages" `Quick

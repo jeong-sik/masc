@@ -218,6 +218,16 @@ let init_cmd =
       const init_cmd_exit $ Masc_cli_workspace.base_path_or_new $ init_force $ init_scope
       $ init_record_default)
 
+(* A person copies the revision from what this command printed. A copy that was
+   cut is not a package that changed. *)
+let reviewed_revision ~option text =
+  match Agent_core_sha256.of_hex text with
+  | Ok digest -> Ok (Agent_core_sha256.to_hex digest)
+  | Error error ->
+    Error
+      (Printf.sprintf "%s is not a revision as this command prints it: %s" option
+         (Agent_core_sha256.hex_error_to_string error))
+
 let skills_refresh_exit base_path name apply expected_revision expected_bundle_revision export_to =
   match List.find_opt (fun package -> Builtin_skill_package.name package = name)
           (Server_runtime_config_root_bootstrap.builtin_skills ()) with
@@ -237,7 +247,13 @@ let skills_refresh_exit base_path name apply expected_revision expected_bundle_r
       match expected_revision, expected_bundle_revision with
       | (None, _) | (Some _, None) ->
         prerr_endline "--apply requires --expected-revision and --expected-bundle-revision from a reviewed package"; 1
-      | Some installed_revision, Some bundled_revision ->
+      | Some installed, Some bundled ->
+        match
+          reviewed_revision ~option:"--expected-revision" installed,
+          reviewed_revision ~option:"--expected-bundle-revision" bundled
+        with
+        | Error why, (Ok _ | Error _) | Ok _, Error why -> prerr_endline why; 1
+        | Ok installed_revision, Ok bundled_revision ->
         (match Builtin_skill_package.replace_reviewed ~on_wait:print_skill_lock_wait ~base_path
                  ~installed_revision ~bundled_revision package with
          | Ok (Builtin_skill_package.Replaced { backup }) ->

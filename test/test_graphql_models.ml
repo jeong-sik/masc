@@ -1136,15 +1136,18 @@ let test_the_jobs_of_masc_and_of_its_add_ons () =
     (member "answersNow" grade)
 ;;
 
-(* The server has read the declaration of [quiz], whose package says what one of
-   its models does. *)
-let declare_quiz (config : Workspace.config) =
+(* The server has read the declaration of [quiz], whose package asks two models
+   and says what one of them does. *)
+let declare_quiz ?(enabled = true) (config : Workspace.config) =
   let base = config.base_path in
   let package = Filename.concat base "quiz-package" in
   let directory = Filename.concat base "quiz-declarations" in
   List.iter Fs_compat.mkdir_p [ package; directory ];
-  write (Filename.concat package "grade.json")
-    {|{"type":"object","properties":{},"additionalProperties":false}|};
+  List.iter
+    (fun schema ->
+       write (Filename.concat package schema)
+         {|{"type":"object","properties":{},"additionalProperties":false}|})
+    [ "grade.json"; "author.json" ];
   write (Filename.concat package "lane.toml")
     {|id = "quiz-package"
 revision = "1"
@@ -1162,14 +1165,19 @@ exact_protocol = 1
 [world.exact_outputs.grade]
 description = "Grades the answer"
 schema = "grade.json"
+[world.exact_outputs.author]
+schema = "author.json"
 |};
   write (Filename.concat directory "quiz.toml")
-    {|id = "quiz"
+    (Printf.sprintf
+       {|id = "quiz"
+enabled = %b
 run_id = "study"
 manifest_path = "../quiz-package/lane.toml"
 [binding]
 sources = [{ source_id = "machine", kind = "msx_capture" }]
-|};
+|}
+       enabled);
   let snapshot =
     Lane_addon_config.load ~packages:(Filename.concat base "packages") ~workspace:base ~directory
   in
@@ -1193,6 +1201,27 @@ let test_an_add_on_says_what_its_job_does () =
   declare_quiz config;
   check json "the words of the package" (`String "Grades the answer") (says "quiz/grade");
   check json "a job of MASC is left to the screens" `Null (says "verifier_exact")
+;;
+
+let test_an_add_on_asks_for_a_model () =
+  with_jobs
+  @@ fun config ->
+  let of_quiz () =
+    settings config
+    |> member "jobs"
+    |> to_list
+    |> List.map (fun job -> job |> member "name" |> to_string)
+    |> List.filter (String.starts_with ~prefix:"quiz/")
+  in
+  declare_quiz ~enabled:false config;
+  check (list string) "one that is off asks for none" [ "quiz/grade" ] (of_quiz ());
+  declare_quiz config;
+  check (list string) "each of its jobs is there once, with a table or without"
+    [ "quiz/grade"; "quiz/author" ]
+    (of_quiz ());
+  let author = job_of (settings config) "quiz/author" in
+  check json "the one without a table says so" (`String "TABLE") (member "lacks" author);
+  check json "and the default order does not do it" (`Bool false) (member "followsDefault" author)
 ;;
 
 let test_the_media_seats () =
@@ -1466,7 +1495,7 @@ let test_one_save_repairs_the_default_of_the_shipped_file () =
        (match
           Runtime_models_commit.edit_models
             ~runtime_config_path:config_path
-            ~expected_source_revision:(revision text)
+            ~expected_source_revision:(Runtime_config_projection.config_source_revision_of_text text)
             changes
         with
         | Ok (_ : Runtime_models_commit.models_edit) -> ()
@@ -1950,6 +1979,7 @@ let () =
             `Quick
             test_the_jobs_of_masc_and_of_its_add_ons
         ; test_case "an add-on says what its job does" `Quick test_an_add_on_says_what_its_job_does
+        ; test_case "an add-on asks for a model" `Quick test_an_add_on_asks_for_a_model
         ; test_case "the media seats" `Quick test_the_media_seats
         ; test_case
             "what reads images when nobody chose"

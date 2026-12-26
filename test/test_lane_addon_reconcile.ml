@@ -1485,7 +1485,8 @@ let test_disable_keeps_configuration_evidence_and_manual_workers () =
     check int "repeated off never starts another worker" 2 (List.length (starts state));
     check_application config "observer" "inactive";
     let observed = inspect config |> member "configuration" |> values "declarations" |> List.hd in
-    check string "observation names exact off bytes" disabled.source_revision (text "source_revision" observed);
+    check string "observation names exact off bytes" (Agent_core_sha256.to_hex disabled.source_revision)
+      (text "source_revision" observed);
     check bool "manual attachment is untouched" false (List.mem manual (stops state));
     let retained = dispatch config Lane_addon_operation.Slice ["run_id",`String "declared-world"] in
     check bool "off preserves existing evidence" true
@@ -1919,7 +1920,7 @@ let test_detached_unreadable_record_keeps_the_document_owner () =
       (fixture_records ~transform:(fun record -> owned_by_declaration (broken_visibility record)) ()));
     let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     unwrap (Lane_addon_document_owner.assign ~root ~source_path:path ~keeper:"owner"
-      ~source_revision:(Agent_core_sha256.hex source));
+      ~source_revision:(Agent_core_sha256.digest_string source));
     let result = reconcile config directory in
     check bool "the declaration is refused for its unreadable visibility" true
       (List.exists (fun issue ->
@@ -1945,7 +1946,7 @@ let test_disabled_declaration_with_unreadable_record_keeps_the_document_owner ()
     write path source;
     let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
     unwrap (Lane_addon_document_owner.assign ~root ~source_path:path ~keeper:"owner"
-      ~source_revision:(Agent_core_sha256.hex source));
+      ~source_revision:(Agent_core_sha256.digest_string source));
     let result = reconcile config directory in
     check (list string) "a disabled declaration starts no worker" [] (starts state);
     check bool "the document owner is not revoked" true
@@ -1992,13 +1993,14 @@ selection = "latest_completed"
     check bool "no owner record is written for a visibility that was never resolved" true (owner () = None);
     (* A Keeper's record of these very bytes is left as it is and says nothing. *)
     unwrap (Lane_addon_document_owner.assign ~root ~source_path:path ~keeper:"owner"
-      ~source_revision:(Agent_core_sha256.hex off));
+      ~source_revision:(Agent_core_sha256.digest_string off));
     let owned = reconcile config directory in
     check (list string) "an owner record of these bytes is no issue" [] (messages owned);
     check_application config "consumer" "inactive";
     check bool "and the record still admits its Keeper to these bytes" true
       (match owner () with
-       | Some record -> Lane_addon_document_owner.permits record ~keeper:"owner" ~source_revision:(Agent_core_sha256.hex off)
+       | Some record -> Lane_addon_document_owner.permits record ~keeper:"owner"
+           ~source_revision:(Agent_core_sha256.digest_string off)
        | None -> false);
     (* The file changes under the record: the record now names other bytes. *)
     write path (source ~note:"# edited outside the save path\n" ~enabled:false ());

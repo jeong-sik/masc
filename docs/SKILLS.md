@@ -202,4 +202,6 @@ rejection으로 격리한다. 격리된 Skill은 턴 목록에서 빠지고, 올
    bytes의 CAS 일치, 문서 검증, 원자적 쓰기, 스냅샷 재발행을 순서대로 강제한다. 외부
    편집 충돌 시 `revision_conflict`로 거부하고, 쓰기 후 재발행만 실패하면
    `saved_but_unpublished`로 분리한다. `DELETE /api/v1/skills/editor`로 삭제한 패키지는
-   소스 루트 아래 `.masc-skill-delete-recovery/`에 격리 보관한다.
+   소스 루트 아래 `.masc-skill-delete-recovery/`에 격리 보관한다. `/create`, `/save`,
+   `DELETE`는 감사 원장에 행을 남기려 했으면 그 결과를 답의 `audit_status`로 알린다.
+   값의 뜻은 `keeper_skill_publish` 결과와 같다.

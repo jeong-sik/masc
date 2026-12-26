@@ -401,7 +401,7 @@ let workspace_failure store rejection =
   not_written failure diagnostics
 
 let row_line comment =
-  Yojson.Safe.to_string (Board_content_json.persisted_comment_to_yojson comment) ^ "\n"
+  Yojson.Safe.to_string (Board_content_json.comment_to_yojson comment) ^ "\n"
 
 let not_encoded exception_ backtrace =
   not_written (Comments_raised { exception_; backtrace })
@@ -446,77 +446,6 @@ let append store ~(admission : Board_comment_admission.t) (comment : comment) = 
           | Some policy -> Parent_policy_io (admission.parent, policy, Board_source_io.guard parent_io admission.parent.source_path
               ~expected:admission.parent.snapshot ~f:(fun () ->
                 Board_source_io.guard policy_io policy.policy_path ~expected:policy.policy_snapshot ~f:append)))
-
-(* The original receipt (and its complete provisional line) is the compare-
-   and-append precondition. A duplicate physical ID is already interpreted
-   as its last row by the comments source and all Board projections. *)
-let confirm store ~original (comment : comment) = match store.comments_source with
-  | Comments_readable receipt when receipt == original ->
-    let before = receipt.observation in
-    (match revalidate store before with
-     | Error rejection -> workspace_failure store rejection
-     | Ok () ->
-       match row_line comment with
-       | exception exception_ -> not_encoded exception_ (Printexc.get_raw_backtrace ())
-       | line ->
-         let io = store.comments_source_io in
-         let content, rows = Board_row_index.append before.snapshot.content
-             ~id:(Comment_id.to_string comment.id) ~line comment receipt.rows in
-         write store ~before ~kind:Comments_append ~content ~rows
-           (fun () -> Direct_io (append_line io before line)))
-  | Comments_readable _ | Comments_publishing _ | Comments_unobserved | Comments_recovered _
-  | Comments_refused _ | Comments_unsettled _ -> not_written Comments_snapshot_stale []
-
-(* A stale cursor forbids updating the provisional comment: another writer
-   already owns the newer snapshot. Keep only the rejected work identity in
-   a separate private ledger so a source saved during confirmation can settle. *)
-let rejection_path store =
-  Filename.concat (Board_paths.workspace_masc_dir store) "board_comment_rejections.jsonl"
-
-let record_rejection store ~(original : append_receipt) witness =
-  match revalidate store original.observation with
-  | Error why -> not_written (Comments_workspace_refused why) [Comments_workspace_diagnostic why]
-  | Ok () ->
-      let line = Yojson.Safe.to_string (Board_work_ref.to_yojson witness) ^ "\n" in
-      (* Confirmation has released the comments lock. Other ledger users
-         need neither this store's persistence mutex nor its model lock. *)
-      let refusal = ref None in
-      let still_bound () =
-        match revalidate store original.observation with
-        | Ok () -> true
-        | Error why -> refusal := Some why; false in
-      match Fs_compat.append_private_jsonl_durable_stable_wait_result
-              ~revalidate:still_bound (rejection_path store) line
-            |> Fs_compat.private_jsonl_cursor_success_receipt with
-      | Ok receipt -> Written {value = (); diagnostics = receipt_diagnostics receipt.settlement_error}
-      | Error error ->
-          match !refusal with
-          | Some why -> not_written (Comments_workspace_refused why)
-              [Comments_workspace_diagnostic why; Comments_file_diagnostic error]
-          | None -> Unknown {failure = Comments_transaction_failed error;
-                             diagnostics = [Comments_file_diagnostic error]}
-
-let read_rejections store =
-  let open Result.Syntax in
-  let checked result = Result.map_error (fun why ->
-    Option.iter (fun (exn, bt) -> Board_posts_source.propagate_reserved exn bt)
-      (Board_workspace_binding.raised why);
-    Board_workspace_binding.rejection_to_string why) result in
-  let* before = checked (Board_source_workspace.observe store) in
-  let* rows = Fs_compat.read_private_jsonl_durable_locked_result (rejection_path store) ~after:None
-    |> Result.map_error (fun error ->
-      Option.iter (fun (exn, bt) -> Board_posts_source.propagate_reserved exn bt)
-        (Board_posts_source.reserved_transaction error);
-      Fs_compat.private_jsonl_transaction_error_to_string error) in
-  let* _ = checked (Board_source_workspace.finish store before) in
-  let decode result json =
-    let* acc = result in
-    let* witness = Board_work_ref.of_yojson json in
-    match witness.target with
-    | Comment _ -> Ok (witness :: acc)
-    | Post _ -> Error "Expected a rejected Board comment" in
-  try Seq.fold_left decode (Ok []) (Yojson.Safe.seq_from_string rows.bytes)
-  with Yojson.Json_error _ -> Error "Unreadable Board comment rejection"
 
 let publish_append store receipt = match store.comments_source with
   | Comments_publishing current when current == receipt ->

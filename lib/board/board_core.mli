@@ -458,11 +458,6 @@ val read_comments : store -> post_id:string -> (comment list, board_read_error) 
     cannot infer a hidden comment's existence from different source errors. *)
 val get_comment : store -> comment_id:string -> (comment, board_error) Result.t
 
-(** Returns up to [limit] (default 1000) most recent
-    comments across every post, newest first in the reverse of
-    {!read_comments} order.  Used by the profile aggregator. *)
-val list_comments : store -> ?limit:int -> unit -> comment list
-
 (** {1 Reaction operations} *)
 
 (** Reaction summaries require a complete observed reaction source. Target IDs

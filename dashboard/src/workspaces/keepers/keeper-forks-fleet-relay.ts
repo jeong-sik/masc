@@ -102,7 +102,7 @@ const keeperForksFleetRelayQuery = graphql`
 
 function expectNonNegInt(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-    throw new Error(`${field} 는 0 이상의 정수여야 합니다.`)
+    throw new Error(`${field}은(는) 0 이상의 정수여야 합니다.`)
   }
   return value
 }

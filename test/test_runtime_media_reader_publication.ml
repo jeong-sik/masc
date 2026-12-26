@@ -100,7 +100,7 @@ let save path text =
   | Error detail -> failf "runtime save: %s" detail
 
 let revision path text =
-  Runtime_config_projection.config_source_revision_to_string (Runtime_config_projection.config_observation ~path text).source_revision
+  (Runtime_config_projection.config_observation ~path text).source_revision
 
 let test_load_and_snapshot () =
   with_fixture @@ fun path a b ->

@@ -1602,10 +1602,22 @@ enum GateConnectorImessageReplyMode {
   SOURCE_CHAT
 }
 
+type GateConnectorImessageSelfChat {
+  state: GateConnectorImessageSelfChatState!
+  reason: String
+}
+
+enum GateConnectorImessageSelfChatState {
+  NOT_LOOKED_UP
+  KNOWN
+  ABSENT
+  UNREADABLE
+}
+
 type GateConnectorImessageStatus {
   pollState: GateConnectorImessagePollState!
   replyMode: GateConnectorImessageReplyMode!
-  selfChatGuid: String!
+  selfChat: GateConnectorImessageSelfChat!
   cursorRowid: Int!
   chatDbReadable: Boolean!
 }
@@ -5517,6 +5529,7 @@ enum ModelJobLack {
   OUTPUT_LIMIT
   MODEL
   ABLE_ACCOUNT
+  TABLE
 }
 
 type ModelKeeper {

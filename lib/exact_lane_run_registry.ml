@@ -993,12 +993,26 @@ let sweep_payload_dirs t ~log_path =
           remove_payload_directory ~parent ~directory ~log_path ~run_id:name
             ~on_unlink ~on_directory_removed
         | Some keep ->
-          (* Only the original retained digest names survive. A leaf link is
-             either retained by that name or unlinked through the held parent;
-             its target is never opened for cleanup. A foreign entry is kept
-             and reported through [failed_root_entries], not swallowed. *)
-          let foreign = remove_files_in directory ~keep ~on_unlink in
-          if foreign = [] then Ok () else Error ()) with
+          let missing =
+            String_set.diff keep (String_set.of_list (Payload_directory.names directory))
+          in
+          if not (String_set.is_empty missing)
+          then (
+            (* A payload file is written before the row that names it. When a
+               name is not here, the row's digest is damaged or the file is
+               lost, and the file no row names may be the one this row meant. *)
+            Log.Keeper.warn
+              "exact_lane_run_registry: the row of %s names %s, which its directory does not hold; no file of the run is removed"
+              name
+              (String.concat ", " (String_set.elements missing));
+            Error ())
+          else (
+            (* Only the original retained digest names survive. A leaf link is
+               either retained by that name or unlinked through the held parent;
+               its target is never opened for cleanup. A foreign entry is kept
+               and reported through [failed_root_entries], not swallowed. *)
+            let foreign = remove_files_in directory ~keep ~on_unlink in
+            if foreign = [] then Ok () else Error ())) with
       | Some result -> result
       | None ->
         (* Non-directory entries, including directory links, cannot be opened

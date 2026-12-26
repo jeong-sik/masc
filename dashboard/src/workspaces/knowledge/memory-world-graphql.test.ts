@@ -197,7 +197,7 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     expect(requested.some((u) => graphqlOperation(u) === 'MemoryTabWorldMemoryQuery')).toBe(true)
 
     fireEvent.click(await view.findByRole('tab', { name: '충돌' }))
-    const comparison = await view.findByRole('region', { name: 'Side-by-Side Active Conflicts Inspector' })
+    const comparison = await view.findByRole('region', { name: '활성 충돌 비교' })
     expect(comparison.querySelectorAll('article')).toHaveLength(2)
     expect(comparison.textContent).toContain('A competing claim')
     expect(comparison.textContent).not.toContain('해결됨')

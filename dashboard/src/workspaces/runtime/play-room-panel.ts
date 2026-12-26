@@ -202,14 +202,14 @@ export function PlayRoomPanel({ machine, label, epoch }: { machine: PlayMachine;
       ${room.kind === 'unreadable' && html`
         <div role="alert" style=${{ fontSize: 'var(--fs-12)' }}>공용 대화를 읽지 못했습니다: ${room.reason}</div>
         <button type="button" className="btn-ghost" style=${{ justifySelf: 'start' }}
-          onClick=${() => { readAgain.current() }}>다시 읽기</button>
+          onClick=${() => { readAgain.current() }}>다시 불러오기</button>
       `}
       ${room.kind === 'read' && room.readFailure !== null && html`
         <div role="alert" style=${{ fontSize: 'var(--fs-12)' }}>
           새 대화를 읽지 못해 아래는 마지막으로 읽은 대화입니다: ${room.readFailure}
         </div>
         <button type="button" className="btn-ghost" style=${{ justifySelf: 'start' }}
-          onClick=${() => { readAgain.current() }}>다시 읽기</button>
+          onClick=${() => { readAgain.current() }}>다시 불러오기</button>
       `}
       ${room.kind === 'read' && html`
         ${room.olderAvailable && html`

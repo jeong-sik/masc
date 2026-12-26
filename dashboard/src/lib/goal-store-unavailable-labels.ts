@@ -9,7 +9,7 @@ import type {
   GoalStoreUnavailableReason,
 } from '../types/goal-store-unavailable'
 
-export const GOAL_STORE_UNAVAILABLE_TITLE = 'Goal store 를 읽을 수 없습니다'
+export const GOAL_STORE_UNAVAILABLE_TITLE = 'Goal 저장소를 읽을 수 없습니다'
 
 // Older servers may send an arbitrary member name directly. Keep invisible
 // characters and terminal controls distinguishable from an empty location.
@@ -38,7 +38,7 @@ export function goalStoreReasonLabel(reason: GoalStoreUnavailableReason, field: 
     case 'nonregular':
       return 'Goal 경로가 일반 파일이 아닙니다'
     case 'not_json':
-      return '파일 내용이 JSON 이 아닙니다'
+      return '파일 내용이 JSON이 아닙니다'
     case 'schema_rejected':
       return field === null
         ? '이 빌드의 goal 스키마가 파일을 거절했습니다'

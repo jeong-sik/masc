@@ -267,6 +267,12 @@ let version_files version =
   Plan.files ~identity:(Printf.sprintf "key %d" version) ~known_hosts:"hosts"
 
 let random_run seed =
+  (* Alcotest prints a line for every check it is given, and the runs make
+     160,000. It gets the one that fails. *)
+  let check testable what expected actual =
+    if not (equal testable expected actual)
+    then check testable (Printf.sprintf "run %d: %s" seed what) expected actual
+  in
   let random = Random.State.make [| seed |] in
   let plan = ref Plan.none in
   let all = ref [] in

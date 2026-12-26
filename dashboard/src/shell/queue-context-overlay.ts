@@ -28,6 +28,7 @@ import {
   formatInboxPendingCount,
   inboxPendingCount,
   inboxUncheckedSources,
+  pendingAddonAsks,
   pendingApprovals,
   pendingAsks,
   pendingGateApprovals,
@@ -40,6 +41,7 @@ import {
 import { VerificationMeta } from './verification-meta'
 import { ROUTE } from '../routes/paths'
 import { menuPath, openScreenLabel } from '../routes/screen-name'
+import { addonAskKey } from '../workspaces/runtime/addon-asks-read'
 import type { ScheduleRow } from '../workspaces/work/schedule-observation'
 import { fetchScheduledAutomationPage } from '../workspaces/work/schedule-relay'
 import { asFiniteNumber } from '../lib/json-coerce'
@@ -138,6 +140,7 @@ export function QueueContextOverlayBody(): ReactElement {
   const epoch = sessionEpoch.value
   const approvals = pendingApprovals.value
   const asks = pendingAsks.value
+  const addonAsks = pendingAddonAsks.value
   const gates = pendingGateApprovals.value
   const goalConfirms = pendingGoalConfirmations.value
   const verifications = pendingVerifications.value
@@ -281,8 +284,8 @@ export function QueueContextOverlayBody(): ReactElement {
     <div className="ap-qpeek-stack" data-testid="queue-context-overlay">
       ${!canAccess
         ? html`<p className="ap-muted">${session.kind === 'signed_in' && session.role === 'player'
-            ? '플레이어 세션에서는 작업 공간 큐와 컨텍스트 요약을 조회할 수 없습니다.'
-            : '인증 후 활성 큐와 컨텍스트 요약을 표시합니다.'}</p>`
+            ? '플레이어 세션에서는 작업 공간 대기열과 컨텍스트 요약을 조회할 수 없습니다.'
+            : '인증 후 활성 대기열과 컨텍스트 요약을 표시합니다.'}</p>`
         : html`
             <div className="ap-mini-kpis">
               <div className="ap-mini-kpi">
@@ -290,7 +293,7 @@ export function QueueContextOverlayBody(): ReactElement {
                 <strong className="ap-mini-kpi-v tnum">${formatMetric(observed.kind === 'value' ? observed.data.keepers : null)}</strong>
               </div>
               <div className="ap-mini-kpi">
-                <span className="ap-mini-kpi-k">Tasks</span>
+                <span className="ap-mini-kpi-k">Task</span>
                 <strong className="ap-mini-kpi-v tnum">${formatMetric(observed.kind === 'value' ? observed.data.tasks : null)}</strong>
               </div>
               <div className="ap-mini-kpi">
@@ -308,7 +311,7 @@ export function QueueContextOverlayBody(): ReactElement {
                 `}
               </div>
               <div className="ap-mini-kpi">
-                <span className="ap-mini-kpi-k">Schedules</span>
+                <span className="ap-mini-kpi-k">예약</span>
                 <strong className="ap-mini-kpi-v tnum">
                   ${scheduleCount}
                 </strong>
@@ -317,7 +320,7 @@ export function QueueContextOverlayBody(): ReactElement {
 
             <section className="ap-qpeek-section">
               <header className="ap-qpeek-section-head">
-                <h3>Pending Tool Approvals (${sectionCountLabel(approvals.length, sourceStatus.approvals)})</h3>
+                <h3>도구 승인 대기 (${sectionCountLabel(approvals.length, sourceStatus.approvals)})</h3>
                 <button
                   type="button"
                   className="btn-ghost"
@@ -353,7 +356,7 @@ export function QueueContextOverlayBody(): ReactElement {
 
             <section className="ap-qpeek-section">
               <header className="ap-qpeek-section-head">
-                <h3>Open Keeper Asks (${sectionCountLabel(asks.length, sourceStatus.asks)})</h3>
+                <h3>열린 Keeper 질문 (${sectionCountLabel(asks.length, sourceStatus.asks)})</h3>
                 <button
                   type="button"
                   className="btn-ghost"
@@ -386,10 +389,43 @@ export function QueueContextOverlayBody(): ReactElement {
                   `}
             </section>
 
+            ${(addonAsks.length > 0 || sourceStatus.addon_asks.kind !== 'ok') && html`
+              <section className="ap-qpeek-section">
+                <header className="ap-qpeek-section-head">
+                  <h3>Open Add-on Asks (${sectionCountLabel(addonAsks.length, sourceStatus.addon_asks)})</h3>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick=${() => { closeActiveOverlay(); navigate(ROUTE.workInbox) }}
+                  >
+                    ${openScreenLabel(ROUTE.workInbox)}
+                  </button>
+                </header>
+                ${sourceStatus.addon_asks.kind === 'failed' && html`
+                  <p className="ap-error" role="alert">Add-on 질문 조회 실패: ${sourceStatus.addon_asks.message}</p>
+                `}
+                ${addonAsks.length > 0 && html`
+                  <ul className="ap-qpeek-list">
+                    ${addonAsks.slice(0, MAX_QPEEK_PREVIEW).map((ask) => html`
+                      <li key=${addonAskKey(ask)} className="ap-qpeek-card" title=${ask.ask_id}>
+                        <div className="ap-qpeek-card-top">
+                          <strong>${ask.title}</strong>
+                        </div>
+                        ${ask.questions[0] && html`<${MarkdownContent} class="ap-qpeek-card-text" text=${ask.questions[0].prompt} />`}
+                      </li>
+                    `)}
+                  </ul>
+                  ${addonAsks.length > MAX_QPEEK_PREVIEW && html`
+                    <p className="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${addonAsks.length}건)</p>
+                  `}
+                `}
+              </section>
+            `}
+
             ${(gates.length > 0 || sourceStatus.gate.kind !== 'ok') && html`
               <section className="ap-qpeek-section">
                 <header className="ap-qpeek-section-head">
-                  <h3>Channel Gate Approvals (${sectionCountLabel(gates.length, sourceStatus.gate)})</h3>
+                  <h3>채널 Gate 승인 (${sectionCountLabel(gates.length, sourceStatus.gate)})</h3>
                   <button
                     type="button"
                     className="btn-ghost"
@@ -399,7 +435,7 @@ export function QueueContextOverlayBody(): ReactElement {
                   </button>
                 </header>
                 ${sourceStatus.gate.kind === 'failed' && html`
-                  <p className="ap-error" role="alert">Channel Gate 조회 실패: ${sourceStatus.gate.message}</p>
+                  <p className="ap-error" role="alert">채널 Gate 조회 실패: ${sourceStatus.gate.message}</p>
                 `}
                 ${gates.length > 0 && html`
                   <ul className="ap-qpeek-list">
@@ -427,7 +463,7 @@ export function QueueContextOverlayBody(): ReactElement {
             ${(goalConfirms.length > 0 || sourceStatus.planning.kind !== 'ok') && html`
               <section className="ap-qpeek-section">
                 <header className="ap-qpeek-section-head">
-                  <h3>Goal Confirmations (${sectionCountLabel(goalConfirms.length, sourceStatus.planning)})</h3>
+                  <h3>Goal 완료 확인 (${sectionCountLabel(goalConfirms.length, sourceStatus.planning)})</h3>
                   <button
                     type="button"
                     className="btn-ghost"
@@ -460,7 +496,7 @@ export function QueueContextOverlayBody(): ReactElement {
             ${(verifications.length > 0 || sourceStatus.verification.kind !== 'ok') && html`
               <section className="ap-qpeek-section">
                 <header className="ap-qpeek-section-head">
-                  <h3>Awaiting Verifications (${sectionCountLabel(verifications.length, sourceStatus.verification)})</h3>
+                  <h3>검증 대기 (${sectionCountLabel(verifications.length, sourceStatus.verification)})</h3>
                   <button
                     type="button"
                     className="btn-ghost"

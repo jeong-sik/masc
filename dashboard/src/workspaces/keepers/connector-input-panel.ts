@@ -138,7 +138,7 @@ export function ConnectorInputPanel({ item, row, controls }: {
       <pre>${formatDisplayJson(item.arguments)}</pre>
     </details>
     <fieldset disabled=${!willing || !controls.fresh(row) || controls.sending !== null}>
-      ${prompt.kind === 'state' && html`<p className="ci-message">이 서비스가 다음 단계를 기다리고 있습니다. 같은 요청을 이어서 실행할까요?</p>`}
+      ${prompt.kind === 'state' && html`<p className="ci-message">이 서비스가 다음 단계를 기다리고 있습니다. 같은 요청을 이어서 실행하시겠습니까?</p>`}
       ${forms.map((form, i) => {
         const draft = drafts?.get(i) ?? emptyForm
         return html`<section className="ci-part" key=${i}>

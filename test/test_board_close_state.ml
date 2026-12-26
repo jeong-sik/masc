@@ -112,7 +112,7 @@ let test_reopen_clears_closed_state_across_restart () =
   restart ();
   Alcotest.(check bool) "closed after set_closed" true
     (Option.is_some (get_post_exn post_id).closed);
-  (match Board_votes.reopen (store ()) ~post_id with
+  (match Board_votes.reopen ~authorize:(fun _ -> Ok ()) (store ()) ~post_id with
    | Ok () -> ()
    | Error e -> Alcotest.fail (Board.show_board_error e));
   restart ();
@@ -132,7 +132,7 @@ let test_reopen_clears_closed_state_across_restart () =
            | _ -> false)
          (Fs_compat.load_jsonl (Board.persist_path (Board.global ()))))
   in
-  (match Board_votes.reopen (store ()) ~post_id with
+  (match Board_votes.reopen ~authorize:(fun _ -> Ok ()) (store ()) ~post_id with
    | Ok () -> ()
    | Error e ->
      Alcotest.fail ("reopen on an open post must be Ok (), got " ^
@@ -190,7 +190,7 @@ let test_close_and_reopen_report_post_not_found () =
    | Ok () -> Alcotest.fail "set_closed on a missing post must not be Ok ()"
    | Error e ->
      Alcotest.fail ("expected Post_not_found, got " ^ Board.show_board_error e));
-  match Board_votes.reopen (store ()) ~post_id:"p-doesnotexist" with
+  match Board_votes.reopen ~authorize:(fun _ -> Ok ()) (store ()) ~post_id:"p-doesnotexist" with
   | Error (Board.Post_not_found _) -> ()
   | Ok () -> Alcotest.fail "reopen on a missing post must not be Ok ()"
   | Error e ->
@@ -232,7 +232,7 @@ let test_closed_post_refuses_new_comments () =
   Alcotest.(check int) "reply_count unchanged by the refused comment" 0
     (get_post_exn post_id).reply_count;
   (* Reopening lifts the refusal. *)
-  (match Board_votes.reopen (store ()) ~post_id with
+  (match Board_votes.reopen ~authorize:(fun _ -> Ok ()) (store ()) ~post_id with
    | Ok () -> ()
    | Error e -> Alcotest.fail (Board.show_board_error e));
   match
@@ -370,7 +370,7 @@ let test_comment_intake_follows_the_close () =
        (Option.map Board.Post_id.to_string closed.successor_id)
    | Board.Takes_comments ->
      Alcotest.fail "closed: expected Closed_to_comments, got Takes_comments");
-  (match Board_votes.reopen (store ()) ~post_id with
+  (match Board_votes.reopen ~authorize:(fun _ -> Ok ()) (store ()) ~post_id with
    | Ok () -> ()
    | Error e -> Alcotest.fail (Board.show_board_error e));
   require_takes_comments "reopened"

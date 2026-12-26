@@ -960,6 +960,66 @@ let write_idle_watch ~base_path ~config_root =
      to = \"keeper:coordinator.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
      exclude_actor = false\n"
 
+(* What a queued channel row names: the message in the Keeper's own log. *)
+let record_channel_message ~base_path ~keeper_name ~event_id =
+  let module Attention = Masc.Keeper_external_attention in
+  match
+    Attention.record ~base_path
+      {
+        Attention.event_id;
+        dedupe_key = event_id;
+        keeper_name;
+        conversation =
+          {
+            conversation_id = "gate:test";
+            surface = Attention.Gate { label = "test"; address = [] };
+          };
+        external_message = None;
+        source_label = "test";
+        actor =
+          {
+            actor_id = None;
+            display_name = Some "someone";
+            authority = Masc.Keeper_chat_store.External;
+            account = None;
+          };
+        urgency = Attention.Ambient;
+        content_preview = "a message";
+        content_ref = None;
+        received_at = 1_700_000_900.0;
+        metadata = [];
+        attachments = None;
+      }
+  with
+  | `Recorded -> ()
+  | `Duplicate _ -> Alcotest.failf "%s was already recorded" event_id
+  | `Error detail -> Alcotest.failf "%s was not recorded: %s" event_id detail
+
+(* Queues a Task event for [keeper_name], as a cable with [wake] delivers it. *)
+let deliver_row ~config ~now ~keeper_name ~event_id ~wake =
+  match
+    Patchbay_keeper_delivery.deliver_to_keeper ~config ~now ~keeper_name ~wake
+      ~cable_id:("c-into-" ^ keeper_name) ~operator_authority:false
+      (task_submitted ~event_id ~task_id:"task-idle")
+  with
+  | Patchbay_passage.Delivered _ -> ()
+  | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+  | Patchbay_passage.Not_delivered _ ->
+      Alcotest.failf "%s's queue did not take %s" keeper_name event_id
+
+(* The rows leave the queue as they do when they are settled without a turn. *)
+let empty_queue ~(config : Workspace.config) keeper_name =
+  let module Queue = Masc.Keeper_registry_event_queue in
+  let base_path = config.base_path in
+  match
+    Result.bind (Queue.pending_selections_result ~base_path keeper_name)
+      (fun selections ->
+        Queue.ack_all_pending_result ~base_path keeper_name ~selections)
+  with
+  | Ok () -> ()
+  | Error detail ->
+      Alcotest.failf "%s's queue was not emptied: %s" keeper_name detail
+
 let test_boot_nonce_event_ids_and_group_all_idle () =
   let is_lower_hex16 s =
     String.length s = 16
@@ -1017,17 +1077,7 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
       | rows ->
           Alcotest.failf "expected 1 row for coordinator, got %d"
             (List.length rows));
-      let queue_for_rev_b ~event_id ~wake =
-        match
-          Patchbay_keeper_delivery.deliver_to_keeper ~config ~now ~keeper_name:"rev-b"
-            ~wake ~cable_id:"c-into-rev-b" ~operator_authority:false
-            (task_submitted ~event_id ~task_id:"task-idle")
-        with
-        | Patchbay_passage.Delivered _ -> ()
-        | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
-        | Patchbay_passage.Not_delivered _ ->
-            Alcotest.failf "rev-b's queue did not take %s" event_id
-      in
+      let queue_for_rev_b = deliver_row ~config ~now ~keeper_name:"rev-b" in
       (* 4. A row its cable carried opens no turn, so rev-b is still free and
          the group is seen idle once more. *)
       queue_for_rev_b ~event_id:"ev-carried"
@@ -1043,28 +1093,36 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
       Alcotest.(check int)
         "a latched wake with only a carried row leaves its Keeper idle" 3
         (List.length (coordinator_rows ()));
-      (* 6. A channel message is queued low and its producer wakes the
-         Keeper: the cycle the wake starts opens a turn for the message. *)
-      (match
-         Masc.Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
-           ~base_path:config.base_path "rev-b"
+      let queue_low_for_rev_b post_id payload =
+        match
+          Masc.Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
+            ~base_path:config.base_path "rev-b"
+            {
+              Keeper_event_queue.post_id;
+              urgency = Keeper_event_queue.Low;
+              arrived_at = now;
+              payload;
+            }
+        with
+        | Masc.Keeper_registry_event_queue.Stimulus_enqueued -> ()
+        | Masc.Keeper_registry_event_queue.Stimulus_already_present
+        | Masc.Keeper_registry_event_queue.Stimulus_shutdown_reserved _
+        | Masc.Keeper_registry_event_queue.Stimulus_storage_error _ ->
+            Alcotest.failf "rev-b's queue did not take %s" post_id
+      in
+      (* 6. A Board post that calls no one is queued low. A wake sent for
+         something else starts a cycle, and the cycle opens a turn for it. *)
+      queue_low_for_rev_b "ev-post"
+        (Keeper_event_queue.Board_signal
            {
-             Keeper_event_queue.post_id = "ev-ambient";
-             urgency = Keeper_event_queue.Low;
-             arrived_at = now;
-             payload =
-               Keeper_event_queue.Connector_attention
-                 {
-                   event_id = "ev-ambient";
-                   channel = Keeper_continuation_channel.unrouted "test";
-                 };
-           }
-       with
-      | Masc.Keeper_registry_event_queue.Stimulus_enqueued -> ()
-      | Masc.Keeper_registry_event_queue.Stimulus_already_present
-      | Masc.Keeper_registry_event_queue.Stimulus_shutdown_reserved _
-      | Masc.Keeper_registry_event_queue.Stimulus_storage_error _ ->
-          Alcotest.fail "rev-b's queue did not take the channel message");
+             kind = Keeper_event_queue.Post_created;
+             author = "someone";
+             title = "a post";
+             content = "for whoever reads it";
+             hearth = None;
+             updated_at = None;
+             audience = Keeper_event_queue.Audience_discoverable;
+           });
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       Alcotest.(check int)
         "a latched wake with a row to read keeps the group at work" 3
@@ -1078,14 +1136,40 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
         (List.length (coordinator_rows ()));
       (* 8. rev-b's heartbeat took the wake and started its cycle, and the
          cycle waits behind rev-b's chat turn. No wake is latched any more;
-         the cycle still opens a turn for the message. *)
+         the cycle still opens a turn for the post. *)
       Masc.Keeper_wake_flag.set rev_b.cycle_before_turn true;
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       Alcotest.(check int)
         "a cycle before its turn with a row to read keeps the group at work" 4
         (List.length (coordinator_rows ()));
       Masc.Keeper_wake_flag.set rev_b.cycle_before_turn false;
-      (* 9. A [now] row is work the group has not started. The delivery
+      (* 9. A channel message is queued low as well, but the end of a turn
+         opens the next one for it. With no wake latched it still keeps rev-b
+         at work, once rev-b's log holds the message. No turn can take it
+         before. *)
+      queue_low_for_rev_b "ev-channel"
+        (Keeper_event_queue.Connector_attention
+           {
+             event_id = "ev-channel";
+             channel = Keeper_continuation_channel.unrouted "test";
+           });
+      let rev_b_reads_as status =
+        Patchbay_group_rosters.keeper_status ~base_path:config.base_path "rev-b"
+        = status
+      in
+      Alcotest.(check bool)
+        "a channel message with nothing to read leaves its Keeper idle" true
+        (rev_b_reads_as Patchbay_engine.Member_idle);
+      record_channel_message ~base_path:config.base_path ~keeper_name:"rev-b"
+        ~event_id:"ev-channel";
+      Alcotest.(check bool) "with its text there its Keeper has work" true
+        (rev_b_reads_as Patchbay_engine.Member_busy);
+      Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
+      Alcotest.(check int)
+        "a waiting channel message keeps the group at work" 4
+        (List.length (coordinator_rows ()));
+      empty_queue ~config "rev-b";
+      (* 10. A [now] row is work the group has not started. The delivery
          latches a wake; the row keeps rev-b at work without it. *)
       queue_for_rev_b ~event_id:"ev-waking" ~wake:Patchbay_first_class.Wake_now;
       Masc.Keeper_wake_flag.set rev_b.fiber_wakeup false;
@@ -1093,6 +1177,62 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
       Alcotest.(check int)
         "a row waiting to open a turn keeps the group at work" 4
         (List.length (coordinator_rows ())))
+
+(* rev-a's turn ends while a row waits for rev-b, and the group's signal is held
+   back. The row then leaves rev-b's queue without a turn, so no turn of a
+   member ends any more. The next cycle of rev-b brings the signal. *)
+let test_a_held_signal_outlives_the_work_it_waited_for () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_idle_watch ~base_path ~config_root;
+  let now = 1_700_000_900.0 in
+  let signals () = List.length (queued_events ~config "coordinator") in
+  let rev_b_cycles_without_a_turn () =
+    with_installed_runtime ~config (fun () ->
+        Patchbay_runtime.on_keeper_cycle_without_turn ~config
+          ~keeper_name:"rev-b")
+  in
+  let hold_a_signal_behind ~event_id =
+    deliver_row ~config ~now ~keeper_name:"rev-b" ~event_id
+      ~wake:Patchbay_first_class.Wake_now;
+    Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ()
+  in
+  let group_file =
+    Filename.concat (Filename.concat config_root "groups") "reviewers.toml"
+  in
+  Fun.protect
+    ~finally:(fun () -> Masc.Keeper_registry.For_testing.clear ())
+    (fun () ->
+      List.iter (register_running ~config) [ "rev-a"; "rev-b" ];
+      rev_b_cycles_without_a_turn ();
+      Alcotest.(check int)
+        "a cycle without a turn asks for no signal of its own" 0 (signals ());
+      hold_a_signal_behind ~event_id:"ev-waits";
+      rev_b_cycles_without_a_turn ();
+      Alcotest.(check int)
+        "the row still waits for a turn of rev-b" 0 (signals ());
+      empty_queue ~config "rev-b";
+      rev_b_cycles_without_a_turn ();
+      Alcotest.(check int) "the row is gone" 1 (signals ());
+      rev_b_cycles_without_a_turn ();
+      Alcotest.(check int) "and the signal goes out once" 1 (signals ());
+      (* A group whose file cannot be read may still be there. *)
+      hold_a_signal_behind ~event_id:"ev-of-an-unread-group";
+      write_raw group_file "[group\n";
+      rev_b_cycles_without_a_turn ();
+      write_idle_watch ~base_path ~config_root;
+      empty_queue ~config "rev-b";
+      rev_b_cycles_without_a_turn ();
+      Alcotest.(check int)
+        "a group whose file reads again still owes its signal" 2 (signals ());
+      (* A group that is removed takes what was held for it with it. *)
+      hold_a_signal_behind ~event_id:"ev-of-a-group";
+      Sys.remove group_file;
+      rev_b_cycles_without_a_turn ();
+      write_idle_watch ~base_path ~config_root;
+      empty_queue ~config "rev-b";
+      rev_b_cycles_without_a_turn ();
+      Alcotest.(check int)
+        "a group made again under its name owes nothing" 2 (signals ()))
 
 (* A Keeper whose declaration does not load may be in any group. Its open turn
    holds the signal of each group back. The end of any turn asks again for a
@@ -1143,16 +1283,8 @@ let test_an_unread_member_in_a_turn_holds_the_idle_signal () =
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"coordinator" ();
       Alcotest.(check int) "and it goes out once" 2 (signals ());
       (* No turn opens for this row before rev-b's declaration loads. *)
-      (match
-         Patchbay_keeper_delivery.deliver_to_keeper ~config ~now ~keeper_name:"rev-b"
-           ~wake:Patchbay_first_class.Wake_now ~cable_id:"c-into-rev-b"
-           ~operator_authority:false
-           (task_submitted ~event_id:"ev-waits" ~task_id:"task-idle")
-       with
-      | Patchbay_passage.Delivered _ -> ()
-      | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
-      | Patchbay_passage.Not_delivered _ ->
-          Alcotest.fail "rev-b's queue did not take the row");
+      deliver_row ~config ~now ~keeper_name:"rev-b" ~event_id:"ev-waits"
+        ~wake:Patchbay_first_class.Wake_now;
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       Alcotest.(check int)
         "a row that opens no turn holds nothing back" 3 (signals ()))
@@ -1202,6 +1334,9 @@ let suites =
       ; Alcotest.test_case
             "16-hex boot_nonce event_ids and group out.all_idle emission"
             `Quick test_boot_nonce_event_ids_and_group_all_idle
+      ; Alcotest.test_case
+            "a held idle signal outlives the work it waited for" `Quick
+            test_a_held_signal_outlives_the_work_it_waited_for
       ; Alcotest.test_case
             "an unread member in a turn holds the idle signal" `Quick
             test_an_unread_member_in_a_turn_holds_the_idle_signal

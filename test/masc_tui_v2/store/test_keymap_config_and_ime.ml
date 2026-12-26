@@ -125,7 +125,10 @@ let test_pillar1_keeper_config_and_settings_lr () =
       { target = Wire_config.Target_keeper "alpha"; keeper_name = Some "alpha";
         expected_sha256 = Some rich_schema.file_sha256; dry_run; ops = [op] }
     in
-    Alcotest.(check bool) label true (posted = [Cmd.Post_config_patch expected])
+    Alcotest.(check bool) label true
+      (match posted with
+       | [ Cmd.Post_config_patch { patch; _ } ] -> patch = expected
+       | _ -> false)
   in
   let verify_keeper_config_context ~label m0 =
     Alcotest.(check bool) (label ^ ": is_keeper_config_active = true") true
@@ -283,37 +286,43 @@ let test_pillar1_keeper_config_and_settings_lr () =
               Printf.sprintf "+kc_diff_row_%02d = %d" i i);
       }
     in
-    let m_kc_dry =
+    let preview : Wire_config.patch_response =
       {
-        m_home with
-        config =
-          {
-            m_home.config with
-            dry_run_preview =
-              Config_store.Dry_run_ready
-                {
-                  applied = false;
-                  dry_run = true;
-                  target = "keeper:alpha";
-                  changed = true;
-                  before_sha256 = "sha-old";
-                  new_sha256 = "sha-new";
-                  snapshot_id = None;
-                  snapshot_path = None;
-                  reload_scope = Wire_config.Hot_reload;
-                  unified_diff = "";
-                  diff_hunks = [ kc_dry_hunk ];
-                  validation_warnings = [];
-                };
-          };
+        applied = false;
+        dry_run = true;
+        target = "keepers/alpha.toml";
+        changed = true;
+        before_sha256 = "sha-old";
+        new_sha256 = "sha-new";
+        snapshot_id = None;
+        snapshot_path = None;
+        reload_scope = Wire_config.Hot_reload;
+        unified_diff = "";
+        diff_hunks = [ kc_dry_hunk ];
+        validation_warnings = [];
       }
     in
-    let m_kc_j, _ = step m_kc_dry (char_key ~shift:true "J") in
+    let scroll_preview response =
+      let config =
+        Config_store.apply_patch_response ~dry_run:true ~ops:[] response m_home.config
+      in
+      fst (step { m_home with config } (char_key ~shift:true "J"))
+    in
+    let m_kc_j = scroll_preview preview in
     Alcotest.(check bool) (label ^ ": Keeper_config Shift+J scrolls dry-run diff")
       true (m_kc_j.config.dry_run_scroll_offset > 0);
     let m_kc_k, _ = step m_kc_j (char_key ~shift:true "K") in
     Alcotest.(check int) (label ^ ": Keeper_config Shift+K decrements dry-run diff")
       0 m_kc_k.config.dry_run_scroll_offset;
+    let cannot_scroll reason response =
+      Alcotest.(check int) (label ^ reason) 0 (scroll_preview response).config.dry_run_scroll_offset
+    in
+    cannot_scroll " leaves a different Keeper's file alone"
+      { preview with target = "keepers/beta.toml" };
+    cannot_scroll " ignores the request key as a file label"
+      { preview with target = "keeper:alpha" };
+    cannot_scroll " does not scroll a save receipt"
+      { preview with applied = true; dry_run = false };
     (* '[' / ']' switches keeper dive tabs *)
     let m_tab_next, _ = step m_home (char_key "]") in
     Alcotest.(check bool) (label ^ ": ']' leaves Keeper_config to next tab") false

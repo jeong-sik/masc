@@ -54,25 +54,25 @@ export function wireSummary(wire: WizardWireOutcome, patchbayJack: string): { re
   switch (wire.state) {
     case 'saved':
       return wire.patchEnabled
-        ? { tone: 'ok', text: `패치 "${wire.patchName}" 에 케이블 자동 연결 & 저장 완료: ${wire.fromJack} → ${wire.toJack}` }
-        : { tone: 'warn', text: `패치 "${wire.patchName}" 에 케이블을 저장했지만 현재 패치가 꺼져(enabled = false) 있습니다. 상단 패치 활성화 스위치를 켜야 신호가 전달됩니다 (${wire.fromJack} → ${wire.toJack}).` }
+        ? { tone: 'ok', text: `패치 "${wire.patchName}"에 케이블 자동 연결 및 저장 완료: ${wire.fromJack} → ${wire.toJack}` }
+        : { tone: 'warn', text: `패치 "${wire.patchName}"에 케이블을 저장했지만 현재 패치가 꺼져(enabled = false) 있습니다. 상단 패치 활성화 스위치를 켜야 신호가 전달됩니다 (${wire.fromJack} → ${wire.toJack}).` }
     case 'already_wired':
       if (wire.unsavedDraft) {
         return {
           tone: 'warn',
-          text: `초안 "${wire.patchName}" 에 케이블이 있지만 아직 저장되지 않았습니다 (${wire.fromJack} → ${wire.toJack}). 상단 저장 버튼을 눌러야 신호가 전달됩니다.`,
+          text: `초안 "${wire.patchName}"에 케이블이 있지만 아직 저장되지 않았습니다 (${wire.fromJack} → ${wire.toJack}). 상단 저장 버튼을 눌러야 신호가 전달됩니다.`,
         }
       }
       return wire.patchEnabled
-        ? { tone: 'ok', text: `패치 "${wire.patchName}" 에 이미 연결되어 있습니다: ${wire.fromJack} → ${wire.toJack}` }
-        : { tone: 'warn', text: `패치 "${wire.patchName}" 에 케이블은 이미 있지만 패치가 꺼져 있습니다. 활성화 스위치를 켜 주세요 (${wire.fromJack} → ${wire.toJack}).` }
+        ? { tone: 'ok', text: `패치 "${wire.patchName}"에 이미 연결되어 있습니다: ${wire.fromJack} → ${wire.toJack}` }
+        : { tone: 'warn', text: `패치 "${wire.patchName}"에 케이블은 이미 있지만 패치가 꺼져 있습니다. 활성화 스위치를 켜 주세요 (${wire.fromJack} → ${wire.toJack}).` }
     case 'draft_added':
       return {
         tone: 'warn',
         text: `편집 중이던 "${wire.patchName}" 초안에 케이블을 추가했습니다 (${wire.fromJack} → ${wire.toJack}). 상단 저장 버튼을 눌러 반영하세요.`,
       }
     case 'skipped':
-      return { tone: 'info', text: `Patchbay 잭(${patchbayJack})이 준비됐습니다 (${wire.reason}). 패치베이 캔버스에서 원하는 Keeper와 직접 이을 수 있습니다.` }
+      return { tone: 'info', text: `Patchbay 잭(${patchbayJack})이 준비됐습니다 (${wire.reason}). Patchbay 캔버스에서 원하는 Keeper와 직접 이을 수 있습니다.` }
     case 'failed':
       return { tone: 'warn', text: `트리거 잭은 준비됐지만 자동 케이블 연결은 건너뛰었습니다: ${wire.message}` }
   }

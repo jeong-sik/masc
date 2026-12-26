@@ -45,7 +45,7 @@ export function KeeperChatToolbar(props: {
           triggerClassName="btn-ghost kp-toggle-btn"
           triggerTestId="chat-display-menu"
           popoverTestId="chat-display-popover"
-          ariaLabel="채팅 블록 표시 설정"
+          ariaLabel="대화 블록 표시 설정"
           triggerTitle=${[thinking, tools, internal, cacheHit, broadcast].join(' · ')}
           closeOnSelect=${false}
           items=${[

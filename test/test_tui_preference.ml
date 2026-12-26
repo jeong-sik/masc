@@ -134,6 +134,22 @@ let replace_file path content =
   write_file tmp content;
   Sys.rename tmp path
 
+(* Only the cache decides when the file is old enough to keep. Wait on the
+   version of this fixture, never on repeated attempts to read the settings. *)
+let await_cacheable_version path =
+  let module Version = File_version_cache.Strict in
+  let version =
+    match Version.stat_regular path with
+    | Some version -> version
+    | None -> fail "the runtime.toml fixture must be a readable regular file"
+  in
+  let rec wait () =
+    if not (Version.settled ~now:(Unix.gettimeofday ()) version) then (
+      Unix.sleepf 0.001;
+      wait ())
+  in
+  wait ()
+
 let test_read_settings_caches_valid_file_and_invalidates () =
   let dir = Filename.temp_dir "tui_pref_cache" "" in
   let path = Filename.concat dir "runtime.toml" in
@@ -144,16 +160,22 @@ let test_read_settings_caches_valid_file_and_invalidates () =
       try Sys.rmdir dir with Sys_error _ -> ())
     (fun () ->
       write_file path full_runtime_toml;
+      check (option string) "a fresh write is immediately readable" (Some "monokai")
+        (P.read_settings ~path).theme;
+      await_cacheable_version path;
       let first = P.read_settings ~path in
       let second = P.read_settings ~path in
-      check bool "unchanged runtime.toml reuses cached settings" true (first == second);
-      check (option string) "initial theme" (Some "monokai") first.theme;
+      check (option string) "settled theme" (Some "monokai") first.theme;
+      check bool "the same settled file reuses cached settings" true (first == second);
       replace_file path "[tui]\ntheme = \"ayu-dark\"\n";
       let updated = P.read_settings ~path in
       check (option string) "atomic replace invalidates immediately" (Some "ayu-dark") updated.theme;
       replace_file path "[providers.secretive\nkey = 1\n";
       let broken = P.read_settings ~path in
       check (option string) "a file that does not parse stores no theme" None broken.theme;
+      replace_file path full_runtime_toml;
+      check (option string) "a repaired file is visible on the next read" (Some "monokai")
+        (P.read_settings ~path).theme;
       Sys.remove path;
       let absent = P.read_settings ~path in
       check (option string) "deleted file has no theme" None absent.theme)

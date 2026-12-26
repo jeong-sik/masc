@@ -13,9 +13,6 @@ type 'a decoded = {
   diagnostics : diagnostic list;
 }
 
-val persisted_post_to_yojson : post -> Yojson.Safe.t
-val persisted_comment_to_yojson : comment -> Yojson.Safe.t
-
 val post_to_yojson : post -> Yojson.Safe.t
 val comment_to_yojson : comment -> Yojson.Safe.t
 val audience_to_yojson : audience -> Yojson.Safe.t

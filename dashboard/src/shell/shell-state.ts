@@ -27,10 +27,14 @@ import {
 import { graphql, readInlineData } from 'relay-runtime'
 import { readDashboardGateQueue } from '../api/dashboard-gate-read'
 import { readOpenKeeperAsks, type OpenKeeperAsk } from '../api/keeper-asks-read'
-import { readKeeperToolApprovals, toolApprovalRefusalMessage, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
+import {
+  decisionFailureText, mayBeDecided, readKeeperToolApprovals, toolApprovalRefusalMessage, type KeeperToolApprovalRow,
+} from '../api/keeper-tool-approvals'
 import { fetchRelayQuery } from '../core/relay-environment'
-import { apiGet, apiMutate, type ApiError } from '../core/transport'
+import { apiGet, apiMutate, decodeFailed, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
+import { fetchLaneAddonAsks } from '../workspaces/runtime/addon-asks-read'
+import type { LaneAddonAskRow } from '../workspaces/runtime/types'
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
 import type { OpenInboxRequest } from '../workspaces/work/types'
 import type { ShellAwaitingGoal_goal$key } from '../__generated__/ShellAwaitingGoal_goal.graphql'
@@ -46,8 +50,11 @@ import { resourceCache } from '../core/resource-cache'
 import { observerSseInstanceId, subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
 import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
+import { readFailureMessage } from '../lib/read-failure'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
-import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
+import {
+  DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS,
+} from '../config/constants'
 import type { ReviewObservation } from '../lib/review-observation'
 import { KEEPER_ANSWER_LOCKED } from '../lib/gate-approval-labels'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
@@ -188,7 +195,7 @@ export function mapShellAwaitingGoals(
   for (const ref of refs) {
     const goal = readInlineData<ShellAwaitingGoal_goal$key>(shellAwaitingGoalFragment, ref)
     if (!goal || !goal.phase) {
-      throw new Error('목표 확인 큐 항목에 phase 정보가 없습니다')
+      throw new Error('목표 확인 대기열 항목에 단계 정보가 없습니다')
     }
     const phase = mapRelayPhaseKind(goal.phase.kind)
     if (phase !== 'Awaiting_confirmation') continue
@@ -1148,6 +1155,8 @@ export interface PendingVerificationItem {
 
 export const pendingApprovals = signal<readonly PendingApprovalItem[]>([])
 export const pendingAsks = signal<readonly PendingAskItem[]>([])
+/** The questions that installed Add-ons ask. */
+export const pendingAddonAsks = signal<readonly LaneAddonAskRow[]>([])
 /** The answer form actually shown in this session, including desktop split panes. */
 export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
 /** The request that the Inbox had open last. The Inbox opens it again, not the first of the list, when the viewer comes back. */
@@ -1163,7 +1172,7 @@ export const pendingGoalConfirmations = signal<readonly PendingGoalConfirmItem[]
 export const pendingVerifications = signal<readonly PendingVerificationItem[]>([])
 export const hitlLoading = signal<boolean>(false)
 
-export type HitlSourceKey = 'approvals' | 'asks' | 'gate' | 'planning' | 'verification'
+export type HitlSourceKey = 'approvals' | 'asks' | 'addon_asks' | 'gate' | 'planning' | 'verification'
 
 export type HitlSourceState =
   | { readonly kind: 'unread' }
@@ -1176,6 +1185,7 @@ export type HitlSourceStatusMap = Readonly<Record<HitlSourceKey, HitlSourceState
 const DEFAULT_HITL_SOURCE_STATUS: HitlSourceStatusMap = {
   approvals: { kind: 'unread' },
   asks: { kind: 'unread' },
+  addon_asks: { kind: 'unread' },
   gate: { kind: 'unread' },
   planning: { kind: 'unread' },
   verification: { kind: 'unread' },
@@ -1194,7 +1204,8 @@ export interface HitlUncheckedSource {
 export const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
   approvals: '도구 승인',
   asks: 'Keeper 질문',
-  gate: 'Channel Gate',
+  addon_asks: 'Add-on 질문',
+  gate: '채널 Gate',
   planning: 'Goal 확인',
   verification: '검증 대기',
 }
@@ -1202,7 +1213,7 @@ export const HITL_SOURCE_LABELS: Readonly<Record<HitlSourceKey, string>> = {
 export const hitlUncheckedSummary = computed<readonly HitlUncheckedSource[]>(() => {
   const map = effectiveHitlSourceStatus.value
   const out: HitlUncheckedSource[] = []
-  for (const key of ['approvals', 'asks', 'gate', 'planning', 'verification'] as const) {
+  for (const key of ALL_HITL_SOURCES) {
     const st = map[key]
     if (st.kind !== 'ok') {
       out.push({ key, label: HITL_SOURCE_LABELS[key], state: st })
@@ -1240,15 +1251,17 @@ export const inboxPendingCount = computed<number>(
   () =>
     pendingApprovals.value.length
     + pendingAsks.value.length
+    + pendingAddonAsks.value.length
     + pendingGateApprovals.value.length
     + pendingGoalConfirmations.value.length,
 )
 
-export const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
+export const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'addon_asks', 'gate', 'planning', 'verification']
 /** The read behind each list, as the server's notices name it. */
 const HITL_SOURCE_READS: Readonly<Record<HitlSourceKey, ServerRead>> = {
   approvals: 'tool_approvals',
   asks: 'keeper_asks',
+  addon_asks: 'lane_addon_asks',
   gate: 'gate_queue',
   planning: 'goals',
   verification: 'verification_requests',
@@ -1379,6 +1392,21 @@ function fetchSingleHitlSource(
       })
     })
   }
+  if (key === 'addon_asks') {
+    return fetchLaneAddonAsks(reqOpts).then((asksRes) => {
+      if (!isCurrent()) return
+      batch(() => {
+        if (asksRes.ok) {
+          acceptHitlAnswer('addon_asks')
+          clearHitlIncident('addon_asks')
+          pendingAddonAsks.value = asksRes.value.asks
+          setHitlSourceState('addon_asks', { kind: 'ok' })
+        } else {
+          recordHitlReadFailure('addon_asks', 'Add-on asks queue', asksRes.error, startEpoch, reqOpts.fetchImpl)
+        }
+      })
+    })
+  }
   if (key === 'gate') {
     return readDashboardGateQueue(reqOpts).then((gateRes) => {
       if (!isCurrent()) return
@@ -1425,7 +1453,7 @@ function fetchSingleHitlSource(
           try {
             const planning = planRes.value?.planning
             if (!planning) {
-              const message = '목표 확인 큐 응답 형식이 올바르지 않습니다'
+              const message = '목표 확인 대기열 응답 형식이 올바르지 않습니다'
               setHitlSourceState('planning', { kind: 'failed', message })
               recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
               return
@@ -1437,7 +1465,7 @@ function fetchSingleHitlSource(
               return
             }
             if (planning.__typename !== 'PlanningSnapshot' || !Array.isArray(planning.goals)) {
-              const message = '목표 확인 큐 응답 형식이 올바르지 않습니다'
+              const message = '목표 확인 대기열 응답 형식이 올바르지 않습니다'
               setHitlSourceState('planning', { kind: 'failed', message })
               recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
               return
@@ -1449,7 +1477,7 @@ function fetchSingleHitlSource(
           } catch (cause) {
             const message = cause instanceof Error && cause.message.trim()
               ? cause.message.trim()
-              : '목표 확인 큐 응답을 해석하지 못했습니다'
+              : '목표 확인 대기열 응답을 해석하지 못했습니다'
             setHitlSourceState('planning', { kind: 'failed', message })
             recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
           }
@@ -1649,6 +1677,7 @@ export async function refreshPendingHitl(
       hitlLoading.value = false
       pendingApprovals.value = []
       pendingAsks.value = []
+      pendingAddonAsks.value = []
       pendingGateApprovals.value = []
       pendingGoalConfirmations.value = []
       pendingVerifications.value = []
@@ -1667,7 +1696,7 @@ export async function refreshPendingHitl(
 }
 
 /**
- * A person asked to see the five lists now. A read still out may be the one that does not answer, and
+ * A person asked to see the waiting lists now. A read still out may be the one that does not answer, and
  * waiting for it would hold the answer until its deadline, so it is dropped and every list is read anew.
  * A list the server refused is read too.
  */
@@ -1695,32 +1724,28 @@ export async function submitFastToolApproval(
       approval_id: item.approvalId,
       decision,
     },
-    { fetchImpl },
+    { fetchImpl, timeoutMs: DEFAULT_POST_TIMEOUT_MS },
   )
   if (!isEpochCurrent(startEpoch)) {
-    return { ok: false, message: '세션 또는 워크스페이스가 변경되어 요청이 취소되었습니다.' }
+    return { ok: false, message: '세션 또는 작업 공간이 변경되어 요청이 취소되었습니다.' }
   }
-  if (!res.ok) {
-    recordIncident({
-      severity: 'error',
-      source: 'approvals',
-      summary: `${decision === 'approve' ? '승인' : '거절'} 실패 (${item.keeper}/${item.tool || item.approvalId})`,
-      detail: res.error.message,
-    })
-    return { ok: false, message: toolApprovalRefusalMessage(res.error) ?? res.error.message, error: res.error }
-  }
-  const receipt = isRecord(res.value) ? res.value : null
+  const receipt = res.ok && isRecord(res.value) ? res.value : null
   const settled = receipt?.settled === true
-  const remembered = receipt?.remembered === true
-  if (!settled && !remembered) {
-    const detail = '결정 접수를 확인하지 못했습니다.'
+  const isTaken = settled || receipt?.remembered === true
+  if (!isTaken) {
+    // An answer that names neither tells as little as no answer.
+    const error = res.ok ? decodeFailed('결정 접수를 확인하지 못했습니다.') : res.error
+    const label = decision === 'approve' ? '승인' : '거절'
+    const isOpen = mayBeDecided(error)
     recordIncident({
       severity: 'error',
       source: 'approvals',
-      summary: `${decision === 'approve' ? '승인' : '거절'} 미확인 (${item.keeper}/${item.tool || item.approvalId})`,
-      detail,
+      summary: `${label} ${isOpen ? '미확인' : '실패'} (${item.keeper}/${item.tool || item.approvalId})`,
+      detail: decisionFailureText(label, error),
     })
-    return { ok: false, message: detail }
+    // The server may have taken it: only its list tells.
+    if (isOpen) void refreshPendingHitl(fetchImpl, { sources: ['approvals'] })
+    return { ok: false, message: toolApprovalRefusalMessage(error) ?? readFailureMessage(error), error }
   }
   batch(() => {
     pendingApprovals.value = pendingApprovals.peek().filter(
@@ -1905,6 +1930,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       if (overlay?.kind === 'inspect' && overlay.epoch !== epoch) activeOverlay.value = null
       pendingApprovals.value = []
       pendingAsks.value = []
+      pendingAddonAsks.value = []
       pendingGateApprovals.value = []
       pendingGoalConfirmations.value = []
       pendingVerifications.value = []
@@ -1920,6 +1946,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       batch(() => {
         pendingApprovals.value = []
         pendingAsks.value = []
+        pendingAddonAsks.value = []
         pendingGateApprovals.value = []
         pendingGoalConfirmations.value = []
         pendingVerifications.value = []
@@ -1994,6 +2021,7 @@ export function resetShellStateForTests(): void {
     clearShellNotifications()
     pendingApprovals.value = []
     pendingAsks.value = []
+    pendingAddonAsks.value = []
     visibleInboxAsk.value = null
     lastInboxRequest.value = null
     asksOnStage.value = null

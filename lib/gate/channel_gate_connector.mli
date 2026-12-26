@@ -185,6 +185,16 @@ type imessage_reply_mode =
   | Imessage_self_chat
   | Imessage_source_chat
 
+(** What is known of the chat with oneself, which a reply goes to in self-chat
+    mode. Its handle names a person, so it stays inside the server. *)
+type imessage_self_chat =
+  | Self_chat_not_looked_up
+      (** Nobody has looked for it: the gateway has not started. *)
+  | Self_chat_known  (** Configured, or found in chat.db. *)
+  | Self_chat_absent  (** Messages.app holds no such chat. *)
+  | Self_chat_unreadable of string
+      (** The look into chat.db failed; carries the reason. *)
+
 (** Redacted iMessage configuration values exposed by the connector descriptor. *)
 type imessage_config = {
   reply_mode : string;
@@ -200,7 +210,7 @@ type imessage_config = {
 type imessage_status = {
   poll_state : imessage_poll_state;
   reply_mode : imessage_reply_mode;
-  self_chat_guid : string;
+  self_chat : imessage_self_chat;
   cursor_rowid : int;
   chat_db_readable : bool;
 }

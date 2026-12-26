@@ -1708,3 +1708,21 @@ module Audit_rows = struct
       (fun () -> f drain)
   ;;
 end
+
+(** One target's vote, out of the read that answers many. *)
+let current_vote store ~reader ~voter target =
+  match Masc.Board.current_votes store ~reader ~voter ~targets:[ target ] with
+  | [ vote ] -> vote
+  | votes ->
+    Printf.ksprintf failwith "one vote target got %d answers" (List.length votes)
+;;
+
+let current_vote_for_post ~reader ~voter ~post_id =
+  current_vote (Masc.Board_dispatch.backend ()) ~reader ~voter
+    (Masc.Board.Reaction_post, post_id)
+;;
+
+let current_vote_for_comment ~reader ~voter ~comment_id =
+  current_vote (Masc.Board_dispatch.backend ()) ~reader ~voter
+    (Masc.Board.Reaction_comment, comment_id)
+;;

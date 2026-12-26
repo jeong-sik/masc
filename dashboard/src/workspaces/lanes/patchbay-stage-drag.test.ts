@@ -347,7 +347,7 @@ describe('carrying by drag on the stages', () => {
     // The line runs from the side of the card the cables leave by to the
     // pointer, both measured on the content: the card is at 120..320 by 80..140.
     expect(q('pb-stage-ghost')?.getAttribute('d')).toBe(`M ${320 - ORIGIN.x} ${110 - ORIGIN.y} L ${360 - ORIGIN.x} ${180 - ORIGIN.y}`)
-    expect(q('pb-stage-carry')?.textContent?.trim()).toBe('작업 전체 에서 꺼낸 케이블')
+    expect(q('pb-stage-carry')?.textContent?.trim()).toBe('작업 전체에서 꺼낸 케이블')
     expect(q('pb-stage-carry')?.style.left).toBe(`${360 - ORIGIN.x}px`)
     expect(q('pb-stage-carry')?.style.top).toBe(`${180 - ORIGIN.y}px`)
   })

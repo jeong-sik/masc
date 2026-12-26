@@ -1,7 +1,9 @@
 module Database = Radio_store_database
+module Fields = Radio_store_fields
 module Instant = Radio_store_instant
 module Mode = Radio_store_mode
 module Channels = Radio_store_channels
+module Programmes = Radio_store_programmes
 module Tracks = Radio_store_tracks
 module Recordings = Radio_store_recordings
 module Search = Radio_store_search
@@ -24,6 +26,7 @@ module History = Radio_store_history
 module Wire = Radio_store_wire
 module Copy = Radio_store_copy
 module Script = Radio_store_script
+module Expiry = Radio_store_expiry
 module Audience = Radio_store_audience
 module Listener_hours = Radio_store_listener_hours
 module Date = Radio_store_date

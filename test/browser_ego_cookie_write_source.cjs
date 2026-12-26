@@ -1,6 +1,5 @@
-// The production cookie write of lib/browser_ego_cookie_write.ml, unchanged:
+// The production cookie write, unchanged:
 // an async function of the Page, the step's arguments and the error reason.
 const fs = require('node:fs');
 const path = require('node:path');
-module.exports = fs.readFileSync(path.join(__dirname, '../lib/browser_ego_cookie_write.ml'), 'utf8')
-  .split('let script = {js|')[1].split('|js}')[0];
+module.exports = fs.readFileSync(path.join(__dirname, '../assets/browser/ego-cookie-write.js'), 'utf8');

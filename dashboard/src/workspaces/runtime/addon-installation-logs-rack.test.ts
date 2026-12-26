@@ -18,6 +18,62 @@ afterEach(() => {
   resetAuthStateForTests()
 })
 
+it('opens the patch and the running worker journal of the same installation', async () => {
+  authSession.value = makeSignedInSession()
+  const installation = 'a & b'
+  const installs = [{ id: 'second', instance_id: 'another' }, { id: installation, instance_id: 'current' }]
+  const reads: unknown[] = []
+  const impacts: string[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (isLaneAddonsRelayUrl(url.href)) return Response.json(laneAddonsRelayData({
+      configuration: {
+        directory: '/config', complete: true, issues: [],
+        declarations: installs.map(({ id, instance_id }) => ({
+          id, enabled: true, title: 'Same package', source_path: id + '.toml',
+          source_revision: 'source-' + id, desired_revision: 'desired-' + id, applied_revision: 'desired-' + id,
+          instance_id, application: { kind: 'applied', instance_id },
+        })),
+      },
+      instances: installs.map(({ id, instance_id }) => ({
+        instance_id, configuration: { id, revision: 'desired-' + id },
+        runtime_presence: 'live', addon_id: 'package', title: 'Same package', incarnation: instance_id,
+        run_id: 'run', revision: '1.2', phase: { kind: 'attached' }, stopping: false,
+        rows_count: 0, observation_seq: 1, action_schema: null,
+      })),
+    }))
+    if (url.pathname === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
+    if (url.pathname === '/api/v1/lane-addons/impact') {
+      const id = url.searchParams.get('installation_id') ?? ''
+      impacts.push(id)
+      return Response.json({
+        installation_id: id, source_revision: 'source-' + id, desired_revision: 'desired-' + id, complete: true,
+        items: [{ kind: 'patch', name: 'cable', detail: null, effect: 'dependent' }],
+      })
+    }
+    if (isLogsReadGqlUrl(url.href)) {
+      reads.push(logsReadVariables(url.href))
+      return Response.json({ data: logsReadData(['older', 'current'].map(instance_id => ({
+        module: 'LaneAddon', message: 'output ' + instance_id,
+        detailsJson: JSON.stringify({ installation_id: installation, instance_id }),
+      })), { installation, unreadableRows: 0 }) })
+    }
+    return Response.json({})
+  })
+  render(html`<${RoutedScreen} screen=${LanesWorkspace} subroute="addons" entityId=${installation}
+    onInspect=${vi.fn()} onNavigate=${vi.fn()} />`)
+  await screen.findByRole('link', { name: 'cable' })
+  expect(impacts).toEqual([installation])
+  const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
+  expect(reads).toEqual([])
+  card.open = true
+  const recent = await within(card).findByText('output current')
+  expect(reads).toEqual([{ limit: 200, installation }])
+  expect(recent.closest('details')?.dataset.instanceId).toBe('current')
+  expect(recent.closest('details')?.open).toBe(true)
+  expect(within(card).getByText('output older').closest('details')?.open).toBe(false)
+})
+
 it('reads an explicitly selected manual worker by instance ID without looking up a declaration', async () => {
   authSession.value = makeSignedInSession()
   const reads: unknown[] = []
@@ -73,7 +129,11 @@ it.each([
     if (url.pathname === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
     if (isLogsReadGqlUrl(url.href)) {
       reads.push(logsReadVariables(url.href))
-      return Response.json({ data: logsReadData([], { installation: logId, unreadableRows: 0 }) })
+      const runs = owner === null ? ['last-worker'] : ['replacement', 'last-worker']
+      return Response.json({ data: logsReadData(runs.map(id => ({
+        message: 'worker ' + id, module: 'LaneAddon',
+        detailsJson: JSON.stringify({ installation_id: logId, instance_id: id }),
+      })), { installation: logId, unreadableRows: 0 }) })
     }
     return Response.json({})
   })
@@ -82,6 +142,14 @@ it.each([
   const card = await screen.findByTestId('addon-installation-logs') as HTMLDetailsElement
   card.open = true
   await waitFor(() => expect(reads).toEqual([{ limit: 200, installation: logId }]))
+  const recorded = await within(card).findByText('worker last-worker')
+  const selected = recorded.closest('details')
+  expect(selected?.dataset.instanceId).toBe('last-worker')
+  expect(selected?.open).toBe(true)
+  if (owner !== null) {
+    expect(within(selected!).queryByText('worker replacement')).toBeNull()
+    expect(within(card).getByText('worker replacement').closest('details')?.open).toBe(false)
+  }
 })
 
 it('retires an open log card when a missing link falls back to the previous installation', async () => {

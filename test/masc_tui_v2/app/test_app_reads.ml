@@ -1335,11 +1335,14 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       ( "Post_config_patch"
       , Cmd.Post_config_patch
           {
-            target = Masc_tui_protocol.Wire_config.Target_runtime;
-            keeper_name = None;
-            expected_sha256 = None;
-            dry_run = true;
-            ops = [];
+            preview_generation = 1;
+            patch = {
+              target = Masc_tui_protocol.Wire_config.Target_runtime;
+              keeper_name = None;
+              expected_sha256 = None;
+              dry_run = true;
+              ops = [];
+            };
           } );
       ( "Post_memory_act"
       , Cmd.Post_memory_act

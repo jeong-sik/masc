@@ -358,6 +358,35 @@ let declaration_of_form edited =
     Error "The form must be a JSON object. Nothing was created."
 ;;
 
+type request =
+  { keeper_name : string
+  ; body : string
+  ; create_only : bool
+  }
+
+let values key fields =
+  List.filter_map (fun (k, v) -> if String.equal k key then Some v else None) fields
+;;
+
+let request_of_declaration ~create_only (declaration, keeper_name) =
+  let send create_only fields =
+    Ok { keeper_name; body = Yojson.Safe.to_string (`Assoc fields); create_only }
+  in
+  match declaration with
+  | `Assoc fields ->
+    (match values "name" fields, values "create_only" fields with
+     | [`String name], control when String.equal (String.trim name) keeper_name ->
+       (match control with
+        | [] when create_only -> send true (("create_only", `Bool true) :: fields)
+        | [] -> send false fields
+        | [`Bool false] when create_only ->
+          Error "--create-only conflicts with create_only=false in the form. Nothing was sent."
+        | [`Bool value] -> send value fields
+        | _ -> Error "Use a single boolean for create_only. Nothing was sent.")
+     | _ -> Error "The declaration needs one matching Keeper name. Nothing was sent.")
+  | _ -> Error "The declaration must be an object. Nothing was sent."
+;;
+
 type outcome =
   | Created of
       { name : string
@@ -365,6 +394,7 @@ type outcome =
       ; network_mode : string
       }
   | Reconfigured of { name : string }
+  | Name_taken
   | Revision_conflict
   | Unauthorized of string
   | Refused of string
@@ -386,61 +416,63 @@ let server_message body =
   | Some (_ : string) | None -> body
 ;;
 
-(* The route names the keeper it acted on in every answer it gives. Without
-   that name there is nothing to report the outcome about, and substituting a
-   blank one would print a line that reads like a keeper called nothing. *)
-let successful_outcome json =
-  match Json_util.assoc_string_opt "name" json with
-  | None ->
-    Refused
-      "The server accepted the declaration, but its answer names no Keeper, so \
-       this command cannot say which one it applies to."
-  | Some name ->
-    (match Json_util.assoc_object_opt "detail" json with
-     | None -> Reconfigured { name }
-     | Some detail ->
-       (match
-          ( Json_util.assoc_string_opt "sandbox_profile" detail
-          , Json_util.assoc_string_opt "network_mode" detail )
-        with
-        | Some sandbox_profile, Some network_mode ->
-          Created { name; sandbox_profile; network_mode }
-        | Some _, None | None, Some _ | None, None -> Reconfigured { name }))
-;;
-
-let creation_receipt ~keeper_name json =
-  let invalid () = Refused
-    "Creation response did not confirm this Keeper; inspect the roster before retrying" in
-  let member key fields =
-    match List.filter (fun (name, _) -> String.equal name key) fields with
-    | [_, value] -> Some value
-    | [] | _ :: _ -> None
+(* The create handler returns the isolation it started with. The update
+   handler returns the revised Keeper under [meta], including when the new
+   settings only take effect after the current turn. Require the identity
+   from both the HTTP envelope and the actual handler. *)
+let creation_receipt request json =
+  let name = request.keeper_name in
+  let invalid =
+    Refused "The response did not confirm the requested change. Check the Keeper before retrying."
+  in
+  let decode detail =
+    match values "name" detail, values "sandbox_profile" detail,
+          values "network_mode" detail, values "meta" detail, values "runtime_sync" detail with
+    | [`String target], [`String sandbox_profile], [`String network_mode], [], []
+      when String.equal target name ->
+      let module Sandbox = Keeper_types_profile_sandbox in
+      (match Sandbox.sandbox_profile_of_string sandbox_profile,
+             Sandbox.network_mode_of_string network_mode with
+       | Some profile, Some mode ->
+         Created
+           { name
+           ; sandbox_profile = Sandbox.sandbox_profile_to_string profile
+           ; network_mode = Sandbox.network_mode_to_string mode
+           }
+       | None, _ | Some _, None -> invalid)
+    | [], [], [], [`Assoc meta], [`String sync]
+      when String.trim sync <> "" && values "name" meta = [`String name] ->
+      if request.create_only then
+        Refused "The server reported an update for a create-only request. Check the existing Keeper."
+      else Reconfigured { name }
+    | _ -> invalid
   in
   match json with
   | `Assoc fields ->
-    (match member "ok" fields, member "action" fields, member "name" fields,
-           member "detail" fields with
-     | Some (`Bool true), Some (`String "up"), Some (`String name), Some (`Assoc detail)
-       when String.equal name keeper_name ->
-       (match member "name" detail with
-        | Some (`String detail_name) when String.equal detail_name keeper_name ->
-          successful_outcome json
-        | _ -> invalid ())
-     | _ -> invalid ())
-  | _ -> invalid ()
+    (match values "ok" fields, values "action" fields, values "name" fields, values "detail" fields with
+     | [`Bool true], [`String "up"], [`String target], [`Assoc detail]
+       when String.equal target name -> decode detail
+     | _ -> invalid)
+  | _ -> invalid
 ;;
 
-let rejected_outcome ~body json =
-  let conflict =
-    match Json_util.assoc_object_opt "detail" json with
-    | None -> false
-    | Some detail ->
-      (match Json_util.assoc_string_opt "code" detail with
-       | None -> false
-       | Some code ->
-         String.equal code Masc.Keeper_turn_up_update.config_revision_conflict_code)
-  in
-  if conflict then Revision_conflict else Refused (server_message body)
+let rejected_outcome request ~body json =
+  let refused () = Refused (server_message body) in
+  match json with
+  | `Assoc fields ->
+    (match values "detail" fields, values "keeper_config_write" fields with
+     | [`Assoc detail], [] ->
+       (match values "code" detail with
+        | [`String code] when String.equal code Masc.Keeper_turn_up_update.config_revision_conflict_code ->
+          Revision_conflict
+        | [`String code] when request.create_only && String.equal code Masc.Keeper_turn_up.name_conflict_code
+                              && values "ok" fields = [`Bool false]
+                              && values "action" fields = [`String "up"]
+                              && values "name" fields = [`String request.keeper_name] ->
+          Name_taken
+        | _ -> refused ())
+     | _ -> refused ())
+  | _ -> refused ()
 ;;
 
 let http_unauthorized = 401
@@ -448,7 +480,7 @@ let http_forbidden = 403
 let http_lowest_success = 200
 let http_lowest_redirect = 300
 
-let outcome_of_response ~status ~body =
+let outcome_of_response request ~status ~body =
   if status = http_unauthorized || status = http_forbidden
   then Unauthorized (server_message body)
   else if status >= http_lowest_success && status < http_lowest_redirect
@@ -459,19 +491,21 @@ let outcome_of_response ~status ~body =
         (Printf.sprintf
            "The server accepted the declaration, but its answer is not JSON: %s"
            body)
-    | Some json -> successful_outcome json)
+    | Some json -> creation_receipt request json)
   else (
     match parsed_body body with
     | None -> Refused body
-    | Some json -> rejected_outcome ~body json)
+    | Some json -> rejected_outcome request ~body json)
 ;;
 
-let retry_note =
-  "Re-running the same command applies the declaration to the Keeper of that \
-   name; it does not make a second one."
-;;
-
-let render = function
+let render request outcome =
+  let retry_note =
+    if request.create_only then
+      "Check whether the Keeper exists. A create-only request will refuse an existing name."
+    else
+      "Running the command again can change the settings of a Keeper with the same name."
+  in
+  match outcome with
   | Created { name; sandbox_profile; network_mode } ->
     ( String.concat
         "\n"
@@ -496,13 +530,16 @@ let render = function
            answer; read them from the Keeper's TOML."
         ]
     , 0 )
+  | Name_taken ->
+    ( Printf.sprintf "%s already exists. This request left it unchanged. Choose a new name."
+        request.keeper_name
+    , 1 )
   | Revision_conflict ->
     ( String.concat
         "\n"
         [ "Another writer committed to the Keeper manifest first, so this call \
            wrote nothing."
-        ; "Re-run the same command: it re-reads the manifest and applies only \
-           the fields you passed."
+        ; retry_note
         ]
     , 4 )
   | Unauthorized message ->

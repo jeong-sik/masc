@@ -57,13 +57,20 @@ function JobMenu({ job, onLength }: { readonly job: ModelJob; readonly onLength:
   const { name } = jobWords(job.name)
   const order = shown.defaultOrder
   const saves = (setting: JobSetting) => ({ disabled: !canChange, onSelect: () => { change(setJob(job.name, setting)) } })
-  const items: readonly PopoverMenuItem[] = [
-    { id: 'length', label: say('출력 길이', 'Output length'), shortcut: typeof job.maxOutputTokens === 'number' ? tokenWords(job.maxOutputTokens) : undefined, onSelect: onLength },
-    ...(ownSteps(job).length === 0 || typeof order !== 'string' ? [] : [{
+  // To an Add-on's job without a table a length alone would also give the default order, so that is offered by its name.
+  const hasNoTable = job.lacks === 'TABLE'
+  const goesBy: readonly PopoverMenuItem[] = [
+    ...(hasNoTable ? [] : [{
+      id: 'length', label: say('출력 길이', 'Output length'), shortcut: typeof job.maxOutputTokens === 'number' ? tokenWords(job.maxOutputTokens) : undefined, onSelect: onLength,
+    }]),
+    ...((ownSteps(job).length === 0 && !hasNoTable) || typeof order !== 'string' ? [] : [{
       id: 'follow', label: say(`「${order}」 순서 따르기`, 'Follow the default order'), ...saves({ kind: 'follow', order }),
     }]),
+  ]
+  const items: readonly PopoverMenuItem[] = [
+    ...goesBy,
     ...(job.required ? [] : [{
-      id: 'enabled', label: say('끄기', 'Turn off'), separatorBefore: true, ...saves({ kind: 'enabled', enabled: false }),
+      id: 'enabled', label: say('끄기', 'Turn off'), separatorBefore: goesBy.length > 0, ...saves({ kind: 'enabled', enabled: false }),
     }]),
   ]
   return html`

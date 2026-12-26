@@ -11,11 +11,13 @@ import { isMobileViewport } from '../../shell/shell-state'
 import type { LiveTurn } from './chat-live-turn'
 import { ContextGauge } from './context-gauge'
 import { KeeperChatApprovals, type KeeperChatApprovalsHandle } from './keeper-chat-approvals'
-import { discardUnsent, writeAgain, type KeeperChatDraft } from './keeper-chat-draft'
+import { discardUnsent, typeMessage, writeAgain, type KeeperChatDraft } from './keeper-chat-draft'
 import { TurnProgressLine } from './keeper-chat-live-turn'
 import type { SendIntent } from './keeper-chat-send'
 import { formatContextDetail, observeRosterContextPct } from './keeper-roster-view'
 import type { KeeperRosterItem } from './types'
+
+export const KEEPER_CHAT_INPUT_LABEL = 'Keeper 대화 입력'
 
 /** How full the Keeper's context is, as a ring and a number. */
 function ContextRing({ keeper, isLabelHidden }: { readonly keeper: KeeperRosterItem; readonly isLabelHidden: boolean }) {
@@ -145,12 +147,9 @@ export function KeeperChatComposer(props: {
         className="kp-textarea"
         rows=${mobile ? 1 : 3}
         placeholder=${mobile ? '메시지' : `${keeper.name}에게 메시지 입력…`}
-        aria-label="Keeper 채팅 입력"
+        aria-label=${KEEPER_CHAT_INPUT_LABEL}
         value=${text}
-        onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
-          draft.text.value = e.currentTarget.value
-          draft.problem.value = null
-        }}
+        onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => typeMessage(draft, e.currentTarget.value)}
         onKeyDown=${onKeyDown}
       />
 

@@ -199,7 +199,7 @@ let declare ~prompt ~answer_schemas writers =
      | Error why -> undeclared (Librarian_memory_lane.show_unavailable why))
 ;;
 
-let follow_declaration ~sw ~prompt ~answer_schemas writers =
+let follow_enabled_lane ~sw ~prompt ~answer_schemas writers =
   (* The registry calls back outside its mutex, from any domain, and the
      callback only signals. Signals that come while a value is being sent
      are one change. *)
@@ -229,4 +229,17 @@ let follow_declaration ~sw ~prompt ~answer_schemas writers =
   in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     follow ~catalogue:(Runtime.catalogue_revision ()) ~lane:(Atomic.get lane_revision))
+;;
+
+let follow_declaration ~sw ~prompt ~answer_schemas writers =
+  (* The switch is read at boot. A closed turn and the maintenance pulse
+     can both wake a writer without a working-context signal. Keep its store
+     available for direct writes, but give it no model to ask in either case. *)
+  match Env_config.KeeperMemoryOs.librarian_config_state () with
+  | Disabled -> Librarian_writers.declaration_changed writers None
+  | Invalid ->
+    Log.Keeper.warn "invalid %s setting at startup, automatic memory reading is off"
+      Env_config.KeeperMemoryOs.librarian_toml_key;
+    Librarian_writers.declaration_changed writers None
+  | Enabled -> follow_enabled_lane ~sw ~prompt ~answer_schemas writers
 ;;

@@ -13,13 +13,11 @@ type t
 val create : unit -> t
 
 val withdraw : t -> unit
-(** The client no longer waits for the call. Nothing changes for a call that is
-    over: its answer may be on its way already. *)
+(** The client no longer waits for the call. When the call is over, only what
+    {!unless_withdrawn} holds back can change: the client may take the call back
+    before its answer is written. *)
 
 val is_withdrawn : t -> bool
-
-val can_be_withdrawn : t -> bool
-(** [false] once the call is withdrawn or over. *)
 
 val during : t -> (unit -> 'a) -> 'a
 (** Handles the call. A {!wait} in it, and in the fibers it forks, is a wait of
@@ -38,4 +36,4 @@ val start : (unit -> 'a) -> 'a option
 val unless_withdrawn : (unit -> unit) -> unit -> unit
 (** What follows the answer of the call that this fiber handles, such as the
     mark that its result was delivered. It does nothing when the client withdrew
-    the call while it ran: that client drops the answer. *)
+    the call by then: that client drops the answer. *)

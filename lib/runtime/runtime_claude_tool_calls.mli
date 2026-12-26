@@ -33,9 +33,10 @@ type tool_call =
 
 type finished_tool_call =
   | Not_started
-  | Withdrawn_before_start
-    (* The client cancelled the MCP request. The control request that carried it
-       still waits for an answer. *)
+  | Withdrawn_before_start of Runtime_claude_turn.dynamic_tool_result
+    (* What the host answers for a call that it did not start. A client that
+       cancelled the MCP request still waits for an answer to the control request
+       that carried it. *)
   | Returned of Runtime_claude_turn.dynamic_tool_result
 
 type turn_tools =

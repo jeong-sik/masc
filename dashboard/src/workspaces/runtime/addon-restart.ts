@@ -69,5 +69,5 @@ export const restartWaitingText = (request: RestartRequest): string => {
   const asked = `다시 시작을 기다립니다. ${formatDateTimeKo(request.requestedAt)}에 요청했습니다.`
   return request.heldBy === null
     ? `${asked} 서버가 설정을 다시 읽으면 이 워커를 내리고 새 워커를 시작합니다.`
-    : `${asked} 앞서 설정을 읽을 때 막힌 까닭: ${request.heldBy}. 그 뒤 선언 파일을 읽지 못하게 되면 그 문제는 선언 카드와 랙의 「읽히지 않음」 줄에 나옵니다.`
+    : `${asked} 앞서 설정을 읽을 때 막힌 원인: ${request.heldBy}. 그 뒤 선언 파일을 읽지 못하게 되면 그 문제는 선언 카드와 랙의 「읽히지 않음」 줄에 나옵니다.`
 }

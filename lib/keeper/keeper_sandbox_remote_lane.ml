@@ -16,6 +16,16 @@ let docker_has_no_remote_lane (meta : keeper_meta) =
     meta.name
 ;;
 
+type unavailable =
+  | Unanswered of string
+  | Refused of string
+
+let unavailable_text = function
+  | Unanswered detail | Refused detail -> detail
+;;
+
+let refused result = Result.map_error (fun detail -> Refused detail) result
+
 (* An OpenSSH dispatch checks that the operator-provisioned endpoint can run
    the request in the Keeper's workspace. *)
 let ready ~access endpoint =
@@ -23,7 +33,9 @@ let ready ~access endpoint =
     if Env_config_sandbox.Preflight.enabled ()
     then
       Keeper_sandbox_remote.check_preflight ~access endpoint
-      |> Result.map_error Keeper_sandbox_remote.preflight_failure_text
+      |> Result.map_error (function
+        | Keeper_sandbox_remote.Preflight_unanswered detail -> Unanswered detail
+        | Keeper_sandbox_remote.Preflight_refused detail -> Refused detail)
     else Ok ()
   in
   Ok endpoint
@@ -33,6 +45,7 @@ let ssh_endpoint ~access ~(config : Workspace.config) ~(meta : keeper_meta) decl
   let* ssh =
     Keeper_sandbox_ssh.create ~base_path:config.base_path
       ~keeper_name:meta.name ~endpoint:declaration ()
+    |> refused
   in
   ready ~access ssh
 ;;
@@ -42,7 +55,7 @@ let openssh_endpoint ~access ~(config : Workspace.config) ~(meta : keeper_meta) 
     Keeper_sandbox_ssh.resolve_endpoint
       ~base_path:config.base_path ~keeper_name:meta.name
   in
-  ssh_endpoint ~access ~config ~meta declaration
+  ssh_endpoint ~access ~config ~meta declaration |> Result.map_error unavailable_text
 ;;
 
 (* The guest runtime owns readiness for its image, shim, work volume and
@@ -262,15 +275,17 @@ let capture_read_authority ~(config : Workspace.config) ~(meta : keeper_meta) ()
   match meta.sandbox_profile with
   | Docker -> Ok None
   | Remote_ssh ->
-    let* declaration = Keeper_sandbox_ssh.resolve_endpoint ~base_path:config.base_path ~keeper_name:meta.name in
+    let* declaration =
+      Keeper_sandbox_ssh.resolve_endpoint ~base_path:config.base_path ~keeper_name:meta.name |> refused in
     Result.map Option.some (ssh_read_authority ~config ~meta declaration)
   | Micro_vm ->
     (match meta.microvm_backend with
      | Some Keeper_microvm_backend.Apple_container ->
        Keeper_turn_sandbox_runtime.with_apple_snapshot_endpoint ~config ~meta
          (fun ~revision endpoint -> Ok (capture endpoint (Some revision)))
+       |> refused
      | None | Some (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) ->
-       let* endpoint = attached_guest_endpoint ~config ~meta () in
+       let* endpoint = attached_guest_endpoint ~config ~meta () |> refused in
        Ok (capture endpoint None))
 
 let with_read_authority_endpoint ?timeout_sec authority ~(config : Workspace.config) ~(meta : keeper_meta) use =

@@ -1721,6 +1721,38 @@ let test_append_rotating_reports_commit_before_failure () =
       check (list int) "skipped row was not written" [1; 2]
         (List.map json_i (Dated_jsonl.read_recent store 10)))
 
+exception Caller_stopped
+
+(* The byte budget is kept after the row is committed. A caller cancelled in
+   between is still told where its row went. *)
+let test_append_rotating_answers_a_caller_cancelled_at_the_commit () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let location = temp_store "dated_jsonl_rotate_cancelled" in
+  let dir = Dated_jsonl.Store.dir location in
+  let store = Dated_jsonl.open_store ~max_bytes:tiny_row_bytes location in
+  let append ?on_committed i =
+    Dated_jsonl.append_rotating ?on_committed store
+      ~max_current_file_bytes:tiny_row_bytes (tiny_json i)
+  in
+  ignore (append 1 : Dated_jsonl.append_outcome);
+  let answer = ref None in
+  (match
+     Eio.Cancel.sub (fun context ->
+       answer :=
+         Some (append 2 ~on_committed:(fun () -> Eio.Cancel.cancel context Caller_stopped)))
+   with
+   | () -> ()
+   | exception (Caller_stopped | Eio.Cancel.Cancelled _) -> ());
+  (match !answer with
+   | Some (Dated_jsonl.Appended_after_rotation _) -> ()
+   | Some _ -> fail "the second row must rotate the full current file"
+   | None -> fail "the append raised after its row was committed");
+  check bool "the budget is kept as well" false
+    (Sys.file_exists (segment_path dir ~sequence:1));
+  check (list int) "the committed row is there" [ 2 ]
+    (List.map json_i (Dated_jsonl.read_recent store 10))
+
 let test_append_rotating_ring_prunes_oldest_segment () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -2054,6 +2086,8 @@ let () =
             test_append_rotating_range_reads_cross_segments;
           test_case "rotation reports committed rows before later failures" `Quick
             test_append_rotating_reports_commit_before_failure;
+          test_case "a caller cancelled at the commit is answered" `Quick
+            test_append_rotating_answers_a_caller_cancelled_at_the_commit;
           test_case "byte budget sheds the oldest segment first" `Quick
             test_append_rotating_ring_prunes_oldest_segment;
           test_case "oversized single row lands in an empty file" `Quick

@@ -1199,7 +1199,8 @@ class LocalBuildInstall(unittest.TestCase):
             gate = executable(tools / "agent-check", 'slot >> "$CALLS"\nexit 75')
             executable(tools / "opam", "")
             executable(tools / "dune", 'dune >> "$CALLS"\nexit 17')
-            executable(scripts / "build-music-studio.sh", 'studio >> "$CALLS"')
+            executable(scripts / "build-music-studio.sh", 'music >> "$CALLS"')
+            design = executable(scripts / "build-design-studio.sh", 'design >> "$CALLS"')
             executable(scripts / "build-dashboard-if-needed.sh", 'dashboard >> "$CALLS"')
             prefix = root / "test prefix"
             start = ["start-masc.sh", "--base-path", str(root / "test workspace")]
@@ -1219,7 +1220,11 @@ class LocalBuildInstall(unittest.TestCase):
             run([*start, "--build-only"], 75, ["slot"])
             run([*start, "--stdio", "--build-only"], 75, ["slot"])
             # Operational calls reach Dune but cannot install or start on failure.
-            run(["scripts/install-local-build.sh", "--prefix", str(prefix)], 17, ["studio", "dune"])
+            install = ["scripts/install-local-build.sh", "--prefix", str(prefix)]
+            run(install, 17, ["music", "design", "dune"])
+            # Installing without the drawing engine must still try the binary build.
+            executable(design, 'design >> "$CALLS"\nexit 1')
+            run(install, 17, ["music", "design", "dune"])
             run(start, 17, ["dashboard", "dune"])
             gate.write_text('#!/bin/sh\necho slot >> "$CALLS"\nshift\nexport SLOT_HELD=1\nexec "$@"\n')
             executable(tools / "dune", 'dune >> "$CALLS"\n[ "$DUNE_JOBS" = 2 ]')

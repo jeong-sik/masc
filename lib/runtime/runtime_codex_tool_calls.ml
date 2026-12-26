@@ -64,7 +64,7 @@ let send_dynamic_tool_response io ~id (result : Runtime_codex_turn.dynamic_tool_
   in
   io.Runtime_codex_wire.send
     ?on_response_sent:(Runtime_official_client_tool.response_observer Codex result)
-    (Runtime_codex_wire.Context Runtime_codex_wire.Dynamic_tool_response)
+    Runtime_codex_wire.Tool_response
     (`Assoc
        [ "id", id
        ; "result", `Assoc
@@ -165,7 +165,7 @@ let prefer_tool_error ~previous next =
    Running a handler in the reader serialized even Concurrent tools, and a
    turn/completed already written by Codex was read only after its cancelled
    tool calls had finished on the host. *)
-let with_turn_dispatch io ~terminal_tools_closed
+let with_turn_dispatch io
     ~tools ~tool_call_count ~tool_effect_attempted ~on_stream_event
     ~on_undelivered_tool_result ~on_tool_response_confirmed
     ~on_terminal_http_failure ~thread_id ~turn_id run =
@@ -177,6 +177,7 @@ let with_turn_dispatch io ~terminal_tools_closed
       let completed_calls = Hashtbl.create 8 in
       let vendor_terminal = ref None in
       let vendor_closed = ref false in
+      let terminal_tools_closed = ref false in
       let stopped = ref None in
       let close_delivery () =
         if not !vendor_closed then begin
@@ -207,7 +208,7 @@ let with_turn_dispatch io ~terminal_tools_closed
             (* Only the consumer writes stdin. The
                worker retains the exact response until that consumer can
                decide whether the vendor turn still exists. *)
-            let tool_io = { io with Runtime_codex_wire.send = (fun ?on_write_start:_ ?on_response_sent frame json -> response := Some (frame, json, on_response_sent)) } in
+            let tool_io = { io with Runtime_codex_wire.send = (fun ?on_response_sent frame json -> response := Some (frame, json, on_response_sent)) } in
             let outcome =
               if !vendor_closed && Agent_core.Tool.effect_of tool.Runtime_codex_turn.call_effect arguments = Agent_core.Tool.Effect_possible then begin
                 send_dynamic_tool_response tool_io ~id
@@ -309,12 +310,7 @@ let with_turn_dispatch io ~terminal_tools_closed
               let http_status =
                 match List.assoc_opt "status" turn_fields, List.assoc_opt "error" turn_fields with
                 | Some (`String "failed"), Some (`Assoc error) ->
-                    let message =
-                      match List.assoc_opt "message" error with
-                      | Some (`String message) -> String.trim message
-                      | Some _ | None -> ""
-                    in
-                    Runtime_codex_turn_stream.terminal_http_status ~message error
+                    Runtime_codex_turn_failure.http_status error
                 | _ -> None
               in
               save_terminal ~http_status terminal;
@@ -331,7 +327,7 @@ let with_turn_dispatch io ~terminal_tools_closed
                   when List.assoc_opt "threadId" fields = Some (`String thread_id)
                        && List.assoc_opt "turnId" fields = Some (`String turn_id) ->
                     (match List.assoc_opt "message" error with
-                     | Some (`String message) -> Runtime_codex_turn_stream.terminal_http_status ~message error
+                     | Some (`String _) -> Runtime_codex_turn_failure.http_status error
                      | Some _ | None -> None)
                 | Some _ | None -> None
               in

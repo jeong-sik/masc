@@ -80,10 +80,10 @@ type chunk =
    usage-only chunk, a message delta) is followed by the same wait. A failure
    is [None] too. It ends the read, so nothing waits after it, and the summary
    takes its label from the error the attempt returns. *)
-let chunk_of_event ~block_kind_at (event : Types.sse_event) =
+let chunk_of_event ~is_tool_use_at (event : Types.sse_event) =
   match event with
-  | ContentBlockStart { content_type = "tool_use"; _ } -> Some Tool_call_start
-  | ContentBlockStart _ -> Some Substrate
+  | ContentBlockStart { index; _ } ->
+    Some (if is_tool_use_at index then Tool_call_start else Substrate)
   | ContentBlockDelta { delta; _ } ->
     (match delta with
      | TextDelta _ | TextSnapshot _ | MediaDelta _ -> Some Answer
@@ -95,13 +95,7 @@ let chunk_of_event ~block_kind_at (event : Types.sse_event) =
      content_block_stop, so a stall after a text block's stop is an idle gap in
      streaming_answer, not one while streaming a tool call. *)
   | ContentBlockStop { index } ->
-    (match block_kind_at index with
-     | Some Complete_stream_state.Tool_use_block -> Some Tool_call_complete
-     | Some
-         ( Complete_stream_state.Text_block | Thinking_block | Reasoning_details_block
-         | Redacted_thinking_block | Tool_result_block _ | Image_block | Document_block
-         | Audio_block | Unknown_block _ )
-     | None -> None)
+    if is_tool_use_at index then Some Tool_call_complete else None
   | MessageStop -> Some Done
   | Ping -> Some Heartbeat
   | MessageStart _
@@ -157,13 +151,13 @@ let has_output t =
   | After_first_output _ -> true
 ;;
 
-let show t ~at ~block_kind_at event =
+let show t ~at ~is_tool_use_at event =
   let first_token = Streaming.sse_event_is_first_token_signal event in
   (* An unavailable first-token time must stay unavailable even if a later
      token has a valid timestamp. *)
   if first_token && not (has_output t) then t.first_token_ms <- at;
   t.on_event event;
-  match chunk_of_event ~block_kind_at event with
+  match chunk_of_event ~is_tool_use_at event with
   | None -> ()
   | Some chunk ->
     if first_token || (has_output t && is_production chunk) then t.produced <- true;
@@ -207,10 +201,10 @@ let close_chunk t ~at =
   t.chunks <- t.chunks + 1
 ;;
 
-let frame t ~block_kind_at ~empty deliver =
+let frame t ~is_tool_use_at ~empty deliver =
   let at = Complete_common.latency_ms_float t.latency in
   if not empty then open_chunk t ~at;
-  deliver (show t ~at ~block_kind_at);
+  deliver (show t ~at ~is_tool_use_at);
   if not empty then close_chunk t ~at
 ;;
 

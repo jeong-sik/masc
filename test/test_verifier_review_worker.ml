@@ -52,7 +52,8 @@ let with_workspace f = with_workspace_runtime (fun config store _clock -> f conf
 let authority ?(worker=producer) ?(items=[]) config =
   let evidence_access = Store.Evidence_available {
     request={id=verification_id;task_id;worker;created_at=1.};items} in
-  get (A.create_task_review ~config ~verification_id ~task_id ~producer:worker ~evidence_access)
+  get (A.create_task_review ~config ~verification_id ~task_id ~producer:worker ~evidence_access
+    |> Result.map_error Masc.Keeper_sandbox_remote_lane.unavailable_text)
 
 let original ?(question=question) ?lookup_root authority attempt =
   let current = V.lookup_of_authority authority in

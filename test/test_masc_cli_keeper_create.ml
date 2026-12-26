@@ -225,11 +225,7 @@ let test_flags_of_strings_refuses_an_unrecognised_sandbox_profile () =
   | Ok _ -> fail "an unrecognised sandbox profile must be refused"
 ;;
 
-(* Built by the producer, not by hand. The create-or-reconfigure reading below
-   probes two untagged keys of this envelope, and a hand-written copy would go
-   on passing after [create_response_json] renamed or dropped one -- at which
-   point a fresh create prints the sentence saying a keeper of that name
-   already existed, exits 0, and reports nothing wrong. *)
+(* A renamed field in the producer must also reach the CLI test. *)
 let created_body =
   Yojson.Safe.to_string
     (`Assoc
@@ -248,53 +244,97 @@ let created_body =
         ])
 ;;
 
+let flag_request ~create_only =
+  let payload = declaration_exn "flag request" minimal_flags in
+  match C.request_of_declaration ~create_only (payload, minimal_flags.name) with
+  | Ok request -> request
+  | Error message -> fail message
+;;
+
+let test_create_only_request () =
+  let control (request : C.request) =
+    field "request" "create_only" (Yojson.Safe.from_string request.body)
+  in
+  check bool "ordinary flags omit the control" true
+    (Option.is_none (control (flag_request ~create_only:false)));
+  check bool "the server receives a boolean" true
+    (control (flag_request ~create_only:true) = Some (`Bool true));
+  let form create_only fields =
+    let body = Yojson.Safe.to_string
+        (`Assoc (["name", `String "scout"; "network_mode", `String "none"] @ fields)) in
+    Result.bind (C.declaration_of_form body) (C.request_of_declaration ~create_only)
+  in
+  let explicit = "create_only", `Bool true in
+  List.iter (fun (flag, fields) ->
+      match form flag fields with
+      | Error msg -> fail msg
+      | Ok request ->
+        check bool "edited request is protected" true request.create_only;
+        check bool "the edited request keeps its network" true
+          (field "payload" "network_mode" (Yojson.Safe.from_string request.body) = Some (`String "none"));
+        check bool "a single creation control is sent" true
+          (match Yojson.Safe.from_string request.body with
+           | `Assoc pairs ->
+             List.filter (fun (key, _) -> key = "create_only") pairs = [explicit]
+           | _ -> false))
+    [true, []; true, [explicit]; false, [explicit]];
+  List.iter (fun fields ->
+      match form true fields with
+      | Error _ -> ()
+      | Ok _ -> fail "an ambiguous or contradictory edit produced a request")
+    [ ["create_only", `Bool false]; [explicit; explicit]; ["create_only", `String "true"];
+      ["name", `String "other"] ]
+;;
+
+let update_detail name =
+  `Assoc
+    [ "runtime_sync", `String Masc.Keeper_turn_up_update.(runtime_sync_to_wire Lane_restarted)
+    ; "meta", `Assoc [ "name", `String name ]
+    ]
+;;
+
 let test_creation_receipt_checks_envelope_and_target () =
   let receipt = Yojson.Safe.from_string created_body in
-  (match C.creation_receipt ~keeper_name:"scout" receipt with
-   | C.Created { name; _ } -> check string "exact target admitted" "scout" name
-   | _ -> fail "producer-created receipt was refused");
-  let fields = match receipt with `Assoc fields -> fields | _ -> assert false in
+  let fields = match receipt with `Assoc fields -> fields | _ -> fail "missing response" in
   let replace key value = `Assoc ((key, value) :: List.remove_assoc key fields) in
+  let created_fields =
+    match List.assoc "detail" fields with `Assoc pairs -> pairs | _ -> fail "missing creation detail"
+  in
   let rejected =
     [ replace "ok" (`Bool false); replace "ok" (`String "true")
     ; replace "action" (`String "boot"); replace "name" (`String "another")
     ; replace "detail" `Null
-    ; replace "detail" (`Assoc ["name", `String "another"])
+    ; replace "detail" (`Assoc ["name", `String "scout"])
+    ; replace "detail" (update_detail "another")
+    ; replace "detail" (`Assoc (List.remove_assoc "sandbox_profile" created_fields))
+    ; replace "detail" (`Assoc (("name", `String "another") :: List.remove_assoc "name" created_fields))
+    ; replace "detail" (`Assoc (("network_mode", `String "none") :: created_fields))
     ; `Assoc (("name", `String "scout") :: fields)
-    ; `Assoc (List.remove_assoc "name" fields) ]
+    ; `Assoc (List.remove_assoc "name" fields)
+    ; `Assoc ["name", `String "scout"] ]
   in
-  List.iter (fun json -> match C.creation_receipt ~keeper_name:"scout" json with
-    | C.Refused _ -> ()
-    | _ -> fail "malformed/wrong-target receipt admitted") rejected;
-  match C.creation_receipt ~keeper_name:"scout"
-    (replace "detail" (`Assoc ["name", `String "scout"])) with
-  | C.Reconfigured { name } -> check string "metadata receipt stays reconfigured" "scout" name
-  | _ -> fail "reconfiguration receipt misclassified"
+  List.iter (fun create_only ->
+    let request = flag_request ~create_only in
+    let accept json = C.outcome_of_response request ~status:200 ~body:(Yojson.Safe.to_string json) in
+    List.iter (fun json -> match accept json with
+      | C.Refused _ -> ()
+      | _ -> fail "malformed or wrong-target receipt admitted") rejected;
+    match accept (replace "detail" (update_detail "scout")), create_only with
+    | C.Reconfigured { name }, false -> check string "updated Keeper" "scout" name
+    | C.Refused _, true -> ()
+    | _ -> fail "update receipt did not respect the request")
+    [false; true]
 ;;
 
-
-(* Printing an isolation this command did not read is reporting an unmeasured
-   value. Only the create branch answers with the pair: the update branch
-   returns the keeper meta, which carries neither because both are TOML-owned,
-   and that answer is a reconfiguration rather than a create. *)
 let test_outcome_reads_the_landed_isolation () =
-  (match C.outcome_of_response ~status:200 ~body:created_body with
-   | C.Created { name; sandbox_profile; network_mode } ->
-     check string "the created keeper's name" "scout" name;
-     check string "the landed sandbox profile" "docker" sandbox_profile;
-     check string "the landed network mode" "inherit" network_mode
-   | C.Reconfigured _ | C.Revision_conflict | C.Unauthorized _ | C.Refused _
-   | C.Unreachable _ -> failf "expected a create outcome from the create envelope");
-  match
-    C.outcome_of_response
-      ~status:200
-      ~body:{json|{"ok":true,"action":"up","name":"scout","detail":{"name":"scout"}}|json}
-  with
-  | C.Reconfigured { name } ->
-    check string "the reconfigured keeper's name" "scout" name
-  | C.Created _ | C.Revision_conflict | C.Unauthorized _ | C.Refused _
-  | C.Unreachable _ ->
-    failf "an answer without the isolation pair is a reconfiguration, not a create"
+  List.iter (fun create_only ->
+    match C.outcome_of_response (flag_request ~create_only) ~status:200 ~body:created_body with
+    | C.Created { name; sandbox_profile; network_mode } ->
+      check string "the created keeper's name" "scout" name;
+      check string "the landed sandbox profile" "docker" sandbox_profile;
+      check string "the landed network mode" "inherit" network_mode
+    | _ -> fail "expected the server's creation receipt to be accepted")
+    [false; true]
 ;;
 
 (* Matched on the exported constant. Matching the sentence around it is how a
@@ -310,17 +350,38 @@ let test_revision_conflict_is_matched_on_the_exported_code () =
          ])
   in
   (match
-     C.outcome_of_response
+     C.outcome_of_response (flag_request ~create_only:false)
        ~status:400
        ~body:(body Masc.Keeper_turn_up_update.config_revision_conflict_code)
    with
    | C.Revision_conflict -> ()
-   | C.Created _ | C.Reconfigured _ | C.Unauthorized _ | C.Refused _
+   | C.Created _ | C.Reconfigured _ | C.Name_taken | C.Unauthorized _ | C.Refused _
    | C.Unreachable _ -> failf "the exported conflict code must classify as a conflict");
-  match C.outcome_of_response ~status:400 ~body:(body "keeper_sandbox_unreachable") with
+  match C.outcome_of_response (flag_request ~create_only:true) ~status:400
+          ~body:(body "keeper_sandbox_unreachable") with
   | C.Refused _ -> ()
-  | C.Created _ | C.Reconfigured _ | C.Revision_conflict | C.Unauthorized _
+  | C.Created _ | C.Reconfigured _ | C.Name_taken | C.Revision_conflict | C.Unauthorized _
   | C.Unreachable _ -> failf "another code must not classify as a conflict"
+;;
+
+let test_name_conflict_is_bound_to_the_request () =
+  let detail = Tool_result.data (Masc.Keeper_turn_up.name_conflict ()) in
+  let read ?(create_only = true) ?(target = "scout") ?(extra = []) status =
+    let body = Yojson.Safe.to_string
+        (`Assoc (extra @ [ "ok", `Bool false; "action", `String "up"
+                        ; "name", `String target; "detail", detail ])) in
+    C.outcome_of_response (flag_request ~create_only) ~status ~body
+  in
+  List.iter (fun status ->
+    check bool "name refused without a write" true (read status = C.Name_taken))
+    [400; 409];
+  List.iter (function
+    | C.Refused _ -> ()
+    | _ -> fail "a mismatched refusal cannot prove that the name was taken")
+    [ read ~create_only:false 409
+    ; read ~target:"someone-else" 409
+    ; read ~extra:[ "detail", detail ] 409
+    ; read ~extra:[ "keeper_config_write", `Assoc [ "applied", `Bool true ] ] 409 ]
 ;;
 
 (* A [--edit] that blocks in a pipe, a CI step or a subagent. The refusal
@@ -342,7 +403,7 @@ let test_edit_without_a_terminal_is_refused () =
 (* The exit codes are read by scripts, so they are pinned rather than left to
    whichever branch happened to run. *)
 let test_render_pairs_text_with_an_exit_code () =
-  let code outcome = snd (C.render outcome) in
+  let code outcome = snd (C.render (flag_request ~create_only:false) outcome) in
   check
     int
     "a create exits zero"
@@ -350,14 +411,31 @@ let test_render_pairs_text_with_an_exit_code () =
     (code (C.Created { name = "scout"; sandbox_profile = "docker"; network_mode = "inherit" }));
   check int "a reconfiguration exits zero" 0 (code (C.Reconfigured { name = "scout" }));
   check int "a revision conflict exits four" 4 (code C.Revision_conflict);
+  check int "a taken name exits one" 1 (code C.Name_taken);
   check int "a refusal exits one" 1 (code (C.Refused "no"));
   check int "an unauthorized call exits one" 1 (code (C.Unauthorized "no"));
   check int "an unreachable server exits one" 1 (code (C.Unreachable "no"))
 ;;
 
+let fill_in_stem entries =
+  let fields = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string C.form_stem) in
+  let replace (key, value) =
+    match List.assoc_opt key entries with
+    | Some text -> key, `String text
+    | None -> key, value
+  in
+  Yojson.Safe.to_string (`Assoc (List.map replace fields))
+;;
+
 (* A form with no name has nothing to address the route with, and the route
    puts the name in the path. *)
 let test_form_without_a_name_is_refused () =
+  let fields = [ "network_mode", "none"; "instructions", "Read the release." ] in
+  check bool "the template cannot pick an existing Keeper" true
+    (Result.is_error (C.declaration_of_form (fill_in_stem fields)));
+  (match C.declaration_of_form (fill_in_stem (("name", "scout") :: fields)) with
+   | Ok (_, target) -> check string "the operator selects the target" "scout" target
+   | Error message -> fail message);
   match
     C.declaration_of_form
       {json|{"sandbox_profile":"docker","network_mode":"inherit"}|json}
@@ -396,7 +474,7 @@ let test_form_without_a_network_mode_is_refused () =
            Keeper_types_profile_sandbox.valid_network_mode_strings)
     [ ( "a form whose network_mode line was deleted"
       , {json|{"name":"scout","sandbox_profile":"docker"}|json} )
-    ; "the stem itself, whose network_mode is blank", C.form_stem
+    ; "a named Keeper still needs an explicit network choice", fill_in_stem [ "name", "scout" ]
     ]
 ;;
 
@@ -470,7 +548,9 @@ let () =
             test_flags_of_strings_refuses_an_unrecognised_sandbox_profile
         ] )
     ; ( "response"
-      , [ test_case "creation receipt checks envelope and exact target" `Quick
+      , [ test_case "create-only applies to flags and the editor" `Quick
+            test_create_only_request
+        ; test_case "creation receipt checks envelope and exact target" `Quick
             test_creation_receipt_checks_envelope_and_target
         ; test_case
             "the landed isolation is read, not echoed"
@@ -480,6 +560,8 @@ let () =
             "a revision conflict is matched on the exported code"
             `Quick
             test_revision_conflict_is_matched_on_the_exported_code
+        ; test_case "a name conflict must match the request" `Quick
+            test_name_conflict_is_bound_to_the_request
         ; test_case
             "each outcome pairs with its exit code"
             `Quick

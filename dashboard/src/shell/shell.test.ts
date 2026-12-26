@@ -114,6 +114,7 @@ const EMPTY_VERIFICATION_REQUESTS = {
 }
 
 const EMPTY_HITL: Readonly<Record<string, object>> = {
+  '/api/v1/lane-addons/asks': { asks: [] },
   '/graphql': {
     data: {
       planning: { __typename: 'PlanningSnapshot', goals: [] },
@@ -134,7 +135,7 @@ function hitlJson(payload: object, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
 }
 
-/** The five waiting lists the Shell reads, by operation name. */
+/** The waiting lists the Shell reads from GraphQL, by operation name. */
 const WAITING_LIST_OPS: ReadonlySet<string> = new Set([
   'KeeperToolApprovalsQuery',
   'KeeperAsksOpenQuery',
@@ -144,7 +145,7 @@ const WAITING_LIST_OPS: ReadonlySet<string> = new Set([
 ])
 
 /** Installs the Shell for a signed-in admin with its frame listeners in hand, on fake timers. */
-async function shellOnNotices() {
+async function shellOnNotices(answers: Readonly<Record<string, object>> = EMPTY_HITL) {
   vi.useFakeTimers()
   const frames = new Set<observer.ObserverListener>()
   const spy = vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
@@ -152,7 +153,7 @@ async function shellOnNotices() {
     return () => { frames.delete(listener) }
   })
   const fetchImpl = vi.fn(async (input: RequestInfo | URL) =>
-    hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {}))
+    hitlJson(answers[new URL(String(input), location.href).pathname] ?? {}))
   authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
   const stopShell = installShellObservers(fetchImpl)
   await vi.advanceTimersByTimeAsync(1_000)
@@ -354,19 +355,19 @@ describe('Proposal A+ Shell components', () => {
     const askEmpty = '대기 중인 Keeper 질문이 없습니다.'
     const strip = () => container.querySelector('[data-testid="fast-approval-strip"]')
     const inboxBadge = () => container.querySelector('[data-testid="inbox-pill"] .ap-top-count')?.textContent
-    expect(container.textContent).toContain('Pending Tool Approvals (조회 대기)')
-    expect(container.textContent).toContain('Open Keeper Asks (조회 대기)')
+    expect(container.textContent).toContain('도구 승인 대기 (조회 대기)')
+    expect(container.textContent).toContain('열린 Keeper 질문 (조회 대기)')
     expect(container.textContent).not.toContain(askEmpty)
     expect(strip()).toBeNull()
     expect(inboxBadge()).toBe('?')
 
     release()
     await waitFor(() => {
-      expect(container.textContent).toContain('Pending Tool Approvals (조회 실패)')
-      expect(container.textContent).toContain('Open Keeper Asks (조회 실패)')
-      expect(container.textContent).toContain('Channel Gate Approvals (조회 실패)')
-      expect(container.textContent).toContain('Goal Confirmations (조회 실패)')
-      expect(container.textContent).toContain('Awaiting Verifications (조회 실패)')
+      expect(container.textContent).toContain('도구 승인 대기 (조회 실패)')
+      expect(container.textContent).toContain('열린 Keeper 질문 (조회 실패)')
+      expect(container.textContent).toContain('채널 Gate 승인 (조회 실패)')
+      expect(container.textContent).toContain('Goal 완료 확인 (조회 실패)')
+      expect(container.textContent).toContain('검증 대기 (조회 실패)')
     })
     expect(container.textContent).not.toContain(askEmpty)
     expect(strip()).toBeNull()
@@ -473,7 +474,7 @@ describe('Proposal A+ Shell components', () => {
       return [found.category, found.label]
     }
     expect([ROUTE.workInbox, ROUTE.accountProviders, ROUTE.runtimeUsage, ROUTE.settingsRepositories].map(row)).toEqual([
-      ['Work', '승인 · 질문'], ['계정', '내 모델 계정'], ['관측', '사용량 · 비용'], ['설정', 'Git 저장소'],
+      ['작업', '승인 · 질문'], ['계정', '내 모델 계정'], ['관측', '사용량 · 비용'], ['설정', 'Git 저장소'],
     ])
   })
 
@@ -771,16 +772,16 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
     })
-    expect(container.textContent).toContain('Channel Gate Approvals (1)')
+    expect(container.textContent).toContain('채널 Gate 승인 (1)')
     // The read keeps the instant the row began to wait, beside the server's count of seconds.
     expect(pendingGateApprovals.value).toMatchObject([
       { id: 'g-1', phase: 'human_required', waitingSec: 42, requestedAt: 1800000000.5 },
     ])
-    expect(container.textContent).toContain('Goal Confirmations (1)')
+    expect(container.textContent).toContain('Goal 완료 확인 (1)')
     expect(pendingGoalConfirmations.value).toMatchObject([
       { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z' },
     ])
-    expect(container.textContent).toContain('Awaiting Verifications (1)')
+    expect(container.textContent).toContain('검증 대기 (1)')
     expect(container.textContent).toContain('Nightly patrol')
     expect(container.textContent).toContain('due=2026-11-26T00:00:00Z')
     expect(container.textContent).toContain('표시 제한으로 일부 예약만 표시됩니다')
@@ -794,6 +795,7 @@ describe('Proposal A+ Shell components', () => {
       }
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
       if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
+      if (url === '/api/v1/lane-addons/asks') return json({ asks: [] })
       if (url.includes('/graphql')) {
         return json({
           data: {
@@ -1005,6 +1007,29 @@ describe('Proposal A+ Shell components', () => {
     }
   })
 
+  it('counts the open question of an installed Add-on with the Inbox until a notice says that it was answered', async () => {
+    const asks = [{
+      declaration_id: 'studio', title: 'Design Studio', ask_id: 'slow-bread:3', asked_at: 1_798_000_000, context: null,
+      questions: [{
+        question_id: 'which', header: '디자인 고르기', prompt: '어느 쪽이 가게 앞 같으세요?', mode: 'single', free_text: {}, choices: [],
+      }],
+    }]
+    const answers: Record<string, object> = { ...EMPTY_HITL, '/api/v1/lane-addons/asks': { asks } }
+    const shell = await shellOnNotices(answers)
+    const notice = {
+      type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'installation_asks', scope: ['workspace'],
+    }
+    try {
+      await shell.listsReadAfter(notice)
+      expect(inboxPendingCount.value).toBe(1)
+      answers['/api/v1/lane-addons/asks'] = { asks: [] }
+      await shell.listsReadAfter(notice)
+      expect(inboxPendingCount.value).toBe(0)
+    } finally {
+      shell.stop()
+    }
+  })
+
   it('reads every waiting list on a notice with a name this build lacks, and records the name once', async () => {
     const shell = await shellOnNotices()
     const unknownTopic = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'lamp_memory', scope: ['workspace'] }
@@ -1071,7 +1096,7 @@ describe('Proposal A+ Shell components', () => {
     expect(rejectedFetch.mock.calls.length).toBeGreaterThan(settled)
   })
 
-  it('fetches all 5 HITL sources in unified RBAC, locks tool approval mutations for Workers, and surfaces source failures honestly without imposing a default timeout on apiMutate', async () => {
+  it('fetches every HITL source in unified RBAC, locks tool approval mutations for Workers, and surfaces source failures honestly without imposing a default timeout on apiMutate', async () => {
     // 1. P2-1: apiMutate has NO implicit 15s default timeout (must not abort slow mutations)
     vi.useFakeTimers()
     try {
@@ -1086,7 +1111,7 @@ describe('Proposal A+ Shell components', () => {
       vi.useRealTimers()
     }
 
-    // 2. Signed-in Worker reads all 5 HITL sources; FastApprovalStrip shows pending approval read-only (Admin-only decision)
+    // 2. Signed-in Worker reads every HITL source; FastApprovalStrip shows pending approval read-only (Admin-only decision)
     authSession.value = makeSignedInSession({
       accountId: 'acc-worker-1',
       email: 'worker@example.com',
@@ -1182,7 +1207,7 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
     })
-    expect(container.textContent).toContain('Pending Tool Approvals (조회 실패)')
+    expect(container.textContent).toContain('도구 승인 대기 (조회 실패)')
     expect(container.textContent).toContain('도구 승인 조회 실패')
     expect(container.textContent).toContain('일부 미확인')
     vi.unstubAllGlobals()
@@ -1236,7 +1261,7 @@ describe('Proposal A+ Shell components', () => {
       await new Promise((r) => setTimeout(r, 20))
     })
     expect(container.textContent).toContain('검증 일부만 확인')
-    expect(container.textContent).toContain('Awaiting Verifications (일부만 확인)')
+    expect(container.textContent).toContain('검증 대기 (일부만 확인)')
     expect(container.textContent).toContain('읽기 불가 2건')
 
     // The longest wait comes first; a row without a readable time comes last.
@@ -1288,7 +1313,7 @@ describe('Proposal A+ Shell components', () => {
       kind: 'partial',
       message: expect.stringContaining('대기 기록 누락 1건'),
     })
-    expect(container.textContent).toContain('Awaiting Verifications (1 · 일부만 확인)')
+    expect(container.textContent).toContain('검증 대기 (1 · 일부만 확인)')
     expect(container.textContent).toContain('Review patch')
     expect(container.textContent).toContain('대기 기록 누락 1건')
 
@@ -1321,7 +1346,7 @@ describe('Proposal A+ Shell components', () => {
       await refreshPendingHitl(verifFetch as unknown as typeof fetch)
     })
     expect(effectiveHitlSourceStatus.value.verification).toMatchObject({ kind: 'recovered' })
-    expect(container.textContent).toContain('Awaiting Verifications (복구본 · 읽기 전용)')
+    expect(container.textContent).toContain('검증 대기 (복구본 · 읽기 전용)')
     expect(container.textContent).toContain('last durable snapshot')
     expect(container.textContent).not.toContain('Review patch')
 
@@ -1359,7 +1384,7 @@ describe('Proposal A+ Shell components', () => {
       await refreshPendingHitl(verifFetch as unknown as typeof fetch)
     })
     expect(effectiveHitlSourceStatus.value.verification).toEqual({ kind: 'ok' })
-    expect(container.textContent).not.toContain('Awaiting Verifications')
+    expect(container.textContent).not.toContain('검증 대기')
     vi.unstubAllGlobals()
   })
 
@@ -1761,7 +1786,7 @@ describe('Proposal A+ Shell components', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-subtab="addon:librarian"]')?.getAttribute('aria-current')).toBe('page')
     })
-    expect(container.querySelector('[data-subtab="workflows"]')?.textContent).toContain('Workflows')
+    expect(container.querySelector('[data-subtab="workflows"]')?.textContent).toContain('워크플로')
   })
 
   it('renders no Lane Add-on menu on other subtabs or while none is declared', async () => {
@@ -1942,10 +1967,10 @@ describe('Proposal A+ Shell components', () => {
     const playerLanes = container.querySelector('[data-nav-id="lanes"]') as HTMLAnchorElement
     const playerSettings = container.querySelector('[data-nav-id="settings"]') as HTMLAnchorElement
     expect(playerLanes.getAttribute('data-rbac-locked')).toBe('true')
-    expect(playerLanes.getAttribute('aria-label')).toContain('(멤버 전용)')
-    expect(playerLanes.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('멤버 전용')
-    expect(playerSettings.getAttribute('aria-label')).toContain('(멤버 전용)')
-    expect(playerSettings.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('멤버 전용')
+    expect(playerLanes.getAttribute('aria-label')).toContain('(구성원 전용)')
+    expect(playerLanes.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('구성원 전용')
+    expect(playerSettings.getAttribute('aria-label')).toContain('(구성원 전용)')
+    expect(playerSettings.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('구성원 전용')
 
     const playerProfile = container.querySelector('[data-subtab="profile"]') as HTMLAnchorElement
     const playerMembers = container.querySelector('[data-subtab="members"]') as HTMLAnchorElement
@@ -2063,7 +2088,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-testid="keeper-l2-bar"]')).toBeNull()
     // The Keeper header hides its own copy of these five at every width, so they have to be here.
     expect([...container.querySelectorAll('nav[data-keeper-detail-nav] .ap-subtab')].map(tab => tab.textContent))
-      .toEqual(['대화', '기억', '작업공간', '초상화 · 캔들', '설정'])
+      .toEqual(['대화', '기억', '작업 공간', '초상화 · Candle', '설정'])
 
     // NavRail shortcut keycap badges are hidden from screen readers.
     expect(container.querySelector('.ap-rail-kbd')?.getAttribute('aria-hidden')).toBe('true')

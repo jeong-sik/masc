@@ -415,19 +415,28 @@ workspace occupies the port, choose a free one with `--port 8936`. **Later** and
 ## Your first Keeper on the Patchbay
 
 A new workspace has no Keeper, so the Patchbay's **그룹 · Keeper** shelf shows
-an empty slot. Only an operator who can administer the workspace sees it. Press
-**+ Keeper 만들기** in it and fill in the dialog:
+an empty slot. Only an operator who can administer the workspace sees it.
+Press **+ Keeper 만들기** to open the creation dialog.
 
-- a name;
-- **실행 환경**, where its commands run: `docker` for Docker; `microvm` for Apple
-  Container, nerdctl/Kata or microsandbox, with that backend chosen in
-  **microVM 런타임**; `remote_ssh`, with the endpoint in **원격 SSH 연결**;
-- **샌드박스 이미지** for `docker` and `microvm`: `base` is the image setup built
-  in the backend you chose;
-- **모델 순서**, which models answer. Left as it is, the Keeper follows the default
-  order, which holds the models that setup connected.
+1. Give the Keeper a name such as `scout`.
+2. Write its role in **개별 지시문** (instructions). Try “Complete the requested
+   work and report the result with supporting evidence.” The example shown
+   inside the empty field is a hint. Enter your own text before saving.
+3. Under **실행 환경**, select the environment you prepared. For Docker or
+   microVM, choose the `base` image under **샌드박스 이미지**. For microVM, also
+   select Apple Container, nerdctl/Kata or microsandbox in **microVM 런타임**.
+   For remote SSH, select the endpoint in **원격 SSH 연결**.
+4. Under **언제 일하나**, choose **부르면 답하기** (Answers when called,
+   `on_demand`) for this walkthrough. The Keeper can answer your first message
+   without starting work on its own. If you choose **직접 켤 때만** (`manual`),
+   start the Keeper yourself before sending the first message.
+5. Keep the default **모델 순서** (model order) to use the models connected by
+   setup. Press **만들기**. You can edit the role later in the Keeper's
+   **설정** (Settings).
 
-Everything else changes later under **설정** (Settings) in that Keeper.
+If the Keeper appears in **Keepers** but cannot take a message, check its
+startup status there. The workspace saves the configuration before starting
+the Keeper. If automatic startup is disabled, start the saved Keeper manually.
 
 Open the new Keeper's chat from **Keepers** in the dashboard. In the TUI
 (`masc-tui --base-path "$HOME/masc-workspace"`), press `4` to open **Keepers**, select the Keeper with `↑`/`↓` (`j`/`k`), and press `c`

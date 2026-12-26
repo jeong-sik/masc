@@ -66,7 +66,7 @@ type poll_state =
 
 val record_poll_ok : cursor_rowid:int -> unit
 (** Called after each successful poll. Publishes liveness and the cursor that
-    {!status_json} reports. This setter and the four below call
+    {!status_json} reports. This setter and those below call
     [Gate_connector_announce.changed] when the value they publish changes,
     except the cursor, which moves with every poll. *)
 
@@ -78,9 +78,15 @@ val record_not_started : unit -> unit
 (** Reset poll liveness back to {!Not_started} when the gateway fiber stops
     cleanly on hot-disable or hot-reload. *)
 
-val record_self_chat_guid : string -> unit
-(** Publishes the resolved note-to-self chat handle for {!status_json}, which
-    reports it with the addressable tail redacted. *)
+val record_self_chat_look : (string option, string) result -> unit
+(** Publishes what a look into chat.db for the note-to-self conversation found:
+    its handle, that there is none, or why the look failed. A handle that was
+    found stays when a later look fails. *)
+
+val forget_self_chat : unit -> unit
+(** Nobody has looked yet. The gateway calls this as it starts, right before
+    its first look, so a handle found in another chat.db takes no reply. A start
+    that is refused before that look keeps the handle that was found. *)
 
 val record_startup_error : string -> unit
 val clear_startup_error : unit -> unit
@@ -91,10 +97,10 @@ val clear_startup_error : unit -> unit
 
 val reply_target : chat_guid:string option -> (string, string) result
 (** The Messages.app chat a reply is addressed to, given the conversation the
-    message arrived on. In {!Self_chat} mode that is the resolved note-to-self
-    conversation; in {!Source_chat} mode it is [chat_guid]. Returns an error
-    when the configured mode has no target, so a reply is refused rather than
-    sent to whichever conversation happens to be at hand. *)
+    message arrived on. In {!Self_chat} mode that is the note-to-self
+    conversation, configured or found; in {!Source_chat} mode it is [chat_guid].
+    Returns an error when the configured mode has no target, so a reply is
+    refused rather than sent to whichever conversation happens to be at hand. *)
 
 val send_message :
   ?timeout_sec:float -> chat_guid:string -> content:string -> unit

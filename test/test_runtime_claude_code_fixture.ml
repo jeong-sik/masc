@@ -231,7 +231,7 @@ let run_fixture ?(dynamic_tools = []) ?session_mode
     ?account_home ?(git_author_environment = [])
     ?(admission_timeout_s = 2.0) ?on_session_ready_delay_s
     ?on_turn_started_delay_s ?on_stream_event ?on_input_observation ?on_prompt_sent ?on_spawned
-    ?authorize_input
+    ?authorize_input ?on_terminal_received
     ?(worker_pool = false)
     ?(prompt = "Return the fixture marker") ?(images = []) path =
   Eio_main.run (fun env ->
@@ -273,6 +273,7 @@ let run_fixture ?(dynamic_tools = []) ?session_mode
       ?on_session_ready
       ?authorize_input
       ?on_turn_started
+      ?on_terminal_received
       ?on_stream_event
       ?on_input_observation
       ?on_prompt_sent

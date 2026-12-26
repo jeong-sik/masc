@@ -74,13 +74,6 @@ type turn_ack_result =
   | Turn_selection_withdrawn
 
 
-val peek_when_result :
-  base_path:string ->
-  string ->
-  now:float ->
-  ready:(Keeper_event_queue.stimulus -> bool) ->
-  (Keeper_event_queue.stimulus option, string) result
-
 val pending_selections_result :
   base_path:string ->
   string ->
@@ -94,7 +87,15 @@ val intake_selections_result :
   (Keeper_event_queue_state.pending_selection list, string) result
 (** Read deliverable pending entries under strict [Immediate] priority and
     deterministic [Normal]/[Low] alternation. Schedules whose history
-    cannot authorize delivery remain available to {!pending_selections_result}. *)
+    cannot authorize delivery remain available to {!pending_selections_result},
+    and each is logged. *)
+
+val peek_deliverable_result :
+  base_path:string ->
+  string ->
+  (Keeper_event_queue_state.pending_selection list, string) result
+(** The entries of {!intake_selections_result}, for a look between two intakes.
+    It logs nothing. *)
 
 val admitted_selection_standing_result :
   base_path:string ->

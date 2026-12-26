@@ -107,7 +107,7 @@ export function WizardPick(props: WizardPickProps) {
       ${choices.length === 0
         ? html`
             <div className="pb-wh-empty">
-              "${search}" 에 맞는 트리거가 없습니다. 검색어를 지우거나 <strong>전체</strong> 탭을 눌러 보세요.
+              "${search}"에 맞는 트리거가 없습니다. 검색어를 지우거나 <strong>전체</strong> 탭을 눌러 보세요.
             </div>
           `
         : html`

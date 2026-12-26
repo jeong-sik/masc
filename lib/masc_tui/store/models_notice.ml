@@ -272,10 +272,12 @@ let is_about settings (panel : Models_panel.t)
   | Model { purpose = Add list; _ } ->
       let steps = Result.to_option (Models_edit.steps settings list) in
       is_it list (Option.map List.length steps)
-  | Model { purpose = First_of _; _ } ->
-      Option.fold ~none:false
-        ~some:(fun owner -> Result.is_error (Models_edit.steps settings owner))
-        owner
+  | Model { purpose = New_order chosen; _ } ->
+      (* Of an order with more models it matters which of them it is. *)
+      (chosen = [] || Option.equal Int.equal step (Some (List.length chosen)))
+      && Option.fold ~none:false
+           ~some:(fun owner -> Result.is_error (Models_edit.steps settings owner))
+           owner
   | Model { purpose = Everywhere _ | Describe _; _ }
   | Keepers _ | Orders _ | Find _ | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _
   | Disconnect _ | Remove_login _ ->

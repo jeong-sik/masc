@@ -155,7 +155,11 @@ let error_of_body ~status body = refusal ~action:"the save" ~status body
 
 (* The runtime.toml text the server reads, with the revision and path it read
    it at. *)
-type source = { text : string; revision : string; path : string }
+type source =
+  { text : string
+  ; revision : Runtime_config_projection.config_source_revision
+  ; path : string
+  }
 
 type send_error =
   | Not_acted of string
@@ -288,6 +292,11 @@ let fetch ~clock server =
   in
   let* text = string_field json "source_text" in
   let* revision = string_field json "source_revision" in
+  let* revision =
+    Runtime_config_projection.config_source_revision_of_hex revision
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      "The server's runtime.toml answer has no readable source_revision.")
+  in
   let* path = string_field json "path" in
   Ok { text; revision; path }
 
@@ -314,7 +323,8 @@ let store_source ~clock server source ~edited =
       Yojson.Safe.to_string
         (`Assoc
            [ "source_text", `String edited
-           ; "expected_source_revision", `String source.revision
+           ; ( "expected_source_revision"
+             , `String (Runtime_config_projection.config_source_revision_to_string source.revision) )
            ; "expected_source_path", `String source.path
            ])
     in
@@ -341,7 +351,7 @@ let save ~clock server ~edit =
    this binary does not name is [None]: it is still an endpoint the placement has
    to count, and one to write nothing over. *)
 type voice_ground =
-  { revision : string
+  { revision : Runtime_config_projection.config_source_revision
   ; standalone : string option
   ; speaking : (string * Voice_config.endpoint_kind option) list
   ; hearing : (string * Voice_config.endpoint_kind option) list
@@ -409,7 +419,10 @@ let fetch_voice_ground ~clock server =
   in
   let* revision =
     match answer_field "revision" json with
-    | Some (`String revision) -> Ok revision
+    | Some (`String revision) ->
+      (match Runtime_config_projection.config_source_revision_of_hex revision with
+       | Ok revision -> Ok revision
+       | Error (_ : Agent_core_sha256.hex_error) -> voice_answer_unread "revision")
     | None | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) ->
       voice_answer_unread "revision"
   in
@@ -453,7 +466,10 @@ let table_store ~clock server =
           match fetch ~clock server with
           | Error reason -> Error (Masc.Runtime_table_edit.Not_written reason)
           | Ok source ->
-            if not (String.equal (Masc.Runtime_table_edit.revision_of_observation (observation_of source)) revision)
+            if not
+                 (Runtime_config_projection.equal_config_source_revision
+                    (observation_of source).source_revision
+                    revision)
             then Error Masc.Runtime_table_edit.Changed_meanwhile
             else (
               match edit source.text with
@@ -466,12 +482,9 @@ let table_store ~clock server =
                  (* The answer was lost: what the server holds now says whether
                     the edit landed. *)
                  | Error (Unanswered detail) ->
-                   let revision_of text =
-                     Masc.Runtime_table_edit.revision_of_observation (observation_of { source with text })
-                   in
                    (match fetch ~clock server with
-                    | Ok now when String.equal (revision_of now.text) (revision_of edited) -> Ok ()
-                    | Ok now when String.equal (revision_of now.text) (revision_of source.text) ->
+                    | Ok now when String.equal now.text edited -> Ok ()
+                    | Ok now when String.equal now.text source.text ->
                       Error (Masc.Runtime_table_edit.Not_written ("the server did not answer the save: " ^ detail))
                     | Ok (_ : source) ->
                       Error

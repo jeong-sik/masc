@@ -1,0 +1,276 @@
+/* What the person says about the drafts: straps for the reasons, words, and 「맡기기」. */
+
+.db-hand {
+  position: relative;
+  display: grid;
+  gap: var(--sp-3);
+  max-height: 46cqh;
+  overflow-y: auto;
+  padding: var(--sp-4) clamp(16px, 2cqi, 24px) var(--sp-1);
+  font-size: var(--fs-16);
+  animation: db-risen var(--t-med) var(--ease-out);
+}
+
+/* What comes up under a finger that taps twice takes nothing before it has settled. */
+@keyframes db-risen {
+  from { opacity: 0; transform: translateY(24px); pointer-events: none; }
+  99% { pointer-events: none; }
+}
+
+.db-why {
+  display: grid;
+  gap: var(--sp-2) var(--sp-4);
+  align-items: center;
+}
+
+.db-why > p {
+  font-weight: 600;
+}
+
+/* ── Straps ── */
+
+.db-straps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  list-style: none;
+}
+
+/* One woven strap for each facet, with its name on a label that is sewn on. */
+.db-strap {
+  position: relative;
+  display: grid;
+  flex: 1 1 78px;
+  max-width: 132px;
+  height: 44px;
+  overflow: hidden;
+  place-items: center;
+  border-radius: 3px;
+  background: var(--db-strap);
+  box-shadow: inset 0 1px 0 #ffffff59, inset 0 -1px 0 #0000004d, 0 1px 2px #00000059;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+
+button.db-strap {
+  cursor: pointer;
+}
+
+/* Five or six of them lie in two rows of three. */
+.db-straps:has(> :nth-child(5)) > .db-strap {
+  flex-basis: 30%;
+}
+
+.db-strap > span {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  min-width: 48px;
+  height: 30px;
+  padding: 0 7px;
+  place-items: center;
+  color: #191c1b;
+  background: #ffffff;
+  box-shadow: 0 1px 2px #00000066;
+  outline: 1px dashed #191c1b66;
+  outline-offset: -4px;
+}
+
+/* Taken: the label is turned, and a tick is stamped on the strap, which says so without the colour. */
+.db-strap:is([aria-pressed="true"], [data-tight]) > span {
+  color: #ffffff;
+  background: var(--db-metal);
+  outline-color: #ffffff80;
+}
+
+.db-strap[aria-pressed="true"]::after {
+  content: "✓";
+  content: "✓" / "";
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  width: 20px;
+  height: 20px;
+  border-bottom-left-radius: 4px;
+  color: #ffffff;
+  background: var(--db-tied);
+  font-size: var(--fs-13);
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+.db-strap[data-facet="colour"] {
+  --db-strap: linear-gradient(#26150d 0 10%, #efb82c 0 34%, #fffaf0 0 44%, #98481a 0 56%, #fffaf0 0 66%, #efb82c 0 90%, #26150d 0);
+}
+
+.db-strap[data-facet="type"] {
+  --db-strap: #191919;
+}
+
+.db-strap[data-facet="type"]::before {
+  content: "가나다라마바사아자차카타파하가나다라마바사아자차카타파하";
+  content: "가나다라마바사아자차카타파하가나다라마바사아자차카타파하" / "";
+  position: absolute;
+  left: 3px;
+  color: #ffffff;
+  font-size: var(--fs-16);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+
+/* A tape measure. */
+.db-strap[data-facet="scale"] {
+  --db-strap:
+    repeating-linear-gradient(90deg, #191c1b 0 1.5px, transparent 1.5px 30px) 0 100% / 100% 60% no-repeat,
+    repeating-linear-gradient(90deg, #191c1b 0 1px, transparent 1px 6px) 0 100% / 100% 32% no-repeat,
+    #ffcb2e;
+}
+
+.db-strap[data-facet="space"] {
+  --db-strap:
+    repeating-linear-gradient(90deg, #ffffff 0 9px, transparent 9px 16px) 0 7px / 100% 2.5px no-repeat,
+    repeating-linear-gradient(90deg, #ffffff 0 9px, transparent 9px 16px) 0 calc(100% - 7px) / 100% 2.5px no-repeat,
+    #2456e0;
+}
+
+.db-strap[data-facet="shape"] {
+  --db-strap:
+    radial-gradient(circle, #ffffff 4.6px, transparent 5.2px) 0 0 / 18px 100%,
+    #e2432e;
+}
+
+.db-strap[data-facet="motion"] {
+  --db-strap: repeating-linear-gradient(115deg, #7c35c9 0 9px, #b98bf0 9px 15px);
+}
+
+/* ── Words, and handing in ── */
+
+.db-say {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+}
+
+.db-room .db-words {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(4lh + 22px);
+  min-height: 48px;
+  padding: 11px var(--sp-3);
+  border: 0;
+  border-radius: 4px;
+  resize: none;
+  field-sizing: content;
+  color: var(--db-ink);
+  background: var(--db-soft);
+  font: inherit;
+  font-size: max(16px, var(--fs-16));
+  line-height: 1.6;
+}
+
+.db-words::placeholder {
+  color: var(--db-quiet);
+  opacity: 1;
+}
+
+.db-hand-in {
+  flex: none;
+  min-width: 112px;
+  font-weight: 700;
+}
+
+/* Under the button that it speaks of. */
+.db-hears {
+  text-align: end;
+}
+
+.db-note {
+  line-height: 1.5;
+}
+
+/* It stays for a screen reader, which hears only of what changes in a place that it knows. */
+.db-note:empty {
+  position: absolute;
+}
+
+/* ── The answer that stands ── */
+
+.db-verdict {
+  font-size: var(--fs-28);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.db-quote {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+.db-left > small {
+  display: block;
+  color: var(--db-quiet);
+  font-size: var(--fs-14);
+}
+
+.db-hand .db-quiet {
+  color: var(--db-quiet);
+  font-size: var(--fs-14);
+}
+
+.db-next {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.db-next > .db-key {
+  flex: 1 1 0;
+}
+
+@container db-room (width >= 720px) {
+  .db-why {
+    grid-template-columns: auto 1fr;
+  }
+
+  .db-straps > .db-strap.db-strap {
+    flex: 0 1 auto;
+    width: 104px;
+  }
+
+  .db-said {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-3) var(--sp-5);
+  }
+
+  .db-next {
+    margin-left: auto;
+  }
+
+  .db-next > .db-key {
+    flex: none;
+  }
+}
+
+/* Why and in words, side by side. */
+@container db-room (width >= 1000px) {
+  .db-hand:not(.db-said) {
+    grid-template-columns: auto minmax(280px, 1fr);
+    align-items: end;
+    gap: var(--sp-3) var(--sp-5);
+  }
+
+  .db-hand > :is(.db-say:first-child, .db-hears, .db-note) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (height < 500px) {
+  .db-hand {
+    gap: var(--sp-2);
+    padding-top: var(--sp-2);
+  }
+}

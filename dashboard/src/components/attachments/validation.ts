@@ -336,7 +336,7 @@ export function formatAttachmentOrigin(origin?: string | null): string | null {
     case 'model_generated':
       return '모델 생성'
     case 'board_upload':
-      return '게시판 첨부'
+      return 'Board 첨부'
     default:
       return origin
   }

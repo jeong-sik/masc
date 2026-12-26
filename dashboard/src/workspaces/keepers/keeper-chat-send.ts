@@ -8,25 +8,24 @@ import {
   type ComposerAttachmentItem,
 } from '../../components/attachments'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import type { ChatFramePosition } from '../../lib/keeper-chat-frame-position'
 import { randomUuid } from '../../lib/uuid'
 import { createAssistantStream, type AssistantStreamHost } from './chat-assistant-stream'
+import type { CutReply } from './chat-observer-follower'
 import type { ChatOperations } from './chat-operations'
 import {
   dropSubmission,
   notifySubmission,
-  pendingSubmission,
   releaseSubmission,
   trackSubmission,
 } from './chat-pending-submissions'
 import type { ChatRead } from './chat-reads'
 import { acceptedReplyState } from './chat-stream-notices'
-import { canAccessKeeperPrivateContent } from './keeper-access'
 import { parseApprovalCommand, type KeeperChatApprovalsHandle } from './keeper-chat-approvals'
 import type { BtwQuery } from './keeper-chat-btw'
 import { keeperChatDraftScope, returnedOperationId, returnMessage, type KeeperChatDraft } from './keeper-chat-draft'
 import type { ChatMessages } from './keeper-chat-messages'
 import type { ChatScope } from './keeper-chat-scope'
-import { recoverCutReplyFromJournal } from './chat-reply-journal'
 import { streamKeeperChat } from './chat-stream'
 import { type ChatSubmitMode, enqueueKeeperChat, type SteerTarget } from './chat-submit'
 import { fetchKeeperChatControl } from './keeper-roster-read'
@@ -35,7 +34,7 @@ import type { ChatDeliveryState, ChatTranscriptEntry, KeeperRosterItem } from '.
 const STEERED_STREAM = Symbol('steered chat stream')
 
 /** A hidden tab opens no stream, so a message that waits for the control read to end cannot go out. */
-const HIDDEN_BEFORE_SENT = '보내기 전에 채팅 화면이 비활성화되었습니다.'
+const HIDDEN_BEFORE_SENT = '보내기 전에 대화 화면이 비활성화되었습니다.'
 
 /** `queue` waits for the running turn to end. `steer` interrupts it. */
 export type SendIntent = 'queue' | 'steer'
@@ -64,8 +63,6 @@ export interface ChatSend {
   /** A message is being handed to the server's queue behind the running turn. */
   readonly isQueueing: boolean
   readonly submit: (intent: SendIntent) => Promise<void>
-  /** Asks the server what became of a reply whose stream was cut. */
-  readonly recoverCut: (assistantId: string, operationId: string) => Promise<void>
   readonly abortStream: (reason?: string) => void
   /** Gives up the stream and everything held for it: the chat leaves this Keeper. */
   readonly abandon: () => void
@@ -120,6 +117,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
   readonly composerRef: RefObject<HTMLTextAreaElement | null>
   readonly forceBottom: () => void
   readonly refresh: (...reads: ChatRead[]) => void
+  readonly followCut: (cut: CutReply) => void
   readonly onMutated: () => void
 }): ChatSend {
   const { scope, messages, operations, streamHost, draft, draftScope, refresh } = chat
@@ -169,49 +167,6 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
       : entries)
   }
 
-  const recoverCut = async (assistantId: string, operationId: string) => {
-    const submission = pendingSubmission(operationId)
-    if (submission) {
-      if (!submission.inFlight) refresh('delivery')
-      return
-    }
-    if (!canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())) {
-      updateEntry(assistantId, (m) => ({
-        ...m,
-        cutStream: false,
-        deliveryState: m.content ? 'Delivered' : 'Failed',
-        errorDetail: m.content ? undefined : '스트림이 중단되었습니다. 대화 이력을 새로고침했습니다.',
-      }))
-      refresh('history', 'queue', 'waiting')
-      return
-    }
-    const stillShown = scope.hold(keeper.name)
-    updateEntry(assistantId, (m) => ({ ...m, deliveryState: 'Confirming_delivery' }))
-    const recovered = await recoverCutReplyFromJournal(keeper.name, operationId, { ownership: keeper.ownership })
-    if (!stillShown()) return
-    if (recovered.ok) {
-      const { state, text, executionId, turnRef, failureDetail } = recovered.value
-      const observed = acceptedReplyState(state)
-      updateEntry(assistantId, (m) => ({
-        ...m,
-        content: text || m.content,
-        replyOperationId: executionId ?? m.replyOperationId,
-        turnRef: turnRef ?? m.turnRef,
-        deliveryState: state === 'Succeeded' ? 'Cut_recovered' : observed.delivery,
-        cutStream: state === 'Queued' || state === 'Running',
-        errorDetail: failureDetail ?? observed.detail ?? undefined,
-      }))
-      refresh('history')
-      return
-    }
-    if (recovered.error.kind === 'epoch_stale' || recovered.error.kind === 'aborted') return
-    updateEntry(assistantId, (m) => ({
-      ...m,
-      deliveryState: 'Failed',
-      errorDetail: `저널 복구 실패: ${recovered.error.message}`,
-    }))
-  }
-
   /**
    * Resolves the Steer control token BEFORE touching the stream slot. Without
    * a token a Steer is only a queued message, and it must not abort the
@@ -237,7 +192,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     })
     if (!stillShown() || !isDraftOwned()) return null
     if (!control.ok && (control.error === 'workspace_unconfirmed' || chat.controlToken === null)) {
-      draft.problem.value = 'Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.'
+      draft.problem.value = 'Keeper 작업 공간을 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.'
       return null
     }
     const token = (control.ok ? control.value.controlToken : null) ?? chat.controlToken
@@ -245,7 +200,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     if (token) {
       setControlToken(token)
     } else if (operations.isStreaming() || autonomousTurn !== null) {
-      draft.problem.value = '실행 중인 턴에 끼어들려면 control token 이 필요합니다. 잠시 뒤 다시 시도하거나 Enter 로 보내세요.'
+      draft.problem.value = '실행 중인 턴에 끼어들려면 control token이 필요합니다. 잠시 뒤 다시 시도하거나 Enter로 보내세요.'
       return null
     }
     return { token, autonomousTurn }
@@ -348,6 +303,8 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     stream.current = controller
     let isAccepted = false
     let isStarted = false
+    let executionId = operationId
+    let readTo: ChatFramePosition | null = null
     let outcome: { readonly terminal: boolean; readonly error: string | null } = { terminal: false, error: null }
     const reply = createAssistantStream(streamHost, {
       assistantId: assistant.id,
@@ -359,8 +316,9 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
       },
       updateAssistant: (update) => updateEntry(assistant.id, update),
       updateExistingAssistant: (update) => updateEntry(assistant.id, update),
-      onBatchBound: (memberId, executionId) => {
+      onBatchBound: (memberId, boundTo) => {
         if (memberId !== operationId) return
+        executionId = boundTo
         operations.bindStreaming({ operationId, executionId })
         takeOverExecution(executionId)
         updateEntry(assistant.id, (entry) => ({ ...entry, replyOperationId: executionId }))
@@ -380,6 +338,7 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
           isStarted = true
           track(message)
         },
+        onRead: (position) => { readTo = position },
         callbacks: {
           ...reply.callbacks,
           onRefused: (reason) => takeBack(message, `전송 실패: ${reason}`),
@@ -393,15 +352,19 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
       }
       const holdsStream = streamRun.current === run
       const wasSteered = controller.signal.reason === STEERED_STREAM
-      // A steer leaves the prior reply in this view, including text already read.
-      if (stillShown() && ((holdsStream && !controller.signal.aborted) || wasSteered)) {
-        reply.flushAndCancel()
-      } else {
-        reply.cancelPending()
-      }
       if (holdsStream) {
         operations.endStreaming()
         if (scope.isMounted()) setIsStreaming(false)
+      }
+      // A steer leaves the prior reply in this view, including text already read.
+      if (!stillShown() || !(wasSteered || (holdsStream && !controller.signal.aborted))) {
+        reply.cancelPending()
+      } else if (isAccepted && !outcome.terminal) {
+        // The Keeper goes on with it, or has yet to begin.
+        reply.flush()
+        chat.followCut({ operationId, executionId, assistantId: assistant.id, stream: reply, readTo })
+      } else {
+        reply.flushAndCancel()
       }
     }
     if (
@@ -413,16 +376,10 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
       return
     }
 
-    // Mid-stream cut without RUN_FINISHED -> explicit HTTP rejection already
-    // returned terminal=true via onError. Any non-terminal cut here either had
-    // acceptance confirmed or dropped mid-transport with uncertain server receipt;
+    // The connection broke before the server said that it has the message, and the server can have it:
     // reconcile against journal + queue by operationId before concluding Failed.
-    if (!outcome.terminal && !controller.signal.aborted) {
-      if (isAccepted) {
-        updateEntry(user.id, (m) => (m.deliveryState === 'Sending' ? { ...m, deliveryState: 'Delivered' } : m))
-        updateEntry(assistant.id, (m) => ({ ...m, cutStream: true, deliveryState: 'Confirming_delivery' }))
-        await recoverCut(assistant.id, operationId)
-      } else if (isStarted) {
+    if (!outcome.terminal && !controller.signal.aborted && !isAccepted) {
+      if (isStarted) {
         updateEntry(user.id, (m) => ({ ...m, deliveryState: 'Confirming_delivery' }))
         updateEntry(assistant.id, (m) => ({ ...m, cutStream: true, deliveryState: 'Confirming_delivery' }))
         refresh('delivery')
@@ -430,7 +387,6 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
         takeBack(message, HIDDEN_BEFORE_SENT)
       }
     }
-    if (!stillShown()) return
     refresh('history', 'queue', 'waiting')
     chat.onMutated()
   }
@@ -509,7 +465,6 @@ export function useChatSend(keeper: KeeperRosterItem, chat: {
     isStreaming,
     isQueueing,
     submit,
-    recoverCut,
     abortStream: useCallback((reason?: string) => stream.current?.abort(reason), []),
     abandon: useCallback(() => {
       streamRun.current += 1

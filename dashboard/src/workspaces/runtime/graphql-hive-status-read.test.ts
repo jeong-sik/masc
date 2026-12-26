@@ -234,7 +234,7 @@ describe('GraphqlHiveStatusCard', () => {
       usage: { kind: 'off', reason: 'settings' },
       publish: { kind: 'published', at: 1_700_000_000, initial: true, valid: false, link: null, pairWriteError: null },
     })} />`)
-    expect(cardText(invalid.container, 'graphql-hive-publish')).toBe('등록됨 · Hive 가 유효하지 않다고 봤습니다')
+    expect(cardText(invalid.container, 'graphql-hive-publish')).toBe('등록됨 · Hive가 유효하지 않다고 봤습니다')
     expect(cardText(invalid.container, 'graphql-hive-status')).toContain('첫 버전')
 
     const retry = render(html`<${GraphqlHiveStatusCard} read=${value({
@@ -259,7 +259,7 @@ describe('GraphqlHiveStatusCard', () => {
       usage: { kind: 'off', reason: 'settings' },
     })} />`)
     expect(cardText(container, 'graphql-hive-publish')).toBe('이미 등록한 스키마라 건너뜀')
-    expect(cardText(container, 'graphql-hive-deployment')).toBe('멈춤 · Hive 가 등록을 거절함')
+    expect(cardText(container, 'graphql-hive-deployment')).toBe('멈춤 · Hive가 등록을 거절함')
     expect(cardText(container, 'graphql-hive-deployment-detail')).toBe('Invalid input')
   })
 

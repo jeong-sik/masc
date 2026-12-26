@@ -251,7 +251,7 @@ export function AddonStrip(props: AddonStripProps) {
           <a href=${`#${entityPath(ROUTE.lanesAddons, installed.installationId)}`}
             aria-label=${`${card.name} 작업 열기`}>작업 열기</a>
           ${props.isAdmin && html`<a href=${`#${addonSettingsPath(installed.installationId)}`}
-            aria-label=${`${card.name} 플러그인 설정`}>설정</a>`}
+            aria-label=${`${card.name} Add-on 설정`}>설정</a>`}
           ${installed.enabled === false && html`<span>꺼짐</span>`}
         </div>
       `}

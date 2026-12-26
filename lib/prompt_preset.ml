@@ -1275,8 +1275,7 @@ let commit_runtime_restore ~on_replaced ~(observation : Runtime_config_projectio
   Runtime_models_commit.edit_models
     ~replace_file
     ~runtime_config_path:observation.path
-    ~expected_source_revision:
-      (Runtime_config_projection.config_source_revision_to_string observation.source_revision)
+    ~expected_source_revision:observation.source_revision
     changes
   |> Result.map (fun ({ receipt; comments_lost; _ } : Runtime_models_commit.models_edit) ->
     { receipt; comments_lost })

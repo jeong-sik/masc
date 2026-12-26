@@ -46,16 +46,33 @@ module Stdio_transport = struct
       |> Result.map_error (fun detail -> "JSON-RPC parse error: " ^ detail)
   ;;
 
+  let rec is_blank text at =
+    at = Cstruct.length text
+    ||
+    match Cstruct.get_char text at with
+    | ' ' | '\012' | '\n' | '\r' | '\t' -> is_blank text (at + 1)
+    | _ -> false
+  ;;
+
   let rec read_message t =
     if t.closed
     then None
     else (
-      match String.trim (Eio.Buf_read.line t.reader) with
-      | "" -> read_message t
-      | text ->
-        (* The line has left the reader. A cancellation from here on must not
-           drop the message it holds. *)
-        Some (Eio.Cancel.protect (fun () -> t.offload.offload (fun () -> decode text)))
+      match Wire_line.next t.reader with
+      | line when is_blank (Wire_line.text line) 0 ->
+        Wire_line.consume t.reader line;
+        read_message t
+      | line ->
+        (* The message is whole. A cancellation from here on must not drop it.
+           It stays in the reader until it is parsed, so that [offload] copies
+           it too: one call reads at a time, and it is this one. *)
+        Some
+          (Eio.Cancel.protect (fun () ->
+             Fun.protect
+               ~finally:(fun () -> Wire_line.consume t.reader line)
+               (fun () ->
+                  t.offload.offload (fun () ->
+                    decode (String.trim (Cstruct.to_string (Wire_line.text line)))))))
       | exception End_of_file -> None
       | exception (Eio.Io _ as exn) ->
         close t;

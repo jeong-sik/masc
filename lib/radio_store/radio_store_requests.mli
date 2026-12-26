@@ -97,3 +97,9 @@ val answer :
     ([None] for the operator). Read live timetables, shifts, other commitments
     and the request under one write lock. [mark_effect] is called immediately
     before a change, never on refusal or a repeat of an earlier answer. *)
+
+val invoke :
+  Radio_store_database.t -> load:(unit -> (Radio_station.Config.t, string) result) ->
+  by:string option -> now:(unit -> float) -> mark_effect:(unit -> unit) ->
+  reply -> (Yojson.Safe.t, Radio_store_command.trouble) result
+(** Like {!answer}, loading the settings only once the writer lock is held. *)

@@ -690,6 +690,228 @@ let test_help_overlay_live_filter_and_esc () =
     (Option.equal Nav.equal_overlay m_closed.nav.overlay
        (Some (Nav.Settings Nav.Settings_general_ui)))
 
+let press_config model event = fst (Update.step ~now:t0 model (Msg.Key_event event))
+
+let type_keeper_name (m : Model.t) suffix =
+  let typing = press_config m (char_key "n") in
+  String.fold_left
+    (fun model c -> press_config model (char_key (String.make 1 c))) typing suffix
+
+let name_keeper m suffix =
+  press_config (type_keeper_name m suffix) (key Keymap.Input.Enter)
+
+let keeper_draft () =
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let tab = Nav.Settings_keepers_companies in
+  let m = name_keeper
+    { m with nav = { m.nav with overlay = Some (Nav.Settings tab) };
+             config = Config_store.set_tab tab Config_store.empty } "alpha" in
+  let stage key value =
+    Config_store.stage_patch ~full_key:("keeper." ^ key)
+      (Wire_config.Set_scalar { table = "keeper"; key; value })
+  in
+  let config =
+    m.config |> stage "instructions" "자료를 대조합니다."
+    |> stage "sandbox_profile" "docker" |> stage "sandbox_image" "base"
+  in
+  { m with config }
+
+let send_config ~dry_run m =
+  let event = if dry_run then char_key "d" else char_key ~ctrl:true "s" in
+  let next, cmds = Update.step ~now:t0 m (Msg.Key_event event) in
+  match List.filter_map (function
+      | Cmd.Http_post { req = Cmd.Post_config_patch req; _ } -> Some req
+      | _ -> None) (Cmd.flatten cmds) with
+  | [ submission ] when Bool.equal submission.patch.dry_run dry_run -> next, submission
+  | _ -> Alcotest.fail "expected one config request in the chosen mode"
+
+let config_reply (m : Model.t) submission result =
+  let reply = Msg.Reply_config_patch { submission; result } in
+  Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply })
+
+let keeper_save ops : Cmd.config_submission =
+  { preview_generation = 0;
+    patch = { target = Wire_config.Target_keeper "alpha"; keeper_name = Some "alpha";
+              expected_sha256 = Some "a"; dry_run = false; ops } }
+
+let config_result ~dry_run name : Wire_config.patch_response =
+  { applied = not dry_run; dry_run; target = "keepers/" ^ name ^ ".toml";
+    changed = true; before_sha256 = "before"; new_sha256 = "after";
+    snapshot_id = None; snapshot_path = None; reload_scope = Wire_config.Next_turn;
+    unified_diff = ""; diff_hunks = []; validation_warnings = [] }
+
+let test_renamed_keeper_reply ~dry_run () =
+  let sent, alpha = send_config ~dry_run (keeper_draft ()) in
+  let renamed = name_keeper sent "b" in
+  let waiting, beta = send_config ~dry_run renamed in
+  let check_name = Alcotest.check (Alcotest.option Alcotest.string) in
+  check_name "first request" (Some "alpha") alpha.patch.keeper_name;
+  check_name "renamed request" (Some "alphab") beta.patch.keeper_name;
+  Alcotest.(check int) "all creation settings carried forward" 3 (List.length beta.patch.ops);
+  let late outcome =
+    let next, commands = config_reply waiting alpha outcome in
+    let _, retry = send_config ~dry_run:false next in
+    check_name "still saving the renamed Keeper" beta.patch.keeper_name retry.patch.keeper_name;
+    Alcotest.(check bool) "the next save keeps all submitted fields" true
+      (retry.patch.ops = beta.patch.ops);
+    Alcotest.(check bool) "no refetch for the new name" false
+      (List.exists (function
+          | Cmd.Http_get { req = Cmd.Get_config_schema _; _ } -> true
+          | _ -> false) (Cmd.flatten commands));
+    Alcotest.(check bool) "the renamed request still awaits its own answer" true
+      (if dry_run then next.config.dry_run_preview = Config_store.Dry_run_loading
+       else match next.config.save_state with Config_store.Save_in_flight _ -> true | _ -> false);
+    next
+  in
+  let response = config_result ~dry_run "alpha" in
+  let after_old = late (Ok response) in
+  let refusal = Error (Msg.Http_error { status = 409; body = ""; api_error = None }) in
+  ignore (late refusal : Model.t);
+  let refused, _ = config_reply waiting beta refusal in
+  Alcotest.(check bool) "own refusal reaches the right draft" true
+    (if dry_run then
+       match refused.config.dry_run_preview with Config_store.Dry_run_failed _ -> true | _ -> false
+     else match refused.config.save_state with Config_store.Save_failed _ -> true | _ -> false);
+  let _, retry = send_config ~dry_run:false refused in
+  Alcotest.(check bool) "own refusal preserves the changes to retry" true
+    (retry.patch.ops = beta.patch.ops);
+  let own = config_result ~dry_run "alphab" in
+  let current, _ = config_reply after_old beta (Ok own) in
+  if dry_run then (
+    Alcotest.(check bool) "own preview available" true
+      (current.config.dry_run_preview = Config_store.Dry_run_ready own);
+    let renamed_again = name_keeper current "c" in
+    Alcotest.(check bool) "already shown preview cleared on rename" true
+      (renamed_again.config.dry_run_preview = Config_store.Dry_run_idle))
+  else (
+    Alcotest.(check int) "own save clears the submitted fields" 0
+      (Config_store.dirty_count current.config);
+    let elsewhere = Config_store.set_target Wire_config.Target_runtime renamed.config in
+    let inactive, _ = config_reply { renamed with config = elsewhere } alpha (Ok response) in
+    let restored = Config_store.set_target Wire_config.Target_keeper_create inactive.config in
+    let _, save = send_config ~dry_run:false { renamed with config = restored } in
+    Alcotest.(check bool) "switching targets keeps the renamed draft" true
+      (save.patch = beta.patch))
+
+let test_save_while_naming () =
+  let sent, alpha = send_config ~dry_run:false (keeper_draft ()) in
+  let saved = config_result ~dry_run:false "alpha" in
+  let finish suffix event =
+    let editing = type_keeper_name sent suffix in
+    let acknowledged, _ = config_reply editing alpha (Ok saved) in
+    press_config acknowledged (key event)
+  in
+  let renamed = finish "b" Keymap.Input.Enter in
+  let _, next = send_config ~dry_run:false renamed in
+  Alcotest.(check (option string)) "the next submission uses the edited name"
+    (Some "alphab") next.patch.keeper_name;
+  Alcotest.(check bool) "the new Keeper inherits the fields present when typing began"
+    true (next.patch.ops = alpha.patch.ops);
+  let keep_original (m : Model.t) =
+    Alcotest.(check bool) "the name editor closed" false (Config_store.is_editing_field m.config);
+    Alcotest.(check string) "the original name stays" "alpha" m.config.new_keeper_name;
+    Alcotest.(check int) "the successful save remains acknowledged" 0
+      (Config_store.dirty_count m.config);
+    Alcotest.(check bool) "no second draft after cancelling or keeping the name" true
+      (m.config.save_state = Config_store.Save_succeeded saved)
+  in
+  keep_original (finish "b" Keymap.Input.Escape);
+  keep_original (finish "" Keymap.Input.Enter)
+
+let test_repeated_preview () =
+  let pending, first = send_config ~dry_run:true (keeper_draft ()) in
+  let waiting, second = send_config ~dry_run:true pending in
+  let body s = Cmd.post_request_body (Cmd.Post_config_patch s) in
+  Alcotest.(check bool) "both requests send the same patch to the server" true
+    (body first = body second && body first = Wire_config.encode_patch_request first.patch);
+  let latest = config_result ~dry_run:true "alpha" in
+  let earlier = { latest with new_sha256 = "earlier" } in
+  let ready, _ = config_reply waiting second (Ok latest) in
+  let config = Config_store.move_dry_run_scroll ~max_scroll:6 ~delta:2 ready.config in
+  let reading = { ready with config } in
+  let check outcome =
+    let pending, _ = config_reply waiting first outcome in
+    Alcotest.(check bool) "an earlier reply cannot finish the pending preview" true
+      (pending.config.dry_run_preview = Config_store.Dry_run_loading);
+    let kept, _ = config_reply reading first outcome in
+    Alcotest.(check bool) "the latest preview stays on screen" true
+      (kept.config.dry_run_preview = Config_store.Dry_run_ready latest);
+    Alcotest.(check int) "the reader keeps their place" 2 kept.config.dry_run_scroll_offset
+  in
+  check (Ok earlier);
+  check (Error (Msg.Http_error { status = 409; body = ""; api_error = None }))
+
+let settings_file (m : Model.t) (target : Wire_config.config_target) file_sha256 =
+  let keeper =
+    match target with
+    | Target_keeper name -> Some name
+    | Target_runtime | Target_keeper_create -> None
+  in
+  let schema : Wire_config.config_schema =
+    { target; keeper; file_exists = true; file_sha256; sections = [] }
+  in
+  let config =
+    m.config |> Config_store.set_target target |> Config_store.apply_schema ~observed_at:t0 schema
+  in
+  { m with config }
+
+let test_keeper_preview_after_role_change ~creating () =
+  let draft = keeper_draft () in
+  let draft =
+    if creating then draft
+    else
+      let stored = settings_file draft (Wire_config.Target_keeper "alpha") "before" in
+      let config =
+        Config_store.stage_patch ~full_key:"keeper.instructions"
+          (Wire_config.Set_scalar { table = "keeper"; key = "instructions"; value = "첫 역할" })
+          stored.config
+      in
+      { stored with config }
+  in
+  let waiting, old = send_config ~dry_run:true draft in
+  let role = Wire_config.Set_scalar
+    { table = "keeper"; key = "instructions"; value = "서로 다른 값을 표시합니다." } in
+  let config = Config_store.stage_patch ~full_key:"keeper.instructions" role waiting.config in
+  let revised, current = send_config ~dry_run:true { waiting with config } in
+  let response = config_result ~dry_run:true "alpha" in
+  let late, _ = config_reply revised old (Ok response) in
+  Alcotest.(check bool) "a preview of the previous role cannot take over" true
+    (late.config.dry_run_preview = Config_store.Dry_run_loading);
+  let ready, _ = config_reply late current (Ok response) in
+  Alcotest.(check bool) "the revised role gets its own preview" true
+    (ready.config.dry_run_preview = Config_store.Dry_run_ready response);
+  let _, save = send_config ~dry_run:false ready in
+  Alcotest.(check bool) "the save uses the revised role" true (List.mem role save.patch.ops)
+
+let test_preview_file_revision () =
+  let check target table key file =
+    let loaded = settings_file (keeper_draft ()) target "before" in
+    let edit = Wire_config.Set_scalar { table; key; value = "one" } in
+    let config = Config_store.stage_patch ~full_key:(table ^ "." ^ key) edit loaded.config in
+    let waiting, sent = send_config ~dry_run:true { loaded with config } in
+    let response = { (config_result ~dry_run:true "alpha") with target = file } in
+    let shown, _ = config_reply waiting sent (Ok response) in
+    let same = settings_file shown target "before" in
+    Alcotest.(check bool) "reading the same file keeps its preview" true
+      (same.config.dry_run_preview = Config_store.Dry_run_ready response);
+    let changed = settings_file same target "new-version" in
+    Alcotest.(check bool) "a new file revision retires the old preview" true
+      (changed.config.dry_run_preview = Config_store.Dry_run_idle);
+    let pending, fresh = send_config ~dry_run:true changed in
+    let delayed, _ = config_reply pending sent (Ok response) in
+    Alcotest.(check bool) "the previous revision cannot answer for the new one" true
+      (delayed.config.dry_run_preview = Config_store.Dry_run_loading);
+    let current = { response with before_sha256 = "new-version" } in
+    let ready, _ = config_reply delayed fresh (Ok current) in
+    Alcotest.(check bool) "the matching preview settles" true
+      (ready.config.dry_run_preview = Config_store.Dry_run_ready current);
+    let _, save = send_config ~dry_run:false ready in
+    Alcotest.(check bool) "the edit stays staged for the displayed file" true
+      (save.patch.expected_sha256 = Some "new-version" && save.patch.ops = [edit])
+  in
+  check (Wire_config.Target_keeper "alpha") "keeper" "instructions" "keepers/alpha.toml";
+  check Wire_config.Target_runtime "runtime" "default_route" "runtime.toml"
+
 let suites =
   [ ( "domains"
     , [ Alcotest.test_case "knowledge defaults & config strict patch" `Quick
@@ -702,7 +924,21 @@ let suites =
             test_help_overlay_live_filter_and_esc
       ] )
   ; ( "settings"
-    , [ Alcotest.test_case "round1 Settings tabs/target reset & I->Esc->Ctrl+K/?"
+    , [ Alcotest.test_case "renamed Keeper keeps its draft across an earlier save" `Quick
+            (test_renamed_keeper_reply ~dry_run:false)
+      ; Alcotest.test_case "renamed Keeper keeps its own preview" `Quick
+            (test_renamed_keeper_reply ~dry_run:true)
+      ; Alcotest.test_case "a save can finish while typing the next Keeper name" `Quick
+            test_save_while_naming
+      ; Alcotest.test_case "only the most recent identical preview can settle" `Quick
+            test_repeated_preview
+      ; Alcotest.test_case "new Keeper preview follows the edited role" `Quick
+            (test_keeper_preview_after_role_change ~creating:true)
+      ; Alcotest.test_case "existing Keeper preview follows the edited role" `Quick
+            (test_keeper_preview_after_role_change ~creating:false)
+      ; Alcotest.test_case "config preview follows its file revision" `Quick
+            test_preview_file_revision
+      ; Alcotest.test_case "round1 Settings tabs/target reset & I->Esc->Ctrl+K/?"
             `Quick test_round1_settings_and_overlay_transitions
       ; Alcotest.test_case
             "config schema+meta applied atomically (task-3789/#53658)" `Quick
@@ -1264,6 +1500,31 @@ let suites =
               in
               Alcotest.(check bool) "Knowledge > Artifacts '>' steps to revision 3"
                 true (has_rev_get 3 cmds_gt);
+              let other = { art_entry with id = "other-publication" } in
+              let waiting =
+                let knowledge =
+                  k_art
+                  |> Knowledge_documents_store.apply_artifacts ~observed_at:t0
+                       [ art_entry; other ]
+                  |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t1
+                       art_detail
+                  |> Knowledge_documents_store.select_artifact_by_id ~id_or_sha:other.id
+                in
+                { m_art with knowledge }
+              in
+              let next, steps =
+                Update.step ~now:t2 waiting (Msg.Key_event (char_key "<"))
+              in
+              Alcotest.(check bool) "another publication cannot step the last body's history"
+                false (has_rev_get 1 steps);
+              Alcotest.(check bool) "a revision from the previous selection is not pending"
+                true (Option.is_none next.knowledge.pending_artifact_revision);
+              (match View_freshness.active_view_ssot_mode waiting with
+              | Model.Synced_snapshot { observed_at; _ } ->
+                  Alcotest.(check bool) "only the list has answered for the new selection"
+                    true (Option.equal Clock.Mono.equal (Some t0) observed_at)
+              | Model.Live_sse _ | Model.Snapshot_only _ ->
+                  Alcotest.fail "expected the artifact list observation");
               let _, cmds_lbrace =
                 Update.step ~now:t1 m_art (Msg.Key_event (char_key "{"))
               in
@@ -1324,21 +1585,11 @@ let suites =
                 }
               in
               let m2, cmds2 =
-                Update.step ~now:t1 m1
-                  (Msg.Http_reply
-                     {
-                       epoch = m1.epoch;
-                       reply =
-                         Msg.Reply_config_patch
-                           {
-                             target = Wire_config.Target_keeper "alpha";
-                             dry_run = false;
-                             ops =
-                               [ Wire_config.Set_scalar
-                                   { table = "keeper"; key = "model"; value = "m1" } ];
-                             result = Ok resp;
-                           };
-                     })
+                config_reply m1
+                  (keeper_save
+                     [ Wire_config.Set_scalar
+                         { table = "keeper"; key = "model"; value = "m1" } ])
+                  (Ok resp)
               in
               Alcotest.(check int)
                 "beta dirty_fields preserved after alpha save" 1
@@ -1434,19 +1685,7 @@ let suites =
                 }
               in
               let saved, _ =
-                Update.step ~now:t1 { m0 with config }
-                  (Msg.Http_reply
-                     {
-                       epoch = m0.epoch;
-                       reply =
-                         Msg.Reply_config_patch
-                           {
-                             target = Wire_config.Target_keeper "alpha";
-                             dry_run = false;
-                             ops = sent;
-                             result = Ok resp;
-                           };
-                     })
+                config_reply { m0 with config } (keeper_save sent) (Ok resp)
               in
               let staged (config : Config_store.t) =
                 List.map fst (Config_store.String_map.bindings config.dirty_fields)

@@ -278,6 +278,17 @@ let test_after_side_events () =
     check string "turn records still advance the cell" "kept: turn 3" (kept config))
 ;;
 
+(* The writer gives up its turn once, to the job that makes and writes the row,
+   and its caller is cancelled there. *)
+let test_a_cancelled_writer_has_written_its_row () =
+  with_workspace (fun config ->
+    append config (row 1);
+    check string "the row before" "turn 1" (shown config);
+    Eio.Fiber.first (fun () -> append config (row 2)) (fun () -> ());
+    check string "the row is in the file" "turn 2" (in_the_file config);
+    check string "and the reader shows it" "turn 2" (shown config))
+;;
+
 let test_decision_rejects_split_row () =
   with_workspace (fun config ->
     append config (row 1);
@@ -440,9 +451,10 @@ let write_line path text =
 (* The writer of [turn]'s row. [write] is given the call that puts the row in
    the file and says what the append was. *)
 let appending path turn write =
-  let row = Yojson.Safe.to_string (row turn) in
-  Keeper_row_facts.appending_decision ~path ~row (fun () ->
-    write (fun () -> write_line path (row ^ "\n")))
+  let text = Yojson.Safe.to_string (row turn) in
+  Keeper_row_facts.appending_decision ~path (fun () ->
+    let row = Keeper_row_facts.decision_row text in
+    row, write (fun () -> write_line path (text ^ "\n")))
 ;;
 
 let append_at path turn =
@@ -712,6 +724,8 @@ let () =
             test_a_row_that_is_not_an_object_is_not_kept
         ; test_case "only decisions advance the cell" `Quick test_after_side_events
         ; test_case "split decision" `Quick test_decision_rejects_split_row
+        ; test_case "a cancelled writer has written its row" `Quick
+            test_a_cancelled_writer_has_written_its_row
         ; test_case "how long a kept row can be" `Quick test_how_long_a_kept_row_can_be
         ; test_case
             "a row behind a blank run is what the file says"

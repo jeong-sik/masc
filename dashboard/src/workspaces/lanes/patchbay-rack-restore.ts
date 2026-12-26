@@ -16,8 +16,18 @@ export function useRestoredPatch(practice: PatchbayPractice | null): UnsavedPatc
   return restored
 }
 
-/** The rack mounts each time the patchbay view opens, so the patch the address names is its first selection.
- *  A restored draft keeps the rack. */
+/** Use the same selection for a list supplied on mount and one read later.
+ *  A rule belongs only to its saved patch. If that patch is gone, honor the link. */
+export function selectSavedPatch(
+  patches: readonly PatchbayPatch[], targetId: string | null, asked: string | null,
+) {
+  const listed = (id: string | null) => id === null ? undefined : patches.find((p) => p.id === id)
+  const selected = listed(targetId)
+  const addressed = asked === targetId ? selected : listed(asked)
+  return { selected, addressed, opened: selected ?? addressed ?? patches[0] ?? null }
+}
+
+/** A restored draft with edits of its own keeps the rack even when its saved copy is gone. */
 export function firstOnRack(
   { practice, restored, initialSnapshot, requestedPatchId = null }: {
     readonly practice: PatchbayPractice | null
@@ -27,10 +37,12 @@ export function firstOnRack(
   },
 ): PatchOnRack {
   const listed = initialSnapshot?.patches ?? NO_PATCHES
-  const savedPatch = listed.find((p) => p.id === (restored?.patch.id ?? requestedPatchId)) ?? listed[0]
   const restorePatch = restored !== undefined && (
     restored.pending?.patchEdited !== false || initialSnapshot === undefined
   )
+  const patch = restorePatch
+    ? restored.patch
+    : selectSavedPatch(listed, restored?.patch.id ?? null, requestedPatchId).opened
   const drawn = (): PatchbayPatch | null => {
     switch (practice) {
       case 'course-1':
@@ -39,14 +51,12 @@ export function firstOnRack(
         return createHandoffExample()
       case 'it-studio':
         return null
-      case null: {
-        const patch = restorePatch ? restored.patch : savedPatch
-        return patch === undefined ? null : clonePatch(patch)
-      }
+      case null:
+        return patch === null ? null : clonePatch(patch)
     }
   }
   return {
-    patchId: restorePatch ? restored.patch.id : restored ? savedPatch?.id ?? null : requestedPatchId ?? listed[0]?.id ?? null,
+    patchId: patch?.id ?? (initialSnapshot === undefined ? requestedPatchId : null),
     draft: drawn(),
     dirty: restored?.pending?.patchEdited ?? (restored !== undefined),
     isNew: restored?.isNew ?? false,
@@ -61,7 +71,7 @@ export function useKeptEdits(input: {
   readonly inSandbox: boolean
   readonly restored: UnsavedPatch | undefined
   readonly pendingRule: NewApprovalRule | undefined
-  /** The patch the address asked for, until a read opened it. */
+  /** A pending rule on an otherwise clean patch must wait for its saved copy. */
   readonly snapshot: PatchbaySnapshot | null
   readonly requestedPatchId: string | null | undefined
 }): void {

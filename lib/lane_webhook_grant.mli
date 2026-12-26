@@ -22,7 +22,7 @@ val ensure_directory : string -> (unit, error) result
 val decode_key : Lane_webhook_config.protocol -> string -> (string, string) result
 val approval_revision : Lane_addon_config.declaration -> Lane_webhook_config.t -> string
 val provision : config:Workspace.config -> caller:Keeper_access.caller -> keeper:string ->
-  declaration:Lane_addon_config.declaration -> binding_id:string -> expected_source_revision:string ->
+  declaration:Lane_addon_config.declaration -> binding_id:string -> expected_source_revision:Agent_core_sha256.t ->
   key:string -> (unit, error) result
 (** Caller must hold Private_mutate on this canonical Keeper. The host must
     first refuse any other retained installation owner. No worker is started. *)

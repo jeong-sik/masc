@@ -56,7 +56,6 @@ type workspace_image_anchor = {
 type rendered_line = {
   text : string;
   style : Style.t;
-  is_search_match : bool;
   image_part : Cell_grid.document_image_part option;
 }
 
@@ -102,29 +101,17 @@ val render_lines :
   theme:Theme.t ->
   width:int ->
   lang:Say.lang ->
-  ?search_query:string ->
   ?image_rows:int ->
   string ->
   rendered_line list
 (** Project HTML source into CJK-safe wrapped terminal lines of at most [width]
-    cells, tagging lines matching [search_query] (case-insensitive) and
-    attaching {!Cell_grid.document_image_part} slots for {!Workspace_media}
+    cells, with {!Cell_grid.document_image_part} slots for {!Workspace_media}
     images when [width >= min_workspace_image_width] and [image_rows > 0]. *)
 
 val workspace_image_anchors : rendered_line list -> workspace_image_anchor list
 (** Extract the 0-based line range [(start_line, rows)] and canonical
     workspace path of every inline {!Workspace_media} image embedded in
     {!render_lines} output, in document order. *)
-
-val search_match_lines :
-  theme:Theme.t ->
-  width:int ->
-  lang:Say.lang ->
-  ?image_rows:int ->
-  query:string ->
-  string ->
-  int list
-(** 0-based line indices matching [query] in {!render_lines}. *)
 
 val draw_line :
   Cell_grid.t ->
@@ -134,20 +121,3 @@ val draw_line :
   unit
 (** Paint a single rendered HTML line onto [Cell_grid.t] and register its
     inline {!Cell_grid.document_image_part} when present. *)
-
-val draw :
-  Cell_grid.t ->
-  rect:Rect.t ->
-  theme:Theme.t ->
-  lang:Say.lang ->
-  ?scroll:int ->
-  ?clamp_scroll:bool ->
-  ?search_query:string ->
-  ?active_match_line:int ->
-  ?image_rows:int ->
-  string ->
-  int
-(** Paint structured HTML directly onto [Cell_grid.t], registering inline
-    workspace image placements inside [rect], and return total rendered line
-    count. Set [~clamp_scroll:false] when a caller scrolls past the HTML body
-    into trailing content (such as revision history). *)

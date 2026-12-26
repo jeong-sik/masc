@@ -178,7 +178,7 @@ export function StageCardReseat(props: {
         disabled=${props.busy || chosen === null}
         aria-busy=${props.busy}
       >
-        ${props.busy ? '바꾸는 중…' : '앉히기'}
+        ${props.busy ? '바꾸는 중…' : '배치하기'}
       </button>
       <button
         type="button"
@@ -190,7 +190,7 @@ export function StageCardReseat(props: {
       </button>
       ${props.refusal !== null && html`
         <p className="pb-stage-reseat-refusal" role="alert" data-testid=${`pb-stage-reseat-refusal-${props.seat}`}>
-          앉히지 못했습니다: ${props.refusal}
+          배치하지 못했습니다: ${props.refusal}
         </p>
       `}
     </form>

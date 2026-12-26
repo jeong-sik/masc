@@ -320,8 +320,7 @@ let test_a_saved_step_is_what_the_lane_calls () =
     match
       Runtime_models_commit.edit_models ~runtime_config_path:path
         ~expected_source_revision:
-          (Runtime_config_projection.config_source_revision_to_string
-             (Runtime_config_projection.config_observation ~path runtime_text).source_revision)
+          (Runtime_config_projection.config_observation ~path runtime_text).source_revision
         [ Runtime_models_edit.Set_job
             { job = Runtime_schema.Builtin Standalone_lane.Board_attention
             ; steps =

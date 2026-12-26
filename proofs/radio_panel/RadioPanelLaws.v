@@ -117,6 +117,31 @@ Definition reached (now : nat) (instant : option nat) : bool :=
 Definition too_old (oldest : nat) (p : piece) : bool :=
   queued p && (pc_created p <? oldest).
 
+(** Look at both pieces before cancelling either. A song can be younger
+    than the introduction that promises it. *)
+Definition expires (oldest : nat) (p : piece) (intro : option piece) : bool :=
+  too_old oldest p ||
+  (queued p && match intro with
+               | Some line => too_old oldest line
+               | None => false
+               end).
+
+Theorem only_waiting_pieces_expire : forall oldest p intro,
+  expires oldest p intro = true -> queued p = true.
+Proof.
+  intros oldest p intro. unfold expires, too_old.
+  destruct (queued p); intro H; [reflexivity | discriminate H].
+Qed.
+
+Theorem a_song_expires_with_its_introduction : forall oldest p line,
+  queued p = true -> queued line = true ->
+  (expires oldest p (Some line) = true <->
+   pc_created p < oldest \/ pc_created line < oldest).
+Proof.
+  intros oldest p line Hp Hl. unfold expires, too_old. rewrite Hp, Hl.
+  cbn [andb]. rewrite orb_true_iff, !Nat.ltb_lt. reflexivity.
+Qed.
+
 (** It was dropped after it had waited too long. *)
 Definition never_played (oldest : nat) (p : piece) : bool :=
   cancelled p && negb (began p) && (pc_created p <? oldest).
@@ -183,6 +208,18 @@ Definition undecided (s : state) : bool :=
 
 Definition decides (to from : state) : bool :=
   undecided from && negb (undecided to).
+
+Definition answered (s : state) : bool :=
+  match s with
+  | Answered => true
+  | Open | Declined | Withdrawn | Expired => false
+  end.
+
+Theorem a_lost_recording_cannot_undo_an_answer : forall s,
+  answered s = true -> decides Withdrawn s = false.
+Proof.
+  intros s H. destruct s; [discriminate H | reflexivity | discriminate H | discriminate H | discriminate H].
+Qed.
 
 Definition said_by (a : ask) (who : string) (p : piece) : bool :=
   String.eqb (pc_channel p) (ak_channel a) && named (pc_thread p) (ak_thread a)

@@ -675,13 +675,7 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
         Ok (argv, environment))
     in
     Eio.Switch.run (fun sw ->
-    let admit () = match authorize_input with
-      | None -> Ok ()
-      | Some check ->
-        let* () = invoke_state_callback ~stage:"client input admission" check in
-        Eio.Fiber.check ();
-        Ok () in
-    let* () = admit () in
+    let* () = admit_input authorize_input in
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in
     let { Process_eio.process = proc; to_stdin = stdin_w; from_stdout = stdout_r; from_stderr = stderr_r } =
       match Process_eio.spawn_streaming_child ~sw mgr ~cwd ~env:environment argv with
@@ -714,7 +708,7 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
     let send_context ~on_write_start json =
       with_optional_idle_timeout clock (current_window ()) (fun () ->
         let payload = encode json in
-        let* () = admit () in
+        let* () = admit_input authorize_input in
         on_write_start ();
         Process_eio.write_line stdin_w payload;
         Ok ())
@@ -723,7 +717,7 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
       let window = current_window () in
       try
         with_optional_idle_timeout clock window (fun () ->
-          Eio.Buf_read.line reader)
+          Wire_line.line reader)
         |> Runtime_official_client_json.decode_line ~name:__FUNCTION__ Runtime_claude_frame.parse_wire_line
       with
       | End_of_file ->

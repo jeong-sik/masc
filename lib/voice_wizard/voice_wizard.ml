@@ -327,7 +327,8 @@ let change_json = function
 
 let request_json ~revision changes =
   `Assoc
-    [ "expected_revision", `String revision
+    [ ( "expected_revision"
+      , `String (Runtime_config_projection.config_source_revision_to_string revision) )
     ; "changes", `List (List.map change_json changes)
     ]
 

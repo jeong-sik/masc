@@ -164,7 +164,7 @@ export function entityPath(tabPath: string, entityId: string): string {
 
 /** The Inbox lists an item can be linked from. */
 export type InboxItemSource =
-  | 'tool_approval' | 'keeper_ask' | 'channel_gate' | 'goal_confirmation' | 'schedule_failure'
+  | 'tool_approval' | 'keeper_ask' | 'addon_ask' | 'channel_gate' | 'goal_confirmation' | 'schedule_failure'
 
 /** Opens one Inbox item. A Keeper's question is addressed by its id alone; any
  *  other item also names its list, because an id does not say which it is from. */
@@ -192,6 +192,37 @@ export function musicStudioPath(installationId: string): string {
 export function musicStudioLink(installationId: string, project?: string): string {
   const path = musicStudioPath(installationId)
   return project === undefined ? path : `${path}?project=${encodeURIComponent(project)}`
+}
+
+/** The segment after an Add-on installation that opens its design board. */
+export const DESIGN_BOARD_SEGMENT = 'board'
+
+/** The board of one design studio installation: the installation's address
+ *  followed by {@link DESIGN_BOARD_SEGMENT}. */
+export function designBoardPath(installationId: string): string {
+  return `${entityPath(ROUTE.lanesAddons, installationId)}/${DESIGN_BOARD_SEGMENT}`
+}
+
+/** One question on that board. */
+export function designQuestionLink(
+  installationId: string, { design, round }: { readonly design: string; readonly round: number },
+): string {
+  return `${designBoardPath(installationId)}?${new URLSearchParams({ design, round: String(round) })}`
+}
+
+/** How one design came to be, on that board. */
+export function designStoryLink(installationId: string, design: string): string {
+  return `${designBoardPath(installationId)}?${new URLSearchParams({ design })}`
+}
+
+/** One draft of that story, beside the one that it was made from. */
+export function designDraftLink(installationId: string, design: string, draft: number): string {
+  return `${designBoardPath(installationId)}?${new URLSearchParams({ design, draft: String(draft) })}`
+}
+
+/** The same question, for a caller that knows only the id under which the host asks it. */
+export function designAskLink(installationId: string, ask: string): string {
+  return `${designBoardPath(installationId)}?${new URLSearchParams({ ask })}`
 }
 
 /** The path of one Keeper's tab. */

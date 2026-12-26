@@ -374,7 +374,7 @@ this connector needs is a permission grant rather than a credential.
 | Env var | Required | Notes |
 |---|---|---|
 | `MASC_IMESSAGE_REPLY_MODE` | no (default `self-chat`) | `self-chat` or `source-chat`. An unrecognised value is a configuration error and the gateway does not start; it is never coerced to the default. A typo that quietly routed replies elsewhere would only be visible to whoever wrongly received them. |
-| `MASC_IMESSAGE_SELF_CHAT_GUID` | no | The note-to-self chat to answer in. Left unset, the connector resolves it from chat.db and keeps looking on every poll, because that conversation may not exist yet when the server boots. |
+| `MASC_IMESSAGE_SELF_CHAT_GUID` | no | The note-to-self chat to answer in. Left unset, the connector resolves it from chat.db and keeps looking on every poll, because that conversation may not exist yet when the server boots. Set, it needs no look, so replies go out even while chat.db cannot be read. |
 | `MASC_IMESSAGE_POLL_INTERVAL_SEC` | no (default `2`) | Accepted range 0.5–300 seconds. Unparseable or out of range is a configuration error, not a silent fallback to the default. |
 | `MASC_IMESSAGE_CURSOR_PATH` | no | Default `.masc/connectors/imessage/cursor.json` under the base path. Holds the last delivered `message.ROWID`. A cursor file that cannot be read stops startup rather than restarting from zero, which would redeliver every message Messages.app has ever stored. |
 | `MASC_IMESSAGE_CHAT_DB_PATH` | no | Default `$HOME/Library/Messages/chat.db`. Exists so tests can read a fixture. |
@@ -456,7 +456,7 @@ without a log line. The cost is that masc does not list a group chat's opaque
 | `poll_state` | `polling` |
 | `connected` | `true` |
 | `cursor_rowid` | rising as messages arrive |
-| `self_chat_guid` | redacted but non-empty, in `self-chat` mode |
+| `self_chat.state` | `known`, in `self-chat` mode. `absent`: Messages.app holds no note-to-self conversation. `unreadable`: looking for it failed, and `self_chat.reason` says why. `not_looked_up`: the connector has not started |
 | `runtime_bindings_count` | at least 1 |
 | `error` | empty |
 

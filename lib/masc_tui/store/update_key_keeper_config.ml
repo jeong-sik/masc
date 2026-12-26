@@ -14,12 +14,7 @@ let keeper_config_dry_run_max_scroll (m : Model.t) =
   in
   match name_opt, m.config.dry_run_preview with
   | Some name, Config_store.Dry_run_ready resp
-    when Config_store.equal_config_target m.config.target
-           (Wire_config.Target_keeper name)
-         && (String.equal resp.target ("keeper:" ^ name)
-             || String.equal resp.target name)
-         && (resp.diff_hunks <> []
-             || not (String.equal (String.trim resp.unified_diff) "")) ->
+    when Wire_config.is_keeper_preview ~name ~target:m.config.target resp ->
       let _, content_h =
         Chat_transcript.keeper_content_rect_size ~embedded ~model:m
       in

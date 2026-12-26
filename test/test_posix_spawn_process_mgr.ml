@@ -114,6 +114,45 @@ let test_missing_executable () =
     (managers env)
 ;;
 
+(* A name with no directory is looked for on PATH: the first directory that has
+   it wins, and one that no directory has is refused by its name. *)
+let test_program_named_without_a_directory () =
+  Eio_main.run
+  @@ fun env ->
+  let name = "masc-spawn-probe" in
+  let folder = Filename.temp_dir "masc-spawn-path" "" in
+  let dir part = Filename.concat folder part in
+  let program part = Filename.concat (dir part) name in
+  List.iter (fun part -> Unix.mkdir (dir part) 0o700) [ "empty"; "first"; "second" ];
+  List.iter
+    (fun part ->
+      Out_channel.with_open_gen
+        [ Open_wronly; Open_creat ] 0o700 (program part)
+        (fun out -> output_string out ("#!/bin/sh\necho " ^ part ^ "\n")))
+    [ "first"; "second" ];
+  let path = Sys.getenv "PATH" in
+  Fun.protect
+    ~finally:(fun () ->
+      Unix.putenv "PATH" path;
+      List.iter (fun part -> Sys.remove (program part)) [ "first"; "second" ];
+      List.iter (fun part -> Unix.rmdir (dir part)) [ "empty"; "first"; "second" ];
+      Unix.rmdir folder)
+    (fun () ->
+      Unix.putenv "PATH"
+        (String.concat ":" (List.map dir [ "empty"; "first"; "second" ] @ [ path ]));
+      List.iter
+        (fun (label, mgr) ->
+          check string (label ^ " starts the first one on PATH") "first\n"
+            (capture_stdout mgr [ name ]);
+          Eio.Switch.run
+          @@ fun sw ->
+          match Eio.Process.spawn ~sw mgr [ "masc-spawn-absent" ] with
+          | _ -> failf "%s: started a program that is nowhere" label
+          | exception Eio.Io (Eio.Process.E (Eio.Process.Executable_not_found missing), _) ->
+            check string (label ^ " names what it did not find") "masc-spawn-absent" missing)
+        (managers env))
+;;
+
 let test_child_is_killed_when_the_switch_is_released () =
   Eio_main.run
   @@ fun env ->
@@ -879,6 +918,8 @@ let () =
         ; test_case "reports the exit status" `Quick test_exit_status
         ; test_case "honours cwd and env" `Quick test_cwd_and_env
         ; test_case "rejects a missing executable" `Quick test_missing_executable
+        ; test_case "looks on PATH for a program named without a directory" `Quick
+            test_program_named_without_a_directory
         ; test_case "kills the child when the switch is released" `Quick
             test_child_is_killed_when_the_switch_is_released
         ] )
@@ -905,6 +946,8 @@ let () =
         ; test_case "honours cwd and env" `Quick (with_the_host test_cwd_and_env)
         ; test_case "rejects a missing executable" `Quick
             (with_the_host test_missing_executable)
+        ; test_case "looks on PATH for a program named without a directory" `Quick
+            (with_the_host test_program_named_without_a_directory)
         ; test_case "kills the child when the switch is released" `Quick
             (with_the_host test_child_is_killed_when_the_switch_is_released)
         ; test_case "keeps the start time read before the reap" `Quick

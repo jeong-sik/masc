@@ -1802,13 +1802,8 @@ let format_workspace_memory_observation ?access = function
     Some (render_fragment Prompt_names.keeper_context_workspace_memory_unavailable [] ^ "\n\n")
   | Workspace_memory_ledger.Available descriptor ->
     let briefing_status = match descriptor.briefing with
-      | Error _ -> render_fragment Prompt_names.keeper_context_workspace_memory_briefing_unavailable []
-      | Ok Workspace_memory_briefing.Missing ->
-        render_fragment Prompt_names.keeper_context_workspace_memory_briefing_pending []
-      | Ok (Workspace_memory_briefing.Current _) ->
-        render_fragment Prompt_names.keeper_context_workspace_memory_briefing_current []
-      | Ok (Workspace_memory_briefing.Stale _) ->
-        render_fragment Prompt_names.keeper_context_workspace_memory_briefing_stale [] in
+      | Some _ -> render_fragment Prompt_names.keeper_context_workspace_memory_briefing_current []
+      | None -> render_fragment Prompt_names.keeper_context_workspace_memory_briefing_pending [] in
     let route = match access with
       | None -> Prompt_names.keeper_context_workspace_memory_retrieval_preview
       | Some access ->

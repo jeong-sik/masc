@@ -67,12 +67,12 @@ different questions with different output sizes. A new workspace states its
 table must declare `max_output_tokens`, or runtime.toml refuses to load. Its asks keep
 no per-ask run record.
 
-`workspace_memory_curator` is the lane the in-process World Memory curator
-asks through, for classification and for the briefing. A new workspace has it
-off. Without this table the curator asks the models of the default order; declaring
-`librarian_memory` does not start it. Its asks
-keep no run record: what the curator committed is in the World Memory log and
-ledger. The curator does not read the Addon tables.
+`workspace_memory_curator` is the lane the in-process Workspace Memory Curator
+asks through to classify the Keepers' new facts. A new workspace has it off.
+Without this table the curator asks the models of the default order; declaring
+`librarian_memory` does not start it. Its asks keep no run record: what the
+curator committed is in the workspace memory log and ledger. The curator does
+not read the Addon tables.
 
 A Keeper names an order in `[runtime.assignments]`, and uses `[runtime].default`
 without a line there. A turn calls the accounts of the first step one after another,

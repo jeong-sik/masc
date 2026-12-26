@@ -48,7 +48,7 @@ const verification = (over: Partial<PendingVerificationItem> = {}): PendingVerif
   ...over,
 })
 
-const none = { gates: [], goalConfirmations: [], verifications: [] } as const
+const none = { addonAsks: [], gates: [], goalConfirmations: [], verifications: [] } as const
 const gateRows = (over: Partial<PendingGateItem>) => buildWaitingDecisionRows({ ...none, gates: [gate(over)] })
 const verificationRows = (review: ReviewObservation) =>
   buildWaitingDecisionRows({ ...none, verifications: [verification({ review })] })
@@ -68,13 +68,13 @@ describe('workspaces/pulse waiting decisions', () => {
       sinceSec: T0_SEC,
       expiresAtSec: null,
       route: '/work/inbox',
-      title: 'Channel Gate 승인 요청 · masc_git_push',
+      title: '채널 Gate 승인 요청 · masc_git_push',
     })
-    expect(attentionDetailLine(row!)).toBe('sample-keeper · Auto Judge 완료 · Human 판단 필요')
+    expect(attentionDetailLine(row!)).toBe('sample-keeper · 자동 판정 완료 · 운영자 판정이 필요합니다')
     // Auto Judge stopped on the row: the call is held and nothing automatic will release it.
     expect(gateRows({ phase: 'blocked' })[0]).toMatchObject({ severity: 'critical' })
     expect(attentionDetailLine(gateRows({ phase: 'blocked' })[0]!))
-      .toBe('sample-keeper · Auto Judge 종료 실패 · 재개나 Human 판단 필요')
+      .toBe('sample-keeper · 자동 판정 실패 · 재개하거나 운영자 판정이 필요합니다')
     // The server's count of seconds is true only when it was built; no instant, no age.
     expect(gateRows({ requestedAt: null })[0]?.sinceSec).toBeNull()
   })
@@ -86,7 +86,7 @@ describe('workspaces/pulse waiting decisions', () => {
   it('lists a Channel Gate row no judgment has started on below the held calls', () => {
     expect(gateRows({ phase: 'queued' })[0]).toMatchObject({
       severity: 'warn',
-      title: 'Channel Gate 판정 대기 · masc_git_push',
+      title: '채널 Gate 판정 대기 · masc_git_push',
       detail: '판정 시작 대기',
     })
   })
@@ -95,7 +95,7 @@ describe('workspaces/pulse waiting decisions', () => {
     for (const phase of ['unknown', 'held_for_review', '']) {
       expect(gateRows({ phase })[0]).toMatchObject({
         severity: 'warn',
-        title: 'Channel Gate · masc_git_push',
+        title: '채널 Gate · masc_git_push',
         detail: `단계 확인 불가 (${phase})`,
       })
     }
@@ -178,7 +178,7 @@ describe('workspaces/pulse waiting decisions', () => {
         gates: [gate({ phase: 'judging' }), gate({ id: 'g-2', phase: 'judging' }), gate({ id: 'g-3' })],
         verifications: [],
       }),
-    ).toBe('목록 밖: 판정 중인 Channel Gate 2건 (「승인 · 질문」·「Task」에 있음)')
+    ).toBe('목록 밖: 판정 중인 채널 Gate 2건 (「승인 · 질문」·「Task」에 있음)')
     expect(
       waitingElsewhereNote({
         gates: [gate({ phase: 'judging' })],
@@ -190,7 +190,7 @@ describe('workspaces/pulse waiting decisions', () => {
           verification({ requestId: 'vr-5' }),
         ],
       }),
-    ).toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 4건 (「승인 · 질문」·「Task」에 있음)')
+    ).toBe('목록 밖: 판정 중인 채널 Gate 1건 · 판정을 기다리는 검증 4건 (「승인 · 질문」·「Task」에 있음)')
   })
 
   it('lists a verification request in a review state it does not know', () => {
@@ -220,6 +220,7 @@ describe('workspaces/pulse waiting decisions', () => {
     const ordered = orderAttentionRows([
       ...buildAttentionQueue({ approvals: [], asks: [ask], keepers: [] }),
       ...buildWaitingDecisionRows({
+        ...none,
         gates: [gate({ requestedAt: T0_SEC + 500 }), gate({ id: 'gate-q', phase: 'queued', requestedAt: T0_SEC - 900 })],
         goalConfirmations: [goal({ updatedAt: null })],
         verifications: [verification()],
@@ -238,8 +239,8 @@ describe('workspaces/pulse waiting decisions', () => {
     const stopped = (id: string, cause: ReviewStopCause) =>
       verification({ requestId: id, taskId: `task-${id}`, review: { kind: 'stopped', cause, detail: null } })
     const rows = orderAttentionRows(buildWaitingDecisionRows({
+      ...none,
       gates: [gate({ requestedAt: T0_SEC + 500 })],
-      goalConfirmations: [],
       verifications: [
         stopped('a', 'not_reviewed'),
         stopped('b', 'commit_failed'),
@@ -276,11 +277,12 @@ describe('workspaces/pulse waiting decisions', () => {
   const ok: HitlSourceStatusMap = {
     approvals: { kind: 'ok' },
     asks: { kind: 'ok' },
+    addon_asks: { kind: 'ok' },
     gate: { kind: 'ok' },
     planning: { kind: 'ok' },
     verification: { kind: 'ok' },
   }
-  const nothingHeld = { approvals: 0, asks: 0, gate: 0, planning: 0, verification: 0 }
+  const nothingHeld = { approvals: 0, asks: 0, addon_asks: 0, gate: 0, planning: 0, verification: 0 }
 
   it('says which shell source failed and which was not read whole, with the reason', () => {
     expect(waitingDecisionSourceNotes({ status: ok, reading: false, held: nothingHeld }))
@@ -290,6 +292,7 @@ describe('workspaces/pulse waiting decisions', () => {
         status: {
           approvals: { kind: 'failed', message: 'HTTP 500' },
           asks: { kind: 'unread' },
+          addon_asks: { kind: 'ok' },
           gate: { kind: 'failed', message: 'HTTP 503' },
           planning: { kind: 'unread' },
           verification: { kind: 'partial', message: '읽기 불가 3건' },
@@ -298,7 +301,7 @@ describe('workspaces/pulse waiting decisions', () => {
         held: nothingHeld,
       }),
     ).toEqual({
-      errors: ['도구 승인 조회 실패: HTTP 500', 'Channel Gate 조회 실패: HTTP 503'],
+      errors: ['도구 승인 조회 실패: HTTP 500', '채널 Gate 조회 실패: HTTP 503'],
       unchecked: ['Keeper 질문 (조회 대기)', 'Goal 확인 (조회 대기)', '검증 대기 (일부만 확인: 읽기 불가 3건)'],
       loading: false,
     })
@@ -322,7 +325,7 @@ describe('workspaces/pulse waiting decisions', () => {
         reading: true,
         held: nothingHeld,
       }),
-    ).toEqual({ errors: ['Channel Gate 조회 실패: HTTP 503'], unchecked: [], loading: false })
+    ).toEqual({ errors: ['채널 Gate 조회 실패: HTTP 503'], unchecked: [], loading: false })
   })
 
   it('says the rows of a failed source are the last ones read', () => {
@@ -332,6 +335,6 @@ describe('workspaces/pulse waiting decisions', () => {
         reading: false,
         held: { ...nothingHeld, gate: 2 },
       }).errors,
-    ).toEqual(['Channel Gate 조회 실패: HTTP 503 (아래 Channel Gate 행은 마지막으로 읽은 것)'])
+    ).toEqual(['채널 Gate 조회 실패: HTTP 503 (아래 채널 Gate 행은 마지막으로 읽은 것)'])
   })
 })

@@ -80,9 +80,18 @@ type poll_state =
   | Polling
   | Degraded of string
 
+(* What the last look for the note-to-self conversation found. Not having
+   looked, finding none and failing to look ask something else of the operator,
+   so each is its own answer. *)
+type self_chat =
+  | Not_looked_up
+  | Known of string
+  | Absent
+  | Unreadable of string
+
 let poll_state_ref : poll_state Atomic.t = Atomic.make Not_started
 let cursor_rowid_ref : int Atomic.t = Atomic.make 0
-let self_chat_guid_ref : string Atomic.t = Atomic.make ""
+let self_chat_ref : self_chat Atomic.t = Atomic.make Not_looked_up
 let startup_error : string option Atomic.t = Atomic.make None
 
 let equal_poll_state previous next =
@@ -90,6 +99,15 @@ let equal_poll_state previous next =
   | Not_started, Not_started | Polling, Polling -> true
   | Degraded previous, Degraded next -> String.equal previous next
   | (Not_started | Polling | Degraded _), (Not_started | Polling | Degraded _) -> false
+;;
+
+let equal_self_chat previous next =
+  match previous, next with
+  | Not_looked_up, Not_looked_up | Absent, Absent -> true
+  | Known previous, Known next | Unreadable previous, Unreadable next ->
+    String.equal previous next
+  | ( (Not_looked_up | Known _ | Absent | Unreadable _)
+    , (Not_looked_up | Known _ | Absent | Unreadable _) ) -> false
 ;;
 
 (* The poll state, the self chat and the startup error each feed what the
@@ -113,8 +131,26 @@ let record_not_started () =
   publish poll_state_ref ~equal:equal_poll_state Not_started
 ;;
 
-let record_self_chat_guid guid =
-  publish self_chat_guid_ref ~equal:String.equal (String.trim guid)
+let record_self_chat next = publish self_chat_ref ~equal:equal_self_chat next
+let forget_self_chat () = record_self_chat Not_looked_up
+
+(* One failed look says nothing against a conversation that was found, so
+   replies keep going there. *)
+let record_self_chat_look = function
+  | Ok (Some guid) -> record_self_chat (Known guid)
+  | Ok None -> record_self_chat Absent
+  | Error reason ->
+    (match Atomic.get self_chat_ref with
+     | Known _ -> ()
+     | Not_looked_up | Absent | Unreadable _ -> record_self_chat (Unreadable reason))
+;;
+
+(* A configured handle needs no look, so it serves before the gateway starts
+   and while chat.db cannot be read. *)
+let self_chat () =
+  match Env_config_imessage.self_chat_guid_opt () with
+  | Some guid -> Known guid
+  | None -> Atomic.get self_chat_ref
 ;;
 
 let record_startup_error message =
@@ -145,24 +181,39 @@ let chat_db_error () =
   | Error denial -> Imessage_chat_db.error_to_string denial
 ;;
 
+(* Where a reply goes in self-chat mode, or why it cannot go out. The status
+   and the reply itself give the same reason. *)
+let self_chat_target = function
+  | Known guid -> Ok guid
+  | Not_looked_up ->
+    Error
+      "iMessage has not started, so it has not looked for the note-to-self \
+       conversation and no reply can go out"
+  | Absent ->
+    Error
+      "Messages.app holds no note-to-self conversation: iMessage receives but \
+       every reply fails. Send yourself a message there, or set \
+       MASC_IMESSAGE_SELF_CHAT_GUID"
+  | Unreadable reason ->
+    Error
+      ("the note-to-self conversation could not be looked up, so every reply \
+        fails: " ^ reason)
+;;
+
 (* In self-chat mode a reply needs a note-to-self handle. Without one the
    connector receives and cannot answer, which is the same kind of half-working
    Slack reports for a missing bot token, so it is part of the verdict rather
    than a surprise at send time. *)
-let reply_target_error ~self_chat_guid reply_mode =
+let reply_target_error ~self_chat reply_mode =
   match reply_mode with
   | Source_chat -> ""
   | Self_chat ->
-    if String.equal self_chat_guid "" then
-      "no self-chat conversation resolved: iMessage receives but every reply \
-       fails. Start a note-to-self conversation in Messages.app, or set \
-       MASC_IMESSAGE_SELF_CHAT_GUID"
-    else ""
+    (match self_chat_target self_chat with Ok _ -> "" | Error message -> message)
 ;;
 
-(* One reading of the connector. The poll state and the self-chat handle are
-   each read once: the rendered [connected] is computed from [poll_state], and
-   [error] is built from the same two values the record shows. *)
+(* One reading of the connector. The poll state and the self chat are each read
+   once: the rendered [connected] is computed from [poll_state], and [error] is
+   built from the same two values the record shows. *)
 type status =
   { available : bool
   ; enabled : bool
@@ -170,7 +221,7 @@ type status =
   ; error : string
   ; poll_state : poll_state
   ; reply_mode : reply_mode
-  ; self_chat_guid : string
+  ; self_chat : self_chat
   ; cursor_rowid : int
   ; chat_db_path : string
   ; chat_db_readable : bool
@@ -211,6 +262,14 @@ let imessage_reply_mode_of : reply_mode -> Channel_gate_connector.imessage_reply
   | Source_chat -> Imessage_source_chat
 ;;
 
+let imessage_self_chat_of : self_chat -> Channel_gate_connector.imessage_self_chat =
+  function
+  | Not_looked_up -> Self_chat_not_looked_up
+  | Known _ -> Self_chat_known
+  | Absent -> Self_chat_absent
+  | Unreadable reason -> Self_chat_unreadable reason
+;;
+
 let read_status ~audit_limit =
   let setting = Env_config_imessage.connector_state () in
   let config_state = Channel_gate_connector.config_state_of_switch setting in
@@ -218,7 +277,7 @@ let read_status ~audit_limit =
   let startup_error = Atomic.get startup_error in
   let startup_ok = Option.is_none startup_error in
   let poll_state = Atomic.get poll_state_ref in
-  let self_chat_guid = Atomic.get self_chat_guid_ref in
+  let self_chat = self_chat () in
   let binding_read =
     read_bindings_result () |> Result.map_error Store.binding_store_error_to_string
   in
@@ -234,7 +293,7 @@ let read_status ~audit_limit =
     match reply_mode_result with Ok mode -> mode | Error _ -> Self_chat
   in
   let chat_db_error = chat_db_error () in
-  let reply_target_error = reply_target_error ~self_chat_guid reply_mode in
+  let reply_target_error = reply_target_error ~self_chat reply_mode in
   let available =
     enabled && startup_ok && binding_store_read_ok
     && String.equal chat_db_error ""
@@ -276,7 +335,7 @@ let read_status ~audit_limit =
   ; error
   ; poll_state
   ; reply_mode
-  ; self_chat_guid
+  ; self_chat
   ; cursor_rowid = Atomic.get cursor_rowid_ref
   ; chat_db_path = chat_db_path ()
   ; chat_db_readable = String.equal chat_db_error ""
@@ -300,7 +359,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
       Some
         { Channel_gate_connector.poll_state = imessage_poll_state_of status.poll_state
         ; reply_mode = imessage_reply_mode_of status.reply_mode
-        ; self_chat_guid = Imessage_chat_db.redact_chat_guid status.self_chat_guid
+        ; self_chat = imessage_self_chat_of status.self_chat
         ; cursor_rowid = status.cursor_rowid
         ; chat_db_readable = status.chat_db_readable
         }
@@ -400,13 +459,7 @@ let reply_target ~chat_guid =
           Error
             "source-chat reply mode, but the message carried no Messages.app chat \
              handle to reply to")
-     | Ok Self_chat ->
-       let guid = Atomic.get self_chat_guid_ref in
-       if String.equal guid "" then
-         Error
-           "self-chat reply mode, but no note-to-self conversation is resolved: \
-            start one in Messages.app, or set MASC_IMESSAGE_SELF_CHAT_GUID"
-       else Ok guid)
+     | Ok Self_chat -> self_chat_target (self_chat ()))
 ;;
 
 let send_message ?timeout_sec ~chat_guid ~content () =

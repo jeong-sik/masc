@@ -47,7 +47,6 @@ type workspace_image_anchor = {
 type rendered_line = {
   text : string;
   style : Style.t;
-  is_search_match : bool;
   image_part : Cell_grid.document_image_part option;
 }
 
@@ -698,7 +697,7 @@ let short_workspace_path path =
 
 let html_render_cache_mu = Stdlib.Mutex.create ()
 let html_render_cache :
-    (Theme.preset * Theme.rgb * int * int * Say.lang * string * string, rendered_line list)
+    (Theme.preset * Theme.rgb * int * int * Say.lang * string, rendered_line list)
     Hashtbl.t =
   Hashtbl.create 32
 
@@ -710,8 +709,7 @@ let max_html_render_cache_total_bytes = 4 * 1024 * 1024
 let effective_workspace_image_rows ~width ~image_rows =
   if width >= min_workspace_image_width then max 0 image_rows else 0
 
-let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
-    ~eff_image_rows source =
+let render_lines_uncached ~(theme : Theme.t) ~width ~lang ~eff_image_rows source =
   let width = max 4 width in
   let bg = Color.of_rgb theme.surface_1 in
   let pre_bg = Color.of_rgb theme.surface_0 in
@@ -729,14 +727,7 @@ let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
   let img_st = Typography.accent ~bg theme in
   let whisper_st = Typography.whisper ~bg theme in
   let sep_st = Style.make ~fg:(Color.of_rgb theme.border_subtle) ~bg () in
-  let mk style text =
-    let is_search_match =
-      let needle = String.trim search_query in
-      (not (String.equal needle ""))
-      && Masc_tui_core.Text_util.contains_ci ~needle text
-    in
-    { text; style; is_search_match; image_part = None }
-  in
+  let mk style text = { text; style; image_part = None } in
   let doc = project source in
   let render_block = function
     | Heading (level, txt) ->
@@ -877,7 +868,6 @@ let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
                   {
                     text = (if index = 0 then first_slot_text else "");
                     style = whisper_st;
-                    is_search_match = false;
                     image_part = Some { Cell_grid.rows; index; left_inset = 0 };
                   })
             in
@@ -900,14 +890,13 @@ let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
       [ mk sep_st empty_msg ]
   | _ -> rendered
 
-let render_lines ~(theme : Theme.t) ~width ~lang ?(search_query = "")
+let render_lines ~(theme : Theme.t) ~width ~lang
     ?(image_rows = default_workspace_image_rows) source =
   let width = max 4 width in
   let eff_image_rows = effective_workspace_image_rows ~width ~image_rows in
   let src_bytes = String.length source in
   if src_bytes > max_html_render_cache_entry_bytes then
-    render_lines_uncached ~theme ~width ~lang ~search_query ~eff_image_rows
-      source
+    render_lines_uncached ~theme ~width ~lang ~eff_image_rows source
   else
     let key =
       ( theme.Theme.preset
@@ -915,7 +904,6 @@ let render_lines ~(theme : Theme.t) ~width ~lang ?(search_query = "")
       , width
       , eff_image_rows
       , lang
-      , search_query
       , source )
     in
     match
@@ -925,8 +913,7 @@ let render_lines ~(theme : Theme.t) ~width ~lang ?(search_query = "")
     | Some hit -> hit
     | None ->
         let rendered =
-          render_lines_uncached ~theme ~width ~lang ~search_query
-            ~eff_image_rows source
+          render_lines_uncached ~theme ~width ~lang ~eff_image_rows source
         in
         Stdlib.Mutex.protect html_render_cache_mu (fun () ->
             if
@@ -980,18 +967,6 @@ let workspace_image_anchors (lines : rendered_line list) =
   in
   loop 0 [] lines
 
-let search_match_lines ~theme ~width ~lang
-    ?(image_rows = default_workspace_image_rows) ~query source =
-  let lines =
-    render_lines ~theme ~width ~lang ~search_query:query ~image_rows source
-  in
-  let out = ref [] in
-  List.iteri
-    (fun idx (ln : rendered_line) ->
-      if ln.is_search_match then out := idx :: !out)
-    lines;
-  List.rev !out
-
 let draw_line grid ~(rect : Rect.t) ?style_override (ln : rendered_line) =
   if not (Rect.is_empty rect) then begin
     let row_rect = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:1 in
@@ -1004,45 +979,3 @@ let draw_line grid ~(rect : Rect.t) ?style_override (ln : rendered_line) =
       (Cell_grid.register_document_image_part grid ~rect:row_rect)
       ln.image_part
   end
-
-let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?(scroll = 0)
-    ?(clamp_scroll = true) ?(search_query = "") ?active_match_line
-    ?(image_rows = default_workspace_image_rows) source =
-  if Rect.is_empty rect then 0
-  else
-    let lines =
-      render_lines ~theme ~width:rect.w ~lang ~search_query ~image_rows source
-    in
-    let total = List.length lines in
-    let skip =
-      if clamp_scroll then
-        let max_scroll = max 0 (total - max 1 rect.h) in
-        min max_scroll (max 0 scroll)
-      else max 0 scroll
-    in
-    let arr = Array.of_list lines in
-    let show = min rect.h (max 0 (total - skip)) in
-    let match_bg = Color.of_rgb theme.selection_bg in
-    let active_bg = Color.of_rgb theme.accent in
-    let active_fg = Color.of_rgb theme.surface_0 in
-    for i = 0 to show - 1 do
-      let idx = skip + i in
-      let ln = arr.(idx) in
-      let y = rect.y + i in
-      let row_rect = Rect.make ~x:rect.x ~y ~w:rect.w ~h:1 in
-      let style =
-        match active_match_line with
-        | Some am when Int.equal am idx && ln.is_search_match ->
-            Style.make ~fg:active_fg ~bg:active_bg ~attrs:Attr.bold ()
-        | Some _ | None ->
-            if ln.is_search_match then
-              {
-                ln.style with
-                bg = match_bg;
-                attrs = Attr.union ln.style.attrs Attr.bold;
-              }
-            else ln.style
-      in
-      draw_line grid ~rect:row_rect ~style_override:style ln
-    done;
-    total

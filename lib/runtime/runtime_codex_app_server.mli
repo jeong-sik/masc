@@ -73,6 +73,10 @@ val run_turn :
      thread. No turn is refused for a speed. *)
   ?on_thread_ready:(thread_id:string -> (unit, string) result) ->
   ?on_turn_starting:(thread_id:string -> (unit, string) result) ->
+  ?authorize_input:(unit -> (unit, string) result) ->
+  (* If supplied, check before the thread request, which carries the
+     instructions, and again before the injected messages and the turn. Each
+     check follows the encoding of its request. *)
   ?on_turn_started:(thread_id:string -> turn_id:string -> (unit, string) result) ->
   ?on_stream_event:(Runtime_codex_turn.stream_event -> unit) ->
   account:Runtime_codex_config.authorized_account ->

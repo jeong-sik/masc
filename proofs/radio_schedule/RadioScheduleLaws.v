@@ -538,3 +538,87 @@ Proof.
   unfold minutes_apart in Hp. apply andb_true_iff in Hp. destruct Hp as [H1 H2].
   apply Nat.ltb_lt in H1. apply Nat.ltb_lt in H2. lia.
 Qed.
+
+(** A live edit replaces one channel's contribution to the station.
+    [None] removes the override, so the base timetable becomes visible
+    again. The caller checks the resulting station with [double_booked]
+    even in this case. *)
+Section Changes.
+Context {A : Type}.
+
+Fixpoint without_channel (name : string) (entries : list (string * A)) : list (string * A) :=
+  match entries with
+  | [] => []
+  | (id, x) :: rest =>
+      let others := without_channel name rest in
+      if String.eqb name id then others else (id, x) :: others
+  end.
+
+Definition replacing (name : string) (entry : option A) (entries : list (string * A)) :=
+  let others := without_channel name entries in
+  match entry with Some x => (name, x) :: others | None => others end.
+
+Lemma retained_exactly : forall name id (x : A) entries,
+  In (id, x) (without_channel name entries) <-> name <> id /\ In (id, x) entries.
+Proof.
+  intros name id x entries. induction entries as [|[key value] rest IH].
+  - cbn. tauto.
+  - cbn. destruct (String.eqb name key) eqn:E.
+    + apply String.eqb_eq in E. subst key. rewrite IH.
+      split; intros [N H]; split; try assumption.
+      * right. exact H.
+      * destruct H as [H|H]; [injection H; congruence | exact H].
+    + apply String.eqb_neq in E. cbn. rewrite IH.
+      split.
+      * intros [H | [N H]].
+        -- injection H as I J. subst. auto.
+        -- auto.
+      * intros [N [H | H]]; auto.
+Qed.
+
+Theorem another_channel_keeps_its_timetable : forall name entry entries id (x : A),
+  name <> id -> (In (id, x) (replacing name entry entries) <-> In (id, x) entries).
+Proof.
+  intros name [new|] entries id x N; unfold replacing; cbn; rewrite retained_exactly.
+  - split.
+    + intros [H | [_ H]]; [injection H; congruence | exact H].
+    + intro H. right. auto.
+  - tauto.
+Qed.
+
+Theorem there_is_only_the_requested_override : forall name entry entries (x : A),
+  In (name, x) (replacing name entry entries) <-> entry = Some x.
+Proof.
+  intros name [new|] entries x; unfold replacing; cbn; rewrite retained_exactly.
+  - split.
+    + intros [H | [N _]]; [injection H; congruence | contradiction].
+    + intro E. left. injection E; congruence.
+  - split; [intros [N _]; contradiction | discriminate].
+Qed.
+End Changes.
+
+Inductive change := Open_channel | Set_schedule | Clear_schedule.
+
+(** A timetable left by a removed channel may still be cleared.
+    It cannot be used as permission to install another timetable. *)
+Definition target (edit : change) (known saved : bool) : bool :=
+  match edit with
+  | Open_channel => true
+  | Set_schedule => known
+  | Clear_schedule => known || saved
+  end.
+
+Definition editor (newsroom : list string) (name : string) : bool :=
+  existsb (String.eqb name) newsroom.
+
+Theorem orphaned_hours_can_only_be_cleared :
+  target Clear_schedule false true = true /\ target Set_schedule false true = false.
+Proof. split; reflexivity. Qed.
+
+Theorem an_editor_belongs_to_the_newsroom : forall newsroom name,
+  editor newsroom name = true <-> In name newsroom.
+Proof.
+  intros newsroom name. unfold editor. rewrite existsb_exists. split.
+  - intros [who [H E]]. apply String.eqb_eq in E. now subst.
+  - intro H. exists name. split; [exact H | apply String.eqb_refl].
+Qed.

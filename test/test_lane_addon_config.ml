@@ -112,14 +112,16 @@ sources = [{kind = "msx_capture", source_id = "machine"}]
 |};
   let reordered = unwrap (load_declaration ~path) in
   check string "semantic revision ignores comments and field order" initial.revision reordered.revision;
-  check bool "source revision tracks exact edited bytes" true (initial.source_revision <> reordered.source_revision);
+  check bool "source revision tracks exact edited bytes" false
+    (Agent_core_sha256.equal initial.source_revision reordered.source_revision);
   let renamed = Filename.concat directory "renamed.toml" in
   Sys.rename path renamed;
   let snapshot = load_declarations ~directory in
   let found = only_declaration snapshot in
   check string "renaming retains stable identity" initial.id found.id;
   check string "renaming does not change semantic revision" initial.revision found.revision;
-  check string "renaming preserves the exact bytes revision" reordered.source_revision found.source_revision;
+  check bool "renaming preserves the exact bytes revision" true
+    (Agent_core_sha256.equal reordered.source_revision found.source_revision);
   check (list string) "discovery tracks the renamed source" [renamed] snapshot.paths;
   check string "applied source path can be updated" renamed found.source_path)
 

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import { DEFAULT_POST_TIMEOUT_MS, WORK_READ_COALESCE_MS } from '../../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { rereadMountedViews, resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
@@ -66,6 +66,8 @@ const reread = async () => {
 const Inbox = () => html`
   <${InboxTab} route=${currentRoute.value} entityId=${currentRoute.value.entityId} onNavigate=${navigate} onInspect=${() => {}} />
 `
+/** Lets time pass with nothing from the server in it. */
+const wait = async (ms: number) => { await act(() => vi.advanceTimersByTimeAsync(ms)) }
 /** Holds the answer to the next decision until the test gives it. */
 const holdDecision = () => {
   let answer!: (response: Response) => void
@@ -182,7 +184,7 @@ describe('the item the Inbox shows', () => {
     tools = ['build', 'deploy']
     await reread()
     holdDecision()
-    fireEvent.change(within(document.body).getByLabelText('워크스페이스 Gate 모드'), { target: { value: 'auto_judge' } })
+    fireEvent.change(within(document.body).getByLabelText('작업 공간 Gate 모드'), { target: { value: 'auto_judge' } })
     await settle()
     expect(decided).toEqual([{ mode: 'auto_judge' }])
     expect(over()).not.toBeNull()
@@ -303,6 +305,34 @@ describe('the item the Inbox shows', () => {
 })
 
 describe('what the Inbox says of a decision', () => {
+  it.each([
+    { name: 'null body', payload: null },
+    { name: 'missing audit field', payload: {
+      ok: true, id: 'mail', decision: 'approve', rule_id: null, rule_expires_at: null,
+    } },
+    { name: 'wrong request', payload: {
+      ok: true, id: 'post', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: [],
+    } },
+    { name: 'invalid audit entry', payload: {
+      ok: true, id: 'mail', decision: 'approve', rule_id: null, rule_expires_at: null, audit_receipts: [{}],
+    } },
+  ])('keeps a Gate request open with $name', async ({ payload }) => {
+    tools = []
+    gates = ['mail', 'post']
+    await openInbox()
+    const readsBefore = vi.mocked(fetch).mock.calls.filter(([input]) => isDashboardGateRead(String(input))).length
+    answerDecision = () => json(payload)
+    await press(approve())
+    expect(decided).toEqual([expect.objectContaining({ id: 'mail', decision: 'approve' })])
+    expect(alertText()).toContain('결정 접수를 확인하지 못했습니다.')
+    expect(rows()).toEqual(['mail', 'post'])
+    expect(heading()).toBe('mail')
+    expect(approve()).toMatchObject({ disabled: false })
+    expect(shellToasts.value).toEqual([])
+    expect(vi.mocked(fetch).mock.calls.filter(([input]) => isDashboardGateRead(String(input))).length)
+      .toBeGreaterThan(readsBefore)
+  })
+
   it('stands with the item it is about', async () => {
     answerDecision = () => json({ error: 'not now' }, 503)
     await openInbox()
@@ -326,6 +356,47 @@ describe('what the Inbox says of a decision', () => {
     await answer({ error: 'not now' }, 503)
     expect(shellToasts.value.map(({ tone, message }) => [tone, message.includes('not now')])).toEqual([['error', true]])
     expect(document.querySelector('.md-detail [role="alert"]')).toBeNull()
+  })
+})
+
+describe('a decision on its way', () => {
+  it('holds up no other request, and what comes of each stands with its own', async () => {
+    await openInbox()
+    const answer = holdDecision()
+    await press(approve())
+    expect(approve()).toMatchObject({ disabled: true })
+
+    await press(row('test'))
+    expect(approve()).toMatchObject({ disabled: false })
+    answerDecision = () => json({ error: 'not now' }, 409)
+    await press(approve())
+    expect(decided).toEqual(['build', 'test'])
+    expect(alertText()).toContain('not now')
+
+    await answer({ settled: true })
+    expect(rows()).toEqual(['test', 'deploy'])
+    expect(heading()).toBe('test')
+    expect(alertText()).toContain('not now')
+  })
+
+  it('is given up when no answer comes. It may stand, so it is not called a failure, and it can be made again', async () => {
+    await openInbox()
+    clock.pass(500)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    holdDecision()
+    await act(async () => { fireEvent.click(approve()!) })
+    await wait(DEFAULT_POST_TIMEOUT_MS - 1)
+    expect(approve()).toMatchObject({ disabled: true })
+    await wait(1)
+    vi.useRealTimers()
+    await settle()
+    expect(alertText()).not.toBeNull()
+    expect(alertText()).not.toContain('실패')
+
+    answerDecision = () => json({ settled: true })
+    await press(approve())
+    expect(decided).toEqual(['build', 'build'])
+    expect(rows()).toEqual(['test', 'deploy'])
   })
 })
 

@@ -60,21 +60,14 @@ val parse :
   Yojson.Safe.t ->
   (parsed_args, tool_result) result
 
-(** Every top-level key [parse] consumes — the contract the unknown-key gate
-    is derived from, not documentation of it. A consumed-but-unlisted key
-    makes [parse] reject valid traffic; a listed-but-dead key certifies the
-    silent drop the gate exists to kill. Keep exactly in sync with [parse]. *)
 val creation_stem : string
-(** A declaration [parse] accepts, rendered for a human to fill in.
-
-    Lives beside [parse] because which fields a creation cannot omit is
-    [parse]'s business. Stating them anywhere else drifts: the TUI form
-    carried a two-field stem across the whole time [sandbox_profile] was
-    required, so every keeper made through it came back rejected. A test runs
-    this through [parse], which puts a new requirement's cost here rather than
-    in an operator's editor. *)
+(** Editable declaration. Supply the target name and network mode. A new
+    Keeper also needs instructions. Leaving that field empty on an update
+    preserves the role from the existing declaration. *)
 
 val known_turn_up_args : string list
+(** Every top-level key [parse] consumes. A missing key rejects valid
+    traffic. A listed key the parser ignores makes changes disappear. *)
 
 (** Resolve mention targets with dedupe + blank filter. [None] falls through to
     [fallback_targets] → [[name]]; [Some []] is an explicit clear. *)

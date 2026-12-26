@@ -4,7 +4,6 @@
  * (`Fleet_transcript_view.cut_reply_rows`).
  */
 
-import { isFollowedReplyId } from './chat-operations'
 import { endedOperationId } from './chat-receipts'
 import type { ChatTranscriptEntry } from './types'
 
@@ -46,7 +45,7 @@ export function withWords(
 
 /** This screen heard the turn to its end. Of a reply that it followed from the middle or lost, it has a part. */
 function isHeardWhole(reply: ChatTranscriptEntry): boolean {
-  return !isFollowedReplyId(reply.id) && !reply.cutStream
+  return !reply.isFollowed && !reply.cutStream
     && (reply.stoppedTurn === true || reply.deliveryState === 'Failed')
 }
 
@@ -57,13 +56,14 @@ export function keepWordsSoFar(read: Entries, shown: Entries): Entries {
   return read.map((row) => {
     if (!isUnanswered(row)) return row
     const operationId = endedOperationId(row)
-    const drawn = shown.find((entry) => entry.id === row.id)
-    if (drawn || operationId === undefined || told.has(operationId)) return drawn ?? row
+    const drawn = shown.find((entry) => entry.id === row.id) ?? row
+    if (operationId === undefined || told.has(operationId)) return drawn
     told.add(operationId)
+    if (drawn.hasLastWords) return drawn
     // One run can answer several requests. Its words go with the request it ran as.
     const reply = shown.find((entry) => entry.role === 'assistant' && entry.deliveryProvenance === undefined
       && (entry.replyOperationId ?? entry.operationId) === operationId)
-    return reply?.content.trim() ? { ...withWords(row, reply), areWordsSettled: isHeardWhole(reply) } : row
+    return reply?.content.trim() ? { ...withWords(row, reply), areWordsSettled: isHeardWhole(reply) } : drawn
   })
 }
 

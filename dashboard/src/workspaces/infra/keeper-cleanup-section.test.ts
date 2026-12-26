@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanupWord } from './keeper-cleanup-section'
+import { cleanupToCheck, cleanupWord } from './keeper-cleanup-section'
 import type { KeeperCleanup } from './sandboxes-model'
 
 const pass: NonNullable<KeeperCleanup['pass']> = {
@@ -14,15 +14,23 @@ const deferred = (keeper: string): KeeperCleanup['results'][number] => ({
 })
 
 describe('cleanupWord', () => {
-  it('counts the Keepers a pass chose, not Keepers that were cleaned', () => {
-    // No result yet, and then every chosen Keeper put off: nothing was removed.
-    expect(cleanupWord({ pass, results: [] }).text).toBe('Keeper 4 중 대상 2')
-    expect(cleanupWord({ pass, results: [deferred('a'), deferred('b')] }).text).toBe('Keeper 4 중 대상 2')
+  it('treats an empty pass and an all-deferred pass identically, distinct from never cleaned', () => {
+    const empty = cleanupWord({ pass, results: [] })
+    const allDeferred = cleanupWord({ pass, results: [deferred('a'), deferred('b')] })
+    const neverCleaned = cleanupWord({ pass: null, results: [] })
+    expect(empty.text).toBe(allDeferred.text)
+    expect(empty.text).not.toBe(neverCleaned.text)
+    expect(cleanupWord({ pass: { ...pass, scheduled: 3 }, results: [] }).text).not.toBe(empty.text)
+    expect(empty.tone).toBe('muted')
+    expect(neverCleaned.tone).toBe('muted')
   })
 
-  it('tells a server that has not cleaned yet from one with Keepers to look at', () => {
-    expect(cleanupWord({ pass: null, results: [] }).text).toBe('서버가 켜진 뒤 정리한 적 없음')
-    expect(cleanupWord({ pass: { ...pass, stillRunning: ['slow'] }, results: [] }))
-      .toMatchObject({ text: '확인할 Keeper 1', tone: 'bad' })
+  it('flags stillRunning Keepers for attention with bad tone', () => {
+    const running: KeeperCleanup = { pass: { ...pass, stillRunning: ['slow'] }, results: [] }
+    const word = cleanupWord(running)
+    expect(cleanupToCheck(running)).toEqual(['slow'])
+    expect(word.tone).toBe('bad')
+    expect(word.text).not.toBe(cleanupWord({ pass, results: [] }).text)
+    expect(word.text).not.toBe(cleanupWord({ pass: null, results: [] }).text)
   })
 })

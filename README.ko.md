@@ -210,11 +210,14 @@ bash /tmp/masc-install.sh
    연결 후 계정별 짧은 응답 점검을 실행합니다.
 2. 샌드박스를 선택합니다. 이미지를 준비하고 작업 공간 서버를 시작한 뒤
    [대시보드](#대시보드)를 [Patchbay](#patchbay) 화면으로 엽니다.
-3. 새 작업 공간에는 Keeper가 없습니다. Patchbay의 빈 Keeper 슬롯에서 **+ Keeper 만들기**를
-   눌러 이름과 샌드박스를 지정하세요.
-4. 새 Keeper 대화창에서 샌드박스 디렉터리 목록을 출력하고 작업 아이디어를 Board에 올려 달라고
-   요청해 보세요. **Knowledge → Board**에서 글을 확인한 뒤, 이벤트 출력에서 Keeper 입력으로
-   케이블을 연결해 저장하면 대화 없이도 작업이 전달됩니다.
+3. Patchbay의 빈 칸에서 **+ Keeper 만들기**를 누르세요. 이름을 `scout`으로 정하고
+   **개별 지시문**에 “요청한 작업을 마치면 결과와 근거를 함께 알려 주세요.”라고 적으세요.
+   이 칸을 비우면 만들 수 없습니다.
+4. 앞에서 준비한 실행 환경을 고르세요. Docker라면 **샌드박스 이미지**에서 `base`를 고르세요.
+   첫 대화는 **언제 일하나 → 부르면 답하기**로 시작해 보세요. **만들기**를 누르세요.
+5. **Keepers**에서 `scout`에게 샌드박스 파일 목록을 보여 달라고 하세요.
+   작업 아이디어를 Board에 올려 달라고 요청한 뒤 **Knowledge → Board**에서 글을 확인하세요.
+   Patchbay에서 이벤트 출력을 Keeper 입력에 연결하면 이벤트가 올 때도 일을 맡길 수 있습니다.
 
 설치가 멈추면 `masc doctor --base-path /path/to/your/workspace`로 상태를 점검하세요.
 [첫 Keeper 만들기(영문)](docs/INSTALL.md#your-first-keeper-on-the-patchbay) ·
@@ -372,9 +375,13 @@ export한 뒤, `.mcp.json`에 아래 항목을 추가하세요.
 네이티브 OCaml 서버가 로컬에서 실행되며 설정과 작업 기록을 `<base-path>/.masc/`에 저장합니다.
 
 각 Keeper의 지시문과 실행 설정은 `.masc/config/keepers/<name>.toml`에, 모델 계정과 순서는
-`.masc/config/runtime.toml`에 저장됩니다. 첫 Keeper는 Patchbay에서 만들거나 CLI에서
-`masc keeper-create --help`로 생성할 수 있습니다. 새 Keeper를 만들면 즉시 시작되며, 기존
-이름으로 실행하면 설정이 갱신됩니다.
+`.masc/config/runtime.toml`에 저장됩니다. 첫 Keeper는 Patchbay나 명령줄에서 만듭니다.
+`masc keeper-create --help`로 사용법을 볼 수 있습니다.
+
+`masc keeper-create`는 새 Keeper를 만들고 바로 시작합니다.
+같은 이름을 다시 쓰면 기존 Keeper의 실행 환경과 네트워크 설정도 바뀝니다.
+새 이름일 때만 만들려면 `--create-only`를 붙이세요.
+편집기를 쓰는 경우에도 `masc keeper-create --create-only --edit`로 실행할 수 있습니다.
 
 <details>
 <summary>활성화 방식, 그룹, 샌드박스 및 설정 파일</summary>

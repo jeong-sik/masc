@@ -283,12 +283,16 @@ let test_snapshot_keeps_context_unobserved_and_usage_separate () =
         Yojson.Safe.Util.(keeper |> member "context_max" = `Null);
       Alcotest.(check bool) "unowned source is ignored" true
         Yojson.Safe.Util.(keeper |> member "context_source" = `Null);
-      Alcotest.(check (float 0.1)) "summary keeper cadence is projected" 300.0
-        Yojson.Safe.Util.(
-          keeper |> member "keeper_keepalive_interval_s" |> to_float);
-      Alcotest.(check (float 0.1)) "summary snapshot cadence is projected" 300.0
-        Yojson.Safe.Util.(
-          keeper |> member "keeper_snapshot_interval_s" |> to_float);
+      (* The workspace leaves both intervals at their shipped defaults. *)
+      let check_interval field key =
+        let expected = float_of_int (Shipped_runtime_toml.int key) in
+        Alcotest.(check (float 0.0)) field expected
+          Yojson.Safe.Util.(keeper |> member field |> to_float)
+      in
+      check_interval "keeper_keepalive_interval_s"
+        Env_config_keeper.KeeperKeepalive.interval_sec_toml_key;
+      check_interval "keeper_snapshot_interval_s"
+        Env_config_keeper.KeeperRuntime.snapshot_sec_toml_key;
       Alcotest.(check string) "missing owner remains explicit" "not_observed"
         Yojson.Safe.Util.(
           keeper

@@ -184,7 +184,7 @@ can withdraw the schedule while the signal gets its own ACK. The next cycle
 then checks for immediate work. If only a `Coalesce` input remains, the
 check leaves it for a later turn. When the schedule stays pending, the loop
 waits and the entry rotates for another opportunity.
-[Checkpoint tests](../../test/test_keeper_connector_attention_batch.ml)
+[Checkpoint tests](../../test/test_keeper_connector_attention_batch_clock.ml)
 exercise both input orders and a priority change back to the original
 value. The admitted generation changes on both edits. The
 [Board integration test](../../test/test_keeper_board_turn_ack.ml) exercises

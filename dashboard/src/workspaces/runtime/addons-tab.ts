@@ -42,7 +42,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core'
-import { followReads, noticeNamesFor } from '../../core/observer-notice'
+import { followReads } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
 import { pushShellToast } from '../../shell/shell-state'
@@ -65,7 +65,9 @@ import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
-import { AddonAskCard, addonAskKey, decodeLaneAddonAsksResponse, decodeUntoldKeeper } from './addon-asks'
+import { boardOfAsk, designStudioAt } from '../design-board/design-studio'
+import { AddonAskCard } from './addon-asks'
+import { addonAskKey, answerLaneAddonAsk, LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from './addon-asks-read'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
 import {
@@ -136,7 +138,7 @@ import type {
 import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY, LANE_ADDONS_RETAINED_CACHE_KEY } from './types'
 import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-answer'
 import { installationAddressOf, readLaneAddons } from './addon-address'
-import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
+import { ADDON_SETTINGS_VIEW, addonSettingsPath, designBoardPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
 import { isRecord } from '../../lib/type-guards'
 
 const addonPatchTargets = createPreloadableLazy(async () => (await import('./addon-patch-targets')).AddonPatchTargets)
@@ -151,7 +153,6 @@ function catalogReadyPackages(payload: PackageCatalogPayload): CatalogPackage[] 
  */
 const WHOLE_RACK_KEY = ''
 const SUBSCRIPTIONS_CACHE_KEY = 'runtime:lane-subscriptions'
-const LANE_ADDON_ASKS_KEY = 'runtime:lane-addons-asks'
 
 interface CreateDeclarationDraft extends DeclarationChoices {
   readonly edited: boolean
@@ -317,15 +318,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const hasAdminAddonAccess = (): boolean => canManageWorkspaceContent(authSession.peek())
 
-  const loadAsks = (reason: 'mount' | 'sse' | 'manual') => resourceCache.fetch<LaneAddonAsksResponse>(
-    LANE_ADDON_ASKS_KEY,
-    (signal) => apiGet<LaneAddonAsksResponse>('/api/v1/lane-addons/asks', {
-      signal,
-      decode: decodeLaneAddonAsksResponse,
-    }),
-    { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_asks_changed', ...noticeNamesFor(['lane_addon_asks'])], reason },
-  )
-
   const loadAddons = (
     reason: 'mount' | 'sse' | 'manual' = 'mount',
     // How the Keeper subscriptions are read along; null leaves them as they were read.
@@ -337,7 +329,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       reason === 'manual' && selectedLiveMusicStudio ? refreshMusicInstallation(startEpoch, reason) : Promise.resolve(),
       readLaneAddons(reason),
       wantRetainedRef.current ? readLaneAddons(reason, { includeRetained: true }) : Promise.resolve(),
-      loadAsks(reason),
+      readLaneAddonAsks(reason),
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
       // Keepers' turns take: it is asked for when the tab opens, on a refresh by hand, after a save and when the
@@ -456,7 +448,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const stopFollowing = followReads(['lane_addon_asks'], (_due, cause) => {
       if (cause !== 'changed' || !mountedRef.current || !isEpochCurrent(epoch)) return
       resourceCache.invalidateKey(LANE_ADDON_ASKS_KEY)
-      void loadAsks('sse')
+      void readLaneAddonAsks('sse')
     })
 
     return () => {
@@ -580,13 +572,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
         busy: subscriptionsSaving,
         subscribe: (subscription) => {
           const next = withSubscription(subscriptionsObs.data, subscription)
-          if (next === null) setBanner({ kind: 'err', text: `Keeper ${subscription.keeperName} 는 이미 ${subscription.outputId} 를 구독하고 있습니다.` })
+          if (next === null) setBanner({ kind: 'err', text: `Keeper ${subscription.keeperName}은(는) 이미 ${subscription.outputId}을(를) 구독하고 있습니다.` })
           else void saveSubscriptions(subscriptionsObs.data, next, `${subscription.keeperName} 구독 추가`)
         },
         unsubscribe: (subscription) =>
           void saveSubscriptions(subscriptionsObs.data, withoutSubscription(subscriptionsObs.data, subscription), `${subscription.keeperName} 구독 삭제`),
         move: (subscription, runId) =>
-          void saveSubscriptions(subscriptionsObs.data, withSubscriptionMoved(subscriptionsObs.data, subscription, runId), `${subscription.keeperName} 구독을 ${runId} 로 옮김`),
+          void saveSubscriptions(subscriptionsObs.data, withSubscriptionMoved(subscriptionsObs.data, subscription, runId), `${subscription.keeperName} 구독을 ${runId}(으)로 옮김`),
         setWake: (subscription, wake) =>
           void saveSubscriptions(
             subscriptionsObs.data,
@@ -715,6 +707,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
     && props.entityId === selectedInstance?.instance_id
   const selectionMatches = !showPast && (explicitTarget ?? (props.entityId === undefined || exactWorker
     || (addressedDeclared && selectedModule?.installationId === props.entityId)))
+  // A question stays open when its installation is switched off or removed. The address of that installation then leads to
+  // a past record or to another module, and its questions stand beside that until the reader picks something here.
+  const asksOfAddress = !selectionMatches && addonsObs.kind === 'value' && props.entityId !== undefined
+    && explicitTarget === null && selectedId === null && pastOverride === null
+  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule === null && !showPast && selectionMatches
+    ? { kind: 'rack' }
+    : { kind: 'module', installationId: (asksOfAddress ? props.entityId : selectedModule?.installationId) ?? null })
+  const shownAsks = selectionMatches || asksOfAddress ? scopedAsks.visible : []
   const playerTarget = selectionMatches && selectedModule !== null && selectedInstance !== null
     && (explicitTarget !== null || props.entityId === undefined || exactWorker
       || addressedDeclaration?.instance_id === selectedInstance.instance_id)
@@ -733,15 +733,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const workshopTarget = !routesThroughHost && playerTarget
   const workshopUnavailable = !canWriteWorkspaceContent(session) ? '읽기 전용 공간에서는 이전 작업만 확인할 수 있습니다.'
     : rackError ? '연결 상태를 새로 읽지 못했습니다. 목록을 새로고침하세요.'
-    : selectedModule?.enabled === false ? '플러그인이 꺼져 있습니다. 연결과 설정에서 켤 수 있습니다.'
+    : selectedModule?.enabled === false ? 'Add-on이 꺼져 있습니다. 연결과 설정에서 켤 수 있습니다.'
     : !workshopTarget || !selectedInstance || !isServingWorker(selectedInstance) || restartRequest !== null
-      ? '지금은 의뢰를 받지 못합니다. 플러그인 상태를 확인해 주세요.' : null
+      ? '지금은 의뢰를 받지 못합니다. Add-on 상태를 확인해 주세요.' : null
   const settingsFirst = settingsLink && selectedModule === linkedModule
   const workshopVisible = !!offer && workshopTarget && !settingsFirst
   const commandUnavailable = !canWriteWorkspaceContent(session) ? '읽기 전용 공간에서는 실행할 수 없습니다.'
     : !workshopTarget || !selectedInstance || !isServingWorker(selectedInstance)
       || selectedModule?.enabled === false || restartRequest !== null
-      ? '실행할 플러그인이 준비되지 않았습니다. 목록에서 대상을 다시 확인하세요.' : null
+      ? '실행할 Add-on이 준비되지 않았습니다. 목록에서 대상을 다시 확인하세요.' : null
   const selectedLiveMusicStudio = playerTarget && !rackError && detailVisible && selectedInstance !== null
     && selectedInstance.addon_id === 'music-studio' && isServingWorker(selectedInstance)
   const music = useMusicInstallation(true, selectedLiveMusicStudio)
@@ -752,6 +752,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const musicStudioAddress = selectedActiveMusicLane && selectedInstance !== null && addonsObs.kind === 'value'
     ? installationAddressOf(addonsObs.data, selectedInstance.instance_id)
     : undefined
+  const selectedInstallation = selectedInstance !== null && addonsObs.kind === 'value'
+    ? installationAddressOf(addonsObs.data, selectedInstance.instance_id)
+    : undefined
+  const selectedDesignBoard = selectedInstallation !== undefined && addonsObs.kind === 'value'
+    && designStudioAt(addonsObs.data, selectedInstallation) !== undefined ? designBoardPath(selectedInstallation) : undefined
   const musicDiagnostic = (() => {
     if (!selectedLiveMusicStudio || selectedActiveMusicLane || !selectedInstance || !musicCap) return null
     if (musicCap.state === 'absent') {
@@ -759,7 +764,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
     if (musicCap.state === 'inactive') {
       const songs = `${musicCap.workspace?.masc_root ?? '<workspace>/.masc'}/music/projects`
-      return `이 워커는 이 워크스페이스의 곡을 맡고 있지 않아 Music Studio를 열 수 없습니다. 선언의 id와 run_id는 "music-studio"로, 패키지는 package = "music-studio"로, 곡 폴더는 arguments = ["--project-root", "${songs}"]로 적으세요.`
+      return `이 워커는 이 작업 공간의 곡을 맡고 있지 않아 Music Studio를 열 수 없습니다. 선언의 id와 run_id는 "music-studio"로, 패키지는 package = "music-studio"로, 곡 폴더는 arguments = ["--project-root", "${songs}"]로 적으세요.`
     }
     return null
   })()
@@ -938,19 +943,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const sendAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>): Promise<ActionResult> => {
     if (commandUnavailable) return { kind: 'refused', reason: commandUnavailable }
     if (!canWriteWorkspaceContent(authSession.peek()) || !currentWorker(inst.instance_id)) {
-      return { kind: 'refused', reason: '실행할 플러그인이 바뀌었습니다. 목록에서 대상을 다시 확인하세요.' }
+      return { kind: 'refused', reason: '실행할 Add-on이 바뀌었습니다. 목록에서 대상을 다시 확인하세요.' }
     }
     if (unsupportedConsent || isReviewScope(action.confirm)) {
       return { kind: 'refused', reason: '외부 검토와 제출은 질문 작업실에서 범위를 확인한 뒤 의뢰하세요.' }
     }
     const scope = workshopOffer(actionSchemaOf(inst.action_schema))?.scope
     if (scope && action.kind === 'abandon'
-      && !window.confirm(`${inst.title} · ${String(action.run ?? '')} 작업을 중단하고 실패로 기록할까요?`)) return { kind: 'dropped' }
+      && !window.confirm(`${inst.title} · ${String(action.run ?? '')} 작업을 중단하고 실패로 기록하시겠습니까?`)) return { kind: 'dropped' }
     if (scope && (action.kind === 'ask' || action.kind === 'open')) {
       if (action.kind === 'ask' || workshopUnavailable || !isEpochCurrent(epoch)) {
-        return { kind: 'refused', reason: '현재 플러그인의 질문 작업실에서 의뢰 범위를 확인해 주세요.' }
+        return { kind: 'refused', reason: '현재 Add-on의 질문 작업실에서 의뢰 범위를 확인해 주세요.' }
       }
-      if (!window.confirm(`${inst.title} · 새 작업을 열까요?\n${String(action.topic ?? '')}\n\n${costNote}\n${submissionNote(scope)}`)) return { kind: 'dropped' }
+      if (!window.confirm(`${inst.title} · 새 작업을 여시겠습니까?\n${String(action.topic ?? '')}\n\n${costNote}\n${submissionNote(scope)}`)) return { kind: 'dropped' }
     }
     const startEpoch = currentSessionEpoch()
     const requestId = `req-${Date.now()}`
@@ -965,7 +970,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       if (['unauthorized', 'forbidden', 'csrf_rejected', 'validation', 'not_found', 'conflict_cas'].includes(res.error.kind)) {
         return { kind: 'refused', reason: `요청이 거절됐습니다. ${res.error.message}` }
       }
-      setBanner({ kind: 'err', text: `요청 접수 여부를 확인하지 못했습니다. 요청 ID ${requestId}. 다시 제출하기 전에 플러그인 목록을 새로 읽어 작업 상태를 확인하세요.` })
+      setBanner({ kind: 'err', text: `요청 접수 여부를 확인하지 못했습니다. 요청 ID ${requestId}. 다시 제출하기 전에 Add-on 목록을 새로 불러와 작업 상태를 확인하세요.` })
       return { kind: 'unconfirmed', requestId }
     }
     setBanner(null)
@@ -995,22 +1000,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return result.kind === 'refused' ? result.reason : null
   }
 
-  // The server reads the body with `decode_ask_answer` (server_routes_http_routes_lane_addons.ml) and requires CanAdmin.
   const handleAnswerAddonAsk = async (ask: LaneAddonAskRow, answers: AskAnswers) => {
-    if (!hasAdminAddonAccess() || !selectionMatches || rackError || !isEpochCurrent(epoch)) return
-    if (selectedModule?.installationId && selectedModule.installationId !== ask.declaration_id) return
+    if (!hasAdminAddonAccess() || rackError || !isEpochCurrent(epoch) || !shownAsks.includes(ask)) return
     const startEpoch = currentSessionEpoch()
     const key = addonAskKey(ask)
     setSendingAsks((prev) => new Set(prev).add(key))
     try {
-      const res = await apiMutate('POST', '/api/v1/lane-addons/ask-answer', {
-        declaration_id: ask.declaration_id,
-        ask_id: ask.ask_id,
-        answers,
-      }, { decode: decodeUntoldKeeper })
+      const res = await answerLaneAddonAsk(ask, answers)
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
-        setBanner(res.value && { kind: 'err', text: `응답은 기록했지만 Keeper ${res.value.keeper} 에게 전하지 못했습니다: ${res.value.detail}` })
+        const told = res.value
+        setBanner(told?.delivered === false
+          ? { kind: 'err', text: `응답은 기록했지만 Keeper ${told.keeper} 에게 전하지 못했습니다: ${told.detail}` }
+          : null)
         pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
         await loadAddons('manual')
       } else {
@@ -1047,7 +1049,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const openCreateDeclaration = (packages: readonly CatalogPackage[], entry?: CatalogPackage, group = '') => {
     if (!hasAdminAddonAccess() || createBusy || createInFlightRef.current) return
-    if (createDraft?.edited && !window.confirm('작성 중인 등록 설정을 버리고 다른 설정을 열까요?')) {
+    if (createDraft?.edited && !window.confirm('작성 중인 등록 설정을 버리고 다른 설정을 여시겠습니까?')) {
       showPackagePanel(formHeading.current)
       return
     }
@@ -1115,7 +1117,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       && createDraft.source.kind === 'manifest_path'
       && createDraft.source.manifestPath.trim() === ''
     ) {
-      return '플러그인 설명 파일(lane.toml)의 경로를 입력하세요.'
+      return 'Add-on 설명 파일(lane.toml)의 경로를 입력하세요.'
     }
     if (createDraft.sourceText.trim() === '') return '선언 TOML 원문이 비어 있습니다.'
     return null
@@ -1213,8 +1215,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? entry.carried === draftSource.packageName : entry.manifest_path === draftSource?.manifestPath.trim())
   const samePackage = draftPackage ? registered(draftPackage.id) : []
   const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
-  const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule === null && !showPast && selectionMatches
-    ? { kind: 'rack' } : { kind: 'module', installationId: selectedModule?.installationId ?? null })
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
     <div key=${entry.manifest_path} className="la-package">
@@ -1264,7 +1264,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const masterPane = html`
     <div className="rack-list">
       <div className="wka-h">
-        <h2>플러그인</h2>
+        <h2>Add-on</h2>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           ${canAdminAddons && html`
             <button
@@ -1299,7 +1299,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     <h3>보관 이력 대상 · <span className="mono">${props.entityId}</span></h3>
                   </div>`
                 : html`<div className="ap-error" role="alert" data-testid="addon-address-missing">
-                    주소의 Add-on 설치 <span className="mono">${props.entityId}</span> 를 찾을 수 없습니다. 분리되었거나 이 워크스페이스의 설치가 아닐 수 있습니다.
+                    주소의 Add-on 설치 <span className="mono">${props.entityId}</span>을(를) 찾을 수 없습니다. 분리되었거나 이 작업 공간의 설치가 아닐 수 있습니다.
                   </div>`)
           : html`<div className="wka-h" data-testid="addon-address-opened"
               data-target-visible=${detailVisible && selectedModule?.installationId === addressedDeclaration.id}>
@@ -1470,10 +1470,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // Only explicit null identifies a manual attach. A missing owner may mean we cannot read it.
   const manual = selectedAttached && selectedModule?.installationId === null && selectedInstance?.configuration === null
   const owner = selectedInstance ? configurationOf(selectedInstance) : null
-  const serving = target !== null && !!inspected && inspected.enabled && selectedInstance !== null
+  const linkedWorker = target !== null && !!inspected && inspected.enabled && selectedInstance !== null
     && inspected.application.kind === 'applied' && inspected.application.instance_id === selectedInstance.instance_id
     && inspected.instance_id === selectedInstance.instance_id && inspected.applied_revision === target.desired_revision
-    && owner?.id === inspected.id && owner.revision === target.desired_revision && isServingWorker(selectedInstance)
+    && owner?.id === inspected.id && owner.revision === target.desired_revision
+  const serving = linkedWorker && isServingWorker(selectedInstance)
   const pages = !rackError && selectionMatches && selectedInstance && (manual || serving)
     ? currentPages(selectedInstance, rows) : []
   // A peer can start or stop reading this installation, including across browser runs.
@@ -1489,6 +1490,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
         || (addressedDeclared && owner?.id === props.entityId && addressedInstanceId === selectedInstance.instance_id))
   const manualLogs = manual || (historyMatches && selectedInstance.configuration === null)
   const logId = manualLogs ? selectedInstance?.instance_id : historyMatches ? owner?.id : selectedModule?.installationId
+  const selectedLogRun = selectedInstance && (manualLogs || historyMatches || linkedWorker)
+    ? selectedInstance.instance_id : null
   const moduleFacts = !rackError && selectionMatches && selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
@@ -1535,7 +1538,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   `
   const observeButton = !rackError && playerTarget && selectedInstance && isServingWorker(selectedInstance)
     && canWriteWorkspaceContent(session) && restartRequest === null && selectedModule?.enabled !== false && html`
-      <button type="button" className="btn-ghost" title="이 플러그인에 최신 정보를 요청합니다"
+      <button type="button" className="btn-ghost" title="이 Add-on에 최신 정보를 요청합니다"
         onClick=${() => void handleObserve(selectedInstance.instance_id)}>상태 갱신</button>
     `
   function showSettings() {
@@ -1550,7 +1553,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const commands = !rackError && workshopTarget && selectedInstance && advancedSchema && html`
     <${AddonSection} key=${`commands:${selectedInstance.instance_id}`} title=${offer ? '제작 관리 명령' : '작업 실행'}
       hint=${offer ? '기존 작업의 배정과 검수를 관리하거나 세부 조건으로 의뢰합니다.'
-        : examples?.length ? examples.join(' · ') : '플러그인에 보낼 요청을 작성합니다.'}>
+        : examples?.length ? examples.join(' · ') : 'Add-on에 보낼 요청을 작성합니다.'}>
       <${LaneAddonActionForm} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
         schema=${advancedSchema} unavailable=${commandUnavailable}
         onSubmit=${(action: Record<string, unknown>) => handleInvokeAction(selectedInstance, action)}
@@ -1568,16 +1571,45 @@ export function AddonsTab(props: WorkspaceViewProps) {
       <//>
     `}
   `
+  const asksPanel = shownAsks.length > 0 && html`
+    <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
+      <div className="wka-h">
+        <h2>열린 Add-on 질문 (${shownAsks.length})</h2>
+      </div>
+      ${shownAsks.map((ask) => {
+        const key = addonAskKey(ask)
+        return html`
+          <${AddonAskCard}
+            key=${key}
+            ask=${ask}
+            draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
+            isAdmin=${isAdmin}
+            canAnswer=${canAdminAddons}
+            sending=${sendingAsks.has(key)}
+            ownScreen=${addonsObs.kind === 'value' ? boardOfAsk(addonsObs.data, ask) : undefined}
+            onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
+              setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
+            onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
+          />
+        `
+      })}
+      ${scopedAsks.otherCount > 0 && html`
+        <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
+          다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있습니다.
+        </div>
+      `}
+    </div>
+  `
   const detailPane = html`
     <div className="la-detail">
       ${catalogPending && html`<p role="status" className="la-instructions">등록할 패키지를 확인하고 있습니다.</p>`}
       ${canAdminAddons && createDraft !== null && html`
         <div className="wka-card" data-testid="addon-create-declaration-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div className="wka-h">
-            <h2 tabIndex=${-1} ref=${formHeading}>플러그인 등록</h2>
+            <h2 tabIndex=${-1} ref=${formHeading}>Add-on 등록</h2>
             <button type="button" className="btn-ghost" disabled=${createBusy} onClick=${closeCreateDeclaration}>취소</button>
           </div>
-          <p className="la-instructions">패키지를 선택하면 설치 ID와 파일 이름을 채웁니다. 다른 플러그인과 결과를 주고받으려면 같은 실행 그룹을 선택하세요.</p>
+          <p className="la-instructions">패키지를 선택하면 설치 ID와 파일 이름을 채웁니다. 다른 Add-on과 결과를 주고받으려면 같은 실행 그룹을 선택하세요.</p>
           ${otherAddress && html`
             <p className="la-notice la-existing" role="status">
               기본 연결을 쓰려면 설치 ID는 ${draftPackage?.carried}, 실행 그룹은 ${otherAddress.run_id}로 지정하세요.
@@ -1941,7 +1973,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   `
                 : !isAdmin && html`
                     <div className="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
-                      플러그인 등록과 실행은 관리자만 할 수 있습니다.
+                      Add-on 등록과 실행은 관리자만 할 수 있습니다.
                     </div>
                   `}
             </div>
@@ -1955,6 +1987,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           설정을 찾을 수 없습니다. 목록에서 설치를 다시 선택하세요.
         </div>
       `}
+      ${asksOfAddress && asksPanel}
       ${!selectionMatches && !showPast && selectedModule && html`
         <p className="la-notice" role="status">원래 선택한 대상을 찾지 못해 아래 항목은 미리보기만 가능합니다. 작업하려면 목록에서 대상을 선택하세요.</p>
       `}
@@ -1965,6 +1998,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${musicStudioAddress !== undefined && html`
                 <button type="button" className="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
               `}
+              ${selectedDesignBoard !== undefined && html`<a className="btn-primary" href=${`#${selectedDesignBoard}`}>디자인 보드 열기</a>`}
               ${selectedSource && html`
                 <button type="button" className="btn-ghost" onClick=${(event: ReactMouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
@@ -1982,7 +2016,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${canAdminAddons && (selectionMatches || historyMatches) && logId && html`
         <${AddonInstallationLogs} key=${JSON.stringify([epoch, selectedPastInstanceId, manualLogs, logId])}
-          installationId=${logId} manual=${manualLogs} />
+          installationId=${logId} manual=${manualLogs} selectedInstanceId=${selectedLogRun} />
       `}
       ${detailVisible && target && html`
         <${InstalledChanges} key=${impactKey} target=${target} serving=${serving} pages=${pages} />
@@ -2010,34 +2044,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           <${AddonHostStatus} instance=${selectedInstance} refresh=${() => void loadAddons('manual')} />
       `}
-      ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
-        <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
-          <div className="wka-h">
-            <h2>열린 Add-on 질문 (${scopedAsks.visible.length})</h2>
-          </div>
-          ${scopedAsks.visible.map((ask) => {
-            const key = addonAskKey(ask)
-            return html`
-              <${AddonAskCard}
-                key=${key}
-                ask=${ask}
-                draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
-                isAdmin=${isAdmin}
-                canAnswer=${canAdminAddons}
-                sending=${sendingAsks.has(key)}
-                onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
-                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
-                onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
-              />
-            `
-          })}
-          ${scopedAsks.otherCount > 0 && html`
-            <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
-              다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있습니다.
-            </div>
-          `}
-        </div>
-      `}
+      ${!asksOfAddress && asksPanel}
 
       ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
         <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
@@ -2131,18 +2138,18 @@ export function AddonsTab(props: WorkspaceViewProps) {
           open=${showPast || selectedModule?.lamp === 'trouble'}>
           <summary>고급 설정과 실행 기록</summary>
           ${workshopVisible && observeButton && html`<div className="la-toolbar">
-            ${observeButton}<span>플러그인에서 최신 작업과 문서 목록을 읽어옵니다.</span>
+            ${observeButton}<span>Add-on에서 최신 작업과 문서 목록을 읽어옵니다.</span>
           </div>`}
           ${offer && commands}
           ${!rackError && selectedInstance && (browser === null || selectedInstance.package?.presentation?.description
               || selectedInstance.package?.presentation?.readings?.length) && html`
             <${AddonSection} key=${`readings:${selectedInstance.instance_id}`} title="상태 자세히 보기"
-              hint="플러그인이 마지막으로 보고한 수치와 시각을 확인합니다." opened=${showPast}>
+              hint="Add-on이 마지막으로 보고한 수치와 시각을 확인합니다." opened=${showPast}>
               <${LaneAddonReadings} instance=${selectedInstance} rows=${rows} pages=${pages} />
             <//>
           `}
           ${canAdminAddons && selectionMatches && selectedModule?.installationId && selectedModule.storageRevision && html`
-            <${AddonSection} key=${`permissions:${selectedModule.id}`} title="파일 접근 권한" hint="이 플러그인이 사용할 공유 폴더를 선택합니다.">
+            <${AddonSection} key=${`permissions:${selectedModule.id}`} title="파일 접근 권한" hint="이 Add-on이 사용할 공유 폴더를 선택합니다.">
               <${SharedStoragePanel} key=${JSON.stringify([epoch, selectedModule.id, selectedModule.storageRevision])}
                 workerState=${JSON.stringify([selectedModule.enabled, selectedModule.application,
                   selectedModule.live, selectedModule.instance?.incarnation, isRunning(selectedModule)])}
@@ -2160,7 +2167,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               title=${undeclaredWorker ? '워커 종료' : '다시 시작'} hint="진행 중인 작업에 영향을 줄 수 있습니다.">
               <div className="la-admin">
                 ${canRestart(selectedInstance) && html`<section>
-                  <p>이 플러그인만 멈춘 뒤 저장된 설정으로 다시 시작합니다.</p>
+                  <p>이 Add-on만 멈춘 뒤 저장된 설정으로 다시 시작합니다.</p>
                   <button type="button" className="btn-ghost"
                     onClick=${() => setRestartConfirm({ instanceId: selectedInstance.instance_id, name: selectedInstance.title })}>다시 시작</button>
                 </section>`}
@@ -2201,7 +2208,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${rackError && html`
         <div role="alert" className="ap-error wka-h">
           <span>모듈 목록을 갱신하지 못해 이전 정보를 표시합니다. ${rackError.message}</span>
-          <${RefreshButton} label="모듈 목록 다시 읽기" onRefresh=${() => loadAddons('manual')} />
+          <${RefreshButton} label="모듈 목록 다시 불러오기" onRefresh=${() => loadAddons('manual')} />
         </div>
       `}
       ${banner && html`
@@ -2228,7 +2235,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 detailLabel="상세"
                 defaultMasterWidth=${416}
                 maxMasterWidth=${1100}
-                selectionKey=${selectedModule?.id ?? selectedPastKey ?? WHOLE_RACK_KEY}
+                selectionKey=${(asksOfAddress && shownAsks.length > 0 ? props.entityId : selectedModule?.id ?? selectedPastKey) ?? WHOLE_RACK_KEY}
                 detailWithoutPick=${true}
                 onDetailVisibilityChange=${setDetailVisible}
                 linkedKey=${props.entityId ?? null}

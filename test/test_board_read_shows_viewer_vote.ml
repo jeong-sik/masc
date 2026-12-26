@@ -13,8 +13,7 @@ open Masc
 module F = Board_tool_format
 
 let comment ~id ~author ~content : Board.comment =
-  { patchbay_work = None
-  ; id = Board.Comment_id.of_string id |> Result.get_ok
+  { id = Board.Comment_id.of_string id |> Result.get_ok
   ; post_id =
       Board.Post_id.of_string "p-0123456789abcdef0123456789abcdef" |> Result.get_ok
   ; parent_id = None
@@ -30,8 +29,7 @@ let comment ~id ~author ~content : Board.comment =
 ;;
 
 let post ~id ~author : Board.post =
-  { patchbay_work = None
-  ; id = Board.Post_id.of_string id |> Result.get_ok
+  { id = Board.Post_id.of_string id |> Result.get_ok
   ; author = Board.Agent_id.of_string author |> Result.get_ok
   ; title = "title"
   ; body = "body"

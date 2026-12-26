@@ -618,7 +618,7 @@ let test_a_refusal_lands_on_its_line_with_the_choice () =
       Alcotest.(check bool) "once it is closed it does not come back" true
         (read_again.panel = None && read_again.setback = None
         && read_again.place.row = left.place.row)
-  | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+  | Make _ | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
       Alcotest.fail "a model of the catalog can be saved"
 
 (* Turning off its only account leaves an order with nobody. *)
@@ -658,7 +658,7 @@ let another_effort settings =
   in
   match Models_decision.decide settings choice with
   | Save edit -> (Models_panel.Model choice, edit)
-  | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
+  | Make _ | Ask_first _ | Same_as_now | Nothing_chosen | No_window | No_tools ->
       Alcotest.fail "another effort is a change"
 
 let test_a_refused_change_does_not_take_the_next_one_along () =

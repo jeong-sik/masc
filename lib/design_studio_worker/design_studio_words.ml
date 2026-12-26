@@ -72,7 +72,10 @@ let to_ask words ~order : Yojson.Safe.t =
 let put kept words = Bytes.put kept (Yojson.Safe.to_string (`Assoc (fields words)))
 
 let get kept name =
-  let told why = "the stored words " ^ why in
+  let told why =
+    let why = "the stored text " ^ why in
+    prerr_endline (Printf.sprintf "Design Studio cannot read what a draft says, %s: %s" name why);
+    why in
   match Bytes.get kept name with
   | Error why -> Error (told why)
   | Ok text ->

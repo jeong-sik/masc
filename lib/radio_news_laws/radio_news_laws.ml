@@ -452,3 +452,35 @@ let another own published c =
 
 let joins own published live =
   map (fun c -> c.cp_credit) (filter (another own published) live)
+
+(** val station_words :
+    story -> bool -> bool -> string option -> string option **)
+
+let station_words st staff held words =
+  match st.st_kind with
+  | Bulletin ->
+    (match st.st_state with
+     | Pending -> None
+     | Approved ->
+       (match st.st_own with
+        | Some _ -> None
+        | None -> if (&&) staff (negb held) then words else None)
+     | Queued -> None
+     | Aired -> None
+     | Dismissed -> None
+     | Expired -> None)
+  | Spot -> None
+  | Pitch -> None
+  | Schedule_note -> None
+
+type reading =
+| Read_now
+| Record_again
+| Leave_out
+
+(** val reading_for : bool -> bool -> bool -> reading **)
+
+let reading_for ready fits may_record =
+  if ready
+  then if fits then Read_now else Leave_out
+  else if may_record then Record_again else Leave_out

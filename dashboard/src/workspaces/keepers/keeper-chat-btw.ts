@@ -16,7 +16,7 @@ import { randomUuid } from '../../lib/uuid'
 import type { ChatOperations } from './chat-operations'
 import { acceptedReplyState } from './chat-stream-notices'
 import { canAccessKeeperPrivateContent } from './keeper-access'
-import type { KeeperChatDraft } from './keeper-chat-draft'
+import { typeSideQuestion, type KeeperChatDraft } from './keeper-chat-draft'
 import type { ChatScope } from './keeper-chat-scope'
 import { recoverCutReplyFromJournal } from './chat-reply-journal'
 import { streamKeeperChat } from './chat-stream'
@@ -187,7 +187,7 @@ export function KeeperChatBtwBox({ btw, draft }: { readonly btw: BtwQuery; reado
           className="kp-input"
           placeholder="임시 사이드 질문을 입력하세요…"
           value=${question}
-          onInput=${(e: SyntheticEvent<HTMLInputElement>) => { draft.sideQuestion.value = e.currentTarget.value }}
+          onInput=${(e: SyntheticEvent<HTMLInputElement>) => typeSideQuestion(draft, e.currentTarget.value)}
           onKeyDown=${(e: ReactKeyboardEvent) => {
             if (isImeComposing(e)) return
             if (e.key === 'Escape') {

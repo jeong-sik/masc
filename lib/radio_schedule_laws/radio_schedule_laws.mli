@@ -52,3 +52,17 @@ val retimed : 'a1 show list -> 'a1 channel -> 'a1 channel
 val minutes_apart : int -> int -> int -> bool
 
 val minutes_ok : int -> int list -> bool
+
+val without_channel : string -> (string * 'a1) list -> (string * 'a1) list
+
+val replacing :
+  string -> 'a1 option -> (string * 'a1) list -> (string * 'a1) list
+
+type change =
+| Open_channel
+| Set_schedule
+| Clear_schedule
+
+val target : change -> bool -> bool -> bool
+
+val editor : string list -> string -> bool

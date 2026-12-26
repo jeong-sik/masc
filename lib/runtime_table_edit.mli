@@ -50,7 +50,10 @@ type store =
   { path : string  (** The file the store reads and writes, for messages. *)
   ; observe : unit -> (Runtime_config_projection.config_observation, observe_error) result
   ; commit :
-      'e. revision:string -> edit:(string -> (string, 'e) result) -> (unit, 'e commit_error) result
+      'e.
+      revision:Runtime_config_projection.config_source_revision ->
+      edit:(string -> (string, 'e) result) ->
+      (unit, 'e commit_error) result
         (** Commits [edit] of the text as it is at that moment. The revision
             the plan was made from is compared first, so a write that landed
             since is not overwritten. *)
@@ -59,5 +62,3 @@ type store =
 val file_store : runtime_config_path:string -> store
 (** The file itself: [commit] edits it under the configuration write lock,
     through {!Runtime_config_commit.edit_config_text}. *)
-
-val revision_of_observation : Runtime_config_projection.config_observation -> string

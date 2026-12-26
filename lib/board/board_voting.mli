@@ -31,42 +31,26 @@ type receipt = private {
     A missing parent suppresses the signal. Hooks run after acknowledgement
     and outside both store locks. *)
 
-val current_for_reader :
-  store -> reader:Board_access.reader -> voter:string ->
-  target:reaction_target_type * string ->
-  (vote_direction option, board_error) Result.t
-(** Read the parent, its audience and the vote in one observation. A
-    non-reader gets the same miss as an absent target. Reader callbacks run
-    outside the store locks, before any vote or voter error is exposed. *)
-
-val current_for_reader_batch :
+val current_votes :
   store -> reader:Board_access.reader -> voter:string ->
   targets:(reaction_target_type * string) list ->
   (vote_direction option, board_error) Result.t list
-(** {!current_for_reader} for each target, in the order given, from one
-    observation: the store's locks are taken once however many targets there
-    are. *)
+(** One answer for each target, in the order given. Every parent, its audience
+    and its vote are read in one observation, so the store's locks are taken
+    once however many targets there are. A non-reader gets the same miss as an
+    absent target. Reader callbacks run outside the store locks, before any
+    vote or voter error is exposed. An unavailable vote source is an error,
+    not a claim of no vote. *)
 
 val public_after_hooks : store -> receipt -> bool
 (** Only a vote published on a public parent can have a detailed stream
     event. The parent must still be public and target membership readable. *)
 
-val current_vote_for_post :
-  store -> voter:string -> post_id:string ->
-  (vote_direction option, board_error) Result.t
-(** [None] means no recorded vote for an existing target. A missing target
-    returns [Post_not_found]. An unavailable vote source is refused before
-    consulting cached targets or vote identities. *)
 val vote :
   store -> reader:Board_access.reader -> voter:string -> post_id:string -> direction:vote_direction ->
   (receipt, board_error) Result.t
 (** Rejects self-votes (where normalized [voter] equals the post author) with
     [Validation_error] after readership admission. *)
-val current_vote_for_comment :
-  store -> voter:string -> comment_id:string ->
-  (vote_direction option, board_error) Result.t
-(** [None] means no recorded vote for an existing target. A missing target
-    returns [Comment_not_found]. The vote-source rule is the same as for posts. *)
 val vote_comment :
   store -> reader:Board_access.reader -> voter:string -> comment_id:string -> direction:vote_direction ->
   (receipt, board_error) Result.t

@@ -54,8 +54,9 @@ let kinds = Argument_shape.(
 let action = Argument_shape.(closed (need "action" (by_kind kinds)))
 
 let tool =
-  Tools.tool "lane_operator" "Read the designs and what people said, leave words at a place of a picture, or let a \
-                              Keeper in." (Argument_shape.schema action)
+  Tools.tool Lane_addon_call_context.operator_tool
+    "Read the designs and what people said, leave words at a place of a picture, or let a Keeper in."
+    (Argument_shape.schema action)
 
 (* -- What is answered. A person reads the refusals. -- *)
 
@@ -113,7 +114,10 @@ let picture kit sha ~from : (Yojson.Safe.t, refusal) result =
 
 (* -- Words at a place of a picture. -- *)
 
-(* The engine may be starting, which takes longer than a person waits. *)
+(* The host lets in one call at a time, so every Keeper waits as long. *)
+let seconds_a_person_waits = 1.
+
+(* The engine may be starting. *)
 let seconds_for_a_place = 120.
 
 (* The words are on the disk already. What lies there is written down beside
@@ -132,7 +136,7 @@ let what_lies_there (kit : Kit.t) ({ place = { x; y; _ }; _ } as pin : Pins.t) (
        (* The store tells its own trouble. *)
        | Error (_ : string) -> ());
       Some there in
-  Option.join (Jobs.ask kit.places name ~until:kit.until ask)
+  Option.join (Jobs.ask kit.places name ~until:(Engine.after kit.engine seconds_a_person_waits) ask)
 
 let picture_at (kit : Kit.t) (design : Designs.t) draft frame =
   match Drawings.state kit.drawings { draft; brief = design.brief } with

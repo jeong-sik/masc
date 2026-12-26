@@ -23,6 +23,9 @@ type t = { complete : bool; items : item list }
 type logs = { unreadable_rows : int; entries : Wire_infra.system_log_entry list }
 type log_origin = Worker_stderr of int option | Action_receipt | Other
 
+(** Declaration edits can have an installation ID but no worker instance. *)
+val log_instance_id : Wire_infra.system_log_entry -> string option
+
 (** Worker output carries the number of bytes omitted from the end of this line. *)
 val log_origin : Wire_infra.system_log_entry -> log_origin
 

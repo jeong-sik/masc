@@ -26,6 +26,8 @@ let or_null to_json = Option.fold ~none:`Null ~some:to_json
 
 (* -- Why a draft has no picture, for a person who has read that it has none. -- *)
 
+(* What the engine or the disk said of it is English, and stands in the log. *)
+
 let of_a_flaw = function
   | Foundation.Cannot_be_read _ -> "토대에 읽을 수 없는 줄이 있습니다."
   | Decided_twice name -> Printf.sprintf "토대에 %s 줄이 두 번 있습니다." name
@@ -33,19 +35,17 @@ let of_a_flaw = function
   | Runs_in_a_circle names -> "토대의 줄들이 서로를 필요로 합니다: " ^ String.concat ", " names
   | One_in_css { first; later } -> Printf.sprintf "토대의 두 이름이 페이지에서는 같은 이름입니다: %s, %s" first later
 
-let of_a_refusal ({ why; say } : Protocol.no) = match why with
-  | Too_heavy -> "페이지가 너무 무겁습니다."
+let of_a_refusal = function
+  | Protocol.Too_heavy -> "페이지가 너무 무겁습니다."
   | No_browser -> "이 컴퓨터에 켤 수 있는 Chrome이나 Chromium이 없습니다. 설치하면 Keeper가 다시 볼 때 그립니다."
   | Browser_ended -> "브라우저가 제때 켜지지 않았거나 그리는 동안 꺼졌습니다."
-  | Unsettled -> "토대의 값을 정하지 못했습니다: " ^ String.concat " " say
-  (* The engine's log has the rest. *)
+  | Unsettled -> "토대의 값을 정하지 못했습니다."
   | Fault -> "그리는 프로그램에 결함이 있습니다."
-  | Bad_question | Unreadable | Not_applied | No_place | Bytes_differ ->
-    "그리는 프로그램이 거절했습니다: " ^ String.concat " " say
+  | Bad_question | Unreadable | Not_applied | No_place | Bytes_differ -> "그리는 프로그램이 거절했습니다."
 
 let of_the_engine = function
-  | Engine.Refused no -> of_a_refusal no
-  | Not_here why -> "그리는 프로그램을 켜지 못했습니다: " ^ why
+  | Engine.Refused no -> of_a_refusal no.why
+  | Not_here _ -> "그리는 프로그램을 켜지 못했습니다."
   | Starting -> "그리는 프로그램이 아직 켜지는 중입니다."
   | Not_yet -> "그리는 프로그램이 아직 답하지 않았습니다."
   | Took_too_long _ -> "너무 오래 걸려서 멈췄습니다."
@@ -53,7 +53,7 @@ let of_the_engine = function
   | Another_build _ -> "masc가 새 판으로 바뀌었습니다. 서버를 다시 켜야 합니다."
 
 let why_not = function
-  | Drawings.Records why -> "저장된 글을 읽지 못했습니다: " ^ why
+  | Drawings.Records _ -> "저장된 글을 읽지 못했습니다."
   | Flawed { flaw; mending = _ } -> of_a_flaw flaw
   | Unanswered trouble -> of_the_engine trouble
   | Goes_on -> "아직 그리고 있습니다."
@@ -108,7 +108,7 @@ let round ({ design; round; ask; question; lot; differ; shown; who; at; state } 
   let answer, withdrawn = match state with
     | Rounds.Open -> `Null, `Null
     | Taken_back why | Ended (Withdrawn why) -> `Null, `String why
-    | Ended (Reached_nobody why) -> `Null, `String ("묻지 못했습니다: " ^ why)
+    | Ended (Reached_nobody _) -> `Null, `String "묻지 못했습니다."
     | Ended (Answered given) -> answer given, `Null in
   `Assoc [ "design", `String design; "round", `Int round; "ask", `String ask; "question", `String question;
            "order", `List (List.map (fun n -> `Int n) lot); "differ", texts (List.map Foundation.facet_text differ);

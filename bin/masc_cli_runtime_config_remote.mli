@@ -114,7 +114,7 @@ val transcribe_voice :
 
 (** The runtime.toml text the server reads, with the revision and path it
     read it at. *)
-type source = { text : string; revision : string; path : string }
+type source = { text : string; revision : Runtime_config_projection.config_source_revision; path : string }
 
 val fetch :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> (source, string) result
@@ -143,7 +143,7 @@ val store_error_message : store_error -> string
 
 (** What voice-local-setup decides its changes against. *)
 type voice_ground =
-  { revision : string
+  { revision : Runtime_config_projection.config_source_revision
   ; standalone : string option
   ; speaking : (string * Voice_config.endpoint_kind option) list
   ; hearing : (string * Voice_config.endpoint_kind option) list
@@ -153,7 +153,7 @@ val fetch_voice_ground :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> (voice_ground, string) result
 
 val apply_voice_setup :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> revision:string ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> revision:Runtime_config_projection.config_source_revision ->
   Voice_setup.change list -> (unit, string) result
 
 val table_store :

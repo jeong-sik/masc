@@ -102,9 +102,11 @@ jobs:
         # (10-60 KB/s for 153 MB) once held a run for 4839 s, and only the job
         # limit (180 min) bounded it. apt keeps finished .deb files in
         # /var/cache/apt/archives and resumes partial/ ones, so a killed
-        # attempt is not lost: bound each attempt, repair dpkg state, and
-        # call the same command again. 3 x (420 s + 30 s kill grace) stays
-        # under the 25 min step limit.
+        # attempt is not lost. Bound apt-get itself and let any dpkg child
+        # finish before repairing and retrying. The three attempts use at
+        # most 3 x (420 s + 30 s grace), and the two lock waits and repairs
+        # have 60 s each: 1470 s total, leaving 30 s of step overhead.
+
         # apt leaves a mirror when it fails, not when it is slow: three
         # attempts at 80-165 KB/s from azure.archive.ubuntu.com ended a run
         # (job 157927171966). After a failed attempt, take that mirror out of
@@ -118,13 +120,20 @@ jobs:
           fi
           mirrors=/etc/apt/apt-mirrors.txt
           for attempt in 1 2 3; do
-            if sudo timeout --kill-after=30 420 apt-get install -y --no-install-recommends "${packages[@]}"; then
+            if sudo timeout --foreground --kill-after=30 420 apt-get install -y --no-install-recommends "${packages[@]}"; then
               exit 0
             else
               status=$?
             fi
-            echo "::warning::apt-get install attempt ${attempt}/3 failed with status ${status}; resuming from cached archives"
-            sudo dpkg --configure -a || true
+            echo "::warning::apt-get install attempt ${attempt}/3 failed with status ${status}"
+            if [ "${attempt}" -eq 3 ]; then
+              break
+            fi
+            if ! sudo python3 scripts/ci/recover-dpkg.py 60; then
+              echo "::error::dpkg did not settle within the recovery budget; stopping retries"
+              exit 1
+            fi
+            echo "Retrying apt-get with cached archives"
             if grep -qs 'azure\.archive\.ubuntu\.com' "${mirrors}" && grep -qv 'azure\.archive\.ubuntu\.com' "${mirrors}"; then
               sudo sed -i '/azure\.archive\.ubuntu\.com/d' "${mirrors}"
               echo "next attempt uses: $(tr '\n\t' '  ' < "${mirrors}")"

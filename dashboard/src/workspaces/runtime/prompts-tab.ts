@@ -468,6 +468,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
                         <button
                           type="button"
                           className="pr-row"
+                          data-opens-detail
                           data-prompt-key=${p.key}
                           aria-current=${p.key === selectedKey ? 'true' : undefined}
                           data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
@@ -513,7 +514,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
       <div className="ap-tab-body" data-testid="settings-prompts">
         <header className="set-page-head">${title}</header>
         <div className="wka-card" role="status" data-testid="prompts-mode-notice" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          워크스페이스 구성원(Admin/Worker)만 공유 프롬프트와 프리셋을 조회할 수 있습니다.
+          작업 공간 구성원(Admin/Worker)만 공유 프롬프트와 프리셋을 조회할 수 있습니다.
         </div>
       </div>
     `

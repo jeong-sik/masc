@@ -686,43 +686,6 @@ let append_comment store ~reader comment =
 let publish_comment_append store receipt =
   finish_comments_write (Board_comments_source.publish_append store receipt)
 
-(* Mark only the comment just approved by the model. A competing writer moves
-   the source cursor and refuses confirmation instead of adopting other bytes. *)
-let confirm_comment_work store receipt (comment : comment) =
-  let reject () =
-    let row = Board_work.New_comment comment in
-    Option.iter (fun witness ->
-      let recorded = Board_comments_source.record_rejection store ~original:receipt witness in
-      match finish_comments_write ~where:"comment rejection" recorded with
-      | Ok () -> Board_work.report_resolution row Rejected
-      | Error _ -> (* The live turn and earlier snapshots must still agree. *) ())
-      (Board_work.reference row)
-  in
-  match Board_comments_source.publish_append store receipt with
-  | Board_comments_source.Not_written _ as no_receipt ->
-    reject ();
-    finish_comments_write no_receipt
-  | Unknown _ as uncertain -> finish_comments_write uncertain
-  | Board_comments_source.Written _ as publication ->
-    (* The first append is provisional. The final write follows the model's
-       post-append acceptance and uses its exact source cursor. Settle the
-       original known receipt even if confirmation fails or raises. *)
-    let confirmation = Fun.protect ~finally:(fun () -> ignore (finish_comments_write publication)) (fun () ->
-      match Board_comments_source.confirm store ~original:receipt comment with
-      | Board_comments_source.Not_written failure ->
-        (* Only the final append decides this. Publication or cleanup can fail
-           after a successful append, and an unknown write may still surface. *)
-        reject ();
-        Board_comments_source.Not_written failure
-      | Unknown failure -> Unknown failure
-      | Written {value; _} ->
-        (* The provisional row stays in the file until the next rewrite. Each
-           comment has at most one, so nothing piles up. *)
-        with_lock store (fun () -> Hashtbl.replace store.comments (Comment_id.to_string comment.id) comment);
-        Board_work.observe (New_comment comment);
-        Board_comments_source.publish_append store value) in
-    finish_comments_write confirmation
-
 let reactions_jsonl_unlocked store =
   let buf = Buffer.create 4096 in
   Hashtbl.iter
@@ -902,8 +865,7 @@ let create_post_with_audience
             | Ok () ->
               let now = Time_compat.now () in
               Ok
-                { patchbay_work = None
-                ; id = Post_id.generate ()
+                { id = Post_id.generate ()
                 ; author = author_id
                 ; title = normalized_title
                 ; body = normalized_body
@@ -929,7 +891,6 @@ let create_post_with_audience
       match staged with
       | Error _ as e -> e
       | Ok post ->
-        let post = Board_work.capture_post post in
         let creation = { post; audience; unresolved } in
         with_persist_lock store (fun () ->
           (* Capture canonical policy authority before IO. Scoped creation
@@ -956,7 +917,6 @@ let create_post_with_audience
               phase := Before_append;
               finish_posts_write outcome |> Result.map (fun () -> creation)
             | (Posts_write_unknown _ as outcome) ->
-              Board_work.report_resolution (New_post post) Awaiting_confirmation;
               finish_posts_write outcome |> Result.map (fun () -> creation)
             | (Posts_written _ as outcome) ->
               with_lock store (fun () ->
@@ -967,7 +927,6 @@ let create_post_with_audience
                 Stdlib.incr store.post_count;
                 invalidate_post_caches store;
                 phase := Post_committed creation);
-              Board_work.observe (New_post post);
               finish_posts_write outcome |> Result.map (fun () -> creation))
   in
   Result.map_error (fun error -> failure (Post_publication_failure.Board_error error)) result

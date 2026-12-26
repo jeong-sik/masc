@@ -1711,46 +1711,62 @@ Proof.
         intros [Known|[Bad|[]]]; [tauto|discriminate].
 Qed.
 
-(** The end of a turn as the host reads it for one group: whose turn it was,
-    the roster, the members, the Keepers that could not be placed, and what
-    each Keeper does then. *)
-Record turn_end := {
-  ended : K; read : roster; known : list K; lost : list K; doing : K -> member_status
+(** The host's look at one group: whose turn ended, or [None] after a cycle
+    that opened no turn, the roster, the members, the Keepers that could not be
+    placed, and what each Keeper does then. The host reads the Keepers one after
+    the other, so one of them can start work after it was read. *)
+Record look := {
+  ended : option K; read : roster; known : list K; lost : list K; doing : K -> member_status
 }.
 
-Definition answer (e : turn_end) :=
-  all_idle (read e) (map (doing e) (known e)) (map (doing e) (lost e)).
+Definition answer (l : look) :=
+  all_idle (read l) (map (doing l) (known l)) (map (doing l) (lost l)).
 
-Definition asked (held : bool) (e : turn_end) : option Cable.gate :=
-  if end_asks (ended e) (known e) held then Some (answer e) else None.
+(** A cycle that opened no turn asks only for a signal held back. *)
+Definition asked (held : bool) (l : look) : option Cable.gate :=
+  if match ended l with Some k => end_asks k (known l) held | None => held end
+  then Some (answer l) else None.
 
-(** An unread answer holds the signal back, and only sending it lets it go. *)
-Definition held_after (held : bool) (e : turn_end) : bool :=
-  match asked held e with
-  | Some Cable.Gate_unread => true
-  | Some Cable.Gate_opens => false
-  | Some Cable.Gate_shuts | None => held
+(** Asking holds the signal back, and sending it lets it go. The host lets it
+    go right before it sends. A look that finds the group removed drops it. *)
+Definition held_after (held : bool) (l : look) : bool :=
+  match read l with
+  | Absent => false
+  | Listed | Pending _ | Unlisted =>
+      match asked held l with
+      | Some Cable.Gate_opens => false
+      | Some Cable.Gate_shuts | Some Cable.Gate_unread => true
+      | None => held
+      end
   end.
 
-(** A signal held back goes out at the first end of a turn that finds it
-    true, whoever's turn that was. *)
+(** A signal that was asked for and did not go out goes out at the first look
+    that finds it true, whoever's turn ended then, or nobody's. No look until
+    then may find the group removed. *)
 Theorem a_held_signal_goes_out_when_it_is_true first between last :
-  asked false first = Some Cable.Gate_unread ->
-  (forall e, In e between -> answer e <> Cable.Gate_opens) ->
+  read first <> Absent ->
+  (exists refused, asked false first = Some refused /\ refused <> Cable.Gate_opens) ->
+  (forall l, In l between -> read l <> Absent /\ answer l <> Cable.Gate_opens) ->
   answer last = Cable.Gate_opens ->
   asked (fold_left held_after (first :: between) false) last = Some Cable.Gate_opens.
 Proof.
-  intros First Untrue Opens. cbn [fold_left].
-  assert (Start : held_after false first = true) by (unfold held_after; now rewrite First).
-  rewrite Start.
-  assert (Waits : fold_left held_after between true = true).
-  { induction between as [|e between IH]; [reflexivity|]. cbn [fold_left].
-    replace (held_after true e) with true.
-    - apply IH. intros e' Later. apply Untrue. now right.
-    - unfold held_after, asked, end_asks. rewrite orb_true_r.
-      generalize (Untrue e (or_introl eq_refl)).
-      destruct (answer e); intro Here; [now destruct Here|reflexivity|reflexivity]. }
-  rewrite Waits. unfold asked, end_asks. now rewrite orb_true_r, Opens.
+  intros Stands [refused [First Refused]] Untrue Opens. cbn [fold_left].
+  assert (Asks : forall l, asked true l = Some (answer l)).
+  { intro l. unfold asked, end_asks.
+    destruct (ended l); [now rewrite orb_true_r|reflexivity]. }
+  assert (Kept : forall held l gate, read l <> Absent -> asked held l = Some gate ->
+    gate <> Cable.Gate_opens -> held_after held l = true).
+  { intros held l gate Here Asked Shut. unfold held_after. rewrite Asked.
+    destruct (read l) eqn:Read; [congruence| | |]; destruct gate; congruence. }
+  assert (Waits : forall looks,
+    (forall l, In l looks -> read l <> Absent /\ answer l <> Cable.Gate_opens) ->
+    fold_left held_after looks true = true).
+  { induction looks as [|l looks IH]; intro Each; [reflexivity|]. cbn [fold_left].
+    destruct (Each l (or_introl eq_refl)) as [Here Shut].
+    rewrite (Kept true l (answer l) Here (Asks l) Shut).
+    apply IH. intros l' Later. apply Each. now right. }
+  rewrite (Kept false first refused Stands First Refused), (Waits between Untrue), Asks.
+  now rewrite Opens.
 Qed.
 
 Section Ends.
@@ -1901,13 +1917,27 @@ Proof. split; reflexivity. Qed.
     nothing. Keeper 5, of another group, ends a turn and brings the signal. *)
 Example a_stopped_turn_does_not_lose_the_signal :
   let ends who nine := {|
-    ended := who; read := Listed; known := [1; 2]; lost := [9];
+    ended := Some who; read := Listed; known := [1; 2]; lost := [9];
     doing := fun k => if Nat.eqb k 9 then nine else Member_idle |} in
   let first := ends 1 Member_busy in
   asked Nat.eqb false first = Some Cable.Gate_unread /\
   asked Nat.eqb (held_after Nat.eqb false first) (ends 5 Member_stopped) =
     Some Cable.Gate_opens.
 Proof. split; reflexivity. Qed.
+
+(** Keeper 1 ends its turn while a row waits for Keeper 2. The next cycle of 2
+    retires the row and opens no turn, and it brings the signal. With no signal
+    held back, such a cycle asks for nothing. *)
+Example a_row_retired_without_a_turn_does_not_lose_the_signal :
+  let looks who two := {|
+    ended := who; read := Listed; known := [1; 2]; lost := [];
+    doing := fun k => if Nat.eqb k 2 then two else Member_idle |} in
+  let first := looks (Some 1) Member_busy in
+  asked Nat.eqb false first = Some Cable.Gate_shuts /\
+  asked Nat.eqb (held_after Nat.eqb false first) (looks None Member_idle) =
+    Some Cable.Gate_opens /\
+  asked Nat.eqb false (looks None Member_idle) = None.
+Proof. split; [|split]; reflexivity. Qed.
 End Roles.
 
 (** A file lookup can settle absence only inside a known directory.

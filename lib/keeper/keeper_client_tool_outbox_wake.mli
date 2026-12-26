@@ -10,7 +10,9 @@ val automatic_wakes :
 
 type eligibility =
   | Can_wake
-  | Held  (** A failed turn stopped it. It stays unread for the next turn. *)
+  | Held
+      (** A failed turn stopped it, or it is word of a call that has no result. It
+          stays unread for the next turn. *)
   | No_unowned_result
       (** This Keeper's outbox has no unowned result with this ID. It may have
           been read, be owned by an unsettled execution, or be gone. *)
@@ -45,7 +47,8 @@ val notify : base_path:string -> keeper_name:string -> (unit, notify_error) resu
 (** Read the authoritative outbox, durably enqueue pointer-only notifications
     with pending/outbox deduplication, then hint the existing live owner.
     An unread receipt may be notified again unless an attempted effect in
-    its turn put that particular wake on hold for review.
+    its turn put that particular wake on hold for review. Word of a call that
+    has no result ({!Keeper_client_tool_outbox.retain_word}) is not notified.
     An absent/paused owner is never started or unpaused. Recovery currently
     requires a nonempty resolved route: every reachable candidate must
     deliver original result context. Unpublished and unknown routes

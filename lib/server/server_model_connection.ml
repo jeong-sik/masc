@@ -43,7 +43,7 @@ type wanted =
       }
 
 type request =
-  { expected_revision : string
+  { expected_revision : Runtime_config_projection.config_source_revision
   ; wanted : wanted
   }
 
@@ -123,6 +123,12 @@ let revision_key = "expected_revision"
 let accounts_key = "accounts"
 let changes_key = "changes"
 
+let expected_revision json =
+  let* text = nonempty json revision_key in
+  Runtime_config_projection.config_source_revision_of_hex text
+  |> Result.map_error (fun error -> revision_key ^ ": " ^ Agent_core_sha256.hex_error_to_string error)
+;;
+
 (* An account, among the [beside] keys that belong to its request. *)
 let account ?(beside = []) json =
   let* said = fields ~context:"an account" (beside @ [ "service"; "with"; "label"; "call" ]) json in
@@ -171,7 +177,7 @@ let members body =
 let request_of_body body =
   let* body = members body in
   let json = `Assoc body in
-  let* expected_revision = nonempty json revision_key in
+  let* expected_revision = expected_revision json in
   let+ wanted =
     if List.mem_assoc accounts_key body
     then several json

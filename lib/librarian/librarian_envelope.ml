@@ -9,13 +9,27 @@ let digest snapshot =
 
 let first_revision = 1
 
-let empty ~at ~turn_log : Current.t =
-  { revision = first_revision
+let without_facts ~revision ~at ~trace_id : Current.t =
+  { revision
   ; updated_at = at
-  ; source = { kind = Librarian; trace_id = Keeper_turn_log.Log_id.to_string turn_log }
+  ; source = { kind = Librarian; trace_id }
   ; facts = []
   ; change = { added = []; removed = []; retained = 0; invalidated = [] }
   }
+;;
+
+let empty ~at ~turn_log =
+  without_facts ~revision:first_revision ~at
+    ~trace_id:(Keeper_turn_log.Log_id.to_string turn_log)
+;;
+
+let given_up ~after ~at ~by =
+  let before = Option.value ~default:first_revision after in
+  let revision =
+    (* Past the last number there is, the revision stays. It never goes back. *)
+    Option.value ~default:before (Librarian_delivery_laws.number_after Int.max_int before)
+  in
+  without_facts ~revision ~at ~trace_id:by
 ;;
 
 type next =

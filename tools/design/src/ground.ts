@@ -13,10 +13,13 @@ const ON_THE_PAGE = {
 
 export function ground(values: Values): string {
   const page = Object.entries(ON_THE_PAGE).flatMap(([name, property]) => (values.has(name) ? [`${property}: var(${cssName(name)})`] : []))
+  // Keep whole words in min-content measurements. A flexible track must
+  // still be able to shrink its item before a long address wraps inside it.
   return `@layer ground {
   *, ::before, ::after { box-sizing: border-box; margin: 0; font-synthesis: none; }
+  * { min-inline-size: 0; }
   html { -webkit-text-size-adjust: 100%; }
-  body { ${[...page, 'overflow-wrap: anywhere'].join('; ')}; }
+  body { ${[...page, 'overflow-wrap: break-word'].join('; ')}; }
   :lang(ko) { word-break: keep-all; }
   h1, h2, h3, h4, h5, h6 { font: inherit; letter-spacing: inherit; text-wrap: balance; }
   p, li, dd, figcaption, blockquote { text-wrap: pretty; }

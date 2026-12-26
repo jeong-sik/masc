@@ -53,14 +53,15 @@ let with_binding_paths dir f =
    of it is now a value this module owns, so these tests set the value the
    gateway would set and read the projection — no file in between. *)
 
-let test_status_redacts_the_self_chat_guid () =
+let test_status_keeps_the_self_chat_address_back () =
   with_temp_dir @@ fun dir ->
   with_binding_paths dir (fun () ->
-    IMessage_state.record_self_chat_guid "iMessage;-;user@example.com";
+    IMessage_state.record_self_chat_look (Ok (Some "iMessage;-;user@example.com"));
     let status = IMessage_state.status_json () in
-    check string "routing prefix kept, address removed"
-      "iMessage;-;[redacted]"
-      (status |> U.member "self_chat_guid" |> U.to_string))
+    check string "the chat is known" "known"
+      (status |> U.member "self_chat" |> U.member "state" |> U.to_string);
+    check bool "its address is not told" false
+      (contains (Yojson.Safe.to_string status) "user@example.com"))
 
 let test_poll_publishes_liveness_and_cursor () =
   with_temp_dir @@ fun dir ->
@@ -112,13 +113,23 @@ let test_reply_mode_rejects_a_typo () =
 
 let test_reply_target_fails_closed () =
   with_env "MASC_IMESSAGE_REPLY_MODE" (Some "self-chat") (fun () ->
-    IMessage_state.record_self_chat_guid "";
-    check bool "self-chat with nothing resolved refuses to send" true
-      (Result.is_error (IMessage_state.reply_target ~chat_guid:(Some "iMessage;-;x")));
-    IMessage_state.record_self_chat_guid "iMessage;-;me@example.com";
-    check bool "self-chat answers in the note-to-self conversation" true
-      (IMessage_state.reply_target ~chat_guid:(Some "iMessage;-;someone-else")
-       = Ok "iMessage;-;me@example.com"));
+    let target () = IMessage_state.reply_target ~chat_guid:(Some "iMessage;-;someone-else") in
+    let refuses label = check bool label true (Result.is_error (target ())) in
+    let answers_in label guid = check bool label true (target () = Ok guid) in
+    IMessage_state.forget_self_chat ();
+    refuses "self-chat refuses to send before anybody looked";
+    IMessage_state.record_self_chat_look (Error "chat.db is busy");
+    refuses "self-chat refuses to send when the look failed";
+    IMessage_state.record_self_chat_look (Ok (Some "iMessage;-;me@example.com"));
+    answers_in "self-chat answers in the note-to-self conversation"
+      "iMessage;-;me@example.com";
+    IMessage_state.record_self_chat_look (Error "chat.db is busy");
+    answers_in "a failed look takes no found conversation away"
+      "iMessage;-;me@example.com";
+    IMessage_state.record_self_chat_look (Ok None);
+    refuses "self-chat refuses to send once the conversation is gone";
+    with_env "MASC_IMESSAGE_SELF_CHAT_GUID" (Some "iMessage;-;chosen@example.com") (fun () ->
+      answers_in "a configured conversation needs no look" "iMessage;-;chosen@example.com"));
   with_env "MASC_IMESSAGE_REPLY_MODE" (Some "source-chat") (fun () ->
     check bool "source-chat answers where the message came from" true
       (IMessage_state.reply_target ~chat_guid:(Some "iMessage;-;someone-else")
@@ -210,8 +221,8 @@ let test_a_changed_poll_state_announces_once () =
 let () =
   run "channel_gate_imessage_state"
     [ ( "in-process state"
-      , [ test_case "status json redacts the self-chat guid" `Quick
-            test_status_redacts_the_self_chat_guid
+      , [ test_case "status json keeps the self-chat address back" `Quick
+            test_status_keeps_the_self_chat_address_back
         ; test_case "a poll publishes liveness and the cursor" `Quick
             test_poll_publishes_liveness_and_cursor
         ; test_case "a failed poll disconnects with its reason" `Quick

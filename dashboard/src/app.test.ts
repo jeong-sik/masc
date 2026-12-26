@@ -146,6 +146,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (url === '/api/v1/lane-addons/asks') return jsonResponse({ asks: [] })
       if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
       if (url.startsWith('/graphql')) {
         return jsonResponse({
@@ -772,7 +773,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(lanesMounts).toBe(1)
       expect(lanes.style.display).toBe('none')
       const main = within(container).getByRole('main')
-      expect(within(main).getByRole('status').textContent).toContain('워크스페이스 불러오는 중')
+      expect(within(main).getByRole('status').textContent).toContain('화면을 불러오는 중')
 
       await act(async () => {
         workCodeArrives({ default: WorkStub })
@@ -824,7 +825,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(lanesMounts).toBe(0)
       expect(within(container).queryByTestId('lanes-stub')).toBeNull()
       const main = within(container).getByRole('main')
-      expect(within(main).getByRole('status').textContent).toContain('워크스페이스 불러오는 중')
+      expect(within(main).getByRole('status').textContent).toContain('화면을 불러오는 중')
 
       await act(async () => {
         workCodeArrives({ default: WorkStub })

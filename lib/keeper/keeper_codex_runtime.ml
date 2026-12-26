@@ -1802,6 +1802,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            terminal_http_failure := Some (status, received_at))
          ~on_turn_starting:(fun ~thread_id ->
            Claim.mark_turn_starting claim ~session_id:thread_id)
+         ?authorize_input:(Keeper_request_source.before_fork_write input_source on_guidance_prepared)
          ~on_turn_started:(fun ~thread_id ~turn_id ->
            Claim.mark_turn_started claim ~session_id:thread_id ~turn_id)
          ~account

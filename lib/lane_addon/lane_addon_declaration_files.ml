@@ -126,7 +126,7 @@ let save_declaration_receipt ?(access = Lane_addon_sources.Unauthenticated) ~con
       | Created | Saved | Unchanged ->
           let* () = Lane_addon_instance.offload (fun () ->
             let* observed = Lane_addon_declaration.read ~packages:(Lane_addon_instance.carried_packages m) ~workspace:m.Lane_addon_instance.base_path ~directory ~source_path in
-            if observed.source_revision <> receipt.document.source_revision
+            if not (Agent_core_sha256.equal observed.source_revision receipt.document.source_revision)
             then Error (ownership_error "declaration changed before shared ownership withdrawal")
             else revoke_owner ()) in
           authorize_document m ~workspace:config.Workspace.base_path ~access receipt.document in

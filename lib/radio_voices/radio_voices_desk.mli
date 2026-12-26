@@ -29,12 +29,22 @@ val request : Yojson.Safe.t -> (request, string) result
       a [text], and if wanted [allow_paid] and [backchannel];
     - [preview_result]: a [preview_id]. *)
 
+val edit : request -> Radio_worker_laws.edit
 val reads_only : request -> bool
 
-val answer : t -> Addon_records.Writes.t -> request -> (Yojson.Safe.t, string) result
+val perform :
+  fits:(Yojson.Safe.t -> bool) -> t -> Addon_records.Writes.t -> request ->
+  (Yojson.Safe.t, Radio_station.Desk.problem) result
+(** Preserves the distinction between correctable input and private errors. *)
+
+val answer :
+  ?fits:(Yojson.Safe.t -> bool) -> t -> Addon_records.Writes.t -> request ->
+  (Yojson.Safe.t, string) result
 (** Numbers of the voice service and its key are in no answer.
 
-    Nothing is saved or read aloud when [station.toml] or the numbers are not
+    A save checks [fits] on the new page before writing the file. A preview
+    checks it on its receipt before asking a voice. Nothing is saved or
+    read aloud when [station.toml] or the numbers are not
     those of the [revision]. A preview asks one voice only, and one that can cost
     money only with [allow_paid]. It is in no folder of the station and nobody
     else can hear it. The page asks for it with [preview_result] until its state

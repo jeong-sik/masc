@@ -127,6 +127,44 @@ let lifecycle_action_suffix = function
   | Lifecycle_reset -> keeper_suffix_reset
   | Lifecycle_clear -> keeper_suffix_clear
 
+(* Keep the tool's failure code and any write receipt. An up refusal can
+   follow a committed write, but a name conflict precedes the write. *)
+let lifecycle_refusal_json ~action ~name result =
+  let fields =
+    match action with
+    | Lifecycle_up ->
+      let receipt = Option.bind (Tool_result.metadata result)
+          (Json_util.assoc_member_opt "keeper_config_write") in
+      [ "action", `String (lifecycle_action_to_string action); "name", `String name ]
+      @ Option.to_list (Option.map (fun value -> "keeper_config_write", value) receipt)
+    | Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset | Lifecycle_clear -> []
+  in
+  `Assoc ([ "ok", `Bool false; "error", `String (Tool_result.message result)
+          ; "detail", Tool_result.data result ] @ fields)
+
+let register_for_up ~config ~name args =
+  let module Owner = Server_operator_keeper_owner in
+  let refuse status detail = Error (status, error_json ~ok:false detail) in
+  match Keeper_turn_up.create_only_requested args with
+  | Error detail -> refuse `Bad_request detail
+  | Ok create_only ->
+    let registration = if create_only then Owner.Create_only config else Owner.Upsert in
+    (match Owner.ensure_registered ~registration (Server_auth_context.current ()) name with
+     | Ok () -> Ok ()
+     | Error Owner.Already_exists ->
+       Error (`Conflict, lifecycle_refusal_json ~action:Lifecycle_up ~name
+                           (Keeper_turn_up.name_conflict ()))
+     | Error Owner.Server_starting ->
+       refuse `Service_unavailable "the server is still starting"
+     | Error Owner.No_caller ->
+       refuse `Service_unavailable "no authenticated caller is bound to this request"
+     | Error Owner.Person_keeper ->
+       refuse `Forbidden "cannot manage a Person Keeper via Operator lifecycle"
+     | Error Owner.Not_admin_session ->
+       refuse `Forbidden "Operator Keeper registration requires an active Admin session"
+     | Error (Owner.Invalid_name detail) -> refuse `Bad_request detail
+     | Error (Owner.Not_recorded detail) -> refuse `Service_unavailable detail)
+
 let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_action)
     state agent_name req reqd =
   let action_wire = lifecycle_action_to_string action in
@@ -421,31 +459,13 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
          | Some _ | None ->
            let operator_registration_ok =
              match action with
-             | Lifecycle_up ->
-               (match
-                  Server_operator_keeper_owner.ensure_registered
-                    (Server_auth_context.current ())
-                    name
-                with
-                | Ok () -> Ok ()
-                | Error Server_operator_keeper_owner.Server_starting ->
-                  Error (`Service_unavailable, "the server is still starting")
-                | Error Server_operator_keeper_owner.No_caller ->
-                  Error (`Service_unavailable, "no authenticated caller is bound to this request")
-                | Error Server_operator_keeper_owner.Person_keeper ->
-                  Error (`Forbidden, "cannot manage a Person Keeper via Operator lifecycle")
-                | Error Server_operator_keeper_owner.Not_admin_session ->
-                  Error (`Forbidden, "Operator Keeper registration requires an active Admin session")
-                | Error (Server_operator_keeper_owner.Invalid_name detail) ->
-                  Error (`Bad_request, detail)
-                | Error (Server_operator_keeper_owner.Not_recorded detail) ->
-                  Error (`Service_unavailable, detail))
+             | Lifecycle_up -> register_for_up ~config ~name args
              | Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset | Lifecycle_clear ->
                Ok ()
            in
            (match operator_registration_ok with
-            | Error (status, msg) ->
-              respond_error ~status ~request:req ~ok:false reqd msg
+            | Error (status, json) ->
+              Http.Response.json_value ~status ~request:req json reqd
             | Ok () ->
            (match Keeper_tool_surface.dispatch
                      ~keeper_caller:(Server_auth_context.keeper_caller ())
@@ -544,24 +564,8 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
             | Some result ->
               let body = Tool_result.message result in
               log_lifecycle_result (Rejected body);
-              (* The rejection's typed data, not only its prose. A manifest
-                 revision conflict names itself in [data] under
-                 [Keeper_turn_up_update.config_revision_conflict_code]; with
-                 the data dropped, a client could tell that retryable
-                 rejection from a permanent one only by matching the
-                 sentence. *)
-              let up_fields =
-                match action with
-                | Lifecycle_up ->
-                  let receipt = Option.bind (Tool_result.metadata result)
-                    (Json_util.assoc_member_opt "keeper_config_write") in
-                  [ "action", `String action_wire; "name", `String name ]
-                  @ Option.to_list (Option.map (fun value -> "keeper_config_write", value) receipt)
-                | Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset | Lifecycle_clear -> []
-              in
               Http.Response.json_value ~status:`Bad_request ~request:req
-                (`Assoc ([ "ok", `Bool false; "error", `String body;
-                           "detail", Tool_result.data result ] @ up_fields))
+                (lifecycle_refusal_json ~action ~name result)
                 reqd
             | None ->
               log_lifecycle_result Dispatch_none;

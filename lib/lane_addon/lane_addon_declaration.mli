@@ -7,7 +7,7 @@
     on arbitrary concurrent writes after that read. *)
 type document = private {
   file_name : string; source_path : string; source_text : string;
-  source_revision : string; desired_revision : string option;
+  source_revision : Agent_core_sha256.t; desired_revision : string option;
   enabled : bool option;
   run_id : string option; binding : Yojson.Safe.t option;
   (** Whether the declaration is enabled, its run, and its binding as the
@@ -30,8 +30,8 @@ type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_decl
 type error = { code : error_code; message : string; current : document option }
 type change =
   | Create of { source_text : string }  (** The file must not exist yet. *)
-  | Save of { source_text : string; expected_source_revision : string }
-  | Remove of { expected_source_revision : string }
+  | Save of { source_text : string; expected_source_revision : Agent_core_sha256.t }
+  | Remove of { expected_source_revision : Agent_core_sha256.t }
       (** Deletes the file at exactly that revision, whether or not its text loads. *)
 type write_request = private { file_name : string; change : change }
 type write_state = Created | Saved | Unchanged | Removed
@@ -44,6 +44,13 @@ type receipt = private {
 
 val read_request : Yojson.Safe.t -> (string, error) result
 val write_request : Yojson.Safe.t -> (write_request, error) result
+
+val source_revision_of_text : string -> (Agent_core_sha256.t, string) result
+(** The [expected_source_revision] of a save, a removal or a webhook request.
+    Text that is not a SHA-256 was never a document's revision, so the request
+    is refused with the reason; only the revision of other bytes means that the
+    declaration changed. *)
+
 (** [packages] resolves a declaration that names a carried package, and
     [workspace] bounds the manifest of an unmarked one
     ({!Lane_addon_config.load_file}). *)

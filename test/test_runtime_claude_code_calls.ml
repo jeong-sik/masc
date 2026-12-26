@@ -244,16 +244,24 @@ let first_call = mcp_call_as ~request_id:"request-1" ~call_id:"call-1"
 
 let second_call = mcp_call_as ~request_id:"request-2" ~call_id:"call-2"
 
-let probe_with execution_mode call : Runtime_claude_turn.dynamic_tool =
-  { (probe_tool (ref 0)) with
-    execution_mode = (fun _ -> execution_mode)
-  ; call = (fun ~call_id _ -> call call_id)
-  }
-;;
-
 let probe_result : Runtime_claude_turn.dynamic_tool_result =
   { success = true; content = "MASC_TOOL_RESULT"; content_blocks = None; abort_turn = None
   ; on_response_sent = None }
+;;
+
+(* A tool does not start a call that was withdrawn. [refused] collects the ones it
+   was asked for. *)
+let probe_with ?(refused = ref []) execution_mode call : Runtime_claude_turn.dynamic_tool =
+  { (probe_tool (ref 0)) with
+    execution_mode = (fun _ -> execution_mode)
+  ; call =
+      (fun ~call_id _ ->
+        match Runtime_tool_withdrawal.start (fun () -> call call_id) with
+        | Some result -> result
+        | None ->
+          refused := call_id :: !refused;
+          { probe_result with success = false; content = "did not start" })
+  }
 ;;
 
 (* Resolves when the host has read the assistant frame, and so every frame the
@@ -344,9 +352,9 @@ let test_a_withdrawn_running_call_stops_waiting () =
 
 let test_a_withdrawn_waiting_call_does_not_start () =
   let withdrawal_read, on_stream_event = when_the_assistant_frame_is_read () in
-  let started = ref [] in
+  let started = ref [] and refused = ref [] in
   let tool =
-    probe_with Agent_core.Tool_contract.Serial (fun call_id ->
+    probe_with ~refused Agent_core.Tool_contract.Serial (fun call_id ->
       started := call_id :: !started;
       await_while_the_host_reads withdrawal_read;
       probe_result)
@@ -359,7 +367,57 @@ let test_a_withdrawn_waiting_call_does_not_start () =
        | Error error -> fail (Runtime_claude_error.error_to_string error)
        | Ok turn ->
          check (list string) "only the call the client still waits for ran" [ "call-1" ] !started;
-         check int "and only it is counted" 1 turn.dynamic_tool_calls)
+         check (list string) "the host hears of the other" [ "call-2" ] !refused;
+         check int "only the first is counted" 1 turn.dynamic_tool_calls)
+;;
+
+(* The host tells of the start of a call and then makes the call. The client can
+   take it back in between. *)
+let test_a_call_withdrawn_while_its_start_is_told_is_not_counted () =
+  let withdrawal_read, tell = Eio.Promise.create () in
+  let on_stream_event = function
+    | Runtime_claude_stream_event.Turn_started _ -> Eio.Promise.resolve tell ()
+    | Runtime_claude_stream_event.Dynamic_tool_started _ ->
+      await_while_the_host_reads withdrawal_read
+    | _ -> ()
+  in
+  let refused = ref [] in
+  let tool =
+    probe_with ~refused Agent_core.Tool_contract.Serial (fun (_ : string) -> probe_result)
+  in
+  with_fixture ~before_initialize_response:mcp_handshake
+    [ Emit first_call; Emit (control_cancel_request "request-1"); Emit assistant; Emit result ]
+    (fun path ->
+       match run_fixture ~dynamic_tools:[ tool ] ~on_stream_event path with
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
+       | Ok turn ->
+         check (list string) "the host hears of the call" [ "call-1" ] !refused;
+         check int "it did not run" 0 turn.dynamic_tool_calls)
+;;
+
+(* The client can end its answer while a call that it took back still waits. The
+   host hears of that call all the same. *)
+let test_a_call_withdrawn_before_the_answer_ended_is_refused () =
+  let answer_ended, tell = Eio.Promise.create () in
+  let started = ref [] and refused = ref [] in
+  let tool =
+    probe_with ~refused Agent_core.Tool_contract.Serial (fun call_id ->
+      started := call_id :: !started;
+      await_while_the_host_reads answer_ended;
+      probe_result)
+  in
+  with_fixture ~before_initialize_response:mcp_handshake
+    [ Emit first_call; Emit second_call; Emit (control_cancel_request "request-2")
+    ; Emit assistant; Emit result ]
+    (fun path ->
+       match
+         run_fixture ~dynamic_tools:[ tool ]
+           ~on_terminal_received:(fun () -> Eio.Promise.resolve tell ()) path
+       with
+       | Error error -> fail (Runtime_claude_error.error_to_string error)
+       | Ok _ ->
+         check (list string) "only the first call ran" [ "call-1" ] !started;
+         check (list string) "the host hears of the other" [ "call-2" ] !refused)
 ;;
 
 (* The other way to take a call back is the notification of MCP. It comes in a
@@ -761,6 +819,10 @@ let suites =
             test_a_withdrawn_running_call_stops_waiting
       ; test_case "a withdrawn waiting call does not start" `Quick
             test_a_withdrawn_waiting_call_does_not_start
+      ; test_case "a call withdrawn while its start is told is not counted" `Quick
+            test_a_call_withdrawn_while_its_start_is_told_is_not_counted
+      ; test_case "a call withdrawn before the answer ended is refused" `Quick
+            test_a_call_withdrawn_before_the_answer_ended_is_refused
       ; test_case "calls cancelled over MCP are answered" `Quick
             test_calls_cancelled_over_mcp_are_answered
       ; test_case "no call starts after the host stops the turn" `Quick

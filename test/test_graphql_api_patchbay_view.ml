@@ -407,7 +407,9 @@ let test_patchbay_addon_impact () =
   let hidden = Impact.read ~config ~visible ~declaration:(find "alice-addon") in
   Alcotest.(check (list string)) "another Keeper's private ports are hidden"
     [] (hidden.inputs @ hidden.outputs);
-  let changed = Impact.read ~config ~visible ~declaration:{declaration with source_revision = "later"} in
+  let edited = Fs_compat.load_file declaration.source_path ^ "\n# updated notes\n" in
+  let changed = Impact.read ~config ~visible
+      ~declaration:{declaration with source_revision = Agent_core_sha256.digest_string edited} in
   Alcotest.(check bool) "jacks from another revision cannot fill this inspection" true
     (not changed.complete && changed.inputs = [] && changed.outputs = []);
   patch "receive" "enabled = [";

@@ -402,8 +402,11 @@ export interface MultiAccountIntegrationsResponse {
 
 export interface LaneAddonAskRow {
   readonly declaration_id: string
+  /** The title of the Add-on's package, which names who asks. */
   readonly title: string
   readonly ask_id: string
+  /** Unix seconds. */
+  readonly asked_at: number
   readonly context: string | null
   /** The Keeper the Add-on asks for. The answer reaches it only when the server had seen it call the Add-on. */
   readonly keeper: { readonly name: string; readonly called: boolean } | null
@@ -412,6 +415,12 @@ export interface LaneAddonAskRow {
 
 export interface LaneAddonAsksResponse {
   readonly asks: readonly LaneAddonAskRow[]
+}
+
+/** A place where a question can be answered, and what a link to it says. */
+export interface AskPlace {
+  readonly path: string
+  readonly label: string
 }
 
 export type ModelMetricsCachedInput = CachedInputMetric
@@ -941,7 +950,7 @@ export function classifyQuotaScope(
     return {
       kind: 'overage',
       inUse: overageInUse,
-      badge: overageInUse ? '추가 크레딧 사용 중' : '추가 크레딧 활성',
+      badge: overageInUse ? '추가 크레딧 사용 중' : '추가 크레딧 대기',
     }
   }
 

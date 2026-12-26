@@ -6,6 +6,7 @@ import { forgetUnsavedPatch } from './patchbay-drafts'
 import { nextFreePatchId, type PatchbayPatch, type PatchbaySnapshot } from './patchbay-model'
 import { storedOnRack, type RackDraft } from './patchbay-rack-draft'
 import { REFRESH_KEPT_EDITS_NOTICE } from './patchbay-rack-helpers'
+import { selectSavedPatch } from './patchbay-rack-restore'
 import type { RackSandbox } from './patchbay-rack-sandbox'
 import type { RackSnapshot } from './patchbay-rack-snapshot'
 import type { RackWrites } from './patchbay-rack-writes'
@@ -76,20 +77,18 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
         return
       }
       const targetId = discard?.id ?? setAside?.patchId ?? desk.patchId
-      const matched = (targetId !== null ? next.patches.find((p) => p.id === targetId) : undefined)
-        ?? next.patches[0]
-        ?? null
-      if (asked !== null && !next.patches.some((patch) => patch.id === asked)) {
+      const { selected, addressed, opened } = selectSavedPatch(next.patches, targetId, asked)
+      if (asked !== null && addressed === undefined) {
         pushShellToast(
-          matched
-            ? `목록에 ‘${asked}’ 패치가 없어 첫 패치를 열었습니다 (${matched.id}).`
+          selected === undefined && opened !== null
+            ? `목록에 ‘${asked}’ 패치가 없어 첫 패치를 열었습니다 (${opened.id}).`
             : `목록에 ‘${asked}’ 패치가 없습니다.`,
           discard ? 'info' : 'error',
         )
       } else if (discard) {
         pushShellToast(`서버에서 ‘${discard.id}’ 패치를 열었습니다. 저장된 내용을 확인하세요.`, 'info')
       }
-      desk.put(storedOnRack(matched))
+      desk.put(storedOnRack(opened))
       putAwayBars()
     },
 
@@ -123,7 +122,7 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
       if (listed !== null) take(listed)
       const freeId = nextFreePatchId(takenId, usedIds)
       desk.takeId(takenId, freeId)
-      const notice = `${takenId} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 초안 ID 를 ${freeId} 로 바꿨습니다. 저장을 다시 눌러 주세요.`
+      const notice = `${takenId}은(는) 이미 저장돼 있어 덮어쓰지 않았습니다. 초안 ID를 ${freeId}(으)로 바꿨습니다. 저장을 다시 눌러 주세요.`
       writes.setNotice(notice)
       pushShellToast(notice, 'error')
     },

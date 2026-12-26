@@ -361,7 +361,7 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
     "manifest_path", `String d.manifest_path;
     "file_name", `String (Filename.basename d.source_path);
     "source_path", `String d.source_path;
-    "source_revision", `String d.source_revision;
+    "source_revision", `String (Agent_core_sha256.to_hex d.source_revision);
     "enabled", `Bool d.enabled;
     "operator_authority", `Bool operator_authority;
     "forbids_binding_sources", `Bool forbids_binding_sources;
@@ -433,6 +433,8 @@ let parse_credential_body body =
         let* installation_id = text fields "installation_id" in
         let* binding_id = text fields "binding_id" in
         let* expected_source_revision = text fields "expected_source_revision" in
+        let* expected_source_revision =
+          Lane_addon_declaration.source_revision_of_text expected_source_revision in
         let+ key = text fields "key" in
         installation_id, binding_id, expected_source_revision, key
     | _ -> Error "expected installation_id, binding_id, expected_source_revision and key"
@@ -504,7 +506,8 @@ let parse_poke_body body =
           let* binding_id = text fields "binding_id" in
           let* expected_source_revision =
             if List.mem_assoc "expected_source_revision" fields then
-              Result.map Option.some (text fields "expected_source_revision")
+              let* revision = text fields "expected_source_revision" in
+              Result.map Option.some (Lane_addon_declaration.source_revision_of_text revision)
             else Ok None in
           let payload =
             match List.assoc_opt "payload" fields with
@@ -691,13 +694,13 @@ type parsed_remote_register =
   | Register_github of {
       installation_id : string;
       binding_id : string;
-      expected_source_revision : string;
+      expected_source_revision : Agent_core_sha256.t;
       request : Server_webhook_remote_register.github_request;
     }
   | Register_linear of {
       installation_id : string;
       binding_id : string;
-      expected_source_revision : string;
+      expected_source_revision : Agent_core_sha256.t;
       request : Server_webhook_remote_register.linear_request;
     }
 
@@ -738,6 +741,8 @@ let parse_remote_register_body body =
           let* installation_id = required_string fields "installation_id" in
           let* binding_id = required_string fields "binding_id" in
           let* expected_source_revision = required_string fields "expected_source_revision" in
+          let* expected_source_revision =
+            Lane_addon_declaration.source_revision_of_text expected_source_revision in
           (match provider with
            | "github" ->
                let allowed =

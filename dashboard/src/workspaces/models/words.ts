@@ -185,13 +185,13 @@ export function fusionWords(seats: readonly string[]): BilingualCopy {
     const dot = seat.lastIndexOf('.')
     const words = fusionSeatWords(seat.slice(dot + 1))
     const preset = seat.slice(0, Math.max(dot, 0))
-    if (words === null || preset === '') unknown.push(same(`Fusion ${seat}`))
+    if (words === null || preset === '') unknown.push({ ko: `패널 심의 ${seat}`, en: `panel deliberation ${seat}` })
     else inPresets.set(preset, [...(inPresets.get(preset) ?? []), words])
   }
   const all: readonly BilingualCopy[] = [
     ...[...inPresets].map(([preset, words]) => ({
-      ko: `Fusion 「${preset}」의 ${words.map(({ ko }) => ko).join('과 ')}`,
-      en: `the ${words.map(({ en }) => en).join(' and ')} of Fusion “${preset}”`,
+      ko: `패널 심의 「${preset}」의 ${words.map(({ ko }) => ko).join(' · ')}`,
+      en: `the ${words.map(({ en }) => en).join(' and ')} of panel deliberation “${preset}”`,
     })),
     ...unknown,
   ]
@@ -210,7 +210,7 @@ export function fusionUses({ name, fusionSeats: seats }: ModelOrder, orders: rea
   const whole = fusionPresets({ fusionSeats: seats }).filter((preset) => !split.has(preset))
   const parts = seats.filter((seat) => split.has(presetOf(seat)))
   const all: readonly BilingualCopy[] = [
-    ...(whole.length > 0 ? [{ ko: `Fusion ${whole.map((preset) => `「${preset}」`).join(', ')}`, en: `Fusion ${whole.map((preset) => `“${preset}”`).join(', ')}` }] : []),
+    ...(whole.length > 0 ? [{ ko: `패널 심의 ${whole.map((preset) => `「${preset}」`).join(', ')}`, en: `panel deliberation ${whole.map((preset) => `“${preset}”`).join(', ')}` }] : []),
     ...(parts.length > 0 ? [fusionWords(parts)] : []),
   ]
   const [ko, en] = [all.map((copy) => copy.ko).join(', '), all.map((copy) => copy.en).join(', ')]

@@ -276,7 +276,7 @@ let test_comment_vote_flips_and_duplicate_survive_restart () =
     ~base_path:(Env_config_core.base_path ())
     ~recipient_lookup:Recipient_lookup.none_declared ());
   check_counts "restarted comment" 0 1;
-  (match Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter ~comment_id with
+  (match Masc_test_deps.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter ~comment_id with
    | Ok (Some Board.Down) -> ()
    | Ok (Some Board.Up) -> Alcotest.fail "restart restored the previous direction"
    | Ok None -> Alcotest.fail "restart lost the comment vote"
@@ -331,7 +331,7 @@ let test_restart_loads_only_current_vote_rows () =
      but reading a current vote through the store is unavailable. *)
   expect_io_error
     "current vote read after rejected rows"
-    (Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator
+    (Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator
        ~voter:"current-voter"
        ~post_id)
 
@@ -383,7 +383,7 @@ let test_namespaced_voter_survives_snapshot_and_restart () =
   Result.get_ok (Board_dispatch.init_jsonl
     ~base_path:(Env_config_core.base_path ())
     ~recipient_lookup:Recipient_lookup.none_declared ());
-  (match Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id with
+  (match Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id with
    | Ok (Some Board.Up) -> ()
    | Ok (Some Board.Down) -> Alcotest.fail "snapshot changed vote direction"
    | Ok None -> Alcotest.fail "snapshot lost namespaced voter"
@@ -436,7 +436,7 @@ let test_restart_uses_last_vote_row_and_rebuilds_counts () =
     ~base_path:(Env_config_core.base_path ())
     ~recipient_lookup:Recipient_lookup.none_declared ());
   (match
-     Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator
+     Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator
        ~voter:"flip-voter"
        ~post_id
    with
@@ -513,7 +513,7 @@ let test_vote_persistence_failure_leaves_nothing_committed () =
    | Ok loaded ->
      Alcotest.(check int) "write-ahead: post keeps votes_up at 0" 0 loaded.votes_up;
      Alcotest.(check int) "write-ahead: post keeps votes_down at 0" 0 loaded.votes_down);
-  (match Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id with
+  (match Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id with
    | Ok None -> ()
    | Ok (Some _) -> Alcotest.fail "a failed append must not leave a vote log entry"
    | Error e -> Alcotest.fail (Board.show_board_error e))
@@ -557,7 +557,7 @@ let test_vote_flip_persistence_failure_leaves_original_direction_committed () =
    | Ok loaded ->
      Alcotest.(check int) "write-ahead: flip never applied, votes_up stays 1" 1 loaded.votes_up;
      Alcotest.(check int) "write-ahead: flip never applied, votes_down stays 0" 0 loaded.votes_down);
-  (match Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id with
+  (match Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id with
    | Ok (Some Board.Up) -> ()
    | Ok (Some Board.Down) -> Alcotest.fail "a failed flip must not persist the new direction"
    | Ok None -> Alcotest.fail "a failed flip must not erase the original vote"
@@ -604,7 +604,7 @@ let test_vote_comment_persistence_failure_leaves_nothing_committed () =
      Alcotest.(check int) "write-ahead: comment keeps votes_up at 0" 0 loaded.votes_up;
      Alcotest.(check int) "write-ahead: comment keeps votes_down at 0" 0 loaded.votes_down
    | Ok comments -> Alcotest.failf "expected one comment, got %d" (List.length comments));
-  (match Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter ~comment_id with
+  (match Masc_test_deps.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter ~comment_id with
    | Ok None -> ()
    | Ok (Some _) -> Alcotest.fail "a failed append must not leave a vote log entry"
    | Error e -> Alcotest.fail (Board.show_board_error e))
@@ -756,7 +756,8 @@ let test_unreadable_snapshots_reject_mutation_and_survive_flush () =
       match result with
       | Error _ -> ()
       | Ok () -> Alcotest.failf "%s load silently accepted an unreadable row" label)
-    [ "votes", (Board.current_vote_for_post store ~voter:"blocked-voter" ~post_id
+    [ "votes", (Masc_test_deps.current_vote store ~reader:Masc_board_handlers.Board_access.Operator
+        ~voter:"blocked-voter" (Board.Reaction_post, post_id)
         |> Result.map (fun _ -> ()) |> Result.map_error Board.show_board_error)
     ; "reactions", (Board.list_reactions_batch store ~targets:[] ()
         |> Result.map (fun _ -> ()) |> Result.map_error Board.show_board_error)
@@ -863,12 +864,14 @@ let test_vote_survives_snapshot_before_persistence_release
     match kind with
     | Board.Reaction_post ->
       ( (fun () -> Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id ~direction:Board.Up)
-      , (fun store -> Board.current_vote_for_post store ~voter ~post_id) )
+      , (fun store -> Masc_test_deps.current_vote store ~voter
+          ~reader:Masc_board_handlers.Board_access.Operator (kind, post_id)) )
     | Board.Reaction_comment ->
       let comment = add_comment_exn ~post_id ~author:"reply-author" ~content:"reply vote" in
       let comment_id = Board.Comment_id.to_string comment.id in
       ( (fun () -> Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter ~comment_id ~direction:Board.Up)
-      , (fun store -> Board.current_vote_for_comment store ~voter ~comment_id) )
+      , (fun store -> Masc_test_deps.current_vote store ~voter
+          ~reader:Masc_board_handlers.Board_access.Operator (kind, comment_id)) )
   in
   let store = Board_dispatch.backend () in
   let snapshot_pending = ref true in

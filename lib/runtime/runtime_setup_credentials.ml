@@ -60,7 +60,10 @@ exception Line_edit_refused
 let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revision pending =
   let edit contents =
     let observed = Runtime_config_projection.config_observation ~path:runtime_config_path contents in
-    if Runtime_config_projection.config_source_revision_to_string observed.source_revision <> expected_source_revision
+    if not
+         (Runtime_config_projection.equal_config_source_revision
+            observed.source_revision
+            expected_source_revision)
     then raise Revision_changed;
     let config = match Runtime_toml.parse_string contents with
       | Ok config -> config | Error _ -> raise Provider_rejected in

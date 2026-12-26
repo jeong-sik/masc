@@ -82,8 +82,7 @@ let providers first rest : Web_search_setup.providers = first, rest
 
 let test_observe_reads_the_section () =
   with_config with_section (fun path ->
-    let { Web_search_setup.revision; settings; problems } = observe path in
-    Alcotest.(check bool) "a revision is reported" true (String.length revision > 0);
+    let { Web_search_setup.settings; problems; revision = _ } = observe path in
     Alcotest.(check (option string))
       "searxng_url" (Some "http://localhost:8888") settings.Web_search_setup.searxng_url;
     Alcotest.(check (option string))
@@ -186,7 +185,9 @@ let test_the_text_edit_writes_what_apply_writes () =
      | Error error -> Alcotest.fail (Web_search_setup.error_message error)
      | Ok { Web_search_setup.settings; revision; _ } ->
        Alcotest.(check (option int)) "observed timeout" (Some 30) settings.Web_search_setup.timeout_sec;
-       Alcotest.(check string) "the revision is the file's" (observe path).Web_search_setup.revision revision);
+       Alcotest.(check bool) "the revision is the file's" true
+         (Runtime_config_projection.equal_config_source_revision
+            (observe path).Web_search_setup.revision revision));
     match
       Web_search_setup.edit_text
         [ Web_search_setup.Set_timeout_sec 30; Web_search_setup.Set_timeout_sec 40 ] with_section

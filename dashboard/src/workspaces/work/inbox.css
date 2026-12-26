@@ -22,3 +22,8 @@
 .ap-shell[data-mobile="true"] .wk-inbox-shell .md-detail .tla-actions > button {
   flex: 1 1 8rem;
 }
+
+/* An Add-on's question is answered elsewhere, and its row says where it leads. */
+.wk-row-way {
+  color: var(--info-fg);
+}

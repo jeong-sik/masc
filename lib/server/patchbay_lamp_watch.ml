@@ -4,7 +4,12 @@ module Input = Server_observation_input
    shutdown fence and its event queue, and [Patchbay_keeper_delivery.cable_turns] the
    entry's turn observation. A turn's start and finish change that observation
    and send only [Composite]
-   ([Keeper_registry_setup.mark_turn_started], [Keeper_registry.mark_turn_finished]). *)
+   ([Keeper_registry_setup.mark_turn_started], [Keeper_registry.mark_turn_finished]).
+   The status also reads the message a queued channel row names, which is
+   logged before its row is queued, and the cable that brought a post calling
+   the owner. A patch saved from a Patchbay screen announces itself to the open
+   racks. One that was imported with other settings, or changed in its file by
+   hand, moves a lamp at the next input. *)
 let can_move_a_lamp : Input.t -> bool = function
   | Input.Keeper
       {

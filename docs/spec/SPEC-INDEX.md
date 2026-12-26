@@ -41,7 +41,7 @@ graph TB
 | `09-server-transport.md` | Server and Transport | HTTP transport, SSE, JSON-RPC dispatch, routing | Draft |
 | `10-dashboard.md` | Dashboard | Web UI, API endpoints, SSE real-time updates | Draft |
 | `11-board.md` | Board System | Posts, comments, votes, filesystem/JSONL backend | Draft |
-| `12-memory-systems.md` | Memory Systems | Memory OS fact store, Shared Wiki, Workspace Memory ledger/briefing, context delivery evidence | Draft |
+| `12-memory-systems.md` | Memory Systems | Memory OS fact store, Shared Wiki, Workspace Memory ledger, context delivery evidence | Draft |
 | `13-agent-core.md` | agent core Integration | agent core Agent SDK bridge, runtime config, completion authority/evaluator, event bus, boundary rules | Active |
 | `14-configuration.md` | Configuration | env, profile, prompt, runtime 설정 | Draft |
 | `15-testing.md` | Testing | 검증 계층, contract suites, fixture/manual 분리 | Draft |

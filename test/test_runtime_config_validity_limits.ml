@@ -468,8 +468,7 @@ let test_a_hand_edit_changes_an_admitted_allowance_live () =
   let edited = content ~max_concurrent:4 () in
   Out_channel.with_open_bin path (fun oc -> output_string oc edited);
   let expected_source_revision =
-    Runtime_config_projection.config_source_revision_to_string
-      (Runtime_config_projection.config_observation ~path edited).source_revision
+    (Runtime_config_projection.config_observation ~path edited).source_revision
   in
   (match Runtime_models_commit.edit_models ~runtime_config_path:path ~expected_source_revision [] with
    | Ok (_ : Runtime_models_commit.models_edit) -> ()

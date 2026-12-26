@@ -48,6 +48,7 @@ import {
   currentRoute,
   evaluateRouteAccess,
   initAPlusRouter,
+  isDesignBoard,
   isKeeperDetail,
   isRouteLockedForSession,
   isSubtabActive,
@@ -570,7 +571,7 @@ function drawWorkspace(
     return html`
       <section className="ap-gate" role="status" data-testid="route-gate-auth-required">
         <div className="ap-card">
-          <span className="ap-eyebrow">AUTHENTICATION REQUIRED</span>
+          <span className="ap-eyebrow">인증 필요</span>
           <h1 className="ap-card-title">로그인이 필요합니다</h1>
           <div className="ap-placeholder-actions">
             <button
@@ -628,7 +629,7 @@ function QuickPeekHost(): ReactElement | null {
       <${Suspense} fallback=${null}>
         <${LazyQuickPeekDrawer}
           open=${true}
-          title="대기열과 컨텍스트"
+          title="대기열 · 컨텍스트"
           onClose=${closeActiveOverlay}
         >
           <${LazyQueueContextOverlayBody} />
@@ -642,7 +643,7 @@ function QuickPeekHost(): ReactElement | null {
       <${Suspense} fallback=${null}>
         <${LazyQuickPeekDrawer}
           open=${true}
-          title="장애 기록"
+          title="장애 이력"
           onClose=${closeActiveOverlay}
         >
           <${LazyIncidentsOverlayBody} />
@@ -657,7 +658,7 @@ function QuickPeekHost(): ReactElement | null {
         <${LazyQuickPeekDrawer}
           open=${true}
           title="알림"
-          subtitle="Board · Task 판정 · Ask 답변 · Schedule"
+          subtitle="Board · Task 판정 · 질문 답변 · 예약"
           onClose=${closeActiveOverlay}
         >
           <${LazyNotificationsOverlayBody} />
@@ -716,7 +717,7 @@ export function App(): ReactElement {
   const route = currentRoute.value
   // A phone dives into one Keeper the way a message thread opens: the
   // Keeper's own bar (with its way back) replaces the top bar and the tabs.
-  const dive = mobile && isKeeperDetail(route)
+  const dive = mobile && (isKeeperDetail(route) || isDesignBoard(route))
   const name = screenName(route)
   const paletteMounted = commandPaletteMounted.value
   const helpMounted = shortcutHelpMounted.value
@@ -760,7 +761,7 @@ export function App(): ReactElement {
     })
 
     const unsubSignIn = authSession.subscribe((session) => {
-      if (session.kind === 'signed_in') returnAfterSignIn()
+      if (session.kind === 'signed_in') returnAfterSignIn(session.accountId)
     })
 
     void bootstrapAuthSession().then((session) => {
@@ -869,8 +870,8 @@ export function App(): ReactElement {
         if (isRouteLockedForSession(nav.access, authSession.peek())) {
           pushShellToast(
             nav.access === 'member'
-              ? `${resolveCopy(nav.labelCopy)} 워크스페이스에 접근할 권한이 없습니다.`
-              : `${resolveCopy(nav.labelCopy)} 워크스페이스는 관리자 전용입니다.`,
+              ? `${resolveCopy(nav.labelCopy)} 영역에 접근할 권한이 없습니다.`
+              : `${resolveCopy(nav.labelCopy)} 영역은 관리자 전용입니다.`,
             'info',
           )
           return

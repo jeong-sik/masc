@@ -146,6 +146,8 @@ let test_volume ~base_path (_ : query) =
   check "a replaced directory is not measured" true (volume () = `Null)
 ;;
 
+let revision_of_text text = Agent_core_sha256.of_hex text |> Result.get_ok
+
 let revision ~base_path =
   match rows (run ~base_path "{ sharedStorage { revision } }") with
   | [row] -> Json.member "revision" row |> Json.to_string
@@ -262,6 +264,7 @@ let test_edit_authority ~base_path (_ : query) =
   denied "worker cannot grant" (assign ~caller:worker initial);
   denied "GET cannot mutate" (assign ~allow_mutations:false initial);
   denied "grant checks Keeper read access again" (assign ~reads_keeper:hidden initial);
+  denied "text that is no revision names no Keeper identity" (assign "an identity");
   denied "grant needs the selected identity"
     (edit ~base_path ~expected:before "audio-author" "ALLOW_READ");
   persist ~base_path ~enabled:false writer;
@@ -322,7 +325,7 @@ let test_a_refused_name_takes_the_folder_from_no_other_keeper ~base_path (query 
   let revision () =
     let folder = List.find (fun (f : Storage.inspection) -> String.equal f.name "studio")
         (Result.get_ok (Storage.inspect ~base_path ~reads_keeper:(Fun.const true))) in
-    folder.revision in
+    Agent_core_sha256.to_hex folder.revision in
   check_status "REGISTRATION_CHANGED" (edit ~base_path ~expected:(revision ()) "audio-listener" "REVOKE");
   Alcotest.(check (list string)) "it stays until it is revoked" ["audio-author"; refused] (named ());
   check_status "SAVED" (edit ~base_path ~expected:(revision ()) refused "REVOKE");
@@ -360,8 +363,9 @@ let test_addon_grants ~base_path (_query : query) =
   denied "worker cannot enumerate installations" (run ~base_path ~caller:worker
     "{ sharedStorageAddons { installationId } }");
   denied "a grant needs a revision" (edit ~expected:before "ALLOW_READ");
+  denied "text that is no revision names no worker" (edit ~expected:before ~worker_revision:"a worker" "ALLOW_READ");
   status "ADDON_CHANGED" (edit ~expected:before ~worker_revision:lane.worker_revision "ALLOW_READ_WRITE");
-  Result.get_ok (Storage.change_lane ~base_path ~name ~expected_revision:before
+  Result.get_ok (Storage.change_lane ~base_path ~name ~expected_revision:(revision_of_text before)
     (Allow_lane {lane; permission=Read}));
   let expected = revision ~base_path in
   let saved = run ~base_path "{ sharedStorage { laneGrants { installationId access workerRevision } } }"
@@ -458,7 +462,9 @@ let test_presets_and_lifecycle ~base_path (_query : query) =
   reg_status "REGISTERED" (register ~name:"studio" ~subfolder:"renders" "local");
   denied "worker cannot remove" (remove ~caller:worker "icloud" icloud_rev);
   denied "GET cannot remove" (remove ~allow_mutations:false "icloud" icloud_rev);
-  rem_status "REGISTRATION_CHANGED" (remove "icloud" "stale-revision");
+  denied "text that is no revision is a bad argument" (remove "icloud" "stale-revision");
+  rem_status "REGISTRATION_CHANGED"
+    (remove "icloud" Agent_core_sha256.(to_hex (digest_string "an earlier registration")));
   rem_status "REMOVED" (remove "icloud" icloud_rev);
   rem_status "REGISTRATION_CHANGED" (remove "icloud" icloud_rev);
   Alcotest.(check (list string)) "only studio remains" ["studio"]
@@ -802,7 +808,7 @@ let test_audit_logging ~base_path (_query : query) =
   (* Lane Add-on transfer: grant read_write, write then read *)
   let lane = Storage.{ installation_id = "worker-1"; worker_revision = String.make 64 'c' } in
   Result.get_ok
-    (Storage.change_lane ~base_path ~name:"team-files" ~expected_revision:(revision ~base_path)
+    (Storage.change_lane ~base_path ~name:"team-files" ~expected_revision:(revision_of_text (revision ~base_path))
        (Allow_lane { lane; permission = Read_write }));
   let add_req =
     Result.get_ok
@@ -1044,9 +1050,9 @@ let test_shared_storage_browse ~base_path (_query : query) =
     in
     let alice_rev = List.assoc "browse-alice" (candidates ~base_path ()) in
     Result.get_ok
-      (Storage.change_grant ~base_path ~name:"r2-browse" ~expected_revision:rev
+      (Storage.change_grant ~base_path ~name:"r2-browse" ~expected_revision:(revision_of_text rev)
          ~reads_keeper:(Fun.const true)
-         (Grant { keeper = alice.keeper; access = Read; keeper_revision = alice_rev }));
+         (Grant { keeper = alice.keeper; access = Read; keeper_revision = revision_of_text alice_rev }));
     let s3_root =
       list_entries "browse-alice" "r2-browse"
       |> Json.member "data" |> Json.member "sharedStorageEntries"

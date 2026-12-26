@@ -164,6 +164,7 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   tool_metrics: ['tool_metrics', 'tools'],
   model_metrics: ['model_metrics', 'keeper_costs', 'keeper_efficiency'],
   telemetry: ['model_metrics', 'tool_metrics', 'keeper_costs', 'keeper_efficiency'],
+  skill_catalog_published: ['skills'],
   skill_usage: ['skills', 'tools'],
   skill_activations: ['skills', 'tools'],
   async_requests: ['tools'],

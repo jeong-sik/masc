@@ -1,14 +1,14 @@
 // The rows the shell holds that have come to rest on a person, as rows of the
 // Pulse attention queue.
 //
-// The shell reads five lists for the quick peek and the Inbox: tool
-// approvals, Keeper asks, Channel Gate rows, Goal confirmations and
-// verifications. It reads them at boot, on the observer frames that name
-// them, on reconnect, when the quick peek opens, and again by itself after a
-// read that failed at the transport. The queue lists the same signals, so the
-// first screen adds no read of its own. `pulse-model.ts`
-// makes the rows of the first two, this module those of the other three, and
-// the notes on a list that was not read whole cover all five.
+// The shell reads six lists for the quick peek and the Inbox: tool
+// approvals, Keeper asks, the questions of installed Add-ons, Channel Gate
+// rows, Goal confirmations and verifications. It reads them at boot, on the
+// observer frames that name them, on reconnect, when the quick peek opens, and
+// again by itself after a read that failed at the transport. The queue lists
+// the same signals, so the first screen adds no read of its own.
+// `pulse-model.ts` makes the rows of the first two, this module those of the
+// other four, and the notes on a list that was not read whole cover all six.
 //
 // Not every row the shell holds waits on a person:
 // - A Channel Gate row is listed when a person has to decide it
@@ -40,6 +40,8 @@ import {
   type PendingGoalConfirmItem,
   type PendingVerificationItem,
 } from '../../shell/shell-state'
+import { addonAskKey } from '../runtime/addon-asks-read'
+import type { LaneAddonAskRow } from '../runtime/types'
 import type { PulseAttentionItem } from './types'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { ROUTE } from '../../routes/paths'
@@ -79,7 +81,7 @@ function gatePlacement(gate: PendingGateItem): Placement {
       row: {
         ...row,
         severity: 'warn',
-        title: `Channel Gate · ${gate.toolName}`,
+        title: `채널 Gate · ${gate.toolName}`,
         detail: `단계 확인 불가 (${gate.phase})`,
       },
     }
@@ -95,7 +97,7 @@ function gatePlacement(gate: PendingGateItem): Placement {
         row: {
           ...row,
           severity: 'critical',
-          title: `Channel Gate 승인 요청 · ${gate.toolName}`,
+          title: `채널 Gate 승인 요청 · ${gate.toolName}`,
           detail: approvalPhaseView(phase).detail,
         },
       }
@@ -105,10 +107,26 @@ function gatePlacement(gate: PendingGateItem): Placement {
         row: {
           ...row,
           severity: 'warn',
-          title: `Channel Gate 판정 대기 · ${gate.toolName}`,
+          title: `채널 Gate 판정 대기 · ${gate.toolName}`,
           detail: approvalPhaseView(phase).detail,
         },
       }
+  }
+}
+
+function addonAskRow(ask: LaneAddonAskRow): PulseAttentionItem {
+  return {
+    id: `addon-ask:${addonAskKey(ask)}`,
+    kind: 'addon_ask',
+    severity: 'warn',
+    keeper: null,
+    title: `Add-on 질문 · ${ask.title}`,
+    detail: ask.questions[0]?.prompt ?? ask.ask_id,
+    sinceSec: ask.asked_at,
+    expiresAtSec: null,
+    cause: null,
+    route: INBOX_ROUTE,
+    raw: ask,
   }
 }
 
@@ -187,11 +205,13 @@ function elsewhereCount(placements: readonly Placement[]): number {
 /** The rows among those the shell holds that have come to rest on a person,
  *  in the order given. The caller orders them with the rest of the queue. */
 export function buildWaitingDecisionRows(params: {
+  readonly addonAsks: readonly LaneAddonAskRow[]
   readonly gates: readonly PendingGateItem[]
   readonly goalConfirmations: readonly PendingGoalConfirmItem[]
   readonly verifications: readonly PendingVerificationItem[]
 }): readonly PulseAttentionItem[] {
   return [
+    ...params.addonAsks.map(addonAskRow),
     ...listedRows(params.gates.map(gatePlacement)),
     ...params.goalConfirmations.map(goalConfirmationRow),
     ...listedRows(params.verifications.map(verificationPlacement)),
@@ -218,7 +238,7 @@ export function waitingElsewhereNote(params: {
   const gatesJudging = elsewhereCount(params.gates.map(gatePlacement))
   const verificationsAwaitingVerdict = elsewhereCount(params.verifications.map(verificationPlacement))
   const parts: string[] = []
-  if (gatesJudging > 0) parts.push(`판정 중인 Channel Gate ${gatesJudging}건`)
+  if (gatesJudging > 0) parts.push(`판정 중인 채널 Gate ${gatesJudging}건`)
   if (verificationsAwaitingVerdict > 0) parts.push(`판정을 기다리는 검증 ${verificationsAwaitingVerdict}건`)
   return parts.length === 0 ? null : `목록 밖: ${parts.join(' · ')} (「${resolveCopy(NAV_SUBTAB_COPY.inbox)}」·「${resolveCopy(NAV_SUBTAB_COPY.tasks)}」에 있음)`
 }
@@ -260,7 +280,7 @@ function sourceNote(label: string, state: HitlSourceState, reading: boolean, hel
   }
 }
 
-/** What the queue has to say about the five lists it takes from the shell. */
+/** What the queue has to say about the lists it takes from the shell. */
 export function waitingDecisionSourceNotes(params: {
   readonly status: HitlSourceStatusMap
   readonly reading: boolean

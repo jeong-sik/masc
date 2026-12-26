@@ -1233,6 +1233,120 @@ let test_adopt_after_an_unreadable_tail () =
   check string "and nothing is appended" log (file_bytes (log_path no_turn_log))
 ;;
 
+(* Boot's accepted quarantine: the operator gives up a snapshot this build
+   cannot read. *)
+let rejected = "the snapshot of another build"
+let kept_path place = snapshot_path place ^ ".rejected-400"
+
+(* What the operator is told beforehand is what happens. *)
+let give_up place expected =
+  let outcome : Store.after_quarantine -> string = function
+    | Reads_on -> "reads on"
+    | Reads_again -> "reads again"
+    | Stays_stopped -> "stays stopped"
+  in
+  write_file (snapshot_path place) rejected;
+  let foretold =
+    Store.after_quarantine ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id
+  in
+  match
+    Store.quarantine ~memory_dir:place.memory_dir ~turns_dir:place.turns_dir ~keeper_id ~at:400.0
+      ~by:"operator-1" ~rejected_path:(kept_path place)
+  with
+  | Error detail -> fail ("quarantine: " ^ detail)
+  | Ok after ->
+    check string "the rejected bytes are kept" rejected (file_bytes (kept_path place));
+    check string "the operator is told" expected (outcome foretold);
+    check string "and it is so" expected (outcome after)
+;;
+
+let opened_empty place =
+  let store = booted ~at:401.0 place in
+  check (list string) "the Keeper starts with no Memory" [] (claims (Store.memory store));
+  store
+;;
+
+let test_quarantine_keeps_the_journal () =
+  let place = started_place () in
+  let (_ : Store.t), before = committed (booted place) ~at:201.0 (remember port) in
+  give_up place "reads on";
+  let store = opened_empty place in
+  check int "the revision does not go back" (before.revision + 1) (Store.memory store).revision;
+  (match Store.tail store with
+   | Committed line -> check int "the journal goes on" (before.seq + 1) line.seq
+   | Started _ -> fail "a journal whose last line decodes was started over");
+  let (_ : Store.t), (_ : Log.commit) = committed store ~at:402.0 (remember owner) in
+  check (list string) "a later boot holds what was written since" [ owner ]
+    (claims (Store.memory (booted ~at:403.0 place)))
+;;
+
+let test_quarantine_after_an_unreadable_tail () =
+  let place = started_place () in
+  let (_ : Store.t), (_ : Log.commit) = committed (booted place) ~at:201.0 (remember port) in
+  append_raw (log_path place) "not json\n";
+  give_up place "reads again";
+  match Store.tail (opened_empty place) with
+  | Started { turn_log_offset; _ } -> check int "reading starts over" 0 turn_log_offset
+  | Committed (_ : Log.commit) -> fail "reading went on from a line that was not read"
+;;
+
+(* No journal says what the Keeper held. The first line may not say that it
+   held nothing. *)
+let test_quarantine_before_the_first_boot () =
+  let place = started_place () in
+  give_up place "reads again";
+  let (_ : Store.t) = opened_empty place in
+  let (_ : Masc.Librarian_archive.t), journal =
+    Result.get_ok (Masc.Librarian_archive.read_with_journal (log_path place) ~current:[])
+  in
+  check bool "the journal does not certify an empty past" false journal.continuous
+;;
+
+(* Boot died after the journal took the line: the file is still the rejected
+   one. *)
+let test_quarantine_cut_short_is_done_again () =
+  let place = started_place () in
+  let (_ : Store.t), (_ : Log.commit) = committed (booted place) ~at:201.0 (remember port) in
+  give_up place "reads on";
+  Sys.rename (kept_path place) (snapshot_path place);
+  check string "the store does not open" "memory unreadable" (boot_text place);
+  give_up place "reads on";
+  let (_ : Store.t) = opened_empty place in
+  ()
+;;
+
+(* A journal that takes no line stops this Memory alone. The snapshot decodes,
+   so the server starts, and the operator adopts it once the journal can be
+   written. *)
+let test_quarantine_leaves_a_snapshot_to_adopt () =
+  let adopted place =
+    check string "the operator adopts it" "adopted"
+      (adoption_text (adopt place (digest_of_file (snapshot_path place))));
+    let (_ : Store.t) = opened_empty place in
+    ()
+  in
+  let unread = started_place () in
+  let (_ : Store.t) = booted unread in
+  let journal = log_path unread in
+  let aside = journal ^ ".aside" in
+  Sys.rename journal aside;
+  link_to_itself journal;
+  give_up unread "stays stopped";
+  check string "a journal that cannot be read" "store unwritable" (boot_text unread);
+  Sys.remove journal;
+  Sys.rename aside journal;
+  adopted unread;
+  let unstarted = started_place () in
+  let (_ : Store.t) = booted unstarted in
+  append_raw (log_path unstarted) "not json\n";
+  (* Nothing says where to read from. *)
+  Sys.remove (turn_log_path unstarted);
+  give_up unstarted "stays stopped";
+  check string "the last line does not decode" "log unreadable" (boot_text unstarted);
+  start_turn_log unstarted;
+  adopted unstarted
+;;
+
 let test_dangling_journal_is_not_absence () =
   let place = started_place () in
   let missing = log_path place ^ ".missing" in
@@ -2644,6 +2758,15 @@ let () =
         ; test_case "a snapshot whose read fails" `Quick test_a_snapshot_whose_read_fails
         ; test_case "after a last line that does not decode" `Quick
             test_adopt_after_an_unreadable_tail
+        ] )
+    ; ( "quarantine"
+      , [ test_case "the journal goes on with no Memory" `Quick test_quarantine_keeps_the_journal
+        ; test_case "after a last line that does not decode" `Quick
+            test_quarantine_after_an_unreadable_tail
+        ; test_case "before the first boot" `Quick test_quarantine_before_the_first_boot
+        ; test_case "cut short, it is done again" `Quick test_quarantine_cut_short_is_done_again
+        ; test_case "a journal that takes no line stops this Memory alone" `Quick
+            test_quarantine_leaves_a_snapshot_to_adopt
         ] )
     ]
 ;;

@@ -154,8 +154,8 @@ export function KeeperSection(props: KeeperSectionProps) {
         <button
           type="button"
           className="btn-ghost ln-wake-btn ln-icon-btn"
-          title="채팅"
-          aria-label=${`${item.name} 채팅`}
+          title="대화"
+          aria-label=${`${item.name} 대화`}
           onClick=${() => openKeeperChat(item.name)}
         >
           <${ShellIcon} name="chat" size=${14} />

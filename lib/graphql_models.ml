@@ -129,6 +129,7 @@ let job_lack_name : View.job_lack -> string = function
   | Output_limit -> "OUTPUT_LIMIT"
   | Model -> "MODEL"
   | Able_account -> "ABLE_ACCOUNT"
+  | Table -> "TABLE"
 ;;
 
 type found_source =

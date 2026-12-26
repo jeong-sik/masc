@@ -21,6 +21,9 @@ val webhook_input_schema : Yojson.Safe.t -> (Yojson.Safe.t option, string) resul
 (** [Some schema] is the input contract without the single root recipient
     marker. An absent marker gives [None]. Malformed markers are refused. *)
 val tool_name : string
+val operator_tool : string
+(** The host's private operator port. Only the host calls it. *)
+
 val to_json_with_admission : admission:admission option ->
   tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
 (** [Webhook_recipient event_id] is the host's attestation of delivery to this
@@ -48,8 +51,7 @@ type observation_effect =
   | May_change  (** the call may change what the next observation shows *)
 
 val operator_effect : observation_effect -> string * Yojson.Safe.t
-(** The field of a private operator reply with which its worker declares the
-    effect of that invocation. *)
+(** The private member of an operator reply that {!inspect_operator_reply} reads. *)
 
 val inspect_operator_reply : Yojson.Safe.t -> observation_effect option * Yojson.Safe.t
 (** Private operator replies can describe the effect of one invocation. A

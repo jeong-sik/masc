@@ -1067,7 +1067,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(q('lanes-addon-problems')).toBeNull()
 
     await act(async () => {
-      fireEvent.click(container.querySelector('[aria-label="researcher 채팅"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[aria-label="researcher 대화"]') as HTMLButtonElement)
     })
     expect(onNavigate).toHaveBeenCalledWith(keeperPath('researcher', 'chat'))
   })
@@ -1440,8 +1440,8 @@ describe('WorkflowsTab DOM integration', () => {
     const row = q('lanes-flow-mute')!
     // The rack's patch list says 울리지 않음 1 for this patch. The row says it too, and so does the button's
     // title, since the button's pane covers the pill.
-    expect([...row.querySelectorAll('.ln-pill')].map((pill) => pill.textContent?.trim())).toContain('울리지 않음 1')
-    expect(row.querySelector('button.ln-flow-open')?.getAttribute('title')).toContain('울리지 않음 1')
+    expect([...row.querySelectorAll('.ln-pill')].map((pill) => pill.textContent?.trim())).toContain('출력 없음 1')
+    expect(row.querySelector('button.ln-flow-open')?.getAttribute('title')).toContain('출력 없음 1')
   })
 
   it('says beside a Keeper the rows a cable added that are still in its queue', async () => {
@@ -1465,7 +1465,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(stations.map((station) => [
       station.querySelector('.ln-flow-station-name')?.textContent,
       station.querySelector('.ln-flow-queued')?.textContent ?? null,
-    ])).toEqual([['작업', null], ['k-solo', '큐에 남은 사건 1건 · 3시간 전부터']])
+    ])).toEqual([['작업', null], ['k-solo', '대기열에 남은 사건 1건 · 3시간 전부터']])
     expect(q('lanes-flows-passages-failed')).toBeNull()
   })
 

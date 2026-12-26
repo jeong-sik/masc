@@ -300,10 +300,19 @@ let load_dashboard_asset_for_selection installed relative_path =
     relative_path
 ;;
 
+(* Before a file is read, the folder it is in is looked for on disk or its
+   identity is checked, and a bound file's bytes are hashed after. The two
+   entry points do all of it in one job: a page asks for many files, and every
+   GraphQL request that names a document asks for one. *)
+let in_one_job work = Systhread_host.run ~label:"dashboard-asset" work
+
 let load_dashboard_asset relative_path =
-  load_dashboard_asset_for_selection (installed_selection ()) relative_path
+  in_one_job
+  @@ fun () -> load_dashboard_asset_for_selection (installed_selection ()) relative_path
 
 let reload_dashboard_asset ~held relative_path =
+  in_one_job
+  @@ fun () ->
   let reloaded loaded = Reloaded loaded in
   dashboard_asset_for_selection
     ~of_loaded:reloaded

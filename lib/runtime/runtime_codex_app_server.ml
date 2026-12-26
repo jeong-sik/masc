@@ -208,7 +208,9 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
       , true )
   in
   let thread_method = Runtime_codex_wire.context_submission_method_label (Runtime_codex_wire.context_request_method thread_request) in
-  Runtime_codex_wire.send_context_request io thread_request ~id:3 ~params:(`Assoc thread_fields);
+  let* () =
+    Runtime_codex_wire.send_context_request io thread_request ~id:3 ~params:(`Assoc thread_fields)
+  in
   let* thread_reply = Runtime_codex_wire.await_response io ~id:3 ~method_:thread_method in
   let* thread_id, model = parse_thread_response ~stage:thread_method ~isolated thread_reply in
   let* () =
@@ -260,12 +262,15 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     match messages_to_inject with
     | [] -> Ok next_request_id
     | messages ->
-      Runtime_codex_wire.send_context_request io Runtime_codex_wire.Inject_items ~id:next_request_id
-        ~params:
-          (`Assoc
-             [ "threadId", `String thread_id
-             ; "items", `List (List.map history_item messages)
-             ]);
+      let* () =
+        Runtime_codex_wire.send_context_request io Runtime_codex_wire.Inject_items
+          ~id:next_request_id
+          ~params:
+            (`Assoc
+               [ "threadId", `String thread_id
+               ; "items", `List (List.map history_item messages)
+               ])
+      in
       let* _ = Runtime_codex_wire.await_response io ~id:next_request_id ~method_:"thread/inject_items" in
       Ok (next_request_id + 1)
   in
@@ -303,14 +308,14 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
                     no second field to read -- the schema
                     binds the message itself, so the existing text path already
                     carries the constrained answer. *)
-                 | Some schema -> [ "outputSchema", schema ])));
-      Ok ()
+                 | Some schema -> [ "outputSchema", schema ])))
     with
     | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
     | Eio.Cancel.Cancelled _ as exn -> raise exn
-    (* The admission bound ran out in the wait for a worker, before any byte
-       was written: the client has no turn. After the write starts its
-       delivery is unknown, so the same bound ending it is a failed write. *)
+    (* The admission bound ran out in the wait for a worker or in the check,
+       before any byte was written: the client has no turn. After the write
+       starts its delivery is unknown, so the same bound ending it is a failed
+       write. *)
     | Idle_timeout _ as exn when not !writing -> raise exn
     | Eio.Time.Timeout as exn -> raise exn
     | exn ->
@@ -333,43 +338,15 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
   Runtime_codex_turn.emit_stream_event on_stream_event (Runtime_codex_turn.Turn_started { turn_id; model });
   let tool_call_count = ref 0 in
   let tool_effect_attempted = ref false in
-  let model_context_window = ref None in
-  let terminal_tools_closed = ref false in
-  let streamed_texts =
-    { Runtime_codex_turn_stream.buffers = Hashtbl.create 8
-    ; reasoning_buffers = Hashtbl.create 8
-    ; completed_texts = Hashtbl.create 8
-    ; completed_reasoning = Hashtbl.create 8
-    ; completed_reasoning_items = Hashtbl.create 8
-    ; native_items = Hashtbl.create 8
-    ; declared_phases = Hashtbl.create 8
-    ; current_item = None
-    ; unfinished_messages = []
-    ; assistant_message_completed = false
-    ; seen_media_item_ids = Hashtbl.create 4
-    ; next_synth_media_idx = 0
-    ; media_outputs_rev = []
-    }
-  in
-  let* text, turn_usage =
-    Runtime_codex_tool_calls.with_turn_dispatch io ~terminal_tools_closed
+  let* { Runtime_codex_turn_stream.text; media_outputs; usage; model_context_window } =
+    Runtime_codex_tool_calls.with_turn_dispatch io
       ~tools:dynamic_tools ~tool_call_count ~tool_effect_attempted ~on_stream_event
       ~on_undelivered_tool_result ~on_tool_response_confirmed ~on_terminal_http_failure
       ~thread_id ~turn_id (fun io ->
-    Runtime_codex_turn_stream.await_turn_terminal
-      io ~terminal_tools_closed
-      ~tools:dynamic_tools
-      ~tool_call_count ~tool_effect_attempted ~model_context_window
-      ~thread_id
-      ~turn_id
-      ~model
-      ~seen_final:None
-      ~seen_fallback:None
-      ~seen_usage:None
-      ~streamed_texts
-      ~on_stream_event)
+        Runtime_codex_turn_stream.follow io
+          ~turn:{ Runtime_codex_notification.thread_id; turn_id }
+          ~model ~tool_call_count ~tool_effect_attempted ~on_stream_event)
   in
-  let media_outputs = List.rev streamed_texts.Runtime_codex_turn_stream.media_outputs_rev in
   Runtime_codex_turn.emit_stream_event on_stream_event (Runtime_codex_turn.Turn_finished { text });
   Ok
     { thread_id
@@ -381,17 +358,18 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     ; subscription
     ; user_agent
     ; resumed
-    ; Runtime_codex_turn.usage = turn_usage
-    ; Runtime_codex_turn.model_context_window = !model_context_window
+    ; usage
+    ; model_context_window
     }
 ;;
 
-let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd config ~on_undelivered_tool_result ~on_tool_response_confirmed ~dynamic_tools ~on_context_submission
+let run_spawned ~on_protocol_result ~authorize_input ~mgr ~clock ~cwd ~account ~protocol_cwd config ~on_undelivered_tool_result ~on_tool_response_confirmed ~dynamic_tools ~on_context_submission
     ~reasoning_effort ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready
     ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent ~on_terminal_http_failure
     ~on_turn_started ~on_stream_event
     ~on_reasoning_effort_resolved ~on_speed_resolved =
   Runtime_codex_process.with_spawned_client ~on_context_submission
+    ?authorize_input
     ~mgr
     ~clock
     ~cwd
@@ -515,7 +493,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
     ?(on_reasoning_effort_resolved = fun ~model:_ ~requested:_ ~effective:_ -> ())
     ?(on_speed_resolved = fun ~model:_ ~asked:_ ~admitted:_ -> ())
     ?(on_thread_ready = fun ~thread_id:_ -> Ok ())
-    ?(on_turn_starting = fun ~thread_id:_ -> Ok ())
+    ?(on_turn_starting = fun ~thread_id:_ -> Ok ()) ?authorize_input
     ?(on_turn_started = fun ~thread_id:_ ~turn_id:_ -> Ok ()) ?on_stream_event
     ~account config ~prompt ~images =
   let on_stream_event = recording_usage ~account on_stream_event in
@@ -591,6 +569,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
          (try
             run_spawned
               ~on_protocol_result
+              ~authorize_input
               ~mgr
               ~clock
               ~cwd

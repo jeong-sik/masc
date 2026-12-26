@@ -190,7 +190,10 @@ for a station or maintenance signal. A withdrawal after the last successful
 check can race a model send. The station checks again before committing
 the reply. Claude
 Code checks before spawn with its system guidance and again after encoding
-the user message. ACP checks at the writer lock for a new session and for
+the user message. Codex checks after encoding each request that carries the
+input: the thread with its guidance, the messages it adds to the thread, and
+the turn.
+ACP checks at the writer lock for a new session and for
 the prompt. Agent Core checks at the HTTP POST boundary, including token
 count and cache creation. If the provider needs a shared account claim,
 the worker rechecks after recovering previous settlements and before

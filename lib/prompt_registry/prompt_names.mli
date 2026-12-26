@@ -118,7 +118,6 @@ val keeper_memory_selection_comparison : string
 val keeper_memory_selection_inspect_source : string
 val keeper_memory_selection_not_needed : string
 val workspace_memory_curator : string
-val workspace_memory_briefing : string
 
 val fusion_judge : string
 val fusion_judge_meta : string
@@ -519,6 +518,8 @@ val tool_guidance_workspace_message_delivery_rejected : string
 val tool_guidance_post_execution_hook_failed : string
 val tool_guidance_mcp_outcome_unknown : string
 val tool_guidance_terminal_tool_completed : string
+val tool_guidance_withdrawn_before_start : string
+val tool_guidance_turn_ended_before_start : string
 val tool_guidance_reject_verdict_requires_reason : string
 val tool_guidance_reject_verdict_flaws_unusable : string
 val tool_guidance_approve_verdict_takes_no_flaws : string
@@ -562,9 +563,7 @@ val keeper_context_workspace_memory_retrieval_preview : string
 val keeper_context_workspace_memory_host_selected : string
 val keeper_context_workspace_memory_unavailable : string
 val keeper_context_workspace_memory_briefing_current : string
-val keeper_context_workspace_memory_briefing_stale : string
 val keeper_context_workspace_memory_briefing_pending : string
-val keeper_context_workspace_memory_briefing_unavailable : string
 val keeper_context_wiki_available : string
 val keeper_context_wiki_retrieval_direct : string
 val keeper_context_wiki_retrieval_discoverable : string

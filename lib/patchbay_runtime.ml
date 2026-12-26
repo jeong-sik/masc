@@ -11,40 +11,48 @@ let active_config : Workspace.config option Atomic.t = Atomic.make None
 let goal_producer_file_path ~config_root =
   Filename.concat config_root "patchbay-goal-producer.json"
 
-(* The groups whose idle signal is held back, each under its workspace. A
-   restart ends the turn that a signal waits for, and forgets the signal. *)
-let held_idle_signals : (string * Patchbay_first_class.slug) list Atomic.t =
-  Atomic.make []
+(* Why a group's idle signal is held back. *)
+type held_back =
+  | At_work  (* A member has work, or nobody is idle. *)
+  | Unplaced  (* A Keeper that may be a member could not be placed. *)
 
-let is_idle_signal_of ~base_path group_id (path, held) =
-  String.equal path base_path && Patchbay_first_class.equal_slug held group_id
+(* A group under its workspace. *)
+module Group_map = Map.Make (struct
+  type t = string * Patchbay_first_class.slug
 
-let idle_signal_held ~base_path group_id =
-  List.exists
-    (is_idle_signal_of ~base_path group_id)
-    (Atomic.get held_idle_signals)
+  let compare (path, group) (other_path, other_group) =
+    match String.compare path other_path with
+    | 0 -> Patchbay_first_class.compare_slug group other_group
+    | order -> order
+end)
 
-(* Holds the group's signal back or lets it go, and answers whether it was held
-   back until now. *)
-let rec hold_idle_signal ~base_path group_id hold =
+(* The idle signals that are held back. The end of a member's turn asks for its
+   group's signal, and the start of its sending lets it go: when the sending
+   raises, some cables may have carried the event, so it is not sent again. A
+   restart forgets them. *)
+let held_idle_signals : held_back Group_map.t Atomic.t =
+  Atomic.make Group_map.empty
+
+(* Changes what is held for the group and answers what was held until now. *)
+let rec change_held group change =
   let before = Atomic.get held_idle_signals in
-  let held, others =
-    List.partition (is_idle_signal_of ~base_path group_id) before
-  in
-  let after = if hold then (base_path, group_id) :: others else others in
-  if Atomic.compare_and_set held_idle_signals before after then
-    not (List.is_empty held)
-  else hold_idle_signal ~base_path group_id hold
+  if
+    Atomic.compare_and_set held_idle_signals before
+      (Group_map.update group change before)
+  then Group_map.find_opt group before
+  else change_held group change
 
-(* A Keeper whose declaration could not be read may be in any group. Its open
-   turn holds the signal of each back. The end of any turn asks again for a
-   signal held back: the Keeper it waits for may end its turn without this
-   question, or be placed or gone by then. A group's members are looked at
-   right before its answer: the signal of the group before it may have given
-   one of them work. *)
-let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
+(* The work that keeps a signal back can go without a question of its own: a row
+   leaves its queue without a turn, a turn is stopped, a Keeper is placed in
+   another group. So the end of any turn asks again for each signal held back,
+   and so does a cycle that opened no turn ([turn_ended] is false), which ends
+   nobody's work and asks for nothing else. A Keeper whose declaration could not
+   be read may be in any group, and its open turn holds the signal of each back.
+   A group's members are looked at right before its answer: the signal of the
+   group before it may have given one of them work. *)
+let ask_for_idle_groups ~(config : Workspace.config) ~now ~turn_ended
+    ~keeper_name : unit =
   let module Roles = Patchbay_loop_laws.Roles in
-  let now = match now with Some t -> t | None -> Time_compat.now () in
   let base_path = config.base_path in
   let owner_of =
     Runtime_account_access.engine_keeper_admission_of
@@ -61,15 +69,40 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
       (* A Keeper the engine does not start now, such as one whose owner was
          disabled during its turn, is in no roster. The end of its turn asks
          for the held signals alone. *)
+      let held_before = Atomic.get held_idle_signals in
       let members, unread =
         Patchbay_group_rosters.read_group_members ~owner_of ~base_path
           ~config_root:(Patchbay_routing.config_root_of config)
       in
+      (* A group that was removed has no signal to wait for. *)
+      Group_map.iter
+        (fun ((path, group_id) as group) (_ : held_back) ->
+          if String.equal path base_path then
+            match Patchbay_group_rosters.group_scan unread group_id with
+            | Roles.Absent ->
+                let (_ : held_back option) =
+                  change_held group (Fun.const None)
+                in
+                ()
+            | Roles.Listed | Roles.Pending _ | Roles.Unlisted -> ())
+        held_before;
       let unplaced = List.map fst unread.Patchbay_group_rosters.declarations @ unread.Patchbay_group_rosters.aliases in
       List.iter
         (fun (group_id, names) ->
-          let asks held = Roles.end_asks String.equal keeper_name names held in
-          if asks (idle_signal_held ~base_path group_id) then
+          let group = (base_path, group_id) in
+          let asks held =
+            let held = Option.is_some held in
+            if turn_ended then Roles.end_asks String.equal keeper_name names held
+            else held
+          in
+          (* Held before the members are looked at: a cycle that takes the last
+             row out of a queue meanwhile finds it and asks again. *)
+          let before =
+            change_held group (function
+              | None when asks None -> Some At_work
+              | held -> held)
+          in
+          if asks before then begin
             let scan = Patchbay_group_rosters.group_scan unread group_id in
             let hidden = Roles.hidden scan unplaced in
             match
@@ -78,21 +111,29 @@ let on_keeper_idle ~(config : Workspace.config) ?now ~keeper_name () : unit =
                 (List.map (Patchbay_group_rosters.unplaced_status ~base_path) hidden)
             with
             | Patchbay_engine.Gate_opens ->
-                (* Of two turns that end at once, one takes the held signal. *)
-                if asks (hold_idle_signal ~base_path group_id false) then
+                (* Of two that ask at once, one takes the signal. *)
+                if Option.is_some (change_held group (Fun.const None)) then
                   Patchbay_routing.emit_best_effort ~label:"group_all_idle" ~config ~now
                     (Patchbay_producer.envelope
                        (Patchbay_producer.Group_all_idle
                           { event_id = Patchbay_routing.next_event_id ~prefix:"idle"; group_id }))
             | Patchbay_engine.Gate_shuts -> ()
-            | Patchbay_engine.Gate_unread ->
-                if not (hold_idle_signal ~base_path group_id true) then
-                  Log.Keeper.warn
-                    "patchbay_runtime: all_idle of group %s is held back: the \
-                     declaration of %s was not read"
-                    (Patchbay_first_class.slug_to_string group_id)
-                    (String.concat ", " hidden))
+            | Patchbay_engine.Gate_unread -> (
+                match change_held group (Option.map (Fun.const Unplaced)) with
+                | Some At_work ->
+                    Log.Keeper.warn "patchbay_runtime: all_idle of group %s is held back: %s"
+                      (Patchbay_first_class.slug_to_string group_id)
+                      (match Patchbay_group_rosters.members_unread_of unread group_id with
+                       | Some why -> why
+                       | None ->
+                           "the declaration of " ^ String.concat ", " hidden ^ " was not read")
+                | Some Unplaced | None -> ())
+          end)
         members
+
+let on_keeper_idle ~config ?now ~keeper_name () =
+  let now = match now with Some t -> t | None -> Time_compat.now () in
+  ask_for_idle_groups ~config ~now ~turn_ended:true ~keeper_name
 
 (* In-memory queue that keeps observe_tool_dispatch off file I/O on the
    tool-dispatch caller's fiber when a server Eio root switch is active. One
@@ -556,11 +597,13 @@ let emit_turn_closed ~config ~keeper_name ~turn =
   |> Patchbay_producer.envelope
   |> Patchbay_routing.emit_best_effort ~label:"turn_closed" ~config
 
-let look_for_idle_group ~config ~keeper_name =
-  try on_keeper_idle ~config ~keeper_name () with
+let look_for_idle_group ~turn_ended ~config ~keeper_name =
+  try
+    ask_for_idle_groups ~config ~now:(Time_compat.now ()) ~turn_ended ~keeper_name
+  with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
-      Log.Keeper.warn "patchbay_runtime: on_keeper_idle raised keeper=%s: %s"
+      Log.Keeper.warn "patchbay_runtime: the look at idle groups raised keeper=%s: %s"
         keeper_name (Printexc.to_string exn)
 
 let on_keeper_turn_closed ~config ~keeper_name ~turn =
@@ -569,9 +612,19 @@ let on_keeper_turn_closed ~config ~keeper_name ~turn =
 
 let on_keeper_rows_settled ~config ~keeper_name =
   after_turn ~config (fun active ->
-      look_for_idle_group ~config:active ~keeper_name)
+      look_for_idle_group ~turn_ended:true ~config:active ~keeper_name)
+
+let on_keeper_cycle_without_turn ~(config : Workspace.config) ~keeper_name =
+  if
+    Group_map.exists
+      (fun (path, (_ : Patchbay_first_class.slug)) (_ : held_back) ->
+        String.equal path config.base_path)
+      (Atomic.get held_idle_signals)
+  then
+    after_turn ~config (fun active ->
+        look_for_idle_group ~turn_ended:false ~config:active ~keeper_name)
 
 let on_keeper_turn_finished ~config ~keeper_name ~turn =
   after_turn ~config (fun active ->
       emit_turn_closed ~config:active ~keeper_name ~turn;
-      look_for_idle_group ~config:active ~keeper_name)
+      look_for_idle_group ~turn_ended:true ~config:active ~keeper_name)

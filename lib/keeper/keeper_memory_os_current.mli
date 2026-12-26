@@ -139,16 +139,20 @@ val inspect_for_boot : keepers_dir:string -> keeper_id:string -> boot_observatio
 val move_aside_for_keepers_dir
   :  ?clock:float Eio.Time.clock_ty Eio.Resource.t
   -> keepers_dir:string
+  -> turns_dir:string
   -> keeper_id:string
   -> now:float
+  -> by:string
   -> rejection:string
   -> expected_snapshot_sha256:string
   -> unit
-  -> (string, string) result
-(** Move one keeper's undecodable current snapshot to a fresh [.rejected-<now>]
-    path after the operator accepted boot quarantine. Under the snapshot lock,
-    re-reads the file and requires the exact [expected_snapshot_sha256] and the
-    same decoder [rejection] before moving. *)
+  -> (string * Librarian_store.after_quarantine, string) result
+(** Set one keeper's undecodable current snapshot aside under a fresh
+    [.rejected-<now>] name after the operator accepted boot quarantine, and
+    put an empty one in its place ({!Librarian_store.quarantine}, which takes
+    [turns_dir] and [by]). Answers that name and what the Keeper's Memory does
+    now. Under the snapshot lock, re-reads the file and requires the exact
+    [expected_snapshot_sha256] and the same decoder [rejection] first. *)
 
 val rejected_base : string -> string option
 (** The name a quarantined [<name>.rejected-<epoch>] or

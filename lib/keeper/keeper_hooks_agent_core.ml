@@ -765,15 +765,6 @@ let make_hooks
         in
         let outcome_s = Tool_result.string_of_tool_call_outcome outcome in
         let input_shape = tool_input_shape_for_log input in
-        let error_preview =
-          match output with
-          | Ok _ -> None
-          | Error _ ->
-            Some
-              (observed_output
-               |> Observability_redact.redact_preview ~max_len:240
-               |> one_line_preview_for_log)
-        in
         (* [params] carries key names only, which answers what the model
            reached for but not what it asked for. A repository audit could see
            that a gh call failed and not which slug it named, so "the keeper
@@ -781,15 +772,23 @@ let make_hooks
            afterwards (#23822). On failure the redacted argument values go
            beside it; a successful call still logs keys only, so the added
            bytes land only where someone is reading back. On success both
-           fields are absent from the line rather than rendered as [-]. *)
-        let failed_params =
+           fields are absent from the line rather than rendered as [-].
+
+           Both are masked by the redaction patterns, the arguments whole, so
+           a failed call hands them to a worker. *)
+        let error_preview, failed_params =
           match output with
-          | Ok _ -> None
+          | Ok _ -> None, None
           | Error _ ->
-            Some
-              (Observability_redact.redact_input_json input
-               |> Yojson.Safe.to_string
-               |> one_line_preview_for_log)
+            Domain_pool_ref.submit_cpu_to_end_or_inline ~name:"tool-failure-line" (fun () ->
+              ( Some
+                  (observed_output
+                   |> Observability_redact.redact_preview ~max_len:240
+                   |> one_line_preview_for_log)
+              , Some
+                  (Observability_redact.redact_input_json input
+                   |> Yojson.Safe.to_string
+                   |> one_line_preview_for_log) ))
         in
         let disposition = Keeper_tool_call_log.consume_disposition ~invocation () in
         (* The one line a finished call leaves, so a failure takes the level of

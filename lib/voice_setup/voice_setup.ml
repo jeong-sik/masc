@@ -240,10 +240,6 @@ let require_command_voices ~check_command_voices contents after =
     (newly_asked ~before ~after:(command_voices after))
 ;;
 
-let revision_of (observation : Runtime_config_projection.config_observation) =
-  Runtime_config_projection.config_source_revision_to_string observation.source_revision
-;;
-
 (* runtime.toml has no [voice] section and the standalone file exists: the
    loader reads that file, so it is the configuration in effect. *)
 let standalone_in_effect ~standalone_path config =
@@ -258,14 +254,14 @@ let observe ~runtime_config_path ~standalone_path =
   | Ok observation ->
     (match Voice_config.parse_runtime_toml_text observation.source_text with
      | Error message -> Error (Voice_section_invalid message)
-     | Ok (Some config) -> Ok (revision_of observation, Some (Runtime_toml, config))
+     | Ok (Some config) -> Ok (observation.source_revision, Some (Runtime_toml, config))
      | Ok None when Sys.file_exists standalone_path ->
        (match Voice_config.load_standalone_file standalone_path with
         | Ok config ->
-          Ok (revision_of observation, Some (Standalone_json standalone_path, config))
+          Ok (observation.source_revision, Some (Standalone_json standalone_path, config))
         | Error message ->
           Error (Voice_section_invalid (Printf.sprintf "%s: %s" standalone_path message)))
-     | Ok None -> Ok (revision_of observation, None))
+     | Ok None -> Ok (observation.source_revision, None))
 ;;
 
 (* Writing a first [voice] section while the standalone file is in effect would
@@ -284,7 +280,10 @@ let preview
   match Runtime_config_file.load_config_observation ~runtime_config_path () with
   | Error detail -> Error (Configuration_unavailable detail)
   | Ok observation ->
-    if not (String.equal (revision_of observation) expected_revision)
+    if not
+         (Runtime_config_projection.equal_config_source_revision
+            observation.source_revision
+            expected_revision)
     then Error Configuration_changed
     else (
       match
@@ -306,8 +305,10 @@ let commit ~runtime_config_path ~standalone_path ~expected_revision changes =
   (* The revision is checked again here, inside edit_config_text's lock, because
      preview read it outside one. *)
   let edit contents =
-    let observation = Runtime_config_projection.config_observation ~path:runtime_config_path contents in
-    if not (String.equal (revision_of observation) expected_revision)
+    if not
+         (Runtime_config_projection.equal_config_source_revision
+            (Runtime_config_projection.config_source_revision_of_text contents)
+            expected_revision)
     then raise Revision_changed;
     refuse_over_standalone ~standalone_path contents;
     fst (edited contents changes)
@@ -318,7 +319,7 @@ let commit ~runtime_config_path ~standalone_path ~expected_revision changes =
      for a write that landed, and when another writer commits in between it
      answers that writer's revision -- which this caller would then hand back
      as [expected_revision] without ever having seen what it described. *)
-  | Ok receipt -> Ok (revision_of receipt.Runtime_config_projection.observation)
+  | Ok receipt -> Ok receipt.Runtime_config_projection.observation.source_revision
   | Error detail -> Error (Configuration_rejected detail)
   | exception Revision_changed -> Error Configuration_changed
   | exception Standalone_active path -> Error (Standalone_source_active path)

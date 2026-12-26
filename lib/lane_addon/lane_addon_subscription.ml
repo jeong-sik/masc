@@ -126,7 +126,7 @@ let load config =
       let rec loop = function [] -> Ok [] | row::rest -> let* row=parse row in let* rest=loop rest in Ok(row::rest) in
       let* rows = loop rows in
       if List.length rows<>List.length (List.sort_uniq compare_subscription rows)
-      then Error "duplicate subscription" else Ok (rows,Some (Agent_core_sha256.hex bytes))
+      then Error "duplicate subscription" else Ok (rows,Some (Agent_core_sha256.digest_string bytes))
 let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Fs_compat.save_file_atomic_strict path bytes
@@ -318,35 +318,62 @@ let observe_with ~io ~config ~keeper_name =
   Ok (`List (List.filter (fun json -> match json with
     | `Assoc fields -> List.mem_assoc "unavailable" fields || List.assoc_opt "new_observations" fields=Some (`Bool true)
     | _ -> false) notices)))))
-(* Each unread observation can contain a change, even when the latest one
-   returns to the acknowledged rows. No acknowledgement means an empty
-   baseline. If a required observation is unreadable, keep the wake. *)
-let rows_changed ~store ~selection ~max_bytes (c : wake_candidate) =
+module Subscriptions = Map.Make (struct
+  type t = subscription
+  let compare = compare_subscription
+end)
+(* What was compared for one subscription: observations [first] to [last] of
+   the instance select the same rows, and [next_differs] when the one after
+   them selects others. [first] is 0 before the first acknowledgement, which
+   counts as no rows. A stored observation is never rewritten, so this stays
+   true. *)
+type same_rows = {
+  instance : string;
+  selection : Types.output_selection;
+  first : int;
+  last : int;
+  next_differs : bool;
+}
+(* By store root, and in memory only: a server that starts attaches new
+   instances, whose observations nobody compared yet. *)
+let compared : (string, same_rows Subscriptions.t) Hashtbl.t = Hashtbl.create 1
+let compared_mutex = Mutex.create ()
+(* Whether an unread observation selects other rows than the acknowledged one,
+   and what is compared so far. A change is still unread when a later
+   observation returns to the acknowledged rows. The unread observations are
+   read in order from the first one that [known] leaves out. An acknowledgement
+   between [first] and [last] keeps [known], since that observation has the
+   rows of the others. An observation that cannot be read back wakes the
+   Keeper, and that is not kept, so the next check reads it again. *)
+let rows_changed ~store ~selection ~max_bytes ~known (c : wake_candidate) =
   let rows sequence =
     Store.read_visible_observation ~instance_id:c.instance_id ~seq:sequence ~max_bytes store
     |> Result.map (fun (output : Types.output) -> output.rows)
     |> Result.map_error (Printf.sprintf "observation %d: %s" sequence) in
-  let acknowledged = if c.after_sequence = 0 then Ok [] else rows c.after_sequence in
-  let changed =
-    let* committed = acknowledged in
-    let rec scan sequence =
-      if sequence <= c.after_sequence then Ok false
-      else
-        let* observed = rows sequence in
-        let next = Types.renumbered_rows ~instance_id:c.instance_id
-          ~from:sequence ~seq:c.after_sequence observed in
-        if Types.changed_outputs ~instance_id:c.instance_id
-            [c.subscription.output_id,selection] ~committed ~next <> []
-        then Ok true
-        else scan (sequence - 1) in
-    scan c.latest_sequence in
-  match changed with
-  | Ok changed -> changed
-  | Error detail ->
-    Log.Misc.warn
-      "Lane subscription wakes without comparing rows keeper=%s installation=%s output=%s: %s"
-      c.subscription.keeper_name c.subscription.installation_id c.subscription.output_id detail;
-    true
+  let acknowledged = lazy (if c.after_sequence = 0 then Ok [] else rows c.after_sequence) in
+  let differs sequence =
+    let* committed = Lazy.force acknowledged in
+    let* observed = rows sequence in
+    let next = Types.renumbered_rows ~instance_id:c.instance_id
+      ~from:sequence ~seq:c.after_sequence observed in
+    Ok (Types.changed_outputs ~instance_id:c.instance_id
+      [c.subscription.output_id,selection] ~committed ~next <> []) in
+  let rec compare_unread same =
+    if same.last >= c.latest_sequence then (false, same)
+    else if same.next_differs then (true, same)
+    else match differs (same.last + 1) with
+      | Ok false -> compare_unread { same with last = same.last + 1 }
+      | Ok true -> true, { same with next_differs = true }
+      | Error detail ->
+        Log.Misc.warn
+          "Lane subscription wakes without comparing rows keeper=%s installation=%s output=%s: %s"
+          c.subscription.keeper_name c.subscription.installation_id c.subscription.output_id detail;
+        true, same in
+  compare_unread (match known with
+    | Some same when String.equal same.instance c.instance_id && same.selection = selection
+        && same.first <= c.after_sequence && c.after_sequence <= same.last -> same
+    | Some _ | None -> { instance = c.instance_id; selection; first = c.after_sequence;
+        last = c.after_sequence; next_differs = false })
 let unread_wake_candidates_with ~io ~config =
   Eio_guard.run_in_systhread ~label:"lane-subscription-wake-candidates" (fun () ->
   protect (fun () ->
@@ -386,9 +413,21 @@ let unread_wake_candidates_with ~io ~config =
             None
           | Error _, Ok _ -> None)) wake_subs)) in
   (* A stored observation is never rewritten, so rows are compared after
-     [mutex] is released: the start of every Keeper turn waits for it. *)
-  Ok (List.filter_map (fun (candidate, selection, max_bytes) ->
-    if rows_changed ~store ~selection ~max_bytes candidate then Some candidate else None) unread)))
+     [mutex] is released: the start of every Keeper turn waits for it. Neither
+     lock is held during a read, so checks can overlap. The last one to end
+     replaces what the others kept, and what is lost by that is compared once
+     more. *)
+  let root = Store.root store in
+  let known = Mutex.protect compared_mutex (fun () -> Hashtbl.find_opt compared root)
+    |> Option.value ~default:Subscriptions.empty in
+  let changed, kept = List.fold_left (fun (changed, kept) (candidate, selection, max_bytes) ->
+    let subscription = candidate.subscription in
+    let differs, same = rows_changed ~store ~selection ~max_bytes
+      ~known:(Subscriptions.find_opt subscription known) candidate in
+    (if differs then candidate :: changed else changed), Subscriptions.add subscription same kept)
+    ([], Subscriptions.empty) unread in
+  Mutex.protect compared_mutex (fun () -> Hashtbl.replace compared root kept);
+  Ok (List.rev changed)))
 let unread_wake_candidates ~config = unread_wake_candidates_with ~io:real_cursor_io ~config
 let active_wake_subscription_keys ~config =
   Eio_guard.run_in_systhread ~label:"lane-subscription-active-wake-keys" (fun () ->
@@ -459,7 +498,7 @@ let configuration_snapshot ~io ~keeper_caller ~access ~caller config subscriptio
     | Ok value -> value
     | Error detail -> `Assoc ["subscription",json s;"unavailable",`String detail]) subscriptions in
   `Assoc ["source_path",`String (config_path config);
-    "source_revision",(match revision with None->`Null|Some value->`String value);
+    "source_revision",(match revision with None->`Null|Some value->`String (Agent_core_sha256.to_hex value));
     "subscriptions",`List (List.map json subscriptions);"reader_states",`List reader_states]
 
 let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_caller ~config ~caller ~operation args =
@@ -598,9 +637,16 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
   | Save ->
       let* fields=Json_decode_fields.object_fields ~context:"subscription save" ~required:["subscriptions"]
         ~optional:["expected_source_revision"] args |> request_error in
-      let expected=match List.assoc_opt "expected_source_revision" fields with None->`Null|Some value->value in
-      let actual=match revision with None->`Null|Some s->`String s in
-      if expected<>actual then Error (Request_rejected "subscription configuration revision conflict") else
+      let* expected=(match List.assoc_opt "expected_source_revision" fields with
+        | None | Some `Null -> Ok None
+        | Some (`String text) ->
+            Agent_core_sha256.of_hex text |> Result.map Option.some
+            |> Result.map_error (fun error ->
+              "expected_source_revision: " ^ Agent_core_sha256.hex_error_to_string error)
+        | Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+            Error "expected_source_revision must be a string or null") |> request_error in
+      if not (Option.equal Agent_core_sha256.equal expected revision)
+      then Error (Request_rejected "subscription configuration revision conflict") else
       let* rows=get "subscriptions" (array decode) args |> request_error in
       if List.length rows<>List.length (List.sort_uniq compare_subscription rows) then Error (Request_rejected "duplicate subscription") else
       let* rows =
@@ -698,7 +744,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
           "wake = " ^ (if s.wake then "true" else "false");""]) rows) in
       let* ()=write (config_path config) bytes |> request_error in
       prune_unreferenced_cursors config rows;
-      Ok (configuration_snapshot ~io ~keeper_caller ~access ~caller config rows (Some (Agent_core_sha256.hex bytes)),None)
+      Ok (configuration_snapshot ~io ~keeper_caller ~access ~caller config rows (Some (Agent_core_sha256.digest_string bytes)),None)
   | Read ->
       reader ~scope:Keeper_access_scope.Private_read
         ~required:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading)

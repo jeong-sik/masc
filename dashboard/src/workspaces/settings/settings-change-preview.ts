@@ -152,7 +152,7 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
             </div>
             ${variable?.kind === 'holds' && html`
               <p className="set-change-note">
-                환경변수 <span className="mono">${variable.env.name}</span> 가 이 칸을 정합니다.
+                환경변수 <span className="mono">${variable.env.name}</span>가 이 칸을 정합니다.
                 저장하면 파일만 바뀌고, 서버는 그 환경변수를 지울 때까지 지금 값을 씁니다.
               </p>
             `}

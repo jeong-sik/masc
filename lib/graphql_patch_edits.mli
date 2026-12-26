@@ -60,4 +60,4 @@ val dock_patch : config:Workspace_utils.config -> reader:Lane_addon_visibility.r
 
 val dock_targets : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> caller:Patchbay_toml.caller -> Graphql_patchbay_dock.drag -> Graphql_patchbay_dock.drag_outcome
 
-val delete_patch : config:Workspace_utils.config -> caller:Patchbay_toml.caller -> id:string -> expected_revision:string option -> delete_patch_outcome
+val delete_patch : config:Workspace_utils.config -> caller:Patchbay_toml.caller -> id:string -> expected_revision:Agent_core_sha256.t option -> delete_patch_outcome

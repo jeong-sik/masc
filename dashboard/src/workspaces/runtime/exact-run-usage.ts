@@ -60,7 +60,7 @@ export function exactRunTokenLines(
     const coverage = `관측된 HTTP 생성 요청 ${counts.format(calls.size)}건 중 ${counts.format(reported)}건 사용량 보고`
     lines.push(reported ? `${coverage} · 보고된 소계 ${tokens(input, output)}` : coverage)
   }
-  if (cliInvoked) lines.push('공식 CLI 호출의 공급자 토큰은 미보고입니다.')
+  if (cliInvoked) lines.push('공식 CLI 호출의 제공자 토큰은 미보고입니다.')
   const soleAccepted = calls.size === 1 && !cliInvoked && acceptedCall !== null ? calls.get(acceptedCall)?.usage : null
   if (answering && (!soleAccepted || disagree(soleAccepted, answering))) lines.push(...answer)
   return lines

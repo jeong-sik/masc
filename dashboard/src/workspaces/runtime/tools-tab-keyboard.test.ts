@@ -2,20 +2,26 @@
 
 import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
-import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { isRecord } from '../../lib/type-guards'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import {
   authSession,
+  observerConnected,
   releaseAllViewStreams,
   resetAuthStateForTests,
   resetObserverStateForTests,
   resetTimeWindowForTests,
   resourceCache,
+  startObserverStream,
+  stopObserverStream,
 } from '../../core'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { toolSeriesGqlBody } from '../../test-support/tool-series-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { ToolsTab } from './tools-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -62,7 +68,9 @@ const SKILL_FIXTURES = [
 ] as const
 
 function installFetchMock(opts?: {
-  onSkillRead?: (name: string) => void
+  onSkillRead?: (name: string, revision: string) => void
+  onSkillSave?: (revision: string) => Response
+  alpha?: () => { contentRevision: string; bodyBytes: number }
 }) {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -81,12 +89,13 @@ function installFetchMock(opts?: {
       })
     }
     if (operation === 'ToolsTabSkillsQuery') {
+      const alpha = opts?.alpha?.()
       return jsonResponse({
         data: {
           skills: {
             __typename: 'SkillCatalogReady',
             snapshotRevision: 'rev-1',
-            surfaces: SKILL_FIXTURES.map((s) => ({
+            surfaces: SKILL_FIXTURES.map((s, index) => ({
               __typename: 'SkillInstructionSurface',
               reference: {
                 identity: {
@@ -94,19 +103,24 @@ function installFetchMock(opts?: {
                   packageId: s.packageId,
                   name: s.name,
                 },
-                contentRevision: s.contentRevision,
+                contentRevision: index === 0 && alpha ? alpha.contentRevision : s.contentRevision,
               },
-              bodyBytes: s.bodyBytes,
+              bodyBytes: index === 0 && alpha ? alpha.bodyBytes : s.bodyBytes,
             })),
             rejections: [],
           },
         },
       })
     }
-    if (url.includes('/api/v1/skills/editor/read')) {
-      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
-      const name = String(body?.reference?.identity?.name ?? '')
-      opts?.onSkillRead?.(name)
+    if (url.includes('/api/v1/skills/editor/read') || url.includes('/api/v1/skills/editor/save')) {
+      const body: unknown = JSON.parse(String(init?.body))
+      if (!isRecord(body) || !isRecord(body.reference) || !isRecord(body.reference.identity)) {
+        throw new Error('Missing skill reference')
+      }
+      const revision = String(body.reference.content_revision)
+      if (url.includes('/api/v1/skills/editor/save')) return opts?.onSkillSave?.(revision) ?? jsonResponse({})
+      const name = String(body.reference.identity.name)
+      opts?.onSkillRead?.(name, revision)
       return jsonResponse({ source_text: `# ${name}`, access: 'read_write' })
     }
     return jsonResponse({})
@@ -376,6 +390,133 @@ describe('ToolsTab keyboard & filter UX', () => {
     const drawer = document.createElement('div')
     render(payload.render(), { container: drawer })
     expect(drawer.textContent).toContain(activeOrder[0]!)
+  })
+
+  async function openFirstSkill() {
+    resetShellStateForTests()
+    render(
+      html`<${RoutedScreen} screen=${ToolsTab} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    fireEvent.click(Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find((b) => b.textContent?.trim() === '스킬')!)
+    const skillButtons = () => container.querySelectorAll<HTMLButtonElement>('button[data-skill-key]')
+    await waitFor(() => expect(skillButtons()).toHaveLength(3))
+    fireEvent.click(skillButtons()[0]!)
+    const view = within(container)
+    const saveButton = () => view.getByRole<HTMLButtonElement>('button', { name: '저장' })
+    const answered = () => waitFor(() => expect(saveButton().disabled).toBe(false))
+    const save = async () => {
+      fireEvent.click(saveButton())
+      await answered()
+    }
+    const editor = () => view.getByRole<HTMLTextAreaElement>('textbox')
+    const edit = (value: string) => {
+      fireEvent.click(view.getByRole('button', { name: '원문' }))
+      fireEvent.input(editor(), { target: { value } })
+    }
+    await answered()
+    return { skillButtons, answered, save, edit, editor }
+  }
+
+  it('says that a saved Skill is not live until it opens again, and does not put the next save on top of a text nobody has seen', async () => {
+    const reason = 'candidate revision was not present after publication'
+    const savedOn: string[] = []
+    installFetchMock({
+      // Another writer changed alpha-skill in between, and the catalog holds that text.
+      alpha: () => savedOn.length === 0 ? SKILL_FIXTURES[0] : { contentRevision: 'another-writer', bodyBytes: 9 },
+      onSkillSave: (revision) => {
+        savedOn.push(revision)
+        return savedOn.length === 1
+          ? jsonResponse({
+              status: 'saved_but_unpublished',
+              preview: { diagnostics: [] },
+              reason,
+              audit_status: 'audit_call_returned',
+            })
+          : jsonResponse({ ok: false, code: 'revision_conflict', error: 'SKILL.md changed' }, 409)
+      },
+    })
+    const { skillButtons, answered, save } = await openFirstSkill()
+    const notLive = () => Array.from(container.querySelectorAll('[role="alert"]'))
+      .find((alert) => alert.textContent?.includes(reason))?.textContent
+
+    await save()
+    expect(notLive()).toContain('alpha-skill')
+    expect(shellToasts.value.filter((toast) => toast.tone === 'success')).toEqual([])
+
+    await waitFor(() => expect(skillButtons()[0]!.textContent).toContain('9B'))
+    await save()
+    expect(savedOn).toEqual(['r1', 'r1'])
+
+    // Neither a refused save nor another Skill makes the saved text live. The Skill itself opens only when it is.
+    fireEvent.click(skillButtons()[1]!)
+    await answered()
+    expect(notLive()).toContain('alpha-skill')
+    fireEvent.click(skillButtons()[0]!)
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).toBeNull())
+  })
+
+  it('opens the revision published after a save without replacing the text still in the editor', async () => {
+    let frames!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start(controller) { frames = controller } })
+    const running = startObserverStream({
+      fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+      autoReconnect: false,
+    })
+    try {
+      await waitFor(() => expect(observerConnected.value).toBe(true))
+      let published = false
+      const reads: string[] = []
+      installFetchMock({
+        alpha: () => published ? { contentRevision: 'republished', bodyBytes: 41 } : SKILL_FIXTURES[0],
+        onSkillRead: (_, revision) => reads.push(revision),
+        onSkillSave: () => jsonResponse({ status: 'saved_but_unpublished', reason: 'catalog unavailable' }),
+      })
+      const { save, skillButtons, edit, editor } = await openFirstSkill()
+      await save()
+      await within(container).findByRole('alert')
+      edit('keep editing')
+      published = true
+      frames.enqueue(new TextEncoder().encode('data: {"type":"skill_catalog_published"}\n\n'))
+      await waitFor(() => expect(skillButtons()[0]!.textContent).toContain('41B'))
+      expect(reads).toEqual(['r1'])
+      expect(editor().value).toBe('keep editing')
+      fireEvent.click(skillButtons()[0]!)
+      await waitFor(() => expect(reads).toEqual(['r1', 'republished']))
+      await waitFor(() => expect(container.querySelector('[role="alert"]')).toBeNull())
+    } finally {
+      stopObserverStream()
+      await running
+    }
+  })
+
+  it.each([
+    ['lost', () => { throw new TypeError('connection closed') }],
+    ['unreadable', () => jsonResponse({})],
+    ['a gateway error', () => jsonResponse({}, 502)],
+  ] as const)('keeps a draft and reads back the list when the save response is %s', async (_, respond) => {
+    const saves: string[] = []
+    const reads: string[] = []
+    installFetchMock({
+      alpha: () => saves.length === 0 ? SKILL_FIXTURES[0] : { contentRevision: 'after-save', bodyBytes: 21 },
+      onSkillRead: (_, revision) => reads.push(revision),
+      onSkillSave: (revision) => {
+        saves.push(revision)
+        return respond()
+      },
+    })
+    const { skillButtons, save, edit, editor } = await openFirstSkill()
+    edit('text I tried to save')
+    await save()
+    await waitFor(() => expect(skillButtons()[0]!.textContent).toContain('21B'))
+    expect(editor().value).toBe('text I tried to save')
+    expect(within(container).getByRole('alert').textContent).toContain('alpha-skill')
+    expect(shellToasts.value.filter((toast) => toast.tone === 'success')).toEqual([])
+    expect(saves).toEqual(['r1'])
+    fireEvent.click(skillButtons()[0]!)
+    await waitFor(() => expect(reads).toEqual(['r1', 'after-save']))
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).toBeNull())
   })
 
   it('navigates Skills list with j/k/Home/End/Arrow keys and ignores keystrokes inside textarea editor', async () => {

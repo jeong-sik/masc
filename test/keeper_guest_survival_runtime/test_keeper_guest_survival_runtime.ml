@@ -191,12 +191,13 @@ let process_step root operation =
         let evidence_access = Workspace_verification_store.Evidence_available
             {request=request_header; items=[]} in
         let authority () = value (A.create_task_review ~config ~verification_id ~task_id
-            ~producer:keeper ~evidence_access) in
+            ~producer:keeper ~evidence_access
+          |> Result.map_error Keeper_sandbox_remote_lane.unavailable_text) in
         let projection () =
           match Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta:(meta ()) () with
           | Ok (Some authority) -> Keeper_sandbox_remote_lane.read_authority_identity authority
           | Ok None -> fail "Apple authority was missing"
-          | Error detail -> fail detail in
+          | Error reason -> fail (Keeper_sandbox_remote_lane.unavailable_text reason) in
         let first_projection = projection () in
         let agent_socket =
           match Keeper_sandbox_remote.carrier first_endpoint with
@@ -342,7 +343,8 @@ let process_step root operation =
         let evidence_access = Workspace_verification_store.Evidence_available
             {request=request_header; items=[item]} in
         let authority () = value (A.create_task_review ~config ~verification_id ~task_id
-            ~producer:keeper ~evidence_access) in
+            ~producer:keeper ~evidence_access
+          |> Result.map_error Keeper_sandbox_remote_lane.unavailable_text) in
         let old = authority () in
         let request : AR.review_request =
           {task_title="T"; task_description="D"; completion_notes="frozen-review-note";
@@ -426,7 +428,7 @@ let process_step root operation =
         check int "reviewer ran once" 1 !calls;
         let captured = match Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta:(meta ()) () with
           | Ok (Some captured) -> captured | Ok None -> fail "Apple authority was missing"
-          | Error detail -> fail detail in
+          | Error reason -> fail (Keeper_sandbox_remote_lane.unavailable_text reason) in
         let before_layout = call_count () in
         (match Keeper_sandbox_remote_checkouts.discover_layout ~read_authority:captured
             ~timeout_sec:10. ~config ~meta:(meta ()) () with
@@ -442,8 +444,9 @@ let process_step root operation =
         Fun.protect ~finally:(fun () -> Unix.rename held_snapshot snapshot) (fun () ->
           let before_missing = call_count () in
           (match A.create_task_review ~config ~verification_id ~task_id ~producer:keeper ~evidence_access with
-           | Error detail -> check bool "missing host snapshot refuses a fresh authority" true
-               (Astring.String.is_infix ~affix:"host credential snapshot is missing" detail)
+           | Error reason -> check bool "missing host snapshot refuses a fresh authority" true
+               (Astring.String.is_infix ~affix:"host credential snapshot is missing"
+                 (Keeper_sandbox_remote_lane.unavailable_text reason))
            | Ok _ -> fail "fresh authority accepted a missing host snapshot");
           (match A.validate_task_review prepared with
            | Error detail -> check bool "missing host snapshot refuses retained admission" true
@@ -851,7 +854,7 @@ let process_step root operation =
         let authority config = match Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta:apple_meta () with
           | Ok (Some authority) -> authority
           | Ok None -> fail "Apple read authority was missing"
-          | Error detail -> fail detail in
+          | Error reason -> fail (Keeper_sandbox_remote_lane.unavailable_text reason) in
         let authority_a = authority config in
         let read_guest authority config meta = Keeper_sandbox_read_backend.run_command_with_status
             ~read_authority:authority ~config ~meta ~command_argv:["/bin/true"]
@@ -1070,7 +1073,7 @@ let process_step root operation =
             (match Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta:apple_meta () with
              | Ok (Some authority) -> Some authority
              | Ok None -> fail "Apple read authority was missing"
-             | Error detail -> fail detail)
+             | Error reason -> fail (Keeper_sandbox_remote_lane.unavailable_text reason))
           else None in
         let stopped = List.mem operation
             ["checkout-stopped"; "read-stopped"; "captured-read-stopped"; "endpoint-stopped"] in

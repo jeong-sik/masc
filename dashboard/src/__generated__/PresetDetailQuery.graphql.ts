@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<cd3eb589ae470a996cf9b5204c6db66b>>
+ * @generated SignedSource<<c4a512e417856318bce377c80ff4e8c8>>
  * @relayHash 09e2722a42a3b6a89c38e3a96159325a
  * @lightSyntaxTransform
  */
@@ -11,7 +11,7 @@
 // @relayRequestID c4a370c90cfbf1c2bbef9b38f192582ff98f69ab3197110365d9b50702ed6ad2
 
 import { ConcreteRequest } from 'relay-runtime';
-export type ModelJobLack = "ABLE_ACCOUNT" | "MODEL" | "OUTPUT_LIMIT" | "%future added value";
+export type ModelJobLack = "ABLE_ACCOUNT" | "MODEL" | "OUTPUT_LIMIT" | "TABLE" | "%future added value";
 export type PresetDefaultPromptsStatus = "DIFFERS" | "MATCHES" | "UNKNOWN" | "%future added value";
 export type PresetSavedSettingsStatus = "DIFFERS" | "MATCHES" | "UNAVAILABLE" | "%future added value";
 export type PresetDetailQuery$variables = {

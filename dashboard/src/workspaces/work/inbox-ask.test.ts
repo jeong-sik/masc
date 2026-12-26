@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
-import { WORK_READ_COALESCE_MS } from '../../config/constants'
+import { DEFAULT_POST_TIMEOUT_MS, WORK_READ_COALESCE_MS } from '../../config/constants'
 import { rereadMountedViews, resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
@@ -101,6 +101,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   vi.unstubAllGlobals()
   resourceCache.clearAll()
@@ -166,6 +167,27 @@ describe('the answer to a Keeper\'s question', () => {
     refuse()
     await settle()
     expect(shellToasts.value.map(({ tone }) => tone)).toEqual(['error'])
+  })
+
+  it('is said to be on its way, and can be sent again when no answer to it comes', async () => {
+    refusal = () => new Promise(() => {})
+    await openInbox()
+    await press(button('오늘', detail()))
+    const status = () => document.querySelector('.wk-toolbar-end [role="status"]')
+    expect(status()).toBeNull()
+    clock.pass(500)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await act(async () => { fireEvent.click(button(/답변 제출/, detail())) })
+    expect(status()).not.toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(DEFAULT_POST_TIMEOUT_MS))
+    vi.useRealTimers()
+    await settle()
+    expect(status()).toBeNull()
+    expect(within(detail()).getByRole('alert')).toBeTruthy()
+
+    refusal = null
+    await press(button(/답변 제출/, detail()))
+    expect(answered).toEqual([[{ question_id: 'when', response: { kind: 'chose', choice_ids: ['today'] } }]])
   })
 
   it('takes a choice and the words that go with it', async () => {

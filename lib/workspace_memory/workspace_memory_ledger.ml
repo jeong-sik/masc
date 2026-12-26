@@ -521,14 +521,6 @@ let update ~base_path f =
              Ok next
            end)))
 
-let briefing_sources ledger =
-  let source kind (id, text) : Workspace_memory_briefing.source =
-    let namespace = match kind with Workspace_memory_briefing.Claim -> "claim:"
-      | Workspace_memory_briefing.Conflict -> "conflict:" in
-    { id = namespace ^ id; kind; text } in
-  List.map (source Workspace_memory_briefing.Claim) (claims ledger)
-  @ List.map (source Workspace_memory_briefing.Conflict) (conflicts ledger)
-
 type observation =
   | Missing
   | Unavailable of string
@@ -538,8 +530,7 @@ type observation =
       ; conflict_count : int
       ; classified_count : int
       ; excluded_count : int
-      ; briefing : (Workspace_memory_briefing.observation, string) result
-      ; building : (Workspace_memory_briefing.pass option, string) result
+      ; briefing : string option
       }
 
 let read_current ~base_path =
@@ -558,24 +549,16 @@ let observe_world_memory ~base_path =
   match io (fun () -> require_base ~base_path) with
   | Error detail -> Unavailable detail
   | Ok () ->
-    (* Read both counts, the digest, source IDs and briefing text in the
-       same BEGIN DEFERRED transaction. *)
+    (* Read both counts, the digest and the briefing text in the same BEGIN
+       DEFERRED transaction. *)
     (match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
      | Ok snapshot ->
        let facts, conflict_count = World_memory_view.shared_facts_and_conflict_count snapshot in
        let claim_count = List.length facts in
        let ledger_sha256, briefing =
          match snapshot.digest with
-         | Some d ->
-           ( d.digest_sha256
-           , Ok
-               (Workspace_memory_briefing.Current
-                  { source_ids = List.map (fun (f : World_memory_types.world_fact) -> f.fact_id) facts
-                  ; text = d.rendered
-                  }) )
-         | None ->
-           ( Agent_core_sha256.hex "world_memory_empty"
-           , Ok Workspace_memory_briefing.Missing )
+         | Some d -> d.digest_sha256, Some d.rendered
+         | None -> Agent_core_sha256.hex "world_memory_empty", None
        in
        Available
          { ledger_sha256
@@ -584,23 +567,16 @@ let observe_world_memory ~base_path =
          ; classified_count = claim_count
          ; excluded_count = 0
          ; briefing
-         ; building = Ok None
          }
      | Error err -> Unavailable (World_memory_store.error_to_string err))
 ;;
 
-let observe_curator_with_template ~resolve_template ~base_path =
+let observe_curator ~base_path =
   try
     match read_current ~base_path with
      | Error detail -> Unavailable detail
      | Ok ledger ->
        let ledger_sha256 = sha256 ledger in
-       let contract = Workspace_memory_briefing.contract ~template:(resolve_template ()) in
-       let briefing_loaded = Workspace_memory_briefing.load ~directory:(directory ~base_path) in
-       let briefing = briefing_loaded
-         |> Result.map (Workspace_memory_briefing.observe ~sources:(briefing_sources ledger) ~contract) in
-       let building = briefing_loaded
-         |> Result.map Workspace_memory_briefing.pass in
        let excluded_count =
          Fact_map.fold
            (fun _ disposition count ->
@@ -613,8 +589,7 @@ let observe_curator_with_template ~resolve_template ~base_path =
                    conflict_count = List.length (conflicts ledger);
                    classified_count = List.length (dispositions ledger);
                    excluded_count;
-                   briefing;
-                   building }
+                   briefing = None }
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) ->
     (match io (fun () -> require_base ~base_path) with
@@ -622,12 +597,6 @@ let observe_curator_with_template ~resolve_template ~base_path =
      | Error detail -> Unavailable detail)
   | Unix.Unix_error (error, fn, arg) ->
     Unavailable (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message error))
-
-let resolve_briefing_template () =
-  (Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing).effective
-
-let observe_curator ~base_path =
-  observe_curator_with_template ~resolve_template:resolve_briefing_template ~base_path
 
 type read_source = World_database | Curator_ledger
 
@@ -637,17 +606,11 @@ let read_source ~base_path =
   | Absent -> Ok Curator_ledger
   | Unreadable detail -> Error (World_memory_store.error_to_string (Db_unavailable detail))
 
-let observe_selected ~resolve_template ~base_path =
+let observe ~base_path =
   match read_source ~base_path with
   | Ok World_database -> observe_world_memory ~base_path
-  | Ok Curator_ledger -> observe_curator_with_template ~resolve_template ~base_path
+  | Ok Curator_ledger -> observe_curator ~base_path
   | Error detail -> Unavailable detail
-
-let observe_with_briefing_template ~briefing_template ~base_path =
-  observe_selected ~resolve_template:(fun () -> briefing_template) ~base_path
-
-let observe ~base_path =
-  observe_selected ~resolve_template:resolve_briefing_template ~base_path
 
 (* Reconciliation *)
 

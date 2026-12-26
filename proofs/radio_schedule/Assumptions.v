@@ -24,3 +24,8 @@ Print Assumptions naming_a_host_breaks_no_rule.
 Print Assumptions a_timetable_keeps_the_schedule_right.
 Print Assumptions minutes_ok_pairs.
 Print Assumptions timed_windows_never_meet.
+Print Assumptions retained_exactly.
+Print Assumptions another_channel_keeps_its_timetable.
+Print Assumptions there_is_only_the_requested_override.
+Print Assumptions orphaned_hours_can_only_be_cleared.
+Print Assumptions an_editor_belongs_to_the_newsroom.

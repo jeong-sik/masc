@@ -5,7 +5,7 @@ type validation_kind =
   | Validation_failed
 
 type request = {
-  expected_sha256 : string option;
+  expected_sha256 : Agent_core_sha256.t option;
   expected_revision : int option;
   title : string option;
   summary : string option;
@@ -23,7 +23,7 @@ type saved = {
   action : action;
   slug : string;
   revision : int;
-  sha256 : string;
+  sha256 : Agent_core_sha256.t;
   frontmatter : Wiki_page.frontmatter;
   updated : Wiki_page.Line.t;
   media_refs : string list;
@@ -33,7 +33,7 @@ type saved = {
 
 type conflict = {
   message : string;
-  current_sha256 : string option;
+  current_sha256 : Agent_core_sha256.t option;
   current_revision : int option;
 }
 

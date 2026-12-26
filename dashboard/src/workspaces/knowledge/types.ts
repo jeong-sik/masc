@@ -586,9 +586,6 @@ export interface WorldMemoryViewModel {
     readonly status: string
     readonly text: string | null
     readonly sourceIdsCount: number
-    readonly error: string | null
-    readonly buildingTarget: number | null
-    readonly buildingRemaining: number | null
   }
   readonly writersMode: 'none_in_process' | 'running'
   readonly writersErrorCount: number

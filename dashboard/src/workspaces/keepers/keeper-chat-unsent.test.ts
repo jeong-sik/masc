@@ -9,6 +9,7 @@ import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { chatResponse, runFinished, runStarted } from '../../test-support/keeper-run-frames'
+import { KEEPER_CHAT_INPUT_LABEL } from './keeper-chat-composer'
 import { KeeperChatTab } from './keeper-chat-tab'
 
 const KEEPER = 'scout'
@@ -128,7 +129,7 @@ const neverReceived = (operationId: string) => ({
 })
 
 const open = () => render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-const box = () => screen.getByLabelText<HTMLTextAreaElement>('Keeper 채팅 입력')
+const box = () => screen.getByLabelText<HTMLTextAreaElement>(KEEPER_CHAT_INPUT_LABEL)
 const rows = () => document.querySelectorAll<HTMLElement>('article.kp-msg')
 const rowOf = (text: string) => [...rows()].find((row) => row.textContent?.includes(text))
 const why = () => screen.findByText(WHY, { exact: false })
@@ -202,6 +203,17 @@ describe('a chat message the server did not take', () => {
     expect(posted[1]!.request_id).not.toBe(posted[0]!.request_id)
   })
 
+  it('goes out as another request once its box was emptied, also with the same words', async () => {
+    const posted = serve([refused, answered])
+    open()
+    send('first')
+    await why()
+    write('')
+    send('first')
+    await waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1]!.request_id).not.toBe(posted[0]!.request_id)
+  })
+
   it('waits beside the box while another one is written there', async () => {
     const { answer, refuse } = slowRefusal()
     serve([answer])
@@ -270,6 +282,18 @@ describe('a chat message the server did not take', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(posted).toHaveLength(2))
     expect(posted[1]!.request_id).toBe(posted[0]!.request_id)
+  })
+
+  it('is asked beside again as another request once its box was emptied', async () => {
+    const posted = serve([refused, answered])
+    open()
+    const input = askBeside('what is it doing?')
+    await waitFor(() => expect(input.value).toBe('what is it doing?'))
+    fireEvent.input(input, { target: { value: '' } })
+    fireEvent.input(input, { target: { value: 'what is it doing?' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1]!.request_id).not.toBe(posted[0]!.request_id)
   })
 
   it('is asked beside again as another request once the Keeper failed to answer it', async () => {

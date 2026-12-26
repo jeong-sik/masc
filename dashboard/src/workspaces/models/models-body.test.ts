@@ -529,6 +529,21 @@ it('offers to save a job that is set apart as it opens, with the model it had fr
   expect(server.sent).toHaveLength(1)
 })
 
+it('offers the default order to a job of an Add-on that the settings have no table for', async () => {
+  const jobs = [makeJob('quiz/author', [], { lacks: 'TABLE' })]
+  // The first order brings it no model, so it is not one of the jobs that wait for that order.
+  server.begin(at('r1', { orders: [], defaultOrder: null, keepers: [], jobs }))
+  open()
+  expect(screen.getByTestId('models-job').hidden).toBe(false)
+  cleanup()
+  server.begin(at('r2', { jobs }))
+  open()
+  await press(screen.getByRole('button', { name: '「quiz/author」 작업 고치기' }))
+  server.saves(at('r3', { jobs: [makeJob('quiz/author', [sol, terra], { followsDefault: true })] }))
+  await press(screen.getByRole('menuitem', { name: '「main」 순서 따르기' }))
+  expect(server.sent.map(({ changes }) => changes)).toEqual([[{ change: 'set_job', job: 'quiz/author', steps: null }]])
+})
+
 it('says which order nobody uses any more once its last Keeper has left', async () => {
   open()
   const both = at('r1', { keepers: [makeKeeper('planner', 'review'), makeKeeper('reviewer', 'review')] })

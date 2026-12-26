@@ -871,22 +871,22 @@ let test_board_write_routes_reject_foreign_workspace () =
        (Masc.Board.Comment_id.to_string comment.id)
    | Ok _ -> fail "refused comment changed the seed comment set"
    | Error error -> fail (Masc.Board.show_board_error error));
-  (match Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~post_id with
+  (match Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~post_id with
    | Ok None -> ()
    | Ok (Some _) -> fail "refused workspace changed the post vote"
    | Error error -> fail (Masc.Board.show_board_error error));
-  (match Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~comment_id with
+  (match Masc_test_deps.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~comment_id with
    | Ok None -> ()
    | Ok (Some _) -> fail "refused workspace changed the comment vote"
    | Error error -> fail (Masc.Board.show_board_error error));
   List.iter (fun (path, status, fields) ->
     let actual, _ = post path current fields in
     check int (path ^ " accepts matching workspace") status actual) writes;
-  (match Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~post_id with
+  (match Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~post_id with
    | Ok (Some Masc.Board.Up) -> ()
    | Ok (Some Masc.Board.Down) | Ok None -> fail "matching workspace did not store post vote"
    | Error error -> fail (Masc.Board.show_board_error error));
-  match Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~comment_id with
+  match Masc_test_deps.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~comment_id with
   | Ok (Some Masc.Board.Up) -> ()
   | Ok (Some Masc.Board.Down) | Ok None -> fail "matching workspace did not store comment vote"
   | Error error -> fail (Masc.Board.show_board_error error)
@@ -1146,25 +1146,25 @@ let test_board_write_routes_use_authenticated_actor () =
   in
   check int "comment vote accepted" 200 status;
   (match
-     Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:worker_actor ~post_id
+     Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:worker_actor ~post_id
    with
    | Ok (Some Masc.Board.Up) -> ()
    | Ok (Some Masc.Board.Down) | Ok None -> fail "canonical post vote was not stored"
    | Error error -> fail (Masc.Board.show_board_error error));
   (match
-     Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:"forged-header-actor" ~post_id
+     Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:"forged-header-actor" ~post_id
    with
    | Ok None -> ()
    | Ok (Some _) -> fail "forged header actor owns the post vote"
    | Error error -> fail (Masc.Board.show_board_error error));
   (match
-     Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:"forged-body-actor" ~post_id
+     Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:"forged-body-actor" ~post_id
    with
    | Ok None -> ()
    | Ok (Some _) -> fail "forged body actor owns the post vote"
    | Error error -> fail (Masc.Board.show_board_error error));
   (match
-     Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator
+     Masc_test_deps.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator
        ~voter:worker_actor
        ~comment_id
    with
@@ -1172,7 +1172,7 @@ let test_board_write_routes_use_authenticated_actor () =
    | Ok (Some Masc.Board.Up) | Ok None -> fail "canonical comment vote was not stored"
    | Error error -> fail (Masc.Board.show_board_error error));
   (match
-     Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator
+     Masc_test_deps.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator
        ~voter:"forged-header-actor"
        ~comment_id
    with
@@ -1180,7 +1180,7 @@ let test_board_write_routes_use_authenticated_actor () =
    | Ok (Some _) -> fail "forged header actor owns the comment vote"
    | Error error -> fail (Masc.Board.show_board_error error));
   (match
-     Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator
+     Masc_test_deps.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator
        ~voter:"forged-body-actor"
        ~comment_id
    with
@@ -1228,11 +1228,11 @@ let test_board_write_routes_use_authenticated_actor () =
   let reader = Masc_board_handlers.Board_access.Operator in
   check_self_vote "/api/v1/tools/masc_board_vote" "post_id" post_id
     ~cast:(Masc.Board_dispatch.vote ~reader ~post_id)
-    ~read:(Masc.Board_dispatch.current_vote_for_post ~reader ~post_id)
+    ~read:(Masc_test_deps.current_vote_for_post ~reader ~post_id)
     ~worker_vote:Masc.Board.Up;
   check_self_vote "/api/v1/tools/masc_board_comment_vote" "comment_id" comment_id
     ~cast:(Masc.Board_dispatch.vote_comment ~reader ~comment_id)
-    ~read:(Masc.Board_dispatch.current_vote_for_comment ~reader ~comment_id)
+    ~read:(Masc_test_deps.current_vote_for_comment ~reader ~comment_id)
     ~worker_vote:Masc.Board.Down;
   let worker_status, _ =
     post_json ~headers:worker "/api/v1/tools/masc_board_post"

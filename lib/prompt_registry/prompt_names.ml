@@ -96,7 +96,6 @@ let keeper_memory_selection_comparison = "keeper.memory.selection.criteria.compa
 let keeper_memory_selection_inspect_source = "keeper.memory.selection.criteria.inspect_source"
 let keeper_memory_selection_not_needed = "keeper.memory.selection.criteria.not_needed"
 let workspace_memory_curator = "workspace_memory_curator"
-let workspace_memory_briefing = "workspace_memory_briefing"
 
 (* Runtime-owned instruction assets.  A caller may supply data to these
    templates, but the instruction wording itself never lives beside the
@@ -739,6 +738,8 @@ let tool_guidance_workspace_message_delivery_rejected =
 let tool_guidance_post_execution_hook_failed = "tool_guidance.post_execution_hook_failed"
 let tool_guidance_mcp_outcome_unknown = "tool_guidance.mcp_outcome_unknown"
 let tool_guidance_terminal_tool_completed = "tool_guidance.terminal_tool_completed"
+let tool_guidance_withdrawn_before_start = "tool_guidance.withdrawn_before_start"
+let tool_guidance_turn_ended_before_start = "tool_guidance.turn_ended_before_start"
 
 let tool_guidance_reject_verdict_requires_reason =
   "tool_guidance.reject_verdict_requires_reason"
@@ -799,9 +800,7 @@ let keeper_context_workspace_memory_retrieval_preview = "keeper.context.workspac
 let keeper_context_workspace_memory_host_selected = "keeper.context.workspace_memory.host_selected"
 let keeper_context_workspace_memory_unavailable = "keeper.context.workspace_memory.unavailable"
 let keeper_context_workspace_memory_briefing_current = "keeper.context.workspace_memory.briefing_current"
-let keeper_context_workspace_memory_briefing_stale = "keeper.context.workspace_memory.briefing_stale"
 let keeper_context_workspace_memory_briefing_pending = "keeper.context.workspace_memory.briefing_pending"
-let keeper_context_workspace_memory_briefing_unavailable = "keeper.context.workspace_memory.briefing_unavailable"
 let keeper_context_wiki_available = "keeper.context.wiki.available"
 let keeper_context_wiki_retrieval_direct = "keeper.context.wiki.retrieval_direct"
 let keeper_context_wiki_retrieval_discoverable = "keeper.context.wiki.retrieval_discoverable"

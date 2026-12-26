@@ -2,7 +2,8 @@
  * `2 Work > Unified Inbox` Tab (`inbox-tab.ts`)
  *
  * - What waits for the operator on the dashboard, longest wait first: Tool Approvals, Keeper Asks,
- *   Channel Gate, Goal Confirmations and failed schedule dispatches, with the 24h decisions log (`DataTable`).
+ *   the questions of installed Add-ons, Channel Gate, Goal Confirmations and failed schedule dispatches,
+ *   with the 24h decisions log (`DataTable`). An Add-on's question is answered where its row leads.
  *   The TUI builds its own queue (`Attention`): approvals come first there and it has no schedule failures.
  * - `canAccessMemberWorkspace` opens the inbox. Who may answer a tool approval or a Keeper's question is each row's
  *   `viewerCanAnswer`, which the server decides per Keeper; Gate requests and Goal confirmations are Admin only.
@@ -11,6 +12,7 @@
  * - EVERY Approve / Deny / Answer / Confirm mutation strictly wrapped in `TargetLockedAction`.
  * - The next request takes the place of an answered one, so what is left of a press decides nothing (`decide`).
  * - No request takes the place of one that somebody else answered while it was open: the viewer picks the next.
+ * - A decision holds only its own request. One that gets no answer leaves the others open, and is given up in time.
  */
 
 import { html } from '../../lib/html'
@@ -53,13 +55,14 @@ import { followReads, noticeNamesFor, type ServerRead } from '../../core/observe
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate, decodeFailed } from '../../core/transport'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
 import { askProgressOf, sendPutDown, toastOutcome } from '../../shell/ask-progress'
 import {
   isMobileViewport, pushShellToast, recordedAsks, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk,
 } from '../../shell/shell-state'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
-import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
+import { decisionFailureText, readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import {
   mapRelayApprovalQueuePhase,
   mapRelayDecisionKind,
@@ -74,6 +77,7 @@ import {
   readRelaySummaryStatusData,
 } from '../../api/dashboard-gate-read'
 import {
+  decodeResolveGateApprovalResponse,
   deleteGateApprovalRule,
   GATE_MODES,
   normalizeGateModeValue,
@@ -106,10 +110,13 @@ import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { SettingsLink } from '../settings/settings-link'
 import { cableHandoverText, readCableHandover } from './cable-handover'
 import { outsideTextQuestion } from './outside-text-question'
+import { AddonAskDetail, AddonAskRow, useAddonAskPlaces } from './inbox-addon-asks'
 import './inbox.css'
 import { ASK_OVER } from './ask-answer'
 import { InboxAsk } from './inbox-ask'
 import { useInboxSelection, useItemFocus } from './inbox-selection'
+import { addonAskKey, LANE_ADDON_ASKS_KEY, readLaneAddonAsks } from '../runtime/addon-asks-read'
+import type { LaneAddonAsksResponse } from '../runtime/types'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
@@ -122,6 +129,7 @@ import {
   type InboxEntry,
   type KeeperAskItem,
   toolApprovalTimeout,
+  type AskQuestionItem,
   type ToolApprovalWait,
   type WorkspaceViewProps,
 } from './types'
@@ -131,7 +139,7 @@ import { asFiniteNumber, asNonEmptyString, asSafeInt } from '../../lib/json-coer
 
 type InboxSource = InboxEntry['kind']
 type InboxFilter = 'all' | InboxSource | 'audit'
-const allInboxSources: readonly InboxSource[] = ['tool_approval', 'keeper_ask', 'channel_gate', 'goal_confirmation', 'schedule_failure']
+const allInboxSources: readonly InboxSource[] = ['tool_approval', 'keeper_ask', 'addon_ask', 'channel_gate', 'goal_confirmation', 'schedule_failure']
 // One array for every render: the load and the effects below are keyed on which sources a
 // session may read, and a new empty array each render would start them again without end.
 const noInboxSources: readonly InboxSource[] = []
@@ -195,11 +203,11 @@ function gateModeLabel(mode: GateMode): string {
 /** When the server files a held call for a person only. It decides once, as the
  *  call is filed, and the row does not say which case it was. */
 const PERSON_ONLY_CASES: readonly string[] = [
-  '손님이 시킨 일일 때',
+  '초대 사용자가 요청한 일일 때',
   '일을 시킨 사람을 확인하지 못했을 때',
-  'Slack 에서 받은 일이 승인을 요구할 때',
+  'Slack에서 받은 일이 승인을 요구할 때',
   `요청이 올라올 때 승인 방식이 「${gateModeLabel('manual')}」였거나, 승인 방식을 읽지 못했을 때`,
-  'Patchbay 의 승인 규칙을 읽지 못했을 때',
+  'Patchbay의 승인 규칙을 읽지 못했을 때',
 ]
 
 function isBlockedDisposition(
@@ -252,7 +260,7 @@ function mapInboxModeStatus(
 export function mapRelayDashboardGateToInbox(
   gate: DashboardGateQuery['response']['dashboardGate'] | null | undefined,
 ): InboxGatePayload {
-  if (!gate) throw new Error('Channel Gate 응답 형식이 잘못되었습니다.')
+  if (!gate) throw new Error('채널 Gate 응답 형식이 잘못되었습니다.')
 
   let queueError: string | null = null
   let pending: GatePendingItem[] = []
@@ -336,7 +344,7 @@ export function mapRelayDashboardGateToInbox(
       }
       default: {
         const unnamed: '%other' = rawQueue.__typename
-        queueError = `알 수 없는 Channel Gate 대기열 응답 형식입니다: ${String(unnamed)}`
+        queueError = `알 수 없는 채널 Gate 대기열 응답 형식입니다: ${String(unnamed)}`
         break
       }
     }
@@ -587,9 +595,10 @@ const inboxReads = {
       throw new Error('keeper_ask reads via readOpenKeeperAsksRelay')
     },
   },
+  addon_ask: { key: LANE_ADDON_ASKS_KEY, label: 'Add-on 질문' },
   channel_gate: {
     key: 'work:inbox:channel-gate',
-    label: 'Channel Gate 대기열',
+    label: '채널 Gate 대기열',
     path: '/graphql',
     writeTopics: [],
     decode: (): InboxGatePayload => {
@@ -652,6 +661,7 @@ export function toolApprovalTimeoutText(wait: Pick<ToolApprovalWait, 'askedAt' |
 const INBOX_SOURCE_READS: Readonly<Record<InboxSource, readonly ServerRead[]>> = {
   tool_approval: ['tool_approvals'],
   keeper_ask: ['keeper_asks'],
+  addon_ask: ['lane_addon_asks'],
   channel_gate: ['gate_queue', 'gate_policy'],
   goal_confirmation: ['goals'],
   schedule_failure: ['schedules'],
@@ -665,12 +675,12 @@ const INBOX_SOURCE_READS: Readonly<Record<InboxSource, readonly ServerRead[]>> =
 const GATE_DECIDED_EVENT = 'approval:resolved'
 
 const keyPrefixBySource: Readonly<Record<InboxSource, string>> = {
-  tool_approval: 'tool', keeper_ask: 'ask', channel_gate: 'gate', goal_confirmation: 'goal', schedule_failure: 'schedule',
+  tool_approval: 'tool', keeper_ask: 'ask', addon_ask: 'addon', channel_gate: 'gate', goal_confirmation: 'goal', schedule_failure: 'schedule',
 }
 
 /** What an Inbox link that names an item no longer waiting says it pointed at. */
 const linkedItemKind: Readonly<Record<InboxSource, string>> = {
-  tool_approval: '도구 승인', keeper_ask: 'Keeper 질문', channel_gate: 'Gate 승인',
+  tool_approval: '도구 승인', keeper_ask: 'Keeper 질문', addon_ask: 'Add-on 질문', channel_gate: 'Gate 승인',
   goal_confirmation: 'Goal 완료 확인', schedule_failure: '예약 실패',
 }
 
@@ -685,6 +695,7 @@ function inboxEntryId(entry: InboxEntry): string {
   switch (entry.kind) {
     case 'tool_approval': return entry.item.approvalId
     case 'keeper_ask': return entry.item.askId
+    case 'addon_ask': return addonAskKey(entry.item)
     case 'channel_gate': return entry.item.id
     case 'goal_confirmation': return entry.goal.id
     case 'schedule_failure': return entry.item.scheduleId
@@ -692,6 +703,8 @@ function inboxEntryId(entry: InboxEntry): string {
 }
 
 function refreshInboxSource(source: InboxSource, reason: FetchReason) {
+  // The Add-ons tab and the screens of the Add-ons show the same questions from the same entry.
+  if (source === 'addon_ask') return readLaneAddonAsks(reason)
   const read = inboxReads[source]
   // Filed under the names of its notices too: a notice that comes while the Inbox is closed has the
   // list read again when the Inbox opens.
@@ -726,6 +739,7 @@ function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
     case 'tool_approval':
     case 'keeper_ask':
       return entry.item.viewerCanAnswer
+    case 'addon_ask':
     case 'channel_gate':
     case 'goal_confirmation':
     case 'schedule_failure':
@@ -735,6 +749,16 @@ function canDecideInboxEntry(entry: InboxEntry, session: AuthSession): boolean {
 
 function matchesSearchText(fields: readonly (string | null | undefined)[], normalizedSearch: string): boolean {
   return fields.some((field) => field != null && field.toLowerCase().includes(normalizedSearch))
+}
+
+function questionTexts(questions: readonly AskQuestionItem[]): readonly (string | null)[] {
+  return questions.flatMap((q) => [
+    q.questionId,
+    q.header,
+    q.prompt,
+    q.freeTextHint,
+    ...q.choices.flatMap((c) => [c.label, c.description]),
+  ])
 }
 
 function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): boolean {
@@ -758,13 +782,17 @@ function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): b
         entry.item.context,
         'keeper ask',
         '질문',
-        ...entry.item.questions.flatMap((q) => [
-          q.questionId,
-          q.header,
-          q.prompt,
-          q.freeTextHint,
-          ...q.choices.flatMap((c) => [c.label, c.description]),
-        ]),
+        ...questionTexts(entry.item.questions),
+      ], normalizedSearch)
+    case 'addon_ask':
+      return matchesSearchText([
+        entry.item.title,
+        entry.item.declaration_id,
+        entry.item.ask_id,
+        entry.item.context,
+        'add-on ask',
+        '질문',
+        ...questionTexts(entry.item.questions),
       ], normalizedSearch)
     case 'channel_gate':
       return matchesSearchText([
@@ -830,7 +858,8 @@ const GATE_REJECT_REASON_ID = 'gate-reject-reason'
 /** What the Inbox says over an item that left its list while it was open. */
 function overText(entry: InboxEntry, decisions: readonly GateResolvedAuditRow[]): string {
   switch (entry.kind) {
-    case 'keeper_ask': return ASK_OVER
+    case 'keeper_ask':
+    case 'addon_ask': return ASK_OVER
     case 'schedule_failure': return '이제 목록에 없는 실패입니다.'
     case 'channel_gate': return decisions.some(({ id }) => id === entry.item.id)
       ? '이미 끝난 요청입니다. 결과는 「24시간 결정」에 있습니다.'
@@ -863,13 +892,15 @@ export function InboxTab(props: WorkspaceViewProps) {
   const availableSources = canReadMember ? allInboxSources : noInboxSources
   const approvalsObs = resourceCache.observeKeepingLastValue<ToolApprovalWait[]>(inboxReads.tool_approval.key).value
   const asksObs = resourceCache.observeKeepingLastValue<KeeperAskItem[]>(inboxReads.keeper_ask.key).value
+  const addonAsksObs = resourceCache.observeKeepingLastValue<LaneAddonAsksResponse>(inboxReads.addon_ask.key).value
   const gateObs = resourceCache.observeKeepingLastValue<InboxGatePayload>(inboxReads.channel_gate.key).value
   const goalsObs = resourceCache.observeKeepingLastValue<GoalItem[]>(inboxReads.goal_confirmation.key).value
   const scheduleFailuresObs = resourceCache.observeKeepingLastValue<ReturnType<typeof decodeScheduleFailures>>(inboxReads.schedule_failure.key).value
-  const observations = { tool_approval: approvalsObs, keeper_ask: asksObs, channel_gate: gateObs, goal_confirmation: goalsObs, schedule_failure: scheduleFailuresObs }
+  const observations = { tool_approval: approvalsObs, keeper_ask: asksObs, addon_ask: addonAsksObs, channel_gate: gateObs, goal_confirmation: goalsObs, schedule_failure: scheduleFailuresObs }
   const lateReads = {
     tool_approval: useLateRead(approvalsObs),
     keeper_ask: useLateRead(asksObs),
+    addon_ask: useLateRead(addonAsksObs),
     channel_gate: useLateRead(gateObs),
     goal_confirmation: useLateRead(goalsObs),
     schedule_failure: useLateRead(scheduleFailuresObs),
@@ -877,6 +908,8 @@ export function InboxTab(props: WorkspaceViewProps) {
   const gate = canReadMember && gateObs.kind === 'value' ? gateObs.data : null
   const approvals = canReadMember && approvalsObs.kind === 'value' ? approvalsObs.data : emptyRows
   const asks = canReadMember && asksObs.kind === 'value' ? asksObs.data : emptyRows
+  const addonAsks = canReadMember && addonAsksObs.kind === 'value' ? addonAsksObs.data.asks : emptyRows
+  const placeOfAddonAsk = useAddonAskPlaces(addonAsks)
   const gates = gate?.pending ?? emptyRows
   const audit = gate?.resolved ?? emptyRows
   const goals = canReadMember && goalsObs.kind === 'value' ? goalsObs.data : emptyRows
@@ -884,6 +917,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const current: Record<InboxSource | 'audit', boolean> = {
     tool_approval: canReadMember && isCurrent(approvalsObs),
     keeper_ask: canReadMember && isCurrent(asksObs),
+    addon_ask: canReadMember && isCurrent(addonAsksObs),
     channel_gate: canReadMember && isCurrent(gateObs, gate?.queueError),
     goal_confirmation: canReadMember && isCurrent(goalsObs),
     schedule_failure: canReadMember && isCurrent(scheduleFailuresObs),
@@ -909,6 +943,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     stale: {
       tool_approval: isStaleValue(approvalsObs),
       keeper_ask: isStaleValue(asksObs),
+      addon_ask: isStaleValue(addonAsksObs),
       channel_gate: isStaleValue(gateObs),
       goal_confirmation: isStaleValue(goalsObs),
       schedule_failure: isStaleValue(scheduleFailuresObs),
@@ -919,6 +954,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const shown: Record<InboxSource | 'audit', boolean> = {
     tool_approval: canReadMember && isShown(approvalsObs, doubted('tool_approval', approvalsObs)),
     keeper_ask: canReadMember && isShown(asksObs, doubted('keeper_ask', asksObs)),
+    addon_ask: canReadMember && isShown(addonAsksObs, doubted('addon_ask', addonAsksObs)),
     channel_gate: canReadMember && isShown(gateObs, doubted('channel_gate', gateObs), gate?.queueError),
     goal_confirmation: canReadMember && isShown(goalsObs, doubted('goal_confirmation', goalsObs)),
     schedule_failure: canReadMember && isShown(scheduleFailuresObs, doubted('schedule_failure', scheduleFailuresObs)),
@@ -940,11 +976,22 @@ export function InboxTab(props: WorkspaceViewProps) {
   const [rejectReasons, setRejectReasons] = useState<Readonly<Record<string, string>>>({})
   const [gateRememberRule, setGateRememberRule] = useState(false)
   const [goalRead, setGoalRead] = useState<GoalEvidenceRead | null>(null)
-  /** What is on its way to the server. `about` is as in `feedback`. */
-  const [inFlight, setInFlight] = useState<{ readonly about: string | null } | null>(null)
-  const busy = inFlight !== null
-  /** What came of the last decision. `about` is the entry key of its item, and null for the approval mode and the rules. */
-  const [feedback, setFeedback] = useState<{ about: string | null; kind: 'ok' | 'err'; message: string } | null>(null)
+  /** The decisions on their way to the server: the entry keys of their items, and null for the approval mode and the rules. */
+  const [sending, setSending] = useState<ReadonlySet<string | null>>(new Set())
+  /** Why a decision did not come through, by the same keys. It stays with its item until the next try. */
+  const [failures, setFailures] = useState<ReadonlyMap<string | null, string>>(new Map())
+  /** What the last decision that came through did. */
+  const [done, setDone] = useState<string | null>(null)
+  /** The next decision takes the place of what was said of the last one, and of its own failure before. */
+  const clearNews = (about: string | null) => {
+    setFailures((before) => new Map([...before].filter(([key]) => key !== about && key !== null)))
+    setDone(null)
+  }
+  const begin = (about: string | null) => {
+    setSending((before) => new Set(before).add(about))
+    clearNews(about)
+  }
+  const end = (about: string | null) => setSending((before) => new Set([...before].filter((key) => key !== about)))
   const goalConfAbortRef = useRef<AbortController | null>(null)
   const rejectedSourceEpoch = useRef(new Map<InboxSource, number>())
 
@@ -963,13 +1010,14 @@ export function InboxTab(props: WorkspaceViewProps) {
   useEffect(() => {
     setDecided(new Set())
     setRejectReasons({})
-    setInFlight(null)
-    setFeedback(null)
+    setSending(new Set())
+    setFailures(new Map())
+    setDone(null)
     void loadInbox('mount')
   }, [loadInbox])
   useEffect(() => {
     if (filterCurrent) markViewSynced()
-  }, [filter, filterCurrent, approvalsObs, asksObs, gateObs, goalsObs])
+  }, [filter, filterCurrent, approvalsObs, asksObs, addonAsksObs, gateObs, goalsObs])
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -1020,6 +1068,9 @@ export function InboxTab(props: WorkspaceViewProps) {
     for (const item of asks) {
       list.push({ kind: 'keeper_ask', key: `ask:${item.askId}`, waitingSinceMs: waitingSinceAskedAt(item.askedAt), item })
     }
+    for (const item of addonAsks) {
+      list.push({ kind: 'addon_ask', key: `addon:${addonAskKey(item)}`, waitingSinceMs: waitingSinceAskedAt(item.asked_at), item })
+    }
     for (const item of gates) {
       list.push({ kind: 'channel_gate', key: `gate:${item.id}`, waitingSinceMs: waitingSinceGateRead(item, gateReadAtMs), item })
     }
@@ -1033,7 +1084,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       })
     }
     return orderByWait(list)
-  }, [approvals, asks, gates, goals, scheduleFailures, gateReadAtMs])
+  }, [approvals, asks, addonAsks, gates, goals, scheduleFailures, gateReadAtMs])
   const recorded = recordedAsks.value
   const entries = useMemo(
     () => readEntries.filter((entry) => !decided.has(entry.key) && !(entry.kind === 'keeper_ask' && recorded.has(entry.item.askId))),
@@ -1076,7 +1127,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     isLinkInView: requestedFilter === 'all' || requestedFilter === linkedSource,
     openLinked: (entry) => props.onNavigate(entry === null ? ROUTE.workInbox : inboxItemPath(entry.kind, inboxEntryId(entry))),
   })
-  const isDeciding = inFlight?.about === selectedKey || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
+  const isDeciding = sending.has(selectedKey) || (selectedEntry?.kind === 'keeper_ask' && askProgressOf(selectedEntry.item.askId).sending)
   // Only a list that was read tells that an item left it.
   const isOver = selectedEntry !== null && !isWaiting && !isDeciding && observations[selectedEntry.kind].kind === 'value'
     && (selectedEntry.kind !== 'channel_gate' || gate?.queueError == null)
@@ -1173,7 +1224,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   }, [selectedGoal?.id, isOver, goalsObs, filter === 'audit', loadGoalConf, canDecideAdmin])
 
   const isAdminNow = () => canAccessAdmin(authSession.peek())
-  const canSend = () => !busy && isEpochCurrent(epoch)
+  const canSend = (about: string | null) => !sending.has(about) && isEpochCurrent(epoch)
 
   const seen = useRef<string | null>(null)
   useLayoutEffect(() => { seen.current = shownKey }, [shownKey])
@@ -1181,8 +1232,9 @@ export function InboxTab(props: WorkspaceViewProps) {
   const isOnScreen = (key: string | null) => isHere() && (key === null || seen.current === key)
   /** Tells what came of a decision: with its item, or in a toast when the reader does not have that on screen any more. */
   const report = (about: string | null, kind: 'ok' | 'err', message: string) => {
-    if (isOnScreen(kind === 'ok' ? null : about)) setFeedback({ about, kind, message })
-    else pushShellToast(message, kind === 'ok' ? 'success' : 'error')
+    if (!isOnScreen(kind === 'ok' ? null : about)) pushShellToast(message, kind === 'ok' ? 'success' : 'error')
+    else if (kind === 'ok') setDone(message)
+    else setFailures((before) => new Map(before).set(about, message))
   }
   const goOnFrom = (key: string) => {
     const went = goOn(key)
@@ -1197,20 +1249,19 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
 
   const handleToolApproval = async (item: ToolApprovalWait, decision: 'approve' | 'deny') => {
-    if (!item.viewerCanAnswer || !canSend()) return
     const key = `tool:${item.approvalId}`
-    setInFlight({ about: key })
-    setFeedback(null)
+    if (!item.viewerCanAnswer || !canSend(key)) return
+    begin(key)
     const res = await apiMutate<unknown>('POST', '/api/v1/keepers/tool-approval', {
       name: item.keeper,
       tool_call_id: item.toolCallId,
       approval_id: item.approvalId,
       decision,
-    })
+    }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     if (!isEpochCurrent(epoch)) return
-    setInFlight(null)
+    end(key)
     if (!res.ok) {
-      report(key, 'err', toolApprovalRefusalMessage(res.error) ?? `도구 승인 처리 실패: ${res.error.message}`)
+      report(key, 'err', decisionFailureText(decision === 'approve' ? '승인' : '거부', res.error))
       await loadInbox('manual', ['tool_approval'])
       return
     }
@@ -1219,7 +1270,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     const isSettled = receipt?.settled === true
     if (isSettled || receipt?.remembered === true) {
       report(key, 'ok', isSettled
-        ? `${label} → ${decision === 'approve' ? '승인됨' : '거부됨'}`
+        ? `${label} → ${decision === 'approve' ? '승인됨' : '거절됨'}`
         : `${label} · 같은 호출이 재시도될 때 적용할 결정으로 저장했습니다.`)
       markDecided(key)
       goOnFrom(key)
@@ -1233,16 +1284,15 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
 
   const handleGateResolve = async (item: GatePendingItem, decision: 'approve' | 'reject') => {
-    if (!isAdminNow() || !canSend()) return
     const key = `gate:${item.id}`
+    if (!isAdminNow() || !canSend(key)) return
     const reason = (rejectReasons[key] ?? '').trim()
     if (decision === 'reject' && reason === '') {
       report(key, 'err', 'Gate 거절(reject) 시 사유를 입력하세요.')
       document.getElementById(GATE_REJECT_REASON_ID)?.focus()
       return
     }
-    setInFlight({ about: key })
-    setFeedback(null)
+    begin(key)
     const body: Record<string, unknown> = {
       id: item.id,
       decision,
@@ -1250,18 +1300,25 @@ export function InboxTab(props: WorkspaceViewProps) {
       remember_rule: decision === 'approve' && item.outsideText === null ? gateRememberRule : false,
     }
     if (decision === 'reject') body.reason = reason
-    const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/gate/resolve', body)
+    const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/gate/resolve', body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     if (!isEpochCurrent(epoch)) return
-    setInFlight(null)
+    end(key)
     if (!res.ok) {
-      report(key, 'err', `Gate 결정 실패: ${res.error.message}`)
+      report(key, 'err', decisionFailureText(gateDecisionLabel(decision), res.error))
       await loadInbox('manual', ['channel_gate'])
       return
     }
-    const receipts = isRecord(res.value) && Array.isArray(res.value.audit_receipts)
-      ? res.value.audit_receipts
-      : []
-    const auditFailed = receipts.some((r) => isRecord(r) && r.recorded === false)
+    let auditFailed: boolean
+    try {
+      const receipt = decodeResolveGateApprovalResponse(res.value, item.id, decision)
+      auditFailed = receipt.audit_receipts.some((entry) => !entry.recorded)
+    } catch {
+      report(key, 'err', `${gateDecisionLabel(decision)} · 결정 접수를 확인하지 못했습니다.`)
+      rereadHitlAfterDecision(['gate'])
+      await loadInbox('manual', ['channel_gate'])
+      void refreshPendingHitl()
+      return
+    }
     const outcome = `Gate ${item.id} (${heldToolName(item)}) → ${gateDecisionLabel(decision)}됨`
     // The request is decided either way, so what failed is told for the whole Inbox and not on the item it leaves.
     report(null, auditFailed ? 'err' : 'ok', auditFailed ? `${outcome} · 감사 기록 저장 실패` : outcome)
@@ -1273,11 +1330,10 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
 
   const handleGateRetryAutoJudge = async (item: GatePendingItem) => {
-    if (!isAdminNow() || !canSend()) return
     const key = `gate:${item.id}`
+    if (!isAdminNow() || !canSend(key)) return
     if (!isBlockedDisposition(item.disposition) || !item.inputHash || !item.exactAttempt) return
-    setInFlight({ about: key })
-    setFeedback(null)
+    begin(key)
     try {
       await retryGateAutoJudge(item.id, {
         input_hash: item.inputHash,
@@ -1292,14 +1348,13 @@ export function InboxTab(props: WorkspaceViewProps) {
       if (!isEpochCurrent(epoch)) return
       report(key, 'err', `판정을 다시 부탁하지 못함: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
-      if (isEpochCurrent(epoch)) setInFlight(null)
+      if (isEpochCurrent(epoch)) end(key)
     }
   }
 
   const handleDeleteApprovalRule = async (rule: KeeperApprovalRule) => {
-    if (!canAccessAdmin(authSession.peek()) || busy || !isEpochCurrent(epoch)) return
-    setInFlight({ about: null })
-    setFeedback(null)
+    if (!isAdminNow() || !canSend(null)) return
+    begin(null)
     try {
       const res = await deleteGateApprovalRule(rule.id)
       if (!isEpochCurrent(epoch)) return
@@ -1312,7 +1367,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       if (!isEpochCurrent(epoch)) return
       report(null, 'err', `승인 규칙 삭제 실패: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
-      if (isEpochCurrent(epoch)) setInFlight(null)
+      if (isEpochCurrent(epoch)) end(null)
     }
   }
 
@@ -1322,19 +1377,18 @@ export function InboxTab(props: WorkspaceViewProps) {
     prevMode: GateMode,
     selectEl?: HTMLSelectElement,
   ) => {
-    if (!canAccessAdmin(authSession.peek()) || busy || !isEpochCurrent(epoch)) {
+    if (!isAdminNow() || !canSend(null)) {
       if (selectEl) selectEl.value = prevMode
       return
     }
     setPendingAlwaysAllow(null)
-    setInFlight({ about: null })
-    setFeedback(null)
+    begin(null)
     try {
       const res = scope === 'workspace'
         ? await setGateMode(nextMode)
         : await setExternalGateMode(nextMode)
       if (!isEpochCurrent(epoch)) return
-      const label = scope === 'workspace' ? '워크스페이스' : '외부 서비스'
+      const label = scope === 'workspace' ? '작업 공간' : '외부 서비스'
       if (res.recovery_status === 'failed' || res.recovery_status === 'partial') {
         const detail = res.recovery_error ? ` (${res.recovery_error})` : ''
         report(null, 'err', `${label} Gate 모드: ${gateModeLabel(nextMode)} · 대기 건 복구 ${res.recovery_status}${detail}`)
@@ -1347,13 +1401,13 @@ export function InboxTab(props: WorkspaceViewProps) {
       if (!isEpochCurrent(epoch)) return
       report(null, 'err', `Gate 모드 변경 실패: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
-      if (isEpochCurrent(epoch)) setInFlight(null)
+      if (isEpochCurrent(epoch)) end(null)
     }
   }
 
   const handleAnswerAsk = async (ask: KeeperAskItem) => {
     const key = `ask:${ask.askId}`
-    setFeedback(null)
+    clearNews(key)
     await sendPutDown(ask, (outcome, keep) => {
       keep()
       if (outcome.kind === 'recorded') {
@@ -1368,10 +1422,9 @@ export function InboxTab(props: WorkspaceViewProps) {
   }
 
   const handleConfirmGoal = async (ev: GoalConfirmationEvidence) => {
-    if (!isAdminNow() || !canSend() || !canConfirmGoal) return
     const key = `goal:${ev.goalId}`
-    setInFlight({ about: key })
-    setFeedback(null)
+    if (!isAdminNow() || !canSend(key) || !canConfirmGoal) return
+    begin(key)
     const res = await apiMutate<unknown>('POST', '/api/v1/goals/confirmation', {
       goal_id: ev.goalId,
       criterion_revision: ev.criterionRevision,
@@ -1380,11 +1433,12 @@ export function InboxTab(props: WorkspaceViewProps) {
       expected_workspace: ev.workspace,
       expected_operator_id: ev.inspectionOperatorId,
       expected_runtime_instance_id: ev.runtimeInstanceId,
-    })
+    }, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     if (!isEpochCurrent(epoch)) return
-    setInFlight(null)
+    end(key)
     if (!res.ok) {
-      report(key, 'err', `목표 완료 확정 실패: ${res.error.message}`)
+      report(key, 'err', decisionFailureText('목표 완료 확정', res.error))
+      await loadInbox('manual', ['goal_confirmation'])
       return
     }
     report(key, 'ok', `목표 ${ev.goalId} 완료 확정됨`)
@@ -1430,23 +1484,25 @@ export function InboxTab(props: WorkspaceViewProps) {
   ], [])
 
   const wsId = activeWorkspaceId.value
-  const actionDisabled = busy || (selectedEntry !== null && (!canDecideInboxEntry(selectedEntry, session) || !shown[selectedEntry.kind]))
+  const actionDisabled = isDeciding || (selectedEntry !== null && (!canDecideInboxEntry(selectedEntry, session) || !shown[selectedEntry.kind]))
   const chips: readonly { id: InboxFilter; label: string; count: number; ready: boolean }[] = [
     { id: 'all', label: '전체 대기', count: entries.length, ready: allShown },
     { id: 'tool_approval', label: '도구 승인', count: countOf('tool_approval'), ready: shown.tool_approval },
     { id: 'keeper_ask', label: 'Keeper 질문', count: countOf('keeper_ask'), ready: shown.keeper_ask },
+    { id: 'addon_ask', label: 'Add-on 질문', count: countOf('addon_ask'), ready: shown.addon_ask },
     { id: 'channel_gate', label: '채널 게이트', count: countOf('channel_gate'), ready: shown.channel_gate },
     { id: 'goal_confirmation', label: '목표 확정', count: countOf('goal_confirmation'), ready: shown.goal_confirmation },
     { id: 'schedule_failure', label: '예약 실패', count: countOf('schedule_failure'), ready: shown.schedule_failure },
     { id: 'audit', label: '24시간 결정', count: audit.length, ready: shown.audit && !gate?.auditPartial },
   ]
-  const decisionPill = busy
+  const areGateSettingsSending = sending.has(null)
+  const decisionPill = isDeciding || areGateSettingsSending
     ? html`<span className="wk-status-pill wk-status-pill--info" role="status" title="결정 응답을 기다리는 중…"><${InlineSpinner} /><span className="wk-status-pill-text">결정 응답을 기다리는 중…</span></span>`
-    : feedback?.kind === 'ok'
-      ? html`<span className="wk-status-pill wk-status-pill--ok" role="status" title=${feedback.message}><span className="wk-status-pill-text">${feedback.message}</span></span>`
+    : done !== null
+      ? html`<span className="wk-status-pill wk-status-pill--ok" role="status" title=${done}><span className="wk-status-pill-text">${done}</span></span>`
       : null
-  const failureOf = (about: string | null) => !busy && feedback?.kind === 'err' && feedback.about === about
-    && html`<div className="wk-notice wk-notice--err" role="alert">${feedback.message}</div>`
+  const failureOf = (about: string | null) => failures.has(about)
+    && html`<div className="wk-notice wk-notice--err" role="alert">${failures.get(about)}</div>`
 
   const mobile = isMobileViewport.value
   const filterCountLabel = filter === 'audit'
@@ -1487,7 +1543,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   `
 
   const accessNotice = !canReadMember
-    ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-member-locked" role="status">워크스페이스 구성원만 승인과 질문을 볼 수 있습니다.</div>`
+    ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-member-locked" role="status">작업 공간 구성원만 승인과 질문을 볼 수 있습니다.</div>`
     : selectedEntry !== null && !canDecideInboxEntry(selectedEntry, session)
       ? html`<div className="wk-notice wk-notice--info" data-testid="inbox-answer-locked" role="status">${selectedEntry.kind === 'tool_approval' || selectedEntry.kind === 'keeper_ask' ? KEEPER_ANSWER_LOCKED : ADMIN_DECISION_LOCKED}</div>`
       : null
@@ -1551,7 +1607,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         `}
         ${canReadMember && html`
           <${ReadState}
-            reads=${[{ label: 'Channel Gate 결정 이력', observation: gateObs, late: lateReads.channel_gate, problem: gate?.auditError }]}
+            reads=${[{ label: '채널 Gate 결정 이력', observation: gateObs, late: lateReads.channel_gate, problem: gate?.auditError }]}
             onReread=${() => loadInbox('manual', ['channel_gate'])}
           />
         `}
@@ -1586,15 +1642,18 @@ export function InboxTab(props: WorkspaceViewProps) {
           ? '검색 조건에 맞는 항목이 없습니다.'
           : '처리가 필요한 항목이 없습니다.'}</span></div>`}
         renderItem=${(entry: InboxEntry) => {
+          if (entry.kind === 'addon_ask') {
+            return html`<${AddonAskRow} entry=${entry} place=${placeOfAddonAsk(entry.item)} selected=${selectedKey === entry.key} onGo=${props.onNavigate} />`
+          }
           const badgeLabel = entry.kind === 'tool_approval'
-            ? 'Tool Approval'
+            ? '도구 승인'
             : entry.kind === 'keeper_ask'
-              ? 'Keeper Ask'
+              ? 'Keeper 질문'
               : entry.kind === 'channel_gate'
-                ? 'Channel Gate'
+                ? '채널 Gate'
                 : entry.kind === 'goal_confirmation'
-                  ? 'Goal Confirm'
-                  : 'Schedule Failure'
+                  ? 'Goal 확인'
+                  : '예약 실패'
           const title = entry.kind === 'tool_approval'
             ? `${entry.item.tool} — ${entry.item.question || '도구 실행 승인'}`
             : entry.kind === 'keeper_ask'
@@ -1617,6 +1676,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             <button
               type="button"
               className="wk-row-btn"
+              data-opens-detail
               data-selected=${selectedKey === entry.key ? 'true' : 'false'}
               onClick=${() => pick(entry)}
             >
@@ -1646,7 +1706,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'tool_approval' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--warn">Tool Approval</span>
+                <span className="wk-badge wk-badge--warn">도구 승인</span>
                 <h2 ref=${headingRef} tabIndex=${-1} className="wk-heading">${selectedEntry.item.tool}</h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} variant="persona" portrait=${true} />
@@ -1681,12 +1741,18 @@ export function InboxTab(props: WorkspaceViewProps) {
               onRefresh=${() => void loadInbox('manual', ['tool_approval'])}
             >
               <button type="button" className="wk-btn-ok" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleToolApproval(selectedEntry.item, 'approve'))}>
-                승인 (Approve)
+                승인
               </button>
               <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleToolApproval(selectedEntry.item, 'deny'))}>
-                거부 (Deny)
+                거절
               </button>
             <//>`}
+          `}
+
+          ${selectedEntry.kind === 'addon_ask' && html`
+            <${AddonAskDetail}
+              ask=${selectedEntry.item} place=${placeOfAddonAsk(selectedEntry.item)} headingRef=${headingRef} isOver=${isOver}
+            />
           `}
 
           ${selectedEntry.kind === 'keeper_ask' && html`
@@ -1705,7 +1771,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'channel_gate' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--warn">Channel Gate · ${gateRowPhase(selectedEntry.item).label}</span>
+                <span className="wk-badge wk-badge--warn">채널 Gate · ${gateRowPhase(selectedEntry.item).label}</span>
                 <h2 ref=${headingRef} tabIndex=${-1} className="wk-heading">${heldToolName(selectedEntry.item)}</h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} variant="persona" portrait=${true} />
@@ -1753,7 +1819,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               <div className="ap-disclosure-body">
                 <div className="wk-kv-grid">
                   <div className="wk-kv">
-                    <span className="wk-kv-k">Auto Judge</span>
+                    <span className="wk-kv-k">자동 판정</span>
                     <span className="wk-kv-v mono">${gateDispositionText(selectedEntry.item.disposition)}</span>
                   </div>
                   <div className="wk-kv">
@@ -1782,7 +1848,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               />
             `}
             <div className="wk-field">
-              <label htmlFor=${GATE_REJECT_REASON_ID}>거절 사유 (Reject 시 필수)</label>
+              <label htmlFor=${GATE_REJECT_REASON_ID}>거절 사유 (거절 시 필수)</label>
               <input
                 id=${GATE_REJECT_REASON_ID}
                 type="text"
@@ -1818,10 +1884,10 @@ export function InboxTab(props: WorkspaceViewProps) {
                 onRefresh=${() => void loadInbox('manual', ['channel_gate'])}
               >
                 <button type="button" className="wk-btn-ok" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleGateResolve(selectedEntry.item, 'approve'))}>
-                  승인 (Approve)
+                  승인
                 </button>
                 <button type="button" className="wk-btn-danger" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleGateResolve(selectedEntry.item, 'reject'))}>
-                  거절 (Reject)
+                  거절
                 </button>
                 ${isBlockedDisposition(selectedEntry.item.disposition)
                   && selectedEntry.item.inputHash
@@ -1833,7 +1899,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                       disabled=${actionDisabled}
                       onClick=${() => void handleGateRetryAutoJudge(selectedEntry.item)}
                     >
-                      Auto-Judge 재시도
+                      자동 판정 재시도
                     </button>
                   `}
               <//>
@@ -1843,7 +1909,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'schedule_failure' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--err">Schedule Failure</span>
+                <span className="wk-badge wk-badge--err">예약 실패</span>
                 <h2 ref=${headingRef} tabIndex=${-1} className="wk-heading">${selectedEntry.item.scheduleId}</h2>
               </div>
               <${KeeperBadge} id="schedule_runner" variant="persona" portrait=${true} />
@@ -1870,7 +1936,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'goal_confirmation' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--warn">Goal Confirmation</span>
+                <span className="wk-badge wk-badge--warn">Goal 완료 확인</span>
                 <h2 ref=${headingRef} tabIndex=${-1} className="wk-heading">${selectedEntry.goal.title}</h2>
               </div>
               <div className="wk-pane-status-slot" data-testid="goal-conf-evidence-slot">
@@ -1919,7 +1985,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 }}
               >
                 <button type="button" className="wk-btn-ok" disabled=${actionDisabled || !canConfirmGoal} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleConfirmGoal(goalConfEvidence))}>
-                  목표 완료 최종 확정 (Confirm)
+                  Goal 완료 확정
                 </button>
               <//>`}
             `}
@@ -1939,16 +2005,16 @@ export function InboxTab(props: WorkspaceViewProps) {
           </summary>
           <div className="ap-disclosure-body">
             ${gate.gateModeError !== null && html`
-              <div className="wk-notice wk-notice--err" role="alert">워크스페이스 Gate 모드 상태 오류 · ${gate.gateModeError}</div>
+              <div className="wk-notice wk-notice--err" role="alert">작업 공간 Gate 모드 상태 오류 · ${gate.gateModeError}</div>
             `}
             ${gate.gateMode !== null && html`
               <div className="wk-row-wrap">
-                <span className="wk-muted-sm">워크스페이스 Gate:</span>
+                <span className="wk-muted-sm">작업 공간 Gate:</span>
                 <select
-                  aria-label="워크스페이스 Gate 모드"
+                  aria-label="작업 공간 Gate 모드"
                   className="wk-select"
                   value=${gate.gateMode}
-                  disabled=${busy}
+                  disabled=${areGateSettingsSending}
                   onChange=${(e: SyntheticEvent) => {
                     const sel = e.target as HTMLSelectElement
                     const prev = gate.gateMode
@@ -1967,11 +2033,11 @@ export function InboxTab(props: WorkspaceViewProps) {
                 </select>
                 ${pendingAlwaysAllow === 'workspace' && html`
                   <span className="wk-row-wrap" data-testid="confirm-always-allow-workspace">
-                    <span className="wk-muted-sm">모든 Gate 요청을 자동 허용할까요?</span>
+                    <span className="wk-muted-sm">모든 Gate 요청을 자동 허용하시겠습니까?</span>
                     <button
                       type="button"
                       className="wk-btn-danger"
-                      disabled=${busy}
+                      disabled=${areGateSettingsSending}
                       onClick=${() => {
                         if (gate.gateMode) void handleSetGateMode('workspace', 'always_allow', gate.gateMode)
                       }}
@@ -1981,7 +2047,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                     <button
                       type="button"
                       className="btn-ghost"
-                      disabled=${busy}
+                      disabled=${areGateSettingsSending}
                       onClick=${() => setPendingAlwaysAllow(null)}
                     >
                       취소
@@ -2000,7 +2066,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   aria-label="외부 서비스 Gate 모드"
                   className="wk-select"
                   value=${gate.externalGateMode}
-                  disabled=${busy}
+                  disabled=${areGateSettingsSending}
                   onChange=${(e: SyntheticEvent) => {
                     const sel = e.target as HTMLSelectElement
                     const prev = gate.externalGateMode
@@ -2019,11 +2085,11 @@ export function InboxTab(props: WorkspaceViewProps) {
                 </select>
                 ${pendingAlwaysAllow === 'external' && html`
                   <span className="wk-row-wrap" data-testid="confirm-always-allow-external">
-                    <span className="wk-muted-sm">외부 Gate 요청을 모두 자동 허용할까요?</span>
+                    <span className="wk-muted-sm">외부 Gate 요청을 모두 자동 허용하시겠습니까?</span>
                     <button
                       type="button"
                       className="wk-btn-danger"
-                      disabled=${busy}
+                      disabled=${areGateSettingsSending}
                       onClick=${() => {
                         if (gate.externalGateMode) void handleSetGateMode('external', 'always_allow', gate.externalGateMode)
                       }}
@@ -2033,7 +2099,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                     <button
                       type="button"
                       className="btn-ghost"
-                      disabled=${busy}
+                      disabled=${areGateSettingsSending}
                       onClick=${() => setPendingAlwaysAllow(null)}
                     >
                       취소
@@ -2066,7 +2132,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                       <button
                         type="button"
                         className="wk-btn-danger"
-                        disabled=${busy}
+                        disabled=${areGateSettingsSending}
                         onClick=${() => void handleDeleteApprovalRule(rule)}
                       >
                         규칙 삭제

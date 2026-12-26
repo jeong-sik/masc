@@ -219,9 +219,9 @@ let post t ~epoch (req : Cmd.post_request) =
       say (Reply_auth_keeper_turn { keeper_id; message; result })
   | Post_sandbox_probe _ ->
       from_screen (Say.make ~ko:"샌드박스 프로브 요청됨" ~en:"Sandbox probe requested")
-  | Post_config_patch { target; dry_run; ops; _ } ->
+  | Post_config_patch submission ->
       let result = read Wire_config.decode_patch_response in
-      say (Reply_config_patch { target; dry_run; ops; result })
+      say (Reply_config_patch { submission; result })
   | Post_tui_preference _ ->
       acknowledge Ack_toast_only None (Say.make ~ko:"TUI 설정 저장됨" ~en:"Preferences saved")
   | Post_keeper_turn_interrupt { keeper; target } ->

@@ -628,15 +628,47 @@ let an_output_without_rows_wakes_nobody_until_one_arrives () =
     observe 2 ["changes","draft"; "other-output","first"];
     check (list (pair int int)) "the first selected row wakes" [0,2] (wakes ()))
 
-let an_observation_that_cannot_be_compared_wakes () =
+let observation_file retained seq = List.fold_left Filename.concat (Store.root retained)
+  [Store.observations_directory; Agent_core_sha256.hex "instance-1"; Printf.sprintf "%020d.json" seq]
+
+(* The server checks after every change of an add-on, and rows that repeat
+   leave every observation unread. The files of compared observations are gone
+   here, so a check that reads one of them again wakes the Keeper. *)
+let a_compared_observation_is_not_read_again () =
   with_waking_subscriber (fun retained ~observe ~wakes ~acknowledge ->
     observe 1 ["changes","draft"];
     check int "the first rows are acknowledged" 1 (acknowledge ());
-    observe 2 ["changes","draft"];
+    List.iter (fun seq -> observe seq ["changes","draft"]) [2; 3; 4; 5];
     check (list (pair int int)) "the same rows wake nobody" [] (wakes ());
-    Sys.remove (List.fold_left Filename.concat (Store.root retained)
-      [Store.observations_directory; Agent_core_sha256.hex "instance-1"; Printf.sprintf "%020d.json" 1]);
-    check (list (pair int int)) "without the acknowledged rows the Keeper is woken" [1,2] (wakes ()))
+    List.iter (fun seq -> Sys.remove (observation_file retained seq)) [3; 4; 5];
+    check (list (pair int int)) "a check with nothing new reads nothing" [] (wakes ());
+    observe 6 ["changes","draft"];
+    check (list (pair int int)) "a new observation is compared without the ones before it" [] (wakes ());
+    check int "the Keeper acknowledges one of the compared observations" 2 (acknowledge ());
+    observe 7 ["changes","draft"];
+    check (list (pair int int)) "the others stay compared" [] (wakes ());
+    observe 8 ["changes","chosen"];
+    check (list (pair int int)) "a changed row wakes" [2,8] (wakes ()))
+
+let an_observation_that_cannot_be_compared_wakes () =
+  with_waking_subscriber (fun retained ~observe ~wakes ~acknowledge ->
+    let without seq f =
+      let file = observation_file retained seq in
+      let aside = file ^ ".aside" in
+      Sys.rename file aside;
+      Fun.protect ~finally:(fun () -> Sys.rename aside file) f in
+    observe 1 ["changes","draft"];
+    check int "the first rows are acknowledged" 1 (acknowledge ());
+    observe 2 ["changes","draft"];
+    without 1 (fun () ->
+      check (list (pair int int)) "without the acknowledged rows the Keeper is woken" [1,2] (wakes ()));
+    check (list (pair int int)) "once they can be read the same rows wake nobody" [] (wakes ());
+    observe 3 ["changes","draft"];
+    observe 4 ["changes","draft"];
+    without 4 (fun () ->
+      check (list (pair int int)) "an unread observation that cannot be read wakes too" [1,4] (wakes ()));
+    Sys.remove (observation_file retained 3);
+    check (list (pair int int)) "it is read at the next check, the one before it is not" [] (wakes ()))
 
 let save_prunes_removed_and_orphan_cursors_preserving_active_and_hidden () = with_workspace (fun config ->
   let other = match subscription with
@@ -721,6 +753,7 @@ let () = run "Lane subscription use" ["operator scenarios",[
   test_case "a change nobody acknowledged keeps waking" `Quick a_change_nobody_acknowledged_keeps_waking;
   test_case "an output without rows wakes nobody until one arrives" `Quick
     an_output_without_rows_wakes_nobody_until_one_arrives;
+  test_case "a compared observation is not read again" `Quick a_compared_observation_is_not_read_again;
   test_case "an observation that cannot be compared wakes" `Quick an_observation_that_cannot_be_compared_wakes;
   test_case "shared turn inputs retain source authority and original preparation ownership" `Quick
     shared_turn_inputs_keep_private_sources_and_original_owner;

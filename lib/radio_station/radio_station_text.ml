@@ -65,12 +65,17 @@ let digit scalar = match Uucp.Gc.general_category scalar with
 let plain ~most value =
   if not (String.is_valid_utf_8 value) then Error "is not UTF-8 text"
   else
-    let scalars = scalars value in
-    if List.compare_length_with scalars most > 0 then
-      Error (Printf.sprintf "takes at most %d characters" most)
-    else if Json.is_blank value || List.exists unprintable scalars then
+    let before = scalars value in
+    let too_long () = Error (Printf.sprintf "takes at most %d characters" most) in
+    if List.compare_length_with before most > 0 then too_long ()
+    else if Json.is_blank value || List.exists unprintable before then
       Error "must be one line of visible text"
-    else Ok (Uunf_string.normalize_utf_8 `NFC (Json.stripped value))
+    else
+      let written = Uunf_string.normalize_utf_8 `NFC (Json.stripped value) in
+      (* NFC can also expand a character. Stored text has to pass this
+         same reader again on the next load. *)
+      if not (String.equal value written) && List.compare_length_with (scalars written) most > 0
+      then too_long () else Ok written
 
 (* Nine digits with at most one blank or hyphen between two of them. *)
 let telephone scalars =

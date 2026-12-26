@@ -373,7 +373,7 @@ let take_step (store : Board.store) random =
     on_post (fun post_id ->
       require
         (match (found post_id).closed with
-         | Some _ -> Board.reopen store ~post_id
+         | Some _ -> Board.reopen ~authorize:(fun _ -> Ok ()) store ~post_id
          | None ->
            Board.set_closed store ~post_id ~closed_by:"writer" ~successor:Board.No_successor
              ~summary:"done" ()))

@@ -127,7 +127,7 @@ export function validateField(field: InputField, raw: FieldEdit): Validation {
     return { value: raw }
   }
   if (typeof raw !== 'string' || (field.options && !allowed(raw))) return { error: '선택지를 확인해 주세요.' }
-  if (isSecretJsonValue(raw)) return { error: '비밀값은 이 양식으로 보낼 수 없습니다.' }
+  if (isSecretJsonValue(raw)) return { error: '시크릿은 이 양식으로 보낼 수 없습니다.' }
   const length = Array.from(raw).length
   if (field.minLength !== undefined && length < field.minLength) return { error: `${field.minLength}자 이상 입력하세요.` }
   if (field.maxLength !== undefined && length > field.maxLength) return { error: `${field.maxLength}자까지 입력할 수 있습니다.` }

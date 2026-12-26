@@ -274,16 +274,26 @@ let give_rest t line candidate trouble =
       (Eio.Time.now (Eio.Stdenv.clock t.env) +. Float.of_int seconds)) rest;
   rest
 
-let read t limits plan line ~wanted =
-  let rec go failures left = match Laws.next (wanted ()) (rests t line) left with
-    | T_withdrawn -> Withdrawn, List.rev failures
-    | T_nobody -> Unvoiced, List.rev failures
+let read_checked t limits plan line ~wanted =
+  let rec go failures left =
+    let* permitted = wanted () in
+    match Laws.next permitted (rests t line) left with
+    | T_withdrawn -> Ok (Withdrawn, List.rev failures)
+    | T_nobody -> Ok (Unvoiced, List.rev failures)
     | T_reads (candidate, later) ->
       (match record t limits line candidate with
-       | Ok sound -> Read { file = candidate.file; seconds = seconds sound }, List.rev failures
+       | Ok sound -> Ok (Read { file = candidate.file; seconds = seconds sound }, List.rev failures)
        | Error (trouble, why) ->
          let rest = give_rest t line candidate trouble in
          go ({ by = Some candidate.reader; why; rest } :: failures) later) in
   match candidates (t.voices.numbers ()) plan line with
   | Ok all -> go [] all
-  | Error why -> Unvoiced, [ { by = None; why; rest = None } ]
+  | Error why -> Ok (Unvoiced, [ { by = None; why; rest = None } ])
+
+type never = |
+
+let read t limits plan line ~wanted =
+  let check () : (bool, never) result = Ok (wanted ()) in
+  match read_checked t limits plan line ~wanted:check with
+  | Ok answer -> answer
+  | Error _ -> .

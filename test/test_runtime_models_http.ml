@@ -291,6 +291,15 @@ let test_a_refusal_leaves_the_file_alone () =
       refused "a file somebody changed" ~status:409 ~code:"revision_conflict"
         (request ~on:(file ^ "\n") (changes (cap 300000)))
     in
+    List.iter
+      (fun damaged ->
+         let (_ : Yojson.Safe.t) =
+           refused ("a revision no file has, " ^ damaged) ~status:400 ~code:"invalid_request"
+             (Yojson.Safe.to_string
+                (`Assoc [ "expected_revision", `String damaged; "changes", changes (cap 300000) ]))
+         in
+         ())
+      [ "stale"; String.uppercase_ascii (revision file) ];
     let (_ : Yojson.Safe.t) =
       refused "a change nobody knows" ~status:400 ~code:"invalid_request"
         (request ~on:file (changes {|[{"change":"set_lane"}]|}))

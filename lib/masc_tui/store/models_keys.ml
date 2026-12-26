@@ -107,7 +107,7 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
   in
   let new_order =
     on "n" ~ko:"새 순서" ~en:"New order"
-      (show (Models_panel.write settings Name_of_new_order))
+      (show (Model (Models_choice.start settings (New_order []))))
   in
   let part =
     pair "Tab" ~ko:"다음 섹션" ~en:"Next section"

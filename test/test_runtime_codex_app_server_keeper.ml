@@ -1002,6 +1002,52 @@ let test_keeper_resumes_persisted_codex_thread () =
        | Ok (Some binding) -> check int "stored turns" 2 binding.turn_count)
 ;;
 
+(* A fork may ask before Codex starts and no longer when Codex has answered.
+   Codex answers twice before the question goes out. *)
+let test_a_fork_that_ends_while_codex_starts_sends_no_question () =
+  let run ~ends_after =
+    let base_path = temp_workspace "masc-codex-fork-" in
+    Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
+      let capture = Filename.concat base_path "fork.jsonl" in
+      Out_channel.with_open_bin capture ignore;
+      let methods () =
+        List.map (fun request -> Yojson.Safe.Util.(request |> member "method" |> to_string))
+          (captured_requests capture)
+      in
+      let may_ask () =
+        match ends_after with
+        | Some last when List.mem last (methods ()) ->
+          Error (Agent_core.Error.Internal "the fork ended")
+        | Some _ | None -> Ok ()
+      in
+      let result =
+        with_fixture ~capture_path:capture
+          [ init_result; account_chatgpt; isolated_thread_result; turn_result; item_completed
+          ; turn_completed ]
+          (fun cli_path ->
+            run_keeper_turn ~base_path ~cli_path ~model:"gpt-fixture"
+              ~walk_owner:(Keeper_walk_owner.Fork_walk { forked_keeper = "codex-fixture" })
+              ~input_source:Keeper_request_source.(Sessionless Fork_snapshot)
+              ~on_checkpoint_prepared:may_ask ())
+      in
+      result, methods ())
+  in
+  let handshake = [ "initialize"; "initialized"; "account/read" ] in
+  List.iter
+    (fun (last, sent) ->
+       let result, methods = run ~ends_after:(Some last) in
+       check bool ("no answer after " ^ last) true (Result.is_error result);
+       check (list string) ("nothing is sent after " ^ last) sent methods)
+    [ "account/read", handshake; "thread/start", handshake @ [ "thread/start" ] ];
+  let result, methods = run ~ends_after:None in
+  (match result with
+   | Error error -> fail (Agent_core.Error.to_string error)
+   | Ok result ->
+     check string "a fork that may still ask is answered" "MASC_SUBSCRIPTION_OK"
+       (keeper_response_text result));
+  check (list string) "its question is sent" (handshake @ [ "thread/start"; "turn/start" ]) methods
+;;
+
 let with_settled_codex_thread f =
   let module Store = Keeper_official_client_session_store in
   let base_path = temp_workspace "masc-codex-setup-refusal-" in
@@ -1264,6 +1310,10 @@ let suites =
             "Keeper resumes persisted Codex thread"
             `Quick
             test_keeper_resumes_persisted_codex_thread
+      ; test_case
+            "a fork that ends while Codex starts sends no question"
+            `Quick
+            test_a_fork_that_ends_while_codex_starts_sends_no_question
       ; test_case
             "Keeper initialize RPC refusal preserves the native session"
             `Quick

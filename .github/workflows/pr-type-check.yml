@@ -474,18 +474,12 @@ jobs:
           echo "DUNE_CACHE_ROOT=$RUNNER_TEMP/masc-dune-cache" >> "$GITHUB_ENV"
           echo "prefix=main-dune-v2-${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
 
-      - uses: ./.github/actions/setup-ocaml-toolchain
-      - uses: ./.github/actions/pin-ocaml-deps
-      # Test libraries must resolve: @check compiles the test tree.
-      - uses: ./.github/actions/install-ocaml-deps
-        with:
-          install-flags: --with-test
-
       # Restore only. A pull request cannot read another pull request's
-      # cache, and an entry is about 1.1 GB, so saving one per run would push
-      # the toolchain caches out of the 10 GB repository limit. The newest
-      # entry saved by the scheduled main build is used; modules that changed
-      # since then are compiled again.
+      # cache, and an entry is almost 2 GB, so saving one per run would push
+      # the toolchain caches out of the 10 GB repository limit. The entry of
+      # this pull request's base commit is used when there is one, else the
+      # newest entry a main build saved; modules that changed since then are
+      # compiled again.
       - name: Reuse Dune build artifacts from main
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -494,8 +488,22 @@ jobs:
           restore-keys: |
             ${{ steps.dune-cache.outputs.prefix }}-
 
+      - uses: ./.github/actions/setup-ocaml-toolchain
+      - uses: ./.github/actions/pin-ocaml-deps
+      # Test libraries must resolve: @check compiles the test tree.
+      - uses: ./.github/actions/install-ocaml-deps
+        with:
+          install-flags: --with-test
+
       - name: Type-check the tree (dune build @check)
-        run: opam exec -- dune build --root . @check
+        run: |
+          checked_commit=$(git rev-parse HEAD)
+          if [ "$checked_commit" != "$GITHUB_SHA" ]; then
+            echo "::error::Expected to type-check $GITHUB_SHA, but checked out $checked_commit"
+            exit 1
+          fi
+          echo "Type-checking $checked_commit"
+          opam exec -- dune build --root . @check
 
       # The radio add-on asks masc-radio-recording which recording is the same
       # song, and nothing else judges it. masc-addon-worker reads the station's

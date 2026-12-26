@@ -262,9 +262,9 @@ let test_routes () =
      | Error _ -> false);
   Alcotest.(check bool) "different desired revision fails" true
     (Result.is_error (decode { target with desired_revision = "another" }));
-  let logs installation row =
+  let logs ?(missed = 1) installation row =
     `Assoc [ "source", `String "system_log_daily_files";
-             "query", `Assoc ["installation", `String installation; "unreadable_rows", `Int 1];
+             "query", `Assoc ["installation", `String installation; "unreadable_rows", `Int missed];
              "entries", `List [`Assoc ["seq", `Int 13; "ts", `String "2026-12-26T01:00:00Z";
                "level", `String "warn"; "source", `String "server"; "module", `String "worker";
                "message", `String "warning"; "details", `Assoc ["installation_id", `String row]]] ]
@@ -273,6 +273,8 @@ let test_routes () =
   Alcotest.(check bool) "a different installation's log cannot enter this view" true
     (Result.is_error (logs target.installation_id "other")
      && Result.is_error (logs "other" target.installation_id));
+  Alcotest.(check bool) "reject an impossible unreadable count" true
+    (Result.is_error (logs ~missed:(-1) target.installation_id target.installation_id));
   Alcotest.(check bool) "valid installation logs preserve torn row accounting" true
     (match logs target.installation_id target.installation_id with
      | Ok answer -> answer.unreadable_rows = 1 && List.exists
@@ -289,6 +291,52 @@ let test_routes () =
          && classify [] = Other
      | Ok _ -> false
      | Error _ -> false)
+
+let test_log_runs () =
+  let open Runtime_addon_detail in
+  let loaded, _ = load (initial Rbac.admin_session) [active; disabled] in
+  let log_row seq instance =
+    `Assoc ["seq", `Int seq; "ts", `String "2026-12-26T01:00:00Z"; "level", `String "info";
+            "source", `String "server"; "module", `String "LaneAddon";
+            "message", `String current.instance_id;
+            "details", `Assoc (["installation_id", `String active.id] @
+              Option.to_list (Option.map (fun id -> "instance_id", `String id) instance))]
+  in
+  let events = [log_row 6 (Some previous.instance_id); log_row 5 None;
+                log_row 4 (Some current.instance_id); log_row 3 (Some "other");
+                log_row 2 (Some previous.instance_id); log_row 1 (Some current.instance_id)] in
+  let show view expected entries =
+    let journal, cmds = press view "L" in
+    Alcotest.(check bool) "read the selected owner's journal" true
+      (has journal (Get_addon_logs expected) cmds);
+    let body = `Assoc ["source", `String "system_log_daily_files";
+                       "query", `Assoc ["installation", `String active.id; "unreadable_rows", `Int 0];
+                       "entries", `List entries] in
+    let logs = match Wire_addon_impact.decode_logs expected body with
+      | Ok logs -> logs | Error reason -> Alcotest.fail reason in
+    let answered, _ = reply journal
+        (Reply_addon_logs { target = expected; started_at = now; result = Ok logs }) in
+    match answered.runtime.addon_detail with
+    | Some (Journal (held, slot)) when held = expected ->
+        (match display slot with
+         | Current data ->
+             log_groups answered.runtime data |> List.map (fun (group, rows) ->
+               group, List.map (fun (entry : Wire_infra.system_log_entry) -> entry.seq) rows)
+         | Checking | Outdated | Unavailable _ | Not_read -> Alcotest.fail "journal not current")
+    | Some (Journal _ | Impact _) | None -> Alcotest.fail "wrong journal"
+  in
+  Alcotest.(check bool) "current run first, newest first inside each run, never infer from text" true
+    (show loaded (Registered target) events =
+       [Selected_run "current", [4; 1]; Run "older", [6; 2]; No_run_id, [5]; Run "other", [3]]);
+  let history, _ = press loaded "H" in
+  let history, _ = reply history (Reply_addon_history (Ok (inventory [active]))) in
+  let past = Wire_addon_impact.Owned {owner = active.id; instance_id = previous.instance_id} in
+  Alcotest.(check bool) "the historical selection owns its section" true
+    (show history past events =
+       [Selected_run "older", [6; 2]; No_run_id, [5]; Run "current", [4; 1]; Run "other", [3]]);
+  Alcotest.(check bool) "no match in the window never promotes a different run" true
+    (show history past [log_row 1 (Some "current")] =
+       [Selected_run "older", []; Run "current", [1]])
 
 let test_detach () =
   let receipt id fields =
@@ -316,6 +364,7 @@ let read_catalog fields =
                      "revision", `String package.revision; "description", `Null] @ fields) in
   Wire_lane_addon_packages.decode_addon_package_catalog
     (`Assoc ["root", `String "/addons"; "entries", `List [row]])
+  |> Result.map_error (fun detail -> Msg.Decode_error detail)
 
 let catalog ?(declarations = [disabled]) ?(extra = []) carried =
   let loaded, _ = load (initial Rbac.admin_session) declarations in
@@ -549,6 +598,7 @@ let () =
                      Alcotest.test_case "independent list positions" `Quick test_list_cursors;
                      Alcotest.test_case "connection changes" `Quick test_connection_changes;
                      Alcotest.test_case "explicit history and browser" `Quick test_history_and_browser ];
-      "detail", [ Alcotest.test_case "stale and refreshing counts" `Quick test_display;
+      "detail", [ Alcotest.test_case "records by selected run" `Quick test_log_runs;
+                  Alcotest.test_case "stale and refreshing counts" `Quick test_display;
                   Alcotest.test_case "permissions and response identity" `Quick test_detail;
                   Alcotest.test_case "typed read boundaries" `Quick test_routes ] ]

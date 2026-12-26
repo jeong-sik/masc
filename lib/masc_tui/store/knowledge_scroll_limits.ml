@@ -68,6 +68,27 @@ let memory_right_pane_max_scroll ~bp ~(rect : Rect.t)
         let avail_h = max 1 (bottom - !y) in
         max 0 (Knowledge_memory_store.memory_diff_line_count k - avail_h)
 
+let artifact_max_scroll ~bp ~theme ~zoomed (m : Model.t)
+    (artifact : Wire_artifacts.artifact_entry) =
+  let k = m.knowledge in
+  let detail =
+    (Knowledge_panes.artifacts ~bp (Surface_frame.ui_body_rect m) m).panes.detail
+  in
+  let inner = Surface_frame.ui_card_inner detail in
+  let band_h = if inner.h >= 7 then 2 else 1 in
+  let content =
+    Rect.make ~x:inner.x ~y:(inner.y + band_h) ~w:inner.w
+      ~h:(max 0 (inner.h - band_h))
+    |> Surface_frame.ui_pad_content ~bp
+  in
+  let search_h =
+    if String.equal (String.trim k.artifact_search_query) "" then 0 else 1
+  in
+  let header_h = 2 + search_h in
+  let body = Artifact_body.rows ~theme ~lang:m.lang ~width:content.w k artifact in
+  let history = Artifact_body.history ~lang:m.lang ~published:zoomed k artifact in
+  max 0 (Artifact_body.total_rows body history - max 1 (content.h - header_h))
+
 let knowledge_detail_max_scroll (m : Model.t) =
   let bp = Surface_frame.ui_bp m in
   let br = Surface_frame.ui_body_rect m in
@@ -148,67 +169,9 @@ let knowledge_detail_max_scroll (m : Model.t) =
               max 0 (total_lines - max 1 eff_h))
   | Nav.Knowledge_wiki ->
       wiki_preview_max_scroll ~bp ~theme ~lang:m.lang (Knowledge_panes.wiki ~bp br m) k
-  | Nav.Knowledge_artifacts -> (
-      match Knowledge_documents_store.selected_artifact k with
-      | None -> 0
-      | Some a ->
-          let right_rect = (Knowledge_panes.artifacts ~bp br m).panes.detail in
-          let inner = Surface_frame.ui_card_inner right_rect in
-          let band_h = if inner.h >= 7 then 2 else 1 in
-          let content =
-            Rect.make ~x:inner.x ~y:(inner.y + band_h) ~w:inner.w
-              ~h:(max 0 (inner.h - band_h))
-            |> Surface_frame.ui_pad_content ~bp
-          in
-          let fixed_hdr =
-            if not (String.equal (String.trim k.artifact_search_query) "") then 3
-            else 2
-          in
-          let doc_h = max 1 (content.h - fixed_hdr) in
-          let detail_opt = Knowledge_documents_store.artifact_detail_for_entry a k in
-          let raw_body =
-            match detail_opt with Some d -> d.content | None -> ""
-          in
-          let fmt = Wire_artifacts.artifact_format_of_entry a in
-          let body_rows =
-            if String.equal (String.trim raw_body) "" then 0
-            else
-              match (k.artifact_view_mode, fmt) with
-              | `Raw_source, (`Html | `Markdown) ->
-                  List.length (String.split_on_char '\n' raw_body)
-              | `Document, `Html ->
-                  List.length
-                    (Masc_tui_ui.Html_doc.render_lines ~width:(max 1 content.w)
-                       ~theme ~lang:m.lang raw_body)
-              | `Document, `Markdown ->
-                  let is_json = Knowledge_documents_store.is_json_artifact a in
-                  if is_json then
-                    List.length
-                      (Inspector_lines.artifact_json_wrapped_lines ~width:(max 1 content.w)
-                         raw_body)
-                  else
-                    List.length
-                      (Masc_tui_ui.Markdown.render_lines ~width:(max 1 content.w)
-                         ~theme raw_body)
-          in
-          let rev_rows =
-            match detail_opt with
-            | Some d when d.revisions <> [] -> 1 + List.length d.revisions
-            | Some _ ->
-                if not zoomed then 0
-                else (
-                  match Observed.to_option k.artifacts with
-                  | Some items when List.length items > 1 ->
-                      1 + List.length items
-                  | Some _ | None -> 0)
-            | None -> 0
-          in
-          let total_rows =
-            if rev_rows = 0 then body_rows
-            else if body_rows = 0 then rev_rows
-            else body_rows + 1 + rev_rows
-          in
-          max 0 (total_rows - doc_h))
+  | Nav.Knowledge_artifacts ->
+      Knowledge_documents_store.selected_artifact k
+      |> Option.fold ~none:0 ~some:(artifact_max_scroll ~bp ~theme ~zoomed m)
   | Nav.Knowledge_studio -> 0
   | Nav.Knowledge_memory -> (
       let right_rect = (Knowledge_panes.memory ~bp br m).detail in

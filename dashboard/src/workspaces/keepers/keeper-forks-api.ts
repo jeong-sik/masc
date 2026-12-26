@@ -113,9 +113,9 @@ export function readKeeperForks(keeper: string, view: ForkView, before: string |
     headers: instance ? { [OBSERVER_INSTANCE_HEADER]: instance } : undefined,
     decode: (raw, _status, received = null) => {
       const current = getObserverSseInstanceId()
-      if (!isObserverInstance(received)) throw new Error('분기 기록의 작업공간을 확인할 수 없습니다.')
+      if (!isObserverInstance(received)) throw new Error('분기 기록의 작업 공간을 확인할 수 없습니다.')
       if ((instance !== null && received !== instance) || (current !== null && current !== received)) {
-        throw new Error('작업공간이 변경됐습니다.')
+        throw new Error('작업 공간이 변경되었습니다.')
       }
       return { report: decodeKeeperForks(raw, keeper, view, before), instance: received }
     },

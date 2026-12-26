@@ -1,8 +1,5 @@
 (** Reads the items of a thread: messages, images, tool calls and their completion. *)
 
-val decode_image_generation_item_for_tests : Yojson.Safe.t -> Runtime_codex_turn.media_output option
-(** Pure decoder for a Codex [imageGeneration] item (exposed for unit tests). *)
-
 type message_phase =
   | Commentary
   | Partial_answer
@@ -26,6 +23,14 @@ type agent_message =
 
 val agent_message_content_of_item : stage:string -> Yojson.Safe.t -> (agent_message option, Runtime_codex_error.error) result
 
+val agent_messages_of_items : stage:string -> Yojson.Safe.t list -> (agent_message list, Runtime_codex_error.error) result
+
+val reasoning_of_item
+  :  stage:string
+  -> Yojson.Safe.t
+  -> (string * (Runtime_codex_turn.reasoning_part * string) list, Runtime_codex_error.error) result
+(** The id of a completed reasoning item and its parts, each whole. *)
+
 type item_kind =
   | Command_execution
   | File_change
@@ -40,7 +45,20 @@ type item_kind =
 
 val item_kind_of_item : stage:string -> Yojson.Safe.t -> (item_kind, Runtime_codex_error.error) result
 
-val decode_image_generation_item : ?fallback_idx:int -> Yojson.Safe.t -> Runtime_codex_turn.media_output option
+type image
+
+val image_of_item : Yojson.Safe.t -> image option
+(** Decoded payload, before the turn assigns a name to an image without one. *)
+
+val number_image : int -> image -> int * Runtime_codex_turn.media_output
+(** The next index and the output. Only images without a provider id use an index. *)
+
+val decode_image_generation_item : Yojson.Safe.t -> Runtime_codex_turn.media_output option
+(** The image of a completed [imageGeneration] item, or [None] when it holds
+    none that can be read. *)
+
+val images_of_items : Yojson.Safe.t list -> Runtime_codex_turn.media_output list
+(** Those of a list. One without an id is named by its place among such images. *)
 
 type tool_item =
   { call_id : string
@@ -49,8 +67,4 @@ type tool_item =
 
 val tool_item_of_item : stage:string -> Yojson.Safe.t -> (tool_item option, Runtime_codex_error.error) result
 
-val active_turn_item : stage:string -> thread_id:string -> turn_id:string -> Yojson.Safe.t -> (Yojson.Safe.t, Runtime_codex_error.error) result
-
 val native_completion_of_item : stage:string -> kind:item_kind -> Yojson.Safe.t -> (Runtime_native_tools.completion, Runtime_codex_error.error) result
-
-val messages_of_items : stage:string -> notified:(string, 'a) Hashtbl.t -> [> `List of Yojson.Safe.t list ] -> (string option * string option * bool * bool, Runtime_codex_error.error) result

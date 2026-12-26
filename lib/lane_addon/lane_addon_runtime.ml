@@ -292,8 +292,11 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
       let* () = match List.assoc_opt "expected_execution_revision" args with
         | None -> Ok ()
         | Some _ ->
-            let* revision = Lane_addon_operation.request_result (Lane_addon_json.text args "expected_execution_revision") in
-            if String.equal (Lane_addon_types.execution_package_revision package) revision
+            let* expected = Lane_addon_operation.request_result (
+              let* text = Lane_addon_json.text args "expected_execution_revision" in
+              Agent_core_sha256.of_hex text |> Result.map_error (fun error ->
+                "expected_execution_revision: " ^ Agent_core_sha256.hex_error_to_string error)) in
+            if Agent_core_sha256.equal (Lane_addon_types.execution_package_revision package) expected
             then Ok ()
             else Error (Lane_addon_operation.Request_rejected "Package changed since preview. Refresh the catalog and preview it again.") in
       let* () = Lane_addon_operation.request_result (Lane_addon_sources.validate binding) in

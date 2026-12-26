@@ -1399,8 +1399,9 @@ type addons_at_the_start =
   | One_that_fails_to_start
   | A_service_that_never_starts
 
-let serve_a_row_queued_before_a_server_start ~(stimulus : Keeper_event_queue.stimulus) ~addons
-    ~keeper_name =
+let serve_a_row_queued_before_a_server_start
+    ?(before_queueing = fun ~base_path:_ ~keeper_name:_ -> ())
+    ~(stimulus : Keeper_event_queue.stimulus) ~addons ~keeper_name () =
   Eio_main.run @@ fun env ->
   install_test_env env;
   R.For_testing.clear ();
@@ -1434,6 +1435,7 @@ let serve_a_row_queued_before_a_server_start ~(stimulus : Keeper_event_queue.sti
         }
       in
       seed_keeper_sandbox_profile ~base_dir keeper_name;
+      before_queueing ~base_path:config.base_path ~keeper_name;
       (* The durable entry and its reaction-ledger row precede launch.
          Nothing sets the wakeup flag. *)
       (match
@@ -1589,11 +1591,64 @@ let test_a_server_start_serves_a_queued_wake_before_its_tick () =
   serve_a_row_queued_before_a_server_start ~stimulus:a_due_schedule
     ~addons:No_addon
     ~keeper_name:(fun () -> keeper_far_from_its_tick "start-queued-wake")
+    ()
+
+(* A channel message that came while the Keeper worked, in the process before
+   this one. *)
+let a_channel_message : Keeper_event_queue.stimulus =
+  let event_id = "channel-message-of-the-last-process" in
+  { post_id = event_id
+  ; urgency = Keeper_event_queue.Low
+  ; arrived_at = 1234.5
+  ; payload =
+      Keeper_event_queue.Connector_attention
+        { event_id; channel = Keeper_continuation_channel.unrouted "test" }
+  }
+
+(* The row names the message, and the Keeper's own log holds what it says. *)
+let record_the_channel_message ~base_path ~keeper_name =
+  let module Attention = Masc.Keeper_external_attention in
+  match
+    Attention.record ~base_path
+      { Attention.event_id = a_channel_message.post_id
+      ; dedupe_key = a_channel_message.post_id
+      ; keeper_name
+      ; conversation =
+          { conversation_id = "gate:test"
+          ; surface = Attention.Gate { label = "test"; address = [] }
+          }
+      ; external_message = None
+      ; source_label = "test"
+      ; actor =
+          { actor_id = None
+          ; display_name = Some "someone"
+          ; authority = Masc.Keeper_chat_store.External
+          ; account = None
+          }
+      ; urgency = Attention.Ambient
+      ; content_preview = "a message"
+      ; content_ref = None
+      ; received_at = a_channel_message.arrived_at
+      ; metadata = []
+      ; attachments = None
+      }
+  with
+  | `Recorded -> ()
+  | `Duplicate _ -> fail "a fresh workspace already held the channel message"
+  | `Error detail -> fail ("the channel message was not recorded: " ^ detail)
+
+let test_a_server_start_answers_a_waiting_channel_message () =
+  serve_a_row_queued_before_a_server_start
+    ~before_queueing:record_the_channel_message ~stimulus:a_channel_message
+    ~addons:No_addon
+    ~keeper_name:(fun () -> keeper_far_from_its_tick "start-channel-message")
+    ()
 
 let test_a_server_start_waits_for_starting_addons () =
   serve_a_row_queued_before_a_server_start ~stimulus:a_due_schedule
     ~addons:One_that_fails_to_start
     ~keeper_name:(fun () -> keeper_far_from_its_tick "start-starting-addon")
+    ()
 
 let with_turn_tick tick =
   Masc_test_deps.with_saved_value Env_config_keeper.KeeperKeepalive.turn_tick_sec_env
@@ -1605,7 +1660,8 @@ let test_a_server_start_without_a_tick_serves_a_tick_row_at_once () =
   with_turn_tick Env_config_keeper.KeeperKeepalive.Off (fun () ->
     serve_a_row_queued_before_a_server_start ~stimulus:a_tick_row
       ~addons:No_addon
-      ~keeper_name:(fun () -> keeper_far_from_its_tick "start-tick-off"))
+      ~keeper_name:(fun () -> keeper_far_from_its_tick "start-tick-off")
+      ())
 
 (* The wait for the Add-ons ends at the Keeper's second tick, whatever they
    do. *)
@@ -1613,7 +1669,8 @@ let test_a_server_start_does_not_wait_past_the_second_tick () =
   with_turn_tick (Env_config_keeper.KeeperKeepalive.Every 1.0) (fun () ->
     serve_a_row_queued_before_a_server_start ~stimulus:a_due_schedule
       ~addons:A_service_that_never_starts
-      ~keeper_name:(fun () -> "start-addons-never-up"))
+      ~keeper_name:(fun () -> "start-addons-never-up")
+      ())
 
 (* Launches one lane in a fresh workspace and observes it when it enters its
    cadence sleep ([cadence_sleeping], true only inside that sleep). *)
@@ -6343,6 +6400,8 @@ let () =
         test_direct_stop_ignores_a_dead_librarian_executor;
       test_case "a server start serves a queued wake before its tick" `Quick
         test_a_server_start_serves_a_queued_wake_before_its_tick;
+      test_case "a server start answers a waiting channel message" `Quick
+        test_a_server_start_answers_a_waiting_channel_message;
       test_case "a server start waits for Add-ons that are starting" `Quick
         test_a_server_start_waits_for_starting_addons;
       test_case "a wake during the wait for Add-ons keeps its cycle" `Quick

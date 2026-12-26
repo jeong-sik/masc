@@ -368,7 +368,7 @@ describe('Keeper Config → who a Keeper answers in Slack (SlackGuestsCard)', ()
   })
 
   it('allows the owner to retry a code after the guest path is repaired', async () => {
-    const said = '패치베이의 「설정 오류」에 나온 패치를 고친 뒤'
+    const said = 'Patchbay의 「설정 오류」에 나온 패치를 고친 뒤'
     const refused = () => jsonResp({ error: 'the guest path is not open', code: 'guest_path_patches_refused' }, 409)
     const { sent } = guestServer({ code: vi.fn(() => jsonResp(issued)).mockImplementationOnce(refused) })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)

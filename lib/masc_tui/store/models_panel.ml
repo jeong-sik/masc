@@ -216,8 +216,16 @@ let job_menu (settings : Wire_models.t) (job : job) =
   match job.steps, job.enabled, settings.default_order with
   (* With no model to go by, the server neither turns it on nor takes a limit. *)
   | No_steps, false, _ | No_steps, true, None -> []
-  | No_steps, true, Some _ ->
-      [ length ~ko:"출력 길이 설정" ~en:"Set max output length" ]
+  | No_steps, true, Some _ -> (
+      match job.lacks with
+      | Some Table ->
+          [
+            item ~ko:"기본 순서 따르기" ~en:"Follow default order"
+              (Save (Follow_default job.name));
+            item ~ko:"끄기" ~en:"Turn off" (turn false);
+          ]
+      | Some (Output_limit | Wire_models.Model | Able_account) | None ->
+          [ length ~ko:"출력 길이 설정" ~en:"Set max output length" ])
   (* One that needs a limit cannot be turned on before it has one. *)
   | (Own _ | Followed _), false, _ ->
       [

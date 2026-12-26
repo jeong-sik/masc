@@ -44,12 +44,18 @@ let to_draw studio (draft : Drafts.t) =
   { Protocol.words; order }
 
 (* A drawing is found again by all that was said to the engine. *)
-type subject = { what : string; to_ask : Protocol.draft; question : (Protocol.drawn * Yojson.Safe.t) Protocol.question }
+type subject = {
+  address : string;
+  what : string;
+  to_ask : Protocol.draft;
+  question : (Protocol.drawn * Yojson.Safe.t) Protocol.question;
+}
 
 let subject studio { draft; brief } =
   let+ to_ask = to_draw studio draft in
   let question = Protocol.draw to_ask ~frames:draft.frames ~brief in
-  { what = Bytes.name (Protocol.text question); to_ask; question }
+  { address = Design_studio_address.draft draft.design draft.n; what = Bytes.name (Protocol.text question); to_ask;
+    question }
 
 (* -- The ones that are kept. -- *)
 
@@ -100,12 +106,16 @@ let keep studio what maker sent =
 
 let seconds_for_fonts = 120.
 
-let draw studio { what; to_ask; question } ~fetch () =
+let draw studio { address; what; to_ask; question } ~fetch () =
   (* The page is drawn all the same, and says which fonts it lacks. *)
   if fetch then Result.iter_error (fun trouble ->
       prerr_endline ("Design Studio could not ask for fonts: " ^ Engine.words_of trouble))
       (Engine.ask studio.engine ~until:(Engine.after studio.engine seconds_for_fonts) (Protocol.fonts to_ask));
-  let+ (drawn, sent), maker = Engine.drawn_by studio.engine question in
+  let answer = Engine.drawn_by studio.engine question in
+  (* Whoever finds no picture on the board reads there in a few words why. *)
+  Result.iter_error (fun trouble ->
+      prerr_endline (Printf.sprintf "Design Studio did not draw %s: %s" address (Engine.words_of trouble))) answer;
+  let+ (drawn, sent), maker = answer in
   (* A page that lacks a font is drawn again when somebody asks for it. *)
   if drawn.whole then
     (match keep studio what maker sent with

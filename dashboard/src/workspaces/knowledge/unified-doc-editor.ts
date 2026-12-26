@@ -20,6 +20,7 @@
  */
 
 import { html } from '../../lib/html'
+import { tCommon } from '../../lib/copy'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { useEagerState } from '../../lib/eager-state'
 import {
@@ -1253,7 +1254,7 @@ export function ArtifactDraftEditor({
           pushShellToast(
             outcome.already_current
               ? `이미 최신 리비전(r${outcome.base_publication})과 동일합니다.`
-              : `아티팩트 리비전 r${outcome.base_publication} 발행 완료`,
+              : `산출물 리비전 r${outcome.base_publication} 발행 완료`,
             'success',
           )
           await syncFromServer()
@@ -1509,7 +1510,7 @@ export function ArtifactDraftEditor({
             type="button"
             className="btn-primary kn-btn-compact"
             disabled=${publishing || hasDirty}
-            title=${hasDirty ? '먼저 미저장 블록을 저장하세요' : '현재 초안 리비전을 아티팩트로 발행'}
+            title=${hasDirty ? '먼저 미저장 블록을 저장하세요' : '현재 초안 리비전을 산출물로 발행'}
             onClick=${() => void handlePublish()}
             data-testid="artifact-draft-publish-btn"
           >
@@ -1544,7 +1545,7 @@ export function ArtifactDraftEditor({
                         setCopiedSetupCmd(true)
                         pushShellToast('설치 명령을 복사했습니다.', 'success')
                       } else {
-                        pushShellToast('클립보드 복사를 지원하지 않는 환경입니다.', 'warning')
+                        pushShellToast(tCommon('clipboardUnsupported'), 'warning')
                       }
                     })
                   }}
@@ -1646,7 +1647,7 @@ export function ArtifactDraftEditor({
                   data-testid=${`orphaned-copy-btn-${item.id}`}
                   onClick=${() => {
                     void copyToClipboard(item.text).then((ok) => {
-                      pushShellToast(ok ? '미저장 본문을 복사했습니다.' : '클립보드 복사를 지원하지 않는 환경입니다.', ok ? 'success' : 'warning')
+                      pushShellToast(ok ? '미저장 본문을 복사했습니다.' : tCommon('clipboardUnsupported'), ok ? 'success' : 'warning')
                     })
                   }}
                 >
@@ -1799,6 +1800,8 @@ export function ArtifactDraftEditor({
                 const anchorSource = renderDraftBlockAnchorSource(block.body)
                 const value = dirtyTextByBlock[block.id]?.text ?? serverText
                 const isDirty = dirtyTextByBlock[block.id] !== undefined
+                // A text that was cleared here and not saved is still on the server.
+                const isEmpty = block.body.kind === 'divider' || (value.trim() === '' && serverText.trim() === '')
                 const hasRemoteBanner = remoteChangedDirtyIds.includes(block.id)
                 const isNested = block.parent !== null
                 return html`
@@ -1839,7 +1842,7 @@ export function ArtifactDraftEditor({
                         </button>
                         <${ConfirmButton}
                           label="블록 삭제"
-                          question=${block.body.kind === 'divider' || value.trim() === '' ? null : '지우면 되돌릴 수 없습니다.'}
+                          question=${isEmpty ? null : '지우면 되돌릴 수 없습니다.'}
                           className="btn-ghost kn-btn-compact"
                           onConfirm=${() => void deleteBlock(block.id)}
                         >삭제<//>

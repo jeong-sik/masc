@@ -6,19 +6,21 @@ let get = function Ok value -> value | Error detail -> fail detail
 let keeper_name = "original-host-result-owner"
 let marker = "original-host-result-after-completed-effect"
 
-let with_workspace f =
+let with_workspace_in f =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   Masc_test_deps.init_eio_clock ~sw env;
   Fs_compat.set_fs env#fs;
   let base_path = Filename.temp_dir "keeper-host-result-" "" in
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
-  f base_path
+  f ~env ~sw base_path
 
-let project_with_producer ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
+let with_workspace f = with_workspace_in (fun ~env:_ ~sw:_ base_path -> f base_path)
+
+let project_with_producer ?descriptor ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
     ?(effect_state = Keeper_tools_agent_core.Terminal_effect_open)
     ?(loading_plan = Host.All_on_demand) ?read_arrived ?(raw_trace_run = None)
     ~base_path ~stop ~terminal_error handler =
-  let tool = Agent_core.Tool.create ~name:"CompleteEffect" ~description:"Complete an effect once"
+  let tool = Agent_core.Tool.create ?descriptor ~name:"CompleteEffect" ~description:"Complete an effect once"
       ~parameters:[{Agent_core.Types.name="input";description="original call data";
         param_type=String;required=false}] handler in
   let arrived_stimuli =
@@ -39,9 +41,9 @@ let project_with_producer ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
   | Ok _ -> fail "one original tool required"
   | Error error -> fail (Agent_core.Error.to_string error)
 
-let project ?result_scope ?hooks ?effect_state ?loading_plan ?read_arrived
+let project ?descriptor ?result_scope ?hooks ?effect_state ?loading_plan ?read_arrived
     ?raw_trace_run ~base_path ~stop ~terminal_error handler =
-  fst (project_with_producer ?result_scope ?hooks ?effect_state
+  fst (project_with_producer ?descriptor ?result_scope ?hooks ?effect_state
     ?loading_plan ?read_arrived ?raw_trace_run ~base_path ~stop ~terminal_error handler)
 
 let stop = Host.Terminal_tool_boundary {tool_name="CompleteEffect";outcome=Durable_stimulus_deferred}
@@ -157,6 +159,35 @@ let test_host_response_names_each_payload () = with_workspace (fun base_path ->
   check string "a marker already in the result stays as it is" content
     (respond ~min_result_bytes:0 content None |> member "content" |> to_string))
 
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job -> String.ends_with ~suffix (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* A result under the preview's size never goes as a marker, and a longer one
+   does. A worker decides either, once for a body [content] and a block share,
+   and the response is the one a caller without a pool writes. *)
+let test_text_bodies_are_weighed_on_the_pool () = with_workspace_in (fun ~env ~sw base_path ->
+  let producer = get (Outbox.host_producer ~origin:(Keeper_continuation_channel.unrouted "test receipt")
+      ~base_path ~keeper_name ~runtime_label:"host-result-fixture" ~turn_count:7) in
+  let respond body = get (Outbox.host_response producer ~min_result_bytes:0 ~success:true
+      ~content:body ~content_blocks:(Some [Llm_provider.Types.Text body])) in
+  let kept = String.make (Tool_blob_store.preview_max / 2) 'k' in
+  let named = String.make (4 * Tool_blob_store.preview_max) 'n' in
+  let without_pool = List.map respond [kept; named] in
+  let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+    let weighed () = pool_jobs_named "Keeper_client_tool_outbox.text_or_marker" in
+    let before = weighed () in
+    let with_pool = List.map respond [kept; named] in
+    check (list string) "the same responses"
+      (List.map Yojson.Safe.to_string without_pool) (List.map Yojson.Safe.to_string with_pool);
+    check int "one job for each body" 2 (weighed () - before)))
+
 let test_stop_retains_before_transport_return () = with_workspace (fun base_path ->
   let terminal_error = ref None and effects = ref 0 in
   let before = load base_path in
@@ -248,6 +279,41 @@ let test_disconnect_before_write_retains_ordinary_original () = with_workspace (
     get (Outbox.settle_after_turn delivered ~stop_reason:(Completed {provider_turn_ordinal=1})));
   check int "transport loss leaves the original for a later consumer" 1
     (List.length (Outbox.receipt_ids (load base_path))))
+
+(* The client drops the answer to a call that it withdrew. A Keeper that is told
+   nothing cannot know whether the effect it asked for happened. *)
+let test_a_withdrawn_call_leaves_the_word_that_it_did_not_run () = with_workspace (fun base_path ->
+  let effects = ref 0 and attempted = ref 0 in
+  let ask tool call_id =
+    let call = Runtime_tool_withdrawal.create () in
+    Runtime_tool_withdrawal.withdraw call;
+    Runtime_tool_withdrawal.during call (fun () ->
+      (tool : Host.dynamic_tool).call ~call_id (`Assoc ["input",`String "asked-for"])) in
+  let word = Eio.Switch.run (fun result_scope ->
+    let tool = project ~result_scope:(Some result_scope) ~base_path ~stop:(Some stop)
+      ~terminal_error:(ref None) (fun _ -> incr effects; returned ())
+      |> Keeper_official_client_attempt.fence_effect_capable_call
+           ~observe_effect_attempted:(fun () -> incr attempted) in
+    let answer = ask tool "withdrawn-call" in
+    check int "no effect" 0 !effects;
+    check int "and none that the turn must account for" 0 !attempted;
+    check bool "it is no success" false answer.success;
+    check bool "and stops no turn" true (Option.is_none answer.abort_turn);
+    check bool "nothing can mark it delivered" true (Option.is_none answer.on_response_sent);
+    ignore (tool.call ~call_id:"next-call" (`Assoc []));
+    check int "the next call runs" 1 !effects;
+    check int "and its effect counts" 1 !attempted;
+    answer.content) in
+  let pending = load base_path in
+  check int "the next turn gets the result and the word" 2
+    (List.length (Outbox.receipt_ids pending));
+  check int "which is not taken for a result" 1 (List.length (Outbox.words pending));
+  let context = String.concat "\n" (Outbox.developer_context pending) in
+  List.iter
+    (fun bytes ->
+       check bool ("the next turn reads " ^ bytes) true
+         (String_util.contains_substring context bytes))
+    [ word; "withdrawn-call"; "CompleteEffect"; "asked-for" ])
 
 let test_post_hook_failure_preserves_original_before_substitution () = with_workspace (fun base_path ->
   let effects = ref 0 and terminal_error = ref None in
@@ -709,6 +775,75 @@ let receipt_files base_path =
   Sys.readdir directory |> Array.to_list |> List.sort String.compare
   |> List.map (fun name ->
     name, In_channel.with_open_bin (Filename.concat directory name) In_channel.input_all)
+
+(* The server stops, or a person stops the turn, while its calls are under way. The next
+   turn goes on from the list of how they ended. A call that is missing from that list is
+   the one that may have changed something. *)
+let test_a_call_that_the_end_of_the_turn_interrupts_is_told () = with_workspace (fun base_path ->
+  let exception Turn_ended in
+  let secret = "synthetic-secret-of-an-interrupted-call" in
+  let asked call =
+    `Assoc (("input",`String call)
+            :: if List.mem call ["in review"; "running"] then ["password",`String secret] else [])
+  in
+  let under_way = Eio.Stream.create max_int in
+  let never_ends () = Eio.Stream.add under_way (); Eio.Fiber.await_cancel () in
+  let hooks = {Agent_core.Hooks.empty with
+    pre_tool_use=Some (function
+      | PreToolUse {input;_} when input=asked "in review" -> never_ends ()
+      | _ -> Continue);
+    post_tool_use=Some (function
+      | PostToolUse {input;_} when input=asked "returned" -> never_ends ()
+      | _ -> Continue)} in
+  (match
+     Eio.Switch.run (fun result_scope ->
+       let tool = project ~result_scope:(Some result_scope) ~hooks ~base_path ~stop:None
+           ~terminal_error:(ref None)
+           (fun input -> if input=asked "running" then never_ends () else returned ()) in
+       let ask call = ignore (tool.call ~call_id:call (asked call)) in
+       ask "answered";
+       List.iter (fun call ->
+           Eio.Fiber.fork ~sw:result_scope (fun () -> ask call);
+           Eio.Stream.take under_way)
+         ["in review"; "running"; "returned"];
+       raise Turn_ended)
+   with
+   | () -> fail "the turn did not end"
+   | exception Turn_ended -> ());
+  let pending = load base_path in
+  let words = Outbox.words pending in
+  let told receipt_id =
+    let open Yojson.Safe.Util in
+    let receipt = Yojson.Safe.from_file
+        (Filename.concat (outbox_directory ~keeper_name base_path) (receipt_id ^ ".json")) in
+    let field = if List.mem receipt_id words then "no_result" else "content" in
+    let call = receipt |> member "call_id" |> to_string in
+    check string "the arguments say which call it was" call
+      (receipt |> member "arguments" |> member "known" |> member "input" |> to_string);
+    check bool "the receipt keeps the secret of a call" false
+      (String_util.contains_substring (Yojson.Safe.to_string receipt) secret);
+    call,
+    receipt |> member "response" |> member field |> to_string in
+  check (list (pair string string)) "how each call of the turn ended"
+    [ "answered", marker
+    ; "in review", Tool_guidance.to_string Tool_guidance.Turn_ended_before_start
+    ; "returned", marker
+    ; "running", Keeper_transcript_unit.interrupted_tool_result_content ]
+    (List.sort Stdlib.compare (List.map told (Outbox.receipt_ids pending)));
+  check bool "the next turn reads the secret of a call" false
+    (String_util.contains_substring (String.concat "\n" (Outbox.developer_context pending)) secret))
+
+(* The client tells the model in the same turn that the call failed. *)
+let test_a_call_that_raises_for_itself_is_not_told_again () = with_workspace (fun base_path ->
+  let exception Own_failure in
+  let descriptor =
+    Agent_core.Tool.terminal_descriptor Agent_core.Tool_contract.Effect_outcome_unknown in
+  let tool = project ~descriptor ~base_path ~stop:None ~terminal_error:(ref None)
+      (fun _ -> raise Own_failure) in
+  (match tool.call ~call_id:"raises" (`Assoc []) with
+   | (_ : Host.dynamic_tool_result) -> fail "the tool's exception was lost"
+   | exception Own_failure -> ());
+  check (list string) "the next turn hears nothing of it" [] (Outbox.receipt_ids (load base_path)))
 
 let vendor_receipt ~call_id ~tool_name response =
   {Outbox.thread_id="carrier-thread"; turn_id="carrier-turn"; call_id; tool_name;
@@ -1597,6 +1732,9 @@ let () = run "Original official-client host result retention"
     test_case "ordinary completion ACKs only frozen physical writes" `Quick test_ordinary_tool_acknowledges_only_frozen_physical_writes;
     test_case "cut multibyte result is retained and sendable" `Quick test_cut_multibyte_result_is_retained_and_sendable;
     test_case "disconnect before write preserves ordinary original" `Quick test_disconnect_before_write_retains_ordinary_original;
+    test_case "a withdrawn call leaves the word that it did not run" `Quick test_a_withdrawn_call_leaves_the_word_that_it_did_not_run;
+    test_case "a call that the end of the turn interrupts is told" `Quick test_a_call_that_the_end_of_the_turn_interrupts_is_told;
+    test_case "a call that raises for itself is not told again" `Quick test_a_call_that_raises_for_itself_is_not_told_again;
     test_case "original is retained before later post-hook failure" `Quick test_post_hook_failure_preserves_original_before_substitution;
     test_case "retention failure prevents safe consumption claim" `Quick test_retention_failure_cannot_claim_safe_consumption;
     test_case "retention failure keeps the proven committed effect" `Quick test_retention_failure_keeps_proven_effect;
@@ -1606,6 +1744,7 @@ let () = run "Original official-client host result retention"
     test_case "original that reads back different creates no receipt" `Quick test_original_that_reads_back_different_creates_no_receipt;
     test_case "screenshot receipt names its bytes by blob address" `Quick test_screenshot_receipt_names_bytes_by_address;
     test_case "host response names each payload by address" `Quick test_host_response_names_each_payload;
+    test_case "text bodies are weighed on the pool" `Quick test_text_bodies_are_weighed_on_the_pool;
     test_case "source identity deduplicates exact originals across mixed producers" `Quick test_producer_identity_and_vendor_coexistence;
     test_case "shared context preserves retained originals in order" `Quick test_shared_context_preserves_each_retained_result;
     test_case "carrier names retained media by identity" `Quick test_carrier_names_media_by_identity;

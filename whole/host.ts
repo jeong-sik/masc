@@ -497,11 +497,15 @@ await part('masc is started again', async () => {
   await stays('after-mend', HARU, 'design_edit', MEND)
   await keeps('after-another-edit', HARU, 'design_edit', { draft: at(night), page: [{ old: '다음 편지 배', new: '다음 배' }], see: ['390'] }, ISLAND)
 
-  // The rows of the drawings stay, and their files are gone.
+  // The rows of the drawings stay, and their files are gone. A draft says so until somebody looks at it, and then all is as it was.
   const whole = await lasting('whole')
   await end()
   rmSync(join(room, 'state/drawn'), { recursive: true })
   await begin()
+  const { text: gone } = await call('thrown-away-design', HARU, 'design_read', { of: ISLAND })
+  const drafts = [...gone.matchAll(new RegExp(`^ {2}${ISLAND}/(\\d+), by .*$`, 'gm'))]
+  check('a draft whose drawing was thrown away says so', drafts.length > 0 && drafts.every(([line]) => line.endsWith(': not drawn yet')), gone)
+  for (const [, n] of drafts) await call(`look-again-${n}`, HARU, 'design_look', { of: [at(Number(n))] })
   compare('after the drawings were thrown away', whole, await lasting('drawn-again'))
 })
 

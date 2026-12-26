@@ -318,25 +318,20 @@ let close_admission t (turn_stop : turn_stop_state) stop =
                Runtime_official_client_tool.prefer_host_stop ~previous stop)))
 ;;
 
+(* A withdrawn call leaves the line, and the host answers it without starting it. *)
 let run_reserved t turn_stop reservation ~on_stop ~on_withdrawn call =
   Fun.protect ~finally:reservation.finish (fun () ->
-    match
-      Runtime_tool_withdrawal.wait (fun () ->
-        List.iter Eio.Promise.await reservation.predecessors)
-    with
-    | None ->
-      on_withdrawn ();
-      Some
-        { outcome = Runtime_official_client_mcp.(not_started_result Withdrawn)
-        ; delivery_observer = (fun () -> ignore)
-        ; stop = None
-        }
-    | Some () ->
-      let response = call () in
-      Option.iter (fun response -> Option.iter (fun stop ->
-        on_stop stop;
-        close_admission t turn_stop stop) response.stop) response;
-      response)
+    (match
+       Runtime_tool_withdrawal.wait (fun () ->
+         List.iter Eio.Promise.await reservation.predecessors)
+     with
+     | None -> on_withdrawn ()
+     | Some () -> ());
+    let response = call () in
+    Option.iter (fun response -> Option.iter (fun stop ->
+      on_stop stop;
+      close_admission t turn_stop stop) response.stop) response;
+    response)
 ;;
 
 let begin_turn t =
@@ -381,6 +376,11 @@ let await_host_stop t =
     | None, (Admission_open | Admission_draining) -> boundary_stop)
 ;;
 
+let await_calls t =
+  List.iter Eio.Promise.await
+    (Stdlib.Mutex.protect t.schedule_mutex (fun () -> t.pending_reservations))
+;;
+
 let message_request_id = function
   | `Assoc fields ->
     (match List.assoc_opt "id" fields with
@@ -393,8 +393,8 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
   (* Core MCP validates its phase, call shape and argument object before
      guarded_call_tool. Resolve the per-session state and reserve the producer
      schedule while still owning this short protocol lock, then release it
-     before waiting or executing. The tools/call continuation only encodes its
-     result and mutates no session. *)
+     before waiting or executing. Keep the cancellation registration while
+     encoding and writing the response, independently of that reservation. *)
   let req_session_id =
     match session_id_header request with
     | No_session_id -> Ok None
@@ -407,14 +407,19 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
     let is_initialize = Runtime_official_client_mcp.is_initialize_request message in
     let fresh_sid = if is_initialize then Some (t.fresh_session_id ()) else None in
     Eio.Mutex.lock t.dispatch_mutex;
+    let release_call = ref (fun () -> ()) in
     let response_boundary = ref (fun () -> ()) in
+    let finish_response () =
+      !release_call ();
+      !response_boundary ()
+    in
     let boundary_transferred = ref false in
     let locked = ref true in
     let release_protocol () =
       if !locked then begin locked := false; Eio.Mutex.unlock t.dispatch_mutex end in
     Fun.protect ~finally:(fun () ->
       release_protocol ();
-      if not !boundary_transferred then !response_boundary ()) (fun () ->
+      if not !boundary_transferred then finish_response ()) (fun () ->
       let target_session =
         match fresh_sid, req_sid with
         | Some _, (None | Some _) ->
@@ -453,7 +458,7 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
                     (* The refusal is a result too, and printing one waits for
                        the pool. *)
                     release_protocol ();
-                    Some Runtime_official_client_mcp.(not_started_result Turn_closed)
+                    Some Runtime_official_client_mcp.turn_closed_result
                   | Admission_open ->
                     let turn_stop = t.turn_stop in
                     let reservation = reserve_tool t execution_mode in
@@ -482,6 +487,7 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
            try
              match
                Runtime_official_client_mcp.handle_message
+                 ~defer_release:(fun release -> release_call := release)
                  ~session:target_session
                  ~server_name:t.server_name
                  ~tool_specs:guarded_tool_specs
@@ -522,7 +528,7 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
                  , snap.negotiated_protocol_version
                  , issued_session_id
                  , !after_response_sent
-                 , !response_boundary )
+                 , finish_response )
            with
            | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
            | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -601,7 +607,7 @@ let content_length request =
   | _ :: _ :: _ -> Error "duplicate Content-Length"
 ;;
 
-let handle_message t ~request ~tool_specs ~tool_execution_mode ~call_tool body =
+let handle_message t ~input_ended ~request ~tool_specs ~tool_execution_mode ~call_tool body =
   match
     try Ok (Yojson.Safe.from_string body) with
     | Yojson.Json_error detail -> Error detail
@@ -653,14 +659,39 @@ let handle_message t ~request ~tool_specs ~tool_execution_mode ~call_tool body =
        (match
           respond_json ?protocol_version ?session_id `OK response
         with
-        | response -> fun writer ->
+        | response ->
+          (* An answer written to a client that left raises nothing, so once the input
+             has ended nothing says that the answer is read. This is looked at before
+             the write: a client may close the connection as soon as it has its answer. *)
+          let after_response_sent =
+            match after_response_sent with
+            | Some _ when Eio.Promise.is_resolved input_ended ->
+              Log.Runtime_agent.info
+                "official client ended its input before the answer to a tool call; the next \
+                 turn gets the result too (request=%s)"
+                (Yojson.Safe.to_string (message_request_id message));
+              None
+            | Some _ | None -> after_response_sent
+          in
+          fun writer ->
           Fun.protect ~finally:boundary (fun () ->
             response writer;
             Option.iter (fun notify -> notify ()) after_response_sent)
         | exception exn -> boundary (); raise exn))
 ;;
 
-let handle_post t ~tool_specs ~tool_execution_mode ~call_tool request body =
+(* [handle] gets a promise that is resolved if the input ends while [handle] runs. *)
+let watching_input ~input_ends handle =
+  let input_ended, note = Eio.Promise.create () in
+  Eio.Fiber.first
+    (fun () ->
+       input_ends ();
+       Eio.Promise.resolve note ();
+       Eio.Fiber.await_cancel ())
+    (fun () -> handle ~input_ended)
+;;
+
+let handle_post t ~input_ends ~tool_specs ~tool_execution_mode ~call_tool request body =
   if not (accepts_streamable_mcp request)
   then (
     reject t;
@@ -697,7 +728,20 @@ let handle_post t ~tool_specs ~tool_execution_mode ~call_tool request body =
            "official-client MCP request body read failed: %s"
            (Printexc.to_string exn);
          respond `Bad_request "failed to read MCP request body"
-       | Ok body -> handle_message t ~request ~tool_specs ~tool_execution_mode ~call_tool body)
+       | Ok body ->
+         (* The answer is written inside too. [Fiber.first] drops what it was to return
+            when its caller is cancelled, and that would hold the turn's stop boundary. *)
+         fun writer ->
+         watching_input ~input_ends (fun ~input_ended ->
+           handle_message
+             t
+             ~input_ended
+             ~request
+             ~tool_specs
+             ~tool_execution_mode
+             ~call_tool
+             body
+             writer))
 ;;
 
 (* A client may end its session without naming the version. *)
@@ -736,7 +780,17 @@ let handle_delete t request =
      | Ok () -> respond `No_content "")
 ;;
 
-let request_handler t ~path ~tool_specs ~tool_execution_mode ~call_tool _client_addr request body =
+let request_handler
+      t
+      ~path
+      ~tool_specs
+      ~tool_execution_mode
+      ~call_tool
+      ~input_ends
+      _client_addr
+      request
+      body
+  =
   if not (String.equal (Uri.path (Cohttp.Request.uri request)) path)
   then respond `Not_found "Not found"
   else if not (origin_is_admitted request)
@@ -754,7 +808,8 @@ let request_handler t ~path ~tool_specs ~tool_execution_mode ~call_tool _client_
   else (
     record_authenticated_request t;
     match Cohttp.Request.meth request with
-    | `POST -> handle_post t ~tool_specs ~tool_execution_mode ~call_tool request body
+    | `POST ->
+      handle_post t ~input_ends ~tool_specs ~tool_execution_mode ~call_tool request body
     | `GET ->
       reject t;
       respond `Method_not_allowed "SSE is not enabled for this endpoint"
@@ -762,6 +817,34 @@ let request_handler t ~path ~tool_specs ~tool_execution_mode ~call_tool _client_
     | _ ->
       reject t;
       respond `Method_not_allowed "Method not allowed")
+;;
+
+(* Returns once nothing more can come from the client. It is asked while a request is
+   answered, when a client sends nothing more. One that sends its next request early
+   still waits.
+   A client that left looks the same here as one that closed only its sending half and
+   still reads. Neither takes its request back (RFC 9112 section 9.6, MCP 2025-11-25),
+   so the call goes on and is answered. *)
+let input_ends input () =
+  match Eio.Buf_read.at_end_of_input input with
+  | true | (exception Eio.Io _) -> ()
+  | false -> Eio.Fiber.await_cancel ()
+;;
+
+(* [Cohttp_eio.Server.run] serves a connection the same way, but does not show its
+   input to the handler, and the handler has to see it end. *)
+let serve_connection handler flow client_addr =
+  Eio.Switch.run
+  @@ fun sw ->
+  let input = Eio.Buf_read.of_flow ~max_size:max_int flow in
+  let server =
+    Cohttp_eio.Server.make ~callback:(handler ~input_ends:(input_ends input)) ()
+  in
+  try
+    Eio.Buf_write.with_flow flow (fun output ->
+      Cohttp_eio.Server.callback server (sw, client_addr) input output)
+  with
+  | Eio.Io (Eio.Net.E (Eio.Net.Connection_reset _), _) -> ()
 ;;
 
 let server_name (t : t) = t.server_name
@@ -822,14 +905,12 @@ let start ~sw ~net ~secure_random ~server_name ~tool_specs ~tool_execution_mode 
     ; turn_stop = make_turn_stop ()
     }
   in
-  let server =
-    Cohttp_eio.Server.make
-      ~callback:(request_handler t ~path ~tool_specs ~tool_execution_mode ~call_tool)
-      ()
-  in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     (try
-       Cohttp_eio.Server.run socket server ~on_error:(record_connection_failure t)
+       Eio.Net.run_server
+         socket
+         (serve_connection (request_handler t ~path ~tool_specs ~tool_execution_mode ~call_tool))
+         ~on_error:(record_connection_failure t)
      with
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | exn -> record_listener_failure t exn);

@@ -19,15 +19,15 @@ val create
 
 val frame
   :  t
-  -> block_kind_at:(int -> Complete_stream_state.block_kind option)
+  -> is_tool_use_at:(int -> bool)
   -> empty:bool
   -> ((Types.sse_event -> unit) -> unit)
   -> unit
-(** [frame t ~block_kind_at ~empty deliver] is one frame off the wire.
+(** [frame t ~is_tool_use_at ~empty deliver] is one frame off the wire.
     [deliver show] calls [show] for each event the consumer is to see.
-    [block_kind_at] answers for a stop event, which carries only its block's
-    index. [empty] says the frame decoded to no event: it is no chunk of the
-    answer and is not measured. *)
+    [is_tool_use_at] says whether the block at an index is a tool call, and is
+    asked after the accumulator has taken the event. [empty] says the frame
+    decoded to no event: it is no chunk of the answer and is not measured. *)
 
 val take_output : t -> Http_stream_reader.dispatched_event
 (** [Output] when an event since the last call carried production, which is what

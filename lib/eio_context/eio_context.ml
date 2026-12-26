@@ -8,9 +8,9 @@
 
 type eio_net = [`Generic | `Unix] Eio.Net.ty Eio.Resource.t
 
-(* What another domain queues for the owner domain. A caller of
-   [run_on_owner_domain] waits for an [Awaited] task's promise; nobody waits
-   for a [Posted] one. *)
+(* What is queued for the owner domain: by another domain, or by the owner
+   itself through [root_post]. A caller of [run_on_owner_domain] waits for an
+   [Awaited] task's promise; nobody waits for a [Posted] one. *)
 type owner_task =
   | Awaited of (unit -> unit)
   | Posted of (unit -> unit)
@@ -195,6 +195,16 @@ let owner_post () =
   match Atomic.get current_sw with
   | None -> None
   | Some binding when binding.owner_domain = Domain.self () -> None
+  | Some binding -> Some (fun task -> Eio.Stream.add binding.dispatch_stream (Posted task))
+
+(* The owner domain posts here too. A fiber it forked itself would start with
+   everything bound on the caller, whichever switch the fiber belongs to. The
+   dispatcher's fiber carries nothing of the caller. *)
+let root_post () =
+  match Atomic.get current_sw with
+  | None -> None
+  | Some binding
+    when binding.owner_domain = Domain.self () && not (takes_fibers binding.switch) -> None
   | Some binding -> Some (fun task -> Eio.Stream.add binding.dispatch_stream (Posted task))
 
 let run_on_owner_domain (type a) (f : unit -> a) : a =

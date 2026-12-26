@@ -218,7 +218,8 @@ let test_same_id_expiry () =
   Alcotest.(check bool) "no expired post" false (Hashtbl.mem reloaded.posts comment_id);
   Alcotest.(check int) "one retained vote" 1 (Hashtbl.length reloaded.vote_log);
   Alcotest.(check bool) "the surviving vote belongs to the comment" true
-    (current_vote_for_comment reloaded ~voter ~comment_id = Ok (Some Up));
+    (Masc_test_deps.current_vote reloaded ~reader ~voter (Reaction_comment, comment_id)
+      = Ok (Some Up));
   Alcotest.(check int) "one retained reaction" 1 (Hashtbl.length reloaded.reactions);
   Hashtbl.iter (fun _ (reaction : reaction) ->
     Alcotest.(check bool) "reaction still points to the comment" true
@@ -340,8 +341,7 @@ let insert_filler_comment store (post : post) =
   let post_id = Post_id.to_string post.id in
   let author = Result.get_ok (Agent_id.of_string "commenter") in
   let comment =
-    { patchbay_work = None
-    ; id = Comment_id.generate ()
+    { id = Comment_id.generate ()
     ; post_id = post.id
     ; parent_id = None
     ; author

@@ -12,6 +12,9 @@ module Screen = Masc_tui_protocol.Wire_models
 module Sent = Masc_tui_protocol.Wire_models_write
 module Wire = Runtime_models_wire
 
+let revision = Runtime_config_projection.config_source_revision_of_text "[runtime]\n"
+let sent_revision = Runtime_config_projection.config_source_revision_to_string revision
+
 (* {1 Steps} *)
 
 (* As the screen has a step and as the server reads it: one that says all a step
@@ -255,7 +258,7 @@ let change =
   testable (fun ppf change -> Yojson.Safe.pp ppf (Wire.change_to_yojson change)) ( = )
 
 let test_the_server_reads_every_change () =
-  let body = Sent.body ~expected_revision:"r1" (Edit (List.map fst changes)) in
+  let body = Sent.body ~expected_revision:sent_revision (Edit (List.map fst changes)) in
   match Wire.changes_of_yojson (Yojson.Safe.Util.member "changes" body) with
   | Ok read -> check (list change) "each as the screen means it" (List.map snd changes) read
   | Error reason ->
@@ -303,8 +306,8 @@ let accounts : (Sent.connection * Connection.account) list =
 
 let test_the_server_reads_every_connection () =
   let reads (sent : Sent.changes) (wanted : Connection.wanted) =
-    let body = Yojson.Safe.to_string (Sent.body ~expected_revision:"r1" sent) in
-    let meant : Connection.request = { expected_revision = "r1"; wanted } in
+    let body = Yojson.Safe.to_string (Sent.body ~expected_revision:sent_revision sent) in
+    let meant : Connection.request = { expected_revision = revision; wanted } in
     match Connection.request_of_body body with
     | Ok request -> check bool body true (request = meant)
     | Error reason -> failf "the server cannot read %s: %s" body reason

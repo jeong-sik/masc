@@ -106,7 +106,7 @@ export function ConnectorActivity({ id, activity, personal }: {
   const title = `${providers[id]}에서 주고받은 글`
   return html`<section className="conn-activity" aria-label=${title} data-service=${id}>
     <div className="conn-activity-heading">
-      <h3>${title}</h3><span>${personal ? '내 Keeper' : '내가 볼 수 있는 Keeper 모두'}</span>
+      <h3>${title}</h3><span>${personal ? '개인 Keeper' : '내가 볼 수 있는 Keeper 모두'}</span>
       <a href=${'#' + connectorTimelinePath({ kind: 'service', service: id }, personal)}
         aria-label=${`${title} 타임라인`}>타임라인 <${ExternalLink} size=${13} aria-hidden="true" /></a>
     </div>

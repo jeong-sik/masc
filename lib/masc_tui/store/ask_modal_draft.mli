@@ -41,6 +41,10 @@ val ask_question_response :
 
 val ask_modal_all_answered : Model.ask_modal -> bool
 
+val escape_discards_draft : Model.ask_modal -> bool
+(** Esc in a text editor returns to the choices. Closing the Add-on sheet
+    from the choices discards the answers to all its questions. *)
+
 val ask_modal_build_answers :
   Model.ask_modal -> ((string * Wire_approvals.ask_response) list, int) result
 

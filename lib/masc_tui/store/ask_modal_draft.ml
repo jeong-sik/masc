@@ -92,6 +92,11 @@ let ask_modal_all_answered (modal : Model.ask_modal) =
        (fun q -> Option.is_some (ask_question_response modal q))
        modal.Model.ask.questions
 
+let escape_discards_draft (modal : Model.ask_modal) =
+  Option.is_some modal.lane_addon_declaration_id && not modal.editing_free_text
+  && List.exists (fun question -> Option.is_some (ask_question_response modal question))
+       modal.ask.questions
+
 let ask_modal_build_answers (modal : Model.ask_modal) =
   let rec loop idx acc = function
     | [] ->

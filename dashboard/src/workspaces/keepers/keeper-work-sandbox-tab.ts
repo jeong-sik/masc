@@ -3,7 +3,7 @@
  *
  * - Linked tasks assigned to this Keeper
  * - Virtualized paginated `tool-calls?limit=50` `<DataTable>` & `tool-stats`
- * - Operator-Note editor (`GET/POST /api/v1/keepers/:k/operator-note`)
+ * - What the operator says to the next turn (`KeeperNextTurnWords`)
  * - Keeper sandbox and attributed tool usage from Query.keeperSandbox
  */
 
@@ -19,13 +19,10 @@ import {
   useRef,
   useState,
   type SyntheticEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import { InlineSpinner } from '../../components/common/inline-spinner'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
-import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { pushShellToast } from '../../shell/shell-state'
+import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import {
   canAccessKeeperChat,
   canAccessKeeperPrivateContent,
@@ -36,18 +33,17 @@ import {
 } from './keeper-access'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { KeeperForks } from './keeper-forks'
+import { KeeperNextTurnWords } from './keeper-next-turn-words'
 import { SandboxToolUsage } from './sandbox-tool-usage'
 import { KeeperSandboxTerminal } from './keeper-sandbox-terminal'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
 import { recordedToolOutcomeTone } from '../../lib/recorded-tool-outcome'
 import { fetchKeeperLinkedTasksApi } from './keeper-linked-tasks-api'
-import { fetchKeeperOperatorNoteApi, saveKeeperOperatorNoteApi } from './keeper-operator-note-api'
 import { fetchKeeperToolCallsApi, fetchKeeperToolStatsApi } from './keeper-turn-evidence-api'
 import type { KeeperOwnership, KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
 import { ROUTE, keeperPath } from '../../routes/paths'
 import { openScreenLabel } from '../../routes/screen-name'
-import { isImeComposing } from '../../lib/keyboard'
 
 export interface KeeperWorkSandboxTabProps {
   readonly keeperName: string
@@ -282,10 +278,10 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
       ${canReadWork
         ? html`<${KeeperLocalWork} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} hasActiveTask=${hasActiveTask} tasksReceived=${tasksRead.received} />`
         : personOwned
-          ? html`<p className="kp-card" data-testid="keeper-work-owner-only" role="status">이 화면에서는 운영자 노트와 도구별 통계·개별 호출 내역을 개인 Keeper 소유자에게만 표시합니다. 관리자는 샌드박스 상태와 호출 합계도 볼 수 있습니다.</p>`
+          ? html`<p className="kp-card" data-testid="keeper-work-owner-only" role="status">이 화면에서는 다음 턴에 전할 말과 도구별 통계·개별 호출 내역을 개인 Keeper 소유자에게만 표시합니다. 관리자는 샌드박스 상태와 호출 합계도 볼 수 있습니다.</p>`
           : !operatorOwned
-            ? html`<p className="kp-card" data-testid="keeper-work-ownership-unknown" role="status">Keeper 소유권을 확인할 수 없어 운영자 노트와 도구 호출 통계·내역이 차단되었습니다.</p>`
-            : html`<p className="kp-card">운영자 노트와 도구 호출 통계·내역은 작업 공간 구성원 로그인 후 사용할 수 있습니다.</p>`}
+            ? html`<p className="kp-card" data-testid="keeper-work-ownership-unknown" role="status">Keeper 소유권을 확인할 수 없어 다음 턴에 전할 말과 도구 호출 통계·내역이 차단되었습니다.</p>`
+            : html`<p className="kp-card">다음 턴에 전할 말과 도구 호출 통계·내역은 작업 공간 구성원 로그인 후 사용할 수 있습니다.</p>`}
     </div>
   `
 }
@@ -300,105 +296,17 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
     setToolCallsOpen((cur) => (cur === null ? hasActiveTask : cur))
   }, [tasksReceived, hasActiveTask])
   const isToolCallsOpen = toolCallsOpen ?? false
-  const session = authSession.value
-  const canEditNote = canAdminOperatorKeeper(ownership, session)
-  const canReadToolCalls = canAccessKeeperPrivateContent(ownership, session)
-  const adminLocked = !canEditNote
-  const noteRead = useKeeperRead(useCallback(
-    (signal: AbortSignal) => fetchKeeperOperatorNoteApi(keeperName, signal), [keeperName],
-  ), true)
+  const canReadToolCalls = canAccessKeeperPrivateContent(ownership, authSession.value)
   const statsRead = useKeeperRead(useCallback(
     (signal: AbortSignal) => fetchKeeperToolStatsApi(keeperName, 24, signal), [keeperName],
   ))
-  const { data: note } = noteRead
   const { data: toolStats } = statsRead
-  const [editedNote, setEditedNote] = useState<string | null>(null)
-  const noteDraft = editedNote ?? note?.text ?? ''
-  const [noteSaving, setNoteSaving] = useState(false)
-  const [noteFeedback, setNoteFeedback] = useState<{ kind: 'failed'; text: string } | null>(null)
-  const saving = useRef<AbortController | null>(null)
-  useEffect(() => () => saving.current?.abort(), [])
-
-  const handleSaveNote = async () => {
-    const cur = authSession.peek()
-    if (!canAdminOperatorKeeper(ownership, cur) || saving.current || noteDraft.trim() === '') return
-    const epoch = currentSessionEpoch()
-    const controller = new AbortController()
-    saving.current = controller
-    setNoteSaving(true)
-    setNoteFeedback(null)
-    const result = await saveKeeperOperatorNoteApi(keeperName, noteDraft, controller.signal)
-    if (controller.signal.aborted || !isEpochCurrent(epoch)) return
-    saving.current = null
-    setNoteSaving(false)
-    if (!result.ok) {
-      setNoteFeedback({ kind: 'failed', text: result.error.message })
-      return
-    }
-    noteRead.accept(result.value)
-    setEditedNote(current => current === noteDraft ? null : current)
-    setNoteFeedback(null)
-    pushShellToast('운영자 노트 저장 완료', 'success')
-  }
-
-  const noteBytes = useMemo(() => new TextEncoder().encode(noteDraft).length, [noteDraft])
-
   const statsWarning = toolSourceWarning(toolStats)
   const statsLimited = statsWarning !== null || toolStats?.retained != null
 
   return html`
     <${Fragment}>
-      <!-- Operator-Note Editor -->
-      <section className="kp-card" aria-label="운영자 노트 편집기">
-        <div className="kp-card-head">
-          <h3 title=${`${noteBytes} B`}>운영자 노트</h3>
-          <div className="kp-pill-row">
-            ${noteRead.received && html`
-              <span
-                className="kp-pill"
-                data-tone=${note?.pending ? 'brass' : 'default'}
-                role="status"
-                title=${note?.consumed_turn != null ? `턴 #${note.consumed_turn}에 반영됨 · ${noteBytes} B` : `${noteBytes} B`}
-              >
-                ${note?.pending ? '다음 턴 주입 대기'
-                  : note?.consumed_turn != null ? '반영됨'
-                  : note ? '저장된 노트' : '저장된 노트 없음'}
-              </span>
-            `}
-            ${editedNote !== null && html`<span className="kp-pill" data-tone="warn">저장되지 않은 초안</span>`}
-          </div>
-        </div>
-        <${KeeperReadNotice} label="저장된 운영자 노트" read=${noteRead} />
-        <textarea
-          className="kp-textarea"
-          rows=${3}
-          aria-label="운영자 노트 입력"
-          placeholder="다음 턴 시작 시 Keeper에게 전달할 운영자 지시를 작성하세요… (⌘↵ 저장)"
-          readOnly=${adminLocked}
-          value=${noteDraft}
-          onInput=${(e: SyntheticEvent) => {
-            if (!adminLocked) setEditedNote((e.currentTarget as HTMLTextAreaElement).value)
-          }}
-          onKeyDown=${(e: ReactKeyboardEvent) => {
-            if (adminLocked || isImeComposing(e)) return
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !noteSaving) {
-              e.preventDefault()
-              void handleSaveNote()
-            }
-          }}
-        />
-        <div className="kp-lifecycle-bar">
-          ${adminLocked
-            ? html`<span className="kp-roster-sub" data-testid="keeper-note-admin-locked">운영자 노트 저장은 관리자 전용입니다.</span>`
-            : html`
-                <button type="button" className="btn-primary" disabled=${noteSaving || noteDraft.trim() === ''} onClick=${() => void handleSaveNote()}>
-                  ${noteSaving ? html`<${InlineSpinner} size="xs" /> 저장 중…` : '운영자 노트 저장'}
-                </button>
-              `}
-          ${noteSaving && html`<span className="sr-only" role="status">운영자 노트 저장 중…</span>`}
-          ${noteFeedback?.kind === 'failed' && html`<span className="ap-error" role="alert">저장 실패 · ${noteFeedback.text}</span>`}
-        </div>
-      </section>
+      <${KeeperNextTurnWords} keeperName=${keeperName} ownership=${ownership} />
 
       <!-- Tool Stats 24h Summary -->
       <section className="kp-card" aria-label="도구 호출 통계">

@@ -911,7 +911,7 @@ function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandb
     case 'work-sandbox':
       return {
         description:
-          `운영자 노트·도구 통계·샌드박스 세부 제어는 운영 Keeper에서 제공합니다. 작업 공간 Task는 「${resolveCopy(menuPath(ROUTE.workTasks))}」에서 확인할 수 있습니다.`,
+          `다음 턴에 전할 말·도구 통계·샌드박스 세부 제어는 운영 Keeper에서 제공합니다. 작업 공간 Task는 「${resolveCopy(menuPath(ROUTE.workTasks))}」에서 확인할 수 있습니다.`,
         secondary: { label: openScreenLabel(ROUTE.workTasks), path: ROUTE.workTasks },
       }
     case 'files':

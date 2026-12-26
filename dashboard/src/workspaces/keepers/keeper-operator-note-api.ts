@@ -1,4 +1,4 @@
-/** The note an operator keeps on a Keeper. */
+/** What an operator says to a Keeper once, for its next turn to read. */
 
 import type { Result } from '../../lib/result'
 import { type ApiError, apiGet, apiMutate } from '../../core/transport'
@@ -9,7 +9,7 @@ import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 function decodeKeeperOperatorNote(raw: unknown, keeper: string): KeeperOperatorNoteData {
   if (!isRecord(raw) || raw.keeper !== keeper || typeof raw.pending !== 'boolean'
     || !isRecord(raw.note) || typeof raw.note.text !== 'string') {
-    throw new Error('운영자 노트 응답을 확인할 수 없습니다.')
+    throw new Error('전할 말의 응답을 확인할 수 없습니다.')
   }
   return {
     keeper,

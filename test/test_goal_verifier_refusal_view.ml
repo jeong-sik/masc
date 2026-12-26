@@ -28,9 +28,7 @@ let rejected evidence =
 
 let execution_refusal evidence =
   match V.view (P.phase (rejected evidence)) with
-  | V.Rejected { stage = V.Execution; refusal } -> refusal
-  | V.Rejected { stage = V.Before_dispatch; _ } ->
-    fail "an execution refusal read back as a before-dispatch refusal"
+  | V.Rejected refusal -> refusal
   | _ -> fail "a rejected progress did not read as Rejected"
 
 let run_ended_evidence =

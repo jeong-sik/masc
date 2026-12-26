@@ -10,8 +10,8 @@
     (receipt against its original, before-dispatch change against its
     original authority binding) stay at their current call sites in the
     worker and run on the payloads carried here. [reviewer_refusal] and
-    [Authority_moved.detail] preserve the exact evidence a refusal stands
-    for so those checks read the same bytes as before. *)
+    [Authority_moved] hold the evidence a refusal stands for as it was
+    stored. *)
 
 type run_identity = { run_id : string; started_at : float }
 
@@ -43,12 +43,10 @@ type refusal =
   | Owner_exited of { run : run_identity }
       (** The original was [Dispatch_pending] with no live owner (§2.6).
           Produced from layer 3. *)
-  | Authority_moved of { detail : string }
-      (** A before-dispatch refusal's change evidence, preserved verbatim.
-          The worker re-reads it to authenticate the change against its
-          original. Layer 4 writes new ones. *)
-
-type stage = Before_dispatch | Execution
+  | Authority_moved of Yojson.Safe.t
+      (** The change evidence of a refusal before dispatch, and of no other.
+          The worker authenticates the change against its original. Layer 4
+          writes new ones. *)
 
 type phase =
   | Captured
@@ -59,7 +57,7 @@ type phase =
   | Commit_unknown of Lane_addon_request_progress.commit * Yojson.Safe.t
   | Finished of Lane_addon_request_progress.commit
   | Conflicted of Lane_addon_request_progress.commit * Yojson.Safe.t
-  | Rejected of { stage : stage; refusal : refusal }
+  | Rejected of refusal
   | Subdividing of refusal * Lane_addon_request_progress.successor
   | Subdivided of refusal * Lane_addon_request_progress.successor
 
@@ -77,6 +75,6 @@ val run_json : run_identity -> Yojson.Safe.t
 val run_of_json : Yojson.Safe.t -> (run_identity, string) result
 
 val evidence_json : refusal -> Yojson.Safe.t
-(** The evidence bytes a refusal stands for: the reviewer refusal's stored
-    object, the before-dispatch change parsed back from [detail], or the
+(** The evidence a refusal stands for: the stored object of a reviewer
+    refusal or of a change before dispatch, or the
     [goal_verifier_unknown/v1]-shaped observation of a lost run. *)

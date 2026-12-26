@@ -83,10 +83,16 @@ const HALF = 0.5         // Areas of colour are read from a picture half as wide
 const ICON = 48, CLOSER = 4, CLOSE = 2, EDGE = 4
 export const QUALITY = 86
 
-// Entrances are drawn as they end, and what never ends as it starts.
+// Entrances are drawn as they end. What never ends is drawn in the first quarter of its round in which it shows most.
 function settle(): void {
   for (const a of document.getAnimations()) {
-    try { a.finish() } catch { a.pause(); a.currentTime = 0 }
+    try { a.finish() } catch {
+      const { effect } = a, { delay = 0, duration } = effect?.getTiming() ?? {}, round = typeof duration === 'number' ? duration : 0
+      const go = (quarter: number) => { a.currentTime = delay + (round * quarter) / 4 }
+      const shows = (quarter: number) => { go(quarter); return effect instanceof KeyframeEffect && effect.target ? Number(getComputedStyle(effect.target, effect.pseudoElement).opacity) : 1 }
+      a.pause()
+      go([1, 2, 3].reduce((best, quarter) => (shows(quarter) > shows(best) ? quarter : best), 0))
+    }
   }
 }
 

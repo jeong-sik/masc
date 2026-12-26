@@ -13,10 +13,12 @@ val create :
   walk_owner:Keeper_walk_owner.walk_owner ->
   input_source:Keeper_request_source.t ->
   first_message:int ->
+  ?turn_first_message:int ->
   Agent_core.Types.message list ->
   t
 (** [first_message] is the number of the list's first message in the stored
-    history. *)
+    history. [turn_first_message] is the number of the turn's own first message,
+    when the history already holds part of the turn. *)
 
 val boundary : t -> Keeper_carried_front.turn_start
 (** The end of the last completed turn. A request with no absorbed point starts

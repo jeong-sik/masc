@@ -382,6 +382,15 @@ let run_phase ?(empty_terminal = false) ?(approved = false) ?(waiting = false) ~
           let messages = Yojson.Safe.Util.(request |> member "messages" |> to_list) in
           let results = List.filter (fun message -> Yojson.Safe.Util.member "tool_call_id" message = `String target_id) messages in
           check int "real ingress resumes with exactly one target ToolResult" 1 (List.length results);
+          let calls = List.concat_map (fun message ->
+            match Yojson.Safe.Util.member "tool_calls" message with
+            | `List calls -> List.map (fun call -> Yojson.Safe.Util.(member "id" call |> to_string)) calls
+            | _ -> []) messages in
+          check (list string) "the request shows every call its turn made" ["ingress-load-call"; target_id] calls;
+          check bool "the request shows the message its turn answers" true
+            (List.exists (fun message -> match Yojson.Safe.Util.member "content" message with
+              | `String text -> String.equal text goal
+              | _ -> false) messages);
           let proof = match !resumed_proof with
             | Some proof -> proof
             | None -> fail "provider ran before canonical recovery evidence was checked" in
@@ -450,6 +459,11 @@ streaming = false
   let meta = Keeper_meta_store.read_meta config keeper_name |> require "load meta" |> Option.get in
   ignore (Keeper_registry.For_testing.register ~base_path:root keeper_name meta);
   Eio.Switch.on_release sw (fun () -> Keeper_registry.For_testing.unregister ~base_path:root keeper_name);
+  (* What the server does with the turn the last process left open. *)
+  if not fresh then (
+    let tails = Keeper_transcript_tail_recovery.recover_open_tails config in
+    let turn_log = Keeper_turn_log_process_start.run config in
+    check (pair int int) "the server start reads what the last process left" (0, 0) (tails.failed, turn_log.failed));
   if approved then
     Keeper_approval_queue.install_persistence ~base_path:root |> require "approval store" |> ignore;
   let session_dir = Keeper_fs.keeper_session_dir config session_id in

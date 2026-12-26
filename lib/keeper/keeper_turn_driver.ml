@@ -179,6 +179,7 @@ let run_named
     ?required_native_posture
     ?(initial_messages = [])
     ?(history_front = Keeper_turn_history.starts_whole)
+    ?turn_first_message
     ?argument_demotion_seed
     ?(this_turn_opening = Keeper_turn_continuity.Opened_after_its_input)
     ?model_input_projection
@@ -302,6 +303,7 @@ let run_named
       ~walk_owner
       ~input_source
       ~first_message:(Keeper_turn_history.front_first_message history_front)
+      ?turn_first_message
       initial_messages
   in
   let manifest =

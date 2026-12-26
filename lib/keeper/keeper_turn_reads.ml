@@ -12,7 +12,7 @@ let no_turn_before =
   }
 ;;
 
-let create ~keeper_name ~base_path ~walk_owner ~input_source ~first_message messages =
+let create ~keeper_name ~base_path ~walk_owner ~input_source ~first_message ?turn_first_message messages =
   let once read = Eio.Lazy.from_fun ~cancel:`Restart read in
   let openings =
     once (fun () ->
@@ -26,7 +26,9 @@ let create ~keeper_name ~base_path ~walk_owner ~input_source ~first_message mess
         ~config:(Workspace.default_config base_path)
         ~keeper_name
         ~trace_id
-        ~openings)
+        ~openings
+      |> Option.fold turn_first_message ~none:Fun.id ~some:(fun message ->
+        Keeper_turn_continuity.not_after_turn ~openings ~message))
   in
   let read_continuity trace_id =
     let openings = Eio.Lazy.force openings in

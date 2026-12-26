@@ -87,6 +87,14 @@ val turn_starts :
     the request whose range it opens warns
     ({!Keeper_carried_front.warn_range_opens_on_newest_atom}). *)
 
+val not_after_turn :
+  openings:Runtime_model_input_tail_window.openings -> message:int -> turn_starts -> turn_starts
+(** The starts of a turn whose first message is number [message] of a history
+    that already holds part of it. The process start closes the turn a dead
+    process left open, so the log's last unit can end inside this turn. Starting
+    there would leave what the turn was asked and what it did out of its next
+    request, so the boundary is at the latest where the turn begins. *)
+
 val working_state_text : string -> string
 (** The text a request carries in place of the atoms before a read end: the
     writer's working state under a label saying it is a summary to use as

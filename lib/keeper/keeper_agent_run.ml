@@ -858,6 +858,10 @@ let run_turn
                       ~initial_messages
                       ~history_front:
                         (Keeper_turn_history.front ~session_dir:session.session_dir history)
+                      ?turn_first_message:
+                        (Option.map
+                           (fun (turn : Keeper_direct_native_continuation.turn) -> turn.first_message)
+                           (Keeper_turn_resume.turn_in_history resume))
                       ~argument_demotion_seed:input.demotion_seed
                       ~this_turn_opening:
                         (Keeper_run_prompt.this_turn_opening prompt_user_turn_record)

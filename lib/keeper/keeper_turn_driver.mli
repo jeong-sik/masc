@@ -100,6 +100,9 @@ val run_named :
      compaction producer reads the messages before it to commit over the
      whole history, and an ACP session is resumed by the chain its read
      proved ({!Keeper_canonical_source}). *)
+  ?turn_first_message:int ->
+  (* The number of the turn's own first message, when the stored history already
+     holds part of the turn: a call a restart cut goes on from there. *)
   ?argument_demotion_seed:Agent_core.Types.message list ->
   (* Raw pre-admission history; native continuations supply their retained
      initial seed. Absence leaves ToolUse inputs verbatim. *)

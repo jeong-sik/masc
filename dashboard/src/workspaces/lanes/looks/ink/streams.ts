@@ -1,7 +1,7 @@
 /** Water that runs from a mountain to the Keepers its flow reached. It passes behind them, through the gaps of their rows. */
 
 import { hashOf } from '../kit/seeds'
-import type { SceneFlow, SceneLost, SceneReceiver, SceneWaiting } from '../scene'
+import { directKeeper, type SceneFlow, type SceneLost, type SceneReceiver, type SceneWaiting } from '../scene'
 import { clamp, eased, lerp, smoothLine, type Line, type Point } from './brush'
 import { shapeOf, type Candle } from './candle'
 import type { Peak, Room } from './ridge'
@@ -24,6 +24,7 @@ export interface Stream {
   readonly width: number
   readonly points: readonly Point[]
   readonly line: Line
+  /** Only the queue at the pictured Keeper's own address. */
   readonly waiting: SceneWaiting | null
   readonly tear: Tear | null
   /** Nothing runs here: the flow is switched off, or it brought nothing in the day. */
@@ -45,6 +46,9 @@ const steps = (w: number) => Math.exp(Math.round(Math.log(w) * 9) / 9)
 /** The largest pool of work before a Keeper: it has to lie beside the candle and not on it. */
 export const poolRoom = (lot: Lot, a: number): number => lot.row === 'boat' ? 4 : lot.row === 'bank' ? 7 : clamp(lot.heavy ? 22 : (lot.w / 2 - a * lot.u) * 0.62, 6, 22)
 
+// A group stream can end near a face without that face owning its queued work.
+const personalQueue = (r: SceneReceiver, to: Stand) => directKeeper(r.end) === to.keeper.name ? r.waiting : null
+
 const runs = (r: SceneReceiver) => r.delivered === null || r.delivered > 0 || (r.waiting?.count ?? 0) > 0 || r.lost !== null
 
 export function streamsOf(peaks: readonly Peak[], stands: ReadonlyMap<string, Stand>, shape: Shape, room: Room, candle: (keeper: string) => Candle | null, stones: readonly Stone[], laying: readonly { readonly flow: string; readonly keeper: string }[], covered: (x: number, y: number) => boolean): readonly Stream[] {
@@ -61,7 +65,7 @@ export function streamsOf(peaks: readonly Peak[], stands: ReadonlyMap<string, St
   const spill = (flow: SceneFlow, r: SceneReceiver, to: Stand, x: number, y: number) => {
     const { lot, keeper } = to, { a, h } = shapeOf(candle(keeper.name), keeper.activity), side = lot.x < x ? 1 : -1, top = lot.row === 'bank' || lot.row === 'boat'
     const end = top ? { x: lot.x + side * 4 * lot.u, y: lot.foot - (h + 5) * lot.u } : { x: lot.x + side * (a + 4) * lot.u, y: lot.foot - h * lot.u * 0.6 }
-    add(flow, { main: false, key: `${flow.id}>${r.end.key}`, end: r.end.key, keepers: r.end.keepers, to: keeper.name, width: 1.7, waiting: r.waiting }, [[x, y, 1], [lerp(x, end.x, 0.5), Math.min(y, end.y) + Math.abs(end.y - y) * 0.36, 1], [end.x, end.y, 1]], null)
+    add(flow, { main: false, key: `${flow.id}>${r.end.key}`, end: r.end.key, keepers: r.end.keepers, to: keeper.name, width: 1.7, waiting: personalQueue(r, to) }, [[x, y, 1], [lerp(x, end.x, 0.5), Math.min(y, end.y) + Math.abs(end.y - y) * 0.36, 1], [end.x, end.y, 1]], null)
   }
   // Where arms of many flows run beside each other, each flow has a height of its own.
   const crossing = peaks.filter((p) => p.flow.receivers.length > 0).length > 16
@@ -85,6 +89,7 @@ export function streamsOf(peaks: readonly Peak[], stands: ReadonlyMap<string, St
     for (const [i, { receiver, to }] of [...near, ...ends.filter((e) => !near.includes(e))].entries()) {
       // The number of a heavy one stands at its right, so its water comes down at the left, over the smoke if it has to.
       const { lot } = to, { a, h } = shapeOf(candle(to.keeper.name), to.keeper.activity), side = lot.heavy ? -1 : Math.sign(peak.x - lot.x) || 1, others = landed.get(to.keeper.name) ?? 0, width = widthOf(receiver), points: Point[] = [], high = Math.min(peak.h * 0.42, 80 * k)
+      const waiting = personalQueue(receiver, to)
       landed.set(to.keeper.name, others + 1)
       if (lot.row === 'bank' || lot.row === 'boat') {
         // Arms lie side by side: the one that goes farthest leaves highest.
@@ -94,7 +99,7 @@ export function streamsOf(peaks: readonly Peak[], stands: ReadonlyMap<string, St
         if (reach > 60 * k) points.push([x - side * 26 * k, y, 1], [peak.x - side * reach * 0.6, y + 4 * k, 1])
         points.push([lot.x + side * Math.min(26 * lot.u, reach * 0.3), y + 8 * k, 1], [lot.x + side * 3 * lot.u, lot.foot - h * lot.u - (lot.row === 'boat' ? 2 : 6), 0.9])
       } else {
-        const pool = (receiver.waiting?.count ?? 0) > 0 ? poolRoom(lot, a) * 0.8 : 3 * lot.u
+        const pool = (waiting?.count ?? 0) > 0 ? poolRoom(lot, a) * 0.8 : 3 * lot.u
         const end = { x: lot.x + side * ((a + 2) * lot.u + pool), y: lot.foot - h * lot.u * (0.8 - (others % 4) * 0.2) }, bends: Point[] = [], own = (hashOf(`${peak.flow.id}>${receiver.end.key}`) % 5 - 2) * 3
         let spring = peak.x
         for (const row of shape.rows) {
@@ -107,7 +112,7 @@ export function streamsOf(peaks: readonly Peak[], stands: ReadonlyMap<string, St
         }
         points.push([spring, foot - high, 0.5], [spring, foot - 8 * k, 0.9], ...bends, ...(Math.sign(peak.x - lot.x) === side ? [[end.x + side * 16 * lot.u, end.y - 26 * lot.u, 0.95]] as const : [[lot.x, lot.foot - (h + FLAME_H) * lot.u - SMOKE - 26, 1], [end.x + side * 10 * lot.u, end.y - 36 * lot.u, 0.95]] as const), [end.x, end.y, 0.85])
       }
-      add(peak.flow, { main: true, key: `${peak.flow.id}>${receiver.end.key}`, end: receiver.end.key, keepers: receiver.end.keepers, to: to.keeper.name, width, waiting: receiver.waiting }, points, receiver.lost)
+      add(peak.flow, { main: true, key: `${peak.flow.id}>${receiver.end.key}`, end: receiver.end.key, keepers: receiver.end.keepers, to: to.keeper.name, width, waiting }, points, receiver.lost)
     }
     // An event that was meant for somebody who stands nowhere gets lost right under the mountain.
     const { lost } = peak.flow

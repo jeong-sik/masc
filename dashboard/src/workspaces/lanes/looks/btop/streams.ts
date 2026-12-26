@@ -59,8 +59,8 @@ export interface Thread {
   readonly keeper: string
   readonly points: readonly Point[]
   readonly length: number
-  /** Deliveries it stands for. */
-  readonly load: number
+  /** Null when this thread has no individual delivery count. */
+  readonly load: number | null
   readonly shows: Shows
   /** From the left into the face, or from above. */
   readonly from: 'left' | 'top'
@@ -138,8 +138,8 @@ export function threadsOf(sources: readonly Source[], edge: number): readonly Th
   return sources.flatMap((source, rank) => {
     const { flow, tint, x, y, tall } = source
     const threads = inOneSheaf(source.ends.flatMap(({ count, ...rest }) => {
-      const n = rest.shows === 'light' ? Math.max(1, Math.round((count ?? 0) / per)) : 1
-      return Array.from({ length: n }, () => ({ ...rest, load: (count ?? 0) / n }))
+      const n = rest.shows === 'light' && count !== null ? Math.max(1, Math.round(count / per)) : 1
+      return Array.from({ length: n }, () => ({ ...rest, load: count === null ? null : count / n }))
     }), y)
     const n = threads.length, wide = n > 1 ? Math.min(tall * 0.76 / (n - 1), 3.8) : 0
     // Those that go furthest take the top lane, so that no line crosses another where it turns down.

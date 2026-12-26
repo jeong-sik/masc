@@ -52,7 +52,7 @@ function drawBroken(o: Marks, points: readonly Point[], tint: number, alpha: num
 
 function drawThread(o: Marks, t: Thread, per: number, beadLoad: number, alpha: number, index: number, whole: boolean): void {
   const ends = whole ? t.until : null
-  const a = (0.32 + 0.6 * Math.min(1, t.load / per)) * alpha, x0 = t.points[0]?.[0] ?? 0, x1 = Math.max(x0 + 30, ends ?? t.points.at(-1)?.[0] ?? 0)
+  const a = (t.load === null ? 0.62 : 0.32 + 0.6 * Math.min(1, t.load / per)) * alpha, x0 = t.points[0]?.[0] ?? 0, x1 = Math.max(x0 + 30, ends ?? t.points.at(-1)?.[0] ?? 0)
   const y0 = t.points[0]?.[1] ?? 0, down = Math.max(30, (t.points.at(-1)?.[1] ?? 0) - y0)
   // To the sleepers the light runs down and then back under the rows.
   const back = (t.points.at(-1)?.[0] ?? 0) < x0, run = back ? o.createLinearGradient(0, y0, 0, y0 + down) : o.createLinearGradient(x0, 0, x1, 0)
@@ -63,7 +63,8 @@ function drawThread(o: Marks, t: Thread, per: number, beadLoad: number, alpha: n
   o.lineWidth = 1.6
   trace(o, ends === null ? t.points : t.points.filter(([x]) => x <= ends))
   o.stroke()
-  // Beads of light on the thread: more of them where more was delivered.
+  // An unmeasured connection has no beads. A known zero has its own dotted line.
+  if (t.load === null) return
   const random = randomOf(`${t.flow}>${t.keeper}#${index}`), beads = Math.max(1, Math.round(t.load / beadLoad))
   o.lineWidth = 2.2
   for (let i = 0; i < beads; i++) {
@@ -149,7 +150,7 @@ function drawSocket(o: Marks, row: FlowRow, x: number, alpha: number): void {
 
 export function drawNet(o: Marks, plan: Plan, shine: Lighting, share: ShareOf, keepers: ReadonlyMap<string, SceneKeeper>, candle: (keeper: string) => Candle | null): void {
   const totals = new Map<string, number>()
-  for (const t of plan.threads) totals.set(t.flow, (totals.get(t.flow) ?? 0) + t.load)
+  for (const t of plan.threads) if (t.load !== null) totals.set(t.flow, (totals.get(t.flow) ?? 0) + t.load)
   const most = Math.max(1, ...totals.values()), groups = new Map<string, Thread[]>()
   for (const t of plan.threads) { const key = `${t.flow} ${t.end} ${t.keeper}`, group = groups.get(key); if (group === undefined) groups.set(key, [t]); else group.push(t) }
   for (const [i, t] of plan.threads.entries()) {

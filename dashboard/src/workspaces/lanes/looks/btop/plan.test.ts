@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { flowOf } from '../kit/hand'
-import { flow, keeper, NOW, scene, working } from '../kit/scenes.test-fixture'
+import { flow, keeper, mixedQueues, NOW, scene, working } from '../kit/scenes.test-fixture'
 import type { Measure } from '../kit/words'
 import type { Thing } from '../look'
 import { DAY_SLOTS, type LanesScene, type SceneKeeper } from '../scene'
@@ -168,4 +168,12 @@ describe('the skyline', () => {
   it('gives even one delivery a dot', () => {
     expect(dotsAt(skylineOf([withDay('much', dayOf({ 5: 9000 })), withDay('one', dayOf({ 6: 1 }))], 11, room, null), 6)).toBeGreaterThan(0)
   })
+})
+
+it('keeps a group connection visible without assigning its volume to any member', () => {
+  const { plan: p } = plan(mixedQueues(['ada', 'bo'], 2000))
+  const group = p.threads.filter(t => t.end === 'group:team')
+  expect(group.map(t => t.keeper).sort()).toEqual(['ada', 'bo'])
+  for (const t of group) expect(t).toMatchObject({ load: null, waiting: 0, shows: 'light' })
+  expect(p.threads.find(t => t.end === 'keeper:ada')).toMatchObject({ load: 1, waiting: 1 })
 })

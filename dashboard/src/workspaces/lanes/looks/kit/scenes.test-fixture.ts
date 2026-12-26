@@ -26,6 +26,20 @@ export const scene = (keepers: readonly SceneKeeper[], flows: readonly SceneFlow
   dayStartsAt: NOW - 86_400, keepers, groups: [], flows, asks: [], diskPct: null, laying: [], ...more,
 })
 
+/** Seven queued for the whole group, one for its member alone. */
+export function mixedQueues(members: readonly string[], delivered: number): LanesScene {
+  const base = flow('inbox', 0, [['team', delivered], ['ada', 1]])
+  const team: SceneEnd = { key: 'group:team', kind: 'group', title: 'Team', keepers: members }
+  const personal = { count: 1, oldestAt: NOW - 30, takenBy: [] }
+  const group = { count: 7, oldestAt: NOW - 300, takenBy: [] }
+  const both = { ...group, count: 8 }
+  return scene(members.map(name => working(name)), [{
+    ...base, waiting: both,
+    lines: base.lines.map((line, i) => i === 0 ? { ...line, to: team, waiting: group } : { ...line, waiting: personal }),
+    receivers: base.receivers.map((r, i) => i === 0 ? { ...r, end: team, waiting: group } : { ...r, waiting: personal }),
+  }], { groups: [{ id: 'team', name: 'Team', members }] })
+}
+
 const desks = ['morning', 'valley', 'quiet', 'blue', 'silver', 'paper', 'spring', 'velvet', 'night', 'snow']
 const roles = ['editor', 'reader', 'maker', 'printer', 'weaver', 'painter', 'listener', 'carver']
 const topics = ['아침 소식', '문서 검토 요청', '새 원고 편집', '디자인 확인', '사진과 기록', '변경 내역', '독자 편지', '오늘의 주문', '프로젝트 알림']

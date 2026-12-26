@@ -112,6 +112,7 @@ it('leaves a read-only route intact and lets the reader switch to an editable pa
   const picker = t.screen.getByLabelText('편집할 Patch')
   expect(picker).toHaveProperty('value', foreign.id)
   expect(picker).toHaveProperty('disabled', false)
+  expect(document.getElementById(picker.getAttribute('aria-describedby')!)).toBe(t.screen.getByRole('note'))
   expect(t.screen.getByLabelText('초안 검토 담당자').closest('fieldset')).toHaveProperty('disabled', true)
   t.choose('초안 검토 담당자', solo)
   t.save()
@@ -119,6 +120,8 @@ it('leaves a read-only route intact and lets the reader switch to an editable pa
   expect(t.savePatch).not.toHaveBeenCalled()
 
   t.choose('편집할 Patch', editable.id)
+  expect(picker.hasAttribute('aria-describedby')).toBe(false)
+  expect(t.screen.queryByRole('note')).toBeNull()
   expect(t.screen.getByLabelText('초안 검토 담당자').closest('fieldset')).toHaveProperty('disabled', false)
   t.choose('초안 검토 담당자', solo)
   t.accept(changed)
@@ -253,9 +256,28 @@ it('keeps a route with multiple policies in the full editor instead of adding an
   expect(t.savePatch).not.toHaveBeenCalled()
 })
 
-it.each([
-  'changed patch', 'withdrawn edit access', 'changed instance', 'incomplete config', 'output stopped', 'missing recipient', 'open draft',
-] as const)(
+it('keeps the unsaved recipient visible until the reader chooses to reload after access is withdrawn', async () => {
+  const t = setup()
+  await t.open()
+  t.choose('초안 검토 담당자', solo)
+  t.accept(reassigned)
+  t.loadSnapshot.mockResolvedValue(ok({
+    ...snapshot, patches: [{ ...patch, access: { editable: false, deletable: false, owner: null } }],
+  }))
+  t.save()
+  await t.screen.findByRole('alert')
+  expect(t.savePatch).not.toHaveBeenCalled()
+  expect(t.screen.getByLabelText('초안 검토 담당자')).toHaveProperty('value', solo)
+  expect(t.screen.queryByRole('button', { name: '연결 저장' })).toBeNull()
+  fireEvent.click(t.screen.getByRole('button', { name: '다시 읽기' }))
+  const saved = await t.screen.findByLabelText('초안 검토 담당자')
+  expect(saved).toHaveProperty('value', team)
+  expect(saved.closest('fieldset')).toHaveProperty('disabled', true)
+  expect(t.screen.getByLabelText('편집할 Patch')).toHaveProperty('disabled', false)
+  expect(t.savePatch).not.toHaveBeenCalled()
+})
+
+it.each(['changed patch', 'changed instance', 'incomplete config', 'output stopped', 'missing recipient', 'open draft'] as const)(
   'does not overwrite a stale %s', async condition => {
     const t = setup()
     await t.open()
@@ -264,11 +286,6 @@ it.each([
     switch (condition) {
       case 'changed patch':
         t.loadSnapshot.mockResolvedValue(ok({ ...snapshot, patches: [doc({ ...patch, enabled: false })] }))
-        break
-      case 'withdrawn edit access':
-        t.loadSnapshot.mockResolvedValue(ok({
-          ...snapshot, patches: [{ ...patch, access: { editable: false, deletable: false, owner: null } }],
-        }))
         break
       case 'changed instance':
         t.readAddons.mockResolvedValue(ok({ ...installed, instances: [{ ...installed.instances[0]!, incarnation: 'two' }] }))

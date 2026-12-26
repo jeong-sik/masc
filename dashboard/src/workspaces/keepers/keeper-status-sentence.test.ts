@@ -90,6 +90,20 @@ describe('the Keeper status sentence', () => {
     expect(read({ paused: true, runtime_path_rest }, { restartButton: 'resume' })).toEqual(running)
   })
 
+  it('asks the owner for a model while a personal Keeper has none, whether or not a turn failed before', () => {
+    const personal = { ownership: { kind: 'person' as const, ownerAccountId: 'someone' }, health: 'idle' }
+    const runtime_path_rest = { status: 'unassigned' as const, runtime_id: null, release_at: null, release_basis: null }
+    const without = read({ ...personal, runtime_path_rest })
+    expect(without.tone).toBe('warn')
+    expect(without.next).not.toBeNull()
+    expect(read({ ...personal, health: 'failing', runtime_path_rest })).toEqual(without)
+    // One that is off is switched on first.
+    expect(read({ ...personal, phase: 'stopped', runtime_path_rest }, { restartButton: 'boot' }))
+      .toEqual(read({ phase: 'stopped' }, { restartButton: 'boot' }))
+    const assigned = { status: 'serving' as const, runtime_id: 'someone.fast', release_at: null, release_basis: null }
+    expect(read({ ...personal, runtime_path_rest: assigned })).toMatchObject({ tone: 'ok', next: null })
+  })
+
   it('says it does not know when a reading is missing or outside the words the server writes', () => {
     expect(read({ phase: 'idle' })).toMatchObject({ tone: 'unknown', next: null })
     expect(read({ health: 'degraded' }).tone).toBe('unknown')

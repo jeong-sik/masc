@@ -45,7 +45,8 @@ import {
   resolvePatchIdentity,
 } from './lane-identity'
 import { computeCableGeometry } from './patchbay-cables-svg'
-import { moduleAddrKey, parseModuleAddr, validatePatchSlug } from './patchbay-address'
+import { validatePatchSlug } from '../../lib/patchbay-slug'
+import { moduleAddrKey, parseModuleAddr } from './patchbay-address'
 import {
   buildFlowSummaryChips,
   canConnectJacks,

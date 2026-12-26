@@ -46,7 +46,7 @@ import {
   type PendingApprovalItem,
   type PendingGateItem,
 } from '../../shell/shell-state'
-import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
+import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 import { drawnText, formatCallArguments } from './argument-fields'
 import { ApprovalInputPreview, GateInputPreview } from '../work/approval-input-preview'
 import type { KeeperApprovalCableHandover } from '../../types/gate'

@@ -1,6 +1,6 @@
 // A cable from `out.tool_input` says which kinds of tool call it takes. The server reads the same words
 // (`Patchbay_toml`), and sends the kinds a cable can name (`outsideTextEffects`).
-import { approvalRuleLabel } from './patchbay-approval-labels'
+import { approvalRuleLabel } from '../../lib/patchbay-approval-labels'
 
 export const EFFECT_FILTER_PREFIX = 'effect:'
 

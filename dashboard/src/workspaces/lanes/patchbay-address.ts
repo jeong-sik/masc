@@ -7,6 +7,8 @@
  * `outJack` and `inJack`, and ask `parseOutJack` and `parseInJack` of the model what one is.
  */
 
+import { validatePatchSlug } from '../../lib/patchbay-slug'
+
 export type PatchbayDomainSource =
   | 'tasks'
   | 'goals'
@@ -26,13 +28,6 @@ export type ParsedModuleAddr =
   | { readonly kind: 'schedule'; readonly id: string }
   /** A walk the patch declares in `[[walks]]`. Like a utility, the id is the patch's own. */
   | { readonly kind: 'walk'; readonly id: string }
-
-const PATCH_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
-export const PATCH_SLUG_MAX_LEN = 64
-
-export function validatePatchSlug(raw: string): boolean {
-  return raw.length > 0 && raw.length <= PATCH_SLUG_MAX_LEN && PATCH_SLUG_RE.test(raw)
-}
 
 export function isBlank(value: string): boolean {
   return value.trim().length === 0

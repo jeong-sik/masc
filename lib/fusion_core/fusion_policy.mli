@@ -44,18 +44,14 @@ val valid_timeout_s : float option -> bool
 (** 모든 그룹의 모델을 평탄화 (그룹순 × 그룹내 모델순 보존). *)
 val preset_models : preset -> string list
 
-(** 패널 정체성. [label]이 비면 [model] 그대로(legacy byte-identical),
-    있으면 ["label (model)"]. agent 카드명·심판 패널 태그·[panel_answer.model]에
-    쓰이는 유일 식별자. provider 라우팅은 원 model로 build 시점에 따로 한다. *)
+(** The answer key includes the seat label when several panelists use the
+    same model order. *)
 val panelist_id : label:string -> model:string -> string
 
 (** 모든 그룹의 {!panelist_id}를 평탄화 (그룹순 × 그룹내 모델순 = fan-out 순서). *)
 val preset_panelist_ids : preset -> string list
 
-(** 두 패널이 같은 {!panelist_id}를 가지면 그 id를 반환 (없으면 [None]). 중복 정체성은
-    [Async_agent.all] 결과/synthesis에서 패널 구분 불가(모호성)를 부르므로 config 로드
-    시 거부한다. 한 그룹 내 동일 model·라벨 없는 두 그룹의 동일 model·동일 라벨+model을
-    한 invariant로 흡수하고, 서로 다른 라벨의 동일 model은 통과한다. *)
+(** Duplicate answer key, if any. *)
 val preset_duplicate_panelist : preset -> string option
 
 (** A declaration ready for graph validation. *)
@@ -83,7 +79,4 @@ module Validated_preset : sig
   val preset : t -> preset
 
   val invalid_to_string : invalid -> string
-  (** ["preset <name>"] 뒤에 붙는 서술어 (예: ["has no panel seat"]). 분기에 쓰지
-      않는다. *)
-
 end

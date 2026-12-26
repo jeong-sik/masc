@@ -52,11 +52,7 @@ let preset_models (p : preset) =
    관측하며, 다른 provider와 heterogeneous panel 구성은 계속 실행된다. *)
 let preset_has_models (p : preset) = preset_models p <> []
 
-(* 패널 정체성. label이 비면 model 그대로(legacy byte-identity), 있으면
-   "label (model)". 이 문자열이 패널의 유일 식별자다: agent 카드명(Async_agent.all
-   반환 키) · 심판이 보는 패널 태그 · panel_answer.model 값. label은 model을 압축하지
-   않고 포함하므로 정보 손실이 없다 — provider 라우팅은 group.models의 원 model로
-   build 시점에 따로 수행된다. 포맷은 SSOT로 여기 한 곳에서만 정의한다. *)
+(* 여러 자리가 같은 순서를 쓸 수 있다. 심판과 실행 기록은 자리 이름까지 함께 본다. *)
 let panelist_id ~label ~model =
   if String.equal label "" then model else Printf.sprintf "%s (%s)" label model
 
@@ -67,27 +63,16 @@ let preset_panelist_ids (p : preset) =
       List.map (fun model -> panelist_id ~label:g.label ~model) g.models)
     p.panels
 
-(* 두 패널이 같은 정체성([panelist_id])을 가지면 그 id를 반환. Async_agent.all이
-   카드명(=정체성)으로 결과 리스트를 만들고, 심판/synthesis가 정체성 문자열로 패널을
-   지칭하므로 중복 정체성은 모호성(어느 패널인지 구분 불가)을 부른다. 이 한 invariant가
-   세 경우를 모두 흡수한다: (a) 한 그룹 내 같은 model (label 동일 → 같은 id),
-   (b) 라벨 없는 두 그룹의 같은 model (둘 다 id=model), (c) 같은 라벨+같은 model.
-   서로 다른 라벨이면 같은 model이라도 정체성이 달라 통과(same-model-different-prompt).
-   (parse-time 거부.)
-
-   dedup은 (label, model) 튜플이 아니라 *렌더된 정체성 문자열*에 건다. 이게 옳은 이유:
-   심판이 보는 namespace가 정확히 이 정체성 문자열이기 때문이다. panelist_id
-   포맷("%s (%s)")은 단사(injective)가 아니라서 label=""+model="x (y)"와 label="x"+model="y"가
-   같은 "x (y)"로 렌더될 수 있는데, 이 둘은 정체성 namespace에서 *실제로* 충돌한다(심판이
-   동일 <panel model="x (y)"> 태그 둘을 받아 구분 불가). 따라서 같은 문자열이면 거부하는 게
-   sound하다 — fail-closed. 튜플로 dedup하면 둘 다 통과시켜 그 모호성을 silent하게 흘린다(더
-   나쁨). 단, 순서 이름이 " (...)"를 포함하는 경우에만 이 충돌이 닿는다. *)
-let preset_duplicate_panelist (p : preset) =
-  let rec find_dup seen = function
+(* Compare the identity the judge receives. Different label/order pairs
+   can produce the same displayed identity when they contain parentheses. *)
+let duplicate names =
+  let rec loop seen = function
     | [] -> None
-    | id :: rest -> if List.mem id seen then Some id else find_dup (id :: seen) rest
+    | id :: rest -> if List.mem id seen then Some id else loop (id :: seen) rest
   in
-  find_dup [] (preset_panelist_ids p)
+  loop [] names
+
+let preset_duplicate_panelist p = duplicate (preset_panelist_ids p)
 
 (* 모든 그룹의 패널 system prompt + 심판 system prompt가 비어있지 않은가. 프롬프트는
    행동을 정의하므로 코드 default로 채우지 않고 config에서 받는다 (없으면 fail-fast). *)
@@ -108,15 +93,7 @@ let preset_judge_ids (p : preset) =
     (fun (j : judge_spec) -> panelist_id ~label:j.jlabel ~model:j.jmodel)
     p.judges
 
-(* 두 1차 심판이 같은 정체성([judge_id])을 가지면 그 id를 반환. meta 프롬프트가 정체성
-   문자열로 각 종합을 attribute하므로 중복은 모호성(어느 1차 심판인지 구분 불가)을 부른다.
-   [preset_duplicate_panelist]와 동형 — fail-closed. judges=[]면 항상 None. *)
-let preset_duplicate_judge (p : preset) =
-  let rec find_dup seen = function
-    | [] -> None
-    | id :: rest -> if List.mem id seen then Some id else find_dup (id :: seen) rest
-  in
-  find_dup [] (preset_judge_ids p)
+let preset_duplicate_judge p = duplicate (preset_judge_ids p)
 
 (* 모든 1차 심판의 system prompt(lens)가 비어있지 않은가. 1차 심판의 lens는 행동을
    정의하므로 코드 default로 채우지 않는다. judges=[]면 vacuously true. *)

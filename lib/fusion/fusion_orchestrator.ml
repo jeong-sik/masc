@@ -58,7 +58,7 @@ let compute_for_patch ~base_dir ~sw ~net ~(plan : Fusion_seat_graph.plan)
   let module G = Fusion_seat_graph in
   let module T = Fusion_types in
   let module P = Fusion_policy in
-  let policy_preset = P.Validated_preset.preset plan.preset in
+  let preset = P.Validated_preset.preset plan.preset in
   let groups = plan.panels in
   let traces = ref [] and panel_routes = ref [] and judge_routes = ref [] in
   let lock = Stdlib.Mutex.create () in
@@ -73,7 +73,7 @@ let compute_for_patch ~base_dir ~sw ~net ~(plan : Fusion_seat_graph.plan)
   if expected<>actual then Error (G.Panel_results_mismatch {expected;actual}) else
   let panels_by_id = List.combine actual panel in
   let question = invocation.prompt in
-  let quorum = T.judge_skip_reason ~panel ~min_answered:policy_preset.min_answered in
+  let quorum = T.judge_skip_reason ~panel ~min_answered:preset.min_answered in
   let run_step prior (step:G.judge_step) =
     let selected = List.map (fun id -> List.assoc id panels_by_id) step.panel_inputs in
     let dependencies = List.map (fun role -> let identity,outcome,_ = List.assoc role prior in identity,outcome) step.judge_inputs in
@@ -113,6 +113,7 @@ let compute_for_patch ~base_dir ~sw ~net ~(plan : Fusion_seat_graph.plan)
   let finished = List.fold_left (fun prior wave ->
       prior @ Eio.Fiber.List.map (run_step prior) wave) [] plan.judge_waves in
   let judges = List.filter_map (fun (_,(_,node,attempted)) -> if attempted then Some node else None) finished in
+  List.iter Fusion_metrics.record_judge_execution judges;
   let judge_usage = List.fold_left (fun total node ->
       T.add_usage total (match node with T.Synthesized row -> row.usage | T.Judge_failed row -> row.usage)) T.zero_usage judges in
   let _,terminal,_ = List.assoc plan.terminal finished in

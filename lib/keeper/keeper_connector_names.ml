@@ -308,6 +308,33 @@ let recall ~base_dir ~connector ~scope ~(id : string) =
       directory_for_path file_path |> fun directory -> Hashtbl.find_opt directory id)
 ;;
 
+(* Slack channel IDs are unique within a team. Bind a name to the
+   installation workspace, including on a Slack Connect message where
+   the writer can belong to another team. A bare ID has no such binding.
+   Encode the pair in the existing directory, as for Slack guest keys. *)
+let slack_channel_key ~team_id ~channel_id =
+  let present id = not (String.equal id "") && String.equal id (String.trim id) in
+  if present team_id && present channel_id then
+    Some (Yojson.Safe.to_string (`List [ `String team_id; `String channel_id ]))
+  else None
+;;
+
+let remember_slack_channels ~base_dir ~team_id channels =
+  List.filter_map
+    (fun (channel_id, name) ->
+      Option.bind (slack_channel_key ~team_id ~channel_id) (fun key ->
+        Option.map (fun name -> key, name) (sanitize_display_name name)))
+    channels
+  |> remember_many ~base_dir ~connector:Gate_connector_announce.slack ~scope:Channel
+;;
+
+let recall_slack_channel ~base_dir ~team_id ~channel_id =
+  Option.bind team_id (fun team_id ->
+    Option.bind (slack_channel_key ~team_id ~channel_id) (fun id ->
+      Option.bind (recall ~base_dir ~connector:Gate_connector_announce.slack ~scope:Channel ~id)
+        sanitize_display_name))
+;;
+
 let entries ~base_dir ~connector ~scope =
   Cross_context_mutex.with_lock directories_lock (fun () ->
     let file_path = names_path ~base_dir ~connector ~scope in

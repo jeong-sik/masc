@@ -108,7 +108,9 @@ let judge_reaction ~(app : Server_slack_gateway_app.gateway_app) ~team_id ~user_
                       (match conversation with
                        | Some (Gw.Direct_message | Gw.App_home_messages) -> None (* Slack names none. *)
                        | None | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) ->
-                         Server_slack_original_messages.resolve_channel_name ~clock ~base_dir ~app ~channel_id)
+                         Server_slack_original_messages.resolve_channel_name
+                           ~writer:Server_slack_keeper_queue_entry.Owner_message ~clock ~base_dir
+                           ~app ~channel_id)
                   }))))
 
 (* Records the reaction and hands it to the Keeper's queue. An event Slack

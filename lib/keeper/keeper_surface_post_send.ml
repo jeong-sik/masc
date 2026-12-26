@@ -25,11 +25,6 @@ let with_connector_post_gate_execution
     prepare
 ;;
 
-let post_channel_name ~base_dir ~connector ~channel_id =
-  Keeper_connector_names.recall ~base_dir ~connector
-    ~scope:Keeper_connector_names.Channel ~id:channel_id
-;;
-
 let replay_connector_post_with_senders
       ~config
       ~(meta : keeper_meta)
@@ -234,8 +229,9 @@ let replay_connector_post_with_senders
        files when the whole message went out. *)
     let record_posted_text ?blocks content =
       let channel_name =
-        post_channel_name ~base_dir:config.Workspace.base_path
-          ~connector:Channel_gate_discord_state.channel ~channel_id
+        Keeper_connector_names.recall ~base_dir:config.Workspace.base_path
+          ~connector:Channel_gate_discord_state.channel
+          ~scope:Keeper_connector_names.Channel ~id:channel_id
       in
       let surface = Surface_ref.Discord
           { guild_id = destination.guild_id; channel_id; channel_name
@@ -681,8 +677,8 @@ let replay_connector_post_with_senders
                 (match
                    record_post ~on_missing_receipt ~ask_id ~message_id ~observe (fun () ->
                      let channel_name =
-                       post_channel_name ~base_dir:config.Workspace.base_path
-                         ~connector:Channel_gate_slack_state.channel ~channel_id
+                       Keeper_connector_names.recall_slack_channel
+                         ~base_dir:config.Workspace.base_path ~team_id ~channel_id
                      in
                      let surface = Surface_ref.Slack { team_id; channel_id; channel_name; thread_ts } in
                      let conversation_id = Some ("slack:channel:" ^ channel_id) in

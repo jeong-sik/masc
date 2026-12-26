@@ -88,9 +88,7 @@ let record_inbound ~(app : Server_slack_gateway_app.gateway_app) ~writer ~regist
       Keeper_external_attention.Ambient
   in
   let channel_name =
-    match writer with
-    | Server_slack_keeper_queue_entry.Owner_message -> Server_slack_original_messages.resolve_channel_name ~clock ~base_dir ~app ~channel_id
-    | Server_slack_keeper_queue_entry.Guest_message -> Keeper_slack_channel_names.recall ~keeper_name ~channel_id
+    Server_slack_original_messages.resolve_channel_name ~writer ~clock ~base_dir ~app ~channel_id
   in
   Server_slack_original_messages.record_external_attention ~admission ~base_dir ~keeper_name ~team_id ~channel_id
     ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)

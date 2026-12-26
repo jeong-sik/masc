@@ -1138,8 +1138,10 @@ let test_a_worker_answers_what_it_can_read_itself () =
     ~started_at:(Unix.gettimeofday ())
     ~input:(Masc.Exact_lane_run_registry.Exact_input (`Assoc [ ("q", `String "first") ]));
   Log.emit Log.Warn ~module_name:"WorkerAnswer" "one line for the worker";
-  Masc.Keeper_slack_channel_names.remember ~keeper_name:"alpha" ~channel_id:"C0WORKER"
-    ~name:"worker-answers";
+  let module Channels = Masc.Keeper_slack_channel_names in
+  let book = Channels.open_app ~keeper_name:"alpha" ~team_id:"TWORKER" in
+  Fun.protect ~finally:(fun () -> Channels.close book) @@ fun () ->
+  Channels.remember book ~channel_id:"C0WORKER" ~name:"worker-answers";
   let documents =
     [ {|{ wikiIndex { pagesTotal pages(first: 2, sort: TITLE) {
             edges { node { slug title detail { bodyMarkdown } } } } } }|}

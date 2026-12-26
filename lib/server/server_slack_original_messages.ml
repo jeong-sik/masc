@@ -28,20 +28,15 @@ let metadata_bool key value = [ (key, string_of_bool value) ]
 (* Ambient lane (parity with the Discord gateway)                   *)
 (* ---------------------------------------------------------------- *)
 
-(* What a channel is called, for the label a reader sees. [conversations.info]
-   answers it once and the name is written down; a workspace without
-   [channels:read] never answers, and then the id stands in for the room the
-   way it always did.
-
-   Asked at most once per channel per process: the store is the cache. A
-   keeper bound to five channels showed the same [discord]/[slack] badge on
-   all five before this, so the id was already better than nothing -- a name
-   is better still. *)
-let resolve_channel_name ~clock ~base_dir ~(app : Server_slack_gateway_app.gateway_app) ~channel_id =
-  let name =
+(* The receiving app supplies the workspace. Guests can use its in-memory
+   label for this conversation but cannot initiate a lookup. *)
+let resolve_channel_name ~writer ~clock ~base_dir ~(app : Server_slack_gateway_app.gateway_app)
+    ~channel_id =
+  let module Channels = Keeper_slack_channel_names in
+  let directory = Channels.for_app ~keeper_name:app.keeper_name ~team_id:app.team_id in
+  let from_workspace () =
     match
-      Keeper_connector_names.recall ~base_dir ~connector:State.channel
-        ~scope:Keeper_connector_names.Channel ~id:channel_id
+      Keeper_connector_names.recall_slack_channel ~base_dir ~team_id:(Some app.team_id) ~channel_id
     with
     | Some _ as known -> known
     | None -> (
@@ -60,18 +55,25 @@ let resolve_channel_name ~clock ~base_dir ~(app : Server_slack_gateway_app.gatew
            under its own deadline, which a late answer can still pass. *)
         None
       | Ok { channel_name = None; _ } -> None
-      | Ok { channel_name = Some name; _ } ->
-        Keeper_connector_names.remember ~base_dir ~connector:State.channel
-          ~scope:Keeper_connector_names.Channel ~id:channel_id ~name ();
-        Some name)
+      | Ok { channel_name = Some raw; _ } ->
+        Option.map
+          (fun name ->
+             Keeper_connector_names.remember_slack_channels ~base_dir ~team_id:app.team_id
+               [ channel_id, name ];
+             name)
+          (Keeper_connector_names.sanitize_display_name raw))
   in
-  (* The app's bot was just reached from this channel, so it is in it: a
-     later mention of the channel to this Keeper may read by the name (RFC
-     a-slack-app-shows-the-scopes-it-lacks-and-learns-its-channel-names D4). *)
-  Option.iter
-    (fun name -> Keeper_slack_channel_names.remember ~keeper_name:app.Server_slack_gateway_app.keeper_name ~channel_id ~name)
-    name;
-  name
+  match writer, Option.bind directory (fun book -> Channels.lookup book ~channel_id) with
+  | Server_slack_keeper_queue_entry.Guest_message, known -> known
+  | Owner_message, (Some _ as known) -> known
+  | Owner_message, None ->
+    let name = from_workspace () in
+    (* A lookup can yield. Only the opening that received the message
+       can learn its name, even on replacement within the same team. *)
+    (match directory, name with
+     | Some book, Some name -> Channels.remember book ~channel_id ~name
+     | _ -> ());
+    name
 
 let slack_attention_surface ~team_id ~channel_id ~channel_name ~thread_ts =
   Keeper_external_attention.Slack

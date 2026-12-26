@@ -1,34 +1,43 @@
 /** The Keepers that may read and change a design: the one that made it, and those that a person let in. */
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './design-readers.css'
-import { fetchKeeperRosterRowsGql, mapRelayKeeperRosterNames } from '../../api/keeper-roster-names'
 import { html } from '../../lib/html'
+import { isPersonKeeper } from '../keepers/keeper-access'
+import { loadKeeperRosterSource, readKeeperRosterSources } from '../keepers/keeper-roster-read'
 import type { Board } from './design-board'
 import type { Design } from './design-store'
 
-/** The Keepers there are, asked for when somebody is about to let one in. */
-type Keepers =
-  | { readonly kind: 'unasked' | 'reading' }
-  | { readonly kind: 'here'; readonly names: readonly string[] }
-  | { readonly kind: 'failed'; readonly say: string }
+/** The Keepers that could be let in, read when somebody is about to. A personal one is left out: its name is for its owner. */
+function Others({ inside, onLetIn }: { inside: readonly string[]; onLetIn: (keeper: string) => void }) {
+  useEffect(() => { void loadKeeperRosterSource('listing', 'mount') }, [])
+  const { roster } = readKeeperRosterSources()
+  switch (roster.kind) {
+    case 'loading': return html`<p role="status">Keeper 목록을 읽고 있습니다.</p>`
+    case 'failed': return html`<p role="alert">Keeper 목록을 읽지 못했습니다. ${roster.error.message}</p>`
+    case 'absent':
+    case 'unreported': return html`<p role="alert">${roster.reason ?? '서버가 Keeper 목록을 알려 주지 않았습니다.'}</p>`
+    case 'value': {
+      const names = roster.data.rows
+        .flatMap(({ name, ownership }) => (isPersonKeeper(ownership) || inside.includes(name) ? [] : [name]))
+        .sort((one, other) => one.localeCompare(other))
+      return names.length === 0
+        ? html`<p role="status">들일 Keeper가 더 없습니다.</p>`
+        : html`
+          <div className="db-names db-untied" role="group" aria-label="들일 Keeper">
+            ${names.map(keeper => html`<button key=${keeper} type="button" onClick=${() => onLetIn(keeper)}>${keeper}</button>`)}
+          </div>`
+    }
+  }
+}
 
 export function DesignReaders({ board: { line, store }, design: { design, owner, readers } }: { board: Board; design: Design }) {
-  const [keepers, setKeepers] = useState<Keepers>({ kind: 'unasked' })
+  /** Somebody is about to let a Keeper in. */
+  const [asked, setAsked] = useState(false)
   /** The Keeper that is on its way in or out. */
   const [moving, setMoving] = useState<string | null>(null)
   const [trouble, setTrouble] = useState('')
   const door = useRef<HTMLButtonElement>(null)
-
-  const open = async () => {
-    setKeepers({ kind: 'reading' })
-    const page = await fetchKeeperRosterRowsGql()
-    const names = page.ok ? mapRelayKeeperRosterNames(page.value.keepers) : page
-    // Closed again meanwhile, it stays closed.
-    setKeepers(had => (had.kind !== 'reading' ? had
-      : names.ok ? { kind: 'here', names: [...names.value].sort((one, other) => one.localeCompare(other)) }
-        : { kind: 'failed', say: `Keeper 목록을 읽지 못했습니다. ${names.error.message}` }))
-  }
 
   const move = async (keeper: string, enabled: boolean) => {
     if (moving !== null) return
@@ -49,8 +58,6 @@ export function DesignReaders({ board: { line, store }, design: { design, owner,
   }
 
   const inside = moving === null || readers.includes(moving) ? readers : [...readers, moving]
-  const outside = keepers.kind === 'here' ? keepers.names.filter(name => name !== owner && !inside.includes(name)) : []
-  const asked = keepers.kind !== 'unasked'
   return html`
     <section className="db-readers" aria-label="이 디자인을 고칠 수 있는 Keeper">
       <p className="db-quiet">고칠 수 있는 Keeper</p>
@@ -65,17 +72,9 @@ export function DesignReaders({ board: { line, store }, design: { design, owner,
           </li>`)}
       </ul>
       <button
-        ref=${door} type="button" className="db-let-in" aria-expanded=${asked}
-        onClick=${() => { if (asked) setKeepers({ kind: 'unasked' }); else void open() }}
+        ref=${door} type="button" className="db-let-in" aria-expanded=${asked} onClick=${() => setAsked(!asked)}
       >${asked ? '접기' : 'Keeper 들이기'}</button>
       ${trouble !== '' && html`<p role="alert">${trouble}</p>`}
-      ${keepers.kind === 'reading' && html`<p role="status">Keeper 목록을 읽고 있습니다.</p>`}
-      ${keepers.kind === 'failed' && html`<p role="alert">${keepers.say}</p>`}
-      ${keepers.kind === 'here' && (outside.length === 0
-        ? html`<p role="status">들일 Keeper가 더 없습니다.</p>`
-        : html`
-          <div className="db-names db-untied" role="group" aria-label="들일 Keeper">
-            ${outside.map(keeper => html`<button key=${keeper} type="button" onClick=${() => { void move(keeper, true) }}>${keeper}</button>`)}
-          </div>`)}
+      ${asked && html`<${Others} inside=${[owner, ...inside]} onLetIn=${(keeper: string) => { void move(keeper, true) }} />`}
     </section>`
 }

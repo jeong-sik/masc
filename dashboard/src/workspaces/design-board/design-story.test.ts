@@ -24,6 +24,7 @@ let count = 0
 let bread: KeptDesign
 let between: Between
 const files = new Map<string, KeptFile>()
+const keepers = [{ name: 'bakery' }, { name: 'flour' }, { name: 'minas-own', ownership: { kind: 'person', owner_account_id: 'acct-mina' } }]
 
 beforeEach(() => {
   // The board stays open while the page is. Each test has a studio of its own.
@@ -38,7 +39,7 @@ beforeEach(() => {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (isLaneAddonsRelayUrl(url)) return reply(studio.addons())
-    if (isKeepersRosterGqlUrl(url, init)) return reply(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'bakery' }, { name: 'flour' }] }))
+    if (isKeepersRosterGqlUrl(url, init)) return reply(makeKeepersRosterGqlEnvelope({ keepers }))
     return await studio.fetch(url, init) ?? reply({})
   }) as typeof fetch
   authSession.value = makeSignedInSession()
@@ -157,10 +158,12 @@ it('saves a release under its name when all of its bytes are here', async () => 
   expect([...new Uint8Array(await kept[0]!.arrayBuffer())]).toEqual([...bytes])
 })
 
-it('lets another Keeper in, and out again', async () => {
+it('lets another Keeper in, and out again, and names no personal one', async () => {
   await openStory()
   fireEvent.click(screen.getByRole('button', { name: 'Keeper 들이기' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'flour' }))
+  const flour = await screen.findByRole('button', { name: 'flour' })
+  expect(screen.queryByText('minas-own')).toBeNull()
+  fireEvent.click(flour)
   await waitFor(() => expect(bread.readers).toEqual(['flour']))
 
   const out = await screen.findByRole('button', { name: 'flour 빼기' })

@@ -29,7 +29,7 @@ export function readTyped(tools: Inside): Writing[] {
     const seen = both(both(box, viewOf(e).open), screen)
     return [{
       at, by: at, chars: text.length, text: text.slice(0, LONGEST), size: sizeOf(e, s), weight: Number(s.fontWeight),
-      ink: areaOf(box), view: areaOf(seen), within: extent(seen) / Math.max(1, extent(box)), points: [], mixed: [], blanks: [], area: 0,
+      ink: areaOf(box), view: areaOf(seen), within: extent(seen) / Math.max(1, extent(box)), points: [], mixed: [], blanks: [], area: 0, crossed: false,
       colour: hex(ink), tints: [through(e, ink)], cast: s.textShadow !== 'none', drawn: isDrawn(e), idle: isIdle(e), behind: isBehind(e, box), rolls: false,
     }]
   })

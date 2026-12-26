@@ -5,6 +5,7 @@
 // lies across, where styles tell nothing. Letters that cast a shadow are read
 // against that too, from a fourth picture of the shadows alone.
 import { distance, fromHex, fromRgb, type Rgb, toHex, toRgb } from '../colour.ts'
+import { boundOf, HIDDEN } from './checks.ts'
 import type { Line, Meeting, Point, Writing } from './page.ts'
 import type { Patch } from './palette.ts'
 import type { Pixels } from './png.ts'
@@ -60,7 +61,8 @@ export const loudOn = (palette: readonly Patch[]): string =>
 
 const CHANGED = 0.07    // Summed over three channels.
 const FEWEST = 3        // Points that tell something of a line.
-const ASTRAY = 0.1      // More letters than that between the letters: they were not set again as the page set them.
+const ASTRAY = 0.1      // More letters than that between the letters: they were not set again quite as the page set them.
+const LOST_WORD = boundOf('covered.word')
 const EMOJI = /\p{Emoji_Presentation}|\ufe0f/u   // Drawn in colours of their own, whatever is written.
 const BLUR = 1          // Pixels by which a letter can reach out of its box.
 const VEILED = 0.5      // Of 7,996 lines with nothing over them, on 51 pages, none came out by less than 0.60.
@@ -155,21 +157,25 @@ function stretches<T extends { readonly at: number }>(all: readonly T[], wide: n
 
 interface Cover extends Pick<Read, 'covered' | 'hidden'> { readonly seen: readonly Spot[]; readonly gone: number | null }
 /** The points of a line where its letters show, and how much of them is not on the picture. Something lies over that
- *  much, unless the line is not drawn in the colour that it is written in: then nobody knows. */
+ *  much, unless the line is drawn in another colour than it is written in, or beside its points: then nobody knows. */
 function coverOf(line: Writing, drawn: Thrice, along: 0 | 1, wide: number): Cover {
-  const isLetter = letterIn(drawn), own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
+  const isLetter = letterIn(drawn), isOwn = ownOf(line, drawn), own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
   const inked = own.filter(around(drawn, isLetter))
-  if (line.rolls || own.length < FEWEST || between.filter(isLetter).length > between.length * ASTRAY) return { seen: inked, gone: null, covered: null, hidden: null }
+  if (line.rolls || own.length < FEWEST) return { seen: inked, gone: null, covered: null, hidden: null }
   // What cannot be told apart from another line is as its surroundings are.
   const away = (some: readonly Spot[], [x, y]: Spot) => Math.min(...some.map(([a, b]) => Math.hypot(a - x, b - y)))
   const share = (seen: readonly Spot[]) => {
     const there = new Set(seen), lost = own.filter(s => !there.has(s)), under = lost.length ? mixed.filter(s => away(lost, s) < away(seen, s)) : []
     return (lost.length + under.length) / (own.length + mixed.length)
   }
-  const ours = inked.filter(around(drawn, ownOf(line, drawn)))
-  if (ours.length < own.length * STRANGE && inked.length * 2 > own.length) return { seen: inked, gone: share(inked), covered: null, hidden: null }
+  // Under letters that cannot be set again, a line can be left with next to nothing of its colour.
+  const ours = inked.filter(around(drawn, isOwn))
+  if (ours.length < (line.crossed ? FEWEST : own.length * STRANGE) && inked.length * 2 > own.length) return { seen: inked, gone: share(inked), covered: null, hidden: null }
   const covered = share(ours), there = new Set(ours), all = own.map(s => ({ at: s[along], lost: !there.has(s) }))
-  return { seen: ours, gone: covered, covered, hidden: Math.max(0, ...stretches(all, wide).map(here => here.filter(s => s.lost).length / here.length)) }
+  const hidden = Math.max(0, ...stretches(all, wide).map(here => here.filter(s => s.lost).length / here.length))
+  const isAstray = between.filter(line.crossed ? isOwn : isLetter).length > between.length * ASTRAY
+  if (isAstray && (line.crossed || covered > HIDDEN || hidden > LOST_WORD)) return { seen: inked, gone: null, covered: null, hidden: null }
+  return { seen: ours, gone: covered, covered, hidden }
 }
 
 /** What letters come out in, where that is not what they are written in. No style tells what a veil or a filter makes of

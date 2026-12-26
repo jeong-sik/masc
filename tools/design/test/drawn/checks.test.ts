@@ -22,6 +22,10 @@ const codes = 'First set <code>oven</code> and mix <code>flour</code> with water
 /** Something that stays on the screen while the page moves below it. */
 const bar = (style: string) => `<nav style="position:fixed;left:0;right:0;padding:18px;background:${PALE};border:solid ${DARK};${style}">Menu</nav>`
 const heading = (style: string, words: string) => `<h1 style="font-size:26px;${style}">${words}</h1>`
+/** Cut to the height of its capitals, so that the letters are as far apart as their boxes in any font. */
+const capitals = (tag: string, style: string, words: string) => `<${tag} style="display:block;text-box:trim-both cap alphabetic;${style}">${words}</${tag}>`
+const letterStack = capitals('header', `position:relative;z-index:1;margin:0 -20px;padding:12px 20px 4px;background:${DARK};color:${PALE};font:700 40px/1 sans-serif`, 'Slow Bread') +
+  [-9, -3, -3].map(top => capitals('b', `margin-top:${top}px;font:700 140px/1 sans-serif`, 'H')).join('')
 // The same line at eight places between two pixels.
 const sparks = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75].map(y => `<svg style="position:absolute;left:20px;top:${20 + y * 41}px" width="200" height="40">
   <path d="M0 9L200 31" fill="none" stroke="#777" stroke-width="1.5"/></svg>`).join('')
@@ -58,6 +62,10 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
   ['a veil in the colour of the page over a text', ['contrast'], under(`<i style="position:absolute;inset:0;background:${PALE};opacity:.8"></i>`)],
   ['a line under tall letters of another colour that run down', ['covered'], `<div style="position:relative;padding:20px;height:120px;background:#b5532a;font:700 24px/1 sans-serif">
     Bread for sale<b style="position:absolute;left:40px;top:4px;writing-mode:vertical-rl;color:#fff;font:60px/1 sans-serif">██</b></div>`],
+  ['a word that runs down close to the side of the screen, and over a line', ['covered'], `<div style="position:relative;overflow:hidden;margin:0 -20px;height:640px;background:#b5532a">
+    <p style="position:absolute;left:150px;top:90px;margin:0;font:700 30px/1 sans-serif">Sixty loaves</p>
+    <b style="position:absolute;right:-20px;top:0;writing-mode:vertical-rl;text-orientation:upright;color:#fff;font:700 280px/1 sans-serif">OO</b></div>`],
+  ['large letters that are stacked until they touch, the first of them partly behind a bar with words', [], letterStack],
   ['a bar over one word of a long line', ['covered.word'], `<p style="position:relative;white-space:nowrap;margin:0">Bread baked in this street for many years
     <i style="position:absolute;left:8em;top:0;bottom:0;width:2em;background:${DARK}"></i></p>`],
   ['a line that ends in an ellipsis beside a price', [],

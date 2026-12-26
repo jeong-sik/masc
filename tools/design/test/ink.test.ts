@@ -11,6 +11,7 @@ const WIDE = 60, HIGH = 8, LOUD = '#ff00ff'
 // Upright strokes of one pixel, each three pixels from the next.
 const STROKES: readonly Point[] = Array.from({ length: 15 * 6 }, (_, i): Point => [2 + 4 * Math.floor(i / 6), 1 + (i % 6)])
 const LEFT = STROKES.filter(([x]) => x < WIDE / 3), REST = STROKES.filter(([x]) => x >= WIDE / 3)
+const BETWEEN = STROKES.map(([x, y]): Point => [x + 2, y]).filter(([x]) => x < WIDE)
 
 /** One colour, with others at some of its points. */
 function picture(ground: string, ...inks: readonly (readonly [colour: string, at: readonly Point[]])[]): Pixels {
@@ -21,12 +22,12 @@ function picture(ground: string, ...inks: readonly (readonly [colour: string, at
 }
 
 /** What is read of words in this colour, when the picture shows them so. */
-function read(colour: string, ground: string, shot: Pixels, painted = picture(ground, [LOUD, STROKES]), shade?: Pixels): Lettered {
+function read(colour: string, ground: string, shot: Pixels, painted = picture(ground, [LOUD, STROKES]), shade?: Pixels, more: Partial<Line> = {}): Lettered {
   const box = { x: 0, y: 0, w: WIDE, h: HIGH }
   const line: Line = {
     ...box, ink: box, view: box, block: 0, row: 0, at: 'e1', by: 'e1', chars: 15, text: 'fifteen letters', size: 8, weight: 400, family: 'Any', track: 0, upper: false,
-    points: STROKES, mixed: [], blanks: [], area: STROKES.length, colour, tints: [{ colour, strength: 1 }], cast: !!shade, within: 1, lost: 0, out: null,
-    filled: false, drawn: false, idle: false, behind: false, rolls: false, cut: false, kept: false,
+    points: STROKES, mixed: [], blanks: [], area: STROKES.length, crossed: false, colour, tints: [{ colour, strength: 1 }], cast: !!shade, within: 1, lost: 0, out: null,
+    filled: false, drawn: false, idle: false, behind: false, rolls: false, cut: false, kept: false, ...more,
   }
   return letters(line, { shot, bare: picture(ground), shade, painted, loud: LOUD, scale: 1 })
 }
@@ -35,6 +36,17 @@ test('letters of another colour that lie over a third of a line cover that third
   assert.equal(read('#141414', '#ff7330', picture('#ff7330', ['#141414', REST], ['#f5f5f5', LEFT])).covered, LEFT.length / STROKES.length)
   // In the colour of the ground they change nothing, and hide as much.
   assert.equal(read('#141414', '#f5f5f5', picture('#f5f5f5', ['#141414', REST])).covered, LEFT.length / STROKES.length)
+})
+
+test('tall letters that could not be set again cover the line below them, and stand between its letters too', () => {
+  const tall = [...STROKES, ...BETWEEN].filter(([x]) => x < WIDE / 3), shot = picture('#ff7330', ['#141414', REST], ['#f5f5f5', tall]), painted = picture('#ff7330', [LOUD, [...STROKES, ...tall]])
+  assert.equal(read('#141414', '#ff7330', shot, painted, undefined, { blanks: BETWEEN, crossed: true }).covered, LEFT.length / STROKES.length)
+})
+
+test('letters beside the places where they were looked for leave it open what covers their line, unless all of it shows', () => {
+  const blurred = [...STROKES, ...BETWEEN], painted = picture('#ff7330', [LOUD, blurred]), line = { blanks: BETWEEN }
+  assert.equal(read('#141414', '#ff7330', picture('#ff7330', ['#141414', blurred]), painted, undefined, line).covered, 0)
+  assert.equal(read('#141414', '#ff7330', picture('#ff7330', ['#141414', [...REST, ...BETWEEN]]), painted, undefined, line).covered, null)
 })
 
 test('two letters that are hidden count however long their line is', () => {

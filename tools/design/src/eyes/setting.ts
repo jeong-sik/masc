@@ -51,13 +51,15 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
 
   // Where the letters of a line lie, asked of the font that draws them.
   const layOf = (e: Element, s: CSSStyleDeclaration, text: string, q: { left: number; right: number; top: number; bottom: number }): Laid => {
-    const whole = { ink: { x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(q.bottom - q.top) }, setting: undefined }
+    const [a, b, c, d] = turnOf(e).map(v => v * zoomOf(e)) as [number, number, number, number], lying = Math.abs(a) >= Math.abs(b), w = q.right - q.left, h = q.bottom - q.top
+    // Letters that run downwards stand in the middle of their box, with room at both sides.
+    const down = s.writingMode !== 'horizontal-tb', room = down && lying ? Math.max(0, w - sizeOf(e, s)) / 2 : 0
+    const whole = { ink: { x: tenth(q.left + room + scrollX), y: tenth(q.top + scrollY), w: tenth(w - 2 * room), h: tenth(h) }, setting: undefined }
     // Of the ways to write in capitals, the font of a canvas knows one.
-    if (s.writingMode !== 'horizontal-tb' || e.closest('textPath, [textLength]') || !/^(normal|small-caps)$/.test(s.fontVariantCaps)) return whole
+    if (down || e.closest('textPath, [textLength]') || !/^(normal|small-caps)$/.test(s.fontVariantCaps)) return whole
     const words = s.textTransform === 'uppercase' ? text.toUpperCase() : text
     const font = `${s.fontStyle} ${s.fontVariantCaps} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, spacing = s.letterSpacing === 'normal' ? '0px' : s.letterSpacing
     cell.font = font; cell.letterSpacing = spacing
-    const [a, b, c, d] = turnOf(e).map(v => v * zoomOf(e)) as [number, number, number, number], lying = Math.abs(a) >= Math.abs(b), w = q.right - q.left, h = q.bottom - q.top
     // A justified line is as wide as its block because of the spaces between its words.
     const spaces = words.split(/\s/).length - 1, given = s.wordSpacing === 'normal' ? 0 : parseFloat(s.wordSpacing), plain = cell.measureText(words)
     const gap = `${s.textAlign === 'justify' && spaces && lying ? Math.max(given, (w / Math.abs(a) - plain.width) / spaces) : given}px`

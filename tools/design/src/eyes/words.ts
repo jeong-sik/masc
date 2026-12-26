@@ -25,6 +25,8 @@ export interface Writing {
   readonly blanks: readonly Point[]
   /** How much the letters cover, in square px, where they can be seen. */
   readonly area: number
+  /** Letters of a line that cannot be set again may stand here too. */
+  readonly crossed: boolean
   /** The colour of the letters as it is written. */
   readonly colour: string
   /** What they are drawn in: their fill, and their outline where they have one. */
@@ -65,7 +67,7 @@ export interface Line extends Writing {
 }
 export type Point = readonly [number, number]
 /** What is known of a line once it is set again. */
-export type Again = 'points' | 'mixed' | 'blanks' | 'area'
+export type Again = 'points' | 'mixed' | 'blanks' | 'area' | 'crossed'
 
 export interface Block {
   readonly at: string
@@ -99,6 +101,7 @@ export function readWords(tools: Inside): Words {
   const { sizeOf, layOf, inkOf, through, isFilled } = setting(tools)
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
   const MOST_LINES = 6000
+  const ROOM = 0.1        // In em: where only the box of the letters is known, they can end so much before it does.
   const FAR = /^-\d{3,}(\.\d+)?px|^[1-9]\d{2,}(\.\d+)?%/   // Words that a picture stands for are moved out of its box by their indent.
 
   /** The nearest box around the words whose sides can be seen, as long as nothing between them was placed freely. */
@@ -191,7 +194,7 @@ export function readWords(tools: Inside): Words {
         cut: !!after && !down && !(e instanceof SVGElement) && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 &&
           HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
         kept: s.wordBreak === 'keep-all',
-        lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),
+        lost: tenth(Math.max(0, Math.max(right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top) - (setting ? 0 : size * ROOM))),
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
         out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,
       })

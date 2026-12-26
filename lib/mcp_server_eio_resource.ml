@@ -985,7 +985,6 @@ let page_resource path : Mcp_server.mcp_resource option =
   | Ok _ ->
     (match regular_file_size_nofollow path with
      | None -> None
-     | Some size when size > Tool_wiki.max_page_bytes -> None
      | Some size ->
        let uri = "masc://" ^ wiki_topic_prefix ^ topic in
        let unreadable reason =

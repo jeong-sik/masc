@@ -57,8 +57,8 @@ let page_cache : loaded_page File_version_cache.Strict.t =
 ;;
 
 let decode_page_file ~path ~file =
-  match read_file_safe path with
-  | Error msg -> Error msg
+  match Tool_wiki.read_page path with
+  | Error unread -> Error unread
   | Ok raw ->
     (match Wiki_page.parse_frontmatter raw with
      | Error err ->
@@ -101,15 +101,9 @@ let load ~base_path =
                ~decode:(fun () -> decode_page_file ~path ~file)
            with
            | Ok page -> Some page
-           | Error msg ->
-             if Sys.file_exists path
-             then
-               Some
-                 (Loaded_unreadable
-                    { file
-                    ; reason = Printf.sprintf "the file could not be opened: %s" msg
-                    })
-             else None)
+           | Error Tool_wiki.Gone -> None
+           | Error (Tool_wiki.Unopened reason) ->
+             Some (Loaded_unreadable { file; reason }))
         paths
     in
     Ok pages

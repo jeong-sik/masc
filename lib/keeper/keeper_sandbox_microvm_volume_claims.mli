@@ -15,13 +15,26 @@ type volume_claims_read =
 
 val volume_claims_of_output : string -> volume_claims_read
 
+type missing_workspace = private
+  { workspace : string
+  ; at : string
+  }
+
 type volume_workspaces =
   { claimed : string list  (** The workspaces the marker names. *)
   ; left : string list  (** Those that wrote that they no longer use the volume. *)
+  ; gone : missing_workspace list  (** Folders the operator confirmed missing. *)
   }
 
 val volume_workspaces_of_output : string -> (volume_workspaces, string) result
 (** Anything but the whole answer of the read script is an [Error]. *)
+
+val departures :
+  base_path:string ->
+  volume_workspaces ->
+  (string list * missing_workspace list, string) result
+(** The workspaces still away, and the missing-folder decisions to withdraw
+    because a folder has returned. An unreadable path leaves this undecided. *)
 
 (* The release helper's stdout protocol: one outcome word, and for [kept]
    the marker content that remains. Pure, so the mapping is testable
@@ -82,6 +95,16 @@ val read_apple_volume_workspaces :
   -> volume_name:string
   -> image:string
   -> (volume_workspaces, string) result
+
+val withdraw_gone_workspace :
+  run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
+  -> timeout_sec:float
+  -> keeper_name:string
+  -> volume_name:string
+  -> image:string
+  -> missing_workspace
+  -> (unit, string) result
+(** Withdraw the exact missing-folder decision without rewriting any claims. *)
 
 val leave_apple_volume :
   run:(timeout_sec:float -> string list -> Unix.process_status * string * string)

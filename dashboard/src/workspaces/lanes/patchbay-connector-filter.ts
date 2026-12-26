@@ -1,5 +1,5 @@
 import { html } from '../../lib/html'
-import { channelWriterLabels, isChannelWriter, parseWriterFilter, writerFilterLabel } from './patchbay-channel-writers'
+import { channelWriterLabels, isChannelWriter, parseWriterFilter, writerFilterLabel } from '../../lib/patchbay-channel-writers'
 import './patchbay-connector-filter.css'
 
 interface Props {

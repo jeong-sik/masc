@@ -56,6 +56,8 @@ h1::after{content:"";position:absolute;left:0;top:4px;width:40px;height:4px;back
 .since{float:left;width:60px;height:60px;display:grid;place-items:center;background:rgba(42,26,16,.05)}
 .note{color:var(--accent);background:var(--shade,#fff)} table:has(em){margin-top:20px} main:has(em) h1{color:var(--accent)}
 dl{display:grid;grid-template-columns:auto 1fr;gap:var(--gap)} dl>*{display:contents}
+form{display:grid;justify-items:start;gap:60px;margin-top:60px;accent-color:#2050c0} button{outline:2px solid;outline-offset:2px}
+.cut{width:90px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis} .halves{width:300px;columns:2;column-rule:2px solid #b3401a}
 ${WIDE}
 </style>
 <main>
@@ -65,6 +67,7 @@ ${WIDE}
   <div><aside class="since">Since 1987</aside><p class="note">Order a day before.</p></div>
   <footer><p>We bake three days a week, in an oven that a neighbour built from the bricks of an old mill. What is left on Saturday goes to the school across the street.</p></footer>
   <dl><div><dt>Rye</dt><dd>4,000</dd></div><div><dt>Oat</dt><dd>3,000</dd></div><price-row of="Fig">5,000</price-row></dl>
+  <form><input type="checkbox" checked><button>Order</button><p class="cut">Flour, water, salt and time</p><p class="halves">Rye from the hills in the north and oats from the fields by the river</p></form>
 </main>`
 const CARD = '<style>.card{border:1px solid var(--ink);padding:var(--gap)}</style><article class="card"><day-name of="{day}"></day-name> <slot></slot></article>'
 const PARTS = { 'day-card': CARD, 'day-name': '<b>{of}</b>', 'price-row': '<div><dt>{of}</dt><dd><slot></slot></dd></div>' }
@@ -86,6 +89,11 @@ test('whatever comes of a change leads back to it', PATIENT, async t => {
     'a zoom of what holds some words': { edits: [{ old: 'body{', new: 'footer{zoom:1.3} body{' }] },
     // A canvas that is asked for either says the same.
     'a colour that is nearly clear': { edits: [{ old: '42,26,16,.05', new: '36,24,14,.05' }] },
+    // Each stands so far from the others that one which is not read would show in the picture alone.
+    'a tick, an outline, the end of a cut line and the line between two columns': { edits: [
+      { old: 'accent-color:#2050c0', new: 'accent-color:#1b5e20' }, { old: 'outline-offset:2px', new: 'outline-offset:6px' },
+      { old: 'text-overflow:ellipsis', new: 'text-overflow:clip' }, { old: '2px solid #b3401a', new: '2px solid #2050c0' },
+    ] },
     'what the styles draw beside an element': { edits: [{ old: 'left:0', new: 'left:30px' }] },
     'a longer title': { edits: [{ in: 'e2', old: 'Slow bread', new: 'Bread that rises slowly for two whole days' }] },
     'an element that is new': { edits: [{ put: '<p>Closed on Monday</p>', where: 'before', of: 'e3' }] },

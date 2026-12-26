@@ -337,21 +337,24 @@ let held_fact config claim =
   | None -> failf "Memory does not hold %S" claim
 ;;
 
-(* The Keeper concludes [clients] from [port]. *)
-let keeper_concludes_clients config =
+let keeper_notes config ~category claim basis =
   match
     Writers.write (writers config) keeper_name ~by:Masc.Librarian_effects.Keeper ~trace:"turn-2"
-      (Remember
-         { claim = clients
-         ; category = Masc.Keeper_memory_os_types.Lesson
-         ; basis =
-             Masc.Keeper_memory_os_types.Derived
-               [ { rule_id = "clients follow the port"; premise_ids = [ memory_id_of port ] } ]
-         })
+      (Remember { claim; category; basis })
   with
   | Written (_ : Masc.Librarian_log.commit) -> ()
   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _ ->
-    fail "the conclusion of the fixture was not written"
+    failf "the fixture's %S was not written" claim
+;;
+
+let concluded_from claim =
+  Masc.Keeper_memory_os_types.Derived
+    [ { rule_id = "it follows"; premise_ids = [ memory_id_of claim ] } ]
+;;
+
+(* The Keeper concludes [clients] from [port]. *)
+let keeper_concludes_clients config =
+  keeper_notes config ~category:Masc.Keeper_memory_os_types.Lesson clients (concluded_from port)
 ;;
 
 (* A corrected text no longer supports what was concluded from the old one,
@@ -393,36 +396,40 @@ let test_operator_correction_takes_what_rested_on_the_old_text () =
 ;;
 
 (* The person changes the text, not where it was read. A conclusion they
-   correct is their own statement and rests on nothing. *)
+   correct is their own statement and rests on nothing. One that was drawn from
+   what not everyone may read still says so. *)
 let test_operator_correction_keeps_where_a_fact_was_read () =
   with_workspace @@ fun a ->
   Eio.Switch.run @@ fun sw ->
   Masc_test_deps.ensure_memory_writer ~sw ~config:a keeper_name;
   let module Types = Masc.Keeper_memory_os_types in
+  (* No Board holds the post, so nothing says that it is public. *)
   let on_the_board =
     match Types.board_ref_of_ids ~post_id:"p-release-1" ~comment_id:None with
     | Ok reference -> Types.Observed (Types.Board reference)
     | Error (_ : Types.wire_error) -> fail "the fixture names no Board post"
   in
-  (match
-     Writers.write (writers a) keeper_name ~by:Masc.Librarian_effects.Keeper ~trace:"turn-1"
-       (Remember { claim = owner; category = Types.Preference; basis = on_the_board })
-   with
-   | Written (_ : Masc.Librarian_log.commit) -> ()
-   | Already_held | Already_done | Already_absent | Refused _ | Not_a_snapshot _ | Recovery_required _ | Unavailable _ ->
-     fail "the Board fact of the fixture was not written");
+  let paged = "the release team is paged at night" in
+  keeper_notes a ~category:Types.Preference owner on_the_board;
+  keeper_notes a ~category:Types.Lesson paged (concluded_from owner);
   keeper_remembers a port;
   keeper_concludes_clients a;
-  let new_owner = "the owner is the platform team" in
-  let new_clients = "clients connect through the gateway" in
-  check string "the Board fact" "corrected"
-    (correction_text (correct a ~memory_id:(memory_id_of owner) new_owner));
-  check string "the conclusion" "corrected"
-    (correction_text (correct a ~memory_id:(memory_id_of clients) new_clients));
-  check bool "still names the Board post" true ((held_fact a new_owner).basis = on_the_board);
-  check bool "rests on no other fact" true
-    ((held_fact a new_clients).basis = Types.Observed Types.Transcript);
-  check string "and the fact it was concluded from stays" port (held_fact a port).claim
+  let basis_after_correction old claim =
+    check string old "corrected" (correction_text (correct a ~memory_id:(memory_id_of old) claim));
+    (held_fact a claim).basis
+  in
+  check bool "the conclusion rests on no other fact" true
+    (basis_after_correction clients "clients connect through the gateway"
+     = Types.Observed Types.Transcript);
+  check string "and the fact it was concluded from stays" port (held_fact a port).claim;
+  check bool "the conclusion from the Board post still rests on it" true
+    (basis_after_correction paged "the release team is paged by phone" = concluded_from owner);
+  check bool "the fact read on the Board still names the post" true
+    (basis_after_correction owner "the owner is the platform team" = on_the_board);
+  check (list string) "and takes along what was concluded from its old text"
+    [ "clients connect through the gateway"; "the owner is the platform team"; port ]
+    (List.sort String.compare
+       (List.map (fun (fact : Types.fact) -> fact.claim) (held_facts a)))
 ;;
 
 (* The conclusion rests on the fact the person corrects. Writing its text in

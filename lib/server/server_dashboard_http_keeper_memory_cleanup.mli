@@ -24,7 +24,8 @@
     trace [plan_id]. The old fact leaves as superseded by the new one in the
     same commit, so the log keeps both texts. The category stays, and so does
     the basis of an observed fact. A derived fact becomes observed, because a
-    person states it now. A success names the old and the new id, with the
+    person states it now. While something it was derived from is not public, it
+    keeps its derivation. A success names the old and the new id, with the
     facts that left Memory, and says [corrected]. Sending the request again
     writes nothing and says [already_corrected]. A memory that is no longer
     current answers 409 with [code=memory_fact_not_current]. A claim that is

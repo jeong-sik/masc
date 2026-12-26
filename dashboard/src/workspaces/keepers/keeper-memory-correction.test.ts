@@ -2,6 +2,7 @@
 
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -105,6 +106,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   // A write in flight and a pending recovery belong to the session.
   bumpSessionEpoch()
@@ -307,7 +309,7 @@ describe('correcting a memory', () => {
 })
 
 describe('the answer to a correction', () => {
-  const ask = (response: Response) => {
+  const ask = (response: Response | Promise<Response>) => {
     vi.stubGlobal('fetch', vi.fn(async () => response))
     return postKeeperMemoryCorrection(KEEPER, { plan_id: 'plan', memory_id: digest('a'), claim: 'A new text.' })
   }
@@ -320,6 +322,13 @@ describe('the answer to a correction', () => {
         ok: false, code: 'memory_unwritable', unwritable: 'snapshot_pending', effect_disposition: 'proven_post_effect',
       }, 503),
     ]) expect(await ask(response)).toEqual({ kind: 'unanswered' })
+  })
+
+  it('stays open when the server does not answer in time', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const answer = ask(new Promise<Response>(() => {}))
+    await vi.advanceTimersByTimeAsync(DEFAULT_POST_TIMEOUT_MS)
+    expect(await answer).toEqual({ kind: 'unanswered' })
   })
 
   it('is a refusal when the server says why it wrote nothing', async () => {

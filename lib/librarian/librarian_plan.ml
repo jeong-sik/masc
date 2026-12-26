@@ -67,6 +67,15 @@ let has_private_provenance ~is_public_board_post ~fact_by_id source_ids =
   | Private_board _ | Private_personal | Unresolved_premise -> true
 ;;
 
+let by_memory_id facts =
+  List.fold_left (fun by_id fact -> By_id.add (memory_id fact) fact by_id) By_id.empty facts
+;;
+
+let rests_on_private ~is_public_board_post ~facts fact =
+  has_private_provenance ~is_public_board_post ~fact_by_id:(by_memory_id facts)
+    [ memory_id fact ]
+;;
+
 type read =
   | Range of
       { memory : (string * string) list
@@ -534,9 +543,7 @@ let of_answer
       (answer : Answer.t)
   =
   let current = ids_of facts in
-  let by_id =
-    List.fold_left (fun by_id fact -> By_id.add (memory_id fact) fact by_id) By_id.empty facts
-  in
+  let by_id = by_memory_id facts in
   let removed_since, conflict =
     Settlement.prepare By_id.empty By_id.add By_id.find_opt memory_id removed_since
   in

@@ -172,9 +172,11 @@ and `claim`, and replaces the text of one ordinary fact. It is one direct
 `Supersede` by the operator who asked, on the trace `plan_id`. One commit adds
 the corrected fact and removes the old one as `Superseded_by` it, so the log
 keeps both texts. The category stays, and so does the basis of an observed
-fact. A derived fact becomes observed, because a person states it now. Facts
-that rested on the old text leave in the same commit, and the answer names
-them.
+fact. A derived fact becomes observed, because a person states it now. While
+something it was derived from is personal or comes from a Board post that is
+not public, it keeps its derivation: it stays as private as it was, and leaves
+when that fact leaves. Facts that rested on the old text leave in the same
+commit, and the answer names them.
 
 The answer is `corrected`, or `already_corrected` when the old fact is gone and
 the claim is current, so a request whose answer was lost can be sent again. A

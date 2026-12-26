@@ -295,11 +295,21 @@ let correction_outcome_token = function
 ;;
 
 (* A person states the corrected claim, so it stops resting on the premises a
-   derived fact was drawn from. An observed fact keeps where it was read. *)
-let corrected_basis : Keeper_memory_os_types.basis -> Keeper_memory_os_types.basis
-  = function
+   derived fact was drawn from. Those also say who may be told the claim, so it
+   keeps them while one of them is not public. An observed fact keeps where it
+   was read. *)
+let corrected_basis ~facts (fact : Keeper_memory_os_types.fact)
+  : Keeper_memory_os_types.basis
+  =
+  match fact.basis with
   | Observed _ as basis -> basis
-  | Derived _ -> Observed Transcript
+  | Derived _ as basis ->
+    if Librarian_plan.rests_on_private
+         ~is_public_board_post:Librarian_machine.is_public_board_post
+         ~facts
+         fact
+    then basis
+    else Observed Transcript
 ;;
 
 (* The snapshot is read for the category and the basis, which the person does
@@ -343,16 +353,17 @@ let correct_through_writer ~base_path ~keeper ~actor (parsed : correction_reques
                   { old = parsed.memory_id
                   ; claim = parsed.claim
                   ; category = fact.category
-                  ; basis = corrected_basis fact.basis
+                  ; basis = corrected_basis ~facts fact
                   })
            with
            | Written commit -> Corrected commit
            | Already_done -> Already_corrected
            | Refused Unknown_fact -> Not_current
            | Refused Supersedes_itself -> Same_text
-           (* The corrected basis has no premises. Only a derived fact that
-              already says the claim can lack one, and only by resting on the
-              fact this write takes out. *)
+           (* A corrected fact that stays derived has the premises the old one
+              had, and those held without it. Only a derived fact that already
+              says the claim can lack one, and only by resting on the fact this
+              write takes out. *)
            | Refused (Premises_missing _) -> Claim_rests_on_fact
            | Refused ((Blank_claim | Blank_trace | Malformed_derivation) as refusal) ->
              Not_written (Unwritable.Refused_past_validation refusal)

@@ -610,6 +610,34 @@ let test_world_memory_judges_each_promotion () =
     (not_applied result)
 ;;
 
+(* A person's correction asks this before it lets a conclusion stand without
+   its premises. *)
+let test_rests_on_private () =
+  let read_in post_id =
+    match Types.board_ref_of_ids ~post_id ~comment_id:None with
+    | Ok post ->
+      ( post.post_id
+      , { (observed ("read in " ^ post_id)) with Types.basis = Types.Observed (Types.Board post) } )
+    | Error _ -> fail "invalid fixture post_id"
+  in
+  let public_post, read_in_public = read_in "p-public-1" in
+  let _, read_in_private = read_in "p-private-1" in
+  let from_public = derived "concluded from the public post" [ port; read_in_public ] in
+  let from_private = derived "concluded from the private post" [ port; read_in_private ] in
+  let from_the_conclusion = derived "concluded from that conclusion" [ from_private ] in
+  let rests_on_private facts =
+    Plan.rests_on_private ~is_public_board_post:(fun post -> post = public_post) ~facts
+  in
+  let facts =
+    [ port; read_in_public; read_in_private; from_public; from_private; from_the_conclusion ]
+  in
+  check (list string) "the private post, and every conclusion that reaches back to it"
+    (claims [ read_in_private; from_private; from_the_conclusion ])
+    (claims (List.filter (rests_on_private facts) facts));
+  check bool "a premise that is not there is not known to be public" true
+    (rests_on_private [ port; from_public ] from_public)
+;;
+
 let test_promote_to_world_security_boundaries () =
   let contains_sub ~needle haystack =
     let nlen = String.length needle in
@@ -960,6 +988,7 @@ let () =
       , [ test_case "add a new claim" `Quick test_add_new
         ; test_case "promote_to_world security, provenance, caps & secret redaction" `Quick
             test_promote_to_world_security_boundaries
+        ; test_case "what rests on a private source" `Quick test_rests_on_private
         ; test_case "World Memory judges each promotion" `Quick
             test_world_memory_judges_each_promotion
         ; test_case "add a held claim" `Quick test_add_held_only_moves_last_seen

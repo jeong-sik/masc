@@ -4514,7 +4514,7 @@
  (alias runtest-test_browser_elements)
  (deps
   test_browser_elements.cjs
-  ../lib/browser_page_script.ml)
+  ../assets/browser/page-elements.js)
  (action (run node --test %{dep:test_browser_elements.cjs})))
 
 (alias

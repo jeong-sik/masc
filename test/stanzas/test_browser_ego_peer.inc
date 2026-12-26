@@ -9,7 +9,7 @@
    test_browser_ego_peer_spaces
    test_browser_ego_peer_transfers)
  (libraries masc masc.browser_lane masc.browser_configuration masc.browser_outcome_laws masc.string_util alcotest yojson base64 unix masc.fs_compat)
- (deps test_browser_ego_raw_type.cjs browser_ego_page_events_source.cjs ../lib/browser_ego_page_events.ml))
+ (deps test_browser_ego_raw_type.cjs browser_ego_page_events_source.cjs ../assets/browser/ego-page-events.js))
 
 (test
  (name test_browser_ego_input_release)
@@ -47,24 +47,19 @@
  (action (run node --test %{dep:test_browser_ego_page_management.cjs})))
 
 (rule
- (alias runtest-ego-takeover-js)
- (deps test_browser_ego_takeover.cjs ../lib/browser_ego_takeover.ml)
- (action (run node %{dep:test_browser_ego_takeover.cjs})))
-
-(rule
  (alias runtest-test_browser_ego_page_events)
- (deps test_browser_ego_page_events.cjs browser_ego_page_events_source.cjs ../lib/browser_ego_page_events.ml)
+ (deps test_browser_ego_page_events.cjs browser_ego_page_events_source.cjs ../assets/browser/ego-page-events.js)
  (action (run node --test %{dep:test_browser_ego_page_events.cjs})))
 
 (rule
  (alias runtest-test_browser_ego_console)
- (deps test_browser_ego_console.cjs browser_ego_page_events_source.cjs ../lib/browser_ego_page_events.ml
-  browser_ego_console_source.cjs ../lib/browser_ego_console.ml)
+ (deps test_browser_ego_console.cjs browser_ego_page_events_source.cjs ../assets/browser/ego-page-events.js
+  browser_ego_console_source.cjs ../assets/browser/ego-console.js)
  (action (run node --test %{dep:test_browser_ego_console.cjs})))
 
 (rule
  (alias runtest-test_browser_ego_cookie_write)
- (deps test_browser_ego_cookie_write.cjs browser_ego_cookie_write_source.cjs ../lib/browser_ego_cookie_write.ml)
+ (deps test_browser_ego_cookie_write.cjs browser_ego_cookie_write_source.cjs ../assets/browser/ego-cookie-write.js)
  (action (run node --test %{dep:test_browser_ego_cookie_write.cjs})))
 
 (rule

@@ -1,4 +1,4 @@
-(** Fixed DOM observation and reference resolver, shared with the extension. *)
+(** Fixed DOM observation and reference resolver. *)
 val runtime : string
 (** The body a read runs after [runtime] is defined; [arguments[0]] is the
     scene arguments. *)

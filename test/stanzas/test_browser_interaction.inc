@@ -6,7 +6,7 @@
 (rule
  (alias runtest-test_browser_scene_resource)
  (deps test_browser_scene_resource.cjs
-       ../lib/browser_scene_script.ml)
+       ../assets/browser/scene.js)
  (action (run node %{dep:test_browser_scene_resource.cjs})))
 
 (alias

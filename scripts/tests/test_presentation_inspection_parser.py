@@ -1,4 +1,4 @@
-"""Exercise the embedded parser against real, locally generated PPTX packages.
+"""Exercise the shipped parser against real, locally generated PPTX packages.
 
 Run with the managed presentation interpreter; no network or renderer required.
 """
@@ -6,6 +6,7 @@ Run with the managed presentation interpreter; no network or renderer required.
 import ast
 import io
 from pathlib import Path
+import runpy
 import sys
 import tempfile
 import unittest
@@ -15,13 +16,8 @@ from unittest.mock import patch
 from pptx import Presentation
 from pptx.util import Inches
 
-SOURCE = (
-    Path(__file__).resolve().parents[2]
-    / "lib/verification_presentation_inspection_parser.ml"
-).read_text()
-PYTHON = SOURCE.split("{python|", 1)[1].rsplit("|python}", 1)[0]
-NAMESPACE = {}
-exec(compile(PYTHON.rsplit("\nmain()", 1)[0], "presentation-parser", "exec"), NAMESPACE)
+PROGRAM = Path(__file__).resolve().parents[2] / "assets/verification/presentation_inspection.py"
+PARSER = runpy.run_path(str(PROGRAM))
 
 
 class PresentationParserTests(unittest.TestCase):
@@ -43,7 +39,7 @@ class PresentationParserTests(unittest.TestCase):
         deck.save(str(self.source))
 
     def inspect(self):
-        return NAMESPACE["inspect"](self.source, sys.prefix)
+        return PARSER["inspect"](self.source, sys.prefix)
 
     def test_visibility_and_hyperlink_ownership(self):
         slides = self.inspect()["slides"]
@@ -52,7 +48,7 @@ class PresentationParserTests(unittest.TestCase):
         self.assertEqual([], slides[1]["hyperlinks"])
 
     def test_python38_syntax_and_containment(self):
-        tree = ast.parse(PYTHON, feature_version=(3, 8))
+        tree = ast.parse(PROGRAM.read_text(encoding="utf-8"), feature_version=(3, 8))
         self.assertFalse(any(isinstance(node, ast.Attribute) and node.attr == "is_relative_to"
                              for node in ast.walk(tree)))
         # Run containment through the host's stdlib unchanged. Python 3.12's
@@ -70,7 +66,7 @@ class PresentationParserTests(unittest.TestCase):
             "testzip",
             side_effect=AssertionError("decompressed before preflight"),
         ):
-            with self.assertRaises(NAMESPACE["PolicyError"]):
+            with self.assertRaises(PARSER["PolicyError"]):
                 self.inspect()
 
     def test_entry_count_rejected_before_crc_decompression(self):
@@ -82,7 +78,7 @@ class PresentationParserTests(unittest.TestCase):
             "testzip",
             side_effect=AssertionError("decompressed before preflight"),
         ):
-            with self.assertRaises(NAMESPACE["PolicyError"]):
+            with self.assertRaises(PARSER["PolicyError"]):
                 self.inspect()
 
     def test_size_preflight_rejects_member_and_total(self):
@@ -102,7 +98,7 @@ class PresentationParserTests(unittest.TestCase):
                     side_effect=AssertionError("decompressed before preflight"),
                 ),
             ):
-                with self.assertRaises(NAMESPACE["PolicyError"]):
+                with self.assertRaises(PARSER["PolicyError"]):
                     self.inspect()
 
     def test_external_loading_is_rejected(self):
@@ -125,7 +121,7 @@ class PresentationParserTests(unittest.TestCase):
                             )
                     data = etree.tostring(document)
                 target.writestr(entry, data)
-        with self.assertRaises(NAMESPACE["PolicyError"]):
+        with self.assertRaises(PARSER["PolicyError"]):
             self.inspect()
 
 

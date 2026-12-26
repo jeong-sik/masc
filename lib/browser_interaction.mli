@@ -11,7 +11,7 @@ val wire_fields : string list
 val parse : Yojson.Safe.t -> (request, string) result
 val script : string
 (** Fixed DOM implementation. WebDriver supplies the parsed action as argument
-    zero; the live extension uses the same function with JSON-encoded data. *)
+    zero; {!Browser_ego_peer} calls the same function with JSON-encoded data. *)
 val pointer_guard_script : string
 val keyboard_guard_script : string
 (** Read-only URL, observed document and focus guard for native keyboard

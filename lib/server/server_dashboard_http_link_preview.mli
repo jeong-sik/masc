@@ -16,7 +16,7 @@
 
     Internal helpers stay private at this boundary
     ([is_http_scheme], [image_extensions],
-    [meta_content], [title_tag], [resolve_relative_url],
+    [meta_content], [title_tag], [resolve_url],
     [cache_payload] type + [cache_*] helpers,
     [list_header_ci], [is_success_status] /
     [is_redirect_status], [https_connector_result],
@@ -43,9 +43,10 @@ type preview_extract = {
 val normalize_request_url : string -> (string, string) result
 (** Trims, parses, and normalizes a request URL.  Returns
     [Error reason] when the input is empty, missing a host,
-    uses a scheme other than http/https, or carries
-    userinfo.  On success returns [Ok canonical] with the
-    fragment stripped. *)
+    uses a scheme other than http/https, carries
+    userinfo, or names a server that is not read as written
+    ({!Url_text.read_as_written}).  On success returns
+    [Ok canonical] with the fragment stripped. *)
 
 val infer_image_url : string -> bool
 (** Returns [true] when the URL's path ends with one of the

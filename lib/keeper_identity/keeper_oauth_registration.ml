@@ -139,13 +139,13 @@ let register
       ~post
       ~oauth
       ~application_type
-      ~registration_url
+      ~(registration_url : Https_address.t)
       ~client_name
       ~redirect_uri
       ()
   =
   match
-    post ~url:registration_url
+    post ~url:(registration_url :> string)
       ~headers:[ "Content-Type", "application/json"; "Accept", "application/json" ]
       ~body:(request_body ~oauth ~application_type ~client_name ~redirect_uri)
   with

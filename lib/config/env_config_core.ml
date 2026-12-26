@@ -3,17 +3,12 @@
     Centralized environment variable management following 12-Factor App principles.
     All env vars use MASC_* prefix for consistency.
 
-    Functions ending in [_result] return [(string, string) result] and are
-    the preferred API.  Convenience functions without [_result] suffix raise
-    {!Config_error} on missing/invalid environment variables.
-
     Usage:
       let lock_timeout = Env_config.Lock.timeout_seconds
 *)
 
-(** Raised by convenience functions when an environment variable is malformed
-    or a required one is missing.  Prefer the [_result] variants for
-    structured error handling. *)
+(** Raised for a setting that is missing or holds a value its reader does not
+    take. *)
 exception Config_error of string
 
 let () = Printexc.register_printer (function
@@ -316,31 +311,16 @@ let http_base_url_toml_key = "transport.http_base_url"
 let http_base_url_setting = Printf.sprintf "%s of runtime.toml" http_base_url_toml_key
 let mcp_url_env_key = "MASC_URL"
 
-let rec masc_http_base_url_result () =
-  match masc_http_base_url_opt () with
-  | Some base -> Ok base
-  | None ->
-      let host =
-        match masc_host_opt () with
-        | Some value -> Ok value
-        | None ->
-            Error
-              (Printf.sprintf
-                 "%s is required (or set MASC_HOST with MASC_HTTP_PORT)"
-                 http_base_url_setting)
-      in
-      Result.map
-        (fun host ->
-           Printf.sprintf
-             "http://%s:%s"
-             Host_address.(url_host_to_string (url_host_of_string host))
-             (masc_http_port ()))
-        host
-
-and masc_http_base_url_opt () =
-  raw_value_opt http_base_url_name
-  |> String_util.option_trim
-  |> Option.map strip_trailing_slashes
+(* The loader refuses a runtime.toml whose value is not such an address, so
+   only a value that did not pass it raises. *)
+let masc_http_base_url_opt () =
+  match raw_value_opt http_base_url_name |> String_util.option_trim with
+  | None -> None
+  | Some text ->
+    (match Public_base_url.parse text with
+     | Ok base -> Some base
+     | Error reason ->
+       raise (Config_error (Printf.sprintf "%s: %s" http_base_url_setting reason)))
 
 (** {1 Core Path / Storage} *)
 

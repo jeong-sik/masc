@@ -83,9 +83,8 @@ let comments contents =
 let endpoint ?base_url ?api_key_env ?timeout_seconds ?model ~id ~kind () : Voice_config.endpoint =
   { Voice_config.id
   ; kind
-  ; base_url
+  ; base_url = Option.bind base_url Voice_address.of_string
   ; mcp_url = None
-  ; health_url = None
   ; api_key_env
   ; enabled = true
   ; timeout_seconds
@@ -315,7 +314,7 @@ let test_a_field_left_none_is_dropped_from_the_endpoint () =
          Alcotest.(check (option string))
            "the local address replaced it"
            (Some "http://127.0.0.1:8000/v1")
-           written.Voice_config.base_url
+           (written.Voice_config.base_url :> string option)
        | Some _ | None -> Alcotest.fail "expected exactly one tts endpoint")
     | Ok None -> Alcotest.fail "the section should exist"
     | Error message -> Alcotest.fail message)
@@ -655,7 +654,7 @@ model = "keeper-named-model"
       endpoint ~id:"elevenlabs-direct" ~kind:Voice_config.Elevenlabs_direct
         ~api_key_env:"ELEVENLABS_API_KEY" ~timeout_seconds:40.0 ()
     in
-    let updated = { updated with health_url = Some "https://voice.example/health" } in
+    let updated = { updated with default_voice = Some "endpoint-voice" } in
     (match apply path [ Voice_setup.Put_endpoint (Voice_setup.Tts, updated) ] with
      | Ok _ -> ()
      | Error error -> Alcotest.fail (Voice_setup.error_message error));
@@ -674,7 +673,7 @@ model = "keeper-named-model"
           "keeper-named-model"
           (Voice_config.voice_for_agent_at_endpoint tts selected "model");
         Alcotest.(check (option string)) "new managed field stays on the endpoint"
-          (Some "https://voice.example/health") selected.Voice_config.health_url)
+          (Some "endpoint-voice") selected.Voice_config.default_voice)
 
 let () =
   Alcotest.run

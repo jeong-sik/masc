@@ -46,10 +46,9 @@ val make_http_config :
     {!Env_config_core.masc_http_base_url_opt} see [None]. *)
 
 val advertised_base_url : address:Ipaddr.t -> port:int -> string
-(** The base URL {!make_http_config} writes for a listener bound to
-    [address] when none is configured: [http://127.0.0.1:P] for a wildcard,
-    [http://[::1]:P] for [::1]. {!Server_request_authority.make_trust_policy}
-    reads it back as the explicit base URL. *)
+(** The base URL a program on this host reaches a listener bound to
+    [address] at: [http://127.0.0.1:P] for a wildcard, [http://[::1]:P] for
+    [::1]. *)
 
 val listen_tcp_result :
   sw:Eio.Switch.t ->

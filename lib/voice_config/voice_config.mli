@@ -43,9 +43,8 @@ val string_of_endpoint_kind : endpoint_kind -> string
 type endpoint = {
   id : string;
   kind : endpoint_kind;
-  base_url : string option;
-  mcp_url : string option;
-  health_url : string option;
+  base_url : Voice_address.t option;
+  mcp_url : Voice_address.t option;
   api_key_env : string option;
   enabled : bool;
   timeout_seconds : float option;
@@ -56,8 +55,9 @@ type endpoint = {
 }
 (** Per-endpoint configuration.  [api_key_env] names the
     environment variable holding the credential (not the
-    credential itself).  [base_url] / [mcp_url] / [health_url]
-    are populated based on [kind].
+    credential itself).  [base_url] / [mcp_url]
+    are populated based on [kind]; an [Elevenlabs_direct] endpoint that is
+    loaded without a [base_url] gets {!Voice_address.elevenlabs}.
 
     [default_voice] is the voice name this endpoint answers to. A voice id is
     provider-specific vocabulary -- an ElevenLabs [voice_id] is 20-64
@@ -209,12 +209,6 @@ val default_capture : capture_config
     on a single workstation, which is the reason the section exists: two
     earlier margins chosen from one room were both wrong, and an operator
     whose captures never start needs a knob rather than a release. *)
-
-val default_elevenlabs_base_url : string
-(** [https://api.elevenlabs.io/v1] — pinned as a fallback when
-    the [Elevenlabs_direct] endpoint omits [base_url].
-    Operator-visible so callers can assert / log the resolved
-    URL without re-deriving the default. *)
 
 (** {1 Path resolution} *)
 

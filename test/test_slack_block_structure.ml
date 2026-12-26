@@ -356,6 +356,11 @@ let test_media_and_controls () =
   let payload = wire [content; video; plan] in
   check (list string) "only viewer-facing content" expected (incoming "message" payload);
   check (list string) "matching history" expected (history payload);
+  (* The uri library raises on this host, and the raise lost the message. *)
+  let unreadable = json {|{"type":"image","alt_text":"지도",
+    "image_url":"https://99999999999999999999.example.org/m.png"}|} in
+  check (list string) "a picture whose address cannot be read keeps its words" ["지도"]
+    (incoming "message" (wire [unreadable]));
   let nested = `Assoc ["blocks", `List [content]; "callback_id", `String "secret-id"] in
   check (list string) "attachments with native blocks" (List.take 3 expected)
     (Text.shown ~render ~text:"" (Text.of_message (`Assoc ["attachments", `List [nested]])))

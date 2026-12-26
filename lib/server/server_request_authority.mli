@@ -25,13 +25,12 @@ type trust_policy
 type trust_policy_error =
   | Malformed_bind_authority
   | Malformed_tls_authority
-  | Malformed_explicit_base_url
 
 val make_trust_policy :
   bind_host:string ->
   bind_port:int ->
   https_port:int option ->
-  explicit_base_url:string option ->
+  explicit_base_url:Public_base_url.t option ->
   (trust_policy, trust_policy_error) result
 (** Build the only live-request Host trust policy.  [bind_host]/[bind_port]
     are the actual listener identity, [https_port] is the TLS listener's port

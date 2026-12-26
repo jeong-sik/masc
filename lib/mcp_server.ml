@@ -330,7 +330,9 @@ let resource_templates : mcp_resource_template list =
 
 (** Parse a masc:// resource URI into (resource_id, Uri.t) *)
 let parse_masc_resource_uri uri_str =
-  let uri = Uri.of_string uri_str in
+  match Url_text.read uri_str with
+  | None -> None
+  | Some uri ->
   match Uri.scheme uri with
   | Some "masc" ->
       let host_segments =
@@ -345,8 +347,8 @@ let parse_masc_resource_uri uri_str =
       in
       let segments = host_segments @ path_segments in
       let id = String.concat "/" segments in
-      (id, uri)
-  | _ -> (uri_str, uri)
+      Some (id, uri)
+  | _ -> Some (uri_str, uri)
 
 type owner_identity_projection =
   | Owner_identity_projection_pending

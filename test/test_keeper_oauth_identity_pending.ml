@@ -129,8 +129,8 @@ let test_a_state_is_redeemed_once () =
       (* The callback redeems at the endpoint the authorize call was built
          from, not one discovered again in between. *)
       check str "and so did the endpoint it must redeem at"
-        held.Keeper_oauth_pending.discovered.Keeper_oauth_discovery.token_url
-        found.Keeper_oauth_pending.discovered.Keeper_oauth_discovery.token_url);
+        (held.Keeper_oauth_pending.discovered.Keeper_oauth_discovery.token_url :> string)
+        (found.Keeper_oauth_pending.discovered.Keeper_oauth_discovery.token_url :> string));
   (* A replayed callback finds nothing, which is what it should find. *)
   Alcotest.(check Alcotest.bool)
     "a second callback finds nothing" true

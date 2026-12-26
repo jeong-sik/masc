@@ -51,7 +51,7 @@ let test_registration_asks_as_a_public_client () =
   let post, seen = recording_post (Ok (201, registration_answer)) in
   let result =
     Keeper_oauth_registration.register ~post ~oauth:provider.oauth ~application_type:Native
-      ~registration_url:"https://auth.example.com/dcr/register"
+      ~registration_url:(https "https://auth.example.com/dcr/register")
       ~client_name:"masc" ~redirect_uri:"http://127.0.0.1:8935/cb" ()
   in
   (match !seen with
@@ -81,7 +81,7 @@ let test_registration_keeps_an_issued_secret () =
   match
     Keeper_oauth_registration.register ~oauth:provider.oauth ~application_type:Native
       ~post:(fun ~url:_ ~headers:_ ~body:_ -> Ok (201, registration_answer))
-      ~registration_url:"https://auth.example.com/dcr/register"
+      ~registration_url:(https "https://auth.example.com/dcr/register")
       ~client_name:"masc" ~redirect_uri:"http://127.0.0.1:8935/cb" ()
   with
   | Error err ->
@@ -99,7 +99,7 @@ let test_registration_keeps_the_servers_reason () =
     Keeper_oauth_registration.register ~oauth:provider.oauth ~application_type:Web
       ~post:(fun ~url:_ ~headers:_ ~body:_ ->
         Ok (400, {|{"error":"invalid_redirect_uri"}|}))
-      ~registration_url:"https://auth.example.com/dcr/register"
+      ~registration_url:(https "https://auth.example.com/dcr/register")
       ~client_name:"masc" ~redirect_uri:"nonsense" ()
   with
   | Error (Keeper_oauth_registration.Refused { status; body }) ->
@@ -196,9 +196,9 @@ let test_start_uses_a_configured_client_rather_than_registering () =
 let test_start_registers_when_nobody_configured_one () =
   let provider = load_or_fail atlassian_toml in
   let table = Keeper_oauth_pending.create ~base_path:"isolated-oauth-test" () in
-  let register ~registration_url ~client_name ~redirect_uri:registered_for =
+  let register ~(registration_url : Https_address.t) ~client_name ~redirect_uri:registered_for =
     check str "registers where discovery said" "https://auth.example.com/dcr"
-      registration_url;
+      (registration_url :> string);
     check str "under our own name" "masc" client_name;
     check str "for the callback this login names" redirect_uri registered_for;
     Ok
@@ -240,7 +240,7 @@ let test_start_says_when_there_is_no_way_to_get_a_client () =
   let provider = load_or_fail atlassian_toml in
   let table = Keeper_oauth_pending.create ~base_path:"isolated-oauth-test" () in
   match
-    start_login ~discover:(stub_discover ~registration:None ())
+    start_login ~discover:(stub_discover ~registration:Keeper_oauth_discovery.Not_offered ())
       ~register:never_register provider table
   with
   | Error (Keeper_oauth_session.No_registration _) -> ()
@@ -248,6 +248,62 @@ let test_start_says_when_there_is_no_way_to_get_a_client () =
       Alcotest.failf "wrong refusal: %s"
         (Keeper_oauth_session.start_error_to_string other)
   | Ok _ -> Alcotest.fail "a login started with no client id and no way to get one"
+
+(* The sign-in code, the client secret and the refresh token go to the addresses
+   the metadata names. An authorization server that builds them from the request
+   its proxy hands over can name plain http. *)
+let test_no_secret_goes_to_a_plaintext_endpoint () =
+  let discover endpoints =
+    let get ~url =
+      if String.equal url computed_url then
+        Ok
+          ( 200,
+            {|{"resource":"https://mcp.example.com/mcp","authorization_servers":["https://as.example.com"]}|}
+          )
+      else
+        Ok
+          ( 200,
+            Yojson.Safe.to_string
+              (`Assoc
+                 (( "issuer", `String "https://as.example.com" )
+                 :: ( "code_challenge_methods_supported", `List [ `String "S256" ] )
+                 :: List.map (fun (key, url) -> key, `String url) endpoints)) )
+    in
+    Keeper_oauth_discovery.discover ~get ~ask:no_header ~mcp_url:"https://mcp.example.com/mcp" ()
+  in
+  let authorize scheme = "authorization_endpoint", scheme ^ "://as.example.com/authorize" in
+  let token scheme = "token_endpoint", scheme ^ "://as.example.com/token" in
+  List.iter
+    (fun endpoints ->
+      match discover endpoints with
+      | Error (Keeper_oauth_discovery.Malformed _) -> ()
+      | Error other ->
+          Alcotest.failf "wrong refusal: %s" (Keeper_oauth_discovery.error_to_string other)
+      | Ok _ -> Alcotest.fail "a plaintext endpoint was taken")
+    [ [ authorize "https"; token "http" ]; [ authorize "http"; token "https" ] ];
+  (* A login needs neither of these two, so it goes on without them. *)
+  match
+    discover
+      [ authorize "https"; token "https"
+      ; "registration_endpoint", "http://as.example.com/register"
+      ; "revocation_endpoint", "http://as.example.com/revoke"
+      ]
+  with
+  | Error err -> Alcotest.fail (Keeper_oauth_discovery.error_to_string err)
+  | Ok found ->
+      check Alcotest.bool "the revocation address is not one to send to" true
+        (match found.Keeper_oauth_discovery.revocation_endpoint with
+         | Keeper_oauth_discovery.Unusable _ -> true
+         | Keeper_oauth_discovery.Offered _ | Keeper_oauth_discovery.Not_offered -> false);
+      let table = Keeper_oauth_pending.create ~base_path:"isolated-oauth-test" () in
+      (match
+         start_login ~discover:(fun ~mcp_url:_ -> Ok found) ~register:never_register
+           (load_or_fail atlassian_toml) table
+       with
+       | Error (Keeper_oauth_session.No_registration { unusable = Some _; _ }) -> ()
+       | Error other ->
+           Alcotest.failf "wrong refusal: %s" (Keeper_oauth_session.start_error_to_string other)
+       | Ok _ -> Alcotest.fail "a client was registered over plain http")
 
 let test_registration_classifies_refusals_and_sanitizes_body () =
   let module R = Keeper_oauth_registration in
@@ -685,7 +741,9 @@ let test_client_identification_order () =
     (started_client_id (start ~metadata_client_id ~discover never_register));
   check str "a metadata-only issuer needs no registration endpoint" metadata_client_id
     (started_client_id
-       (start ~metadata_client_id ~discover:(stub_discover ~registration:None ()) never_register));
+       (start ~metadata_client_id
+          ~discover:(stub_discover ~registration:Keeper_oauth_discovery.Not_offered ())
+          never_register));
   (match start ~metadata_client_id ~discover:(stub_discover ~supports_pkce:false ()) never_register with
    | Error (Keeper_oauth_session.No_pkce_s256 _) -> ()
    | Error e -> Alcotest.fail (Keeper_oauth_session.start_error_to_string e)
@@ -874,6 +932,8 @@ let suites =
             test_start_refuses_a_server_without_pkce
       ; Alcotest.test_case "says when there is no way to get a client" `Quick
             test_start_says_when_there_is_no_way_to_get_a_client
+      ; Alcotest.test_case "no secret goes to a plaintext endpoint" `Quick
+            test_no_secret_goes_to_a_plaintext_endpoint
       ; Alcotest.test_case "guides operator when registration fails" `Quick
             test_start_guides_operator_when_registration_fails
       ; Alcotest.test_case "no secret back means a public client" `Quick

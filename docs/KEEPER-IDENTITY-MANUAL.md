@@ -952,8 +952,10 @@ asked to revoke what it still holds. The two are different facts:
   there was nowhere to send it or nothing to send -- the service publishes no
   revocation endpoint, or masc held no refresh token -- so the token is gone
   from here but the service may keep honouring it until it expires or is
-  revoked from the service's own settings; `not_sent` when masc could not
-  name the client the token was issued to, so no request went out.
+  revoked from the service's own settings; `not_sent` when no request went
+  out, with the reason: masc could not name the client the token was issued
+  to, could not read the service's metadata, or the revocation endpoint in it
+  is not https.
 
 Deleting locally and revoking at the service are not the same act. A detach
 always deletes; it can only *ask* the service. If the answer says `not_asked`,
@@ -974,6 +976,7 @@ The message names the cause.
 | Message | Meaning | What to do |
 |---|---|---|
 | `offers no registration endpoint` | no usable app or metadata document | check HTTPS and the callback, or save an app |
+| `offers registration at ..., which is not an https:// address` | the client secret would come back in the clear, so masc does not register there | save an app |
 | `could not register a client ... (HTTP 403)` | the service restricts dynamic registration to pre-approved or allowlisted clients | confirm admission for that client name, or save an approved app in **앱 설정** / `POST /api/v1/keepers/oauth/client` |
 | `could not register a client ... (HTTP 404/405/501)` | the service does not support RFC 7591 dynamic registration at that endpoint | create an OAuth app in the provider console and save it in **앱 설정** / `POST /api/v1/keepers/oauth/client` |
 | `could not register a client ... (HTTP 401)` | the registration endpoint requires provider authentication (an initial access token) | save a pre-registered OAuth app in **앱 설정** / `POST /api/v1/keepers/oauth/client` |
@@ -981,7 +984,7 @@ The message names the cause.
 | `could not register a client ... invalid_client_metadata` | the provider rejected the registration metadata (`client_name`, `scope`, `token_endpoint_auth_method`) | check the provider declaration and `keeper_oauth.registration_name` in `runtime.toml`, or save an app |
 | `could not register a client ... (HTTP 429 / 5xx)` | the registration endpoint rate-limited or failed temporarily | wait briefly and retry, or save a pre-registered app |
 | `publishes no S256` | the server does not do PKCE | cannot be attached |
-| `could not find out where authorization lives` | the service publishes no RFC 8414 or OIDC discovery metadata (or an issuer mismatch failed RFC 8414 §3.3) | check the URL and provider discovery endpoints |
+| `could not find out where authorization lives` | the service publishes no RFC 8414 or OIDC discovery metadata (or an issuer mismatch failed RFC 8414 §3.3, or its authorization or token endpoint is not https) | check the URL and provider discovery endpoints |
 | `the provider refused the exchange` | the token endpoint refused the code/refresh (e.g. `invalid_client`, `invalid_grant`, `invalid_scope`, or HTTP 403 WAF block) | follow the error detail and guidance appended to the message |
 | `the callback named issuer ... / omitted the iss parameter` | RFC 9207 `iss` check failed against the discovered authorization server | retry the login; if a provider advertises `authorization_response_iss_parameter_supported` without sending `iss`, set `oauth.allow_missing_callback_iss = true` in its declaration |
 | `provider rejected MASC's public client metadata document` | the provider returned `invalid_client` for CIMD | start the login again; MASC automatically falls back to DCR |
@@ -1058,7 +1061,8 @@ A key below a table header belongs to that table.
 authorize parameter, and under `[client_setup]` the file is refused.
 
 Discovery supplies the authorization, token and registration endpoints and
-the list of scopes published by the service.
+the list of scopes published by the service. masc sends nothing to an endpoint
+that is not https.
 
 ## See also
 

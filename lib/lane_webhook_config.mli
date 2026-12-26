@@ -31,7 +31,8 @@ type t = private { id : string; identity : identity; direction : direction; secr
           that names no ID is a new event. *) }
 val parse : Yojson.Safe.t -> (t list, string) result
 (** Strict array of connection objects. Unknown fields, duplicate IDs, unsafe
-    path components and destinations with credentials or fragments fail. *)
+    path components and destinations with credentials, a fragment or a server
+    that is not read as it is written fail. *)
 val to_json : t -> Yojson.Safe.t
 val identity_to_json : identity -> Yojson.Safe.t
 val is_one_segment : string -> bool

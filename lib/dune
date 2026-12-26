@@ -227,6 +227,7 @@
   masc.agent_core.digest
   masc.agent_core.large_array
   masc.dashboard_link
+  masc.url_text
   h2
   eio
   eio.unix

@@ -24,10 +24,9 @@ val client_metadata_json : unit -> Yojson.Safe.t option
 val callback_json :
   ?request_authority:Server_request_authority.authority -> unit -> Yojson.Safe.t
 (** The callback a login started now would name for a provider without a
-    callback of its own: [{url}], or [{problem}] when this server does not
-    know its own base URL. When [request_authority] is given, it follows the
-    authority the request arrived on so local loopback requests stay local even
-    when [transport.http_base_url] names a public host; otherwise it follows
+    callback of its own: [{url}]. When [request_authority] is given, it follows
+    the authority the request arrived on so local loopback requests stay local
+    even when [transport.http_base_url] names a public host; otherwise it follows
     [transport.http_base_url], or the address the server bound when that is unset. A
     provider declared [callback = "loopback"] or [callback = "https"] carries
     its own in each row. *)

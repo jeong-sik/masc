@@ -33,9 +33,9 @@ let parse_uri url =
   if String.exists (fun c -> c = '\n' || c = '\r') url
   then invalid_url url "contains line break"
   else
-    match Uri.of_string url with
-    | exception Invalid_argument detail -> invalid_url url detail
-    | uri ->
+    match Url_text.read url with
+    | None -> invalid_url url "unreadable host"
+    | Some uri ->
       let* scheme =
         match Option.map String.lowercase_ascii (Uri.scheme uri) with
         | Some "http" -> Ok Http
@@ -59,5 +59,9 @@ let parse_uri url =
              | Http -> 80
              | Https -> 443)
       in
-      Ok { uri; url; scheme; host; port }
+      (* The connection is opened to the host and the port that were read, so
+         they have to be the ones in the text. *)
+      if Option.is_none (Url_text.read_as_written url)
+      then invalid_url url Url_text.readable_server
+      else Ok { uri; url; scheme; host; port }
 ;;

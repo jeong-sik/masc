@@ -25,9 +25,9 @@ let has_control_or_space s =
 let is_https_url url =
   if String.equal url "" || has_control_or_space url then false
   else
-    match Uri.of_string url with
-    | exception Failure _ -> false
-    | uri ->
+    match Url_text.read url with
+    | None -> false
+    | Some uri ->
       let valid_port =
         match Uri.port uri with
         | None -> true

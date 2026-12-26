@@ -3,25 +3,12 @@
    outside this contract cannot form [<base>/play#<token>] or
    [<base>/accounts/invite#<token>] that a browser, a QR code, and the
    server's root-mounted routes agree on. The rule lives here, below the
-   readers of the setting, so the runtime.toml loader, the Play invite and
-   masc auth judge one base URL by one rule. *)
-let is_valid_port_suffix suffix =
-  if String.equal suffix "" then true
-  else if not (Char.equal suffix.[0] ':') then false
-  else
-    let raw_port = String.sub suffix 1 (String.length suffix - 1) in
-    raw_port <> ""
-    && String.for_all (fun c -> c >= '0' && c <= '9') raw_port
-    &&
-    match int_of_string_opt raw_port with
-    | Some port -> port >= 1 && port <= 65_535
-    | None -> false
-
-let is_valid_reg_name_char c =
-  (c >= '0' && c <= '9')
-  || (c >= 'a' && c <= 'z')
-  || (c >= 'A' && c <= 'Z')
-  || String.contains "-._~!$&'()*+,;=" c
+   readers of the setting: the runtime.toml loader refuses by it, and a link
+   and the check of a request's authority use the one reading. *)
+type t =
+  { text : string
+  ; origin : Http_origin.t
+  }
 
 (* WHATWG special hosts ending in a number are IPv4, including shortened,
    octal and hexadecimal forms. A generic URI reg-name check does not perform
@@ -77,42 +64,25 @@ let is_valid_numeric_host host =
           | Some number -> number < (1 lsl (8 * (5 - count)))
           | None -> false)
 
-let is_valid_authority authority =
-  let len = String.length authority in
-  if len = 0 then false
-  else if Char.equal authority.[0] '[' then
-    match String.index_opt authority ']' with
-    | None | Some 1 -> false
-    | Some close ->
-      let raw_host = String.sub authority 1 (close - 1) in
-      let suffix = String.sub authority (close + 1) (len - close - 1) in
-      Result.is_ok (Ipaddr.V6.of_string raw_host) && is_valid_port_suffix suffix
-  else
-    let host, suffix =
-      match String.index_opt authority ':' with
-      | None -> authority, ""
-      | Some i ->
-        String.sub authority 0 i, String.sub authority i (len - i)
-    in
-    host <> ""
-    && String.for_all is_valid_reg_name_char host
-    && is_valid_numeric_host host
-    && is_valid_port_suffix suffix
+let refusal =
+  "expected an http(s) origin with a host and no user, path, query or fragment, such as \
+   https://masc.example.com"
 
-let is_http_origin base =
-  let authority_opt =
-    if String.starts_with ~prefix:"https://" base
-    then Some (String.sub base 8 (String.length base - 8))
-    else if String.starts_with ~prefix:"http://" base
-    then Some (String.sub base 7 (String.length base - 7))
-    else None
-  in
-  match authority_opt with
-  | None -> false
-  | Some authority ->
-    (* Everything after the scheme must be the authority. Its characters
-       leave no room for userinfo ('@'), a path ('/'), a query ('?') or a
-       fragment ('#'), so no second parse is needed. A URI parser would read
-       the trailing dot of "http://127.0.0.1." as a path. *)
-    String.for_all (fun c -> c > ' ' && c < '\127') base
-    && is_valid_authority authority
+let schemes = [ "http://"; "https://" ]
+
+(* [Http_origin] reads the whole text as a scheme and an authority, so no URI
+   parser reads it again: one would take the trailing dot of
+   "http://127.0.0.1." for a path, and the address at the start of
+   "http://192.168.0.10.nip.io" for the host. A link needs more than an
+   origin does: a scheme every reader knows, a port that can be dialled, and
+   a host a browser takes. *)
+let parse raw =
+  let text = Host_address.trim_trailing_slashes (String.trim raw) in
+  match Http_origin.parse text with
+  | Ok ({ Http_origin.authority = { Http_origin.host; port }; scheme = _ } as origin)
+    when List.exists (fun prefix -> String.starts_with ~prefix text) schemes
+         && port <> Some 0
+         && (not (String.contains host '%'))
+         && (String.contains host ':' (* IPv6 *) || is_valid_numeric_host host) ->
+    Ok { text; origin }
+  | Ok (_ : Http_origin.t) | Error `Malformed -> Error refusal

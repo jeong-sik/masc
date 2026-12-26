@@ -622,7 +622,9 @@ type credential =
   ; endpoint : endpoint
   }
 
-(* A bare hostname: no scheme, port, path or userinfo can hide in it, so it is
+(* The declaration error reaches readers of the repository list. A rejected
+   address may contain account details, so report only the key and its rule.
+   A bare hostname: no scheme, port, path or userinfo can hide in it, so it is
    safe to compare against remote hosts. It is kept in lower case: DNS names
    are case-insensitive (RFC 4343). *)
 let valid_hostname_char = function
@@ -640,24 +642,21 @@ let github_host_of_string raw =
   else
     Error
       (Printf.sprintf
-         "[%s] %s must be a bare hostname, got %S"
+         "[%s] %s must be a bare hostname"
          repositories_table
-         github_host_key
-         raw)
+         github_host_key)
 
-(* https only: the reader token travels in the Authorization header, and a
-   plaintext endpoint would publish it to the network. *)
+(* The reader token travels in the Authorization header. *)
 let graphql_url_of_string raw =
-  let url = String.trim raw in
-  if String.starts_with ~prefix:"https://" url && String.length url > String.length "https://"
-  then Ok url
-  else
+  match Https_address.of_string (String.trim raw) with
+  | Some url -> Ok (url :> string)
+  | None ->
     Error
       (Printf.sprintf
-         "[%s] %s must be an https:// URL, got %S"
+         "[%s] %s must be %s"
          repositories_table
          graphql_url_key
-         raw)
+         Https_address.expected)
 
 let endpoint_of_entries entries =
   let open Result.Syntax in
@@ -693,12 +692,10 @@ let endpoint_of_entries entries =
   then
     Error
       (Printf.sprintf
-         "[%s] %s %S needs an explicit %s: its slugs posted to %s would read as not visible"
+         "[%s] a non-default %s needs an explicit %s"
          repositories_table
          github_host_key
-         github_host
-         graphql_url_key
-         default_graphql_url)
+         graphql_url_key)
   else Ok { github_host; graphql_url }
 
 (* The file is read on every resolve, as runtime.toml is: a token the
@@ -748,7 +745,7 @@ let declaration_of_toml_text text =
   | Some _ | None ->
     let declaration =
       match Otoml.Parser.from_string_result text with
-      | Error reason -> Error (Reader_declaration_invalid reason)
+      | Error _ -> declaration_invalid "runtime.toml must be valid TOML"
       | Ok toml ->
         (match Otoml.find_opt toml Fun.id [ repositories_table ] with
          | None -> Error Reader_not_declared

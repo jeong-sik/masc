@@ -106,7 +106,9 @@ let children ?(limit = C.max_components) key node f =
 ;;
 
 let https url =
-  let uri = Uri.of_string url in
+  match Url_text.read url with
+  | None -> false
+  | Some uri ->
   match Uri.scheme uri, Uri.host uri, Uri.userinfo uri with
   | Some "https", Some host, None ->
     host <> "" && not (String.exists (fun c -> c <= ' ' || c = '\127' || c = '\\') url)

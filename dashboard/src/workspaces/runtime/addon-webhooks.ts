@@ -1451,7 +1451,8 @@ export function isSafePatchbayPortName(value: string): boolean {
   return value !== '' && /^[a-zA-Z0-9_-]+$/.test(value)
 }
 
-/** Outbound destination check matching `Lane_webhook_config.destination`. */
+/** What the form asks of an outbound destination. `Lane_webhook_config.destination`
+ * judges the saved one, and asks more of its host and port. */
 export function isValidWebhookDestination(raw: string): boolean {
   try {
     const url = new URL(raw)

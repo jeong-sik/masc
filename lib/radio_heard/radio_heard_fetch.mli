@@ -7,7 +7,8 @@ val follow :
   string ->
   (string, string) result
 (** The body at an [https] address, after at most ten redirections. Every address
-    on the way must be [https] too and is admitted on its own. [send] asks where
+    on the way must be [https] too, names a server that is read as it is written
+    ({!Url_text.read_as_written}), and is admitted on its own. [send] asks where
     [admit] said, so that nobody can answer differently in between. *)
 
 val whole :

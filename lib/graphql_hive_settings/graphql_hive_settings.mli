@@ -46,7 +46,9 @@ module Http_url : sig
 
   val parse : string -> t option
   (** An [https] URL with a host, or an [http] URL whose host is loopback
-      ([localhost], [127.0.0.0/8], [::1]): the token rides in a header. *)
+      ([localhost], [127.0.0.0/8], [::1]): the token rides in a header. The
+      server in the text is the one the HTTP client reads
+      ({!Url_text.read_as_written}). *)
 
   val to_string : t -> string
 end
@@ -68,9 +70,7 @@ val key_name : key -> string
 type problem =
   | Missing
   | Not_positive_integer  (** zero, negative, or not a TOML integer *)
-  | Not_http_url
-      (** not a string, or neither an https URL with a host nor an http URL
-          to a loopback host *)
+  | Not_http_url  (** not a string, or a text that {!Http_url.parse} refuses *)
 
 type key_problem =
   { key : key

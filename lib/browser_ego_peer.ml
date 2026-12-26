@@ -911,11 +911,11 @@ let row_after = "(await task.tabs()).find(item => item.label === args.label)"
 
 let http_url url =
   let refused = Error (Live.Before_effect "an ego connection opens and moves to absolute HTTP(S) URLs only") in
-  match Uri.of_string url with
-  | uri -> (match Uri.scheme uri, Uri.host uri with
+  match Url_text.read url with
+  | Some uri -> (match Uri.scheme uri, Uri.host uri with
       | Some ("http" | "https"), Some host when host <> "" -> Ok ()
       | (None | Some _), (None | Some _) -> refused)
-  | exception Failure _ -> refused
+  | None -> refused
 
 (* What a failed effect says, with what to do about the unknown. *)
 let effect_failure ~unknown failure = match Outcome.without_a_result (run_end failure), failure with

@@ -974,6 +974,8 @@ let the_query_credential () =
     ]
 ;;
 
+let public_base_url = Option.map (fun text -> Result.get_ok (Public_base_url.parse text))
+
 let preview_return_to_and_http_diagnostic () =
   with_installation (fun t ->
     let router = Server_login_http.add_person_routes t.routes ~sw:t.sw ~env:t.env ~base_path:t.base
@@ -1026,7 +1028,7 @@ let preview_return_to_and_http_diagnostic () =
           ~bind_host
           ~bind_port:8935
           ~https_port:None
-          ~explicit_base_url
+          ~explicit_base_url:(public_base_url explicit_base_url)
       with
       | Ok policy -> Server_request_authority.projection_context policy
       | Error error -> Alcotest.fail (Server_request_authority.trust_policy_error_to_string error)
@@ -1067,7 +1069,8 @@ let cookie_diagnostic_uses_browser_origin () =
     let policy =
       match
         Server_request_authority.make_trust_policy
-          ~bind_host ~bind_port:8935 ~https_port:None ~explicit_base_url:base_url
+          ~bind_host ~bind_port:8935 ~https_port:None
+          ~explicit_base_url:(public_base_url base_url)
       with
       | Ok policy -> policy
       | Error error -> Alcotest.fail (Server_request_authority.trust_policy_error_to_string error)

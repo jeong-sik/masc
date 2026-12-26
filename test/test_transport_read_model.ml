@@ -37,7 +37,8 @@ let test_advertised_base_url_uses_typed_trusted_scheme () =
         Server_request_authority.make_trust_policy
           ~bind_host:"0.0.0.0"
           ~bind_port:8935 ~https_port:None
-          ~explicit_base_url:(Some "https://masc.example.com")
+          ~explicit_base_url:
+            (Some (Result.get_ok (Public_base_url.parse "https://masc.example.com")))
       with
       | Ok policy -> policy
       | Error error ->
@@ -59,6 +60,11 @@ let test_advertised_base_url_uses_typed_trusted_scheme () =
            ~request_authority
            request))
 
+let configured_text () =
+  Option.map
+    (fun (base : Public_base_url.t) -> base.text)
+    (Env_config_core.masc_http_base_url_opt ())
+
 let test_explicit_base_url_opt_never_derives_from_bind_env () =
   Masc_test_deps.with_http_base_url None (fun () ->
       with_env "MASC_HOST" (Some "0.0.0.0") (fun () ->
@@ -67,17 +73,17 @@ let test_explicit_base_url_opt_never_derives_from_bind_env () =
                 (option string)
                 "listener env is not an explicit public identity"
                 None
-                (Env_config_core.masc_http_base_url_opt ()))))
+                (configured_text ()))))
 
 let test_explicit_base_url_opt_normalizes_only_explicit_value () =
   Masc_test_deps.with_http_base_url
-    (Some "  https://example.com/root///  ")
+    (Some "  https://example.com///  ")
     (fun () ->
        check
          (option string)
          "explicit public identity is normalized"
-         (Some "https://example.com/root")
-         (Env_config_core.masc_http_base_url_opt ()))
+         (Some "https://example.com")
+         (configured_text ()))
 
 let test_transport_status_derives_the_mcp_url_from_the_folded_base () =
   let json = TRM.transport_status_json ~base_url:"http://0.0.0.0:8935/" in

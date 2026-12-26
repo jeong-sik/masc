@@ -1594,7 +1594,8 @@ let send_renewal ~attachment ~token_post ~discover ~base_path ~(provider : Provi
     | Error (Keeper_oauth_discovery.Transport _ as err) ->
       Error (Renew_transient (Keeper_oauth_discovery.error_to_string err))
     | Error
-        (( Keeper_oauth_discovery.Bad_mcp_url _
+        (( Keeper_oauth_discovery.Bad_mcp_url
+         | Keeper_oauth_discovery.Bad_authorization_server _
          | Keeper_oauth_discovery.Not_published _
          | Keeper_oauth_discovery.Rejected _
          | Keeper_oauth_discovery.Malformed _

@@ -89,11 +89,10 @@ let origin_of_authority (authority : Server_request_authority.authority) =
 
 let configured_https_base_url () =
   match Env_config_core.masc_http_base_url_opt () with
-  | None -> None
-  | Some base_url ->
-    (match Server_request_authority.parse_serialized_origin base_url with
-     | Ok { Http_origin.scheme = Http_origin.Https; _ } -> Some base_url
-     | Ok { Http_origin.scheme = Http_origin.Http; _ } | Error `Malformed -> None)
+  | Some { Public_base_url.text; origin = { Http_origin.scheme = Http_origin.Https; _ } } ->
+    Some text
+  | Some { Public_base_url.origin = { Http_origin.scheme = Http_origin.Http; _ }; _ } | None ->
+    None
 ;;
 
 let https_redirect_uri ?request_authority () =
@@ -128,30 +127,9 @@ let server_origin ?request_authority () =
   | Some authority
     when Server_request_authority.trust_class authority
          <> Server_request_authority.Webhook_tunnel_host ->
-    Ok (origin_of_authority authority)
-  | Some _ | None ->
-    (match Env_config_core.masc_http_base_url_opt () with
-     | Some base_url -> Ok base_url
-     | None ->
-       (* Zero-config local launch: when transport.http_base_url is unset and MASC_HOST
-          is unset or a wildcard bind (0.0.0.0 / ::), fall back to the local
-          loopback callback so Server_callback providers work locally without
-          manual env exports. *)
-       let use_loopback =
-         match Env_config_core.masc_host_opt () with
-         | None -> true
-         | Some host -> Host_address.is_unspecified_host host
-       in
-       let resolved =
-         if use_loopback then loopback_origin ()
-         else Env_config_core.masc_http_base_url_result ()
-       in
-       Result.map_error
-         (fun message -> Printf.sprintf "this server does not know its own base URL: %s" message)
-         resolved)
+    origin_of_authority authority
+  | Some _ | None -> Env_config_runtime.Transport.local_base_url ()
 ;;
-
-let with_callback origin = Result.map (fun base_url -> base_url ^ callback_path ()) origin
 
 (* The provider fetches this without a session. Keep the URL and every
    advertised callback independent of request headers and login state. *)
@@ -159,10 +137,13 @@ type client_metadata = { client_id : string; redirect_uris : string list }
 
 let client_metadata () =
   if not (Settings.cimd_enabled.read ()) then None
-  else Option.bind (Env_config_core.masc_http_base_url_opt ()) (fun base_url ->
-    match Server_request_authority.parse_serialized_origin base_url with
-    | Ok ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
-      when authority.port <> Some 0 && Server_request_authority.is_public_dns_host authority.host ->
+  else
+    match Env_config_core.masc_http_base_url_opt () with
+    | Some
+        { Public_base_url.text = base_url
+        ; origin = ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
+        }
+      when Server_request_authority.is_public_dns_host authority.host ->
       let public = Server_request_authority.serialized_origin_to_string origin in
       let callback_path = callback_path () in
       let local =
@@ -181,8 +162,8 @@ let client_metadata () =
         { client_id = public ^ client_metadata_path ()
         ; redirect_uris = List.map (fun origin -> origin ^ callback_path) origins @ local
         }
-    | Ok { Http_origin.scheme = (Http_origin.Http | Http_origin.Https); _ }
-    | Error `Malformed -> None)
+    | Some { Public_base_url.origin = { Http_origin.scheme = Http_origin.Http | Http_origin.Https; _ }; _ }
+    | None -> None
 ;;
 
 let client_metadata_json () =
@@ -207,7 +188,7 @@ let metadata_client_id ~redirect_uri =
 ;;
 
 let redirect_uri ?request_authority () =
-  with_callback (server_origin ?request_authority ())
+  server_origin ?request_authority () ^ callback_path ()
 ;;
 
 let local_http_callback ?request_authority () =
@@ -224,7 +205,7 @@ let local_http_callback ?request_authority () =
     when Server_request_authority.trust_class authority = Server_request_authority.Webhook_tunnel_host ->
     None
   | Some _ | None ->
-    Option.bind (Result.to_option (server_origin ?request_authority ())) allowed_origin
+    allowed_origin (server_origin ?request_authority ())
 ;;
 
 (* Resolve the selected kind and the URL together. The address in setup must
@@ -233,7 +214,8 @@ let local_http_callback ?request_authority () =
 let callback_override ?request_authority (provider : Provider.t) =
   match provider.Provider.callback with
   | Provider.Server_callback -> None
-  | Provider.Loopback_callback -> Some ("loopback", with_callback (loopback_origin ()))
+  | Provider.Loopback_callback ->
+    Some ("loopback", Result.map (fun origin -> origin ^ callback_path ()) (loopback_origin ()))
   | Provider.Https_callback -> Some ("https", https_redirect_uri ?request_authority ())
   | Provider.Https_or_loopback_callback ->
     (match https_redirect_uri ?request_authority () with
@@ -247,20 +229,15 @@ let callback_override ?request_authority (provider : Provider.t) =
 
 let redirect_uri_for ?request_authority provider =
   match callback_override ?request_authority provider with
-  | None -> redirect_uri ?request_authority ()
+  | None -> Ok (redirect_uri ?request_authority ())
   | Some (_, result) -> result
-;;
-
-let callback_result_json = function
-  | Ok url -> `Assoc [ "url", `String url ]
-  | Error problem -> `Assoc [ "problem", `String problem ]
 ;;
 
 (* The callback a login started now would name, for a screen to show. An
    operator who makes their own app has to register exactly this URL, and an
    operator who moved the server wants to see what it answers at. *)
 let callback_json ?request_authority () =
-  callback_result_json (redirect_uri ?request_authority ())
+  `Assoc [ "url", `String (redirect_uri ?request_authority ()) ]
 ;;
 
 (* A row reports the resolved transport. The client does not need to
@@ -1364,6 +1341,7 @@ let client_document_refusal_message = function
   | Record_failed detail -> "the refusal was not recorded: " ^ detail
 
 let record_client_document_refused ~base_path ~now ~keeper ~provider_id ~account ~attempt_id =
+  let module Discovery = Keeper_oauth_discovery in
   match
     Keeper_oauth_pending.awaiting (pending_for_base_path base_path) ~now ~attempt_id ~keeper
       ~provider_id ~account
@@ -1371,10 +1349,13 @@ let record_client_document_refused ~base_path ~now ~keeper ~provider_id ~account
   | None -> Error No_login_awaiting
   | Some held ->
     (match held.Keeper_oauth_pending.client,
-           held.Keeper_oauth_pending.discovered.Keeper_oauth_discovery.registration_url with
-     | (Store.Registered _ | Store.Operator_app _), (Some _ | None) -> Error Not_the_client_document
-     | Store.Metadata_document _, None -> Error No_registration_fallback
-     | Store.Metadata_document { client_id }, Some _ ->
+           held.Keeper_oauth_pending.discovered.Discovery.registration_url with
+     | ( (Store.Registered _ | Store.Operator_app _)
+       , (Discovery.Not_offered | Discovery.Offered _ | Discovery.Unusable _) ) ->
+       Error Not_the_client_document
+     | Store.Metadata_document _, (Discovery.Not_offered | Discovery.Unusable _) ->
+       Error No_registration_fallback
+     | Store.Metadata_document { client_id }, Discovery.Offered _ ->
        (match provider_of_id provider_id with
         | Error detail -> Error (Record_failed detail)
         | Ok provider ->
@@ -1502,7 +1483,7 @@ let reject_callback ?provider_error ?iss ~base_path ~state ~now () =
       | None -> false
     in
     let has_dcr_fallback =
-      Option.is_some in_flight.Keeper_oauth_pending.discovered.Keeper_oauth_discovery.registration_url
+      Keeper_oauth_discovery.takes_registrations in_flight.Keeper_oauth_pending.discovered
     in
     let iss_ok =
       Result.is_ok
@@ -1537,8 +1518,9 @@ type revocation =
           token of ours to revoke (a GitHub CLI provider's credential belongs
           to [gh]) *)
   | Revoke_not_sent of string
-      (** no request was sent because discovery failed or the login's client
-          could not be named *)
+      (** no request was sent because discovery failed, the revocation
+          endpoint is no https address, or the login's client could not be
+          named *)
   | Revoke_revoked  (** the endpoint answered a success *)
   | Revoke_failed of string  (** the endpoint answered a refusal, or nothing *)
 
@@ -1623,8 +1605,10 @@ let revoke_login ?transports ~clock ~(config : Workspace.config) ~(provider : Pr
             (Keeper_oauth_discovery.error_to_string err))
      | Ok discovered ->
        (match discovered.Keeper_oauth_discovery.revocation_endpoint with
-        | None -> Revoke_not_published
-        | Some url ->
+        | Keeper_oauth_discovery.Not_offered -> Revoke_not_published
+        | Keeper_oauth_discovery.Unusable requirement ->
+          Revoke_not_sent requirement
+        | Keeper_oauth_discovery.Offered url ->
           (* RFC 7009 has the client identify itself, and the token belongs to
              the client this login used. When that client cannot be named, a
              request with an empty client_id would only come back as the

@@ -162,8 +162,9 @@ type sync_transport_receipt =
   }
 
 (** Validate a synchronous POST request without performing DNS, connection, or
-    HTTP effects. Unsupported schemes, missing hosts, invalid ports, and invalid
-    headers fail before dispatch. *)
+    HTTP effects. Unsupported schemes, missing hosts, invalid ports, a server
+    that is not read as it is written, and invalid headers fail before
+    dispatch. *)
 val prepare_sync_request
   :  url:string
   -> headers:(string * string) list

@@ -10,10 +10,13 @@ let location (reply : Masc_http_client.response) =
     (fun (name, value) -> if String.equal (String.lowercase_ascii name) "location" then Some value else None)
     reply.headers
 
+let readable address =
+  Option.to_result ~none:("the server is not read as it is written: " ^ Url_text.readable_server) address
+
 let follow ~admit ~send address =
   let rec from left address =
     let* address = Text.https_url address in
-    let uri = Uri.of_string address in
+    let* uri = readable (Url_text.read_as_written address) in
     let* admitted = admit uri in
     let* reply = send admitted address in
     match reply.Masc_http_client.status, location reply with
@@ -23,9 +26,9 @@ let follow ~admit ~send address =
       else
         (* [Uri] writes some characters anew, and a signature in the address
            would not match any more. *)
-        let next = match Text.https_url next with
-          | Ok whole -> whole
-          | Error _ -> Uri.to_string (Uri.resolve "https" uri (Uri.of_string (String.trim next))) in
+        let* next = match Text.https_url next with
+          | Ok whole -> Ok whole
+          | Error _ -> readable (Option.map Uri.to_string (Url_text.resolve ~base:uri (String.trim next))) in
         from (left - 1) next
     | status, (Some _ | None) -> Error (Printf.sprintf "the server answered with HTTP %d" status) in
   from most_redirections address

@@ -1,4 +1,4 @@
-(** Redaction of the userinfo of a URL-shaped string.
+(** The userinfo of a URL-shaped string.
 
     Userinfo is the [user] or [user:password] before the last [@] of the
     authority. [redact] replaces it so the value can be logged, printed or
@@ -14,6 +14,11 @@ val redact : string -> string
     one [@], the last one separates userinfo from host, so a password with a
     raw [@] is redacted whole. A value without [@] in its authority is
     returned as is, even when its path or query holds [@] or [://]. *)
+
+val find : string -> string option
+(** The userinfo that {!redact} replaces in the value, or [None] when there is
+    none. [Uri.userinfo] also answers [None] when the userinfo holds a character
+    that [Uri] does not take there, such as [^] in a password. *)
 
 val redact_text : string -> string
 (** [redact_text text] replaces the userinfo of every [scheme://userinfo@host]

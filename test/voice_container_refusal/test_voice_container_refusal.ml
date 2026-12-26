@@ -109,7 +109,6 @@ let transcriber_in dir =
     ; kind = Voice_config.Whisper_cli
     ; base_url = None
     ; mcp_url = None
-    ; health_url = None
     ; api_key_env = None
     ; enabled = true
     ; timeout_seconds = None

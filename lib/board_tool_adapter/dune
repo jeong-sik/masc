@@ -42,6 +42,7 @@
   eio.unix
   re
   uri
+  masc.url_text
   time_compat
   yojson
   ; Board_tool_handlers reads the shipped runtime.toml from the

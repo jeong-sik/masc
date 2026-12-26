@@ -20,8 +20,9 @@ type start_error =
           sitting in a redirect, and a public client has no secret to fall
           back on. Carries the issuer, because that is what an operator
           would go look at. *)
-  | No_registration of string
-      (** No usable client or registration endpoint. Carries the issuer. *)
+  | No_registration of { issuer : string; unusable : string option }
+      (** No usable client or registration endpoint. [unusable] describes the
+          failed validation when the server provides an unusable endpoint. *)
   | Superseded_by_newer_start
       (** A later start for the same Keeper and provider was admitted while
           this one was still discovering or registering, and is already
@@ -63,7 +64,7 @@ val start :
           there is no default because the only one there could be is
           unbounded. *)
   register:
-    (registration_url:string ->
+    (registration_url:Https_address.t ->
      client_name:string ->
      redirect_uri:string ->
      (Keeper_oauth_registration.registered, Keeper_oauth_registration.error) result) ->

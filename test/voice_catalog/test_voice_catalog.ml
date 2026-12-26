@@ -95,9 +95,8 @@ let test_an_answer_without_voices_is_an_error () =
 let endpoint ~kind ~base_url =
   { Voice_config.id = "under-test"
   ; kind
-  ; base_url
+  ; base_url = Option.bind base_url Voice_address.of_string
   ; mcp_url = None
-  ; health_url = None
   ; api_key_env = Some "A_VARIABLE"
   ; enabled = true
   ; timeout_seconds = None

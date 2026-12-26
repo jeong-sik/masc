@@ -106,10 +106,9 @@ let optional_int key fields=match List.assoc_opt key fields with
   | Some _ -> Error (key ^ " must be an integer")
 let absolute_url = function
   | Some (`String value) ->
-      let uri=Uri.of_string value in
-      (match Uri.scheme uri,Uri.host uri with
-       | Some ("http"|"https"),Some host when host<>"" -> Ok value
-       | (None|Some _),(None|Some _) -> Error "url must be an absolute HTTP(S) URL")
+      (match Option.map (fun uri -> Uri.scheme uri,Uri.host uri) (Url_text.read value) with
+       | Some (Some ("http"|"https"),Some host) when host<>"" -> Ok value
+       | None|Some ((None|Some _),(None|Some _)) -> Error "url must be an absolute HTTP(S) URL")
   | None|Some _ -> Error "url is required"
 let prepare_read json =
   let* fields=fields ["lane";"clientId";"tabId";"maxChars";"mode";

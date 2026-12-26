@@ -381,7 +381,9 @@ http_base_url = "https://masc-accounts.example.test/"
            (Env_config_runtime.Transport.tls_cert_file ());
          Alcotest.(check (option string)) "transport.http_base_url consumer"
            (Some "https://masc-accounts.example.test")
-           (Env_config_core.masc_http_base_url_opt ());
+           (Option.map
+              (fun (base : Public_base_url.t) -> base.text)
+              (Env_config_core.masc_http_base_url_opt ()));
          (* Fail closed if a string consumer encounters a non-string typed boot value *)
          Config_boot_overrides.set_typed "MASC_TEST_TYPED_STRING_MISMATCH" (Config_boot_overrides.Int 7);
          Alcotest.(check bool) "get_string fails closed on typed non-string" true

@@ -1,9 +1,6 @@
 (** Env_config_core — MASC environment configuration prelude.
 
-    All env vars use the [MASC_*] prefix. Functions ending in
-    [_result] return [(string, string) result] for structured error
-    handling; convenience variants without the suffix raise
-    {!Config_error} on missing/invalid values.
+    All env vars use the [MASC_*] prefix.
 
     {b Runtime chain}: surface re-exposed via
     [include module type of Env_config_core] in
@@ -18,9 +15,8 @@
 (** {1 Exception} *)
 
 exception Config_error of string
-(** Raised by convenience functions when an environment variable is malformed
-    or a required one is missing.  Prefer the [_result] variants for
-    structured error handling. *)
+(** Raised for a setting that is missing or holds a value its reader does not
+    take. *)
 
 (** {1 Raw env-var and typed boot-value access} *)
 
@@ -148,17 +144,17 @@ val http_base_url_setting : string
     where the base URL of the server comes from. *)
 
 val mcp_url_env_key : string
-val masc_http_base_url_opt : unit -> string option
-(** Return only an explicitly configured base URL, normalized by trimming
-    surrounding whitespace and trailing slashes: [transport.http_base_url] of
+val masc_http_base_url_opt : unit -> Public_base_url.t option
+(** Return only an explicitly configured base URL: [transport.http_base_url] of
     the runtime.toml the process loaded. The name is file-owned
     ({!Config_boot_overrides.declare_file_owned}), so once the loader has run a
     process variable of the same name is not read.  Unlike
-    {!masc_http_base_url_result}, this never derives an identity from
-    [MASC_HOST]/[MASC_HTTP_PORT]; listener admission must use the actual bind
-    configuration instead of re-reading potentially stale environment input. *)
-
-val masc_http_base_url_result : unit -> (string, string) result
+    [Env_config_runtime.Transport.local_base_url], this never derives an
+    identity from [MASC_HOST]/[MASC_HTTP_PORT]; listener admission must use the
+    actual bind configuration instead of re-reading potentially stale
+    environment input.
+    Raises {!Config_error} for a text {!Public_base_url.parse} refuses, which
+    the loader of runtime.toml refuses first. *)
 
 (** {1 Base path / storage} *)
 

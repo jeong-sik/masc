@@ -19,16 +19,16 @@ let test_discovery_reads_both_hops () =
         [ protected_resource_url; authorization_server_url ]
         (List.rev !asked);
       check str "authorize" "https://auth.atlassian.com/authorize"
-        found.Keeper_oauth_discovery.authorize_url;
+        (found.Keeper_oauth_discovery.authorize_url :> string);
       check str "token" "https://auth.atlassian.com/oauth/token"
-        found.Keeper_oauth_discovery.token_url;
+        (found.Keeper_oauth_discovery.token_url :> string);
       Alcotest.(check Alcotest.bool)
         "S256 is offered" true found.Keeper_oauth_discovery.supports_pkce_s256;
       check Alcotest.bool "the issuer supports public client metadata" true
         found.Keeper_oauth_discovery.supports_public_cimd;
       Alcotest.(check Alcotest.bool)
         "dynamic registration is offered" true
-        (found.Keeper_oauth_discovery.registration_url <> None);
+        (Keeper_oauth_discovery.takes_registrations found);
       Alcotest.(check Alcotest.bool)
         "Jira scopes are published" true
         (List.mem "write:jira:agent-interface" found.Keeper_oauth_discovery.scopes_supported)
@@ -129,8 +129,6 @@ let test_a_header_without_the_parameter_is_not_a_location () =
 (* The header is read by RFC 9110's grammar, so where the value sits and how
    it is written are the grammar's business, not a search for its letters.
    Each case below is one thing a search got wrong. *)
-
-let computed_url = "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
 
 let discover_with ~ask =
   Keeper_oauth_discovery.discover ~get:named_only_get ~ask
@@ -387,11 +385,69 @@ let test_discovery_refuses_a_plaintext_server () =
     Keeper_oauth_discovery.discover ~get:(fun ~url:_ -> Ok (200, "{}"))
       ~ask:no_header ~mcp_url:"http://mcp.example.com/v1" ()
   with
-  | Error (Keeper_oauth_discovery.Bad_mcp_url _) -> ()
+  | Error Keeper_oauth_discovery.Bad_mcp_url -> ()
   | Error other ->
       Alcotest.failf "wrong refusal: %s"
         (Keeper_oauth_discovery.error_to_string other)
   | Ok _ -> Alcotest.fail "a plaintext MCP server was discovered"
+
+(* An address with an account is refused, and the refusal goes to the dashboard
+   and the log. *)
+let test_a_refused_address_does_not_show_its_password () =
+  let password = "pw-7f3a" in
+  let with_account rest = Printf.sprintf "https://user:%s@%s" password rest in
+  let refusal ~mcp_url ~authorization_server =
+    let get ~url:_ =
+      Ok
+        ( 200
+        , Yojson.Safe.to_string
+            (`Assoc
+              [ "resource", `String "https://mcp.example.com/mcp"
+              ; "authorization_servers", `List [ `String authorization_server ]
+              ]) )
+    in
+    match Keeper_oauth_discovery.discover ~get ~ask:no_header ~mcp_url () with
+    | Ok _ -> Alcotest.fail "an address with an account was asked"
+    | Error err -> Keeper_oauth_discovery.error_to_string err
+  in
+  List.iter
+    (fun text ->
+      Alcotest.(check Alcotest.bool)
+        ("no password in: " ^ text) false
+        (String_util.string_contains_substring ~needle:password text))
+    [ refusal
+        ~mcp_url:(with_account "mcp.example.com/mcp")
+        ~authorization_server:"https://as.example.com"
+    ; refusal ~mcp_url:"https://mcp.example.com/mcp"
+        ~authorization_server:(with_account "as.example.com")
+    ]
+
+let test_rejected_discovery_values_stay_out_of_error_text () =
+  let module D = Keeper_oauth_discovery in
+  let published = "http://private-discovery.example.invalid/internal" in
+  List.iter
+    (fun key ->
+       let get ~url =
+         if String.starts_with ~prefix:"https://mcp.example.com/" url
+         then Ok (200, {|{"authorization_servers":["https://issuer.example.com"]}|})
+         else
+           Ok (200, Yojson.Safe.to_string (`Assoc
+             (List.map
+                (fun (name, valid) -> name, `String (if name = key then published else valid))
+                [ "issuer", "https://issuer.example.com"
+                ; "authorization_endpoint", "https://issuer.example.com/auth"
+                ; "token_endpoint", "https://issuer.example.com/token"
+                ])))
+       in
+       match D.discover ~get ~ask:no_header ~mcp_url:"https://mcp.example.com/mcp" () with
+       | Ok _ -> Alcotest.fail "unexpected discovery success"
+       | Error err ->
+           let text = D.error_to_string err in
+           check Alcotest.bool "names the rejected field" true
+             (String_util.string_contains_substring ~needle:key text);
+           check Alcotest.bool "omits the rejected value" false
+             (String_util.string_contains_substring ~needle:"private-discovery" text))
+    [ "issuer"; "authorization_endpoint"; "token_endpoint" ]
 
 let test_discovery_names_a_server_that_publishes_nothing () =
   match
@@ -442,7 +498,8 @@ let test_discovery_falls_back_to_root_when_path_scoped_404 () =
   match Keeper_oauth_discovery.discover ~get ~ask ~mcp_url:"https://mcp.klaviyo.com/mcp" () with
   | Ok d ->
     check str "resource" "https://mcp.klaviyo.com" d.Keeper_oauth_discovery.resource;
-    check str "authorize_url" "https://mcp.klaviyo.com/authorize" d.Keeper_oauth_discovery.authorize_url
+    check str "authorize_url" "https://mcp.klaviyo.com/authorize"
+      (d.Keeper_oauth_discovery.authorize_url :> string)
   | Error err ->
     Alcotest.failf "discovery should have succeeded via root fallback: %s"
       (Keeper_oauth_discovery.error_to_string err)
@@ -751,6 +808,10 @@ let suites =
             test_discovery_reads_both_hops
       ; Alcotest.test_case "refuses a plaintext MCP server" `Quick
             test_discovery_refuses_a_plaintext_server
+      ; Alcotest.test_case "a refused address does not show its password" `Quick
+            test_a_refused_address_does_not_show_its_password
+      ; Alcotest.test_case "discovery refusals omit published values" `Quick
+            test_rejected_discovery_values_stay_out_of_error_text
       ; Alcotest.test_case "names a server that publishes nothing" `Quick
             test_discovery_names_a_server_that_publishes_nothing
       ; Alcotest.test_case "names a resource with no authorization server"

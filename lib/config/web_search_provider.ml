@@ -107,9 +107,7 @@ let parse_address raw =
   else (
     let uri = Uri.of_string url in
     let redacted = Url_userinfo.redact url in
-    let has_userinfo =
-      Option.is_some (Uri.userinfo uri) || not (String.equal url redacted)
-    in
+    let has_userinfo = Option.is_some (Url_userinfo.find url) in
     match
       Uri.scheme uri |> Option.map String.lowercase_ascii, Uri.host uri, has_userinfo
     with

@@ -11,6 +11,7 @@
   yojson
   base64
   uri
+  masc.url_text
   unix
   masc.masc_core
   masc.masc_types

@@ -92,13 +92,13 @@ let reader_should_continue_after_input = function
    a Keeper's own app closes for good. *)
 (* RFC 6455 section 3. Keep the ticket and query byte-for-byte intact. *)
 let valid_opening url =
-  match Uri.of_string url with
-  | uri ->
+  match Url_text.read url with
+  | Some uri ->
     Option.equal String.equal (Uri.scheme uri) (Some "wss")
     && Option.exists (fun host -> not (String.equal host "")) (Uri.host uri)
     && Option.is_none (Uri.userinfo uri) && Option.is_none (Uri.fragment uri)
     && not (String.exists (fun ch -> Char.code ch <= 32 || Char.code ch = 127) url)
-  | exception (Invalid_argument _ | Failure _) -> false
+  | None -> false
 
 let wss_url_of_response ~status ~body : (string, Slack_app.slack_call_error) result =
   if status <> 200 then

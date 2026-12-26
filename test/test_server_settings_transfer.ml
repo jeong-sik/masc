@@ -894,6 +894,41 @@ let test_a_repository_is_saved_as_it_was_judged () =
     ]
 ;;
 
+let test_an_account_in_a_repository_address_is_named () =
+  with_place (fun place ->
+    List.iter
+      (fun (id, url) ->
+        let (_ : Repo_manager_types.repository) =
+          ok
+            "repository"
+            (Repo_store.add
+               ~base_path:place.base
+               { (repository place.base) with
+                 id
+               ; url = ok "address" (Repo_manager_types.Git_url.of_string url)
+               ; local_path = Filename.concat place.base ("repos/" ^ id)
+               ; aliases = []
+               })
+        in
+        ())
+      [ "password", "https://user:SECRET^6@fixture.invalid/tool.git"
+      ; "token", "https://SECRET6@fixture.invalid/tool.git"
+      ; "unreadable", "https://user:SECRET6@99999999999999999999/tool.git"
+      ; "login", "ssh://git@fixture.invalid/tool.git"
+      ; "short-login", "git@fixture.invalid:team/tool.git"
+      ; "plain", "https://fixture.invalid/tool.git"
+      ];
+    Alcotest.check
+      names
+      "a login name alone is no secret"
+      [ "password"; "token"; "unreadable" ]
+      ((captured place [ Item.Repositories ]).secret_places
+       |> List.filter_map (function
+         | Capture.Repository_url repository -> Some repository
+         | Capture.Provider_inline_key _ | Capture.Provider_header _ -> None)
+       |> List.sort String.compare))
+;;
+
 let test_apply_folders_and_rows () =
   let bundle =
     with_place (fun first ->
@@ -1723,6 +1758,10 @@ let () =
             "what a person owns is left out"
             `Quick
             test_what_a_person_owns_is_left_out
+        ; Alcotest.test_case
+            "an account in a repository address is named"
+            `Quick
+            test_an_account_in_a_repository_address_is_named
         ; Alcotest.test_case
             "a preset with a person's words"
             `Quick

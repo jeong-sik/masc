@@ -174,22 +174,19 @@ type redirect_check =
     configured; [None] when they configured none. A redirect on another
     origin is refused: the provider would send the browser of every login to
     a server that is not this one. The caller gives [None] and not the
-    address the listener binds, which {!Server_bootstrap_http.make_http_config}
-    writes into the variable of the base URL when the operator left it
-    unset. *)
+    address the listener binds when the operator left the base URL unset. *)
 val redirects_on_the_server
   :  base_url:Server_request_authority.authority option
   -> clients
   -> (redirect_check, refusal) result
 
 (** {!redirects_on_the_server} with the base URL as the boot holds it:
-    [operator_base_url] is the value the operator set, read before
-    {!Server_bootstrap_http.make_http_config} writes the bound address into
-    its variable, and [trust_policy] is the policy built over it. With a
-    base URL, the redirects are compared with the identity the policy
-    projects from it ({!Server_request_authority.projection_context}). *)
+    [operator_base_url] is the value the operator set, and [trust_policy] is
+    the policy built over it. With a base URL, the redirects are compared
+    with the identity the policy projects from it
+    ({!Server_request_authority.projection_context}). *)
 val redirects_on_the_operator_base_url
-  :  operator_base_url:string option
+  :  operator_base_url:Public_base_url.t option
   -> trust_policy:Server_request_authority.trust_policy
   -> clients
   -> (redirect_check, refusal) result
@@ -201,8 +198,8 @@ type boot_refusal =
           ({!Authz_boot_mode_read.read_login_clients}). *)
   | Login_refused of refusal
   | Trust_policy_refused of Server_request_authority.trust_policy_error
-      (** The base URL, or the address the server binds, is not an
-          authority ({!Server_request_authority.make_trust_policy}). *)
+      (** The address the server binds is not an authority
+          ({!Server_request_authority.make_trust_policy}). *)
 
 (** The login clients of the workspace at [base_path], judged as its boot
     judges them, by the same functions: built from [config.json] with
@@ -216,7 +213,7 @@ type boot_refusal =
 val judge_boot
   :  base_path:string
   -> getenv:(string -> string option)
-  -> operator_base_url:string option
+  -> operator_base_url:Public_base_url.t option
   -> bind_host:string
   -> bind_port:int
   -> (unit, boot_refusal) result

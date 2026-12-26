@@ -12,7 +12,7 @@ type start_error =
   | Discovery_failed of Discovery.error
   | Registration_failed of Registration.error
   | No_pkce_s256 of string
-  | No_registration of string
+  | No_registration of { issuer : string; unusable : string option }
   | Superseded_by_newer_start
 
 let guidance_of_refusal_reason = function
@@ -82,10 +82,15 @@ let format_start_error ?provider_label ?client_name ?redirect_uri = function
       "%s publishes no S256 challenge method; without PKCE the code is bearer \
        material in a redirect and this client holds no secret to fall back on"
       issuer
-  | No_registration issuer ->
+  | No_registration { issuer; unusable } ->
+    let missing =
+      match unusable with
+      | None -> issuer ^ " offers no registration endpoint"
+      | Some requirement -> requirement
+    in
     Printf.sprintf
-      "no usable client is configured and %s offers no registration endpoint. For CIMD, check the public HTTPS base URL and callback. Otherwise save your app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client"
-      issuer
+      "no usable client is configured and %s. For CIMD, check the public HTTPS base URL and callback. Otherwise save your app in Keeper Identity ('앱 설정') or POST /api/v1/keepers/oauth/client"
+      missing
   | Superseded_by_newer_start ->
     "a newer login for this Keeper and service started while this one was \
      still being prepared; finish that one instead"
@@ -138,9 +143,13 @@ let start
         Ok (Store.Metadata_document { client_id })
       (* Dynamic registration binds the new client to this login's callback. *)
       | None, (None | Some _) ->
+        let no_registration unusable =
+          Error (No_registration { issuer = discovered.Discovery.issuer; unusable })
+        in
         (match discovered.Discovery.registration_url with
-         | None -> Error (No_registration discovered.Discovery.issuer)
-         | Some registration_url ->
+         | Discovery.Not_offered -> no_registration None
+         | Discovery.Unusable requirement -> no_registration (Some requirement)
+         | Discovery.Offered registration_url ->
            Result.map
              (fun (r : Registration.registered) ->
                Store.Registered
@@ -249,7 +258,7 @@ let finish ~post ?iss ~pending ~state ~code ~now () =
       match in_flight.Pending.client with
       | Store.Metadata_document { client_id }
         when Flow.is_invalid_client err
-             && Option.is_some in_flight.Pending.discovered.Discovery.registration_url ->
+             && Discovery.takes_registrations in_flight.Pending.discovered ->
         Cimd_rejected { provider_id = flow_pending.Flow.provider_id; client_id; error = err }
       | Store.Metadata_document _ | Store.Operator_app _ | Store.Registered _ ->
         Exchange_failed err

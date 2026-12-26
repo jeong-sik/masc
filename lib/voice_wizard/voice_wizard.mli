@@ -7,10 +7,10 @@
     nor anything it returns reads a file, opens a socket, or looks at the clock.
 
     What it produces is a {!Voice_setup.change} list, which is what actually
-    reaches runtime.toml. It does not decide whether an endpoint works: that is
+    reaches runtime.toml. Of an address it asks only that it is one
+    ({!Voice_address}). It does not decide whether an endpoint works: that is
     what the endpoint probes answer ([masc voice-verify]), measured
-    against the endpoint itself. A wizard that judged an address by looking at it would
-    be guessing. *)
+    against the endpoint itself. *)
 
 type provider =
   | Macos_say
@@ -38,7 +38,7 @@ type draft =
   ; address : string
       (** [base_url] for an HTTP provider, [mcp_url] for {!Mcp_tool}. Blank is
           allowed for {!Elevenlabs}, which then resolves to
-          {!Voice_config.default_elevenlabs_base_url}. *)
+          {!Voice_address.elevenlabs}. *)
   ; credential_variable : string
       (** Name of the environment variable holding the key, never the key. A
           wizard that took the secret itself would put it in runtime.toml,
@@ -57,6 +57,7 @@ val blank : section:Voice_setup.section -> provider:provider -> draft
 type gap =
   | Endpoint_id_is_blank
   | Address_is_blank
+  | Address_is_unusable  (** It is no {!Voice_address.t}. *)
   | Credential_variable_is_blank
   | Model_is_blank
   | Voice_is_blank

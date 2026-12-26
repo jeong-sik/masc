@@ -371,6 +371,8 @@ let test_malformed_arguments_reach_no_browser () =
     ; "a malformed act", addon_tool Cap.Act []
     ; "an unknown session action", addon_tool Cap.Session ["action",`String "unknown"]
     ; "a malformed navigation URL", addon_tool Cap.Goto ["url",`Int 1]
+    ; "a navigation URL the uri library raises on",
+      addon_tool Cap.Goto ["url",`String "https://99999999999999999999.example.test/"]
     ; "a document source read with a text cap", read ["mode",`String "html";"maxChars",`Int 100]
     ; "a document source read with no tab", addon_tool Cap.Read (live ["mode",`String "html"])
     ; "a document source read in a frame",

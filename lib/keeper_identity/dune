@@ -12,7 +12,8 @@
 (library
  (name masc_keeper_identity)
  (public_name masc.keeper_identity)
- (modules keeper_oauth_account keeper_oauth_answer_text keeper_oauth_post keeper_oauth_provider keeper_oauth_flow keeper_oauth_pending
+ (modules https_address
+  keeper_oauth_account keeper_oauth_answer_text keeper_oauth_post keeper_oauth_provider keeper_oauth_flow keeper_oauth_pending
   keeper_oauth_discovery keeper_oauth_registration keeper_oauth_session
   keeper_oauth_client_store keeper_shared_login keeper_oauth_declarations
   keeper_identity_attach_answer
@@ -21,4 +22,5 @@
  (flags
   (:standard -w +4 -w +33 -w +37))
  (libraries base64 eio otoml uri yojson unix masc.auth masc.fs_compat masc.masc_core
-  masc.embedded_config masc.login_sharing_laws masc.http_client masc.masc_random_id masc.string_util))
+  masc.embedded_config masc.login_sharing_laws masc.http_client masc.masc_random_id masc.string_util
+  masc.url_text))

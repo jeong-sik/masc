@@ -203,59 +203,17 @@ let speaker_of_endpoint endpoint =
 let default_agent_voices () = []
 ;;
 
-let normalize_base_url value = Host_address.trim_trailing_slashes (String.trim value)
-
-(* Where the overlay reaches the MASC server.
-
-   A configured base URL (transport.http_base_url of runtime.toml) says it
-   outright and wins. Without it the server is the
-   one on this machine, so the address is loopback and the port is the one it
-   listens on.
-
-   It used to read MASC_HOST here. That is the server's bind address -- its
-   documented non-default values are the wildcards 0.0.0.0 and ::, which
-   [Host_address.is_unspecified_host] names as "every interface"
-   rather than a reachable peer -- so setting it the way the server's own help
-   recommends built "http://0.0.0.0:<port>" and called it a base URL. A port
-   has no such wildcard, so it is still read from the listener.
-
-   The branch that chose between two spellings of this is gone with it: both
-   arms produced the same string, and the predicate that picked between them
-   had this as its only caller. *)
-let default_session_base_url () =
-  match Env_config_core.masc_http_base_url_opt () with
-  | Some base_url -> normalize_base_url base_url
-  | None ->
-    Printf.sprintf
-      "http://%s:%s"
-      Host_address.loopback_peer
-      (Env_config_core.masc_http_port ())
+(* The address with another path. [path_of] is given the path it has, without
+   the slashes at the end. *)
+let url_at address path_of =
+  let uri = Voice_address.uri address in
+  Uri.with_path uri (path_of (Host_address.trim_trailing_slashes (Uri.path uri)))
+  |> Uri.to_string
 ;;
 
-let compose_endpoint_url ~base_url ~path =
-  let base_uri = Uri.of_string base_url in
-  let base_path = Host_address.trim_trailing_slashes (Uri.path base_uri) in
-  let final_path =
-    if path = "/mcp"
-    then
-      if String.ends_with ~suffix:"/mcp" base_path
-      then base_path
-      else base_path ^ "/mcp"
-    else if path = "/health"
-    then
-      if String.ends_with ~suffix:"/health" base_path
-      then base_path
-      else if String.ends_with ~suffix:"/mcp" base_path
-      then String.sub base_path 0 (String.length base_path - 4) ^ "/health"
-      else base_path ^ "/health"
-    else base_path ^ path
-  in
-  Uri.with_path base_uri final_path |> Uri.to_string
-;;
+let url_below address path = url_at address (fun base -> base ^ path)
 
-let default_session_url ~path =
-  compose_endpoint_url ~base_url:(default_session_base_url ()) ~path
-;;
+let default_session_url ~path = Env_config_runtime.Transport.local_base_url () ^ path
 
 let session_endpoint_result (config : Voice_config.t) =
   match Voice_config.select_endpoint config.session.endpoints with
@@ -274,23 +232,22 @@ let session_mcp_url_of_endpoint (endpoint : Voice_config.endpoint) =
     Error (Printf.sprintf "session endpoint %s must use voice_mcp transport" endpoint.id)
   else (
     match endpoint.mcp_url with
-    | Some url -> Ok url
+    | Some url -> Ok (url :> string)
     | None ->
       (match endpoint.base_url with
-       | Some base_url -> Ok (compose_endpoint_url ~base_url ~path:"/mcp")
+       | Some base_url ->
+         Ok
+           (url_at base_url (fun base ->
+              if String.ends_with ~suffix:"/mcp" base then base else base ^ "/mcp"))
        | None -> Ok (default_session_url ~path:"/mcp")))
 ;;
-
-let default_elevenlabs_base_url = Voice_config.default_elevenlabs_base_url
 
 let endpoint_base_url (endpoint : Voice_config.endpoint) =
   match adapter_for_endpoint endpoint with
   | { transport = Elevenlabs_direct; _ } ->
-    (match endpoint.base_url with
-     | Some value -> Some (normalize_base_url value)
-     | None -> Some default_elevenlabs_base_url)
+    Some (Option.value endpoint.base_url ~default:Voice_address.elevenlabs)
   | { transport = Openai_compat | Voice_mcp | Macos_say | Espeak_ng | Whisper_cli; _ } ->
-    Option.map normalize_base_url endpoint.base_url
+    endpoint.base_url
 ;;
 
 (* The address a request to this endpoint is sent to, resolved the way the
@@ -304,7 +261,7 @@ let endpoint_address (endpoint : Voice_config.endpoint) =
     (match session_mcp_url_of_endpoint endpoint with
      | Ok url -> Some url
      | Error _ -> None)
-  | Openai_compat | Elevenlabs_direct -> endpoint_base_url endpoint
+  | Openai_compat | Elevenlabs_direct -> (endpoint_base_url endpoint :> string option)
   | Macos_say | Espeak_ng | Whisper_cli -> None
 ;;
 
@@ -379,7 +336,7 @@ let http_request_for_tts
         ; "response_format", `String "mp3"
         ]
     in
-    Ok { url = base_url ^ "/audio/speech"; headers; body_json }
+    Ok { url = url_below base_url "/audio/speech"; headers; body_json }
   | Some base_url, Elevenlabs_direct ->
     let headers =
       [ "xi-api-key", api_key
@@ -403,7 +360,7 @@ let http_request_for_tts
      | Error err -> Error err
      | Ok voice_id ->
        Ok
-         { url = Printf.sprintf "%s/text-to-speech/%s" base_url voice_id
+         { url = url_below base_url ("/text-to-speech/" ^ voice_id)
          ; headers
          ; body_json
          })
@@ -413,19 +370,19 @@ let http_request_for_tts
 
    Only ElevenLabs answers this. Its list lives on a different API version than
    everything else masc sends it -- /v1 carries speech, /v2 carries the
-   catalogue -- so the version is swapped rather than the path appended, and a
-   base_url that does not end in a version is left alone and asked as it is.
+   catalogue -- so the version is swapped rather than the path appended, and an
+   address whose path does not end in a version is asked as it is.
 
    An OpenAI-compatible server has no such route: /v1/audio/speech takes a
    voice name and there is no listing beside it in the spec, and the two local
    servers this runbook names answer 404. Saying that is the honest answer, not
    a gap to fill with a guess at a vendor path. *)
-let elevenlabs_catalogue_url base_url =
+let elevenlabs_catalogue_url address =
   let version = "/v1" in
-  let length = String.length base_url and version_length = String.length version in
-  if String.ends_with ~suffix:version base_url
-  then String.sub base_url 0 (length - version_length) ^ "/v2/voices"
-  else base_url ^ "/voices"
+  url_at address (fun base ->
+    if String.ends_with ~suffix:version base
+    then String.sub base 0 (String.length base - String.length version) ^ "/v2/voices"
+    else base ^ "/voices")
 ;;
 
 let voice_listing_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key =
@@ -730,7 +687,7 @@ let stt_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key ~audio_
         @ List.map (fun name -> "keywords[]", name) (Voice_transcription_hints.names hints)
     in
     Ok
-      { url = base_url ^ "/audio/transcriptions"
+      { url = url_below base_url "/audio/transcriptions"
       ; headers
       ; form_fields = ("model", model) :: hint_fields
       ; file_field = "file", audio_file
@@ -738,7 +695,7 @@ let stt_request_for_endpoint (endpoint : Voice_config.endpoint) ~api_key ~audio_
   | Some base_url, Elevenlabs_direct ->
     let headers = [ "xi-api-key", api_key ] in
     Ok
-      { url = base_url ^ "/speech-to-text"
+      { url = url_below base_url "/speech-to-text"
       ; headers
       ; form_fields = [ "model_id", model ]
       ; file_field = "file", audio_file

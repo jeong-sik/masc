@@ -123,13 +123,14 @@ val resource_templates : mcp_resource_template list
 
 (** {1 Resource URI parsing} *)
 
-val parse_masc_resource_uri : string -> string * Uri.t
+val parse_masc_resource_uri : string -> (string * Uri.t) option
 (** [parse_masc_resource_uri uri_str] parses a
     [masc://...] URI into [(resource_id, uri)] where
     [resource_id] joins the host + path segments with [/]
     and [uri] is the parsed [Uri.t] for downstream query
     extraction.  Falls through with [(uri_str, uri)] when
-    the scheme is not [masc] (caller decides). *)
+    the scheme is not [masc] (caller decides).  [None] when
+    the text cannot be read ({!Url_text.read}). *)
 
 (** {1 Server state} *)
 

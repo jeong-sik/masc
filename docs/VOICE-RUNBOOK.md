@@ -587,6 +587,11 @@ built — not a string match on the URL:
 The two command kinds take an optional `command` naming the executable and
 refuse a `base_url`.
 
+An address (`base_url`, `mcp_url`) starts with `http://` or `https://` and names
+a host, without a user name. Any other text fails the load with the name of the
+field. Plain `http://` is for a server on this computer or network: it sends the
+key and the audio unencrypted.
+
 `voice_tuning` (stability / similarity_boost / style) is ElevenLabs vocabulary
 and is not sent to an `openai_compat` endpoint, which never asked for it.
 A voice id is provider-specific in the same way, so the fallback chain resolves

@@ -176,16 +176,14 @@ let parse_origin_for_provider = function
 
 let configured_public_https_origin () =
   match Env_config_core.masc_http_base_url_opt () with
+  | Some
+      { Public_base_url.origin = ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
+      ; _
+      }
+    when Server_request_authority.is_public_dns_host authority.host ->
+    Some (Server_request_authority.serialized_origin_to_string origin)
+  | Some { Public_base_url.origin = { Http_origin.scheme = Http_origin.Https | Http_origin.Http; _ }; _ }
   | None -> None
-  | Some raw ->
-    let trimmed = Host_address.trim_trailing_slashes (String.trim raw) in
-    (match Server_request_authority.parse_serialized_origin trimmed with
-     | Ok ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
-       when authority.port <> Some 0
-            && Server_request_authority.is_public_dns_host authority.host ->
-       Some (Server_request_authority.serialized_origin_to_string origin)
-     | Ok { Http_origin.scheme = Http_origin.Https | Http_origin.Http; _ }
-     | Error `Malformed -> None)
 ;;
 
 let fallback_bin_dirs = [ "/opt/homebrew/bin"; "/usr/local/bin" ]

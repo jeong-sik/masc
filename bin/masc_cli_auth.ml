@@ -50,16 +50,7 @@ let public_base_url ~base_path =
       ("no base URL is set ("
        ^ setting
        ^ "), so the link has no address; set one to the http(s) address the person opens")
-  | Some base ->
-    if Masc.Play_invite.is_http_public_base_url base
-    then Ok base
-    else
-      (* The value is not echoed: a refused URL can carry a password. *)
-      Error
-        ("the base URL ("
-         ^ setting
-         ^ ") is not an http(s) origin with no user, path, query or fragment, so it \
-            cannot carry the link")
+  | Some base -> Ok base.Public_base_url.text
 ;;
 
 (** A running account server issues invitations itself, so the person is sent

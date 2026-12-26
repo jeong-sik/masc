@@ -48,7 +48,7 @@ test('the engine ends by itself when another version has taken the place of its 
 test('a browser that never says a word is stopped, and nothing waits for it any longer', { timeout: 60_000 }, async t => {
   const { program, become } = await standIn(t), never = new AbortController().signal
   await become('')
-  await assert.rejects(openEyes(program, never, () => undefined, 500).look(), refused('no_browser', /said nothing for 0.5 s/))
+  await assert.rejects(openEyes(program, never, () => undefined, 500).look(), refused('browser_ended', /said nothing for 0.5 s; ask again/))
   // Nothing is wrong with one that was still starting when the engine had to end.
   const ending = new AbortController(), last = openEyes(program, ending.signal, () => undefined).look()
   ending.abort()

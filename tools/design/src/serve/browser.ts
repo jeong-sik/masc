@@ -27,7 +27,8 @@ export function openEyes(named: string | undefined, ending: AbortSignal, changed
     const late = setTimeout(() => { silent = true; stop.abort() }, patience)
     const browser = await startBrowser(program, AbortSignal.any([ending, stop.signal]))
       .catch((problem: unknown) => (ending.aborted ? refuse('browser_ended', ENDING)
-        : refuse('no_browser', `${program} does not start: ${silent ? `it said nothing for ${patience / 1000} s` : reason(problem)}; ${INSTALL}`)))
+        : silent ? refuse('browser_ended', `${program} said nothing for ${patience / 1000} s; ask again when this machine is less busy, or name another Chromium`)
+        : refuse('no_browser', `${program} does not start: ${reason(problem)}; ${INSTALL}`)))
       .finally(() => { clearTimeout(late) })
     first ??= browser.product
     if (browser.product === first) return browser

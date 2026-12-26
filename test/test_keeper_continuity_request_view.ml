@@ -4,9 +4,10 @@ module Keeper_carried_range = Masc.Keeper_carried_range
 module Keeper_request_view = Masc.Keeper_request_view
 module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 
-(* [Driver.For_testing.request_view] over a store that holds no media: these
-   histories carry text and tool blocks only. *)
+(* [Driver.For_testing.request_view]. Without [to_wire] the media store is
+   empty: those histories carry text and tool blocks only. *)
 let request_view ?continuity ?compaction_anchor ?completed_arguments ?held_window ?tools
+    ?(to_wire = Agent_core.History.to_wire_message (Agent_core.History.Memory_store.create ()))
     ~provider_config ~measure_message_bytes ~front ~accepted ~history_digest_at
     ~current_turn_results ~base_path ~turn_boundary ~materialize messages =
   match
@@ -16,8 +17,7 @@ let request_view ?continuity ?compaction_anchor ?completed_arguments ?held_windo
       ~provider_config ~measure_message_bytes
       ~measure_wire_bytes:(Masc.Keeper_model_input_wire_bytes.measurer ~config:provider_config)
       ~front ~accepted ~history_digest_at
-      ~current_turn_results ~base_path ~turn_boundary ~materialize
-      ~to_wire:(Agent_core.History.to_wire_message (Agent_core.History.Memory_store.create ())) messages
+      ~current_turn_results ~base_path ~turn_boundary ~materialize ~to_wire messages
   with
   | Ok view -> view
   | Error error -> Alcotest.fail (Agent_core.Error.to_string error)
@@ -49,8 +49,8 @@ let measure m = String.length (Yojson.Safe.to_string (Agent_core.Checkpoint.mess
 let encode messages = Yojson.Safe.to_string (`List (List.map Agent_core.Checkpoint.message_to_json messages))
 
 (* A request over [messages] whose writer read all of [source]. *)
-let view ?front ?held_window ?(continuity = read_end source_end) messages =
-  request_view ?held_window ~continuity ~provider_config
+let view ?front ?held_window ?to_wire ?(continuity = read_end source_end) messages =
+  request_view ?held_window ?to_wire ~continuity ~provider_config
     ~measure_message_bytes:measure ~accepted:None ~front
     ~history_digest_at:(Window.atom_opening_digest messages)
     ~current_turn_results:Keeper_carried_range.Current_turn_verbatim
@@ -787,6 +787,44 @@ let test_finished_turn_images_reach_the_wire_as_handles () =
      = first.carried_wire)
 ;;
 
+(* Converting a request reads its media back and encodes it. The turn's domain
+   serves every other fiber, so a worker does it. *)
+let test_media_is_converted_on_a_worker () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = Filename.temp_dir "request-media-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let store = Tool_blob_media_store.of_base_path ~base_path in
+  let raw = "pixels of the screen" in
+  let picture =
+    match store.put ~media_type:"image/png" ~raw with
+    | Ok stored -> T.Image { media_type = "image/png"; source = T.Stored stored }
+    | Error error -> fail (Agent_core.Error.to_string (Agent_core.Error.Media error))
+  in
+  let converted_on = ref [] in
+  let to_wire message =
+    converted_on := Domain.self () :: !converted_on;
+    Agent_core.History.to_wire_message store message
+  in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let view = view ~to_wire (source @ [ message T.User [ picture ] ]) in
+  check int "every carried message is converted once" (List.length view.carried)
+    (List.length !converted_on);
+  check bool "none on the turn's domain" false (List.mem (Domain.self ()) !converted_on);
+  check bool "the wire carries the stored bytes" true
+    (List.exists
+       (fun (sent : Agent_core.Llm_provider.Types.message) ->
+          List.mem
+            (Agent_core.Llm_provider.Types.Image
+               { media_type = "image/png"
+               ; source = Agent_core.Llm_provider.Types.Base64 (Base64.encode_string raw)
+               })
+            sent.content)
+       view.carried_wire)
+;;
+
 let () = run "continuity request projection"
   ["request", [
         test_case "completed bodies go raw until a size refusal" `Quick test_completed_bodies_go_raw_until_a_size_refusal;
@@ -808,4 +846,5 @@ let () = run "continuity request projection"
         test_case "a window that stays keeps its working state" `Quick
           test_a_window_that_stays_keeps_its_working_state;
         test_case "finished-turn images reach the wire as handles" `Quick
-          test_finished_turn_images_reach_the_wire_as_handles]]
+          test_finished_turn_images_reach_the_wire_as_handles;
+        test_case "media is converted on a worker" `Quick test_media_is_converted_on_a_worker]]

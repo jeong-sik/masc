@@ -6,8 +6,10 @@ type composed =
   ; wire : Llm_provider.Types.message list
   }
 
+(* Walks every message sent and encodes the media in them. *)
 let resolved ~to_wire history =
-  Keeper_request_view.resolve_carried ~to_wire history
+  Keeper_message_measurement.offload_model_input_cpu (fun () ->
+    Keeper_request_view.resolve_carried ~to_wire history)
   |> Result.map (fun wire -> { history; wire })
   |> Result.map_error (fun error -> Agent_core.Error.Media error)
 ;;

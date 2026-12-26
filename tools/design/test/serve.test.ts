@@ -67,6 +67,16 @@ test('what a page asks for and does not get is told once, however it was asked f
   assert.doesNotMatch(said.join('\n'), /bob|inherit|var\(/, 'these @keyframes are there, and those are no names')
 })
 
+test('parts that stand in a grid lie there side by side', { ...drawing, timeout: 120_000 }, async t => {
+  const { told, draft, hello, kept, drawn } = await start(t)
+  await hello()
+  // A row of films, each as wide as its minutes. Put in place after the page had been laid out, each left an empty column behind it, and what was read of the page was not what the picture shows.
+  const page = '<style>ol { display: grid; grid-template-columns: repeat(12, 24px) } film-seam { display: contents }</style><ol><film-seam minutes="3">Lint</film-seam> <film-seam minutes="4">Sock</film-seam> <film-seam minutes="5">Receipt</film-seam></ol>'
+  const parts = [{ name: 'film-seam', text: await kept.put('<li style="grid-column: span {minutes}"><slot></slot></li>\n') }]
+  const { frames: [phone] } = await told({ ask: 'draw', draft: { ...await draft(page), parts }, frames: ['390'], brief: '' })
+  assert.match((await drawn.get(phone!.outline))!.toString('utf8'), /^e1 ol .* 3 side by side$/m)
+})
+
 test('the program that masc carries draws what the sources draw', { ...drawing, timeout: 300_000 }, async t => {
   const folder = await mkdtemp(join(tmpdir(), 'design-bundle-')); t.after(() => rm(folder, { recursive: true, force: true }))
   await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../scripts/bundle.ts', import.meta.url)), join(folder, 'engine')])

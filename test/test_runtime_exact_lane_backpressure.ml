@@ -268,6 +268,41 @@ let test_a_rest_outlives_a_change_of_the_context () =
     failf "one new runtime was expected, not %s"
       (String.concat ", " (List.map (fun (runtime : Runtime_instance.t) -> runtime.id) runtimes))
 
+(* What a provider refuses, it refuses one account. *)
+let forgets_the_rest_of_another_account ~runtime_id ~before ~after () =
+  with_lane_config ~runtime_text:before @@ fun ~path _resolved ->
+  ignore (note_rate_limit runtime_id ~retry_after:(Some 3600.0) : float);
+  Runtime_config_commit.save_config_text ~runtime_config_path:path after
+    |> require_ok "save another account" |> ignore;
+  check bool "nothing is known of the other account" true
+    (Option.is_none
+       (Backpressure.candidate_backpressure ~now:(Unix.gettimeofday ())
+          ~candidate:(candidate runtime_id)))
+
+let test_a_rest_is_not_that_of_another_organisation =
+  forgets_the_rest_of_another_account ~runtime_id:primary ~before:runtime_toml
+    ~after:(runtime_toml ^ "[providers.openrouter.headers]\nX-Organization = \"other\"\n")
+
+let test_a_rest_is_not_that_of_another_login_folder () =
+  let with_kimi strip_env =
+    Printf.sprintf
+      {|%s
+[providers.kimi]
+protocol = "acp"
+driver = "kimi_code"
+command = "/definitely/missing/kimi"
+strip-env = [%s]
+[runtime.orders.kimi]
+steps = [{ service = "kimi_code", model = "k" }]
+[runtime.services.kimi_code.models.k]
+max-context = 262144
+|}
+      runtime_toml strip_env
+  in
+  Masc_test_deps.with_process_env "KIMI_CODE_HOME" (Some "/fixture/kimi-folder")
+    (forgets_the_rest_of_another_account ~runtime_id:"kimi.k" ~before:(with_kimi "")
+       ~after:(with_kimi {|"KIMI_CODE_HOME"|}))
+
 (* A job that gets steps in one request has them called by the lane that is
    running, whether a client or an API answers a step. *)
 let test_a_saved_step_is_what_the_lane_calls () =
@@ -673,6 +708,10 @@ let () =
           test_unchanged_save_shares_pressure_cell;
         test_case "a rest outlives a change of the context" `Quick
           test_a_rest_outlives_a_change_of_the_context;
+        test_case "a rest is not that of another organisation" `Quick
+          test_a_rest_is_not_that_of_another_organisation;
+        test_case "a rest is not that of another login folder" `Quick
+          test_a_rest_is_not_that_of_another_login_folder;
         test_case "old refusal does not rate-limit new account" `Quick
           (test_rebound_account_observation env ~rate_limited:true);
         test_case "old success does not clear new account rest" `Quick

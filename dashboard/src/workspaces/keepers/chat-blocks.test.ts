@@ -294,7 +294,7 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
     expect(scoped[0]!.name).toBe('Read')
     expect(scoped[1]!.name).toBe('Grep')
 
-    // Without streamKey (approval events), reverse-scan prefers in-flight Round 2 over completed Round 1
+    // Without streamKey (attachment events), reverse-scan prefers in-flight Round 2 over completed Round 1
     expect(findToolCallIndex(scoped, { toolCallId: 'call_0' })).toBe(1)
   })
 
@@ -901,22 +901,28 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
 })
 
 describe('approval and tool execution', () => {
-  it('binds execution to the newest approval when the provider reuses an unscoped call ID', () => {
-    const first = { approvalId: 'first-approval', toolCallId: 'call_0', toolName: 'Edit' }
-    const second = { ...first, approvalId: 'second-approval' }
+  it('binds an earlier execution even after a newer grant with the same provider id', () => {
+    const first = { approvalId: 'first-approval', toolCallId: 'call_0', toolName: 'Edit', streamKey: 'first-round' }
+    const second = { ...first, approvalId: 'second-approval', streamKey: 'second-round' }
     const original = toolApprovalSettled(toolApprovalRequested([], first), { ...first, outcome: 'approve' })
     const pending = toolApprovalRequested(original, second)
     const granted = toolApprovalSettled(pending, { ...second, outcome: 'approve' })
-    const started = toolStarted(granted, second.toolName, second.toolCallId, 'second-round')
-    expect(started.map(tool => tool.streamKey)).toEqual([undefined, 'second-round'])
-
+    const started = toolStarted(granted, first.toolName, first.toolCallId, first.streamKey)
+    expect(started.map(tool => tool.streamKey)).toEqual([first.streamKey, second.streamKey])
     const finished = toolResultReady(started, {
-      toolCallId: second.toolCallId, streamKey: 'second-round', executionId: 'second-result', isError: false,
+      toolCallId: first.toolCallId, streamKey: first.streamKey, executionId: 'first-result', isError: false,
     })
-    expect(finished[0]).toEqual(original[0])
-    expect(finished[1]).toMatchObject({
-      approval: { id: second.approvalId }, streamKey: 'second-round', executionId: 'second-result', status: 'completed',
+    expect(finished[1]).toEqual(granted[1])
+    expect(finished[0]).toMatchObject({
+      approval: { id: first.approvalId }, streamKey: first.streamKey, executionId: 'first-result', status: 'completed',
     })
+  })
+
+  it('does not guess between two unscoped rows', () => {
+    const row = { id: 'call_0', name: 'Read', status: 'running' } as const
+    const key = { toolCallId: row.id, streamKey: 'occ:1:0' }
+    expect(findToolCallIndex([row], key)).toBe(0)
+    expect(findToolCallIndex([row, { ...row }], key)).toBe(-1)
   })
 
   it.each(['approve', 'remembered_approve'])('waits for an actual result after %s and retains a stop', outcome => {

@@ -103,7 +103,8 @@ export type RuntimeAlertRow =
   | {
     readonly kind: 'verifier_lane_blocked'
     readonly laneId: string
-    readonly models: NonEmptyNames
+    /** Empty when no account can do the job. */
+    readonly models: readonly string[]
     /** Epoch milliseconds: the earliest stated release when one is known. */
     readonly releaseAt: number | null
     readonly releaseModel: string | null
@@ -204,9 +205,10 @@ function runtimeAlertBody(alert: RuntimeAlertRow): string {
     case 'no_callable_candidate':
       return `모든 모델이 쉽니다. 기다리는 Keeper: ${alert.keepers.join(', ')}. 먼저 풀리는 모델: ${alert.releaseModel}, ${formatRuntimeRelease(alert.releaseAt)}`
     case 'verifier_lane_blocked':
+      if (alert.models.length === 0) return '이 일을 맡을 수 있는 계정이 없습니다. 꺼진 계정을 켜거나 새 계정을 연결하세요.'
       return alert.releaseAt !== null && alert.releaseModel !== null
         ? `모든 모델이 막혔습니다: ${alert.models.join(', ')}. 먼저 풀리는 모델: ${alert.releaseModel}, ${formatRuntimeRelease(alert.releaseAt)}`
-        : `모든 모델이 막혔습니다: ${alert.models.join(', ')}. 저절로 풀리는 시각이 없습니다. 계정의 로그인과 한도, 모델의 도구 지원 설정, 공식 클라이언트의 업데이트를 확인하세요.`
+        : `모든 모델이 막혔습니다: ${alert.models.join(', ')}. 저절로 풀리는 시각이 없습니다. 꺼진 계정이 있으면 켜고, 계정의 로그인과 한도, 모델의 도구 지원 설정, 공식 클라이언트의 업데이트를 확인하세요.`
     case 'outside_mac_login':
       return `masc가 지금 Mac 로그인 밖에서 돌고 있어 계정 로그인을 읽지 못합니다. Mac 화면에서 새로 연 터미널로 masc를 다시 시작하세요. 원격 접속(ssh)에서 다시 시작하면 풀리지 않습니다. 그래도 거절되는 계정만 다시 로그인하면 됩니다. 로그인을 읽지 못한 계정: ${alert.accounts.join(', ')}`
   }

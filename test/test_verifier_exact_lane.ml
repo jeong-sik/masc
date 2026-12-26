@@ -925,7 +925,9 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
 (* The declared slots that cannot judge, of a lane where another one can. *)
 let rejections_beside_a_judge () =
   match Runtime_verifier_lane.verifier_exact_lane_resolution () with
-  | Error detail -> Alcotest.failf "the lane does not resolve: %s" detail
+  | Error error ->
+    Alcotest.failf "the lane does not resolve: %s"
+      (Runtime_verifier_lane.verifier_exact_lane_error_to_string error)
   | Ok { Runtime_verifier_lane.admitted_slots = []; _ } -> Alcotest.fail "the lane has no judge"
   | Ok { Runtime_verifier_lane.admitted_slots = _ :: _; slot_rejections } -> slot_rejections
 ;;

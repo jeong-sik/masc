@@ -106,8 +106,8 @@ val subscribe_lane_changes : lane_id:string -> (unit -> unit) -> (unit -> unit)
     are isolated from the already-committed publication result.
     The returned function unsubscribes the consumer.
 
-    Closing a replacement fence also wakes every consumer when {!current}
-    refused a reader with [Publication_busy] while the fence stood, whether
+    Closing a replacement fence also wakes every consumer when {!read} or
+    {!current} refused a reader while the fence stood, whether
     the write committed, failed or kept the previous registry: that reader
     parked work only the fence's end can admit. A fence that refused no
     reader wakes only the consumers its commit changed.
@@ -238,10 +238,21 @@ val transact_replacement
     original backtrace; effects that made an external commit visible must
     therefore return [Committed] rather than raise. *)
 
+(** Why a reader gets no registry. *)
+type unread =
+  | Not_published  (** Nothing is published: not yet, or it was refused. *)
+  | Being_replaced
+      (** A replacement reservation fences new acquisitions until its write
+          ends. *)
+
+val read : unit -> (t, unread) result
+(** Return the currently published registry. *)
+
+val publication_error_of_unread : unread -> publication_error
+(** [Registry_not_published] and [Publication_busy]. *)
+
 val current : unit -> (t, publication_error) result
-(** Return the currently published registry. Returns [Publication_busy] while
-    a replacement reservation fences new acquisitions, and
-    [Registry_not_published] before bootstrap has published one. *)
+(** {!read}, with {!publication_error_of_unread} of its error. *)
 
 val await_current : unit -> (t, publication_error) result
 (** {!current} for a caller that asks once, and now: while a replacement fences

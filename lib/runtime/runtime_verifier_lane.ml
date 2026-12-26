@@ -55,6 +55,21 @@ type verifier_exact_lane_slots =
   ; slot_rejections : verifier_slot_rejection list
   }
 
+type verifier_exact_lane_error =
+  | Verifier_registry_unread of Runtime_exact_output_registry.unread
+  | Verifier_lane_unresolved of
+      { error : Runtime_exact_output_registry.lane_resolution_error
+      ; declared_slot_ids : string list
+      }
+
+let verifier_exact_lane_error_to_string = function
+  | Verifier_registry_unread unread ->
+    Runtime_exact_output_registry.publication_error_to_string
+      (Runtime_exact_output_registry.publication_error_of_unread unread)
+  | Verifier_lane_unresolved { error; declared_slot_ids = (_ : string list) } ->
+    Runtime_exact_output_registry.lane_resolution_error_to_string error
+;;
+
 let verifier_slot_rejection_to_string (rejection : verifier_slot_rejection) =
   Printf.sprintf
     "slot %d (%S) cannot judge: %s"
@@ -127,39 +142,36 @@ let verifier_exact_lane_admission
    republishes the registry — so this stays a projection of the declaration
    rather than a second copy of it. *)
 let verifier_exact_lane_resolution () =
-  match Runtime_exact_output_registry.current () with
-  | Error error ->
-    Error (Runtime_exact_output_registry.publication_error_to_string error)
+  let lane_id = Standalone_lane.to_id Verifier in
+  match Runtime_exact_output_registry.read () with
+  | Error unread -> Error (Verifier_registry_unread unread)
   | Ok registry ->
     (match
-       Runtime_exact_output_registry.resolve_lane
-         registry
-         ~lane_id:(Standalone_lane.to_id Runtime_config_load.Verifier)
+       ( Runtime_exact_output_registry.declared_lane registry ~lane_id
+       , Runtime_exact_output_registry.resolve_lane registry ~lane_id )
      with
-     | Error error ->
-       Error (Runtime_exact_output_registry.lane_resolution_error_to_string error)
-     | Ok { slots = registry_slots } ->
-       (match
-          Runtime_exact_output_registry.declared_lane
-            registry
-            ~lane_id:(Standalone_lane.to_id Runtime_config_load.Verifier)
-        with
-        | None ->
-          (* [resolve_lane] answered [Ok], so the registry admitted this lane
-             from a declaration it still holds. *)
-          Error
-            (Runtime_exact_output_registry.lane_resolution_error_to_string
-               (Runtime_exact_output_registry.Exact_lane_unconfigured
-                  { lane_id = Standalone_lane.to_id Runtime_config_load.Verifier }))
-        | Some declared -> Ok (verifier_exact_lane_admission ~declared ~registry_slots)))
+     | Some declared, Ok { slots = registry_slots } ->
+       Ok (verifier_exact_lane_admission ~declared ~registry_slots)
+     | Some declared, Error error ->
+       Error
+         (Verifier_lane_unresolved
+            { error; declared_slot_ids = declared.Runtime_schema.slot_ids })
+     | None, (Ok _ | Error _) ->
+       Error
+         (Verifier_lane_unresolved
+            { error = Runtime_exact_output_registry.Exact_lane_unconfigured { lane_id }
+            ; declared_slot_ids = []
+            }))
 ;;
 
 let verifier_exact_lane_slots () =
-  Result.bind (verifier_exact_lane_resolution ()) (fun lane ->
+  let resolution =
+    Result.map_error verifier_exact_lane_error_to_string (verifier_exact_lane_resolution ())
+  in
+  Result.bind resolution (fun lane ->
     match lane.admitted_slots with
-    (* [resolve_lane] answers [Ok] only when the lane declares at least one
-       slot, so nothing admitted means every declared slot was rejected —
-       either by publication or by the runtime table. *)
+    (* [resolve_lane] answers [Ok] only when publication kept a slot, so
+       nothing admitted means the runtime table rejected every slot it kept. *)
     | [] ->
       Error
         (Printf.sprintf
@@ -184,14 +196,14 @@ let verifier_exact_slot_admission ~candidate_kind ~runtime_id =
    lane reads as configured. *)
 let report_verifier_exact_lane_admission () =
   match verifier_exact_lane_resolution () with
-  | Error detail ->
+  | Error error ->
     (* [verifier_exact] is not a mandatory lane, so an unconfigured one is a
        supported shape; completion review reports the same sentence when it
        refuses admission. *)
     Log.Server.info
       "exact_output: lane %S cannot judge: %s"
       (Standalone_lane.to_id Standalone_lane.Verifier)
-      detail
+      (verifier_exact_lane_error_to_string error)
   | Ok (lane : verifier_exact_lane_slots) ->
     List.iter
       (fun (rejection : verifier_slot_rejection) ->

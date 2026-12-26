@@ -1,6 +1,7 @@
 /** The dialog that applies a preset: what it saves, whom it seats in which group, and what went wrong. */
 
-import { useEffect, useRef, type MouseEvent as ReactMouseEvent, type SyntheticEvent } from 'react'
+import { useEffect, useRef, type SyntheticEvent } from 'react'
+import { useBackdropPress } from '../../lib/backdrop-press'
 import { useFocusScope } from '../../lib/use-focus-scope'
 import { html } from '../../lib/html'
 import { approvalSummary } from './patchbay-approval-rules'
@@ -133,6 +134,7 @@ export function PresetSheet(props: PresetSheetProps) {
   const bindsOutputs = preset.outputBinding !== null
 
   const dialogRef = useDialogWhileMounted(props.focusAfter)
+  const backdrop = useBackdropPress(close)
   useFocusScope({ containerRef: panelRef, active: true, initialFocus: 'container', restoreFocus: false })
 
   return html`
@@ -146,9 +148,7 @@ export function PresetSheet(props: PresetSheetProps) {
         e.preventDefault()
         close()
       }}
-      onClick=${(e: ReactMouseEvent<HTMLDialogElement>) => {
-        if (e.target === e.currentTarget) close()
-      }}
+      ...${backdrop}
     >
       <div
         ref=${panelRef}

@@ -14,10 +14,10 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type SyntheticEvent,
 } from 'react'
 import { useFocusScope } from '../lib/use-focus-scope'
+import { useBackdropPress } from '../lib/backdrop-press'
 import { currentUiLang, resolveCopy } from '../lib/copy'
 import { isDismissEscape, isEditableTarget, isImeComposing } from '../lib/keyboard'
 import { useKeyboardListNav } from '../lib/use-keyboard-list-nav'
@@ -106,6 +106,7 @@ export function ShortcutHelpModal({ workspace, subroute }: ShortcutHelpModalProp
     [flatEntries],
   )
 
+  const backdrop = useBackdropPress(closeShortcutHelp)
   if (!open) return null
 
   return html`
@@ -113,9 +114,7 @@ export function ShortcutHelpModal({ workspace, subroute }: ShortcutHelpModalProp
       className="cmdk-backdrop"
       role="presentation"
       data-testid="shortcut-help-backdrop"
-      onClick=${(event: ReactMouseEvent) => {
-        if (event.target === event.currentTarget) closeShortcutHelp()
-      }}
+      ...${backdrop}
     >
       <div
         ref=${dialogRef}

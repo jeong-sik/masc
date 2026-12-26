@@ -18,7 +18,6 @@ import {
   useId,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import type { RhwpEditor } from '@rhwp/editor'
 import './hwp-editor-modal.css'
@@ -35,6 +34,7 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { authSession, canWriteWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
 import { pushShellToast } from '../../shell/shell-state'
+import { useBackdropPress } from '../../lib/backdrop-press'
 import { describeHwpStudioUrlRejection, resolveSameOriginHwpStudioUrl } from './hwp-studio-config'
 
 export type HwpEditFormat = 'hwp' | 'hwpx'
@@ -468,14 +468,13 @@ export function HwpEditorModal({
           ? 'rhwp 편집기 스튜디오 연결 중…'
           : '문서를 편집기에 여는 중…'
 
+  const backdrop = useBackdropPress(() => { if (!saving && !savingRef.current) onClose() })
   if (!canEdit) return null
   return html`
     <div
       className="hem-overlay"
       data-testid="hwp-editor-overlay"
-      onClick=${(event: ReactMouseEvent) => {
-        if (event.target === event.currentTarget && !saving && !savingRef.current) onClose()
-      }}
+      ...${backdrop}
     >
       <div
         className="hem-dialog"

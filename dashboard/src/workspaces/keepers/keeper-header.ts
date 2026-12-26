@@ -10,7 +10,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type SyntheticEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
@@ -29,6 +28,7 @@ import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
 import { useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { keeperPortraitUrl, kSigil } from '../../components/keeper-badge'
+import { useBackdropPress } from '../../lib/backdrop-press'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
@@ -246,6 +246,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     setDeleteConfirmName('')
     setDeleteError(null)
   }
+  const backdrop = useBackdropPress(closeDeleteModal)
 
   useEffect(() => {
     setStatusMessage(null)
@@ -457,9 +458,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Keeper 영구 삭제 확인"
-      onClick=${(e: ReactMouseEvent) => {
-        if (e.target === e.currentTarget) closeDeleteModal()
-      }}
+      ...${backdrop}
     >
       <div className="kp-modal">
         <div className="kp-card-head">

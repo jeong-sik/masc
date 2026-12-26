@@ -244,6 +244,131 @@ let keeper_costs_query_field =
           live.Graphql_request_context.sources.keeper_costs ~window_minutes
           |> Result.map_error Gql_field_error.failed)
 
+(* The six fields below read files, and their answers are large. Nothing under
+   them reads more than the value their resolver returns, so a pool domain fills
+   the answer as well. *)
+let prompts_query_field =
+  Schema.io_field "prompts"
+    ~typ:(Schema.non_null Graphql_prompts.prompt_catalog_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"prompts" with
+      | Error msg -> Error msg
+      | Ok _live ->
+          (* Resolving every prompt reads its markdown file, so the
+             listing runs on the I/O pool. *)
+          Ok
+            (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+               (fun () ->
+                 {
+                   Graphql_prompts.pc_prompts = Prompt_registry.list_prompt_items ();
+                   pc_held_back = Prompt_registry.held_back_overrides ();
+                 })))
+
+let gate_connectors_query_field =
+  Schema.io_field "gateConnectors"
+    ~typ:
+      (Schema.non_null
+         (Schema.list (Schema.non_null Graphql_gate_connectors.gate_connector_typ)))
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"gateConnectors"
+      with
+      | Error msg -> Error msg
+      | Ok _live ->
+          (* A reading of a connector with rows reads the binding store
+             and the audit tail, so it runs on the I/O pool. The order is
+             the registry's. *)
+          Ok
+            (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+               (fun () ->
+                 List.map
+                   (Channel_gate_connector.read_connector
+                      ~audit_limit:Graphql_gate_connectors.gate_connector_audit_limit)
+                   (Channel_gate_connector.all ()))))
+
+let task_loop_query_field =
+  Schema.io_field "taskLoop"
+    ~typ:(Schema.non_null Graphql_task_loop.task_loop_result_typ)
+    ~args:
+      Arg.[ Arg.arg "window" ~typ:(Arg.non_null Graphql_task_loop.task_loop_window_arg_typ) ]
+    ~resolve:(fun info () window ->
+      match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"taskLoop" with
+      | Error msg -> Error msg
+      | Ok live ->
+          Ok
+            (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+               (fun () ->
+                 Graphql_task_loop.load_task_loop_result live.Graphql_request_context.workspace_config window)))
+
+let keeper_efficiency_query_field =
+  Schema.io_field "keeperEfficiency"
+    ~typ:(Schema.non_null Graphql_keeper_costs.keeper_efficiency_month_typ)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperEfficiency"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          let masc_root = Workspace.masc_dir live.Graphql_request_context.workspace_config in
+          let month =
+            Keeper_efficiency.month_of_unix_time (Unix.time ())
+          in
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+              Graphql_keeper_costs.ledger_read_result (fun () ->
+                  Keeper_efficiency.read_month ~masc_root ~month)))
+
+let keeper_gateway_spend_query_field =
+  Schema.io_field "keeperGatewaySpend"
+    ~typ:(Schema.non_null Graphql_keeper_costs.keeper_gateway_spend_window_typ)
+    ~args:Arg.[ Arg.arg "days" ~typ:(Arg.non_null Arg.int) ]
+    ~resolve:(fun info () days ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperGatewaySpend"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          (* The ledger keeps [jsonl_retention_days] days (1 or more), and
+             a window longer than that reads days that no longer exist. *)
+          let retention_days =
+            Env_config_runtime_services.Maintenance.jsonl_retention_days ()
+          in
+          if days < 1 || days > retention_days then
+            Error
+              (Gql_field_error.Failed
+                 (Printf.sprintf "days must be between 1 and %d, got %d"
+                    retention_days days))
+          else
+            let masc_root = Workspace.masc_dir live.Graphql_request_context.workspace_config in
+            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+              (fun () ->
+                Graphql_keeper_costs.ledger_read_result (fun () ->
+                    Keeper_efficiency.read_gateway_spend_window ~masc_root
+                      ~now:(Unix.time ()) ~days)))
+
+let model_settings_query_field =
+  Schema.io_field "modelSettings"
+    ~typ:(Schema.non_null Graphql_runtime_config.model_types.settings)
+    ~args:Arg.[]
+    ~resolve:(fun info () ->
+      match
+        Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"modelSettings"
+      with
+      | Error msg -> Error msg
+      | Ok live ->
+          let config = live.Graphql_request_context.workspace_config in
+          (* The jobs are the main domain's to read, and [described_jobs] asks it. *)
+          let described = Lane_addon_inventory.described_jobs ~config in
+          (* Reads runtime.toml and the login file of each account, so it
+             runs on the I/O pool. *)
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            Models_view.load ~now:(Time_compat.now ()) ~config ~described)
+          |> Result.map (fun view ->
+            Graphql_models.{ generated_at = Masc_domain.now_iso (); view })
+          |> Result.map_error Gql_field_error.failed)
+
 let execution =
   Graphql_execution.create ~introspection:Graphql_request_context.Introspection_only
     ~query_name:"Query" ~mutation_name:"Mutation"
@@ -267,6 +392,12 @@ let execution =
         ; mcp_clients_query_field
         ; keeper_tool_approvals_query_field
         ; keeper_tool_approval_modes_query_field
+        ; prompts_query_field
+        ; gate_connectors_query_field
+        ; task_loop_query_field
+        ; keeper_efficiency_query_field
+        ; keeper_gateway_spend_query_field
+        ; model_settings_query_field
         ])
     ~read_first_fields:
       (Graphql_mounted_fields.models_metrics_query_field :: keeper_costs_query_field
@@ -578,22 +709,7 @@ let execution =
                    Ok (Graphql_tool_approvals.late_approval_as_unavailable Graphql_tool_approvals.Laur_corrupt_journal)
                | Error (Keeper_late_approval.Journal_unavailable _) ->
                    Ok (Graphql_tool_approvals.late_approval_as_unavailable Graphql_tool_approvals.Laur_journal_unavailable)))
-    ; Schema.io_field "prompts"
-        ~typ:(Schema.non_null Graphql_prompts.prompt_catalog_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"prompts" with
-          | Error msg -> Error msg
-          | Ok _live ->
-              (* Resolving every prompt reads its markdown file, so the
-                 listing runs on the I/O pool. *)
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     {
-                       Graphql_prompts.pc_prompts = Prompt_registry.list_prompt_items ();
-                       pc_held_back = Prompt_registry.held_back_overrides ();
-                     })))
+    ; prompts_query_field
     ; keeper_tool_approval_modes_query_field
     ; Schema.io_field "boardHearths"
         ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_mounted_fields.board_hearth_typ)))
@@ -643,24 +759,7 @@ let execution =
                              List.length inventory.record_errors
                          })))
     ; Graphql_mounted_fields.runtime_resolved_query_field
-    ; Schema.io_field "modelSettings"
-        ~typ:(Schema.non_null Graphql_runtime_config.model_types.settings)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"modelSettings"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              let config = live.Graphql_request_context.workspace_config in
-              let described = Lane_addon_inventory.described_jobs ~config in
-              (* Reads runtime.toml and the login file of each account, so it
-                 runs on the I/O pool. *)
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                Models_view.load ~now:(Time_compat.now ()) ~config ~described)
-              |> Result.map (fun view ->
-                Graphql_models.{ generated_at = Masc_domain.now_iso (); view })
-              |> Result.map_error Gql_field_error.failed)
+    ; model_settings_query_field
     ; Schema.io_field "modelConnections"
         ~typ:(Schema.non_null Graphql_runtime_config.model_types.connections)
         ~args:Arg.[]
@@ -850,27 +949,7 @@ let execution =
                    Ok
                      (Graphql_runtime_metrics.runtime_metrics_as_ready
                         { Graphql_runtime_metrics.rmr_observed_at = observed_at; rmr_history = ready })))
-    ; Schema.io_field "gateConnectors"
-        ~typ:
-          (Schema.non_null
-             (Schema.list (Schema.non_null Graphql_gate_connectors.gate_connector_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"gateConnectors"
-          with
-          | Error msg -> Error msg
-          | Ok _live ->
-              (* A reading of a connector with rows reads the binding store
-                 and the audit tail, so it runs on the I/O pool. The order is
-                 the registry's. *)
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     List.map
-                       (Channel_gate_connector.read_connector
-                          ~audit_limit:Graphql_gate_connectors.gate_connector_audit_limit)
-                       (Channel_gate_connector.all ()))))
+    ; gate_connectors_query_field
     ; Schema.io_field "gateConnectorNames"
         ~typ:(Schema.non_null Graphql_gate_connectors.gate_connector_names_typ)
         ~args:
@@ -1300,18 +1379,7 @@ let execution =
                            (Gql_field_error.Failed
                               "metrics projection row count disagrees with the \
                                read window"))))
-    ; Schema.io_field "taskLoop"
-        ~typ:(Schema.non_null Graphql_task_loop.task_loop_result_typ)
-        ~args:
-          Arg.[ Arg.arg "window" ~typ:(Arg.non_null Graphql_task_loop.task_loop_window_arg_typ) ]
-        ~resolve:(fun info () window ->
-          match Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"taskLoop" with
-          | Error msg -> Error msg
-          | Ok live ->
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     Graphql_task_loop.load_task_loop_result live.Graphql_request_context.workspace_config window)))
+    ; task_loop_query_field
     ; Schema.io_field "setupInventory"
         ~typ:(Schema.non_null Graphql_integrations.setup_inventory_typ)
         ~args:Arg.[]
@@ -1475,49 +1543,9 @@ let execution =
           | Ok _live ->
               Graphql_tool_quality.read_tool_quality
                 (Tool_quality.bounded_sampling ?n ?window_hours ()))
-    ; Schema.io_field "keeperEfficiency"
-        ~typ:(Schema.non_null Graphql_keeper_costs.keeper_efficiency_month_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperEfficiency"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              let masc_root = Workspace.masc_dir live.Graphql_request_context.workspace_config in
-              let month =
-                Keeper_efficiency.month_of_unix_time (Unix.time ())
-              in
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Graphql_keeper_costs.ledger_read_result (fun () ->
-                      Keeper_efficiency.read_month ~masc_root ~month)))
+    ; keeper_efficiency_query_field
     ; keeper_costs_query_field
-    ; Schema.io_field "keeperGatewaySpend"
-        ~typ:(Schema.non_null Graphql_keeper_costs.keeper_gateway_spend_window_typ)
-        ~args:Arg.[ Arg.arg "days" ~typ:(Arg.non_null Arg.int) ]
-        ~resolve:(fun info () days ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"keeperGatewaySpend"
-          with
-          | Error msg -> Error msg
-          | Ok live ->
-              (* The ledger keeps [jsonl_retention_days] days (1 or more), and
-                 a window longer than that reads days that no longer exist. *)
-              let retention_days =
-                Env_config_runtime_services.Maintenance.jsonl_retention_days ()
-              in
-              if days < 1 || days > retention_days then
-                Error
-                  (Gql_field_error.Failed
-                     (Printf.sprintf "days must be between 1 and %d, got %d"
-                        retention_days days))
-              else
-                let masc_root = Workspace.masc_dir live.Graphql_request_context.workspace_config in
-                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                  (fun () ->
-                    Graphql_keeper_costs.ledger_read_result (fun () ->
-                        Keeper_efficiency.read_gateway_spend_window ~masc_root
-                          ~now:(Unix.time ()) ~days)))
+    ; keeper_gateway_spend_query_field
     ; Schema.io_field "runtimeProbe"
         ~typ:(Schema.non_null Graphql_runtime_metrics.runtime_probe_typ)
         ~args:Arg.[ Arg.arg "force" ~typ:Arg.bool ]

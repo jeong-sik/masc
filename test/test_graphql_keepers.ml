@@ -1377,6 +1377,11 @@ let test_screens_execute_on_the_pool () =
           mcpClients { clients { name keeper { name } } }
           keeperToolApprovals { approvalId }
           keeperToolApprovalModes { defaultMode } }|}
+    ; {|{ prompts { heldBack { key } }
+          gateConnectors { connectorId }
+          taskLoop(window: WEEK) { __typename }
+          keeperEfficiency { month }
+          keeperGatewaySpend(days: 1) { daysWithRows } }|}
     ]
   in
   let answers () =

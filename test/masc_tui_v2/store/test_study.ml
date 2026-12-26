@@ -164,6 +164,17 @@ let test_uncertain_answer () =
     Alcotest.(check bool) "another quiz cannot claim the draft" true
       (retained still_here && study_reads effects = [] && not (posted effects)))
     [None; Some { target with declaration_id = "other" }; Some { target with ask_id = "other" }];
+  let recorded owner =
+    Wire_study.Recorded_awaiting_worker { declaration_id = owner; ask_id = target.ask_id } in
+  let unrelated, _ = answer retry lookup (recorded "other") in
+  Alcotest.(check bool) "an offline installation cannot take another draft" true (retained unrelated);
+  let confirmed, checks = answer retry lookup (recorded target.declaration_id) in
+  let new_check = request checks in
+  let between, deferred = answer confirmed new_check (recorded target.declaration_id) in
+  Alcotest.(check bool) "confirmed without a worker waits for a notice and never submits again"
+    true (Study_window.active between && Option.is_none between.ask_modal
+          && new_check.query = lookup.query && between.runtime.study_session.page = Study_session.Loading
+          && not (posted checks) && deferred = []);
   let recovered, reads = answer retry lookup (Latest_answer (Some target)) in
   Alcotest.(check bool) "F9 recovers that exact quiz even after its question closes" true
     (lookup.query = first.query && lookup.generation > first.generation

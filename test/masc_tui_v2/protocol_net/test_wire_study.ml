@@ -41,7 +41,7 @@ let resolve_replacement () =
   let newest = expect_ok "latest answered study" (decode Latest (`Assoc ["asks", `List others])) in
   (match newest with
    | Latest_answer (Some { declaration_id = "other"; _ }) -> ()
-   | Latest_answer _ | Results _ -> Alcotest.fail "did not find the newest answer");
+   | Latest_answer _ | Recorded_awaiting_worker _ | Results _ -> Alcotest.fail "did not find the newest answer");
   let query = Resolve { declaration_id = "course"; ask_id = "s01-ask" } in
   Alcotest.(check string) "only the addressed question"
     "/api/v1/lane-addons/asks?declaration_id=course&ask_id=s01-ask" (path query);
@@ -56,9 +56,11 @@ let resolve_replacement () =
   let state name = `Assoc ["state", `String name] in
   List.iter (function
       | Latest_answer None -> ()
-      | Latest_answer (Some _) | Results _ -> Alcotest.fail "an unavailable question led to a grade")
-    [resolve `Null `Null; resolve address (state "open"); resolve address (state "withdrawn");
-     resolve `Null (state "answered")];
+      | Latest_answer (Some _) | Recorded_awaiting_worker _ | Results _ -> Alcotest.fail "an unavailable question led to a grade")
+    [resolve `Null `Null; resolve address (state "open"); resolve address (state "withdrawn")];
+  Alcotest.(check bool) "a missing worker does not undo the answer" true
+    (resolve `Null (state "answered")
+     = Recorded_awaiting_worker { declaration_id = "course"; ask_id = "s01-ask" });
   match resolve address (state "answered") with
   | Latest_answer (Some target) ->
       let snapshot = Snapshot target in
@@ -66,8 +68,8 @@ let resolve_replacement () =
         (Result.is_error (decode snapshot (observation "old")));
       (match expect_ok "the new worker has this answer" (decode snapshot (observation "replacement")) with
        | Results { round = {item_id = "multi"; _} :: _; _ } -> ()
-       | Results _ | Latest_answer _ -> Alcotest.fail "the replacement did not resume this answer")
-  | Latest_answer None | Results _ -> Alcotest.fail "the answer was lost during replacement"
+       | Results _ | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "the replacement did not resume this answer")
+  | Latest_answer None | Recorded_awaiting_worker _ | Results _ -> Alcotest.fail "the answer was lost during replacement"
 
 let read_observation () =
   resolve_replacement ();
@@ -81,7 +83,7 @@ let read_observation () =
     let target = { declaration_id = "course"; ask_id; title = "Course"; study } in
     match expect_ok "published observation" (decode (Snapshot target) json) with
     | Results results -> results
-    | Latest_answer _ -> Alcotest.fail "expected the observed round"
+    | Latest_answer _ | Recorded_awaiting_worker _ -> Alcotest.fail "expected the observed round"
   in
   let graded = report "s01-ask" in
   (match graded.round with

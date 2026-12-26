@@ -102,6 +102,15 @@
   user-select: none;
 }
 
+/* From the same top, whatever the length of the two. */
+.db-earlier {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  pointer-events: none;
+}
+
 .db-none,
 .db-lost {
   display: grid;

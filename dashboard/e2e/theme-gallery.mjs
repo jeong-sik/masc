@@ -11,6 +11,7 @@ import { graphqlOperation } from '../src/test-support/graphql-request.ts'
 import { settingsPagePath } from '../src/workspaces/settings/settings-catalog.ts'
 import { themeFixtures } from './theme-fixtures.mjs'
 import { checkExtension, inspect, checkButton } from './theme-inspection.mjs'
+import { inspectSchedule } from './schedule-inspection.mjs'
 import { checkMusicScore } from './theme-music-score.mjs'
 
 const directory = join('..', 'artifacts', 'dashboard', 'looks', new Date().toISOString().replaceAll(':', '-'))
@@ -175,6 +176,7 @@ async function scenario(origin, mobile) {
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-dashboard-look'))
     await page.emulateMedia({ forcedColors: 'none' })
     await page.waitForFunction(() => document.documentElement.dataset.dashboardLook === 'ink')
+    await inspectSchedule(page, mobile, () => capture(page, size + '-schedule-zone'))
 
     if (!mobile) {
       for (const [path, selector, id] of [

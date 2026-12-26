@@ -328,6 +328,17 @@ let parse_dotted_key raw =
     dotted [] (skip_blank 0))
 ;;
 
+(* A text that is one key path from its first character to its last. A header
+   or an assignment built around the text would read less than all of it: the
+   header takes a closing bracket followed by a comment, the assignment ends
+   the key at the first [=]. *)
+let key_path_of_string text =
+  let control ch = (Char.code ch < 32 && ch <> '\t') || Char.code ch = 127 in
+  if String.exists control text || not (String.is_valid_utf_8 text)
+  then None
+  else parse_dotted_key text
+;;
+
 (* The assignment separator is the first [=] outside a quoted key segment:
    a key like ["a=b"] carries its own [=] and must not end the search. *)
 let find_assignment_eq line =
@@ -1410,14 +1421,7 @@ let edit_nested_values content edits =
 let edit_nested_scalar content ~path ~key ~value = edit_nested_values content [ path, key, value ]
 
 let edit_fields_in_table content ~table fields =
-  let path_of field =
-    (* A key path must consume the full input. A synthetic header alone
-       would also accept a closing bracket followed by a comment. *)
-    let control ch = (Char.code ch < 32 && ch <> '\t') || Char.code ch = 127 in
-    if String.exists control field || not (String.is_valid_utf_8 field)
-    then Error Unreachable_table
-    else Option.to_result ~none:Unreachable_table (parse_dotted_key field)
-  in
+  let path_of field = Option.to_result ~none:Unreachable_table (key_path_of_string field) in
   let rec collect base acc = function
     | [] -> edit_nested_fields content ~required:(Some base) (List.rev acc)
     | (field, value) :: rest ->

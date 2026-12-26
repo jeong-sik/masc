@@ -118,6 +118,12 @@ val readable_lines : string -> (string list * bool, refusal) result
     that replaces a span it located by {!structural_lines} checks this first.
     A file that fails is refused as it is; nothing in it is repaired. *)
 
+val key_path_of_string : string -> string list option
+(** The key path a text spells when all of it is one, as it stands between the
+    brackets of a header or left of an [=]: [a.b] is [["a"; "b"]] and ["a.b"]
+    is [["a.b"]]. [None] for any other text, an empty one included, so a path
+    has at least one key. {!render_path} spells it again. *)
+
 val key_path_of_line : string -> string list option
 (** Return the key path of a [key = value] line, if present. A bare dotted key
     splits into its segments ([a.b] is [["a"; "b"]]), while a quoted segment

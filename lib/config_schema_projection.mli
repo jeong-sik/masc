@@ -82,9 +82,6 @@ type env_binding =
   ; precedence : env_precedence
   }
 
-val strip_toml_quotes : string -> string
-val split_dotted_key_segments : string -> string list
-val split_table_key : string -> string * string
 val is_secret_key : string -> bool
 val redact_value_secrets : string -> string
 val group_file_has_header : string -> bool

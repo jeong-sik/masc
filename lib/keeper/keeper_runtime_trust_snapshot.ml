@@ -6,6 +6,11 @@ module Turn = Keeper_runtime_trust_turn
 
 module Completion_contract_result = Keeper_completion_contract_result_label
 
+(* [words] says that the reader may read the Keeper
+   ([Keeper_access_scope.Private_read]). The record without them keeps every
+   label, id, count and time, and leaves out what a turn, a tool, a provider or
+   a store said in its own words. *)
+
 (* The provider-runtime class keeps its blocker label in the typed payload
    instead of collapsing to a single "provider_error" literal. A class with no
    disposition of its own keeps its label in [Unknown]: replacing it with
@@ -45,24 +50,41 @@ let terminal_reason_of_runtime_blocker
   Keeper_turn_terminal.of_disposition ~source:"runtime_blocker"
     ~summary:(Lazy.force blocker.summary) disposition
 
+(* The terminal a decision or a receipt recorded. Its summary can hold a
+   provider's or an account's answer, and the code of an error can copy one
+   ([Keeper_terminal_reason.code_of_core_error]), so without the words both are
+   said from the kind of the outcome. *)
+let terminal_without_words (terminal : Keeper_turn_terminal.t) =
+  let say ?summary disposition =
+    Keeper_turn_terminal.of_disposition ~source:terminal.source ?summary
+      ?next_action:terminal.next_action disposition
+  in
+  let failed blocker_class =
+    say ~summary:"keeper turn failed" (disposition_of_runtime_blocker_class blocker_class)
+  in
+  match terminal.disposition with
+  | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted
+  | Provider_error (Healthy | Fiber_unresolved | Operator_interrupt) -> say terminal.disposition
+  | Effect_review_required { reason; code = _ } ->
+    let code = Keeper_terminal_reason.effect_review_reason_to_wire reason in
+    say (Keeper_turn_disposition.Effect_review_required { reason; code })
+  | Provider_error (Provider_runtime_error _) ->
+    failed Keeper_status_bridge.Blocked_by_provider_runtime_error
+  | Provider_error (Agent_core_error _) | Unknown _ ->
+    failed Keeper_status_bridge.Blocked_by_turn_failures
+
 (* Detailed snapshots carry the ordered rows for their timeline. The fleet
    summary carries unit and retains only the fields used by [pending_first]. *)
 type 'entries pending_approval_projection =
   { entries : 'entries
   ; first : Yojson.Safe.t option
   ; count : int option
-  ; state : Yojson.Safe.t
   ; error : Keeper_approval_queue_result.storage_error option
   }
 
 let pending_projection ~entries = function
-  | Ok (count, first) ->
-    { entries; first; count = Some count
-    ; state = Keeper_approval_queue_result.approval_queue_ready_state_json; error = None }
-  | Error error ->
-    { entries; first = None; count = None
-    ; state = Keeper_approval_queue_result.approval_queue_unavailable_state_json error
-    ; error = Some error }
+  | Ok (count, first) -> { entries; first; count = Some count; error = None }
+  | Error error -> { entries; first = None; count = None; error = Some error }
 ;;
 
 let pending_approval_projection_with_reader ~read_pending ~base_path ~keeper_name =
@@ -178,7 +200,7 @@ let pending_first_json = function
         ]
   | None -> `Null
 
-let approval_state_json ~pending_approval_projection
+let approval_state_json ~queue_state ~pending_approval_projection
     ~latest_approval_audit =
   let latest_rule_match =
     Option.bind latest_approval_audit (fun json ->
@@ -206,8 +228,7 @@ let approval_state_json ~pending_approval_projection
   `Assoc
     [
       ("state", `String state);
-      ( "queue_state",
-        pending_approval_projection.state );
+      ("queue_state", queue_state);
       ( "pending_count",
         match pending_approval_projection.count with
         | Some count -> `Int count
@@ -225,7 +246,15 @@ let approval_state_json ~pending_approval_projection
       ("pending_first", pending_first_json pending_approval_projection.first);
     ]
 
-let approval_queue_unavailable_timeline_event ~observed_at_unix
+(* Why the audit did not read names its file and can quote a row. *)
+let approval_audit_unread = "the Keeper's approval audit could not be read"
+
+let queue_unread ~words error =
+  if words then Keeper_approval_queue_result.storage_error_to_string error
+  else Keeper_approval_queue_result.approval_queue_unavailable_title
+;;
+
+let approval_queue_unavailable_timeline_event ~words ~observed_at_unix
     pending_approval_projection =
   match pending_approval_projection.error with
   | None -> None
@@ -240,9 +269,7 @@ let approval_queue_unavailable_timeline_event ~observed_at_unix
             ( "title",
               `String
                 Keeper_approval_queue_result.approval_queue_unavailable_title );
-            ( "summary",
-              `String
-                (Printf.sprintf "%s: %s" error.path error.reason) );
+            ("summary", `String (queue_unread ~words error));
             ( "severity",
               `String
                 Keeper_approval_queue_result.approval_queue_unavailable_severity );
@@ -252,7 +279,8 @@ let approval_queue_unavailable_timeline_event ~observed_at_unix
             ("observation_only", `Bool false);
           ])
 
-let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~(turn : Turn.t) ~receipt_row =
+let execution_summary_json ~words ~(meta : Keeper_meta_contract.keeper_meta) ~(turn : Turn.t)
+    ~receipt_row =
   let latest_receipt = Option.map (fun row -> row.Keeper_execution_receipt.json) turn.receipt in
   let sandbox_kind =
     match latest_receipt with
@@ -324,11 +352,12 @@ let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~(turn : T
       ("completion_contract_result", Json_encode.string_opt completion_contract_result);
       ( "runtime_lane_observation",
         (* A prior lane observation carries its own trace and turn, even
-           when it cannot supply a model for the current trace. *)
+           when it cannot supply a model for the current trace. It quotes what
+           each candidate's provider answered. *)
         match receipt_row with
-        | None -> `Null
-        | Some (row : Keeper_execution_receipt.observed_row) ->
-            Keeper_execution_receipt.runtime_lane_observation_to_yojson (Lazy.force row.lane) );
+        | Some (row : Keeper_execution_receipt.observed_row) when words ->
+            Keeper_execution_receipt.runtime_lane_observation_to_yojson (Lazy.force row.lane)
+        | Some _ | None -> `Null );
       ( "provider_attempt_count",
         match runtime_attempt_count with
         | Some value -> `Int value
@@ -347,7 +376,8 @@ let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~(turn : T
         | Some kind, None -> `String kind
         | None, Some mode -> `String mode
         | None, None -> `Null );
-      ("sandbox_root", Json_encode.string_opt sandbox_root);
+      (* A path of this computer. *)
+      ("sandbox_root", Json_encode.string_opt (if words then sandbox_root else None));
       ("completion_observation_summary", `String completion_observation_summary);
       ( "latest_receipt_at",
         Json_encode.string_opt (Option.bind latest_receipt (json_string_opt_member "ended_at")) );
@@ -386,8 +416,27 @@ let latest_causal_event_of ~blocker_event timeline =
   | Some event -> event
   | None -> latest_causal_from_timeline timeline
 
-let turn_events ~observed_at_unix (turn : Turn.t) =
-  [ Option.map (fun event -> event ~observed_at_unix) turn.terminal_event
+let with_summary summary = function
+  | `Assoc fields ->
+    `Assoc
+      (List.map
+         (function
+           | "summary", _ -> "summary", `String summary
+           | field -> field)
+         fields)
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as event -> event
+;;
+
+let turn_events ~words ~observed_at_unix (turn : Turn.t) =
+  (* The event of the terminal says the terminal's summary. *)
+  let said event =
+    if words then Some event
+    else
+      Option.map
+        (fun terminal -> with_summary (terminal_without_words terminal).summary event)
+        turn.terminal
+  in
+  [ Option.bind turn.terminal_event (fun event -> said (event ~observed_at_unix))
   ; Option.bind turn.decision
       (decision_timeline_event ?next_human_action:turn.next_action ~observed_at_unix)
   ; Option.map (fun (row : Keeper_execution_receipt.observed_row) ->
@@ -397,7 +446,7 @@ let turn_events ~observed_at_unix (turn : Turn.t) =
   |> List.filter_map Fun.id
 ;;
 
-let latest_causal_event_summary ~observed_at_unix ~meta ~turn
+let latest_causal_event_summary ~words ~observed_at_unix ~meta ~turn
     ~latest_tool_call ~latest_approval_audit
     ~runtime_blocker ~next_human_action =
   let blocker_event =
@@ -406,7 +455,7 @@ let latest_causal_event_summary ~observed_at_unix ~meta ~turn
   in
   Option.to_list
     (Option.bind latest_approval_audit (approval_event_timeline_event ~observed_at_unix))
-  |> sort_timeline_events ~completed_turn:(turn_events ~observed_at_unix turn)
+  |> sort_timeline_events ~completed_turn:(turn_events ~words ~observed_at_unix turn)
        ~tool_calls:(Option.to_list latest_tool_call)
   |> fun events -> latest_causal_event_of ~blocker_event (`List events)
 
@@ -469,7 +518,7 @@ let collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit
 (* Registry failures are current even when no turn wrote them. Keep the
    original rows for inspection, but never fill a field of one completed
    turn from a different one. Both public views use this projection. *)
-let project_turn ~meta (raw : _ raw_observations) =
+let project_turn ~words ~meta (raw : _ raw_observations) =
   (* Blockers projected from a selected row are for status and roster
      attention. They cannot supply a missing or ambiguous terminal code. *)
   let runtime_blocker =
@@ -484,6 +533,12 @@ let project_turn ~meta (raw : _ raw_observations) =
       Some reason, reason.next_action, None
     | None -> raw.reading.turn.terminal, raw.reading.turn.next_action, raw.reading.turn.disposition
   in
+  (* The verdict below is decided from the recorded terminal for every reader.
+     A blocker that was cut already says its headline. *)
+  let written_terminal =
+    if words || Option.is_some runtime_blocker then terminal
+    else Option.map terminal_without_words terminal
+  in
   let model =
     if Keeper_status_bridge.trace_changed raw.reading then Trust_core.changed_trace
     else Trust_core.decide
@@ -496,36 +551,56 @@ let project_turn ~meta (raw : _ raw_observations) =
       ; turn_issue = raw.reading.turn.issue
       }
   in
+  let queue_state = Keeper_status_bridge.approval_queue_state_json ~words raw.approvals in
   let approval =
-    approval_state_json
+    approval_state_json ~queue_state
       ~pending_approval_projection:raw.pending_approval_projection
       ~latest_approval_audit:raw.latest_approval_audit
   in
   let fields =
     trust_model_json_fields model
-    @ [ "approval_queue_state", raw.pending_approval_projection.state
+    @ [ "approval_queue_state", queue_state
       ; "approval", approval
-      ; "approval_audit_unavailable", Json_encode.string_opt raw.approval_audit_unavailable
-      ; "execution", execution_summary_json ~meta ~turn:raw.reading.turn ~receipt_row:raw.reading.receipt.row
+      ; ( "approval_audit_unavailable"
+        , Json_encode.string_opt
+            (Option.map
+               (fun detail -> if words then detail else approval_audit_unread)
+               raw.approval_audit_unavailable) )
+      ; ( "execution"
+        , execution_summary_json ~words ~meta ~turn:raw.reading.turn
+            ~receipt_row:raw.reading.receipt.row )
       ; "turn_issue", Json_encode.string_opt (Option.map Turn.issue_to_wire raw.reading.turn.issue)
-      ; "latest_terminal_reason", Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json terminal
+      ; ( "latest_terminal_reason"
+        , Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json written_terminal )
       ; "latest_next_action", Json_encode.string_opt next_action
       ]
   in
   model, fields
 ;;
 
-let summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~(meta : keeper_meta) (raw : _ raw_observations) =
-  let trust_model, fields = project_turn ~meta raw in
+(* Cut once, before the record is made: the terminal reason and the causal event
+   are both made from this blocker. *)
+let blocker_without_words (raw : _ raw_observations) =
+  let cut (blocker : Keeper_status_bridge.runtime_blocker_observation) =
+    { blocker with
+      surface = Keeper_status_bridge.runtime_blocker_without_words blocker.surface }
+  in
+  { raw with reading = { raw.reading with blocker = Option.map cut raw.reading.blocker } }
+;;
+
+let summary_json_of_raw ~words ~latest_tool_call ~recent_tool_calls_unavailable
+    ~(meta : keeper_meta) (raw : _ raw_observations) =
+  let raw = if words then raw else blocker_without_words raw in
+  let trust_model, fields = project_turn ~words ~meta raw in
   let latest_causal_event =
     match
-      approval_queue_unavailable_timeline_event
+      approval_queue_unavailable_timeline_event ~words
         ~observed_at_unix:raw.observed_at_unix
         raw.pending_approval_projection
     with
     | Some event -> event
     | None ->
-        latest_causal_event_summary ~observed_at_unix:raw.observed_at_unix
+        latest_causal_event_summary ~words ~observed_at_unix:raw.observed_at_unix
           ~meta ~turn:raw.reading.turn
           ~latest_tool_call
           ~latest_approval_audit:raw.latest_approval_audit
@@ -610,28 +685,35 @@ let recent_calls config ~keeper_name =
     { events = List.rev events; latest = Option.map tool_call_for_status latest; unavailable }
 ;;
 
-let summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~read_call
+(* Why the tool ledger did not read names its path and can quote a row. *)
+let tool_calls_unread = "the Keeper's tool calls could not be read"
+
+let summary_observation_inner ~words ~read_runtime ~read_pending ~read_approval_audit ~read_call
     ~(config : Workspace.config) ~(meta : keeper_meta) =
   let latest_tool_call, recent_tool_calls_unavailable, calls =
     match read_call ~keeper_name:meta.name with
     | Ok call -> call, `Null, Dashboard_projection_read.Complete
-    | Error detail -> None, `String detail, Dashboard_projection_read.Partial detail
+    | Error detail ->
+      let detail = if words then detail else tool_calls_unread in
+      None, `String detail, Dashboard_projection_read.Partial detail
   in
   let raw, _ =
     collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit ~config ~meta
   in
   let pending = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
-    | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
+    | Some error -> Partial (queue_unread ~words error) in
   let audit = match raw.approval_audit_unavailable with
     | None -> Dashboard_projection_read.Complete
-    | Some detail -> Partial ("approval audit unavailable: " ^ detail) in
+    | Some detail ->
+      Partial
+        (if words then "approval audit unavailable: " ^ detail else approval_audit_unread) in
   let completeness =
     List.fold_left Dashboard_projection_read.combine_completeness
       (Keeper_status_bridge.read_completeness raw.reading) [ calls; pending; audit ]
   in
   { Dashboard_projection_read.json =
-      (summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
+      (summary_json_of_raw ~words ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
        |> Keeper_status_bridge.with_read_diagnostics raw.reading)
   ; completeness }
 ;;
@@ -641,7 +723,7 @@ let read_approval_audit (config : Workspace.config) ~n keeper_name =
 ;;
 
 type summary_source = {
-  read_summary : unit -> Dashboard_projection_read.observation;
+  read_summary : words:bool -> Dashboard_projection_read.observation;
   read_runtime : unit -> Keeper_status_bridge.runtime_reading;
 }
 
@@ -653,9 +735,10 @@ let make_source ~read_pending ~read_approval_audit ~read_call ~profile_snapshot 
     Keeper_status_bridge.observe_runtime config (Eio.Lazy.force effective))
   in
   let read_runtime () = Eio.Lazy.force runtime in
-  let read_summary () =
+  let read_summary ~words =
     let meta = Eio.Lazy.force effective in
-    summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~read_call ~config ~meta
+    summary_observation_inner ~words ~read_runtime ~read_pending ~read_approval_audit ~read_call
+      ~config ~meta
   in
   {read_summary; read_runtime}
 ;;
@@ -670,7 +753,7 @@ let summary_source ~(config : Workspace.config) ~meta =
     ~profile_snapshot:None ~config ~meta
 ;;
 
-let summary_observation ~config ~meta = (summary_source ~config ~meta).read_summary ()
+let summary_observation ~words ~config ~meta = (summary_source ~config ~meta).read_summary ~words
 
 let fleet_sources ~keeper_names ~profile_snapshot ~(config : Workspace.config) =
   let calls = Eio.Lazy.from_fun ~cancel:`Restart (fun () -> latest_calls config keeper_names) in
@@ -691,10 +774,10 @@ let fleet_sources ~keeper_names ~profile_snapshot ~(config : Workspace.config) =
 
 let fleet_readers ~keeper_names ~profile_snapshot ~config =
   let sources, approvals = fleet_sources ~keeper_names ~profile_snapshot ~config in
-  (fun ~meta -> (sources ~meta).read_summary ()), approvals
+  (fun ~words ~meta -> (sources ~meta).read_summary ~words), approvals
 ;;
 
-let summary_json ~config ~meta = (summary_observation ~config ~meta).json
+let summary_json ~words ~config ~meta = (summary_observation ~words ~config ~meta).json
 ;;
 
 let timeline_limit = 12
@@ -726,7 +809,7 @@ let causal_timeline_json ~observed_at_unix ~tool_calls
   let approval_queue_state_events =
     List.filter_map Fun.id
       [
-        approval_queue_unavailable_timeline_event ~observed_at_unix
+        approval_queue_unavailable_timeline_event ~words:true ~observed_at_unix
           pending_approval_projection;
       ]
   in
@@ -735,7 +818,8 @@ let causal_timeline_json ~observed_at_unix ~tool_calls
      fields, so the presentation is never an event identifier. *)
   approval_events @ transition_events
   @ blocker_events @ live_pending_events @ approval_queue_state_events
-  |> sort_timeline_events ~completed_turn:(turn_events ~observed_at_unix turn) ~tool_calls
+  |> sort_timeline_events ~completed_turn:(turn_events ~words:true ~observed_at_unix turn)
+       ~tool_calls
   |> List.take timeline_limit
   |> fun items -> `List items
 
@@ -770,9 +854,11 @@ let collect_raw_snapshot_with_pending_reader
   }
 ;;
 
+(* The whole record holds the newest decision, tool call and receipt as they
+   were stored, so it goes only to a reader who may read the Keeper. *)
 let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
   let observations = raw.observations in
-  let trust_model, fields = project_turn ~meta observations in
+  let trust_model, fields = project_turn ~words:true ~meta observations in
   let runtime_phase =
     match observations.reading.registry_entry with
     | Some entry -> `String (Keeper_state_machine.phase_to_string entry.phase)
@@ -818,7 +904,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
      ; ("runtime_contract", raw.runtime_contract)
      ; ( "runtime_blockers"
        , `Assoc
-           (Keeper_status_bridge.runtime_blocker_fields_json_of_surface
+           (Keeper_status_bridge.runtime_blocker_fields_json_of_surface ~words:true
               (blocker_surface observations.reading.blocker)) )
      ; ("recent_tool_calls_unavailable", recent_tool_calls_unavailable)
      ]

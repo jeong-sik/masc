@@ -46,11 +46,21 @@ type diagnostic =
       ; detail : string option
       }
 
-(* Forcing [summary] may perform a durable-store read: the turn-failure arm
+(* [summary] and [headline] say one fault to two readers. [summary] quotes what
+   the Keeper was doing: the newest failed turn's error, or the words of a tool,
+   a provider, an endpoint or an exception. [headline] is for a reader who may
+   not read the Keeper, so it is made of closed labels and counts alone. It has
+   no [code] either: an error's code can copy a provider's text
+   ([Keeper_terminal_reason.code_of_core_error]). Where the newest receipt
+   decides whether the next attempt or a person ends the fault, the headline
+   says neither; [attention] does.
+
+   Forcing [summary] may perform a durable-store read: the turn-failure arm
    reads the newest execution receipt at render time, not at surface build
    time.  Consumers that only need the class or signature stay unforced. *)
 type runtime_blocker_surface =
   { blocker_class : runtime_blocker_class
+  ; headline : string
   ; summary : string Lazy.t
   ; diagnostic : diagnostic option
   }
@@ -62,14 +72,33 @@ let runtime_blocker_signature blocker =
   | Some (Effect_review { detail = None; _ }) | None -> None
 ;;
 
+(* A review keeps its reason, a closed type the next action is read from. *)
+let runtime_blocker_without_words blocker =
+  { blocker with
+    summary = Lazy.from_val blocker.headline
+  ; diagnostic =
+      (match blocker.diagnostic with
+       | Some (Effect_review { reason; code = _; detail = _ }) ->
+         let code = Keeper_terminal_reason.effect_review_reason_to_wire reason in
+         Some (Effect_review { reason; code; detail = None })
+       | Some (Provider_signature _) | None -> None)
+  }
+;;
+
 let effect_review_blocker ~reason ~code ~detail ~runtime_id =
+  let headline = Keeper_turn_disposition.effect_review_summary reason in
   { blocker_class = Blocked_by_effect_review
+  ; headline
   ; summary = lazy (
       let from = Option.fold runtime_id ~none:"" ~some:(Printf.sprintf " Runtime %s.") in
       let suffix = Option.fold detail ~none:"" ~some:(fun text -> " " ^ text) in
-      Keeper_turn_disposition.effect_review_summary reason ^ from ^ suffix)
+      headline ^ from ^ suffix)
   ; diagnostic = Some (Effect_review { reason; code; detail })
   }
+;;
+
+let turn_failures_headline ~count =
+  Printf.sprintf "Keeper turn failed %d consecutive cycle(s)" count
 ;;
 
 (* The streak is a count and survives a restart without its cause (the
@@ -158,7 +187,7 @@ let walk_candidates_clause (lane : Keeper_execution_receipt.runtime_lane_observa
 
 let turn_failures_summary ~count (latest_receipt : Keeper_execution_receipt.latest_receipt_reading)
   =
-  let streak = Printf.sprintf "Keeper turn failed %d consecutive cycle(s)" count in
+  let streak = turn_failures_headline ~count in
   let named_cause ~ended (receipt : Keeper_execution_receipt.latest_receipt_summary) =
     Printf.sprintf
       "%s; %s %s with %s%s%s"
@@ -228,6 +257,7 @@ let runtime_blocker_surface_of_failure_reason
   | Keeper_registry.Turn_consecutive_failures count ->
     Some
       { blocker_class = Blocked_by_turn_failures
+      ; headline = turn_failures_headline ~count
       ; summary = lazy (turn_failures_summary ~count (latest_receipt ()))
       ; diagnostic = None
       }
@@ -239,6 +269,7 @@ let runtime_blocker_surface_of_failure_reason
   | Keeper_registry.Provider_runtime_error { reason = Some reason; code; detail; _ } ->
     Some
       { blocker_class = Blocked_by_runtime_exhaustion
+      ; headline = "Runtime attempts exhausted; inspect the attempt chain before retry."
       ; summary = lazy (
           Printf.sprintf
             "Runtime attempts exhausted (%s): %s; inspect the attempt chain before retry."
@@ -258,6 +289,9 @@ let runtime_blocker_surface_of_failure_reason
        their key. *)
     Some
       { blocker_class = Blocked_by_provider_runtime_error
+      ; headline =
+          "Model runtime returned an empty assistant turn, so this attempt made no \
+           progress; message the keeper again to retry."
       ; summary = lazy (empty_turn_sentence runtime_id)
       ; diagnostic = Some (Provider_signature (code ^ ": " ^ detail))
       }
@@ -289,6 +323,11 @@ let runtime_blocker_surface_of_failure_reason
        in
        Some
          { blocker_class = Blocked_by_provider_runtime_error
+         ; headline =
+             Printf.sprintf
+               "%s timeout%s; keeper can soft-fail and retry with provider cooldown."
+               source_label
+               phase_suffix
          ; summary = lazy (
              Printf.sprintf
                "%s timeout%s%s (%s): %s; keeper can soft-fail and retry with provider cooldown."
@@ -308,6 +347,7 @@ let runtime_blocker_surface_of_failure_reason
           a typed cause, which was wrong whenever the code was typed. *)
        Some
          { blocker_class = Blocked_by_provider_runtime_error
+         ; headline = "Provider runtime error"
          ; summary =
              lazy
                (Printf.sprintf "Provider runtime error%s (%s): %s" from_runtime code
@@ -319,6 +359,8 @@ let runtime_blocker_surface_of_failure_reason
   | Keeper_registry.Turn_configuration_error { code; field; detail } ->
     Some
       { blocker_class = Blocked_by_turn_configuration_error
+      ; headline =
+          "Keeper configuration error; operator configuration change is required."
       ; summary = lazy (
           Printf.sprintf
             "Keeper configuration error (%s%s): %s; operator configuration change is required."
@@ -328,24 +370,28 @@ let runtime_blocker_surface_of_failure_reason
       ; diagnostic = None
       }
   | Keeper_registry.Fiber_unresolved _ ->
+    let headline =
+      "Keeper fiber did not resolve a terminal outcome; supervisor cleanup is required."
+    in
     Some
       { blocker_class = Blocked_by_unresolved_fiber
-      ; summary =
-          Lazy.from_val
-            "Keeper fiber did not resolve a terminal outcome; supervisor cleanup is \
-             required."
+      ; headline
+      ; summary = Lazy.from_val headline
       ; diagnostic = None
       }
   | Keeper_registry.Exception detail ->
     Some
       { blocker_class = Blocked_by_exception
+      ; headline = "Keeper runtime exception; inspect the Keeper before retrying."
       ; summary = lazy (Printf.sprintf "Keeper runtime exception: %s" detail)
       ; diagnostic = None
       }
   | Keeper_registry.Operator_interrupt ->
+    let headline = "Current turn was cancelled by explicit operator request." in
     Some
       { blocker_class = Blocked_by_operator_interrupt
-      ; summary = lazy ("Current turn was cancelled by explicit operator request.")
+      ; headline
+      ; summary = Lazy.from_val headline
       ; diagnostic = None
       }
 ;;
@@ -353,11 +399,14 @@ let runtime_blocker_surface_of_failure_reason
 let runtime_blocker_surface_of_heartbeat_failure
       (failure : Keeper_registry.heartbeat_failure)
   =
+  let headline =
+    Printf.sprintf
+      "Heartbeat failed %d consecutive cycle(s); supervisor recovery is required."
+      failure.consecutive
+  in
   { blocker_class = Blocked_by_heartbeat_failures
-  ; summary = lazy (
-      Printf.sprintf
-        "Heartbeat failed %d consecutive cycle(s); supervisor recovery is required."
-        failure.consecutive)
+  ; headline
+  ; summary = Lazy.from_val headline
   ; diagnostic = None
   }
 ;;
@@ -367,7 +416,13 @@ let runtime_blocker_surface_of_heartbeat_failure
 type attention =
   | Attention_clear
   | Attention_retrying
-  | Attention_blocked of string Lazy.t
+  | Attention_blocked of { headline : string; summary : string Lazy.t }
+
+let attention_without_words = function
+  | (Attention_clear | Attention_retrying) as attention -> attention
+  | Attention_blocked { headline; summary = _ } ->
+    Attention_blocked { headline; summary = Lazy.from_val headline }
+;;
 
 type fault_owner =
   | Owner_nobody
@@ -436,13 +491,13 @@ let receipt_waits_on_person = function
 let attention_of_blocker ~disposition ~wakes_on_its_own blocker =
   match blocker with
   | None -> Attention_clear
-  | Some { blocker_class; summary; diagnostic = _ } ->
+  | Some { blocker_class; headline; summary; diagnostic = _ } ->
     (match owner_of_class blocker_class with
      | Owner_nobody -> Attention_clear
-     | Owner_person -> Attention_blocked summary
+     | Owner_person -> Attention_blocked { headline; summary }
      | Owner_next_attempt ->
        if receipt_waits_on_person disposition
-       then Attention_blocked summary
+       then Attention_blocked { headline; summary }
        else if wakes_on_its_own
        then Attention_retrying
        else Attention_clear)
@@ -451,7 +506,7 @@ let attention_of_blocker ~disposition ~wakes_on_its_own blocker =
 let attention_to_yojson = function
   | Attention_clear -> `Assoc [ "state", `String "clear" ]
   | Attention_retrying -> `Assoc [ "state", `String "retrying" ]
-  | Attention_blocked summary ->
+  | Attention_blocked { headline = _; summary } ->
     `Assoc [ "state", `String "blocked"; "summary", `String (Lazy.force summary) ]
 ;;
 
@@ -461,6 +516,9 @@ let attention_to_yojson = function
    readers of the blocker fields otherwise have to go and find. *)
 let runtime_blocker_surface_of_lane_failure ~endpoint ~detail =
   { blocker_class = Blocked_by_sandbox_lane
+  ; headline =
+      "The execution lane did not deliver the last request; Execute fails until its \
+       endpoint answers. Inspect the endpoint."
   ; summary =
       Lazy.from_val
         (Printf.sprintf

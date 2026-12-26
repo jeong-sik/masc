@@ -346,6 +346,41 @@ let test_empty_and_unreadable_audit () =
     (recent_ids ~base_path ~keeper_name:"target" 0)
 ;;
 
+(* The timeline row reaches readers who may not read the Keeper, so the reason
+   a person wrote with a rejection stays in the approval's own record. *)
+let test_a_rejection_keeps_its_reason () =
+  with_audit_workspace @@ fun base_path ->
+  let reason = "the tide table hid under the third lamp" in
+  let decided ~id decision =
+    let receipt =
+      Audit.record ~base_path ~event_type:Audit.Resolved ~id ~keeper_name:"target"
+        ~tool_name:"external-effect" ~decision ()
+    in
+    (match receipt.write_result with
+     | Ok () -> ()
+     | Error failure -> fail failure.detail);
+    match Audit.read_recent ~base_path ~keeper_name:"target" ~n:1 () with
+    | Error error -> fail (Audit.read_error_to_string error)
+    | Ok [ row ] -> row
+    | Ok rows -> failf "one record was asked for, %d came" (List.length rows)
+  in
+  let shown row =
+    match Timeline.approval_event_timeline_event ~observed_at_unix:1_700_000_100. row with
+    | Some event -> event
+    | None -> fail "resolved record produced no timeline event"
+  in
+  let holds_the_reason json =
+    String_util.contains_substring (Yojson.Safe.to_string json) reason
+  in
+  let record = decided ~id:"appr-rejected" (Q.Decision.Reject reason) in
+  let rejected = shown record in
+  let approved = shown (decided ~id:"appr-approved" Q.Decision.Approve) in
+  check bool "the approval's record holds the reason" true (holds_the_reason record);
+  check bool "the timeline row does not" false (holds_the_reason rejected);
+  check bool "a rejection and an approval still read apart" true
+    (field "summary" rejected <> field "summary" approved)
+;;
+
 let () =
   Alcotest.run
     "Keeper approval audit timeline"
@@ -374,6 +409,8 @@ let () =
         ; test_case "an approval mentioning rejection stays ok" `Quick
             test_approval_mentioning_rejection_is_not_bad
         ] )
+    ; ( "readers"
+      , [ test_case "a rejection keeps its reason" `Quick test_a_rejection_keeps_its_reason ] )
     ; ( "historical records"
       , [ test_case "an unknown spelling says so" `Quick test_unknown_spelling_says_so ] )
     ; ( "authorization source"

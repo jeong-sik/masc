@@ -6,6 +6,7 @@ val snapshot_json :
   ?view:string ->
   ?include_messages:bool ->
   ?include_keepers:bool ->
+  caller:Keeper_access.caller ->
   Workspace.config ->
   Yojson.Safe.t
 (** {!Operator_control_snapshot.snapshot_json}. *)

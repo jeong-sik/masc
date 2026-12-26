@@ -75,6 +75,9 @@ let list_cache_key ?observer_instance ~(config : Workspace.config) ~limit ~detai
   | None -> path_key
   | Some instance -> instance ^ "\000" ^ path_key
 
+(* The page as it is made, for whoever may read every Keeper on it. One cached
+   page answers every reader, so each caller of this cuts it for its own
+   ([~reads]) and never puts the cut page back. *)
 let cached_page cache ~bypassed ~key compute =
   if bypassed then compute ()
   else cached_by_key cache ~key ~ttl_s:(keeper_list_cache_ttl_s ()) compute
@@ -161,7 +164,7 @@ let first_names ~limit all_names =
   let total = List.length all_names in
   List.take limit all_names, total, limit < total
 
-let short_page ?observer_instance ?candle ?offset ~config (request : list_request)
+let short_page ?observer_instance ?candle ?offset ~reads ~config (request : list_request)
     persisted_names : Keeper_roster_row.short_body Keeper_roster_row.page list_answer =
   let bypassed = cache_bypassed ~offset request in
   let compute () : Keeper_roster_row.short_body Keeper_roster_row.page =
@@ -176,24 +179,28 @@ let short_page ?observer_instance ?candle ?offset ~config (request : list_reques
     }
   in
   let key = list_cache_key ?observer_instance ~config ~limit:request.limit ~detailed:false () in
-  { page = cached_page short_list_cache ~bypassed ~key compute
+  { page =
+      cached_page short_list_cache ~bypassed ~key compute
+      |> Keeper_roster_row.short_page_for_reader ~reads
   ; portrait = portrait_reader ?candle ~config ()
   ; cache_bypassed = bypassed
   }
 
 (* A named read is never cached. *)
-let named_page ?candle ?offset ~config (request : list_request) named persisted_names
+let named_page ?candle ?offset ~reads ~config (request : list_request) named persisted_names
   : Keeper_roster_row.named_body Keeper_roster_row.page list_answer =
   let names, declarations = listed_names ~config ~named:(Some named) persisted_names in
-  { page =
-      { body = { name = named; listed = names; rows = whole_rows ~config ~declarations names }
-      ; total = List.length names; limit = request.limit; truncated = false
-      }
+  let whole : Keeper_roster_row.named_body Keeper_roster_row.page =
+    { body = { name = named; listed = names; rows = whole_rows ~config ~declarations names }
+    ; total = List.length names; limit = request.limit; truncated = false
+    }
+  in
+  { page = Keeper_roster_row.named_page_for_reader ~reads whole
   ; portrait = portrait_reader ?candle ~config ()
   ; cache_bypassed = cache_bypassed ~offset request
   }
 
-let detailed_page ?observer_instance ?candle ?offset ~config (request : list_request)
+let detailed_page ?observer_instance ?candle ?offset ~reads ~config (request : list_request)
     persisted_names : Keeper_roster_row.detailed list_answer =
   let bypassed = cache_bypassed ~offset request in
   let compute () =
@@ -217,7 +224,9 @@ let detailed_page ?observer_instance ?candle ?offset ~config (request : list_req
       }
   in
   let key = list_cache_key ?observer_instance ~config ~limit:request.limit ~detailed:true () in
-  { page = cached_page detailed_list_cache ~bypassed ~key compute
+  { page =
+      cached_page detailed_list_cache ~bypassed ~key compute
+      |> Keeper_roster_row.detailed_for_reader ~reads
   ; portrait = portrait_reader ?candle ~config ()
   ; cache_bypassed = bypassed
   }
@@ -225,7 +234,8 @@ let detailed_page ?observer_instance ?candle ?offset ~config (request : list_req
 (* ctx-free body for keeper_dispatch_ref path.  Uses
    [Workspace.config] only (no Eio fields), letting Keeper_tool_surface register
    masc_keeper_list with [Keeper_dispatch_ref] at module load. *)
-let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.config) args : tool_result =
+let keeper_list_body ?observer_instance ?candle ?offset ~reads ~(config : Workspace.config) args
+  : tool_result =
   let answer =
     let open Result.Syntax in
     let* fresh, named = parse_list_flags args in
@@ -240,17 +250,17 @@ let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.con
     match get_bool args "detailed" false, named with
     | false, None ->
         let { page; portrait = _; cache_bypassed } =
-          short_page ?observer_instance ?candle ?offset ~config request persisted_names
+          short_page ?observer_instance ?candle ?offset ~reads ~config request persisted_names
         in
         Ok (Keeper_roster_row.short_page_to_json ~cache_bypassed page)
     | false, Some named ->
         let { page; portrait; cache_bypassed } =
-          named_page ?candle ?offset ~config request named persisted_names
+          named_page ?candle ?offset ~reads ~config request named persisted_names
         in
         Ok (Keeper_roster_row.named_page_to_json ~portrait ~cache_bypassed page)
     | true, (None | Some _) ->
         let { page; portrait; cache_bypassed } =
-          detailed_page ?observer_instance ?candle ?offset ~config request persisted_names
+          detailed_page ?observer_instance ?candle ?offset ~reads ~config request persisted_names
         in
         Ok (Keeper_roster_row.detailed_page_to_json ~portrait ~cache_bypassed page)
   in
@@ -261,9 +271,9 @@ let keeper_list_body ?observer_instance ?candle ?offset ~(config : Workspace.con
   | Error (Roster_unavailable detail) ->
       tool_result_error ~class_:Tool_result.Runtime_failure detail
 
-let observer_detailed_page ?candle ?offset ~instance ~config request =
+let observer_detailed_page ?candle ?offset ~instance ~reads ~config request =
   Result.map
-    (detailed_page ~observer_instance:instance ?candle ?offset ~config request)
+    (detailed_page ~observer_instance:instance ?candle ?offset ~reads ~config request)
     (read_census config)
 
 type keeper_answer = {
@@ -275,7 +285,7 @@ type keeper_answer = {
    are listed once: the started ones here, and the declarations when a name
    is asked for that none started under. Like a named list read, a row is
    never cached. *)
-let observer_keepers ?candle ~config () =
+let observer_keepers ?candle ~reads ~config () =
   Result.map
     (fun persisted_names ->
        let started = started_names ~config persisted_names in
@@ -289,18 +299,23 @@ let observer_keepers ?candle ~config () =
            |> Option.map (fun declaration -> Keeper_roster_row.Declared declaration)
        in
        fun name ->
-         Option.map (fun keeper_row -> { keeper_row; keeper_portrait }) (row_of name))
+         Option.map
+           (fun row ->
+              { keeper_row = Keeper_roster_row.row_for_reader ~reads row; keeper_portrait })
+           (row_of name))
     (read_census config)
 
-let observer_list ?candle ?offset ~instance ~config args =
-  keeper_list_body ~observer_instance:instance ?candle ?offset ~config args
+let observer_list ?candle ?offset ~instance ~reads ~config args =
+  keeper_list_body ~observer_instance:instance ?candle ?offset ~reads ~config args
   |> tool_result_with_tool_name ~tool_name:"masc_keeper_list"
 
-let handle_keeper_list ctx args : tool_result =
-  keeper_list_body ~config:ctx.config args
-
-let handle_keeper_audit ctx args =
-  Keeper_tool_keeper_audit.handle ~config:ctx.config args
+(* The list as a tool answers it, to an MCP client and to a Keeper's own turn:
+   each row is judged for who asks. *)
+let keeper_list_for ~caller ~config args =
+  let reads keeper =
+    Keeper_access.check_in_process ~caller ~scope:Keeper_access_scope.Private_read ~keeper
+  in
+  keeper_list_body ~reads ~config args
 
 let parse_network_mode_or_error raw =
   match network_mode_of_string raw with
@@ -798,12 +813,16 @@ let dispatch ?invocation_ref ?judged_keeper ~keeper_caller ctx ~name ~args : too
           (tool_result_with_tool_name ~tool_name:name
              (keeper_delegate_targets_body ~config:ctx.config args))
     | Keeper_tool_name.Keeper_down -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_down ?judged_keeper ctx args))
-    | Keeper_tool_name.Keeper_list -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_list ctx args))
+    | Keeper_tool_name.Keeper_list ->
+      Some
+        (tool_result_with_tool_name
+           ~tool_name:name
+           (keeper_list_for ~caller:keeper_caller ~config:ctx.config args))
     | Keeper_tool_name.Keeper_audit ->
       Some
         (tool_result_with_tool_name
            ~tool_name:name
-           (handle_keeper_audit ctx args))
+           (Keeper_tool_keeper_audit.handle ~caller:keeper_caller ~config:ctx.config args))
     | Keeper_tool_name.Keeper_reset -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_reset ?judged_keeper ctx args))
     | Keeper_tool_name.Keeper_runtime_assign ->
       Some
@@ -932,7 +951,13 @@ let () =
       | Some keeper_name ->
         (match keeper_name with
         | Keeper_tool_name.Keeper_list ->
-          Some (tool_result_with_tool_name ~tool_name:name (keeper_list_body ~config args))
+          Some
+            (tool_result_with_tool_name
+               ~tool_name:name
+               (keeper_list_for
+                  ~caller:(Keeper_dispatch_ref.Turn_caller.access_caller turn_caller)
+                  ~config
+                  args))
         | Keeper_tool_name.Keeper_delegate_status ->
           Some
             (tool_result_with_tool_name
@@ -991,7 +1016,10 @@ let () =
           Some
             (tool_result_with_tool_name
                ~tool_name:name
-               (Keeper_tool_keeper_audit.handle ~config args))
+               (Keeper_tool_keeper_audit.handle
+                  ~caller:(Keeper_dispatch_ref.Turn_caller.access_caller turn_caller)
+                  ~config
+                  args))
         | Keeper_tool_name.Keeper_status ->
           Some
             (tool_result_with_tool_name

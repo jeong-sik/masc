@@ -302,6 +302,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - `last_proactive_preview`: 마지막 자율 턴의 답 앞부분.
   - `recent_activity`: 최근 지표 줄 원문.
 - 나머지 칸은 둔다. 찾아서 멈추는 데 쓰는 칸(이름, 상태, 단계, 멈춤, 시간)과 런타임 측정값(턴 수, 문맥, `blocker`, 주의, `runtime_trust`, 도구 호출 수, 도구 기록의 출처와 시각)이다. `Sandbox_or_stop` 범위에서는 Admin 이 사람 Keeper 도 다룬다(§1.7).
+  - `masc_operator_snapshot` 을 부른 사람이 읽지 못하는(`Private_read`) Keeper 의 행에서 `blocker`, 주의, `runtime_trust` 는 어떤 고장인지, 몇 번 이어졌는지, 누가 움직여야 하는지만 말한다. 턴·도구·제공자가 한 말은 그 Keeper 를 읽는 사람에게만 싣는다.
 - SSE 는 작업 공간마다 운영 보기 하나를 만들어 받는 사람 모두에게 보낸다(§3.5). HTTP `/api/v1/operator` 는 요청마다 만들지만 Keeper 행은 부른 사람에 따라 달라지지 않는다(§1.5). 그래서 Keeper 행에는 받는 Admin 모두가 읽을 수 있는 칸만 싣는다. 운영자 Keeper 의 사적인 내용은 Admin 세션 모두가 읽는다. 사람 Keeper 의 것은 주인만 읽는다.
 - 운영 보기를 만드는 곳에서 Keeper 마다 `Runtime_account_access.engine_keeper_admission` 으로 종류를 가른다. 엔진이 부팅을 판정할 때 쓰는 것과 같은 판정이다(`lib/keeper/keeper_runtime.ml:176`).
 - 사적인 칸은 `Registered_operator_keeper` 만 싣는다. 나머지 네 갈래는 모두 뺀다. 사람 Keeper(`Active_person_keeper`, `Owner_disabled`), 등록되지 않은 이름(`Unregistered_keeper`), 권한 상태를 믿을 수 없을 때(`Authz_uncertain`)다. 다섯 갈래를 모두 적는 `match` 로 쓴다.
@@ -312,7 +313,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - Member 가 읽는 길이라서 운영자 Keeper 의 칸도 실을 수 없다(§1.7).
   - `last_proactive_preview` 만 옮기던 `recent_output_preview` 와, 원천이 없는 `recent_input_preview` 도 뺀다.
   - 이 칸을 그리는 화면이 없어서(§1.5) 화면은 바뀌지 않는다.
-- `operator_digest` 는 사적인 칸을 싣지 않아서 그대로 둔다.
+- `operator_digest` 에는 사적인 칸이 없다. 고장은 운영 보기의 행과 같은 규칙으로 말한다.
 
 ### D6. 공유 풀은 하나이고, 풀에 든 Keeper 는 원문까지 읽힌다
 
@@ -498,14 +499,15 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | `Resolves_keeper` | 사람 Keeper 한 명만 읽는 인스턴스면 그 Keeper 에 판정한다(D6). 읽는 도구는 `Private_read`, 움직이는 도구는 `Private_mutate` 다 | 읽기: `masc_lane_observe`, `masc_lane_action_status`, `masc_lane_updates`. 움직이기: `masc_lane_attach`, `masc_lane_detach`, `masc_lane_act`, `masc_schedule_lane_act_create`, `masc_schedule_lane_act_update` |
 | `Carries_keepers` | 못 읽는 Keeper 의 행을 뺀다(`Private_read`) | `masc_keeper_waiting_inventory`, `masc_schedule_list`, `masc_lane_inspect`·`masc_lane_slice` 의 인스턴스 행, world memory 의 claims·facts·log resource |
 | `Carries_keepers` | 행은 남기고 원문 칸을 뺀다(`Private_read`) | `masc_keeper_status`: 도는지, 언제 돌았는지, 어떻게 맞췄는지만 답하고 뺀 칸의 이름을 `withheld` 로 알린다. 원문이 실리는 칸이 여럿이고 늘어나서, 뺄 칸이 아니라 남길 칸을 적는다. `/api/v1/gate/keeper-status`·`/api/v1/gate/keeper-sandbox-status` 도 같은 답이다 |
-| `Carries_keepers` | 행은 남기고 설정·호스트 경로 칸을 뺀다(`Sandbox_or_stop`) | `masc_keeper_audit`, `masc_keeper_status` 의 `sandbox_live`·`execution_context`·`history_internal`·`evidence_dir` |
+| `Carries_keepers` | 행은 남기고, 고장은 종류와 횟수와 움직일 사람만 말한다(`Private_read`) | `masc_keeper_list`, `masc_operator_snapshot`, `masc_operator_digest` |
+| `Carries_keepers` | 행은 남기고 설정·호스트 경로 칸을 뺀다(`Sandbox_or_stop`) | `masc_keeper_audit`: 뺀 칸의 이름을 `withheld` 로 알린다. 작업 공간의 경로(`roots`)는 어느 Keeper 의 것도 아니어서 `CanAdmin` 을 가진 자격에만 싣는다. `masc_keeper_status` 의 `sandbox_live`·`execution_context`·`history_internal`·`evidence_dir` |
 | `Carries_keepers` | 선물은 막지 않는다. 받는 Keeper 를 못 읽으면 답에서 그 잔액(`to_balance_milli`)을 뺀다(`Private_read`) | `keeper_candle_gift` |
 
-- `masc_keeper_waiting_inventory` 의 운영자 확인 행은 `CanAdmin` 을 가진 자격에만 싣는다. 확인 도구가 `CanAdmin` 이라서다. 그 자격이 없으면 행도 없고 어느 수에도 세지 않는다. 확인 기록을 읽지 못했다는 말도 하지 않는다.
+- `masc_keeper_waiting_inventory` 와 `masc_operator_snapshot` 의 운영자 확인 행은 `CanAdmin` 을 가진 자격에만 싣는다. 확인 도구가 `CanAdmin` 이라서다. 그 자격이 없으면 행도 없고, `masc_operator_digest` 를 포함해 어느 수에도 세지 않는다. 확인 기록을 읽지 못했다는 말도 하지 않는다.
 - 예약은 깨어날 Keeper 를 읽는 사람이 읽는다. lane 동작 예약은 그 설치를 가진 Keeper 를 읽는 사람이 읽는다. 예약을 싣는 길은 모두 이 판정 하나(`Tool_schedule.schedule_readable_by`)를 부른다.
   - 대기 목록을 Keeper 마다 읽는 길(`/api/v1/keepers/{keeper}/waiting-inventory`, `Query.keeperWaitingInventory`, `Query.keeperTurns`, `Keeper.activeTurn`)도 그렇다. 만든 Keeper 는 읽고 깨어날 Keeper 는 못 읽는 사람에게는 그 예약의 행이 없고, 개수와 상태와 시각에도 나타나지 않는다. 운영자 확인 행도 위와 같이 가른다. 저장소는 여러 사람이 함께 한 번 읽고, 예약과 운영자 확인은 읽는 사람마다 놓는다.
   - 읽는 판정은 lane 을 붙이거나 떼는 일이 끝나기를 기다리지 않는다. 예약을 만들고 바꾸는 판정은 기다린다.
-- `masc_keeper_status`·`masc_keeper_audit` 의 `name`(·`names`)은 고르는 인자가 아니라 거르는 인자다. executor 는 이 이름으로 부름 전체를 거절하지 않는다.
+- `masc_keeper_list`·`masc_keeper_status`·`masc_keeper_audit` 의 `name`(·`names`)은 고르는 인자가 아니라 거르는 인자다. executor 는 이 이름으로 부름 전체를 거절하지 않는다.
 - `masc_keeper_delegate_*` 는 지금도 맡긴 사람만 자기 일을 본다. D7 의 판정은 그 위에 더한다.
 
 #### 운영자 Keeper 를 다루는 PAT 효과
@@ -537,7 +539,6 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 운영자 Keeper 사이 위임. 운영자 Keeper 의 턴은 Admin 세션 규칙으로 판정해서, 운영자 Keeper 끼리는 지금처럼 위임한다(§6-7).
 - 사람 도구(`masc_my_keeper_*`). 이미 부른 사람과 `keeper_id` 로 Keeper 를 찾는다.
 - MCP 의 사건 스트림. 층 1~3 뒤로 D2 의 읽는 사람 함수로 거른다.
-- 운영 보기 도구 `masc_operator_snapshot`, `masc_operator_digest`. Full profile 에서는 `CanReadState` 로 부른다. snapshot 은 읽는 사람 모두에게서 Keeper 원문 칸을 빼고(D5), digest 는 주의 상태만 싣는다.
 - 간접 깨우기. @mention, 보드 신호, task 취소, `masc_dos_pass` 다. HTTP 에서도 작업 공간 행동이다.
 - 주인 기록이 없는 것. Durable 첨부와 브라우저 탭·Space 다. 범위를 걸려면 주인을 먼저 적어야 한다.
 - Shared lane 의 행동 영수증.

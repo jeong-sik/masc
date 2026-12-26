@@ -14,10 +14,11 @@ val read : Workspace.config -> Keeper_meta_contract.keeper_meta -> read
 (** {!Keeper_status_metrics.latest_tool_audit_snapshot_from_files} of the
     Keeper. *)
 
-val row_fields : read -> (string * Yojson.Safe.t) list
+val row_fields : words:bool -> read -> (string * Yojson.Safe.t) list
 (** The newest turn's tool call count, action source, audit source and time,
     and how the read went:
     {!Keeper_status_metrics.tool_audit_read_field} carries the read state and
     {!Keeper_status_metrics.tool_audit_read_error_field} the diagnostic of an
     unreadable store. When the audit was not read, the four audit values are
-    [null]. *)
+    [null]. The diagnostic names the store's files and can quote a row, so it is
+    [null] too unless [words]: the reader may read the Keeper. *)

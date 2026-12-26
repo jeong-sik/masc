@@ -163,13 +163,14 @@ let dispatch ~keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
       Some
         (json_ok ~tool_name:name ~start_time:start
            (Operator_control.snapshot_json ?actor ?view ~include_messages
-              ~include_keepers ctx.config))
+              ~include_keepers ~caller:keeper_caller ctx.config))
   | Some `Digest ->
       let actor = get_string_opt args "actor" in
       let target_type = get_string_opt args "target_type" in
       Some
         (result_of_json ~tool_name:name ~start_time:start
-           (Operator_control.digest_json ?actor ?target_type ctx.config))
+           (Operator_control.digest_json ?actor ?target_type ~caller:keeper_caller
+              ctx.config))
   | Some `Action ->
       Some
         (result_of_json ~tool_name:name ~start_time:start

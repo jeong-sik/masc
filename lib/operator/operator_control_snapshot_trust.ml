@@ -35,10 +35,10 @@ let unavailable detail =
   { Dashboard_projection_read.json = `Null; completeness = Partial detail }
 ;;
 
-let read_row ~source ~config ~meta =
+let read_row ~words ~source ~config ~meta =
   let sample () =
     let capture : Trust.summary_source = source ~meta in
-    let observation = compact_observation (capture.read_summary ()) in
+    let observation = compact_observation (capture.read_summary ~words) in
     observation, capture.read_runtime ()
   in
   let settled reading =
@@ -55,8 +55,8 @@ let read_row ~source ~config ~meta =
     else unavailable Keeper_status_bridge.trace_changed_reason, reading
 ;;
 
-let observe_row ~source ~config ~meta =
-  try read_row ~source ~config ~meta with
+let observe_row ~words ~source ~config ~meta =
+  try read_row ~words ~source ~config ~meta with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
     let detail = Printexc.to_string exn in
@@ -67,11 +67,11 @@ let observe_row ~source ~config ~meta =
     unavailable detail, Keeper_status_bridge.observe_runtime config meta
 ;;
 
-let keeper_runtime_trust_observation ~config ~meta =
-  fst (observe_row ~source:(Trust.summary_source ~config) ~config ~meta)
+let keeper_runtime_trust_observation ~words ~config ~meta =
+  fst (observe_row ~words ~source:(Trust.summary_source ~config) ~config ~meta)
 ;;
 
 let fleet_rows ~keeper_names ~profile_snapshot ~config =
   let source, attention = Trust.fleet_sources ~keeper_names ~profile_snapshot ~config in
-  observe_row ~source ~config, attention
+  (fun ~words ~meta -> observe_row ~words ~source ~config ~meta), attention
 ;;

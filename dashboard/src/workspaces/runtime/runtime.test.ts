@@ -3641,10 +3641,10 @@ describe('workspaces/runtime', () => {
     )
     const asksPanel = await vi.waitFor(() => {
       const panel = container.querySelector('[data-testid="lane-addon-asks-panel"]')
-      expect(panel?.querySelector('input[aria-describedby]')).toBeInstanceOf(HTMLInputElement)
+      expect(panel?.querySelector('textarea[aria-describedby]')).toBeInstanceOf(HTMLTextAreaElement)
       return panel!
     })
-    const input = asksPanel.querySelector('input[aria-describedby]') as HTMLInputElement
+    const input = asksPanel.querySelector('textarea[aria-describedby]') as HTMLTextAreaElement
     const prompt = document.getElementById(input.getAttribute('aria-describedby')!)
     expect(prompt?.querySelector('strong')?.textContent).toBe('Workspace')
     expect(prompt?.textContent?.trim()).toBe('Workspace name?')

@@ -109,6 +109,24 @@ it('answers by choice, in words and by an explicit skip, and sends nothing while
   await waitFor(() => expect(view.queryByTestId('lane-addon-ask')).toBeNull())
 })
 
+it.each([
+  { last: 'words', steps: ['choose', 'write'], response: { kind: 'wrote', text: 'Both hands' }, shown: ['false', 'Both hands'] },
+  { last: 'choice', steps: ['write', 'choose'], response: { kind: 'chose', choice_ids: ['str'] }, shown: ['true', ''] },
+])('answers with the $last when that came last: an Add-on acts on one of the two', async ({ steps, response, shown }) => {
+  asks = [ask('table', 'The gate', [question('ability', { choices: [choice('str')] })])]
+  const view = openTab()
+  const inCard = within(await view.findByTestId('lane-addon-ask'))
+  const strength = inCard.getByRole('button', { name: 'Label str' })
+  const words = inCard.getByRole<HTMLTextAreaElement>('textbox', { name: /직접 입력/ })
+  for (const step of steps) {
+    if (step === 'choose') fireEvent.click(strength)
+    else fireEvent.input(words, { target: { value: 'Both hands' } })
+  }
+  expect([strength.getAttribute('aria-pressed'), words.value]).toEqual(shown)
+  await act(async () => { fireEvent.click(inCard.getByRole('button', { name: '질문 응답 제출' })) })
+  expect(answered).toMatchObject([{ answers: [{ question_id: 'ability', response }] }])
+})
+
 it('says before the answer whether it goes to the Keeper too, and afterwards when it did not get there', async () => {
   const forKeeper = (name: string, called: boolean) => ({
     ...ask(`table-${name}`, 'The gate', [question('ability', { choices: [choice('str')] })]), keeper: { name, called },
@@ -139,7 +157,7 @@ it('keeps the answers of two installations that ask under one id apart', async (
     expect(cards).toHaveLength(2)
     return cards
   })
-  const field = (card: HTMLElement) => within(card).getByRole<HTMLInputElement>('textbox')
+  const field = (card: HTMLElement) => within(card).getByRole<HTMLTextAreaElement>('textbox')
   fireEvent.input(field(a!), { target: { value: 'Run' } })
   expect(field(a!).value).toBe('Run')
   expect(field(b!).value).toBe('')
@@ -151,9 +169,9 @@ it('takes nothing while an answer is on its way, and keeps it when the server re
   record = () => new Promise((resolve) => { refuse = () => resolve(json({ error: 'the store is busy' }, 500)) })
   const view = openTab()
   const inCard = within(await view.findByTestId('lane-addon-ask'))
-  const controls = () => [...inCard.getAllByRole<HTMLButtonElement>('button'), ...inCard.getAllByRole<HTMLInputElement>('textbox')]
+  const controls = () => [...inCard.getAllByRole<HTMLButtonElement>('button'), ...inCard.getAllByRole<HTMLTextAreaElement>('textbox')]
   const pressed = () => inCard.getByRole('button', { name: 'Label str' }).getAttribute('aria-pressed')
-  const words = () => within(inCard.getByRole('group', { name: 'Prompt act' })).getByRole<HTMLInputElement>('textbox')
+  const words = () => within(inCard.getByRole('group', { name: 'Prompt act' })).getByRole<HTMLTextAreaElement>('textbox')
   fireEvent.click(inCard.getByRole('button', { name: 'Label str' }))
   fireEvent.input(words(), { target: { value: 'Run' } })
   fireEvent.click(inCard.getByRole('button', { name: '질문 응답 제출' }))
@@ -168,7 +186,7 @@ it('takes nothing while an answer is on its way, and keeps it when the server re
 it('forgets what one session put down when another takes over', async () => {
   asks = [ask('table', 'The gate', [question('act')])]
   const view = openTab()
-  const words = async () => within(await view.findByTestId('lane-addon-ask')).getByRole<HTMLInputElement>('textbox')
+  const words = async () => within(await view.findByTestId('lane-addon-ask')).getByRole<HTMLTextAreaElement>('textbox')
   fireEvent.input(await words(), { target: { value: 'Run' } })
   expect((await words()).value).toBe('Run')
   await act(async () => {

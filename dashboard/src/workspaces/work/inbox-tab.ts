@@ -7,7 +7,7 @@
  * - `canAccessMemberWorkspace` opens the inbox. Who may answer a tool approval or a Keeper's question is each row's
  *   `viewerCanAnswer`, which the server decides per Keeper; Gate requests and Goal confirmations are Admin only.
  * - Strict `decodeGoalConfirmation()` + per-effect `AbortController` race guard.
- * - Full Keeper Ask draft clearing (text clear + deselecting last multi-choice cleanly clears the question draft).
+ * - What is put down for a Keeper's question outlasts this screen (`shell/ask-progress.ts`).
  * - EVERY Approve / Deny / Answer / Confirm mutation strictly wrapped in `TargetLockedAction`.
  * - The next request takes the place of an answered one, so what is left of a press decides nothing (`decide`).
  * - No request takes the place of one that somebody else answered while it was open: the viewer picks the next.
@@ -54,9 +54,9 @@ import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate, decodeFailed } from '../../core/transport'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
+import { sendPutDown, toastOutcome } from '../../shell/ask-progress'
 import { isMobileViewport, lastInboxRequest, pushShellToast, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
-import { askReturnNote } from '../../lib/ask-return-note'
 import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
 import {
   mapRelayApprovalQueuePhase,
@@ -105,8 +105,7 @@ import { SettingsLink } from '../settings/settings-link'
 import { cableHandoverText, readCableHandover } from './cable-handover'
 import { outsideTextQuestion } from './outside-text-question'
 import './inbox.css'
-import { answersOf, EMPTY_ASK_DRAFT, sendAskAnswer, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-answer'
-import { AskQuestionEditor } from './ask-question-editor'
+import { InboxAsk } from './inbox-ask'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
@@ -172,32 +171,7 @@ async function readToolApprovalWaits(signal: AbortSignal): Promise<Result<ToolAp
 async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<KeeperAskItem[], ApiError>> {
   const res = await readOpenKeeperAsks({ signal })
   if (!res.ok) return res
-  const out: KeeperAskItem[] = []
-  for (const ask of res.value) {
-    if (ask.questions.length === 0) continue
-    out.push({
-      askId: ask.askId,
-      keeper: ask.keeper,
-      askedAt: ask.askedAt,
-      context: ask.context,
-      returnsTo: ask.returnsTo,
-      questions: ask.questions.map((q) => ({
-        questionId: q.questionId,
-        header: q.header,
-        prompt: q.prompt,
-        mode: q.mode,
-        freeTextHint: q.freeTextHint,
-        choices: q.choices.map((c) => ({
-          choiceId: c.choiceId,
-          label: c.label,
-          description: c.description,
-        })),
-      })),
-      revision: ask.revision,
-      viewerCanAnswer: ask.viewerCanAnswer,
-    })
-  }
-  return ok(out)
+  return ok(res.value.filter((ask) => ask.questions.length > 0))
 }
 
 /** A call held for others' text that the judge may not answer, while the workspace mode lets it answer such calls. */
@@ -956,7 +930,6 @@ export function InboxTab(props: WorkspaceViewProps) {
 
   const [gateRejectReason, setGateRejectReason] = useState('')
   const [gateRememberRule, setGateRememberRule] = useState(false)
-  const [askDrafts, setAskDrafts] = useState<Readonly<Record<string, AskDraft>>>({})
   const [goalRead, setGoalRead] = useState<GoalEvidenceRead | null>(null)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; message: string } | null>(null)
@@ -979,7 +952,6 @@ export function InboxTab(props: WorkspaceViewProps) {
     setDecidedGates(new Set())
     setBusy(false)
     setFeedback(null)
-    setAskDrafts({})
     setSelectedKey(openedBefore)
     setAnsweredKey(null)
     void loadInbox('mount')
@@ -1411,39 +1383,18 @@ export function InboxTab(props: WorkspaceViewProps) {
     }
   }
 
-  const clearAskDraft = (askId: string) => {
-    setAskDrafts((prev) => {
-      if (!(askId in prev)) return prev
-      const next = { ...prev }
-      delete next[askId]
-      return next
-    })
-  }
-
   const handleAnswerAsk = async (ask: KeeperAskItem) => {
-    if (!ask.viewerCanAnswer || !canSend('keeper_ask')) return
-    const answered = answersOf(ask.questions, askDrafts[ask.askId] ?? EMPTY_ASK_DRAFT)
-    if (answered.kind === 'missing') {
-      setFeedback({ kind: 'err', message: `미응답 질문이 ${answered.count}개 있습니다.` })
-      return
-    }
-    setBusy(true)
     setFeedback(null)
-    const outcome = await sendAskAnswer(ask, answered.answers)
-    if (!isEpochCurrent(epoch)) return
-    setBusy(false)
-    if (outcome.kind === 'recorded' || outcome.kind === 'closed') {
-      setAnsweredKey(`ask:${ask.askId}`)
-      clearAskDraft(ask.askId)
-    }
-    setFeedback(outcome.kind === 'recorded'
-      ? { kind: 'ok', message: `${ask.keeper} 질문(${ask.askId})에 답변을 기록했습니다.` }
-      : { kind: 'err', message: outcome.message })
-    if (outcome.kind === 'refused') return
-    rereadHitlAfterDecision(['asks'])
-    resourceCache.invalidateTopic('ask')
+    await sendPutDown(ask, (outcome, keep) => {
+      keep()
+      if (outcome.kind === 'recorded') {
+        setAnsweredKey(`ask:${ask.askId}`)
+        setFeedback({ kind: 'ok', message: `${ask.keeper} 질문(${ask.askId})에 답변을 기록했습니다.` })
+      } else if (visibleInboxAsk.peek()?.askId !== ask.askId) {
+        toastOutcome(ask, outcome)
+      }
+    })
     await loadInbox('manual', ['keeper_ask'])
-    void refreshPendingHitl()
   }
 
   const handleConfirmGoal = async (ev: GoalConfirmationEvidence) => {
@@ -1786,39 +1737,15 @@ export function InboxTab(props: WorkspaceViewProps) {
           `}
 
           ${selectedEntry.kind === 'keeper_ask' && html`
-            <div className="wk-section-head">
-              <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--info">Keeper Ask</span>
-                <h2 ref=${askHeading} tabIndex=${-1} className="wk-heading" title=${selectedEntry.item.askId}>
-                  ${selectedEntry.item.questions[0]?.header || '질문 응답'}
-                </h2>
-              </div>
-              <${KeeperBadge} id=${selectedEntry.item.keeper} variant="persona" portrait=${true} />
-            </div>
-            ${selectedEntry.item.context && html`<${MarkdownContent} class="wk-notice" text=${selectedEntry.item.context} />`}
-            ${askReturnNote(selectedEntry.item.returnsTo) && html`<p className="wk-notice wk-notice--info">${askReturnNote(selectedEntry.item.returnsTo)}</p>`}
-            <${AskQuestionEditor}
-              questions=${selectedEntry.item.questions}
-              draft=${askDrafts[selectedEntry.item.askId] ?? EMPTY_ASK_DRAFT}
-              onAnswer=${(questionId: string, answer: AskAnswerDraft | null) => {
-                const { askId } = selectedEntry.item
-                setAskDrafts((prev) => ({ ...prev, [askId]: withAnswer(prev[askId] ?? EMPTY_ASK_DRAFT, questionId, answer) }))
-              }}
-            />
-            <${TargetLockedAction}
-              target=${{
-                workspaceId: wsId,
-                keeper: selectedEntry.item.keeper,
-                requestId: selectedEntry.item.askId,
-                revision: selectedEntry.item.revision,
-              }}
-              lockedEpoch=${epoch}
+            <${InboxAsk}
+              key=${selectedEntry.key}
+              ask=${selectedEntry.item}
+              headingRef=${askHeading}
+              epoch=${epoch}
+              canAnswer=${canDecideInboxEntry(selectedEntry, session)}
+              onSend=${() => decide(() => handleAnswerAsk(selectedEntry.item))}
               onRefresh=${() => void loadInbox('manual', ['keeper_ask'])}
-            >
-              <button type="button" className="btn-primary" disabled=${actionDisabled} onKeyDown=${preventRepeatedEnter} onClick=${() => decide(() => handleAnswerAsk(selectedEntry.item))}>
-                답변 제출 (Submit Answer)
-              </button>
-            <//>
+            />
           `}
 
           ${selectedEntry.kind === 'channel_gate' && html`

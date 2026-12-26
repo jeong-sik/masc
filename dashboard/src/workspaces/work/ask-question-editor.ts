@@ -7,31 +7,31 @@ import { useId, type SyntheticEvent } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { isMobileViewport } from '../../shell/shell-state'
-import type { AskAnswerDraft, AskDraft } from './ask-answer'
+import { NO_ANSWER, type AskAnswerDraft, type AskDraft } from './ask-answer'
 import type { AskQuestionItem } from './types'
 import './work.css'
 import './ask-question.css'
 
-function AskQuestion({ question: q, answer, locked, onAnswer }: {
+function AskQuestion({ question: q, answer, locked, missing, choiceOrWords, onAnswer }: {
   question: AskQuestionItem
-  answer: AskAnswerDraft | undefined
+  answer: AskAnswerDraft
   locked: boolean
-  onAnswer: (next: AskAnswerDraft | null) => void
+  missing: boolean
+  choiceOrWords: boolean
+  onAnswer: (change: Partial<AskAnswerDraft>) => void
 }) {
   const promptId = useId()
   const inputId = useId()
-  const chosenIds = answer?.kind === 'chose' ? answer.choiceIds : []
-  const skipped = answer?.kind === 'skipped'
+  const { choiceIds, text, isSkipped } = answer
   const choiceButton = (choiceId: string, label: string) => {
-    const active = chosenIds.includes(choiceId)
+    const active = choiceIds.includes(choiceId)
     const toggle = () => {
-      const nextIds = active
-        ? chosenIds.filter((id) => id !== choiceId)
-        : q.mode === 'single' ? [choiceId] : [...chosenIds, choiceId]
-      onAnswer(nextIds.length === 0 ? null : { kind: 'chose', choiceIds: nextIds })
+      const others = q.mode === 'single' ? [] : choiceIds.filter((id) => id !== choiceId)
+      const chosen = { choiceIds: active ? others : [...others, choiceId] }
+      onAnswer(choiceOrWords ? { ...chosen, text: '' } : chosen)
     }
     return html`
-      <button key=${choiceId} type="button" className="wk-chip" aria-pressed=${active} disabled=${locked} onClick=${toggle}>${label}</button>
+      <button key=${choiceId} type="button" className="wk-chip" aria-pressed=${active} disabled=${locked || isSkipped} onClick=${toggle}>${label}</button>
     `
   }
   const hasChoices = q.choices.length > 0
@@ -40,10 +40,13 @@ function AskQuestion({ question: q, answer, locked, onAnswer }: {
   const asRows = isMobileViewport.value || q.choices.some((c) => Boolean(c.description))
   const wordsHint = q.freeTextHint ?? (hasChoices ? '선택' : null)
   return html`
-    <section className="wk-section" role="group" aria-labelledby=${promptId} data-answering>
+    <section className="wk-section" role="group" aria-labelledby=${promptId} data-answering tabIndex=${-1} data-question-id=${q.questionId} data-missing=${missing || undefined}>
       <div className="wk-section-head">
         <strong>${q.header}</strong>
-        ${hasChoices && html`<span className="wk-badge" data-mode=${q.mode}>${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>`}
+        <span className="wk-row-wrap">
+          ${missing && html`<span className="wk-badge wk-badge--warn">답 없음</span>`}
+          ${hasChoices && html`<span className="wk-badge" data-mode=${q.mode}>${q.mode === 'multi' ? '복수 선택' : '단일 선택'}</span>`}
+        </span>
       </div>
       <div id=${promptId}>
         <${MarkdownContent} class="wk-prose" text=${q.prompt} />
@@ -52,7 +55,7 @@ function AskQuestion({ question: q, answer, locked, onAnswer }: {
         ? html`
             <div className="wk-ask-choices">
               ${q.choices.map((c) => html`
-                <div key=${c.choiceId} className="wk-ask-choice-card" data-selected=${chosenIds.includes(c.choiceId)}>
+                <div key=${c.choiceId} className="wk-ask-choice-card" data-selected=${choiceIds.includes(c.choiceId)}>
                   ${choiceButton(c.choiceId, c.label)}
                   ${c.description && html`<${MarkdownContent} class="wk-prose" text=${c.description} />`}
                 </div>
@@ -61,49 +64,60 @@ function AskQuestion({ question: q, answer, locked, onAnswer }: {
           `
         : html`<div className="wk-chips">${q.choices.map((c) => choiceButton(c.choiceId, c.label))}</div>`)}
       <div className="wk-field">
-        <label htmlFor=${inputId}>직접 입력${wordsHint !== null && ` (${wordsHint})`}</label>
-        <input
+        <label htmlFor=${inputId}>${choiceIds.length > 0 && !choiceOrWords ? '덧붙일 말' : '직접 입력'}${wordsHint !== null && ` (${wordsHint})`}</label>
+        <textarea
           id=${inputId}
-          type="text"
-          className="wk-input"
+          rows=${2}
+          className="wk-textarea wk-ask-words"
           aria-describedby=${promptId}
-          disabled=${locked}
-          value=${answer?.kind === 'wrote' ? answer.text : ''}
+          disabled=${locked || isSkipped}
+          value=${text}
           onInput=${(e: SyntheticEvent) => {
-            const text = (e.target as HTMLInputElement).value
-            onAnswer(text === '' ? null : { kind: 'wrote', text })
+            const written = { text: (e.target as HTMLTextAreaElement).value }
+            onAnswer(choiceOrWords ? { ...written, choiceIds: [] } : written)
           }}
-        />
+        ></textarea>
       </div>
       <div>
         <button
           type="button"
           className="btn-ghost"
-          aria-pressed=${skipped}
+          aria-pressed=${isSkipped}
           disabled=${locked}
-          onClick=${() => onAnswer(skipped ? null : { kind: 'skipped' })}
+          onClick=${() => onAnswer({ isSkipped: !isSkipped })}
         >
-          ${skipped ? '건너뛰기 선택됨' : '이 질문 건너뛰기'}
+          ${isSkipped ? '건너뛰기 선택됨' : '이 질문 건너뛰기'}
         </button>
       </div>
     </section>
   `
 }
 
-/** The questions with what is put down for each. A locked editor shows them and takes nothing. */
-export function AskQuestionEditor({ questions, draft, locked = false, onAnswer }: {
+/**
+ * The questions with what is put down for each, and a mark on the `missing` ones. A locked editor takes nothing.
+ *
+ * A Keeper reads a choice and the words beside it. An Add-on acts on the choice itself, so its editor takes one of the
+ * two (`choiceOrWords`), and putting down one takes the other away.
+ */
+export function AskQuestionEditor({
+  questions, draft, locked = false, missing, choiceOrWords = false, onAnswer,
+}: {
   questions: readonly AskQuestionItem[]
   draft: AskDraft
   locked?: boolean
-  onAnswer: (questionId: string, answer: AskAnswerDraft | null) => void
+  missing?: readonly string[]
+  choiceOrWords?: boolean
+  onAnswer: (questionId: string, change: Partial<AskAnswerDraft>) => void
 }) {
   return questions.map((q) => html`
     <${AskQuestion}
       key=${q.questionId}
       question=${q}
-      answer=${draft.get(q.questionId)}
+      answer=${draft.get(q.questionId) ?? NO_ANSWER}
       locked=${locked}
-      onAnswer=${(next: AskAnswerDraft | null) => onAnswer(q.questionId, next)}
+      missing=${missing?.includes(q.questionId) ?? false}
+      choiceOrWords=${choiceOrWords}
+      onAnswer=${(change: Partial<AskAnswerDraft>) => onAnswer(q.questionId, change)}
     />
   `)
 }

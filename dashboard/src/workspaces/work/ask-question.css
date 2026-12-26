@@ -1,3 +1,18 @@
+.wk-ask-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+/* As tall as the answer, so a long one is read whole. */
+.wk-ask-words {
+  field-sizing: content;
+  min-height: var(--btn-h);
+  max-height: 40dvh;
+  resize: vertical;
+}
+
 .wk-ask-choices {
   display: flex;
   flex-direction: column;

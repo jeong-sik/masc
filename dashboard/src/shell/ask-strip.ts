@@ -16,16 +16,9 @@ import { ROUTE, entityPath } from '../routes/paths'
 import { navigate } from '../routes/router'
 import type { AskAnswerDraft, AskAnswerRefusal } from '../workspaces/work/ask-answer'
 import type { AskQuestionItem } from '../workspaces/work/types'
-import { askProgressOf, putDownAnswer, sendPutDown, toastRefusal } from './ask-progress'
+import { askProgressOf, putDownAnswer, sendPutDown, toastOutcome, whyAskClosed } from './ask-progress'
 import type { AskStripPanelProps } from './ask-strip-panel'
-import {
-  asksOnStage,
-  hitlSourceStatus,
-  isMobileViewport,
-  pendingAsks,
-  viewportWidth,
-  type PendingAskItem,
-} from './shell-state'
+import { asksOnStage, isMobileViewport, viewportWidth, type PendingAskItem } from './shell-state'
 
 /** The editor brings the Markdown renderer, so it loads when a question is first opened. */
 const askPanel = createPreloadableLazy<AskStripPanelProps>(async () => (await import('./ask-strip-panel')).AskStripPanel)
@@ -57,11 +50,11 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
     if (isEpochCurrent(epoch)) setState(change)
   }
 
-  // The Inbox has a form of its own for the question it shows, so an open one gives way to it. But the Inbox also moves
-  // to a question by itself, when the one before is answered: a form that holds an answer or the focus stays.
+  // The Inbox has a form of its own for the question it shows, with the same answer in it, so an open one gives way to
+  // it. But the Inbox also moves to a question by itself, when the one before is answered: a form in use stays.
   useLayoutEffect(() => {
     if (state.open === null || state.open.askId !== shownInInbox) return
-    if (askProgressOf(state.open.askId).draft.size > 0 || panelRef.current?.contains(document.activeElement)) return
+    if (panelRef.current?.contains(document.activeElement)) return
     update((now) => ({ ...now, open: null }))
   }, [shownInInbox])
 
@@ -79,7 +72,7 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
   const tellRefusal = async (ask: PendingAskItem, refusal: AskAnswerRefusal) => {
     const opened = asksOnStage.peek() === null && await open(ask).catch(() => false)
     if (!isEpochCurrent(epoch)) return
-    if (!opened) toastRefusal(ask, refusal)
+    if (!opened) toastOutcome(ask, refusal)
     // A focus that went elsewhere on the page meanwhile stays there.
     else if (document.activeElement === document.body || document.activeElement === sectionRef.current) panelRef.current?.focus()
   }
@@ -102,7 +95,7 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
       flushSync(() => update((now) => ({ ...now, open: null })))
       openerRef.current?.focus()
     },
-    put(ask: PendingAskItem, questionId: string, answer: AskAnswerDraft | null) {
+    put(ask: PendingAskItem, questionId: string, answer: Partial<AskAnswerDraft>) {
       if (isEpochCurrent(epoch)) putDownAnswer(ask.askId, questionId, answer)
     },
     async send(ask: PendingAskItem) {
@@ -115,18 +108,23 @@ export function useAskStrip(epoch: number, shownInInbox: string | null) {
           if (closes) update((now) => ({ ...now, open: null }))
         })
         if (fromPanel) openerRef.current?.focus()
-        if (outcome.kind !== 'recorded') void tellRefusal(ask, outcome)
+        if (outcome.kind === 'recorded') toastOutcome(ask, outcome)
+        else void tellRefusal(ask, outcome)
       })
     },
   }
 }
 
-/** The question whose choices can be the line's buttons: the only one, with one choice allowed. */
+/**
+ * The question whose choices can be the line's buttons: the only one, with one choice allowed. An answer in words or a
+ * skip is not to be seen on the line, so it is sent from the form.
+ */
 function choicesForLine(ask: PendingAskItem): AskQuestionItem | null {
   const question = ask.questions[0]
-  return question && ask.questionCount === 1 && ask.viewerCanAnswer && question.mode === 'single' && question.choices.length > 0
-    ? question
-    : null
+  if (!question || ask.questionCount !== 1 || !ask.viewerCanAnswer) return null
+  if (question.mode !== 'single' || question.choices.length === 0) return null
+  const answer = askProgressOf(ask.askId).draft.get(question.questionId)
+  return answer?.isSkipped || answer?.text.trim() ? null : question
 }
 
 /** `jumpButton` draws the button that opens the form. */
@@ -149,7 +147,7 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
 
   const { draft, sending } = askProgressOf(ask.askId)
   const answer = question && draft.get(question.questionId)
-  const chosen = answer?.kind === 'chose' ? question?.choices.find((choice) => choice.choiceId === answer.choiceIds[0]) : undefined
+  const chosen = question?.choices.find((choice) => answer?.choiceIds.includes(choice.choiceId))
   const choicesRef = useRef<HTMLDivElement>(null)
   // A disabled button drops the focus to the page. The strip takes it, so Tab goes on to what has the line next.
   useLayoutEffect(() => {
@@ -174,7 +172,7 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
               title=${choice.description ?? undefined}
               aria-pressed=${choice === chosen}
               disabled=${sending}
-              onClick=${() => strip.put(ask, question.questionId, choice === chosen ? null : { kind: 'chose', choiceIds: [choice.choiceId] })}
+              onClick=${() => strip.put(ask, question.questionId, { choiceIds: choice === chosen ? [] : [choice.choiceId] })}
             >${choice.label}</button>
           `)}
           <button
@@ -203,9 +201,7 @@ export function AskStripRow({ ask, tag, strip, jumpButton }: {
 /** The open form. It stays when an approval takes the line, and when the question leaves the list, until it is closed. */
 export function AskStripForm({ ask, strip }: { readonly ask: PendingAskItem; readonly strip: AskStrip }) {
   const { draft, sending, refusal } = askProgressOf(ask.askId)
-  // Only a list that was read tells that the question is gone. A session that cannot be read empties the list.
-  const gone = !sending && hitlSourceStatus.value.asks.kind === 'ok' && !pendingAsks.value.some((row) => row.askId === ask.askId)
-  const closed = refusal?.kind === 'closed' ? refusal.message : gone ? '이미 답했거나 철회된 질문입니다.' : null
+  const closed = whyAskClosed(ask.askId)
   return html`
     <${askPanel.Component}
       id=${strip.panelId}
@@ -214,7 +210,7 @@ export function AskStripForm({ ask, strip }: { readonly ask: PendingAskItem; rea
       draft=${draft}
       locked=${sending || closed !== null}
       message=${closed ?? refusal?.message ?? null}
-      onAnswer=${(questionId: string, answer: AskAnswerDraft | null) => strip.put(ask, questionId, answer)}
+      onAnswer=${(questionId: string, answer: Partial<AskAnswerDraft>) => strip.put(ask, questionId, answer)}
       onSend=${() => void strip.send(ask)}
     />
   `

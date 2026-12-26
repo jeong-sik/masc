@@ -1984,8 +1984,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 isAdmin=${isAdmin}
                 canAnswer=${canAdminAddons}
                 sending=${sendingAsks.has(key)}
-                onAnswer=${(questionId: string, answer: AskAnswerDraft | null) =>
-                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, answer) }))}
+                onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
+                  setAskDrafts((prev) => ({ ...prev, [key]: withAnswer(prev[key] ?? EMPTY_ASK_DRAFT, questionId, change) }))}
                 onSubmit=${(answers: AskAnswers) => void handleAnswerAddonAsk(ask, answers)}
               />
             `

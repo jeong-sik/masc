@@ -367,6 +367,8 @@ describe('workspaces/work', () => {
 
   beforeEach(() => {
     resetAuthStateForTests()
+    // An answer put down for a question lasts as long as the session does.
+    bumpSessionEpoch()
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resetPortraitCacheForTests()
@@ -1935,52 +1937,50 @@ describe('workspaces/work', () => {
   it.each([
     {
       status: 200, receipt: { ask_id: 'ask-receipt', recorded: true },
-      message: '답변을 기록했습니다.', terminal: true,
+      message: '답변을 기록했습니다.', shown: { value: '', disabled: false },
     },
     {
       status: 409, receipt: { ask_id: 'ask-receipt', state: 'answered', recorded: true },
-      message: '이미 답변이 기록된 질문입니다.', terminal: true,
+      message: '이미 답변이 기록된 질문입니다.', shown: { value: 'Keep this answer', disabled: true },
     },
     {
       status: 409, receipt: { ask_id: 'ask-receipt', state: 'withdrawn', recorded: false },
-      message: '철회된 질문입니다.', terminal: true,
+      message: '철회된 질문입니다.', shown: { value: 'Keep this answer', disabled: true },
     },
     {
       status: 409, receipt: { error: 'untyped conflict' },
-      message: '질문 상태를 다시 확인합니다.', terminal: false,
+      message: '질문 상태를 다시 확인합니다.',
     },
     {
       status: 200, receipt: { ask_id: 'other-ask', recorded: true },
-      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+      message: '답변 기록 여부를 확인할 수 없습니다.',
     },
     {
       status: 500, receipt: { ask_id: 'ask-receipt', state: 'recording_unconfirmed', recorded: true },
-      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+      message: '답변 기록 여부를 확인할 수 없습니다.',
     },
     {
       status: 500, receipt: { error: 'confirmation unavailable' },
-      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+      message: '답변 기록 여부를 확인할 수 없습니다.',
     },
     {
       status: 500, receipt: { ask_id: 'ask-receipt', recorded: false, error: 'queue unavailable' },
-      message: 'Ask 답변 제출 실패: queue unavailable', terminal: false, noReload: true,
+      message: 'Ask 답변 제출 실패: queue unavailable',
     },
     {
       status: 500,
       receipt: { ask_id: 'ask-receipt', recorded: false, error: 'answer admission failed; nothing recorded: invalid queue snapshot' },
       message: 'Ask 답변 제출 실패: answer admission failed; nothing recorded: invalid queue snapshot',
-      terminal: false,
-      noReload: true,
     },
     {
       status: 200, receipt: '{"ask_id":',
-      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+      message: '답변 기록 여부를 확인할 수 없습니다.',
     },
     {
       status: null, receipt: null,
-      message: '답변 기록 여부를 확인할 수 없습니다.', terminal: false,
+      message: '답변 기록 여부를 확인할 수 없습니다.',
     },
-  ])('Inbox uses the Ask receipt to decide whether to clear the draft ($status, $message)', async ({ status, receipt, message, terminal, noReload }) => {
+  ])('Inbox uses the Ask receipt to decide whether to clear the draft ($status, $message)', async ({ status, receipt, message, shown = { value: 'Keep this answer', disabled: false } }) => {
     const clock = stillClock()
     let submitted = false
     let askReads = 0
@@ -2019,7 +2019,7 @@ describe('workspaces/work', () => {
       .find((button) => button.textContent?.includes('Provide a reason'))!
     row.click()
     await flushUi()
-    const input = container.querySelector<HTMLInputElement>('.wk-field input')!
+    const input = container.querySelector<HTMLTextAreaElement>('.wk-field textarea')!
     input.value = 'Keep this answer'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi()
@@ -2031,11 +2031,9 @@ describe('workspaces/work', () => {
     await flushUi()
 
     expect(submitted).toBe(true)
-    if (noReload) expect(askReads).toBe(beforeSubmit)
-    else expect(askReads).toBeGreaterThan(beforeSubmit)
+    expect(askReads).toBeGreaterThan(beforeSubmit)
     expect(container.textContent).toContain(message)
-    const retained = container.querySelector<HTMLInputElement>('.wk-field input')
-    expect(retained?.value).toBe(terminal ? '' : 'Keep this answer')
+    expect(container.querySelector('.wk-field textarea')).toMatchObject(shown)
   })
 
   it('reads the Channel Gate once on the notices of an approval audit, and not on an approval waits notice', async () => {

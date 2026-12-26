@@ -20,7 +20,7 @@ export interface AskStripPanelProps {
   /** An answer is on its way, or the question takes none any more. */
   readonly locked: boolean
   readonly message: string | null
-  readonly onAnswer: (questionId: string, answer: AskAnswerDraft | null) => void
+  readonly onAnswer: (questionId: string, change: Partial<AskAnswerDraft>) => void
   readonly onSend: () => void
 }
 
@@ -57,7 +57,7 @@ export function AskStripPanel({ id, panelRef, ask, draft, locked, message, onAns
         ${ask.viewerCanAnswer
           ? html`
               <div className="ap-fast-send">
-                ${answered.kind === 'missing' && ask.questions.length > 1 && html`<span className="ap-muted">${answered.count}개 남음</span>`}
+                ${answered.kind === 'missing' && ask.questions.length > 1 && html`<span className="ap-muted">${answered.questionIds.length}개 남음</span>`}
                 <button type="button" className="btn-primary" disabled=${locked || unread || answered.kind === 'missing'} onClick=${onSend}>보내기</button>
               </div>
             `

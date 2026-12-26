@@ -272,7 +272,7 @@ describe('a question on the line under the top bar', () => {
   it.each([
     ['answered', true],
     ['withdrawn', false],
-  ])('says so in the form and takes no other answer when the question was %s before', async (state, recorded) => {
+  ])('says so in the form, keeps the choice and takes no other answer when the question was %s before', async (state, recorded) => {
     await show(ask(), secondAsk)
     takeAnswer = () => {
       asks = [secondAsk]
@@ -285,7 +285,7 @@ describe('a question on the line under the top bar', () => {
     expect(within(form()!).getByRole('alert').textContent).not.toBe('')
     expect(reads).toBeGreaterThan(readsBefore)
     expect(button('배포', form())).toMatchObject({ disabled: true })
-    expect(button('배포', form())?.getAttribute('aria-pressed')).toBe('false')
+    expect(button('배포', form())?.getAttribute('aria-pressed')).toBe('true')
     expect(button('보내기', form())).toMatchObject({ disabled: true })
 
     await press(opener())
@@ -363,25 +363,37 @@ describe('a question on the line under the top bar', () => {
     expect(button('배포')?.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it.each([
-    ['the operator is in it', '', true],
-    ['it holds an answer', '내일이 낫', false],
-  ])('keeps the open form when the Inbox moves to its question and %s', async (_why, text, focused) => {
+  it('keeps the open form when the Inbox moves to its question while the operator is in it', async () => {
     await show(ask(), secondAsk)
     const panel = await openForm()
     const box = within(panel).getByRole('textbox')
     box.focus()
-    fireEvent.input(box, { target: { value: text } })
-    if (!focused) box.blur()
+    fireEvent.input(box, { target: { value: '내일이 낫' } })
     inboxShows('ask-1')
     expect(form()).toBe(panel)
-    expect(box).toMatchObject({ value: text, disabled: false })
-    expect(document.activeElement === box).toBe(focused)
+    expect(box).toMatchObject({ value: '내일이 낫', disabled: false })
+    expect(document.activeElement).toBe(box)
 
     // Once it is closed, the question is the Inbox's.
     await press(opener())
     expect(form()).toBeNull()
     expect(line()?.textContent).toContain('writer')
+  })
+
+  it.each([
+    ['words', async (panel: HTMLElement) => { fireEvent.input(within(panel).getByRole('textbox'), { target: { value: '내일이 낫' } }) }],
+    ['a skip', (panel: HTMLElement) => press(button('이 질문 건너뛰기', panel))],
+  ])('sends %s from the form only, where they can be read', async (_what, putDown) => {
+    await show(ask())
+    expect(button('배포')).not.toBeNull()
+    await putDown(await openForm())
+    await press(opener())
+    expect(form()).toBeNull()
+    expect(button('배포')).toBeNull()
+    expect(button('보내기')).toBeNull()
+
+    await press(button('보내기', await openForm()))
+    expect(posted).toHaveLength(1)
   })
 
   it('leaves the focus in the form of another question when an answer sent before is recorded', async () => {

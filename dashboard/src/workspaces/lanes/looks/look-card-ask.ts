@@ -7,9 +7,9 @@ import { askReturnNote } from '../../../lib/ask-return-note'
 import { html } from '../../../lib/html'
 import { nowMs1sSignal } from '../../../lib/now-signal'
 import {
-  askProgressOf, hasUnreadQuestion, putDownAnswer, sendPutDown, toastRefusal, UNREAD_QUESTION,
+  askProgressOf, hasUnreadQuestion, putDownAnswer, sendPutDown, toastOutcome, UNREAD_QUESTION, whyAskClosed,
 } from '../../../shell/ask-progress'
-import { hitlSourceStatus, pendingAsks, type PendingAskItem } from '../../../shell/shell-state'
+import type { PendingAskItem } from '../../../shell/shell-state'
 import { answersOf, type AskAnswerDraft } from '../../work/ask-answer'
 import { AskQuestionEditor } from '../../work/ask-question-editor'
 import { formatRelativeTimeKo } from '../patchbay-model'
@@ -32,7 +32,7 @@ const send = (ask: PendingAskItem) => sendPutDown(ask, (outcome, keep) => {
     if (outcome.kind === 'recorded') card?.close()
     keep()
   })
-  if (outcome.kind !== 'recorded' && card === null) toastRefusal(ask, outcome)
+  if (outcome.kind === 'recorded' || card === null) toastOutcome(ask, outcome)
 })
 
 export function AskCard({ ask, faces, onClose }: AskCardProps) {
@@ -42,9 +42,7 @@ export function AskCard({ ask, faces, onClose }: AskCardProps) {
     return () => { if (up === mine) up = null }
   }, [ask.askId, onClose])
   const { draft, sending, refusal } = askProgressOf(ask.askId)
-  // Only a list that was read tells that the question is gone.
-  const gone = !sending && hitlSourceStatus.value.asks.kind === 'ok' && !pendingAsks.value.some(({ askId }) => askId === ask.askId)
-  const closed = refusal?.kind === 'closed' ? refusal.message : gone ? '이미 답했거나 철회된 질문입니다.' : null
+  const closed = whyAskClosed(ask.askId)
   const message = closed ?? refusal?.message ?? null
   const answered = answersOf(ask.questions, draft)
   const unread = hasUnreadQuestion(ask)
@@ -66,7 +64,7 @@ export function AskCard({ ask, faces, onClose }: AskCardProps) {
               questions=${ask.questions}
               draft=${draft}
               locked=${sending || closed !== null}
-              onAnswer=${(questionId: string, answer: AskAnswerDraft | null) => putDownAnswer(ask.askId, questionId, answer)}
+              onAnswer=${(questionId: string, answer: Partial<AskAnswerDraft>) => putDownAnswer(ask.askId, questionId, answer)}
             />
           `
         : ask.questions.map((question) => html`

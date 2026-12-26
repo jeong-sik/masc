@@ -1,27 +1,30 @@
 /**
  * An answer to the questions of an ask: what is put down for each, the answers the server reads, and the sending of
- * them to a Keeper. The Inbox and the line under the top bar (`shell/ask-strip.ts`) send through here.
+ * them to a Keeper. `ask-progress.ts` keeps what is put down and sends through here.
  */
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { apiMutate } from '../../core/transport'
 import type { AskQuestionItem, KeeperAskItem } from './types'
 
-/** The answer put down for one question. */
-export type AskAnswerDraft =
-  | { readonly kind: 'chose'; readonly choiceIds: readonly string[] }
-  | { readonly kind: 'wrote'; readonly text: string }
-  | { readonly kind: 'skipped' }
+/**
+ * What is put down for one question. A choice does not clear what was written, nor words a choice, and what a skip
+ * sets aside is there again when the skip is taken back.
+ */
+export interface AskAnswerDraft {
+  readonly choiceIds: readonly string[]
+  readonly text: string
+  readonly isSkipped: boolean
+}
+
+export const NO_ANSWER: AskAnswerDraft = { choiceIds: [], text: '', isSkipped: false }
 
 /** What is put down for one ask so far, by question id. */
 export type AskDraft = ReadonlyMap<string, AskAnswerDraft>
 
 export const EMPTY_ASK_DRAFT: AskDraft = new Map()
 
-export function withAnswer(draft: AskDraft, questionId: string, answer: AskAnswerDraft | null): AskDraft {
-  const next = new Map(draft)
-  if (answer === null) next.delete(questionId)
-  else next.set(questionId, answer)
-  return next
+export function withAnswer(draft: AskDraft, questionId: string, change: Partial<AskAnswerDraft>): AskDraft {
+  return new Map(draft).set(questionId, { ...(draft.get(questionId) ?? NO_ANSWER), ...change })
 }
 
 type AskResponse =
@@ -29,33 +32,38 @@ type AskResponse =
   | { readonly kind: 'wrote'; readonly text: string }
   | { readonly kind: 'skipped' }
 
-function responseOf(answer: AskAnswerDraft | undefined): AskResponse | null {
-  if (answer === undefined) return null
-  switch (answer.kind) {
-    case 'chose': return answer.choiceIds.length === 0 ? null : { kind: 'chose', choice_ids: answer.choiceIds }
-    case 'wrote': {
-      const text = answer.text.trim()
-      return text === '' ? null : { kind: 'wrote', text }
-    }
-    case 'skipped': return { kind: 'skipped' }
+/** The server takes choices or words. Words beside a choice go under its name, so the Keeper hears both. */
+function responseOf(question: AskQuestionItem, answer: AskAnswerDraft): AskResponse | null {
+  if (answer.isSkipped) return { kind: 'skipped' }
+  const chosen = question.choices.filter(({ choiceId }) => answer.choiceIds.includes(choiceId))
+  const words = answer.text.trim()
+  if (words !== '') {
+    const names = chosen.map(({ label }) => label).join(', ')
+    return { kind: 'wrote', text: names === '' ? words : `${names}\n${words}` }
   }
+  return chosen.length === 0 ? null : { kind: 'chose', choice_ids: chosen.map(({ choiceId }) => choiceId) }
 }
 
 /** Answers as the server takes them, one for each question. */
 export type AskAnswers = readonly { readonly question_id: string; readonly response: AskResponse }[]
 
-/** The answers to send, or how many questions have none yet. A question is skipped only when the operator says so. */
+/** The answers to send, or the questions that have none yet. A question is skipped only when the operator says so. */
 export function answersOf(questions: readonly AskQuestionItem[], draft: AskDraft):
   | { readonly kind: 'complete'; readonly answers: AskAnswers }
-  | { readonly kind: 'missing'; readonly count: number } {
-  const answers = questions.flatMap(({ questionId }) => {
-    const response = responseOf(draft.get(questionId))
-    return response === null ? [] : [{ question_id: questionId, response }]
+  | { readonly kind: 'missing'; readonly questionIds: readonly string[] } {
+  const missing: string[] = []
+  const answers = questions.flatMap((question) => {
+    const { questionId } = question
+    const response = responseOf(question, draft.get(questionId) ?? NO_ANSWER)
+    if (response !== null) return [{ question_id: questionId, response }]
+    missing.push(questionId)
+    return []
   })
-  return answers.length === questions.length
-    ? { kind: 'complete', answers }
-    : { kind: 'missing', count: questions.length - answers.length }
+  return missing.length === 0 ? { kind: 'complete', answers } : { kind: 'missing', questionIds: missing }
 }
+
+/** What a form says when its question left the list. */
+export const ASK_OVER = '이미 답했거나 철회된 질문입니다.'
 
 /** Why an answer that was sent is not on record, as far as this page knows. */
 export interface AskAnswerRefusal {
@@ -101,9 +109,9 @@ export async function sendAskAnswer(
         message: `${ask.keeper}가 종료 중이라 답변을 기록하지 않았습니다. Keeper가 다시 켜진 뒤 보내 주세요.`,
       }
     case 'answered':
-      return { kind: 'closed', message: '이미 답변이 기록된 질문입니다.' }
+      return { kind: 'closed', message: '이미 답변이 기록된 질문입니다. 방금 보낸 답은 기록되지 않았습니다.' }
     case 'withdrawn':
-      return { kind: 'closed', message: '철회된 질문입니다.' }
+      return { kind: 'closed', message: '철회된 질문입니다. 방금 보낸 답은 기록되지 않았습니다.' }
     case 'recording_unconfirmed':
       return unconfirmed
     case null: {

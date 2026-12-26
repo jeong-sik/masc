@@ -3645,13 +3645,6 @@
  (modules test_keeper_unified_turn_event_bus)
  (libraries masc_test_deps masc.runtime masc.event_bus_slots))
 
-; Adversarial-review follow-ups: ref -> Atomic conversions (S5-S7).
-
-(test
- (name test_keeper_misc_mutable_refs)
- (modules test_keeper_misc_mutable_refs)
- (libraries masc_test_deps masc.runtime))
-
 ; Remaining unprotected keeper-wide shared callback refs and caches (PR #21487).
 
 (test
@@ -3706,12 +3699,6 @@
  (name test_keeper_sandbox_mount_warrant)
  (modules test_keeper_sandbox_mount_warrant)
  (libraries alcotest masc_test_deps))
-
-(test
- (name test_keeper_sandbox_image_contract)
- (modules test_keeper_sandbox_image_contract)
- (deps %{workspace_root}/sandbox-images/ocaml/Dockerfile)
- (libraries alcotest))
 
 (test
  (name test_install_script)

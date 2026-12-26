@@ -2,13 +2,13 @@
 // Every other letter stays as it was, and so does the picture.
 import { type Colour, toHex } from '../colour.ts'
 import { cssName } from '../css.ts'
+import { type Declaration, deep, parted, type Span, type Term } from '../syntax.ts'
 import type { Decision } from './decisions.ts'
 import { paints, refersTo } from './decides.ts'
 import type { Sheets } from './drawn.ts'
 import { solids } from './lines.ts'
 import { type Edit, inPage, isApart, type Place, type Region, spliced } from './places.ts'
 import type { Reading } from './readings.ts'
-import { type Declaration, deep, parted, type Span, type Term } from './syntax.ts'
 import { isOld, share, solid, valueOf } from './value.ts'
 
 export interface Renaming {

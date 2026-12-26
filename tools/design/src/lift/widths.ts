@@ -4,10 +4,10 @@
 import { turnsIn } from '../between.ts'
 import type { Browser } from '../eyes/browser.ts'
 import type { Span } from '../expression.ts'
+import { deep, parted, type Term } from '../syntax.ts'
 import { USUAL_SCREEN } from '../values.ts'
 import { askedAt } from './ask.ts'
 import { PRIVATE, type Statement } from './places.ts'
-import { deep, parted, type Term } from './syntax.ts'
 
 /** What a length was on a screen of this width. */
 export interface Stop { readonly width: number; readonly px: number }

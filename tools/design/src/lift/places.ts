@@ -1,9 +1,9 @@
 // Where the values of a page stand: in its style sheets, in the style of one
 // element, and in the paint of a drawing.
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { type Declaration, declarations, type Span, termsOf } from '../syntax.ts'
 import { attributeOf, isElement, isPlain, nodesOf } from '../tree.ts'
 import { decides, namesIn, refersTo, type Slot } from './decides.ts'
-import { type Declaration, declarations, type Span, termsOf } from './syntax.ts'
 
 /** One text of CSS in a page, and how it is written back there. */
 export interface Region {

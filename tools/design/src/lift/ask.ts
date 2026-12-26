@@ -1,8 +1,8 @@
 // What is asked of the browser about pieces of CSS. It knows every unit,
 // function and space of colours, and it is the one that draws.
 import type { Browser } from '../eyes/browser.ts'
+import { termsOf } from '../syntax.ts'
 import type { Statement } from './places.ts'
-import { termsOf } from './syntax.ts'
 
 /** The kinds of value that a text is tried as, each with one that nobody writes. */
 const KINDS = {

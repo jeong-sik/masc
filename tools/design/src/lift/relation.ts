@@ -3,9 +3,9 @@
 // the same is for the caller to see, since CSS mixes in other spaces, too.
 import { plain } from '../css.ts'
 import { refuse, type Unit } from '../expression.ts'
+import { deep, parted, type Term } from '../syntax.ts'
 import type { Comes } from './ask.ts'
 import { isPaint, refersTo, type Sort } from './decides.ts'
-import { deep, parted, type Term } from './syntax.ts'
 import { share, textOf, valueOf } from './value.ts'
 
 /** A name of a foundation, and what it is for. */

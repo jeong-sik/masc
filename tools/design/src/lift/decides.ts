@@ -1,7 +1,7 @@
 // What a declaration of CSS decides that a foundation could decide in its
 // place: which of its values is a colour, a size or a space, and for which
 // side, corner or purpose it is.
-import { type Declaration, deep, parted, type Term } from './syntax.ts'
+import { type Declaration, deep, parted, type Term } from '../syntax.ts'
 
 /** `ratio` is a plain number that others are made with. Only a custom property holds one. */
 export type Sort = 'colour' | 'face' | 'size' | 'ratio' | 'weight' | 'lead' | 'track' | 'space' | 'measure' | 'radius' | 'line' | 'shadow' | 'time' | 'curve'

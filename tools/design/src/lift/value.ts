@@ -3,9 +3,9 @@
 import { type Colour, cut, fromHex, toHex } from '../colour.ts'
 import { plain } from '../css.ts'
 import { Refusal, refuse, type Span, type Unit, type Value } from '../expression.ts'
+import { deep, parted, type Term, termsOf } from '../syntax.ts'
 import { type Come, type Comes, withParts } from './ask.ts'
 import type { Sort } from './decides.ts'
-import { deep, parted, type Term, termsOf } from './syntax.ts'
 
 // Why a foundation cannot hold some values, told of all of them at once.
 const MEASURED = 'a foundation measures in px, em, %, ms and deg, and they follow something else, such as the letters or the height of the screen'

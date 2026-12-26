@@ -1,8 +1,8 @@
 // What a page has to wear for a style sheet to give it its custom properties.
 // Many design systems give them to a class or an attribute, so that a page can
 // go from one theme to another.
+import { parted, termsOf } from '../syntax.ts'
 import type { Statement } from './places.ts'
-import { parted, termsOf } from './syntax.ts'
 
 /** Classes and attributes of the page, each attribute with its value. */
 export type Wears = readonly (readonly [name: string, value: string])[]

@@ -2,12 +2,12 @@
 // first words say what they are for, and the custom properties that they stand on.
 import type { Browser } from '../eyes/browser.ts'
 import type { Answers } from '../protocol.ts'
+import { declarations, deep, type Span, type Term, termsOf } from '../syntax.ts'
 import { fromCss, type Kind } from './css.ts'
 import { refersTo, type Sort } from './decides.ts'
 import { PLAIN, spelled, worded } from './decisions.ts'
 import { heldBy } from './kept.ts'
 import { type Edit, spliced, type Statement } from './places.ts'
-import { declarations, deep, type Span, type Term, termsOf } from './syntax.ts'
 
 /** What the first words of a variable say, https://tailwindcss.com/docs/theme#theme-variable-namespaces. A longer one stands before the one that it begins with. */
 const SPACES: readonly (readonly [begins: string, sort: Sort])[] = [

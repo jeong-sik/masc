@@ -3,9 +3,9 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { HOLE, slotOf } from '../../built.ts'
 import type { Part } from '../../expand.ts'
-import { ended } from '../../lift/syntax.ts'
 import type { Loss } from '../../loss.ts'
 import { type Asked, still, type Stilled } from '../../still.ts'
+import { ended } from '../../syntax.ts'
 import { attributeOf, isElement, isPlain, isStyles, isText, nodesOf, partOf, written } from '../../tree.ts'
 
 /** `{name}` or `{name=otherwise}`, which the attribute of that name fills. */

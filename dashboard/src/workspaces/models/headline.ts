@@ -61,16 +61,16 @@ function waitingWords(settings: ModelSettings, wait: Wait, those: readonly Waiti
   const [only] = those.length === 1 ? those : []
   const name = only && accountName(settings, only.account)
   const ko = name ? `${name.ko} 계정` : `계정 ${those.length}개`
-  const en = name ? name.en : `${those.length} accounts`
+  const en = name ? `the ${name.en}` : `${those.length} accounts`
   switch (wait) {
     case 'login':
       return say(`${ko}에 로그인이 필요합니다.`, `You need to sign in to ${en}.`)
     case 'key':
       return say(`${ko}에 맞는 키를 넣으세요.`, `Give ${en} a key that works.`)
     case 'keyless':
-      return say(`${ko}에는 맞는 키가 없습니다.`, `No key that works: ${en}.`)
+      return say(`${ko}에는 맞는 키가 없습니다.`, `There is no key that works for ${en}.`)
     case 'refused':
-      return name ? say(`${ko}이 거절됐습니다.`, `${en} was refused.`) : say(`${ko}가 거절됐습니다.`, `${en} were refused.`)
+      return name ? say(`${ko}이 거절됐습니다.`, `The ${name.en} was refused.`) : say(`${ko}가 거절됐습니다.`, `${en} were refused.`)
   }
 }
 

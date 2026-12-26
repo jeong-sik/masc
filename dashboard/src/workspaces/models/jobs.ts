@@ -136,12 +136,12 @@ function pickedWords(stored: ModelSettings, { seat: kind, step }: ModelMediaSeat
   const named = saved.picked && { model: modelWords(saved.picked), account: accountName(stored, saved.picked.account) }
   if (!saved.step) {
     return named
-      ? say(`지금은 ${named.model.ko}, ${named.account.ko}입니다.`, `Right now it is ${named.model.en}, ${named.account.en}.`)
+      ? say(`지금은 ${named.model.ko}, ${named.account.ko}입니다.`, `Right now it is ${named.model.en} on the ${named.account.en}.`)
       : say('지금은 부를 수 있는 모델이 없습니다.', 'No model can be called right now.')
   }
   if (kind !== 'MAKES_IMAGES' || !isAway(saved)) return null
   return named
-    ? say(`지금 대신 부르는 모델은 ${named.model.ko}, ${named.account.ko}입니다.`, `For now ${named.model.en}, ${named.account.en}, is called instead.`)
+    ? say(`지금 대신 부르는 모델은 ${named.model.ko}, ${named.account.ko}입니다.`, `For now ${named.model.en} on the ${named.account.en} is called instead.`)
     : say('지금은 대신 부르는 모델이 없습니다.', 'No other model is called instead right now.')
 }
 

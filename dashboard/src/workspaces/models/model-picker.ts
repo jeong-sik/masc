@@ -36,7 +36,7 @@ function MoreWords({ row: { account, listing } }: { readonly row: MoreRow }) {
   const { stored } = useModels()
   const { ko, en } = accountName(stored, account)
   return html`
-    <span className="mdl-option-name">${say(`${ko} 계정에서 더 찾기`, `Find more on ${en}`)}</span>
+    <span className="mdl-option-name">${say(`${ko} 계정에서 더 찾기`, `Find more on the ${en}`)}</span>
     <span className="mdl-option-side">${listing?.kind === 'asking'
       ? say('찾는 중입니다', 'Looking')
       : listing && say('찾지 못했습니다', 'Could not look')}</span>

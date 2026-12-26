@@ -23,14 +23,15 @@ cursor. Attached, observing and failed workers may still expose their retained
 observations.
 
 A subscription wakes its Keeper only with `wake = true`; the default is `false`.
-The server then schedules one wake when the output selects other rows in the
-newest observation than in the one the Keeper last acknowledged. Rows are
-compared the way they are for a [patch cable](lane-output-ports.md): in order
-and by every field except `observed_at`. An observation that repeats the
-acknowledged rows wakes nobody; it stays unread and `read` still returns it.
-Until the Keeper acknowledges an observation of the current worker, the newest
-one is compared with no rows. An observation that can no longer be read back
-cannot be compared, and the Keeper is woken.
+The server then schedules one wake when the output selects other rows in an
+unread observation than in the one the Keeper last acknowledged, also when the
+newest observation selects the acknowledged rows again. Rows are compared the
+way they are for a [patch cable](lane-output-ports.md): in order and by every
+field except `observed_at`. An observation that repeats the acknowledged rows
+wakes nobody; it stays unread and `read` still returns it. Until the Keeper
+acknowledges an observation of the current worker, each one is compared with no
+rows. The server compares an observation once. One that cannot be read back
+then wakes the Keeper, and the server tries it again at the next check.
 
 `masc_lane_updates` has four operations:
 

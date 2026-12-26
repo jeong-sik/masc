@@ -9,7 +9,7 @@ import { authSession } from '../src/core/auth'
 import { html } from '../src/lib/html'
 import { initUserPrefs, userPrefs } from '../src/lib/user-prefs'
 import { currentRoute, navigate } from '../src/routes/router'
-import { installViewportListener, isMobileViewport } from '../src/shell/shell-state'
+import { installViewportListener, isMobileViewport, viewportWidth, viewportHeight, screenShortSide } from '../src/shell/shell-state'
 import { makeSignedInSession } from '../src/test-support/auth-session'
 import { graphqlOperation } from '../src/test-support/graphql-request'
 import {
@@ -43,5 +43,11 @@ function Page() {
 }
 const root = createRoot(document.getElementById('root')!)
 root.render(html`<${Page} />`)
-Object.assign(window, { tabProbe: { chosen: () => userPrefs.peek().lanesLook, writes: transfer?.writes } })
+Object.assign(window, { tabProbe: {
+  chosen: () => userPrefs.peek().lanesLook, writes: transfer?.writes,
+  measure: () => ({
+    viewport: [viewportWidth.peek(), viewportHeight.peek()], screen: [screen.width, screen.height],
+    short: screenShortSide.peek(), mobile: isMobileViewport.peek(),
+  }),
+} })
 window.addEventListener('pagehide', () => { root.unmount(); stop(); prefs() }, { once: true })

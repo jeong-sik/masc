@@ -1,6 +1,7 @@
 // Run from dashboard/ with a destination outside the source tree. No application server or credentials.
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium, webkit } from 'playwright'
@@ -327,14 +328,39 @@ async function isolated(browser, url, exercisePage) {
   } finally { await context.close() }
 }
 
-async function run(engine, url) {
+async function viewOnly(page, id) {
+  await page.setViewportSize({ width: 1304, height: 730 })
+  await page.evaluate(id => window.probe.show(id, 4, 2, false, true), id)
+  const { editable, originalWritable, extraStyles, errors, boxes } = await page.evaluate(() => window.probe.measure())
+  assert.ok(originalWritable)
+  assert.deepEqual(editable, [])
+  assert.deepEqual(errors, [])
+  assert.equal(extraStyles, 0)
+  const source = boxes.find(i => i.thing.kind === 'flow' && i.box)
+  const target = boxes.find(i => i.thing.kind === 'keeper' && i.box)
+  assert.ok(source && target)
+  const { box: a } = source, { box: b } = target
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 })
+  assert.equal(await page.locator('#stage .pulling').count(), 0)
+  await page.mouse.up()
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+  const result = await page.evaluate(() => window.probe.measure())
+  assert.deepEqual(result.opening, [target.thing])
+  assert.deepEqual(result.moves, [])
+  record({ label: id + '-viewer', originalWritable, editable, extraStyles, opened: target.thing })
+}
+
+async function run(engine, url, tab) {
   const browser = await engine.launch(engine === chromium ? { args: ['--enable-unsafe-swiftshader'] } : {})
   try {
-    const ids = await isolated(browser, url, async page => {
+    const ids = await isolated(browser, url, page => page.evaluate(() => window.probe.ids))
+    await isolated(browser, tab, async page => {
       for (const [width, height] of [[1670, 950], [980, 800], [390, 844], [844, 390], [1670, 950]]) {
         await page.setViewportSize({ width, height })
-        await page.evaluate(() => window.probe.settle())
-        const { viewport, screen, short, mobile } = await page.evaluate(() => window.probe.measure())
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+        const { viewport, screen, short, mobile } = await page.evaluate(() => window.tabProbe.measure())
         const reading = { browser: engine.name(), window: [width, height], screen, short, mobile, viewport }
         record(reading)
         try {
@@ -343,18 +369,19 @@ async function run(engine, url) {
           if (width === 1670 || width === 390) assert.equal(mobile, width === 390)
         } catch (error) { report.failures.push({ ...reading, reason: error.message }) }
       }
-      return page.evaluate(() => window.probe.ids)
     })
     if (engine !== chromium) return
-    try { await isolated(browser, new URL('lanes-tab.html', url), checkList) }
+    try { await isolated(browser, tab, checkList) }
     catch (error) { report.failures.push('tab: ' + error.message); console.error(error) }
-    try { await isolated(browser, new URL('lanes-tab.html', url), page => keyboard(page, ids)) }
+    try { await isolated(browser, tab, page => keyboard(page, ids)) }
     catch (error) { report.failures.push('keyboard: ' + error.message); console.error(error) }
-    try { await isolated(browser, new URL('lanes-tab.html?transfer', url), changeReceiver) }
+    try { await isolated(browser, new URL('?transfer', tab), changeReceiver) }
     catch (error) { report.failures.push('receiver: ' + error.message); console.error(error) }
     try { await isolated(browser, url, groupAddress) }
     catch (error) { report.failures.push('one-member: ' + error.message); console.error(error) }
     for (const id of ids) await isolated(browser, url, async page => {
+      try { await viewOnly(page, id) }
+      catch (error) { report.failures.push(id + '-viewer: ' + error.message); console.error(error) }
       for (const size of [[1600, 900, 59, 17], [1040, 504, 140, 45], [1304, 730, 4, 2], [1304, 730, 0, 0]]) {
         try { await exercise(page, id, ...size) }
         catch (error) { report.failures.push(id + ': ' + error.message); console.error(error) }
@@ -363,19 +390,39 @@ async function run(engine, url) {
   } finally { await browser.close() }
 }
 
+const isolatedRoot = await mkdtemp(resolve('.flow-views-'))
 let server
 try {
   // The same Relay and virtual modules as the dashboard unit tests, with Vite's real fonts and CSS.
   await build({ configFile: resolve('vitest.config.ts'), plugins: [tailwind()], build: {
-    outDir: dist, minify: false, rollupOptions: { input: [resolve('e2e/lanes-stage.html'), resolve('e2e/lanes-tab.html')] },
+    outDir: dist, minify: false, rollupOptions: { input: resolve('e2e/lanes-tab.html') },
+    assetsInlineLimit: 0, target: 'es2022',
+  } })
+  // This second app receives no workspace, route, shell, auth, API, generated document or settings file.
+  await cp('src/flow-views', join(isolatedRoot, 'src/flow-views'), { recursive: true })
+  for (const name of ['keeper-portrait', 'keeper-activity', 'flow-view-ids', 'type-guards']) {
+    await cp('src/lib/' + name + '.ts', join(isolatedRoot, 'src/lib/' + name + '.ts'))
+  }
+  for (const name of ['lanes-stage.ts', 'lanes-stage.html']) await cp('e2e/' + name, join(isolatedRoot, 'e2e', name))
+  await writeFile(join(isolatedRoot, 'tsconfig.json'), JSON.stringify({
+    extends: '../tsconfig.json', include: ['src'], compilerOptions: { types: ['vite/client', 'node'] },
+  }))
+  try {
+    execFileSync(resolve('node_modules/.bin/tsc'), ['--noEmit', '-p', isolatedRoot], { stdio: 'inherit' })
+    report.standaloneTypes = true
+  } catch { report.failures.push('Type check of isolated drawings failed') }
+  await build({ root: isolatedRoot, configFile: false, base: '/viewer/', build: {
+    outDir: join(dist, 'viewer'), minify: false, rollupOptions: { input: join(isolatedRoot, 'e2e/lanes-stage.html') },
     assetsInlineLimit: 0, target: 'es2022',
   } })
   server = await preview({ configFile: false, build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0 } })
-  const url = new URL('e2e/lanes-stage.html', server.resolvedUrls.local[0])
-  for (const engine of [chromium, webkit]) await run(engine, url)
+  const tab = new URL('e2e/lanes-tab.html', server.resolvedUrls.local[0])
+  const url = new URL('viewer/e2e/lanes-stage.html', server.resolvedUrls.local[0])
+  for (const engine of [chromium, webkit]) await run(engine, url, tab)
   assert.deepEqual(report.failures, [])
 } finally {
   await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2))
   await server?.close()
+  await rm(isolatedRoot, { recursive: true, force: true })
   await rm(dist, { recursive: true, force: true })
 }

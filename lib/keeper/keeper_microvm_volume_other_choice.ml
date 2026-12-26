@@ -24,7 +24,7 @@ let id = function
 
 type inventory =
   | Listed of string list
-  | Unavailable
+  | Unconfirmed
 
 let offered ~base_path ~keeper_name ~current ~inventory record =
   let open Result.Syntax in
@@ -48,7 +48,7 @@ let offered ~base_path ~keeper_name ~current ~inventory record =
   in
   let others =
     match inventory with
-    | Unavailable -> []
+    | Unconfirmed -> []
     | Listed listed ->
       List.sort_uniq String.compare (legacy :: left)
       |> List.filter (fun volume ->
@@ -97,10 +97,10 @@ let question ~current ~inventory ~copying offered =
         "지금 쓰는 작업 볼륨은 %s입니다. 어느 볼륨으로 일할까요?\n\n볼륨을 바꿔도 파일은 합쳐지지 \
          않습니다. 지금 볼륨은 지우지 않습니다."
         current
-    | Unavailable ->
+    | Unconfirmed ->
       Printf.sprintf
-        "마지막으로 쓴 작업 볼륨은 %s입니다. 목록을 읽지 못했습니다. 이 볼륨이 있는 것으로 \
-         확인되면 어느 볼륨으로 일할까요? 원본이 없으면 다시 묻습니다."
+        "마지막으로 쓴 작업 볼륨은 %s입니다. 이 볼륨이 확인되면 어느 볼륨으로 일할까요? \
+         원본이 없으면 다시 묻습니다."
         current
   in
   Ask.question ~question_id ~header:"작업 볼륨" ~prompt

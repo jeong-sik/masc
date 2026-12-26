@@ -18,7 +18,7 @@ let calls service ~found accounts =
 let asked settings (choice : Models_choice.t) line =
   let service = Models_items.service_of line in
   match choice.purpose with
-  | Change _ | Add _ | First_of _ -> [ (None, Models_choice.caller choice line) ]
+  | Change _ | Add _ | New_order _ -> [ (None, Models_choice.caller choice line) ]
   | Everywhere { service = from; model } ->
       let stays = String.equal from service.name in
       List.map

@@ -51,4 +51,8 @@ val warnings :
   room:int -> height:(Say.t -> int) -> Say.t list * Say.t list
 (** Complete warnings that fit, and those still to be reported, in order. *)
 
+val ready :
+  Wire_models.t -> first:Models_choice.chosen -> next:Models_choice.chosen list -> Say.t list
+(** What Enter makes of the models that are chosen for a new order. *)
+
 val choice : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list

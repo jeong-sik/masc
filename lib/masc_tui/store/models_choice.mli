@@ -7,12 +7,17 @@ open Wire_models
 open Wire_models_write
 open Models_items
 
+type chosen = {
+  call : Models_edit.call;
+  limit : int option;  (** The most context the whole order uses, typed after this model. *)
+}
+(** A model of an order that is not made yet. *)
+
 type purpose =
   | Change of Models_edit.at
   | Add of owner
-  | First_of of string option
-      (** The first step of a new order. An order nobody named takes the name of
-          its first model. *)
+  | New_order of chosen list
+      (** The next model of an order that is saved whole, after these. *)
   | Everywhere of { service : string; model : string }
       (** In every step that calls this model. *)
   | Describe of { service : string; model : string }
@@ -36,7 +41,8 @@ type t = private {
   query : string;
   cursor : int option;
       (** [None] when what is called now is not on the list: nothing else is
-          chosen in its place. *)
+          chosen in its place. Also in a new order that has a model, until something is
+          typed: Enter makes it of those that are chosen. *)
   manner : manner;  (** What was asked for, whichever line the cursor is on. *)
   accounts : string list option;
   drops_values : bool;
@@ -78,10 +84,16 @@ val typed_size : t -> line -> int option
 val typed_limit : t -> line -> int option
 (** The limit of the new order, typed after the name of a model whose size is known. *)
 
+val limit : int option list -> int option
+(** What holds the whole order: the lowest one that was typed. *)
+
 val finds_nothing : Wire_models.t -> t -> bool
 (** Something was typed that names no model, not even one that cannot do the work. *)
 
 val under_cursor : Wire_models.t -> t -> item option
+
+val ready : t -> (chosen * chosen list) option
+(** The models of a new order, while none is about to go into it with them. *)
 
 val is_present : t -> line -> bool
 (** Whether this is what is called now. *)
@@ -186,6 +198,7 @@ val type_text : string -> t -> t
 (** Into the open question, or else into the search. *)
 
 val backspace : t -> t
+(** With nothing typed, the last model of a new order is chosen no more. *)
 val turn_tools : t -> t
 val turn_images : Wire_models.t -> int -> t -> t
 

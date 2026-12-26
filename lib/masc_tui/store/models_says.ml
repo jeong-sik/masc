@@ -204,6 +204,33 @@ let with_its_size (describe : Models_edit.description option) says =
             ~en:(Printf.sprintf "The context size of the model is %s tokens." size);
         ]
 
+let sizes_of (calls : Models_edit.call list) =
+  List.filter_map
+    (fun ({ spec; describe } : Models_edit.call) ->
+      Option.map
+        (fun ({ max_context; _ } : Models_edit.description) ->
+          let size = tokens max_context in
+          Say.make
+            ~ko:(Printf.sprintf "%s 모델의 컨텍스트 크기는 %s 토큰입니다." spec.model size)
+            ~en:(Printf.sprintf "The context size of %s is %s tokens." spec.model size))
+        describe)
+    calls
+
+let everybody_on settings order =
+  let all =
+    match List.length (Models_rows.go_by_default settings) with
+    | 0 ->
+        Say.make
+          ~ko:(Printf.sprintf "모든 Keeper가 「%s」 순서를 사용합니다." order)
+          ~en:(Printf.sprintf "Every Keeper now uses “%s”." order)
+    | count ->
+        let what = Models_reach.jobs count in
+        Say.make
+          ~ko:(Printf.sprintf "모든 Keeper와 %s가 「%s」 순서를 사용합니다." what.ko order)
+          ~en:(Printf.sprintf "Every Keeper and %s now use “%s”." what.en order)
+  in
+  all :: Models_reach.released Did settings
+
 let saved settings : Models_edit.t -> Say.t = function
   | Set change -> setting settings change
   | Add_step { owner; call } -> with_its_size call.describe (step_added owner call.spec)
@@ -211,14 +238,21 @@ let saved settings : Models_edit.t -> Say.t = function
   | Drop_values at -> values_dropped settings at
   | Move_step { at; by } -> step_moved settings at by
   | Remove_step at -> step_removed at
-  | New_order { name; limit = None; call } -> with_its_size call.describe (order_made name)
-  | New_order { name; limit = Some count; _ } ->
-      Say.make
-        ~ko:
-          (Printf.sprintf "「%s」 순서를 만들고 컨텍스트를 %s 토큰까지로 정했습니다." name
-             (tokens count))
-        ~en:
-          (Printf.sprintf "Made “%s” and set its context to %s tokens." name (tokens count))
+  | New_order { name; first; next; limit; for_everybody } ->
+      let made =
+        match limit with
+        | None -> order_made name
+        | Some count ->
+            Say.make
+              ~ko:
+                (Printf.sprintf "「%s」 순서를 만들고 컨텍스트를 %s 토큰까지로 정했습니다." name
+                   (tokens count))
+              ~en:
+                (Printf.sprintf "Made “%s” and set its context to %s tokens." name
+                   (tokens count))
+      in
+      let who = if for_everybody then everybody_on settings name else [] in
+      Say.concat ~sep:" " ((made :: sizes_of (first :: next)) @ who)
   | Limit_order { order; tokens = None } ->
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트가 기본 상한을 따릅니다." order)
@@ -232,20 +266,7 @@ let saved settings : Models_edit.t -> Say.t = function
         ~ko:(Printf.sprintf "「%s」 순서를 삭제했습니다." order)
         ~en:(Printf.sprintf "Deleted “%s”." order)
   | Put_keepers { keepers; order } -> keepers_moved settings keepers order
-  | For_everybody order ->
-      let all =
-        match List.length (Models_rows.go_by_default settings) with
-        | 0 ->
-            Say.make
-              ~ko:(Printf.sprintf "모든 Keeper가 「%s」 순서를 사용합니다." order)
-              ~en:(Printf.sprintf "Every Keeper now uses “%s”." order)
-        | count ->
-            let what = Models_reach.jobs count in
-            Say.make
-              ~ko:(Printf.sprintf "모든 Keeper와 %s가 「%s」 순서를 사용합니다." what.ko order)
-              ~en:(Printf.sprintf "Every Keeper and %s now use “%s”." what.en order)
-      in
-      Say.concat ~sep:" " (all :: Models_reach.released Did settings)
+  | For_everybody order -> Say.concat ~sep:" " (everybody_on settings order)
   | Replace_model { model; with_; describe; _ } ->
       with_its_size describe
         (Say.make

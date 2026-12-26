@@ -25,11 +25,12 @@ let title view (choice : Models_choice.t) =
         | Error _ -> 0
       in
       at owner count
-  | First_of None -> Say.make ~ko:"새 순서의 첫 모델" ~en:"First model of the new order"
-  | First_of (Some name) ->
+  | New_order [] -> Say.make ~ko:"새 순서의 첫 모델" ~en:"First model of the new order"
+  | New_order (_ :: _ as chosen) ->
+      let nth = List.length chosen + 1 in
       Say.make
-        ~ko:(Printf.sprintf "「%s」 순서의 첫 모델" name)
-        ~en:(Printf.sprintf "First model of “%s”" name)
+        ~ko:(Printf.sprintf "새 순서의 %d번 모델" nth)
+        ~en:(Printf.sprintf "Model %d of the new order" nth)
   | Everywhere { model; _ } ->
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 모두 바꾸기" model)
@@ -38,6 +39,18 @@ let title view (choice : Models_choice.t) =
       Say.make
         ~ko:(Printf.sprintf "%s 모델 수정" model)
         ~en:(Printf.sprintf "Edit %s" model)
+
+(* The models a new order has so far. *)
+let chosen view (choice : Models_choice.t) =
+  match choice.purpose with
+  | New_order (_ :: _ as chosen) ->
+      let model index ({ call; _ } : Models_choice.chosen) =
+        Say.concat ~sep:" "
+          [ Say.literal (string_of_int (index + 1)); Models_words.model call.spec ]
+      in
+      let says = Say.concat ~sep:" → " (List.mapi model chosen) in
+      Window.sentences view ~most:2 [ { urgent = false; says } ]
+  | New_order [] | Change _ | Add _ | Everywhere _ | Describe _ -> []
 
 (* How far the question of this account has come. *)
 let listing view : Models_items.listing option -> string = function
@@ -359,14 +372,16 @@ let window ~rows view (choice : Models_choice.t) : Window.t =
   let line = Models_choice.current view.settings choice in
   match choice.question, line with
   | Some asked, Some line ->
-      sheet ~above:(question view choice line asked) ~items:[] ~cursor:None ~below:[]
+      sheet
+        ~above:(chosen view choice @ question view choice line asked)
+        ~items:[] ~cursor:None ~below:[]
         (Some (line, []))
   | (Some _ | None), _ ->
       let search =
         Window.written view
           ~hint:
             (match choice.purpose with
-            | First_of _ ->
+            | New_order _ ->
                 say view ~ko:"모델 또는 제공자 이름. 예: sol high 200k"
                   ~en:"Model or provider name, as in: sol high 200k"
             | Change _ | Add _ | Everywhere _ | Describe _ ->
@@ -400,7 +415,14 @@ let window ~rows view (choice : Models_choice.t) : Window.t =
       let under_the_list, selected =
         match Models_choice.under_cursor view.settings choice with
         | None when unfit <> [] -> [], None
-        | None -> [ nothing (Models_decision.why_nothing view.settings choice) ], None
+        | None -> (
+            match Models_choice.ready choice with
+            | Some (first, next) ->
+                ( Models_reach.ready view.settings ~first ~next
+                  |> List.map (fun says : Models_sentence.t -> { urgent = false; says })
+                  |> Window.sentences view ~most:explanation_lines
+                , None )
+            | None -> [ nothing (Models_decision.why_nothing view.settings choice) ], None)
         | Some (More { service; listing; _ }) ->
             let absent =
               if Models_choice.finds_nothing view.settings choice then
@@ -419,5 +441,5 @@ let window ~rows view (choice : Models_choice.t) : Window.t =
       in
       let columns = if List.exists has_context items then [ columns view ] else [] in
       let below = Window.sentences view ~most:explanation_lines unfit @ under_the_list in
-      sheet ~above:(search :: columns) ~items:(List.map (item view choice) items)
+      sheet ~above:(chosen view choice @ (search :: columns)) ~items:(List.map (item view choice) items)
         ~cursor:choice.cursor ~below selected

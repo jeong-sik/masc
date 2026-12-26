@@ -70,7 +70,7 @@ related: ["lane-patch-feedback", "keeper-reaction-and-queue", "a-client-asks-by-
 | `Schedule` (예약) | `schedule:<id>` | `out.tick`, `out.all` | 없음 (**출력 전용**) |
 | `Utility` | `utility:<id>` | `out.fire`(Gate·Fusion 좌석), `out.branch:<name>`(Switch) | `in.trigger` |
 
-- **11-생성자 1급 모듈 확장**: 개별 `goal:<goal_id>`, `board:<sub_board>`, `fusion:<profile_id>`, `domain:tasks` 세부 전이 포트 및 개별 페이스플레이트(Un-Bucketing) 법칙은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §2–§3 에서 정의한다.
+- **11-생성자 1급 모듈 확장**: 개별 `goal:<goal_id>`, `board:<sub_board>`, `fusion:<preset>`, `domain:tasks` 세부 전이 포트 및 개별 페이스플레이트(Un-Bucketing) 법칙은 `RFC-patchbay-stages-first-class-modules-across-bays.md` §2–§3 에서 정의한다.
 
 ### `Tool` (`tool:<tool_name>`) 의 출력 전용 원칙
 
@@ -84,7 +84,7 @@ related: ["lane-patch-feedback", "keeper-reaction-and-queue", "a-client-asks-by-
 - 유틸리티는 스스로 아무것도 전하지 않는다. `in.trigger` 로 들어온 사건을 같은 패치에서 그 유틸리티를 떠나는 케이블로 넘긴다. 넘겨받은 케이블은 자기 `when` 과 `gate` 를 다시 본다.
   - **Gate**: 조건(`gate_condition`, §3)을 읽는다. 열리면 `out.fire` 로 넘기고, 들어온 케이블에 `Passed_on` 을 남긴다. 닫히면 넘기지 않고 `Withheld_gate_shut` 을 남긴다. 조건이 묻는 기록을 읽지 못하면 넘기지 않고 `Withheld_gate_unread` 를 남긴다.
   - **Switch**: 분기마다 필터(`cable_filter`)를 하나 가진다. 사건이 지나는 분기마다 `out.branch:<name>` 로 넘긴다. 여러 분기가 맞으면 모두 넘긴다. 한 분기라도 사건을 읽으면 들어온 케이블에 `Passed_on` 을 한 번 남긴다. 어느 분기도 읽지 않으면 아무것도 남기지 않는다.
-  - **Fusion 좌석**: Fusion 프리셋의 자리(입력·패널·판정·출력)를 선언한다. 사건을 넘기지 않는다. 좌석 사이의 케이블은 그 프리셋의 심의 배치를 그린다. `fusion:<preset>.in.deliberate` 를 울린 패치에 그 프리셋의 좌석이 있으면 그 배치로 심의한다. 없으면 프리셋 설정대로 심의한다.
+  - **패널 심의**는 패치에 입력·패널·심판·출력을 선언한다. `fusion:<preset>.in.deliberate`가 울리면 그 패치의 지시문과 배선을 함께 읽는다. 심의 결과도 같은 패치의 케이블로 전달한다.
 - 한 사건은 한 길에서 같은 유틸리티를 한 번만 지난다.
 - 유틸리티는 앞 사건을 기억하지 않는다. 사건마다 그 자리에서 답한다.
 - 유틸리티 id 는 패치마다 따로다. 다른 패치의 같은 id 와 섞이지 않는다.
@@ -264,7 +264,7 @@ type dispatched_effect =
 2. **범용 `Trigger` 호환 + 정적 `payload_ref_kind` 검증**: 어떤 `Trigger Out` 이든 어떤 `Trigger In` 에 꽂을 수 있다. 단, 저장·부팅 시 `Patchbay_signal.validate_graph` 가 다음을 검사하고 위반 시 거절한다.
    - `produced_ref_kinds from_jack.port` 가 `required_refs_of_in_port to_jack.port` 를 채울 수 없으면 `Patchbay_first_class.validate_cable_payload_refs` 가 거절하고(`Invalid_jack`), `Filter_has_ref`·`Filter_goal_id` 가 요구하는 kind 를 그 출력 포트가 내지 않으면 `Filter_ref_never_produced` 로 거절한다. `Out_tool_called | Out_tool_succeeded | Out_tool_failed` 와 `Out_addon_action_completed _` 는 `all_payload_ref_kinds` 를 생산하고, `In_addon_refresh | In_addon_act _` 의 `required_refs_of_in_port` 는 `Req_any` 이므로 모든 `Trigger Out` 을 받을 수 있다.
    - `out_port_matches_fact` 는 `Out_tool_called -> Tool_called _`, `Out_tool_succeeded -> Tool_succeeded _`, `Out_tool_failed -> Tool_failed _`, `Out_addon_action_completed id -> Addon_action_completed { action_id }` (`action_id = id`) 를 정확히 1:1 매칭한다. `Out_all` (`out.all`) 은 모든 `trigger_fact` 에 매칭된다. `Filter_tool_name expected` (`when = "tool:<name>"`) 는 `Tool_called`, `Tool_succeeded`, `Tool_failed` 세 variant 모두에서 `tool_name = expected` 를 매칭하며, `from_jack.owner = Mod_tool actual` 인 케이블에서 `expected <> actual` 이면 `validate_graph` 가 `Conflicting_tool_filter` 로 정적 거절한다.
-   - 다중 패치 합 그래프 순환 검증(`Patchbay_signal.patch_edges` 로 만든 간선에 `Patchbay_first_class.validate_turnless_cycles`): 활성(`enabled = true`) 패치 집합 전체에 대해 결정적 **Tarjan SCC** 를 실행한다. `Utility`·`Addon`·`Fusion` 만 정점이다. `Utility` 는 패치마다 따로고, `Addon`·`Fusion` 은 패치 간 공유한다. 다른 모듈로 들어가거나 거기서 나오는 케이블은 고리를 닫지 않는다(숫자 상한 없음; §6.1). 비자명 SCC(크기 ≥ 2 또는 자기 간선)마다 참여 `patch_ids` 와 결정적 증인 경로 `path` 를 보고한다.
+   - 다중 패치 합 그래프 순환 검증(`Patchbay_signal.patch_edges` 로 만든 간선에 `Patchbay_first_class.validate_turnless_cycles`): 활성(`enabled = true`) 패치 집합 전체에 대해 결정적 **Tarjan SCC** 를 실행한다. `Utility`, `Fusion`, `Walk`는 패치마다 따로 센다. `Addon`은 여러 패치가 같은 설치를 쓸 수 있다. 다른 모듈로 들어가거나 거기서 나오는 케이블은 고리를 닫지 않는다(숫자 상한 없음; §6.1). 비자명 SCC(크기 ≥ 2 또는 자기 간선)마다 참여 `patch_ids` 와 결정적 증인 경로 `path` 를 보고한다.
    - 모듈-포트 호환성은 `Patchbay_first_class.validate_out_jack`·`validate_in_jack` 이 본다. `Mod_tool _` 는 `Out_all | Out_tool_called | Out_tool_succeeded | Out_tool_failed` 만 노출하고 입력 포트가 없다. `Mod_tasks`·`Mod_verifier`·`Mod_goal _`·`Mod_board _` 도 출력 전용이다. `Mod_schedule _` 는 `Out_schedule_tick | Out_all` 만 노출하는 출력 전용이다. `Mod_addon _` 는 `Out_all | Out_addon_output _ | Out_addon_action_completed _` 와 `In_addon_refresh | In_addon_act _` 를 허용한다. 입력 포트가 없는 모듈로 가는 잭 문자열은 `Patchbay_first_class.parse_in_jack` 이 파싱 단계에서 거절한다.
    - `Mod_utility _` 는 `In_utility_trigger` 를 받는다. Gate·Fusion 좌석은 `Out_utility_fire` 를, Switch 는 선언한 분기의 `Out_switch_branch _` 를 낸다. `out.all` 은 없다. 패치가 선언하지 않은 유틸리티는 `Undeclared_utility`, 선언하지 않은 분기는 `Undeclared_switch_branch` 로 거절한다.
    - `In_group_quorum k` 는 `k >= 1` 이어야 한다. 아니면 `Invalid_quorum` 으로 거절한다.
@@ -342,7 +342,7 @@ type dispatched_effect =
 
 - **금지 (저장 시 정적 거절, 숫자 상한 없음)**:
   - **유틸리티만으로 닫히는 순환 (`Combinational_utility_cycle`)**: Gate·Switch 는 지연 없이 사건을 넘긴다. 그래서 `utility:a.out.fire -> utility:b.in.trigger` 와 `utility:b.out.fire -> utility:a.in.trigger` 처럼 유틸리티만 지나는 순환은 저장 시 거절한다. 유틸리티 정점은 패치마다 따로라, 두 패치에 같은 id 가 있어도 한 정점이 되지 않는다.
-  - **턴 없는 Add-on·Fusion 순환 (`Turnless_async_cycle`, 단일 패치 + 다중 패치 합 그래프)**: `Mod_addon`·`Mod_fusion` 만으로 닫히는 `Trigger` 순환(예: `addon -> addon`, 또는 `P1: addon:r/a.out.x -> addon:r/b.in.refresh` 와 `P2: addon:r/b.out.y -> addon:r/a.in.refresh` 의 합). 유틸리티가 섞인 순환도 Add-on·Fusion 이 하나라도 끼면 이 오류다. `Mod_addon` 은 비동기 경계이지만 턴 경계가 없으므로, 단일 패치는 `Patchbay_signal.validate_graph` 가, 다중 패치는 **`Patchbay_first_class.validate_turnless_cycles`** 가 결정적 **Tarjan SCC** 로 정적 거절한다(`Addon`·`Fusion` 정점은 패치 간 공유).
+  - **턴 없는 Add-on·Fusion 순환 (`Turnless_async_cycle`, 단일 패치 + 다중 패치 합 그래프)**: `Mod_addon`·`Mod_fusion` 만으로 닫히는 `Trigger` 순환(예: `addon -> addon`, 또는 `P1: addon:r/a.out.x -> addon:r/b.in.refresh` 와 `P2: addon:r/b.out.y -> addon:r/a.in.refresh` 의 합). 유틸리티가 섞인 순환도 Add-on·Fusion 이 하나라도 끼면 이 오류다. `Mod_addon` 은 비동기 경계이지만 턴 경계가 없으므로, 단일 패치는 `Patchbay_signal.validate_graph` 가, 다중 패치는 **`Patchbay_first_class.validate_turnless_cycles`** 가 결정적 **Tarjan SCC** 로 정적 거절한다(`Addon` 정점만 패치 간 공유).
     - **저장 시 규칙 (`Patchbay_toml.save_atomic` · `Mutation.savePatch`)**: `candidate.enabled = true` 로 저장하거나 `enabled = false -> true` 로 켤 때는 `candidate` 와 기존 활성(`enabled = true`) 동료 패치 전체의 합 그래프에 `Patchbay_first_class.validate_turnless_cycles` 를 실행한다. 순환이 검출되면 충돌하는 동료 `patch_id` 목록과 순환 경로를 담은 `validation_failure` 로 원자적으로 거절한다. 반대로 **`candidate.enabled = false` 로 저장·비활성화하거나 `Mutation.deletePatch` 로 삭제할 때는** 간선이 줄어들기만 하므로 합 그래프 순환 검사를 건너뛴다(오프라인 편집으로 생긴 순환을 운영자·Keeper 가 비활성화/삭제로 풀 수 있게 보장).
     - **부팅·디렉터리 스캔 규칙 (`Patchbay_toml.scan_dir` · `Query.patchbay`) 및 엔진 심층 방어 (`Patchbay_engine.step_trigger`)**: `<config_root>/patches/*.toml` 스캔 시 `enabled = true` 패치들의 합 그래프에 `Patchbay_first_class.validate_turnless_cycles` 를 실행해, 순환 SCC 에 속한 모든 `enabled` 패치를 `refusedPatches`(`reason = "invalid_graph"`, `detail` 에 충돌 동료 `patch_id` 와 순환 경로 명시)로 격리하고 무관한 정상 패치만 활성 목록에 남긴다. 추가로 `Patchbay_engine.step_trigger` 도 실행 전 `enabled` 패치 집합에서 `Patchbay_first_class.validate_turnless_cycles` 오류에 포함된 패치를 제외하는 심층 방어(defense-in-depth)를 적용한다.
   - **Stage 2 호스트 디스패치 비합성**: Stage 2 의 `Trigger_addon_act` 호스트 디스패치는 Keeper 의 `tool:masc_lane_act.out.*` 사건을 합성 발행하지 않는다(`Mod_tool` 은 `In` 잭이 없음). 따라서 `tool:masc_lane_act.out.called -> addon:X.in.act:y` 는 자기 순환을 만들지 않는다.
@@ -359,10 +359,12 @@ type dispatched_effect =
   - `when = "..."` (닫힌 `cable_filter`: `any`, `verdict:approved`, `verdict:rejected`, `tool:<name>` [`Tool_called | Tool_succeeded | Tool_failed` 모두 매칭], `goal:<id>`, `has_ref:<kind>`)
   - `exclude_actor = true | false`
   - `gate = "..."` (선택, 닫힌 `gate_condition`). 적지 않으면 조건 없이 늘 열린다. 문법은 §7.2 에 있다.
-- **유틸리티 속성** (`[[utilities]]`, 키는 `id`, `kind`, `gate`, `branches`, `preset`, `seat`):
+- **유틸리티 속성**은 `[[utilities]]`에서 `id`와 `kind`에 맞춰 적는다.
   - `kind = "gate"` 는 `gate = "..."` 가 반드시 있고 `branches` 는 둘 수 없다.
   - `kind = "switch"` 는 `branches = ["<name>=<filter>", ...]` 가 반드시 있고 `gate` 는 둘 수 없다. `<filter>` 는 `when` 과 같은 문법이다.
-  - Fusion 좌석은 `kind = "fusion_input" | "fusion_panel" | "fusion_judge" | "fusion_final" | "fusion_output"` 와 `preset = "<preset>"` 를 쓴다. `fusion_panel`·`fusion_judge` 는 `seat = "<자리 이름>"` 이 더 있다.
+  - 패널의 각 자리는 `preset`으로 한 패치 안에서 심의를 구분한다. `fusion_input`과 `fusion_output`은 모델을 부르지 않는다.
+  - `fusion_panel`과 `fusion_judge`는 자리 이름 `seat`를 갖는다. `fusion_final`에는 심의에 필요한 최소 응답 수 `min_answered`를 적는다. 생략하면 한 자리의 답이 필요하다.
+  - 모델을 부르는 세 종류에는 `instructions`가 필요하다. `order`를 생략하면 작업 공간의 기본 순서를 쓴다. `web_tools`, `max_output_tokens`, `timeout_s`는 각 자리에서 정한다.
 
 ### 7.2 `<config_root>/patches/<id>.toml` 표준 형식
 

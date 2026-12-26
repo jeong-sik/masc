@@ -705,22 +705,22 @@ let test_a_walk_is_wired_on_the_stages () =
    §3.1, drawn on the stages one cable at a time: a Keeper's guest messages
    to its own guest turn, and the turn's answers to its own guests. *)
 let test_a_guest_path_is_wired_on_the_stages () =
-  let draw ctx ~out_port ~in_port =
+  let draw ctx out_port =
     let drop ?answers () = drop ~ctx ?answers (from_card keeper_a) (on_card keeper_a) in
     let questions = asked "a Keeper to itself" (drop ()) in
-    Alcotest.(check bool) "the Keeper offers its guests' words and its answers" true
-      (List.for_all
-         (fun key -> List.mem key (option_keys questions "out_port"))
-         [ "connector_message"; "connector_answer" ]);
-    Alcotest.(check (list string)) "the Keeper's inbox or its guest path"
-      [ "inbox"; "connector_turn"; "connector_reply" ]
-      (option_keys questions "in_port");
-    drop ~answers:[ ("out_port", text out_port); ("in_port", text in_port) ] ()
+    let outputs = option_keys questions "out_port" in
+    Alcotest.(check bool) "the remaining cable is offered" true (List.mem out_port outputs);
+    Alcotest.(check bool) "the input is determined by the chosen output" false
+      (List.mem "in_port" (question_ids questions));
+    List.iter (fun (edge : BL.cable_edge) ->
+      Alcotest.(check bool) "an already connected pair is unavailable" false
+        (List.mem (FC.out_port_to_string edge.from_jack.port) outputs))
+      ctx.cables;
+    drop ~answers:[ ("out_port", text out_port) ] ()
     |> committed out_port
   in
   let to_turn =
-    draw (empty_ctx ~operator_authority:true ()) ~out_port:"connector_message"
-      ~in_port:"connector_turn"
+    draw (empty_ctx ~operator_authority:true ()) "connector_message"
   in
   Alcotest.(check (list string)) "the guests' words open the guest turn"
     [ "keeper:a.out.connector_message -> keeper:a.in.connector_turn" ]
@@ -728,7 +728,7 @@ let test_a_guest_path_is_wired_on_the_stages () =
   let both =
     draw
       (empty_ctx ~operator_authority:true ~cables:to_turn.cables ())
-      ~out_port:"connector_answer" ~in_port:"connector_reply"
+      "connector_answer"
   in
   Alcotest.(check (list string)) "the turn's answer goes to the guests"
     [

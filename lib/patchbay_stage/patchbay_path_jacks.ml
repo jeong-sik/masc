@@ -41,18 +41,17 @@ let tool_cable ~keeper ~judge (src : FC.out_jack) (dst : FC.in_jack) =
   in
   { Tool.cable_from; cable_to }
 
-(* A partial drawing has no obligation to contain the other cable yet.
-   These extracted rules decide just the direction, ports and Keeper of
-   this edge. The jack grammar already checks the kind of each module. *)
+(* Read the jacks as drawn, without the reviewer's declaration. The walk
+   projection contains only the connector ends. This lets the dock call
+   the whole per-cable check without inventing a walk or requiring a
+   second cable. The save checks declarations and the completed paths. *)
 let compatible (src : FC.out_jack) (dst : FC.in_jack) =
   let cable =
-    { Walk.cable_from = connector_source ~keeper:src.owner ~review:Fun.id src.port
+    { Walk.cable_from =
+        connector_source ~keeper:src.owner ~review:Fun.id (FC.port_as_written src.port)
     ; cable_to = connector_target ~keeper:dst.target ~host_inbox:false dst.port }
   in
-  let passes rule = List.is_empty (rule FC.equal_module_addr cable) in
-  passes Walk.connector_message_target_rule
-  && passes Walk.connector_turn_input_rule
-  && passes Walk.connector_answer_target_rule
-  && passes Walk.connector_reply_input_rule
+  List.is_empty
+    (Walk.cable_refusals_with FC.equal_slug FC.equal_module_addr Walk.all_rules [] cable)
   && List.is_empty (Tool.jack_refusals String.equal
        (tool_cable ~keeper:Fun.id ~judge:Fun.id src dst))

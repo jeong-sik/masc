@@ -529,8 +529,13 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Pa
       in
       out_qs @ auth_q @ fb_qs
   | Patchbay_drop_board.Drag_cable_from_card src_addr, Patchbay_drop_board.Snap_in_card dst_addr ->
+      let paired = Patchbay_port_candidate.paired_outputs ~ctx ~src:src_addr ~dst:dst_addr in
       let opts =
-        Patchbay_port_candidate.candidate_out_options ~place:(Patchbay_port_candidate.At_an_end_facing dst_addr) ctx src_addr
+        match paired with
+        | Some pairs -> pairs
+        | None ->
+            Patchbay_port_candidate.candidate_out_options
+              ~place:(Patchbay_port_candidate.At_an_end_facing dst_addr) ctx src_addr
       in
       let out_qs =
         if List.length opts >= 2 then
@@ -540,7 +545,7 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Pa
           [
             {
               Patchbay_drop_intake.field_id = "out_port";
-              prompt_ko = "내보냄 잭 선택";
+              prompt_ko = (if Option.is_some paired then "연결할 잭 선택" else "내보냄 잭 선택");
               required = true;
               kind = Patchbay_drop_intake.Q_select_one { options = opts; default_key };
             };
@@ -554,7 +559,7 @@ let questions_for_drop ~(ctx : Patchbay_drop_board.patch_context) ~(subject : Pa
         with
         | Patchbay_port_candidate.In_available { options; default_key; has_operator_option; is_group } ->
             let port_q =
-              if List.length options >= 2 then
+              if Option.is_none paired && List.length options >= 2 then
                 [
                   {
                     Patchbay_drop_intake.field_id = "in_port";

@@ -95,7 +95,9 @@ let check_pair (from_j : FC.out_jack) (to_j : FC.in_jack) =
       (FC.validate_cable_payload_refs from_j to_j)
   else
     Error (Patchbay_drop_board.Refuse_no_compatible_ports
-             (Printf.sprintf "%s -> %s" (FC.out_jack_to_string from_j) (FC.in_jack_to_string to_j)))
+             (Printf.sprintf
+                "%s -> %s: choose the matching input on the same Keeper"
+                (FC.out_jack_to_string from_j) (FC.in_jack_to_string to_j)))
 
 let validate_cable_jacks ~utilities ~walks (from_j : FC.out_jack)
     (to_j : FC.in_jack) =
@@ -601,6 +603,35 @@ let filter_in_options_for_out ~(cables : BL.cable_edge list)
         | [] -> None)
   in
   (filtered, next_default)
+
+(* When an output determines its input, show that connection as a single
+   choice. Never guess between two possible inputs. On commit the actual
+   output is passed to [filter_in_options_for_out] again. *)
+let paired_outputs ~(ctx : Patchbay_drop_board.patch_context) ~src ~dst =
+  match src with
+  | FC.Mod_keeper _ when offers_connector_path ~place:(At_an_end_facing dst) ctx src ->
+      let inputs =
+        keeper_inputs ~place:(At_an_end_facing src) ctx dst
+        |> List.map (fun (port, name) -> named_port (FC.in_port_to_string port) name)
+      in
+      let rec pair seen = function
+        | [] -> Some (List.rev seen)
+        | (opt : Patchbay_drop_intake.intake_option) :: rest ->
+            let from = Printf.sprintf "%s.out.%s" (FC.module_addr_to_string src) opt.key in
+            (match FC.parse_out_jack from with
+             | Error _ -> None
+             | Ok jack ->
+                 match fst (filter_in_options_for_out ~cables:ctx.cables jack dst inputs None) with
+                 | [] -> pair seen rest
+                 | [ input ] ->
+                     let label = Printf.sprintf "%s → %s" opt.label input.label in
+                     pair ({ opt with label } :: seen) rest
+                 | _ :: _ :: _ -> None)
+      in
+      pair [] (candidate_out_options ~place:(At_an_end_facing dst) ctx src)
+  | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
+  | FC.Mod_tool _ | FC.Mod_utility _ | FC.Mod_walk _ -> None
 
 let filter_out_options_for_in ~(cables : BL.cable_edge list)
     (src_addr : FC.module_addr) (in_j : FC.in_jack)

@@ -5734,7 +5734,7 @@
  (name test_patchbay_dock)
  (modules test_patchbay_dock)
  (libraries alcotest masc.patchbay masc.patchbay_stage masc.patch_walk_laws
-  masc.outside_text_laws))
+  masc.outside_text_laws masc.tool_cable_laws))
 
 (test
  (name test_patchbay_example_patches)

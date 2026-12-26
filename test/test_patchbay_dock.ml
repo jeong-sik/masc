@@ -359,27 +359,30 @@ let test_a_walk_takes_an_event_but_cannot_intercept_the_channel () =
 
 let test_a_channel_can_be_drawn_one_cable_at_a_time () =
   let owner = addr "keeper:scout" in
-  let draw doc src dst =
+  let draw ?dst doc src =
+    let answers =
+      match dst with
+      | None -> []
+      | Some input -> [ "in_port", Patchbay_drop_intake.Ans_string (FC.in_port_to_string input) ]
+    in
     dock ~is_admin:true doc
       (Patchbay_drop_board.Drag_cable_from_card owner)
       (Patchbay_drop_board.Snap_in_card owner)
-      ~answers:[ ("out_port", Patchbay_drop_intake.Ans_string (FC.out_port_to_string src))
-               ; ("in_port", Patchbay_drop_intake.Ans_string (FC.in_port_to_string dst)) ]
+      ~answers:(("out_port", Patchbay_drop_intake.Ans_string (FC.out_port_to_string src)) :: answers)
   in
   let rules (doc : Patchbay_toml.patch_doc) =
     Patchbay_walks.check ~is_operator_keeper:(String.equal "scout")
       [ doc.id, doc.walks, doc.cables ]
   in
   let empty = patch_of "operator_authority = true\n" in
-  let _, rejected = asked (draw empty FC.Out_connector_message FC.In_connector_reply) in
+  let _, rejected = asked (draw ~dst:FC.In_connector_reply empty FC.Out_connector_message) in
   Alcotest.(check bool) "a request cannot skip its turn" true rejected;
-  let request = stored (docked (draw empty FC.Out_connector_message FC.In_connector_turn)) in
+  let request = stored (docked (draw empty FC.Out_connector_message)) in
   (match rules request with
    | [ Patch_walk_laws.Connector_path_unpaired _ ] -> ()
    | _ -> Alcotest.fail "the draft must still need its reply when saved");
   let both =
-    stored
-      (docked (draw request (FC.Out_connector_answer { review = None }) FC.In_connector_reply))
+    stored (docked (draw request (FC.Out_connector_answer { review = None })))
   in
   (match rules both with
    | [] -> ()
@@ -404,6 +407,53 @@ let test_a_channel_can_be_drawn_one_cable_at_a_time () =
   in
   check_routes Path.message_path;
   check_routes Path.answer_path
+
+(* Compare the targets of a real drag with the whole-patch checks on each
+   candidate. A single edge need not yet have its return cable or judge. *)
+let test_dock_agrees_with_the_saved_wiring () =
+  let module Candidate = Patchbay_port_candidate in
+  let module Board = Patchbay_drop_board in
+  let doc = patch_of "operator_authority = true\n" in
+  let ctx = Dock.context ~is_admin:true ~catalog ~peers:[] doc in
+  let owner = addr "keeper:scout" in
+  let place = Candidate.At_an_end_facing owner in
+  let outputs =
+    { FC.owner; port = FC.Out_tool_input { judge = None } }
+    :: Candidate.concrete_out_jacks ~place ctx owner
+  in
+  let inputs =
+    match Candidate.concrete_card_in_jacks ~place ctx owner with
+    | Candidate.Card_in_polyphonic_group -> Alcotest.fail "expected a Keeper"
+    | Candidate.Card_in_finite jacks ->
+        { FC.target = owner; port = FC.In_tool_run } :: jacks
+  in
+  let targets =
+    inputs @ List.map (fun (jack : FC.in_jack) -> { jack with target = addr "keeper:reader" }) inputs
+  in
+  let check from_jack to_jack landed =
+    let cable : Patchbay_signal.cable =
+      { id = "edge"; from_jack; to_jack; filter = Patchbay_signal.Filter_any
+      ; wake = FC.Wake_now; exclude_actor = false; gate = None }
+    in
+    let walk = Patchbay_walks.check ~is_operator_keeper:(fun _ -> true) [ doc.id, [], [ cable ] ] in
+    let tool = Patchbay_tool_cables.check [ doc.id, [], [ cable ] ] in
+    let matches =
+      List.for_all (function Patch_walk_laws.Connector_path_unpaired _ -> true | _ -> false) walk
+      && List.for_all (function Tool_cable_laws.Tool_input_unjudged _ -> true | _ -> false) tool
+      && Result.is_ok (FC.validate_cable_payload_refs from_jack to_jack)
+    in
+    let pair = FC.out_jack_to_string from_jack ^ " -> " ^ FC.in_jack_to_string to_jack in
+    Alcotest.(check bool) pair matches (Result.is_ok landed)
+  in
+  List.iter
+    (fun from_jack ->
+      let landed =
+        Dock.check_targets ~is_admin:true ~catalog ~peers:[]
+          ~subject:(Board.Drag_cable_from_jack from_jack)
+          ~targets:(List.map (fun jack -> Board.Snap_in_jack jack) targets) doc
+      in
+      List.iter2 (check from_jack) targets landed)
+    outputs
 
 let () =
   Alcotest.run "patchbay_dock"
@@ -442,5 +492,7 @@ let () =
             test_a_walk_takes_an_event_but_cannot_intercept_the_channel
         ; Alcotest.test_case "a channel can be drawn one cable at a time" `Quick
             test_a_channel_can_be_drawn_one_cable_at_a_time
+        ; Alcotest.test_case "Keeper drag targets agree with the save rules" `Quick
+            test_dock_agrees_with_the_saved_wiring
         ] )
     ]

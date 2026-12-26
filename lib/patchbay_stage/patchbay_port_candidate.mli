@@ -50,6 +50,12 @@ val candidate_out_options :
   place:cable_place -> Patchbay_drop_board.patch_context -> Patchbay_first_class.module_addr ->
   Patchbay_drop_intake.intake_option list
 
+val paired_outputs :
+  ctx:Patchbay_drop_board.patch_context -> src:Patchbay_first_class.module_addr ->
+  dst:Patchbay_first_class.module_addr -> Patchbay_drop_intake.intake_option list option
+(** [Some choices] when each offered output leads to a single input.
+    [None] leaves both ends to the ordinary card questions. *)
+
 type in_candidates_result =
   | In_output_only
   | In_blocked_by_authority

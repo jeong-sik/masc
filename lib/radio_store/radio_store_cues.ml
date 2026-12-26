@@ -71,11 +71,14 @@ let announce db (ctx : Clock.context) ~outputs ~returns (shift : Laws.shift) =
   let channel = ctx.place.channel and slot = Presenters.place ctx.place and host = shift.sh_host in
   let* binding = Signal.presenter_line ~outputs Signal.Laws.From_wire (Some host) in
   let* name = occurrence shift in
-  let coalesce = Printf.sprintf "shift:%s:%s" channel.id host in
   let common =
     payload { channel = channel.id; host; start = slot.sl_start; until = slot.sl_end }
     @ [ "shift_id", `String shift.sh_id; "show_title", `String slot.sl_title ] in
   let post phase kind make =
+    (* Starting the clock inside the closing window posts both cues in
+       this transaction. Only a later cue of the same kind supersedes
+       one waiting for this presenter. Keep the receipt key unchanged. *)
+    let coalesce = Printf.sprintf "%s:%s:%s" (Signal.kind_to_string kind) channel.id host in
     Signals.once_for_host db ~binding ~host kind make ~key:("shift-" ^ phase ^ ":" ^ name)
       ~coalesce ~returns ~at:ctx.at in
   let* opened = post "start" Signal.Laws.Shift_start (fun () ->

@@ -2512,6 +2512,21 @@ let test_turn_runtime_redacts_the_stable_identity_mount () =
     (String_util.contains_substring relogin_raw relogin_token);
   if not (String_util.contains_substring relogin_raw "[REDACTED]")
   then Alcotest.failf "re-login token was not redacted: %s" relogin_raw;
+  (* The account in use has no token in the file, so the Keeper is not logged
+     in here any more. The container still shows the file, and in it the token
+     of the other account. *)
+  let other_token = "central-token-of-the-other-account" in
+  write_file
+    hosts_path
+    ("github.com:\n    users:\n        other-user:\n            oauth_token: "
+     ^ other_token
+     ^ "\n        keeper-user:\n    user: keeper-user\n");
+  Unix.chmod hosts_path 0o600;
+  let other_raw = execute other_token in
+  Alcotest.(check bool) "the other account's token never reaches response" false
+    (String_util.contains_substring other_raw other_token);
+  if not (String_util.contains_substring other_raw "[REDACTED]")
+  then Alcotest.failf "the other account's token was not redacted: %s" other_raw;
   let container_root = Keeper_sandbox.container_root meta.name in
   let container_masc_dir =
     Keeper_sandbox_runtime.container_masc_config_dir ~container_root

@@ -587,17 +587,9 @@ let start ?request_authority ?registration_client_name ?transports ?registration
         ~keeper ~provider_id:provider.id ~account
     in
     (match Keeper_github_login_lane.credential ~config ~keeper_name:keeper ~hostname with
-     | Error
-         (( Keeper_github_login_lane.Keeper_meta_unreadable _
-          | Keeper_github_login_lane.Endpoint_unresolved _ ) as refusal) ->
-       (* Neither is fixed by logging in again, so neither gets that advice. *)
-       Error (Keeper_github_login_lane.credential_error_to_string refusal)
-     | Error (Keeper_github_login_lane.Host_identity_unavailable _ as problem) ->
-       Error
-         (Printf.sprintf
-            "GitHub uses %s's GitHub CLI token (%s). Authenticate this keeper via the dashboard Keeper Identity panel or run 'gh auth login'."
-            keeper
-            (Keeper_github_login_lane.credential_error_to_string problem))
+     (* The refusal of a Keeper that is not logged in says how to log it in.
+        Any other is not fixed by that. *)
+     | Error refusal -> Error (Keeper_github_login_lane.credential_error_to_string refusal)
      | Ok (Keeper_github_login_lane.Host_token _ | Keeper_github_login_lane.Endpoint_login _) ->
        (* An endpoint login is not checked here: the catalog below is its
           first request from the endpoint, and its failure names the cause. *)

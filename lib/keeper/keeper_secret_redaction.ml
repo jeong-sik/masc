@@ -167,14 +167,20 @@ let add_mapping_scalar_values ~(redact_identity_scalars : bool) value acc =
           | Some separator ->
             let key = String.trim (String.sub line 0 separator) in
             let value_start = separator + 1 in
-            let scalar =
-              String.sub line value_start (String.length line - value_start)
-              |> String.trim
-              |> strip_matching_quotes
+            let after_key = String.sub line value_start (String.length line - value_start) in
+            let add_scalar text acc =
+              add_value (String.trim text |> strip_matching_quotes) acc
             in
             if redact_identity_scalars
                || Secret_patterns.is_credential_shaped_scalar_key key
-            then add_value scalar acc
+            then (
+              let acc = add_scalar after_key acc in
+              (* A blank and a [#] begin a comment, and gh sends the scalar
+                 without it. Between quotes they belong to the scalar, so the
+                 whole text stays a value too. *)
+              match String.split_first ~sep:" #" after_key with
+              | Some (scalar, _comment) -> add_scalar scalar acc
+              | None -> acc)
             else acc)
        acc
 

@@ -1683,10 +1683,12 @@ let claude_code_person_execution
 ;;
 
 let ignored_acp_file_credential (provider : Runtime_schema.provider) =
-  match provider.acp, provider.credentials with
-  | Some { driver = (Kimi_code | Mistral_vibe); _ }, Some (File path) ->
-    not (Filename.is_relative path)
-  | (Some _ | None), (Some _ | None) -> false
+  match provider.credentials with
+  | None | Some (Env _ | Inline _) -> false
+  | Some (File path) ->
+    (match provider.acp with
+     | Some { driver = (Kimi_code | Mistral_vibe); _ } -> not (Filename.is_relative path)
+     | None | Some { driver = (Antigravity | Muse_code | Grok_build); _ } -> false)
 ;;
 
 let acp_execution (provider : Runtime_schema.provider)

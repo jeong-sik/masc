@@ -896,7 +896,7 @@ max-context = 1007997
    booked under one: the account beside it is on the same login. *)
 let test_only_antigravity_takes_a_credential_file () =
   let file = "/nowhere/login" in
-  let login driver credentials =
+  let login ~ignored_file driver credentials =
     let source =
       Printf.sprintf
         {|[providers.p]
@@ -918,6 +918,11 @@ max-context = 1000
         (String.concat "; "
            (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
     | Ok cfg ->
+      (match Runtime_schema.provider_of_id cfg "p" with
+       | None -> failf "%s: missing provider p" driver
+       | Some provider ->
+         check bool (driver ^ " warns only when a declared file is ignored") ignored_file
+           (Runtime_adapter.ignored_acp_file_credential provider));
       (match Runtime_instance.partition_bindings cfg cfg.bindings with
        | [ ({ execution = Runtime_execution.Acp exec; _ } as runtime) ], [] ->
          if Option.is_none exec.oauth_source then
@@ -934,7 +939,11 @@ max-context = 1000
   List.iter
     (fun (driver, expected) ->
        let check_login label expected credentials =
-         check (option (option string)) (driver ^ " " ^ label) expected (login driver credentials)
+         let ignored_file =
+           match expected with Some None -> true | None | Some (Some _) -> false
+         in
+         check (option (option string)) (driver ^ " " ^ label) expected
+           (login ~ignored_file driver credentials)
        in
        check_login "absolute file" expected (from_file file);
        check_login "relative file" None (from_file "relative/login");

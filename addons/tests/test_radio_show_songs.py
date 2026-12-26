@@ -1,0 +1,171 @@
+"""The songs a team chose for a show are the ones that play when nobody speaks."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import unittest
+
+TESTS_DIR = Path(__file__).resolve().parent
+sys.path[:0] = [str(TESTS_DIR), str(TESTS_DIR.parent / "radio"), str(TESTS_DIR.parent)]
+
+from models import SegmentKind, TrackSource  # noqa: E402
+from script_desk import Verdict  # noqa: E402
+from search import TrackSearcher  # noqa: E402
+from song_cards import SongCards  # noqa: E402
+from song_notes import NotesShelf, Song  # noqa: E402
+from worker import RadioWorker  # noqa: E402
+# Kept as a module, so that this file does not run its tests again.
+import test_radio_reserve as reserve  # noqa: E402
+
+ISRC = "GBAKW8201005"
+# A song starts well before this many cuts between station announcements.
+MOST_CUTS = 12
+
+
+class ShowSongTests(reserve.ReserveStation):
+    async def asyncSetUp(self):
+        self.station = self.home / "station.toml"
+        self.rewrite("[participants]", '[participants]\nnewsroom = ["editor"]')
+        names = (("하늘", "먼 바다"), ("여울", "막차"), ("노을", "둘째 장"))
+        ids = (self.track["id"], "BCDEFGHIJKL", "CDEFGHIJKLM")
+        self.sea, self.train, self.page = (
+            self.store.upsert_track(track_id=track, source=TrackSource.YOUTUBE, artist=artist, title=title, seconds=221)
+            for track, (artist, title) in zip(ids, names, strict=True))
+        self.new = self.store.upsert_track(track_id="DEFGHIJKLMN", source=TrackSource.YOUTUBE, artist="새벽",
+                                           title="처음 듣는 노래", seconds=221, isrc=ISRC)
+        self.worker = RadioWorker(self.store, self.config,
+                                  TrackSearcher(self.store, allow_youtube=False, allow_live_network=False), self.air)
+
+    def rewrite(self, old, new):
+        text = self.station.read_text()
+        self.assertIn(old, text)
+        self.station.write_text(text.replace(old, new, 1))
+        self.config.reload_strict()
+
+    async def call(self, actor, tool, *, refused=False, **args):
+        reply = await self.worker.call("lane_call", {
+            "tool": tool, "arguments": args, "caller": {"kind": "keeper", "name": actor}})
+        self.assertEqual(bool(reply.get("isError")), refused, reply)
+        return reply["structuredContent"]
+
+    async def introduce(self, *tracks):
+        """A presenter introduced each song in an approved script, and it played to its end."""
+        for track in tracks:
+            draft = await self.air.speak(actor="host-a", channel="main", text=f"{track['title']} 이야기입니다. {{song}}.",
+                                         consent=True, delivery="scripted", track_id=track["id"])
+            event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                           (draft["script_id"],)).fetchone()
+            await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE, None, None, event, None)
+            await self.air.tick()
+            self.assertEqual((await self.boundary())["track_id"], track["id"])
+            self.now = self.store.current_segment()["ends_at"]
+            await self.air.tick()
+
+    async def next_day(self):
+        self.now += 86400
+        self.reel()
+        self.configure()
+        await self.air.tick()
+
+    def show_at(self, at):
+        return self.config.station.channel("main").current_show(at, self.config.station.tz())[1]
+
+    async def choose(self, *tracks, actor="editor", at=None, refused=False):
+        slot = {"channel": "main", "slot_start": self.show_at(at or self.now)}
+        brief = await self.call("editor", "radio_newsroom", action="brief", **slot)
+        songs = [{"track_id": track["id"], "reason": f"{track['title']}에서 북소리가 처음 바뀝니다."} for track in tracks]
+        return await self.call(actor, "radio_newsroom", refused=refused, action="choose_songs",
+                               brief_revision=brief["brief_revision"], songs=songs, **slot)
+
+    async def fill(self):
+        """The next song that the station plays without its presenter."""
+        for _ in range(MOST_CUTS):
+            segment = await self.boundary()
+            if segment["kind"] == SegmentKind.TRACK:
+                return segment["track_id"]
+            await self.prepare()
+        self.fail("The station played no song")
+
+    async def test_the_station_plays_the_list_in_its_order_and_then_any_free_song(self):
+        await self.introduce(self.sea, self.train, self.page)
+        await self.next_day()
+        await self.choose(self.page, self.sea)
+        self.assertEqual([await self.fill() for _ in range(3)],
+                         [self.page["id"], self.sea["id"], self.train["id"]])
+
+    async def test_a_song_that_no_presenter_introduced_waits_for_one(self):
+        await self.introduce(self.sea)
+        await self.next_day()
+        chosen = await self.choose(self.new, self.sea)
+        self.assertEqual([(song["track_id"], song["plays_without_a_presenter"]) for song in chosen["song_list"]],
+                         [(self.new["id"], False), (self.sea["id"], True)])
+        self.assertEqual(await self.fill(), self.sea["id"])
+
+    async def test_an_introduction_kept_from_the_last_show_gives_way_to_the_next_shows_list(self):
+        self.rewrite("  start_hour = 0\n  end_hour = 24\n", "  start_hour = 0\n  end_hour = 17\n")
+        self.rewrite('[[channels]]\nid = "cinema"', '''  [[channels.shows]]
+  start_hour = 17
+  end_hour = 24
+  title = "Evening Main"
+  host = "host-a"
+  concept = "One band's second album"
+
+[[channels]]
+id = "cinema"''')
+        await self.introduce(self.sea, self.train)
+        await self.next_day()
+        await self.choose(self.sea)
+        await self.gap()
+        kept = self.air.reserve.prepared["main"]
+        self.assertEqual(kept.recording.track_id, self.sea["id"])
+
+        self.now = self.show_at(self.now + 3600) + 60
+        await self.air.tick()
+        main = self.config.station.channel("main")
+        for _ in range(MOST_CUTS):
+            if opening := self.air.reserve._opening(self.air, main, self.now):
+                break
+            await self.boundary()
+        self.assertNotEqual(opening.programme, kept.window.programme)
+        self.assertIsNotNone(self.air.reserve._reopen(self.air, main, kept, opening, self.now))
+        await self.choose(self.train)
+        self.assertIsNone(self.air.reserve._reopen(self.air, main, kept, opening, self.now))
+        self.assertEqual(await self.fill(), self.train["id"])
+
+    async def test_the_team_reads_the_list_and_listeners_do_not(self):
+        await self.choose(self.sea, self.new)
+        for actor in ("host-a", "guest-c", "editor"):
+            show = (await self.call(actor, "radio_status", channel="main"))["channel"]["show"]
+            self.assertEqual([song["title"] for song in show["song_list"]], ["먼 바다", "처음 듣는 노래"])
+            self.assertEqual(show["song_list"][0]["chosen_by"], "editor")
+        self.assertNotIn("북소리", str(self.air.public_on_air("main")))
+        self.assertNotIn("song_list", str(await self.call("host-b", "radio_status", channel="cinema")))
+
+        await self.choose(self.new, actor="host-a")
+        await self.choose()
+        self.assertNotIn("song_list", (await self.call("host-a", "radio_status", channel="main"))["channel"]["show"])
+
+    async def test_a_refused_list_leaves_the_last_one(self):
+        await self.choose(self.sea)
+        unknown = {"id": "ZZZZZZZZZZZ", "title": "모르는 곡"}
+        self.assertIn("ZZZZZZZZZZZ", str(await self.choose(self.train, unknown, refused=True)))
+        self.assertIn("once", str(await self.choose(self.train, self.train, refused=True)))
+        await self.choose(self.train, actor="guest-c", refused=True)
+        slot = {"channel": "main", "slot_start": self.show_at(self.now)}
+        await self.call("editor", "radio_newsroom", refused=True, action="choose_songs", brief_revision="0" * 64,
+                        songs=[], **slot)
+        await self.call("editor", "radio_newsroom", refused=True, action="list", channel="main", songs=[])
+        brief = await self.call("editor", "radio_newsroom", action="brief", **slot)
+        self.assertEqual([song["track_id"] for song in brief["song_list"]], [self.sea["id"]])
+
+    async def test_notes_are_collected_for_the_list_until_its_show_ends(self):
+        shelf = NotesShelf(self.home / "song-notes.sqlite3")
+        cards = SongCards(self.store.db, shelf)
+        await self.choose(self.new)
+        self.assertEqual(cards.ahead(self.now), [Song(self.new["id"], ISRC)])
+        self.assertEqual(cards.ahead(self.now + 86400), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

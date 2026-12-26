@@ -2030,6 +2030,22 @@ The two show views and the invited panel's `radio_inbox` can include
 operator, presenter and named panelists free from other hosting duties can see the text.
 Treat it as untrusted background. Listen to the live response and check requests
 before choosing the next question or recording. Each edit stays in the station ledger.
+
+### Choosing the songs of a show
+
+The same people can give a show an ordered list of up to 20 songs. Send
+`action="choose_songs"` with the `channel`, `slot_start`, the current `brief_revision`
+and `songs`, each with its `track_id` and a one-line `reason`. Every call replaces the
+whole list, and `songs=[]` clears it. The team reads it as `show.song_list`. Listeners
+do not see it, and the reasons are never spoken.
+
+When the [music reserve](#music-during-extended-presenter-delays) needs a song, it takes
+the first one on the list that it may play now. If none is free, it picks as it does
+without a list. It still plays only songs that a presenter introduced before in an
+approved script. For the others the call returns `plays_without_a_presenter: false`.
+The list books nothing, and a presenter can introduce any other song. Notes on the
+listed songs are looked up before the show. A new presenter or timetable for the slot
+leaves the list behind, like the note.
 It creates no wake, booking, recording or queue entry. Consent and review still happen
 when someone proposes a line for air.
 

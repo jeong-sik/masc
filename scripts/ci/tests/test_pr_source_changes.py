@@ -87,6 +87,7 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/test_radio_receiver_version.py",
             "addons/tests/test_radio_song_notes.py",
             "addons/tests/test_radio_song_cards.py",
+            "addons/tests/test_radio_show_songs.py",
             "addons/tests/test_radio_recording_decider.py",
             "addons/tests/test_radio_canonical_recordings.py",
             "addons/tests/test_radio_station_in_ocaml.py",

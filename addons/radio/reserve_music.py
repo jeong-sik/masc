@@ -357,6 +357,14 @@ class MusicReserve:
                          len(reviewed) - len(free), len(free) - len(long_enough),
                          len(long_enough) - len(playable))
 
+    def needs_no_presenter(self, air, channel: str, now: float) -> set[str]:
+        """The songs that may play with the station's own introduction, whenever rotation allows it."""
+        plan = self.current_policy()
+        if not plan or channel not in plan.channels:
+            return set()
+        return self._playable(air, {song.track_id for song in _approved(air.store, channel, now)
+                                    if song.seconds >= plan.min_seconds})
+
     def status(self, air, ch, now, *, actor=None, include_desk=False, panel_return=False):
         # A status read must never withdraw an introduction or reset preparation retries.
         if air.config.last_error:
@@ -375,6 +383,9 @@ class MusicReserve:
 
     def _choose(self, air, channel, now, day, deadline) -> tuple[Recording, float | None] | None:
         songs = self.inventory(air, channel, now, day, self.plan.min_seconds).fitting(now, deadline)
+        for wanted in air.show_songs.on_now(air.config.station.channel(channel), now):
+            if wanted in songs:
+                return songs[wanted], None
         choices = list(songs)
         if choices:
             return songs[secrets.choice(choices)], None
@@ -497,6 +508,10 @@ class MusicReserve:
         # A new day frees songs again, so an early return is no longer needed.
         if pick.window.day != opening.day:
             return None
+        if pick.window.programme != opening.programme:
+            wanted = air.show_songs.on_now(ch, now)
+            if wanted and pick.recording.track_id not in wanted:
+                return None
         clip = replace(pick.clip, rotation=Rotation("reserve", end=opening.deadline))
         pick = replace(pick, window=opening, clip=clip)
         return pick if self._can_start(air, ch, opening.programme, pick, now, now) else None

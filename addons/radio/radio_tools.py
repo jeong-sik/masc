@@ -9,6 +9,7 @@ from radio_mcp import closed, tool_description
 import report_excerpt
 from script_desk import AUTHORED_GUIDANCE, Verdict
 from shift_log import HOST_LINE_WINDOW
+from show_songs import ACTION as SONG_LIST_ACTION, SONGS
 from stage import CUE_MODES
 
 NAME = "radio"
@@ -39,7 +40,8 @@ SPEECH_PROFILE = closed({
     "models": VOICE_PLAN, "backchannel_models": VOICE_PLAN, "supertonic_voice": STR,
 })
 NEWSROOM_ACTIONS = (
-    "submit", "list", "calendar", "headlines", "leads", "read_source", "resolve", "offer_music", *BRIEF_ACTIONS,
+    "submit", "list", "calendar", "headlines", "leads", "read_source", "resolve", "offer_music", SONG_LIST_ACTION,
+    *BRIEF_ACTIONS,
 )
 DELIVERY = {"type": "string", "enum": list(Delivery)}
 ALLOW_STATION_MUSIC = {
@@ -436,6 +438,10 @@ TOOL_SPECS = {
         "is missing. To submit, resend all retained sources with state=ready and note what changed. "
         "Use comparison for a different recording of the same song and discovery for a different song. "
         "Send years_ago with new sources to change the interval. Omit it to clear. Check original sources. "
+        "To give the show its songs, send choose_songs with the current brief_revision and songs in playing order, "
+        "each with a private reason that ties it to the show's question. It replaces the whole list and [] clears "
+        "it. When nobody speaks, the station plays the first one that is free. Presenters stay free to choose. "
+        "plays_without_a_presenter=false means a presenter has to introduce that song first. "
         "If brief includes excerpt_sources, read the transcript and check the timed passage on the official "
         "channel before using prepare with excerpt. Omission removes the previous excerpt. "
         "For a solo presenter, prepare can set story_after_songs for a private story cue after that many "
@@ -454,6 +460,7 @@ TOOL_SPECS = {
             "years_ago": {"type": "integer", "minimum": 1},
             "music_sources": MUSIC_SOURCES,
             "music_check": MUSIC_CHECK,
+            "songs": SONGS,
             "excerpt": report_excerpt.SCHEMA,
             "story_after_songs": {"type": "integer", "minimum": 0, "maximum": HOST_LINE_WINDOW},
             "month": {**STR, "maxLength": 7},

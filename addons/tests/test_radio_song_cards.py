@@ -90,7 +90,7 @@ class SongCardTests(ScriptDeskCase):
                                         seconds=100, isrc="GBAKW8201005")
         self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=5.0, track_id=other["id"], now=self.now)
         self.cards.look_for([self.track["id"]])
-        self.assertEqual(self.cards.ahead(), [Song(notes.VIDEO, notes.ISRC), Song("0123456789a", "GBAKW8201005")])
+        self.assertEqual(self.cards.ahead(self.now), [Song(notes.VIDEO, notes.ISRC), Song("0123456789a", "GBAKW8201005")])
 
         self.services.silent = ("musicbrainz.org",)
         with self.assertLogs("radio.song_cards", "INFO"):

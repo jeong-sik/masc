@@ -410,11 +410,11 @@ class SongNotesPageTests(unittest.IsolatedAsyncioTestCase):
                                         title="Town Called Malice", seconds=170, isrc=ISRC)
         song = self.aired(SegmentKind.TRACK, self.now - 10, track=apple, status=SegmentStatus.PLAYING)
         # Matching title, artist and ISRC alone do not establish a recording link.
-        self.assertEqual(song_cards.SongCards(self.store.db, self.shelf).ahead(), [Song(None, ISRC)])
+        self.assertEqual(song_cards.SongCards(self.store.db, self.shelf).ahead(self.now), [Song(None, ISRC)])
         self.assertIsNone((await self.page(song))["cover"])
 
         self.store.link_recordings(f"isrc:{ISRC}", [VIDEO, apple["id"]], isrc=ISRC)
-        self.assertEqual(song_cards.SongCards(self.store.db, self.shelf).ahead(), [Song(VIDEO, ISRC)])
+        self.assertEqual(song_cards.SongCards(self.store.db, self.shelf).ahead(self.now), [Song(VIDEO, ISRC)])
         self.assertEqual((await self.page(song))["cover"], song_notes.picture_path(self.shelf.answers(
             [f"cover:{VIDEO}"], 0.0)[f"cover:{VIDEO}"]))
 

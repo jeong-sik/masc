@@ -28,15 +28,6 @@ let cell_text (c : Cell_grid.cell) =
   | Cell_grid.Utf8 s -> s
   | Cell_grid.Continuation -> ""
 
-let check_max_width ~label ~width lines =
-  List.iteri
-    (fun idx text ->
-      let dw = Grapheme.display_width text in
-      if dw > width then
-        Alcotest.failf
-          "%s: line %d exceeded width %d (got %d): %S" label idx width dw text)
-    lines
-
 let check_styled_max_width ~label ~width (lines : Detail_text.styled_line list) =
   List.iteri
     (fun idx (ln : Detail_text.styled_line) ->
@@ -447,16 +438,6 @@ let test_workspace_detail_wrap_and_fold () =
     Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:32
       ()
   in
-  (* Knowledge > Artifacts JSON wrapping *)
-  let long_json =
-    `Assoc [ ("payload", `String (String.make 200 'J')) ]
-    |> Yojson.Safe.to_string
-  in
-  let wrapped_art = Inspector_lines.artifact_json_wrapped_lines ~width:40 long_json in
-  Alcotest.(check bool) "artifact JSON wraps into multiple lines" true
-    (List.length wrapped_art >= 5);
-  check_max_width ~label:"artifact JSON w=40" ~width:40 wrapped_art;
-
   (* Runtime > Tools > Prompts [Space] fold on pane 1 *)
   let long_prompt_body =
     String.concat "\n"

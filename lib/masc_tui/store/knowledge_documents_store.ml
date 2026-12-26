@@ -377,30 +377,6 @@ let step_artifact_search_match ~delta ~match_count t =
     let idx = if next < 0 then next + match_count else next in
     { t with Knowledge_state.artifact_search_match_idx = idx }
 
-let artifact_revision_step ~delta t =
-  match Observed.to_option t.Knowledge_state.active_artifact_detail with
-  | None -> None
-  | Some d ->
-      let revs =
-        d.revisions
-        |> List.map (fun (r : Wire_artifacts.artifact_revision_summary) -> r.revision)
-        |> List.sort_uniq Int.compare
-      in
-      let rec index_of i = function
-        | [] -> None
-        | r :: rest ->
-            if Int.equal r d.artifact.revision then Some i else index_of (i + 1) rest
-      in
-      (match index_of 0 revs with
-      | None -> None
-      | Some idx ->
-          let target_idx = idx + delta in
-          if target_idx < 0 || target_idx >= List.length revs then None
-          else
-            Option.map
-              (fun rev -> (d.artifact.id, rev))
-              (List.nth_opt revs target_idx))
-
 let apply_wiki_index ~observed_at idx t =
   let on_wiki = Nav.equal_knowledge_tab t.Knowledge_state.active_tab Nav.Knowledge_wiki in
   let was_unloaded = Option.is_none (Observed.to_option t.Knowledge_state.wiki_index) in
@@ -1136,22 +1112,52 @@ let close_active_doc_tab t =
       | None -> t)
   | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> t
 
-let artifact_detail_for_entry (a : Wire_artifacts.artifact_entry) t =
-  match Observed.to_option t.Knowledge_state.active_artifact_detail with
-  | Some detail when String.equal detail.artifact.id a.id -> Some detail
-  | Some _ | None -> None
+let artifact_observation_for_entry (a : Wire_artifacts.artifact_entry) t =
+  let slot = t.Knowledge_state.active_artifact_detail in
+  let matches =
+    match slot with
+    | Observed.Value { data; _ } -> String.equal data.artifact.id a.id
+    | Observed.Loading _ | Observed.Failed _ | Observed.Absent | Observed.Unreported ->
+        Option.equal String.equal t.active_artifact_detail_target (Some a.id)
+  in
+  if matches then slot else Observed.unreported
 
-let artifact_detail_failure_for_entry (a : Wire_artifacts.artifact_entry) t =
-  match t.Knowledge_state.active_artifact_detail with
-  | Observed.Failed { reason; _ }
-    when Option.equal String.equal t.Knowledge_state.active_artifact_detail_target (Some a.id) ->
-      Some reason
-  | Observed.Failed _
-  | Observed.Loading _
-  | Observed.Value _
-  | Observed.Absent
-  | Observed.Unreported ->
-      None
+let artifact_detail_for_entry a t =
+  Observed.to_option (artifact_observation_for_entry a t)
+
+let artifact_detail_failure_for_entry a t =
+  match artifact_observation_for_entry a t with
+  | Observed.Failed { reason; _ } -> Some reason
+  | Observed.Loading _ | Observed.Value _ | Observed.Absent | Observed.Unreported -> None
+
+let selected_artifact_detail t =
+  match selected_artifact t with
+  | Some a -> artifact_observation_for_entry a t
+  | None -> Observed.unreported
+
+let artifact_revision_step ~delta t =
+  match Observed.to_option (selected_artifact_detail t) with
+  | None -> None
+  | Some d ->
+      let revs =
+        d.revisions
+        |> List.map (fun (r : Wire_artifacts.artifact_revision_summary) -> r.revision)
+        |> List.sort_uniq Int.compare
+      in
+      let rec index_of i = function
+        | [] -> None
+        | r :: rest ->
+            if Int.equal r d.artifact.revision then Some i else index_of (i + 1) rest
+      in
+      (match index_of 0 revs with
+      | None -> None
+      | Some idx ->
+          let target_idx = idx + delta in
+          if target_idx < 0 || target_idx >= List.length revs then None
+          else
+            Option.map
+              (fun rev -> (d.artifact.id, rev))
+              (List.nth_opt revs target_idx))
 
 let apply_artifact_detail ~observed_at detail t =
   {

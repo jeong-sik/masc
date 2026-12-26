@@ -144,6 +144,17 @@ val artifacts_filtered : Knowledge_state.t -> Wire_artifacts.artifact_entry list
     contains the filter text. *)
 
 val selected_artifact : Knowledge_state.t -> Wire_artifacts.artifact_entry option
+val artifact_observation_for_entry :
+  Wire_artifacts.artifact_entry ->
+  Knowledge_state.t ->
+  Wire_artifacts.published_artifact_detail Observed.t
+(** A read of another publication tells us nothing about this one, even
+    when their bodies have the same digest. *)
+
+val selected_artifact_detail :
+  Knowledge_state.t -> Wire_artifacts.published_artifact_detail Observed.t
+(** The selected publication's observation, or [Unreported] without a selection. *)
+
 val artifact_detail_for_entry :
   Wire_artifacts.artifact_entry ->
   Knowledge_state.t ->

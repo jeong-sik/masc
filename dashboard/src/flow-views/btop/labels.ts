@@ -1,6 +1,6 @@
 /** The words of the look that are no Keeper's: questions, the numbers of the whole, the hours, the flows. */
 
-import { at, el, keyed, put } from '../kit/elements'
+import { at, caption, el, keyed, put, type Caption } from '../kit/elements'
 import type { Faces } from '../kit/faces'
 import type { Lighting } from '../kit/lighting'
 import { amount, amountParts, fitLines, spanOf, sumOf, sumText, type Measure } from '../kit/words'
@@ -17,7 +17,7 @@ export interface Labels {
   readonly shine: (shine: Lighting) => void
   readonly past: (scene: FlowScene, plan: Plan, slot: number | null) => void
   /** Words beside a thing or a hand. */
-  readonly say: (words: { readonly text: string; readonly x: number; readonly y: number; readonly refused: boolean } | null) => void
+  readonly say: (words: Caption | null) => void
 }
 
 const twoDigits = (n: number) => String(n).padStart(2, '0')
@@ -47,8 +47,8 @@ export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): La
   const working = el('div', 'who', el('span', 'num', '', el('small', '')), el('span', 'what'), el('span', 'tick'))
   const disk = el('div', 'disk', el('span', 'num', '', el('small', '', '%')), el('span', '', '디스크'), el('div', 'm', el('span', 'bar'), el('span', 'lit', el('i', '')))), time = el('time', '')
   const numbers = el('aside', '', working, disk, time)
-  const day = el('p', 'day', el('span', '', '하루'), el('b', '')), then = el('p', 'then-time'), words = el('div', 'words')
-  layer.append(numbers, day, then, words)
+  const day = el('p', 'day', el('span', '', '하루'), el('b', '')), then = el('p', 'then-time'), words = caption('words')
+  layer.append(numbers, day, then, words.element)
   const hours = keyed<{ readonly key: string; readonly x: number; readonly y: number }>(layer, (h) => h.key, (h) => el('span', 'hour', h.key), (h, element) => { at(element, h.x, h.y) })
 
   const peaks = keyed<{ readonly slot: number; readonly text: string; readonly x: number; readonly y: number }>(layer, (p) => String(p.slot), () => el('span', 'peak'), (p, element) => { at(element, p.x, p.y); put(element, p.text) })
@@ -176,12 +176,6 @@ export function labelsIn(layer: HTMLElement, faces: Faces, measure: Measure): La
       at(then, left, plan.head.floor + 3)
       hours.each((hour, element) => { element.classList.toggle('off', hour.x > left - 18 && hour.x < left + wide) })
     },
-    say(said) {
-      words.hidden = said === null
-      if (said === null) return
-      put(words, said.text)
-      words.classList.toggle('refused', said.refused)
-      at(words, said.x, said.y)
-    },
+    say: words.show,
   }
 }

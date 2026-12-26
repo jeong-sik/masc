@@ -183,5 +183,5 @@ time { display: block; color: #ffe9c4; text-shadow: 0 0 22px rgb(255 190 110 / 0
 .k.past:not(.then) > :not(.pf) { opacity: 0.16; }
 .k.past .trio, .k.past .q, .k.past .mq, .k.past .lefts, .k.past .own { opacity: 0.16; }
 
-.words { z-index: 2; white-space: nowrap; padding: 5px 11px 6px; border-radius: 99px; background: rgb(24 19 17 / 0.96); color: var(--lit); font: 600 14px/1.25 var(--kr); }
+.words { z-index: 2; padding: 5px 11px 6px; border-radius: 99px; background: rgb(24 19 17 / 0.96); color: var(--lit); font: 600 14px/1.25 var(--kr); }
 .words.refused { color: #ffab8f; }

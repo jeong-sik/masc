@@ -114,7 +114,7 @@ export function mount(stage: LookStage): Drawing {
   }
 
   function speak(at: Plan, facts: FlowScene): void {
-    if (pull?.refusal !== undefined && pull.refusal !== null) words.say({ text: pull.refusal, x: Math.min(pull.x + 20, at.width - 230), y: Math.min(pull.y + 18, at.height - 40), refused: true })
+    if (pull?.refusal !== undefined && pull.refusal !== null) words.say({ text: pull.refusal, x: pull.x + 20, y: pull.y + 18, refused: true })
     else words.say(words.spokenName(facts, at, pull === null ? lit : pull.over === null ? null : { kind: 'keeper', id: pull.over }))
   }
 

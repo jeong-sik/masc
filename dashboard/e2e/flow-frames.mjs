@@ -45,6 +45,27 @@ export async function checkFlowFrames(browser, base) {
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
       await page.waitForFunction(() => window.frameProbe().opened !== null)
       assert.deepEqual(await page.evaluate(() => window.frameProbe().opened), target)
+      if (opaque.has(view) || view === 'cult') {
+        // Keep one flow focused across renames. Wait for the actual DOM transition,
+        // including renderers that prepare a new scene over several draws.
+        const name = '모두가전해준소식'.repeat(12)
+        const label = page.locator('#stage .flow-caption')
+        await page.evaluate(name => window.focusTitle(name), name)
+        await label.waitFor({ state: 'visible' })
+        const bounds = await label.evaluate(el => {
+          const { left, top, right, bottom } = el.getBoundingClientRect()
+          return {
+            left, top, right, bottom, text: el.textContent,
+            overflow: el.scrollWidth - el.clientWidth, extraHeight: el.scrollHeight - el.clientHeight,
+          }
+        })
+        assert.ok(bounds.text.includes(name), view + ' omitted part of a clipped title')
+        const { width, height } = page.viewportSize()
+        assert.ok(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= width && bounds.bottom <= height, view + ' caption outside')
+        assert.ok(bounds.overflow <= 1 && bounds.extraHeight <= 1, view + ' clipped its caption')
+        await page.evaluate(() => window.focusTitle('소식…'))
+        await label.waitFor({ state: 'hidden' })
+      }
       if (view === 'machine') {
         const tag = await page.locator('#stage .tag').first().boundingBox()
         assert.ok(tag, 'no delivery tag')

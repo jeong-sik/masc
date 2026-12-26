@@ -1,7 +1,7 @@
 /** Puts the machine together: a new scene moves its parts, a hand moves its cables, and after that it rests. */
 
 import { arrivals } from '../kit/arrivals'
-import { el, keyed, put } from '../kit/elements'
+import { captionAt, el, keyed, put } from '../kit/elements'
 import { facesWith } from '../kit/faces'
 import { flowOf, handOn, type Pull } from '../kit/hand'
 import { lightingOf } from '../kit/lighting'
@@ -38,7 +38,7 @@ export function mount(stage: LookStage): Drawing {
   wires.className = 'wires'
   light.className = 'light'
   const display = el('div', 'display unit'), glass = el('div', 'glass'), screen = document.createElement('canvas')
-  const rackBody = el('div', 'unit'), boardBody = el('div', 'unit'), say = el('div', 'say'), noFlow = el('div', 'nothing'), noKeeper = el('div', 'nothing'), holes = el('div', 'holes')
+  const rackBody = el('div', 'unit'), boardBody = el('div', 'unit'), say = el('div', 'flow-caption say'), noFlow = el('div', 'nothing'), noKeeper = el('div', 'nothing'), holes = el('div', 'holes')
   glass.append(screen)
   say.hidden = true
   layer.append(el('div', 'grain'), rackBody, boardBody, holes, display, glass, wires, light)
@@ -151,9 +151,8 @@ export function mount(stage: LookStage): Drawing {
     say.hidden = pull === null || refusal === null
     if (pull === null || refusal === null) return
     put(say, refusal)
-    const right = pull.x + 22 + say.offsetWidth > at.width - 8
-    say.style.left = `${right ? pull.x - 22 - say.offsetWidth : pull.x + 22}px`
-    say.style.top = `${Math.min(at.height - 44, pull.y + 16)}px`
+    const width = say.offsetWidth
+    captionAt(say, pull.x + 22 + width > at.width ? pull.x - 22 - width : pull.x + 22, pull.y + 16)
   }
 
   function lightGlass(facts: FlowScene): void {

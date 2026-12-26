@@ -13,6 +13,16 @@ import type { FlowScene } from './scene'
 const STAGE_CSS = `
 :host{all:initial;display:block;position:absolute;inset:0;contain:strict;container-type:size;isolation:isolate}
 *,*::before,*::after{box-sizing:border-box}
+/* The host is a size container. In translate(), percentages are the caption's own border box. */
+:host .flow-caption {
+  --inset: 8px;
+  position:absolute; left:0; top:0; width:max-content;
+  max-width:min(var(--caption-limit, 100%), 100cqw - 2 * var(--inset));
+  white-space:normal; overflow-wrap:anywhere;
+  translate:
+    clamp(var(--inset), var(--caption-x), 100cqw - 100% - var(--inset))
+    clamp(var(--inset), var(--caption-y), 100cqh - 100% - var(--inset));
+}
 :host([data-still]) *,:host([data-still]) *::before,:host([data-still]) *::after{animation:none!important;transition:none!important}
 `
 /** A frame that comes later than this (a hidden tab, a busy machine) moves the look's clock no further. */

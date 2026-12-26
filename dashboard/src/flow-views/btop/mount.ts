@@ -78,7 +78,7 @@ export function mount(stage: LookStage): Drawing {
     if (pull !== null) {
       const { over, refusal, x, y } = pull
       const named = refusal === null && at.seats.some((s) => s.keeper === over && s.named)
-      labels.say(over === null || named ? null : { text: refusal ?? over, x: Math.min(x + 18, at.width - 240), y: y + 16, refused: refusal !== null })
+      labels.say(over === null || named ? null : { text: refusal ?? over, x: x + 18, y: y + 16, refused: refusal !== null })
       return
     }
     const box = lit === null ? null : boxOf(at, lit)
@@ -87,7 +87,7 @@ export function mount(stage: LookStage): Drawing {
     const text = lit.kind === 'keeper' ? at.seats.some((s) => s.keeper === id && s.named) ? null : id
       : lit.kind === 'flow' ? at.column.chips.some((c) => c.flow.id === id && c.nameWidth === 0) ? facts.flows?.find((f) => f.id === id)?.name ?? null : null
         : at.head.asks.find((a) => a.ask.id === id && a.folded)?.ask.keeper ?? null
-    labels.say(text === null ? null : { text, x: Math.min(box.x, at.width - 300), y: box.y > 60 ? box.y - 30 : box.y + box.height + 4, refused: false })
+    labels.say(text === null ? null : { text, x: box.x, y: box.y > 60 ? box.y - 30 : box.y + box.height + 4, refused: false })
   }
 
   function veil(at: Plan): void {

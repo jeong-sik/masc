@@ -132,7 +132,7 @@ let lacks (drawn : Protocol.drawn) ~called ~told = if drawn.whole then [] else
 let lines detail { address; made; since } = match made with
   | Error trouble -> snd (not_drawn address trouble)
   | Ok { drawn; maker = _ } ->
-    lacks drawn ~called:address ~told:"the end of the report"
+    lacks drawn ~called:address ~told:"the report"
     @ (match since with
         | None -> Report.of_drawing detail drawn
         | Some { parent; came = Ok since } -> Report.since detail ~parent since drawn

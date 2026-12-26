@@ -87,16 +87,17 @@ test('what moves by itself is told, and how it stands at an instant', PATIENT, a
 test('an instant is drawn as it is then, however often it is asked for', PATIENT, async t => {
   const eyes = await startBrowser(program!)
   t.after(() => eyes.close())
-  // One box goes with the time and one with the scroll. The third goes with its way over the screen, and lies below it.
-  const html = `<style>@keyframes go { to { translate: 300px } } div { width: 40px; height: 40px; background: #000; animation: go linear both } #time { animation-duration: 1s } #scroll { animation-timeline: scroll(root) }
-    #way { position: absolute; top: 1000px; animation-timeline: view() }</style><body style="margin:0;height:3000px;background:#fff"><div id="time"></div><div id="scroll"></div><div id="way"></div>`
+  // One box goes with the time, one with the scroll, and one with the time from when it is seen, which it is at once. The last goes with its way over the screen, and lies below it.
+  const html = `<style>@keyframes go { to { translate: 300px } } div { width: 40px; height: 40px; background: #000; animation: go linear both } #time { animation-duration: 1s } #scroll { animation-timeline: scroll(root) } #seen { animation-duration: 1s; timeline-trigger: --seen view(); animation-trigger: --seen play-once }
+    #way { position: absolute; top: 1000px; animation-timeline: view() }</style><body style="margin:0;height:3000px;background:#fff"><div id="time"></div><div id="scroll"></div><div id="seen"></div><div id="way"></div>`
   const sheet = await draw(eyes, compose({ html, lang: 'en', css: '', parts: [], assets: new Map() }).drawn)
   try {
     await sheet.see(FRAME)
     const left = async (y: number) => { const { data, channels, width } = await sheet.pixels({ x: 0, y, width: FRAME.width, height: 1 }); return Array.from({ length: width }, (_, x) => data[x * channels]!).findIndex(light => light < 128) }
     for (const [ms, below, time] of [[0, false, 0], [250, false, 75], [900, false, 270], [250, true, 75], [5000, false, 300]] as const) {
       await sheet.run(stopAt, ms, below)
-      assert.deepEqual([await left(20), await left(60)], [time, 0], `where they begin after ${ms}ms`)
+      // Time goes by while the first two pictures are taken.
+      assert.deepEqual([await left(20), await left(60), await left(100)], [time, 0, time], `where they begin after ${ms}ms`)
       if (below) assert.equal(await left(1020), 150, 'in the middle of the screen it has gone half of its way')
     }
   } finally { await sheet.close() }

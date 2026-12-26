@@ -15,7 +15,7 @@ import { type Patch, patches, type Tally, tally } from './palette.ts'
 import { ownColours, PHOTOGRAPH } from './photographs.ts'
 import { type Pixels, readPng } from './png.ts'
 import { type Prints, prints } from './prints.ts'
-import { rest, settleAll } from './rest.ts'
+import { drawAll, rest, settleAll } from './rest.ts'
 import { largestRoom, type Room } from './room.ts'
 import { FAR, goesLeft, holdLeft, letGo } from './side.ts'
 import { readStyles, type Written } from './styles.ts'
@@ -95,14 +95,6 @@ const HALF = 0.5         // Areas of colour are read from a picture half as wide
 const ICON = 48, CLOSER = 4, CLOSE = 2, EDGE = 4
 export const QUALITY = 86
 
-// Far down a page a browser leaves such boxes empty until somebody scrolls there, and a picture is taken without scrolling.
-// Of a picture that moves the first frame is drawn. This sheet does not come with the page that is given out.
-function drawAll(): void {
-  const all = new CSSStyleSheet()
-  all.replaceSync('*:not([hidden]) { content-visibility: visible !important } :root { image-animation: stopped !important }')
-  document.adoptedStyleSheets.push(all)
-}
-
 function placed(selector: string): Region | null {
   const e = document.querySelector(selector)
   if (!e) return null
@@ -177,7 +169,7 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
     const { loaderId, errorText } = await page.call('Page.navigate', { url: HERE })
     if (errorText) throw new Error(`the page was not laid out: ${String(errorText)}`)
     while (!loads.includes(loaderId)) await page.once('Page.lifecycleEvent')
-    await page.run(drawAll)
+    await page.run(drawAll, false)
   } catch (problem) { await page.close().catch(() => undefined); throw problem }
 
   return {

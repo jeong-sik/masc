@@ -2,7 +2,7 @@
 // after that. No time goes by: an instant is set and never waited for, so it
 // looks the same each time. The functions run inside the page.
 import { markIn, placeAround } from './content.ts'
-import { isHalted, paceOf, settleScrolled } from './rest.ts'
+import { drawAll, isHalted, paceOf, settleScrolled, styled } from './rest.ts'
 
 /** A property, and what it is at each stop. */
 export interface Change { readonly property: string; readonly values: readonly string[] }
@@ -57,15 +57,13 @@ export interface Opening {
  * the scroll stays where the top of the page has it. `below` that, where nobody
  * is yet, it is drawn as at rest.
  */
-async function openedAt(ms: number, below: boolean): Promise<{ readonly a: Animation; readonly when: Move['when'] }[]> {
+async function openedAt(ms: number, below: boolean): Promise<Animation[]> {
   const root = document.documentElement, was = root.getAttribute('style')
   root.style.setProperty('display', 'none', 'important')
   // Asked for them, the browser takes the styles in. What is not laid out has no animation, and gets a new one when it is.
   document.getAnimations()
   if (was === null) root.removeAttribute('style'); else root.setAttribute('style', was)
-  const all = document.getAnimations().filter(a => a.timeline && !isHalted(a)).map((a): { a: Animation; when: Move['when'] } =>
-    ({ a, when: a.timeline !== document.timeline ? 'scroll' : a.playState === 'paused' ? 'view' : 'opening' }))
-  const timed = new Set(all.filter(one => one.when !== 'scroll').map(one => one.a))
+  const all = document.getAnimations().filter(a => a.timeline && !isHalted(a)), timed = new Set(all.filter(a => a.timeline === document.timeline))
   for (const a of timed) { a.pause(); a.currentTime = ms }
   for (const svg of document.querySelectorAll('svg')) { svg.pauseAnimations(); svg.setCurrentTime(ms / 1000) }
   if (below) await settleScrolled()
@@ -87,14 +85,18 @@ export async function readOpening(mark: string, at: string | null, moments: read
   const add = (who: Element, pseudo: string | null, changes: readonly Change[], how: Omit<Move, 'at' | 'part' | 'changes'>) => {
     if (places && !places.some(p => p.contains(who) || who.contains(p))) return
     const pace = JSON.stringify(how), one = found.find(f => f.who === who && f.pseudo === pseudo && f.pace === pace)
-    // The browser has a transition for each property. Those that go together are one. What waits to come into view it has twice.
-    if (one) { const { changes: had } = one.move; one.move = { ...one.move, changes: [...had, ...changes.filter(c => !had.some(h => h.property === c.property))] }; return }
+    // The browser has a transition for each property. Those that go together are one.
+    if (one) { one.move = { ...one.move, changes: [...one.move.changes, ...changes] }; return }
     const within = who.matches(`html, body, [${mark}]`) ? '' : ` > ${who.localName}`
     found.push({ who, pseudo, pace, move: { at: markIn(who, mark), part: `${within}${pseudo ?? ''}`, changes, ...how } })
   }
 
-  for (const { a, when } of await openedAt(0, at !== null)) {
-    const { effect } = a
+  const all = await openedAt(0, at !== null), isWaiting = (a: Animation) => !['none', ''].includes(styled(a, 'animation-trigger') ?? '')
+  drawAll(true)
+  const waiting = new Set(all.filter(isWaiting))
+  drawAll(false)
+  for (const a of all) {
+    const { effect } = a, when = a.timeline !== document.timeline ? 'scroll' : waiting.has(a) ? 'view' : 'opening'
     if (!(effect instanceof KeyframeEffect) || !effect.target) continue
     const { delay = 0, duration, iterations = 1, direction = 'normal', easing = 'linear', fill = 'none' } = effect.getTiming(), back = direction.endsWith('reverse')
     const frames = back ? effect.getKeyframes().toReversed() : effect.getKeyframes(), goes = new Map<string, string[]>()
@@ -136,4 +138,4 @@ export async function readOpening(mark: string, at: string | null, moments: read
   for (const ms of moments) stands.push(await standAt(ms))
   return { moves: found.map(f => f.move), ends, rest, stands }
 }
-readOpening.uses = [openedAt, markIn, placeAround, paceOf]
+readOpening.uses = [openedAt, drawAll, styled, markIn, placeAround, paceOf]

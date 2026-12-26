@@ -54,7 +54,7 @@ const FLAGS = [
   '--disable-features=IsolateSandboxedIframes',
   // It has a mouse, wherever it runs. Without being told, a headless browser on a machine that has none passes over what a page keeps for `(hover: hover)`.
   '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
-  // Lets `drawAll` in look.ts stop pictures that move, such as a GIF. The setting that does so for all of a page, `imageAnimationPolicy`, stops the clocks of its drawings too, before they have begun.
+  // Lets `drawAll` in rest.ts stop pictures that move, such as a GIF. The setting that does so for all of a page, `imageAnimationPolicy`, stops the clocks of its drawings too, before they have begun.
   '--enable-blink-features=CSSImageAnimation',
   // One picture of one drawing is the same on every run.
   '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster',

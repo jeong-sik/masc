@@ -1,12 +1,32 @@
 // How a page stands once nothing on it moves any more. It is drawn so, and that
 // is the same each time. The functions run inside the page.
 
-/** Its author stopped it, and it stays where that was. What waits to come into view stands still too, and its styles say that it runs. */
-export function isHalted(a: Animation): boolean {
-  if (!(a instanceof CSSAnimation) || !(a.effect instanceof KeyframeEffect) || !a.effect.target) return false
-  const { animationName, animationPlayState } = getComputedStyle(a.effect.target, a.effect.pseudoElement), states = animationPlayState.split(', ')
-  return states[animationName.split(', ').lastIndexOf(a.animationName) % states.length] === 'paused'
+/**
+ * Far down a page a browser leaves some boxes empty until somebody scrolls
+ * there, and a picture is taken without scrolling. Of a picture that moves the
+ * first frame is drawn. What waits to come into view begins at once, unless it
+ * `mayWait`: a trigger would set it going again after it was stopped here. This
+ * sheet does not come with the page that is given out.
+ */
+export function drawAll(mayWait: boolean): void {
+  const all = new CSSStyleSheet()
+  all.replaceSync(`*:not([hidden]) { content-visibility: visible !important } :root { image-animation: stopped !important }
+    ${mayWait ? '' : '*, ::before, ::after, ::backdrop { animation-trigger: none !important }'}`)
+  document.adoptedStyleSheets[0] = all
+  // Asked for what moves, the browser takes the sheet in.
+  document.getAnimations()
 }
+
+/** What an animation has for a property of its own, of which its element lists one for each animation. */
+export function styled(a: Animation, property: string): string | undefined {
+  if (!(a instanceof CSSAnimation) || !(a.effect instanceof KeyframeEffect) || !a.effect.target) return undefined
+  const styles = getComputedStyle(a.effect.target, a.effect.pseudoElement), values = styles.getPropertyValue(property).split(', ')
+  return values[styles.animationName.split(', ').lastIndexOf(a.animationName) % values.length]
+}
+
+/** Its author stopped it, and it stays where that was. Of what was stopped here the styles say that it runs. */
+export function isHalted(a: Animation): boolean { return styled(a, 'animation-play-state') === 'paused' }
+isHalted.uses = [styled]
 
 /** When an animation that is written in a drawing begins, and how long and how often it goes, in ms. None while it waits for a click. */
 export function paceOf(a: SVGAnimationElement): { readonly delay: number; readonly duration: number; readonly rounds: number | null } | undefined {

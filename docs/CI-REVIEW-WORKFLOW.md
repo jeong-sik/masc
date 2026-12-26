@@ -275,3 +275,43 @@ available. A failed-job rerun can reuse installation artifacts from an earlier
 successful job in the same run. The exact RC-checked release body travels with
 the receipt and is not regenerated at publication. Missing or expired artifacts require another RC; rebuilding inside the
 publication job would no longer publish the bytes that were verified.
+
+## Generate dashboard Relay files on GitHub
+
+Commit your query and push its branch. Use a trusted source commit in
+this repository. The manual job runs its dashboard dependencies and
+generator on a hosted Ubuntu runner with read-only repository access.
+It runs only when you supply `dashboard-relay-source-sha`.
+
+```bash
+source_sha=$(git rev-parse HEAD)
+gh workflow run pr-check.yml --ref main -f dashboard-relay-source-sha="$source_sha"
+```
+
+Use the run URL returned by the command. After the job passes, run
+the following from the same clean worktree. Set `run` to that run ID.
+The artifact name includes the attempt so a retry selects its own patch.
+
+```bash
+(
+  set -eu
+  attempt=$(gh run view "$run" --json attempt --jq .attempt)
+  mkdir -p .tmp
+  out=$(mktemp -d .tmp/relay.XXXXXXXX)
+  gh run download "$run" -n "dashboard-relay-$source_sha-$attempt" -D "$out"
+  test "$(cat "$out/workflow.sha")" = "$(gh run view "$run" --json headSha --jq .headSha)"
+  test "$(cat "$out/source.sha")" = "$source_sha"
+  test "$(git rev-parse HEAD)" = "$source_sha"
+  test -z "$(git status --porcelain)"
+  git apply --stat --allow-empty "$out/relay.patch"
+  git apply --check --allow-empty "$out/relay.patch"
+  git apply --allow-empty "$out/relay.patch"
+  git status --short
+)
+```
+
+`workflow.sha` identifies the workflow revision. `source.sha` identifies
+the dashboard input. The patch includes new, changed and removed Relay
+operations and the persisted document list. It is empty when the files
+are current. Review the resulting files before committing them. The PR
+checks still validate the committed files.

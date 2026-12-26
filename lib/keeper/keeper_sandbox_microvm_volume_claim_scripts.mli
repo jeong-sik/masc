@@ -27,6 +27,9 @@ val volume_left_name : claimant:string -> string
 
 val volume_leave_script_with : marker:string -> string
 
+val volume_withdraw_gone_script_with : marker:string -> string
+(** Removes a matching missing-workspace entry, preserving newer decisions. *)
+
 val volume_workspaces_read_script_with : marker:string -> string
 (** Prints what {!Keeper_sandbox_microvm_volume_claims.volume_workspaces_of_output}
     reads. *)
@@ -56,3 +59,11 @@ val apple_volume_leave_argv :
 
 val apple_volume_workspaces_read_argv :
   keeper_name:string -> volume_name:string -> image:string -> string list
+
+val apple_volume_withdraw_gone_argv :
+  keeper_name:string ->
+  volume_name:string ->
+  image:string ->
+  claimant:string ->
+  at:string ->
+  string list

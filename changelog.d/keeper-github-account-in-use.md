@@ -3,13 +3,14 @@
 - A Keeper that was logged in to GitHub as more than one account now uses the
   last login for its GitHub tools and for registering webhooks. Until now they
   used the first one. `masc keeper-github status --keeper <name>` shows the
-  account under `stored`. Check that this account may do the Keeper's work.
+  account under `stored`. Check that this account may do the Keeper's work. The
+  GitHub tools of a `remote_ssh` Keeper used the last login already.
 
 ### Changed
 
 - A Keeper whose GitHub login file (`hosts.yml`) holds tokens only for accounts
   that are not in use counts as not logged in. Its GitHub tools refuse and say
-  how to log in, where they acted as one of the other accounts.
+  how to log in. Until now they acted as one of those accounts.
 
 ### Fixed
 

@@ -110,6 +110,12 @@ export function readWords(tools: Inside): Words {
 
   // -- Text, line by line as it was set. --
   interface Row { x: number; right: number; y: number; h: number; chars: number; wrapped: boolean }
+  /** Of its last letter: where it begins, along the writing, and its lower side. */
+  interface Run { left: number; right: number; top: number; bottom: number; from: number; to: number; at: number; low: number }
+  /** Whether a letter goes on with a line. It stands beside the letter before it, as a line that is turned climbs or falls, and further
+   *  on: lines that are set too tight are nearly as high. Between letters that are written from the right, numbers run the other way. */
+  const goesOn = (last: Run, q: DOMRect, down: boolean, back: boolean) =>
+    down ? Math.abs(last.left - q.left) < q.width / 2 && q.top >= last.at - 1 : Math.abs(last.low - q.bottom) < q.height / 2 && (back || q.left >= last.at - 1)
   const lines: Omit<Line, Again>[] = [], settings: (Setting | undefined)[] = [], windows: Rect[] = [], blockOf = new Map<Element, { index: number; rows: Row[]; size: number; chars: number }>()
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
   const range = document.createRange()
@@ -123,24 +129,22 @@ export function readWords(tools: Inside): Words {
     if (FAR.test(s.textIndent)) continue
     let host: Element = e
     while (host.parentElement && host !== document.body && style(host).display.startsWith('inline') && !style(host).display.includes('block')) host = host.parentElement
-    // `at` is where the last letter begins.
-    const runs: { left: number; right: number; top: number; bottom: number; from: number; to: number; at: number }[] = []
+    const runs: Run[] = [], down = s.writingMode.startsWith('vertical')
     const from = text.search(/\S/), to = text.trimEnd().length
     range.setStart(node, from); range.setEnd(node, to)
     const single = range.getClientRects().length === 1
     if (single) {
       const q = range.getBoundingClientRect()
-      if (q.width > 0) runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from, to, at: q.left })
+      if (q.width > 0) runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from, to, at: 0, low: 0 })
     } else for (let i = 0; i < text.length; i++) {
       if (/\s/.test(text[i]!)) continue
       range.setStart(node, i); range.setEnd(node, i + 1)
       const q = range.getClientRects()[0]
       if (!q || q.width === 0) continue
-      const last = runs.at(-1)
-      // A line goes on to the right of its last letter. The height alone does not tell: lines that are set too tight are nearly as high.
-      if (last && Math.abs(last.bottom - q.bottom) < q.height / 2 && q.left >= last.at - 1) {
-        last.right = Math.max(last.right, q.right); last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom); last.to = i + 1; last.at = q.left
-      } else runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from: i, to: i + 1, at: q.left })
+      const last = runs.at(-1), at = down ? q.top : q.left, low = q.bottom
+      if (last && goesOn(last, q, down, s.direction === 'rtl')) {
+        last.left = Math.min(last.left, q.left); last.right = Math.max(last.right, q.right); last.top = Math.min(last.top, q.top); last.bottom = Math.max(last.bottom, q.bottom); last.to = i + 1; last.at = at; last.low = low
+      } else runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from: i, to: i + 1, at, low })
     }
     if (!runs.length) continue
     const [a, b, c, d] = turnOf(e), written = parseFloat(s.fontSize), size = Math.round(written * zoomOf(e) * Math.sqrt(Math.abs(a * d - b * c)) * 100) / 100
@@ -167,7 +171,7 @@ export function readWords(tools: Inside): Words {
         view: { x: tenth(view.left), y: tenth(view.top), w: tenth(Math.max(0, view.right - view.left)), h: tenth(Math.max(0, view.bottom - view.top)) },
         filled, cast: s.textShadow !== 'none', drawn, idle, behind: isBehind(e, { left, top, right, bottom }), rolls,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
-        cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''), kept: s.wordBreak === 'keep-all',
+        cut: !!after && !down && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''), kept: s.wordBreak === 'keep-all',
         lost: tenth(Math.max(0, right - shut.right, shut.left - left, bottom - shut.bottom, shut.top - top)),
         within: Math.round(extent(seen) / Math.max(1, letters.w * letters.h) * 100) / 100,
         out: frame && past > 0 ? { box: placeOf(frame), by: tenth(past) } : null,

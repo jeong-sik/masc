@@ -328,7 +328,7 @@ export function arrangementView(root, ruler, palette, actions) {
 }
 
 // The letter of a key also while the keyboard writes another alphabet.
-function keyName({ key, code }) {
+export function keyName({ key, code }) {
   if (/^[a-z]$/i.test(key)) return key.toLowerCase()
   return /^Key[A-Z]$/.test(code) ? code.at(-1).toLowerCase() : key
 }

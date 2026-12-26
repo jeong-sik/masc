@@ -71,3 +71,25 @@ export function keptNotation(draft) {
   const sheet = keepStaves(draft.sheet, [...draft.tracks, ...draft.parts])
   return sheet === draft.sheet ? draft : { ...draft, sheet }
 }
+
+export const notesIn = (track, range) =>
+  range ? track.notes.filter(n => n.tick >= range.startTick && n.tick < range.endTick) : []
+
+export function transformed(notes, kind, amount) {
+  if (!notes.length) throw new Error('이 구간에 시작하는 음표가 없습니다.')
+  const first = notes.reduce((a, b) => a.tick <= b.tick ? a : b)
+  const end = notes.reduce((value, n) => Math.max(value, n.tick + n.duration), 0)
+  const transpose = (n, pitch) => {
+    if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127) throw new Error('이동할 음이 MIDI 음역을 벗어나서 그대로 두었습니다.')
+    return { ...n, pitch }
+  }
+  return notes.map(n => {
+    switch (kind) {
+      case 'transpose': return [n, transpose(n, n.pitch + amount)]
+      case 'invert': return [n, transpose(n, 2 * first.pitch - n.pitch)]
+      case 'reverse': return [n, { ...n, tick: first.tick + (end - n.tick - n.duration) }]
+      default: throw new Error('지원하지 않는 음표 변환입니다.')
+    }
+  })
+}
+

@@ -36,8 +36,8 @@ runtime_files="$runtime_files$(LC_ALL=C; export LC_ALL
 # The VST host is part of this runtime, so its source and lock enter the revision.
 vst_files='../vst/host.py ../vst/requirements.lock'
 # masc carries the Studio page and its commands (addons/music-studio), made from
-# the modules above and these two files. One revision names both.
-page_files='studio-web/studio.css ../../dashboard/src/lib/sse-wire.mjs'
+# the modules above, the page styles and the event reader. One revision names both.
+page_files="$(cd "$repo_root/tools/alphatex" && export LC_ALL=C && printf '%s ' studio-web/*.css)../../dashboard/src/lib/sse-wire.mjs"
 # The revision names the installed bundle: the SHA-256 of each file's name, a
 # NUL, its bytes and a NUL, in the order above. It needs no Node.js, so a
 # build computes it with this script too.

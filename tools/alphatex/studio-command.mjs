@@ -184,7 +184,7 @@ async function createProject(root, request, fork = null, markSaveEffect) {
     ...(backing.trackNames ? { trackNames: backing.trackNames, bars: backing.bars } : {}) }
   const notation = storedSheet(fork?.sheet)
   const projection = describePerformance({ ...info, ...notation }, source, fork?.sounds)
-  const parts = fork?.parts ?? (request.op === 'new' ? [{ id: randomUUID(), name: 'Part 1', channel: 0, notes: [] }] : [])
+  const parts = fork?.parts ?? (request.op === 'new' ? [firstPart(request.instrument)] : [])
   validatePartRoutes(parts, projection.tracks)
   const cubase = info.kind === 'cubase'
     ? { key: cubaseSourceKey(original), original, backing: backing.bytes,
@@ -196,6 +196,13 @@ async function createProject(root, request, fork = null, markSaveEffect) {
     : { original, backingMidi: info.kind === 'midi' ? null : backing.bytes }, markSaveEffect)
   return { id, title: info.title, kind: info.kind, revision: hash(document), parts, midi: source, ...notation,
     source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...projection }
+}
+
+function firstPart(instrument) {
+  const part = { id: randomUUID(), channel: 0, notes: [] }
+  if (instrument === undefined) return { ...part, name: 'Part 1' }
+  if (instrument === 'guitar') return { ...part, name: 'Clean Guitar', program: 27 }
+  throw fault('invalid', 'Choose a known starting instrument')
 }
 
 async function latestDocument(folder) {

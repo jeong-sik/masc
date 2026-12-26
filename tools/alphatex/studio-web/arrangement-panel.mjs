@@ -5,7 +5,7 @@ export function arrangementPanel(panel, port, studio) {
       <label data-k="barsRow" hidden>마디<input data-k="fromBar" type="number" min="1" step="1" inputmode="numeric">–<input data-k="toBar" type="number" min="1" step="1" inputmode="numeric"></label>
       <label>선택 구간<output data-k="range"></output></label>
       <label>Keeper<input name="keeper" required autocomplete="off" placeholder="music-sensei"></label>
-      <label class="ms-phrase-prompt">편곡 요청<input name="instruction" required placeholder="마지막 박에 셋잇단을 넣은 베이스를 만들어 줘"></label>
+      <label class="ms-phrase-prompt">편곡 요청<textarea name="instruction" rows="2" required placeholder="마지막 박에 셋잇단을 넣은 베이스를 만들어 줘"></textarea></label>
       <button class="ms-primary" type="submit">요청 보내기</button></form>
     <p data-k="hint"></p>
     <div class="ms-proposal-list"><label>이 곡의 요청<select data-k="history"></select></label>
@@ -309,7 +309,17 @@ export function arrangementPanel(panel, port, studio) {
       controls()
     },
     listening(mode) { ++playbackVersion; listening = mode; controls() },
-    open() { panel.open = true; instruction.focus() },
+    open(suggestion, invited) {
+      if (suggestion && !working) {
+        if (instruction.value.trim() && !window.confirm('작성 중인 편곡 요청을 이 답변으로 바꿀까요?')) return
+        el.source.value = ''
+        keeper.value = invited
+        instruction.value = suggestion
+        controls()
+      }
+      panel.open = true
+      instruction.focus()
+    },
     close() { clear(); document.removeEventListener('visibilitychange', visible) },
   }
 }

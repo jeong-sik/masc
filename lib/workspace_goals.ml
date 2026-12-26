@@ -399,14 +399,42 @@ let goal_upsert_lifecycle_field_supplied args =
     [ "phase"; "status" ]
 ;;
 
-let goal_upsert_precondition args =
-  match args with
+let expected_goal = function
+  | `Assoc fields as json ->
+    let open Result.Syntax in
+    let* () =
+      Json_decode_fields.object_members ~context:"expected_goal"
+        ~required:[ "criterion_revision"; "priority"; "due_date"; "phase" ]
+        ~optional:[ "resume_phase" ] fields
+    in
+    let* criterion_revision = Json_decode_fields.required_string_field json "criterion_revision" in
+    let* priority = Json_decode_fields.required_int_field json "priority" in
+    let* due_date = Json_decode_fields.required_nullable_string_field json "due_date" in
+    let* phase = Goal_phase.of_fields json in
+    Ok (Goal_store.Require_current { criterion_revision; priority; due_date; phase })
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "expected_goal must be the Goal fields read before editing"
+;;
+
+let goal_upsert_precondition = function
   | `Assoc fields ->
-    (match List.filter (fun (key, _) -> String.equal key "if_absent") fields with
-     | [] | [ _, `Bool false ] -> Ok Goal_store.Unconditional
-     | [ _, `Bool true ] -> Ok Goal_store.Require_absent
-     | _ -> Error ())
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Error ()
+    let open Result.Syntax in
+    let* create_only =
+      match String_assoc.find "if_absent" fields with
+      | Missing -> Ok false
+      | One (`Bool value) -> Ok value
+      | One _ | Duplicate -> Error "if_absent must be a boolean and may appear only once"
+    in
+    (match String_assoc.find "expected_goal" fields with
+     | Missing -> Ok (if create_only then Goal_store.Require_absent else Goal_store.Unconditional)
+     | Duplicate -> Error "expected_goal may appear only once"
+     | One _ when create_only -> Error "expected_goal cannot accompany if_absent=true"
+     | One expected ->
+       (match String_assoc.find "id" fields with
+        | One (`String id) when String.trim id <> "" -> expected_goal expected
+        | Missing | One _ | Duplicate -> Error "expected_goal requires one Goal id"))
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error "the Goal arguments must be an object"
 ;;
 
 let goal_upsert_due_date args =
@@ -438,8 +466,7 @@ let handle_goal_upsert_validated ~actor ~tool_name ~start_time (ctx : context) a
   | Some field -> goal_upsert_lifecycle_error ~tool_name ~start_time field
   | None ->
   match goal_upsert_precondition args with
-  | Error () -> error_result_typed ~tool_name ~start_time ~code:Validation_error
-      "if_absent must be a boolean and may appear only once"
+  | Error detail -> error_result_typed ~tool_name ~start_time ~code:Validation_error detail
   | Ok precondition ->
   match parse_optional_priority args "priority" with
   | Error err -> validation_error_result ~tool_name ~start_time [ err ]

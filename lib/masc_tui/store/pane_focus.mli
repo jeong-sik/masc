@@ -4,6 +4,9 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
+val can_block_goal : Model.t -> Wire_goals.goal_phase -> bool
+(** [B] applies to the Goal in focus, never to the Goal behind a verification. *)
+
 val is_keeper_lifecycle_surface : Model.t -> bool
 (** [true] iff no overlay, Micro/too-small viewport gate, text-capture input,
     or sidebar focus is active and the operator is on [4 Keepers] (where bare

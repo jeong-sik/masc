@@ -466,50 +466,60 @@ type retained_keepers =
   ; refused : refused_keeper list
   }
 
-let retained_keepers_read_only_result config =
+(* A pre-upgrade workspace may still contain a directory called [alpha.json].
+   It is a refused name, never metadata for [alpha]. A non-directory keeps
+   its existing metadata-owner interpretation without following any links. *)
+let inventory_keeper_names ~dir ~definition_paths =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let open Result.Syntax in
-  let* dir, entries = retained_root_entries_read_only_result config in
+  let* dir, entries = retained_root_entries_in_dir_read_only_result dir in
+  let keep (names, refused) name =
+    match Keeper_id.Keeper_name.of_string name with
+    | Ok name -> Keeper_id.Keeper_name.to_string name :: names, refused
+    | Error detail -> names, { refused_name = name; detail } :: refused
+  in
+  let declared =
+    List.fold_left
+      (fun acc path -> keep acc (Keeper_types_profile_toml.keeper_toml_stem path))
+      ([], []) definition_paths
+  in
   let* names, refused =
     List.fold_left
       (fun result entry ->
-         let* names, refused = result in
-         let passed_over = Ok (names, refused) in
-         let kept name =
-           match Keeper_id.Keeper_name.of_string name with
-           | Ok name -> Keeper_id.Keeper_name.to_string name :: names, refused
-           | Error detail -> names, { refused_name = name; detail } :: refused
-         in
+         let* acc = result in
          if String.equal entry "." || String.equal entry ".."
-         then passed_over
+            || Common.is_keepers_root_store_dirname entry
+         then Ok acc
          else
-         match Keeper_runtime_root_entry.metadata_keeper_name entry with
-         | Some name -> Ok (kept name)
-         (* A store kept beside the keepers ([keepers/tool_usage]) is not a
-            keeper directory. *)
-         | None when Common.is_keepers_root_store_dirname entry -> passed_over
-         | None ->
-           let path = Filename.concat dir entry in
-           (match Unix.lstat path with
-            | { Unix.st_kind = Unix.S_DIR; _ } -> Ok (kept entry)
-            | { Unix.st_kind = Unix.S_LNK; _ } ->
-              (match Keeper_id.Keeper_name.of_string entry with
-               | Ok _ -> Error ("retained Keeper entry is a symlink: " ^ entry)
-               | Error _ -> passed_over)
-            | { Unix.st_kind = Unix.(S_REG | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } ->
-              passed_over
-            | exception Unix.Unix_error (cause, _, _) ->
-              Error
-                (Printf.sprintf
-                   "failed to inspect retained Keeper entry %s: %s"
-                   entry
-                   (Unix.error_message cause))))
-      (Ok ([], []))
+           match Unix.lstat (Filename.concat dir entry) with
+           | { Unix.st_kind = Unix.S_DIR; _ } -> Ok (keep acc entry)
+           | { Unix.st_kind = Unix.S_LNK; _ } when validate_name entry ->
+             Error ("retained Keeper entry is a symlink: " ^ entry)
+           | { Unix.st_kind = Unix.(S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } ->
+             (match Keeper_runtime_root_entry.metadata_keeper_name entry with
+              | Some name -> Ok (keep acc name)
+              | None -> Ok acc)
+           | exception Unix.Unix_error (cause, _, _) ->
+             Error
+               (Printf.sprintf
+                  "failed to inspect retained Keeper entry %s: %s"
+                  entry
+                  (Unix.error_message cause)))
+      (Ok declared)
       entries
   in
-  (* A directory and a metadata file of one name are one refusal. *)
+  (* A definition, a directory and a metadata file of one name are one refusal. *)
   let by_name a b = String.compare a.refused_name b.refused_name in
   Ok { names = List.sort_uniq String.compare names; refused = List.sort_uniq by_name refused }
+;;
+
+let retained_keepers_read_only_result config =
+  inventory_keeper_names ~dir:(Workspace.keepers_runtime_dir config) ~definition_paths:[]
+;;
+
+let refused_keeper_names_read_only_result ~base_path ~definition_paths =
+  inventory_keeper_names ~dir:(Common.keepers_runtime_dir_of_base ~base_path) ~definition_paths
+  |> Result.map (fun inventory -> inventory.refused)
 ;;
 
 let persisted_keeper_names config =

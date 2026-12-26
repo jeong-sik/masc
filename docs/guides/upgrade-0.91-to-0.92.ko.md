@@ -42,32 +42,22 @@ Task를 맡을 수 없기 때문입니다.
 이런 Keeper는 0.92.0의 목록에 나오지 않고 일하지 않습니다. 받은 일을 적어 둔 폴더가 남아 있으면 **서버도
 켜지지 않습니다.** 설치 전 검사와 서버가 그 이름과 `invalid Keeper directory`를 알리고 멈춥니다.
 
-아래 명령이 그런 이름의 Keeper를 보여 줍니다. **패치에 적은 이름은 보지 않습니다.** 「바꿀 이름이
-없습니다」가 나오면 아래의 4와 「켠 뒤에는」만 봅니다.
+**0.91.0이 도는 동안** [준비](upgrade-0.89-to-0.90.ko.md#준비)의 [준비-1]과 [준비-2]를 실행합니다.
+`BASE`는 서버가 쓰는 작업 공간으로, `TAG`는 `v0.92.0`으로, `PLATFORM`은 쓰는 기기에 맞춥니다.
+두 파일의 검증이 모두 `OK`이면 같은 터미널에서 다음을 실행합니다. 이미 준비했다면 그대로 이어 갑니다.
 
 ```sh
-BASE=/path/to/workspace
-python3 - "$BASE/.masc" <<'PY'
-import os, re, sys
-
-root = sys.argv[1]
-keepers = os.path.join(root, "keepers")
-taken = {"docker", "base", "webhook-keepers", "lane-webhooks", "tenants", "corps"}
-stores = {"tool_usage", ".shutdown-operations", ".configuration-removals"}
-
-def stems(folder, ending):
-    return {name[: -len(ending)] for name in os.listdir(folder) if name.endswith(ending)}
-
-names = stems(os.path.join(root, "config", "keepers"), ".toml") | stems(keepers, ".json")
-names |= {name for name in os.listdir(keepers) if os.path.isdir(os.path.join(keepers, name))}
-refused = [name for name in sorted(names - stores)
-           if name in taken or name.startswith(".") or len(name) > 64
-           or re.search(r"\.(json|decisions\.jsonl)(\.|$)", name)]
-print("\n".join(refused) if refused else "바꿀 이름이 없습니다")
-PY
+"${NEW:?준비-2를 먼저 실행하세요}" validate-keeper-names --base-path "${BASE:?준비-1을 먼저 실행하세요}"
 ```
 
-나온 이름마다 차례로 합니다. 1~4는 **0.91.0이 도는 동안** 합니다.
+0.92.0 검사 도구가 서버와 같은 규칙으로 설정 파일과 남은 기록의 이름을 확인합니다.
+파일 내용은 읽지 않고, **패치에 적은 이름은 검사하지 않습니다.**
+
+- `{"refused":[]}`가 나오고 종료 코드가 0이면 아래의 4와 「켠 뒤에는」을 봅니다.
+- `refused`에 항목이 있으면 종료 코드는 0이 아닙니다. 각 `name`과 `reason`을 보고 아래 순서대로 처리합니다.
+- 목록이 나오지 않으면 검사가 끝나지 않은 것입니다. 작업 공간 경로와 읽기 권한을 확인합니다.
+
+1~4는 **0.91.0이 도는 동안** 합니다.
 
 1. 다른 이름으로 Keeper를 새로 만듭니다. 대화와 기억은 따라오지 않습니다. 지시문, 모델, 비밀값, 공유 폴더
    권한, 예약, 채널 연결은 새 Keeper에 다시 정합니다.
@@ -80,17 +70,11 @@ PY
 5. **서버를 멈추고 백업한 뒤, 0.92.0을 검사하고 설치하기 전에** 옛 Keeper의 파일을 `.masc` 밖으로 옮깁니다. 백업보다
    먼저 옮기면 옛 Keeper가 백업에 들어가지 않습니다. 백업하는 명령은
    [0.91.0으로 올리기의 2번](upgrade-0.90-to-0.91.ko.md#올리는-순서)이 알려 줍니다. `TAG`는 `v0.92.0`으로, 백업 파일은
-   `masc-0.91.0-backup.tar`로 바꿉니다. 옮길 때 없는 파일은 없다고 나오고 나머지는 옮겨집니다.
-   `keepers/$NAME`이 폴더가 아니라 파일이면 옮기지 않습니다. `foo.json`은 Keeper `foo`의 기록입니다.
-
-   ```sh
-   NAME=docker
-   KEEP="$HOME/masc-keeper-$NAME"
-   mkdir "$KEEP" && {
-     mv "$BASE/.masc/config/keepers/$NAME.toml" "$BASE/.masc/keepers/$NAME.json" "$KEEP/"
-     if [ -d "$BASE/.masc/keepers/$NAME" ]; then mv "$BASE/.masc/keepers/$NAME" "$KEEP/"; fi
-   }
-   ```
+   `masc-0.91.0-backup.tar`로 바꿉니다.
+   - `.masc/config/keepers/<이름>.toml`과 `.masc/keepers/<이름>.json` 중 그 Keeper의 일반 파일만 옮깁니다.
+   - `.masc/keepers/<이름>`은 그 Keeper 전용 폴더일 때만 옮깁니다. 같은 이름의 설정 파일이 있어도 여러
+     Keeper가 함께 쓰는 `tool_usage` 같은 폴더는 둡니다. `foo.json`이 일반 파일이면 Keeper `foo`의 기록입니다.
+   - 이름 검사를 다시 실행해 거절된 이름이 없는지 확인합니다. 그 뒤에 설치 전 저장소 검사를 합니다.
 
 **옛 Keeper를 대시보드에서 삭제하지 않습니다.** 같은 이름의 폴더에 다른 Keeper의 파일도 있을 수 있습니다. 작업
 폴더는 그대로 남으니, 쓸 파일은 새 Keeper의 작업 폴더로 복사합니다.

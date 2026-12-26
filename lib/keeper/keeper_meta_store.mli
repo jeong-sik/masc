@@ -116,6 +116,11 @@ val retained_keepers_read_only_result :
 (** Read without creating or repairing state. A refused name does not keep the
     caller from the Keepers. *)
 
+val refused_keeper_names_read_only_result :
+  base_path:string -> definition_paths:string list -> (refused_keeper list, string) result
+(** Names an upgrade would refuse, including declarations with no retained
+    state yet. Pass the boot inventory of TOML paths. No contents are opened. *)
+
 val persisted_keeper_names : Workspace.config -> string list
 
 

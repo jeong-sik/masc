@@ -113,7 +113,11 @@ let test_retained_listing_passes_over_store_directories () =
          Out_channel.with_open_bin (Filename.concat keepers_dir metadata) (fun channel ->
            output_string channel "{}"))
       [ docker; base ];
-    listed "the keeper is still listed" ~refused:[ base; docker; "not a keeper!" ])
+    listed "the keeper is still listed" ~refused:[ base; docker; "not a keeper!" ];
+    let collides = Keeper_runtime_root_entry.(keeper_basename ~keeper_name:"other" Metadata) in
+    mkdir_p (Filename.concat keepers_dir collides);
+    listed "a folder at a metadata path cannot invent another Keeper"
+      ~refused:[ base; docker; "not a keeper!"; collides ])
 
 let test_ordinary_names_still_pass () =
   List.iter

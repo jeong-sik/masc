@@ -724,9 +724,58 @@ let validate_schedule_ledger_cmd =
          $ schedule_ledger_file))
 ;;
 
-let base_path =
-  let doc = "Workspace BasePath whose process-lifetime writer lease must be free." in
+let workspace_arg doc =
   Arg.(required & opt (some dir) None & info [ "base-path" ] ~docv:"PATH" ~doc)
+;;
+
+let base_path =
+  workspace_arg "Workspace BasePath whose process-lifetime writer lease must be free."
+;;
+
+(* This inventory is for the operator while the old server can still detach
+   logins and move work. Never open a workspace backend or take a writer lease.
+   Only a completed inventory writes a JSON result. *)
+let validate_keeper_names base_path =
+  let* base_path =
+    match Unix.realpath base_path with
+    | path -> Ok path
+    | exception Unix.Unix_error (cause, _, _) ->
+      errorf "cannot resolve %s: %s" base_path (Unix.error_message cause)
+  in
+  let root = Common.masc_dir_from_base_path ~base_path in
+  let* () =
+    match Unix.stat root with
+    | { Unix.st_kind = Unix.S_DIR; _ } -> Ok ()
+    | { Unix.st_kind = Unix.(S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
+      errorf "expected a workspace directory at %s" root
+    | exception Unix.Unix_error (cause, _, _) ->
+      errorf "cannot inspect %s: %s" root (Unix.error_message cause)
+  in
+  let* definition_paths =
+    Server_accounts.keeper_definition_paths ~base_path
+    |> Result.map_error (fun refusal -> `Msg (Server_accounts.refusal_to_string refusal))
+  in
+  let* refused =
+    Masc.Keeper_meta_store.refused_keeper_names_read_only_result ~base_path ~definition_paths
+    |> Result.map_error (fun detail -> `Msg detail)
+  in
+  let item (refusal : Masc.Keeper_meta_store.refused_keeper) =
+    `Assoc [ "name", `String refusal.refused_name; "reason", `String refusal.detail ]
+  in
+  print_endline (Yojson.Safe.to_string (`Assoc [ "refused", `List (List.map item refused) ]));
+  match refused with
+  | [] -> Ok ()
+  | _ :: _ -> errorf "Keeper names refused by this build: %d" (List.length refused)
+;;
+
+let validate_keeper_names_cmd =
+  let doc =
+    "list Keeper names this build refuses, without reading file contents or changing the workspace"
+  in
+  let root = workspace_arg "Existing workspace whose Keeper names are to be checked." in
+  Cmd.v
+    (Cmd.info "validate-keeper-names" ~doc)
+    Term.(ret (const (fun path -> cmdliner_result (validate_keeper_names path)) $ root))
 ;;
 
 let command =
@@ -1515,6 +1564,7 @@ let () =
           ; media_reading_maintenance_cmd
           ; verify_lease_owner_cmd
           ; validate_current_meta_cmd
+          ; validate_keeper_names_cmd
           ; validate_task_backlog_cmd
           ; build_commit_cmd
           ; validate_schedule_ledger_cmd

@@ -432,6 +432,11 @@
   cursor: not-allowed;
 }
 
+.wk-input[readonly],
+.wk-textarea[readonly] {
+  color: var(--fg-3);
+}
+
 .wk-input:focus,
 .wk-select:focus,
 .wk-textarea:focus {

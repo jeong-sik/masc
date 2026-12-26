@@ -32,6 +32,7 @@ import { fetchRelayQuery } from '../core/relay-environment'
 import { apiGet, apiMutate, type ApiError } from '../core/transport'
 import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-labels'
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
+import type { OpenInboxRequest } from '../workspaces/work/types'
 import type { ShellAwaitingGoal_goal$key } from '../__generated__/ShellAwaitingGoal_goal.graphql'
 import type { ShellPlanningAwaitingGoalsQuery } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
 import type {
@@ -1136,11 +1137,13 @@ export const pendingAsks = signal<readonly PendingAskItem[]>([])
 /** The answer form actually shown in this session, including desktop split panes. */
 export const visibleInboxAsk = signal<{ readonly askId: string; readonly epoch: number } | null>(null)
 /** The request that the Inbox had open last. The Inbox opens it again, not the first of the list, when the viewer comes back. */
-export const lastInboxRequest = signal<{ readonly key: string; readonly epoch: number } | null>(null)
+export const lastInboxRequest = signal<OpenInboxRequest | null>(null)
 /** Set while a look on the Lanes screen shows every open question in this session. */
 export const asksOnStage = signal<{ readonly epoch: number } | null>(null)
 /** What is put down for the open questions, by ask id, in one session. `ask-progress.ts` reads and writes it. */
 export const askProgress = signal<{ readonly epoch: number; readonly of: ReadonlyMap<string, AskProgress> } | null>(null)
+/** The questions that were answered on this page, by ask id. A list that was read before still has them. */
+export const recordedAsks = signal<ReadonlySet<string>>(new Set())
 export const pendingGateApprovals = signal<readonly PendingGateItem[]>([])
 export const pendingGoalConfirmations = signal<readonly PendingGoalConfirmItem[]>([])
 export const pendingVerifications = signal<readonly PendingVerificationItem[]>([])
@@ -1974,6 +1977,7 @@ export function resetShellStateForTests(): void {
     lastInboxRequest.value = null
     asksOnStage.value = null
     askProgress.value = null
+    recordedAsks.value = new Set()
     pendingGateApprovals.value = []
     pendingGoalConfirmations.value = []
     pendingVerifications.value = []

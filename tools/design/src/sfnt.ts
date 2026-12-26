@@ -2,14 +2,19 @@
 
 export interface Font { readonly bytes: Buffer; readonly tables: ReadonlyMap<string, number> }
 
-/** Opens a font. What is none, or only the beginning of one, is refused. */
-export function openFont(bytes: Buffer): Font {
+/** Reads the same table directory for a cached file and a fresh download. */
+export function fontOf(bytes: Buffer): Font | undefined {
   const HEAD = 12, ROW = 16, count = bytes.length < HEAD ? 0 : bytes.readUInt16BE(4)
   const rows = HEAD + count * ROW > bytes.length ? [] : Array.from({ length: count }, (_, i) => HEAD + i * ROW)
   const tables = new Map(rows.map(row => [bytes.toString('latin1', row, row + 4), bytes.readUInt32BE(row + 8)]))
   const whole = rows.every(row => bytes.readUInt32BE(row + 8) + bytes.readUInt32BE(row + 12) <= bytes.length)
-  if (!whole || !tables.has('cmap')) throw new Error('the file is not a whole font')
-  return { bytes, tables }
+  return whole && tables.has('cmap') ? { bytes, tables } : undefined
+}
+
+export function openFont(bytes: Buffer): Font {
+  const font = fontOf(bytes)
+  if (!font) throw new Error('the file is not a whole font')
+  return font
 }
 
 /** The number of a letter's glyph, or 0 where the font has none. */

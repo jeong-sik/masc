@@ -10,7 +10,7 @@ import {
   type PatchbayControlKind,
   type PatchbaySnapshot,
   type PatchbayTemplate,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import type { ModuleListItem } from './patchbay-hidden-modules'
 import { PATCHBAY_PRESET_CATEGORIES, type PatchbayPreset } from './patchbay-presets'
 import { archetypeBadge, CATEGORY_TABS, templateTile, type OpenPopover } from './patchbay-rack-helpers'

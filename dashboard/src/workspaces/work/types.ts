@@ -24,7 +24,7 @@ import type {
   KeeperExactAttemptState,
   KeeperSummaryAttemptDisposition,
 } from '../../types/gate'
-import { goalPhaseSemanticTone } from '../../lib/goal-phase-tone'
+import { goalPhaseSemanticTone, type CanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { GOAL_PHASE_COPY } from '../../lib/copy'
 import type { LaneAddonAskRow } from '../runtime/types'
 import type { OutsideTextQuestion } from './outside-text-question'
@@ -296,24 +296,7 @@ export async function callMcpToolViaCore(
 
 export type GoalResumablePhase = 'Executing' | 'Verifying' | 'Awaiting_confirmation'
 
-export type GoalPhase =
-  | 'Executing'
-  | 'Verifying'
-  | 'Awaiting_confirmation'
-  | 'Blocked'
-  | 'Paused'
-  | 'Completed'
-  | 'Dropped'
-
-export const GOAL_PHASES: readonly GoalPhase[] = [
-  'Executing',
-  'Verifying',
-  'Awaiting_confirmation',
-  'Blocked',
-  'Paused',
-  'Completed',
-  'Dropped',
-] as const
+export type GoalPhase = CanonicalGoalPhase
 
 export type GoalAction =
   | 'request_complete'

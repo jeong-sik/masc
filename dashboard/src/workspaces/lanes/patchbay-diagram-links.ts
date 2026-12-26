@@ -1,4 +1,4 @@
-import { carriesConnector, judgesToolCalls, type PatchbayCable, type PatchbayCableGeometry } from './patchbay-model'
+import { carriesConnector, judgesToolCalls, type PatchbayCable, type PatchbayCableGeometry } from '../../patchbay/patchbay-model'
 
 /** The diagram's node IDs name slots, not display names. */
 export interface DiagramCable {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { PatchbayCablePassagesQuery$data } from '../../__generated__/PatchbayCablePassagesQuery.graphql'
-import { decodeCablePassages } from './patchbay-cable-passages'
-import { decodeUndeliveredReason } from '../../lib/patchbay-delivery'
+import type { PatchbayCablePassagesQuery$data } from '../__generated__/PatchbayCablePassagesQuery.graphql'
+import { decodeCablePassages } from './cable-passages'
+import { decodeUndeliveredReason } from '../lib/patchbay-delivery'
 
 type Payload = PatchbayCablePassagesQuery$data['patchbayCablePassages']
 type WireLine = Extract<Payload, { readonly __typename: 'PatchbayCablePassageLines' }>['newest'][number]

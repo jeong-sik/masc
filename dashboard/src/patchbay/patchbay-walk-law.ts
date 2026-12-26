@@ -5,8 +5,8 @@
  * for (`PatchbayWalkLaw`) with the walk or the Keeper the refusal is about. This screen checks no law itself.
  */
 
-import type { PatchbayWalkLaw } from '../../__generated__/PatchbayRelaySavePatchMutation.graphql'
-import { err, ok, type Result } from '../../lib/result'
+import type { PatchbayWalkLaw } from '../__generated__/PatchbayRelaySavePatchMutation.graphql'
+import { err, ok, type Result } from '../lib/result'
 
 // Keep the names on the shelf and in the server's refusal messages alike.
 const WALK_LAW_TEXT = {

@@ -4,7 +4,7 @@ import { inJack, moduleAddrKey, outJack, type ParsedModuleAddr } from '../../../
 import {
   canConnectJacks, humanFilterLabel, humanGateLabel, parseInJack, parseOutJack, patchRequiresOperatorAuthority,
   rejectReasonCode, WAKE_OPTIONS, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
-} from '../patchbay-model'
+} from '../../../patchbay/patchbay-model'
 import { boundEvent, groupNames } from './lane-events'
 
 export interface LaneFacts {

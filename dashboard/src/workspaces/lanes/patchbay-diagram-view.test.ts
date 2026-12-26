@@ -9,7 +9,7 @@ import { ok } from '../../lib/result'
 import { FlowSection } from './lanes-flows-view'
 import { patchDiagram } from './patchbay-diagram'
 import { diagramInk, FLOW_STATE_INK, PatchDiagram, RackDiagram } from './patchbay-diagram-view'
-import type { CableFlowState, PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
+import type { CableFlowState, PatchbayCable, PatchbayGroup, PatchbayPatch, PatchbaySnapshot } from '../../patchbay/patchbay-model'
 
 const cable = (id: string, fromJack: string, toJack: string, more: Partial<PatchbayCable> = {}): PatchbayCable => ({
   id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, ...more,

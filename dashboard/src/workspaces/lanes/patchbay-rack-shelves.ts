@@ -18,7 +18,7 @@ import {
   type PatchbayUtility,
   type PatchbayWalk,
   type PatchbayWalkVocabulary,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import type { SummaryTriggerProps } from './patchbay-module-summary'
 import {
   fusionKey,
@@ -38,13 +38,13 @@ import {
   type GroupSeats,
 } from './patchbay-receiver-strips'
 import type { MemberQualification } from './patchbay-group-qualification'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { ShelfMoreCue } from './patchbay-shelf-cue'
 import type { ShelfModules } from './patchbay-shelf-modules'
 import type { ShelfView } from './patchbay-shelf-view'
 import { DomainStrip, FusionStrip, ScheduleStrip, ToolsStrip } from './patchbay-source-strips'
 import { WalkCreateForm, type WalkChange } from './patchbay-walk-form'
-import type { WalkLaw } from './patchbay-walk-law'
+import type { WalkLaw } from '../../patchbay/patchbay-walk-law'
 
 /** What the Add-on cards of either shelf need. */
 export interface AddonShelf {

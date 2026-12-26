@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react'
 import type { GoalItem } from '../work/types'
-import type { GateEvalContext, PatchbayGroup } from './patchbay-model'
+import type { GateEvalContext, PatchbayGroup } from '../../patchbay/patchbay-model'
 
 export interface GoalContext {
   readonly goalPhases: ReadonlyMap<string, string>

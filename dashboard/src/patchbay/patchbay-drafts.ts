@@ -1,5 +1,5 @@
 /**
- * The patch edited in the Lanes rack that Save has not written yet.
+ * The patch edited in the rack that Save has not written yet.
  *
  * The rack is unmounted whenever the screen changes, and its edits lived only
  * in that component. The unsaved patch waits here instead, so coming back to
@@ -8,7 +8,7 @@
  * before either while one is held.
  */
 
-import { holdUnsaved } from '../../core/unsaved'
+import { holdUnsaved } from '../core/unsaved'
 import type { PatchbayOutsideTextRule, PatchbayPatch } from './patchbay-model'
 
 /** A rule that the operator is still filling in. Only "Add to patch" may

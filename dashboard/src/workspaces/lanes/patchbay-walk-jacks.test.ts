@@ -17,7 +17,7 @@ import {
   shortJackLabel,
   wakeOptionsFor,
   type PatchbayCable,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { traceCablePulse } from './patchbay-signal-flow'
 
 // A channel message opens the Keeper's turn, whose answer returns to that conversation.

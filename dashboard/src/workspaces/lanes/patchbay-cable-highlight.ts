@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react'
 import type { CableFocus } from './patchbay-cable-focus'
-import { extractJackModuleKey, type filterPatchByGoal, type FlowSummaryChip, type PatchbayCable } from './patchbay-model'
+import { extractJackModuleKey, type filterPatchByGoal, type FlowSummaryChip, type PatchbayCable } from '../../patchbay/patchbay-model'
 
 export interface CableHighlight {
   /** The cable the reader picked, as the rack draws it. */

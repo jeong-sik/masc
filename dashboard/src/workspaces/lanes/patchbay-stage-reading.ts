@@ -9,8 +9,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
-import { renderPatchToml, type PatchbayPatch, type PatchbayRackLayout } from './patchbay-model'
-import type { DraftViewOutcome, PatchbayTransport } from './patchbay-relay'
+import { renderPatchToml, type PatchbayPatch, type PatchbayRackLayout } from '../../patchbay/patchbay-model'
+import type { DraftViewOutcome, PatchbayTransport } from '../../patchbay/patchbay-relay'
 
 export type StageReading =
   | { readonly kind: 'none' }

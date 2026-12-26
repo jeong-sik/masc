@@ -4,7 +4,7 @@ import { moduleAddrKey, outJack, type ParsedModuleAddr } from '../../../lib/patc
 import {
   cableDelivery, carriesConnector, humanModuleTitle, isConnectorOutPort, parseInJack, parseOutJack, parseSwitchBranchNames,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
-} from '../patchbay-model'
+} from '../../../patchbay/patchbay-model'
 import { eventLabel } from './event-name'
 import type { MoveQuestion } from './lane-moves'
 

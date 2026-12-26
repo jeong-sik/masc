@@ -8,7 +8,7 @@ import {
   type GateEvalContext,
   type PatchbayCable,
   type PatchbayPatch,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import type { RackCables } from './patchbay-rack-cables'
 import { NO_OUT_JACKS, NO_UTILITIES } from './patchbay-rack-helpers'
 import type { RackSandbox } from './patchbay-rack-sandbox'

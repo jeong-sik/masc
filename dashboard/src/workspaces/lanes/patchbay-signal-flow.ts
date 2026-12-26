@@ -19,7 +19,7 @@ import {
   type PatchbayCable,
   type PatchbaySignalKind,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 
 export const PULSE_HOP_STAGGER_MS = 220
 export const PULSE_HOP_DURATION_MS = 640

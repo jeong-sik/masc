@@ -11,8 +11,8 @@ import type {
   PatchbayCheckRunProgress,
   PatchbayCheckRuns,
   PatchbayGroupCheck,
-} from './patchbay-model'
-import type { CancelCheckRunOutcome } from './patchbay-relay'
+} from '../../patchbay/patchbay-model'
+import type { CancelCheckRunOutcome } from '../../patchbay/patchbay-relay'
 
 const NOW = 1_700_000_600
 

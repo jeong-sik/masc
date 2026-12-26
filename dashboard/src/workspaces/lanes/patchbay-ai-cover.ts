@@ -8,8 +8,8 @@ import {
   tripAiCoverQuotaCircuitBreaker,
 } from './lane-head-tile'
 import type { ResolvedPatchIdentity } from './lane-identity'
-import type { PatchbayPatch } from './patchbay-model'
-import type { PatchbayTransport } from './patchbay-relay'
+import type { PatchbayPatch } from '../../patchbay/patchbay-model'
+import type { PatchbayTransport } from '../../patchbay/patchbay-relay'
 import { WALKTHROUGH_AI_COVER_NOTE } from './patchbay-walkthrough'
 
 export interface AiCover {

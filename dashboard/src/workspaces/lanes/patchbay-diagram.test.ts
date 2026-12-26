@@ -11,7 +11,7 @@ import {
   type PatchbayPatch,
   type PatchbayRackLayout,
   type PatchbayUtility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { stageCardName } from './patchbay-stage-model'
 

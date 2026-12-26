@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
 import { addonSettingsPath, entityPath, patchbayPath, ROUTE } from '../../routes/paths'
 import { moduleAddrKey, parseModuleAddr, splitInJack, splitOutJack } from '../../lib/patchbay-address'
-import { patchRequiresOperatorAuthority, type PatchbaySnapshot } from '../lanes/patchbay-model'
+import { patchRequiresOperatorAuthority, type PatchbaySnapshot } from '../../patchbay/patchbay-model'
 import type { RackModule } from './addon-rack'
 import { isServingWorker } from './types'
 import './addon-setup.css'
@@ -57,7 +57,7 @@ function Connections({ target, epoch }: { readonly target: Target; readonly epoc
     reading.current = task
     setState({ kind: 'loading' })
     try {
-      const { defaultPatchbayTransport } = await import('../lanes/patchbay-relay')
+      const { defaultPatchbayTransport } = await import('../../patchbay/patchbay-relay')
       if (task.signal.aborted || !isEpochCurrent(epoch)) return
       const result = await defaultPatchbayTransport.loadSnapshot(task.signal)
       if (task.signal.aborted || !isEpochCurrent(epoch)) return

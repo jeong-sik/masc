@@ -13,7 +13,7 @@ import { isBlank } from '../../lib/patchbay-address'
 import { validatePatchSlug } from '../../lib/patchbay-slug'
 import './patchbay-approval-rules.css'
 import './patchbay-judges.css'
-import { nextUniqueSlug, type PatchbayJudge } from './patchbay-model'
+import { nextUniqueSlug, type PatchbayJudge } from '../../patchbay/patchbay-model'
 
 export interface JudgesProps {
   readonly judges: readonly PatchbayJudge[]

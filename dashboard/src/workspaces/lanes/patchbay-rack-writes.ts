@@ -4,10 +4,10 @@ import { useRef, useState, type RefObject } from 'react'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
 import { ok, type Result } from '../../lib/result'
-import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
+import { renderPatchToml, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { storageFailureMessage } from './patchbay-rack-helpers'
-import type { PatchbayTransport, SavePatchOutcome } from './patchbay-relay'
-import { walkRefusalsMessage } from './patchbay-walk-law'
+import type { PatchbayTransport, SavePatchOutcome } from '../../patchbay/patchbay-relay'
+import { walkRefusalsMessage } from '../../patchbay/patchbay-walk-law'
 
 export interface RackWrites {
   /** The controls that write are off. */

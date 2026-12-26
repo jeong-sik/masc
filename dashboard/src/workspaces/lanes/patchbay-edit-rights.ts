@@ -1,7 +1,7 @@
 /** What the reader may change on the rack as it stands, and what they are told when they may not. */
 
 import type { PatchbayPractice } from '../../routes/paths'
-import { patchRequiresOperatorAuthority, type PatchbayAccess, type PatchbayPatch } from './patchbay-model'
+import { patchRequiresOperatorAuthority, type PatchbayAccess, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import type { PatchbayPreset } from './patchbay-presets'
 import { VIEW_MODE_EDIT_NOTE } from './patchbay-rack-helpers'
 

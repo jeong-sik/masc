@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { moduleAddrKey } from '../../lib/patchbay-address'
-import { DOMAIN_SOURCES, type PatchbayCable } from './patchbay-model'
+import { DOMAIN_SOURCES, type PatchbayCable } from '../../patchbay/patchbay-model'
 import { defaultRackMode, onShelf, rackScopeOf, unusedOnShelf } from './patchbay-rack-scope'
 
 function cable(id: string, fromJack: string, toJack: string): Pick<PatchbayCable, 'id' | 'fromJack' | 'toJack'> {

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent as Re
 import { html } from '../../../lib/html'
 import { isDismissEscape } from '../../../lib/keyboard'
 import { patchbayPath } from '../../../routes/paths'
-import { formatRelativeTimeKo } from '../patchbay-model'
+import { formatRelativeTimeKo } from '../../../patchbay/patchbay-model'
 import type { LaneMoves } from './lane-moves'
 import { KeeperChooser } from './look-keeper-chooser'
 import { GONE, lostText, ownerText, silentText } from './look-card-words'

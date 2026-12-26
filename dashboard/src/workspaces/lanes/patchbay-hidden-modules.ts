@@ -11,7 +11,7 @@
 import { useMemo } from 'react'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
 import { type ParsedModuleAddr, parseModuleAddr } from '../../lib/patchbay-address'
-import { humanModuleTitle, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
+import { humanModuleTitle, type PatchbayCable, type PatchbayPatch } from '../../patchbay/patchbay-model'
 import { rackScopeOf } from './patchbay-rack-scope'
 
 /**

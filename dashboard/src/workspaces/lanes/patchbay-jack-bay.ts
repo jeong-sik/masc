@@ -15,7 +15,7 @@ import {
   SILENT_JACK_REASON,
   SILENT_JACK_WORD,
   type JackCompatibility,
-} from './patchbay-model'
+} from '../../patchbay/patchbay-model'
 import { filterBayPorts, foldLabel, jackName, renderPortLabel, type BayPort, type PortTone } from './patchbay-rack-helpers'
 import { inactiveOutput } from './patchbay-rack-status'
 

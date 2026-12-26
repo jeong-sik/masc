@@ -13,6 +13,11 @@ function preview(when: When, after: string, count: number) {
 }
 
 describe('regional calendar rules', () => {
+  it('keeps both the chosen date and the resulting UTC instant in years the server accepts', () => {
+    const now = '9999-12-30T00:00:00Z'
+    expect(preview(daily('-05:00', 22, 30, '9999-12-31'), now, 1)).toEqual([])
+    expect(preview(daily('+09:00', 0, 30, '9999-12-31'), now, 2)).toEqual(['9999-12-30T15:30:17.000Z'])
+  })
   it('starts with a region even on a day when a fixed offset shows the same clock', () => {
     const options = new Intl.DateTimeFormat().resolvedOptions()
     const browser = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')

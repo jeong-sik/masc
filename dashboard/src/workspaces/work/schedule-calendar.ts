@@ -100,6 +100,10 @@ function isOn({ weekDays, date }: CalendarRule, day: Date): boolean {
 // Preview a full 400-year cycle of weekdays and leap days without a run before giving up.
 const GREGORIAN_CYCLE_MS = 146_097 * MS_PER_DAY
 
+// The server accepts four-digit years for both the local date and the UTC instant.
+export const LAST_DAY = '9999-12-31'
+const LAST_INSTANT = Date.parse(`${LAST_DAY}T23:59:59Z`)
+
 /** The preview starts on the chosen civil date, which may itself have no midnight or no instants at all. */
 export function calendarRuns(
   rule: CalendarRule, zone: CalendarZone, after: number, count: number, from: string | null,
@@ -110,13 +114,13 @@ export function calendarRuns(
   const today = Math.floor(localNow / MS_PER_DAY) * MS_PER_DAY
   const start = from === null ? today : Math.max(today, Date.parse(`${from}T00:00:00Z`))
   let last = start + GREGORIAN_CYCLE_MS
-  for (let day = start; day <= last && runs.length < count; day += MS_PER_DAY) {
+  for (let day = start; day <= last && day <= LAST_INSTANT && runs.length < count; day += MS_PER_DAY) {
     if (!isOn(rule, new Date(day))) continue
     for (const second of rule.times) {
       const wall = day + second * 1000
       if (wall <= localNow) continue
       const at = firstInstant(wall, zone)
-      if (at === null || at <= after) continue
+      if (at === null || at <= after || at > LAST_INSTANT) continue
       runs.push(at)
       if (runs.length === count) return runs
       last = day + GREGORIAN_CYCLE_MS

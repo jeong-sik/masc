@@ -65,16 +65,37 @@ let standing_of_other ~base_path ~keeper_name ~volume path =
 let of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name =
   let open Result.Syntax in
   let* older_work = Microvm.work_volume_name ~keeper_name in
-  Old.list ~base_path ~keeper_name ~record ~listed
-    ~keeper_here:(fun () -> keeper_here keeper_name)
-    ~users:(fun volume_name ->
-      Claims.apple_work_volume_users ~run ~timeout_sec ~base_path ~keeper_name ~volume_name)
-    ~claims:(fun volume_name ->
-      let+ { Claims.claimed; left } =
-        Claims.read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image
-      in
-      { Choice.paths = claimed; departed = left })
-    ~standing_of_other:(standing_of_other ~base_path ~keeper_name ~volume:older_work)
+  let not_withdrawn = ref None in
+  let claims volume_name =
+    let* observed =
+      Claims.read_apple_volume_workspaces ~run ~timeout_sec ~keeper_name ~volume_name ~image
+    in
+    let* departed, returned = Claims.departures ~base_path observed in
+    let failures =
+      List.filter_map
+        (fun entry ->
+           match
+             Claims.withdraw_gone_workspace ~run ~timeout_sec ~keeper_name ~volume_name ~image entry
+           with
+           | Ok () -> None
+           | Error detail -> Some (Printf.sprintf "%s: %s" entry.workspace detail))
+        returned
+    in
+    match failures with
+    | [] -> Ok { Choice.paths = observed.claimed; departed }
+    | _ :: _ ->
+      let detail = String.concat "; " failures in
+      not_withdrawn := Some detail;
+      Error detail
+  in
+  let+ old =
+    Old.list ~base_path ~keeper_name ~record ~listed ~claims
+      ~keeper_here:(fun () -> keeper_here keeper_name)
+      ~users:(fun volume_name ->
+        Claims.apple_work_volume_users ~run ~timeout_sec ~base_path ~keeper_name ~volume_name)
+      ~standing_of_other:(standing_of_other ~base_path ~keeper_name ~volume:older_work)
+  in
+  old, !not_withdrawn
 ;;
 
 let read ~run ~timeout_sec ~base_path ~image ~keeper_here =
@@ -87,10 +108,10 @@ let read ~run ~timeout_sec ~base_path ~image ~keeper_here =
       (fun keeper_name rest ->
          let* rest = rest in
          let record, not_written = load_seen ~base_path ~keeper_name in
-         let+ old =
+         let+ old, not_withdrawn =
            of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name
          in
-         (keeper_name, record, not_written, old) :: rest)
+         (keeper_name, record, List.filter_map Fun.id [ not_written; not_withdrawn ], old) :: rest)
       (List.sort_uniq String.compare (recorded @ older))
       (Ok [])
   in
@@ -106,9 +127,9 @@ let read ~run ~timeout_sec ~base_path ~image ~keeper_here =
            | Error detail -> Some (keeper_name, detail))
         rows
   ; still_marked_gone =
-      List.filter_map
-        (fun (keeper_name, _, not_written, _) ->
-           Option.map (fun detail -> keeper_name, detail) not_written)
+      List.concat_map
+        (fun (keeper_name, _, failures, _) ->
+           List.map (fun detail -> keeper_name, detail) failures)
         rows
   }
 ;;
@@ -172,9 +193,16 @@ let find ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
   | None -> Ok None
   | Some keeper_name ->
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
+    (* Do not probe unrelated leftovers after judging a shared volume. Its
+       paired build volume is the only other name needed for the decision. *)
+    let listed =
+      match of_older_name volume with
+      | Some _ -> List.filter (fun name -> Option.is_some (of_older_name name)) listed
+      | None -> List.filter (String.equal volume) listed
+    in
     (* While the folder is there the volume is held, whether or not that was written. *)
     let record, (_ : string option) = load_seen ~base_path ~keeper_name in
-    let+ old =
+    let+ old, _ =
       of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name
     in
     let named, others = List.partition (fun row -> String.equal row.Old.volume volume) old in

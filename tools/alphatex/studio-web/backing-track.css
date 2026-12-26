@@ -1,0 +1,28 @@
+.ms-transport .ms-backing { position:static }
+.ms-transport .ms-backing > div {
+  width:min(28rem,calc(100% - 12px)); max-height:60dvh; overflow:auto; box-sizing:border-box;
+  grid-template-columns:minmax(0,1fr); color:var(--fg-2); font-size:12px; line-height:1.5;
+}
+.ms-backing section { display:grid; grid-template-columns:minmax(0,1fr); gap:8px }
+.ms-backing form { display:grid; gap:6px; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:end }
+.music-studio .ms-backing form label { display:grid; gap:3px; color:var(--fg-2) }
+.music-studio .ms-backing input { width:100%; font-variant-numeric:tabular-nums; accent-color:var(--brass-1) }
+.ms-backing .ms-backing-row { display:flex; gap:8px; align-items:center }
+.music-studio .ms-backing-row label { min-width:0; flex:1; color:var(--fg-2); white-space:nowrap }
+.ms-backing-row input { flex:1 }
+.ms-backing output { overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.ms-backing [role=alert] { color:var(--err-fg) }
+.ms-backing :is(output,[role=alert]):empty { display:none }
+.ms-backing [aria-pressed=true] { color:var(--brass-1); border-color:var(--selection-border); background:var(--selection-bg) }
+.ms-backing svg { display:block; width:100%; height:64px; background:var(--bg-0); cursor:crosshair }
+.ms-backing [data-backing=peaks] { stroke:var(--fg-3); stroke-width:1.5 }
+.ms-backing [data-backing=marks] { stroke:var(--brass-1); stroke-width:4 }
+.ms-backing [data-backing=cursor] { stroke:var(--fg-1); stroke-width:3 }
+.ms-backing [data-backing=list] { max-height:9rem; overflow:auto; display:grid; gap:4px }
+.ms-backing [data-backing=list] > div { display:flex; gap:6px }
+.ms-backing [data-backing=list] button:first-child {
+  flex:1; white-space:normal; overflow-wrap:anywhere; text-align:start; font-variant-numeric:tabular-nums;
+}
+@container (max-width:840px) {
+  .music-studio .ms-document > .ms-transport:has(.ms-backing[open]) { position:relative }
+}

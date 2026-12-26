@@ -52,6 +52,9 @@ const MEASURES = {
 } as const satisfies Record<string, number>
 export type Measure = keyof typeof MEASURES
 
+/** What a measure is told in. The others are plain numbers. */
+const TOLD_IN: Partial<Record<Measure, Unit>> = { area: '%', smallest: 'px', radius: 'px', motion: 'ms' }
+
 /** What a line that begins with "keep" promises. */
 export interface Keep {
   readonly line: number
@@ -139,20 +142,20 @@ function promise(rest: string, line: number): Keep {
     const [token, extra] = tokens(part)
     return token?.kind === 'number' && !extra ? token : refuse('the bound of a promise is a number')
   })
-  const [low, high] = parts
+  const [low, high] = parts, unit = TOLD_IN[measure] ?? ''
   if (!low || parts.length > 2) return refuse('the bound is one number, or two as in "30..42"')
   if (measure === 'area' && parts.some(part => part.unit !== '%')) return refuse('write a share of the picture in %, as in 4%')
+  if (parts.some(part => part.unit !== '' && part.unit !== unit)) return refuse(unit ? `${measure} is told in ${unit}` : `${measure} is a number without a unit`)
   if (parts.some(part => !fits(boundOf(measure, part.value)))) return refuse('the bound has more digits than can be compared; seven are enough')
   if (relation === 'in') {
     if (!high) return refuse('after "in" come two numbers, as in "30..42"')
-    if (high.unit !== low.unit && low.unit !== '') return refuse('the two bounds have different units')
     if (high.value < low.value) return refuse('the lower bound comes first, as in "30..42"')
-    return { line, measure, of, comparison: '=', low: low.value, high: high.value, unit: high.unit, because, text }
+    return { line, measure, of, comparison: '=', low: low.value, high: high.value, unit, because, text }
   }
   if (high) return refuse('use "in" for two bounds')
   const comparison = COMPARISONS.find(c => c === relation)!
   return {
-    line, measure, of, comparison, unit: low.unit, because, text,
+    line, measure, of, comparison, unit, because, text,
     low: comparison === '<=' ? -Infinity : low.value,
     high: comparison === '>=' ? Infinity : low.value,
   }

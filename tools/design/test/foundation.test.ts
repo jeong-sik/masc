@@ -72,9 +72,9 @@ test('reasons and promises are kept as they were written', () => {
 })
 
 test('every wrong line is told with its number', () => {
-  const read = readFoundation('foundation a\nspace\nx = 3furlong\ny = 4px\ny = 5px\nkeep beauty >= 9\nz = 1px + oklch(1 0 0)\nq = curve(2, 0, -1, 1)')
+  const read = readFoundation('foundation a\nspace\nx = 3furlong\ny = 4px\ny = 5px\nkeep beauty >= 9\nz = 1px + oklch(1 0 0)\nq = curve(2, 0, -1, 1)\nkeep smallest >= 0.8em')
   assert.ok(!read.ok)
-  assert.deepEqual(read.problems.map(p => p.line), [3, 5, 6, 8])
+  assert.deepEqual(read.problems.map(p => p.line), [3, 5, 6, 8, 9])
   // A browser drops a shadow with such a blur, and has no number that changes with the screen.
   const mixed = readFoundation('foundation a\nspace\nz = 1px + oklch(1 0 0)\nw = 2px * 3px\nv = 1 / 0\nu = 1.8..1.4\nt = shadow(0px, 4px, -8px, #000000)\ns = alpha(#000000, -20%)\nkeep contrast(s, r) >= 7')
   assert.ok(mixed.ok)

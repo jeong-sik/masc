@@ -137,41 +137,29 @@ let decide ~base_path ~keeper_name ~created_at ~record ~listed ~legacy_claims =
     let* record = record in
     let* listed = listed in
     let* legacy = Names.work_volume_name ~keeper_name in
-    match
-      List.find_opt
-        (fun volume ->
-           Names.is_copy_work_volume_name ~base_path ~keeper_name volume
-           && not (Record.names record ~volume))
-        listed
-    with
-    | Some volume ->
-      Error
-        (Printf.sprintf
-           "volume %s is a copy made for a Keeper of this name, and its record does not name it; \
-            when nothing on it is needed, `container volume delete %s` lets this Keeper start"
-           volume volume)
-    | None ->
-      (match record, Record.of_this_folder ~base_path record with
-       | None, (Some _ | None) ->
-         let* own = Names.scoped_work_volume_name ~base_path ~keeper_name in
-         if mem own listed
-         then Ok (Use own)
-         else if mem legacy listed
-         then Ok (on_legacy ~base_path ~legacy ~shared_with:[] ~legacy_claims)
-         else Ok (Make own)
-       (* A copied folder: every volume its record names is the original's. *)
-       | Some _, None -> own_or_new ~base_path ~keeper_name ~listed None
-       | Some _, Some record ->
-         (match record.Record.removal, record.Record.used with
-          (* Its removal stopped before this Keeper was gone. *)
-          | Record.Unfinished, Some used when String.equal used.Record.keeper_created_at created_at ->
-            on_recorded_volume ~base_path ~keeper_name ~created_at ~listed ~legacy
-              ~legacy_claims { record with Record.removal = Record.Settled } used
-          | Record.Unfinished, (Some _ | None) | Record.Settled, None ->
-            own_or_new ~base_path ~keeper_name ~listed (Some record)
-          | Record.Settled, Some used ->
-            on_recorded_volume ~base_path ~keeper_name ~created_at ~listed ~legacy
-              ~legacy_claims record used))
+    let here = Record.of_this_folder ~base_path record in
+    let* () = Record.require_listed_work_volumes ~base_path ~keeper_name ~listed here in
+    match record, here with
+    | None, (Some _ | None) ->
+      let* own = Names.scoped_work_volume_name ~base_path ~keeper_name in
+      if mem own listed
+      then Ok (Use own)
+      else if mem legacy listed
+      then Ok (on_legacy ~base_path ~legacy ~shared_with:[] ~legacy_claims)
+      else Ok (Make own)
+    (* A copied folder: every volume its record names is the original's. *)
+    | Some _, None -> own_or_new ~base_path ~keeper_name ~listed None
+    | Some _, Some record ->
+      (match record.Record.removal, record.Record.used with
+       (* Its removal stopped before this Keeper was gone. *)
+       | Record.Unfinished, Some used when String.equal used.Record.keeper_created_at created_at ->
+         on_recorded_volume ~base_path ~keeper_name ~created_at ~listed ~legacy
+           ~legacy_claims { record with Record.removal = Record.Settled } used
+       | Record.Unfinished, (Some _ | None) | Record.Settled, None ->
+         own_or_new ~base_path ~keeper_name ~listed (Some record)
+       | Record.Settled, Some used ->
+         on_recorded_volume ~base_path ~keeper_name ~created_at ~listed ~legacy
+           ~legacy_claims record used)
   in
   match decided with
   | Ok decision -> decision

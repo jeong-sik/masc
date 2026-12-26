@@ -360,13 +360,19 @@ let package_ports package =
 (* The declarations the reader may read, narrowed once for a
    request. The add-ons the reader is told about and the ones that ring for
    it come from the same value. *)
-type visible_declarations =
-  | Visible of Lane_addon_config.declaration list
+type visible_declarations = {
+  visible_rows : Lane_addon_config.declaration list;
+  operator : bool;
+}
 
-let visible_declarations ~reader declarations =
-  Visible (Lane_addon_binding_visibility.filter_visible_declarations ~reader declarations)
+let visible_declarations ~(reader : Lane_addon_visibility.reader) declarations =
+  let operator = match reader.access with
+    | Lane_addon_sources.Operator_configuration -> true
+    | Keeper _ | Unauthenticated -> false in
+  { visible_rows = Lane_addon_binding_visibility.filter_visible_declarations ~reader declarations;
+    operator }
 
-let visible_addon_tools (Visible declarations) =
+let visible_addon_tools { visible_rows = declarations; _ } =
   List.concat_map
     (fun (decl : Lane_addon_config.declaration) ->
       if decl.enabled then decl.package.exported_tools else [])
@@ -379,7 +385,7 @@ let visible_addon_tools (Visible declarations) =
    [announced_outputs]. A package action tool accepts actions directly. A
    plugin without that tool (or the dedicated [webhook] package) hands its
    declared webhook ports to the host. *)
-let installed_addons (Visible declarations) :
+let installed_addons { visible_rows = declarations; _ } :
     Patchbay_jack_rings.installed_addon list =
   declarations
   |> List.filter_map (fun (decl : Lane_addon_config.declaration) ->
@@ -402,7 +408,7 @@ let installed_addons (Visible declarations) :
              }
          else None)
 
-let addon_port_views ~rings (Visible declarations) : addon_port_view list =
+let addon_port_views ~rings { visible_rows = declarations; _ } : addon_port_view list =
   declarations
   |> List.map (fun (decl : Lane_addon_config.declaration) ->
          let ports = addon_ports decl.package decl.webhooks in

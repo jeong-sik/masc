@@ -17,7 +17,7 @@ val preview : Lane_addon_types.package -> string list * string list
 
 val read :
   config:Workspace.config ->
-  access:Lane_addon_sources.access ->
+  visible:Patchbay_offered_jacks.visible_declarations ->
   declaration:Lane_addon_config.declaration ->
   t
 (** The full jack addresses the editor offers, including those of a disabled

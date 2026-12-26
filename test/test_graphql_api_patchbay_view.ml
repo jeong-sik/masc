@@ -334,7 +334,7 @@ let test_patchbay_available_addons_visibility () =
     [ "shared-addon" ]
     (query_for mallory);
   (* With accounts on, no person bears a Keeper's name. *)
-  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun fx ->
+  Masc_test_rbac_fixture.with_fixture ~base_path:config.base_path @@ fun fx ->
   Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
     ~keeper_id:"alice" ~engine_name:"alice";
   Alcotest.(check (list string))
@@ -378,8 +378,13 @@ let test_patchbay_addon_impact () =
     "enabled = false\n[[bays]]\nid = \"reports\"\ntitle = \"Reports\"\nmodules = [%S]\n" address);
   patch "card" (Printf.sprintf "mounted = [%S]\n" address);
   patch "other" "mounted = [\"addon:r2/shared-addon\", \"addon:r1/alice-addon\"]\n";
+  let view caller =
+    Masc.Patchbay_offered_jacks.visible_declarations
+      ~reader:(Masc.Lane_addon_visibility.reader_of_request caller) declarations.declarations
+  in
+  let operator = view (make_admin_caller ~narrowing:Auth.Unnarrowed ()) in
   let read () =
-    Impact.read ~config ~access:Masc.Lane_addon_sources.Operator_configuration ~declaration
+    Impact.read ~config ~visible:operator ~declaration
   in
   let ids (result : Impact.t) =
     List.map (fun (r : Impact.reference) -> r.name) result.references |> List.sort String.compare
@@ -394,14 +399,17 @@ let test_patchbay_addon_impact () =
     result.inputs (at_address ins);
   Alcotest.(check (list string)) "reserved and unaddressable outputs never get preview jacks"
     result.outputs (at_address outs);
-  let access = Masc.Lane_addon_sources.Keeper "mallory" in
-  let restricted = Impact.read ~config ~access ~declaration in
+  let visible = view (make_worker_caller ~narrowing:Auth.Unnarrowed ()) in
+  let restricted = Impact.read ~config ~visible ~declaration in
   Alcotest.(check (list string)) "the shared input is visible" result.inputs restricted.inputs;
   Alcotest.(check (list string)) "a port does not disclose its peer" [] (ids restricted);
   Alcotest.(check bool) "restricted patch visibility is incomplete" false restricted.complete;
-  let hidden = Impact.read ~config ~access ~declaration:(find "alice-addon") in
+  let hidden = Impact.read ~config ~visible ~declaration:(find "alice-addon") in
   Alcotest.(check (list string)) "another Keeper's private ports are hidden"
     [] (hidden.inputs @ hidden.outputs);
+  let changed = Impact.read ~config ~visible ~declaration:{declaration with source_revision = "later"} in
+  Alcotest.(check bool) "jacks from another revision cannot fill this inspection" true
+    (not changed.complete && changed.inputs = [] && changed.outputs = []);
   patch "receive" "enabled = [";
   let partial = read () in
   Alcotest.(check bool) "a refused patch leaves the read incomplete" false partial.complete;

@@ -38,37 +38,28 @@ let reference owner (doc : Patchbay_toml.patch_doc) =
 (* A visible installation does not grant access to the other end of a
    cable. A non-operator sees only the offered jacks, after visibility of
    this revision has been resolved through all its upstream declarations. *)
-let offer ~base_path ~config_root ~access (d : Lane_addon_config.declaration) =
-  let candidates =
-    match access with
-    | Lane_addon_sources.Operator_configuration -> [d]
-    | Keeper _ | Unauthenticated ->
-        let snapshot = Offered.load_addon_config ~base_path ~config_root in
-        let current (row : Lane_addon_config.declaration) =
-          String.equal d.id row.id && String.equal d.run_id row.run_id
-          && String.equal d.source_revision row.source_revision
-          && String.equal d.revision row.revision
-        in
-        if snapshot.complete && List.exists current snapshot.declarations
-        then snapshot.declarations else []
+let offer ~(visible : Offered.visible_declarations) (d : Lane_addon_config.declaration) =
+  let current (row : Lane_addon_config.declaration) =
+    String.equal d.id row.id && String.equal d.run_id row.run_id
+    && String.equal d.source_revision row.source_revision && String.equal d.revision row.revision
   in
-  let visible = Offered.visible_declarations ~access candidates in
-  let rings = Offered.rings_outside_patch ~installed:(Offered.installed_addons visible) in
-  Offered.addon_port_views ~rings visible
-  |> List.find_opt (fun (view : Offered.addon_port_view) ->
-         String.equal d.run_id view.run_id && String.equal d.id view.installation_id)
+  if not (List.exists current visible.visible_rows) then None
+  else
+    let rings = Offered.rings_outside_patch ~installed:(Offered.installed_addons visible) in
+    Offered.addon_port_views ~rings visible
+    |> List.find_opt (fun (view : Offered.addon_port_view) ->
+           String.equal d.run_id view.run_id && String.equal d.id view.installation_id)
 
-let read ~(config : Workspace.config) ~access ~declaration =
+let read ~(config : Workspace.config) ~visible ~declaration =
   let config_root = Patchbay_patch_store.config_root_of config in
-  match offer ~base_path:config.base_path ~config_root ~access declaration with
+  match offer ~visible declaration with
   | None -> { inputs = []; outputs = []; references = []; complete = false }
   | Some view ->
       let references, complete =
-        match access with
-        | Lane_addon_sources.Keeper _ | Unauthenticated -> [], false
-        | Operator_configuration ->
-            let owner = F.Mod_addon { run_id = view.run_id; installation_id = view.installation_id } in
-            let scan = Patchbay_toml.scan_dir ~config_root in
-            List.filter_map (reference owner) scan.active_patches, scan.refused_patches = []
+        if not visible.operator then [], false
+        else
+          let owner = F.Mod_addon { run_id = view.run_id; installation_id = view.installation_id } in
+          let scan = Patchbay_toml.scan_dir ~config_root in
+          List.filter_map (reference owner) scan.active_patches, scan.refused_patches = []
       in
       { inputs = view.addon_in_ports; outputs = view.addon_out_ports; references; complete }

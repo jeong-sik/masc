@@ -195,13 +195,13 @@ let parse_agent_voices ~ctx json =
 
 (* Written means meant, as for the timeout below: a value that is no address is
    refused by name rather than read as absent, which would quietly hand the
-   request to the default server. *)
+   request to the default server. The refusal leaves the value out, whatever
+   its shape: an address can hold a password. *)
 let optional_address ~ctx ~field json =
-  match Json_util.optional_nonblank_string json field with
-  | Error message -> Error (Printf.sprintf "%s.%s" ctx message)
-  | Ok None -> Ok None
-  | Ok (Some text) ->
-    (match Voice_address.of_string text with
+  match Json_util.assoc_member_opt field json with
+  | None -> Ok None
+  | Some value ->
+    (match Option.bind (trim_nonempty_json value) Voice_address.of_string with
      | Some address -> Ok (Some address)
      | None -> Error (Printf.sprintf "%s.%s must be %s" ctx field Voice_address.expected))
 

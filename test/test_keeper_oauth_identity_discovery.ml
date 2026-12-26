@@ -385,11 +385,42 @@ let test_discovery_refuses_a_plaintext_server () =
     Keeper_oauth_discovery.discover ~get:(fun ~url:_ -> Ok (200, "{}"))
       ~ask:no_header ~mcp_url:"http://mcp.example.com/v1" ()
   with
-  | Error (Keeper_oauth_discovery.Bad_mcp_url _) -> ()
+  | Error Keeper_oauth_discovery.Bad_mcp_url -> ()
   | Error other ->
       Alcotest.failf "wrong refusal: %s"
         (Keeper_oauth_discovery.error_to_string other)
   | Ok _ -> Alcotest.fail "a plaintext MCP server was discovered"
+
+(* An address with an account is refused, and the refusal goes to the dashboard
+   and the log. *)
+let test_a_refused_address_does_not_show_its_password () =
+  let password = "pw-7f3a" in
+  let with_account rest = Printf.sprintf "https://user:%s@%s" password rest in
+  let refusal ~mcp_url ~authorization_server =
+    let get ~url:_ =
+      Ok
+        ( 200
+        , Yojson.Safe.to_string
+            (`Assoc
+              [ "resource", `String "https://mcp.example.com/mcp"
+              ; "authorization_servers", `List [ `String authorization_server ]
+              ]) )
+    in
+    match Keeper_oauth_discovery.discover ~get ~ask:no_header ~mcp_url () with
+    | Ok _ -> Alcotest.fail "an address with an account was asked"
+    | Error err -> Keeper_oauth_discovery.error_to_string err
+  in
+  List.iter
+    (fun text ->
+      Alcotest.(check Alcotest.bool)
+        ("no password in: " ^ text) false
+        (String_util.string_contains_substring ~needle:password text))
+    [ refusal
+        ~mcp_url:(with_account "mcp.example.com/mcp")
+        ~authorization_server:"https://as.example.com"
+    ; refusal ~mcp_url:"https://mcp.example.com/mcp"
+        ~authorization_server:(with_account "as.example.com")
+    ]
 
 let test_discovery_names_a_server_that_publishes_nothing () =
   match
@@ -750,6 +781,8 @@ let suites =
             test_discovery_reads_both_hops
       ; Alcotest.test_case "refuses a plaintext MCP server" `Quick
             test_discovery_refuses_a_plaintext_server
+      ; Alcotest.test_case "a refused address does not show its password" `Quick
+            test_a_refused_address_does_not_show_its_password
       ; Alcotest.test_case "names a server that publishes nothing" `Quick
             test_discovery_names_a_server_that_publishes_nothing
       ; Alcotest.test_case "names a resource with no authorization server"

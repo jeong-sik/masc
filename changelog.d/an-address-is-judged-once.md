@@ -26,6 +26,7 @@
 - MASC sends a request only when it reads the host and the port of the address as they are written. A name with a letter outside ASCII has to be in its `xn--` form.
 - When the revocation address of a service is not `https`, disconnecting the login says that no request was sent, and why.
 - `/api/v1/voice/setup` refuses an address that the voice settings could not be loaded with. It no longer takes or answers `health_url`.
+- A refused `base_url` or `mcp_url` is named in the message without its value, since an address can hold a password. When an MCP server names an authorization server that MASC cannot use, the message says so and leaves the user name and password of that address out.
 - Reading an MCP resource whose address cannot be read answers `-32602`. It was an internal error.
 - Two answers that could not come up are gone: `public_base_url_not_http` of Play, and the `problem` of the OAuth `callback`. A wrong public address is refused when `runtime.toml` is loaded, as before.
 

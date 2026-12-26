@@ -971,6 +971,25 @@ let test_a_text_that_is_no_address_is_refused () =
           (String_util.string_contains_substring ~needle:"stt.endpoints[0].base_url must be"
              message))
     [ "voice.example.com/v1"; "localhost:9000/v1"; "http://user:word@voice.example.com/v1" ];
+  let password = "pw-7f3a" in
+  let address = `String (Printf.sprintf "https://user:%s@voice.example.com/v1" password) in
+  List.iter
+    (fun written ->
+      match
+        parse_stt_endpoints
+          [ `Assoc
+              [ "id", `String "hosted"
+              ; "kind", `String "openai_compat"
+              ; "model", `String "scribe_v1"
+              ; "base_url", written
+              ]
+          ]
+      with
+      | Ok _ -> failf "%s was taken as an address" (Yojson.Safe.to_string written)
+      | Error message ->
+        check bool "the refusal leaves the value out" false
+          (String_util.string_contains_substring ~needle:password message))
+    [ address; `List [ address ]; `Assoc [ "url", address ] ];
   (* A voice server on this computer speaks plain http. *)
   match load "http://127.0.0.1:2022/v1" with
   | Ok _ -> ()

@@ -10,7 +10,13 @@
     authentication method. A filed app has its own client and scopes. *)
 
 type error =
-  | Bad_mcp_url of string
+  | Bad_mcp_url
+      (** the [mcp_url] that was asked for is no {!Https_address.t}. It is a
+          setting, so the text names the field and the rule and leaves the value
+          out: an address can hold a password *)
+  | Bad_authorization_server of string
+      (** the address the MCP server names for its authorization server is no
+          {!Https_address.t}, or has a query or a fragment *)
   | Transport of { url : string; detail : string }
   | Not_published of { url : string; status : int }
       (** the endpoint answered 404: the metadata document is genuinely absent,

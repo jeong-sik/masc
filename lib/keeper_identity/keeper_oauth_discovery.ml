@@ -1,8 +1,12 @@
 (** See keeper_oauth_discovery.mli. Two public hops, no credential involved:
     this runs before anyone has one. *)
 
+(* An address of another server's document, for the text that refuses it. *)
+let shown address = Keeper_oauth_answer_text.display (Url_userinfo.redact address)
+
 type error =
-  | Bad_mcp_url of string
+  | Bad_mcp_url
+  | Bad_authorization_server of string
   | Transport of { url : string; detail : string }
   | Not_published of { url : string; status : int }
   | Rejected of { url : string; status : int }
@@ -11,7 +15,13 @@ type error =
   | No_authorization_server of string
 
 let error_to_string = function
-  | Bad_mcp_url url -> Printf.sprintf "%S is not an https URL with a host" url
+  | Bad_mcp_url -> "mcp_url must be " ^ Https_address.expected
+  | Bad_authorization_server issuer ->
+    Printf.sprintf
+      "the MCP server names the authorization server %s, whose address must have no query and \
+       no fragment and be %s"
+      (shown issuer)
+      Https_address.expected
   | Transport { url; detail } ->
     Printf.sprintf "could not reach %s: %s" url detail
   | Not_published { url; status } ->
@@ -275,7 +285,7 @@ let deduplicate_urls urls =
 let authorization_server cleaned_issuer =
   match Option.map Https_address.uri (Https_address.of_string cleaned_issuer) with
   | Some uri when Uri.query uri = [] && Option.is_none (Uri.fragment uri) -> Ok (server_at uri)
-  | Some _ | None -> Error (Bad_mcp_url cleaned_issuer)
+  | Some _ | None -> Error (Bad_authorization_server cleaned_issuer)
 
 (* RFC 8414 §3 + OIDC Discovery 1.0 candidate order for an authorization server:
    1. RFC 8414 path insertion: <origin>/.well-known/oauth-authorization-server<path>
@@ -352,7 +362,7 @@ let required_endpoint ~url pairs key =
            { url
            ; detail =
                Printf.sprintf "%s must be %s, got %s" key Https_address.expected
-                 (Keeper_oauth_answer_text.display published)
+                 (shown published)
            })
       (Https_address.of_string published)
 
@@ -362,7 +372,7 @@ let optional_endpoint pairs key =
   | Some published ->
     (match Https_address.of_string published with
      | Some address -> Offered address
-     | None -> Unusable (Keeper_oauth_answer_text.display published))
+     | None -> Unusable (shown published))
 
 (* Try [primary], then [fallbacks]. Only 404 (Not_published) advances from the primary URL
    to fallbacks: a non-404 on the primary endpoint means the endpoint answered
@@ -372,7 +382,7 @@ let optional_endpoint pairs key =
    the initial 404. *)
 let is_transport = function
   | Transport _ -> true
-  | Bad_mcp_url _ | Not_published _ | Rejected _ | Malformed _
+  | Bad_mcp_url | Bad_authorization_server _ | Not_published _ | Rejected _ | Malformed _
   | Issuer_mismatch _ | No_authorization_server _ -> false
 
 let pick_fallback_error current next =
@@ -391,7 +401,7 @@ let fetch_candidates ~get primary fallbacks =
        | Ok pairs -> Ok (url, pairs)
        | Error (Not_published _) -> fall_back ~absent ~fallback_error rest
        | Error
-           (( Rejected _ | Bad_mcp_url _ | Transport _ | Malformed _
+           (( Rejected _ | Bad_mcp_url | Bad_authorization_server _ | Transport _ | Malformed _
             | Issuer_mismatch _ | No_authorization_server _ ) as err) ->
          fall_back ~absent ~fallback_error:(pick_fallback_error fallback_error err) rest)
   in
@@ -402,7 +412,7 @@ let fetch_candidates ~get primary fallbacks =
     |> List.filter (fun url -> not (String.equal url primary))
     |> fall_back ~absent ~fallback_error:None
   | Error
-      (( Rejected _ | Bad_mcp_url _ | Transport _ | Malformed _
+      (( Rejected _ | Bad_mcp_url | Bad_authorization_server _ | Transport _ | Malformed _
        | Issuer_mismatch _ | No_authorization_server _ ) as err) -> Error err
 
 let discover ~get ~ask ~mcp_url () =
@@ -416,7 +426,7 @@ let discover ~get ~ask ~mcp_url () =
   let* mcp_server =
     match Https_address.of_string mcp_url with
     | Some address -> Ok (server_at (Https_address.uri address))
-    | None -> Error (Bad_mcp_url mcp_url)
+    | None -> Error Bad_mcp_url
   in
   let computed = well_known_url ~segment:"oauth-protected-resource" mcp_server in
   let* resource_url =

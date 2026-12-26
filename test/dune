@@ -3879,6 +3879,16 @@
 
 (include stanzas/test_keeper_create_cli_exit.inc)
 
+; Manual opt-in on this proof branch only.
+(rule
+ (alias runtest-test_keeper_casebook_first_turn)
+ (deps test_keeper_casebook_first_turn.py ../bin/main_eio.exe
+       ../scripts/keeper-first-turn-smoke.py ../scripts/fixtures/release-evidence/runtime.toml
+       ../scripts/lib/mcp_http_wire.py)
+ (action
+  (run python3 %{dep:test_keeper_casebook_first_turn.py}
+   %{dep:../bin/main_eio.exe} %{dep:../scripts/keeper-first-turn-smoke.py})))
+
 (test
  (name test_tui_server_lifecycle)
  (modules test_tui_server_lifecycle)

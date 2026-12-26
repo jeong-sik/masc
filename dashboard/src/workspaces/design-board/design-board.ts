@@ -11,12 +11,13 @@ import { isRecord } from '../../lib/type-guards'
 import { entityPath, ROUTE } from '../../routes/paths'
 import type { ResolvedRoute } from '../../routes/router'
 import { readLaneAddons } from '../runtime/addon-address'
-import { readOperator, type OperatorAddress } from '../runtime/addon-operator'
+import { askOperator, type OperatorAddress } from '../runtime/addon-operator'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
 import { DesignChoose } from './design-choose'
 import { openCounter, type Counter } from './design-hand-in'
 import { openLine } from './design-line'
 import { openShelf, type Shelf } from './design-pictures'
+import { openPins, type Pins } from './design-pins'
 import { openStore, type DesignStore } from './design-store'
 import { designStudioAt, isTakenAway } from './design-studio'
 import { DesignAsked, DesignWaiting } from './design-waiting'
@@ -29,6 +30,7 @@ export interface Board {
   readonly store: DesignStore
   readonly shelf: Shelf
   readonly counter: Counter
+  readonly pins: Pins
   /** Reads the studio again, and fetches the pictures that failed once more. */
   refresh(): void
 }
@@ -47,7 +49,7 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
   opened?.shelf.close()
   const line = openLine(async (action) => {
     if (board.address === null) return null
-    const answer = await readOperator(epoch, board.address, { mode: 'invoke', arguments: { action } })
+    const answer = await askOperator(epoch, board.address, { mode: 'invoke', arguments: { action } })
     // Another worker runs by now. The list says which.
     if (answer !== null && !answer.ok && answer.error.kind === 'conflict_cas') void readLaneAddons('manual')
     return answer
@@ -58,8 +60,9 @@ function boardOf(epoch: number, installationId: string): OpenBoard {
   const marksScope = JSON.stringify(session.kind === 'signed_in'
     ? [session.workspaceId, session.accountId, installationId]
     : [epoch, installationId])
+  const pins = openPins(installationId, line, store)
   const board: OpenBoard = {
-    epoch, installationId, marksScope, address: null, store, shelf,
+    epoch, installationId, marksScope, address: null, store, shelf, pins,
     counter: openCounter(installationId, marksScope, store.refresh,
       () => board.address !== null && epoch === currentSessionEpoch()),
     refresh() { store.refresh(); shelf.retry() },
@@ -155,7 +158,9 @@ export function DesignBoard({ route, installationId }: DesignBoardProps) {
       subscribeObserverFrames(({ data }) => {
         if (isRecord(data) && data.dataset === 'lane_addons' && data.instance_id === instance) board.refresh()
       }),
-      subscribeObserverReconnect(board.refresh),
+      // A word that brings the worker down would do so again at every notice. So words go once more only when this
+      // browser was away.
+      subscribeObserverReconnect(() => { board.refresh(); board.pins.sendAll() }),
       subscribeObserverResync(board.refresh),
     ]
     return () => stops.forEach(stop => stop())

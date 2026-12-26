@@ -1,0 +1,233 @@
+/* Words at places of the drafts: a glass-headed pin for each, with its paper tag. */
+
+/* Words of the person's own have a pin of milk glass. */
+:is(.db-pin, .db-tag) {
+  --db-glass: #e9e4dc;
+}
+
+.db-room [data-glass="topaz"],
+.db-room [data-in-hand] {
+  --db-glass: #f0a514;
+}
+
+.db-room [data-glass="sapphire"] {
+  --db-glass: #1f5fd6;
+}
+
+.db-room [data-glass="amethyst"] {
+  --db-glass: #7d3fc9;
+}
+
+.db-room [data-glass="onyx"] {
+  --db-glass: #1b1e1d;
+}
+
+.db-room [data-glass="emerald"] {
+  --db-glass: #0b8a66;
+}
+
+/* The needle goes in at the place itself: 10 from the left of this box and 40 from its top. */
+.db-pin {
+  position: absolute;
+  z-index: 1;
+  width: 44px;
+  height: 44px;
+  translate: -10px -40px;
+  color: #191c1b;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.db-pin::before {
+  content: "";
+  position: absolute;
+  top: 14px;
+  left: 21px;
+  width: 2px;
+  height: 28.6px;
+  rotate: 24.8deg;
+  transform-origin: 50% 0;
+  background: linear-gradient(90deg, #ffffff, #8b9391 60%, #4a524f);
+  filter: drop-shadow(1px 1px 1px rgb(0 0 0 / 0.5));
+}
+
+:is(.db-pin, .db-tag) > i {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 34% 28%, #ffffff 0 10%, transparent 34%),
+    radial-gradient(circle at 60% 76%, color-mix(in srgb, var(--db-glass), #ffffff 42%), var(--db-glass) 60%);
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.36), 0 1px 3px rgb(0 0 0 / 0.5);
+}
+
+.db-pin > i {
+  position: absolute;
+  top: 6px;
+  left: 14px;
+}
+
+/* The needle goes through the end of the tag. */
+.db-pin > span {
+  position: absolute;
+  top: 0;
+  left: 12px;
+  max-width: 148px;
+  height: 28px;
+  overflow: hidden;
+  padding: 0 10px 0 24px;
+  border-radius: 2px;
+  background: #fffdf6;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.3), 0 2px 5px rgb(0 0 0 / 0.34);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Near the right edge everything leans the other way. */
+.db-pin[data-turned] {
+  translate: -34px -40px;
+}
+
+.db-pin[data-turned]::before {
+  rotate: -24.8deg;
+}
+
+.db-pin[data-turned] > span {
+  right: 12px;
+  left: auto;
+  padding: 0 24px 0 10px;
+}
+
+.db-pin[aria-expanded="true"] > span {
+  color: #ffffff;
+  background: var(--db-metal);
+}
+
+/* On its way to the studio. */
+.db-pin[data-way="sending"] > span {
+  color: #5d5a52;
+}
+
+.db-pin[data-way="sending"] > i {
+  animation: db-on-its-way 1.1s var(--ease-inout) infinite alternate;
+}
+
+@keyframes db-on-its-way {
+  to { translate: 0 -7px; }
+}
+
+/* It did not get there. The beam says why. */
+.db-pin:is([data-way="lost"], [data-way="refused"]) > span {
+  text-decoration: underline wavy #b4400f 1.5px;
+  text-underline-offset: 3px;
+}
+
+.db-pin[data-in-hand] {
+  z-index: 2;
+  cursor: grab;
+  touch-action: none;
+  /* The clip lies over the end of the view. Across, only the place itself has to be seen. */
+  scroll-margin: 48px -34px 96px -10px;
+}
+
+.db-pin[data-in-hand]:active {
+  cursor: grabbing;
+}
+
+/* Where it would go in. */
+.db-pin[data-in-hand]::after {
+  content: "";
+  position: absolute;
+  top: 27px;
+  left: -3px;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  outline: 2px solid var(--db-metal);
+  animation: db-here 1.4s var(--ease-out) infinite;
+}
+
+@keyframes db-here {
+  from { opacity: 1; scale: 0.3; }
+  to { opacity: 0; scale: 1.3; }
+}
+
+/* ── The words that lie ready ── */
+
+.db-ready {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.db-tag {
+  display: inline-flex;
+  flex: 1 1 auto;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 var(--sp-3);
+  border-radius: 3px;
+  color: #191c1b;
+  background: #fffdf6;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.14), 0 1px 3px rgb(0 0 0 / 0.3);
+  font-size: var(--fs-16);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--t-fast) var(--ease-out);
+}
+
+.db-tag:active {
+  transform: translateY(2px);
+}
+
+@media (hover: hover) {
+  .db-tag:hover {
+    background: #ffffff;
+    transform: translateY(-2px);
+  }
+}
+
+/* ── The cushion ── */
+
+/* Velvet, with a pin in it. Pressed, it puts one in the middle of what is in view. */
+.db-cushion {
+  position: absolute;
+  z-index: 1;
+  right: 14px;
+  bottom: 14px;
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border-radius: 50%;
+  color: #ffffff;
+  background: radial-gradient(circle at 34% 26%, #a978dd, #6a35a3 52%, #43206e);
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.6), inset 0 -4px 7px rgb(0 0 0 / 0.36), 0 3px 9px rgb(0 0 0 / 0.5);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.db-cushion:active {
+  transform: scale(0.94);
+}
+
+@container db-room (width >= 720px) {
+  .db-tag {
+    flex: 0 1 auto;
+    padding-inline: var(--sp-4);
+  }
+
+  /* Beside the scroll bar. */
+  .db-cushion {
+    right: 32px;
+  }
+}

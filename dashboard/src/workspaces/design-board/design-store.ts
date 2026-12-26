@@ -29,9 +29,11 @@ export interface Design {
   readonly releases: readonly Release[]
 }
 
-/** Reads all pages of one answer. A first reading shows each page as it comes. A later one replaces the old at its end. */
+/** Reads all pages of one answer. A first reading shows each page as it comes. A later one replaces the old at its end,
+ *  unless somebody changed it meanwhile. */
 async function readPages<Page extends { readonly next_offset?: number }, T>(
-  into: Signal<Known<T>>, read: (offset?: number) => Promise<Reply<Page>>, join: (before: T | undefined, page: Page) => T,
+  into: Signal<Known<T>>, holds: () => boolean, read: (offset?: number) => Promise<Reply<Page>>,
+  join: (before: T | undefined, page: Page) => T,
 ): Promise<void> {
   // Whoever asks for another try sees that it is under way.
   if (into.peek().kind === 'failed') into.value = { kind: 'unread' }
@@ -48,27 +50,39 @@ async function readPages<Page extends { readonly next_offset?: number }, T>(
     value = join(value, reply.value)
     const from = offset ?? 0
     offset = reply.value.next_offset !== undefined && reply.value.next_offset > from ? reply.value.next_offset : undefined
-    if (offset === undefined || first) into.value = { kind: 'known', value, whole: offset === undefined }
+    if (first || (offset === undefined && holds())) into.value = { kind: 'known', value, whole: offset === undefined }
   } while (offset !== undefined)
+}
+
+type Read = (holds: () => boolean) => Promise<void>
+
+interface Reading {
+  now(): Promise<void>
+  /** Something was changed that the reading under way may not know of. It is not shown, and it reads once more. */
+  outdate(): void
 }
 
 /** Reads once more when it was asked again meanwhile: the reading under way may be older than what it was asked for.
  *  It begins a moment after it was asked for: a screen and the board around it ask in one go, and that is one reading. */
-function again(read: () => Promise<void>): () => Promise<void> {
+function again(read: Read): Reading {
   let under: Promise<void> | undefined
-  let stale = false
+  let more = false
+  let outdated = false
   const run = async () => {
     await Promise.resolve()
     try {
-      do { stale = false; await read() } while (stale)
+      do { more = outdated = false; await read(() => !outdated) } while (more)
     } finally {
       under = undefined
     }
   }
-  return () => {
-    if (under !== undefined) stale = true
-    else under = run()
-    return under
+  return {
+    now() {
+      if (under !== undefined) more = true
+      else under = run()
+      return under
+    },
+    outdate() { more = outdated = true },
   }
 }
 
@@ -78,9 +92,9 @@ function added<T, K>(before: readonly T[] | undefined, more: readonly T[], key: 
   return [...before, ...more.filter(item => !had.has(key(item)))]
 }
 
-interface Watched<T> { readonly known: Signal<Known<T>>; readonly read: () => Promise<void>; watchers: number }
+interface Watched<T> { readonly known: Signal<Known<T>>; readonly read: Reading; watchers: number }
 
-function watched<T>(known: Signal<Known<T>>, read: () => Promise<void>): Watched<T> {
+function watched<T>(known: Signal<Known<T>>, read: Read): Watched<T> {
   return { known, read: again(read), watchers: 0 }
 }
 
@@ -91,11 +105,15 @@ export interface DesignStore {
   watchFront(): () => void
   watchDesign(name: string): () => void
   refresh(): void
+  /** Reads a design now, whether somebody watches it or not. */
+  readDesign(name: string): Promise<void>
+  /** Shows what a person just did there, before the next reading says it too. */
+  amend(name: string, change: (design: Design) => Design): void
 }
 
 export function openStore(line: Line): DesignStore {
   const front = signal<Known<Front>>({ kind: 'unread' })
-  const frontRead = watched(front, () => readPages(front, offset => line.read('board', { offset }), (before, page) => ({
+  const frontRead = watched(front, holds => readPages(front, holds, offset => line.read('board', { offset }), (before, page) => ({
     waiting: added(before?.waiting, page.waiting, round => round.ask),
     cards: { ...before?.cards, ...page.cards },
     designs: added(before?.designs, page.designs, card => card.design),
@@ -106,7 +124,7 @@ export function openStore(line: Line): DesignStore {
     const had = designs.get(name)
     if (had !== undefined) return had
     const known = signal<Known<Design>>({ kind: 'unread' })
-    const one = watched(known, () => readPages(known, offset => line.read('design', { design: name, offset }), (before, page) => ({
+    const one = watched(known, holds => readPages(known, holds, offset => line.read('design', { design: name, offset }), (before, page) => ({
       design: page.design,
       brief: page.brief,
       owner: page.owner,
@@ -125,7 +143,7 @@ export function openStore(line: Line): DesignStore {
     // While nobody watched, nothing was read again.
     if (one.watchers === 0 && had.kind === 'known') one.known.value = { ...had, whole: false }
     one.watchers += 1
-    void one.read()
+    void one.read.now()
     return () => { one.watchers -= 1 }
   }
 
@@ -135,8 +153,15 @@ export function openStore(line: Line): DesignStore {
     watchFront: () => watch(frontRead),
     watchDesign: name => watch(designOf(name)),
     refresh() {
-      if (frontRead.watchers > 0) void frontRead.read()
-      for (const one of designs.values()) if (one.watchers > 0) void one.read()
+      if (frontRead.watchers > 0) void frontRead.read.now()
+      for (const one of designs.values()) if (one.watchers > 0) void one.read.now()
+    },
+    readDesign: name => designOf(name).read.now(),
+    amend(name, change) {
+      const { known, read } = designOf(name)
+      const had = known.peek()
+      if (had.kind === 'known') known.value = { ...had, value: change(had.value) }
+      read.outdate()
     },
   }
 }

@@ -6,9 +6,9 @@ import { html } from '../../lib/html'
 import { formatRelativeTime } from '../../lib/format-time'
 import type { ToldKeeper } from '../runtime/addon-asks-read'
 import type { Answer, Facet, Round } from './design-answers'
+import { nameOf } from './design-frames'
 import type { HandIn } from './design-hand-in'
 import { saysSomething, type Marks, type Which } from './design-marks'
-import { nameOf } from './design-stage'
 
 const FACET_NAMES: Readonly<Record<Facet, string>> = {
   colour: '색', type: '글자', scale: '크기', space: '여백', shape: '모양', motion: '움직임',

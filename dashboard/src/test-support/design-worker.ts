@@ -1,4 +1,4 @@
-import type { Answer, Card, Draft, Facet, Round, Shot } from '../workspaces/design-board/design-answers'
+import type { Answer, Card, Draft, Facet, Pin, Round, Shot } from '../workspaces/design-board/design-answers'
 import { laneAddonsRelayData } from './lane-addons-graphql'
 
 /** A design as the stand-in keeps it. Drafts are newest first, as the worker lists them. */
@@ -9,6 +9,7 @@ export interface KeptDesign {
   readonly frames: readonly string[]
   readonly drafts: readonly Draft[]
   rounds: readonly Round[]
+  pins?: readonly Pin[]
 }
 
 export interface KeptFile { readonly type: string; readonly bytes: Uint8Array }
@@ -100,6 +101,7 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
   let incarnation = 1
   let state: 'running' | 'starting' | 'gone' = 'running'
   let called = true
+  let lastPin = 0
 
   const rounds = () => designs.flatMap(one => one.rounds)
   const open = (round: Round) => round.answer === null && round.withdrawn === null
@@ -116,6 +118,12 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
     }
   }
 
+  function designOf(name: unknown): KeptDesign {
+    const one = designs.find(({ design }) => design === name)
+    if (one === undefined) throw new Refused('그런 디자인이 없습니다.')
+    return one
+  }
+
   function work(action: Readonly<Record<string, unknown>>): unknown {
     switch (action.kind) {
       case 'board':
@@ -124,10 +132,21 @@ export function designStudio({ designs, files = new Map(), installation = 'desig
           cards: Object.fromEntries(designs.map(one => [one.design, cardOf(one)])),
           designs: designs.map(cardOf),
         }
-      case 'design': {
-        const one = designs.find(({ design }) => design === action.design)
-        if (one === undefined) throw new Refused('그런 디자인이 없습니다.')
-        return { ...one, lang: 'ko', readers: [], pins: [], releases: [] }
+      case 'design':
+        return { pins: [], ...designOf(action.design), lang: 'ko', readers: [], releases: [] }
+      case 'pin': {
+        const one = designOf(action.design)
+        const { draft, frame, x, y, say } = action as unknown as Pin
+        const shot = one.drafts.find(({ n }) => n === draft)?.shots.find(shown => shown.frame === frame)
+        if (shot === undefined || x >= shot.width || y >= shot.height) throw new Refused('그런 자리가 없습니다.')
+        const pin: Pin = { id: lastPin += 1, draft, frame, x, y, say, on: '매일 아침 7시', at: Date.now() / 1000 }
+        one.pins = [...one.pins ?? [], pin]
+        return pin
+      }
+      case 'unpin': {
+        const one = designOf(action.design)
+        one.pins = one.pins?.filter(({ id }) => id !== action.id)
+        return {}
       }
       case 'picture': {
         const file = files.get(String(action.sha))

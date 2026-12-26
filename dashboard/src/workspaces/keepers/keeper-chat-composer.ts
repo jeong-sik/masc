@@ -11,7 +11,7 @@ import { isMobileViewport } from '../../shell/shell-state'
 import type { LiveTurn } from './chat-live-turn'
 import { ContextGauge } from './context-gauge'
 import { KeeperChatApprovals, type KeeperChatApprovalsHandle } from './keeper-chat-approvals'
-import { discardUnsent, writeAgain, type KeeperChatDraft } from './keeper-chat-draft'
+import { discardUnsent, typeMessage, writeAgain, type KeeperChatDraft } from './keeper-chat-draft'
 import { TurnProgressLine } from './keeper-chat-live-turn'
 import type { SendIntent } from './keeper-chat-send'
 import { formatContextDetail, observeRosterContextPct } from './keeper-roster-view'
@@ -147,10 +147,7 @@ export function KeeperChatComposer(props: {
         placeholder=${mobile ? '메시지' : `${keeper.name}에게 메시지 입력…`}
         aria-label="Keeper 채팅 입력"
         value=${text}
-        onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
-          draft.text.value = e.currentTarget.value
-          draft.problem.value = null
-        }}
+        onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => typeMessage(draft, e.currentTarget.value)}
         onKeyDown=${onKeyDown}
       />
 

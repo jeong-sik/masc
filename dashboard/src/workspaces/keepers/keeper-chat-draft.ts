@@ -115,6 +115,19 @@ export function writeAgain(draft: KeeperChatDraft, message: UnsentMessage): void
   draft.returned = isSameRequest ? { operationId: message.operationId, text, attachments } : null
 }
 
+/** What the person typed. A message written in an empty box is a new one, also when it says what the last one said. */
+export function typeMessage(draft: KeeperChatDraft, text: string): void {
+  draft.text.value = text
+  draft.problem.value = null
+  if (isBoxEmpty(draft)) draft.returned = null
+}
+
+/** The same for a question beside the conversation. */
+export function typeSideQuestion(draft: KeeperChatDraft, question: string): void {
+  draft.sideQuestion.value = question
+  if (question.trim() === '') draft.returnedQuestion = null
+}
+
 export function discardUnsent(draft: KeeperChatDraft, message: UnsentMessage): void {
   draft.unsent.value = draft.unsent.peek().filter((waiting) => waiting !== message)
 }

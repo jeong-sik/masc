@@ -4,8 +4,8 @@
 #
 # It copies runtime.toml BEFORE it seeds a keeper team, because the team seed
 # reads [runtime].default there to say what the Keepers will run on, and
-# because --no-start leaves that file to edit. The server makes the rest of the
-# config root when it starts.
+# because --no-start leaves that file to edit. When the server starts it adds
+# the prompt files, and any other file it cannot start without.
 # An optional team inherits [runtime].default, so no model catalog is edited
 # and config stays coherent with runtime.toml.
 #

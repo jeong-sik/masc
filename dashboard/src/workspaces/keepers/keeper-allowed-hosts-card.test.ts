@@ -19,9 +19,10 @@ import { KeeperAllowedHostsCard } from './keeper-allowed-hosts-card'
 describe('where a Keeper may connect', () => {
   /** The tables of runtime.toml, by name. */
   let tables: Record<string, readonly string[]>
+  let fileExists: boolean
 
   const file = (): ConfigSchemaData => ({
-    target: 'runtime', keeper: null, file_exists: true, file_sha256: JSON.stringify(tables),
+    target: 'runtime', keeper: null, file_exists: fileExists, file_sha256: JSON.stringify(tables),
     categories: [{
       id: 'sandbox_infra', title: '', field_count: 0,
       fields: Object.entries(tables).map(([table, hosts]) => ({
@@ -37,6 +38,7 @@ describe('where a Keeper may connect', () => {
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf' })
     tables = {}
+    fileExists = true
     fetchSchema.mockReset().mockImplementation(async () => ok(file()))
     postPatch.mockReset().mockImplementation(async ({ changes }: { changes: readonly ConfigPatchChange[] }) => {
       for (const change of changes) {
@@ -53,7 +55,42 @@ describe('where a Keeper may connect', () => {
 
   const open = (keeperName: string) => render(html`<${KeeperAllowedHostsCard} keeperName=${keeperName} />`)
   const list = async (view: ReturnType<typeof render>) => await view.findByRole('textbox') as HTMLTextAreaElement
-  const save = (view: ReturnType<typeof render>) => fireEvent.click(view.getByRole('button', { name: '목록 저장' }))
+  const saveButton = (view: ReturnType<typeof render>) => view.getByRole('button', { name: '목록 저장' }) as HTMLButtonElement
+  const save = (view: ReturnType<typeof render>) => fireEvent.click(saveButton(view))
+
+  it('lets the operator read a restored file without presenting a missing file as an empty list', async () => {
+    fileExists = false
+    const view = open('alpha')
+    const retry = await view.findByRole('button', { name: '목록 다시 읽기' })
+    expect(view.queryByRole('textbox')).toBeNull()
+    expect(view.queryByRole('button', { name: '목록 저장' })).toBeNull()
+
+    fileExists = true
+    tables = { 'egress.keepers.alpha': ['github.com'] }
+    fireEvent.click(retry)
+    expect((await list(view)).value).toBe('github.com')
+    expect(postPatch).not.toHaveBeenCalled()
+  })
+
+  it('keeps a draft over an empty list if the file disappears before save and retries only after recovery', async () => {
+    const view = open('alpha')
+    const box = await list(view)
+    fireEvent.input(box, { target: { value: 'example.com' } })
+    fileExists = false
+    save(view)
+    const retry = await view.findByRole('button', { name: '목록 다시 읽기' })
+    expect(postPatch).not.toHaveBeenCalled()
+    expect((await list(view)).value).toBe('example.com')
+    expect(saveButton(view).disabled).toBe(true)
+
+    fileExists = true
+    fireEvent.click(retry)
+    await waitFor(() => expect(saveButton(view).disabled).toBe(false))
+    expect((await list(view)).value).toBe('example.com')
+    expect(postPatch).not.toHaveBeenCalled()
+    save(view)
+    await waitFor(() => expect(tables['egress.keepers.alpha']).toEqual(['example.com']))
+  })
 
   it('writes the list of this Keeper, a name with a dot too, and shows what the file holds then', async () => {
     tables = { 'egress.keepers.other': ['example.com'] }

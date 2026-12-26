@@ -77,10 +77,22 @@ test('what comes instead of a font is not kept, so that the font itself comes th
   const files = { manifest: { files: [], fileRefs: [{ filename: 'Dongle-Regular.ttf', url: 'https://fonts.gstatic.com/dongle.ttf' }] } }
   let sent: Buffer = Buffer.from('<!doctype html><title>Busy</title>')
   t.mock.method(globalThis, 'fetch', async (url: string) => (url.endsWith('.ttf') ? new Response(new Uint8Array(sent)) : Response.json(files)))
-  const fetcher = openFetcher(openFonts(folder)), wanted = [{ stack: ['Dongle'], weights: [400], italic: false, letters: new Set('빵') }]
+  const fetcher = openFetcher(openFonts(folder)), wanted = { stacks: [['Dongle']], weights: [400], italic: false, letters: new Set('빵') }
   assert.deepEqual((await fetcher.bring(wanted)).map(m => m.family), ['Dongle'])
   sent = letterless()
   assert.deepEqual(await fetcher.bring(wanted), [])
+})
+
+test('a draft that names fonts without end brings in a few, and the others are told by name', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'masc-design-fonts-')), asked: string[] = []
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  t.mock.method(globalThis, 'fetch', async (url: string) => { asked.push(new URL(url).searchParams.get('family')!); return new Response('', { status: 503 }) })
+  const [title = '', text = '', ...rest] = [...families.values()].slice(0, 100).map(f => f.family)
+  const missing = await openFetcher(openFonts(folder)).bring({ stacks: [rest, [title], [text]], weights: [400], italic: false, letters: new Set('빵') })
+  assert.ok(asked.length < rest.length)
+  // One long list does not take the place of what the others are set in.
+  assert.ok(asked.includes(title) && asked.includes(text))
+  assert.deepEqual(missing.map(m => m.family).sort(), [title, text, ...rest].sort())
 })
 
 test('the letters of a sheet are all it can show, not only what it shows at rest', () => {

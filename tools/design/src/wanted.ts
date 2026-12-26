@@ -7,8 +7,8 @@ import { families } from './faces.ts'
 import type { Values } from './values.ts'
 
 export interface Wanted {
-  /** Families that Google Fonts serves, in the order they are tried. */
-  readonly stack: readonly string[]
+  /** Lists of families that Google Fonts serves, each in the order that it is tried. */
+  readonly stacks: readonly (readonly string[])[]
   readonly weights: readonly number[]
   readonly italic: boolean
   readonly letters: ReadonlySet<string>
@@ -75,12 +75,12 @@ function weightsIn({ styles, tags }: Words, values: Values): number[] {
   return [...found].sort((a, b) => a - b)
 }
 
-export function wantedBy(sources: readonly string[], values: Values): Wanted[] {
+export function wantedBy(sources: readonly string[], values: Values): Wanted {
   const words = wordsOf(sources), letters = lettersIn(words), weights = weightsIn(words, values)
   const italic = /\b(italic|oblique)\b/i.test(words.styles) || [...words.tags].some(t => SLANTED.has(t))
   const stacks = [
     ...[...values.values()].flatMap(({ light, dark }) => [light, dark]).flatMap(v => (v?.kind === 'face' ? [v.families.filter(f => families.has(f.toLowerCase()))] : [])),
     ...[...words.styles.matchAll(/(?:font-family|font|--[\w-]+)\s*:\s*([^;{}]*)/gi)].map(m => familiesIn(m[1]!)),
   ].filter(stack => stack.length)
-  return [...new Map(stacks.map(stack => [stack.join().toLowerCase(), { stack, weights, italic, letters }])).values()]
+  return { stacks: [...new Map(stacks.map(stack => [stack.join().toLowerCase(), stack])).values()], weights, italic, letters }
 }

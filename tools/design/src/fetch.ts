@@ -40,13 +40,42 @@ interface Listing { readonly manifest: { readonly files: readonly { filename: st
 
 export interface Fetcher {
   /** Brings the fonts that are not in the folder yet, and tells which did not come. */
-  bring(wanted: readonly Wanted[]): Promise<Unfetched[]>
+  bring(wanted: Wanted): Promise<Unfetched[]>
+}
+
+// A sheet is set in two or three families, each with one behind it for letters
+// that it lacks, and one that compares faces shows about ten. A family can weigh
+// tens of megabytes.
+const FAMILIES = 12
+
+/** The families that one draft may bring in: the first choice of each of its lists, then the second ones. */
+function allowed(stacks: readonly (readonly string[])[]): ReadonlySet<Family> {
+  const found = new Set<Family>(), longest = stacks.reduce((most, stack) => Math.max(most, stack.length), 0)
+  for (let i = 0; i < longest; i++) for (const stack of stacks) {
+    const family = families.get(stack[i]?.toLowerCase() ?? '')
+    if (family && found.add(family).size === FAMILIES) return found
+  }
+  return found
+}
+
+/** The files that a family draws these weights with. */
+function* stylesOf(family: Family, { weights, italic }: Wanted): Generator<Style> {
+  const told = new Set<string>()
+  for (const weight of weights) for (const leaning of italic ? [false, true] : [false]) {
+    const style = styleFor(family, { weight, italic: leaning }), key = `${style.weight}|${style.italic}`
+    if (!told.has(key)) { told.add(key); yield style }
+  }
 }
 
 export function openFetcher(folder: FontFolder): Fetcher {
-  /** The files of these styles, each fetched where the folder does not have it. */
-  const complete = async (family: Family, styles: readonly Style[]): Promise<Buffer[]> => {
-    const there = await Promise.all(styles.map(async style => ({ style, data: await folder.find(family, style) })))
+  /** The files that these words need, each fetched where the folder does not have it and `may` allows it. */
+  const complete = async (family: Family, wanted: Wanted, may: boolean): Promise<Buffer[]> => {
+    const there: { style: Style; data: Buffer | undefined }[] = []
+    for (const style of stylesOf(family, wanted)) {
+      const data = await folder.find(family, style)
+      if (!data && !may) throw new Error(`a draft brings in ${FAMILIES} families at most, and the one that asked for it names more`)
+      there.push({ style, data })
+    }
     if (there.every(t => t.data)) return there.map(t => t.data!)
     const { manifest } = JSON.parse((await get(LISTED + encodeURIComponent(family.family))).toString('utf8').replace(/^\)\]\}'\n?/, '')) as Listing
     const licence = manifest.files.find(f => /^(OFL|LICENSE|UFL)\.txt$/i.test(f.filename))?.contents
@@ -66,34 +95,42 @@ export function openFetcher(folder: FontFolder): Fetcher {
   }
   // One question at a time fetches a family. The next one finds it in the folder.
   const last = new Map<string, Promise<unknown>>()
-  const inTurn = (family: Family, styles: readonly Style[]): Promise<Buffer[]> => {
-    const turn = (last.get(family.family) ?? Promise.resolve()).then(() => complete(family, styles))
+  const inTurn = (family: Family, wanted: Wanted, may: boolean): Promise<Buffer[]> => {
+    const turn = (last.get(family.family) ?? Promise.resolve()).then(() => complete(family, wanted, may))
     last.set(family.family, turn.catch(() => undefined))
     return turn
   }
 
-  const along = async ({ stack, weights, italic, letters }: Wanted): Promise<Unfetched[]> => {
-    const missing: Unfetched[] = []
-    let left = [...letters]
-    for (const name of stack) {
-      const family = families.get(name.toLowerCase())
-      // A later family is needed only for letters that no earlier one has.
-      if (!left.length) break
-      if (!family) continue
-      const all = weights.flatMap(weight => (italic ? [false, true] : [false]).map(i => styleFor(family, { weight, italic: i })))
-      try {
-        const [first] = await inTurn(family, all.filter((style, i) => all.findIndex(s => same(s, style)) === i))
-        const font = openFont(first!)
-        left = left.filter(letter => !glyphOf(font, letter))
-      } catch (problem) { const why = reason(problem); folder.miss(family, why); missing.push({ family: family.family, why }) }
-    }
-    return missing
-  }
-
   return {
     async bring(wanted) {
-      const missing = (await Promise.all(wanted.map(along))).flat()
-      return [...new Map(missing.map(m => [m.family, m])).values()]
+      const { stacks, letters } = wanted, may = allowed(stacks), missing: Unfetched[] = [], asked = new Map<Family, Promise<ReadonlySet<string>>>()
+      /** Asks for a family, once however many lists name it, and tells the letters that it leaves to the next one of a list. */
+      const leaves = (family: Family): Promise<ReadonlySet<string>> => {
+        const before = asked.get(family)
+        if (before) return before
+        const left = inTurn(family, wanted, may.has(family)).then(([file]) => {
+          const font = openFont(file!)
+          return new Set([...letters].filter(letter => !glyphOf(font, letter)))
+        }).catch((problem: unknown) => {
+          const why = reason(problem)
+          folder.miss(family, why); missing.push({ family: family.family, why })
+          return letters
+        })
+        asked.set(family, left)
+        return left
+      }
+      await Promise.all(stacks.map(async stack => {
+        let left = letters
+        for (const name of stack) {
+          const family = families.get(name.toLowerCase())
+          // A later family is needed only for letters that no earlier one has.
+          if (!left.size) break
+          if (!family) continue
+          const rest = await leaves(family)
+          left = new Set([...left].filter(letter => rest.has(letter)))
+        }
+      }))
+      return missing
     },
   }
 }

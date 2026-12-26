@@ -243,19 +243,27 @@ function NextRuns({ edit, now }: { readonly edit: WhenEdit; readonly now: number
   const minute = Math.floor(now / MINUTE_MS) * MINUTE_MS
   const cronAfter = edit.due !== null && edit.due > minute && edit.due <= now ? edit.due : minute
   const after = when.kind === 'cron' ? cronAfter : now
-  const runs = useMemo(() => editRuns(edit, after, RUNS_SHOWN), [edit, after])
-  if (runs === null) return null
-  if (runs.length === 0 && when.kind === 'cron') {
-    return html`<p className="wk-when-next">이 시간대에서 미리 볼 다음 실행이 없습니다.</p>`
-  }
-  if (runs.length === 0) return null
-  // The ruler shows the rule's own zone, and the runs are read on this computer's clock.
+  const { storedDue, preview } = useMemo(() => editRuns(edit, after, RUNS_SHOWN), [edit, after])
+  if (storedDue === null && preview?.length === 0 && when.kind !== 'cron') return null
   const elsewhere = 'zone' in when && !sameClock(when.zone, hereZone())
+  const time = (at: number) => html`<time key=${at} className="tnum" dateTime=${new Date(at).toISOString()}>${runWords(at, now)}</time>`
   return html`
-    <p className="wk-when-next">
-      <span>다음 실행${elsewhere && ' (이 컴퓨터 시각)'}</span>
-      ${runs.map((at) => html`<time key=${at} className="tnum" dateTime=${new Date(at).toISOString()}>${runWords(at, now)}</time>`)}
-    </p>
+    <div>
+      ${storedDue !== null && html`
+        <p className="wk-when-next">
+          <span>서버에 저장된 다음 실행${elsewhere && ' (이 컴퓨터 시각)'}</span>
+          ${time(storedDue)}
+        </p>
+      `}
+      ${preview === null
+        ? html`<p className="wk-when-next">브라우저에서 반복 규칙이나 시간대를 읽을 수 없어 미리볼 수 없습니다.</p>`
+        : preview.length > 0
+          ? html`<p className="wk-when-next">
+              <span>브라우저 미리보기${elsewhere && ' (이 컴퓨터 시각)'}</span>
+              ${preview.map(time)}
+            </p>`
+          : when.kind === 'cron' && html`<p className="wk-when-next">이 시간대에서 미리 볼 다음 실행이 없습니다.</p>`}
+    </div>
   `
 }
 

@@ -56,7 +56,9 @@ describe('regional calendar rules', () => {
     }, now)
     if (edit === null) throw new Error('could not open the schedule')
     expect(edit.draft.weekly.from).toBe('2024-07-01')
-    expect(editRuns(edit, now, 2)).toEqual([Date.parse(due), Date.parse('2024-07-02T04:30:17Z')])
+    expect(editRuns(edit, now, 2)).toEqual({
+      storedDue: Date.parse(due), preview: [Date.parse('2024-07-02T04:30:17Z')],
+    })
     expect(whenEditArguments(edit, now)).toEqual({ ok: true, value: {} })
     const weekly = { ...edit.draft.weekly, minute: 15 }
     expect(whenEditArguments({ ...edit, draft: { ...edit.draft, weekly } }, now)).toEqual({

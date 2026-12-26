@@ -114,7 +114,7 @@ let discover ~base_path ~root ~load_package =
     let packages, refused = List.partition (function Package _ -> true | Issue _ -> false) found in
     Ok {root; entries = packages @ refused}
 
-(* The TRPG preset and Studio each address their worker by the carried
+(* The TRPG preset and Music Studio each address their worker by the carried
    package name in both positions. A manifest's own fields never supply
    arguments to a proposed host command. *)
 let carried_fields ~studio_arguments (id : Lane_addon_carried.id) =
@@ -130,7 +130,7 @@ let carried_fields ~studio_arguments (id : Lane_addon_carried.id) =
    | Trpg_table -> registration []
    | Music_studio -> registration (Lazy.force studio_arguments)
    | Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook | Camera
-   | Operator_quiz | Signal_triggers | Vst_phrase -> [])
+   | Operator_quiz | Signal_triggers | Vst_phrase | Design_studio -> [])
 
 let to_json ~studio_arguments snapshot =
   let nullable = function None -> `Null | Some s -> `String s in

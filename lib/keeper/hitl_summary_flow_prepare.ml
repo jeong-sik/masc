@@ -35,7 +35,9 @@ type prepared_flow =
 (* A CLI slot is asked one prompt: the output contract and the context bundle,
    the same bytes the HTTP messages carry after the system prompt. *)
 let cli_prompt ~context_bundle =
-  Hitl_judge_original.canonical_output_contract () ^ "\n\n" ^ Yojson.Safe.to_string context_bundle
+  Hitl_judge_original.canonical_output_contract ()
+  ^ "\n\n"
+  ^ Hitl_judge_original.question_text context_bundle
 ;;
 
 let registry_error error =

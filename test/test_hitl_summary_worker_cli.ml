@@ -296,7 +296,7 @@ let test_cli_slot_answers_after_catalog_exhaustion ?(cli_only = false) () =
        let entry = pending_entry ~base_path () in
        let expected_prompt =
          Original.canonical_output_contract () ^ "\n\n"
-         ^ Yojson.Safe.to_string (context_bundle entry)
+         ^ Original.question_text (context_bundle entry)
          ^ "\n\n" ^ judge_schema_instruction ()
        in
        let seen_runtime = ref None in

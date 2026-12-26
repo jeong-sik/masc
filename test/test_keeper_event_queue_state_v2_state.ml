@@ -330,25 +330,7 @@ let test_compact_terminal kind () =
   reject "source_incarnation" (`Int 1);
   reject "transition_ref" (`String (String.make 64 'a'));
   match kind with
-  | `Turn ->
-    let pending = stimulus "unrelated-pending" 3. in
-    let snapshot = State.with_pending (queue [ pending ]) restored |> State.to_yojson in
-    let old_snapshot =
-      replace "projected_dispositions" (function
-        | `List [ row ] ->
-          `List
-            [ replace "witness"
-                (replace "source_kind" (fun _ -> `String "keeper_composition_completed")) row ]
-        | _ -> Alcotest.fail "expected one compact terminal") snapshot
-    in
-    let reloaded = State.of_yojson old_snapshot |> require_ok "restore legacy composition witness" in
-    Alcotest.(check bool) "the unrelated pending event survives" true
-      ((select reloaded).source = pending);
-    let open Yojson.Safe.Util in
-    Alcotest.(check string) "the legacy witness keeps its wire value"
-      "keeper_composition_completed"
-      (State.to_yojson reloaded |> member "projected_dispositions" |> index 0
-       |> member "witness" |> member "source_kind" |> to_string)
+  | `Turn -> ()
   | `Hitl ->
     reject "disposition" (`Assoc [ "kind", `String "turn_completed" ])
 ;;

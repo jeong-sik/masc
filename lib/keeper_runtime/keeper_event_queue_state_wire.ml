@@ -226,7 +226,6 @@ let projected_source_kind_to_string = function
   | Source_task_cancelled -> "task_cancelled"
   | Source_workspace_message -> "workspace_message"
   | Source_delegate_completed -> "keeper_delegate_completed"
-  | Source_composition_completed -> "keeper_composition_completed"
   | Source_fork_completed -> "fork_completed"
   | Source_check_run_finished -> "check_run_finished"
   | Source_tool_result_ready -> "tool_result_ready"
@@ -246,8 +245,6 @@ let source_kind_of_string = function
   | "task_cancelled" -> Ok Source_task_cancelled
   | "workspace_message" -> Ok Source_workspace_message
   | "keeper_delegate_completed" -> Ok Source_delegate_completed
-  (* Older queue snapshots and WAL records retain these projected witnesses. *)
-  | "keeper_composition_completed" -> Ok Source_composition_completed
   | "fork_completed" -> Ok Source_fork_completed
   | "check_run_finished" -> Ok Source_check_run_finished
   | "tool_result_ready" -> Ok Source_tool_result_ready
@@ -419,7 +416,7 @@ let witness_of_yojson json =
         | Source_schedule_due | Source_connector_attention | Source_ask_answered
         | Source_completion_authority_rejected | Source_task_outcome
         | Source_task_cancelled | Source_workspace_message
-        | Source_delegate_completed | Source_composition_completed | Source_fork_completed
+        | Source_delegate_completed | Source_fork_completed
         | Source_check_run_finished | Source_tool_result_ready
         | Source_patchbay_event ) ) -> true
     | Projected_cancel _, _

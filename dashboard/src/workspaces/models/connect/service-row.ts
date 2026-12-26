@@ -163,7 +163,7 @@ function WaysIn({ session, service, state }: ServiceBodyProps) {
   return html`
     <${WaitingAccounts} session=${session} services=${named ? [named] : []} connectable=${service} />
     ${way.kind === 'key' && html`<${KeyForm}
-      asks=${named && named.accounts.length > 0 ? say('더 연결할 계정의 키', 'The key of another account') : undefined} outcome=${state.outcome} isWaiting=${isWaiting} page=${service.page} press=${say('연결', 'Connect')} waits=${connecting} onKey=${(key: string) => connect({ key })}
+      label=${named && named.accounts.length > 0 ? say('다른 계정의 키', 'Key of another account') : undefined} outcome=${state.outcome} isWaiting=${isWaiting} page=${service.page} press=${say('연결', 'Connect')} waits=${connecting} onKey=${(key: string) => connect({ key })}
     />`}
     ${way.kind === 'login' && html`<${LoginForm}
       connects=${true} login=${login} outcome=${state.outcome} isWaiting=${isWaiting}

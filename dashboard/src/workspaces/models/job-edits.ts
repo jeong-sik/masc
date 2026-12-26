@@ -3,7 +3,7 @@
 import { stepBody, type Change } from './changes'
 import type { Edit } from './edit'
 import { orderNamed, seatName, type ModelJob, type ModelSettings, type ModelStep, type SeatName } from './model-types'
-import { changedOnto, describeChanges, draftOf, drawDescribed, drawStep, offersSaid, type StepDraft } from './step-draft'
+import { changedOnto, describeChanges, draftOf, drawDescribed, drawStep, offersSaid, withSizes, type StepDraft } from './step-draft'
 import { chainWords, jobWords, modelWords, seatWords, tokenWords } from './words'
 
 export type JobSetting =
@@ -87,9 +87,9 @@ export function setSeat(seat: SeatName, was: StepDraft | null, draft: StepDraft 
     target: { kind: 'seat', seat },
     also: offersSaid(drafts),
     title: { ko: `「${what.ko}」 모델`, en: `The model of “${what.en}”` },
-    says: draft
+    says: withSizes(draft
       ? { ko: `「${what.ko}」 모델을 ${modelWords(draft).ko} 모델로 정했습니다.`, en: `“${what.en}” now uses ${modelWords(draft).en}.` }
-      : { ko: `「${what.ko}」 모델을 비웠습니다.`, en: `“${what.en}” has no model any more.` },
+      : { ko: `「${what.ko}」 모델을 비웠습니다.`, en: `“${what.en}” has no model any more.` }, drafts),
     deed: draft
       ? { ko: `「${what.ko}」 모델을 ${modelWords(draft).ko} 모델로 정한 것`, en: `choosing ${modelWords(draft).en} for “${what.en}”` }
       : { ko: `「${what.ko}」 모델을 비운 것`, en: `leaving “${what.en}” without a model` },

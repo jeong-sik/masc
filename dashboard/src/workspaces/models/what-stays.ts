@@ -1,4 +1,4 @@
-/** What of an account stays on this computer once it is disconnected. The server takes it out of the settings, and removes no key and no login. */
+/** What becomes of the key or the login of an account that is disconnected. The server takes the account out of the settings, and removes no file. */
 
 import { useEffect } from 'react'
 import type { BilingualCopy } from '../../lib/copy'
@@ -11,13 +11,13 @@ import type { Asked } from './standing-words'
 export interface Stays {
   /** Said while a person decides whether to take the account away. */
   readonly before: BilingualCopy
-  /** Said once it is gone. */
-  readonly words: BilingualCopy
+  /** Said once it is gone, `null` where nothing is left. */
+  readonly words: BilingualCopy | null
   /** Of a key in a file the server speaks itself, in its answer to the save. The rest is told here. */
   readonly told: 'here' | 'by_server'
 }
 
-/** `null` where nobody says what the account goes by, or its key is not there. A key that is written in the settings goes with them. The file of an account that goes by a login holds that login. */
+/** `null` where nobody says what the account goes by, or its key is not there. The file of an account that goes by a login holds that login. */
 export function staysWords(
   { name, label, login }: Pick<ModelAccount, 'name' | 'label' | 'login'>, goesBy: Asked, known: readonly Pick<ProviderUsageScope, 'providers' | 'credential_source' | 'credential_state'>[],
 ): Stays | null {
@@ -25,6 +25,9 @@ export function staysWords(
   const source = read?.credential_state === 'configured' ? read.credential_source : null
   if (source?.kind === 'file' && goesBy === 'key') {
     return { before: { ko: '키는 이 컴퓨터에 남습니다.', en: 'Its key stays on this computer.' }, words: keyLeft(label), told: 'by_server' }
+  }
+  if (source?.kind === 'provider_row') {
+    return { before: { ko: '설정에 적은 키도 함께 지워집니다.', en: 'Its key is written in the settings, and goes with it.' }, words: null, told: 'here' }
   }
   if (source?.kind === 'env') {
     return {

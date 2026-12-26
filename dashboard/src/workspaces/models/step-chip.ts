@@ -7,15 +7,17 @@ import { resolveCopy } from '../../lib/copy'
 import { dragged, dragProps, isPastMiddle, landing, letGo, moveByKeys, pointed } from './dragging'
 import { serviceNamed, type ChainRef, type ModelCall, type ModelService, type ModelStep } from './model-types'
 import { useModels } from './models-view'
-import { outlookOf, stepState, UNKNOWN } from './standing-words'
+import { accountSpokenOf, outlookOf, stepState, UNKNOWN } from './standing-words'
 import { modelManner, say } from './words'
+
+const labelIn = (service: ModelService | undefined, name: string): string => service?.accounts.find((account) => account.name === name)?.label ?? name
 
 /** The accounts a step names, `null` when it goes by those of its service. Several are counted where the step opens and lists them. */
 function ownWords(service: ModelService | undefined, { ownAccounts }: ModelStep, opens: boolean): string | null {
   if (!ownAccounts) return null
   const count = ownAccounts.length
   if (opens && count > 1) return say(`계정 ${count}개`, `${count} accounts`)
-  return ownAccounts.map((name) => service?.accounts.find((account) => account.name === name)?.label ?? name).join(', ')
+  return ownAccounts.map((name) => labelIn(service, name)).join(', ')
 }
 
 /** Where a step stands in its list. A step that stands alone has no place to move to. */
@@ -84,6 +86,8 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
   const service = serviceNamed(shown, step.service)
   const own = ownWords(service, step, mayChange)
   const through = [service?.label ?? step.service, ...(own === null ? [] : [own])].join(' · ')
+  // How the accounts of the service stand is told beside it. That a step waits for one of its own is told only here.
+  const waitsFor = step.ownAccounts ? accountSpokenOf(step) : null
   const line = (): string => {
     switch (outlook) {
       case 'answers':
@@ -93,8 +97,7 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
       case 'unknown':
         return resolveCopy(UNKNOWN)
       case null:
-        // How every account of the service stands is told beside it. Which one this step waits for is told only here.
-        return state.words ? [...(own === null ? [] : [own]), resolveCopy(state.words)].join(' · ') : through
+        return state.words ? [...(waitsFor === null ? [] : [labelIn(service, waitsFor)]), resolveCopy(state.words)].join(' · ') : through
     }
   }
   const manner = modelManner(step)

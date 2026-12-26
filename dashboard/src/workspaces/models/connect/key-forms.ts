@@ -44,8 +44,8 @@ function comeBack(form: HTMLElement | null, field: HTMLElement | null): void {
 }
 
 export interface KeyFormProps {
-  /** What the field asks for, where another one beside it asks for a key too. */
-  readonly asks?: string
+  /** What the field is called where another one beside it takes a key too. */
+  readonly label?: string
   readonly outcome: RowOutcome | null
   readonly isWaiting: boolean
   /** Where its keys are made. */
@@ -57,7 +57,7 @@ export interface KeyFormProps {
   readonly onKey: (key: string) => Promise<boolean> | void
 }
 
-export function KeyForm({ asks, outcome, isWaiting, page, press, waits, onKey }: KeyFormProps) {
+export function KeyForm({ label, outcome, isWaiting, page, press, waits, onKey }: KeyFormProps) {
   const { canChange } = useModels()
   const [isEmpty, setEmpty] = useState(false)
   const form = useRef<HTMLFormElement>(null)
@@ -87,8 +87,8 @@ export function KeyForm({ asks, outcome, isWaiting, page, press, waits, onKey }:
       }}
     >
       <div className="mdl-key-line">
-        <label className="mdl-label" htmlFor=${inputId}>${say('키', 'Key')}</label>
-        <${KeyInput} id=${inputId} input=${input} placeholder=${asks ?? say('키를 붙여 넣으세요', 'Paste the key')} isHeld=${isWaiting} isBad=${isBad} says=${saysId} />
+        <label className="mdl-label" htmlFor=${inputId}>${label ?? say('키', 'Key')}</label>
+        <${KeyInput} id=${inputId} input=${input} placeholder=${say('키를 붙여 넣으세요', 'Paste the key')} isHeld=${isWaiting} isBad=${isBad} says=${saysId} />
         <${Press} look="primary" isSubmit=${true} saves=${true} isWaiting=${isWaiting} waits=${waits}>${press}<//>
       </div>
       <div id=${saysId}>

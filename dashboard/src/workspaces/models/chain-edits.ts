@@ -7,8 +7,8 @@ import { orderNamed, stepsOf, type ChainRef, type ModelJob, type ModelSettings, 
 import { heldBy, holdSame, spotOf, type Target } from './parts'
 import { isOfTheModel, placeOf } from './refusals'
 import type { Unsaved } from './save-line'
-import { changedOnto, describeChanges, draftOf, drawDescribed, drawStep, offersSaid, type StepDraft } from './step-draft'
-import { chainWords, modelWords, tokenWords } from './words'
+import { changedOnto, describeChanges, draftOf, drawDescribed, drawStep, offersSaid, withSizes, type StepDraft } from './step-draft'
+import { chainWords, modelWords } from './words'
 
 type Steps = readonly ModelStep[]
 
@@ -165,12 +165,6 @@ export function moveStep(chain: ChainRef, at: StepAt, step: ModelStep, to: numbe
     },
   )
 }
-
-/** What a person wrote down of the models along with the steps. */
-const withSizes = (says: BilingualCopy, drafts: readonly StepDraft[]): BilingualCopy =>
-  [...new Map(drafts.map(({ model, described }) => [model, described?.window ?? null]))].reduce(({ ko, en }, [model, window]) => (window === null
-    ? { ko, en }
-    : { ko: `${ko} ${model} 모델의 컨텍스트 크기는 ${tokenWords(window)}입니다.`, en: `${en} The context size of ${model} is ${tokenWords(window)}.` }), says)
 
 /** `was` is the step as it stood in the editor before the person changed it. */
 export function putStep(chain: ChainRef, at: StepAt, was: StepDraft, draft: StepDraft): Edit {

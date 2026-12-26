@@ -78,11 +78,16 @@ it('knows it of each step a found model replaces another in: within a service a 
   expect(placesOfModel(aside, 'box', 'sol').map((place) => foundApartAt(aside, place, nova))).toEqual([null, 'calls_none', 'calls_none'])
 })
 
-it('puts a name nobody lists first through the service that lists others of its family', () => {
-  const both = makeSettings({ services: [
+it('puts a name nobody lists first through a service that is called there, and before that through one with others of its family', () => {
+  const three = makeSettings({ services: [
     makeService('claude', [makeAccount('one', 0)], { offers: [makeOffer('claude-opus-5-6')] }),
     makeService('codex', [makeAccount('two', 0)], { offers: [makeOffer('gpt-6.2-sol')] }),
+    makeService('box', [makeAccount('three', 0)], { kind: 'API' }),
   ] })
-  const through = (typed: string) => groupsFor(both, 0, new Map(), typed, ['order']).flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' && row.isTyped ? [row.service] : []))
-  expect([through('gpt-nova-7'), through('claude-nova-7'), through('nova')]).toEqual([['codex', 'claude'], ['claude', 'codex'], ['claude', 'codex']])
+  const first = (typed: string, calls: readonly string[], listings: Listings = new Map()) =>
+    groupsFor(three, 0, listings, typed, ['order'], calls).flatMap((group) => group.rows).find((row) => row.kind === 'model' && row.isTyped)?.id
+  expect([first('gpt-nova-7', []), first('gpt-nova-7', ['claude', 'codex']), first('gpt-oss-20b', ['box']), first('nova', ['box', 'codex'])])
+    .toEqual(['?codex', '?codex', '?box', '?box'])
+  // What an account said it has counts as much as what the catalog lists.
+  expect(first('llama-9', [], new Map([['three', { kind: 'listed', models: [model('llama-8')] }]]))).toBe('?box')
 })

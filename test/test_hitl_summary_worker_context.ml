@@ -547,8 +547,8 @@ let test_host_context_reports_a_missing_durable_task_link () =
        in
        let answer = Alcotest.(pair (option (list string)) (option unit)) in
        check answer "a Task with no Goal" (Some [], None) (goals task_link);
-       Out_channel.with_open_text (Workspace_goal_index.goal_task_links_path config)
-         (fun out -> output_string out {|{"links":7}|});
+       Workspace_utils.write_json config (Workspace_goal_index.goal_task_links_path config)
+         (`Assoc [ "links", `Int 7 ]);
        check answer "links that cannot be read are not no links" (None, Some ())
          (goals (read_task_link ())))
 ;;

@@ -338,6 +338,11 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     await flushUi(20)
     expect((container.querySelector('[data-testid="chat-thinking-card"]') as HTMLDetailsElement).open).toBe(true)
 
+    // The side question takes the focus, and the display menu closes once the focus has left it.
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="chat-display-popover"]')).toBeNull())
+    displayMenuBtn.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="chat-display-popover"]')).not.toBeNull())
+
     // Alt+T cycles Thinking: collapsed -> expanded -> hidden
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', altKey: true, bubbles: true }))
     await flushUi(20)

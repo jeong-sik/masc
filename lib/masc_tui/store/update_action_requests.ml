@@ -1256,9 +1256,17 @@ let delete_selected ~now (m : Model.t) =
         then
           match Runtime_addons_store.selected_addon_instance m.runtime with
           | Some inst ->
-              Nav_forms.open_inline_modal m
-                (Nav.Addon_detach_confirm
-                   { instance_id = inst.instance_id; title = inst.title })
+              let next, cmds = Nav_forms.open_inline_modal m
+                  (Nav.Addon_detach_confirm
+                     { instance_id = inst.instance_id; title = inst.title }) in
+              (* The file can be unchanged while a patch or consumer has
+                 moved. Never count the old connections in a new prompt. *)
+              (match next.inline_modal, Runtime_addon_rows.target m.runtime with
+               | Some _, Some target ->
+                   let runtime = { next.runtime with addon_detail = None } in
+                   { next with runtime },
+                   Cmd.Http_get {epoch = m.epoch; req = Cmd.Get_addon_impact target} :: cmds
+               | None, _ | Some _, None -> next, cmds)
           | None -> (m, [])
         else if Pane_focus.is_memory_explorer_surface m then
           let knowledge =

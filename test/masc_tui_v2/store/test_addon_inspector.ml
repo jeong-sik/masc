@@ -154,6 +154,12 @@ let test_connection_changes () =
       {target; started_at = now; result = Ok { complete = true; items = [] }} in
   let loaded, _ = load (initial Rbac.admin_session) [active; disabled] in
   let ready, _ = reply loaded answer in
+  let confirmation, commands = press ready "x" in
+  Alcotest.(check bool) "detach checks the current wiring, even for an unchanged file" true
+    (Option.is_some confirmation.inline_modal && has confirmation (Get_addon_impact target) commands
+     && match confirmation.runtime.addon_detail with
+        | Some (Impact (held, Observed.Loading _)) -> held = target
+        | Some (Impact _ | Journal _) | None -> false);
   let notice (m : Model.t) event =
     Update.step ~now m (Msg.Sse_event {epoch = m.epoch; event = Msg.Sse_observer_delivery {
         cursor = Some 1; decoded = Wire_observer.Event event }})

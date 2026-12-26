@@ -358,7 +358,10 @@ let detach_rows (model : Model.t) instance_id =
                                     "The affected connections could not all be checked." ] in
   let summary (d : Wire_lane_addons.addon_declaration) =
     match model.runtime.addon_detail with
-    | Some (Impact (target, Observed.Value { data; freshness = Fresh; _ }))
+    | Some (Impact (target, Observed.Loading _))
+      when Wire_addon_impact.equal_target target (Wire_addon_impact.target d) ->
+        [ `Hint, say "연결을 다시 확인하는 중입니다." "Reading current connections." ]
+    | Some (Impact (target, Observed.Value { data; freshness = Fresh; reading = Idle; _ }))
       when Wire_addon_impact.equal_target target (Wire_addon_impact.target d) ->
         let count change = List.fold_left (fun n (row : Wire_addon_impact.item) ->
           if row.change = change then n + 1 else n) 0 data.items in

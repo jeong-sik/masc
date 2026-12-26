@@ -18,7 +18,6 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "planning", Holds Masc_domain.CanReadState)
   ; ("Query", "goals", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperGroups", Holds Masc_domain.CanReadState)
-  ; ("Query", "verificationRuns", Holds Masc_domain.CanReadState)
   ; ("Query", "verificationRocq", Holds Masc_domain.CanReadState)
   ; ("Query", "verificationEvidence", Holds Masc_domain.CanAdmin)
   ; ("Query", "verificationSummary", Holds Masc_domain.CanReadState)
@@ -261,14 +260,15 @@ let caller_answers_keeper (live : Graphql_request_context.live_ctx) keeper =
    root asks, so the three answer the same caller the same way. A list root is
    chosen where the single-object root errors on a missing object, as
    [wikiPage] does: the list leaves the object out, as [node(id:)] does. A
-   Goal's review run has no root of its own: a Goal leads to it. *)
+   review run has no root of its own: its Goal or its Task leads to it. *)
 let node_root_field = function
   | Graphql_node_ref.Goal_node
   | Graphql_node_ref.Goal_verification_review_run_node ->
       "goals"
   | Graphql_node_ref.Mcp_client_node -> "mcpClients"
-  | Graphql_node_ref.Task_node -> "tasks"
-  | Graphql_node_ref.Verification_run_node -> "verificationRuns"
+  | Graphql_node_ref.Task_node
+  | Graphql_node_ref.Verification_run_node ->
+      "tasks"
   | Graphql_node_ref.Keeper_group_node -> "keeperGroups"
   | Graphql_node_ref.Keeper_tool_approval_node -> "keeperToolApprovals"
   | Graphql_node_ref.Wiki_page_node -> "wikiPages"

@@ -30,8 +30,8 @@ const choose = (el, value) => {
 function panel() {
   const host = document.createElement('details')
   document.body.append(host)
-  const preview = vi.fn(), insertChord = vi.fn()
-  const api = instrumentInput(host, { preview, insertChord })
+  const preview = vi.fn(), previewChord = vi.fn(), insertChord = vi.fn()
+  const api = instrumentInput(host, { preview, previewChord, insertChord })
   close = api.destroy
   const state = {
     song: { id: 'song', ppq: 480 }, track: { id: 'guitar', channel: 0, program: 27, notes: [] },
@@ -39,7 +39,7 @@ function panel() {
   }
   api.update(state)
   host.open = true
-  return { host, state, preview, insertChord, update: api.update }
+  return { host, state, preview, previewChord, insertChord, update: api.update }
 }
 
 function keyboard() {
@@ -64,7 +64,7 @@ function keyboard() {
 }
 
 it('listens without writing, then places a drum pad or a single manually stacked chord at the cursor', () => {
-  const { preview, insertChord, state, update } = panel()
+  const { preview, previewChord, insertChord, state, update } = panel()
   key(60).click()
   expect(preview).toHaveBeenCalledWith({ pitch: 60, tick: 960, velocity: 96 })
   expect(insertChord).not.toHaveBeenCalled()
@@ -73,11 +73,14 @@ it('listens without writing, then places a drum pad or a single manually stacked
   key(62).click()
   key(62).click()
   key(65).click()
+  control('audition').click()
+  expect(previewChord).toHaveBeenCalledTimes(1)
   expect(insertChord).not.toHaveBeenCalled()
   control('commit').click()
   expect(insertChord).toHaveBeenCalledWith({ tick: 960, duration: 240, notes: [
     { pitch: 60, velocity: 96 }, { pitch: 65, velocity: 96 },
   ] })
+  expect(previewChord.mock.calls[0]).toEqual(insertChord.mock.calls[0])
   update({ ...state, track: { id: 'kit', channel: 9, notes: [] }, entry: { tick: 1440, pitch: 42 } })
   key(42).click()
   expect(insertChord).toHaveBeenCalledTimes(1)
@@ -92,7 +95,7 @@ it('uses the last selected note, follows low pitches and drops a pending chord o
   update({ ...state, track, picked: new Set(['high', 'low']) })
   control('stack').click()
   key(40).focus()
-  key(40).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  key(40).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
   expect(document.activeElement).toBe(key(41))
   key(41).click()
   update({ ...state, track, picked: new Set(['low', 'high']) })
@@ -259,7 +262,7 @@ it('disconnects the mic, meter and analyser when the song leaves the editor', as
   expect(end).toHaveBeenCalledTimes(1)
 })
 
-async function editor(notes = [], events) {
+async function editor(notes = [], events, sheet) {
   vi.stubGlobal('Option', function (text, value) {
     const option = document.createElement('option')
     option.text = text
@@ -271,6 +274,7 @@ async function editor(notes = [], events) {
   const song = {
     id: 'sketch', kind, title: 'Sketch', revision: 'r1', midi: source,
     ...describePerformance({ kind }, source),
+    ...(sheet && { sheet }),
     parts: events ? [] : [{ id: 'lead', name: 'Guitar', channel: 0, program: 27, notes }],
   }
   const main = document.createElement('main')
@@ -299,6 +303,50 @@ async function editor(notes = [], events) {
     return writes[0]
   }
 }
+
+it('rejects a string collision and reopens the saved diagram on its chosen strings alongside the held note', async () => {
+  const instrument = { tuning: [64, 59, 55, 50, 45, 40], capo: 0, frets: 24, clef: 'treble8' }
+  const held = { id: 'held', tick: 0, pitch: 40, duration: 480, velocity: 70 }
+  const save = await editor([held], undefined, {
+    staves: [{ id: 'lead', instrument, positions: [{ id: held.id, string: 6 }] }],
+    sections: [], endTick: 0, clock: null,
+  })
+  const diagram = () => {
+    control('diagram').open = true
+    control('diagram').dispatchEvent(new Event('toggle'))
+  }
+  const tool = name => find('[data-chord="' + name + '"]')
+  const fret = position => find('[data-location="' + position + '"]')
+  diagram()
+  tool('empty').click()
+  choose(tool('span'), '5')
+  fret('4:2').click()
+  fret('6:3').click()
+  tool('put').click()
+  expect(field('save').disabled).toBe(true)
+  expect(field('undo').disabled).toBe(true)
+  expect(Number(field('tick').value)).toBe(0)
+  fret('6:3').click()
+  fret('2:5').click()
+  fret('3:0').click()
+  tool('play').click()
+  expect(field('save').disabled).toBe(true)
+  tool('put').click()
+  expect(Number(field('tick').value)).toBe(1)
+  const { parts, sheet } = await save()
+  const notes = parts[0].notes
+  expect(notes).toHaveLength(4)
+  expect(notes).toContainEqual(expect.objectContaining(held))
+  expect(sheet.staves[0].positions.find(p => p.string === 2).id).toBe(notes.find(n => n.pitch === 64).id)
+  close()
+  document.body.replaceChildren()
+  await editor(notes, undefined, sheet)
+  diagram()
+  tool('read').click()
+  for (const location of ['2:5', '3:0', '4:2', '6:0']) expect(fret(location).getAttribute('aria-pressed')).toBe('true')
+  expect(fret('1:0').getAttribute('aria-pressed')).toBe('false')
+  expect(field('save').disabled).toBe(true)
+})
 
 it('commits a MIDI guitar chord as one undoable edit with its strings and advances just once', async () => {
   const save = await editor()

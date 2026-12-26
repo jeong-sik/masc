@@ -3,6 +3,7 @@ import { drumChannel } from './harmony.mjs'
 import { blackKey, drumNames, pitchName } from './piano-roll.mjs'
 import { midiDevice } from './instrument-input-midi.mjs'
 import { microphoneTuner } from './instrument-input-tuner.mjs'
+import { chordPanel } from './chord-panel.mjs'
 
 const octave = 12, highest = 127, middleC = 60
 const modes = ['listen', 'step', 'stack']
@@ -73,10 +74,10 @@ function keys(host, play) {
 
 // The editor owns the note transaction and the new cursor position.
 // This panel owns only provisional presses and device lifetimes.
-export function instrumentInput(host, { preview, insertChord }) {
+export function instrumentInput(host, { preview, previewChord, insertChord }) {
   host.hidden = true
   host.classList.add('ms-instrument')
-  host.innerHTML = `<summary>건반 · MIDI · 튜너</summary>
+  host.innerHTML = `<summary>건반 · 코드 · MIDI · 튜너</summary>
     <div class="ms-in-row">
       <div role="group" aria-label="악기 입력 방식">
         <button type="button" data-input="listen">미리 듣기</button>
@@ -86,11 +87,13 @@ export function instrumentInput(host, { preview, insertChord }) {
       <label>건반 범위<select data-input="octave"></select></label>
       <label>세기<input type="number" data-input="velocity" min="1" max="127" value="96"></label>
       <span data-input="point"></span>
+      <button type="button" data-input="audition" hidden>쌓은 화음 듣기</button>
       <button type="button" data-input="commit" hidden>화음 넣기</button>
       <button type="button" data-input="clear" hidden>비우기</button>
       <span data-input="result" role="status"></span>
     </div>
     <div data-input="keys" role="group"></div>
+    <details data-input="diagram" hidden></details>
     <div class="ms-in-row" data-input="midi"></div>
     <div class="ms-in-tuner" data-input="tuner"></div>`
   const ui = Object.fromEntries([...host.querySelectorAll('[data-input]')].map(el => [el.dataset.input, el]))
@@ -109,7 +112,8 @@ export function instrumentInput(host, { preview, insertChord }) {
 
   function redraw() {
     ui.commit.hidden = ui.clear.hidden = mode !== 'stack'
-    ui.commit.disabled = ui.clear.disabled = !chord.size
+    ui.audition.hidden = mode !== 'stack' || !previewChord
+    ui.audition.disabled = ui.commit.disabled = ui.clear.disabled = !chord.size
     for (const id of modes) {
       ui[id].setAttribute('aria-pressed', String(id === mode))
       ui[id].disabled = id !== 'listen' && !editable()
@@ -152,11 +156,17 @@ export function instrumentInput(host, { preview, insertChord }) {
     report(name(note.pitch))
     return mode === 'step' && editable()
   }
+  function velocity() {
+    if (!ui.velocity.value || !ui.velocity.checkValidity()) throw new Error('세기를 1–127 사이로 정하세요.')
+    return Number(ui.velocity.value)
+  }
   const board = keys(ui.keys, pitch => {
-    if (!ui.velocity.value || !ui.velocity.checkValidity()) return report('세기를 1–127 사이로 정하세요.')
-    const note = { pitch, velocity: Number(ui.velocity.value) }
-    if (strike(note)) insert([note])
+    try {
+      const note = { pitch, velocity: velocity() }
+      if (strike(note)) insert([note])
+    } catch (error) { report(error.message) }
   })
+  const diagram = chordPanel(ui.diagram, { active, preview, insertChord, previewChord, velocity })
   const midi = midiDevice(ui.midi, { active, strike, insert, clear, report })
   const tuner = microphoneTuner(ui.tuner, active)
   function selectMode(id) {
@@ -166,6 +176,11 @@ export function instrumentInput(host, { preview, insertChord }) {
   }
   for (const id of modes) ui[id].onclick = () => selectMode(id)
   ui.clear.onclick = clear
+  ui.audition.onclick = () => {
+    if (!active() || state.busy || !chord.size || !previewChord) return
+    try { previewChord({ tick: point.tick, duration: state.step, notes: [...chord.values()] }) }
+    catch (error) { report(error.message) }
+  }
   ui.commit.onclick = () => insert([...chord.values()])
   ui.octave.onchange = () => {
     board.piano(Number(ui.octave.value))
@@ -173,6 +188,7 @@ export function instrumentInput(host, { preview, insertChord }) {
   }
   function stop() {
     mode = 'listen'
+    ui.diagram.open = false
     midi.stop()
     tuner.stop()
   }
@@ -185,7 +201,7 @@ export function instrumentInput(host, { preview, insertChord }) {
       host.open = false
       stop()
     }
-    if (!state) return
+    if (!state) return diagram(null)
     const changed = !previous || previous.song.id !== state.song.id || previous.track.id !== state.track.id
     if (changed || !editable()) selectMode('listen')
     else if (!samePoint(previous, state)) {
@@ -212,8 +228,10 @@ export function instrumentInput(host, { preview, insertChord }) {
         board.piano(start)
       }
     }
-    const { instrument, stringed } = state.fretboard ?? scoreFretboard(song.sheet, track)
+    const fretboard = state.fretboard ?? scoreFretboard(song.sheet, track)
+    const { instrument, stringed } = fretboard
     const fretted = !drums && stringed
+    diagram(fretted ? state : null, fretboard, point.tick)
     midi.configure(fretted && !song.id.startsWith('native-') ? instrument : null)
     tuner.configure(fretted ? instrument : null)
     redraw()
@@ -229,6 +247,7 @@ export function instrumentInput(host, { preview, insertChord }) {
       if (dead) return
       dead = true
       stop()
+      diagram(null)
       host.removeEventListener('toggle', toggle)
       document.removeEventListener('visibilitychange', visibility)
       window.removeEventListener('pagehide', stop)

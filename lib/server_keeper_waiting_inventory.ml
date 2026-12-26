@@ -1796,6 +1796,12 @@ let keeper_turn_waiting_of_rows keeper_name ~busy (rows : waiting_row list) =
   }
 ;;
 
+let schedule_recovery_reason : Schedule_store.recovery_cause -> string = function
+  | Primary_missing -> "schedule_primary_missing"
+  | Primary_unusable -> "schedule_primary_unusable"
+  | Finished_unusable -> "schedule_finished_unusable"
+;;
+
 let turns_waiting_of_snapshot snapshot =
   let fleet_read_errors =
     List.filter
@@ -1805,12 +1811,8 @@ let turns_waiting_of_snapshot snapshot =
   let recovery_errors =
     match snapshot.schedule_observation with
     | Ok (_, Recovery_mirror cause) ->
-      let waiting_on =
-        match cause with
-        | Primary_missing -> "schedule_primary_missing"
-        | Primary_unusable -> "schedule_primary_unusable"
-      in
-      [ read_error_row ~waiting_on ~next_action:Repair_schedule_ledger
+      [ read_error_row ~waiting_on:(schedule_recovery_reason cause)
+          ~next_action:Repair_schedule_ledger
           (`Assoc [ "source", `String "recovery_mirror" ]) ]
     | Ok (_, (Uninitialized | Primary_ledger)) | Error _ -> []
   in
@@ -1958,12 +1960,7 @@ let schedule_health_observation observation =
       "uninitialized", true, Some state, []
     | Ok (state, Primary_ledger) -> "primary", true, Some state, []
     | Ok (state, Recovery_mirror cause) ->
-      let reason =
-        match cause with
-        | Primary_missing -> "schedule_primary_missing"
-        | Primary_unusable -> "schedule_primary_unusable"
-      in
-      "recovery", false, Some state, [ reason ]
+      "recovery", false, Some state, [ schedule_recovery_reason cause ]
     | Error (Schedule_store.Corrupt_read_ledger _) ->
       "unreadable", false, None, [ "schedule_ledger_unreadable" ]
   in

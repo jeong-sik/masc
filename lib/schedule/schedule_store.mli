@@ -37,7 +37,12 @@ type mutation_authority =
     Both current-row and replacement ownership are checked under the ledger
     mutation lock; an earlier observation grants no authority. *)
 
-type recovery_cause = Primary_missing | Primary_unusable
+type recovery_cause =
+  | Primary_missing
+  | Primary_unusable
+  | Finished_unusable
+      (** The ledger can be read, but the file of finished schedules beside it
+          cannot. *)
 
 type queue_check = Before_withdrawal | After_withdrawal
 
@@ -129,8 +134,9 @@ type store_error =
   | Persistence_failed of string
   | Primary_ledger_unavailable of recovery_cause
       (** A readable recovery mirror is available, but the primary is missing
-          or unreadable. The mirror is observation only: no mutation, startup
-          recovery or runner tick may promote it to authoritative state. *)
+          or unreadable, or the file of finished schedules is unreadable. The
+          mirror is observation only: no mutation, startup recovery or runner
+          tick may promote it to authoritative state. *)
   | Corrupt_ledger of
       { primary_err : string
       ; recovery_err : string option
@@ -216,8 +222,9 @@ val read_state_observed :
 (** The same read as [read_state_result], retaining whether the primary or
     recovery mirror supplied it. A recovered state's counts are observations
     of that mirror, not authoritative totals or bounds on the missing primary.
-    [Primary_unusable] includes read, JSON and ledger-schema failures; raw
-    diagnostics remain in the store's existing warning/error channel. *)
+    [Primary_unusable] and [Finished_unusable] include read, JSON and
+    ledger-schema failures; raw diagnostics remain in the store's existing
+    warning/error channel. *)
 
 val state_of_yojson : Yojson.Safe.t -> (state, string) result
 (** What one of the two files holds. [read_state] joins them. *)

@@ -1750,6 +1750,14 @@ let test_health_retains_recovery_observation_without_known_totals () =
     "{private primary /sensitive/path token=secret" (Workspace_core.read_text config primary);
   Workspace_core.delete_path config primary;
   check_recovery "schedule_primary_missing";
+  let finished =
+    Filename.concat (Workspace_utils.masc_dir config) Schedule_store.finished_schedules_filename
+  in
+  save_text primary original_primary;
+  save_text finished "{private finished /sensitive/path token=secret";
+  check_recovery "schedule_finished_unusable";
+  Workspace_core.delete_path config finished;
+  Workspace_core.delete_path config primary;
   save_text (primary ^ ".last-good") "{unreadable mirror";
   let health = Server_keeper_waiting_inventory.health_json config in
   check string "unreadable is not empty" "unavailable" (json_string_member "status" health);

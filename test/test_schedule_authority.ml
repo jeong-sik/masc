@@ -60,13 +60,23 @@ let start config =
   | [candidate] -> candidate, (Store.start_due_candidate config ~now:201.0 ~candidate |> store_ok)
   | _ -> fail "fixture did not produce exactly one due candidate"
 
-let break_primary config = function
-  | Store.Primary_missing -> Unix.unlink (primary config)
-  | Store.Primary_unusable -> write (primary config) "{invalid primary"
+let broken_path config = function
+  | Store.Primary_missing | Store.Primary_unusable -> primary config
+  | Store.Finished_unusable ->
+    Filename.concat (Workspace_utils.masc_dir config) Store.finished_schedules_filename
 
-let check_primary_unchanged config = function
-  | Store.Primary_missing -> check bool "primary remains absent" false (Sys.file_exists (primary config))
-  | Store.Primary_unusable -> check string "invalid primary preserved" "{invalid primary" (read (primary config))
+let break_file config cause =
+  let path = broken_path config cause in
+  match cause with
+  | Store.Primary_missing -> Unix.unlink path
+  | Store.Primary_unusable | Store.Finished_unusable -> write path "{invalid file"
+
+let check_file_unchanged config cause =
+  let path = broken_path config cause in
+  match cause with
+  | Store.Primary_missing -> check bool "primary remains absent" false (Sys.file_exists path)
+  | Store.Primary_unusable | Store.Finished_unusable ->
+    check string "invalid file preserved" "{invalid file" (read path)
 
 let refused cause label = function
   | Error (Store.Primary_ledger_unavailable observed) ->
@@ -100,9 +110,9 @@ let test_mutations cause =
   let candidate, started = start config in
   let stale = read (mirror config) in
   ignore (Store.accept_running config ~now:202.0 ~attempt:started.attempt () |> store_ok);
-  let authoritative = read (primary config) in
+  let authoritative = read (broken_path config cause) in
   write (mirror config) stale;
-  break_primary config cause;
+  break_file config cause;
   let withdrawals = ref 0 in
   let cancellation = make_cancellation ~cancelled_by:(human "operator") ~reason:"test" |> Result.get_ok in
   let operations =
@@ -130,7 +140,7 @@ let test_mutations cause =
   in
   List.iter (fun (label, mutate) ->
     refused cause label (mutate ());
-    check_primary_unchanged config cause;
+    check_file_unchanged config cause;
     check string (label ^ " preserves mirror") stale (read (mirror config))) operations;
   List.iter (fun (label, mutate) ->
     (match mutate () with
@@ -138,13 +148,13 @@ let test_mutations cause =
        check string (label ^ " keeps attempt identity") request.schedule_id schedule_id
      | Error error -> failf "%s: %s" label (Store.store_error_to_string error)
      | Ok () -> fail (label ^ " accepted recovery-only attempt authority"));
-    check_primary_unchanged config cause;
+    check_file_unchanged config cause;
     check string (label ^ " preserves mirror") stale (read (mirror config))) attempt_operations;
   check int "no cancellation callback" 0 !withdrawals;
   check_mirror_read config cause;
-  check_primary_unchanged config cause;
+  check_file_unchanged config cause;
   check string "read preserves mirror" stale (read (mirror config));
-  write (primary config) authoritative;
+  write (broken_path config cause) authoritative;
   ignore (create config "restored");
   match Store.get_schedule config ~schedule_id:request.schedule_id with
   | Some row -> check string "settlement survives restoration" "succeeded" (schedule_status_to_string row.status)
@@ -156,7 +166,7 @@ let test_service cause =
   let stale = read (mirror config) in
   ignore (cancel config request.schedule_id);
   write (mirror config) stale;
-  break_primary config cause;
+  break_file config cause;
   let withdrawals = ref 0 in
   (match Service.cancel config ~authority:Store.Operator_authority ~schedule_id:request.schedule_id
     ~cancelled_by:(human "operator") ~reason:"repeat"
@@ -166,7 +176,7 @@ let test_service cause =
    | Error error -> fail (Service.service_error_to_string error)
    | Ok _ -> fail "service cancellation accepted mirror");
   check int "service never withdraws consumer work" 0 !withdrawals;
-  check_primary_unchanged config cause;
+  check_file_unchanged config cause;
   check string "service preserves mirror" stale (read (mirror config))
 
 let consumer calls : Runner.consumer =
@@ -205,12 +215,17 @@ let reopen_child base_path cause =
   check_mirror_read config cause;
   refused cause "restarted startup recovery" (Store.recover_running_on_startup config ~now:204.0);
   check_runner_refusal config cause;
-  check_primary_unchanged config cause;
+  check_file_unchanged config cause;
   check string "restarted process preserves mirror" stale (read (mirror config))
 
 let child_reopen config cause =
   let executable = Unix.realpath Sys.executable_name in
-  let cause_arg = match cause with Store.Primary_missing -> "missing" | Store.Primary_unusable -> "unusable" in
+  let cause_arg =
+    match cause with
+    | Store.Primary_missing -> "missing"
+    | Store.Primary_unusable -> "unusable"
+    | Store.Finished_unusable -> "finished"
+  in
   let argv = [|executable; "--reopen"; config.Workspace_utils.base_path; cause_arg|] in
   let pid = Unix.create_process executable argv Unix.stdin Unix.stdout Unix.stderr in
   let rec wait () =
@@ -231,9 +246,9 @@ let test_running_restart cause =
   let stale = read (mirror config) in
   ignore (Store.accept_running config ~now:202.0 ~attempt:started.attempt () |> store_ok);
   write (mirror config) stale;
-  break_primary config cause;
+  break_file config cause;
   child_reopen config cause;
-  check_primary_unchanged config cause;
+  check_file_unchanged config cause;
   check string "running mirror survives fresh child" stale (read (mirror config))
 
 let test_runner ~completed ~restart cause =
@@ -246,16 +261,16 @@ let test_runner ~completed ~restart cause =
     | Ok _ -> check bool "fixture really dispatched" true (!calls > 0)
     | Error error -> fail (Runner.tick_failure_to_string error))
   else ignore (cancel config request.schedule_id);
-  let authoritative = read (primary config) in
+  let authoritative = read (broken_path config cause) in
   let before = signals config in
   write (mirror config) stale;
-  break_primary config cause;
+  break_file config cause;
   check_runner_refusal config cause;
   if restart then child_reopen config cause;
-  check_primary_unchanged config cause;
+  check_file_unchanged config cause;
   check string "runner preserves mirror" stale (read (mirror config));
   check int "no additional signal" (List.length before) (List.length (signals config));
-  write (primary config) authoritative;
+  write (broken_path config cause) authoritative;
   let calls = ref 0 in
   (match tick config calls with
    | Ok _ -> ()
@@ -266,6 +281,7 @@ let () =
   match Array.to_list Sys.argv with
   | [_; "--reopen"; base; "missing"] -> reopen_child base Store.Primary_missing
   | [_; "--reopen"; base; "unusable"] -> reopen_child base Store.Primary_unusable
+  | [_; "--reopen"; base; "finished"] -> reopen_child base Store.Finished_unusable
   | _ ->
     let cases =
       List.concat_map (fun (label, cause) ->
@@ -274,6 +290,10 @@ let () =
         ; test_case ("service callback/" ^ label) `Quick (fun () -> test_service cause)
         ; test_case ("cancelled runner and fresh child/" ^ label) `Quick (fun () -> test_runner ~completed:false ~restart:true cause)
         ; test_case ("settled runner and fresh child/" ^ label) `Quick (fun () -> test_runner ~completed:true ~restart:true cause)
-        ]) ["missing", Store.Primary_missing; "unusable", Store.Primary_unusable]
+        ])
+        [ "missing", Store.Primary_missing
+        ; "unusable", Store.Primary_unusable
+        ; "finished unusable", Store.Finished_unusable
+        ]
     in
     run "Schedule authority" ["authority", test_case "Fresh remains writable" `Quick test_fresh :: cases]

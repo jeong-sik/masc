@@ -1021,9 +1021,10 @@ let written_row ?(rotated = false) ~(dated : Store.dated_path) ~line parsed =
   }
 
 (* The row's text, rendered once: what goes to disk, and what the facts are
-   told about, read back the way the strict reads read it. It is parsed
-   before the mutex is taken when the store keeps a fact; a fact that appears
-   after that look is parsed under the mutex, once. *)
+   told about, read back the way the strict reads read it. An append of a JSON
+   value renders it in the job that writes it, so the caller's domain does
+   neither. It is parsed there too when the store keeps a fact; a fact that
+   appears after that look is parsed by the caller, once. *)
 type rendered =
   { line : string
   ; rows : string
@@ -1093,14 +1094,18 @@ let append_unlocked ?(write_rows=Fs_compat.append_jsonl_rows) ?ts ~on_committed 
      cross-context gate is what covers both: a fiber yields cooperatively and
      a raw thread takes the Stdlib mutex. *)
   changing_files t (fun entry ->
-    let rendered = render_for entry in
     Cross_context_mutex.with_lock entry.mutex (fun () ->
       let dated = match ts with
         | None -> Store.dated_path_now t.location
         | Some ts -> Store.dated_path t.location ~ts
       in
       let before = see_kept entry in
-      write_rows dated.path rendered.rows;
+      let rendered =
+        Systhread_host.run ~label:(job_name t) (fun () ->
+          let rendered = render_for entry in
+          write_rows dated.path rendered.rows;
+          rendered)
+      in
       (* The facts first, then the caller's acknowledgement: whoever the
          acknowledgement wakes reads the facts with the row in them. *)
       settle_kept entry before (written_row ~dated ~line:rendered.line rendered.parsed);
@@ -1755,27 +1760,27 @@ let append_rotating_unlocked ~on_committed t ~max_current_file_bytes
       (render_for : entry -> rendered)
   =
   changing_files t (fun entry ->
-    let rendered = render_for entry in
     Cross_context_mutex.with_lock entry.mutex (fun () ->
     let dated = Store.dated_path_now t.location in
     (* Before the rename: rotating the current file out is a change of the
        store's files too. The rows keep their order across it, so the row
        appended after it is still the newest. *)
     let before = see_kept entry in
-    let settle ~rotated =
+    let settle ~rotated (rendered : rendered) =
       settle_kept entry before (written_row ~rotated ~dated ~line:rendered.line rendered.parsed);
       on_committed ();
       match run_post_append_pruning_unlocked t ~dated with
       | `Kept_every_file -> ()
       | `Removed_files -> forget_kept entry
     in
-    let outcome =
-      Systhread_host.run ~label:"dated-jsonl-append-rotating" (fun () ->
-        append_rows_rotating ~max_current_file_bytes dated rendered.rows)
+    let rendered, outcome =
+      Systhread_host.run ~label:(job_name t) (fun () ->
+        let rendered = render_for entry in
+        rendered, append_rows_rotating ~max_current_file_bytes dated rendered.rows)
     in
     (match outcome with
-     | Appended_to_current -> settle ~rotated:false
-     | Appended_after_rotation _ -> settle ~rotated:true
+     | Appended_to_current -> settle ~rotated:false rendered
+     | Appended_after_rotation _ -> settle ~rotated:true rendered
      | Skipped_rotation_exhausted _ | Skipped_by_append_guard ->
        (* Nothing was written: the facts stand. *)
        ());

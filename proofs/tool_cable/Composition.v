@@ -149,13 +149,14 @@ Module Guest_call.
     after_review Bool.eqb Bool.eqb (T.mk_managers (fun p => p) false) true g T.Runs_code
       unit ms 0 true d.
 
-  Example both_answers_matter :
-    call Review.The_judge None true = false /\
-    call Review.The_judge (Some tt) true = false /\
-    call Review.A_person None false = false /\
-    call Review.A_person None true = true /\
-    call Review.A_person (Some tt) false = true.
-  Proof. repeat split; reflexivity. Qed.
+  Theorem both_answers_matter :
+    forall by_whom permission allows,
+      call by_whom permission allows = true <->
+      by_whom = Review.A_person /\ (permission = Some tt \/ allows = true).
+  Proof.
+    intros by_whom permission allows.
+    destruct by_whom, permission as [[]|], allows; cbv; intuition discriminate.
+  Qed.
 End Guest_call.
 
 Theorem bug_a_model_answers_for_the_person :

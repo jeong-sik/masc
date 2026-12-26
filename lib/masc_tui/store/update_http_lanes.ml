@@ -120,6 +120,19 @@ let browser_tabs ~now ~client_id
           ~context:(Say.make ~ko:"브라우저 탭 목록 조회" ~en:"Browser tabs fetch")
           err { m with runtime }
 
+let addon_history ~now result (m : Model.t) =
+  if Runtime_state.without_logs m.runtime.addon_view <> History || not (Addon_inspector_reads.visible m) then m, []
+  else
+    match result with
+    | Ok snap ->
+        { m with runtime = Runtime_addons_store.apply_history ~observed_at:now snap m.runtime }, []
+    | Error err ->
+        Update_reply_failure.read_err_reply ~now ~source:(Health.Source_runtime "addon_history")
+          ~ko:"Add-on 지난 실행 조회" ~en:"Add-on history"
+          ~fail:(fun { settle_failed_read } (model : Model.t) ->
+            { model with runtime = { model.runtime with
+              addon_history = settle_failed_read model.runtime.addon_history } }) err m
+
 let lane_addons ~now
     (result : (Wire_lane_addons.lane_addons_snapshot, Msg.http_error) result) (m : Model.t) =
   match result with

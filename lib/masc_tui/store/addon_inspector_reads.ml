@@ -81,19 +81,6 @@ let follow ~now (m : Model.t) cmds =
     let runtime = List.fold_left reserve runtime (Cmd.flatten cmds) in
     (if runtime == m.runtime then m else { m with runtime }), cmds
 
-let history ~now result (m : Model.t) =
-  if Runtime_state.without_logs m.runtime.addon_view <> History || not (visible m) then m, []
-  else
-    match result with
-    | Ok snap ->
-        { m with runtime = Runtime_addons_store.apply_history ~observed_at:now snap m.runtime }, []
-    | Error err ->
-        Update_reply_failure.read_err_reply ~now ~source:(Health.Source_runtime "addon_history")
-          ~ko:"Add-on 지난 실행 조회" ~en:"Add-on history"
-          ~fail:(fun { settle_failed_read } (model : Model.t) ->
-            { model with runtime = { model.runtime with
-              addon_history = settle_failed_read model.runtime.addon_history } }) err m
-
 let current (m : Model.t) started_at slot =
   visible m
   && match slot with

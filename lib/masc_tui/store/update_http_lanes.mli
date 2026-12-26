@@ -30,6 +30,11 @@ val browser_tabs :
   Model.t ->
   Model.t * Cmd.t list
 
+val addon_history :
+  now:Clock.Mono.t ->
+  (Wire_lane_addons.lane_addons_snapshot, Msg.http_error) result ->
+  Model.t -> Model.t * Cmd.t list
+
 val lane_addons :
   now:Clock.Mono.t ->
   (Wire_lane_addons.lane_addons_snapshot, Msg.http_error) result ->

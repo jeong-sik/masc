@@ -228,7 +228,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_lane_addons result ->
       Update_http_lanes.lane_addons ~now result m
   | Msg.Reply_addon_history result ->
-      Addon_inspector_reads.history ~now result m
+      Update_http_lanes.addon_history ~now result m
   | Msg.Reply_addon_impact { target; started_at; result } ->
       Addon_inspector_reads.impact ~now ~target ~started_at result m
   | Msg.Reply_addon_logs { target; started_at; result } ->

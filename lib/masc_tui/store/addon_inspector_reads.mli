@@ -6,10 +6,7 @@ open Masc_tui_protocol
 val requested : force:bool -> Model.t -> Cmd.get_request list
 val follow : now:Clock.Mono.t -> Model.t -> Cmd.t list -> Model.t * Cmd.t list
 
-val history :
-  now:Clock.Mono.t ->
-  (Wire_lane_addons.lane_addons_snapshot, Msg.http_error) result ->
-  Model.t -> Model.t * Cmd.t list
+val visible : Model.t -> bool
 
 val impact :
   now:Clock.Mono.t -> target:Wire_addon_impact.target -> started_at:Clock.Mono.t ->

@@ -1140,8 +1140,8 @@ A task moves through `todo`, `claimed`, `in_progress`, and
 `awaiting_verification`, and ends as `done` or `cancelled`. A rejected
 verification sends it back to `in_progress`.
 
-1. Someone creates a task — an MCP client or Keeper through `masc_add_task`,
-   or you by asking a Keeper in TUI chat.
+1. You can create a task in the dashboard or the TUI. An MCP client can call
+   `masc_add_task`, and a Keeper can use `keeper_task_create`.
 2. A Keeper claims it and starts taking turns.
 3. Work lands as file edits, commands, and board posts.
 4. Verification decides whether it is finished. On the runtime measured here
@@ -1151,6 +1151,25 @@ verification sends it back to `in_progress`.
 The board is where this is visible: 2,670 posts and 1,639 comments accumulated
 on that runtime. Most of the traffic is machine-written. That is expected, and
 it is why the board has sub-boards and search rather than one feed.
+
+### Set the criteria before work starts
+
+On the dashboard, open **Work → Tasks → 새 Task** and expand
+**완료 조건과 필요한 증거**. In the TUI, press `n` in **Work → Tasks**.
+Enter one item per line. In the TUI, use `Ctrl+J` for a new line.
+
+| Field | Example |
+| --- | --- |
+| 완료 조건 (completion criteria) | Reopening the saved report shows the same totals. |
+| 필요한 증거 (required evidence) | A test result comparing the totals before saving and after reopening. |
+
+You may fill in either field or both. Blank lines are ignored. Commas stay
+inside a single item. Leaving both fields empty creates a task without
+criteria. Check the wording before saving. These fields cannot be edited
+after creation. The evidence requested here describes what to submit later.
+
+Open the task details to read the original criteria. A Keeper can also
+look them up with `keeper_tasks_list`, `task_ids` and `projection="full"`.
 
 ### Hand work to another Keeper
 

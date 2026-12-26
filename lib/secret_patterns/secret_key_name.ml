@@ -28,16 +28,37 @@ let secret_word_re =
 
 let segment_end_re = Re.compile (Re.rep1 (Re.set "_-. /:\t\r\n"))
 
+let case_boundaries =
+  let open Re in
+  let upper = rg 'A' 'Z' and lower = rg 'a' 'z' in
+  [ compile (seq [ group upper; group (seq [ upper; lower ]) ])
+  ; compile (seq [ group (alt [ lower; digit ]); group upper ])
+  ]
+
+let split_case key =
+  List.fold_left
+    (fun text pattern ->
+      Re.replace pattern text ~f:(fun groups ->
+        Re.Group.get groups 1 ^ "_" ^ Re.Group.get groups 2))
+    key case_boundaries
+
 let is_secret key =
-  let lower = String.lowercase_ascii (String.trim key) in
-  let ends_with suffix = String.ends_with ~suffix lower in
-  (not (List.mem lower exact_non_secret_keys))
+  let key = String.trim key in
+  let lower = String.lowercase_ascii key in
+  let canonical =
+    split_case key
+    |> String.lowercase_ascii
+    |> String.map (function '-' | '.' -> '_' | c -> c)
+  in
+  let ends_with suffix = String.ends_with ~suffix canonical in
+  (not (List.mem canonical exact_non_secret_keys))
   && (not (List.exists ends_with safe_metadata_suffixes))
   && (Secret_patterns.is_sensitive_key lower
+      || Secret_patterns.is_sensitive_key canonical
       || Re.execp secret_word_re lower
+      || Re.execp secret_word_re canonical
       || ends_with "_token"
-      || ends_with "-token"
-      || List.mem "pat" (Re.split segment_end_re lower))
+      || List.mem "pat" (Re.split segment_end_re canonical))
 
 let mask_json json = Command_secret_mask.mask_values ~names_secret:is_secret json
 

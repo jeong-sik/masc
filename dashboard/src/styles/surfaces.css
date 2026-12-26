@@ -32,6 +32,7 @@
 }
 
 .ov-head h1 {
+  font-family: var(--look-heading, inherit);
   margin: 0;
   font-size: var(--fs-20);
   font-weight: 650;
@@ -56,6 +57,8 @@
   border-radius: var(--radius-xl);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
 }
 
 .ov-kpi-k {
@@ -134,6 +137,8 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
+  box-shadow: var(--look-shadow, none);
 }
 
 /* A card header: a title with its actions at the far end. Short of room, the

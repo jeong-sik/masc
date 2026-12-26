@@ -1497,6 +1497,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 }
 
 .ap-cmdk-input-row {
+  background-image: var(--look-panel, none);
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -1635,6 +1636,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   padding: var(--sp-2) var(--sp-4);
   border-top: 1px solid var(--line-1);
   background: var(--bg-1);
+  background-image: var(--look-panel, none);
   font-size: var(--fs-11);
   color: var(--fg-3);
 }

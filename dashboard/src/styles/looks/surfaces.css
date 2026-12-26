@@ -9,9 +9,8 @@
   background-image: var(--look-paper);
 }
 
-:root[data-dashboard-look] .ap-main,
-:root[data-dashboard-look] .kp-root {
-  background-color: transparent;
+:root[data-dashboard-look] .ap-main {
+  background-color: var(--look-canvas);
 }
 
 /* The wide illustration sits behind the workspace, never over a document or
@@ -66,32 +65,20 @@
   color: var(--brass-1);
 }
 
-:root[data-dashboard-look] :is(
-  .dl-heading h2, .ap-workspace-title, .ap-card-title, .ln-hero-title, .ln-spotlight-title,
-  .kp-hero-name, .wk-heading, .wk-section-title, .kn-heading, .kn-section-title,
-  .pulse-header h1, .ov-head h1, .set-page-head h1, .mdl-head h1, .rp-head-title
-) {
+:root[data-dashboard-look] :is(.dl-heading h2, .ap-workspace-title, .ap-card-title) {
   font-family: var(--look-heading);
 }
 
-/* Keep a whole scene in the middle of the Lanes header. The Keeper header
-   also has tabs and wrapping status text, so it uses a light wash. */
-:root[data-dashboard-look] .ln-hero {
-  background-image:
+/* An optional canvas and two complete backgrounds. Each consumer decides
+   whether the middle of its header is clear or needs to carry text. */
+:root[data-dashboard-look] {
+  --look-canvas: transparent;
+  --look-banner:
     linear-gradient(90deg, var(--bg-2) calc(50% - 6.25rem), transparent 50%, var(--bg-2) calc(50% + 6.25rem)),
-    var(--look-panorama);
-  background-position: center;
-  background-size: 100% 100%, auto 120%;
-  background-repeat: no-repeat;
-}
-
-:root[data-dashboard-look] .kp-hero:not([data-compact="true"]) {
-  background-image:
+    var(--look-panorama) center / auto 120% no-repeat var(--bg-2);
+  --look-watermark:
     linear-gradient(90deg, var(--bg-1) 31%, color-mix(in oklch, var(--bg-1) 82%, transparent) 50%, var(--bg-1) 71%),
-    var(--look-panorama);
-  background-position: center;
-  background-size: 100% 100%, 50% auto;
-  background-repeat: no-repeat;
+    var(--look-panorama) center / 50% auto no-repeat var(--bg-1);
 }
 
 /* Phones have no rail. Give the space left between the account and actions
@@ -117,32 +104,20 @@
   opacity: 0.18;
 }
 
-:root[data-dashboard-look] .ap-shell[data-mobile="true"] :is(.ln-hero, .kp-hero) {
-  background-image: var(--look-panel);
-  background-size: cover;
+:root[data-dashboard-look] .ap-shell[data-mobile="true"] {
+  --look-banner: var(--look-panel), var(--bg-2);
+  --look-watermark: var(--look-panel), var(--bg-1);
 }
 
-/* Lists, editing panes, and the headers of shared overlays. A surface keeps its
-   own fill, so warning colours, selected rows and sticky headers stay opaque. */
-:root[data-dashboard-look] :is(
-  .md-master, .md-detail, .wk-toolbar, .kn-toolbar, .kn-pane-head,
-  .kp-roster, .kp-card, .kp-msg, .kp-live-turn-card, .kp-activity-group,
-  .ln-spotlight, .ln-spot-card, .ln-filter-bar, .pb-header,
-  .pulse-card, .mdl-card, .wka-card, .ov-kpi, .qo-card, .hst-card, .set-panel,
-  .ap-card, .ap-popover, .ap-cmdk-input-row, .ap-cmdk-foot, .qpeek-head, .ap-toast,
-  .dl-gallery, .dl-heading, .up-preview-card
-) {
+:root[data-dashboard-look] :is(.ap-card, .ap-popover, .ap-toast, .dl-gallery, .dl-heading) {
   background-image: var(--look-panel);
 }
 
-:root[data-dashboard-look] :is(
-  .ap-card, .ln-hero, .ln-spotlight, .kp-card, .pulse-card, .wka-card,
-  .ov-kpi, .set-panel, .ap-popover, .dl-gallery
-):not(:focus-within) {
+:root[data-dashboard-look] :is(.ap-card, .ap-popover, .dl-gallery):not(:focus-within) {
   box-shadow: var(--look-shadow);
 }
 
-:root[data-dashboard-look] :is(.ap-rail-brand, .ap-rail-footer, .qpeek-head) {
+:root[data-dashboard-look] :is(.ap-rail-brand, .ap-rail-footer) {
   border-color: var(--line-2);
 }
 
@@ -152,7 +127,9 @@
   :root[data-dashboard-look] .ap-shell[data-mobile="true"] .ap-topbar-left::after,
   :root[data-dashboard-look] .dl-vignette { display: none; }
 
-  :root[data-dashboard-look] :is(.ln-hero, .kp-hero:not([data-compact="true"])) {
-    background-image: none;
+  :root[data-dashboard-look],
+  :root[data-dashboard-look] .ap-shell[data-mobile="true"] {
+    --look-banner: initial;
+    --look-watermark: initial;
   }
 }

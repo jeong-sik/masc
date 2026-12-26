@@ -158,6 +158,17 @@ let test_a_copy_that_differs_is_refused () =
     refused "differs" ~target ~says:"the copy differs from the original\n" (run ()))
 ;;
 
+let test_a_copy_with_changed_permissions_is_refused () =
+  with_volumes (fun ~source ~target ~tools ~run ->
+    let file root = Filename.concat root "private" in
+    write (file source) "same";
+    Unix.chmod (file source) 0o640;
+    cp_followed_by ~tools
+      (Printf.sprintf "chmod 644 %s" (Filename.quote (file target)));
+    refused "changed permissions" ~target ~says:"the copy differs from the original\n" (run ());
+    Alcotest.(check int) "original permissions remain" 0o640 (Unix.stat (file source)).st_perm)
+;;
+
 let test_the_helper_cannot_write_the_original () =
   let argv =
     Copy.apple_volume_copy_argv ~base_path:"/tmp/ws" ~keeper_name:"alice" ~source:"from"
@@ -1020,6 +1031,8 @@ let () =
             test_an_original_that_changes_is_refused
         ; Alcotest.test_case "a copy that differs is refused" `Quick
             test_a_copy_that_differs_is_refused
+        ; Alcotest.test_case "changed permissions alone prevent completion" `Quick
+            test_a_copy_with_changed_permissions_is_refused
         ] )
     ; ( "helper"
       , [ Alcotest.test_case "it cannot write the original" `Quick

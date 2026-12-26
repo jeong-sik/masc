@@ -1,17 +1,18 @@
 (* The messages between the masc server and one Keeper process.
 
-   Both ends compare the digest of this file ({!Keeper_process_wire_digest})
-   before the first message, so a constructor is changed here and nowhere else:
-   two builds that disagree never decode each other's frames. Every value whose
-   type is declared elsewhere crosses in the JSON its own durable store writes,
-   and the receiver parses it with that store's decoder. *)
+   Both ends compare a digest ({!Keeper_process_wire_digest}) before the first
+   message, so two builds that disagree never decode each other's frames. Every
+   value whose type is declared elsewhere crosses in the JSON its own durable
+   store writes, and the receiver parses it with that store's decoder. The digest
+   covers this file and the files of those decoders, which the dune rule beside
+   it lists: a new nested value adds its file there. *)
 
 (** A request the server sent; the answer names it. *)
 type request_id = int [@@deriving yojson]
 
-(** Named by the Keeper process before the call leaves it, and the same on
-    every send of that call. *)
-type call_id = string [@@deriving yojson]
+(** Counted by one Keeper process from 0 on, and the same on every send of that
+    call. The next process counts from 0 again. *)
+type call_id = int [@@deriving yojson]
 
 type stimulus_outcome =
   | Stimulus_queued
@@ -65,8 +66,7 @@ type server_call =
       ; args : Yojson.Safe.t
       }
   | Registered_tool of
-      { agent_name : string
-      ; name : string
+      { name : string
       ; args : Yojson.Safe.t
       }
       (** A tool the server's tool registry dispatches by its name. *)
@@ -204,6 +204,7 @@ type to_server =
       { read_id : call_id
       ; read : board_read
       }
-  | Call_answer_kept of { call_id : call_id }
-      (** The Keeper process holds the answer, so the server may drop it. *)
+  | Calls_settled of { below : call_id }
+      (** No call with a lower number waits for an answer or is sent again, so
+          the server drops what it recorded of them and never runs one. *)
 [@@deriving yojson]

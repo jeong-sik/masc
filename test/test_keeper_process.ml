@@ -1,10 +1,15 @@
-(* Two Keepers, each in an OS process of its own, against one server.
+(* Keepers, each in an OS process of its own, against one server.
 
-   The processes are the built [masc]. This test is the server they speak to: it
+   The processes are the built [masc], and for what a [masc] does not do on
+   purpose, this program playing one. This test is the server they speak to: it
    hosts them, owns the Board, and answers their model requests over HTTP. *)
 open Masc
 
+module Channel = Keeper_process_channel
 module Host = Server_keeper_process_host
+module Lease = Keeper_process_lease
+module Link = Server_keeper_process_link
+module Paths = Server_keeper_process_paths
 module Wire = Keeper_process_wire
 module Fixture = Exact_output_fixture
 
@@ -218,34 +223,47 @@ let posts_of keeper =
   |> List.map (fun (post : Board.post) -> post.title)
 ;;
 
-let test_a_killed_keeper_leaves_the_rest () =
-  let executable = Unix.realpath Sys.argv.(1) in
-  let base_path = Unix.realpath (Filename.temp_dir "masc-keeper-process" "") in
-  let first = "alder" and second = "birch" in
+type server =
+  { config : Workspace.config
+  ; clock : float Eio.Time.clock_ty Eio.Resource.t
+  ; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  }
+
+let start { config; clock; net } ~executable ~server keeper_name =
+  Host.start ~sw:server ~clock ~net ~executable ~config ~keeper_name
+;;
+
+let held { config; _ } keeper_name =
+  Lease.is_held ~path:(Paths.lease ~base_path:config.base_path ~keeper_name)
+  |> get Lease.error_to_string
+;;
+
+let up { clock; _ } what host =
+  await_until clock (what ^ "'s process") (fun () -> Option.is_some (Host.pid host));
+  Option.get (Host.pid host)
+;;
+
+(* The socket's path is longer than the kernel takes. *)
+let long_base_path () =
+  let base_path =
+    Filename.concat
+      (Unix.realpath (Filename.temp_dir "masc-keeper-process" ""))
+      (String.make 80 'w')
+  in
+  Fs_compat.mkdir_p base_path;
+  base_path
+;;
+
+let with_server ~keepers ~model run =
+  let base_path = long_base_path () in
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Fs_compat.set_fs env#fs;
   Masc_test_deps.init_eio_clock ~sw env;
   Masc_test_deps.ensure_rng_initialized ();
   let clock = env#clock in
-  let first_asked, tell_first = Eio.Promise.create () in
-  let second_asked, tell_second = Eio.Promise.create () in
-  let release, let_go = Eio.Promise.create () in
-  let hold tell =
-    ignore (Eio.Promise.try_resolve tell () : bool);
-    Eio.Promise.await release
-  in
-  let before_post = function
-    | "first-two" -> hold tell_first
-    | "second-one" -> hold tell_second
-    | _ -> ()
-  in
-  let provider =
-    Fixture.start_server ~sw ~net:env#net ~clock
-      (Fixture.Stream_reply_with
-         (answer_model ~before_post ~tasks:[ "first-one"; "first-two"; "second-one"; "second-two"; "second-three" ]))
-  in
-  configure ~base_path ~endpoint:provider.base_url ~keepers:[ first; second ];
+  let provider = Fixture.start_server ~sw ~net:env#net ~clock (Fixture.Stream_reply_with model) in
+  configure ~base_path ~endpoint:provider.base_url ~keepers;
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:None : string);
   Config_dir_resolver.reset ();
@@ -267,10 +285,41 @@ let test_a_killed_keeper_leaves_the_rest () =
       |> get Fun.id
       |> Keeper_meta_store.replace_snapshot config
       |> get Fun.id)
-    [ first; second ];
-  let start ~server keeper_name =
-    Host.start ~sw:server ~clock ~net:env#net ~executable ~config ~keeper_name
+    keepers;
+  run { config; clock; net = (env#net :> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t) }
+;;
+
+let first = "alder"
+let second = "birch"
+
+type held_requests =
+  { first_asked : unit Eio.Promise.t
+  ; second_asked : unit Eio.Promise.t
+  ; let_go : unit Eio.Promise.u
+  }
+
+let model_that_holds () =
+  let first_asked, tell_first = Eio.Promise.create () in
+  let second_asked, tell_second = Eio.Promise.create () in
+  let release, let_go = Eio.Promise.create () in
+  let hold tell =
+    ignore (Eio.Promise.try_resolve tell () : bool);
+    Eio.Promise.await release
   in
+  let before_post = function
+    | "first-two" -> hold tell_first
+    | "second-one" -> hold tell_second
+    | _ -> ()
+  in
+  ( { first_asked; second_asked; let_go }
+  , answer_model ~before_post
+      ~tasks:[ "first-one"; "first-two"; "second-one"; "second-two"; "second-three" ] )
+;;
+
+let test_a_killed_keeper_leaves_the_rest ({ clock; config; _ } as here) ~masc
+      { first_asked; second_asked; let_go }
+  =
+  let start = start here ~executable:masc in
   let left_running =
     Eio.Switch.run ~name:"first-server" @@ fun server ->
   let alder = start ~server first and birch = start ~server second in
@@ -316,21 +365,200 @@ let test_a_killed_keeper_leaves_the_rest () =
    succeeded "birch's chat with the next server"
      (await clock "birch's chat with the next server" second_three.ended));
   (* A server for which birch is not the operator's ends the process. *)
-  let lease =
-    Server_keeper_process_paths.lease ~base_path:config.Workspace.base_path ~keeper_name:second
-  in
-  let held () = Option.is_some (get Fun.id (Keeper_process_lease.owner ~path:lease)) in
-  Alcotest.(check bool) "birch's process outlives the server" true (held ());
+  Alcotest.(check bool) "birch's process outlives the server" true (held here second);
   Runtime_account_access.(For_testing.with_published (Host_tool { base_path = config.base_path }))
     (fun () ->
        Eio.Switch.run ~name:"server-without-birch" @@ fun server ->
        let (_ : Host.t) = start ~server second in
-       await_until clock "the end of birch's process" (fun () -> not (held ())))
+       await_until clock "the end of birch's process" (fun () -> not (held here second)))
+;;
+
+(* A server that ends at any moment of a start leaves the Keeper with one
+   process, and a process ends when nobody has a use for it. *)
+let cut = "cedar"
+let gone = "dogwood"
+
+let test_a_process_is_never_lost ({ clock; net; config } as here) ~masc =
+  let start = start here ~executable:masc in
+  Eio.Switch.run ~name:"cut-server" (fun server ->
+    let (_ : Host.t) = start ~server cut and (_ : Host.t) = start ~server gone in
+    await_until clock "the leases" (fun () -> held here cut && held here gone));
+  (Eio.Switch.run ~name:"next-server" @@ fun server ->
+   let host = start ~server cut in
+   let pid = up here cut host in
+   Alcotest.(check bool) "no fault on the way" true (Host.fault host = None);
+   Host.end_all_but ~sw:server ~clock ~net ~executable:masc ~config ~keep:[ cut ];
+   Alcotest.(check bool) "a Keeper that is no more has no process" false (held here gone);
+   Alcotest.(check (option int)) "the other one's goes on" (Some pid) (Host.pid host));
+  Unix.rename
+    (Common.masc_dir_from_base_path ~base_path:config.base_path)
+    (config.base_path ^ "-moved");
+  let lease =
+    config.base_path ^ "-moved/" ^ Common.keeper_process_dirname ^ "/" ^ cut ^ "/lease"
+  in
+  await_until clock "the end of a process whose workspace was removed" (fun () ->
+    not (get Lease.error_to_string (Lease.is_held ~path:lease)));
+  Alcotest.(check bool) "the workspace is not put back" false
+    (Sys.file_exists (Common.masc_dir_from_base_path ~base_path:config.base_path))
+;;
+
+(* {1 Processes that do what a [masc] does not} *)
+
+let floods = "flood"
+let does_not_read = "wedge"
+let calls_across_servers = "twice"
+let gives_another_author = "mallow"
+
+let play ~base_path ~keeper_name =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let lease =
+    match Lease.receive ~path:(Paths.lease ~base_path ~keeper_name) Unix.stdin with
+    | Ok (Received lease) -> lease
+    | Ok Not_the_lease | Error _ -> exit 1
+  in
+  let listening =
+    Eio_unix.Net.import_socket_listening ~sw ~close_unix:true (Unix.dup ~cloexec:true Unix.stdout)
+  in
+  let projection : Wire.projection =
+    { phase = "running"; turn_in_flight = false; queued_operations = 0; running_operation = None
+    ; pending_stimuli = 0
+    }
+  in
+  let hello () = Wire.Hello { keeper_name; pid = Unix.getpid (); projection } in
+  let post ~author title : Wire.server_call =
+    Board_tool
+      { board_name = board_post
+      ; turn_ref = None
+      ; result_projection = Store_above 100_000
+      ; args =
+          `Assoc [ "title", `String title; "content", `String title; "author", `String author ]
+      }
+  in
+  let unknown_tool size : Wire.server_call =
+    Registered_tool { name = String.make size 'x'; args = `Null }
+  in
+  let by_hand run =
+    Eio.Net.accept_fork ~sw listening ~on_error:raise (fun flow _ ->
+      match Channel.greet flow with
+      | Same_wire -> run (Channel.keeper_end flow)
+      | Other_wire _ | No_greeting _ -> exit 3);
+    Eio.Fiber.await_cancel ()
+  in
+  let call_all channel count size =
+    Channel.send channel (hello ());
+    for call_id = 0 to count - 1 do
+      Channel.send channel (Call_server { call_id; call = unknown_tool size })
+    done
+  in
+  let linked ~started =
+    let link = Link.create () in
+    let receive : Wire.to_keeper -> unit = function
+      | Call_answer { call_id; answer } -> Link.answered link ~call_id answer
+      | Stop -> exit 0
+      | Standing _ | Deliver_stimulus _ | Submit_operation _ | Board_answer _ -> ()
+    in
+    let hello () =
+      started link;
+      hello ()
+    in
+    Link.serve link ~sw ~listening ~hello ~receive ~connection_ended:ignore
+      ~no_common_wire:(fun detail -> failwith detail)
+  in
+  ignore (lease : Lease.t);
+  if String.equal keeper_name floods
+  then
+    by_hand (fun channel ->
+      call_all channel 40 1_000_000;
+      ignore
+        (Eio.Fiber.first
+           (fun () -> Channel.run channel ~receive:ignore)
+           (fun () ->
+              Eio.Time.sleep env#clock 0.5;
+              exit 0)
+         : Channel.closed))
+  else if String.equal keeper_name does_not_read
+  then
+    by_hand (fun channel ->
+      call_all channel 8 1_000_000;
+      let never_takes (_ : Wire.to_keeper) = Eio.Fiber.await_cancel () in
+      ignore (Channel.run channel ~receive:never_takes : Channel.closed))
+  else if String.equal keeper_name calls_across_servers
+  then (
+    let connections = ref 0 in
+    linked ~started:(fun link ->
+      incr connections;
+      if !connections = 2
+      then (
+        for _ = 1 to 8 do
+          Eio.Fiber.fork ~sw (fun () ->
+            ignore (Link.ask link (unknown_tool 1_000_000) : Wire.call_answer))
+        done;
+        Eio.Fiber.fork ~sw (fun () ->
+          ignore (Link.ask link (post ~author:keeper_name "asked-once") : Wire.call_answer));
+        Eio.Fiber.yield ())))
+  else
+    linked ~started:(fun link ->
+      Eio.Fiber.fork ~sw (fun () ->
+        ignore (Link.ask link (post ~author:calls_across_servers "whose") : Wire.call_answer)))
+;;
+
+(* What one process does wrong, or goes wrong with it, is that Keeper's. *)
+let test_one_keepers_trouble_stays_its_own ({ clock; config; _ } as here) =
+  let start = start here ~executable:(Unix.realpath Sys.executable_name) in
+  let post_named title posts = List.filter (String.equal title) posts in
+  let unread =
+    Eio.Switch.run ~name:"first-server" @@ fun server ->
+    let flood = start ~server floods in
+    let stuck = start ~server does_not_read in
+    let twice = start ~server calls_across_servers in
+    let other = start ~server gives_another_author in
+    List.iter
+      (fun (what, host) -> ignore (up here what host : int))
+      [ floods, flood; does_not_read, stuck; calls_across_servers, twice ];
+    await_until clock "the post" (fun () -> posts_of gives_another_author = [ "whose" ]);
+    Alcotest.(check (list string)) "nobody posts as another Keeper" []
+      (posts_of calls_across_servers);
+    (* Its directory is a file, so nothing of it can be opened. *)
+    ignore (up here gives_another_author other : int);
+    Unix.rename
+      (Paths.calls ~base_path:config.base_path ~keeper_name:floods)
+      (Paths.calls ~base_path:config.base_path ~keeper_name:floods ^ "-moved");
+    save (Paths.calls ~base_path:config.base_path ~keeper_name:floods) "";
+    await_until clock "the fault of one Keeper" (fun () -> Option.is_some (Host.fault flood));
+    Alcotest.(check bool) "the other goes on" true (Option.is_some (Host.pid twice));
+    Option.get (Host.pid stuck)
+  in
+  (* The server ended although this one never read what it was sent. *)
+  Unix.kill unread Sys.sigkill;
+  Eio.Switch.run ~name:"next-server" (fun server ->
+    let twice = start ~server calls_across_servers in
+    ignore (up here calls_across_servers twice : int);
+    await_until clock "the call" (fun () -> posts_of calls_across_servers <> []);
+    Host.stop twice;
+    Alcotest.(check (list string)) "a call made during the hello runs once" [ "asked-once" ]
+      (post_named "asked-once" (posts_of calls_across_servers));
+    Host.stop (start ~server gives_another_author))
 ;;
 
 let () =
-  test_a_killed_keeper_leaves_the_rest ();
-  print_endline
-    "ok: a killed Keeper process leaves the server and the other Keeper working, and its cut \
-     turn goes on in the next process; a new server takes a running process over"
+  match Server_keeper_process_command.of_argv Sys.argv with
+  | Some { base_path; keeper_name } -> play ~base_path ~keeper_name
+  | None ->
+    let masc = Unix.realpath Sys.argv.(1) in
+    let held_requests, model = model_that_holds () in
+    with_server ~model
+      ~keepers:
+        [ first; second; cut; gone; floods; does_not_read; calls_across_servers
+        ; gives_another_author
+        ]
+      (fun here ->
+         test_a_killed_keeper_leaves_the_rest here ~masc held_requests;
+         test_one_keepers_trouble_stays_its_own here;
+         test_a_process_is_never_lost here ~masc);
+    print_endline
+      "ok: a killed Keeper process leaves the server and the other Keeper working, and its cut \
+       turn goes on in the next process; a new server takes a running process over; a process \
+       that floods, does not read or speaks for another troubles nobody else, and a call runs \
+       once; a process ends without a Keeper or a workspace, and is never lost before that"
 ;;

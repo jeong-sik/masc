@@ -1,10 +1,10 @@
 let ( / ) = Filename.concat
 
-let directory ~base_path ~keeper_name =
-  Common.masc_dir_from_base_path ~base_path / Common.keeper_process_dirname / keeper_name
-;;
+let root ~base_path = Common.masc_dir_from_base_path ~base_path / Common.keeper_process_dirname
+let directory ~base_path ~keeper_name = root ~base_path / keeper_name
 
 let lease ~base_path ~keeper_name = directory ~base_path ~keeper_name / "lease"
+let socket ~base_path ~keeper_name = directory ~base_path ~keeper_name / "socket"
 let output ~base_path ~keeper_name = directory ~base_path ~keeper_name / "output.log"
 
 let previous_output ~base_path ~keeper_name =
@@ -13,3 +13,9 @@ let previous_output ~base_path ~keeper_name =
 
 let calls ~base_path ~keeper_name = directory ~base_path ~keeper_name / "calls"
 let prepare ~base_path ~keeper_name = Fs_compat.mkdir_p (calls ~base_path ~keeper_name)
+
+let keepers ~base_path =
+  match Sys.readdir (root ~base_path) with
+  | names -> Array.to_list names
+  | exception Sys_error _ when not (Sys.file_exists (root ~base_path)) -> []
+;;

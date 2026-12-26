@@ -15,7 +15,7 @@ type flow = Flow : [> [> `Generic ] Eio.Net.stream_socket_ty ] Eio.Resource.t ->
 
 type ('out, 'in_) t =
   { flow : flow
-  ; sending : Eio.Mutex.t
+  ; outgoing : 'out Eio.Stream.t  (** Unbounded, so a sender never waits. *)
   ; encode : 'out -> Yojson.Safe.t
   ; decode : Yojson.Safe.t -> ('in_, string) result
   }
@@ -46,7 +46,7 @@ let greet flow =
   | Ok peer -> Other_wire peer
 
 let make flow encode decode =
-  { flow = Flow flow; sending = Eio.Mutex.create (); encode; decode }
+  { flow = Flow flow; outgoing = Eio.Stream.create max_int; encode; decode }
 
 let keeper_end flow =
   make flow Keeper_process_wire.to_server_to_yojson Keeper_process_wire.to_keeper_of_yojson
@@ -54,15 +54,19 @@ let keeper_end flow =
 let server_end flow =
   make flow Keeper_process_wire.to_keeper_to_yojson Keeper_process_wire.to_server_of_yojson
 
-let send t message =
+let send t message = Eio.Stream.add t.outgoing message
+
+let write_frame t message =
   let body = Yojson.Safe.to_string (t.encode message) in
   let header = Bytes.create length_bytes in
   Bytes.set_int32_be header 0 (Int32.of_int (String.length body));
   let (Flow flow) = t.flow in
-  Eio.Mutex.use_ro t.sending (fun () ->
-    Eio.Cancel.protect (fun () ->
-      guarded (fun () ->
-        Eio.Flow.write flow [ Cstruct.of_bytes header; Cstruct.of_string body ])))
+  guarded (fun () -> Eio.Flow.write flow [ Cstruct.of_bytes header; Cstruct.of_string body ])
+
+let rec write_all t =
+  match write_frame t (Eio.Stream.take t.outgoing) with
+  | Ok () -> write_all t
+  | Error closed -> closed
 
 let receive t =
   let frame =
@@ -78,3 +82,21 @@ let receive t =
     (match Yojson.Safe.from_string body with
      | exception Yojson.Json_error detail -> Error (Frame_refused detail)
      | json -> Result.map_error (fun detail -> Frame_refused detail) (t.decode json))
+
+let run t ~receive:take =
+  let rec read_all () =
+    match receive t with
+    | Ok message ->
+      take message;
+      read_all ()
+    | Error closed -> closed
+  in
+  Eio.Fiber.first read_all (fun () -> write_all t)
+
+let run_out t =
+  let rec drop () =
+    match guarded (fun () -> read_exactly t.flow 1) with
+    | Ok (_ : string) -> drop ()
+    | Error closed -> closed
+  in
+  ignore (Eio.Fiber.first drop (fun () -> write_all t) : closed)

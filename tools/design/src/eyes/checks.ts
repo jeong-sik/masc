@@ -5,8 +5,8 @@
 import data from '../../data/eyes.json' with { type: 'json' }
 import type { Share } from '../share.ts'
 import type { Frame } from './look.ts'
-import type { Lettered } from './ink.ts'
-import type { Facts, Meeting } from './page.ts'
+import type { Lettered, Read } from './ink.ts'
+import type { Facts, Meeting, Writing } from './page.ts'
 import type { Figured } from './figures.ts'
 
 interface Limit { readonly kind: string; readonly text: string; readonly low?: Share; readonly high?: Share }
@@ -38,6 +38,8 @@ export interface Measured {
 export interface Sight {
   readonly facts: Facts
   readonly lines: readonly Lettered[]
+  /** What stands in the fields of a form. */
+  readonly typed: readonly (Writing & Read)[]
   readonly meetings: readonly Meeting[]
   readonly figures: readonly Figured[]
   /** The picture has one colour, and no words stand on it. */

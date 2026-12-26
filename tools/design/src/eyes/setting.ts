@@ -39,6 +39,8 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     return is
   }
   const zoomOf = (e: Element) => (e instanceof SVGElement ? 1 : (e as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1)
+  /** How large letters are drawn that are written in this size: a drawing that is shown at half its size halves its letters. */
+  const sizeOf = (e: Element, { fontSize }: CSSStyleDeclaration) => { const [a, b, c, d] = turnOf(e); return Math.round(parseFloat(fontSize) * zoomOf(e) * Math.sqrt(Math.abs(a * d - b * c)) * 100) / 100 }
 
   // Where the letters of a line lie, asked of the font that draws them.
   const layOf = (e: Element, s: CSSStyleDeclaration, text: string, q: { left: number; right: number; top: number; bottom: number }): Laid => {
@@ -97,5 +99,5 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     return style(e).webkitBackgroundClip.includes('text') || (!!e.parentElement && isFilled(e.parentElement))
   }
 
-  return { turnOf, zoomOf, layOf, inkOf, through, isFilled }
+  return { sizeOf, layOf, inkOf, through, isFilled }
 }

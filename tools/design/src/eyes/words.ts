@@ -2,43 +2,33 @@
 import type { Inside, Rect } from './inside.ts'
 import { setting, type Setting, type Tint } from './setting.ts'
 
-export interface Line {
-  /** Page coordinates in CSS pixels. */
-  readonly x: number; readonly y: number; readonly w: number; readonly h: number
-  readonly block: number
-  /** The row of its block that it stands in, counted from 0. */
-  readonly row: number
-  /** The place of its block. */
+/** Words in one colour and one size: a line of a text, or what stands in a field. */
+export interface Writing {
+  /** The place that a fault names: that of the block, or of the field. */
   readonly at: string
-  /** That of the element that holds its words. */
+  /** That of the element that holds the words. */
   readonly by: string
   readonly chars: number
   readonly text: string
   /** As it is drawn: a drawing that is shown at half its size halves its letters. */
   readonly size: number
   readonly weight: number
-  readonly family: string
-  /** Letter spacing in em. */
-  readonly track: number
-  readonly upper: boolean
-  /** The box of its letters alone. The box of the line is taller and can be wider. */
+  /** The box of the letters alone, in page coordinates in CSS pixels. The box of a line is taller and can be wider. */
   readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
   /** The part of it where they can be seen: in the box that they stand in, and before anything is scrolled. */
-  readonly view: Line['ink']
-  /** Points that its letters cover, where they can be seen. None where the line cannot be set again. */
+  readonly view: Writing['ink']
+  /** Points that the letters cover, where they can be seen. None where they cannot be set again. */
   readonly points: readonly Point[]
   /** The same, where letters of another line stand so near that a picture does not tell whose they are. */
   readonly mixed: readonly Point[]
-  /** Points beside its letters, clear of all of them. */
+  /** Points beside the letters, clear of all of them. */
   readonly blanks: readonly Point[]
-  /** How much its letters cover, in square px, where they can be seen. */
+  /** How much the letters cover, in square px, where they can be seen. */
   readonly area: number
-  /** The colour of its letters as it is written. */
+  /** The colour of the letters as it is written. */
   readonly colour: string
   /** What they are drawn in: their fill, and their outline where they have one. */
   readonly tints: readonly [Tint, ...Tint[]]
-  /** Its letters are cut out of a gradient or a picture, so they have no one colour. */
-  readonly filled: boolean
   /** They cast a shadow. */
   readonly cast: boolean
   /** Part of a picture of something, such as a drawn card or screen. */
@@ -49,14 +39,27 @@ export interface Line {
   readonly behind: boolean
   /** It never stops moving, so the place where it stands says nothing. */
   readonly rolls: boolean
+  /** How much of it shows before anything is scrolled, from 0 to 1. */
+  readonly within: number
+}
+export interface Line extends Writing {
+  /** In page coordinates in CSS pixels. */
+  readonly x: number; readonly y: number; readonly w: number; readonly h: number
+  readonly block: number
+  /** The row of its block that it stands in, counted from 0. */
+  readonly row: number
+  readonly family: string
+  /** Letter spacing in em. */
+  readonly track: number
+  readonly upper: boolean
+  /** Its letters are cut out of a gradient or a picture, so they have no one colour. */
+  readonly filled: boolean
   /** The line ends inside a Hangul word. */
   readonly cut: boolean
   /** Its words are kept whole as long as they fit. */
   readonly kept: boolean
   /** How far it runs past where anything can be seen, in px: under the side of a box that cannot be scrolled, or off such a page. */
   readonly lost: number
-  /** How much of it shows before anything is scrolled, from 0 to 1. */
-  readonly within: number
   /** The box that it stands in, where it sticks out of one, and how far in px. */
   readonly out: { readonly box: string; readonly by: number } | null
 }
@@ -92,7 +95,7 @@ export interface Words {
 }
 
 export function readWords(tools: Inside): Words {
-  const { tenth, paint, hex, style, shown, hidden, isKept, under, onPage, both, extent, screen, viewIn, isBehind, placeOf } = tools, { turnOf, zoomOf, layOf, inkOf, through, isFilled } = setting(tools)
+  const { tenth, paint, hex, style, shown, hidden, isDrawn, isIdle, isKept, under, onPage, areaOf, both, extent, screen, viewIn, isBehind, placeOf } = tools, { sizeOf, layOf, inkOf, through, isFilled } = setting(tools)
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
   const MOST_LINES = 6000
   const FAR = /^-\d{3,}(\.\d+)?px|^[1-9]\d{2,}(\.\d+)?%/   // Words that a picture stands for are moved out of its box by their indent.
@@ -154,8 +157,7 @@ export function readWords(tools: Inside): Words {
       } else runs.push({ left: q.left, right: q.right, top: q.top, bottom: q.bottom, from: i, to: i + 1, at, low })
     }
     if (!runs.length) continue
-    const [a, b, c, d] = turnOf(e), written = parseFloat(s.fontSize), size = Math.round(written * zoomOf(e) * Math.sqrt(Math.abs(a * d - b * c)) * 100) / 100
-    const family = s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), first = families.get(family) ?? {}
+    const size = sizeOf(e, s), family = s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim(), first = families.get(family) ?? {}
     if (HANGUL.test(text)) first.hangul ??= e
     if (/[A-Za-z0-9]/.test(text) || !HANGUL.test(text)) first.plain ??= e
     families.set(family, first)
@@ -163,7 +165,7 @@ export function readWords(tools: Inside): Words {
     const { shut, open: hole, rolls } = viewIn(e), open = both(hole, screen), frame = frameOf(e), sides = frame && onPage(frame.getBoundingClientRect())
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
-    const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]'), at = placeOf(host), by = placeOf(e), filled = fill[3] < 1 && isFilled(e), idle = !!e.closest(':disabled, [aria-disabled="true"]')
+    const drawn = isDrawn(e), idle = isIdle(e), at = placeOf(host), by = placeOf(e), filled = fill[3] < 1 && isFilled(e)
     runs.forEach((q, k) => {
       const before = runs[k - 1], after = runs[k + 1], words = text.slice(q.from, q.to), h = q.bottom - q.top, y = q.top + scrollY
       // A raised figure or a smaller word goes on with the last row, beside its end. The next line of a text does not, nor does the next of its columns.
@@ -180,10 +182,9 @@ export function readWords(tools: Inside): Words {
       lines.push({
         x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index, row: block.rows.length - 1, at, by,
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
-        track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / written) * 1000) / 1000,
+        track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / parseFloat(s.fontSize)) * 1000) / 1000,
         upper: s.textTransform === 'uppercase', colour: hex(outline && !fill[3] ? outline : fill), tints, ink: letters,
-        view: { x: tenth(view.left), y: tenth(view.top), w: tenth(Math.max(0, view.right - view.left)), h: tenth(Math.max(0, view.bottom - view.top)) },
-        filled, cast: s.textShadow !== 'none', drawn, idle, behind: isBehind(e, { left, top, right, bottom }), rolls,
+        view: areaOf(view), filled, cast: s.textShadow !== 'none', drawn, idle, behind: isBehind(e, { left, top, right, bottom }), rolls,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
         cut: !!after && !down && !(e instanceof SVGElement) && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
         kept: s.wordBreak === 'keep-all',

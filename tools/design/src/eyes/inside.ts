@@ -70,11 +70,16 @@ export function inside(mark: string) {
     return stack.reverse().reduce<Paint>((below, c) => over(c, below), ground)
   }
 
+  /** Part of a picture of something, such as a drawn card or screen. */
+  const isDrawn = (e: Element) => !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]')
+  /** Part of a control that cannot be used. */
+  const isIdle = (e: Element) => !!e.closest(':disabled, [aria-disabled="true"]')
   /** Shapes and letters that a drawing only cuts, fills or repeats something with. */
   const isKept = (e: Element) => !!e.closest('clipPath, mask, defs, symbol, pattern')
 
   // -- What of the page an element can show in. --
   const onPage = (r: DOMRect): Rect => ({ left: r.left + scrollX, top: r.top + scrollY, right: r.right + scrollX, bottom: r.bottom + scrollY })
+  const areaOf = ({ left, top, right, bottom }: Rect) => ({ x: tenth(left), y: tenth(top), w: tenth(Math.max(0, right - left)), h: tenth(Math.max(0, bottom - top)) })
   /** What two boxes share, and how much that is. */
   const both = (a: Rect, b: Rect): Rect => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) })
   const extent = (r: Rect) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top)
@@ -177,5 +182,5 @@ export function inside(mark: string) {
     return at
   }
 
-  return { root, width, back, stays, end, screen, tenth, paint, over, hex, style, shown, hidden, isKept, ground, under, onPage, both, extent, viewIn, viewOf, isBehind, kids, meant, placeOf }
+  return { root, width, back, stays, end, screen, tenth, paint, over, hex, style, shown, hidden, isDrawn, isIdle, isKept, ground, under, onPage, areaOf, both, extent, viewIn, viewOf, isBehind, kids, meant, placeOf }
 }

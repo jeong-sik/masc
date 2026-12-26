@@ -2,8 +2,8 @@
 import { distance, fromHex, type Rgb, toRgb } from '../colour.ts'
 import { inParts } from '../share.ts'
 import { boundOf, type Check, HIDDEN, HUNDREDTHS, MILLIONTHS, type Notes, type Sight, THOUSANDTHS } from './checks.ts'
-import type { Lettered } from './ink.ts'
-import type { Facts, Line } from './page.ts'
+import type { Lettered, Read } from './ink.ts'
+import type { Facts, Line, Writing } from './page.ts'
 
 const luminance = ([r, g, b]: Rgb) => {
   const one = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
@@ -23,12 +23,12 @@ export const ratio = (one: string, other: string): number => {
 
 // WCAG 2.2: 1.4.3, with large text at 24px, or 18.66px when bold.
 const LARGE = 24, LARGE_BOLD = 18.66, BOLD = 700
-const isLarge = ({ size, weight }: Pick<Line, 'size' | 'weight'>): boolean => size >= LARGE || (size >= LARGE_BOLD && weight >= BOLD)
+const isLarge = ({ size, weight }: Writing): boolean => size >= LARGE || (size >= LARGE_BOLD && weight >= BOLD)
 const TOUCHES_BOX = 2.5
 const TENTH = 0.1       // Lengths come in tenths of a pixel.
 const FAINTEST = 0.05
 /** Whether its letters have an ink of their own to read. */
-export const isInked = ({ tints }: Pick<Line, 'tints'>): boolean => tints.some(t => t.strength > FAINTEST)
+export const isInked = ({ tints }: Writing): boolean => tints.some(t => t.strength > FAINTEST)
 const ALMOST = 0.02     // In OKLab: nobody sees where one ends and the other begins.
 const alike = (one: string, other: string) => distance(toRgb(fromHex(one)!), toRgb(fromHex(other)!)) < ALMOST
 const HANGUL = /[\u3130-\u318f\uac00-\ud7a3]/
@@ -66,8 +66,8 @@ const most = <T>(list: readonly T[], of: (one: T) => number): T => list.reduce((
 /** The page ends before this line, and cannot be scrolled down to it. */
 export const isBelow = (l: Line, { end }: Pick<Facts, 'end'>): boolean => end !== null && l.lost > 0 && l.lost <= l.ink.y + l.ink.h - end + TENTH
 
-export function measureWords({ facts, lines, meetings }: Sight, note: Notes): void {
-  const { blocks } = facts, at = (l: Line) => l.at
+export function measureWords({ facts, lines, typed, meetings }: Sight, note: Notes): void {
+  const { blocks } = facts, at = (l: Writing) => l.at, fields = typed.filter(t => !t.drawn)
   /** Each element by its worst line, and all those where the number is 0 in one. A line that was not measured is in neither. */
   const each = (check: Check, all: readonly Lettered[], of: (l: Lettered) => number | null, fine: number, say: (worst: Lettered, by: number) => string) => {
     let well = false
@@ -109,7 +109,8 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
   if (again.some(l => blocks[l.block]!.rows.length > 1)) note('tight', [0, 1], '', undefined)
 
   // Words in the same colours are told once, by the ones that take the most room. WCAG leaves out what cannot be used.
-  const read = seen.filter(l => !isCovered(l) && !l.idle && !EMOJI.test(l.text)), room = (l: Line) => l.size * l.size * l.chars, reads = (l: Lettered) => ratio(l.shows, l.under)
+  const read = [...seen.filter(l => !isCovered(l)), ...fields.filter(t => t.shown && !t.behind && isInked(t))].filter(l => !l.idle && !EMOJI.test(l.text))
+  const room = (l: Writing) => l.size * l.size * l.chars, reads = (l: Read) => ratio(l.shows, l.under)
   // Over a gradient or a picture each line has a ground of its own, so the worst one speaks for its element.
   const texts = [...Map.groupBy(read, l => l.by).values()].map(all => ({ all, l: most(all, one => -reads(one)) }))
   for (const same of Map.groupBy(texts, ({ l }) => JSON.stringify([l.shows, l.under, isLarge(l), note.meantAt('contrast', l.by)])).values()) {
@@ -128,7 +129,7 @@ export function measureWords({ facts, lines, meetings }: Sight, note: Notes): vo
     const those = cut.length > 1 ? `${cut.length} lines end` : 'a line ends', way = first.kept ? 'the word is wider than its line, so set it smaller or break it by hand' : 'set word-break: keep-all'
     note('cut', [cut.length, 1], `${those} inside a word: "${first.text}|" at ${at(first)}; ${way}`, why === undefined ? undefined : first.by)
   }
-  for (const same of Map.groupBy(words, l => JSON.stringify([l.size, HANGUL.test(l.text), note.meantAt('tiny', l.by)])).values()) {
+  for (const same of Map.groupBy([...words, ...fields.filter(t => t.chars > 1)], l => JSON.stringify([l.size, HANGUL.test(l.text), note.meantAt('tiny', l.by)])).values()) {
     const l = same[0]!, hangul = HANGUL.test(l.text)
     note(hangul ? 'tiny.hangul' : 'tiny', inParts(l.size, HUNDREDTHS), `${l.size}px is too small to read: "${l.text}" at ${at(l)}, ${same.reduce((n, s) => n + s.chars, 0)} characters in all`, l.by, `${l.size}px`)
   }

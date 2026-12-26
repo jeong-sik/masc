@@ -57,7 +57,7 @@ export interface Boxes {
 }
 
 export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
-  const { width, back, tenth, paint, over, hex, style, shown, hidden, isKept, ground, under, onPage, both, extent, screen, viewOf, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
+  const { width, back, tenth, paint, over, hex, style, shown, hidden, isIdle, isKept, ground, under, onPage, areaOf, both, extent, screen, viewOf, isBehind, kids: inOrder, placeOf } = tools, { through } = setting(tools)
   const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
   const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = []
   const moves = new Set<number>(), spilling: { at: string; by: number }[] = [], sideways: { at: string; by: number; box: Rect }[] = [], painted: Rect[] = []
@@ -65,7 +65,6 @@ export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
   const seconds = (list: string) => list.split(',').map(t => (t.trim().endsWith('ms') ? parseFloat(t) : parseFloat(t) * 1000))
   const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
   const sideOf = (s: CSSStyleDeclaration, k: (typeof SIDES)[number]) => (s[`border${k}Style`] === 'none' || paint(s[`border${k}Color`])[3] < FAINT ? 0 : parseFloat(s[`border${k}Width`]))
-  const areaOf = ({ left, top, right, bottom }: Rect): Area => ({ x: tenth(left), y: tenth(top), w: tenth(Math.max(0, right - left)), h: tenth(Math.max(0, bottom - top)) })
   /** What is drawn around an element: its border, its outline, a shadow without blur, which is a line too, and its fill. */
   const drawnAround = (e: Element): Bounds => {
     const s = style(e), side = SIDES.find(k => sideOf(s, k) > 0), on = under(e.parentElement)
@@ -149,7 +148,7 @@ export function readBoxes(tools: Inside, lines: Words['lines']): Boxes {
     if (tag === 'svg' ? hasShapes(e) : tag === 'img' && !broken) figures.push({ ...thing(), ...areaOf(both(part, screen)), mute: !!e.closest('[aria-hidden="true"]') || e.getAttribute('alt') === '' })
     if (tag === 'button' || (tag === 'a' && e.hasAttribute('href') && s.display !== 'inline') || /^(input|select|textarea|summary)$/.test(tag) || e.getAttribute('role') === 'button') {
       const isField = tag === 'select' || tag === 'textarea' || (e instanceof HTMLInputElement && !NOT_TYPED.test(e.type))
-      controls.push({ ...thing(), bounds: isField && !e.matches(':disabled, [aria-disabled="true"]') ? boundsOf(e) : null })
+      controls.push({ ...thing(), bounds: isField && !isIdle(e) ? boundsOf(e) : null })
     }
     // What is around it reaches as far, so the innermost tells.
     const by = past(e)

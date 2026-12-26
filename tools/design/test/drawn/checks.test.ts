@@ -83,6 +83,8 @@ const PAGES: readonly (readonly [what: string, told: readonly string[], html: st
     <input style="border:1px solid rgb(255 255 255 / .15);background:none"></div>`],
   ['a field on a page that a browser makes dark', ['field'], `<style>:root { color-scheme: dark } body { background: none !important; color: #eee !important }</style>
     <input style="border:1px solid #555;background:none">`],
+  ['a pale hint in a field', ['contrast'], '<style>::placeholder { color: #c9c9c9 }</style><input placeholder="Your name" style="padding:12px">'],
+  ['a hint that can be read, in a field whose own words would be pale', [], '<style>::placeholder { color: #666 }</style><input placeholder="Your name" style="padding:12px;color:#ddd">'],
   ['words of a button that cannot be pressed', [], '<button disabled style="border:0;padding:8px 16px;background:#e9e9e9;color:#8d8d8d">Order</button>'],
   ['thin lines in a strong colour, wherever they fall between the pixels', [], sparks],
   ['small icons with lines of a pixel or less, in a grey that stands out by 4.6', [], icons],

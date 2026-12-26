@@ -5,7 +5,7 @@
 // lies across, where styles tell nothing. Letters that cast a shadow are read
 // against that too, from a fourth picture of the shadows alone.
 import { distance, fromHex, fromRgb, type Rgb, toHex, toRgb } from '../colour.ts'
-import type { Line, Meeting, Point } from './page.ts'
+import type { Line, Meeting, Point, Writing } from './page.ts'
 import type { Patch } from './palette.ts'
 import type { Pixels } from './png.ts'
 import { ratio } from './reading.ts'
@@ -24,22 +24,24 @@ export interface Thrice {
   readonly scale: number
 }
 
-export interface Lettered extends Line {
-  /** The colour behind its letters, where they are hardest to read. */
+/** What the pictures tell of words. */
+export interface Read {
+  /** The colour behind their letters, where they are hardest to read. */
   readonly under: string
-  /** The colour that its letters come out in there. */
+  /** The colour that the letters come out in there. */
   readonly shows: string
-  /** All of its letters stand on one colour. */
+  /** All of the letters stand on one colour. */
   readonly plain: boolean
-  /** It is on the picture, and not past its end or scrolled away in a box. */
+  /** They are on the picture, and not past its end or scrolled away in a box. */
   readonly shown: boolean
-  /** How much of its letters lies under something, from 0 to 1. Null where that cannot be told. */
+  /** How much of the letters lies under something, from 0 to 1. Null where that cannot be told. */
   readonly covered: number | null
-  /** The same for the two letters of it that are worst off. In a long line a whole word is only a small part. */
+  /** The same for the two letters that are worst off. In a long line a whole word is only a small part. */
   readonly hidden: number | null
-  /** Its letters come out much weaker than they are written, or in another colour, as under a veil or a filter. */
+  /** The letters come out much weaker than they are written, or in another colour, as under a veil or a filter. */
   readonly veiled: boolean
 }
+export interface Lettered extends Line, Read {}
 
 /** Draws every letter of the page in this colour, and its shadow or none. Runs inside it. */
 export function paintLetters(colour: string, shadows: boolean): void {
@@ -77,7 +79,7 @@ const isOn = ([column, row]: Spot, { width, height }: Pixels) => column >= 0 && 
 const spotsOf = (points: readonly Point[], { bare, scale }: Thrice): Spot[] =>
   points.map(([x, y]): Spot => [Math.floor(x * scale), Math.floor(y * scale)]).filter(s => isOn(s, bare))
 /** The pixels of a box, and so many more on each side. */
-function pixelsIn({ x, y, w, h }: Line['ink'], { bare, scale }: Thrice, more = 0): Spot[] {
+function pixelsIn({ x, y, w, h }: Writing['ink'], { bare, scale }: Thrice, more = 0): Spot[] {
   const left = Math.max(0, Math.floor(x * scale) - more), wide = Math.min(bare.width, Math.ceil((x + w) * scale) + more) - left
   const top = Math.max(0, Math.floor(y * scale) - more), high = Math.min(bare.height, Math.ceil((y + h) * scale) + more) - top
   return wide > 0 && high > 0 ? Array.from({ length: wide * high }, (_, i): Spot => [left + (i % wide), top + Math.floor(i / wide)]) : []
@@ -100,7 +102,7 @@ const around = ({ bare }: Thrice, is: Is): Is => ([x, y]) => ([[0, 0], [1, 0], [
 
 /** Tells where a letter of this line stands. What changes the picture towards another colour than that of the line is a
  *  letter of another one that lies over it. */
-function ownOf(line: Line, drawn: Thrice): Is {
+function ownOf(line: Writing, drawn: Thrice): Is {
   const isLetter = letterIn(drawn), { shot, bare, painted } = drawn, [{ colour, strength }] = line.tints
   // Of these nobody knows what they come out in.
   if (line.tints.length > 1 || line.cast || EMOJI.test(line.text)) return isLetter
@@ -124,7 +126,7 @@ export function bothShow({ upper, lower, ofUpper, ofLower }: Meeting, lines: rea
   return show(lines[upper], ofUpper) && show(lines[lower], ofLower)
 }
 
-export function letters(line: Line, drawn: Thrice): Lettered {
+export function letters<W extends Writing>(line: W, drawn: Thrice): W & Read {
   const box = pixelsIn(line.view, drawn)
   if (!line.within || !box.length) return { ...line, under: line.colour, shows: line.colour, plain: true, shown: false, covered: null, hidden: null, veiled: false }
   const along = line.ink.w >= line.ink.h ? 0 : 1, wide = line.size * STRETCH * drawn.scale
@@ -153,7 +155,7 @@ function stretches<T extends { readonly at: number }>(all: readonly T[], wide: n
 
 /** The points of a line where its letters show, and how much of them is not on the picture. Something lies over that
  *  much, unless the line is not drawn in the colour that it is written in: then nobody knows. */
-function coverOf(line: Line, drawn: Thrice, along: 0 | 1, wide: number): { readonly seen: readonly Spot[]; readonly gone: number | null; readonly covered: number | null; readonly hidden: number | null } {
+function coverOf(line: Writing, drawn: Thrice, along: 0 | 1, wide: number): { readonly seen: readonly Spot[]; readonly gone: number | null; readonly covered: number | null; readonly hidden: number | null } {
   const isLetter = letterIn(drawn), own = spotsOf(line.points, drawn), mixed = spotsOf(line.mixed, drawn), between = spotsOf(line.blanks, drawn)
   const inked = own.filter(around(drawn, isLetter))
   if (line.rolls || own.length < FEWEST || between.filter(isLetter).length > between.length * ASTRAY) return { seen: inked, gone: null, covered: null, hidden: null }
@@ -171,7 +173,7 @@ function coverOf(line: Line, drawn: Thrice, along: 0 | 1, wide: number): { reado
 
 /** What letters come out in, where that is not what they are written in. No style tells what a veil or a filter makes of
  *  them. The picture does: by how much they change it, on as much of it as they cover. */
-function comesOut(line: Line, seen: readonly Spot[], gone: number, isOther: boolean, drawn: Thrice): Tint | undefined {
+function comesOut(line: Writing, seen: readonly Spot[], gone: number, isOther: boolean, drawn: Thrice): Tint | undefined {
   const { shot, bare, scale } = drawn, [{ colour, strength }] = line.tints, ink = toRgb(fromHex(colour)!)
   const box = pixelsIn(line.view, drawn, BLUR), inked = line.area * scale ** 2 * (1 - gone)
   const sum = (spots: readonly Spot[], of: (s: Spot) => number) => spots.reduce((all, s) => all + of(s), 0), change = (s: Spot) => apart(colourAt(shot, s), colourAt(bare, s))

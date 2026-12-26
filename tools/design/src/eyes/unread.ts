@@ -12,6 +12,7 @@ const SAYS = [
   ['scrolled', 'what comes into view when something is scrolled or moved'],
   ['behind', 'what lies under a bar or a layer that stays on the screen'],
   ['written', 'words that a style writes'],
+  ['typed', 'whether the words in a field fit into it, and whether anything lies over them'],
   ['framed', 'what a frame shows'],
   ['rest', 'the words after the first 6000 lines'],
   ['meant', 'what data-meant says without a kind of fault and a reason, as in data-meant="contrast: why"'],
@@ -39,8 +40,9 @@ const whyNot = (l: Lettered): Unread['why'] | undefined => {
   return l.covered === null ? 'over' : undefined
 }
 /** What a reading had to leave out. */
-export const unreadOf = ({ figures, marked, meant }: Pick<Facts, 'figures' | 'marked' | 'meant'>, lines: readonly Lettered[]): Unread[] => [
+export const unreadOf = ({ figures, typed, marked, meant }: Pick<Facts, 'figures' | 'typed' | 'marked' | 'meant'>, lines: readonly Lettered[]): Unread[] => [
   ...figures.filter(f => !f.mute && (f.behind || !f.w || !f.h)).map(({ at, behind }): Unread => ({ why: behind ? 'behind' : 'scrolled', at })),
+  ...typed.filter(t => !t.drawn).map(({ at, behind, within }): Unread => ({ why: behind ? 'behind' : within ? 'typed' : 'scrolled', at })),
   ...lines.filter(l => !l.drawn).flatMap((l): Unread[] => { const why = whyNot(l); return why ? [{ why, at: l.at }] : [] }),
   ...marked.filter(at => !meantIn(meant[at]?.[0] ?? '')).map((at): Unread => ({ why: 'meant', at })),
 ]

@@ -6,13 +6,14 @@ import { inside } from './inside.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
 import { type Pattern, patternOf } from './nodes.ts'
 import { setting } from './setting.ts'
+import { readTyped } from './typed.ts'
 import { readUnread, type Unread } from './unread.ts'
-import { type Block, type Line, readWords, type Words } from './words.ts'
+import { type Block, type Line, readWords, type Words, type Writing } from './words.ts'
 
 export type { Area, Box, Control, Figure } from './boxes.ts'
 export type { Rect } from './inside.ts'
 export type { Meeting } from './meetings.ts'
-export type { Block, Line, Point } from './words.ts'
+export type { Block, Line, Point, Writing } from './words.ts'
 
 export interface Facts extends Boxes {
   readonly width: number
@@ -26,6 +27,8 @@ export interface Facts extends Boxes {
   readonly page: Hex
   readonly behind: Pattern | undefined
   readonly lines: readonly Line[]
+  /** What stands in the fields of a form. */
+  readonly typed: readonly Writing[]
   readonly meetings: readonly Meeting[]
   /** What authors wrote into data-meant, by the place that it holds for, the nearest first. */
   readonly meant: Readonly<Record<string, readonly string[]>>
@@ -45,10 +48,10 @@ export function readPage(mark: string): Facts {
     behind: [document.body, root].map(e => patternOf(tools.style(e).backgroundImage)).find(Boolean),
     // A page that cannot be scrolled sideways cuts off what runs past its edge.
     spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width), back: tools.back,
-    lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), meetings, blocks: words.blocks, families: words.families,
+    lines: words.lines.map((l, i) => ({ ...l, ...again[i]! })), typed: readTyped(tools), meetings, blocks: words.blocks, families: words.families,
     ...readBoxes(tools, words.lines),
     unread: [...readUnread(tools), ...(words.more ? [{ why: 'rest' as const, at: words.lines.at(-1)!.at }] : [])],
     marked: [...document.body.querySelectorAll('[data-meant]')].map(tools.placeOf), meant: tools.meant,
   }
 }
-readPage.uses = [inside, setting, readWords, readMeetings, readBoxes, readUnread, patternOf]
+readPage.uses = [inside, setting, readWords, readMeetings, readTyped, readBoxes, readUnread, patternOf]

@@ -29,6 +29,7 @@ module Resource = Masc.Mcp_server_eio_resource
 module Mcp_eio = Masc.Mcp_server_eio
 
 (* For the parts that test the store and not who reads it. *)
+let reads_keeper (_ : string) = true
 let reads_fact (_ : WM_types.world_fact) = true
 
 let with_temp_dir f =
@@ -576,10 +577,10 @@ let test_full_living_memory_circulation () =
      fail "expected Available from lock-free world_memory.db despite stale legacy ledger.json");
 
   (* Mixed + short (<3 char) FTS5 token search check ("C3" and "C3 WAL"). *)
-  (match WM_store.search_fts ~reads_fact ~base_path:root ~query:"C3" ~limit:5 with
+  (match WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"C3" ~limit:5 with
    | Ok hits -> check bool "short (<3 char) FTS5 query matches C3 fact" true (List.length hits >= 1)
    | Error err -> fail (WM_store.error_to_string err));
-  (match WM_store.search_fts ~reads_fact ~base_path:root ~query:"C3 WAL" ~limit:5 with
+  (match WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"C3 WAL" ~limit:5 with
    | Ok hits -> check bool "mixed short+trigram FTS5 query matches" true (List.length hits >= 1)
    | Error err -> fail (WM_store.error_to_string err));
 
@@ -596,7 +597,7 @@ let test_full_living_memory_circulation () =
         done)
     ; (fun () ->
         for _ = 1 to 10 do
-          match WM_store.search_fts ~reads_fact ~base_path:root ~query:"SQLite WAL" ~limit:5 with
+          match WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"SQLite WAL" ~limit:5 with
           | Ok (_ :: _) -> Atomic.incr concurrent_ok
           | _ -> fail "concurrent search_fts failed"
         done)
@@ -880,13 +881,13 @@ let test_world_memory_red_team_security_hardening () =
   check bool "0-byte list_facts returns Ok []" true
     (WM_store.list_facts ~base_path:root () = Ok []);
   check bool "0-byte search_fts returns Ok []" true
-    (WM_store.search_fts ~reads_fact ~base_path:root ~query:"anything" ~limit:10 = Ok []);
+    (WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:"anything" ~limit:10 = Ok []);
   check bool "0-byte read_snapshot has no digest" true
     (match WM_store.read_snapshot ~base_path:root () with
      | Ok { digest; _ } -> Option.is_none digest
      | Error _ -> false);
   check bool "0-byte read_change_log returns Ok ([], 0)" true
-    (WM_store.read_change_log ~reads_fact ~base_path:root ~since_seq:0 ~limit:10 = Ok ([], 0));
+    (WM_store.read_change_log ~reads_keeper ~reads_fact ~base_path:root ~since_seq:0 ~limit:10 = Ok ([], 0));
   Unix.unlink db_file;
 
   (* 4. P0-3: max promotion batch size cap & secret redaction on promoted claims. *)
@@ -1016,7 +1017,7 @@ let test_world_memory_red_team_security_hardening () =
     [ "keeper-b" ] (WM_types.keepers_of_provenance unrelated_b_fact.provenance);
   check int "a shared facet adds no edge" 0 (List.length unrelated_b_report.edges_added);
   let snap_text =
-    match WM_store.read_index_snapshot ~reads_fact ~base_path:root with
+    match WM_store.read_index_snapshot ~reads_keeper ~reads_fact ~base_path:root with
     | Ok (Some s) -> s
     | Ok None -> fail "expected Canonical corroborated fact in index snapshot"
     | Error err -> fail (WM_store.error_to_string err)
@@ -1139,7 +1140,7 @@ let test_world_memory_red_team_security_hardening () =
   in
   check bool "1000-byte repeated short-token FTS5 query succeeds cleanly" true
     (Result.is_ok
-       (WM_store.search_fts ~reads_fact ~base_path:root ~query:repeated_short ~limit:10_000));
+       (WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:repeated_short ~limit:10_000));
   let nested_ops =
     String.concat " OR "
       (List.init 80 (fun i -> Printf.sprintf "(title:\"tok%d\" NEAR/0 NOT *^)" i))
@@ -1147,7 +1148,7 @@ let test_world_memory_red_team_security_hardening () =
   in
   check bool "adversarial nested FTS5 operator query succeeds cleanly" true
     (Result.is_ok
-       (WM_store.search_fts ~reads_fact ~base_path:root ~query:nested_ops ~limit:10_000));
+       (WM_store.search_fts ~reads_keeper ~reads_fact ~base_path:root ~query:nested_ops ~limit:10_000));
 
   (* 8. P1-9: bounded change_log summary, idempotent edges, and no-op sync_index_batch. *)
   let replace_redacted ~now =
@@ -1159,7 +1160,7 @@ let test_world_memory_red_team_security_hardening () =
   in
   replace_redacted ~now:19.0;
   let read_log () =
-    WM_store.read_change_log ~reads_fact ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
+    WM_store.read_change_log ~reads_keeper ~reads_fact ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
   in
   let events_before, last_seq_before = read_log () in
   List.iter

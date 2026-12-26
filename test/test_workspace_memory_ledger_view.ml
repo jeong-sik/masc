@@ -384,7 +384,8 @@ let test_world_exact_history_migrates_and_outlives_feed () = with_base (fun base
       ~to_lifecycle:Molted ~reason:"obsolete" |> require_world
   in
   let feed, _ =
-    World_store.read_change_log ~reads_fact:(Fun.const true) ~base_path ~since_seq:0 ~limit:10
+    World_store.read_change_log ~reads_keeper:reads_all ~reads_fact:(Fun.const true)
+      ~base_path ~since_seq:0 ~limit:10
     |> require_world in
   Alcotest.(check bool) "the old event really left the bounded feed" false
     (List.exists (fun (event : World.change_event) -> event.seq = legacy.updated_seq) feed);
@@ -949,6 +950,14 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
   ignore (World_store.commit_digest ~base_path ~now:103. ~actor:"writer" () |> require_world);
   let before = view reads_writer in
   let before_whole = view reads_all in
+  let changes reads_keeper since_seq =
+    World_store.read_change_log ~reads_keeper ~reads_fact:(World.fact_readable ~reads_keeper)
+      ~base_path ~since_seq ~limit:10
+    |> require_world
+  in
+  let baseline, cursor = changes reads_writer 0 in
+  Alcotest.(check bool) "public wiki entry is on the first page" true
+    (List.exists (fun (e : World.change_event) -> e.target_id = "wiki:harbour") baseline);
   Alcotest.(check int) "baseline visible index_count" 1 before.index_count;
   (match before.log with
    | V.Log_available { last_committed_seq; committed_changes_count; _ } ->
@@ -979,6 +988,13 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
   ignore (World_store.commit_digest ~base_path ~now:108. ~actor:"other" () |> require_world);
   let after_add = view reads_writer in
   let after_add_whole = view reads_all in
+  let next, same_cursor = changes reads_writer cursor in
+  Alcotest.(check int) "no new visible row" 0 (List.length next);
+  Alcotest.(check int) "hidden index updates do not move the page cursor" cursor same_cursor;
+  let visible, advanced = changes reads_all cursor in
+  Alcotest.(check bool) "a reader of the other Keeper receives its index event" true
+    (advanced > cursor
+     && List.exists (fun (e : World.change_event) -> e.target_id = "resource:other-memory") visible);
   Alcotest.(check bool) "authorized reader sees higher index_count after unreadable add" true
     (after_add_whole.index_count > before_whole.index_count);
   Alcotest.(check bool) "unauthorized view is identical after adding unreadable records" true
@@ -990,6 +1006,9 @@ let test_unreadable_records_leave_aggregates_and_cursors_unchanged () =
      |> require_world);
   ignore (World_store.commit_digest ~base_path ~now:110. ~actor:"other" () |> require_world);
   let after_retract = view reads_writer in
+  let next, same_cursor = changes reads_writer cursor in
+  Alcotest.(check int) "hidden retirement adds no visible row" 0 (List.length next);
+  Alcotest.(check int) "retirement leaves the page cursor unchanged" cursor same_cursor;
   Alcotest.(check bool) "unauthorized view is identical after retracting unreadable record" true
     (before = after_retract);
   (* Also verify Curator ledger inventory/summary invariance when an unreadable

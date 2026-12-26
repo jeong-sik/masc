@@ -55,10 +55,10 @@ val list_index
 
 (** The best [limit] hits among the facts this reader gets and the readable
     index entries. A private fact is never a hit. [reads_fact] judges a fact
-    before [limit] counts it, and when [reads_keeper] is supplied, indexed
+    before [limit] counts it. With the caller's [reads_keeper], indexed
     entries are checked with {!World_memory_types.index_entry_readable}. *)
 val search_fts
-  :  ?reads_keeper:(string -> bool)
+  :  reads_keeper:(string -> bool)
   -> reads_fact:(world_fact -> bool)
   -> base_path:string
   -> query:string
@@ -111,11 +111,11 @@ val read_fact_with_edges
     Memory facts (clearly framed as untrusted workspace notes) and unified
     Wiki/Artifact/Resource index entries, injected into per-Keeper Librarian
     context. It holds and counts the facts that [reads_fact] accepts and the
-    entries visible to [reads_keeper] (when supplied), deriving the header's
+    entries visible to [reads_keeper], deriving the header's
     revision from those reader-visible rows alone. Returns [Ok None] when the
     DB has none of these yet. *)
 val read_index_snapshot
-  :  ?reads_keeper:(string -> bool)
+  :  reads_keeper:(string -> bool)
   -> reads_fact:(world_fact -> bool)
   -> base_path:string
   -> (string option, store_error) result
@@ -125,9 +125,9 @@ val read_index_snapshot
     reader ([0] when none). A change of a fact, and an edge between two, is
     left out unless [reads_fact] accepts every non-private fact it is about;
     store-wide digest commits are omitted and single-entry index upserts follow
-    {!World_memory_types.index_entry_readable} when [reads_keeper] is supplied. *)
+    {!World_memory_types.index_entry_readable} for this reader. *)
 val read_change_log
-  :  ?reads_keeper:(string -> bool)
+  :  reads_keeper:(string -> bool)
   -> reads_fact:(world_fact -> bool)
   -> base_path:string
   -> since_seq:int

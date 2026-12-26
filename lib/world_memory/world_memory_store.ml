@@ -970,7 +970,7 @@ let dedupe_and_cap_tokens tokens =
   loop max_search_tokens [] tokens
 ;;
 
-let search_fts ?reads_keeper ~reads_fact ~base_path ~query ~limit =
+let search_fts ~reads_keeper ~reads_fact ~base_path ~query ~limit =
   let query = sanitize_search_query query in
   let limit = min max_search_limit limit in
   if query = "" || limit <= 0
@@ -997,17 +997,11 @@ let search_fts ?reads_keeper ~reads_fact ~base_path ~query ~limit =
                   | Error _ -> true)
              | Fts_indexed _ -> false)
           in
-          let* index_entries_tbl =
-            match reads_keeper with
-            | None -> Ok None
-            | Some _ ->
-              let* entries = list_index_on_db db in
-              let tbl = Hashtbl.create (max 16 (List.length entries)) in
-              List.iter
-                (fun (entry : index_entry) -> Hashtbl.replace tbl entry.entry_id entry)
-                entries;
-              Ok (Some tbl)
-          in
+          let* entries = list_index_on_db db in
+          let index_entries = Hashtbl.create (List.length entries) in
+          List.iter
+            (fun (entry : index_entry) -> Hashtbl.replace index_entries entry.entry_id entry)
+            entries;
           (* The search table holds the text and the scope of a fact, not the
              Keepers it came from, so a fact is looked up in its own table to be
              judged. The statements below carry no LIMIT, because the rows a
@@ -1015,21 +1009,18 @@ let search_fts ?reads_keeper ~reads_fact ~base_path ~query ~limit =
           let is_readable ~entry_type ~target_id =
             match entry_type with
             | Fts_indexed (_ : index_entry_kind) ->
-              (match reads_keeper, index_entries_tbl with
-               | Some reads_keeper, Some tbl ->
-                 (match Hashtbl.find_opt tbl target_id with
-                  | None -> Ok false
-                  | Some entry ->
-                    let readable_fact_id fact_id =
-                      match get_fact_on_db db ~fact_id with
-                      | Ok (Some f) ->
-                        (not (is_private_scope f.scope))
-                        && is_active_lifecycle f.lifecycle
-                        && reads_fact f
-                      | Ok None | Error _ -> false
-                    in
-                    Ok (index_entry_readable ~reads_keeper ~readable_fact_id entry))
-               | None, (Some _ | None) | Some _, None -> Ok true)
+              (match Hashtbl.find_opt index_entries target_id with
+               | None -> Ok false
+               | Some entry ->
+                 let readable_fact_id fact_id =
+                   match get_fact_on_db db ~fact_id with
+                   | Ok (Some f) ->
+                     (not (is_private_scope f.scope))
+                     && is_active_lifecycle f.lifecycle
+                     && reads_fact f
+                   | Ok None | Error _ -> false
+                 in
+                 Ok (index_entry_readable ~reads_keeper ~readable_fact_id entry))
             | Fts_world_fact ->
               let* fact = get_fact_on_db db ~fact_id:target_id in
               Ok (Option.exists reads_fact fact)
@@ -1352,7 +1343,7 @@ let read_fact_with_edges ?(include_inactive = false) ~reads_fact ~base_path ~fac
     Ok (Option.join res))
 ;;
 
-let read_index_snapshot ?reads_keeper ~reads_fact ~base_path =
+let read_index_snapshot ~reads_keeper ~reads_fact ~base_path =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* res =
       open_db ~access:Read ~base_path (fun db ->
@@ -1370,13 +1361,9 @@ let read_index_snapshot ?reads_keeper ~reads_fact ~base_path =
                then Hashtbl.replace visible_fact_ids f.fact_id ())
             facts;
           let entries =
-            match reads_keeper with
-            | None -> all_entries
-            | Some reads_keeper ->
-              List.filter
-                (index_entry_readable ~reads_keeper
-                   ~readable_fact_id:(Hashtbl.mem visible_fact_ids))
-                all_entries
+            List.filter
+              (index_entry_readable ~reads_keeper ~readable_fact_id:(Hashtbl.mem visible_fact_ids))
+              all_entries
           in
           let canonical_facts =
             facts
@@ -1520,8 +1507,8 @@ let read_changes_on_db db ~page ~limit =
    edge between two. Store-wide digest commits are omitted so mutations to
    unreadable facts never advance a reader's change log or leak unfiltered
    counts through the digest summary. Single-entry index upserts require the
-   entry to be readable when [reads_keeper] is supplied. *)
-let change_readable ?reads_keeper ~reads_fact ~(facts : world_fact list) ~(edges : world_edge list)
+   entry to be readable. *)
+let change_readable ~reads_keeper ~reads_fact ~(facts : world_fact list) ~(edges : world_edge list)
     ~(entries : index_entry list) =
   let readable_ids = Hashtbl.create (List.length facts) in
   let active_readable_ids = Hashtbl.create (List.length facts) in
@@ -1532,19 +1519,13 @@ let change_readable ?reads_keeper ~reads_fact ~(facts : world_fact list) ~(edges
          if is_active_lifecycle fact.lifecycle then
            Hashtbl.replace active_readable_ids fact.fact_id ()))
     facts;
-  let readable_entry_ids =
-    Option.map
-      (fun reads_keeper ->
-         let tbl = Hashtbl.create (max 16 (List.length entries)) in
-         let readable_fact_id = Hashtbl.mem active_readable_ids in
-         List.iter
-           (fun (entry : index_entry) ->
-              if index_entry_readable ~reads_keeper ~readable_fact_id entry
-              then Hashtbl.replace tbl entry.entry_id ())
-           entries;
-         tbl)
-      reads_keeper
-  in
+  let readable_entry_ids = Hashtbl.create (List.length entries) in
+  let readable_fact_id = Hashtbl.mem active_readable_ids in
+  List.iter
+    (fun (entry : index_entry) ->
+       if index_entry_readable ~reads_keeper ~readable_fact_id entry
+       then Hashtbl.replace readable_entry_ids entry.entry_id ())
+    entries;
   let edge_at = Hashtbl.create (List.length edges) in
   List.iter (fun (edge : world_edge) -> Hashtbl.replace edge_at edge.created_seq edge) edges;
   let readable = Hashtbl.mem readable_ids in
@@ -1552,11 +1533,8 @@ let change_readable ?reads_keeper ~reads_fact ~(facts : world_fact list) ~(edges
     match event.kind, event.evidence with
     | Digest_committed, (Some (_ : change_evidence) | None) -> false
     | Index_upserted, (Some (_ : change_evidence) | None) ->
-      (match readable_entry_ids with
-       | None -> true
-       | Some tbl ->
-         String.equal event.target_id "world_index_batch"
-         || Hashtbl.mem tbl event.target_id)
+      String.equal event.target_id "world_index_batch"
+      || Hashtbl.mem readable_entry_ids event.target_id
     | (Fact_upserted | Fact_lifecycle_changed), (Some (_ : change_evidence) | None) ->
       readable event.target_id
     | Edge_added, Some (Edge_written { from_fact_id; to_fact_id; from_scope = _; to_scope = _ }) ->
@@ -1569,7 +1547,7 @@ let change_readable ?reads_keeper ~reads_fact ~(facts : world_fact list) ~(edges
         (Hashtbl.find_opt edge_at event.seq)
 ;;
 
-let read_change_log ?reads_keeper ~reads_fact ~base_path ~since_seq ~limit =
+let read_change_log ~reads_keeper ~reads_fact ~base_path ~since_seq ~limit =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     let* res =
       open_db ~access:Read ~base_path (fun db ->
@@ -1580,7 +1558,7 @@ let read_change_log ?reads_keeper ~reads_fact ~base_path ~since_seq ~limit =
           let* all_events, (_store_last_seq : int) =
             read_changes_on_db db ~page:(After 0) ~limit:max_change_log_rows
           in
-          let readable = change_readable ?reads_keeper ~reads_fact ~facts ~edges ~entries in
+          let readable = change_readable ~reads_keeper ~reads_fact ~facts ~edges ~entries in
           let visible = List.filter readable all_events in
           let last_visible_seq =
             List.fold_left (fun acc (ev : change_event) -> max acc ev.seq) 0 visible

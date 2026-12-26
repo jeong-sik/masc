@@ -4,19 +4,20 @@ open Runtime_config_error
 open Runtime_config_text
 open Result.Syntax
 
-let normalized_assignment = function
+(* An order goes by the name that the file gives it, a space at an end
+   included. *)
+let requested_assignment = function
   | None -> Ok Assignment_missing
-  | Some runtime_id ->
-    let runtime_id = String.trim runtime_id in
-    if String.equal runtime_id ""
+  | Some order ->
+    if String.equal (String.trim order) ""
     then Error "runtime_id must not be empty"
-    else if contains_newline runtime_id
+    else if contains_newline order
     then Error "runtime_id must not contain newlines"
-    else Ok (Assignment_present runtime_id)
+    else Ok (Assignment_present order)
 ;;
 
 let commit_keeper_assignment_using ?egress_allow ~commit_text transaction ~runtime_id =
-  let* requested = normalized_assignment runtime_id in
+  let* requested = requested_assignment runtime_id in
   match transaction with
   | Runtime_config_file.Missing_runtime_config _ ->
     (match requested, egress_allow with

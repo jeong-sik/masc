@@ -158,13 +158,6 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : Ru
   then Error (Runtime_acp_error.Invalid_config "cli_path must be non-empty")
   else if String.trim config.Runtime_acp_protocol.cwd = ""
   then Error (Runtime_acp_error.Invalid_config "cwd must be non-empty")
-  else if config.Runtime_acp_protocol.driver = Runtime_acp_driver.Muse_code && Option.is_some config.Runtime_acp_protocol.oauth_source
-  then Error (Runtime_acp_error.Invalid_config "ACP driver muse_code requires host sign-in with the credential file binding unset")
-  else if config.Runtime_acp_protocol.driver = Runtime_acp_driver.Grok_build && Option.is_some config.Runtime_acp_protocol.oauth_source
-  then
-    Error
-      (Runtime_acp_error.Invalid_config
-         "ACP driver grok_build signs in through the operator's grok login; unset the credential file binding")
   else if Option.is_some config.Runtime_acp_protocol.agent_compaction && not (Runtime_acp_host_command.takes_compaction_point config.Runtime_acp_protocol.driver)
   then
     Error

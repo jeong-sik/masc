@@ -28,13 +28,10 @@ let exact_lane_reference ~owner ~key id =
   }
 ;;
 
-(* The runtimes the steps of a job call. The registry's targets are the runtime
-   bindings, so one that could not be built would be admitted nowhere: it is
-   refused here by name instead of vanishing as a dropped slot.
-
-   A slot whose provider the operator turned off is left out and shown as
-   dropped, whatever its kind: turning one provider off must not refuse the
-   whole file. *)
+(* The runtimes the steps of a job call. A slot the job walks past is left out
+   and shown as dropped, whatever its kind: turning one provider off, or an
+   account that the catalog of a newer build has no call for, must not refuse the
+   whole file. Any other that is not in the table is refused here by name. *)
 let exact_lane_slot_references
     ~dropped_bindings
     (decls : Runtime_schema.exact_output_lane_decl list)
@@ -241,16 +238,9 @@ let gone_past ~jobs refusals =
   List.filter
     (fun (refusal : order_refusal) ->
        match refusal with
-       | Step_refused { place; _ } -> not (Runtime_schema.is_job_turned_off jobs place)
+       | Step_refused { place; _ } | Account_of_step_refused { place; _ } ->
+         not (Runtime_schema.is_job_turned_off jobs place)
        | Job_unanswered _ | Service_table_unknown _ -> true)
-    refusals
-;;
-
-let warn_steps_passed_over refusals =
-  List.iter
-    (fun refusal ->
-       let { path; message } : Runtime_toml.parse_error = error_of_order_refusal refusal in
-       Log.Server.warn "%s: %s. This server goes past it" path message)
     refusals
 ;;
 
@@ -259,22 +249,18 @@ let still_called (passed : Runtime_order_admission.passed) runtimes =
 ;;
 
 (* The runtimes the walks call, and the steps gone past. *)
-let runtimes_that_answer ~purpose cfg runtimes =
+let runtimes_that_answer ~purpose ~dropped cfg runtimes =
   let* passed =
     (match purpose with
      | Strict ->
-       Runtime_order_admission.check cfg runtimes
+       Runtime_order_admission.check ~dropped cfg runtimes
        |> Result.map (fun () -> Runtime_order_admission.nothing_passed cfg runtimes)
      | Save { on_disk } ->
-       Runtime_order_admission.check_change ~on_disk cfg runtimes
+       Runtime_order_admission.check_change ~on_disk ~dropped cfg runtimes
        |> Result.map_error Runtime_order_admission.stop_refusals
      | Boot ->
-       let+ (passed : Runtime_order_admission.passed) =
-         Runtime_order_admission.pass_over cfg runtimes
-         |> Result.map_error (List.concat_map snd)
-       in
-       warn_steps_passed_over (gone_past ~jobs:passed.jobs passed.refusals);
-       passed)
+       Runtime_order_admission.pass_over ~dropped cfg runtimes
+       |> Result.map_error (List.concat_map snd))
     |> Result.map_error (fun refusals -> Orders_refused refusals)
   in
   Ok (still_called passed runtimes, passed)
@@ -346,7 +332,7 @@ let materialize_config
     List.map (fun ((rt : t), reason) -> rt.id, reason) left_out @ dropped_bindings
   in
   let* runtimes, { Runtime_order_admission.refusals = order_refusals; runtime_ids; jobs } =
-    runtimes_that_answer ~purpose cfg runtimes
+    runtimes_that_answer ~purpose ~dropped:dropped_bindings cfg runtimes
   in
   let dropped_bindings =
     List.map (fun id -> id, Passed_over) runtime_ids @ dropped_bindings
@@ -410,7 +396,6 @@ let materialize_config
   let* () =
     validate_exact_lane_cli_slot_seats ~runtimes:read_accounts active_exact_output_lanes
   in
-  let* () = validate_runtime_max_context read_accounts in
   let* () = validate_runtime_thinking_requests read_accounts in
   (* Every runtime on one provider account must declare the account's
      allowance alike: admission keeps one allowance per account. *)
@@ -503,6 +488,48 @@ let load_list ~config_path =
          , loaded.keeper_assignments
          , loaded.media
          , loaded.lanes ))
+;;
+
+type as_server =
+  { loaded : materialized_config
+  ; goes_past : Runtime_toml.parse_error list
+  }
+
+let load_as_server ~config_path =
+  let+ (_ : Runtime_config_projection.config_observation), ((loaded : materialized_config), jobs) =
+    load_file ~config_path ~purpose:Boot
+  in
+  let accounts =
+    List.filter_map
+      (fun (at_fault : Runtime_account_admission.at_fault) ->
+         if at_fault.called
+         then Some (error_of_account_fault (Runtime_account_admission.by_provider_id at_fault))
+         else None)
+      loaded.account_faults
+  in
+  let steps = List.map error_of_order_refusal (gone_past ~jobs loaded.order_refusals) in
+  let calls_of_jobs =
+    List.map error_of_absent_deadline (exact_slot_body_deadline_gaps_of loaded.runtimes jobs)
+  in
+  { loaded; goes_past = accounts @ steps @ calls_of_jobs }
+;;
+
+let ignored_acp_file_credential_warnings loaded =
+  List.filter_map
+    (fun (provider : Runtime_schema.provider) ->
+       if Runtime_adapter.ignored_acp_file_credential provider then
+         Some (Printf.sprintf
+           "providers.%s.credentials is ignored: the ACP client uses its own login."
+           provider.id)
+       else None)
+    loaded.source_config.providers
+;;
+
+let goes_past_text { goes_past; loaded = _ } =
+  match goes_past with
+  | [] -> None
+  | _ :: _ ->
+    Some ("The server goes past what it cannot use:\n" ^ lines_of_errors goes_past)
 ;;
 
 let runtimes_of_config cfg =

@@ -9,7 +9,9 @@ val select_standalone : unit -> (Llm_provider.Catalog_snapshot.t, string) result
 (** The published catalog. An [Error] says the built-in catalog did not load. *)
 
 val init_standalone : config_path:string -> (unit, string) result
-(** Check the catalog, then {!Runtime.init_default}. *)
+(** Check the catalog, then come up on the file as the server does
+    ({!Runtime.init_default_degraded_report}): a probe measures what the server
+    would get. The log names what is gone past. *)
 
 val load_standalone_config_observation :
   runtime_config_path:string -> (Runtime_config_projection.config_observation, string) result
@@ -17,14 +19,7 @@ val load_standalone_config_observation :
     [runtime_config_path] for {!Runtime.init_default_degraded_observation}
     and the sibling readers of the same bytes. *)
 
-val load_standalone_list :
-  config_path:string
-  -> ( Runtime_instance.t list
-       * Runtime_instance.t
-       * (string * string) list
-       * Runtime_schema.media_overrides
-       * Runtime_lane.t list
-     , string )
-     result
-(** Check the catalog, then {!Runtime_config_load.load_list}. Activates nothing. The
-    error is the diagnostic text of the load failure. *)
+val load_standalone_as_server :
+  config_path:string -> (Runtime_config_load.as_server, string) result
+(** Check the catalog, then {!Runtime_config_load.load_as_server}. Activates
+    nothing. The error is the diagnostic text of the load failure. *)

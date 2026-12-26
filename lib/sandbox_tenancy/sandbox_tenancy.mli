@@ -45,9 +45,11 @@ val host_global_dirnames : string list
     no tenant and no corporation. No Keeper can have one of these names
     ([Keeper_id.Keeper_name] of [masc.keeper_registry]). *)
 
+(** The folder of a Keeper inside a tenant. A corporation is a folder of its
+    tenant: the server looks for no Keeper in one that has none. *)
 val keeper_tenant_root :
   remote_base_root:string ->
-  tenant_id:string option ->
+  tenant_id:string ->
   corporation_id:string option ->
   keeper_id:string ->
   (string, string) result

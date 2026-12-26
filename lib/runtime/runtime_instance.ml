@@ -152,10 +152,13 @@ let quota_scope_of_materialized
      | Some admission -> Ok (Runtime_credential_selection.quota_scope admission)
      | None -> Error "HTTP materialization has no credential selection")
   | Runtime_execution.Acp acp ->
-    (match provider.credentials with
-     | Some (Runtime_schema.Env _ | Runtime_schema.File _) ->
-       Ok (Runtime_quota_window.scope_of_credential ~provider_id:provider.id provider.credentials)
-     | Some (Runtime_schema.Inline _) | None ->
+    (match acp.oauth_source with
+     | Some path ->
+       Ok
+         (Runtime_quota_window.scope_of_credential
+            ~provider_id:provider.id
+            (Some (Runtime_schema.File path)))
+     | None ->
        Ok
          (Runtime_quota_window.scope_of_acp_client ~driver:acp.driver ~strip_env:acp.strip_env))
 ;;
@@ -345,7 +348,11 @@ let candidate_binding (binding : binding) (execution : Runtime_execution.t) =
 (* What the catalog says of a model at an official client, whose execution has
    no request policy to read it from. *)
 let client_window snapshot provider (model : model_spec) =
-  Runtime_service_catalog.max_context snapshot (service_of_provider provider) ~model:model.api_name
+  Runtime_service_catalog.max_context
+    snapshot
+    ~accounts:[ provider ]
+    (service_of_provider provider)
+    ~model:model.api_name
 ;;
 
 let materialize_binding_with
@@ -370,7 +377,6 @@ let materialize_binding_with
          let credential_admission = selected.credential_admission in
          let model = b.spec in
          let declarations = Runtime_adapter.declarations construction in
-         let service = service_of_provider provider in
          let client_window =
            match execution with
            | Runtime_execution.Agent_core _ -> None
@@ -399,7 +405,7 @@ let materialize_binding_with
            ; recommended_temperature =
                Runtime_service_catalog.recommended_temperature
                  declarations
-                 service
+                 provider
                  ~model:model.api_name
            ; media_capabilities
            })

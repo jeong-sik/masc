@@ -450,7 +450,7 @@ let startup_degradation_to_yojson
       (fun (refusal : order_refusal) ->
          match refusal with
          | Service_table_unknown _ -> true
-         | Step_refused _ | Job_unanswered _ -> false)
+         | Step_refused _ | Account_of_step_refused _ | Job_unanswered _ -> false)
       passed_over
   in
   let service_tables_unread = List.map error_of_order_refusal service_tables_unread

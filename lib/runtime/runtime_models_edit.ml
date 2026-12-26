@@ -251,8 +251,20 @@ let references state order =
   toml, Text.lane_references state.config seats ~lane_id:order
 ;;
 
+(* A Fusion seat, and a tool that puts a Keeper on an order, take the spaces off
+   the name they are given, so they would not find a new order that has a space
+   at an end. An order that has such a name in the file keeps it, and a turn asks
+   for it as it stands. *)
 let name_is_free state name =
-  if is_order state name then Error [ Order_exists name ] else Ok ()
+  if not (String.equal name (String.trim name))
+  then
+    Error
+      (invalid
+         (Orders.place_path (Order name))
+         "the name of an order has no space before or after it")
+  else if is_order state name
+  then Error [ Order_exists name ]
+  else Ok ()
 ;;
 
 (* --- Routes --- *)

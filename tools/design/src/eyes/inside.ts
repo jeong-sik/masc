@@ -105,7 +105,8 @@ export function inside(mark: string) {
     if (!extent(here) || bar.contains(e)) return false
     const passes = !isHeld(e) && box.top > ROOM * (part.bottom - part.top) && goes <= rest, closes = isLayer(box)
     const stack = passes || closes ? document.elementsFromPoint((here.left + here.right) / 2 - scrollX, (here.top + here.bottom) / 2 - scrollY) : []
-    const over = stack.findIndex(o => bar.contains(o)), own = stack.findIndex(o => e.contains(o) && !bar.contains(o))
+    // An element can hold words of its own and also what lies over them, such as another bar, so only its own place in the stack tells.
+    const over = stack.findIndex(o => bar.contains(o)), own = stack.indexOf(e)
     return over >= 0 && (own < 0 || over < own)
   })
 

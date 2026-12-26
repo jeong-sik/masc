@@ -88,6 +88,11 @@ let test_history_and_browser () =
   Alcotest.(check bool) "history is an explicit full read" true (has history Get_addon_history cmds);
   let history, _ = reply history (Reply_addon_history (Ok (inventory [active]))) in
   Alcotest.(check (option string)) "past runs are not action targets" None (picked history);
+  let logs, cmds = press history "L" in
+  let source = Wire_addon_impact.Owned { owner = active.id; instance_id = previous.instance_id } in
+  Alcotest.(check bool) "past run requests the recorded owner's journal" true
+    (has logs (Get_addon_logs source) cmds && String.equal (Wire_addon_impact.log_id source) active.id);
+  let history, _ = press logs "L" in
   let _, slice = press history "D" in
   Alcotest.(check bool) "inspect the recorded worker, not the replacement" true
     (has history (Get_lane_addon_slice {run_id = None; instance_id = Some "older"; lane_id = None}) slice);
@@ -123,16 +128,26 @@ let test_detail () =
      | Some (Journal _) | None -> false);
   let journal, cmds = press loaded "L" in
   Alcotest.(check bool) "admin can request logs for this installation" true
-    (has journal (Get_addon_logs target) cmds);
+    (has journal (Get_addon_logs (Registered target)) cmds);
   let first, _ = press journal "L" in
   let late, _ = reply first
-      (Reply_addon_logs { target; started_at = now; result = Ok { unreadable_rows = 0; entries = [] } }) in
+      (Reply_addon_logs { target = Registered target; started_at = now; result = Ok { unreadable_rows = 0; entries = [] } }) in
   Alcotest.(check bool) "a late log cannot overwrite the impact" true
     (late.runtime.addon_detail = first.runtime.addon_detail);
+  let manual_view, _ = load (initial Rbac.admin_session) [] in
+  let manual_logs, cmds = press manual_view "L" in
+  Alcotest.(check bool) "manual workers use instance ID for logs" true
+    (has manual_logs (Get_addon_logs (Manual manual.instance_id)) cmds
+     && Wire_addon_impact.log_id (Manual manual.instance_id) = manual.instance_id);
+  let late, _ = reply manual_logs
+      (Reply_addon_logs { target = Registered target; started_at = now;
+                          result = Ok { unreadable_rows = 0; entries = [] } }) in
+  Alcotest.(check bool) "an owner reply cannot fill manual logs" true
+    (late.runtime.addon_detail = manual_logs.runtime.addon_detail);
   let worker_view, _ = load (initial Rbac.worker_session) [active] in
   let denied, cmds = press worker_view "L" in
   Alcotest.(check bool) "non-admin never asks for logs" true
-    (denied.runtime.addon_view = Installations && not (has denied (Get_addon_logs target) cmds))
+    (denied.runtime.addon_view = Installations && not (has denied (Get_addon_logs (Registered target)) cmds))
 
 let test_routes () =
   let route req = Cmd.get_request_path req in
@@ -146,12 +161,13 @@ let test_routes () =
       {|{"installation_id":"a & b","source_revision":"source-a & b","desired_revision":"desired-a & b",
          "complete":false,"items":[{"kind":"patch_in","name":"capture","detail":null,"effect":"provided"},
          {"kind":"patch","name":"cable","detail":"other","effect":"dependent"},
-         {"kind":"storage","name":"records","detail":null,"effect":"retained"}]}|} in
+         {"kind":"storage","name":"records","detail":null,"effect":"retained"},
+         {"kind":"page","name":"https://example.test/page","detail":"Inspector","effect":"provided"}]}|} in
   let decode key = Wire_addon_impact.decode_installation key body in
   Alcotest.(check bool) "same revision, typed disconnection and retention" true
     (match decode target with
      | Ok impact -> not impact.complete && List.map (fun (item : Wire_addon_impact.item) -> item.effect)
-                       impact.items = [Provided; Dependent; Retained]
+                       impact.items = [Provided; Dependent; Retained; Provided]
      | Error _ -> false);
   Alcotest.(check bool) "different desired revision fails" true
     (Result.is_error (decode { target with desired_revision = "another" }));
@@ -161,7 +177,7 @@ let test_routes () =
              "entries", `List [`Assoc ["seq", `Int 13; "ts", `String "2026-12-26T01:00:00Z";
                "level", `String "warn"; "source", `String "server"; "module", `String "worker";
                "message", `String "warning"; "details", `Assoc ["installation_id", `String row]]] ]
-    |> Wire_addon_impact.decode_logs target
+    |> Wire_addon_impact.decode_logs (Registered target)
   in
   Alcotest.(check bool) "a different installation's log cannot enter this view" true
     (Result.is_error (logs target.installation_id "other")

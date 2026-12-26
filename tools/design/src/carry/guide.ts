@@ -5,6 +5,7 @@ import { toHex } from '../colour.ts'
 import { cssName, describe } from '../css.ts'
 import type { Value } from '../expression.ts'
 import type { Facet } from '../foundation.ts'
+import { declarations } from '../lift/syntax.ts'
 import type { Loss } from '../loss.ts'
 import { screenOf } from '../values.ts'
 import { type Component, elementOf } from './components/part.ts'
@@ -48,6 +49,28 @@ function component(part: Component, react: string): string {
   return `- ${code(elementOf(part))}, in React ${code(`<${react}>`)}${part.element ? '' : ` and nowhere else, so ${code('sheet.html')} has its markup written out`}.${about ? ` ${about}` : ''} ${content}${part.needs.size ? ` It is built from ${[...part.needs].map(code).join(', ')}.` : ''}`
 }
 
+/** A selector without a name in it finds every such element there is. */
+const NAME = /[.#[]/
+/** How far the style sheets of the parts reach: their names, which a site can have too, and what they say of elements by their kind. */
+function reachOf(components: Iterable<Component>): string | undefined {
+  const classes = new Set<string>(), animations = new Set<string>(), kinds = new Set<string>()
+  let isStyled = false
+  for (const { css } of components) for (const { selectors: [outer = '', ...inner], within } of declarations(css.replace(/"[^"\n]*"|'[^'\n]*'/g, '""'), 'sheet')) {
+    isStyled = true
+    const moves = within.flatMap(rule => /^@(?:-\w+-)?keyframes\s+(.+)$/i.exec(rule)?.[1] ?? [])
+    for (const name of moves) animations.add(name)
+    if (moves.length) continue
+    for (const [, name = ''] of [outer, ...inner].join(' ').matchAll(/\.((?:[\w\u0080-\u{10ffff}-]|\\[^])+)/gu)) classes.add(name)
+    if (!inner.some(s => NAME.test(s))) for (const one of outer.split(/,(?![^(]*\))/)) if (one.trim() && !NAME.test(one)) kinds.add(one.trim())
+  }
+  const listed = (what: string, names: ReadonlySet<string>) => (names.size ? [`${what} ${[...names].map(code).join(', ')}`] : []), named = [...listed('classes', classes), ...listed('animations', animations)]
+  return isStyled ? [
+    'What their style sheets say holds for the whole site, as it did for the whole page in the drawings.',
+    ...(named.length ? [`Where the site has one of these names for something else, one of the two has to change: ${named.join('; ')}.`] : []),
+    ...listed('They speak of every', kinds).map(say => `${say} as well.`),
+  ].join(' ') : undefined
+}
+
 /** What is told alike of several things is told once. */
 function losses(lost: readonly Loss[]): string {
   const together = new Map<string, string[]>()
@@ -67,7 +90,7 @@ export interface Told {
 }
 
 export function guide({ name, version, decided, components, called, files, lost }: Told): string {
-  const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, one = [...components.values()].find(c => c.element)?.name
+  const has = (start: string) => [...files].some(f => f.startsWith(start)), about = decided?.read.about, one = [...components.values()].find(c => c.element)?.name, reach = reachOf(components.values())
   const uses = [
     ['page.html', 'is the page as it was drawn. It opens alone, with its fonts and pictures inside.'],
     ['sheet.html', 'is the page as it was written, with the files beside it. Begin with it for a site without a framework. A rule in its head lets it load those files and nothing else, so take that out when the site needs more.'],
@@ -76,7 +99,7 @@ export function guide({ name, version, decided, components, called, files, lost 
     ['ground.css', `takes away the look of the browser from whatever wears the foundation, and sets the page in its paper, ink and text. The parts were drawn on it. Everything else wins over it, so what a site says of every ${code('p')} or ${code('a')} shows in them too.`],
     ['tailwind.css', 'makes the names a theme of Tailwind v4. Its first lines say how to load it.'],
     ['tokens.json', `has the values for design tools that read the Design Tokens format${has('tokens.dark.json') ? `, and ${code('tokens.dark.json')} those of a dark screen` : ''}.`],
-    ['components/', `has the parts as custom elements for any page and as components of React 19, with one style sheet for both. The parts as they were written are in ${code('parts/')}.`],
+    ['components/', `has the parts as custom elements and as components of React 19, with one style sheet for both. These go in the order in which ${code('sheet.html')} links them. An element gives way to its markup, so it is for a page that no framework draws. For a framework other than React, carry over the markup and styles in ${code('parts/')}, where the parts are as they were written.`],
     ['pictures/', 'has the pictures.'],
     ['fonts/', 'has the whole fonts, for words that the drawing did not have. The licence of a font goes wherever the font goes.'],
     ['drawings/', 'shows how it has to look.'],
@@ -87,7 +110,7 @@ export function guide({ name, version, decided, components, called, files, lost 
     `# ${name}`,
     `Version ${version}, for whoever builds with it next.${about ? ` ${prose(about)}` : ''}`,
     ...(decided ? decisions(decided) : []),
-    ...(components.size ? ['## Components', `${code('sheet.html')} shows them in use.${one ? ` In a page each needs an end tag, as in ${code(`<${one}></${one}>`)}. A browser takes all that follows ${code(`<${one}/>`)} for its content.` : ''}`, [...components.values()].map(c => component(c, called.get(c.name) ?? '')).join('\n')] : []),
+    ...(components.size ? ['## Components', `${code('sheet.html')} shows them in use.${one ? ` In a page each needs an end tag, as in ${code(`<${one}></${one}>`)}. A browser takes all that follows ${code(`<${one}/>`)} for its content. It knows one element by each name, so where two designs have a part of the same name, the one that is loaded first draws both.` : ''}`, ...(reach ? [reach] : []), [...components.values()].map(c => component(c, called.get(c.name) ?? '')).join('\n')] : []),
     '## Files',
     uses.filter(([file]) => has(file)).map(([file, say]) => `- ${code(file)} ${say}`).join('\n'),
     ...(lost.length ? ['### What did not come along', losses(lost)] : []),

@@ -143,3 +143,10 @@ test('words of an author stay words in the guide', async () => {
   assert.doesNotMatch(left, /[`<[*_~]|&\w+;/)
   assert.doesNotMatch(guide, /^# (?!slow-bread$)/m)
 })
+
+test('the guide names what the styles of the parts can share with a site', async () => {
+  const css = '.card, .a:not(.b) > h3 { color: red } ul li, .day a[href$=".pdf"] { margin: 0.5em } @keyframes rise { 0.5% { top: 0 } }'
+  const { text } = await carried({ sheet: '<day-row></day-row>', parts: [{ name: 'day-row', html: `<style>${css}</style><p class="card"></p>` }] }), told = new Set([...text('DESIGN.md').matchAll(/`([^`]+)`/g)].map(m => m[1]))
+  assert.deepEqual(['card', 'a', 'b', 'day', 'rise', 'ul li'].filter(name => !told.has(name)), [])
+  assert.deepEqual(['pdf', '5', 'h3'].filter(name => told.has(name)), [])
+})

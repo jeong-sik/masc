@@ -83,19 +83,26 @@ let test_cancel_request_marks_cancelled () =
   | None -> fail "schedule missing"
 ;;
 
-(* The ledger writer turns a control character into a space, so this timezone
-   would be blank to the reader, and one such row would stop every schedule.
-   The record is built by hand: [create_request] refuses the timezone. *)
+(* Hand-built requests can bypass [create_request]. Check both the timing
+   rejection and the writer's last check for rows the reader cannot load. *)
 let test_a_request_the_reader_would_refuse_is_not_written () =
   with_workspace
   @@ fun config ->
   let readable = insert_ok config (make_request ~schedule_id:"readable" ()) in
   let before = Workspace_core.read_text config (schedules_path config) in
-  let unreadable =
-    { (make_request ~schedule_id:"unreadable" ()) with
+  let scheduled = make_request ~schedule_id:"unreadable" () in
+  let blank_zone =
+    { scheduled with
       recurrence = Daily { hour = 9; minute = 0; second = 0; timezone = "\001" }
     }
   in
+  (match insert_request config ~runner_tick_sec blank_zone with
+   | Error (Invalid_timing _) -> ()
+   | Error err -> fail (store_error_to_string err)
+   | Ok _ -> fail "a timezone that becomes blank in the ledger was accepted");
+  check string "invalid timing leaves the ledger alone" before
+    (Workspace_core.read_text config (schedules_path config));
+  let unreadable = { scheduled with cancelled_at = Some scheduled.requested_at } in
   (match insert_request config ~runner_tick_sec unreadable with
    | Error (Persistence_failed _) -> ()
    | Error err -> fail (store_error_to_string err)

@@ -3,15 +3,17 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { answersOf, type AskAnswerDraft, type AskDraft, type AskAnswers } from '../work/ask-answer'
 import { AskQuestionEditor } from '../work/ask-question-editor'
-import type { LaneAddonAskRow } from './types'
+import type { AskPlace, LaneAddonAskRow } from './types'
 
 /** [sending] while the answers are on their way: the card takes no other until they are recorded or refused. */
-export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, onAnswer, onSubmit }: {
+export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, ownScreen, onAnswer, onSubmit }: {
   ask: LaneAddonAskRow
   draft: AskDraft
   isAdmin: boolean
   canAnswer: boolean
   sending: boolean
+  /** The Add-on's own screen for this question, when it has one: what is asked about can be seen there. */
+  ownScreen: AskPlace | undefined
   onAnswer: (questionId: string, change: Partial<AskAnswerDraft>) => void
   onSubmit: (answers: AskAnswers) => void
 }) {
@@ -23,6 +25,7 @@ export function AddonAskCard({ ask, draft, isAdmin, canAnswer, sending, onAnswer
         declaration=${ask.declaration_id} · ask=${ask.ask_id}
       </div>
       ${ask.context && html`<${MarkdownContent} class="wk-notice" text=${ask.context} />`}
+      ${ownScreen && html`<a className="btn-primary" style=${{ alignSelf: 'flex-start' }} href=${`#${ownScreen.path}`}>${ownScreen.label}</a>`}
       ${ask.keeper && html`
         <div data-testid="lane-addon-ask-keeper" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
           ${ask.keeper.called

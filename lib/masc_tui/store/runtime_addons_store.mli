@@ -20,6 +20,10 @@ val open_lane_addon_asks : Runtime_state.t -> Wire_lane_addons.lane_addon_ask_ro
 val apply_history :
   observed_at:Clock.Mono.t -> Wire_lane_addons.lane_addons_snapshot -> Runtime_state.t -> Runtime_state.t
 
+val pending_question_count : session:Rbac.auth_session -> Runtime_state.t -> int Observed.t option
+(** [None] excludes the operator inbox from the session's reads and counts.
+    [Some] keeps the read state, including an unanswered request. *)
+
 val selected_open_asks : Runtime_state.t -> Wire_lane_addons.lane_addon_ask_row list
 
 val inspected_instance : Runtime_state.t -> Wire_lane_addons.addon_instance option

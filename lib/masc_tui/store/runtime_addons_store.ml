@@ -69,13 +69,20 @@ let lane_addon_asks_list t =
   | Some rows -> rows
   | None -> []
 
-let open_lane_addon_asks t =
+let open_questions rows =
   List.filter
     (fun (row : Wire_lane_addons.lane_addon_ask_row) ->
       match row.resolution with
       | Wire_approvals.Ask_open -> true
       | Wire_approvals.Ask_answered _ | Wire_approvals.Ask_withdrawn _ -> false)
-    (lane_addon_asks_list t)
+    rows
+
+let open_lane_addon_asks t = open_questions (lane_addon_asks_list t)
+
+let pending_question_count ~session t =
+  if Rbac.can_admin session then
+    Some (Observed.map (fun rows -> List.length (open_questions rows)) t.Runtime_state.lane_addon_asks)
+  else None
 
 let selected_open_asks t =
   match Runtime_addon_rows.declaration t with

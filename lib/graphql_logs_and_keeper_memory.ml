@@ -35,6 +35,15 @@ let require_sandbox_logs_access (auth : authorized) keeper =
 let default_logs_limit = 200
 let max_logs_limit = 3000
 
+type logs_read =
+  | Live_ring
+  | Daily_files of { installation : string; unreadable_rows : int }
+
+type dashboard_logs =
+  { read_from : logs_read
+  ; entries : Log.Ring.entry list
+  }
+
 let parse_category_selectors ~param (raw_opt : string list option) :
     (Log.category_selector list option, Gql_field_error.t) result =
   match raw_opt with
@@ -102,14 +111,14 @@ let read_installation_rows ~logs_dir ~now ~installation ~limit ~min_level =
     "\"installation_id\":" ^ Yojson.Safe.to_string (`String installation)
   in
   let kept = Queue.create () in
-  let read_day path =
-    fold_file_lines path ~init:() ~f:(fun () ~line_no line ->
-        if not (String_util.contains_substring line needle) then Ok ()
+  let read_day path unreadable =
+    fold_file_lines path ~init:unreadable ~f:(fun missed ~line_no line ->
+        if not (String_util.contains_substring line needle) then Ok missed
         else
           match Yojson.Safe.from_string line with
           | exception Yojson.Json_error _ ->
               (* A write that a crash cut short. The rows around it are whole. *)
-              Ok ()
+              Ok (missed + 1)
           | json -> (
               match Log.Ring.entry_of_json json with
               | exception Log.Ring.Entry_decode_error message ->
@@ -122,18 +131,21 @@ let read_installation_rows ~logs_dir ~now ~installation ~limit ~min_level =
                   then (
                     Queue.add entry kept;
                     if Queue.length kept > limit then ignore (Queue.pop kept));
-                  Ok ()))
+                  Ok missed))
   in
   let day offset =
     Log.Ring.log_file_path logs_dir (Log.format_utc_date_of (now -. offset))
   in
-  let* () = read_day (day 86_400.) in
-  let* () = read_day (day 0.) in
-  Ok (List.rev (List.of_seq (Queue.to_seq kept)))
+  let* yesterday = read_day (day 86_400.) 0 in
+  let* unreadable_rows = read_day (day 0.) yesterday in
+  Ok
+    { read_from = Daily_files { installation; unreadable_rows }
+    ; entries = List.rev (List.of_seq (Queue.to_seq kept))
+    }
 
 let read_dashboard_logs ~(config : Workspace.config) ~limit ~level ~module_filter
     ~since_seq ~before_seq ~category ~exclude_category ~installation :
-    (Log.Ring.entry list, Gql_field_error.t) result =
+    (dashboard_logs, Gql_field_error.t) result =
   let limit =
     Option.value ~default:default_logs_limit limit
     |> max 1 |> min max_logs_limit
@@ -169,9 +181,11 @@ let read_dashboard_logs ~(config : Workspace.config) ~limit ~level ~module_filte
   in
   match installation_opt with
   | None ->
-      Ok
-        (Log.Ring.recent ~limit ~min_level ~module_filter ?since_seq ?before_seq
-           ?categories ?exclude_categories ())
+      let entries =
+        Log.Ring.recent ~limit ~min_level ~module_filter ?since_seq ?before_seq
+          ?categories ?exclude_categories ()
+      in
+      Ok { read_from = Live_ring; entries }
   | Some inst ->
       let conflicts =
         List.filter_map Fun.id
@@ -345,13 +359,48 @@ let make_bundle (type ctx)
               Yojson.Safe.to_string e.details)
         ]
   in
+  let dashboard_logs_source_enum =
+    Schema.enum "DashboardLogsSource"
+      ~values:
+        [ Schema.enum_value "MASC_LOG_RING" ~value:`Ring
+        ; Schema.enum_value "SYSTEM_LOG_DAILY_FILES" ~value:`Files
+        ]
+  in
+  let dashboard_logs_query_typ =
+    Schema.obj "DashboardLogsQuery"
+      ~fields:
+        [ Schema.field "installation"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ -> function
+              | Live_ring -> None
+              | Daily_files { installation; _ } -> Some installation)
+        ; Schema.field "unreadableRows"
+            ~typ:Schema.int
+            ~args:Arg.[]
+            ~resolve:(fun _ -> function
+              | Live_ring -> None
+              | Daily_files { unreadable_rows; _ } -> Some unreadable_rows)
+        ]
+  in
   let dashboard_logs_typ =
     Schema.obj "DashboardLogs"
       ~fields:
-        [ Schema.field "entries"
+        [ Schema.field "source"
+            ~typ:(Schema.non_null dashboard_logs_source_enum)
+            ~args:Arg.[]
+            ~resolve:(fun _ logs ->
+              match logs.read_from with
+              | Live_ring -> `Ring
+              | Daily_files _ -> `Files)
+        ; Schema.field "query"
+            ~typ:(Schema.non_null dashboard_logs_query_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ logs -> logs.read_from)
+        ; Schema.field "entries"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null dashboard_log_entry_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (entries : Log.Ring.entry list) -> entries)
+            ~resolve:(fun _ logs -> logs.entries)
         ]
   in
   (* --- Keeper Sandbox Logs enums, objects & union --- *)

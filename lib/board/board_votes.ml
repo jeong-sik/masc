@@ -149,7 +149,7 @@ let set_closed ?(authorize = fun _ -> Ok ()) store ~post_id ~closed_by ~successo
     a second change that a change-cursor or an Updated-sort listing would
     read as new activity (context-reviewer, review 5329575031). Permission
     is checked against the current row, as in [set_closed]. *)
-let reopen ?(authorize = fun _ -> Ok ()) store ~post_id : (unit, board_error) Result.t =
+let reopen ~authorize store ~post_id : (unit, board_error) Result.t =
   match Post_id.of_string post_id with
   | Error e -> Error e
   | Ok pid ->

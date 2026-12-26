@@ -340,6 +340,18 @@ let test_malformed_origin_rejected () =
     (Option.is_none (decode (replace_key json "origin" (`Assoc []))))
 ;;
 
+(* The key rows written on 2026-12-12 to 12-14 carry. Refusing them would take
+   those posts and comments off the Board. *)
+let patchbay_work =
+  ( "patchbay_work"
+  , `Assoc
+      [ "kind", `String "confirmed"
+      ; "producer", `String "writer"
+      ; "source_turn", `String "trace-abc#42"
+      ; "content_revision", `String "revision"
+      ; "prior_roots", `List []
+      ] )
+
 let test_current_post_schema_is_exact () =
   let store = Masc_board_handlers.Board_core.create_store
       ~base_path:(Env_config_core.base_path ()) () in
@@ -379,6 +391,8 @@ let test_current_post_schema_is_exact () =
     "legacy meta_json rejected"
     (prepend_field json ("meta_json", `String "{}"));
   rejected "unknown field rejected" (prepend_field json ("unknown", `Int 1));
+  Alcotest.(check bool) "a post with the unread patchbay_work key still loads" true
+    (Option.is_some (decode (prepend_field json patchbay_work)));
   rejected "duplicate field rejected" (prepend_field json ("id", `String "duplicate"));
   rejected
     "string timestamp rejected"
@@ -448,7 +462,9 @@ let test_current_comment_schema_is_exact () =
   Alcotest.(check bool)
     "comment unknown field rejected"
     true
-    (Option.is_none (decode_comment (prepend_field json ("unknown", `Int 1))))
+    (Option.is_none (decode_comment (prepend_field json ("unknown", `Int 1))));
+  Alcotest.(check bool) "a comment with the unread patchbay_work key still loads" true
+    (Option.is_some (decode_comment (prepend_field json patchbay_work)))
 ;;
 
 let test_current_reaction_schema_is_exact () =

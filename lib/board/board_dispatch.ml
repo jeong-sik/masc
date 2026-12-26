@@ -235,48 +235,6 @@ let ensure_flusher_actor store =
       loop ()
 
 
-type content_creation = Board_work.creation = New_post of Board.post | New_comment of Board.comment
-let set_content_creation_observer = Board_work.set_observer
-let set_work_capture = Board_work.set_capture
-let set_work_resolution_observer = Board_work.set_resolution_observer
-
-(* Resolve only the original creation. A fresh load is essential: a live
-   process may hold an old provisional row while another process confirms it.
-   This creates no global Board or flusher and never takes the engine lock. *)
-let read_work ~base_path witnesses =
-  match witnesses with
-  | [] -> []
-  | _ :: _ ->
-    let store = Board.create_store ~base_path () in
-    let load f = Result.map_error (fun (_, e) -> Printexc.to_string e) (f store) in
-    let posts = lazy (load Board_store_load.load_persisted_posts) in
-    let comments = lazy (load Board_store_load.load_persisted_comments) in
-    let rejections = lazy (Board_comments_source.read_rejections store) in
-    List.map (fun (w : Board_work_ref.t) ->
-      let open Result.Syntax in
-      let rejected_or fallback =
-        let* rejected = Lazy.force rejections in
-        if List.mem w rejected then Ok Board_work.Rejected else fallback in
-      let resolution = match w.target with
-        | Board_work_ref.Post _ ->
-          let* _ = Lazy.force posts in
-          let* () = Board.require_posts_source_readable store |> Result.map_error Board.show_board_error in
-          Board_work.check w (Option.bind (Hashtbl.find_opt store.posts (Board_work_ref.event_id w))
-            (fun (p : Board.post) -> p.patchbay_work))
-        | Comment _ ->
-          let* _ = Lazy.force comments in
-          let* () = Board.require_comments_source_readable store |> Result.map_error Board.show_board_error in
-          (* Deleting a post also removes its provisional replies. A present
-             row must still prove the original identity before any lookup. *)
-          match Hashtbl.find_opt store.comments (Board_work_ref.event_id w) with
-          | None -> rejected_or (Board_work.check w None)
-          | Some comment ->
-              let* decision = Board_work.check w comment.patchbay_work in
-              match decision with
-              | Confirmed | Rejected -> Ok decision
-              | Awaiting_confirmation -> rejected_or (Ok decision) in
-      w, resolution) witnesses
-
 let board_signal_hook : (addressed_board_signal -> unit) option Atomic.t =
   Atomic.make None
 
@@ -793,11 +751,6 @@ let list_posts ~reader ?(visibility_filter = None) ?hearth ?author_filter ?exclu
         |> sort_posts_in_memory ~sort_by
         |> List.take limit)
 
-let list_posts_unchecked ?visibility_filter ?hearth ?author_filter ?exclude_author_filter
-    ?post_kind_filter ?sort_by ?exclude_system ?exclude_automation ?limit () =
-  list_posts ~reader:Board_access.Operator ?visibility_filter ?hearth ?author_filter
-    ?exclude_author_filter ?post_kind_filter ?sort_by ?exclude_system ?exclude_automation ?limit ()
-
 let list_recent_posts_matching_author_unchecked ~author_matches ~limit () =
   Board.recent_posts_by_author (backend ()) ~author_matches ~limit
 ;;
@@ -908,16 +861,8 @@ let add_comment ~reader ~post_id ~author ~content ?parent_id ?ttl_hours ?attachm
   add_comment_with_unresolved ~reader ~post_id ~author ~content ?parent_id ?ttl_hours ?attachment_ids ()
   |> Result.map fst
 
-let current_vote_for_post ~reader ~voter ~post_id =
-  Board_voting.current_for_reader (backend ()) ~reader ~voter
-    ~target:(Board.Reaction_post, post_id)
-
-let current_vote_for_comment ~reader ~voter ~comment_id =
-  Board_voting.current_for_reader (backend ()) ~reader ~voter
-    ~target:(Board.Reaction_comment, comment_id)
-
 let current_votes ~reader ~voter ~targets =
-  Board_voting.current_for_reader_batch (backend ()) ~reader ~voter ~targets
+  Board.current_votes (backend ()) ~reader ~voter ~targets
 
 (* A vote is thread activity the voted-on author can act on, so it travels
    the same hook as comments and reactions. The signal's [author] is the
@@ -1211,17 +1156,6 @@ let stats ~reader () =
       "expired_pending", `Int expired_posts; "last_sweep", `Float store.last_sweep;
       "backend", `String "jsonl"])
 
-let list_comments ~reader ?(limit = 1000) () =
-  let store = backend () in
-  Board_core_persist.maybe_sweep store;
-  Board.with_lock store (fun () ->
-    Board_comments.list_newest_comments_unlocked
-      store
-      ~predicate:(fun (comment : Board.comment) ->
-        post_visible_in_store ~reader store (Board.Post_id.to_string comment.post_id))
-      ~limit
-      ())
-
 let list_hearths ~reader () =
   let store = backend () in
   (* Like the other Board reads, this schedules the periodic sweep and flush.
@@ -1251,13 +1185,9 @@ let set_closed ?authorize ~post_id ~closed_by ~successor ~summary () =
   write_post ~post_id Post_closed (fun store post_id ->
     Board.set_closed ?authorize store ~post_id ~closed_by ~successor ~summary ())
 
-let reopen_post ?authorize ~post_id () =
+let reopen ~authorize ~post_id =
   write_post ~post_id Post_reopened (fun store post_id ->
-    Board.reopen ?authorize store ~post_id)
-
-let reopen ~post_id = reopen_post ~post_id ()
-
-let reopen_authorized ~authorize ~post_id = reopen_post ~authorize ~post_id ()
+    Board.reopen ~authorize store ~post_id)
 
 let delete_post ~authorization ~post_id =
   let store = backend () in
@@ -1360,8 +1290,6 @@ let flush () =
   match Atomic.get backend_state with
   | Active (store, _, _) -> Board.flush_dirty store
   | Uninitialized -> ()
-
-let karma_score_for_direction = Board.karma_score_for_direction
 
 let get_karma_ledger ~reader ?agent ?(limit = max_int) () =
   let store = backend () in

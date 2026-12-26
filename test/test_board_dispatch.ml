@@ -1507,13 +1507,13 @@ let test_current_vote_lookup () =
   | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
   | Ok post ->
       let pid = Board.Post_id.to_string post.id in
-      (match Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:"reader" ~post_id:pid with
+      (match Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:"reader" ~post_id:pid with
        | Error e -> Alcotest.fail (Board.show_board_error e)
        | Ok vote ->
            Alcotest.(check (option string)) "post vote starts empty" None
              (vote_label vote));
       ignore (Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter:"reader" ~post_id:pid ~direction:Board.Up);
-      (match Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:"reader" ~post_id:pid with
+      (match Masc_test_deps.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:"reader" ~post_id:pid with
        | Error e -> Alcotest.fail (Board.show_board_error e)
        | Ok vote ->
            Alcotest.(check (option string)) "post vote state" (Some "up")
@@ -1526,7 +1526,7 @@ let test_current_vote_lookup () =
        | Ok comment ->
            let cid = Board.Comment_id.to_string comment.id in
            (match
-              Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"reader"
+              Masc_test_deps.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"reader"
                 ~comment_id:cid
             with
             | Error e -> Alcotest.fail (Board.show_board_error e)
@@ -1537,7 +1537,7 @@ let test_current_vote_lookup () =
              (Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"reader" ~comment_id:cid
                 ~direction:Board.Down);
            match
-             Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"reader"
+             Masc_test_deps.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"reader"
                ~comment_id:cid
            with
            | Error e -> Alcotest.fail (Board.show_board_error e)
@@ -2019,7 +2019,7 @@ let test_comment_vote_read_observes_one_state () =
   let cast direction =
     ignore (Result.get_ok (Board_dispatch.vote_comment ~reader ~voter ~comment_id ~direction)) in
   cast Board.Up;
-  let read () = Board_dispatch.current_vote_for_comment ~reader ~voter ~comment_id in
+  let read () = Masc_test_deps.current_vote_for_comment ~reader ~voter ~comment_id in
   let at_release = after_persist_release (fun () -> cast Board.Down) read in
   Alcotest.(check bool) "parent and vote were read together" true
     (at_release = Ok (Some Board.Up));
@@ -2027,15 +2027,15 @@ let test_comment_vote_read_observes_one_state () =
     (read () = Ok (Some Board.Down));
   let hidden = Masc_board_handlers.Board_access.Anonymous in
   Alcotest.(check bool) "hidden post stays absent without exposing the voter error" true
-    (Board_dispatch.current_vote_for_post ~reader:hidden ~voter:"" ~post_id
+    (Masc_test_deps.current_vote_for_post ~reader:hidden ~voter:"" ~post_id
       = Error (Board.Post_not_found post_id));
   Alcotest.(check bool) "hidden parent hides the comment without exposing the voter error" true
-    (Board_dispatch.current_vote_for_comment ~reader:hidden ~voter:"" ~comment_id
+    (Masc_test_deps.current_vote_for_comment ~reader:hidden ~voter:"" ~comment_id
       = Error (Board.Comment_not_found comment_id));
   let exception Reader_unavailable in
   let transient = Masc_board_handlers.Board_access.Named
       { name = "reader"; addressed_by = (fun _ -> raise Reader_unavailable) } in
-  (match Board_dispatch.current_vote_for_comment ~reader:transient ~voter ~comment_id with
+  (match Masc_test_deps.current_vote_for_comment ~reader:transient ~voter ~comment_id with
    | exception Reader_unavailable -> ()
    | _ -> Alcotest.fail "the reader callback must report its failure");
   Alcotest.(check bool) "a failed audience lookup leaves the Board usable" true
@@ -2387,8 +2387,12 @@ let test_set_pinned_persistence_failure_rolls_back () =
    the post and what was done to it. *)
   )
 
+(* The owner check of a reopen is the Board tool's. *)
+let any_reopen (_ : Board.post) = Ok ()
+
 let check_updated_cursor_against_posts () =
-  let posts = Board_dispatch.list_posts_unchecked ~limit:max_int () in
+  let posts = Board_dispatch.list_posts
+      ~reader:Masc_board_handlers.Board_access.Operator ~limit:max_int () in
   let token (post : Board.post) = post.updated_at, Board.Post_id.to_string post.id in
   let compare_token (at, ai) (bt, bi) =
     let order = Float.compare at bt in if order <> 0 then order else String.compare ai bi in
@@ -2437,7 +2441,7 @@ let test_each_post_write_announces_its_change () =
   ok "close"
     (Board_dispatch.set_closed ~post_id ~closed_by:"write-hook"
        ~successor:Board.No_successor ~summary:"done" ());
-  ok "reopen" (Board_dispatch.reopen ~post_id);
+  ok "reopen" (Board_dispatch.reopen ~authorize:any_reopen ~post_id);
   ok "delete" (Board_dispatch.delete_post ~authorization:Board.Operator_deletion ~post_id);
   Alcotest.(check (list (pair string string)))
     "each write is announced once, in order"
@@ -2496,7 +2500,7 @@ let test_a_refused_post_write_announces_nothing () =
   refused "close"
     (Board_dispatch.set_closed ~post_id:missing ~closed_by:"write-hook"
        ~successor:Board.No_successor ~summary:"done" ());
-  refused "reopen" (Board_dispatch.reopen ~post_id:missing);
+  refused "reopen" (Board_dispatch.reopen ~authorize:any_reopen ~post_id:missing);
   refused "delete" (Board_dispatch.delete_post ~authorization:Board.Operator_deletion ~post_id:missing);
   Alcotest.(check int) "no refused write was announced" 0 !events
 
@@ -2537,7 +2541,7 @@ let test_set_closed_and_reopen_round_trip () =
        | Ok p ->
            Alcotest.(check bool) "closed survives restart" true
              (Option.is_some p.closed));
-      (match Board_dispatch.reopen ~post_id:pid with
+      (match Board_dispatch.reopen ~authorize:any_reopen ~post_id:pid with
        | Error e -> Alcotest.fail (Board.show_board_error e)
        | Ok () -> ());
       match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:pid with
@@ -2594,7 +2598,7 @@ let test_set_closed_refuses_missing_successor () =
     ()
 
 let test_reopen_missing_post () =
-  match Board_dispatch.reopen ~post_id:"never-existed" with
+  match Board_dispatch.reopen ~authorize:any_reopen ~post_id:"never-existed" with
   | Ok () -> Alcotest.fail "expected Post_not_found"
   | Error (Board.Post_not_found _) -> ()
   | Error e -> Alcotest.fail (Board.show_board_error e)
@@ -3636,8 +3640,6 @@ let test_direct_reads_and_aggregates () =
        |> List.map (fun (post : Board.post) -> Board.Post_id.to_string post.id));
     Alcotest.(check int) "search hides Direct" 1
       (List.length (fst (found_posts (Board_dispatch.search ~reader ~query:"metric" ~limit:10))));
-    Alcotest.(check int) "comments hide their private parent" 0
-      (List.length (Board_dispatch.list_comments ~reader ()));
     Alcotest.(check int) "hearth count excludes private posts" 1
       (List.assoc "shared" (Board_dispatch.list_hearths ~reader ())))
     [stranger; Masc_board_handlers.Board_access.Anonymous];

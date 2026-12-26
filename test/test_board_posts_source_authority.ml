@@ -501,7 +501,7 @@ let test_cross_writer_projection base_path _workspace =
     ~summary:"continued by the second post" ());
   let closed = current store first in
   Alcotest.(check bool) "close was actually published" true (Option.is_some closed.closed);
-  require_board (Board.reopen store ~post_id:first_id);
+  require_board (Board.reopen ~authorize:(fun _ -> Ok ()) store ~post_id:first_id);
   let comment = require_board (Board.add_comment ~reader:Masc_board_handlers.Board_access.Operator store
     ~lookup:Recipient_lookup.none_declared ~post_id:first_id ~author:"source-reader"
     ~content:"persisted comment" ~ttl_hours:0 ()) in
@@ -837,7 +837,7 @@ let test_delete_cleanup_preserves_dependents base_path _workspace =
   let fresh = reloaded base_path 0 in
   load_comments fresh 0;
   Alcotest.(check int) "fresh reload has no orphan comments" 0
-    (List.length (Board.list_comments fresh ()));
+    (Hashtbl.length fresh.comments);
   ignore (require_post (create store "next write after settled deletion"));
   ignore (reloaded base_path 1)
 

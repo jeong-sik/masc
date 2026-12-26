@@ -504,7 +504,7 @@ let handle_reopen ~reader ~tool_name ~start_time args : Tool_result.result =
     | Error e -> Board_tool_format.error_of_board_error ~tool_name ~start_time e
     | Ok reopened_by ->
     let authorize = post_close_authorization ~reader ~action:"reopen" ~post_id ~actor:reopened_by in
-    match Board_dispatch.reopen_authorized ~authorize ~post_id with
+    match Board_dispatch.reopen ~authorize ~post_id with
     | Ok () ->
       Tool_result.make_ok
         ~tool_name

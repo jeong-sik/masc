@@ -397,7 +397,7 @@ let workspace_not_written store rejection =
   refused store ~seen:Source_file.Unread failure diagnostics; not_written failure diagnostics
 
 let row_line post =
-  Yojson.Safe.to_string (Board_content_json.persisted_post_to_yojson post) ^ "\n"
+  Yojson.Safe.to_string (Board_content_json.post_to_yojson post) ^ "\n"
 
 let not_encoded store exception_ backtrace =
   let diagnostics = [Raised_diagnostic { stage = Encode_posts; exception_; backtrace }] in

@@ -95,8 +95,8 @@ let test_stale_rewrite_preserves_accepted_vote base_path =
   let loaded = read_post restarted parent in
   Alcotest.(check int) "fresh counts include both accepted votes" 2 loaded.votes_up;
   List.iter (fun voter ->
-    match require (Board.current_vote_for_post restarted ~voter
-        ~post_id:(Board.Post_id.to_string parent.id)) with
+    match require (Masc_test_deps.current_vote restarted ~reader:Masc_board_handlers.Board_access.Operator
+        ~voter (Board.Reaction_post, Board.Post_id.to_string parent.id)) with
     | Some Board.Up -> ()
     | Some Board.Down | None -> Alcotest.fail "an accepted vote disappeared")
     ["first-voter"; "foreign-voter"]
@@ -116,8 +116,8 @@ let test_stale_append_cannot_adopt_a_foreign_ledger base_path =
   let restarted = fresh_store base_path in
   Alcotest.(check int) "fresh counts retain the one accepted vote" 1
     (read_post restarted parent).votes_up;
-  (match require (Board.current_vote_for_post restarted ~voter:"stale-voter"
-      ~post_id:(Board.Post_id.to_string parent.id)) with
+  (match require (Masc_test_deps.current_vote restarted ~reader:Masc_board_handlers.Board_access.Operator
+      ~voter:"stale-voter" (Board.Reaction_post, Board.Post_id.to_string parent.id)) with
    | None -> ()
    | Some _ -> Alcotest.fail "a refused append was replayed")
 
@@ -202,8 +202,8 @@ let test_known_append_publishes_before_reserved_cleanup base_path =
    | Board.Votes_readable _ -> ()
    | Votes_unobserved | Votes_publishing _ | Votes_refused _ | Votes_unsettled _ ->
      Alcotest.fail "a known append did not acknowledge its successful model publication");
-  (match require (Board.current_vote_for_post store ~voter:"cleanup-voter"
-      ~post_id:(Board.Post_id.to_string parent.id)) with
+  (match require (Masc_test_deps.current_vote store ~reader:Masc_board_handlers.Board_access.Operator
+      ~voter:"cleanup-voter" (Board.Reaction_post, Board.Post_id.to_string parent.id)) with
    | Some Board.Up -> ()
    | Some Board.Down | None -> Alcotest.fail "known append was not published before cleanup escaped");
   Alcotest.(check int) "the accepted vote changed the model exactly once" 1

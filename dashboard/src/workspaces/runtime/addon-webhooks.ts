@@ -22,7 +22,7 @@ import {
   expectStringElements,
   expectWireRecord,
 } from '../../lib/wire-decode'
-import { inJack, moduleAddrKey, outJack } from '../lanes/patchbay-address'
+import { inJack, moduleAddrKey, outJack } from '../../lib/patchbay-address'
 import type { DeclarationDocument } from './addon-declaration'
 import {
   type RootFieldChange,

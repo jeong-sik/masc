@@ -1,6 +1,6 @@
 /** One line from an event to a Keeper: why it cannot be laid, and what is said about one that is. */
 
-import { inJack, moduleAddrKey, outJack, type ParsedModuleAddr } from '../patchbay-address'
+import { inJack, moduleAddrKey, outJack, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import {
   canConnectJacks, humanFilterLabel, humanGateLabel, parseInJack, parseOutJack, patchRequiresOperatorAuthority,
   rejectReasonCode, WAKE_OPTIONS, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,

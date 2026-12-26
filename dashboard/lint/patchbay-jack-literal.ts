@@ -1,13 +1,13 @@
 // A JS plugin rule, as lint/route-path-literal.ts explains.
 //
-// A patchbay jack is `<module>.out.<port>` or `<module>.in.<port>`, and src/workspaces/lanes/patchbay-address.ts
+// A patchbay jack is `<module>.out.<port>` or `<module>.in.<port>`, and src/lib/patchbay-address.ts
 // is the one file that writes and splits that text. A string or template literal that holds one of the two
 // markers is a jack built or cut by hand, and is reported. Tests keep their own spelling, which is how they pin
 // the text the code builds, so the config leaves them out.
 
 const JACK_MARKER = /\.(in|out)\./
 const MESSAGE =
-  'Build a jack with outJack or inJack of src/workspaces/lanes/patchbay-address.ts, and split one with splitOutJack or splitInJack.'
+  'Build a jack with outJack or inJack of src/lib/patchbay-address.ts, and split one with splitOutJack or splitInJack.'
 
 type Node = { readonly type: string }
 type Literal = Node & { readonly value: unknown }

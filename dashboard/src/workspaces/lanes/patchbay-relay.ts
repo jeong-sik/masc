@@ -8,7 +8,7 @@
  */
 
 import { graphql, readInlineData } from 'relay-runtime'
-import type { PatchbayCablePassagesQuery } from '../../__generated__/PatchbayCablePassagesQuery.graphql'
+import { fetchCablePassages } from '../../api/patchbay-cable-passages'
 import type { PatchbayRelayCancelCheckRunMutation } from '../../__generated__/PatchbayRelayCancelCheckRunMutation.graphql'
 import type { PatchbayDockQuery } from '../../__generated__/PatchbayDockQuery.graphql'
 import type { PatchbayDockTargetsQuery } from '../../__generated__/PatchbayDockTargetsQuery.graphql'
@@ -38,10 +38,10 @@ import type { PatchbayRelaySavePatchMutation } from '../../__generated__/Patchba
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
-import { splitInJack, splitOutJack, type JackParts } from './patchbay-address'
+import { splitInJack, splitOutJack, type JackParts } from '../../lib/patchbay-address'
 import { commitPatchbayMutation, failClosedDecode, getPatchbayEnvironment } from '../../api/patchbay-environment'
 import { setKeeperGroup } from '../../api/patchbay-relay'
-import { decodeCablePassages, patchbayCablePassagesQuery, type ReadCablePassages } from './patchbay-cable-passages'
+import { decodeCablePassages, type ReadCablePassages } from './patchbay-cable-passages'
 import {
   decodeDockOutcome,
   decodeDockTargetsOutcome,
@@ -89,7 +89,7 @@ import type {
   PatchbayUtilityKind,
   PatchbayWakeMode,
 } from './patchbay-model'
-import { decodeUndeliveredReason } from './patchbay-undelivered'
+import { decodeUndeliveredReason } from '../../lib/patchbay-delivery'
 import { decodeWalkRefusal, type WalkRefusal } from './patchbay-walk-law'
 
 export type SavePatchOutcome =
@@ -1439,11 +1439,7 @@ export const defaultPatchbayTransport: PatchbayTransport = {
   },
 
   async cablePassages(patchId, cableId, fromJack, toJack, limit, signal) {
-    const res = await fetchRelayQuery<PatchbayCablePassagesQuery>(
-      patchbayCablePassagesQuery,
-      { patchId, cableId, fromJack, toJack, limit },
-      { signal, environment: getPatchbayEnvironment() },
-    )
+    const res = await fetchCablePassages({ patchId, cableId, fromJack, toJack, limit }, signal)
     if (!res.ok) return res
     const outcome = decodeCablePassages(res.value.patchbayCablePassages)
     return outcome.ok ? outcome : err(failClosedDecode(outcome.error))

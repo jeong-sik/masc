@@ -12,7 +12,7 @@ import { turnDoingBrief } from '../../keepers/turn-doing'
 import type { KeeperRosterItem, KeeperWaitingSummary } from '../../keepers/types'
 import type { TaskItem } from '../../work/types'
 import { indexTasks, keeperActivity, keeperTaskText, readKeeper, type TurnView } from '../lanes-model'
-import { moduleAddrKey, type ParsedModuleAddr } from '../patchbay-address'
+import { moduleAddrKey, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import {
   humanModuleTitle,
   type PatchbayCable,

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { KeeperTurnsObservation } from '../keepers/turn-elapsed'
-import { splitInJack } from './patchbay-address'
+import { splitInJack } from '../../lib/patchbay-address'
 import { wakeModeText, type InboundCables, type KeeperNowIndex } from './patchbay-keeper-card'
 import {
   cableDelivery,

@@ -6,7 +6,7 @@
  * answer.
  */
 
-import { moduleAddrKey } from '../patchbay-address'
+import { moduleAddrKey } from '../../../lib/patchbay-address'
 import {
   cableDelivery, createEmptyPatch, judgesToolCalls, newCable, nextUniqueSlug, parseInJack, parseOutJack, wakeOptionsFor,
   type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,

@@ -4,7 +4,7 @@
  */
 
 import { useMemo } from 'react'
-import { moduleAddrKey, parseModuleAddr, splitInJack } from './patchbay-address'
+import { moduleAddrKey, parseModuleAddr, splitInJack } from '../../lib/patchbay-address'
 import { shownScope } from './patchbay-hidden-modules'
 import {
   DOMAIN_SOURCES,

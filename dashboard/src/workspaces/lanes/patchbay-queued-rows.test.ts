@@ -15,7 +15,8 @@ import type {
   PatchbayRoutedCable,
   PatchbaySnapshot,
 } from './patchbay-model'
-import { QUEUED_ROWS_TEXT, queuedBeyondLogText, unreadQueuesText } from './patchbay-queued-rows'
+import { QUEUED_ROWS_TEXT, queuedBeyondLogText } from './patchbay-queued-rows'
+import { unreadQueuesText } from '../../lib/patchbay-delivery'
 import { savedPassageRoute } from './patchbay-rack-cables'
 
 /** A moment the fixtures read time against, in epoch seconds. */

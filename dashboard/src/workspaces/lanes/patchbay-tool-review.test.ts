@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { inJack, outJack } from './patchbay-address'
+import { inJack, outJack } from '../../lib/patchbay-address'
 import { CableStrip } from './patchbay-cable-strip'
 import { parseEffectFilter } from './patchbay-effect-filter'
 import { Judges } from './patchbay-judges'

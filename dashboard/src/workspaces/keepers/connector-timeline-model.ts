@@ -1,4 +1,5 @@
 import { receiptDocumentSearch } from './connector-message-data'
+import type { PATCH_ACTIVITY } from '../../lib/patchbay-delivery'
 import type { TimelinePeriod } from './connector-call-window'
 import { accountNameProblem } from '../../lib/oauth-account'
 import type { TimelineDecision } from './connector-decision-model'
@@ -84,8 +85,8 @@ export interface TimelinePatch {
   readonly to: string
   readonly status: string
   readonly connection: { providerId: 'patchbay'; providerLabel: 'Patchbay' }
-  readonly operation: '마지막 신호' | 'Keeper 대기열에 남음' | '전하지 않음'
-  readonly outcome: 'signal' | 'pending' | 'attention'
+  readonly operation: (typeof PATCH_ACTIVITY)[keyof typeof PATCH_ACTIVITY]
+  readonly outcome: keyof typeof PATCH_ACTIVITY
   readonly instant: Date | null
   readonly day: string
   readonly scopes: readonly ActivityScope[]

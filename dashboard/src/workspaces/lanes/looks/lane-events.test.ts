@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { outJack } from '../patchbay-address'
+import { outJack } from '../../../lib/patchbay-address'
 import type { PatchbayCable } from '../patchbay-model'
 import { DESK, desk, DRAFT, FILED, flow, inbox, line } from './lane-desk.test-fixture'
 import { eventLabel } from './event-name'

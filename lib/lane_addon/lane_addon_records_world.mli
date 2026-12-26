@@ -20,4 +20,6 @@ val read :
 
 val keep : store:Lane_addon_store.t -> position -> (string, string) result
 (** Retain just the position of the last item that fit. Use [initial]
-    when the page is empty, including when a first read skips older rows. *)
+    when the page is empty, including when a first read skips older rows.
+    A Task or Goal cursor can share a full map with other pages under
+    the same grant. Resuming one reads at most one such map. *)

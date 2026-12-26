@@ -11,7 +11,9 @@ type error = Invalid_cursor | Unreadable of string
    revision can be written in the same second. Compare with what was
    actually read rather than treating a wall clock as a sequence number. *)
 type mark = Revision of int | Snapshot of string
-type position = { scope : Yojson.Safe.t; seen : mark Ids.t; previous : string option }
+type retained = { hash : string; entries : mark Ids.t }
+type previous = { received : retained; base : retained option }
+type position = { scope : Yojson.Safe.t; seen : mark Ids.t; previous : previous option }
 type reading = {
   initial : position;
   items : (position * (Yojson.Safe.t, string) result) Seq.t;
@@ -26,26 +28,74 @@ let scope source_id source =
     | Goals -> "goals" in
   `List [`String source_id; `String kind]
 
-let keep ~store { scope; seen; previous } =
-  let encode (id, mark) =
-    id, (match mark with Revision n -> `Int n | Snapshot hash -> `String hash) in
-  let json = `Assoc (List.map encode (Ids.bindings seen)) in
-  match previous with
-  | Some hash when String.equal hash (Agent_core_sha256.hex (Yojson.Safe.to_string json)) -> Ok hash
-  | None | Some _ -> Lane_addon_store.keep_record_cursor store ~scope json
+let encode = function Revision n -> `Int n | Snapshot hash -> `String hash
+let full entries = `Assoc (List.map (fun (id, mark) -> id, encode mark) (Ids.bindings entries))
+let bytes json = String.length (Yojson.Safe.to_string json)
 
-let restore source = function
-  | `Assoc fields ->
-    let item acc (id, value) =
-      let* seen = acc in
-      if Ids.mem id seen then Error "duplicate record cursor identity"
-      else match source, value with
-        | Artifacts _, `Int n when n > 0 && Published_artifact.valid_id id -> Ok (Ids.add id (Revision n) seen)
-        | (Tasks | Goals), `String hash when String_util.is_lowercase_sha256_hex hash ->
-          Ok (Ids.add id (Snapshot hash) seen)
-        | (Artifacts _ | Tasks | Goals), _ -> Error "invalid record cursor position" in
-    List.fold_left item (Ok Ids.empty) fields
+(* Each change set names a full map directly. Never follow a chain of
+   pages to resume a long-running reader. A growing collection can make
+   the changes as large as the base before they reach the current size. *)
+let keep ~store { scope; seen; previous } =
+  let save = Lane_addon_store.keep_record_cursor store ~scope in
+  match previous with
+  | Some { received; _ } when Ids.equal ( = ) seen received.entries -> Ok received.hash
+  | None | Some { base = None; _ } -> save (full seen)
+  | Some { base = Some base; _ } ->
+    let difference _ before after =
+      if before = after then None else Some (Option.fold ~none:`Null ~some:encode after) in
+    let changes = Ids.merge difference base.entries seen in
+    if Ids.is_empty changes then Ok base.hash
+    else
+      let delta = `List [`String base.hash; `Assoc (Ids.bindings changes)] in
+      let size = bytes delta and current = full seen in
+      if size < bytes current && size < bytes (full base.entries) then save delta
+      else save current
+
+let decode_entries decode fields =
+  let item acc (id, value) =
+    let* seen = acc in
+    if id = "" || String.trim id <> id || Ids.mem id seen then Error "invalid record cursor identity"
+    else
+      let* mark = decode id value in
+      Ok (Ids.add id mark seen) in
+  List.fold_left item (Ok Ids.empty) fields
+
+let decode_mark source id value =
+  match source, value with
+  | Artifacts _, `Int n when n > 0 && Published_artifact.valid_id id -> Ok (Revision n)
+  | (Tasks | Goals), `String hash when String_util.is_lowercase_sha256_hex hash -> Ok (Snapshot hash)
+  | (Artifacts _ | Tasks | Goals), _ -> Error "invalid record cursor position"
+
+let restore_full source = function
+  | `Assoc fields -> decode_entries (decode_mark source) fields
   | _ -> Error "invalid record cursor"
+
+let restore ~store ~source ~scope hash saved =
+  let received entries base = Ok { received = { hash; entries }; base } in
+  match source, saved with
+  | (Tasks | Goals), `List [`String base_hash; `Assoc (_ :: _ as fields)] ->
+    (* The worker's cursor authorizes neither an arbitrary blob nor a
+       full map from another grant. Verify both links under this scope. *)
+    let* stored = Lane_addon_store.read_record_cursor store ~scope base_hash in
+    let* entries = match stored with
+      | None -> Error "record cursor base is unavailable"
+      | Some full -> restore_full source full in
+    let decode id value =
+      match value with
+      | `Null when Ids.mem id entries -> Ok None
+      | value ->
+        let* mark = decode_mark source id value in
+        if Ids.find_opt id entries = Some mark then Error "unchanged record in cursor changes"
+        else Ok (Some mark) in
+    let* changes = decode_entries decode fields in
+    let apply id change values = Ids.update id (fun _ -> change) values in
+    received (Ids.fold apply changes entries) (Some { hash = base_hash; entries })
+  | (Tasks | Goals | Artifacts _), full ->
+    let* entries = restore_full source full in
+    let base = match source with
+      | Tasks | Goals -> Some { hash; entries }
+      | Artifacts _ -> None in
+    received entries base
 
 let storage result = Result.map_error (fun detail -> Unreadable detail) result
 
@@ -57,8 +107,8 @@ let resume ~store ~source ~scope = function
     (match saved with
      | None -> Error Invalid_cursor
      | Some json ->
-       let* seen = storage (restore source json) in
-       Ok (None, { scope; seen; previous = Some hash }))
+       let* previous = storage (restore ~store ~source ~scope hash json) in
+       Ok (None, { scope; seen = previous.received.entries; previous = Some previous }))
 
 type item = {
   id : string;

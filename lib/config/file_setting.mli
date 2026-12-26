@@ -68,6 +68,15 @@ val judge_stderr_bytes : int t
     the judge. The refusal is the last thing a program reports, and the row is
     durable while a program can print megabytes before it. *)
 
+val judge_reads_instructions_and_results : bool t
+(** Whether the judge of an approval and the judges of patches are shown what the
+    finished calls of the turn gave back, and the first of them also the instructions
+    of the Keeper and its group and the description of a tool whose effect the host
+    does not know. Off as shipped: a judge's model can belong to another provider than
+    the Keeper's, and turning on automatic judging does not say that these texts may
+    go there. Off, a judge is asked the question it was asked before there was this
+    setting. *)
+
 (** {1 Starting Keepers} *)
 
 val keeper_retry_sec : int t

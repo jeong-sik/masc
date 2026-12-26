@@ -56,6 +56,7 @@ import { resourceCache, type FetchReason, type Observed } from '../../core/resou
 import { apiGet, apiMutate, decodeFailed } from '../../core/transport'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
+import { JUDGE_READS_MORE } from '../settings/judge-reading-name'
 import { askProgressOf, sendPutDown, toastOutcome } from '../../shell/ask-progress'
 import {
   isMobileViewport, pushShellToast, recordedAsks, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk,
@@ -1961,7 +1962,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               <div className="wk-notice wk-notice--err" role="alert">작업 공간 Gate 모드 상태 오류 · ${gate.gateModeError}</div>
             `}
             ${(gate.gateMode !== null || gate.externalGateMode !== null) && html`
-              <p className="wk-muted-sm">자동 판정은 Keeper와 그룹의 지시문, 도구가 반환한 내용을 판정 모델 제공자에게 보냅니다. Keeper가 사용하는 모델과 제공자가 다를 수 있습니다.</p>
+              <p className="wk-muted-sm">자동 판정은 도구 호출과 그 턴의 대화를 판정 모델의 제공자에게 보냅니다. Keeper와 그룹의 지시문, 도구가 돌려준 글은 설정에서 「${JUDGE_READS_MORE}」를 켜야 보냅니다. 판정 모델의 제공자는 Keeper의 제공자와 다를 수 있습니다.</p>
             `}
             ${gate.gateMode !== null && html`
               <div className="wk-row-wrap">

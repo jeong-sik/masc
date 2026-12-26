@@ -800,6 +800,11 @@ let all =
       ~consumers:[ "Keeper_gate_authorization" ]
       ~category:Turn
       "Bytes of a refused trial run's error output given to the automatic approval judge"
+  ; file_setting File_setting.judge_reads_instructions_and_results Boolean display_bool
+      ~consumers:
+        [ "Keeper_tools_agent_core_bundle"; "Hitl_summary_flow_prepare"; "Keeper_gate_cable" ]
+      ~category:Turn
+      "Send the Keeper's instructions, tool results and tool descriptions to the judges' models"
   ; setting
       ~range:
         (float_range

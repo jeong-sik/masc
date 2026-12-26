@@ -124,7 +124,33 @@ let drop_thinking_blocks ?(keep_newest = 0) context =
   stripped, !dropped
 ;;
 
+(* What {!Keeper_gate_causal_context.for_judge} adds to a snapshot. The row of a call
+   can hold it from a time when the judges were shown it. *)
+let without_results context =
+  let without name = List.filter (fun (key, _) -> not (String.equal key name)) in
+  let call = function
+    | `Assoc fields -> `Assoc (without Keeper_gate_types.returned_key fields)
+    | other -> other
+  in
+  match context with
+  | `Assoc fields ->
+    `Assoc
+      (without Keeper_gate_types.tool_description_key fields
+       |> List.map (fun (key, value) ->
+         match value with
+         | `List calls when String.equal key Keeper_gate_types.completed_calls_key ->
+           key, `List (List.map call calls)
+         | _ -> key, value))
+  | other -> other
+;;
+
+let shown_to_judge ~reads_results ~keep_newest context =
+  (if reads_results then context else without_results context)
+  |> drop_thinking_blocks ~keep_newest
+;;
+
 let instructions_key = "keeper_instructions"
+let request_context_key = "request_context"
 
 let instructions_told = Json_util.assoc_member_opt instructions_key
 
@@ -151,7 +177,7 @@ let declared_instructions (entry : pending_approval) =
     []
 ;;
 
-let project_context_bundle ~host_context ~instructions ~keep_newest
+let project_context_bundle ~host_context ~instructions ~reads_results ~keep_newest
       ~(entry : pending_approval) =
   let request_identity =
     [ "keeper_name", `String entry.keeper_name ]
@@ -176,16 +202,14 @@ let project_context_bundle ~host_context ~instructions ~keep_newest
   match entry.request_context with
   | Some request_context ->
     let request_context, thinking_dropped =
-      drop_thinking_blocks
-        ~keep_newest
-        request_context
+      shown_to_judge ~reads_results ~keep_newest request_context
     in
     `Assoc
       (request_identity
        @ [ "partial_context", `Bool false
          ; "thinking_blocks_omitted", `Int thinking_dropped
          ; "host_context", host_context
-         ; "request_context", request_context
+         ; request_context_key, request_context
          ])
   | None ->
     `Assoc
@@ -222,9 +246,9 @@ let rec redact_json_atoms ~redact_text = function
   | (`String _ | `Bool _ | `Null) as value -> value
 ;;
 
-let capture_context_bundle ~(entry : pending_approval) =
+let capture_context_bundle ~reads_results ~(entry : pending_approval) =
   let host_context = Keeper_gate_host_context.for_approval entry in
-  let instructions = declared_instructions entry in
+  let instructions = if reads_results then declared_instructions entry else [] in
   let keep_newest =
     match entry.request_context with
     | Some _ -> File_setting.(read judge_thinking_blocks)
@@ -250,9 +274,35 @@ let capture_context_bundle ~(entry : pending_approval) =
     let masked = redact_text printed in
     name, (if String.equal printed masked then value else `String masked)
   in
-  match project_context_bundle ~host_context ~instructions ~keep_newest ~entry with
+  match
+    project_context_bundle ~host_context ~instructions ~reads_results ~keep_newest ~entry
+  with
   | `Assoc fields -> `Assoc (List.map redact_field fields)
   | value -> value
+;;
+
+let named_first names fields =
+  List.filter_map
+    (fun name -> Option.map (fun value -> name, value) (List.assoc_opt name fields))
+    names
+  @ List.filter (fun (name, _) -> not (List.mem name names)) fields
+;;
+
+(* A provider whose cache goes by the start of a text reads there what the question before
+   began with, at a small part of the price. *)
+let shared_first bundle =
+  let of_field (name, value) =
+    match value with
+    | `Assoc fields when String.equal name request_context_key ->
+      name, `Assoc (named_first [ "initial"; Keeper_gate_types.completed_calls_key ] fields)
+    | _ -> name, value
+  in
+  match bundle with
+  | `Assoc fields ->
+    `Assoc
+      (List.map of_field fields
+       |> named_first [ "keeper_name"; instructions_key; request_context_key ])
+  | other -> other
 ;;
 
 (* ── MASC domain validation ─────────────────────── *)

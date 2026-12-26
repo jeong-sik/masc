@@ -35,9 +35,7 @@ type prepared_flow =
 (* A CLI slot is asked one prompt: the output contract and the context bundle,
    the same bytes the HTTP messages carry after the system prompt. *)
 let cli_prompt ~context_bundle =
-  Hitl_judge_original.canonical_output_contract ()
-  ^ "\n\n"
-  ^ Hitl_judge_original.question_text context_bundle
+  Hitl_judge_original.canonical_output_contract () ^ "\n\n" ^ Yojson.Safe.to_string context_bundle
 ;;
 
 let registry_error error =
@@ -81,15 +79,24 @@ let tells_place (entry : pending_approval) =
 let prepare_flow
       ~(entry : pending_approval)
   =
+  (* Read once, for the question and for the text that explains it. A judge that may not
+     read more is asked as it was before there was more to read, in the same order. *)
+  let reads_results = File_setting.(read judge_reads_instructions_and_results) in
   let* context_bundle =
-    Hitl_summary_request.capture_context_bundle ~entry
+    Hitl_summary_request.capture_context_bundle ~reads_results ~entry
     |> Lane_addon_action.canonical
+  in
+  let context_bundle =
+    if reads_results
+    then Hitl_summary_request.shared_first context_bundle
+    else context_bundle
   in
   let* system_prompt =
     system_prompt
       ~tells_place:(tells_place entry)
       ~tells_instructions:
         (Option.is_some (Hitl_summary_request.instructions_told context_bundle))
+      ~tells_results:reads_results
     |> Result.map_error (fun detail ->
       "HITL Gate judgment prompt unavailable: " ^ detail)
   in
@@ -108,8 +115,14 @@ let prepare_flow
 ;;
 
 let snapshot_topology_readiness () =
+  let reads_results = File_setting.(read judge_reads_instructions_and_results) in
   (* The longest of the texts, so that none is missing when a call needs it. *)
-  let* system_prompt = system_prompt ~tells_place:true ~tells_instructions:true in
+  let* system_prompt =
+    system_prompt
+      ~tells_place:true
+      ~tells_instructions:reads_results
+      ~tells_results:reads_results
+  in
   let* registry = Registry.current () |> Result.map_error registry_error in
   let* resolved =
     Registry.resolve_lane registry ~lane_id

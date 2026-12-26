@@ -149,7 +149,7 @@ let captured t ~calls ~more : Keeper_gate.causal_context =
     let completed_calls, omitted = completed_calls_within_budget newest_first in
     `Assoc
       ([ "initial", t.initial
-       ; "completed_tool_calls", `List (calls completed_calls)
+       ; Keeper_gate_types.completed_calls_key, `List (calls completed_calls)
        ; "completed_tool_calls_omitted", `Int omitted
        ]
        @ more)
@@ -171,13 +171,14 @@ let with_results ~base_path ~keeper_name = function
              | Held text -> as_shown ~secrets text
              | Left_out bytes -> left_out bytes
            in
-           `Assoc (call.fields @ [ "returned", `String returned ]))
+           `Assoc (call.fields @ [ Keeper_gate_types.returned_key, `String returned ]))
         calls)
 ;;
 
 let for_judge ~base_path ~keeper_name ?tool_description t =
   let described text =
-    "tool_description", `String (String_util.sanitize_utf8 text |> head_and_tail)
+    ( Keeper_gate_types.tool_description_key
+    , `String (String_util.sanitize_utf8 text |> head_and_tail) )
   in
   captured
     t

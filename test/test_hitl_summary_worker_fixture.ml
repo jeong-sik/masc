@@ -10,8 +10,12 @@ module Request = Masc.Hitl_summary_request
 
 let yojson = testable Yojson.Safe.pretty_print Yojson.Safe.equal
 
-let context_bundle entry =
-  match Request.capture_context_bundle ~entry |> Masc.Lane_addon_action.canonical with
+let captured ?(reads_results = false) entry =
+  Request.capture_context_bundle ~reads_results ~entry
+;;
+
+let context_bundle ?reads_results entry =
+  match captured ?reads_results entry |> Masc.Lane_addon_action.canonical with
   | Ok bundle -> bundle
   | Error detail -> fail detail
 ;;

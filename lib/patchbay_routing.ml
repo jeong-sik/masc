@@ -106,18 +106,16 @@ let trigger_addon_refresh ~(config : Workspace.config) ~authority ~run_id
         run_id installation_id detail;
       Patchbay_passage.Refused { detail }
 
-(* What a host publishes when the work a cable started ends ([emit_for_host]).
-   [happened_at] is when it ended, as the host's receipt recorded it.
-   [outcome] is what a deliberation concluded, for the Keepers a cable tells
-   of its end. *)
-type host_emit =
-  happened_at:float ->
-  outcome:string option ->
-  Patchbay_signal.trigger_envelope ->
-  (unit, string) result
+(* Each host returns the event with the identity its receiver needs.
+   Add-ons publish across the workspace. Panels and walks are patch-local. *)
+type exits = {
+  addon : Patchbay_addon_host.emit;
+  panel : Patchbay_fusion_host.emit;
+  walk : Patchbay_walk_host.exits;
+}
 
 let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
-    ~(emit : host_emit) ~walk_exits ~members_unread
+    ~exits ~members_unread
     (effect_ : Patchbay_engine.dispatched_effect) : Patchbay_keeper_delivery.delivery_outcome =
   let line ~patch_id ~cable_id ~ends ~envelope ~receiver outcome =
     Patchbay_keeper_delivery.record_passage ~config ~now ~patch_id ~cable_id ~ends ~envelope ~receiver
@@ -275,7 +273,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
         ~receiver:
           (Patchbay_passage.Addon_act { run_id; installation_id; action_id })
         (Patchbay_keeper_delivery.settled_delivery_of_passage
-           (Patchbay_addon_host.dispatch_act ~config ~emit:(emit ~outcome:None)
+           (Patchbay_addon_host.dispatch_act ~config ~emit:exits.addon
               ~event:envelope
               { Patchbay_addon_driver.request_id
               ; patch_id
@@ -291,23 +289,20 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
   | Patchbay_engine.Trigger_fusion_deliberate
       { patch_id
       ; authority = Patchbay_engine.Operator_declared
-      ; preset
-      ; graph
+      ; wiring
       ; subject_key = (_ : string)
       ; envelope
       ; cable_id
       ; ends
       } ->
       line ~patch_id ~cable_id ~ends ~envelope
-        ~receiver:(Patchbay_passage.Fusion { preset })
+        ~receiver:(Patchbay_passage.Fusion { preset = Patchbay_fusion_wiring.preset wiring })
         (Patchbay_keeper_delivery.settled_delivery_of_passage
            (Patchbay_fusion_host.dispatch_deliberate
               ~ground:(fun () -> Patchbay_fusion_host.live_ground ~config)
-              ~config
-              ~emit:(fun ~happened_at ~outcome envelope ->
-                emit ~happened_at ~outcome:(Some outcome) envelope)
+              ~config ~emit:exits.panel
               ~headline:(Patchbay_event_words.note_sentence (Patchbay_event_words.envelope_note envelope))
-              ~patch_id ~cable_id ~preset ~graph envelope))
+              ~patch_id ~cable_id ~wiring envelope))
   | Patchbay_engine.Trigger_patch_walk
       { patch_id
       ; authority = Patchbay_engine.Operator_declared
@@ -322,7 +317,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
         (Patchbay_keeper_delivery.settled_delivery_of_passage
            (Patchbay_walk_host.dispatch_run
               ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
-              ~config ~exits:walk_exits
+              ~config ~exits:exits.walk
               ~headline:(Patchbay_event_words.note_sentence (Patchbay_event_words.envelope_note envelope))
               ~patch_id ~walk ~reviewer envelope))
 
@@ -330,13 +325,13 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
    answers each effect with what became of it. A delivery that is cancelled
    leaves the lines already added as they are, so the screens are told on
    that way out too. *)
-let execute_effects ~config ~now ?happened_at ?outcome ~emit ~walk_exits
+let execute_effects ~config ~now ?happened_at ?outcome ~exits
     ~members_unread ~announce effects =
   match
     List.fold_left
       (fun answered effect_ ->
         ( effect_,
-          execute_effect ~config ~now ?happened_at ?outcome ~emit ~walk_exits
+          execute_effect ~config ~now ?happened_at ?outcome ~exits
             ~members_unread effect_ )
         :: answered)
       [] effects
@@ -720,12 +715,11 @@ let walk_send_result ~patch routed cable_id =
       then Patch_walk_laws.Send_already_accepted
       else Patch_walk_laws.Send_refused
 
-(* Which cables a pass starts from. [Every_cable] is every cable of the
-   patches as they stand when the pass starts. A walk's end goes only through
-   cables of the patch that declares the walk, in the patches its host
-   read. *)
+(* A panel names the patch to read. A walk also supplies the reading it
+   compared with its receipt and the cable ids still waiting for an answer. *)
 type via =
   | Every_cable
+  | Panel_cables of string
   | Walk_cables of {
       patches : patches_read;
       patch_id : string;
@@ -739,6 +733,8 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
   let { enabled = enabled_patches; unread = patches_unread }, step =
     match via with
     | Every_cable -> (read_patches ~config_root, Patchbay_engine.step_trigger)
+    | Panel_cables patch_id ->
+        (read_patches ~config_root, Patchbay_engine.step_panel_end ~patch_id)
     | Walk_cables { patches; patch_id; cable_ids } ->
         (patches, Patchbay_engine.step_walk_end ~patch_id ~cable_ids)
   in
@@ -801,7 +797,9 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
       in
       let run effects =
         execute_effects ~config ~now ?happened_at ?outcome
-          ~emit:(emit_for_host ~config) ~walk_exits:(walk_exits ~config)
+          ~exits:{ addon = emit_for_addon ~config;
+                   panel = emit_for_panel ~config;
+                   walk = walk_exits ~config }
           ~members_unread
           ~announce:(fun () ->
             match effects with
@@ -827,16 +825,18 @@ and route ~config ?now ?happened_at ?goal_links ?outcome ~subject_owner
   in
   pass.run pass.effects
 
-(* What a host publishes when the work a cable started ends: an add-on act's
-   completion, a deliberation's end. A walk's end goes by [walk_exits]. It
-   starts a routing pass of its own. The host keeps its receipt owing the
-   signal until this answers [Ok], and publishes the signal again on the next
-   maintenance tick ([offer_host_signals]). *)
-and emit_for_host ~config : host_emit =
- fun ~happened_at ~outcome envelope ->
+(* The host keeps the signal pending until its pass answers [Ok].
+   A replay uses the same time and, for a panel, the same patch id. *)
+and emit_for_addon ~config : Patchbay_addon_host.emit =
+ fun ~happened_at envelope ->
   kept_pass ~on_refusal:Keep_retryable (fun () ->
-      plan ~config ~happened_at ?outcome ~subject_owner:Owner_in_backlog
-        envelope)
+      plan ~config ~happened_at ~subject_owner:Owner_in_backlog envelope)
+
+and emit_for_panel ~config : Patchbay_fusion_host.emit =
+ fun ~patch_id ~happened_at ~outcome envelope ->
+  kept_pass ~on_refusal:Keep_retryable (fun () ->
+      plan ~config ~happened_at ~outcome ~via:(Panel_cables patch_id)
+        ~subject_owner:Owner_in_backlog envelope)
 
 (* How a walk's result leaves. The host compares the patch read here with the
    one its receipt settled with, and the result is routed by the same

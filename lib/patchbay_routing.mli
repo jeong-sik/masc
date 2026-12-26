@@ -61,8 +61,9 @@ val emit_trigger :
   ?now:float ->
   Patchbay_signal.trigger_envelope ->
   Patchbay_engine.dispatched_effect list
-(** Routes [envelope] across the active enabled patches, runs the effects,
-    and announces a refresh when there were any. Nothing is read or written
+(** Routes a workspace event across the active enabled patches, runs the effects,
+    and announces a refresh when there were any. A panel or walk result
+    needs its receipt's patch id and sends nothing here. Nothing is read or written
     for the engine itself. Every pass reads the patch files, in a pool job
     when the calling fiber can wait for one. The groups and the Keepers are
     read only for an event that some enabled patch's cable leaves a port for;
@@ -107,12 +108,6 @@ val next_event_id : prefix:string -> string
 val config_root_of : Workspace.config -> string
 
 val broadcast_patchbay_updated : effect_count:'a -> unit
-
-type host_emit =
-  happened_at:float ->
-  outcome:string option ->
-  Patchbay_signal.trigger_envelope ->
-  (unit, string) result
 
 val gate_reader : config:Workspace.config -> groups:(Patchbay_engine.group_roster list * (Patchbay_first_class.slug -> string option) * (Patchbay_first_class.slug -> String.t Patchbay_loop_laws.Roles.roster) * String.t list) Lazy.t -> assuming:(Patchbay_first_class.slug * String.t) option -> Patchbay_signal.gate_condition -> Patchbay_engine.gate_reading
 
@@ -171,6 +166,7 @@ val left_a_row : Patchbay_keeper_delivery.delivery_outcome -> bool
 
 type via =
   | Every_cable
+  | Panel_cables of string
   | Walk_cables of {
       patches : patches_read;
       patch_id : string;
@@ -183,4 +179,9 @@ val emit_best_effort : label:string -> config:Workspace.config -> ?now:float -> 
 
 val plan : config:Workspace.config -> ?now:float -> ?happened_at:float -> ?goal_links:Patchbay_signal.goal_links -> ?outcome:string -> ?via:via -> subject_owner:subject_owner -> Patchbay_signal.trigger_envelope -> pass
 
-val emit_for_host : config:Workspace.config -> host_emit
+val emit_for_addon : config:Workspace.config -> Patchbay_addon_host.emit
+(** An add-on action's completion is heard across the workspace. *)
+
+val emit_for_panel : config:Workspace.config -> Patchbay_fusion_host.emit
+(** A panel's result goes to the patch in its receipt. Replaying a pending
+    result uses the same route as the first delivery. *)

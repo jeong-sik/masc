@@ -317,7 +317,7 @@ let on_addon_action_settled ~base_path ~instance_id:_ ~request_id ~requester =
   if String.equal requester Patchbay_addon_host.requester then
     fork_for_addon ~base_path (fun config ->
         Patchbay_addon_host.settle ~config
-          ~emit:(Patchbay_routing.emit_for_host ~config ~outcome:None) ~request_id)
+          ~emit:(Patchbay_routing.emit_for_addon ~config) ~request_id)
 
 (* The outputs some enabled patch draws a cable from. This is the source side
    of the engine's own match, without the cable's filter, so an output
@@ -357,12 +357,11 @@ let on_addon_observation_committed ~base_path ~run_id ~installation_id
 
 let recover_addon_acts ~(config : Workspace.config) =
   Patchbay_addon_host.recover ~config
-    ~emit:(Patchbay_routing.emit_for_host ~config ~outcome:None)
+    ~emit:(Patchbay_routing.emit_for_addon ~config)
 
 let recover_fusion_runs ~(config : Workspace.config) =
   Patchbay_fusion_host.recover ~config
-    ~emit:(fun ~happened_at ~outcome envelope ->
-      Patchbay_routing.emit_for_host ~config ~happened_at ~outcome:(Some outcome) envelope)
+    ~emit:(Patchbay_routing.emit_for_panel ~config)
 
 let recover_walks ~(config : Workspace.config) =
   Patchbay_walk_host.recover

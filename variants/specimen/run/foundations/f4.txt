@@ -1,0 +1,64 @@
+foundation week-clock "불 꺼진 새벽 빵 작업실 벽에 걸린 야광 시계. 바늘 하나가 일주일에 한 바퀴 돈다"
+screen = 390px..1440px
+
+colour
+  paper      = oklch(0.14 0.012 135)       because 불 꺼진 작업실 벽이다. 야광 빛이 조금 묻어서 아주 검지는 않다
+  accent     = oklch(0.9 0.16 135)         because 어두운 데서 빛나는 야광 도료의 색이다. 이 화면에 색은 이것 하나다
+  paper.alt  = mix(paper, accent, 12%)     because 칠하지 않은 칸은 옆 칸의 빛을 받은 만큼만 보인다. 일곱 칸이 다 보여야 계기판이 아니라 시계로 읽힌다
+  ink        = oklch(0.92 0.03 135)        because 흰 글씨도 야광 옆에서는 연둣빛을 띤다
+  ink.soft   = mix(ink, paper, 30%)        because 쉬는 날은 읽히기만 하고 먼저 눈에 들지 않는다
+  rule       = mix(ink, paper, 72%)        because 시계 테두리와 바늘 축은 쇠라서 빛나지 않는다. 거기 있다는 것만 보인다
+  accent.ink = paper                       because 칠한 자리를 파내면 벽 색이 나온다
+
+type
+  text.face    = "Dongle", sans-serif      because 획 끝이 모두 둥글다. 둥근 날 하나로 숫자판을 판 글씨로 보인다
+  title.face   = text.face                 because 시계 하나에는 글씨체도 하나다
+  title.weight = 400                       because 700으로 쓰면 획이 바늘보다 굵어진다
+  head.weight  = 700                       because 칠한 칸에 어두운 글씨를 파면 가늘어 보인다
+  text.weight  = 400
+  title.lead   = 0.92                      because 동글은 줄 사이가 넓은 글꼴이라 요일 두 줄이 한 덩어리로 붙으려면 1보다 좁아야 한다
+  text.lead    = 1.05
+  text.drop    = 0.14em                    because 동글은 글자가 줄 가운데보다 이만큼 아래에 그려진다. 칸과 단추 한가운데에 놓으려면 이만큼 올린다. 글꼴을 바꾸면 이 값도 바꾼다
+  title.track  = 0.06em                    because 글자 사이를 획 하나만큼 더 벌리면 이름이 천천히 읽힌다
+
+scale
+  title.size   = hour * 15                 because 이 크기에서 글자 획이 바늘과 같은 굵기가 된다
+  head.size    = hour * 4.7                because 요일 두 줄이 칸에 들어가고 위아래로 숨 쉴 자리가 남는다
+  text.size    = 28px..32px                because 동글은 작게 그린 글꼴이라 28px이 다른 글꼴 17px만 하게 보인다
+  lead.size    = text.size * 1.5           because 안내 문장보다 한 단만 크다. 큰 것은 시계가 맡는다
+  note.size    = 22px..30px                because 눈금 옆 글씨는 시계를 따라 커진다
+
+space
+  dial        = 358px..720px               because 벽에 걸린 것은 시계 하나다. 휴대폰에서는 폭을 다 쓰고, 큰 화면에서는 위아래로 벽이 보일 만큼만 키운다
+  hour        = dial * 0.01466             because 숫자판 둘레에서 한 시간이 차지하는 폭이다. 바늘, 칸 사이, 글자 획을 모두 이 굵기로 판다
+  edge        = hour * 3
+  gap.tight   = text.size * 0.4            because 한 덩어리 안은 글자 크기를 따라간다
+  gap         = text.size
+  gap.wide    = hour * 6                   because 저녁 6시에서 자정까지, 예약이 닫히고 문을 열기 전의 여섯 시간이다
+  gap.section = hour * 12
+  measure     = 8.4em                      because 시계 읽는 법 두 문장이 한 줄에 하나씩 놓인다
+
+shape
+  radius         = hour                    because 칸도 둥근 날로 파서 모서리가 날만큼 둥글다
+  radius.control = 40px                    because 단추는 둥근 선으로 한 번에 그린 테두리다
+  rule.width     = hour / 3                because 선은 20분 굵기다. 바늘과 헷갈리지 않는다
+  glow           = shadow(0px, 0px, hour * 5, alpha(accent, 34%))  because 야광은 벽까지 비추지 못하고 칸 둘레만 흐리게 밝힌다
+
+motion
+  week  = 1000ms * 60 * 60 * 24 * 7        because 바늘이 한 바퀴 도는 시간이다
+  quick = 180ms
+  slow  = 1400ms                           because 어두운 방에서는 야광이 먼저 보이고 나머지는 눈이 익어야 보인다
+  ease  = curve(0.1, 0.6, 0.2, 1)
+
+keep contrast(ink, paper) >= 12
+keep contrast(ink.soft, paper.alt) >= 4.5  because 쉬는 날 이름도 읽혀야 한다
+keep contrast(accent, paper) >= 12
+keep contrast(accent.ink, accent) >= 12    because 새벽에 침대에서 보는 Thu 세 글자가 이 디자인의 전부다
+keep area(accent) <= 8%                    because 빛나는 것은 여는 날 세 칸과 바늘뿐이다
+keep hues <= 1
+keep faces <= 1
+keep weights <= 2
+keep sizes <= 5
+keep smallest >= 22px                      because 동글 22px은 다른 글꼴 14px만 하다. 더 작으면 못 읽는다
+keep boxes <= 1                            because 벽에 걸린 것은 시계이고, 테두리 있는 상자는 예약 단추 하나다
+keep motion >= 604800000ms                 because 바늘이 이보다 빨리 돌면 다른 시계다

@@ -1,0 +1,56 @@
+// Decisions as the lines of a foundation. A line says how its value is made of
+// others where the author of the page made it so, or where a colour is another
+// one that lets its ground through.
+import { toHex } from '../colour.ts'
+import { cssName } from '../css.ts'
+import type { Value } from '../expression.ts'
+import { type Facet, FACETS, SCREEN } from '../foundation.ts'
+import type { Decision } from './decisions.ts'
+import type { Sort } from './decides.ts'
+import type { Line, Said } from './draft.ts'
+import type { Statement } from './places.ts'
+import type { Reading, Readings } from './readings.ts'
+import { isMade, type Named, relation } from './relation.ts'
+import { sharedAs } from './shared.ts'
+import { cast, share, solid, textOf, tried } from './value.ts'
+
+export const FACET: Readonly<Record<Sort, Facet>> = {
+  colour: 'colour', face: 'type', weight: 'type', lead: 'type', track: 'type', size: 'scale', ratio: 'scale', space: 'space', measure: 'space', radius: 'shape', line: 'shape', shadow: 'shape', time: 'motion', curve: 'motion',
+}
+
+/** Black and white stand for themselves. A shadow is black for another reason than the words. */
+const isEnd = (hex: string) => hex === '#000000' || hex === '#ffffff'
+/** The names of colours that let nothing through, by what a screen shows of them. Where two names have the same colour, nothing tells which of them is meant. */
+export function solids(decisions: readonly Decision[]): ReadonlyMap<string, string> {
+  const all = decisions.flatMap(({ name, light }) => (light.kind === 'colour' && light.colour.a === 1 && !isEnd(toHex(light.colour)) ? [[toHex(light.colour), name] as const] : []))
+  return new Map([...Map.groupBy(all, ([hex]) => hex).values()].filter(some => some.length === 1).flat())
+}
+
+/** The width of the screen, which our own style sheets keep in a custom property. */
+const WINDOW: readonly [string, Named] = [cssName(SCREEN), { name: SCREEN, sort: 'measure' }]
+/** `through` leads from a custom property without a line to the one that it says. */
+export function linesOf(decisions: readonly Decision[], readings: Readings, through: (property: string) => string = property => property): Line[] {
+  const called = new Map([WINDOW, ...decisions.flatMap(({ name, sort, choices: [{ own }] }) => (own === undefined ? [] : [[own, { name, sort }] as const]))]), whole = solids(decisions), { wide, night } = readings
+  const said = ({ region, declaration: { terms } }: Statement, value: Value, { comes }: Reading, dark: boolean): string =>
+    (isMade(terms) ? relation(terms, { source: region.text, comes, dark, named: property => called.get(through(property)) }) : textOf(value))
+  const made = ({ light, dark, choices: [{ by: [first, second] }] }: Decision): Said | undefined => {
+    if (first && [first, second].some(one => one && isMade(one.declaration.terms))) {
+      const inLight = tried(() => said(first, light, wide, false)).is, inDark = tried(() => second && night && said(second, dark ?? light, night, true))
+      // What is made of names follows them into the dark.
+      if (inLight !== undefined && inDark.why === undefined) return { light: inLight, dark: inDark.is === inLight ? undefined : inDark.is }
+    }
+    const paint = light.kind === 'colour' || light.kind === 'shadow' ? light.colour : undefined, of = paint && paint.a < 1 ? whole.get(toHex(solid(paint))) : undefined
+    if (!paint || of === undefined) return undefined
+    const through = `alpha(${of}, ${share(paint.a)})`
+    return { light: light.kind === 'shadow' ? cast(light, through) : through, dark: dark && textOf(dark) }
+  }
+  return decisions.map((d): Line => ({ name: d.name, facet: FACET[d.sort], light: d.light, dark: d.dark, made: made(d), because: undefined })).sort(inOrder)
+}
+/** Whether its author made it of other names. */
+export const wasMade = ({ choices: [{ by }] }: Decision): boolean => by.some(one => isMade(one.declaration.terms))
+
+/** The facets in their order. In each the shared names come first, but sizes stand from the largest to the notes. */
+function inOrder(a: Line, b: Line): number {
+  const size = ({ light }: Line) => (light.kind === 'number' ? light.wide : 0), place = ({ name }: Line) => sharedAs(name)?.at ?? Infinity
+  return FACETS.indexOf(a.facet) - FACETS.indexOf(b.facet) || (a.facet === 'scale' ? size(b) - size(a) : Math.sign(place(a) - place(b)) || 0)
+}

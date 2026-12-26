@@ -1,0 +1,48 @@
+foundation hut-late-light "a hut keeper's evening: who is not in yet, by which trail, and which places are free"
+screen = 390px..1280px
+colour
+  paper        = oklch(0.955 0.012 245) | dark: oklch(0.19 0.032 262)        because it is the sky outside, dark once the sun has set
+  paper.alt    = oklch(0.895 0.03 78) | dark: oklch(0.265 0.028 56)          because people sleep on boards, upstairs and downstairs
+  ink          = over(paper, oklch(0.22 0.03 262), oklch(0.955 0.014 88))
+  ink.soft     = mix(ink, paper, 32%)
+  rule         = alpha(ink, 22%)
+  accent       = clear(oklch(0.56 0.15 47), paper, 4.5) | dark: oklch(0.83 0.14 76)   because a lamp stays on for those who are late
+  accent.ink   = over(accent, oklch(0.2 0.03 262), oklch(0.98 0.01 88))
+  field        = oklch(0.99 0.005 245) | dark: oklch(0.25 0.028 262)
+  day          = oklch(0.93 0.055 90) | dark: oklch(0.43 0.08 65)            because the sun was up from 16:00 to 17:18
+  sundown      = oklch(0.84 0.105 62) | dark: oklch(0.47 0.135 49)           because the sun set at 17:18
+  dusk         = oklch(0.87 0.035 330) | dark: oklch(0.275 0.042 312)
+  mat          = oklch(0.80 0.05 74) | dark: oklch(0.405 0.05 60)
+  resting      = mix(mat, ink, 38%)                                          because whoever lies on a mat has put the lamp out
+type
+  title.face   = "Asta Sans", "Gothic A1", sans-serif
+  text.face    = "Asta Sans", "Gothic A1", sans-serif
+  title.weight = 800
+  head.weight  = 700
+  text.weight  = 500
+  title.lead   = 1.15
+  text.lead    = 1.45
+  title.track  = -0.02em
+scale
+  text.size    = 16px..15px
+  title.size   = 46px..56px                                                  because three names are read from across the room
+  head.size    = 22px..24px
+  lead.size    = 18px
+  note.size    = 13px
+space
+  edge         = 16px..32px
+  gap.tight    = 6px
+  gap          = 8px..10px
+  gap.wide     = 16px
+  gap.section  = 22px..24px
+  minute       = 3.2px..3.9px                                                because 101 minutes lie between 16:00, when the screen goes on, and 17:41
+  lane         = minute * 101
+shape
+  radius         = 2px
+  radius.control = 6px
+  rule.width     = 1px
+keep contrast(ink, sundown) >= 4.5        because the hours are written on the lit part
+keep contrast(ink.soft, paper.alt) >= 4.5 because it is read by lamplight
+keep area(accent) <= 2%                   because it is lit for the late teams only
+keep smallest >= 13px                     because it is read outside, at night, on a phone
+keep sizes <= 5

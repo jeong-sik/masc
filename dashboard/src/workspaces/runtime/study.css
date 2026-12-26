@@ -74,7 +74,7 @@
   color: var(--fg-1);
   font-size: var(--fs-13);
 }
-.study-setup input:not([type="checkbox"]) {
+.study-setup select, .study-setup input:not([type="checkbox"]) {
   max-width: 100%;
   min-width: 0;
   padding: var(--sp-2);
@@ -91,6 +91,7 @@
 .study-panel :is(h2, h3) { color: var(--fg-1); font-family: var(--look-heading, inherit); font-size: var(--fs-16); }
 .study-panel :is(p, small), .study-setup small { color: var(--fg-2); }
 .study-panel :is(small, figcaption, dt), .study-setup small { font-size: var(--fs-12); }
+.study-setup :is(select, input, a, button):focus-visible,
 .study-panel :is(button, input, textarea, select, summary):focus-visible,
 .study-bar button:focus-visible { outline: 2px solid var(--focus); outline-offset: var(--sp-0); }
 .study-panel p.study-error, .study-error { color: var(--err-fg); }

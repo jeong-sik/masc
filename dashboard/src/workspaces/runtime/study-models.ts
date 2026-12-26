@@ -1,0 +1,130 @@
+import { Suspense, useEffect, useState, type SyntheticEvent } from 'react'
+import { RelayEnvironmentProvider, usePreloadedQuery, type PreloadedQuery } from 'react-relay'
+import modelsScreenQueryNode, { type modelsScreenQuery } from '../../__generated__/modelsScreenQuery.graphql'
+import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { useStoreRead } from '../../core/relay-store-read'
+import { StoreReadBoundary } from '../../core/store-read-boundary'
+import { html } from '../../lib/html'
+import { ROUTE } from '../../routes/paths'
+import { orderNamed, type ModelJob, type ModelSettings } from '../models/model-types'
+import { followModelSettings, isReadBehind, modelsLine, modelsRead } from '../models/models-read'
+import { refusalWords } from '../models/refusal-words'
+import { isUnheard, type Outcome } from '../models/save-line'
+import { connectStudyJob, type StudyJob } from './study-model-orders'
+
+function note(result: Outcome, job: StudyJob, settings: ModelSettings) {
+  switch (result.kind) {
+    case 'saved': return `${job.name} 설정을 저장했습니다.`
+    case 'gone':
+    case 'overtaken': return '모델 설정이 바뀌었습니다. 연결할 순서를 다시 확인하세요.'
+    case 'refused': return result.refusals.map(r => refusalWords(r, result.sent ?? settings).ko).join(' ')
+    case 'failed': return result.message || '연결을 확인하지 못했습니다. 모델 설정을 다시 읽어 주세요.'
+  }
+}
+
+const readAgain = () => void modelsRead.refresh('manual')
+const models = html`<a href=${`#${ROUTE.models}`}>Models 열기</a>`
+
+function ExistingJob({ job }: { job: ModelJob }) {
+  const suffix = !job.enabled ? '꺼짐' : job.lacks ? '설정 확인 필요' : '설정됨'
+  return html`
+    <div>
+      <a href=${`#${ROUTE.models}?job=${encodeURIComponent(job.name)}`}>${job.name} · ${suffix} ↗</a>
+      ${job.steps.length > 0 && html`<p>${job.steps.map(step => `${step.service} / ${step.model}`).join(' → ')}</p>`}
+    </div>
+  `
+}
+
+interface Fields {
+  readonly jobs: readonly StudyJob[]
+  readonly settings: ModelSettings
+  readonly behind: boolean
+}
+
+export function StudyModelFields({ jobs, settings, behind }: Fields) {
+  const [choice, select] = useState<{ readonly revision: string; readonly name: string } | null>(null)
+  const [message, report] = useState<string | null>(null)
+  const chosen = choice?.revision === settings.revision ? orderNamed(settings, choice.name) : undefined
+  const options = settings.orders.filter(order => order.steps.length > 0)
+  const missing = jobs.filter(job => !settings.jobs.some(existing => existing.name === job.name))
+  const existing = settings.jobs.filter(job => jobs.some(output => output.name === job.name))
+  const busy = modelsLine.now.value
+  const blocked = behind || typeof settings.changedRevision === 'string'
+  const connect = async (job: StudyJob) => {
+    if (!chosen || blocked || modelsLine.now.peek() || !canManageWorkspaceContent(authSession.peek())) return
+    const epoch = currentSessionEpoch()
+    report(null)
+    const result = await modelsLine.save(connectStudyJob(job, settings.revision, chosen.name))
+    if (isEpochCurrent(epoch)) report(note(result, job, settings))
+  }
+
+  return html`
+    <fieldset className="study-setup">
+      <legend>${missing.length > 0 ? '연결할 모델 선택' : '연결한 모델'}</legend>
+      ${existing.map(job => html`<${ExistingJob} key=${job.name} job=${job} />`)}
+      ${!settings.running && html`<p role="status">서버가 모델 설정을 아직 적용하지 못했습니다.</p>`}
+      ${blocked && html`<p role="alert">현재 적용 중인 모델 설정을 확인할 수 없습니다. Models에서 설정을 확인하세요.</p>`}
+      ${missing.length > 0 && html`
+        ${options.length ? html`
+          <label>복사할 모델 순서
+            <select value=${chosen?.name ?? ''} disabled=${blocked || busy !== null}
+              onChange=${(event: SyntheticEvent<HTMLSelectElement>) => {
+                select({ name: event.currentTarget.value, revision: settings.revision })
+                report(null)
+              }}>
+              <option value="">선택하세요</option>
+              ${options.map(order => html`<option key=${order.name} value=${order.name}>${order.name}</option>`)}
+            </select>
+          </label>
+          ${chosen && html`<ol>
+            ${chosen.steps.map((step, i) => html`<li key=${i}>${step.service} / ${step.model}</li>`)}
+          </ol>`}
+          <small>선택한 순서의 모델 단계와 요청 설정을 복사합니다. 원본 순서가 바뀌어도 자동으로 바뀌지 않습니다.</small>
+          ${chosen && html`<p>연결하면 대기 중인 요청부터 자료 원문과 풀이가 위 서비스에 전송되고 비용이 발생할 수 있습니다.</p>`}
+        ` : html`<p>Models에서 모델 순서를 먼저 만들어 주세요.</p>`}
+        ${missing.map(job => html`
+          <div key=${job.name} className="study-line">
+            <span>${job.name} · 미설정${job.description && html`<br />${job.description}`}</span>
+            <button type="button" className="btn-ghost" aria-label=${`${job.name} 모델 연결`}
+              disabled=${blocked || busy !== null || !chosen} onClick=${() => void connect(job)}>이 순서로 연결</button>
+          </div>
+        `)}
+      `}
+      ${isUnheard(busy) && html`<p role="status">저장됐는지 아직 모릅니다. 모델 설정을 다시 읽어 주세요.</p>`}
+      ${message && html`<p role="status">${message}</p>`}
+      <div className="study-line">${models}
+        <button type="button" className="btn-ghost" onClick=${readAgain}>모델 설정 다시 읽기</button>
+      </div>
+    </fieldset>
+  `
+}
+
+function Settings({ jobs, queryRef, behind }: {
+  jobs: readonly StudyJob[]; queryRef: PreloadedQuery<modelsScreenQuery>; behind: boolean
+}) {
+  const data = usePreloadedQuery<modelsScreenQuery>(modelsScreenQueryNode, queryRef)
+  return html`<${StudyModelFields} jobs=${jobs} settings=${data.modelSettings} behind=${behind} />`
+}
+
+export function StudyModels({ jobs }: { jobs: readonly StudyJob[] }) {
+  const opening = useStoreRead(modelsRead)
+  useEffect(followModelSettings, [])
+  const waiting = html`<p role="status">모델 설정을 읽고 있습니다.</p>`
+  const unread = (message: string) => html`
+    <div className="study-line"><p role="alert">${message || '모델 설정을 읽지 못했습니다.'}</p>
+      <button type="button" className="btn-ghost" onClick=${readAgain}>모델 설정 다시 읽기</button>
+    </div>`
+  switch (opening.kind) {
+    case 'reading': return waiting
+    case 'not_permitted': return html`<p role="alert">운영자만 모델 설정을 볼 수 있습니다.</p>`
+    case 'unreadable': return unread(opening.read.kind === 'failed' ? opening.read.error.message : '')
+    case 'readable': return html`
+      <${RelayEnvironmentProvider} environment=${opening.environment}>
+        <${StoreReadBoundary} read=${modelsRead} unnamed="모델 설정을 해석할 수 없습니다." fallback=${unread}>
+          <${Suspense} fallback=${waiting}>
+            <${Settings} jobs=${jobs} queryRef=${opening.queryRef} behind=${opening.refreshError !== null || isReadBehind()} />
+          <//>
+        <//>
+      <//>`
+  }
+}

@@ -1,16 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { apiGet } from '../../core/transport'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { decodeStudyLanes, loadAddonAsks } from '../../api/addon-asks'
-import { html } from '../../lib/html'
+import { html, lazy } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
 import { configurationOf } from './addon-rack'
 import { StudyTotals } from './study-feedback'
+import { studyJobs } from './study-model-orders'
 import { starterPlan, studyAction, StudyPlanFields, type StudyPlan } from './study-plan'
 import { openFeedback } from './study-session'
 import { readStudyRows, type StudyResults, type StudyTarget } from './study-results'
 import type { LaneAddonInstanceRow } from './types'
 import type { ActionResult } from './addons-tab'
+
+const ModelSetup = lazy(async () => ({
+  default: (await import('./study-models')).StudyModels,
+}))
 
 export type StudyInstallation =
   | { readonly kind: 'unreadable'; readonly message: string }
@@ -98,6 +103,7 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
   refresh: () => void
 }) {
   const [plan, setPlan] = useState(starterPlan)
+  const [connecting, showConnections] = useState(false)
   const [busy, setBusy] = useState(false)
   const lock = useRef(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -105,6 +111,7 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
   const [check, setCheck] = useState(0)
   const [unresolved, setUnresolved] = useState<readonly string[]>([])
   const { results, target } = study
+  const jobs = studyJobs(target.declarationId, instance.package?.exact_outputs)
   const command = studyAction(plan)
   const needsRead = attempt?.answer.kind === 'pending' || attempt?.answer.kind === 'unknown'
   const uncertain = attempt?.answer.kind === 'unknown' || attempt?.answer.kind === 'outcome_unknown'
@@ -163,6 +170,18 @@ export function StudyControl({ study, instance, unavailable, send, refresh }: {
         <h2 className="ap-card-title">World 학습</h2>
         <button type="button" className="btn-ghost" onClick=${() => openFeedback(target)}>학습 기록과 복습</button>
       </div>
+      ${jobs === null ? html`<p role="alert">이 설치가 요청한 모델 작업을 읽지 못했습니다.</p>`
+        : jobs.length > 0 && html`
+          <div className="study-line">
+            <button type="button" className="btn-ghost" aria-expanded=${connecting}
+              onClick=${() => showConnections(open => !open)}>출제·채점 모델</button>
+            <small>처음에는 모델을 연결해야 문제가 옵니다.</small>
+          </div>
+          ${connecting && html`
+            <${Suspense} fallback=${html`<p role="status">모델 설정을 여는 중…</p>`}>
+              <${ModelSetup} jobs=${jobs} />
+            <//>`}
+        `}
       <${StudyTotals} data=${results} />
       ${latest && html`<p role="status">${sessionNote(latest)}</p>`}
       ${unavailable && html`<p role="status">${unavailable}</p>`}

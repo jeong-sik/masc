@@ -1,0 +1,51 @@
+import { isRecord } from '../../lib/type-guards'
+import { stepBody } from '../models/changes'
+import type { Edit } from '../models/edit'
+import { orderNamed, type ModelJob, type ModelSettings } from '../models/model-types'
+import { chainWords } from '../models/words'
+
+export interface StudyJob {
+  readonly name: string
+  readonly description: string | null
+}
+
+/** Runtime_schema.exact_lane_key uses the installation, not the package or worker id. */
+export function studyJobs(declarationId: string, outputs: unknown): readonly StudyJob[] | null {
+  if (outputs === undefined) return []
+  if (!isRecord(outputs)) return null
+  const jobs: StudyJob[] = []
+  for (const [key, output] of Object.entries(outputs)) {
+    if (!isRecord(output) || !key || key.includes('/')) return null
+    const description = output.description
+    if (description !== undefined && typeof description !== 'string') return null
+    jobs.push({ name: `${declarationId}/${key}`, description: description ?? null })
+  }
+  return jobs
+}
+
+/** Copy the reviewed steps through the Models save line. Never retarget a
+ *  request to a changed order or override an operator's existing settings. */
+export function connectStudyJob(job: StudyJob, revision: string, orderName: string): Edit {
+  const name = job.name
+  return {
+    target: { kind: 'job', job: name },
+    title: chainWords({ kind: 'job', name }),
+    says: { ko: `「${name}」에 「${orderName}」의 모델 순서를 복사했습니다.`, en: `Copied the steps of “${orderName}” to “${name}”.` },
+    deed: { ko: `「${name}」에 모델을 연결한 것`, en: `connecting models to “${name}”` },
+    gone: { ko: '모델 설정이 바뀌었습니다. 연결할 순서를 다시 확인하세요.', en: 'Model settings changed. Check the order again.' },
+    isUndrawn: true,
+    draw: (settings: ModelSettings) => {
+      if (settings.revision !== revision || settings.jobs.some(entry => entry.name === name)) return null
+      const order = orderNamed(settings, orderName)
+      if (!order?.steps.length) return null
+      const added: ModelJob = { ...job, enabled: true, required: false, maxOutputTokens: null,
+        followsDefault: false, steps: order.steps, lacks: null, answersNow: null, resumesAt: null }
+      return { ...settings, jobs: [...settings.jobs, added] }
+    },
+    changes: (drawn) => {
+      const added = drawn.jobs.find(entry => entry.name === name)
+      if (!added) throw new Error('연결할 작업을 찾지 못했습니다.')
+      return [{ change: 'set_job', job: name, enabled: true, steps: added.steps.map(stepBody) }]
+    },
+  }
+}

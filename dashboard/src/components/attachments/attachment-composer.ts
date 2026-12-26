@@ -102,6 +102,11 @@ export function hasFailedAttachments(items: readonly ComposerAttachmentItem[]): 
   return items.some(uploadFailed)
 }
 
+/** Buttons and keyboard submission wait on the same live files. */
+export function attachmentsBlockSend(items: readonly ComposerAttachmentItem[]): boolean {
+  return hasUploadingAttachments(items) || hasFailedAttachments(items)
+}
+
 export function revokeComposerPreviews(items: readonly ComposerAttachmentItem[]): void {
   for (const item of items) {
     revokeLocalPreviewUrl(item.previewUrl)
@@ -408,6 +413,9 @@ export function AttachmentComposer({
       onDragLeave=${handleDragLeave}
       onDrop=${handleDrop}
     >
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        ${hasUploadingAttachments(items) ? '첨부 파일을 업로드하고 있습니다. 완료된 뒤 전송할 수 있습니다.' : ''}
+      </div>
       ${dragOver && html`
         <div className="att-drop-overlay" role="status" data-testid="attachment-drop-overlay">
           여기에 이미지 · 비디오 · 오디오 · MIDI · 문서(PDF·HWP·Office) 파일을 놓아 첨부하세요

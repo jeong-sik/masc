@@ -17,6 +17,8 @@ declarations:
   - Only `runtest-<name>` rules referenced by `(alias (name runtest) (deps ...))`
     bundles in `test/dune` (and its includes) are enumerated, excluding
     unbundled opt-in/benchmark rules and non-suite helper `.py` files.
+  - A suite is also selected by files it names in `(deps ...)`: every file when
+    a rule runs it without an OCaml driver, the scripts when it is OCaml.
   - `(enabled_if ...)` predicates using `%{system}` are evaluated against the
     given platform so a disabled target (e.g. a macOS-only or Linux-only test)
     is never selected.
@@ -52,6 +54,7 @@ _SKIP_DIR_NAMES = frozenset(
 )
 _VAR_RE = re.compile(r"%\{")
 _TARGET_VAR_RE = re.compile(r"%\{(?:exe|dep):([^}]+)\}")
+_SCRIPT_SUFFIXES = frozenset({".cjs", ".js", ".mjs", ".py", ".sh"})
 _ROOT_VARS = ("%{project_root}/", "%{workspace_root}/")
 _SANDBOX_SOURCE_MARKERS = ("live_sandbox_image_tag", "MASC_TEST_ALLOW_REAL_DOCKER")
 
@@ -420,6 +423,63 @@ def enumerate_suite_sources(
                     suites.setdefault(stem, (directory / f"{stem}.ml",))
 
     return dict(sorted(suites.items()))
+
+
+def _named_files(form: list[Sexp], directory: str) -> list[str]:
+    """The files and glob patterns a stanza of DIRECTORY depends on, from the checkout root."""
+    named = stanza_targets(form, directory)
+    listed = [item for deps in fields(form, "deps") for item in deps[1:]]
+    for item in listed:
+        match item:
+            case str(path) | ["glob_files", str(path)]:
+                pattern = path
+            case ["source_tree", str(folder)]:
+                pattern = f"{folder}/**/*"
+            case [str(name), *bound] if name.startswith(":"):
+                listed.extend(bound)
+                continue
+            case _:
+                continue
+        if (target := literal_target(pattern, directory)) is not None:
+            named.append(target)
+    return [os.path.normpath(os.path.join(directory, target)) for target in named]
+
+
+def suite_inputs(repo_root: pathlib.Path) -> dict[str, frozenset[pathlib.Path]]:
+    """The files outside a suite's OCaml sources whose change selects it.
+
+    A suite in Python, Node or a shell runs from a `runtest-<name>` rule of
+    `test/dune` and has no OCaml driver, so every file the rule depends on
+    counts. An OCaml suite counts the scripts it names. It does not count its
+    data: 500 suites name one prompt.
+    """
+    inputs: dict[str, frozenset[pathlib.Path]] = {}
+    for directory in discover_dune_dirs(repo_root):
+        for form in included_forms(str(repo_root / directory / "dune")):
+            match form[0]:
+                case "test" | "tests":
+                    prefix = "" if directory == "test" else f"{directory}/"
+                    suites = [prefix + name for name in stanza_test_names(form)]
+                    named = [
+                        path for path in _named_files(form, directory)
+                        if pathlib.PurePath(path).suffix in _SCRIPT_SUFFIXES
+                    ]
+                case "rule" if directory == "test":
+                    suites = [
+                        name[len("runtest-") :] for field in fields(form, "alias")
+                        for name in atoms(field) if name.startswith("runtest-")
+                    ]
+                    named = _named_files(form, directory) if suites else []
+                case _:
+                    continue
+            files = frozenset(
+                path.relative_to(repo_root)
+                for pattern in named if not pattern.startswith("..")
+                for path in repo_root.glob(pattern) if path.is_file()
+            )
+            for suite in suites:
+                inputs[suite] = inputs.get(suite, frozenset()) | files
+    return inputs
 
 
 def declared_tests_in_dir(repo_root: pathlib.Path, rel_dir: str) -> dict[str, list[Sexp]]:

@@ -145,6 +145,38 @@ let _ = {tag|Keeper_invocation_contract|tag}
             )
             self.assertEqual(select_suites(root, [Path("test/group/unused.ml")]), {})
 
+    def test_a_script_suite_runs_when_a_file_its_rule_names_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path in ("test/client.cjs", "test/notes.cjs", "test/pages/deep/a.json", "assets/page.mjs",
+                         "assets/page.css", "lib/page.ml"):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).touch()
+            (root / "test" / "dune").write_text("""
+(rule (alias runtest-page_client)
+ (deps (:cases client.cjs) ../lib/page.ml ../bin/built.exe (:parts (glob_files ../assets/*.mjs)) (source_tree pages))
+ (action (run node client.cjs)))
+(rule (alias runtest-by_hand) (deps notes.cjs) (action (run node notes.cjs)))
+(alias (name runtest) (deps (alias runtest-page_client)))
+""", encoding="utf-8")
+            for path in ("test/client.cjs", "assets/page.mjs", "lib/page.ml", "test/pages/deep/a.json"):
+                with self.subTest(path=path):
+                    self.assertEqual(select_suites(root, [Path(path)]), {"page_client": [path]})
+            self.assertEqual(select_suites(root, [Path("test/notes.cjs"), Path("assets/page.css")]), {})
+
+    def test_an_ocaml_suite_runs_when_a_script_it_names_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path in ("test/group/child.cjs", "test/group/case.json", "prompts/judge.md"):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).touch()
+            (root / "test" / "group" / "dune").write_text("""
+(test (name parent) (deps child.cjs case.json (source_tree %{workspace_root}/prompts)))
+""", encoding="utf-8")
+            self.assertEqual(select_suites(root, [Path("test/group/child.cjs")]),
+                             {"test/group/parent": ["test/group/child.cjs"]})
+            self.assertEqual(select_suites(root, [Path("test/group/case.json"), Path("prompts/judge.md")]), {})
+
     def test_a_suite_owns_the_stanza_modules_its_driver_reaches(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -196,7 +228,7 @@ let _ = {tag|Keeper_invocation_contract|tag}
             )
 
         self.assertEqual(result.stdout.strip(), "")
-        self.assertIn("Selected 0 OCaml suite(s)", result.stderr)
+        self.assertIn("Selected 0 suite(s)", result.stderr)
         warning = next((line for line in result.stderr.splitlines()
                         if line.startswith("::warning::")), "")
         self.assertIn("apps/linux/chat/http_answer.ml", warning)

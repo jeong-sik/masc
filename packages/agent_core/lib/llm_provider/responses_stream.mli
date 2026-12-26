@@ -10,8 +10,9 @@
       terminal status and usage.
 
     Keep this separate from {!Openai_wire.parse_openai_sse_chunk}: Responses has no
-    [choices[].delta] envelope. Block indices, tool identities and thinking state
-    live in the shared {!Openai_stream_state}.
+    [choices[].delta] envelope. {!Responses_output} turns the output items into
+    content blocks; what is known of each item, the block indices and the tool
+    identities live in the shared {!Openai_stream_state}.
 
     The module is private to the library. Callers use
     {!Streaming.responses_sse_to_events}. *)

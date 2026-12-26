@@ -6,6 +6,14 @@ type t =
 
 open Result.Syntax
 
+let is_complete item =
+  match Json_util.assoc_member_opt "status" item with
+  | None -> true
+  | Some (`String status) ->
+    Responses_stop_reason.status_of_wire status = Responses_stop_reason.Completed
+  | Some (`Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) -> false
+;;
+
 let required_string ~field item =
   let value = match item with
     | `Assoc fields -> List.assoc_opt field fields

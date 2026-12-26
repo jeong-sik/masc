@@ -18,6 +18,11 @@ val admits_trailing_events : t -> bool
 (** [ContentBlockStop] and tool progress are accepted until the message stops,
     so a block that was open at the stop reason can still close. *)
 
+val unfinished_calls : t -> Agent_core.Types.response_output_item list -> (int -> bool) option
+(** The unfinished function calls in a Responses message, by content block
+    index. The output items precede the stop reason. After that reason the
+    message is frozen, and no further block can be withdrawn. *)
+
 (** What a [MessageDelta] means in the current phase. *)
 type stop_reason_event =
   | Stop_reason_unchanged

@@ -990,6 +990,66 @@ let test_parallel_tools_stay_open_one_by_one () =
     ((current ()).open_activities = [])
 ;;
 
+let test_unfinished_output_withdraws_only_the_indexed_request () =
+  let module Preview = Keeper_turn_preview in
+  let handle = reset "withdrawn-output" ~now:1. in
+  let current () = Preview.snapshot handle in
+  let writer = Some handle in
+  let emit now event = Preview.note_stream ~writer ~now event in
+  let withdraw index =
+    Agent_core.Types.ResponsesOutputItems [ Incomplete_function_call index ]
+  in
+  let ids () =
+    List.filter_map
+      (function
+        | Preview.Tool_open tool -> Some (tool.tool_use_id, tool.stage)
+        | Preview.Response_open _ -> None)
+      (current ()).open_activities
+  in
+  loop_attempt writer "provider";
+  Preview.note_request ~writer ~now:2.;
+  emit 3. (tool_block 7 (Some "cut") "Read");
+  emit 3. (tool_block 3 (Some "kept") "Read");
+  emit 4. (block_stop 3);
+  emit 4. (block_stop 7);
+  emit 5. (Agent_core.Types.ResponsesOutputItems
+    [ Replay_item (Agent_core.Types.Response_replay.Function_call, [ 3 ])
+    ; Incomplete_function_call 7 ]);
+  Alcotest.(check bool) "a closed block can still withdraw its request" true
+    (ids () = [ Some "kept", Preview.Tool_requested ]);
+  let revision = (current ()).revision in
+  emit 5.1 (withdraw 7);
+  emit 5.2 (withdraw 99);
+  emit 5.3 (Agent_core.Types.MessageDelta { stop_reason = Some StopToolUse; usage = None });
+  emit 5.4 (withdraw 3);
+  Alcotest.(check bool) "replayed, unknown and late indices leave the preview alone" true
+    ((current ()).revision = revision);
+  emit 6. Agent_core.Types.MessageStop;
+  started ~tool_use_id:(Some "kept") writer 7. "Read";
+  Alcotest.(check bool) "the admitted sibling alone is running" true
+    (ids () = [ Some "kept", Preview.Tool_executing ]);
+  finished ~tool_use_id:(Some "kept") writer 8. "Read";
+  Alcotest.(check bool) "the dropped request cannot outlive the sibling" true
+    ((current ()).open_activities = []);
+  Preview.note_request ~writer ~now:9.;
+  emit 10. (tool_block 7 None "Read");
+  emit 11. (tool_block 3 None "Read");
+  emit 12. (withdraw 3);
+  emit 13. (withdraw 3);
+  emit 14. Agent_core.Types.MessageStop;
+  Alcotest.(check bool) "a reused index cannot withdraw the other anonymous request" true
+    (match (current ()).open_activities with
+     | [ Preview.Tool_open tool ] -> Float.equal tool.started_at 10.
+     | [] | Preview.Response_open _ :: _ | Preview.Tool_open _ :: _ :: _ -> false);
+  client_attempt ~now:15. writer "client";
+  emit 16. (native_tool_block 7 (Some "native") "Read");
+  emit 17. (withdraw 7);
+  Alcotest.(check bool) "the client's own tool still runs until its block stops" true
+    (ids () = [ Some "native", Preview.Tool_executing ]);
+  emit 18. (block_stop 7);
+  Alcotest.(check bool) "the native block settles normally" true (ids () = [])
+;;
+
 let test_a_late_return_ends_only_its_own_call () =
   let module Preview = Keeper_turn_preview in
   let keeper_name = "open-late-return" in
@@ -1554,6 +1614,8 @@ let () =
             test_only_generated_content_advances_response_activity
         ; Alcotest.test_case "parallel tools stay open one by one" `Quick
             test_parallel_tools_stay_open_one_by_one
+        ; Alcotest.test_case "unfinished output withdraws only the indexed request" `Quick
+            test_unfinished_output_withdraws_only_the_indexed_request
         ; Alcotest.test_case "a late return ends only its own call" `Quick
             test_a_late_return_ends_only_its_own_call
         ; Alcotest.test_case "an anonymous stream tool adopts the hook id" `Quick

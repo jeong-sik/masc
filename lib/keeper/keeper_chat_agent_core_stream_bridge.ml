@@ -388,7 +388,11 @@ let read reader ~before t (evt : Agent_core.Types.sse_event) =
     block_start reader t ~index ~content_type ~tool_id ~tool_name
   | ContentBlockDelta { index; delta } -> block_delta reader t ~index delta
   | ContentBlockStop { index } -> block_stop reader t ~index
-  | InlineContentReplay _ | ResponsesOutputItems _ | PromptProgress _ -> State.silent t
+  | ResponsesOutputItems items ->
+    (match Phase.unfinished_calls t.response.phase items with
+     | None -> State.silent t
+     | Some selected -> Failure.cut_calls t ~selected)
+  | InlineContentReplay _ | PromptProgress _ -> State.silent t
   | Ping -> State.says t [ Agent_core_stream_ping ]
   | Timeout reason ->
     (* A stream liveness timeout ends this attempt, not the turn. The scope is

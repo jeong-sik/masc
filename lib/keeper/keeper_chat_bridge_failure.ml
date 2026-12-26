@@ -5,8 +5,9 @@ module Events = Keeper_chat_events
 module State = Keeper_chat_bridge_state
 
 (* Every call that will get no result loses its row, under one error each. *)
-let quarantine_open_calls (t : State.t) ~kind ~reason : State.t * _ =
-  let lost = State.tools_owed_a_result t in
+let quarantine_open_calls ?(selected = fun _ -> true) (t : State.t) ~kind ~reason : State.t * _ =
+  let selected_tool (tool : State.tool) = selected tool.occurrence.block_index in
+  let lost = List.filter selected_tool (State.tools_owed_a_result t) in
   let errors =
     List.map
       (fun (tool : State.tool) ->
@@ -18,7 +19,7 @@ let quarantine_open_calls (t : State.t) ~kind ~reason : State.t * _ =
     State.Blocks.map
       (fun (block : State.block) : State.block ->
          match block with
-         | Tool tool when State.loses_row t tool.occurrence ->
+         | Tool tool when selected_tool tool && State.loses_row t tool.occurrence ->
            Broken_tool (State.call_of_tool tool)
          | Tool _ | Broken_tool _ | Native_tool _ | Ended_native_tool _ | Non_tool _ ->
            block)
@@ -45,6 +46,14 @@ let poison ?diagnostic (t : State.t) ~kind ~reason =
       response = { ended.response with disposition = Poisoned; message_open = false }
     }
     (report @ Content.open_ends t)
+;;
+
+let cut_calls t ~selected =
+  let kind = Events.Tool_call_incomplete in
+  let quarantined, errors =
+    quarantine_open_calls ~selected t ~kind ~reason:(Events.public_protocol_error_message_of_kind kind)
+  in
+  State.says quarantined errors
 ;;
 
 let cut t ~reason =

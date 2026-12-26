@@ -67,16 +67,11 @@ type openai_stream_state =
   ; tool_block_identities : (int, tool_block_identity) Hashtbl.t
     (** Normalized block index -> the identity emitted at block start.  This is
         the sole identity authority for an open tool block. *)
-  ; responses_text_blocks : (int * int, int) Hashtbl.t
-  ; responses_thinking_blocks : (int, int) Hashtbl.t
-  ; responses_reasoning : (int, Responses_reasoning_stream.t) Hashtbl.t
   ; mutable responses_response_id : string option
-  ; responses_output_ids : (int, string) Hashtbl.t
-  ; responses_output_kinds : (int, Response_replay.kind) Hashtbl.t
-  ; responses_output_groups : (int, Response_replay.kind * int list) Hashtbl.t
-  ; responses_image_blocks : (int, int) Hashtbl.t
-    (** Responses-only native identities. Chat's transactional projection never
-        reads or mutates these tables. *)
+  ; mutable responses_items : Responses_item.t Map.Make(Int).t
+    (** By the place the provider gave the item in its output. These two belong
+        to the Responses stream; Chat's transactional projection never reads or
+        changes them. *)
   ; mutable next_block_index : int
   ; mutable thinking_state : thinking_state
   ; mutable gemini_message_model : Model_id.t option

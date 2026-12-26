@@ -325,7 +325,7 @@ let test_stop_keeps_the_call_open ~settled_tools () =
        | Error (Registry.Command_lookup_failed Registry.Inventory_stopping) -> true
        | Ok () | Error (Registry.Command_lookup_failed
            ( Registry.Inventory_not_installed _ | Registry.Owner_not_found _
-           | Registry.Owner_unavailable _ | Registry.Owner_initialization_failed _ ))
+           | Registry.Owner_unavailable _ | Registry.Own_process_refused _ | Registry.Owner_initialization_failed _ ))
        | Error (Registry.Command_lifecycle_reserved _ | Registry.Command_rejected _) -> false);
     check bool "the stopping Owner itself refuses to bind a native call" true
       (match stopped.owner_bind with

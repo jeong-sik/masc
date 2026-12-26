@@ -29,13 +29,13 @@ export function readMeetings({ lines, settings, windows }: Words): { again: Pick
   const AROUND = 4        // In px, two pixels of the picture. Farther from the place where they meet, a box can hide one of the lines.
   const sheet = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
   /** The letters of a line as far as its window shows them, each with so many px around it. */
-  const setAgain = ({ words, font, spacing, gap, place }: Setting, { left, top, right, bottom }: Rect, area: Line['ink'], scale: number, spread = 0): Uint8Array => {
+  const setAgain = ({ words, font, spacing, gap, direction, place }: Setting, { left, top, right, bottom }: Rect, area: Line['ink'], scale: number, spread = 0): Uint8Array => {
     sheet.canvas.width = Math.ceil(area.w * scale); sheet.canvas.height = Math.ceil(area.h * scale)
     sheet.setTransform(scale, 0, 0, scale, -area.x * scale, -area.y * scale)
     const x = Math.max(left, area.x), y = Math.max(top, area.y)
     sheet.beginPath(); sheet.rect(x, y, Math.max(0, Math.min(right, area.x + area.w) - x), Math.max(0, Math.min(bottom, area.y + area.h) - y)); sheet.clip()
     sheet.transform(...place)
-    sheet.font = font; sheet.letterSpacing = spacing; sheet.wordSpacing = gap
+    sheet.font = font; sheet.letterSpacing = spacing; sheet.wordSpacing = gap; sheet.direction = direction; sheet.textAlign = 'left'
     sheet.fillText(words, 0, 0)
     if (spread) { sheet.lineWidth = (spread * 2) / Math.hypot(place[2], place[3]); sheet.strokeText(words, 0, 0) }
     const { data } = sheet.getImageData(0, 0, sheet.canvas.width, sheet.canvas.height), inked = new Uint8Array(data.length / 4)

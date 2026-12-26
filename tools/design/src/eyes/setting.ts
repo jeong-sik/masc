@@ -3,7 +3,12 @@
 import type { Inside, Paint } from './inside.ts'
 
 /** How a line was set, so that it can be set again on a canvas: `place` takes a letter from the start of its baseline to the page. */
-export interface Setting { readonly words: string; readonly font: string; readonly spacing: string; readonly gap: string; readonly place: readonly [number, number, number, number, number, number] }
+export interface Setting {
+  readonly words: string; readonly font: string; readonly spacing: string; readonly gap: string
+  /** In Arabic the full stop of a line stands at its left. */
+  readonly direction: 'ltr' | 'rtl'
+  readonly place: readonly [number, number, number, number, number, number]
+}
 
 /** Where the letters of a line lie, and how to set them again. Nothing for the second where a canvas cannot. */
 export interface Laid { readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }; readonly setting: Setting | undefined }
@@ -14,6 +19,7 @@ export interface Tint { readonly colour: string; readonly strength: number }
 export function setting({ root, tenth, paint, over, hex, style, under }: Inside) {
   const NARROWER = 0.5, TURNED = 0.1, THINNEST = 0.5
   const cell = document.createElement('canvas').getContext('2d')!
+  cell.textAlign = 'left'
 
   // -- How letters are turned and stretched on the way to the screen, by everything around them. --
   // A matrix reads the words of `transform`, and not those of `rotate` and `scale`, which can name an axis or a third number.
@@ -59,7 +65,8 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     if (down || e.closest('textPath, [textLength]') || !/^(normal|small-caps)$/.test(s.fontVariantCaps)) return whole
     const words = s.textTransform === 'uppercase' ? text.toUpperCase() : text
     const font = `${s.fontStyle} ${s.fontVariantCaps} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, spacing = s.letterSpacing === 'normal' ? '0px' : s.letterSpacing
-    cell.font = font; cell.letterSpacing = spacing
+    const direction = s.direction === 'rtl' ? 'rtl' : 'ltr'
+    cell.font = font; cell.letterSpacing = spacing; cell.direction = direction
     // A justified line is as wide as its block because of the spaces between its words.
     const spaces = words.split(/\s/).length - 1, given = s.wordSpacing === 'normal' ? 0 : parseFloat(s.wordSpacing), plain = cell.measureText(words)
     const gap = `${s.textAlign === 'justify' && spaces && lying ? Math.max(given, (w / Math.abs(a) - plain.width) / spaces) : given}px`
@@ -78,7 +85,7 @@ export function setting({ root, tenth, paint, over, hex, style, under }: Inside)
     const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]), left = Math.min(...xs), top = Math.min(...ys)
     return {
       ink: { x: tenth(left), y: tenth(top), w: tenth(Math.max(...xs) - left), h: tenth(Math.max(...ys) - top) },
-      setting: { words, font, spacing, gap, place: [lead[0], lead[1], c, d, x, y] },
+      setting: { words, font, spacing, gap, direction, place: [lead[0], lead[1], c, d, x, y] },
     }
   }
 

@@ -69,20 +69,14 @@ let workspace_preflight_at_root ~root =
       ~config_root:(Filename.concat root Config_dir_resolver.config_dirname)
   in
   let keeper_issues =
-    match Unix.opendir directory with
-    | handle ->
-      let names = Fun.protect ~finally:(fun () -> Unix.closedir handle) (fun () ->
-        let rec collect acc = match Unix.readdir handle with
-          | name -> collect (name :: acc)
-          | exception End_of_file -> acc in
-        collect []) in
-      names |> List.sort String.compare
-      |> List.filter (fun name -> Filename.check_suffix name ".toml")
-      |> List.concat_map (fun name -> let path = Filename.concat directory name in
-        check path (validate_keeper_profile ~path))
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> []
-    | exception Unix.Unix_error (error, _, _) ->
-      [{path = directory; kind = Unreadable_state; detail = Unix.error_message error}]
+    match Masc.Keeper_types_profile_toml.keeper_toml_files directory with
+    | Ok paths ->
+      List.concat_map (fun path -> check path (validate_keeper_profile ~path)) paths
+    | Error Directory_missing -> []
+    | Error ((Not_a_directory | Directory_unread _) as error) ->
+      [{path = directory; kind = Unreadable_state;
+        detail = Masc.Keeper_types_profile_toml.keeper_directory_error_to_string
+          ~dir:directory error}]
   in
   let stores = [Goal_store.goals_filename, validate_json Goal_store.validate_state_json;
                 Goal_verification.verifications_filename, validate_json Goal_verification.validate_state_json;

@@ -250,16 +250,14 @@ let keeper_migration_refusal_to_string = function
 
 let keeper_definition_paths ~base_path =
   let folder = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  let not_read detail = Error (Keeper_definitions_not_read { folder; detail }) in
-  match Unix.stat folder with
-  | exception Unix.Unix_error (Unix.ENOENT, (_ : string), (_ : string)) -> Ok []
-  | exception Unix.Unix_error (error, (_ : string), (_ : string)) ->
-    not_read (Unix.error_message error)
-  | (_ : Unix.stats) ->
-    (match Keeper_types_profile_toml.keeper_toml_files folder with
-     | exception Sys_error detail -> not_read detail
-     | Some files -> Ok files
-     | None -> not_read "expected a directory")
+  match Keeper_types_profile_toml.keeper_toml_files folder with
+  | Ok files -> Ok files
+  | Error Directory_missing -> Ok []
+  | Error ((Not_a_directory | Directory_unread _) as error) ->
+    let detail =
+      Keeper_types_profile_toml.keeper_directory_error_to_string ~dir:folder error
+    in
+    Error (Keeper_definitions_not_read { folder; detail })
 ;;
 
 (* The journal of a change of a Keeper configuration that did not finish.

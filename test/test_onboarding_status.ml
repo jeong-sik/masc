@@ -215,6 +215,19 @@ let persisted_history_opens_whatever_its_names () =
   check string "observation does not repair it" "{broken"
     (read (Filename.concat metadata_dir "broken-one.json"))
 
+(* A link that leads to itself stands for a directory the doctor may not
+   enter. Whether it holds a Keeper is not known, so the doctor does not offer
+   to create the first one. *)
+let an_unread_history_is_not_an_empty_one () = with_workspace @@ fun base ->
+  runtime_workspace base;
+  let keepers = Filename.concat base ".masc/keepers" in
+  Unix.symlink keepers keepers;
+  let observed = inspect ~base_path:(Some base) in
+  check bool "the history is invalid, not absent" true
+    (condition Onboarding_status.Keeper_persistence observed = Onboarding_status.Invalid);
+  check bool "and the journey stays, as nothing says the history is empty" true
+    (Onboarding_status.opening observed = Onboarding_status.Needs_journey)
+
 (* A server starts on each of these files and goes past what it cannot use, so
    the history opens as it does beside that server. The doctor names what the
    server goes past. *)
@@ -552,6 +565,8 @@ let () = run "Onboarding observations"
                    a_load_failure_says_what_failed;
                  test_case "persisted history opens whatever its names" `Quick
                    persisted_history_opens_whatever_its_names;
+                 test_case "an unread history is not an empty one" `Quick
+                   an_unread_history_is_not_an_empty_one;
                  test_case "what a server goes past keeps history open" `Quick
                    what_a_server_goes_past_keeps_history_open;
                  test_case "only checks every Keeper shares hold history closed" `Quick

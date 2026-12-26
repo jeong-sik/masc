@@ -144,8 +144,7 @@ let test_permission_set_narrowing_denies_reads () =
         ("narrowed worker gets " ^ label ^ " error")
         true
         (List.length errs >= 1))
-    [ ("verificationRuns", "{ verificationRuns { __typename } }")
-    ; ("verificationRocq", "{ verificationRocq { generatedAt } }")
+    [ ("verificationRocq", "{ verificationRocq { generatedAt } }")
     ; ( "verificationRequests"
       , "{ verificationRequests(view: ALL) { truncated } }" )
     ; ("runtimeObservables", "{ runtimeObservables { __typename } }")
@@ -275,7 +274,6 @@ let test_permission_set_narrowing_denies_reads () =
     [ "planning"
     ; "goals"
     ; "keeperGroups"
-    ; "verificationRuns"
     ; "verificationRocq"
     ; "verificationRequests"
     ; "runtimeObservables"

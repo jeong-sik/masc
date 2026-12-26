@@ -11,10 +11,12 @@ let run_volume_cli_json ~label argv =
   let timeout_sec = Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io () in
   match Process_eio.run_argv_with_status_split ~timeout_sec argv with
   | Unix.WEXITED 0, stdout, _ ->
-    (match Yojson.Safe.from_string stdout with
-     | json -> Ok json
-     | exception Yojson.Json_error detail ->
-       Error (Printf.sprintf "%s printed invalid JSON: %s" label detail))
+    (* A listing holds every volume on the host. *)
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      match Yojson.Safe.from_string stdout with
+      | json -> Ok json
+      | exception Yojson.Json_error detail ->
+        Error (Printf.sprintf "%s printed invalid JSON: %s" label detail))
   | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), _, stderr ->
     Error
       (Printf.sprintf
@@ -90,17 +92,21 @@ let once read =
 ;;
 
 (* A listing with a row that cannot be named proves no absence, so each name
-   is then asked for on its own, as boot asks. *)
-let probe_from_list ~list_volumes ~fallback_probe ~volume_name =
+   is then asked for on its own, as boot asks. The names are read from the
+   listing once: a sweep probes several for each Keeper. *)
+let probe_from_list ~list_volumes ~fallback_probe =
+  let listed_names =
+    once (fun () ->
+      Result.map Keeper_sandbox_microvm.volume_names_of_json (list_volumes ()))
+  in
+  fun ~volume_name ->
   try
-    match list_volumes () with
+    match listed_names () with
     | Error detail -> Keeper_sandbox_microvm.Volume_probe_failed detail
-    | Ok json ->
-      (match Keeper_sandbox_microvm.volume_names_of_json json with
-       | Error _ -> fallback_probe ~volume_name
-       | Ok names when List.exists (String.equal volume_name) names ->
-         Keeper_sandbox_microvm.Volume_present
-       | Ok _ -> Keeper_sandbox_microvm.Volume_absent)
+    | Ok (Error _) -> fallback_probe ~volume_name
+    | Ok (Ok names) when List.exists (String.equal volume_name) names ->
+      Keeper_sandbox_microvm.Volume_present
+    | Ok (Ok _) -> Keeper_sandbox_microvm.Volume_absent
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> Keeper_sandbox_microvm.Volume_probe_failed (Printexc.to_string exn)

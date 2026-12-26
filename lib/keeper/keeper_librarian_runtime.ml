@@ -274,7 +274,18 @@ let run_best_effort
          let run_id = Random_id.prefixed ~prefix:"librarian-exact-" ~bytes:16 in
          let started_at = Time_compat.now () in
          let started_at_monotonic = Eio.Time.now clock in
-         let prompt_variables, prompt_material = resolve_working_context_prompt inp in
+         (* The whole working context is printed into the prompt, and the prompt is
+            hashed for the run's record: one job on a worker. *)
+         let prompt_material, actual_input =
+           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+             let prompt_variables, prompt_material = resolve_working_context_prompt inp in
+             ( prompt_material
+             , exact_input_payload
+                 inp
+                 ~prompt_key:Prompt_names.librarian_working_context
+                 ~prompt_variables
+                 prompt_material ))
+         in
          Exact_lane_run_registry.register_running
            registry
            ~run_id
@@ -284,12 +295,7 @@ let run_best_effort
            ~input:
              (Exact_lane_run_registry.Exact_input
                 (`Assoc
-                   [ ( "actual_input"
-                     , exact_input_payload
-                         inp
-                         ~prompt_key:Prompt_names.librarian_working_context
-                         ~prompt_variables
-                         prompt_material )
+                   [ "actual_input", actual_input
                    ; "message_count", `Int 0
                    ; "current_fact_count", `Int 0
                    ]));

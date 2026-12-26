@@ -3235,14 +3235,14 @@ let test_slack_files_args_and_replay () =
            ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message ~files ->
              shared_with := Some (message, List.length files);
              Ok [ "F_UPLOADED_2" ])
-           (replay ~blocks:(file_post_blocks (Some [ divider ])) (SP.Slack_files (png_id, [])))
+           (replay ~blocks:beside_files (SP.Slack_files (png_id, [])))
        in
        check bool "Slack blocks-and-file replay succeeded" true
          (with_blocks_res.disposition = Tool_result.Completed ());
        (match !shared_with with
         | Some (Slack_rest_client.Blocks (first, rest), 1) ->
           check bool "the upload shares the approved blocks, no comment" true
-            (first :: rest = file_post_blocks (Some [ divider ]))
+            (first :: rest = beside_files)
         | Some (Slack_rest_client.Comment _, _) ->
           fail "blocks beside files must not become a comment"
         | Some (Slack_rest_client.Blocks _, n) ->

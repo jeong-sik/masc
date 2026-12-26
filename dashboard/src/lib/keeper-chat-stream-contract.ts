@@ -132,6 +132,7 @@ export type KeeperChatStreamEvent =
   | {
       readonly type: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED'
       readonly approvalId: string
+      readonly streamKey?: string
       readonly toolCallId?: string
       readonly toolName: string
       readonly args?: string

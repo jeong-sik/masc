@@ -799,6 +799,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
             metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0, providerToolCallId: 'toolu_gate' } } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED', value: {
             approval_id: 'approval-1', tool_call_id: 'toolu_gate', tool_call_name: 'Execute',
+            toolStreamScope: 0, toolCallBlockIndex: 0,
             args: '{"command":"make clean"}', question: 'Run make clean?', because: 'gate' } },
           runFinished('cancelled'),
         ]
@@ -828,7 +829,7 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
 
   // Not every provider gives a call an id. The server then sends a blank
   // tool_call_id, and the approval id alone says which card an answer is for.
-  it('changes only the card whose approval was answered when the calls have no id', async () => {
+  it.each(['', 'call_0'])('keeps approvals and results separate with shared provider id %s', async toolCallId => {
     const json = (body: unknown) => new Response(JSON.stringify(body), {
       status: 200, headers: { 'Content-Type': 'application/json' },
     })
@@ -849,9 +850,10 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     const send = (...frames: readonly object[]) => {
       reply!.enqueue(new TextEncoder().encode(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')))
     }
-    const approvalFor = (approvalId: string, command: string) => ({
+    const approvalFor = (approvalId: string, command: string, scope: number) => ({
       type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_REQUESTED', value: {
-        approval_id: approvalId, tool_call_id: '', tool_call_name: 'Execute',
+        approval_id: approvalId, tool_call_id: toolCallId, tool_call_name: 'Execute',
+        ...(toolCallId ? { toolStreamScope: scope, toolCallBlockIndex: 0 } : {}),
         args: JSON.stringify({ command }), question: `Run ${command}?`, because: 'gate' },
     })
 
@@ -870,20 +872,29 @@ describe('Keepers AG-UI Live Stream & On-Demand Tool Result Hydration', () => {
     send(
       runStarted({ operationId: 'op-gate-2', state: 'Running', queuedCount: 0 }),
       turnStarted(),
-      approvalFor('approval-1', 'make clean'),
-      approvalFor('approval-2', 'make deploy'),
+      approvalFor('approval-1', 'make clean', 1),
+      approvalFor('approval-2', 'make deploy', 2),
     )
     await waitFor(() => expect(cards()).toEqual([['command make clean', 'warn'], ['command make deploy', 'warn']]))
 
     send({ type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED', value: {
-      approval_id: 'approval-1', tool_call_id: '', outcome: 'approve' } })
+      approval_id: 'approval-1', tool_call_id: toolCallId, outcome: 'approve' } })
     await waitFor(() => expect(cards()).toEqual([['command make clean', 'info'], ['command make deploy', 'warn']]))
 
     send(...['approve_stopped_denied', 'approve'].map(outcome => ({
       type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED', value: {
-        approval_id: 'approval-1', tool_call_id: '', outcome },
+        approval_id: 'approval-1', tool_call_id: toolCallId, outcome },
     })))
     await waitFor(() => expect(cards()).toEqual([['command make clean', 'bad'], ['command make deploy', 'warn']]))
+    if (toolCallId) {
+      send(
+        { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_APPROVAL_SETTLED', value: {
+          approval_id: 'approval-2', tool_call_id: toolCallId, outcome: 'approve' } },
+        { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: {
+          toolStreamScope: 2, toolCallBlockIndex: 0, toolCallId, executionId: crypto.randomUUID(), isError: false } },
+      )
+      await waitFor(() => expect(cards()).toEqual([['command make clean', 'bad'], ['command make deploy', 'ok']]))
+    }
 
     await act(async () => { send(runFinished()) })
   })
@@ -911,14 +922,14 @@ describe('approval and tool execution', () => {
   it.each(['approve', 'remembered_approve'])('waits for an actual result after %s and retains a stop', outcome => {
     const toolCallId = 'call_0'
     const approvalId = crypto.randomUUID()
-    const ask = { approvalId, toolCallId, toolName: 'Edit' }
+    const ask = { approvalId, toolCallId, toolName: 'Edit', streamKey: 'first' }
     const pending = toolApprovalRequested(toolStarted([], ask.toolName, toolCallId, 'first'), ask)
     const grant = toolApprovalSettled(pending, { ...ask, outcome })
     expect(grant[0]?.status).toBe('awaiting_result')
     const result = { streamKey: 'first', toolCallId, executionId: crypto.randomUUID(), isError: false }
     expect(toolResultReady(grant, result)[0]?.status).toBe('completed')
 
-    const second = { ...ask, approvalId: crypto.randomUUID() }
+    const second = { ...ask, streamKey: 'second', approvalId: crypto.randomUUID() }
     const both = toolApprovalRequested(grant, second)
     const stop = { ...ask, outcome: `${outcome}_stopped_failed` }
     const stopped = toolApprovalSettled(both, stop)
@@ -927,6 +938,29 @@ describe('approval and tool execution', () => {
       [approvalId, 'interrupted'], [second.approvalId, 'awaiting_approval'],
     ])
     expect(toolApprovalSettled(toolApprovalSettled(pending, stop), { ...ask, outcome })[0]?.status).toBe('interrupted')
+  })
+
+  it.each(['call_0', undefined])('puts the next execution only on its own approval card with provider id %s', toolCallId => {
+    const first = { approvalId: crypto.randomUUID(), toolName: 'Read', streamKey: 'occ:1:0', toolCallId }
+    const next = { ...first, approvalId: crypto.randomUUID(), streamKey: 'occ:2:0' }
+    const old = toolApprovalSettled(toolApprovalRequested([], first), { ...first, outcome: 'approve' })
+    const approved = toolApprovalSettled(toolApprovalRequested(old, next), { ...next, outcome: 'approve' })
+    const started = toolStarted(approved, next.toolName, next.toolCallId, next.streamKey)
+    const executionId = crypto.randomUUID()
+    const finished = toolResultReady(started, { ...next, executionId, isError: false })
+    expect(finished.map(t => [t.approval?.id, t.executionId, t.status])).toEqual([
+      [first.approvalId, undefined, 'awaiting_result'], [next.approvalId, executionId, 'completed'],
+    ])
+  })
+
+  it('does not attach a result to a question with only a provider id', () => {
+    const question = { approvalId: crypto.randomUUID(), toolName: 'Read', toolCallId: 'call_0' }
+    const open = toolApprovalRequested([], question)
+    const result = { streamKey: 'occ:4:0', toolCallId: question.toolCallId, executionId: crypto.randomUUID() }
+    const rows = toolResultReady(open, result)
+    expect(rows.map(row => [row.approval?.id, row.executionId])).toEqual([
+      [question.approvalId, undefined], [undefined, result.executionId],
+    ])
   })
 })
 

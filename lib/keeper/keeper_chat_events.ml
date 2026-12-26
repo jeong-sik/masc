@@ -266,7 +266,8 @@ type keeper_chat_event =
   | Native_tool_end of native_tool * Runtime_native_tools.completion
   | Native_tool_progress of native_tool * Runtime_native_tools.progress
   | Tool_approval_requested of
-      { tool_call_id : string
+      { occurrence : tool_stream_occurrence option
+      ; tool_call_id : string
       ; approval_id : string
       ; tool_call_name : string
       ; args : string

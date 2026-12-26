@@ -129,6 +129,14 @@ let on_result t ~tool_call_id ~execution_id ~is_error occurrence =
   publish_attachments t ~tool_call_id ~execution_id
 ;;
 
+let tool_occurrence t invocation =
+  let module I = Agent_core.Tool_contract.Invocation in
+  while_open t ~closed:None (fun () ->
+    Calls.planned_occurrence t.calls ~turn:(I.turn invocation)
+      ~planned_index:(I.planned_index invocation) ~tool_call_id:(I.tool_use_id invocation)
+    |> Result.to_option)
+;;
+
 let on_tool_result_ready t ~tool_call_id ~turn ~planned_index ~execution_id ~is_error =
   on_result t ~tool_call_id ~execution_id ~is_error (fun () ->
     Calls.record_execution_id t.calls ~tool_call_id ~turn ~planned_index ~execution_id)

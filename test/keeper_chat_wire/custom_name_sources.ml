@@ -192,7 +192,7 @@ let source ~base_path (name : W.custom_name) : (source, string) result =
       (Journal
          [ tool_call_start
          ; E.Tool_approval_requested
-             { tool_call_id = Agui_frame_cases.occurrence_id
+             { occurrence = None; tool_call_id = Agui_frame_cases.occurrence_id
              ; approval_id = "approval-1"
              ; tool_call_name = "shell"
              ; args = "{\"cmd\":\"ls\"}"

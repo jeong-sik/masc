@@ -176,13 +176,14 @@ let continuation_checkpoint_to_json
      @ json_opt "request_id"
          (Option.map (fun value -> `String value) event.request_id))
 
+let occurrence_fields (occurrence : Keeper_chat_events.tool_stream_occurrence) =
+  [ "toolStreamScope", `Int occurrence.stream_scope
+  ; "toolCallBlockIndex", `Int occurrence.block_index ]
+  @ json_opt "providerMessageId" (Option.map (fun value -> `String value) occurrence.provider_message_id)
+
 let native_tool_to_json ?progress ?completion (tool : Keeper_chat_events.native_tool) =
   `Assoc
-    ([ "toolStreamScope", `Int tool.occurrence.stream_scope
-     ; "toolCallBlockIndex", `Int tool.occurrence.block_index
-     ]
-     @ json_opt "providerMessageId"
-         (Option.map (fun value -> `String value) tool.occurrence.provider_message_id)
+    (occurrence_fields tool.occurrence
      @ json_opt "toolCallId"
          (Option.map (fun value -> `String value) tool.tool_call_id)
      @ json_opt "toolCallName"
@@ -509,17 +510,17 @@ let project_event ?base_path ~seq ~timestamp ~redact_text state event =
                  state.open_tool_calls }
          , [ Ag_ui.tool_call_end ~timestamp ~thread_id:state.thread_id
                 tool_call ] ))
-  | Tool_approval_requested { tool_call_id; approval_id; tool_call_name; args; question; because } ->
+  | Tool_approval_requested { occurrence; tool_call_id; approval_id; tool_call_name; args; question; because } ->
       ( state
       , [ custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_approval_requested
              (`Assoc
-                [ ("tool_call_id", `String tool_call_id)
+                ([ ("tool_call_id", `String tool_call_id)
                 ; ("approval_id", `String approval_id)
                 ; ("tool_call_name", `String tool_call_name)
                 ; ("args", `String args)
                 ; ("question", `String question)
                 ; ("because", `String because)
-                ]) ] )
+                ] @ Option.fold ~none:[] ~some:occurrence_fields occurrence)) ] )
   | Tool_approval_settled { tool_call_id; approval_id; outcome } ->
       ( state
       , [ custom ~timestamp state Keeper_chat_wire_t.Keeper_tool_approval_settled

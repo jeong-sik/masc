@@ -271,7 +271,10 @@ type keeper_chat_event =
       (** Update an existing native row without closing a content channel or
           providing a MASC execution result. *)
   | Tool_approval_requested of
-      { tool_call_id : string
+      { occurrence : tool_stream_occurrence option
+        (** Same admission key as the future result. An unbound question
+            stays on its own card, even when a provider id is present. *)
+      ; tool_call_id : string
       ; approval_id : string
       ; tool_call_name : string
       ; args : string

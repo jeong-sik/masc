@@ -181,11 +181,30 @@ async function checkList(page) {
   const panel = await picker.boundingBox()
   assert.ok(panel.x >= 0 && panel.x + panel.width <= 1670 && panel.y >= 0 && panel.y + panel.height <= 950)
   await page.screenshot({ path: join(out, 'pictures.png') })
-  await page.setViewportSize({ width: 1320, height: 780 })
-  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
-  const smaller = await picker.boundingBox()
-  record({ label: 'picker-resize', smaller })
-  await page.screenshot({ path: join(out, 'pictures-narrow.png') })
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
+  const focused = () => page.evaluate(() => document.activeElement.getAttribute('data-testid'))
+  const at = await focused()
+  for (const width of [1320, 1100]) {
+    await page.setViewportSize({ width, height: 780 })
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    const smaller = await picker.boundingBox()
+    record({ label: 'picker-resize', width, smaller })
+    await page.screenshot({ path: join(out, 'pictures-' + width + '.png') })
+    assert.ok(smaller.x >= 0 && smaller.x + smaller.width <= width)
+    assert.equal(await focused(), at)
+    // Use physical rows rather than importing the grid calculation from the component.
+    const tiles = await picker.locator('button').evaluateAll(nodes =>
+      nodes.map(n => ({ x: n.offsetLeft, y: n.offsetTop, id: n.getAttribute('data-testid') })))
+    const here = tiles.find(t => t.id === at)
+    const below = tiles.find(t => t.x === here.x && t.y > here.y)
+    if (below) {
+      await page.keyboard.press('ArrowDown')
+      assert.equal(await focused(), below.id)
+      await page.keyboard.press('ArrowUp')
+      assert.equal(await focused(), at)
+    }
+  }
   await page.setViewportSize({ width: 1670, height: 950 })
   await page.getByTestId('lanes-look-ink').click()
   await pictureVisible('ink')
@@ -205,6 +224,44 @@ async function checkList(page) {
   await listVisible()
   assert.equal(await saved(), 'list')
   record({ label: 'tab', initial: 'list', chosen: 'glass', restored: 'ink', reload: 'list', panel })
+}
+
+async function keyboard(page, ids) {
+  await page.setViewportSize({ width: 1380, height: 780 })
+  await page.getByTestId('lanes-look-glass').click()
+  const frame = page.getByTestId('lanes-look')
+  const chooser = page.getByTestId('lanes-looks')
+  for (const id of ids) {
+    await chooser.click()
+    const tile = page.getByTestId('lanes-look-' + id)
+    const name = await tile.locator('span').innerText()
+    await tile.click()
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(({ id, name }) => {
+      const root = document.querySelector('[data-testid="lanes-look"]')
+      return window.tabProbe.chosen() === id && root?.getAttribute('aria-label') === name &&
+        root.querySelector('.lk-stage')?.firstElementChild?.shadowRoot?.querySelector('canvas')
+    }, { id, name })
+    const walk = frame.getByRole('listbox')
+    await walk.locator('[role="option"]').first().waitFor({ state: 'attached' })
+    await walk.focus()
+    await page.keyboard.press('End')
+    const selected = await walk.evaluate(node => {
+      const option = document.getElementById(node.getAttribute('aria-activedescendant'))
+      return option?.textContent
+    })
+    await page.keyboard.press('Enter')
+    const card = frame.locator('[role="dialog"][data-kind="keeper"]')
+    await card.waitFor()
+    const actual = await card.getAttribute('aria-label')
+    assert.ok(actual && selected?.includes(actual))
+    const bounds = await card.boundingBox()
+    assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 1380 && bounds.y + bounds.height <= 780)
+    await page.keyboard.press('Escape')
+    await card.waitFor({ state: 'detached' })
+    assert.ok(await walk.evaluate(node => document.activeElement === node))
+    record({ label: id + '-keyboard', actual, bounds })
+  }
 }
 
 async function isolated(browser, url, exercisePage) {
@@ -241,6 +298,8 @@ async function run(engine, url) {
     if (engine !== chromium) return
     try { await isolated(browser, new URL('lanes-tab.html', url), checkList) }
     catch (error) { report.failures.push('tab: ' + error.message); console.error(error) }
+    try { await isolated(browser, new URL('lanes-tab.html', url), page => keyboard(page, ids)) }
+    catch (error) { report.failures.push('keyboard: ' + error.message); console.error(error) }
     try { await isolated(browser, url, groupAddress) }
     catch (error) { report.failures.push('one-member: ' + error.message); console.error(error) }
     for (const id of ids) await isolated(browser, url, async page => {

@@ -212,6 +212,19 @@ type FusionSeatBinding =
 
 export type PatchbayUtility = PatchbayUtilityFields & ({ readonly kind: PatchbayControlKind } | FusionSeatBinding)
 
+export type ModelUtility = Extract<PatchbayUtility, { readonly modelSeat: PatchbayModelSeat }>
+
+export function modelSeatProblem(seat: PatchbayModelSeat): { field: keyof PatchbayModelSeat; reason: string } | null {
+  if (isBlank(seat.instructions)) return { field: 'instructions', reason: '지시문을 적어 주세요.' }
+  if (seat.maxOutputTokens !== null && (!Number.isSafeInteger(seat.maxOutputTokens) || seat.maxOutputTokens < 1)) {
+    return { field: 'maxOutputTokens', reason: '최대 출력 토큰 수는 1 이상의 정수로 적어 주세요.' }
+  }
+  if (seat.timeoutS !== null && (!Number.isFinite(seat.timeoutS) || seat.timeoutS <= 0)) {
+    return { field: 'timeoutS', reason: '답을 기다리는 시간은 0보다 길어야 합니다.' }
+  }
+  return null
+}
+
 export function isFusionSeat(utility: PatchbayUtility | undefined): utility is PatchbayUtilityFields & FusionSeatBinding {
   return utility !== undefined && 'fusionPreset' in utility
 }
@@ -1577,7 +1590,11 @@ export function renderPatchToml(patch: PatchbayPatch): string {
           if (order !== null) lines.push(`order = ${quoteTomlString(order)}`)
           lines.push(`instructions = ${quoteTomlString(instructions)}`, `web_tools = ${webTools}`)
           if (maxOutputTokens !== null) lines.push(`max_output_tokens = ${maxOutputTokens}`)
-          if (timeoutS !== null) lines.push(`timeout_s = ${timeoutS}`)
+          if (timeoutS !== null) {
+            // A large whole number of seconds still has to read back as a float, outside TOML's integer range.
+            const seconds = Number.isInteger(timeoutS) && !Number.isSafeInteger(timeoutS) ? timeoutS.toExponential() : timeoutS
+            lines.push(`timeout_s = ${seconds}`)
+          }
           if (util.kind === 'FUSION_FINAL') lines.push(`min_answered = ${util.modelSeat.minAnswered}`)
         }
         break
@@ -1857,9 +1874,9 @@ function humanTokenLabel(token: string): string {
 export function utilityKindLabel(kind: PatchbayUtilityKind): string {
   switch (kind) {
     case 'FUSION_INPUT': return '패널 심의 입력'
-    case 'FUSION_PANEL': return '심의 패널'
-    case 'FUSION_JUDGE': return '1차 판정'
-    case 'FUSION_FINAL': return '최종 판정'
+    case 'FUSION_PANEL': return '패널'
+    case 'FUSION_JUDGE': return '1차 심판'
+    case 'FUSION_FINAL': return '최종 심판'
     case 'FUSION_OUTPUT': return '패널 심의 결과'
     case 'GATE':
       return '통과 조건'

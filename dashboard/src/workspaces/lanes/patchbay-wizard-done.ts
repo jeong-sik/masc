@@ -25,6 +25,8 @@ import {
 } from '../runtime/addon-webhooks'
 import { splitInJack, splitOutJack } from './patchbay-address'
 import { buildAppsScriptExample } from './patchbay-apps-script'
+import { buildGoogleFormsExample } from './patchbay-google-forms'
+import type { SenderRecipe } from './patchbay-trigger-choices'
 import {
   BINDING_CHANGED,
   NO_KEYS,
@@ -442,6 +444,13 @@ function TestSignalReceipt(props: {
   `
 }
 
+function recipeCode(recipe: SenderRecipe, endpoint: string, token: string | undefined): string {
+  switch (recipe) {
+    case 'apps_script': return buildAppsScriptExample(endpoint, token)
+    case 'google_forms': return buildGoogleFormsExample(endpoint, token)
+  }
+}
+
 function senderExample(completion: WizardCompletion, endpoint: string, keys: HeldKeys) {
   const { choice, protocol } = completion
   const secret = keys.secret || undefined
@@ -452,11 +461,11 @@ function senderExample(completion: WizardCompletion, endpoint: string, keys: Hel
         { secret, inboundToken: keys.bridgeToken || undefined }),
     }
   }
-  // The script sends a Bearer token. Another protocol gets the curl test that matches it.
-  if (choice.example === 'apps_script' && protocol === 'bearer_v1') {
+  // A recipe sends a Bearer token. Another protocol gets the curl test that matches it.
+  if (choice.example !== undefined && protocol === 'bearer_v1') {
     return {
       title: 'Apps Script 에 붙여 넣을 코드', name: 'Apps Script 코드', copy: '코드 복사',
-      text: buildAppsScriptExample(endpoint, secret),
+      text: recipeCode(choice.example, endpoint, secret),
     }
   }
   return {

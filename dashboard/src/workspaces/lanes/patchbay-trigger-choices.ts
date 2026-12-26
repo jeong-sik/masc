@@ -29,6 +29,9 @@ export const WIZARD_CATEGORIES: readonly WizardCategoryMeta[] = [
   ...SIGNAL_TRIGGER_CATEGORIES.map((cat) => ({ id: cat, label: cat })),
 ]
 
+/** The senders whose code step 3 writes, ready to paste. */
+export type SenderRecipe = 'apps_script' | 'google_forms'
+
 export interface WizardTriggerChoice {
   readonly id: string
   readonly source: 'webhook' | 'signal'
@@ -48,7 +51,7 @@ export interface WizardTriggerChoice {
   readonly argDefault?: string
   readonly setupSteps: readonly string[]
   /** Step 3 writes this sender's code in place of the curl test, while the token is still on screen. */
-  readonly example?: 'apps_script'
+  readonly example?: SenderRecipe
 }
 
 const protocolChoices = WEBHOOK_PROTOCOLS.map((defaultProtocol): WizardTriggerChoice => {
@@ -90,6 +93,29 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
       '단축어 본문에는 id 를 넣고 값으로 현재 날짜(ISO 8601)를 고르세요. 본문이 매번 같으면 두 번째부터는 받지 않습니다.',
     ],
     example: 'apps_script',
+  },
+  {
+    id: 'wh-google-forms',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: true,
+    label: 'Google Forms 신청서',
+    shortLabel: 'Google Forms',
+    summary: '누구나 쓸 수 있는 신청서에 답이 들어올 때마다 Keeper에게 전합니다. 어떤 질문의 답을 보낼지는 직접 고릅니다.',
+    keywords: ['google forms', 'google', '구글', '구글 폼', '폼', '설문', '신청', '접수', '응답'],
+    defaultDirection: 'inbound',
+    bidirectional: false,
+    defaultProtocol: 'bearer_v1',
+    defaultBindingId: 'google-forms',
+    defaultPort: 'form_answered',
+    setupSteps: [
+      'Google Forms 의 폼 편집 화면에서 더보기(⋮) → Apps Script 를 열고 아래 코드를 붙여 넣습니다.',
+      '보낼 질문의 제목을 SEND_QUESTIONS 에 그대로 적습니다. 여기 적은 질문의 답만 Keeper 와 Keeper 가 쓰는 모델에 전해집니다.',
+      'installTriggers 를 한 번 실행하고 권한을 허용합니다. 그 뒤로 답이 들어올 때마다 이 주소로 보냅니다.',
+      'Google 은 이 컴퓨터 밖에서 보냅니다. 위 수신 주소가 localhost 면 터널을 먼저 켜세요.',
+      '폼 링크를 아는 사람은 누구나 답을 보낼 수 있고, 답 하나마다 Keeper 가 깨어납니다.',
+    ],
+    example: 'google_forms',
   },
 ]
 

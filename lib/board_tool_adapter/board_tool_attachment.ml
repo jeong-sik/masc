@@ -348,7 +348,7 @@ let promote_uploads ~reader ~base_path ids =
   match
     Attachment_store.promote_to_durable
       (Attachment_store.create ~base_path)
-      ~readers:(Board_access.names reader)
+      ~readers:(Masc_board_handlers.Board_access.names reader)
       ~id:Fun.id
       ids
   with

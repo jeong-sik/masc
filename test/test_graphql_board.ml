@@ -1421,10 +1421,11 @@ let test_uploads_stay_with_what_names_them () =
     | Ok None -> Alcotest.fail "the attachment is gone"
     | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)
   in
+  let id_list ids = String.concat ", " (List.map (Printf.sprintf "%S") ids) in
   let create ids =
     write ~config "createBoardPost"
       (Printf.sprintf {|title: "With files", body: "see them", attachmentIds: [%s]|}
-         (String.concat ", " (List.map (Printf.sprintf "%S") ids)))
+         (id_list ids))
       "... on BoardPostCreated { post { postId attachments { ... on \
        Attachment { attachmentId } } } }"
   in
@@ -1436,12 +1437,41 @@ let test_uploads_stay_with_what_names_them () =
   fails "an upload the store does not have"
     (create [ "att_" ^ String.make 64 '0' ]);
   let own = upload "a third note" in
-  let of_another = held_by "alice" "a note of another" in
-  fails "an upload the caller cannot read" (create [ own; of_another ]);
+  let alice = held_by "alice" "a note of another" in
+  fails "an upload the caller cannot read" (create [ own; alice ]);
   Alcotest.(check (list bool)) "neither of the two is kept" [ false; false ]
-    (List.map is_kept [ own; of_another ]);
+    (List.map is_kept [ own; alice ]);
   Alcotest.(check (list string)) "no post without it" [ text "postId" post ]
     (post_ids (posts_page ~config "first: 5, sortBy: RECENT"));
+  (* The target is readable. Only the member's own names may make an
+     ephemeral upload durable, and a refusal must leave the whole batch alone. *)
+  let board_reader =
+    Board_access.Workspace_member
+      { actor_id = "user-board-1"; owned_keeper_ids = [ "alice" ] }
+  in
+  let post_id = text "postId" post in
+  let comment ids =
+    write ~config ~board_reader "addBoardComment"
+      (Printf.sprintf {|postId: %S, content: "reply", attachmentIds: [%s]|}
+         (post_ref post_id) (id_list ids))
+      "... on BoardCommentAdded { comment { author attachments { ... on \
+       Attachment { attachmentId } } } }"
+  in
+  let replies () =
+    number "replyCount" (read_post_root ~config ~board_reader ~fields:"replyCount" post_id)
+  in
+  let outside = held_by "bob" "a note outside this membership" in
+  fails "one unreadable upload prevents the comment" (comment [ alice; outside ]);
+  Alcotest.(check int) "no reply was written" 0 (replies ());
+  Alcotest.(check (list bool)) "even the owned Keeper's upload is still temporary"
+    [ false; false ] (List.map is_kept [ alice; outside ]);
+  let reply = Yojson.Safe.Util.member "comment" (comment [ own; alice; own ]) in
+  Alcotest.(check int) "one reply after retrying with readable files" 1 (replies ());
+  Alcotest.(check string) "the member remains the author" "user-board-1" (text "author" reply);
+  Alcotest.(check (list string)) "member and owned Keeper, once each" [ own; alice ]
+    (texts "attachmentId" (rows "attachments" reply));
+  Alcotest.(check (list bool)) "only the attached uploads are durable"
+    [ true; true; false ] (List.map is_kept [ own; alice; outside ]);
   let unused = upload "another note" in
   fails "a comment on a post the caller cannot see"
     (write ~config "addBoardComment"

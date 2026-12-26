@@ -88,7 +88,7 @@ val post_attachment_lines : Yojson.Safe.t option -> string list
     marker. *)
 
 val promote_uploads :
-  reader:Board_access.reader ->
+  reader:Masc_board_handlers.Board_access.reader ->
   base_path:string ->
   string list ->
   (string list, string) result

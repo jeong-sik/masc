@@ -63,7 +63,7 @@ import { AddonPlaybar } from './addon-playbar'
 import { AddonRadioVoices } from './addon-radio-voices'
 import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
-import { AddonAskCard, addonAskKey, decodeLaneAddonAsksResponse } from './addon-asks'
+import { AddonAskCard, addonAskKey, decodeLaneAddonAsksResponse, decodeUntoldKeeper } from './addon-asks'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import { attachedInstanceId } from './addon-detach'
 import {
@@ -1016,14 +1016,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const key = addonAskKey(ask)
     setSendingAsks((prev) => new Set(prev).add(key))
     try {
-      const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/ask-answer', {
+      const res = await apiMutate('POST', '/api/v1/lane-addons/ask-answer', {
         declaration_id: ask.declaration_id,
         ask_id: ask.ask_id,
         answers,
-      })
+      }, { decode: decodeUntoldKeeper })
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
-        setBanner(null)
+        setBanner(res.value && { kind: 'err', text: `응답은 기록했지만 Keeper ${res.value.keeper} 에게 전하지 못했습니다: ${res.value.detail}` })
         pushShellToast(`Add-on 질문 ${ask.ask_id} 응답이 기록되었습니다.`, 'success')
         await loadAddons('manual')
       } else {

@@ -1,0 +1,21 @@
+<style>
+body { overflow-x: clip }
+.bar { position: fixed; z-index: 2; inset: 0 0 auto 0; height: 6px; background: var(--accent); transform-origin: left; animation: grow linear; animation-timeline: scroll() }
+@keyframes grow { from { scale: 0 1 } }
+.hero { height: 100svh; display: grid; align-content: center; padding: var(--edge); background: var(--ink); color: var(--paper) }
+.hero h1 { font: 400 var(--title-size)/1.05 var(--title-face); animation: leave linear both; animation-timeline: scroll(root); animation-range: 0 60vh }
+@keyframes leave { to { opacity: 0; translate: 0 -80px } }
+section { padding: 120px var(--edge); display: grid; gap: 40px }
+.boat { padding: 28px; background: var(--accent); color: var(--accent-ink); animation: come linear both; animation-timeline: view(); animation-range: entry 0% entry 100% }
+@keyframes come { from { opacity: 0; translate: 0 80px } }
+.pass { padding: 28px; border: 2px solid; animation: pass linear both; animation-timeline: view() }
+@keyframes pass { 0%, 100% { opacity: 0 } 25%, 75% { opacity: 1 } }
+.wall { height: 60vh; view-timeline: --wall block; display: grid; place-content: center; overflow: clip; background: var(--ink-soft); color: var(--paper) }
+.wall p { animation: drift linear both; animation-timeline: --wall }
+@keyframes drift { from { translate: -40vw 0 } to { translate: 40vw 0 } }
+</style>
+<div class="bar"></div>
+<div class="hero"><h1>안개가 걷히면<br>배가 보입니다</h1></div>
+<section><p class="boat">첫째 배, 고등어 세 상자</p><p class="boat">둘째 배, 갈치 두 상자</p><p class="pass">셋째 배는 지나갑니다</p></section>
+<div class="wall"><p>물결</p></div>
+<section><p>부두는 저녁 여덟 시에 닫습니다. 마지막 배는 일곱 시 반에 들어옵니다.</p><p class="boat">막배</p></section>

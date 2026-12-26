@@ -1,0 +1,96 @@
+/* Both the workshop and its decision card can be narrower than the browser. */
+.lw-brief, .lw-action, .lw-report, .lw-reader {
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-2);
+  color: var(--fg-1);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.lw-brief { border: 0; margin: 0; padding: 0; }
+.lw-brief legend, .lw-brief label, .lw-action label, .lw-report label {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.lw-brief legend { padding: var(--sp-2) 0; }
+.lw-brief p, .lw-action p, .lw-report p {
+  font-size: var(--fs-13);
+  color: var(--fg-2);
+  margin: 0;
+}
+.lw-brief label, .lw-report label, .lw-action label { display: grid; gap: var(--sp-1); min-width: 0; }
+.lw-brief-grid, .lw-ways, .lw-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  align-items: start;
+  min-width: 0;
+  gap: var(--sp-3);
+}
+.lw-brief-grid { padding: var(--sp-2) 0; }
+.lw-wide { grid-column: 1 / -1; }
+.lw-brief :is(select, input:not([type="checkbox"]), textarea), .lw-action textarea, .lw-report select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 42px;
+  box-sizing: border-box;
+  color: var(--fg-1);
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  font-size: max(16px, var(--fs-14));
+  font-weight: 400;
+  padding: var(--sp-2);
+}
+.lw-brief .lw-ways label { display: flex; gap: var(--sp-2); align-items: center; min-height: 36px; font-weight: 400; }
+.lw-brief .lw-ways input { width: 16px; height: 16px; margin: 0; flex-shrink: 0; }
+.lw-brief-example { border-inline-start: 3px solid var(--ok-fg); padding-inline-start: var(--sp-3); }
+.lw-references { max-height: 14em; overflow: auto; display: grid; align-items: start; }
+.lw-references button { text-align: start; }
+.lw-brief-summary { display: grid; min-width: 0; gap: var(--sp-2); margin: var(--sp-2) 0; font-size: var(--fs-13); }
+.lw-brief-summary div { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
+.lw-brief-summary dt { color: var(--fg-3); flex-basis: 8em; }
+.lw-brief-summary dd { margin: 0; flex: 1 1 12em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lw-action, .lw-reader, .lw-stale {
+  padding: var(--sp-3);
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+}
+.lw-action textarea { resize: vertical; }
+.lw-ops, .lw-action { margin-block-start: var(--sp-2); }
+.lw-action code, .lw-report { white-space: normal; overflow-wrap: anywhere; }
+.lw-ops button, .lw-action button { min-height: 40px; white-space: normal; }
+.lw-report { padding-block: var(--sp-2); }
+.lw-journal { min-width: 0; }
+.lw-reference { min-width: 0; display: grid; gap: var(--sp-2); overflow-wrap: anywhere; }
+.lw-reference h3 { margin: 0; font-size: var(--fs-14); }
+.lw-article {
+  max-height: min(48vh, 34em);
+  min-width: 0;
+  overflow-y: auto;
+  white-space: pre-line;
+  border-left: 2px solid var(--line-1);
+  padding: var(--sp-2) var(--sp-3);
+  line-height: 1.8;
+  font-size: var(--fs-14);
+  color: var(--fg-1);
+}
+.lw-journal summary, .lw-decision summary { font-size: var(--fs-13); cursor: pointer; }
+.lw-journal img { width: 100%; height: auto; object-fit: contain; border-radius: var(--radius-sm); }
+.lw-report h3 { margin: 0; font-size: var(--fs-14); }
+.lw-report strong { font-size: var(--fs-13); }
+.lw-report .lw-warning { color: var(--warn-fg); }
+.lw-report :is(.lw-seats, .lw-findings) { display: grid; padding-inline-start: 1.4em; font-size: var(--fs-13); }
+.lw-report li { padding-block: var(--sp-2); border-bottom: 1px solid var(--line-1); }
+.lw-report li > small { display: block; }
+.lw-report li p { margin-top: var(--sp-1); white-space: pre-line; }
+.lw-findings { max-height: 25em; overflow: auto; }
+.lw-reader { gap: var(--sp-1); }
+.lw-reader p { white-space: pre-line; }
+.lw-reader small, .lw-report small { font-size: var(--fs-12); color: var(--fg-3); }
+@container (max-width: 440px) {
+  .lw-brief .lw-switch button { flex: 1 1 0; }
+  .lw-brief .lw-ways { gap: var(--sp-1); }
+  .lw-brief-summary div { display: grid; }
+}

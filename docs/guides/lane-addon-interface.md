@@ -112,6 +112,31 @@ The dashboard matches the worker's current observation to the shared inventory
 by connection ID and Space ID. A temporary read failure leaves the previous
 result visible with a warning. A confirmed disconnect clears it.
 
+## A question workshop
+
+An installation can offer the question workflow in its own Add-on detail.
+The dashboard recognises closed action variants and versioned value rows.
+It checks the selected instance and incarnation before sending anything.
+The three-field `ask` variant remains supported for existing workers.
+
+| What a person can do | How the worker supports it |
+|---|---|
+| Choose an audience and a goal or delegate the choices | Add an optional `brief` property to `ask` and publish one `fields.catalog` with schema `masc.lane.workshop.brief.v1`. The revision binds the choices to the lists that the person saw. |
+| Inspect automation | List `outlets` on the catalogue with each output's `port` and `label`. **연결과 설정 → 연결 확인** traces saved cables from this installation and run. The last signal is for a cable. Check the individual run for delivery. |
+| Read a reference | Set `library.reader` to `masc.lane.workshop.reference.v1`. Resolve an exact key on the worker's public index and return plain text over `workshop_reference_v1`. |
+| Pick an approach before production | In propose mode expose both options with a `plan_id` pointing to a single `approach` question with choices `recommended` and `alternative`. A decision applies only to its own card. |
+| Review a finished page | Associate its `ask_id` and preview revision with the run. Keep a publication question separate from the plan. Display the current checks and submission receipt independently of past findings. |
+| Compare readings and request a change | Give the run a journal pointer and explicitly allowed controls. `workshop_journal_v1` reads one revision. `workshop_followup_v1` checks the observed sequence again before doing work. |
+
+The private reads use the authenticated operator endpoint and require an administrator in the same origin.
+They are loaded on demand. Keep the first reader's answers, handoff details and image bytes out of shared observation rows.
+Only a revision or resume requests new production. A fresh confirmation describes its model and submission scope.
+A missing reply is reconciled by looking up the original request ID. A new click must never submit the same uncertain
+operation automatically. Opening a question for a retained result does not select publication.
+
+For a corresponding implementation see the [dashboard contract](../../dashboard/src/workspaces/runtime/addon-workshop-contract.ts)
+and [workflow tests](../../dashboard/src/workspaces/runtime/addon-workshop-studio.test.ts).
+
 ## Input and reading contracts
 
 An optional `[interface]` table in `lane.toml` declares JSON text in

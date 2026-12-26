@@ -113,13 +113,16 @@ import {
 import { actionSchemaOf, actionTitle, actionVariants, currentPages, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { AddonPage } from './addon-page'
 import { AddonRowActions } from './addon-row-actions'
-import { AddonWorkshop, DecisionPreview, workshopDecisions } from './addon-workshop'
+import { catalogOf } from './addon-workshop-contract'
+import { followUpPending } from './addon-workshop-followup'
+import { libraryOf } from './addon-library'
+import { AddonWorkshop, DecisionPreview, observedWorkshop, workshopDecisions } from './addon-workshop'
 import { AddonHostStatus } from './addon-host-status'
 import { AddonOverview, AddonSection, purposeOf } from './addon-overview'
 import { AddonSetup } from './addon-setup'
 import { canWriteWorkspaceContent } from '../../core/auth'
 import { workshopEndpoint } from './addon-workshop-request'
-import { carriesReviewConsent, costNote, isReviewScope, submissionNote, workshopOffer, workshopRuns } from './addon-workshop-model'
+import { carriesReviewConsent, costNote, isReviewScope, isWorkshopCommand, submissionNote, workshopOffer, workshopRuns } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
 import { impactTarget } from './addon-impact'
 import { ImpactChanges, InstalledChanges } from './addon-impact-view'
@@ -947,7 +950,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
     if (unsupportedConsent || isReviewScope(action.confirm)) {
       return { kind: 'refused', reason: '외부 검토와 제출은 질문 작업실에서 범위를 확인한 뒤 의뢰하세요.' }
     }
-    const scope = workshopOffer(actionSchemaOf(inst.action_schema))?.scope
+    const workshop = workshopOffer(actionSchemaOf(inst.action_schema))
+    if (workshop?.controls && workshop.planning && isWorkshopCommand(action.kind)) {
+      return { kind: 'refused', reason: '이 작업은 작업실에서 진행 상황과 비용을 확인한 뒤 요청하세요.' }
+    }
+    const scope = workshop?.scope
     if (scope && action.kind === 'abandon'
       && !window.confirm(`${inst.title} · ${String(action.run ?? '')} 작업을 중단하고 실패로 기록하시겠습니까?`)) return { kind: 'dropped' }
     if (scope && (action.kind === 'ask' || action.kind === 'open')) {
@@ -1214,6 +1221,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     ? entry.carried === draftSource.packageName : entry.manifest_path === draftSource?.manifestPath.trim())
   const samePackage = draftPackage ? registered(draftPackage.id) : []
   const otherAddress = createDraft && !createDraft.tomlEditedByHand ? declarationInput(createDraft).otherAddress : null
+  const catalog = offer?.planning && selectedInstance ? catalogOf(selectedInstance.instance_id, rows) : null
   const decisions = selectionMatches && workshopVisible && selectedInstance && selectedModule?.installationId && !rackError
     ? workshopDecisions(selectedModule.installationId, scopedAsks.visible, workshopRuns(selectedInstance.instance_id, rows))
     : undefined
@@ -1536,7 +1544,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const guide = !rackError && selectionMatches && selectedModule && html`
     <${AddonSetup} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedModule.id, selectedInstance?.incarnation])} module=${selectedModule}
-      epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost} />
+      epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost}
+      outlets=${!routesThroughHost ? catalog?.outlets : undefined} />
   `
   const observeButton = !rackError && playerTarget && selectedInstance && isServingWorker(selectedInstance)
     && canWriteWorkspaceContent(session) && restartRequest === null && selectedModule?.enabled !== false && html`
@@ -1581,16 +1590,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${shownAsks.map((ask) => {
         const key = addonAskKey(ask)
         const decision = decisions?.get(ask.ask_id)
+        const changed = !!(decision?.run.progress.controls && selectedInstance && offer &&
+          followUpPending({ instance: selectedInstance, epoch, offer },
+            decision.run.id, decision.run.progress.controls.sequence))
         const preview = decision && selectedInstance && offer && html`
           <${DecisionPreview} key=${JSON.stringify([epoch, selectedInstance.incarnation, decision.run.id])} run=${decision.run}
-            target=${{ epoch, instance: selectedInstance, offer, enabled: canUseAddons && workshopUnavailable === null, refresh: () => void loadAddons('manual') }} />`
+            target=${{ epoch, instance: selectedInstance, offer, catalog, library: libraryOf(selectedInstance.instance_id, rows),
+              enabled: canUseAddons && workshopUnavailable === null && observedWorkshop(selectedInstance.instance_id, payload?.coverage),
+              refresh: () => void loadAddons('manual') }} />`
         return html`
           <${AddonAskCard}
             key=${key} anchor=${decision?.anchor} preview=${preview}
             ask=${ask}
             draft=${askDrafts[key] ?? EMPTY_ASK_DRAFT}
             isAdmin=${isAdmin}
-            canAnswer=${canAdminAddons}
+            canAnswer=${canAdminAddons && !changed}
             sending=${sendingAsks.has(key)}
             ownScreen=${addonsObs.kind === 'value' ? boardOfAsk(addonsObs.data, ask) : undefined}
             onAnswer=${(questionId: string, change: Partial<AskAnswerDraft>) =>
@@ -2061,6 +2075,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${workshopVisible && selectedInstance && offer && html`
         <${AddonWorkshop} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedInstance.instance_id, selectedInstance.incarnation, offer.scope])}
           instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows} decisions=${decisions} coverage=${payload?.coverage}
+          wiring=${selectedModule?.installationId && selectedModule.runId
+            ? { installationId: selectedModule.installationId, runId: selectedModule.runId } : undefined}
           enabled=${canUseAddons && workshopUnavailable === null} unavailable=${workshopUnavailable}
           refresh=${() => void loadAddons('manual')} showSettings=${showSettings} />
       `}

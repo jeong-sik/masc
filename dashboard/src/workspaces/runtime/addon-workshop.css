@@ -1,3 +1,5 @@
+@import './addon-workshop-studio.css';
+
 /* The detail pane can be phone-sized even on a desktop with a wide rack. */
 .lw-shell, .lw-guide {
   min-width: 0;

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { createEmptyPatch, type PatchbayCable, type PatchbayGroup } from '../../patchbay/patchbay-model'
-import { connectionSummary } from './addon-setup'
+import { connectionSummary, workshopRoutes } from './addon-setup'
 
 const target = { installationId: 'workshop', runId: 'primary' }
 const address = 'addon:primary/workshop'
@@ -30,6 +30,27 @@ it('attributes connections by installation and run, without counting downstream 
     id: 'wired', name: 'Workflow', enabled: true, operatorOnly: true,
     incoming: 1, outgoing: 2, receivers: [{ name: 'Editors', workers: 1 }], silent: 1,
   }] })
+})
+
+it('maps the actual output to its assigned team, never borrowing a neighbouring workflow or a receipt', () => {
+  const active = { ...createEmptyPatch('editorial'), enabled: true, cables: [
+    { ...cable(address + '.out.make', receiver), fromJackProduced: true, lastFiredAt: 42, gate: 'desk' },
+    { ...cable(address + '.out.review', receiver), fromJackProduced: false },
+    cable('addon:other/workshop.out.order', receiver),
+    cable(address + '.out.plan', 'group:vacant.in.dispatch_one'),
+    cable(address + '.out.reader', 'keeper:reader.in.inbox'),
+  ] }
+  const off = { ...createEmptyPatch('muted'), enabled: false, cables: [cable(address + '.out.message', receiver)] }
+  const outlets = ['order', 'make', 'review', 'plan', 'message', 'reader'].map(port => ({ port, label: port }))
+  const [start, build, review, plan, notify, read] = workshopRoutes(target, outlets,
+    { ...base, groups: [staff, { ...staff, id: 'vacant', members: [] }], patches: [active, off] })
+  expect(start?.paths).toEqual([])
+  expect(build?.paths[0]).toMatchObject({ patchId: 'editorial', issue: null, destination: staff.name, last: 42, conditional: true })
+  expect(build?.paths[0]?.members).toEqual(staff.members)
+  expect(review?.paths[0]?.issue).toBe('보낼 신호 없음')
+  expect(plan?.paths[0]?.issue).toBe('담당자 없음')
+  expect(notify?.paths[0]?.issue).toBe('패치 꺼짐')
+  expect(read?.paths[0]).toMatchObject({ keeper: 'reader', issue: null })
 })
 
 it('keeps a disabled connection distinct from missing group data and a stopped group', () => {

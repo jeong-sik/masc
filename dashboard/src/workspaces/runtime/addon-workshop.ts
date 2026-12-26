@@ -2,12 +2,17 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type
 import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
 import { costNote, matchesQuestion, sameTopic, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
-import { requestKey, useQuestionRequest, useWriting, type QuestionTarget } from './addon-workshop-request'
-import { LibraryPanel, libraryOf, matches } from './addon-library'
+import { BriefEditor, BriefSummary, PlanReader, briefProblem, freshBrief, preparedBrief } from './addon-workshop-brief'
+import { WorkshopFollowUp, followUpPending } from './addon-workshop-followup'
+import { WorkshopJournal } from './addon-workshop-journal'
+import { catalogOf, sameBrief, type Brief, type Catalog } from './addon-workshop-contract'
+import { requestKey, useQuestionRequest, useWriting, type Draft, type QuestionTarget } from './addon-workshop-request'
+import { LibraryPanel, libraryOf, matches, type Library } from './addon-library'
 import './addon-workshop.css'
 import { WorkshopDeliverySteps, WorkshopLinks, WorkshopPreviews } from './addon-workshop-preview'
 import type { LaneAddonAskRow } from './types'
 import { addonAskKey } from './addon-asks-read'
+import { Connections, type ConnectionTarget } from './addon-setup'
 
 const stepNames = { intake: '접수', plan: '기획', make: '제작', review: '검수', result: '결과' }
 const stageNames = { waiting: '대기', assigned: '배정됨', processing: '처리 중', checking: '검수 중',
@@ -39,6 +44,11 @@ export function workshopDecisions(installation: string, asks: readonly LaneAddon
   const decisions = new Map<string, Decision>()
   for (const ask of asks) {
     const run = matches.get(ask.ask_id)
+    if (run?.progress.plans?.choice === null) {
+      const [q] = ask.questions
+      if (ask.questions.length !== 1 || q?.questionId !== 'approach' || q.mode !== 'single' || q.choices.length !== 2
+        || !['recommended', 'alternative'].every(id => q.choices.some(c => c.choiceId === id))) continue
+    }
     if (run && ask.declaration_id === installation) {
       decisions.set(ask.ask_id, { run, anchor: 'lw-ask-' + encodeURIComponent(addonAskKey(ask)) })
     }
@@ -61,18 +71,64 @@ function RunHistory({ rounds }: Pick<Progress, 'rounds'>) {
     </details>`
 }
 
-export function DecisionPreview({ target, run }: { target: QuestionTarget; run: WorkshopRun }) {
+interface WorkshopTarget extends QuestionTarget {
+  readonly wiring?: ConnectionTarget
+  readonly decisions?: Decisions
+  readonly catalog?: Catalog | null
+  readonly library?: Library | null
+}
+function MoreForRun({ target, run, progress }: { target: WorkshopTarget; run: string; progress: Progress }) {
+  const { journal, controls, brief, plans, awaiting } = progress
+  const outlet = awaiting && target.catalog?.outlets.find(item => item.port === awaiting.port)
+  const [proposal, propose] = useState<{ run: string; seq: number; text: string } | null>(null)
+  const sameScope = progress.delivery?.service === (target.offer.scope === 'external_review_and_submit' ? 'enabled' : 'disabled')
+  const canDraft = target.enabled && target.offer.controls && controls && sameScope && journal === controls.sequence
+    && controls.operations.includes('revise') && !followUpPending(target, run, controls.sequence)
+  const suggest = canDraft && controls ? (text: string) => propose({ run, seq: controls.sequence, text }) : undefined
+  return html`
+    ${awaiting && outlet && target.wiring && html`<${Connections} key=${JSON.stringify([run, outlet.port, awaiting.since, target.wiring])}
+      epoch=${target.epoch} target=${target.wiring} outlets=${[outlet]} since=${awaiting.since} />`}
+    ${plans && html`<details className="lw-plans">
+      <summary>${plans.choice ? '선택한 기획 · ' + plans[plans.choice].label : '두 기획안과 추천 이유'}</summary>
+      <div className="lw-pair">${(['recommended', 'alternative'] as const).map(id => html`
+        <section className="lw-reader" key=${id} data-chosen=${id === plans.choice || undefined}>
+          <small>${id === 'recommended' ? '추천' : '대안'}${id === plans.choice ? ' · 선택됨' : ''}</small>
+          <b>${plans[id].label}</b><p>${plans[id].approach}</p>
+          ${plans[id].reader && html`<${PlanReader} reader=${plans[id].reader}
+            catalog=${target.catalog?.revision === brief?.revision ? target.catalog : null} />`}
+        </section>`)}
+      </div>
+      <p>추천 이유 · ${plans.reason}</p>
+    </details>`}
+    ${brief && html`<details><summary>맡긴 조건과 이해 목표</summary>
+      <${BriefSummary} brief=${brief} catalog=${target.catalog ?? null} library=${target.library ?? null} /></details>`}
+    ${journal && html`<${WorkshopJournal} target=${target} run=${run} sequence=${journal} suggest=${suggest} />`}
+    ${controls && sameScope && html`
+      <${WorkshopFollowUp} target=${target} run=${run} controls=${controls}
+        proposal=${proposal?.run === run && controls.sequence === proposal.seq ? proposal : null}
+        consume=${() => propose(null)} />
+    `}
+  `
+}
+
+export function observedWorkshop(id: string, coverage?: readonly Record<string, unknown>[]) {
+  const observations = coverage?.filter(item => item.source_id === id && item.incarnation === id)
+  return observations?.length === 1 && observations[0]?.complete === true
+}
+
+export function DecisionPreview({ target, run }: { target: WorkshopTarget; run: WorkshopRun }) {
   return html`
     <${WorkshopPreviews} target=${target} runs=${[run]} current=${run.id} progress=${run.progress}>
       <div className="lw-decision">
         <${WorkshopLinks} progress=${run.progress} run=${run.id} />
         <${RunHistory} rounds=${run.progress.rounds} />
+        <${MoreForRun} target=${target} run=${run.id} progress=${run.progress} />
       </div>
     <//>`
 }
 
 function ProgressCard({ progress, target, run }: {
-  progress: Progress; target: QuestionTarget & { decisions?: Decisions }; run: string | null
+  progress: Progress; target: WorkshopTarget; run: string | null
 }) {
   const { discord, delivery } = progress
   const decision = progress.askId ? target.decisions?.get(progress.askId) : undefined
@@ -107,6 +163,7 @@ function ProgressCard({ progress, target, run }: {
         <p className="lw-warning">이 작업은 서버 제출이 꺼져 있습니다. 진행 기록과 결과를 서버에 전송하지 않습니다.</p>`}
       <${WorkshopLinks} progress=${progress} run=${run} />
       <${RunHistory} rounds=${progress.rounds} />
+      ${run && html`<${MoreForRun} progress=${progress} run=${run} target=${target} />`}
       ${discord && html`<p className="lw-delivery">Discord · ${milestones[discord.milestone]} ${deliveries[discord.delivery]}</p>`}
     </section>
   `
@@ -224,6 +281,7 @@ function RecentRuns({ runs, current, target }: { runs: readonly WorkshopRun[]; c
 }
 
 interface Props extends QuestionTarget {
+  readonly wiring?: ConnectionTarget
   readonly decisions?: Decisions
   readonly rows: readonly Record<string, unknown>[]
   readonly coverage?: readonly Record<string, unknown>[]
@@ -239,13 +297,18 @@ function WorkshopSession(props: Props) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const confirm = useRef<HTMLHeadingElement>(null)
   const status = useRef<HTMLHeadingElement>(null)
-  const { draft, setDraft, pausedDrafts, setPausedDrafts, page, setPage, query, setQuery } = useWriting(props)
+  const { draft: writing, setDraft, pausedDrafts, setPausedDrafts, page, setPage, query, setQuery } = useWriting(props)
   const [reviewing, setReviewing] = useState(false)
   const { offer, instance, enabled } = props
   const library = useMemo(() => libraryOf(instance.instance_id, props.rows), [instance.instance_id, props.rows])
   const { attempt, submit, reading, check, clear, unresolved, restore } = useQuestionRequest(props)
-  const count = Array.from(draft).length
-  const canReview = enabled && draft.trim().length > 0 && count <= offer.max
+  const draft = writing.text
+  const catalog = useMemo(() => offer.planning ? catalogOf(instance.instance_id, props.rows) : null,
+    [offer.planning, instance.instance_id, props.rows])
+  const brief = writing.brief ?? (!reviewing && catalog ? freshBrief(catalog) : undefined)
+  const problem = brief ? briefProblem(brief, catalog) : null
+  const count = offer.planning ? draft.length : Array.from(draft).length
+  const canReview = enabled && draft.trim().length > 0 && count <= offer.max && !problem
   const runs = workshopRuns(instance.instance_id, props.rows)
   const receipt = attempt?.receipt
   const runId = receipt?.state === 'confirmed' || receipt?.state === 'unknown' ? receipt.run : null
@@ -263,9 +326,8 @@ function WorkshopSession(props: Props) {
   const stale = library && (!sources || sources.length !== 1 || sources[0]?.complete !== true)
   // The snapshot also includes other installations and their input sources.
   // Only the host's status for this instance describes its last observation.
-  const observations = props.coverage?.filter(item =>
-    item.source_id === instance.instance_id && item.incarnation === instance.instance_id)
-  const observed = observations?.length === 1 && observations[0]?.complete === true
+  const observed = observedWorkshop(instance.instance_id, props.coverage)
+  const workshop: WorkshopTarget = { ...props, catalog, library, wiring: observed ? props.wiring : undefined, enabled: enabled && observed }
   const history = page === 'history'
   const composing = !browsing && !history
   const related = library && draft.trim() && editing ? matches(library, draft).filter(item => item.href).slice(0, 3) : []
@@ -280,17 +342,21 @@ function WorkshopSession(props: Props) {
   }, [composing, editing, reviewing, attempt?.receipt.state])
   function edit(reset: boolean) {
     if (reset) {
-      setDraft(pausedDrafts[0] ?? '')
+      setDraft(pausedDrafts[0] ?? { text: '' })
       setPausedDrafts(pausedDrafts.slice(1))
-    } else if (attempt) setDraft(attempt.request.action.topic)
+    } else if (attempt) setDraft({ text: attempt.request.action.topic, brief: attempt.request.action.brief })
     clear(ended, conflict)
     focusInput.current = true
     setPage('make')
     setReviewing(false)
   }
 
-  function swapDraft(next: string) {
-    setPausedDrafts(current => [...new Set([...current, draft])].filter(text => text.trim() && text !== next))
+  function swapDraft(next: Draft) {
+    const same = (a: Draft, b: Draft) => a.text === b.text && sameBrief(a.brief, b.brief)
+    setPausedDrafts(current => {
+      const rest = current.filter(item => !same(item, next) && !same(item, writing))
+      return (draft.trim() || writing.brief) && !same(next, writing) ? [...rest, writing] : rest
+    })
     setDraft(next)
   }
 
@@ -314,7 +380,7 @@ function WorkshopSession(props: Props) {
   const message = receiptText()
   const rejected = receipt?.state === 'rejected'
   function begin(topic: string) {
-    swapDraft(topic)
+    swapDraft({ text: topic })
     focusInput.current = true
     setPage('make')
   }
@@ -329,7 +395,7 @@ function WorkshopSession(props: Props) {
               ${offer.scope === 'external_review_only' ? '새 의뢰 · 서버 제출 꺼짐' : '새 의뢰 · 서버 제출 켜짐'}
             </small>
           </div>
-          <button type="button" className="lw-link" onClick=${props.showSettings}>연결과 설정 ↓</button>
+          <button type="button" className="lw-link" onClick=${props.showSettings}>${catalog?.outlets.length ? '담당 Keeper·연결 확인 ↓' : '연결과 설정 ↓'}</button>
         </div>
         <div role="group" aria-label="작업실 메뉴" className="lw-switch">
           ${(library || browsing) && html`<button type="button" aria-pressed=${browsing} onClick=${() => setPage('library')}>찾아보기</button>`}
@@ -349,7 +415,12 @@ function WorkshopSession(props: Props) {
             ${!history && html`<button type="button" className="btn-ghost" onClick=${props.refresh}>작업 목록 다시 불러오기</button>`}
           </div>`}
         ${browsing ? html`<${LibraryPanel} library=${library} query=${query} change=${setQuery}
-          refresh=${props.refresh} draft=${enabled && editing ? begin : null} />`
+          refresh=${props.refresh} draft=${enabled && editing ? begin : null} target=${props}
+          select=${enabled && editing && brief && !problem ? (reference: string) => {
+            setDraft({ text: draft, brief: { ...brief, reference } })
+            focusInput.current = true
+            setPage('make')
+          } : null} />`
         : history ? html`
           <div className="lw-row">
             <h2>진행 상황</h2>
@@ -358,30 +429,47 @@ function WorkshopSession(props: Props) {
           ${observed && runs.length > 0 ? html`<p>진행·확인 대기 ${pending}건 · 종료 ${runs.length - pending}건</p>`
             : observed && html`<p>이번 조회에 표시할 작업 기록이 없습니다.</p>`}
         ` : editing ? html`
-          <form onSubmit=${(e: FormEvent) => { e.preventDefault(); if (canReview) setReviewing(true) }}>
+          <form onSubmit=${(e: FormEvent) => {
+            e.preventDefault()
+            if (!canReview) return
+            setDraft({ text: draft, brief: brief && preparedBrief(brief) })
+            setReviewing(true)
+          }}>
             <h2><label htmlFor=${inputId}>${offer.title}</label></h2>
             <div className="lw-row">
               <p>${offer.intro}</p>
               ${enabled && !draft && offer.example && Array.from(offer.example).length <= offer.max && html`
                 <button type="button" className="lw-link" onClick=${() => {
-                  setDraft(offer.example ?? '')
+                  setDraft({ ...writing, text: offer.example ?? '' })
                   textarea.current?.focus()
                 }}>예시 질문 넣기</button>
               `}
             </div>
-            ${pausedDrafts.map(text => html`<button type="button" key=${text} className="lw-link" onClick=${() => {
-              swapDraft(text)
+            ${pausedDrafts.map((item, index) => html`<button type="button" key=${index} className="lw-link" onClick=${() => {
+              swapDraft(item)
               textarea.current?.focus()
-            }}>작성하던 다른 질문 이어 쓰기 · ${text}</button>`)}
+            }}>작성하던 다른 질문 이어 쓰기 · ${item.text || '제작 설정'}</button>`)}
             <div className="lw-compose">
               <textarea id=${inputId} ref=${textarea} rows=${3} value=${draft} disabled=${!enabled}
                 placeholder=${offer.example ?? '궁금한 내용을 입력하세요'} required
                 aria-invalid=${count > offer.max} aria-describedby=${`${inputId}-hint`}
-                onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => setDraft(e.currentTarget.value)} />
+                onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => setDraft({ ...writing, text: e.currentTarget.value })} />
               ${related.length > 0 && html`<div className="lw-related">
                 <small>이미 공개된 문서</small>
                 ${related.map(item => html`<a key=${item.key} href=${item.href}
                   target="_blank" rel="noopener noreferrer">${item.title} ↗</a>`)}
+              </div>`}
+              ${offer.planning && !catalog && html`<p className="lw-warning" role="status">
+                제작 선택지를 읽지 못했습니다. 기본 의뢰는 접수 후 기획안을 먼저 확인합니다.
+              </p>`}
+              ${catalog && brief && brief.revision === catalog.revision && html`
+                <${BriefEditor} value=${brief} catalog=${catalog} library=${library} target=${props} disabled=${!enabled}
+                  change=${(next: Brief) => setDraft({ text: draft, brief: next })} />
+              `}
+              ${problem && html`<p role="alert" className="lw-warning">${problem}</p>`}
+              ${brief && brief.revision !== catalog?.revision && html`<div className="lw-stale">
+                <${BriefSummary} brief=${brief} catalog=${null} library=${library} />
+                <button type="button" className="btn-ghost" onClick=${() => setDraft({ text: draft })}>질문은 두고 제작 선택 초기화</button>
               </div>`}
               <div className="lw-row">
                 <small id=${`${inputId}-hint`}>${count > offer.max
@@ -394,14 +482,18 @@ function WorkshopSession(props: Props) {
           <section className="lw-confirm" aria-label="의뢰 확인">
             <h2 ref=${confirm} tabIndex=${-1}>이 질문으로 시작하시겠습니까?</h2>
             <b className="lw-topic">${draft.trim()}</b>
+            ${brief && html`<${BriefSummary} brief=${brief} catalog=${catalog} library=${library} />`}
+            ${problem && html`<p className="lw-warning" role="alert">${problem}</p>`}
             <div className="lw-scope"><strong>모델 비용</strong><p>${costNote}</p>
-              <strong>제출과 공개</strong><p>${submissionNote(offer.scope)}</p>
+              <strong>제출과 공개</strong><p>${offer.planning && offer.scope === 'external_review_and_submit'
+                ? '제작을 시작하면 제목과 작업 상태가 서버에 보이고, 반려 기록과 미리보기도 전송될 수 있어요. 통과한 완성본과 조사·설계 자료는 관리자가 공개를 선택한 뒤 보냅니다.'
+                : submissionNote(offer.scope)}</p>
               <strong>결과 받기</strong><p>이 작업실에서 확인합니다. Discord로는 보내지 않습니다.</p>
             </div>
             <div className="lw-row">
               <button type="button" className="btn-ghost" onClick=${() => edit(false)}>돌아가서 수정</button>
               <button type="button" className="btn-primary" disabled=${!canReview}
-                onClick=${() => void submit(draft)}>${offer.scope === 'external_review_and_submit' ? '비용·제출 동의하고 의뢰' : '비용 동의하고 의뢰'}</button>
+                onClick=${() => { if (canReview) void submit(draft, brief) }}>${offer.scope === 'external_review_and_submit' ? '비용·제출 동의하고 의뢰' : '비용 동의하고 의뢰'}</button>
             </div>
           </section>
         ` : html`
@@ -410,7 +502,7 @@ function WorkshopSession(props: Props) {
           <div role="status" aria-atomic="true">
             ${message && html`<p>${message}</p>`}
           </div>
-          ${progress && html`<${ProgressCard} progress=${progress} target=${props} run=${runId} />`}
+          ${progress && html`<${ProgressCard} progress=${progress} target=${workshop} run=${current && !conflict ? runId : null} />`}
           <details><summary>요청 번호 확인</summary><code>${attempt.request.request_id}</code>
             ${runId && html`<div>작업 <code>${runId}</code></div>`}
           </details>
@@ -430,7 +522,7 @@ function WorkshopSession(props: Props) {
         <h3>접수 확인이 필요한 질문</h3>
         <ul className="lw-list">${unresolved.map(item => html`<li key=${item.request.request_id}>
           <button type="button" onClick=${() => {
-            swapDraft(item.request.action.topic)
+            swapDraft({ text: item.request.action.topic, brief: item.request.action.brief })
             restore(item)
             setPage('make')
           }}>
@@ -439,7 +531,7 @@ function WorkshopSession(props: Props) {
           </button>
         </li>`)}</ul>
       </section>`}
-      ${!browsing && (history || !library) && html`<${RecentRuns} runs=${runs} current=${history ? null : runId} target=${props} />`}
+      ${!browsing && (history || !library) && html`<${RecentRuns} runs=${runs} current=${history ? null : runId} target=${workshop} />`}
       <//>
     </section>
   `

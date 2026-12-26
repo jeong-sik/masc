@@ -3,7 +3,8 @@ import { link, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, write
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, extname, isAbsolute, join } from 'node:path'
 import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, zoomStudioAudio } from './studio-audio.mjs'
-import { importMidiSource } from './midi-source.mjs'
+import { importMidiSource, midiSourceInfo } from './midi-source.mjs'
+import { checkedSheet, keepStaves, storedSheet } from './studio-sheet.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
 import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { blankBacking, importBacking } from './studio-import.mjs'
@@ -181,18 +182,19 @@ async function createProject(root, request, fork = null, markSaveEffect) {
   const info = { id, kind: backing.kind, title: backing.title, sourceName,
     ...(backing.warnings ? { warnings: backing.warnings } : {}),
     ...(backing.trackNames ? { trackNames: backing.trackNames, bars: backing.bars } : {}) }
-  const projection = describePerformance(info, source, fork?.sounds)
+  const notation = storedSheet(fork?.sheet)
+  const projection = describePerformance({ ...info, ...notation }, source, fork?.sounds)
   const parts = fork?.parts ?? (request.op === 'new' ? [{ id: randomUUID(), name: 'Part 1', channel: 0, notes: [] }] : [])
   validatePartRoutes(parts, projection.tracks)
   const cubase = info.kind === 'cubase'
     ? { key: cubaseSourceKey(original), original, backing: backing.bytes,
         cprFolder: fork ? fork.cprFolder : cprFolderOf(request.folder),
         name: sourceName, warnings: backing.warnings ?? [] } : null
-  const document = Buffer.from(JSON.stringify({ parts, ...storedSounds(trackSounds(projection.tracks)), changes: source.changes, insertions: source.insertions,
+  const document = Buffer.from(JSON.stringify({ parts, ...notation, ...storedSounds(trackSounds(projection.tracks)), changes: source.changes, insertions: source.insertions,
     ...(source.orders ? { orders: source.orders } : {}), ...(cubase ? { source: cubase.key } : {}) }))
   await publishProject(root, info, document, cubase ? { cubase }
     : { original, backingMidi: info.kind === 'midi' ? null : backing.bytes }, markSaveEffect)
-  return { id, title: info.title, kind: info.kind, revision: hash(document), parts, midi: source,
+  return { id, title: info.title, kind: info.kind, revision: hash(document), parts, midi: source, ...notation,
     source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...projection }
 }
 
@@ -230,7 +232,8 @@ async function readProject(root, id, historicalRevision) {
   const midi = { ...importMidiSource(backing), changes: doc.changes, insertions: doc.insertions, ...(doc.orders ? { orders: doc.orders } : {}) }
   // A Cubase revision shows the name and warnings of the CPR it was saved against.
   const described = cubase ? { ...info, sourceName: cubase.name, warnings: cubase.warnings } : info
-  return { folder, info: described, revision: hash(bytes), original, midi, parts: normalizeParts(doc.parts), sounds: normalizeSounds(doc.sounds ?? {}),
+  const sheet = doc.sheet === undefined ? null : checkedSheet(doc.sheet, info.kind, midiSourceInfo(midi).timing.ppq)
+  return { folder, info: described, revision: hash(bytes), original, midi, sheet, parts: normalizeParts(doc.parts), sounds: normalizeSounds(doc.sounds ?? {}),
     ...(cubase ? { cubaseSource: cubase.key } : {}) }
 }
 
@@ -276,7 +279,7 @@ async function reimportCubase(state, request, markSaveEffect) {
   const wrote = await writeCubaseSource(state.folder, { key, original, backing: backing.bytes, name, warnings: backing.warnings })
   await readCubaseSource(state.folder, key)
   try {
-    const revision = await saveDraft(state.folder, state.revision, { parts: state.parts, ...storedSounds(sounds), changes: midi.changes, insertions: midi.insertions,
+    const revision = await saveDraft(state.folder, state.revision, { parts: state.parts, ...storedSheet(keepStaves(state.sheet, state.parts)), ...storedSounds(sounds), changes: midi.changes, insertions: midi.insertions,
       ...(midi.orders ? { orders: midi.orders } : {}), source: key }, markSaveEffect)
     if (cprFolder) await replaceFile(join(state.folder, cprFolderFile), JSON.stringify({ folder: cprFolder }))
     return revision
@@ -326,7 +329,7 @@ async function saveDraft(folder, expectedRevision, value, markSaveEffect) {
 
 async function audioCommand(root, state, request, markSaveEffect) {
   const { folder, info, waveform } = state
-  if (['parts', 'edits', 'sounds', 'audibleTracks'].some(field => request[field] !== undefined)) {
+  if (['parts', 'edits', 'sounds', 'audibleTracks', 'sheet'].some(field => request[field] !== undefined)) {
     throw fault('invalid', 'Audio projects accept an audioEdit')
   }
   if (request.op === 'waveform') {
@@ -381,6 +384,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   }
   const root = await directory(projectRoot)
   if (typeof request.id === 'string' && request.id.startsWith('native-')) {
+    if (request.sheet != null) throw fault('invalid', '악보 설정을 저장하려면 Studio MIDI 사본을 만드세요.')
     if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
     if (request.op === 'reimport') throw fault('invalid', 'Import a Cubase project again only into a Cubase project')
     if (request.op === 'arrangement') throw fault('invalid', 'Arrangement events are kept for Cubase projects')
@@ -415,23 +419,26 @@ async function dispatch(projectRoot, request, markSaveEffect) {
   const parts = request.parts === undefined ? state.parts : normalizeParts(request.parts)
   const midi = applySourceEdits(info.kind, state.midi, request.edits ?? [])
   const sounds = request.sounds === undefined ? state.sounds : normalizeSounds(request.sounds)
-  const projection = describePerformance(info, midi, sounds)
+  const score = request.sheet === undefined ? state.sheet : checkedSheet(request.sheet, info.kind, midiSourceInfo(midi).timing.ppq)
+  const projection = describePerformance({ ...info, sheet: score }, midi, sounds)
   validatePartRoutes(parts, projection.tracks)
+  const carried = request.sheet === undefined && (request.parts !== undefined || request.edits !== undefined)
+  const sheet = keepStaves(score, [...projection.tracks, ...parts], carried)
   if (request.op === 'save-as') {
     const cubase = state.cubaseSource ? { cprFolder: await cprFolderRead(state.folder) } : {}
-    return createProject(root, request, { ...state, midi, parts, sounds, ...cubase }, markSaveEffect)
+    return createProject(root, request, { ...state, midi, parts, sounds, sheet, ...cubase }, markSaveEffect)
   }
   if (request.op === 'export') {
     if (request.format === 'original' && original !== null) return { name: info.sourceName, data: original.toString('base64') }
     if (request.format !== 'midi') throw fault('invalid', 'Choose an available export format')
-    const bytes = Buffer.from(await performanceMidi(info, midi, parts, request.audibleTracks, sounds))
+    const bytes = Buffer.from(await performanceMidi({ ...info, sheet }, midi, parts, request.audibleTracks, sounds))
     const suffix = bytes.subarray(0, 4).toString('latin1') === 'RIFF' ? '.rmi' : '.mid'
     return { name: info.title.replace(/[\\/]/gu, '-') + suffix, data: bytes.toString('base64') }
   }
   const revision = request.op === 'save' ? await saveDraft(state.folder, state.revision,
-    { parts, ...storedSounds(trackSounds(projection.tracks)), changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}),
+    { parts, ...storedSheet(sheet), ...storedSounds(trackSounds(projection.tracks)), changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}),
       ...(state.cubaseSource ? { source: state.cubaseSource } : {}) }, markSaveEffect) : state.revision
-  return { id: info.id, title: info.title, kind: info.kind, revision, parts, midi,
+  return { id: info.id, title: info.title, kind: info.kind, revision, parts, midi, ...storedSheet(sheet),
     source: original === null ? null : { name: info.sourceName, data: original.toString('base64') }, ...projection }
 }
 

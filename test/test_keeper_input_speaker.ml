@@ -50,7 +50,7 @@ let test_json_round_trip () =
     (fun value ->
        match S.of_json (S.to_json value) with
        | Ok decoded -> check speaker "round trip" value decoded
-       | Error detail -> fail detail)
+       | Error error -> fail (S.decode_error_to_string error))
     all_speakers
 
 let test_invalid_json_is_rejected () =

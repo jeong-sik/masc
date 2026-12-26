@@ -1545,6 +1545,102 @@ let pragma_text path sql =
             | _ -> fail (Printf.sprintf "expected row from %s" sql)))
 ;;
 
+let test_canonical_turns_with_unrecognized_speakers () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let keeper_id = "mixed-speakers" in
+  let path = Store.db_path ~keepers_dir ~keeper_id in
+  let turns = [ "known"; "sender"; "wake"; "answer" ] in
+  List.iteri
+    (fun i turn ->
+       ignore (commit_row ~keepers_dir ~keeper_id ~turn ~prompt:turn ~answer:"done"
+                 (float_of_int i) : Store.canonical_turn))
+    turns;
+  exec_all path
+    [ {|UPDATE canonical_turns SET input_speaker_json='{"kind":"future_sender","channel":"chat"}' WHERE turn_id='sender'|}
+    ; {|UPDATE canonical_turns SET input_speaker_json='{"kind":"host_prompt","host_prompt":"future_wake"}' WHERE turn_id='wake'|}
+    ; {|UPDATE canonical_turns SET input_speaker_json='{"kind":"host_prompt","host_prompt":"autonomous_wake","answered_asks":[{"kind":"owner"},{"kind":"future_sender"}]}' WHERE turn_id='answer'|}
+    ];
+  let stored () =
+    pragma_text path
+      "SELECT group_concat(hex(input_speaker_json), ',') FROM (SELECT input_speaker_json FROM canonical_turns ORDER BY seq)"
+  in
+  let original = stored () in
+  let check_rows rows =
+    check (list string) "all turns in order" turns (row_ids rows);
+    check (list (option string)) "only the known input is attributed"
+      [ Some "known"; None; None; None ]
+      (List.map
+         (fun (row : Store.canonical_turn) ->
+            Option.map (fun _ -> row.user_input) row.input_speaker)
+         rows)
+  in
+  check_rows (ok_store (Store.list_turns ~keepers_dir ~keeper_id));
+  let handoff = ok_store (Store.load_handoff_context ~keepers_dir ~keeper_id) in
+  check_rows handoff.turns_after_anchor;
+  let messages = Store.handoff_messages handoff in
+  let inputs =
+    List.filter (fun (m : Agent_core.Types.message) -> m.role = Agent_core.Types.User) messages
+  in
+  check (list string) "handoff keeps the original requests" turns
+    (List.map (fun (m : Agent_core.Types.message) -> Agent_core.Types.text_of_content m.content) inputs);
+  let module Speaker = Keeper_input_speaker in
+  let module Admission = Keeper_approval_input_admission in
+  let identity =
+    match Admission.identity ~approval_id:"answer" ~evidence_fingerprint:"evidence" with
+    | Ok identity -> identity
+    | Error error -> fail (Admission.error_to_string error)
+  in
+  (match inputs with
+   | [] -> fail "missing handoff"
+   | first :: rest ->
+     check bool "the known owner stays the owner" true
+       (Speaker.classify first.metadata = Speaker.Present owner);
+     List.iter
+       (fun (message : Agent_core.Types.message) ->
+          check bool "unknown is unattributed" true (Speaker.classify message.metadata = Speaker.Absent);
+          check bool "no approval evidence" false (Admission.contains ~identity ~message messages))
+       rest);
+  check string "neither read rewrites speaker bytes" original (stored ());
+  let anchor =
+    committed
+      (compact ~keepers_dir ~keeper_id ~frame:A.Canonical_turns ~prefix:(List.length messages) messages)
+  in
+  check string "only a known person can set the intent" "known" anchor.active_intent
+;;
+
+let test_unknown_speaker_does_not_hide_corruption () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let keeper_id = "broken-speaker" in
+  let path = Store.db_path ~keepers_dir ~keeper_id in
+  ignore (commit_row ~keepers_dir ~keeper_id ~turn:"broken" ~prompt:"input" ~answer:"reply" 1.
+          : Store.canonical_turn);
+  let rejects field sql =
+    exec_all path [ sql ];
+    let refused = function
+      | Error (Store.Corrupt_record { context; _ }) -> check string "corrupt column" field context
+      | Error err -> fail (Store.store_error_to_string err)
+      | Ok _ -> fail "read a corrupt turn"
+    in
+    refused (Store.list_turns ~keepers_dir ~keeper_id);
+    refused (Store.load_handoff_context ~keepers_dir ~keeper_id)
+  in
+  List.iter (rejects "input_speaker_json")
+    [ {|UPDATE canonical_turns SET input_speaker_json='{'|}
+    ; {|UPDATE canonical_turns SET input_speaker_json='{"kind":"keeper"}'|}
+    ; {|UPDATE canonical_turns SET input_speaker_json='{"kind":"future_sender","kind":"owner"}'|}
+    ; {|UPDATE canonical_turns SET input_speaker_json='{"kind":"host_prompt","host_prompt":"autonomous_wake","answered_asks":[{"kind":"future_sender"},{"kind":"guest"}]}'|}
+    ; {|UPDATE canonical_turns SET input_speaker_json='{"kind":"host_prompt","host_prompt":"autonomous_wake","answered_asks":[{"kind":"host_prompt","host_prompt":"official_client_resume"}]}'|}
+    ];
+  rejects "usage_json"
+    {|UPDATE canonical_turns SET input_speaker_json='{"kind":"future_sender"}', usage_json='{'|}
+;;
+
 let test_compaction_auto_vacuum_and_maintain () =
   with_pool
   @@ fun () ->
@@ -2778,6 +2874,10 @@ let () =
             test_an_unattributed_input_does_not_become_the_intent
         ; test_case "a canonical row keeps its input speaker" `Quick
             test_a_canonical_row_keeps_its_input_speaker
+        ; test_case "unrecognized speakers preserve handoff without granting authority" `Quick
+            test_canonical_turns_with_unrecognized_speakers
+        ; test_case "unrecognized speakers do not hide damaged canonical turns" `Quick
+            test_unknown_speaker_does_not_hide_corruption
         ; test_case "secrets are redacted at the storage boundary" `Quick
             test_secrets_are_redacted_at_the_storage_boundary
         ; test_case "an archived blob reference stays live" `Quick

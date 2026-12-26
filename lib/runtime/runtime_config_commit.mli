@@ -50,13 +50,7 @@ val save_config_text :
     ({!install_first_registry}).
 
     The first text that loads ends the wait of a server whose boot had none it
-    could use ({!Runtime.enter_setup_required}).
-
-    Refused when the text leaves a Fusion preset seat, enabled or not, on a
-    name no order of the text has, unless that seat (same preset, kind and
-    trimmed name) was already so in the file on disk: every run of the preset
-    would fail there with [unknown_route]. So removing or renaming an order here
-    is refused while a seat names it. *)
+    could use ({!Runtime.enter_setup_required}). *)
 
 val save_config_text_if_current :
   ?runtime_config_path:string ->
@@ -161,13 +155,10 @@ val validate_config_text :
   string ->
   (unit, string) result
 (** Run the raw runtime.toml save precondition — TOML parse, ordered Skill
-    source validation, config materialization, dispatch-cap validation, the
-    [\[fusion\]] section, the Fusion seats {!save_config_text} judges, and
-    the exact-output registry replacement it prepares —
-    without writing or mutating the active
-    registry. Preview endpoints call
-    this so [can_save] reflects the same rejection {!save_config_text}
-    enforces. Returns [Ok ()] when the text would be accepted for save;
+    source validation, config materialization, dispatch-cap validation and
+    exact-output registry preparation — without writing or mutating the
+    active registry. Preview endpoints call this so [can_save] reflects the
+    same rejection {!save_config_text} enforces. Returns [Ok ()] when the text would be accepted for save;
     [Error msg] with the reason otherwise. The reason names the file as
     [called], its path when left out: an HTTP answer carries no path.
     [key_files] is {!Runtime_config_check.Are_here} when left out. *)

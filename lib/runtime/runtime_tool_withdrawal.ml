@@ -57,18 +57,6 @@ let wait run =
     if Eio.Promise.is_resolved call.waits_end then None else answer
 ;;
 
-let withdrawn_when gone run =
-  match current () with
-  | None -> run ()
-  | Some call ->
-    Eio.Fiber.first
-      (fun () ->
-         gone ();
-         withdraw call;
-         Eio.Fiber.await_cancel ())
-      run
-;;
-
 let start run =
   match current () with
   | Some call when is_withdrawn call -> None

@@ -1100,9 +1100,22 @@ let test_a_withdrawn_call_does_not_start () =
     check (list string) "whose result is marked delivered" [ "third" ] !delivered)
 ;;
 
-(* A reset and explicit cancellation end a call. Closing the request direction
-   still lets a queued caller receive its response. *)
-let test_a_call_whose_connection_closed_is_withdrawn () =
+(* Closing with SO_LINGER 0 sends RST instead of FIN. *)
+let reset_on_close flow =
+  match Eio_unix.Resource.fd_opt flow with
+  | Some fd ->
+    Eio_unix.Fd.use_exn "reset_on_close" fd (fun unix_fd ->
+      Unix.setsockopt_optint unix_fd Unix.SO_LINGER (Some 0))
+  | None -> fail "the client's flow has no file descriptor"
+;;
+
+(* A client may leave without a word, and the bridge cannot tell that from one that
+   ended its input and still reads. Neither takes a call back, so each call runs and is
+   answered. An answer written to a client that left raises nothing, so the result of a
+   call whose client ended its input is not marked as delivered. A client can also
+   leave, or take the call back, when the call is over and its answer is still being
+   printed. *)
+let test_a_closed_connection_takes_no_call_back () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let previous_pool = Domain_pool_ref.get () in
@@ -1115,14 +1128,14 @@ let test_a_call_whose_connection_closed_is_withdrawn () =
   Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
   Eio.Time.with_timeout_exn env#clock 10.0 (fun () ->
     let runs, mark_running = Eio.Promise.create () in
+    let may_end, end_first = Eio.Promise.create () in
     let ran = Eio.Semaphore.make 0 and released = Eio.Semaphore.make 0 in
     let taken, mark_taken = Eio.Promise.create () in
     let started = ref [] and delivered = ref [] in
     let run = function
       | "first" ->
         Eio.Promise.resolve mark_running ();
-        (* Nothing but its client's leaving ends this wait. *)
-        ignore (Runtime_tool_withdrawal.wait Eio.Fiber.await_cancel : unit option)
+        Eio.Promise.await may_end
       | "fourth" | "fifth" ->
         (* The one worker is taken, so the answer of this call waits to be printed. *)
         Eio.Fiber.fork ~sw (fun () ->
@@ -1156,83 +1169,91 @@ let test_a_call_whose_connection_closed_is_withdrawn () =
         ~tool_specs:(fun () ->
           List.map
             (fun name -> `Assoc [ "name", `String name ])
-            [ "first"; "second"; "half"; "third"; "fourth"; "fifth"; "sixth" ])
+            [ "first"; "second"; "broken"; "half"; "third"; "fourth"; "fifth"; "sixth" ])
         ~tool_execution_mode:(fun ~name:_ ~arguments:_ -> Some Agent_core.Tool_contract.Serial)
         ~call_tool ()
     in
     let endpoint, authorization = config_fields bridge in
     let protocol_version = initialize_session ~sw ~net:env#net ~endpoint ~authorization in
-    let send ~sw = request ~protocol_version ~sw ~net:env#net ~endpoint ~authorization in
-    let call ~sw id name =
-      send ~sw
-        (json_request id "tools/call" (`Assoc [ "name", `String name; "arguments", `Assoc [] ]))
+    let send = request ~protocol_version ~sw ~net:env#net ~endpoint ~authorization in
+    let asks_for id name =
+      json_request id "tools/call" (`Assoc [ "name", `String name; "arguments", `Assoc [] ])
     in
-    (* Closing with zero linger sends a reset rather than an orderly EOF. *)
-    let call_and_leave id name =
+    let write flow id name =
+      write_request ~protocol_version ~endpoint ~authorization flow (asks_for id name)
+    in
+    (* Calls on a connection of its own, and returns what closes that connection. *)
+    let call_and_leave ?(prepare = ignore) id name =
       let left, leave = Eio.Promise.create () in
       let closed =
         Eio.Fiber.fork_promise ~sw (fun () ->
           Eio.Switch.run (fun connection ->
-            Eio.Fiber.first
-              (fun () -> Eio.Promise.await left)
-              (fun () ->
-                 let flow = connect ~sw:connection ~net:env#net endpoint in
-                 Eio_unix.Fd.use_exn "test reset on close" (Eio_unix.Net.fd flow) (fun fd ->
-                   Unix.setsockopt_optint fd Unix.SO_LINGER (Some 0));
-                 write_request ~protocol_version ~endpoint ~authorization flow
-                   (json_request id "tools/call"
-                      (`Assoc [ "name", `String name; "arguments", `Assoc [] ]));
-                 ignore (read_response (response_reader flow) : response))))
+            let flow = connect ~sw:connection ~net:env#net endpoint in
+            prepare flow;
+            write flow id name;
+            Eio.Promise.await left))
       in
       fun () ->
         Eio.Promise.resolve leave ();
         Eio.Promise.await_exn closed
     in
+    let calls_left () =
+      (Runtime_official_client_mcp_http.For_testing.snapshot bridge).retained_tool_reservations
+    in
     let rec until_calls_left count =
-      let snapshot = Runtime_official_client_mcp_http.For_testing.snapshot bridge in
-      if snapshot.retained_tool_reservations <> count
+      if calls_left () <> count
       then (
         Eio.Time.sleep env#clock 0.001;
         until_calls_left count)
+    in
+    (* An exchange of its own takes longer than the bridge needs to see an end. *)
+    let let_the_bridge_look () =
+      check int "a notification" 202
+        (send {|{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}|}).status
     in
     let leave_first = call_and_leave 7 "first" in
     Eio.Promise.await runs;
     let leave_second = call_and_leave 8 "second" in
     until_calls_left 2;
-    leave_second ();
-    (* The first still runs, so only a reset can end the second reservation. *)
-    until_calls_left 1;
-    let flow = connect ~sw ~net:env#net endpoint in
-    write_request ~protocol_version ~endpoint ~authorization flow
-      (json_request 13 "tools/call" (`Assoc [ "name", `String "half"; "arguments", `Assoc [] ]));
-    Eio.Flow.shutdown flow `Send;
-    until_calls_left 2;
+    let leave_broken = call_and_leave ~prepare:reset_on_close 9 "broken" in
+    until_calls_left 3;
+    let half = connect ~sw ~net:env#net endpoint in
+    write half 10 "half";
+    Eio.Flow.shutdown half `Send;
+    until_calls_left 4;
     leave_first ();
-    let answered = read_response (response_reader flow) in
-    check int "a queued caller still receives its response after sending EOF" 200 answered.status;
-    check bool "the half-closed call returned a result" true
-      (member "result" (Yojson.Safe.from_string answered.body) <> `Null);
-    check int "a call whose client stays" 200 (call ~sw 9 "third").status;
-    let leave_fourth = call_and_leave 10 "fourth" in
+    leave_second ();
+    leave_broken ();
+    let_the_bridge_look ();
+    check int "the calls that are not over" 4 (calls_left ());
+    Eio.Promise.resolve end_first ();
+    let answer = read_response (response_reader half) in
+    check (list string) "a client that ended only its input reads its result" [ "half" ]
+      (Yojson.Safe.from_string answer.body
+       |> member "result"
+       |> member "content"
+       |> Yojson.Safe.Util.to_list
+       |> List.map (fun block -> member "text" block |> Yojson.Safe.Util.to_string));
+    check int "a call whose client stays" 200 (send (asks_for 11 "third")).status;
+    let leave_fourth = call_and_leave 12 "fourth" in
     Eio.Semaphore.acquire ran;
     leave_fourth ();
-    (* An exchange of its own takes longer than the bridge needs to see that end. *)
-    check int "a notification" 202
-      (send ~sw {|{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}|}).status;
+    let_the_bridge_look ();
     Eio.Semaphore.release released;
-    let fifth = Eio.Fiber.fork_promise ~sw (fun () -> call ~sw 11 "fifth") in
+    let fifth = Eio.Fiber.fork_promise ~sw (fun () -> send (asks_for 13 "fifth")) in
     Eio.Semaphore.acquire ran;
     check int "the client takes the call back" 202
-      (send ~sw
-         {|{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":11}}|})
+      (send
+         {|{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":13}}|})
         .status;
     Eio.Semaphore.release released;
     check int "its answer is written all the same" 200 (Eio.Promise.await_exn fifth).status;
-    check int "the last call" 200 (call ~sw 12 "sixth").status;
+    check int "the last call" 200 (send (asks_for 14 "sixth")).status;
     Eio.Promise.await taken;
-    check (list string) "what started" [ "first"; "half"; "third"; "fourth"; "fifth"; "sixth" ]
+    check (list string) "what started"
+      [ "first"; "second"; "broken"; "half"; "third"; "fourth"; "fifth"; "sixth" ]
       (List.rev !started);
-    check (list string) "whose result is marked delivered" [ "half"; "third"; "sixth" ]
+    check (list string) "whose result is marked delivered" [ "third"; "sixth" ]
       (List.rev !delivered))
 ;;
 
@@ -1969,8 +1990,8 @@ let () =
             (test_serial_boundary_waits_for_predecessors_and_fences_followers ~fail_serial:true)
         ; test_case "a withdrawn call does not start" `Quick
             test_a_withdrawn_call_does_not_start
-        ; test_case "a call whose connection closed is withdrawn" `Quick
-            test_a_call_whose_connection_closed_is_withdrawn
+        ; test_case "a closed connection takes no call back" `Quick
+            test_a_closed_connection_takes_no_call_back
         ; test_case "a connection carries the next call" `Quick
             test_a_connection_carries_the_next_call
         ; test_case "a fiber that outlives its call waits as any other" `Quick

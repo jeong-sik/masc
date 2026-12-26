@@ -750,12 +750,10 @@ let receipt_files base_path =
    the one that may have changed something. *)
 let test_a_call_that_the_end_of_the_turn_interrupts_is_told () = with_workspace (fun base_path ->
   let exception Turn_ended in
-  let private_input = "synthetic-interrupted-argument-marker" in
+  let secret = "synthetic-secret-of-an-interrupted-call" in
   let asked call =
-    let fields = ["input", `String call] in
-    `Assoc (if List.mem call ["in review"; "running"]
-            then ("private_input", `String private_input) :: fields
-            else fields)
+    `Assoc (("input",`String call)
+            :: if List.mem call ["in review"; "running"] then ["password",`String secret] else [])
   in
   let under_way = Eio.Stream.create max_int in
   let never_ends () = Eio.Stream.add under_way (); Eio.Fiber.await_cancel () in
@@ -788,9 +786,12 @@ let test_a_call_that_the_end_of_the_turn_interrupts_is_told () = with_workspace 
     let receipt = Yojson.Safe.from_file
         (Filename.concat (outbox_directory ~keeper_name base_path) (receipt_id ^ ".json")) in
     let field = if List.mem receipt_id words then "no_result" else "content" in
-    check bool "stored receipt omits the interrupted input marker" false
-      (String_util.contains_substring (Yojson.Safe.to_string receipt) private_input);
-    receipt |> member "call_id" |> to_string,
+    let call = receipt |> member "call_id" |> to_string in
+    check string "the arguments say which call it was" call
+      (receipt |> member "arguments" |> member "known" |> member "input" |> to_string);
+    check bool "the receipt keeps the secret of a call" false
+      (String_util.contains_substring (Yojson.Safe.to_string receipt) secret);
+    call,
     receipt |> member "response" |> member field |> to_string in
   check (list (pair string string)) "how each call of the turn ended"
     [ "answered", marker
@@ -798,9 +799,8 @@ let test_a_call_that_the_end_of_the_turn_interrupts_is_told () = with_workspace 
     ; "returned", marker
     ; "running", Keeper_transcript_unit.interrupted_tool_result_content ]
     (List.sort Stdlib.compare (List.map told (Outbox.receipt_ids pending)));
-  check bool "developer context omits the interrupted input marker" false
-    (String_util.contains_substring (String.concat "\n" (Outbox.developer_context pending))
-       private_input))
+  check bool "the next turn reads the secret of a call" false
+    (String_util.contains_substring (String.concat "\n" (Outbox.developer_context pending)) secret))
 
 (* The client tells the model in the same turn that the call failed. *)
 let test_a_call_that_raises_for_itself_is_not_told_again () = with_workspace (fun base_path ->

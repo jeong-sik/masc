@@ -1689,15 +1689,20 @@ let retain_original_result producer ~invocation_index ~call_id ~tool_name ~input
 
 (* A call that ends without a result leaves word of how it ended for the Keeper's next
    turn, beside the results that this turn could not receive. That turn reads the list
-   as all that was done, so a call that is missing from it reads as one never made. *)
+   as all that was done, so a call that is missing from it reads as one never made.
+   The word keeps the arguments, masked as the record of a call masks them: without them
+   the next turn hears that an Execute was cut short and not which command to check. *)
 let tell_next_turn ~keeper_name ~result_producer ~invocation_index ~call_id ~tool_name
-    word =
+    ~input word =
   Option.iter
     (fun producer ->
        match
          retaining (fun () ->
            Keeper_client_tool_outbox.retain_word producer ~invocation_index ~call_id
-             ~tool_name ~arguments:Keeper_client_tool_outbox.Unknown word)
+             ~tool_name
+             ~arguments:
+               (Keeper_client_tool_outbox.Known (Observability_redact.redact_input_json input))
+             word)
        with
        | Ok () -> ()
        | Error detail ->
@@ -1723,7 +1728,7 @@ let answer_withdrawn ~keeper_name ~result_producer ~next_dynamic_invocation_inde
           let word = Tool_guidance.to_string Tool_guidance.Withdrawn_before_start in
           tell_next_turn ~keeper_name ~result_producer
             ~invocation_index:(Atomic.fetch_and_add next_dynamic_invocation_index 1)
-            ~call_id ~tool_name:tool.name word;
+            ~call_id ~tool_name:tool.name ~input word;
           { success = false; content = word; content_blocks = None; abort_turn = None
           ; on_response_sent = None
           })
@@ -2281,7 +2286,7 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
             | Original_unseen | Original_unavailable _ when interrupted ->
               tell_next_turn ~keeper_name ~result_producer
                 ~invocation_index:(Agent_core.Tool_contract.Invocation.planned_index invocation)
-                ~call_id ~tool_name:tool.schema.name
+                ~call_id ~tool_name:tool.schema.name ~input
                 (* An admitted tool may have done all, part or nothing of its work. *)
                 (if !admitted
                  then Keeper_transcript_unit.interrupted_tool_result_content

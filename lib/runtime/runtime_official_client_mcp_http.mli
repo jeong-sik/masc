@@ -60,13 +60,14 @@ val start :
     while no dispatch mutex is held over a tool handler or predecessor wait.
     Cancelling a queued Serial call preserves its predecessors for followers;
     it never releases their effect boundary early.
-    A client explicitly withdraws a call with [notifications/cancelled]. The
-    bridge also stops queued work when it observes a transport failure. Request
-    EOF leaves the response direction available. A withdrawn queued call leaves
-    the queue at once.
-    [call_tool] then answers it, and must not start what has an effect
-    ({!Runtime_tool_withdrawal.start}). A call that has started runs to its end, and
-    {!Runtime_tool_withdrawal.wait} tells it. *)
+    A client withdraws a call with [notifications/cancelled]. A call that is
+    withdrawn while it is queued leaves the queue at once. [call_tool] then answers
+    it, and must not start what has an effect ({!Runtime_tool_withdrawal.start}). A
+    call that has started runs to its end, and {!Runtime_tool_withdrawal.wait} tells
+    it.
+    A closed connection withdraws nothing. The call runs and is answered, but once
+    the client has ended its input the [delivery_observer] is not told that the
+    answer was sent, since nobody may be there to read it. *)
 
 type endpoint =
   { url : string

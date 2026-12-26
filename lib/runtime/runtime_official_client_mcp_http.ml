@@ -389,7 +389,7 @@ let message_request_id = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> `Null
 ;;
 
-let dispatch t ~client_left ~request ~tool_specs ~tool_execution_mode ~call_tool message =
+let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
   (* Core MCP validates its phase, call shape and argument object before
      guarded_call_tool. Resolve the per-session state and reserve the producer
      schedule while still owning this short protocol lock, then release it
@@ -485,15 +485,7 @@ let dispatch t ~client_left ~request ~tool_specs ~tool_execution_mode ~call_tool
                  ~session:target_session
                  ~server_name:t.server_name
                  ~tool_specs:guarded_tool_specs
-                 ~call_tool:(fun ~name ~call_id ~arguments ->
-                   Runtime_tool_withdrawal.withdrawn_when
-                     (fun () ->
-                        Eio.Promise.await client_left;
-                        Log.Runtime_agent.info
-                          "official client closed its connection during a tool call (tool=%s call_id=%s)"
-                          name
-                          call_id)
-                     (fun () -> guarded_call_tool ~name ~call_id ~arguments))
+                 ~call_tool:guarded_call_tool
                  message
              with
              | Error error -> Error (Protocol_error error)
@@ -609,7 +601,7 @@ let content_length request =
   | _ :: _ :: _ -> Error "duplicate Content-Length"
 ;;
 
-let handle_message t ~client_left ~request ~tool_specs ~tool_execution_mode ~call_tool body =
+let handle_message t ~input_ended ~request ~tool_specs ~tool_execution_mode ~call_tool body =
   match
     try Ok (Yojson.Safe.from_string body) with
     | Yojson.Json_error detail -> Error detail
@@ -622,9 +614,7 @@ let handle_message t ~client_left ~request ~tool_specs ~tool_execution_mode ~cal
       `Bad_request
       (protocol_error_response `Null (-32700) ("MCP message: " ^ detail))
   | Ok message ->
-    (match
-       dispatch t ~client_left ~request ~tool_specs ~tool_execution_mode ~call_tool message
-     with
+    (match dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message with
      | Error (Protocol_error { stage; detail }) ->
        reject t;
        respond_json
@@ -664,32 +654,38 @@ let handle_message t ~client_left ~request ~tool_specs ~tool_execution_mode ~cal
           respond_json ?protocol_version ?session_id `OK response
         with
         | response ->
-          (* Looked at before the write. A client may close the connection as soon as
-             it has read the answer, so a look after the write could take one that
-             has the answer for one that left. *)
+          (* An answer written to a client that left raises nothing, so once the input
+             has ended nothing says that the answer is read. This is looked at before
+             the write: a client may close the connection as soon as it has its answer. *)
           let after_response_sent =
-            if Eio.Promise.is_resolved client_left then None else after_response_sent
+            match after_response_sent with
+            | Some _ when Eio.Promise.is_resolved input_ended ->
+              Log.Runtime_agent.info
+                "official client ended its input before the answer to a tool call; the next \
+                 turn gets the result too (request=%s)"
+                (Yojson.Safe.to_string (message_request_id message));
+              None
+            | Some _ | None -> after_response_sent
           in
           fun writer ->
           Fun.protect ~finally:boundary (fun () ->
             response writer;
-            Eio.Buf_write.flush writer;
             Option.iter (fun notify -> notify ()) after_response_sent)
         | exception exn -> boundary (); raise exn))
 ;;
 
-(* [handle] gets a promise that ends if the client leaves while [handle] runs. *)
-let watching_client ~client_gone handle =
-  let client_left, leave = Eio.Promise.create () in
+(* [handle] gets a promise that is resolved if the input ends while [handle] runs. *)
+let watching_input ~input_ends handle =
+  let input_ended, note = Eio.Promise.create () in
   Eio.Fiber.first
     (fun () ->
-       client_gone ();
-       Eio.Promise.resolve leave ();
+       input_ends ();
+       Eio.Promise.resolve note ();
        Eio.Fiber.await_cancel ())
-    (fun () -> handle ~client_left)
+    (fun () -> handle ~input_ended)
 ;;
 
-let handle_post t ~client_gone ~tool_specs ~tool_execution_mode ~call_tool request body =
+let handle_post t ~input_ends ~tool_specs ~tool_execution_mode ~call_tool request body =
   if not (accepts_streamable_mcp request)
   then (
     reject t;
@@ -730,10 +726,10 @@ let handle_post t ~client_gone ~tool_specs ~tool_execution_mode ~call_tool reque
          (* The answer is written inside too. [Fiber.first] drops what it was to return
             when its caller is cancelled, and that would hold the turn's stop boundary. *)
          fun writer ->
-         watching_client ~client_gone (fun ~client_left ->
+         watching_input ~input_ends (fun ~input_ended ->
            handle_message
              t
-             ~client_left
+             ~input_ended
              ~request
              ~tool_specs
              ~tool_execution_mode
@@ -784,7 +780,7 @@ let request_handler
       ~tool_specs
       ~tool_execution_mode
       ~call_tool
-      ~client_gone
+      ~input_ends
       _client_addr
       request
       body
@@ -807,7 +803,7 @@ let request_handler
     record_authenticated_request t;
     match Cohttp.Request.meth request with
     | `POST ->
-      handle_post t ~client_gone ~tool_specs ~tool_execution_mode ~call_tool request body
+      handle_post t ~input_ends ~tool_specs ~tool_execution_mode ~call_tool request body
     | `GET ->
       reject t;
       respond `Method_not_allowed "SSE is not enabled for this endpoint"
@@ -817,22 +813,26 @@ let request_handler
       respond `Method_not_allowed "Method not allowed")
 ;;
 
-(* Request EOF leaves the reply direction open. Only a transport failure
-   observed on this read ends the watch early. If the next request is already
-   buffered, leave it for Cohttp and let the response write report any failure. *)
-let connection_failed input () =
+(* Returns once nothing more can come from the client. It is asked while a request is
+   answered, when a client sends nothing more. One that sends its next request early
+   still waits.
+   A client that left looks the same here as one that closed only its sending half and
+   still reads. Neither takes its request back (RFC 9112 section 9.6, MCP 2025-11-25),
+   so the call goes on and is answered. *)
+let input_ends input () =
   match Eio.Buf_read.at_end_of_input input with
-  | exception Eio.Io _ -> ()
-  | _ -> Eio.Fiber.await_cancel ()
+  | true | (exception Eio.Io _) -> ()
+  | false -> Eio.Fiber.await_cancel ()
 ;;
 
-(* [Cohttp_eio.Server.run] does not expose the input to the handler. *)
+(* [Cohttp_eio.Server.run] serves a connection the same way, but does not show its
+   input to the handler, and the handler has to see it end. *)
 let serve_connection handler flow client_addr =
   Eio.Switch.run
   @@ fun sw ->
   let input = Eio.Buf_read.of_flow ~max_size:max_int flow in
   let server =
-    Cohttp_eio.Server.make ~callback:(handler ~client_gone:(connection_failed input)) ()
+    Cohttp_eio.Server.make ~callback:(handler ~input_ends:(input_ends input)) ()
   in
   try
     Eio.Buf_write.with_flow flow (fun output ->

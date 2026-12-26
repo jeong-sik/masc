@@ -1,0 +1,59 @@
+// What is told of small pages: of damage that was missed once, and of what
+// was once taken for damage. scripts/planted.ts finds such cases.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { compose } from '../../src/compose.ts'
+import { startBrowser } from '../../src/eyes/browser.ts'
+import { CHECKS } from '../../src/eyes/checks.ts'
+import { draw } from '../../src/eyes/look.ts'
+import { verdictOf } from '../../src/verdict.ts'
+import { browser as program } from '../program.ts'
+
+const TEXT = 'The lines of this text are long enough to run over the width of the box that holds them, more than once.'
+const DARK = '#26150d', PALE = '#fffaf0'
+const card = (left: number) => `<b style="position:absolute;left:${left}px;width:80px;height:60px;background:${DARK}"></b>`
+
+/** Words that a box lies over, all of them or some. */
+const under = (box: string) => `<p style="position:relative;width:20em">${TEXT}${box}</p>`
+const row = (...lefts: readonly number[]) => `<div style="position:relative;height:80px">${lefts.map(card).join('')}</div>`
+const heading = (style: string, words: string) => `<h1 style="font-size:26px;${style}">${words}</h1>`
+// The same line at eight places between two pixels.
+const sparks = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75].map(y => `<svg style="position:absolute;left:20px;top:${20 + y * 41}px" width="200" height="40">
+  <path d="M0 9L200 31" fill="none" stroke="#777" stroke-width="1.5"/></svg>`).join('')
+const photo = `<div style="background:#f1b92b;padding:20px"><svg width="200" height="90"><path fill="#b5532a" d="M0 0h200v90H0z"/><path fill="#fff" d="M20 80L90 20l70 60z"/></svg></div>`
+
+const PAGES: readonly (readonly [what: string, told: readonly string[], html: string])[] = [
+  ['lines of one text that are set too tight', ['tight'], `<p style="width:20em;line-height:.5">${TEXT}</p>`],
+  ['a box in the colour of the letters, with words of its own, over a text', ['covered'],
+    under(`<i style="position:absolute;left:4em;top:0;width:9em;padding-left:1em;background:${DARK};color:${PALE}">words of its own</i>`)],
+  ['words that run out of their box and into their own colour', ['outside'],
+    `<p style="width:6em;padding:1em;background:${DARK};color:${PALE};white-space:nowrap">Words that run out of it</p>`],
+  ['a line whose last word lies on its own colour', ['contrast'],
+    `<p style="width:max-content;background:linear-gradient(90deg, ${PALE} 85%, ${DARK} 85%)">This line can be read as far as its last word goes</p>`],
+  ['a veil in the colour of the page over a text', ['contrast'], under(`<i style="position:absolute;inset:0;background:${PALE};opacity:.8"></i>`)],
+  ['thin lines in a strong colour, wherever they fall between the pixels', [], sparks],
+  ['a picture in the colours of the page that shows something in itself', [], photo],
+  ['a short stroke on a button', [], `<b style="display:inline-block;padding:4px 8px;background:${DARK};color:${PALE};font-size:14px">-</b>`],
+  ['a yellow star among letters, on white', [], `<p style="background:#fff;width:8em">\u2b50</p>`],
+  ['things that were placed one by one', [], row(0, 80, 184, 270)],
+  ['one space of a row that is wider than the others', ['uneven'], row(0, 88, 194, 282)],
+  ['a table that can be scrolled in a page that cannot', ['sideways'],
+    `<div style="overflow-x:clip"><div style="overflow-x:auto"><p style="width:700px;margin:0">${TEXT}</p></div></div>`],
+  ['a word that fell off the end of a heading', ['lone'], heading('width:min-content', 'Seven&nbsp;years&nbsp;of&nbsp;burning less')],
+  ['a word that was broken off by hand', [], heading('', 'Festival of the river<br>2027') + heading('white-space:pre-line', 'Festival of the river\n2027')],
+]
+
+test('each kind of damage is told by its name, and what only looks like it is not', { skip: !program }, async () => {
+  const browser = await startBrowser(program!)
+  try {
+    for (const [what, told, body] of PAGES) {
+      const html = `<body style="margin:20px;background:${PALE};color:${DARK};font:16px/1.5 sans-serif">${body}</body>`
+      const drawing = await draw(browser, compose({ html, lang: 'en', css: '', parts: [], assets: new Map() }).drawn)
+      try {
+        const { measured } = await drawing.see({ width: 390, height: 500, fixed: false, dark: false })
+        const broken = CHECKS.filter(limit => verdictOf(limit, measured.filter(m => m.check === limit.check)).kind === 'broken').map(c => c.check)
+        assert.deepEqual(broken, told, what)
+      } finally { await drawing.close() }
+    }
+  } finally { await browser.close() }
+})

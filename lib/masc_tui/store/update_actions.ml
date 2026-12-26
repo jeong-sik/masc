@@ -45,7 +45,10 @@ let rec execute_action ~now (m : Model.t) action =
       if not (Study_window.available m) then m, []
       else (match Study_window.announced m with
         | Some row -> Study_window.show_question row m
-        | None -> open_addon_ask_modal ~now m)
+        | None ->
+            (Model.with_toast ~now ~level:Model.Toast_info
+               (Say.make ~ko:"답할 질문이 있는지 다시 확인합니다" ~en:"Checking for open questions") m,
+             [Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } }]))
   | Keymap.Open_study_review ->
       if Study_window.available m then Study_window.show Masc_tui_protocol.Wire_study.Latest m
       else m, []

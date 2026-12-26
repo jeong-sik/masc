@@ -105,8 +105,11 @@ let test_notice () =
     Alcotest.(check bool) "reads pending questions at entry and on a change" true
       (Cmd.reads asks (View_fetches.bootstrap_fetches base) && Cmd.reads asks reads);
     let waiting, _ = questions_changed model in
-    let reread, catch_up = receive waiting (Msg.Reply_lane_addon_asks (Ok [])) in
+    let reread, catch_up = receive waiting (Msg.Reply_lane_addon_asks (Ok [ask])) in
     Alcotest.(check bool) "a notice during the read is not lost" true (Cmd.reads asks catch_up);
+    let still_waiting, _ = key reread (Keymap.Input.Function 7) in
+    Alcotest.(check bool) "the superseded read cannot reopen an answered question" true
+      (Option.is_none (Study_window.announced reread) && Option.is_none still_waiting.ask_modal);
     let ready = with_ask reread in
     Alcotest.(check bool) "an arrival leaves the current workspace and keyboard alone" true
       (Nav.equal_workspace ready.nav.workspace workspace && Option.is_none ready.nav.overlay
@@ -151,7 +154,8 @@ let test_answers_and_review () =
     (not reviewing.runtime.study_session.revealed && turned.runtime.study_session.revealed
      && shown turned = Some "missed" && not (posted effects));
   let reordered, _ = answer turned second (Results (report [remaining; missed])) in
-  Alcotest.(check (option string)) "the open card follows its item" (Some "missed") (shown reordered);
+  Alcotest.(check bool) "the open card follows its item" true
+    (shown reordered = Some "missed" && reordered.runtime.study_session.revealed);
   let reading, reads = grade_changed reordered in
   let replaced, _ = answer reading (request reads) (Results (report [remaining])) in
   Alcotest.(check bool) "a recovered item leaves the next answer hidden" true

@@ -16,7 +16,7 @@ let active (m : Model.t) =
      | Loading | No_answers | Grades _ | Failed _ -> true
 
 let announced (m : Model.t) =
-  if not (Rbac.can_admin m.auth_session) then None
+  if not (Rbac.can_admin m.auth_session) || Observed.is_stale m.runtime.lane_addon_asks then None
   else
     let choose held (ask : Wire_lane_addons.lane_addon_ask_row) =
       match held with

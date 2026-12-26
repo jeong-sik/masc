@@ -75,12 +75,14 @@ let scroll_by ~max_scroll delta t =
   { t with scroll = Int.max 0 (Int.min max_scroll (Int.min t.scroll max_scroll + delta)) }
 
 let show report t =
-  let fresh = { t with page = Grades report } in
+  let previous = current t in
+  let item = Option.map (fun p -> p.card.item_id) previous in
+  let fresh = { t with page = Grades report; item } in
   (* A new grade may remove the card on screen. Never show the answer of a
      replacement card just because its predecessor was turned over. *)
-  match current t, current fresh with
+  match previous, current fresh with
   | Some before, Some after when String.equal before.card.item_id after.card.item_id ->
-      { fresh with item = Some after.card.item_id }
+      fresh
   | (Some _ | None), (Some _ | None) -> select None fresh
 
 let receive ~generation result t =

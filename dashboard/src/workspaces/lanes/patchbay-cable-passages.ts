@@ -19,9 +19,12 @@ import { useEffect, useRef, useState } from 'react'
 import { graphql } from 'relay-runtime'
 import type { PatchbayCablePassagesQuery$data } from '../../__generated__/PatchbayCablePassagesQuery.graphql'
 import type { ApiError } from '../../core/transport'
+import { sessionEpoch } from '../../core/auth'
+import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import { formatDateTimeKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
 import { err, ok, type Result } from '../../lib/result'
+import { decodeTurn, PassageTurnDetail, type PassageTurn } from './patchbay-passage-turn'
 import { channelText, type ChannelNames } from './patchbay-channel-filter'
 import { formatRelativeTimeKo, parseInJack, type PatchbayCableWaiting } from './patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedBeyondLogText, unreadQueuesText } from './patchbay-queued-rows'
@@ -47,6 +50,7 @@ export const patchbayCablePassagesQuery = graphql`
       fromJack: $fromJack
       toJack: $toJack
       limit: $limit
+      readTurns: true
     ) {
       __typename
       ... on PatchbayCablePassageLines {
@@ -60,6 +64,13 @@ export const patchbayCablePassagesQuery = graphql`
           undelivered
           refusalDetail
           inQueue
+          eventRef
+          turnOpenedAt
+          turnClosedAt
+          turnCallsUntil
+          turnRef
+          turnOutcome
+          turnLogUnreadable
         }
         waiting {
           rowCount
@@ -88,6 +99,8 @@ export type CablePassageOutcome =
   | { readonly kind: 'undelivered'; readonly reason: CableUndeliveredReason; readonly detail: string | null }
 
 export interface CablePassageLine {
+  /** Only server rows that identify their event can participate in a trace. */
+  readonly event?: { readonly ref: string; readonly turn: PassageTurn }
   /** Unix seconds. */
   readonly at: number
   readonly subjectKey: string
@@ -157,7 +170,10 @@ export function decodeCablePassages(payload: Payload): Result<CablePassagesOutco
       for (const line of payload.newest) {
         const outcome = passageOutcome(line)
         if (!outcome.ok) return outcome
+        const turn = decodeTurn(line)
+        if (!turn.ok) return turn
         newest.push({
+          event: { ref: line.eventRef, turn: turn.value },
           at: line.at,
           subjectKey: line.subjectKey,
           channelId: line.channelId ?? null,
@@ -296,11 +312,18 @@ export interface CablePassageLogProps {
  *  patch, cable or pair of jacks starts closed. */
 export function CablePassageLog(props: CablePassageLogProps) {
   const [state, setState] = useState<LogState>({ kind: 'closed' })
+  const [event, selectEvent] = useState<string | null>(null)
   const pending = useRef<AbortController | null>(null)
+  useEpochAdvance(sessionEpoch.value, () => {
+    pending.current?.abort()
+    selectEvent(null)
+    setState({ kind: 'closed' })
+  })
   // A read still out when the strip closes must not answer into a closed strip.
   useEffect(() => () => pending.current?.abort(), [])
 
   const readNow = () => {
+    selectEvent(null)
     pending.current?.abort()
     const controller = new AbortController()
     pending.current = controller
@@ -361,8 +384,16 @@ export function CablePassageLog(props: CablePassageLogProps) {
               ${note}
             </p>
           `)}
+          ${event !== null && html`
+            <div className="pb-passage-selection">
+              <strong>이 케이블에서 같은 사건을 받은 기록</strong>
+              <button type="button" className="pb-btn" onClick=${() => selectEvent(null)}>전체 기록 보기</button>
+              <code>${event}</code>
+              <span>현재 불러온 기록에서 사건 ID가 같은 전달만 표시합니다. 턴 결과는 열람 가능한 기록에서 확인합니다.</span>
+            </div>
+          `}
           <ol className="pb-cable-passages-list">
-            ${outcome.newest.map((line, index) => {
+            ${outcome.newest.filter((line) => event === null || line.event?.ref === event).map((line, index) => {
               const [outcomeLabel, outcomeTone] = passageOutcomeLabel(line.outcome, end)
               // The record says the row was added. While the queue still holds it the line says so, in the
               // tone of work under way: a running turn may be reading it.
@@ -375,14 +406,30 @@ export function CablePassageLog(props: CablePassageLogProps) {
                   data-testid="pb-cable-passage"
                   data-queued=${queued ? 'true' : 'false'}
                 >
-                  <span className="pb-cable-passage-subject">
-                    ${line.channelId === null ? line.subjectKey : channelText(line.channelId, props.channelNames)}
-                  </span>
+                  ${line.event && event === null ? html`
+                    <button type="button" className="pb-cable-passage-subject"
+                      title="이 사건의 전달과 처리 보기" onClick=${() => selectEvent(line.event!.ref)}>
+                      ${line.channelId === null ? line.subjectKey : channelText(line.channelId, props.channelNames)}
+                    </button>
+                  ` : html`
+                    <span className="pb-cable-passage-subject">
+                      ${line.channelId === null ? line.subjectKey : channelText(line.channelId, props.channelNames)}
+                    </span>
+                  `}
                   <span className="pb-cable-passage-keeper">${line.keeperName ?? ''}</span>
                   <span className="pb-cable-passage-outcome" data-tone=${queued ? 'info' : outcomeTone}>
                     ${queued ? QUEUED_ROWS_TEXT.inQueue : outcomeLabel}
                   </span>
                   <span className="pb-cable-passage-at">${formatRelativeTimeKo(line.at, props.nowSec)}</span>
+                  ${event !== null && line.event && html`
+                    <div className="pb-passage-trace">
+                      <code>${props.fromJack} → ${props.toJack}</code>
+                      <span>${formatDateTimeKo(line.at)} · ${outcomeLabel}</span>
+                      ${line.keeperName && line.outcome.kind === 'delivered' && html`
+                        <${PassageTurnDetail} turn=${line.event.turn} />
+                      `}
+                    </div>
+                  `}
                 </li>
               `
             })}

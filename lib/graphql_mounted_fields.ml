@@ -77,8 +77,11 @@ let guest_keepers_of_live (live : Graphql_request_context.live_ctx) =
                    ~caller:(Keeper_access.Caller live.Graphql_request_context.caller)
                    ~scope:Keeper_access_scope.Private_mutate ~keeper))
 
+let keeper_turn_outcome_typ = Graphql_connector_turns.make_outcome_typ ()
+
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
+    ~outcome_typ:keeper_turn_outcome_typ
     ~authorize_read:(fun ctx ->
       Result.map
         (fun live ->
@@ -147,7 +150,8 @@ let patchbay_query_fields, patchbay_mutation_fields =
       Result.map
         (fun live ->
           ( live.Graphql_request_context.workspace_config,
-            (lane_reader_of_live live).Lane_addon_visibility.access ))
+            (lane_reader_of_live live).Lane_addon_visibility.access,
+            live.Graphql_request_context.sources.reads_keeper ))
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"patchbayCablePassages"))
 
 (* Each asked name is judged by the caller's per-Keeper read right, as
@@ -544,6 +548,7 @@ let pointed_from_turn (entry : (_, _, _) Graphql_nodes.node_entry) ~id_of :
 
 let connector_turns_bundle =
   Graphql_connector_turns.make_bundle ~page_info_typ:Graphql_connections.page_info_typ
+    ~outcome_typ:keeper_turn_outcome_typ
     ~authorize:authorize_connector_turns
     ~keeper:
       (pointed_from_turn Graphql_entity_graph.entity_graph.Graphql_entity_graph.eg_keeper ~id_of:(fun name ->

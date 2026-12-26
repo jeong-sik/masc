@@ -187,6 +187,7 @@ type cable_passage_view = {
    line added, read when the log is asked for. *)
 type passage_line_view = {
   passage_line : Patchbay_passage.t;
+  turn : Keeper_patchbay_turns.t;
   in_queue : bool option;
       (* [None]: the line added no row to a Keeper's queue, or that queue was
          not read. *)
@@ -207,7 +208,7 @@ type cable_lines_view = {
 type passages = {
   passage_reading : (Patchbay_passage_store.reading, string) result;
   rows_waiting : (Patchbay_passage.waitings, string) result;
-  rows_pending : unit Patchbay_passage.Row_map.t;
+  rows_pending : float option Patchbay_passage.Row_map.t;
       (* The rows the queues that were read hold, by Keeper and event id. *)
   queues_unread : StringSet.t;
       (* The Keepers whose queue was not read. *)
@@ -299,7 +300,7 @@ let load_passages ~(config : Workspace_utils.config) : passages =
         rows_pending =
           List.fold_left
             (fun rows (row : Patchbay_passage.queued_row) ->
-              Patchbay_passage.Row_map.add (row.keeper, row.event_id) () rows)
+              Patchbay_passage.Row_map.add (row.keeper, row.event_id) row.turn_started_at rows)
             Patchbay_passage.Row_map.empty pending;
         queues_unread;
       }
@@ -408,7 +409,7 @@ let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
 (* The newest lines under a cable id written with [ends], then what the
    Keepers' queues hold of the rows those lines added. The queues are read
    after the lines, so the second read asks every Keeper a line names. *)
-let view_cable_lines ~(config : Workspace_utils.config) ~patch_id ~cable_id
+let view_cable_lines ~(config : Workspace_utils.config) ~reads_keeper ~patch_id ~cable_id
     ~ends ~limit =
   match
     Patchbay_passage_store.cable_lines_at
@@ -424,6 +425,8 @@ let view_cable_lines ~(config : Workspace_utils.config) ~patch_id ~cable_id
           let row_keepers =
             row_keepers_at reading ~patch_id ~cable_id ~ends
           in
+          let turn = Keeper_patchbay_turns.for_lines ~config ~reads_keeper
+              ~pending:passages.rows_pending lines.newest in
           Ok
             {
               newest_lines =
@@ -431,6 +434,7 @@ let view_cable_lines ~(config : Workspace_utils.config) ~patch_id ~cable_id
                   (fun passage_line ->
                     {
                       passage_line;
+                      turn = turn passage_line;
                       in_queue = line_in_queue passages passage_line;
                     })
                   lines.newest;

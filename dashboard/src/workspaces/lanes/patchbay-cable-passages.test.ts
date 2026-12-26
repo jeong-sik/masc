@@ -19,6 +19,13 @@ function linesWith(line: Partial<WireLine>): Payload {
       undelivered: null,
       refusalDetail: null,
       inQueue: null,
+      eventRef: 'event-1',
+      turnOpenedAt: null,
+      turnClosedAt: null,
+      turnCallsUntil: null,
+      turnRef: null,
+      turnOutcome: null,
+      turnLogUnreadable: false,
       ...line,
     }],
     waiting: null,
@@ -33,6 +40,20 @@ describe('decodeUndeliveredReason', () => {
 })
 
 describe('decodeCablePassages', () => {
+  it('keeps an unreadable log, a running turn and a failed turn distinct from delivery', () => {
+    const take = (fields: Partial<WireLine>) => {
+      const result = decodeCablePassages(linesWith({ keeperName: 'alpha', ...fields }))
+      if (!result.ok || result.value.kind !== 'lines') throw new Error('expected cable records')
+      return result.value.newest[0]?.event?.turn
+    }
+    expect(take({ inQueue: false })).toEqual({ kind: 'unobserved' })
+    expect(take({ turnLogUnreadable: true })).toEqual({ kind: 'unreadable' })
+    expect(take({ inQueue: true, turnOpenedAt: 10 })).toEqual({ kind: 'running', at: 10 })
+    expect(take({ turnOpenedAt: 10, turnClosedAt: 11, turnCallsUntil: 12, turnOutcome: 'ERRORED', turnRef: 't' }))
+      .toMatchObject({ kind: 'finished', outcome: 'ERRORED', ref: 't' })
+    expect(decodeCablePassages(linesWith({ turnOutcome: 'COMPLETED' })).ok).toBe(false)
+    expect(decodeCablePassages(linesWith({ keeperName: 'alpha', turnRef: 't', turnOpenedAt: 10 })).ok).toBe(false)
+  })
   it('refuses a line not delivered that names no reason or an unknown one, and an unknown outcome', () => {
     expect(decodeCablePassages(linesWith({ outcome: 'UNDELIVERED', undelivered: 'GATE_SHUT' })).ok).toBe(true)
     expect(decodeCablePassages(linesWith({ outcome: 'UNDELIVERED', undelivered: null })).ok).toBe(false)

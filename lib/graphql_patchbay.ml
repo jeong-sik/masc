@@ -50,6 +50,7 @@ let announce_stored () =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
 let make_fields (type ctx)
+    ~(outcome_typ : (ctx, Keeper_turn_log.outcome option) Schema.typ)
     ~(authorize_read :
        ctx ->
        ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
@@ -86,7 +87,7 @@ let make_fields (type ctx)
     ~(authorize_reseat :
        ctx -> (Workspace_utils.config * Lane_addon_visibility.reader, Gql_field_error.t) result)
     ~(authorize_cable_passages :
-       ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
+       ctx -> (Workspace_utils.config * Lane_addon_sources.access * (string -> bool), Gql_field_error.t) result)
     :
     (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
   let jack_parts : ctx Graphql_patchbay_jack_parts.types =
@@ -1948,6 +1949,7 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (Graphql_cable_passages.passage_line_outcome_name v) ~value:v)
            Graphql_cable_passages.all_of_passage_line_outcome)
   in
+  let turn_of (view : Graphql_cable_passages.passage_line_view) = view.turn in
   let passage_line_typ =
     Schema.obj "PatchbayCablePassageLine"
       ~fields:
@@ -2004,6 +2006,48 @@ let make_fields (type ctx)
             ~typ:Schema.bool
             ~args:Arg.[]
             ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) -> view.Graphql_cable_passages.in_queue)
+        ; Schema.field "eventRef"
+            ~doc:"Reference to the exact trigger event. A subject can have many events."
+            ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+            ~resolve:(fun _ (view : Graphql_cable_passages.passage_line_view) ->
+              Agent_core_sha256.hex view.passage_line.envelope.event_id)
+        ; Schema.field "turnOpenedAt"
+            ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Running at | Finished { opened_at = at; _ } -> Some at
+              | Unreadable | Unobserved -> None)
+        ; Schema.field "turnClosedAt"
+            ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Finished { closed_at; _ } -> Some closed_at
+              | Unreadable | Unobserved | Running _ -> None)
+        ; Schema.field "turnCallsUntil"
+            ~typ:Schema.float ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Finished { opened_at; closed_at; _ } ->
+                  Some (Keeper_turn_log_finished.calls_until ~opened_at ~closed_at)
+              | Unreadable | Unobserved | Running _ -> None)
+        ; Schema.field "turnRef"
+            ~typ:Schema.string ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Finished { turn_ref; _ } -> Some (Ids.Turn_ref.to_string turn_ref)
+              | Unreadable | Unobserved | Running _ -> None)
+        ; Schema.field "turnOutcome"
+            ~typ:outcome_typ ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Finished { outcome; _ } -> Some outcome
+              | Unreadable | Unobserved | Running _ -> None)
+        ; Schema.field "turnLogUnreadable"
+            ~typ:(Schema.non_null Schema.bool) ~args:Arg.[]
+            ~resolve:(fun _ view ->
+              match turn_of view with
+              | Unreadable -> true
+              | Unobserved | Running _ | Finished _ -> false)
         ]
   in
   let passage_lines_typ =
@@ -2066,13 +2110,15 @@ let make_fields (type ctx)
           ; arg "fromJack" ~typ:(non_null string)
           ; arg "toJack" ~typ:(non_null string)
           ; arg "limit" ~typ:(non_null int)
+          ; arg "readTurns" ~typ:bool
           ]
-      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit ->
+      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit read_turns ->
         if limit < 1 then Error (Gql_field_error.Failed "limit must be at least 1")
         else
           match authorize_cable_passages info.ctx with
           | Error err -> Error err
-          | Ok (config, access) -> (
+          | Ok (config, access, reads_keeper) -> (
+              let reads_keeper name = Option.value ~default:false read_turns && reads_keeper name in
               match Patchbay_first_class.parse_out_jack from_jack with
               | Error detail ->
                   Error (Gql_field_error.Failed ("invalid fromJack: " ^ detail))
@@ -2090,7 +2136,7 @@ let make_fields (type ctx)
                                  ~config_root:(Patch_store.config_root_of config) ~access
                              in
                              match
-                               Graphql_cable_passages.view_cable_lines ~config ~patch_id ~cable_id
+                               Graphql_cable_passages.view_cable_lines ~config ~reads_keeper ~patch_id ~cable_id
                                  ~ends ~limit
                              with
                              | Ok lines ->

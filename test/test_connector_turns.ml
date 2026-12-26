@@ -1066,6 +1066,74 @@ let answered what json =
   | _ :: _ -> Alcotest.failf "%s: %s" what (Yojson.Safe.to_string json)
 ;;
 
+let test_cable_event_turn () =
+  with_workspace @@ fun ws ->
+  let module F = Patchbay_first_class in
+  let module P = Patchbay_passage in
+  let module T = Keeper_patchbay_turns in
+  attach ws "alpha";
+  let ends : Patchbay_signal.cable_ends =
+    { from_end = ok "from" (F.parse_out_jack "keeper:alpha.out.owner_mention")
+    ; to_end = ok "to" (F.parse_in_jack "keeper:alpha.in.inbox")
+    }
+  in
+  let envelope = Patchbay_connector_path.owner_mention_event ~keeper_name:"alpha"
+      ~channel_id:"only-this-channel" ~event_id:"post-1" in
+  let line : P.t =
+    { at = Unix.gettimeofday (); patch_id = "calls"; cable_id = "called"; ends; envelope;
+      receiver = P.Keeper {name = "alpha"; wake = F.Wake_now};
+      outcome = P.Delivered {row_id = Some "queue-row"} }
+  in
+  let same_subject = {line with envelope = {envelope with event_id = "different-event"}} in
+  let append_line item =
+    ok "passage" (Patchbay_passage_store.append ~masc_root:(Workspace.masc_dir ws.config) item)
+  in
+  append_line line;
+  append_line same_subject;
+  let opened = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = envelope.event_id}] 1 in
+  let read ~reads_keeper =
+    query ws ~reads_keeper
+      {|{
+        patchbayCablePassages(patchId: "calls", cableId: "called",
+          fromJack: "keeper:alpha.out.owner_mention", toJack: "keeper:alpha.in.inbox", limit: 5, readTurns: true) {
+          ... on PatchbayCablePassageLines {
+            newest { subjectKey eventRef turnOpenedAt turnClosedAt turnRef turnOutcome turnCallsUntil turnLogUnreadable }
+          }
+        }
+      }|}
+    |> answered "event" |> member "patchbayCablePassages" |> member "newest" |> Yojson.Safe.Util.to_list
+  in
+  let lookup pending =
+    T.for_lines ~config:ws.config ~reads_keeper:(String.equal "alpha") ~pending [line; same_subject]
+  in
+  let held when_taken = P.Row_map.singleton ("alpha", envelope.event_id) when_taken in
+  Alcotest.(check bool) "waiting is not a turn" true (lookup (held None) line = T.Unobserved);
+  Alcotest.(check bool) "running reflects an actual stimulus" true
+    (lookup (held (Some ws.now)) line = T.Running ws.now);
+  Alcotest.(check bool) "unclosed turn has no result" true (lookup P.Row_map.empty line = T.Unobserved);
+  close_turn ws "alpha" ~outcome:Turn_log.Errored ~opened ~closes:1 ();
+  let newer = open_turn ws "alpha" ~stimuli:[Turn_log.Patchbay_event {event = "other"}] 2 in
+  close_turn ws "alpha" ~opened:newer ~closes:2 ();
+  let privately = read ~reads_keeper:(Fun.const false) in
+  Alcotest.(check bool) "private record withheld" true
+    (List.for_all (fun row -> member "turnRef" row = `Null && member "turnOpenedAt" row = `Null) privately);
+  (match read ~reads_keeper:(String.equal "alpha") with
+   | [different; matching] ->
+       Alcotest.(check bool) "same subject, distinct events" true
+         (member "subjectKey" matching = member "subjectKey" different
+          && member "eventRef" matching <> member "eventRef" different);
+       Alcotest.(check bool) "no inference from subject" true (member "turnOutcome" different = `Null);
+       Alcotest.(check string) "exact turn, not the latest" (Ids.Turn_ref.to_string (turn_ref "alpha" 1))
+         (Yojson.Safe.Util.to_string (member "turnRef" matching));
+       Alcotest.(check string) "unsuccessful turn after delivery" "ERRORED"
+         (Yojson.Safe.Util.to_string (member "turnOutcome" matching))
+   | _ -> Alcotest.fail "the two events did not come through");
+  let duplicate = {line with outcome = P.Already_held {row_id = "queue-row"}} in
+  Alcotest.(check bool) "duplicate did not start a turn" true (lookup P.Row_map.empty duplicate = T.Unobserved);
+  append_text (log_path ws "alpha") "not a turn record\n";
+  Alcotest.(check bool) "do not skip unreadable log lines" true (lookup P.Row_map.empty line = T.Unreadable)
+;;
+
 let turn_fields =
   {|
   fragment turn on KeeperTurn {
@@ -1414,7 +1482,8 @@ let () =
             test_a_record_that_does_not_read_holds_the_place
         ] )
     ; ( "GraphQL"
-      , [ case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
+      , [ case "a cable joins only its recipient's exact event" test_cable_event_turn
+        ; case "the page and the node answer one turn" test_the_page_and_the_node_answer_one_turn
         ; case "a worker answers the page" test_a_worker_answers_the_page
         ; case "a cursor goes on where the page stopped"
             test_a_cursor_goes_on_where_the_page_stopped

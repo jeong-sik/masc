@@ -15,7 +15,7 @@ import { useOneWrite } from '../../lib/use-request'
 import { pushShellToast } from '../../shell/shell-state'
 import type { WebhookDeclarationInventory, WebhookInventoryRead, WebhookSource } from '../runtime/addon-webhooks'
 import { WIZARD_TRIGGER_CHOICES, type WizardCategory, type WizardTriggerChoice } from './patchbay-trigger-choices'
-import { useEpochAdvance } from './patchbay-webhook-inventory'
+import { useEpochAdvance } from '../../lib/use-epoch-advance'
 import {
   checkDraft,
   connectTrigger,

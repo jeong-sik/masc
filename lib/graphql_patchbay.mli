@@ -28,6 +28,7 @@
     Blocking filesystem work runs inside {!Domain_pool_ref.submit_io_or_inline}. *)
 
 val make_fields :
+  outcome_typ:('ctx, Keeper_turn_log.outcome option) Gql_field_error.Schema.typ ->
   authorize_read:
     ('ctx ->
     ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
@@ -64,7 +65,7 @@ val make_fields :
   authorize_reseat:
     ('ctx -> (Workspace_utils.config * Lane_addon_visibility.reader, Gql_field_error.t) result) ->
   authorize_cable_passages:
-    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result) ->
+    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access * (string -> bool), Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field list * ('ctx, unit) Gql_field_error.Schema.field list
 (** Construct the [Query] fields ([patchbay], [patchbayDock],
     [patchbayDockTargets], [patchbayDraft], [patchbayReseat],

@@ -234,6 +234,35 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
   })
   const NEWEST = [lineOf('t-new', 2, false), lineOf('t-old', 200, true), lineOf('t-older', 300, null)]
 
+  it('follows an exact event across recipients and links only the observed turn', async () => {
+    const newest: CablePassageLine[] = [
+      { ...lineOf('same-task', 1, false), event: { ref: 'id-a', turn: {
+        kind: 'finished', keeper: 'k-1', ref: 'turn-1', start: 10, end: 20, until: 21, outcome: 'ERRORED',
+      } } },
+      { ...lineOf('same-task', 1, true), keeperName: 'k-2', event: { ref: 'id-a', turn: { kind: 'running', at: 11 } } },
+      { ...lineOf('same-task', 1, false), keeperName: 'other', event: { ref: 'id-b', turn: { kind: 'unobserved' } } },
+    ]
+    const view = render(h(CablePassageLog, {
+      patchId: 'handoff', cableId: 'ab', fromJack: 'domain:tasks.out.task_submitted',
+      toJack: 'group:review.in.broadcast', recordOldestAt: null, unreadableLines: 0, nowSec: NOW_SEC,
+      read: async () => ok({ kind: 'lines', newest, total: 3, waiting: null, unreadQueues: [] }),
+    }))
+    fireEvent.click(view.getByTestId('pb-cable-passages-btn'))
+    const choices = await view.findAllByRole('button', { name: 'same-task' })
+    fireEvent.click(choices[0]!)
+    expect(view.queryByText('other')).toBeNull()
+    expect(view.getByText('k-2')).toBeTruthy()
+    const href = view.getByRole('link', { name: '이 턴의 기록' }).getAttribute('href')!
+    const params = new URLSearchParams(href.split('?')[1])
+    expect(params.get('turn')).toBe('k-1')
+    expect(params.get('turn_ref')).toBe('turn-1')
+    expect(params.get('from')).toBe('10')
+    expect(params.get('until')).toBe('21')
+    fireEvent.click(view.getByRole('button', { name: '전체 기록 보기' }))
+    expect(view.getByText('other')).toBeTruthy()
+    expect(view.queryByRole('link')).toBeNull()
+  })
+
   async function openLog(lines: Omit<Extract<CablePassagesOutcome, { readonly kind: 'lines' }>, 'kind' | 'newest'>) {
     const view = render(h(CablePassageLog, {
       patchId: 'handoff',

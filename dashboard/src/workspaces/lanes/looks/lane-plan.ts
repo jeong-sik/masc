@@ -15,7 +15,7 @@ import { clonePatch } from '../patchbay-rack-helpers'
 import { eventLabel } from './event-name'
 import { receiverOf, senderOf } from './jack-ends'
 import { deliveredOver, flowEvents, moduleTitle, offerBySender, offerEvents, sendersOf } from './lane-events'
-import { ALREADY, conditionLabel, flowRefusal, keeperInbox, lineRefusal, wakeLabel, type LaneFacts } from './lane-line'
+import { ALREADY, conditionLabel, flowRefusal, keeperInbox, lineRefusal, refusalWords, wakeLabel, type LaneFacts, type LineRefusal } from './lane-line'
 import type { MoveQuestion } from './lane-moves'
 import type { LineStart } from '../../../flow-views/look'
 
@@ -62,8 +62,10 @@ function choose(answers: Answers, ask: Omit<PlanAsk, 'kind' | 'confirm'>): { rea
   return first !== undefined && second === undefined ? { kind: 'chosen', id: first.id } : { ...ask, kind: 'ask', confirm: null }
 }
 
-function refusedBy(reasons: readonly (string | null)[]): PlanNo {
-  return no(reasons.includes(ALREADY) ? ALREADY : reasons.find((reason) => reason !== null) ?? '보낼 이벤트가 없습니다')
+function refusedBy(reasons: readonly (LineRefusal | null)[]): PlanNo {
+  const chosen = reasons.find(why => why?.kind === 'port' && why.reason === 'duplicate_cable')
+    ?? reasons.find(why => why !== null)
+  return no(chosen == null ? '보낼 이벤트가 없습니다' : refusalWords(chosen))
 }
 
 /** The flow with one more line. The line takes when it wakes, its filter and its gate from the lines beside it. */
@@ -108,7 +110,7 @@ function connectFlow(facts: LaneFacts, patches: PatchbaySnapshot, id: string, ke
   const flow = patches.patches.find((patch) => patch.id === id)
   if (flow === undefined) return no('없는 흐름입니다')
   const refused = flowRefusal(flow)
-  if (refused !== null) return no(refused)
+  if (refused !== null) return no(refusalWords(refused))
   const events = flowEvents(flow, patches.outJacks).map((jack) => ({ jack, refused: lineRefusal(facts, patches, flow, flow.cables, jack, keeper) }))
   const open = events.filter((event) => event.refused === null)
   if (open.length === 0) return refusedBy(events.map((event) => event.refused))
@@ -124,7 +126,7 @@ const FRESH: PatchbayPatch = { ...createEmptyPatch('trigger-flow'), enabled: tru
 /** The flows that take this event of a sender: those that carry it already, else those that hear the sender, else a new one. */
 function senderPlaces(
   facts: LaneFacts, patches: PatchbaySnapshot, hearing: readonly PatchbayPatch[], jack: string, keeper: string,
-): { readonly flows: readonly PatchbayPatch[]; readonly refused: string | null } {
+): { readonly flows: readonly PatchbayPatch[]; readonly refused: LineRefusal | null } {
   const to = keeperInbox(keeper)
   const refusal = (flow: PatchbayPatch) => flowRefusal(flow) ?? lineRefusal(facts, patches, flow, flow.cables, jack, keeper)
   // A line in a flow that is off, and that the reader may not switch on, brings the Keeper nothing.
@@ -208,7 +210,7 @@ function linesAt(facts: LaneFacts, id: string, end: string):
   const flow = patches.patches.find((patch) => patch.id === id)
   if (flow === undefined) return no('없는 흐름입니다')
   const refused = flowRefusal(flow)
-  if (refused !== null) return no(refused)
+  if (refused !== null) return no(refusalWords(refused))
   const target = (cable: PatchbayCable) => receiverOf(cable.toJack)
   const lines = flow.cables.filter((cable) => {
     const at = target(cable)
@@ -239,7 +241,7 @@ function pickLines(
 export function planMove(facts: LaneFacts, id: string, end: string, keeper: string, answers: Answers): Plan {
   const at = linesAt(facts, id, end)
   if (at.kind === 'no') return at
-  if (end === moduleAddrKey({ kind: 'keeper', name: keeper })) return no(ALREADY)
+  if (end === moduleAddrKey({ kind: 'keeper', name: keeper })) return no(refusalWords(ALREADY))
   const { patches, flow } = at
   const lines = at.lines.map((cable) => ({
     cable, refused: lineRefusal(facts, patches, flow, flow.cables.filter((other) => other !== cable), cable.fromJack, keeper),
@@ -287,7 +289,7 @@ export function planSwitch(facts: LaneFacts, id: string, on: boolean): Plan {
   const flow = facts.patches.patches.find((patch) => patch.id === id)
   if (flow === undefined) return no('없는 흐름입니다')
   const refused = flowRefusal(flow)
-  if (refused !== null) return no(refused)
+  if (refused !== null) return no(refusalWords(refused))
   if (flow.enabled === on) return no(on ? '이미 켜져 있습니다' : '이미 꺼져 있습니다')
   const rules = (flow.outsideText?.length ?? 0) > 0
   if (!on && rules && flow.cables.length === 0) return no('승인 규칙만 있는 흐름은 끄지 않습니다')

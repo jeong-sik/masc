@@ -3,7 +3,7 @@
 import { inJack, moduleAddrKey, outJack, type ParsedModuleAddr } from '../../../lib/patchbay-address'
 import {
   canConnectJacks, humanFilterLabel, humanGateLabel, parseInJack, parseOutJack, patchRequiresOperatorAuthority,
-  rejectReasonCode, WAKE_OPTIONS, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
+  rejectReasonCode, WAKE_OPTIONS, type JackRejectReason, type PatchbayCable, type PatchbayPatch, type PatchbaySnapshot,
 } from '../../../patchbay/patchbay-model'
 import { boundEvent, groupNames } from './lane-events'
 
@@ -21,18 +21,27 @@ export interface LaneFacts {
   readonly takenIds: Iterable<string>
 }
 
-export const ALREADY = rejectReasonCode('duplicate_cable')
+export type LineRefusal =
+  | { readonly kind: 'port'; readonly reason: JackRejectReason }
+  | { readonly kind: 'detail'; readonly words: string }
+
+export const ALREADY: LineRefusal = { kind: 'port', reason: 'duplicate_cable' }
+const detail = (words: string): LineRefusal => ({ kind: 'detail', words })
+
+export function refusalWords(why: LineRefusal): string {
+  return why.kind === 'port' ? rejectReasonCode(why.reason) : why.words
+}
 
 export function keeperInbox(keeper: string): string {
   return inJack(moduleAddrKey({ kind: 'keeper', name: keeper }), 'inbox')
 }
 
 /** The server has already evaluated the stored document for this reader. */
-export function flowRefusal(flow: PatchbayPatch): string | null {
+export function flowRefusal(flow: PatchbayPatch): LineRefusal | null {
   if (flow.access?.editable === true) return null
-  if (flow.access?.owner?.mine === false) return '다른 사람의 흐름입니다'
-  if (flow.operatorAuthority) return '관리자만 바꿀 수 있습니다'
-  return '지금은 바꿀 수 없습니다'
+  if (flow.access?.owner?.mine === false) return detail('다른 사람의 흐름입니다')
+  if (flow.operatorAuthority) return detail('관리자만 바꿀 수 있습니다')
+  return detail('지금은 바꿀 수 없습니다')
 }
 
 /**
@@ -83,22 +92,22 @@ export function lineRefusal(
   others: readonly PatchbayCable[],
   jack: string,
   keeper: string,
-): string | null {
-  if (!facts.keepers.has(keeper)) return '없는 Keeper입니다'
+): LineRefusal | null {
+  if (!facts.keepers.has(keeper)) return detail('없는 Keeper입니다')
   const never = boundEvent(jack) ?? withheldFrom(facts, flow, keeper)
-  if (never !== null) return never
+  if (never !== null) return detail(never)
   const peers = flow.enabled ? patches.patches.filter((peer) => peer.enabled && peer.id !== flow.id) : []
   const check = canConnectJacks(jack, keeperInbox(keeper), flow.utilities, others, {
     isAdmin: facts.isAdmin, owned: flow.access?.owner != null, peerEnabledPatches: peers,
   })
-  if (!check.ok) return rejectReasonCode(check.reason)
+  if (!check.ok) return { kind: 'port', reason: check.reason }
   const beside = bringing(facts, patches, flow, others, jack, keeper)
   if (beside !== undefined) {
     const target = parseInJack(beside.toJack)?.target
-    return target?.kind === 'group' ? `${groupNames(patches).get(target.id) ?? target.id} 그룹으로 이미 받습니다` : '이미 모든 이벤트를 받습니다'
+    return detail(target?.kind === 'group' ? `${groupNames(patches).get(target.id) ?? target.id} 그룹으로 이미 받습니다` : '이미 모든 이벤트를 받습니다')
   }
   const carried = peers.some((peer) => bringing(facts, patches, peer, peer.cables, jack, keeper) !== undefined)
-  return carried ? '다른 흐름이 이미 전합니다' : null
+  return carried ? detail('다른 흐름이 이미 전합니다') : null
 }
 
 export function wakeLabel(cable: PatchbayCable): string {

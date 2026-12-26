@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { rejectReasonCode } from '../../../patchbay/patchbay-model'
 import { DESK, desk, DRAFT, FILED, flow, inbox, line, ownedBy, TEAM_ALL } from './lane-desk.test-fixture'
 
 const from = (id: string) => ({ kind: 'flow', id } as const)
@@ -17,6 +18,17 @@ describe('a line that cannot be laid', () => {
     expect(moves.refusal(from('a'), 'kim')).toBeNull()
     for (const id of ['protected', 'empty', 'mention', 'timed', 'gone']) expect(moves.refusal(from(id), 'kim')).not.toBeNull()
     expect(desk([flow('a', ONE)], { canWrite: false }).moves.refusal(from('a'), 'kim')).not.toBeNull()
+  })
+
+  it('prioritizes the direct duplicate across refused events and never writes the patch', () => {
+    const same = line('same', FILED, inbox('kim'))
+    for (const cables of [[...ONE, same], [same, ...ONE]]) {
+      const { moves, savePatch, said } = desk([flow('a', cables), flow('peer', [line('other', DRAFT, TEAM_ALL)])])
+      expect(moves.refusal(from('a'), 'kim')).toBe(rejectReasonCode('duplicate_cable'))
+      moves.connect(from('a'), 'kim')
+      expect(said()).toMatchObject({ tone: 'refused', text: rejectReasonCode('duplicate_cable') })
+      expect(savePatch).not.toHaveBeenCalled()
+    }
   })
 
   it('follows the flows that are read', async () => {

@@ -15,6 +15,7 @@ import { LOOKS, type LookId } from '../../../flow-views/catalogue'
 import { keptFlowTints, tintFlows } from './flow-tints'
 import { laneMovesFor } from './lane-hand'
 import type { LaneMoves } from './lane-moves'
+import { useKeeperNames } from './keeper-names'
 import { useCandles } from './look-candles'
 import { LookFrame } from './look-frame'
 import { answerTroubles, flowTrouble, lineOf, sourceTrouble } from './look-line'
@@ -173,9 +174,9 @@ function OpenRoom(props: LookRoomProps & Pick<SceneInput, 'keepers' | 'asks' | '
   const { isAdmin, canWrite, keeperOwners } = props
   const reread = useFlowReread(props.flowsAsked, props.flowsAnswered, props.askFlows)
   const moves = useMemo(() => laneMovesFor(transport), [transport])
-  const names = keepers.map(({ name }) => name).join('\n')
+  const names = useKeeperNames(keepers)
   useLayoutEffect(
-    () => moves.know({ patches, isAdmin, canWrite, keeperOwners, keepers: new Set(names.split('\n')) }),
+    () => moves.know({ patches, isAdmin, canWrite, keeperOwners, keepers: new Set(names) }),
     [moves, patches, isAdmin, canWrite, keeperOwners, names],
   )
   useLayoutEffect(() => moves.join(reread), [moves, reread])

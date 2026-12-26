@@ -8,6 +8,7 @@ import { openFetcher, styleOf } from '../src/fetch.ts'
 import { openFonts, styleFor, weightFor } from '../src/fonts.ts'
 import { lettersOf } from '../src/letters.ts'
 import { levelled } from '../src/level.ts'
+import { wantedBy } from '../src/wanted.ts'
 
 test('a weight that a family lacks becomes the one that a browser takes', () => {
   // The order of CSS Fonts 4, 5.2: 400 and 500 first try each other.
@@ -93,6 +94,16 @@ test('a draft that names fonts without end brings in a few, and the others are t
   // One long list does not take the place of what the others are set in.
   assert.ok(asked.includes(title) && asked.includes(text))
   assert.deepEqual(missing.map(m => m.family).sort(), [title, text, ...rest].sort())
+})
+
+test('a family is asked for however a draft writes it, and a word that is no font is not', () => {
+  const card = (style: string) => `<h1 style="${style}">{name}</h1>`
+  for (const [sources, stacks] of [
+    [['<p style="font-family: Gowun\\ Dodum, serif">'], [['Gowun Dodum']]],
+    [['<style>:root { --글꼴: "Gowun\\20 Dodum" } p { font-family: var(--글꼴) }</style>'], [['Gowun Dodum']]],
+    [['<title-card name="Lemon">', card('font-family: {typeface=Gowun Dodum}, serif')], [['Gowun Dodum']]],
+    [['<title-card name="Lemon" typeface="Dongle">', card('font: 700 20px {typeface}, serif')], [['Dongle']]],
+  ] as const) assert.deepEqual(wantedBy(sources, new Map()).stacks, stacks, sources.join('\n'))
 })
 
 test('the letters of a sheet are all it can show, not only what it shows at rest', () => {

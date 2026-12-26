@@ -52,13 +52,13 @@ ask = [%s]
   in
   write ~enabled:true;
   let continuation = source installation in
-  let restart ?(continuation = continuation) ?(current_task_id = meta.current_task_id)
+  let restart ?(continuation = continuation) ?(stimuli = []) ?(current_task_id = meta.current_task_id)
       ?(principal = L.Nobody) ?(asked_for = fun (_ : Keeper_approval_origin.t) -> principal)
       ?before_create () =
     let meta = { meta with current_task_id } in
     let chat_writer = lazy (Keeper_chat_writer.of_route ~keeper_name continuation) in
     Option.iter (fun f -> f (Lazy.force chat_writer)) before_create;
-    Outside.create ~config ~config_root ~meta ~continuation ~chat_writer ~principal ~asked_for
+    Outside.create ~config ~config_root ~meta ~stimuli ~continuation ~chat_writer ~principal ~asked_for
   in
   let run () =
     run ~clock:(Eio.Stdenv.clock env) ~installation ~turn:(restart ()) ~restart ~place ~write
@@ -400,7 +400,7 @@ let owner_observation ?(thread_ts = None) (installation : F.t) =
 let test_rule_changes_during_verification () =
   with_slack @@ fun () ->
   with_session ~source:(fun installation -> owner_observation installation)
-  @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place ~write ->
+  @@ fun ~clock ~installation:_ ~turn ~restart:_ ~place ~write ->
   ok (Record.enter place [L.Web_domain "docs.example.org"]);
   let check_after_change ~enabled =
     write ~enabled:(not enabled);
@@ -416,7 +416,18 @@ let test_rule_changes_during_verification () =
     | Reject detail -> fail detail
   in
   check_after_change ~enabled:true;
-  check_after_change ~enabled:false
+  check_after_change ~enabled:false;
+  verifying ();
+  let event = Agent_core.Hooks.PreToolUse
+      { invocation = invocation (); tool_name; input; usage = None } in
+  let on_review _ = fail "the disabled rule cannot open a question" in
+  let result, () =
+    Eio.Fiber.pair
+      (fun () -> Outside.before_call ~clock turn ~identity_tool_index ~on_review event)
+      (fun () -> Eio.Fiber.yield (); hello ~team ~app_id:"A0LUNA")
+  in
+  check bool "a host call can wait for the original app without a chat gate" true
+    (result = Agent_core.Hooks.Continue)
 ;;
 
 (* A row that names an answer in the same conversation holds the post there
@@ -570,16 +581,17 @@ let check_auto ~origin ~clock ~(installation : F.t) ~turn ~other_task =
 
 let another_task = Some (ok (Keeper_id.Task_id.of_string "task-0042"))
 
+let owner_dm (installation : F.t) =
+  let registration = Authz_record.Hash.to_hex (F.slack_owner_link installation ~keeper:keeper_name) in
+  let dm = ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+    ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0OWNER"
+    ~thread_ts:None ~user_id:owner) in
+  ok (Keeper_continuation_channel.with_slack_registration dm registration)
+;;
+
 let test_auto_owner ~rechecking () =
   with_slack @@ fun () ->
-  let team = "T0TEAM1" and owner = "U0OWNER" in
-  let route (installation : F.t) =
-    let registration = Authz_record.Hash.to_hex (F.slack_owner_link installation ~keeper:keeper_name) in
-    let dm = ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
-      ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0OWNER"
-      ~thread_ts:None ~user_id:owner) in
-    ok (Keeper_continuation_channel.with_slack_registration dm registration)
-  in
+  let route = owner_dm in
   let source installation =
     register_owner installation ~team ~owner;
     grant_admin installation;
@@ -604,8 +616,7 @@ let test_auto_owner ~rechecking () =
     ~clock ~installation ~turn ~other_task:(restart ~current_task_id:another_task ())
 ;;
 
-(* Neither call needs a question. An invitation still has to belong to
-   the turn that is about to use the tool. *)
+(* Exercise both paths on which a patch has no question to ask. *)
 let check_unselected ~write turn ~live =
   let check_hook name args =
     let event = Agent_core.Hooks.PreToolUse
@@ -623,8 +634,50 @@ let check_unselected ~write turn ~live =
     Fun.protect ~finally:(fun () -> write ~enabled:true)
       (fun () -> check_hook tool_name input)
   in
-  check (pair bool bool) "unselected and unconfigured calls require the same invitation"
+  check (pair bool bool) "unselected and unconfigured calls agree on the turn's authority"
     (live, live) (read, execute)
+;;
+
+let scheduled channel : Keeper_event_queue.stimulus =
+  { post_id = "schedule"; urgency = Normal; arrived_at = 1.
+  ; payload = Schedule_due
+      { occurrence_id = "occurrence"; schedule_instance_id = "instance"; schedule_id = "schedule"
+      ; due_at = 1.; payload_digest = "digest"; title = None; message = "report"
+      ; result_delivery = Some channel } }
+;;
+
+let test_owner_schedule () =
+  with_slack @@ fun () ->
+  let source installation =
+    register_owner installation ~team ~owner;
+    Some (owner_dm installation)
+  in
+  with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart ~place ~write ->
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
+  let original = owner_dm installation in
+  let due = scheduled original in
+  let unbound = ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+    ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0OWNER"
+    ~thread_ts:None ~user_id:owner) in
+  let check_delivery () =
+    let wake = restart ~stimuli:[due] () in
+    check_unselected ~write wake ~live:true;
+    check_unselected ~write turn ~live:false;
+    check_unselected ~write (restart ~stimuli:[due; scheduled unbound] ()) ~live:false;
+    check bool "the original address cannot receive a post" true
+      (Result.is_error (Keeper_chat_writer.takes_posts ~keeper_name (Some original)));
+    match Outside.check wake ~identity_tool_index ~tool_name ~input with
+    | Reject _ -> ()
+    | Ask _ | Run -> fail "a schedule cannot revive a selected call's Slack authority"
+  in
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  check_delivery ();
+  let app_id = "AREPLACEMENT" in
+  verifying ();
+  hello ~team ~app_id;
+  ignore (F.register_slack_owner installation ~keeper:keeper_name
+    ~owner:installation.admin_user_id ~team ~user:owner ~app_id);
+  check_delivery ()
 ;;
 
 let test_slack_sender () =
@@ -804,6 +857,7 @@ let test_slack_sender () =
   hello ~team ~app_id:"A0LUNA";
   let obsolete () =
     check_unselected ~write turn ~live:false;
+    check_unselected ~write (restart ~stimuli:[scheduled channel] ()) ~live:false;
     check bool "the original request expired" true
       (Outside.check_reviewer review reviewer = Registry.Obsolete);
     (match call () with
@@ -1404,6 +1458,8 @@ let () =
                 ; test_case "the app rechecks between admission and tool setup" `Quick
                     (test_auto_owner ~rechecking:true)
                 ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
+                ; test_case "an owner schedule keeps working with a stale reply address"
+                    `Quick test_owner_schedule
                 ; test_case "a rule changes during Slack verification" `Quick
                     test_rule_changes_during_verification
                 ; test_case "Discord uses its own admission" `Quick test_discord_sender

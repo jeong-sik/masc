@@ -416,6 +416,7 @@ let run_turn
      the turn dispatches, and its [Closed] on every way out of what
      follows. A turn whose context could not be prepared returned above
      and is in no line. *)
+  let stimuli = Keeper_turn_opening.stimuli opening in
   Keeper_turn_log_turn.around
     ~place:
       { keepers_dir = Workspace.keepers_runtime_dir config
@@ -427,7 +428,7 @@ let run_turn
     ~turn_ref
     ~runtime:runtime_id_string
     ~task:ctx.task_evidence
-    ~stimuli:(List.map Keeper_turn_log_turn.stimulus (Keeper_turn_opening.stimuli opening))
+    ~stimuli:(List.map Keeper_turn_log_turn.stimulus stimuli)
     ~succeeded:(fun (settlement : Keeper_agent_result.turn_settlement) ->
       Turn_fsm_laws.Finish.succeeded settlement.result)
   @@ fun turn_log ->
@@ -531,7 +532,7 @@ let run_turn
       ~created_at:meta.created_at
   in
   let outside_text =
-    Keeper_outside_text.create ~config ~config_root ~meta ~principal ~chat_writer
+    Keeper_outside_text.create ~config ~config_root ~meta ~principal ~chat_writer ~stimuli
       ~asked_for:
         (Keeper_turn_principal.of_question ~keeper_name:meta.name ~walk_owner ~chat_writer ~principal
            ~read_operation:(fun operation_id ->

@@ -80,6 +80,11 @@ val uncertain : facts -> bool
 val observation_current :
   facts -> keeper:string -> Keeper_continuation_channel.t -> bool
 
+val owner_delivery : facts -> Keeper_continuation_channel.t -> bool
+(** The scheduled result carries a registration issued to this Keeper's
+    reserved owner, for the same account and workspace. The recipient is
+    still subject to the live Slack delivery checks. *)
+
 val slack_admission :
   facts -> keeper:string -> Keeper_continuation_channel.t -> Slack_sender_access.decision
 (** The sender and the reviewer are evaluated on a single trusted snapshot.

@@ -25,6 +25,7 @@ type t =
   ; principal : Writer.principal
   ; asked_for : Keeper_approval_origin.t -> Writer.principal
   ; sender : sender
+  ; scheduled_results : Keeper_continuation_channel.t option list
   ; chat_writer : Keeper_chat_writer.t Lazy.t
   }
 
@@ -89,11 +90,37 @@ let identify ~keeper ~continuation ~chat_writer facts =
       (Manager _ | Guest _ | Refused | Unverified _ | Other_channel | Observation) -> Refused
 ;;
 
-let create ~config ~config_root ~(meta : Keeper_meta_contract.keeper_meta)
+(* A scheduled result names where to send a reply. Only receipts issued
+   to the owner of this Keeper can make a whole batch delivery-only.
+   Never decide from the last row or from the account linked today. *)
+let tool_origin turn snapshot =
+  match turn.continuation, turn.scheduled_results with
+  | Some (Slack _ as selected), (_ :: _ as results) ->
+    let issued_to_owner = lazy (Writer.owner_delivery (Lazy.force snapshot) selected) in
+    let owner_result = function
+      | Some route ->
+        Keeper_continuation_channel.same_route selected route && Lazy.force issued_to_owner
+      | None -> false
+    in
+    Connector_laws.tool_origin_of owner_result results
+  | Some (Slack _), []
+  | Some (Dashboard _ | Telegram _ | Imessage _ | Gate _ | Discord _ | Keeper _ | Unrouted _), _
+  | None, _ -> Connector_laws.Sender_required
+;;
+
+let create ~config ~config_root ~(meta : Keeper_meta_contract.keeper_meta) ~stimuli
       ~continuation ~(chat_writer : Keeper_chat_writer.t Lazy.t) ~principal ~asked_for =
   let keeper = meta.name in
   let sender = identify ~keeper ~continuation ~chat_writer (lazy (read_facts ~keeper)) in
-  { config; config_root; meta; continuation; principal; asked_for; sender; chat_writer }
+  (* Keep one entry per row. Dropping a non-schedule would turn a mixed
+     batch into a batch of schedules. Do not retain the message bodies. *)
+  let scheduled_results =
+    List.map
+      (fun row ->
+        Option.bind (Keeper_event_queue.scheduled_wake row) (fun due -> due.result_delivery))
+      stimuli
+  in
+  { config; config_root; meta; continuation; principal; asked_for; sender; scheduled_results; chat_writer }
 ;;
 
 type sender_status = Current of t | Changed | Pending of Registry.verification
@@ -229,12 +256,15 @@ let rec check ?before_review ?(approval_requested = false) turn
     | Other_channel -> false
     | Refused | Unverified _ | Guest _ | Manager _ | Observation -> approval_requested
   in
-  (* A rule chooses which calls to review. Even an unselected call needs
-     the original sender. Check after resolving the target, which can wait.
+  (* A rule chooses which calls to review. A direct request still needs
+     its sender. Check after resolving the target, which can wait.
      If we waited for the app, read the rules and resolve the target anew. *)
-  let with_sender proceed =
+  let with_sender ~review proceed =
     let snapshot = lazy (facts turn) in
     match sender_status turn snapshot, before_review with
+    | Current turn, _ -> proceed turn snapshot
+    | (Changed | Pending _), _
+      when not (Connector_laws.recheck_sender (tool_origin turn snapshot) review) -> Run
     | Pending Registry.Slack_verification, Some wait ->
       (match wait () with
        | Error reason -> Reject reason
@@ -242,11 +272,11 @@ let rec check ?before_review ?(approval_requested = false) turn
     | Pending Registry.Authority_snapshot, _ | Pending Slack_verification, None ->
       Reject "This Slack request cannot be verified yet. The tool did not run."
     | Changed, _ ->
-      Reject "This Slack request is no longer authorized. The tool did not run."
-    | Current turn, _ -> proceed turn snapshot
+      Reject "Cannot verify this Slack request. Check the app connection and the original \
+              registration or invitation. The tool did not run."
   in
   match rules_and_effect turn ~asked:bind_slack ~identity_tool_index ~tool_name ~input with
-  | None -> with_sender (fun _ _ -> Run)
+  | None -> with_sender ~review:false (fun _ _ -> Run)
   | Some (rules, described) ->
     let may_ask kind =
       match rules with
@@ -256,10 +286,11 @@ let rec check ?before_review ?(approval_requested = false) turn
     match target_of turn described with
     | Error reason -> Reject reason
     | Ok target ->
-      with_sender (fun turn snapshot ->
-        let kind = target.kind in
+      let kind = target.kind in
+      let review = bind_slack || may_ask kind in
+      with_sender ~review (fun turn snapshot ->
         let unread_rules = answers_past_unread_rules turn ~rules kind in
-        if not (bind_slack || may_ask kind || unread_rules) then Run
+        if not (review || unread_rules) then Run
         else
           let keeper = turn.meta.name in
           let resolve = classify turn ~identity_tool_index ~tool_name ~input in
@@ -523,10 +554,18 @@ let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
     Agent_core.Hooks.Block "The approval could not be verified. The tool did not run."
 ;;
 
-let before_call turn ~identity_tool_index ~on_review (event : Agent_core.Hooks.hook_event) =
+let before_call ?clock turn ~identity_tool_index ~on_review (event : Agent_core.Hooks.hook_event) =
   match event with
   | PreToolUse { tool_name; input; _ } ->
-    (match check turn ~identity_tool_index ~tool_name ~input with
+    let before_review =
+      Option.map (fun clock () ->
+        match Slack_apps.await_verified_app ~keeper_name:turn.meta.name ~clock ~timeout_sec:None with
+        | App_ready -> Ok ()
+        | App_unavailable -> Error "The Slack app is unavailable. The tool did not run."
+        | Verification_timed_out -> Error "Slack app verification timed out. The tool did not run.")
+        clock
+    in
+    (match check ?before_review turn ~identity_tool_index ~tool_name ~input with
      | Run -> Agent_core.Hooks.Continue
      | Reject reason -> Agent_core.Hooks.Block reason
      | Ask review -> on_review review)

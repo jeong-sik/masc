@@ -32,11 +32,24 @@ type binding =
   ; owner_link : Authz_record.Hash.t
   }
 
-type t = { links : entry Link_map.t; owners : binding Keepers.t }
+module References = Set.Make (String)
+
+(* A schedule keeps only a registration reference. Fold the issued owner
+   references from the same log as the current binding. A registration
+   always reserves the same person and Slack account for this Keeper. *)
+type reservation = { current : binding; issued : References.t }
+type t = { links : entry Link_map.t; owners : reservation Keepers.t }
 
 let registration t keeper =
-  Option.bind (Keepers.find_opt keeper t.owners) (fun binding ->
+  Option.bind (Keepers.find_opt keeper t.owners) (fun { current = binding; _ } ->
     Option.map (fun entry -> binding, entry.link) (Link_map.find_opt binding.link_id t.links))
+;;
+
+let owner_at_registration t keeper ~reference =
+  match Keepers.find_opt keeper t.owners with
+  | Some { current; issued } when References.mem reference issued ->
+    Option.map (fun entry -> entry.link) (Link_map.find_opt current.link_id t.links)
+  | None | Some _ -> None
 ;;
 
 let matches_installation (binding, account) ~app_id ~team_id =
@@ -176,15 +189,20 @@ let register t ~record_hash ~app_id ~manager ~author ~is_active ~engine_name ~li
     in
     Result.map
       (fun t ->
-        let prior = Keepers.find_opt engine_name t.owners in
+        let prior, issued =
+          match Keepers.find_opt engine_name t.owners with
+          | None -> None, References.empty
+          | Some { current; issued } -> Some current, issued
+        in
         let owner_link =
           Connector_laws.invitation_scope record_hash
             (Option.map (fun old -> old.owner_link) prior)
             (Option.exists (fun old -> Slack_link_id.equal link_id old.link_id) prior)
             (Option.exists (fun old -> Slack_app_id.equal app_id old.app_id) prior)
         in
-        let binding = { link_id; app_id; owner_link } in
-        { t with owners = Keepers.add engine_name binding t.owners })
+        let current = { link_id; app_id; owner_link } in
+        let issued = References.add (Authz_record.Hash.to_hex owner_link) issued in
+        { t with owners = Keepers.add engine_name { current; issued } t.owners })
       bound
 ;;
 

@@ -16,7 +16,7 @@ const SAYS = [
   ['over', 'whether anything lies over some of the words'],
   ['filled', 'the contrast of words that are filled with a gradient or a picture'],
   ['clear', 'words whose colour is clear'],
-  ['drawn', 'the words in what is marked as aria-hidden or role="img"'],
+  ['drawn', 'the size, the contrast and the place of the words in what is marked as aria-hidden or role="img"'],
   ['scrolled', 'what comes into view when something is scrolled or moved'],
   ['behind', 'what lies under a bar or a layer that stays on the screen'],
   ['written', 'words that a style writes'],

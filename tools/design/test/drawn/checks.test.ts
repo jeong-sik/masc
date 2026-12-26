@@ -190,11 +190,11 @@ test('a word that stands on several lines is told once, with the room that it ha
   try {
     // Without room for them a page of ours breaks words anywhere.
     const narrow = `<section style="overflow-wrap:anywhere"><p style="width:13px">14일</p><div role="img" aria-label="Buses"><b style="display:block;width:30px">17:50</b></div>
-      <h2 style="width:90px;font-size:40px">Sourdough</h2><div style="width:7em">천천히 구워냈습니다</div></section>`
+      <h2 style="width:90px;font-size:40px">Sourdough</h2><div style="width:7em">천천히 구워냈습니다</div><b aria-hidden="true" style="display:block;width:20px">2026</b></section>`
     const { facts, measured } = await see(browser, narrow), broken = measured.filter(m => CHECKS.some(limit => limit.check === m.check && verdictOf(limit, [m]).kind === 'broken'))
     // Korean that is not set to keep its words whole breaks though the word would fit.
-    assert.deepEqual(Object.fromEntries(facts.lines.flatMap(l => (l.cut ? [[l.at, l.cut.has]] : []))), { e2: 13, e4: 30, e5: 90, e6: null })
-    assert.deepEqual(broken.map(m => m.check), ['cut', 'cut', 'cut', 'cut'])
+    assert.deepEqual(Object.fromEntries(facts.lines.flatMap(l => (l.cut ? [[l.at, l.cut.has]] : []))), { e2: 13, e4: 30, e5: 90, e6: null, e7: 20 })
+    assert.deepEqual(broken.map(m => m.check), ['cut', 'cut', 'cut', 'cut', 'cut'])
     const others = await see(browser, `<p style="width:3.4em">Slow-baked</p><p lang="ja" style="width:3em">東京の朝はパンで始まる</p><p style="width:6em;hyphens:auto">International understanding</p>
       <p style="width:6em;margin:40px 0;rotate:90deg">Bread of the day</p><p>S<br>L<br>O<br>W</p>`)
     assert.ok(others.facts.lines.length > 12 && others.facts.lines.every(l => !l.cut))

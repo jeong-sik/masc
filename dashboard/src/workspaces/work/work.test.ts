@@ -2,7 +2,7 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 import { ADMIN_DECISION_LOCKED, KEEPER_ANSWER_LOCKED } from '../../lib/gate-approval-labels'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
-import { act, fireEvent, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, within } from '@testing-library/react'
 import { commitLocalUpdate } from 'relay-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -402,8 +402,8 @@ describe('workspaces/work', () => {
   afterEach(() => {
     // A test that failed between its fake and real timers must not leave the next one on a stopped clock.
     vi.useRealTimers()
-    render(null, { container })
-    container.remove()
+    // renderInShell(null) still mounts a subscriber to the session we reset below.
+    cleanup()
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
     resourceCache.clearAll()
@@ -4907,13 +4907,13 @@ describe('workspaces/work', () => {
     })
   })
 
-  it('Tasks pane switch: a filter keeps the list, and a row shows the detail', async () => {
+  it('opens a Task, returns to its list and opens a schedule on a phone', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isTasksGql(url)) {
         return gqlTasks([
-          gqlTask({ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
+          gqlTask({ id: 'task-1', title: 'First task', status: 'in_progress', assignee: 'sangsu', priority: 1, goalId: null }),
         ])
       }
       if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
@@ -4935,28 +4935,31 @@ describe('workspaces/work', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(
-      html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-      { container },
-    )
-    await flushUi(4)
-    const shownPane = () => container.querySelector('.md-split')!.getAttribute('data-pane')
-    const paneNames = () => [...container.querySelectorAll('.md-switch-btn')].map((b) => b.textContent)
-    const firstRow = () => container.querySelector<HTMLButtonElement>('.vlist-row button')!
+    const view = within(container)
+    const active = (name: string) => view.getByRole('button', { name, pressed: true })
+    const width = viewportWidth.value
+    try {
+      await act(async () => { viewportWidth.value = 390 })
+      await openWorkTab('tasks')
+      // The first item is already selected. Picking it must still open the detail.
+      const tasks = within(await view.findByRole('region', { name: 'Task 목록' }))
+      const task = await tasks.findByRole('button', { name: /First task/ })
+      expect(active('Task 목록')).toBeTruthy()
+      fireEvent.click(task)
+      expect(active('Task 상세')).toBeTruthy()
+      expect(view.getByRole('heading', { level: 2, name: 'First task' })).toBeTruthy()
+      fireEvent.click(view.getByRole('button', { name: 'Task 목록' }))
+      expect(active('Task 목록')).toBeTruthy()
 
-    // The first task is selected on load, and the list is what a reader gets.
-    expect(paneNames()).toEqual(['Task 목록', 'Task 상세'])
-    expect(shownPane()).toBe('master')
-
-    // Switching tabs starts on the list even when the first schedule is already selected.
-    await openWorkTab('schedules')
-    expect(paneNames()).toEqual(['예약 목록', '예약 상세'])
-    expect(firstRow().textContent).toContain('Nightly run')
-    expect(shownPane()).toBe('master')
-
-    firstRow().click()
-    await flushUi(2)
-    expect(shownPane()).toBe('detail')
+      await openWorkTab('schedules')
+      const schedules = within(await view.findByRole('region', { name: '예약 목록' }))
+      const schedule = await schedules.findByRole('button', { name: /Nightly run/ })
+      expect(active('예약 목록')).toBeTruthy()
+      fireEvent.click(schedule)
+      expect(active('예약 상세')).toBeTruthy()
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
   })
 
   it('Tasks menu filters Done and Cancelled separately and shows their individual counts', async () => {

@@ -459,9 +459,9 @@ let check_task_creation ~workspace m_tasks =
     check_creation ~priority:1
       ([ "description", `String "로그인 흐름 점검"; "goal_id", `String "g-1" ] @ extra)
   in
-  detailed [] (criteria |> paste "  \n  " |> tab |> paste "\n ");
+  detailed [] (criteria |> paste "  \n\u{3000} \u{a0}" |> tab |> paste "\n \u{feff}");
   let conditions =
-    criteria |> paste "  로그인, 로그아웃 성공  "
+    criteria |> paste "\u{3000} 로그인, 로그아웃 성공 \u{a0}"
     |> edit (Msg.Key_event (key ~shift:true Keymap.Input.Enter))
     |> paste "  다시 로그인 성공  " |> tab
   in

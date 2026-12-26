@@ -159,6 +159,13 @@ function stretches<T extends { readonly at: number }>(all: readonly T[], wide: n
   }
 }
 
+/** How much of the ink that some points of a line stand for is not on the picture between two places along it. */
+function missing(line: Writing, drawn: Thrice, along: 0 | 1): (points: number, from?: number, to?: number) => number {
+  const { bare, painted, scale } = drawn, loud = toRgb(fromHex(drawn.loud)!), each = (line.area * scale ** 2) / (line.points.length + line.mixed.length)
+  const inks = pixelsIn(line.view, drawn, BLUR).filter(ownOf(line, drawn, false)).map(s => { const on = colourAt(bare, s); return { at: s[along], ink: apart(colourAt(painted, s), on) / apart(loud, on) } })
+  return (points, from = -Infinity, to = Infinity) => Math.max(0, 1 - inks.reduce((sum, { at, ink }) => (at >= from && at <= to ? sum + ink : sum), 0) / (each * points))
+}
+
 interface Cover extends Pick<Read, 'covered' | 'hidden'> { readonly seen: readonly Spot[]; readonly gone: number | null }
 /** The points of a line where its letters show, and how much of them is not on the picture. Something lies over that
  *  much, unless the line is drawn in another colour than it is written in, or beside its points: then nobody knows. */
@@ -175,8 +182,14 @@ function coverOf(line: Writing, drawn: Thrice, along: 0 | 1, wide: number): Cove
   // Under letters that cannot be set again, a line can be left with next to nothing of its colour.
   const ours = inked.filter(around(drawn, isOwn))
   if (ours.length < (line.crossed ? FEWEST : own.length * STRANGE) && inked.length * 2 > own.length) return { seen: inked, gone: share(inked), covered: null, hidden: null }
-  const covered = share(ours), there = new Set(ours), all = own.map(s => ({ at: s[along], lost: !there.has(s) }))
-  const hidden = Math.max(0, ...stretches(all, wide).map(here => here.filter(s => s.lost).length / here.length))
+  const there = new Set(ours), parts = stretches(own.map(s => ({ at: s[along], lost: !there.has(s) })), wide).map(here => ({ here, lost: here.filter(s => s.lost).length / here.length }))
+  let covered = share(ours), hidden = Math.max(0, ...parts.map(p => p.lost))
+  if (covered > HIDDEN || hidden > LOST_WORD) {
+    // A page can set letters a little beside these points. Then points are lost, and the ink is not.
+    const lacks = missing(line, drawn, along)
+    covered = Math.min(covered, lacks(own.length + mixed.length))
+    hidden = Math.max(0, ...parts.map(({ here, lost }) => Math.min(lost, lacks(here.length, here[0]!.at, here.at(-1)!.at))))
+  }
   const isAstray = between.filter(line.crossed ? isOwn : isLetter).length > between.length * ASTRAY
   if (isAstray && (line.crossed || covered > HIDDEN || hidden > LOST_WORD)) return { seen: inked, gone: null, covered: null, hidden: null }
   return { seen: ours, gone: covered, covered, hidden }

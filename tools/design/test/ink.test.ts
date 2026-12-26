@@ -43,10 +43,11 @@ test('tall letters that could not be set again cover the line below them, and st
   assert.equal(read('#141414', '#ff7330', shot, painted, undefined, { blanks: BETWEEN, crossed: true }).covered, LEFT.length / STROKES.length)
 })
 
-test('letters beside the places where they were looked for leave it open what covers their line, unless all of it shows', () => {
-  const blurred = [...STROKES, ...BETWEEN], painted = picture('#ff7330', [LOUD, blurred]), line = { blanks: BETWEEN }
-  assert.equal(read('#141414', '#ff7330', picture('#ff7330', ['#141414', blurred]), painted, undefined, line).covered, 0)
-  assert.equal(read('#141414', '#ff7330', picture('#ff7330', ['#141414', [...REST, ...BETWEEN]]), painted, undefined, line).covered, null)
+test('nothing lies over letters that stand beside the places where they were looked for with all of their ink, and with less it stays open', () => {
+  const painted = picture('#ff7330', [LOUD, BETWEEN]), on = (ink: readonly Point[]) => read('#141414', '#ff7330', picture('#ff7330', ['#141414', ink]), painted, undefined, { blanks: BETWEEN })
+  const { covered, hidden } = on(BETWEEN)
+  assert.ok(covered !== null && covered < 0.1 && hidden !== null && hidden < 0.3, `${covered}, ${hidden}`)
+  assert.equal(on(BETWEEN.filter(([x]) => x >= WIDE / 3)).covered, null)
 })
 
 test('two letters that are hidden count however long their line is', () => {

@@ -1134,14 +1134,14 @@ let note_admitted_effort ~keeper_name ~raw_trace_run ~model ~requested ~effectiv
     raw_trace_run
 ;;
 
-(* A faster answer uses more of the plan, so a turn that asked for one says
-   which it got. *)
+(* A faster answer uses more of the plan, so a turn whose step asks for one says
+   what was sent for it. Codex does not say at which speed it answered. *)
 let note_admitted_speed ~keeper_name ~model ~asked ~admitted =
   Log.Keeper.info ~keeper_name
-    "Codex speed: model=%s asked=%s answered_at=%s"
+    "Codex speed: model=%s asked=%s sent=%s"
     model
     (Runtime_speed.to_string asked)
-    (Option.fold ~none:"ordinary" ~some:Runtime_speed.to_string admitted)
+    (Option.fold ~none:"none" ~some:Runtime_speed.to_string admitted)
 ;;
 
 (* The receipt is committed even if this cannot commit: startup and the

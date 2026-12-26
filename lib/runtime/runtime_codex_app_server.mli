@@ -69,7 +69,8 @@ val run_turn :
     asked:Runtime_speed.t -> admitted:Runtime_speed.t option -> unit) ->
   (* Called before the turn input when the config asks for a speed.
      [admitted] is the fastest one the account lists for the model that is not
-     above [asked]; [None] is ordinary speed. No turn is refused for a speed. *)
+     above [asked]. [None] sends none, and the turn runs at the speed of its
+     thread. No turn is refused for a speed. *)
   ?on_thread_ready:(thread_id:string -> (unit, string) result) ->
   ?on_turn_starting:(thread_id:string -> (unit, string) result) ->
   ?on_turn_started:(thread_id:string -> turn_id:string -> (unit, string) result) ->

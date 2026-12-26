@@ -138,8 +138,8 @@ let test_account_reasoning_effort_admission () =
           (List.drop 4 requests |> List.map (fun request -> request |> member "id" |> to_int))))
 ;;
 
-(* A faster answer uses more of the plan. Codex answers at ordinary speed, and
-   says nothing, when it is asked for a tier its list does not have. *)
+(* A faster answer uses more of the plan. Codex says nothing when it is asked for
+   a tier its list does not have, so a turn asks only for one that is there. *)
 let test_a_speed_is_asked_of_what_the_account_lists () =
   let open Yojson.Safe.Util in
   let speed_name = Option.map Runtime_speed.to_string in
@@ -193,7 +193,7 @@ let test_a_speed_is_asked_of_what_the_account_lists () =
   let requests, told =
     ran ~speed:Runtime_speed.Fast ~model_pages_before_thread:false
       (page ~model:"another-model" ~tiers:["priority"] ()) in
-  check (option string) "a model the list does not have runs at ordinary speed" None
+  check (option string) "a model the list does not have is asked for no speed" None
     (asked_of_the_turn requests);
   check told_of "and the caller hears so" ["fast", None] told
 ;;

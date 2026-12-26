@@ -44,7 +44,7 @@ val resolve_reasoning_effort : listed_model -> Llm_provider.Reasoning_effort.t -
 
 val offered_speed : listed_model -> Runtime_speed.t -> Runtime_speed.t option
 (** The fastest speed the account lists for the model that is not above the one
-    asked for. [None] is ordinary speed. *)
+    asked for. [None] when it lists none of them. *)
 
 type admitted =
   { effort : Llm_provider.Reasoning_effort.t option
@@ -61,4 +61,4 @@ val admit :
 (** What the account lets the turn have of the effort and the speed asked for,
     and the next free request id. Asking for neither sends no request. An effort
     the account lists no level for is an error; a speed it does not list is
-    ordinary speed. *)
+    left out. *)

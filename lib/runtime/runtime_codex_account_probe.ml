@@ -138,8 +138,8 @@ let service_tier : Runtime_speed.t -> string = function
   | Ultrafast -> "ultrafast"
 ;;
 
-(* Codex drops a tier its list does not have without a word and answers at
-   ordinary speed, so MASC asks only for one that is there. *)
+(* Codex drops a tier its list does not have without a word, so MASC asks only
+   for one that is there. *)
 let offered_speed row asked =
   List.find_opt
     (fun speed -> List.mem (service_tier speed) row.service_tiers)

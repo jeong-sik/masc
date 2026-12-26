@@ -1,6 +1,5 @@
-(** How fast a step asks to be answered. A step that says nothing is answered at
-    the ordinary speed of its service, and asks for nothing. A faster answer uses
-    more of the account's plan. *)
+(** How fast a step asks to be answered. A step that says nothing asks for
+    nothing. A faster answer uses more of the account's plan. *)
 
 type t =
   | Fast

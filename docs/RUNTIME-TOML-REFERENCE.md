@@ -844,10 +844,10 @@ not read them.
   the level when it starts (§2).
 - An account of Codex says which speeds it offers for a model when it runs. MASC asks
   for the fastest one that is not above `speed`, and for none when the account offers
-  none: the turn then runs at ordinary speed, and is not refused. The log line `Codex
-  speed` of a Keeper's turn says what was asked and what it ran at. The speed is of that
-  turn alone, so a step that no longer says one is back at ordinary speed with its next
-  turn.
+  none: the turn then runs as if the step had no `speed`, and is not refused. A list
+  that cannot be read fails the turn, as it does for `effort`. The log line `Codex speed`
+  of a Keeper's turn says what the step asked for and what MASC sent. The speed is of
+  that turn alone: a turn sent without one runs at the speed the conversation has.
 - Two steps that ask for the same thing share their calls. A walk calls each
   account with one model and one set of values once: a later step that comes to
   the same call goes past it.

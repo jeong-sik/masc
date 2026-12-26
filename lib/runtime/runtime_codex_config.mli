@@ -53,8 +53,8 @@ type config =
         or parsed fails as config. *)
   ; model : string option
   ; speed : Runtime_speed.t option
-    (** The speed to ask for this turn. The thread keeps its own, so the next
-        turn without one is answered at ordinary speed. [None] sends nothing. *)
+    (** The speed to ask for this turn. [None] sends nothing, and the turn runs
+        at the speed of its thread, which no turn's speed changes. *)
   ; context_window : int option
     (** Resolved MASC model window, passed to the actual client on both start
         and resume. [None] preserves the selected account's Codex setting. *)

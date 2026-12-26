@@ -84,6 +84,10 @@ let some_of db ?channel ?state () =
 
 let pending db ?channel () = some_of db ?channel ~state:Laws.Pending ()
 
+let pending_tracks db ~channel =
+  let+ requests = pending db ~channel () in
+  List.filter_map (fun kept -> kept.request.rq_song) requests |> List.sort_uniq String.compare
+
 let unanswered db ?channel ?since () =
   let since = Option.map Instant.parts since in
   Result.map (List.filter (fun kept -> Laws.unanswered since kept.request)) (pending db ?channel ())

@@ -497,3 +497,63 @@ Proof.
   intros E. rewrite E in Hs. unfold equals in Hs. cbn beta iota in Hs.
   rewrite String.eqb_refl in Hs. discriminate Hs.
 Qed.
+
+(** ---- A song the station may introduce itself another day ---- *)
+
+(** Only an independent approval on this version, before its own
+    introduction started, can clear this recording. *)
+Definition reviewed_intro (s : script) (editor : string)
+    (reviewed introduced : nat) : bool :=
+  match sc_state s with
+  | Queued => accepted s && negb (String.eqb editor (sc_author s)) && (reviewed <=? introduced)
+  | In_review | Sent_back | Cancelled => false
+  end.
+
+Theorem an_author_cannot_clear_their_own_reserve :
+  forall s reviewed introduced,
+    reviewed_intro s (sc_author s) reviewed introduced = false.
+Proof.
+  intros. unfold reviewed_intro. destruct (sc_state s); try reflexivity.
+  rewrite String.eqb_refl. destruct (accepted s); reflexivity.
+Qed.
+
+Theorem clearance_precedes_the_introduction :
+  forall s editor reviewed introduced,
+    reviewed_intro s editor reviewed introduced = true <->
+    sc_state s = Queued /\ accepted s = true /\
+    editor <> sc_author s /\ reviewed <= introduced.
+Proof.
+  intros s editor reviewed introduced. unfold reviewed_intro.
+  destruct (sc_state s); try solve [split; intros; intuition discriminate].
+  rewrite !andb_true_iff, negb_true_iff, String.eqb_neq, Nat.leb_le.
+  intuition.
+Qed.
+
+(** The store links the two finished pieces of one author on the
+    channel. A full hearing includes every second of the approved song.
+    [before] is the start of the broadcast day, not the time of the
+    query. The equality at both handovers is intentional. *)
+Definition full_hearing (introduced spoken played ended length before : nat) : bool :=
+  (introduced <? spoken) && (spoken <=? played) &&
+  (0 <? length) && (played + length <=? ended) && (ended <=? before).
+
+Theorem the_recording_finished_before_the_cut :
+  forall introduced spoken played ended length before,
+    full_hearing introduced spoken played ended length before = true <->
+    introduced < spoken /\ spoken <= played /\ 0 < length /\
+    played + length <= ended /\ ended <= before.
+Proof.
+  intros. unfold full_hearing. rewrite !andb_true_iff, !Nat.ltb_lt, !Nat.leb_le.
+  tauto.
+Qed.
+
+(** Compare the current catalog and the public listening note of the
+    actual play with the reviewed revision. *)
+Definition reusable (approved complete same_recording same_note : bool) : bool :=
+  approved && complete && same_recording && same_note.
+
+Theorem no_substitute_inherits_approval :
+  forall approved complete same_recording same_note,
+    reusable approved complete same_recording same_note = true <->
+    approved = true /\ complete = true /\ same_recording = true /\ same_note = true.
+Proof. intros. unfold reusable. rewrite !andb_true_iff. tauto. Qed.

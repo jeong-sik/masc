@@ -145,6 +145,34 @@ let found db where values =
 let first result = Result.map (fun scripts -> List.nth_opt scripts 0) result
 let find db id = first (found db "s.script_id = ?" [ Db.text id ])
 
+(* One statement binds the presenter's revision, its two linked air
+   records and the current catalog entry. Looking up one prepared song
+   should not load a whole channel's broadcast history. *)
+let aired_pairs db ~channel ~before ?script () =
+  let which, selected = match script with
+    | None -> "", []
+    | Some id -> " AND s.script_id = ?", [ Db.text id ] in
+  let pair row =
+    let* script = read row in
+    let at = song_at + Piece.width in
+    let+ song = Radio_store_tracks.read (Array.sub row at (Array.length row - at)) in
+    script, song in
+  Database.rows db
+    (Printf.sprintf
+       "SELECT %s, %s FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision) \
+        JOIN track_intros i ON i.track_segment_id = s.track_segment_id AND i.intro_segment_id = s.voice_segment_id \
+        JOIN segments voice ON voice.id = i.intro_segment_id AND voice.channel = s.channel AND voice.speaker = s.author \
+        JOIN segments song ON song.id = i.track_segment_id AND song.channel = s.channel AND song.speaker = s.author \
+        JOIN tracks t ON t.id = song.track_id \
+        WHERE s.channel = ? AND s.state = ? AND v.decision = ? \
+          AND voice.kind = ? AND song.kind = ? AND voice.status = ? AND song.status = ? \
+          AND song.ends_at <= ?%s ORDER BY song.started_at DESC, song.rowid DESC"
+       columns Radio_store_tracks.columns which)
+    ([ Db.text channel; Db.text (state_to_string Queued); Db.text (decision_to_string Approve);
+       Db.text (Piece.sort_to_string Voice); Db.text (Piece.sort_to_string Track);
+       Db.text (Piece.status_to_string Finished); Db.text (Piece.status_to_string Finished); Db.real before ] @ selected)
+    pair
+
 (* What is not given does not count. *)
 let given wanted =
   let given = List.filter_map (fun (condition, value) -> Option.map (fun value -> condition, value) value) wanted in

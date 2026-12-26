@@ -25,6 +25,7 @@ module Wire = Radio_store_wire
 module Copy = Radio_store_copy
 module Script = Radio_store_script
 module Expiry = Radio_store_expiry
+module Reserve = Radio_store_reserve
 module Audience = Radio_store_audience
 module Listener_hours = Radio_store_listener_hours
 module Date = Radio_store_date

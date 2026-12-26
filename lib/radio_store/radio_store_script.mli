@@ -42,6 +42,13 @@ val decision_to_string : Laws.decision -> string
 
 val find : Radio_store_database.t -> string -> (kept option, string) result
 
+val aired_pairs :
+  Radio_store_database.t -> channel:string -> before:float -> ?script:string -> unit ->
+  ((kept * Radio_store_tracks.kept) list, string) result
+(** A presenter's linked introduction and song, both marked finished on
+    the same channel. Most recent first. The caller still has to check
+    the review, length and credits for that exact revision. *)
+
 val outstanding :
   Radio_store_database.t -> ?channel:string -> ?programme:string -> ?author:string -> unit ->
   (kept list, string) result

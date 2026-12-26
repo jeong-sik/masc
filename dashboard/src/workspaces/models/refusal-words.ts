@@ -3,7 +3,7 @@
 import type { BilingualCopy } from '../../lib/copy'
 import { serviceNamed, type ModelSettings } from './model-types'
 import type { Refusal } from './refusals'
-import { accountName, CANNOT_JUDGE, counted, fusionWords, jobWords, seatWords, tokenWords } from './words'
+import { accountName, CANNOT_JUDGE, counted, jobWords, seatWords, tokenWords } from './words'
 
 const list = (names: readonly string[]): string => names.join(', ')
 
@@ -53,12 +53,10 @@ export function refusalWords(refusal: Refusal, settings: ModelSettings): Bilingu
       return { ko: `${service} 계정 순서를 먼저 정해 주세요.`, en: `Put the ${service} accounts in order first.` }
     }
     case 'order_in_use': {
-      const fusion = fusionWords(refusal.fusionSeats)
       const uses: readonly BilingualCopy[] = [
         ...(refusal.keepers.length > 0 ? [{ ko: `Keeper ${refusal.keepers.length}명`, en: `by ${counted(refusal.keepers.length, 'Keeper')}` }] : []),
         ...(refusal.isDefault ? [{ ko: '기본 순서', en: 'as the default' }] : []),
         ...(refusal.isSpare ? [{ ko: '예비 순서', en: 'as the spare' }] : []),
-        ...(refusal.fusionSeats.length > 0 ? [{ ko: fusion.ko, en: `by ${fusion.en}` }] : []),
       ]
       return {
         ko: `「${refusal.order}」 순서를 아직 쓰는 곳이 있습니다: ${list(uses.map((use) => use.ko))}`,

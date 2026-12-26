@@ -22,16 +22,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, what: bare }
-          - { os: ubuntu-24.04, what: main }
-          - { os: macos-26, what: main }
-          - { os: ubuntu-24.04, what: fonts }
-          - { os: macos-26, what: states }
-          - { os: macos-26, what: stress }
-          - { os: ubuntu-24.04, what: moments }
-          - { os: macos-26, what: moments }
-          - { os: macos-26, what: twice }
-          - { os: macos-26, what: afar }
+          - { os: ubuntu-24.04, what: ground }
+          - { os: macos-26, what: ground }
+          - { os: ubuntu-24.04, what: before }
+          - { os: ubuntu-24.04, what: core }
+          - { os: macos-26, what: core }
+          - { os: ubuntu-24.04, what: answers }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

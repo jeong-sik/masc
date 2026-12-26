@@ -93,22 +93,25 @@ let materialize_request_history
 let project_materialized_request
       ~tools ~provider_config ~completed_arguments
       ~project_request_media ~to_wire (composed, carried) =
-  let open Result.Syntax in
   (* This request already prepared its media on the owning fiber. Reuse that
      exact view for wire conversion and every dialect/prefix comparison; no
-     comparison may acquire a reader or observe a newer approval result. *)
-  let* projected_carried = project_request_media carried in
-  let* carried_wire =
-    resolve_carried ~to_wire projected_carried
-    |> Result.map_error (fun error -> Agent_core.Error.Media error)
-  in
-  let transmitted =
-    Keeper_message_measurement.offload_model_input_cpu (fun () ->
+     comparison may acquire a reader or observe a newer approval result.
+
+     Each step walks every carried message, and [to_wire] reads and encodes
+     the media its memo does not hold yet, so all three are one job. The memo
+     belongs to the attempt, whose fiber waits here. *)
+  Keeper_message_measurement.offload_model_input_cpu (fun () ->
+    let open Result.Syntax in
+    let* projected_carried = project_request_media carried in
+    let+ carried_wire =
+      resolve_carried ~to_wire projected_carried
+      |> Result.map_error (fun error -> Agent_core.Error.Media error)
+    in
+    let transmitted =
       Agent_core.Llm_provider.Complete_common.transmitted_history
         ~tools ~config:provider_config
-        projected_carried)
-  in
-  Ok
+        projected_carried
+    in
     { composed
     ; carried
     ; projected_carried
@@ -116,7 +119,7 @@ let project_materialized_request
     ; transmitted
     ; completed_arguments
     ; argument_prefix_protected = false
-    }
+    })
 ;;
 
 (* Composition retains pinned messages and the selected atom suffix, and

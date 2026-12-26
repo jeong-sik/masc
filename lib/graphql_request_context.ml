@@ -167,6 +167,10 @@ type live_ctx = {
   lane_runs_cache : memoized_lane_runs option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
   keeper_reader_cache : Graphql_keepers.keeper_reader option ref;
+  verification_page :
+    Verification_requests_page.question -> (Verification_requests_page.page, string) result;
+  runtime_metrics : unit -> float * Model_inference_metrics.runtime_history;
+  board_post_memories : unit -> (Graphql_board_post_memories.t, string) result;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;
@@ -182,24 +186,28 @@ type ctx =
   | Introspection_only
   | Live of live_ctx
 
-(* One request asks for a window twice: before its pool job and in it. *)
-let read_each_window_once read =
+(* One request asks a question twice: before its pool job and in it. *)
+let answer_each_once read =
   let answers = ref [] in
-  fun window ->
-    match List.assoc_opt window !answers with
+  fun question ->
+    match List.assoc_opt question !answers with
     | Some answer -> answer
     | None ->
-        let answer = read window in
-        answers := (window, answer) :: !answers;
+        let answer = read question in
+        answers := (question, answer) :: !answers;
         answer
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
   let models_metrics =
-    read_each_window_once (fun (window_minutes, bucket_minutes) ->
+    answer_each_once (fun (window_minutes, bucket_minutes) ->
       sources.models_metrics ~window_minutes ~bucket_minutes)
   in
   let keeper_costs =
-    read_each_window_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
+    answer_each_once (fun window_minutes -> sources.keeper_costs ~window_minutes)
+  in
+  let tool_series =
+    answer_each_once (fun (since_hours, width, utc_offset_min, tool_name) ->
+      sources.tool_series ~since_hours ~width ?utc_offset_min ?tool_name ())
   in
   let tasks_cache = ref None in
   let load_tasks () =
@@ -227,6 +235,9 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
             (fun ~window_minutes ~bucket_minutes ->
               models_metrics (window_minutes, bucket_minutes))
         ; keeper_costs = (fun ~window_minutes -> keeper_costs window_minutes)
+        ; tool_series =
+            (fun ~since_hours ~width ?utc_offset_min ?tool_name () ->
+              tool_series (since_hours, width, utc_offset_min, tool_name))
         };
       sandbox_request = Graphql_sandboxes.create_request ~base_path:config.base_path;
       criterion_review_lookup =
@@ -251,6 +262,16 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
       lane_runs_cache = ref None;
       keeper_groups_cache = ref None;
       keeper_reader_cache = ref None;
+      verification_page = answer_each_once (Verification_requests_page.answer ~config);
+      runtime_metrics =
+        answer_each_once (fun () ->
+          Runtime_metrics_history.history_now ~base_path:config.base_path);
+      board_post_memories =
+        answer_each_once (fun () ->
+          (* Decodes the memory snapshot of every Keeper the caller may read. *)
+          Domain_pool_ref.submit_cpu_or_inline ~name:"Graphql_api.board_post_memories" (fun () ->
+            Graphql_board_post_memories.read ~base_path:config.base_path
+              ~reads_keeper:sources.reads_keeper ~reader:sources.board_reader));
       entity_edge_resolutions = ref 0;
       response_cache_stamps = ref [];
       response_cache_taint = ref false;

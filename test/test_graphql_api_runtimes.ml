@@ -1178,7 +1178,7 @@ let test_models_metrics_query () =
    that has not says since when it has been silent. The usage table is
    process-wide and has no reset; the provider ids here are this test's own. *)
 let test_runtime_accounts_query () =
-  with_workspace @@ fun ~base_path ~config ->
+  with_workspace_env @@ fun ~env ~base_path ~config ->
   let saved = Runtime_config_commit.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved)
@@ -1269,6 +1269,11 @@ let test_runtime_accounts_query () =
       let open Yojson.Safe.Util in
       let json = exec_ok ~config ~allow_mutations:false query in
       Alcotest.(check bool) "no errors" true (member "errors" json = `Null);
+      with_worker env (fun () ->
+        let jobs = pool_jobs_named "Graphql_api.execute" in
+        Alcotest.(check string) "a worker gives the same answer" (Yojson.Safe.to_string json)
+          (exec_ok ~config ~allow_mutations:false query |> Yojson.Safe.to_string);
+        Alcotest.(check int) "in one job" 1 (pool_jobs_named "Graphql_api.execute" - jobs));
       let accounts = json |> member "data" |> member "runtimeAccounts" |> to_list in
       let view = Masc.Runtime_accounts_view.load ~now:0. in
       Alcotest.(check (list string)) "accounts are the view's, in its order"

@@ -144,6 +144,12 @@ type live_ctx = {
   lane_runs_cache : memoized_lane_runs option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
   keeper_reader_cache : Graphql_keepers.keeper_reader option ref;
+  (* Reads each question once for the request, so that the pool job finds the
+     answer the request's own fiber waited for. *)
+  verification_page :
+    Verification_requests_page.question -> (Verification_requests_page.page, string) result;
+  runtime_metrics : unit -> float * Model_inference_metrics.runtime_history;
+  board_post_memories : unit -> (Graphql_board_post_memories.t, string) result;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;

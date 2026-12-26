@@ -532,7 +532,10 @@ type undecodable_meta =
   | Skip_undecodable_meta
   | Fail_on_undecodable_meta
 
+(* Every Keeper's file and declaration are looked at, so the listing and the
+   reads are one pool job. *)
 let persisted_effective_metas ~on_undecodable config =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let read_effective keeper_name : (meta_presence, string) result =
     match read_meta_file_path_presence (keeper_meta_path config keeper_name) with
     | Ok (Meta_present meta) ->

@@ -14,7 +14,10 @@ type authorized =
 type 'ctx bundle =
   { turn_typ : ('ctx, Keeper_connector_turns.turn option) Gql_field_error.Schema.typ
   ; query_fields : ('ctx, unit) Gql_field_error.Schema.field list
-        (** [[connectorTurns]] *)
+        (** [[connectorTurns]]. Executes on a pool domain
+            ([Graphql_execution.create]'s [pool_fields]), so [keeper], [task]
+            and [board_post] of {!make_bundle} read nothing that belongs to the
+            main domain. *)
   }
 
 val load_turn :

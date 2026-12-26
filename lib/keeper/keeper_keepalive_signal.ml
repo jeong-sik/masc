@@ -642,6 +642,22 @@ let retain_unavailable_board_routing ~(config : Workspace.config)
        retention_failed detail)
 ;;
 
+(* The Board write is already stored, and nobody sends its signal again: a
+   caller cancelled between two Keepers must still reach the rest. Each Keeper
+   is a turn of its own, since reading its settings is most of a turn. *)
+let reach_each_keeper deliver lanes =
+  let reach_all () =
+    List.iter
+      (fun lane ->
+         deliver lane;
+         Eio_guard.fair_yield ())
+      lanes
+  in
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Cancel.protect reach_all
+  | Eio_guard.Non_eio -> reach_all ()
+;;
+
 (* Every route checks current parent readership. A transient source refusal
    retains the exact signal without waking a lane; permanent absence can be
    retired. Intake retries the recorded audience after authority recovers. *)
@@ -750,12 +766,9 @@ let wakeup_relevant_keeper_for_board_signal
        (* A first cursor initializes at the current Board head. Preserve posts
           written during startup by recording only those exceptional
           lanes now; established lanes stay on the owner cursor path above. *)
-       (* Each lane reads a Keeper's settings and is a turn of its own: the
-          default interval is longer than any fleet, so it never yielded. *)
-       let board_ym = Eio_guard.create_yield_meter ~interval:1 () in
-       List.iter
+       reach_each_keeper
          (fun (entry : Keeper_registry.registry_entry) ->
-            (match read_effective_meta config entry.name with
+            match read_effective_meta config entry.name with
              | Error detail ->
                Otel_metric_store.inc_counter
                  Keeper_metrics.(to_string KeepaliveSignalFailures)
@@ -813,8 +826,7 @@ let wakeup_relevant_keeper_for_board_signal
                     meta.name
                     signal.post_id
                     (Keeper_world_observation_board_signal.unavailable_to_string
-                       unavailable)));
-            Eio_guard.yield_step board_ym)
+                       unavailable)))
          uninitialized_entries)
      | ( Keeper_board_audience.Targets _
        | Keeper_board_audience.Broadcast
@@ -879,10 +891,9 @@ let wakeup_relevant_keeper_for_board_signal
        in
        (* Every addressed lane is independent: persist and signal it without
           a fleet-wide cap, ordering dependency, or content debounce. *)
-       let board_ym = Eio_guard.create_yield_meter ~interval:1 () in
-       List.iter
+       reach_each_keeper
       (fun (keeper_name, (entry_opt : Keeper_registry.registry_entry option)) ->
-         (try
+         try
             match read_effective_meta config keeper_name with
         | Error detail ->
           Otel_metric_store.inc_counter
@@ -993,14 +1004,18 @@ let wakeup_relevant_keeper_for_board_signal
                     ; ("audience", Keeper_board_audience.label audience)
                     ]
                   ();
-                (match entry_opt with
+                (* Read again: the Keepers before this one took turns, and
+                   this one may have registered or resumed meanwhile. *)
+                (match
+                   Keeper_registry.get_with_health ~base_path:config.base_path meta.name
+                 with
                  | None ->
                    Log.Keeper.info
                      "board signal durably queued for unregistered Keeper: keeper=%s reason=%s post=%s"
                      meta.name
                      (Board_wake.wake_reason_label reason)
                      signal.post_id
-                 | Some entry ->
+                 | Some (entry, (_ : Keeper_registry.registry_entry_health)) ->
                    if meta.paused || entry.phase = Keeper_state_machine.Paused
                    then
                      Log.Keeper.info
@@ -1071,8 +1086,7 @@ let wakeup_relevant_keeper_for_board_signal
               "board signal lane failed independently: keeper=%s post=%s error=%s"
               keeper_name
               signal.post_id
-              (Printexc.to_string exn));
-         Eio_guard.yield_step board_ym)
+              (Printexc.to_string exn))
       target_lanes));
   Option.iter (fun dispatch -> dispatch (List.rev !candidates)) dispatch_attention
 ;;

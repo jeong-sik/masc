@@ -143,7 +143,11 @@ let add_routes ~sw ~clock router =
          let expected_instances = Httpun.Headers.get_multi req.headers Sse_wire.instance_header in
          match
            Server_observer_scope.read_if_current ~state ~expected_instances
-             ~read:(fun config -> Server_runtime_alerts.current ~config ~now:(Time_compat.now ()))
+             ~read:(fun config ->
+               (* Walks every Keeper, runtime and account and looks for each
+                  client's program, as the broadcast's own read does. *)
+               Domain_pool_ref.submit_io_or_inline ~name:"Server_runtime_alerts.current" (fun () ->
+                 Server_runtime_alerts.current ~config ~now:(Time_compat.now ())))
          with
          | Ok (instance_id, Ok alerts) ->
            Http.Response.json_value ~compress:true ~request:req

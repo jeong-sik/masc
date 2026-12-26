@@ -151,8 +151,7 @@ let patchbay_query_fields, patchbay_mutation_fields =
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"patchbayCablePassages"))
 
 (* Each asked name is judged by the caller's per-Keeper read right, as
-   [visible_keeper_tool_approval_modes] judges its rows. The judge runs on the
-   request fiber; only the store read goes to the I/O pool. *)
+   [visible_keeper_tool_approval_modes] judges its rows. *)
 let keeper_identity_connections_field =
   Graphql_keeper_identity_connections.make_field
     ~read:(fun ctx ~keepers ->
@@ -182,9 +181,7 @@ let keeper_identity_connections_field =
                    |> Result.map_error Gql_field_error.failed)))
 
 (* Each row is judged by the caller's per-Keeper read right, as
-   [keeper_identity_connections_field] judges its names. The file read hops to
-   a system thread inside [Lane_addon_subscription.configured]; the judge runs
-   on the request fiber. *)
+   [keeper_identity_connections_field] judges its names. *)
 let keeper_addon_subscriptions_field =
   Graphql_keeper_addon_subscriptions.make_field ~read:(fun ctx ->
     match Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"keeperAddonSubscriptions" with
@@ -276,11 +273,8 @@ let board_post_memories_field =
     let field = "boardPostMemories" in
     match Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field, authorize_board ctx ~field with
     | Error msg, _ | _, Error msg -> Error msg
-    | Ok live, Ok { Graphql_board.base_path; reader; actor = _ } ->
-        let reads_keeper = live.Graphql_request_context.sources.reads_keeper in
-        (* Decodes the memory snapshot of every Keeper the caller may read. *)
-        Domain_pool_ref.submit_cpu_or_inline ~name:"Graphql_api.board_post_memories"
-          (fun () -> Graphql_board_post_memories.read ~base_path ~reads_keeper ~reader)
+    | Ok live, Ok (_ : Graphql_board.authorized) ->
+        live.Graphql_request_context.board_post_memories ()
         |> Result.map_error Gql_field_error.failed)
 
 let make_board_node_entry node_type ~load typ =
@@ -442,8 +436,8 @@ let runtime_tools_usage_query_fields =
           })
 
 
-let logs_and_keeper_memory_query_fields =
-  Graphql_logs_and_keeper_memory.make_fields ~authorize:(fun ctx ~parent ~field ->
+let logs_and_keeper_memory_bundle =
+  Graphql_logs_and_keeper_memory.make_bundle ~authorize:(fun ctx ~parent ~field ->
     match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
     | Ok live ->
@@ -454,8 +448,8 @@ let logs_and_keeper_memory_query_fields =
           ; authz_state = live.Graphql_request_context.sources.authz_state
           })
 
-let ops_core_query_fields =
-  Graphql_ops_core.make_fields
+let ops_core_bundle =
+  Graphql_ops_core.make_bundle
     ~authorize:(fun ctx ~parent ~field ->
       match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
       | Error msg -> Error msg
@@ -591,6 +585,7 @@ let world_memory_and_skills_fields =
         Ok
           { Graphql_world_memory_and_skills.config = live.Graphql_request_context.workspace_config
           ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
+          ; verification_page = live.Graphql_request_context.verification_page
           })
 
 (* ------------------------------------------------------------------------- *)

@@ -4,6 +4,8 @@ module Arg = Schema.Arg
 type authorized =
   { config : Workspace.config
   ; reads_keeper : string -> bool
+  ; verification_page :
+      Verification_requests_page.question -> (Verification_requests_page.page, string) result
   }
 
 type 'ctx fields =
@@ -1022,6 +1024,9 @@ let make_fields (type ctx)
       | Skill_catalog_view.Ready ready -> skill_catalog_as_ready ready
       | Skill_catalog_view.Unready state -> skill_catalog_as_unready state
 
+    (* The whole store is a scan that every caller of it shares, so the request's
+       own fiber waits for it ([Graphql_execution.create]'s [read_first_fields]).
+       The fields below it take their values from the page, on a pool domain. *)
     let verification_requests_field =
       Schema.io_field "verificationRequests"
           ~typ:(Schema.non_null verification_requests_typ)
@@ -1047,30 +1052,21 @@ let make_fields (type ctx)
                       (Gql_field_error.Failed
                          (Printf.sprintf "offset %d must be a non-negative integer" n))
                 | Some _ | None ->
-                    let config = auth.config in
-                    let task_id =
+                    let asked_task_id =
                       match Option.map String.trim task_id with
                       | None | Some "" -> None
                       | Some id -> Some id
-                    in
-                    (* Only [Ask_awaiting] reads the backlog; [Ask_all] coalesces
-                       via [Verification.list_projected] before entering the pool. *)
-                    let resolved_view =
-                      match view with
-                      | Verification_requests_page.Ask_all ->
-                          Verification_requests_page.All_requests
-                      | Verification_requests_page.Ask_awaiting ->
-                          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                            (fun () ->
-                              Verification_requests_page.queue_view ~config view)
                     in
                     Result.map_error
                       (fun detail ->
                         Gql_field_error.Failed
                           ("verification requests unavailable: " ^ detail))
-                      (Verification_requests_page.read_page
-                         ~base_path:config.base_path ?task_id ?limit ?offset
-                         ~view:resolved_view ())))
+                      (auth.verification_page
+                         { Verification_requests_page.asked_view = view
+                         ; asked_task_id
+                         ; asked_limit = limit
+                         ; asked_offset = offset
+                         })))
 
     let skills_field =
       Schema.io_field "skills"
@@ -1097,7 +1093,7 @@ let make_fields (type ctx)
         ~resolve:(fun info () ->
           match authorize info.ctx ~parent:"Query" ~field:"worldMemory" with
           | Error msg -> Error msg
-          | Ok { config; reads_keeper } ->
+          | Ok { config; reads_keeper; verification_page = _ } ->
               (* Reads world_memory.db, and each writer's turn log. The writer
                  rows name Keepers, so each is judged by the caller's
                  per-Keeper read right. *)

@@ -1125,6 +1125,90 @@ let test_wiki_page_connection_keyset_filters_and_facets () =
   Alcotest.(check bool) "a malformed cursor is refused" true
     (invalid |> member "errors" |> to_list |> List.length > 0)
 
+(* What these fields read is held in memory behind a lock or comes from files,
+   and a worker reads it as the request's own fiber does. The answers are made
+   there too: a page of the Wiki, the payloads of a run, the lines of the log. *)
+let test_a_worker_answers_what_it_can_read_itself () =
+  with_workspace_env @@ fun ~env ~base_path ~config ->
+  ignore (create_wiki_connection_fixture ~base_path ~config);
+  let runs = Masc.Exact_lane_run_registry.global () in
+  let run_id = "answered-on-a-worker" in
+  Masc.Exact_lane_run_registry.register_running runs ~run_id
+    ~lane:Masc.Exact_lane_run_registry.Librarian ~actor:"worker-answer"
+    ~started_at:(Unix.gettimeofday ())
+    ~input:(Masc.Exact_lane_run_registry.Exact_input (`Assoc [ ("q", `String "first") ]));
+  Log.emit Log.Warn ~module_name:"WorkerAnswer" "one line for the worker";
+  Masc.Keeper_slack_channel_names.remember ~keeper_name:"alpha" ~channel_id:"C0WORKER"
+    ~name:"worker-answers";
+  let documents =
+    [ {|{ wikiIndex { pagesTotal pages(first: 2, sort: TITLE) {
+            edges { node { slug title detail { bodyMarkdown } } } } } }|}
+    ; {|{ wikiPages(slugs: ["beta", "missing"]) { slug } wikiLint { pagesTotal } }|}
+    ; Printf.sprintf
+        {|{ laneRun(runId: "%s") { ... on LaneRunDetailFound { run { runId } inputJson } }
+            laneRunsPage(runKind: EXACT_OUTPUT, limit: 200) { runs { runId } } }|}
+        run_id
+    ; {|{ dashboardLogs(module: "WorkerAnswer", limit: 5) { returned entries { message } } }|}
+    ; {|{ keeperMemoryFacts(keeper: "alpha") { keeper }
+          taskInspection(taskId: "missing") { __typename }
+          candleLedger { __typename }
+          publishedArtifacts { __typename }
+          repositories { repositoryId }
+          skills { __typename } }|}
+    ; {|{ gateSlackAppChannels(keeper: "alpha") { id name }
+          keeperAddonSubscriptions { keeperName }
+          keeperIdentityConnections(keepers: ["alpha"]) { keeper }
+          graphqlHiveStatus { __typename } }|}
+    ]
+  in
+  let answer document =
+    exec_ok ~config ~reads_keeper:(fun _ -> true) document |> Yojson.Safe.to_string
+  in
+  let expected = List.map answer documents in
+  with_worker env @@ fun () ->
+  List.iter2
+    (fun document expected ->
+      let jobs = pool_jobs_named "Graphql_api.execute" in
+      Alcotest.(check string) ("a worker gives the same answer to " ^ document) expected
+        (answer document);
+      Alcotest.(check int) ("in one job: " ^ document) 1
+        (pool_jobs_named "Graphql_api.execute" - jobs))
+    documents expected
+
+(* The Lane Add-on runtime belongs to the main domain, and a tool series is a
+   scan with a CPU job of its own. The request's own fiber asks both, once, and
+   the job on the worker answers from what they said. *)
+let test_the_requests_fiber_asks_first () =
+  with_workspace_env @@ fun ~env ~base_path:_ ~config ->
+  let readers = ref [] in
+  let asked name = readers := (name, Domain.is_main_domain ()) :: !readers in
+  let exported (_ : Workspace.config) = asked "add-ons"; [] in
+  let tool_series ~since_hours:_ ~width:_ ?utc_offset_min:_ ?tool_name:_ () =
+    asked "series";
+    Error "no series in this test"
+  in
+  (* Two documents: a refused series leaves the whole of its answer null. *)
+  let answer () =
+    List.map
+      (fun document ->
+        exec_ok ~config ~tool_series document |> Yojson.Safe.to_string)
+      [ "{ dashboardTools { tools { name } } runtimeMetrics { __typename } }"
+      ; "{ toolSeries(bucket: HOUR) { generatedAt } }"
+      ]
+  in
+  Masc.Graphql_runtime_tools_usage.For_testing.with_lane_addon_exported_tools_reader
+    (Some exported)
+  @@ fun () ->
+  let expected = answer () in
+  with_worker env @@ fun () ->
+  readers := [];
+  let jobs = pool_jobs_named "Graphql_api.execute" in
+  Alcotest.(check (list string)) "the answers are the same" expected (answer ());
+  Alcotest.(check int) "one job makes each" 2 (pool_jobs_named "Graphql_api.execute" - jobs);
+  Alcotest.(check (list (pair string bool))) "each is asked once, on the main domain"
+    [ ("add-ons", true); ("series", true) ]
+    (List.sort compare !readers)
+
 let test_wiki_page_connection_evicted_cursor_anchor () =
   with_workspace @@ fun ~base_path ~config ->
   let _, gamma_path = create_wiki_connection_fixture ~base_path ~config in
@@ -1344,6 +1428,12 @@ let suites =
             test_wiki_page_node_batch_search_and_detail
       ; test_case "CAS save mutation, validation, authorization and storage outcomes" `Quick
             test_wiki_save_mutation
+      ] )
+  ; ( "worker"
+    , [ test_case "answers what it can read itself" `Quick
+            test_a_worker_answers_what_it_can_read_itself
+      ; test_case "answers from what the request's fiber asked first" `Quick
+            test_the_requests_fiber_asks_first
       ] )
   ; ( "worldMemory"
     , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"

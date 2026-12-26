@@ -123,7 +123,7 @@
 (test
  (name test_settings_arrival)
  (modules test_settings_arrival)
- (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
+ (libraries masc_test_deps masc.patchbay masc.patchbay_stage masc_schedule))
 
 (test
  (name test_line_diff)

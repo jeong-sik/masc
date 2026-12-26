@@ -1054,6 +1054,15 @@
   test_dashboard_harness_health
   test_keeper_timing
   test_keeper_chat_store
+  test_keeper_chat_store_approvals
+  test_keeper_chat_store_delivery
+  test_keeper_chat_store_failures
+  test_keeper_chat_store_fixture
+  test_keeper_chat_store_history_json
+  test_keeper_chat_store_passive
+  test_keeper_chat_store_redaction
+  test_keeper_chat_store_row_contract
+  test_keeper_chat_store_window
   test_keeper_chat_blocks
   test_keeper_chat_event_log
   test_keeper_chat_public_errors

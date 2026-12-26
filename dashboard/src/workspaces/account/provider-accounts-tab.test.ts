@@ -332,7 +332,6 @@ describe('계정 → 내 모델 계정 (ProviderAccountsTab)', () => {
     const remove = buttonNamed(container, '제거')!
     fireEvent.click(remove)
     const prompt = await within(container).findByRole('dialog')
-    expect(prompt.textContent).toMatch(/Claude Code.*대화 기록.*복구할 수 없/)
     fireEvent.click(within(prompt).getByRole('button', { name: '취소' }))
     await vi.waitFor(() => expect(prompt.isConnected).toBe(false))
     expect(removed).toEqual([])

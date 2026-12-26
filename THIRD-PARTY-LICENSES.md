@@ -61,8 +61,8 @@ Feather.
 
 ## Letters of older page encodings
 
-The `.txt` files of `lib/page_encoding` hold the letters of EUC-KR, GBK, Big5, Shift_JIS, windows-1251,
-windows-1252 and ISO-8859-15. They are the index files of the
+The `.txt` files of `lib/page_encoding` hold the letters of EUC-KR, GBK, Big5, Shift_JIS and the encodings of
+one byte a letter, with their names. They are the index files of the
 [Encoding Standard](https://encoding.spec.whatwg.org/) of 2024-09-18, laid out by byte. Copyright © WHATWG
 (Apple, Google, Mozilla, Microsoft). In source code they are under the BSD 3-Clause License, which is in
 [WHATWG-LICENSE](lib/page_encoding/WHATWG-LICENSE).

@@ -3,10 +3,11 @@
     A page is UTF-8 unless it says otherwise. An older Korean page is EUC-KR,
     and its Korean read as UTF-8 is nothing but U+FFFD.
 
-    The encodings read here are UTF-8, UTF-16, EUC-KR, GBK, Big5, Shift_JIS,
-    windows-1251, windows-1252 and ISO-8859-15, under all the names that the
-    Encoding Standard (https://encoding.spec.whatwg.org/) has for them. As there,
-    [gb2312] is GBK and [iso-8859-1] is windows-1252. *)
+    The encodings read here are UTF-8, UTF-16, EUC-KR, GBK, Big5, Shift_JIS and
+    those of one byte a letter, under all the names that the Encoding Standard
+    (https://encoding.spec.whatwg.org/) has for them. As there, [gb2312] is GBK
+    and [iso-8859-1] is windows-1252. [gb18030] is read as GBK, without the rare
+    letters that it writes in four bytes. *)
 
 val read_markup : content_type:string option -> string -> (string, string) result
 (** The text of an HTML or XML page, in UTF-8. What names its encoding is, in

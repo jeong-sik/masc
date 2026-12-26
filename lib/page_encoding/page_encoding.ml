@@ -6,6 +6,16 @@ type t =
   | Utf_16le
   | Table of string
 
+(* Each line has the names of one encoding, a tab, and the letters of its bytes
+   from 0x80 on. *)
+let single_byte name =
+  String.split_on_char '\n' Tables.single_byte
+  |> List.find_map (fun line ->
+    match String.split_first ~sep:"\t" line with
+    | Some (names, letters) when List.mem name (String.split_on_char ' ' names) ->
+      Some (Table letters)
+    | Some _ | None -> None)
+
 (* https://encoding.spec.whatwg.org/#names-and-labels *)
 let of_name name =
   match String.lowercase_ascii name with
@@ -16,18 +26,12 @@ let of_name name =
     Some Utf_16le
   | "cseuckr" | "csksc56011987" | "euc-kr" | "iso-ir-149" | "korean" | "ks_c_5601-1987"
   | "ks_c_5601-1989" | "ksc5601" | "ksc_5601" | "windows-949" -> Some (Table Tables.euc_kr)
-  | "chinese" | "csgb2312" | "csiso58gb231280" | "gb2312" | "gb_2312" | "gb_2312-80" | "gbk"
-  | "iso-ir-58" | "x-gbk" -> Some (Table Tables.gbk)
+  | "chinese" | "csgb2312" | "csiso58gb231280" | "gb18030" | "gb2312" | "gb_2312" | "gb_2312-80"
+  | "gbk" | "iso-ir-58" | "x-gbk" -> Some (Table Tables.gbk)
   | "big5" | "big5-hkscs" | "cn-big5" | "csbig5" | "x-x-big5" -> Some (Table Tables.big5)
   | "csshiftjis" | "ms932" | "ms_kanji" | "shift-jis" | "shift_jis" | "sjis" | "windows-31j"
   | "x-sjis" -> Some (Table Tables.shift_jis)
-  | "cp1251" | "windows-1251" | "x-cp1251" -> Some (Table Tables.windows_1251)
-  | "ansi_x3.4-1968" | "ascii" | "cp1252" | "cp819" | "csisolatin1" | "ibm819" | "iso-8859-1"
-  | "iso-ir-100" | "iso8859-1" | "iso88591" | "iso_8859-1" | "iso_8859-1:1987" | "l1" | "latin1"
-  | "us-ascii" | "windows-1252" | "x-cp1252" -> Some (Table Tables.windows_1252)
-  | "csisolatin9" | "iso-8859-15" | "iso8859-15" | "iso885915" | "iso_8859-15" | "l9" ->
-    Some (Table Tables.iso_8859_15)
-  | _ -> None
+  | name -> single_byte name
 
 let characters line =
   let rec from at read =

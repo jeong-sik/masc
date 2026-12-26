@@ -301,9 +301,12 @@ let test_a_page_is_read_in_its_own_encoding () =
         (read ~content_type:("text/html; charset=" ^ encoding) encoding ("<p>" ^ bytes ^ "</p>")))
     [ "EUC-KR", "\x8Cc\xB9\xE6\xB0\xA2\xC7\xCF", "똠방각하"
     ; "gb2312", "\xD6\xD0\xCE\xC4\xBEW\xED\x93", "中文網頁"
+    ; "gb18030", "\xD6\xD0\xCE\xC4\xBEW\xED\x93", "中文網頁"
     ; "Big5", "\xB3\x5C\xA5\x5C\xBB\x5C", "許功蓋"
     ; "Shift_JIS", "\x95\x5C\x8E\xA6\x83\x5C\x83t\x83g \xB6\xC5", "表示ソフト ｶﾅ"
     ; "windows-1251", "\xD0\xEE\xF1\xF1\xE8\xFF", "Россия"
+    ; "koi8-r", "\xF2\xCF\xD3\xD3\xC9\xD1", "Россия"
+    ; "iso-8859-2", "\xC8e\xB9tina", "Čeština"
     ; "iso-8859-1", "caf\xE9 \x93\x805\x94", "café “€5”"
     ; "ISO-8859-15", "\xBDuvre 5\xA4", "œuvre 5€"
     ; "utf-8", "한글", "한글"

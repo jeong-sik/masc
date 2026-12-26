@@ -1,10 +1,9 @@
 ; Page_encoding — the text of a web page, whatever encoding its bytes are in.
 ;
-; Each .txt file has the letters of one encoding. They are the index files of the
-; Encoding Standard (https://encoding.spec.whatwg.org/#indexes, 2024-09-18), laid
-; out by byte as read_table in page_encoding.ml describes: gbk.txt is
-; index-gb18030.txt, shift-jis.txt is index-jis0208.txt, and the others keep the
-; name of their file there.
+; The .txt files are the index files of the Encoding Standard
+; (https://encoding.spec.whatwg.org/#indexes, 2024-09-18), laid out by byte as
+; page_encoding.ml describes. gbk.txt is index-gb18030.txt, shift-jis.txt is
+; index-jis0208.txt, and single-byte.txt has every encoding of one byte a letter.
 
 (include_subdirs no)
 
@@ -30,12 +29,8 @@
     (cat %{dep:euc-kr.txt})
     (echo "|table}\nlet gbk = {table|")
     (cat %{dep:gbk.txt})
-    (echo "|table}\nlet iso_8859_15 = {table|")
-    (cat %{dep:iso-8859-15.txt})
     (echo "|table}\nlet shift_jis = {table|")
     (cat %{dep:shift-jis.txt})
-    (echo "|table}\nlet windows_1251 = {table|")
-    (cat %{dep:windows-1251.txt})
-    (echo "|table}\nlet windows_1252 = {table|")
-    (cat %{dep:windows-1252.txt})
+    (echo "|table}\nlet single_byte = {table|")
+    (cat %{dep:single-byte.txt})
     (echo "|table}\n")))))

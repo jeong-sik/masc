@@ -467,9 +467,11 @@ requests below.
   label, status, and error category. Resource-specific denials after the
   gate, such as attachment or queued-message ownership checks, are outside
   this log. An unsuccessful GitHub or Google callback is also logged, unless
-  the browser no longer had the cookie of its start, which lasts ten minutes. An
-  Admin reads them under Observability, Logs, and in `<base>/.masc/logs/`, where
-  they stay for seven days.
+  the browser no longer had the cookie of its start, which lasts ten minutes.
+  When the line says that GitHub or Google refused the client ID or the client
+  secret, nobody signs in with that provider until you correct the login client
+  and restart the server. An Admin reads the lines under Observability, Logs,
+  and in `<base>/.masc/logs/`, where they stay for seven days.
 
 ## 6. Declare what people connect
 

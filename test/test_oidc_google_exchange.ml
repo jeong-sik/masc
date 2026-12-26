@@ -186,13 +186,20 @@ let other_signature_failures_do_not_read_the_keys_again () =
   Alcotest.(check int) "an expired token with cached keys" 1 (gets_of g "https://keys.example/certs")
 ;;
 
+let token_error_name = function
+  | None -> "-"
+  | Some X.Invalid_client -> "client"
+  | Some X.Invalid_grant -> "code"
+  | Some (X.Other_token_error text) -> "other " ^ text
+;;
+
 let error_name = function
   | Ok _ -> "ok"
   | Error (X.Discovery_unavailable _) -> "discovery unavailable"
   | Error (X.Discovery_malformed member) -> "discovery malformed " ^ member
   | Error (X.Token_unavailable _) -> "token unavailable"
   | Error (X.Token_refused { status; error }) ->
-    Printf.sprintf "token refused %d %s" status (Option.value ~default:"-" error)
+    Printf.sprintf "token refused %d %s" status (token_error_name error)
   | Error X.Token_answer_malformed -> "token answer malformed"
   | Error (X.Keys_unavailable _) -> "keys unavailable"
   | Error (X.Signature_refused Oidc_id_token_signature.Expired) -> "signature expired"
@@ -256,8 +263,14 @@ let failures_are_named () =
       )
     ; "the token endpoint cannot be reached", "token unavailable", with_token (Error "reset")
     ; ( "Google refuses the code"
-      , "token refused 400 invalid_grant"
+      , "token refused 400 code"
       , with_token (answer ~status:400 {|{"error":"invalid_grant","error_description":"Bad Request"}|}) )
+    ; ( "Google refuses the client"
+      , "token refused 401 client"
+      , with_token (answer ~status:401 {|{"error":"invalid_client","error_description":"Unauthorized"}|}) )
+    ; ( "Google refuses with an error this module does not know"
+      , "token refused 400 other redirect_uri_mismatch"
+      , with_token (answer ~status:400 {|{"error":"redirect_uri_mismatch"}|}) )
     ; "a refusal that is not JSON", "token refused 502 -", with_token (answer ~status:502 "<html>")
     ; "no id_token", "token answer malformed", with_token (answer {|{"access_token":"a"}|})
     ; "an id_token number", "token answer malformed", with_token (answer {|{"id_token":1}|})
@@ -306,13 +319,18 @@ let errors_are_told_apart () =
       ; X.Discovery_malformed "x"
       ; X.Token_unavailable "x"
       ; X.Token_refused { status = 400; error = None }
+      ; X.Token_refused { status = 400; error = Some X.Invalid_client }
+      ; X.Token_refused { status = 400; error = Some X.Invalid_grant }
       ; X.Token_answer_malformed
       ; X.Keys_unavailable "x"
       ; X.Signature_refused Oidc_id_token_signature.Expired
       ; X.Claims_refused (Oidc_google.Claim_refused Oidc_claims.Nonce_differs)
       ]
   in
-  Alcotest.(check int) "each error has its own text" 8 (List.length (List.sort_uniq String.compare texts));
+  Alcotest.(check int)
+    "each error has its own text"
+    (List.length texts)
+    (List.length (List.sort_uniq String.compare texts));
   Alcotest.(check bool)
     "the secret is in no text"
     false

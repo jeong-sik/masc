@@ -93,11 +93,18 @@ let the_authorization_url_asks_for_this_login () =
       (G.authorization_url client started)
 ;;
 
+let token_error_name = function
+  | None -> "-"
+  | Some G.Incorrect_client_credentials -> "client"
+  | Some G.Bad_verification_code -> "code"
+  | Some (G.Other_token_error text) -> "other " ^ text
+;;
+
 let error_name = function
   | Ok _ -> "ok"
   | Error (G.Token_unavailable _) -> "token unavailable"
   | Error (G.Token_refused { status; error }) ->
-    Printf.sprintf "token refused %d %s" status (Option.value error ~default:"-")
+    Printf.sprintf "token refused %d %s" status (token_error_name error)
   | Error (G.User_unavailable _) -> "user unavailable"
   | Error G.User_answer_malformed -> "user malformed"
   | Error (G.Identity_refused Authz_external_identity.Github_user_id_not_positive) -> "id not positive"
@@ -127,8 +134,10 @@ let refused_tokens_read_no_user () =
        let g = with_token token in
        Alcotest.(check string) label expected (error_name (run g));
        Alcotest.(check int) (label ^ ": no user read") 0 g.user_requests)
-    [ "an error with 200", "token refused 200 bad_verification_code", answer {|{"error":"bad_verification_code","error_description":"The code passed is incorrect or expired."}|}
-    ; "an error with 400", "token refused 400 incorrect_client_credentials", answer ~status:400 {|{"error":"incorrect_client_credentials"}|}
+    [ "a code GitHub does not take", "token refused 200 code", answer {|{"error":"bad_verification_code","error_description":"The code passed is incorrect or expired."}|}
+    ; "a client GitHub does not take", "token refused 200 client", answer {|{"error":"incorrect_client_credentials","error_description":"The client_id and/or client_secret passed are incorrect."}|}
+    ; "the same with another status", "token refused 400 client", answer ~status:400 {|{"error":"incorrect_client_credentials"}|}
+    ; "an error this module does not know", "token refused 200 other redirect_uri_mismatch", answer {|{"error":"redirect_uri_mismatch"}|}
     ; "a token with 400", "token refused 400 -", answer ~status:400 {|{"access_token":"gho_x"}|}
     ; "an empty token", "token refused 200 -", answer {|{"access_token":""}|}
     ; "a number for a token", "token refused 200 -", answer {|{"access_token":12}|}
@@ -161,7 +170,8 @@ let users_without_an_id_are_refused () =
 let errors_name_neither_secret_nor_token () =
   let errors =
     [ G.Token_unavailable "connection refused"
-    ; G.Token_refused { status = 400; error = Some "bad_verification_code" }
+    ; G.Token_refused { status = 200; error = Some G.Incorrect_client_credentials }
+    ; G.Token_refused { status = 200; error = Some G.Bad_verification_code }
     ; G.Token_refused { status = 200; error = None }
     ; G.User_unavailable "HTTP 401"
     ; G.User_answer_malformed

@@ -27,11 +27,30 @@ let authorization_url client (started : unit Oidc_login_transaction.started) =
       ]
 ;;
 
+type token_error =
+  | Incorrect_client_credentials
+  | Bad_verification_code
+  | Other_token_error of string
+
+(* docs.github.com, "Troubleshooting OAuth app access token request errors",
+   read 2026-12-26. *)
+let token_error_of_string = function
+  | "incorrect_client_credentials" -> Incorrect_client_credentials
+  | "bad_verification_code" -> Bad_verification_code
+  | other -> Other_token_error other
+;;
+
+let token_error_to_string = function
+  | Incorrect_client_credentials -> "incorrect_client_credentials"
+  | Bad_verification_code -> "bad_verification_code"
+  | Other_token_error text -> text
+;;
+
 type error =
   | Token_unavailable of string
   | Token_refused of
       { status : int
-      ; error : string option
+      ; error : token_error option
       }
   | User_unavailable of string
   | User_answer_malformed
@@ -41,8 +60,14 @@ let error_to_string = function
   | Token_unavailable detail -> "the GitHub token request did not complete: " ^ detail
   | Token_refused { status; error = None } ->
     Printf.sprintf "GitHub gave no access token for the code (HTTP %d)" status
-  | Token_refused { status; error = Some error } ->
-    Printf.sprintf "GitHub refused the code (HTTP %d): %s" status error
+  | Token_refused { status; error = Some (Incorrect_client_credentials as error) } ->
+    Printf.sprintf
+      "GitHub refused the client ID or the client secret of the github login client (HTTP %d): %s. \
+       Nobody signs in with GitHub until that client is corrected and the server restarted"
+      status
+      (token_error_to_string error)
+  | Token_refused { status; error = Some ((Bad_verification_code | Other_token_error (_ : string)) as error) } ->
+    Printf.sprintf "GitHub refused the code (HTTP %d): %s" status (token_error_to_string error)
   | User_unavailable detail -> "the GitHub user could not be read: " ^ detail
   | User_answer_malformed -> "the GitHub user has no integer id"
   | Identity_refused error -> Authz_external_identity.error_to_string error
@@ -71,7 +96,8 @@ let access_token ~(post : Login_transport.post) client ~code (taken : unit Oidc_
     in
     (match string_member "access_token" with
      | Some token when status = http_ok && not (String.equal token "") -> Ok token
-     | Some _ | None -> Error (Token_refused { status; error = string_member "error" }))
+     | Some _ | None ->
+       Error (Token_refused { status; error = Option.map token_error_of_string (string_member "error") }))
 ;;
 
 let user_identity ~(get : Login_transport.get) token =

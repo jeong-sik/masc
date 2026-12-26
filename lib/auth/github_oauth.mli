@@ -30,13 +30,22 @@ val api_version : string
     transaction. GitHub accepts no other challenge method. *)
 val authorization_url : Login_client.t -> unit Oidc_login_transaction.started -> string
 
+(** The [error] member of a refused token request, read here so that nobody
+    after this module compares its text. *)
+type token_error =
+  | Incorrect_client_credentials
+      (** GitHub does not take the client ID or the client secret of this
+          server, whatever the code is. *)
+  | Bad_verification_code  (** The code of this visit is incorrect or expired. *)
+  | Other_token_error of string  (** Another value, as GitHub wrote it, for the log. *)
+
 type error =
   | Token_unavailable of string
       (** The transport failed, or the answer is longer than
           {!Login_transport.max_answer_bytes}. *)
   | Token_refused of
       { status : int
-      ; error : string option  (** The [error] member of the answer. *)
+      ; error : token_error option  (** [None] when the answer has no [error] string. *)
       }
       (** The answer is not status 200 with a non-empty [access_token]
           string. GitHub's documentation gives no status for its errors, so
@@ -48,6 +57,8 @@ type error =
   | Identity_refused of Authz_external_identity.error
       (** The [id] is not positive, or above 2^53 - 1. *)
 
+(** For the server log. The text of {!Incorrect_client_credentials} names the
+    login client, because the code of the visit has nothing to do with it. *)
 val error_to_string : error -> string
 
 (** The identity of the person who came back with [code]: the token exchange

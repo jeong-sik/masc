@@ -51,13 +51,33 @@ let cache_lifetime_ms headers =
         directives
 ;;
 
+type token_error =
+  | Invalid_client
+  | Invalid_grant
+  | Other_token_error of string
+
+(* RFC 6749 section 5.2. Google's "Using OAuth 2.0 for Web Server
+   Applications" (read 2026-12-26) gives [invalid_client] for a client secret
+   that is incorrect and [invalid_grant] for a code that is not valid. *)
+let token_error_of_string = function
+  | "invalid_client" -> Invalid_client
+  | "invalid_grant" -> Invalid_grant
+  | other -> Other_token_error other
+;;
+
+let token_error_to_string = function
+  | Invalid_client -> "invalid_client"
+  | Invalid_grant -> "invalid_grant"
+  | Other_token_error text -> text
+;;
+
 type error =
   | Discovery_unavailable of string
   | Discovery_malformed of string
   | Token_unavailable of string
   | Token_refused of
       { status : int
-      ; error : string option
+      ; error : token_error option
       }
   | Token_answer_malformed
   | Keys_unavailable of string
@@ -68,13 +88,15 @@ let error_to_string = function
   | Discovery_unavailable detail -> "the Google discovery document could not be read: " ^ detail
   | Discovery_malformed member -> "the Google discovery document has no usable " ^ member
   | Token_unavailable detail -> "the Google token endpoint could not be reached: " ^ detail
-  | Token_refused { status; error } ->
+  | Token_refused { status; error = None } -> Printf.sprintf "Google refused the code (HTTP %d)" status
+  | Token_refused { status; error = Some (Invalid_client as error) } ->
     Printf.sprintf
-      "Google refused the code (HTTP %d%s)"
+      "Google refused the client ID or the client secret of the google login client (HTTP %d, %s). \
+       Nobody signs in with Google until that client is corrected and the server restarted"
       status
-      (match error with
-       | Some error -> ", " ^ error
-       | None -> "")
+      (token_error_to_string error)
+  | Token_refused { status; error = Some ((Invalid_grant | Other_token_error (_ : string)) as error) } ->
+    Printf.sprintf "Google refused the code (HTTP %d, %s)" status (token_error_to_string error)
   | Token_answer_malformed -> "the Google token answer has no ID token"
   | Keys_unavailable detail -> "the Google keys could not be read: " ^ detail
   | Signature_refused error -> "the ID token is refused: " ^ Oidc_id_token_signature.error_to_string error
@@ -163,7 +185,7 @@ let id_token_of_code ~(post : Login_transport.post) endpoints (client : Login_cl
   match post ~url:endpoints.token_endpoint ~headers ~body with
   | Error detail -> Error (Token_unavailable detail)
   | Ok { status; body; _ } when status <> http_ok ->
-    Error (Token_refused { status; error = string_member body "error" })
+    Error (Token_refused { status; error = Option.map token_error_of_string (string_member body "error") })
   | Ok { body; _ } ->
     (match string_member body "id_token" with
      | Some token when String.length token <= Login_transport.max_answer_bytes -> Ok token

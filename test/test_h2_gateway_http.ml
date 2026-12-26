@@ -106,7 +106,7 @@ let request ?token ~meth client path =
 
 let status ?token ~meth client path = fst (request ?token ~meth client path)
 
-let production ~sw ~clock = Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock
+let production ~sw ~clock = Server_routes_http.make_routes ~sw ~clock
 
 (* The IDE LSP route is an HTTP/1.1 upgrade and RFC 8441 CONNECT is not
    offered, so HTTP/2 answers it 426. *)

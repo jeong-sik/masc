@@ -182,7 +182,6 @@ let test_full_flow_externalize_reference_serve () =
       let projected =
         match
           K.project_model_input
-            ~base_path:dir
             ~gate_replay_evidence:[]
             [ msg ]
         with

@@ -61,7 +61,6 @@ let settle_task_deletion_locked config backlog (receipt : task_deletion_receipt)
       (match prune_links () with Ok () -> [] | Error e -> [e])
       @ (match Task_cache_invariant.clear_stale_agent_task_for_task_result config
            ~cause:Task_cache_invariant.After_commit ~task_id
-           ~status:(match task with Some task -> task.task_status | None -> Masc_domain.Todo)
            ~module_name:"workspace_task.delete_task_r" with Ok () -> [] | Error errors -> errors) in
     let settled = {receipt with phase=(match domain_errors with
       | [] -> Cleanup_verified | errors -> Cleanup_required errors)} in
@@ -173,7 +172,6 @@ let project_task_release_to_todo
         ~cause:Task_cache_invariant.After_commit
         ~agent_name:previous_assignee
         ~task_id
-        ~status:Masc_domain.Todo
         ~module_name)
   ; run_post_commit "agent_state" (fun () ->
       update_local_agent_state config ~agent_name:previous_assignee (fun agent ->

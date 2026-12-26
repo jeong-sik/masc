@@ -1207,7 +1207,6 @@ let test_docker_lane_disables_git_terminal_prompts () =
     let docker_env =
       Masc.Keeper_sandbox_runtime.docker_sandbox_env_args
         ~base_path
-        ~container_root:env_container_root
     in
     if not (List.mem "GIT_TERMINAL_PROMPT=0" docker_env)
     then Alcotest.fail "docker env is missing GIT_TERMINAL_PROMPT=0";

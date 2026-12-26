@@ -129,7 +129,7 @@ let test_docker_mounts () =
   let config = Workspace.default_config base_path in
   let meta = keeper_meta Profile.Docker "keeper-alice" in
   let container_root = Keeper_sandbox.container_root meta.name in
-  let stores = Setup.docker_workspace_state_mount_specs ~base_path ~container_root in
+  let stores = Setup.docker_workspace_state_mount_specs ~base_path in
   Alcotest.(check int)
     "every store is mounted"
     (List.length Setup.docker_workspace_state_mounts)

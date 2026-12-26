@@ -241,7 +241,7 @@ let reference_index_of_language = function
 ;;
 
 (* Variables that redirect this language's toolchain to a build directory other
-   than the one under [~workspace_root]. Inherited from masc they override the
+   than the one under the workspace root. Inherited from masc they override the
    root the caller asked for, and the symptom is not an error: measured on a
    two-file project with its index built, references answered 3 occurrences
    with a clean environment and 1 with DUNE_BUILD_DIR pointing at another
@@ -615,7 +615,6 @@ let spawn
     ~sw
     ~(servers : servers)
     ~lang_id
-    ~workspace_root
     (proc_mgr : Eio_unix.Process.mgr_ty Eio.Resource.t)
   : (lsp_process, spawn_error) result
   =

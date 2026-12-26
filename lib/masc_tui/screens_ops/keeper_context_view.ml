@@ -11,11 +11,9 @@ let short_sha = Text_util.short_hash ~len:10
 let format_bytes n =
   Format_val.format_value Format_val.Bytes (float_of_int (Int.max 0 n))
 
-let format_tokens_opt ~lang = function
+let format_tokens_opt = function
   | Some n -> Format_val.format_value Format_val.Tokens (float_of_int n)
-  | None ->
-      ignore lang;
-      Glyph.to_utf8 Glyph.Missing_absent
+  | None -> Glyph.to_utf8 Glyph.Missing_absent
 
 let format_ms_opt = function
   | Some ms -> Format_val.format_value Format_val.Milliseconds (float_of_int ms)
@@ -147,9 +145,9 @@ let cache_outcome_lines ~(model : Model.t)
   | Keeper_cache_outcome_reading.Ledger_row_unreadable reason ->
       [ (Theme.Status_critical, "Ledger unreadable: " ^ reason) ]
   | Keeper_cache_outcome_reading.Not_per_request req ->
-      let read_s = format_tokens_opt ~lang:model.lang req.cache_read_tokens in
+      let read_s = format_tokens_opt req.cache_read_tokens in
       let write_s =
-        format_tokens_opt ~lang:model.lang req.cache_creation_tokens
+        format_tokens_opt req.cache_creation_tokens
       in
       [
         ( Theme.Status_active
@@ -171,8 +169,8 @@ let cache_outcome_lines ~(model : Model.t)
         in
         ( Theme.Status_active
         , Printf.sprintf "%s · read %s · write %s%s" request.runtime_id
-            (format_tokens_opt ~lang:model.lang request.cache_read_tokens)
-            (format_tokens_opt ~lang:model.lang request.cache_creation_tokens)
+            (format_tokens_opt request.cache_read_tokens)
+            (format_tokens_opt request.cache_creation_tokens)
             other_s )
       in
       let detail =
@@ -352,13 +350,13 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             Printf.sprintf
               "%sIn %s · CacheR %s%s · CacheW %s · Out %s · Lat %s · TTFRC %s"
               scope
-              (format_tokens_opt ~lang:model.lang r.usage.input_tokens)
-              (format_tokens_opt ~lang:model.lang
+              (format_tokens_opt r.usage.input_tokens)
+              (format_tokens_opt
                  r.usage.cache_read_input_tokens)
               cache_pct_s
-              (format_tokens_opt ~lang:model.lang
+              (format_tokens_opt
                  r.usage.cache_creation_input_tokens)
-              (format_tokens_opt ~lang:model.lang r.usage.output_tokens)
+              (format_tokens_opt r.usage.output_tokens)
               (format_ms_opt r.request_latency_ms)
               (format_ms_float_opt r.ttfrc_ms)
           in
@@ -1487,14 +1485,14 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         in
         let turn_output =
           match r.turn_output_tokens with
-          | Some _ -> " · TurnOut: " ^ format_tokens_opt ~lang:model.lang r.turn_output_tokens
+          | Some _ -> " · TurnOut: " ^ format_tokens_opt r.turn_output_tokens
           | None -> ""
         in
         push
           (Typography.anchor ~bg theme)
           (Printf.sprintf "Finish: %s · %s Out: %s%s · ExecIDs: %d"
              finish_s scope
-             (format_tokens_opt ~lang:model.lang r.usage.output_tokens)
+             (format_tokens_opt r.usage.output_tokens)
              turn_output
              (List.length r.execution_ids));
         (match Keeper_context_store.transcript_for_selected_turn st with

@@ -173,8 +173,8 @@ val docker_network_args :
     sandbox containers. *)
 val docker_nofile_args : unit -> string list
 
-(** Container-visible config root under [container_masc_runtime_base]. *)
-val container_masc_config_dir : container_root:string -> string
+(** Where a Keeper's container finds the config root. *)
+val container_masc_config_dir : string
 
 (** Host-side config root mounted into keeper containers: the root the server
     reads for [base_path]
@@ -182,11 +182,10 @@ val container_masc_config_dir : container_root:string -> string
 val docker_config_host_root : base_path:string -> string
 
 (** Docker [-v ...] argv fragment that exposes the active config root
-    read-only under [container_masc_runtime_base]. Returns [[]] when the host
+    read-only at {!container_masc_config_dir}. Returns [[]] when the host
     config root is absent. *)
 val docker_config_mount_args
   :  base_path:string
-  -> container_root:string
   -> string list
 
 (** Docker [-v ...] specs for the read-only workspace-state subset that keeper
@@ -198,20 +197,17 @@ val docker_config_mount_args
     mount destinations. *)
 val docker_workspace_state_mount_specs
   :  base_path:string
-  -> container_root:string
   -> string list
 
 (** Docker [-v ...] argv fragment for {!docker_workspace_state_mount_specs}. *)
 val docker_workspace_state_mount_args
   :  base_path:string
-  -> container_root:string
   -> string list
 
 (** Standard keeper container env: sanitized user env, git credential env,
     and the names of the mounted stores. *)
 val docker_sandbox_env_args
   :  base_path:string
-  -> container_root:string
   -> string list
 
 (** Docker [-v ...] argv fragment that supplies passwd/group entries for

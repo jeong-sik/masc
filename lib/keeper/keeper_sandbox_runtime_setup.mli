@@ -99,15 +99,14 @@ val docker_network_args :
     measured, and a mode that is policy on one backend and advice on another
     is worse than one that says no. *)
 val docker_nofile_args : unit -> string list
-val container_masc_runtime_base : container_root:'a -> string
-val container_masc_dir : container_root:'a -> string
-val container_masc_config_dir : container_root:'a -> string
+val container_masc_dir : string
+val container_masc_config_dir : string
 val docker_user_env_args : unit -> string list
 val docker_config_host_root : base_path:string -> string
 val docker_config_mount_args :
-  base_path:string -> container_root:'a -> string list
+  base_path:string -> string list
 val config_mount :
-  base_path:string -> container_root:'a -> (string * string) option
+  base_path:string -> (string * string) option
 type workspace_state_mount_kind = Workspace_state_file | Workspace_state_dir
 
 (** Why a path is allowed inside a keeper container: the store it belongs to.
@@ -128,11 +127,11 @@ val docker_workspace_state_mounts
   : (mount_warrant * workspace_state_mount_kind * string) list
 val unique_preserving_order : 'a list -> 'a list
 val docker_workspace_state_mount_specs :
-  base_path:string -> container_root:'a -> string list
+  base_path:string -> string list
 val docker_workspace_state_mount_args :
-  base_path:string -> container_root:'a -> string list
+  base_path:string -> string list
 val docker_sandbox_env_args :
-  base_path:string -> container_root:'a -> string list
+  base_path:string -> string list
 val docker_user_identity_mount_args :
   host_root:string -> uid:int -> gid:int -> (string list, string) result
 val rewrite_host_root_to_container_root :

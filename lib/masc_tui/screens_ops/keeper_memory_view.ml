@@ -286,7 +286,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
           None
     in
     Masc_tui_screens_core.Memory_explorer.render_keeper_memory ~grid
-      ~rect:content ~theme ~bp:(Ops_common.layout_bp model) ~model ~keeper:name
+      ~rect:content ~theme ~model ~keeper:name
       ~focused ~diff_scroll:model.nav.keeper_detail_scroll_offset;
     draw_librarian_footer writer_status_opt
     end

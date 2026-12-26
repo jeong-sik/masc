@@ -104,7 +104,6 @@ let build_docker_argv ~image ~container_name ~base_path ~host_root ~croot
   @ Keeper_sandbox_runtime.docker_run_pull_never_args ()
   @ Keeper_sandbox_runtime.docker_sandbox_env_args
       ~base_path
-      ~container_root:croot
   @ Keeper_sandbox_runtime.docker_nofile_args ()
   @ Env_config_sandbox.Hardening.read_only_rootfs_args
   @ [ "--tmpfs"
@@ -124,10 +123,8 @@ let build_docker_argv ~image ~container_name ~base_path ~host_root ~croot
   ]
   @ Keeper_sandbox_runtime.docker_config_mount_args
       ~base_path
-      ~container_root:croot
   @ Keeper_sandbox_runtime.docker_workspace_state_mount_args
       ~base_path
-      ~container_root:croot
   @ secret_args
   @ [
     "--entrypoint"; "";

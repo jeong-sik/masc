@@ -312,7 +312,6 @@ let test_resolution_is_durable_and_origin_scoped () =
          | [ evidence ] ->
            (match
               Masc.Keeper_gate_replay.project_model_input
-                ~base_path
                 evidence
                 [ Agent_core.Types.user_msg retry_text ]
             with
@@ -675,7 +674,7 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
           from test_keeper_event_queue_state_v2.ml but left these two, which is
           why this executable stopped compiling. The property now belongs to
           the peek/ack intake path rather than to this file; see #25980. *)
-       let request ~input ~task_id ~goal_ids : Gate.request =
+       let request ~input ~task_id : Gate.request =
          { keeper_name
          ; operation = "external-effect"
          ; effect_kind = Outside_text_laws.Writes_outside
@@ -702,8 +701,7 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
             ~keeper_always_allow:true
             (request
                ~input:(`Assoc [ "target", `String "different" ])
-               ~task_id:(Some "task-other")
-               ~goal_ids:[ "goal-other" ])
+               ~task_id:(Some "task-other"))
           |> source_of
         with
         | Gate.Keeper_always_allow -> ()
@@ -721,8 +719,7 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
             ~keeper_always_allow:true
             (request
                ~input
-               ~task_id:(Some "task-other")
-               ~goal_ids:[ "goal-other" ])
+               ~task_id:(Some "task-other"))
           |> source_of
         with
         | Gate.One_shot_resolution actual_id ->
@@ -739,7 +736,7 @@ let test_cycle_grant_uses_exact_effect_and_is_consumed_once () =
           Gate.decide
             ~cycle_grant:grant
             ~keeper_always_allow:true
-            (request ~input ~task_id:None ~goal_ids:[])
+            (request ~input ~task_id:None)
           |> source_of
         with
         | Gate.Keeper_always_allow -> ()

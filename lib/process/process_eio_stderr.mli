@@ -9,7 +9,6 @@ val output_for_status
 val process_error_output
   :  ?stderr:string
   -> ?partial_stdout:string
-  -> label:string
   -> reason:string
   -> unit
   -> string

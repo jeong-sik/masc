@@ -221,7 +221,7 @@ let test_new_preview_writes_nothing_and_create_revalidates () =
   let source_id = Skill_source_config.source_id_of_string "workspace" |> Result.get_ok in
   let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
   let valid = named_skill_text "authored" "Inspect the lane twice." "# Instructions" in
-  let preview = match Editor.preview_new ~expected_kind:None ~descriptors ~source_id ~package_id:"authored" valid with
+  let preview = match Editor.preview_new ~expected_kind:None ~source_id ~package_id:"authored" valid with
     | Ok value -> value | Error error -> fail (Editor.error_to_string error) in
   check string "preview binds exact source bytes"
     (Skill_reference.content_revision_to_string (Skill_reference.content_revision_of_source_text valid))

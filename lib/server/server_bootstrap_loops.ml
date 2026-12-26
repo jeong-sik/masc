@@ -1546,7 +1546,6 @@ let start_keeper_loops_owned
       ~workspace_scope
       ~sw
       ~clock
-      ~net
       ~proc_mgr
       (state : Mcp_server.server_state)
   =
@@ -2167,7 +2166,7 @@ let start_keeper_loops_owned
   (* Discord presence bridge — syncs keeper liveness to bot status. *)
   fork_subsystem "discord_presence" (fun () ->
     Discord_presence_bridge.start
-      ~sw ~clock ~workspace_config:(Mcp_server.workspace_config state) ());
+      ~clock ~workspace_config:(Mcp_server.workspace_config state) ());
   (* Phase 5: unified startup subsystem summary *)
   Log.Startup.info "subsystems: keeper loops started"
 ;;
@@ -2176,7 +2175,6 @@ let start_keeper_loops
       ~claimed_persistence
       ~sw
       ~clock
-      ~net
       ~proc_mgr
       (state : Mcp_server.server_state)
   =
@@ -2199,7 +2197,6 @@ let start_keeper_loops
           ~workspace_scope
           ~sw
           ~clock
-          ~net
           ~proc_mgr
           state
       with

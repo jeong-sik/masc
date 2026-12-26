@@ -60,14 +60,13 @@ type turn_projection = private
           (#60628). Empty when there is no selection. *)
   }
 
-val parse_skill : ?descriptors:Keeper_tool_descriptor.t list -> directory:string -> string -> (skill, error) result
+val parse_skill : directory:string -> string -> (skill, error) result
 
 type authored_source_error =
   | Source_too_large of { bytes : int; max_bytes : int }
   | Invalid_document of error
 
 val validate_authored_source :
-  descriptors:Keeper_tool_descriptor.t list ->
   directory:string -> string -> (skill, authored_source_error) result
 
 val partition_documents :

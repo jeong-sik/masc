@@ -38,7 +38,7 @@ let is_change (delivery : Masc.Sse.delivery) =
 
 (* An observer session of the workspace, as a terminal reader holds one. Only
    changes made after the call are delivered. *)
-let observing ~(config : Masc.Workspace.config) f =
+let observing f =
   let session_id = Printf.sprintf "goal-projection-announce-%d" (Unix.getpid ()) in
   let auth = Masc_test_deps.gate_principal "goal-projection-announce" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
@@ -122,7 +122,7 @@ let test_every_source_announces_after_dropping_planning () =
   let read_snapshot query =
     graphql_planning ~config query |> member "data" |> member "planning"
   in
-  observing ~config @@ fun stream ->
+  observing @@ fun stream ->
   let before_goals = read_snapshot full_query |> member "goals" |> to_list in
   check int "initial planning cache holds 0 goals" 0 (List.length before_goals);
   let goal, _, _ =

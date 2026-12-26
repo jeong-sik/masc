@@ -170,7 +170,7 @@ let event_to_json event =
 
 (** Track an event - appends to date-split telemetry store.
     Thread-safe via Dated_jsonl internal mutex. *)
-let track ?fs:_ config event : unit =
+let track config event : unit =
   let store = get_telemetry_store config in
   Fun.protect ~finally:(fun () ->
     Dashboard_observation_commit.written ~base_path:config.Workspace_utils.base_path
@@ -178,7 +178,7 @@ let track ?fs:_ config event : unit =
     (fun () -> Dated_jsonl.append store (event_to_json event))
 
 (** Read all current date-split events. *)
-let read_all_events ?fs:_ config : event_record list =
+let read_all_events config : event_record list =
   let store = get_telemetry_store config in
   Dated_jsonl.filter_map_recent store 100_000 ~f:parse_event_record
 
@@ -201,7 +201,7 @@ let tool_usage_cache_ttl = 30.0  (* seconds *)
 let clone_tool_usage_summary (summary : tool_usage_summary) =
   { summary with stats_by_tool = Hashtbl.copy summary.stats_by_tool }
 
-let summarize_tool_usage ?fs config : tool_usage_summary =
+let summarize_tool_usage config : tool_usage_summary =
   let now = Time_compat.now () in
   let store = get_telemetry_store config in
   let telemetry_path = Dated_jsonl.base_dir store in
@@ -215,7 +215,7 @@ let summarize_tool_usage ?fs config : tool_usage_summary =
       let telemetry_available = Sys.file_exists telemetry_path in
       let stats_by_tool = Hashtbl.create 32 in
       let total_calls = ref 0 in
-      let records = read_all_events ?fs config in
+      let records = read_all_events config in
       List.iter (fun (record : event_record) ->
         match record.event with
         | Tool_called { tool_name; success; _ } ->
@@ -252,15 +252,15 @@ let tool_usage_fields summary tool_name =
   ]
 
 (** Convenience tracking functions *)
-let track_agent_session_bound ?fs config ~agent_id ?(capabilities=[]) () =
-  track ?fs config (Agent_session_bound { agent_id; capabilities })
+let track_agent_session_bound config ~agent_id ?(capabilities=[]) () =
+  track config (Agent_session_bound { agent_id; capabilities })
 
-let track_task_started ?fs config ~task_id ~agent_id =
-  track ?fs config (Task_started { task_id; agent_id })
+let track_task_started config ~task_id ~agent_id =
+  track config (Task_started { task_id; agent_id })
 
-let track_task_completed ?fs ?duration_ms config ~task_id ~terminal =
+let track_task_completed ?duration_ms config ~task_id ~terminal =
   let success = Task_outcome_measurement.lifecycle_success terminal in
-  track ?fs config (Task_completed { task_id; duration_ms; success })
+  track config (Task_completed { task_id; duration_ms; success })
 
 let nonempty_error_kind_opt = function
   | Some kind -> error_kind_of_string (error_kind_to_string kind)
@@ -269,7 +269,7 @@ let nonempty_error_kind_opt = function
 (** #10358: persist classified tool-call failure diagnostics and
     emit paired [Error_occurred] rows for callers that provide an
     [error_kind]. All diagnostic fields are additive/nullable. *)
-let track_tool_called ?fs config ~tool_name ~success ~duration_ms ?agent_id
+let track_tool_called config ~tool_name ~success ~duration_ms ?agent_id
     ?source ?session_id ?operation_id ?worker_run_id ?execution_id
     ?failure_class ?error_kind
     ?error_message ?exit_code ?stderr_excerpt () =
@@ -282,7 +282,7 @@ let track_tool_called ?fs config ~tool_name ~success ~duration_ms ?agent_id
   let stderr_excerpt =
     if success then None else String_util.option_trim stderr_excerpt
   in
-  track ?fs config
+  track config
     (Tool_called
        {
          tool_name;
@@ -328,5 +328,5 @@ let track_tool_called ?fs config ~tool_name ~success ~duration_ms ?agent_id
               ]
           in
           let context = String.concat " " context_parts in
-          track ?fs config
+          track config
             (Error_occurred { code = trimmed_kind; message; context })

@@ -744,7 +744,7 @@ let fixture_tool ?descriptor ?(parameters = []) ~name ~description () =
     (fun _ -> Ok { Agent_core.Types.content = "fixture"; content_blocks = None; _meta = None })
 ;;
 
-let production_keeper_meta ~base_path ~trace_id =
+let production_keeper_meta ~trace_id =
   let name = "codex-production-fixture" in
   match
     Masc_test_deps.meta_of_json_fixture
@@ -862,7 +862,7 @@ steps = [%s]
                             bootstrap, which this fixture does not run; initialize it to
                             capture the fixture's actual tool receipts. *)
                          Keeper_tool_call_log.init ~base_path ();
-                         let meta = production_keeper_meta ~base_path ~trace_id in
+                         let meta = production_keeper_meta ~trace_id in
                          (match Keeper_meta_store.replace_snapshot config meta with
                           | Ok () -> ()
                           | Error detail -> fail detail);

@@ -66,7 +66,6 @@ val stopped :
 val refused_over_http :
   turn ->
   source:string ->
-  model:string ->
   status:int ->
   sent:Mtime.t ->
   received:Mtime.t ->

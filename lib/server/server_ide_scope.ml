@@ -46,11 +46,11 @@ let resolve_declared_scope ~params =
          "IDE scope is required; pass codebase=<slug>")
 ;;
 
-let resolve_ide_scope_for_query ~state:_ ~uri =
+let resolve_ide_scope_for_query ~uri =
   resolve_declared_scope ~params:(nonempty_query_param uri "codebase")
 ;;
 
-let resolve_optional_ide_scope_for_query ~state:_ ~uri =
+let resolve_optional_ide_scope_for_query ~uri =
   match nonempty_query_param uri "codebase" with
   | None -> Ok None
   | Some _ as params -> Result.map Option.some (resolve_declared_scope ~params)

@@ -7,7 +7,7 @@ type runtime_sample =
   ; attempts_observed : int option
   }
 
-let runtime_sample_of_row ~base_dir:_ = function
+let runtime_sample_of_row = function
   | Dated_jsonl.Malformed_json { path; detail; _ } ->
       Safe_ops.report_persistence_read_drop_counted
         ~surface:"keeper_metrics_latest" ~reason:Read_drop_reason.Json_syntax_error ~path ~detail;

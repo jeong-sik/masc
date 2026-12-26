@@ -68,7 +68,7 @@ let test_unconfirmed_and_wrong_receipts () =
       (fun m -> {m with keeper_name="other"});
       (fun m -> {m with message_request=Option.map (fun r -> {r with Gate_protocol.status=Acceptance_uncertain}) m.message_request});
       (fun m -> {m with message_request=Option.map (fun r -> {r with Gate_protocol.status=Lost}) m.message_request}) ]
-let test_wrong_bot_and_corrupt_cursor () = with_cursor (fun ~clock path ->
+let test_wrong_bot_and_corrupt_cursor () = with_cursor (fun ~clock:_ path ->
   let offsets=ref [] in let post=transport ~offsets [1] in
   List.iter (fun body ->
     Fs_compat.save_file path body;

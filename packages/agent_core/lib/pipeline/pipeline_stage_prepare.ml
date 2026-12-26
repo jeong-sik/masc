@@ -109,7 +109,7 @@ let prepare_turn_for_agent agent ~turn_params =
     ()
 ;;
 
-let stage_parse ?raw_trace_run ?clock ~turn agent =
+let stage_parse ?raw_trace_run ~turn agent =
   let* turn_params =
     match
       Agent_turn.resolve_turn_params
@@ -218,5 +218,5 @@ let stage_parse ?raw_trace_run ?clock ~turn agent =
              { agent_name = agent.state.config.name; turn; tool_names = ready_tool_names }
        }
    | None -> ());
-  Ok (prep, turn_config, turn_params)
+  Ok (prep, turn_config)
 ;;

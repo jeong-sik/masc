@@ -51,7 +51,6 @@ val clear_stale_agent_task :
   cause:clear_cause ->
   agent_name:string ->
   task_id:string ->
-  status:Masc_domain.task_status ->
   module_name:string ->
   unit
 
@@ -65,7 +64,6 @@ val clear_stale_agent_task_if_matching :
   cause:clear_cause ->
   agent_name:string ->
   task_id:string ->
-  status_label:string ->
   module_name:string ->
   agent_task_match
 
@@ -81,7 +79,7 @@ val agent_current_task_match :
     write and readback failures remain errors for the caller to retry. *)
 val clear_stale_agent_task_for_task_result :
   Workspace_utils_backend_setup.config -> cause:clear_cause -> task_id:string ->
-  status:Masc_domain.task_status -> module_name:string -> (unit, string list) result
+  module_name:string -> (unit, string list) result
 
 module For_testing : sig
   (** Deterministic I/O fault after the locked matching read, before commit. *)

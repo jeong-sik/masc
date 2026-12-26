@@ -849,7 +849,7 @@ let first_ready_entry ~last_non_immediate_served ~ready entries =
        None
 ;;
 
-let peek_when ~now:_ ~ready state =
+let peek_when ~ready state =
   Option.map
     (fun entry -> entry.source)
     (first_ready_entry

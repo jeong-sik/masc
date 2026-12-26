@@ -183,7 +183,7 @@ let run (ctx : ctx)
   in
   (match Eio_context.get_clock () with
    | Error msg -> Error (Agent_core.Error.Internal msg), turn_state
-   | Ok clock ->
+   | Ok _ ->
    (* Same-run retry authority comes from AGENT_CORE's typed checkpoint boundary.
       AGENT_CORE invokes the sink only after mutating the agent state at a declared
       checkpoint stage, and MASC marks the stage before delegating persistence.

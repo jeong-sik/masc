@@ -13,7 +13,7 @@ let fetch_planning_with_tasks ~observed_at ~fetch_planning ~fetch_tasks =
       | Error error ->
           Error (Msg.Planning_tasks_failed error))
 
-let fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path =
+let fetch_planning_graphql ~timeout_sec t ~epoch ~path =
   let ep, slot =
     Account_connection.planning_slot t.Executor_state.account ~epoch
       ~stream_epoch:(Atomic.get t.Executor_state.stream_epoch)
@@ -37,7 +37,7 @@ let fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path =
   | Ok (Body (body, remember)) ->
       let decoded =
         Executor_http.decode_raw_json ~is_graphql:(Executor_http.is_graphql_path path) t body
-          ~decode:(Wire_planning.decode_planning_graphql ~observed_at)
+          ~decode:(Wire_planning.decode_planning_graphql)
       in
       (match decoded with
       | Ok ((snap, counts) as pair) ->

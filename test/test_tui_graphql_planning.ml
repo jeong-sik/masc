@@ -13,7 +13,6 @@ module Planning_query = Masc_tui_protocol.Planning_graphql_query
 module Planning_t = Masc_tui_protocol.Planning_graphql_t
 module Planning_j = Masc_tui_protocol.Planning_graphql_j
 module Normalize = Masc_tui_protocol.Planning_graphql_normalize
-module Clock = Masc_tui_core.Clock
 module Observed = Masc_tui_core.Observed
 
 let temp_dir () =
@@ -193,7 +192,6 @@ let test_live_graphql_snapshot_roundtrip () =
     (Masc_test_deps.add_task config ~title:"TUI backlog task" ~priority:2
        ~description:"stage 4 parity");
   Graphql_planning.invalidate_planning_cache ~base_path ();
-  let t0 = Clock.Mono.now () in
   List.iter
     (fun (label, query_text) ->
       let resp =
@@ -206,7 +204,7 @@ let test_live_graphql_snapshot_roundtrip () =
           Alcotest.failf "%s returned 400: %s" label resp.body);
       let json = Yojson.Safe.from_string resp.body in
       let snap, counts =
-        ok_or_fail label (Wire_planning.decode_planning_graphql ~observed_at:t0 json)
+        ok_or_fail label (Wire_planning.decode_planning_graphql json)
       in
       Alcotest.(check int) (label ^ " 3 goals") 3 (List.length snap.goals);
       Alcotest.(check int) (label ^ " tasks empty") 0 (List.length snap.tasks);
@@ -262,7 +260,6 @@ let test_live_refusal_is_read_from_the_ledger () =
     let snap, _ =
       ok_or_fail "planning"
         (Wire_planning.decode_planning_graphql
-           ~observed_at:(Clock.Mono.now ())
            (Yojson.Safe.from_string resp.body))
     in
     match snap.goals with
@@ -332,7 +329,7 @@ let test_live_graphql_unavailable_roundtrip () =
   | `OK -> ()
   | `Bad_request -> Alcotest.failf "expected 200 OK, got 400: %s" resp.body);
   let json = Yojson.Safe.from_string resp.body in
-  match Wire_planning.decode_planning_graphql ~observed_at:(Clock.Mono.now ()) json with
+  match Wire_planning.decode_planning_graphql json with
   | Ok _ -> Alcotest.fail "expected GoalStoreUnavailable to fail closed"
   | Error msg ->
       Alcotest.(check bool)
@@ -452,7 +449,7 @@ let test_atdgen_denormalize_roundtrip () =
   in
   let snap, counts =
     ok_or_fail "atdgen snapshot roundtrip"
-      (Wire_planning.decode_planning_graphql ~observed_at:(Clock.Mono.now ())
+      (Wire_planning.decode_planning_graphql
          snap_env)
   in
   Alcotest.(check int) "3 goals decoded" 3 (List.length snap.goals);
@@ -500,7 +497,7 @@ let test_atdgen_denormalize_roundtrip () =
     |> Normalize.wrap_graphql_data
   in
   (match
-     Wire_planning.decode_planning_graphql ~observed_at:(Clock.Mono.now ())
+     Wire_planning.decode_planning_graphql
        unavailable_env
    with
   | Ok _ -> Alcotest.fail "expected GoalStoreUnavailable roundtrip error"

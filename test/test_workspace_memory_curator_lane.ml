@@ -64,7 +64,7 @@ let commit_facts ~base_path ~keeper_id claims =
     }
 ;;
 
-let await_owner clock base_path condition =
+let await_owner clock condition =
   Eio.Time.with_timeout_exn clock F.fixture_wait_seconds (fun () ->
     let rec loop () =
       if condition () then () else (Eio.Fiber.yield (); loop ())
@@ -273,7 +273,7 @@ let classification_end base_path =
 let run_scene ~sw ~clock ~base_path ~config body =
   Curator.start ~sw ~config;
   Fun.protect ~finally:(fun () -> Curator.For_testing.stop ~base_path) (fun () ->
-    await_owner clock base_path (fun () -> Curator.For_testing.is_idle ~base_path);
+    await_owner clock (fun () -> Curator.For_testing.is_idle ~base_path);
     body ())
 ;;
 
@@ -718,7 +718,7 @@ let test_transient_retry_and_idle_barrier () =
     commit_facts ~base_path ~keeper_id:"writer" [ "Retry recovers after 503" ];
     Curator.start ~sw ~config;
     Fun.protect ~finally:(fun () -> Curator.For_testing.stop ~base_path) (fun () ->
-      await_owner clock base_path (fun () -> Curator.For_testing.is_idle ~base_path);
+      await_owner clock (fun () -> Curator.For_testing.is_idle ~base_path);
       let snap =
         match Curator.For_testing.snapshot ~base_path with
         | Some s -> s
@@ -951,7 +951,7 @@ let test_reconcile_without_lane () =
     run_scene ~sw ~clock ~base_path ~config (fun () ->
       check int "one refusal" 1 (set_aside base_path);
       publish_lane ~lane_id:Librarian_memory_lane.lane_id base_path [ server.base_url ];
-      await_owner clock base_path (fun () -> Curator.For_testing.is_idle ~base_path);
+      await_owner clock (fun () -> Curator.For_testing.is_idle ~base_path);
       after_pass ~clock base_path (fun () ->
         commit_facts ~base_path ~keeper_id:"writer" [ "Replacement" ]);
       check string "no curator slot" "not asked" (classification_end base_path);
@@ -1020,7 +1020,7 @@ let test_librarian_memory_lane_starts_no_curator_call () =
     commit_facts ~base_path ~keeper_id:"writer" [ "Only the Librarian's Memory lane is declared" ];
     Curator.start ~sw ~config;
     Fun.protect ~finally:(fun () -> Curator.For_testing.stop ~base_path) (fun () ->
-      await_owner clock base_path (fun () -> Curator.For_testing.is_idle ~base_path);
+      await_owner clock (fun () -> Curator.For_testing.is_idle ~base_path);
       check int "no request reaches the Librarian lane's slot" 0 !requests;
       let snap =
         match Curator.For_testing.snapshot ~base_path with

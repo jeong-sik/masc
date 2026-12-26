@@ -107,7 +107,7 @@ let test_wire_work () =
   in
   let valid_snap, _ =
     expect_ok "valid goal via GraphQL"
-      (Wire_planning.decode_planning_graphql ~observed_at:t0 valid_goal_graphql)
+      (Wire_planning.decode_planning_graphql valid_goal_graphql)
   in
   let g = List.hd valid_snap.goals in
   Alcotest.(check bool) "paused resume verifying" true
@@ -145,7 +145,7 @@ let test_wire_work () =
   in
   ignore
     (expect_err "reject paused goal missing resumePhase"
-       (Wire_planning.decode_planning_graphql ~observed_at:t0 bad_paused_graphql)
+       (Wire_planning.decode_planning_graphql bad_paused_graphql)
       : string);
   (* POST /api/v1/goals/confirmation exact 7-key allowlist *)
   let confirm_json =
@@ -1385,7 +1385,7 @@ let test_live_round1_wire_payloads () =
   in
   let snap, live_counts =
     expect_ok "live planning snapshot via GraphQL"
-      (Wire_planning.decode_planning_graphql ~observed_at:t0 live_planning_json)
+      (Wire_planning.decode_planning_graphql live_planning_json)
   in
   Alcotest.(check int) "live backlog done = 5" 5 live_counts.done_total;
   Alcotest.(check int) "3 live goals decoded" 3 (List.length snap.goals);

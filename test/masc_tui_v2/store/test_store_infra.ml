@@ -36,7 +36,7 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
   Alcotest.(check bool) "named denial clears its cached detail" false
     (has_detail named_denied);
   let check_fleet_denial (m : Model.t) status =
-    let denied, cmds =
+    let denied, _ =
       Update.step ~now:t1 m
         (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_sandboxes (Error (http status)) })
     in

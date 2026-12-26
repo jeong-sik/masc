@@ -449,8 +449,7 @@ let call_with_result ?mcp_session_id ?observe_invocation ?protocol ?wire_result 
         ~arguments:_ ->
         Option.iter (fun observe -> observe invocation_ref) observe_invocation;
         result)
-    ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-    ~broadcast_tools_list_changed:(fun () -> ()) ?protocol ?wire_result
+    ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ()) ?protocol ?wire_result
     ~bearer:Masc_test_deps.operator_principal ~sw
     ~clock:(Eio.Stdenv.clock env)
     ?mcp_session_id
@@ -739,7 +738,6 @@ let test_admitted_protocol_selects_structured_content () =
             ~data:(`List [ `String "row" ])
             ())
         ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-        ~broadcast_tools_list_changed:(fun () -> ())
         ~protocol
         ~sw
         ~clock
@@ -824,8 +822,7 @@ let test_handle_call_executes_transient_failure_once () =
                 ~class_:Tool_result.Dependency_unavailable
                 ~start_time:(Tool_timing.start ())
                 "transient failure")
-          ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-          ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
+          ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ()) ~bearer:Masc_test_deps.operator_principal
           ~sw
           ~clock:(Eio.Stdenv.clock env)
           state
@@ -898,8 +895,7 @@ let test_call_captures_admission_scope_across_workspace_switch () =
                 ~start_time:(Tool_timing.start ())
                 ~data:(`String "workspace switched")
                 ())
-          ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-          ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
+          ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ()) ~bearer:Masc_test_deps.operator_principal
           ~sw
           ~clock:(Eio.Stdenv.clock env)
           state
@@ -955,7 +951,6 @@ let test_the_activity_row_of_a_call_has_none_of_its_words () =
                  ~start_time:(Tool_timing.start ())
                  ("not delivered: " ^ words))
            ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-           ~broadcast_tools_list_changed:(fun () -> ())
            ~bearer:Masc_test_deps.operator_principal
            ~sw
            ~clock:(Eio.Stdenv.clock env)
@@ -1460,8 +1455,7 @@ let with_runtime_mcp_board_call
              run ();
              raise (Board_trace_post_commit_failure "/private/recording-fixture/secret")));
         result)
-      ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ())
-      ~broadcast_tools_list_changed:(fun () -> ()) ~bearer:Masc_test_deps.operator_principal
+      ~maybe_emit_resource_notifications:(fun ~success:_ ~tool_name:_ -> ()) ~bearer:Masc_test_deps.operator_principal
       ~sw ~clock:(Eio.Stdenv.clock env) state (`Int 7)
       (admit_call (`Assoc ["name", `String requested_name; "arguments", arguments])) in
     let original = match !produced with

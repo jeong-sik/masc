@@ -269,14 +269,12 @@ val plan_admission :
 val with_revision : int64 -> t -> t
 
 val peek_when :
-  now:float ->
   ready:(Keeper_event_queue.stimulus -> bool) ->
   t ->
   Keeper_event_queue.stimulus option
 (** Selects the first ready stimulus under strict [Immediate] priority and
-    deterministic [Normal]/[Low] alternation (#31597). [now] is retained in
-    the signature for caller compatibility; selection is pure and independent
-    of wall-clock elapsed time. *)
+    deterministic [Normal]/[Low] alternation (#31597). Selection is pure and
+    independent of wall-clock elapsed time. *)
 
 
 val validate_pending_selection :

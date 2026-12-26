@@ -675,7 +675,7 @@ let perform_task_transition
                 Option.iter (fun agent_name ->
                   Task_cache_invariant.clear_stale_agent_task config
                     ~cause:Task_cache_invariant.After_commit
-                    ~agent_name ~task_id ~status:new_status
+                    ~agent_name ~task_id
                     ~module_name:"transition_task_r") projection_owner);
               run_post_commit "agent_state" (fun () ->
               Option.iter (fun agent_name ->
@@ -1304,7 +1304,6 @@ let commit_verdict_r
                    ~cause:Task_cache_invariant.After_commit
                    ~agent_name:producer
                    ~task_id
-                   ~status:new_status
                    ~module_name:"commit_verdict_r");
              Ok
                ( task

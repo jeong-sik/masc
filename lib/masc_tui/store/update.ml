@@ -577,7 +577,7 @@ let step_raw ~now (m : Model.t) = function
           { m_stop_checked with freshness; fleet; drafts }
           |> Model.expire_toast ~now
         in
-        if wall_advanced then Pulse_scorecard.sync_effective_scorecard ~now m' else m'
+        if wall_advanced then Pulse_scorecard.sync_effective_scorecard m' else m'
       in
       let keeper_context, due_oauth =
         Keeper_context_store.take_due_oauth_reads ~now next0.keeper_context
@@ -647,7 +647,7 @@ let step_raw ~now (m : Model.t) = function
   | Msg.Chat_stream_decode_warning { epoch; keeper; request_id; reason } ->
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else
-        Update_sse.apply_chat_stream_decode_warning ~now ~keeper ~request_id
+        Update_sse.apply_chat_stream_decode_warning ~keeper ~request_id
           ~reason m
   | Msg.Chat_stream_done { epoch; keeper; request_id; is_btw; result } ->
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])

@@ -18,9 +18,7 @@ let request = function
   | _ -> Error "Expected package_id and artifact"
 ;;
 
-let resolve_source ~draft_context ~config ~package_id =
-  ignore (draft_context, package_id);
-  function
+let resolve_source ~config = function
   | Artifact artifact ->
     Keeper_peer_artifact.fetch ~config artifact
     |> Result.map (fun (fetched : Keeper_peer_artifact.fetched) -> fetched.content)
@@ -45,11 +43,9 @@ let source_identity ~digest ~bytes =
 
 (* Repeat cache for identical static validations (#49177): on 10-25 the same
    [keeper_skill_validate] input failed 1,632 times, re-parsing identical
-   bytes on every call. Parsing is pure in (source bytes, package id,
-   descriptor surface), so a repeat within one process reuses the first
-   verdict instead of re-parsing the same nodes. Fetch failures
-   (missing/unreadable artifact or draft) are not cached: the store can gain
-   the bytes later. A hit only adds ["cached": true] to the data; a miss
+   bytes on every call. Parsing is pure in the source bytes and the package
+   id, so a repeat within one process reuses the first verdict. A missing or
+   unreadable artifact is not cached: the store can gain the bytes later. A hit only adds ["cached": true] to the data; a miss
    renders exactly the uncached shape. *)
 module Repeat_cache = struct
   type cached =
@@ -63,63 +59,33 @@ module Repeat_cache = struct
 
   let max_entries = 64
 
-  let table : (string, cached * Keeper_tool_descriptor.t list) Hashtbl.t =
-    Hashtbl.create 64
-  ;;
-
+  let table : (string, cached) Hashtbl.t = Hashtbl.create 64
   let order : string Queue.t = Queue.create ()
   let mutex = Stdlib.Mutex.create ()
+  let key ~source_digest ~package_id = String.concat "\x00" [ source_digest; package_id ]
+  let find key = Stdlib.Mutex.protect mutex (fun () -> Hashtbl.find_opt table key)
 
-  let descriptors_digest descriptors =
-    let canonical =
-      List.map
-        (fun (descriptor : Keeper_tool_descriptor.t) -> descriptor.Keeper_tool_descriptor.id)
-        descriptors
-      |> String.concat "\x00"
-    in
-    Agent_core_sha256.hex canonical
-  ;;
-
-  let key ~source_digest ~package_id ~descriptors =
-    String.concat "\x00" [ source_digest; package_id; descriptors_digest descriptors ]
-  ;;
-
-  (* Same descriptor objects, as [Keeper_skill_catalog.prepared_matches]: an
-     id that resolves to rebuilt objects re-parses instead of trusting a
-     possibly stale verdict. *)
-  let descriptors_match stored current =
-    stored == current
-    || (List.length stored = List.length current && List.for_all2 ( == ) stored current)
-  ;;
-
-  let find key descriptors =
-    Stdlib.Mutex.protect mutex (fun () ->
-      match Hashtbl.find_opt table key with
-      | Some (cached, stored) when descriptors_match stored descriptors -> Some cached
-      | Some _ | None -> None)
-  ;;
-
-  let add key descriptors cached =
+  let add key cached =
     Stdlib.Mutex.protect mutex (fun () ->
       if Hashtbl.mem table key
-      then Hashtbl.replace table key (cached, descriptors)
+      then Hashtbl.replace table key cached
       else (
         while Hashtbl.length table >= max_entries && not (Queue.is_empty order) do
           Hashtbl.remove table (Queue.take order)
         done;
-        Hashtbl.add table key (cached, descriptors);
+        Hashtbl.add table key cached;
         Queue.add key order))
   ;;
 end
 
-let handle ~descriptors ~draft_context ~config ~args =
+let handle ~config ~args =
   match request args with
   | Error message ->
     Keeper_skill_tool.failure ~effect_disposition:Tool_result.Proven_pre_effect
       ~class_:Tool_result.Policy_rejection ~code:"invalid_skill_validation_request"
       ~message []
   | Ok (source, package_id) ->
-    (match resolve_source ~draft_context ~config ~package_id source with
+    (match resolve_source ~config source with
       | Error (Artifact_fetch_failed error) ->
         let code = match error with
           | Keeper_peer_artifact.Absent _ -> "artifact_not_found"
@@ -137,9 +103,9 @@ let handle ~descriptors ~draft_context ~config ~args =
           ; "validation", `String "static"
           ]
         in
-        let key = Repeat_cache.key ~source_digest ~package_id:directory ~descriptors in
+        let key = Repeat_cache.key ~source_digest ~package_id:directory in
         let render () =
-          match Keeper_skill_catalog.validate_authored_source ~descriptors ~directory source_text with
+          match Keeper_skill_catalog.validate_authored_source ~directory source_text with
           | Error (Source_too_large { bytes; max_bytes }) ->
             Repeat_cache.Failure
               { class_ = Tool_result.Policy_rejection
@@ -187,10 +153,10 @@ let handle ~descriptors ~draft_context ~config ~args =
            Keeper_skill_tool.failure ~effect_disposition:Tool_result.Proven_pre_effect
              ~class_ ~code ~message fields
        in
-       (match Repeat_cache.find key descriptors with
+       (match Repeat_cache.find key with
         | Some cached -> emit ~cached:true cached
         | None ->
           let parts = render () in
-          Repeat_cache.add key descriptors parts;
+          Repeat_cache.add key parts;
           emit ~cached:false parts))
 ;;

@@ -14,7 +14,6 @@ val microvm_profile_check :
 val build_microvm_endpoint :
   config:Workspace_utils_backend_setup.config ->
   meta:keeper_meta ->
-  container_root:string ->
   uid:int ->
   gid:int ->
   container_name:string ->

@@ -169,10 +169,10 @@ let test_scoped_boundary_spans_official_attempts () =
       let executions = ref 0 in
       let boundary_calls = ref 0 in
       let tool, terminal_error = one_dynamic_tool ~active ~runtime_label
-        ~on_tool_boundary:(fun ~tool_name ->
+        ~on_tool_boundary:(fun ~tool_name:_ ->
           incr boundary_calls;
           Masc.Keeper_agent_run.For_testing.official_client_tool_boundary
-            ~repetition_execution:(Some execution) ~tool_name)
+            ~repetition_execution:(Some execution))
         (fun _ -> incr executions;
           Scope.Execution.observe execution ~target scoped_observation;
           Ok { Agent_core.Types.content = "same-output"; content_blocks = None; _meta = None })
@@ -192,9 +192,9 @@ let test_scoped_boundary_error_stops_immediately () =
       let module Scope = Masc.Keeper_repetition_scope in
       let execution, _source, target = prepare_direct_execution () in
       let tool, terminal_error = one_dynamic_tool ~active ~runtime_label
-        ~on_tool_boundary:(fun ~tool_name ->
+        ~on_tool_boundary:(fun ~tool_name:_ ->
           Masc.Keeper_agent_run.For_testing.official_client_tool_boundary
-            ~repetition_execution:(Some execution) ~tool_name)
+            ~repetition_execution:(Some execution))
         (fun _ ->
           Scope.Execution.observe execution ~target
             { scoped_observation with tool_name = " " };
@@ -350,9 +350,9 @@ let test_boundary_preserves_explicit_terminal_outcomes () =
     let tool, _ = one_dynamic_tool ~active
       ~descriptor:(Agent_core.Tool.terminal_descriptor Agent_core.Tool_contract.Effect_outcome_unknown)
       ~terminal_effect_state:(fun () -> terminal)
-      ~on_tool_boundary:(fun ~tool_name ->
+      ~on_tool_boundary:(fun ~tool_name:_ ->
         Keeper_agent_run.For_testing.official_client_tool_boundary
-          ~repetition_execution:None ~tool_name)
+          ~repetition_execution:None)
       (fun _ -> Ok {Agent_core.Types.content = "settled"; content_blocks = None; _meta = None}) in
     let result = tool.call ~call_id:"terminal-effect" (`Assoc []) in
     match terminal, result.abort_turn with
@@ -379,11 +379,11 @@ let test_settled_official_tool_keeps_turn_running () =
     let boundary_calls = ref 0 in
     let tool, terminal_error =
       one_dynamic_tool ~active
-        ~on_tool_boundary:(fun ~tool_name ->
+        ~on_tool_boundary:(fun ~tool_name:_ ->
           incr boundary_calls;
           check bool "tool settled before boundary decision" true !settled;
           Keeper_agent_run.For_testing.official_client_tool_boundary
-            ~repetition_execution:None ~tool_name)
+            ~repetition_execution:None)
         (fun _ ->
           settled := true;
           Ok { Agent_core.Types.content = "settled result"; content_blocks = None; _meta = None })

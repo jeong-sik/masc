@@ -205,7 +205,7 @@ let append_batch ?verify_rows ~current ~reuse ~reject_partial_after_result path 
             (List.rev rows) in
         (match result_row with
          | None -> None, Error "idempotent chat append is missing its result slot"
-         | Some (row_id, result_was_present)
+         | Some (_, result_was_present)
            when reject_partial_after_result && result_was_present && additions <> [] ->
            None,
            Error

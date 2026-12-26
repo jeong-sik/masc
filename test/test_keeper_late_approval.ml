@@ -933,7 +933,7 @@ let test_a_consumed_answer_is_never_reoffered_after_a_restart () =
         true)
 
 let test_a_consume_without_deliver_reads_as_uncertain () =
-  with_journal (fun ~clock:_ ~journal ~make ~remove ~base_path:_ ->
+  with_journal (fun ~clock:_ ~journal ~make ~remove:_ ~base_path:_ ->
       let approval_id = Random_id.uuid_v7 () in
       let first = make () in
       Late.note_timed_out first ~approval_id ~base_path:workspace ~keeper_name:keeper

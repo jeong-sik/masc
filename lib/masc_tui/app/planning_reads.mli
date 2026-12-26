@@ -15,6 +15,6 @@ val fetch_planning_with_tasks :
 (** Enrich the planning snapshot from Execution when it has no task rows.
     The error identifies the source that failed. *)
 
-val fetch_planning_graphql : observed_at:Masc_tui_core.Clock.Mono.t -> timeout_sec:float -> Executor_state.t -> epoch:Masc_tui_core.Epoch.t -> path:String.t -> (Masc_tui_protocol.Wire_planning.planning_snapshot, Masc_tui_store.Msg.http_error) result
+val fetch_planning_graphql : timeout_sec:float -> Executor_state.t -> epoch:Masc_tui_core.Epoch.t -> path:String.t -> (Masc_tui_protocol.Wire_planning.planning_snapshot, Masc_tui_store.Msg.http_error) result
 
 val fetch_planning_tasks : timeout_sec:float -> Executor_state.t -> epoch:Masc_tui_core.Epoch.t -> (Masc_tui_protocol.Wire_tasks.task list, Masc_tui_store.Msg.http_error) result

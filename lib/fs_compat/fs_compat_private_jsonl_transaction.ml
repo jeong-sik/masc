@@ -2,7 +2,7 @@ open Fs_compat_base_io
 open Fs_compat_owned_file
 open Fs_compat_durable_append
 
-let run_blocking_private_file_transaction ~label ~path:_ f =
+let run_blocking_private_file_transaction ~label f =
   match execution_context () with
   | Non_eio -> f ()
   | Eio_fiber -> Fs_compat_internal.Systhread_host.run ~label f
@@ -766,7 +766,7 @@ let private_jsonl_with_prepared_path requested_path f =
 
 let with_private_jsonl_stable_lock_fd ~io ~success requested_path f =
   run_blocking_private_file_transaction
-    ~label:"fs-compat-private-jsonl-transaction" ~path:requested_path
+    ~label:"fs-compat-private-jsonl-transaction"
     (fun () ->
        private_jsonl_with_prepared_path requested_path (fun ~dir ~path ->
          with_append_path_mutex path (fun () ->
@@ -776,7 +776,7 @@ let with_private_jsonl_stable_lock_fd ~io ~success requested_path f =
 let with_private_jsonl_admitted_stable_lock
       ~io ~success ~admit ~map_transaction_error requested_path f =
   run_blocking_private_file_transaction
-    ~label:"fs-compat-owned-private-jsonl-transaction" ~path:requested_path
+    ~label:"fs-compat-owned-private-jsonl-transaction"
     (fun () ->
        with_append_path_mutex requested_path (fun () ->
          match admit () with

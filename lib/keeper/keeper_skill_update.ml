@@ -122,7 +122,7 @@ let current_fields = function
     ]
 ;;
 
-let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
+let handle ~capability_surface ~config ~keeper_name ~args =
   match request ~config ~capability_surface ~keeper_name args with
   | Error error ->
     Keeper_skill_tool.failure
@@ -153,7 +153,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
     in
     let editing =
       match
-        Keeper_skill_catalog.validate_authored_source ~descriptors
+        Keeper_skill_catalog.validate_authored_source
           ~directory:(Skill_reference.package_id_to_string reference.identity.package_id)
           request.Update.source_text
       with

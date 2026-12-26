@@ -587,7 +587,7 @@ let apply_auth_session_transition = transition_auth_session ~server_starting:Non
 
 let maybe_recheck_auth ~now (m : Model.t) =
   match m.server_identity.health with
-  | Some health when Rbac.is_authenticated m.auth_session ->
+  | Some _ when Rbac.is_authenticated m.auth_session ->
       let cooldown_ok =
         match m.last_auth_recheck_mono with
         | None -> true

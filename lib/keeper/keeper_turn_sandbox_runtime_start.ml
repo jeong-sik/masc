@@ -146,8 +146,7 @@ let prepare_docker ?timeout_sec ~image ~container_name (t : t) =
                     ~config:t.config
                     ~keeper_name:t.meta.name
                     ~container_masc_dir:
-                      (Keeper_sandbox_runtime_setup.container_masc_dir
-                         ~container_root:t.container_root)
+                      Keeper_sandbox_runtime_setup.container_masc_dir
                 with
                 | Error err ->
                   Error
@@ -173,7 +172,6 @@ let prepare_docker ?timeout_sec ~image ~container_name (t : t) =
                 @ [ "--user"; Printf.sprintf "%d:%d" t.uid t.gid ]
                 @ Keeper_sandbox_runtime.docker_sandbox_env_args
                     ~base_path:t.config.base_path
-                    ~container_root:t.container_root
                 @ Keeper_sandbox_runtime.docker_nofile_args ()
                 @ Env_config_sandbox.Hardening.read_only_rootfs_args
                 @ [ "--tmpfs"
@@ -194,10 +192,8 @@ let prepare_docker ?timeout_sec ~image ~container_name (t : t) =
                   ]
                 @ Keeper_sandbox_runtime.docker_config_mount_args
                     ~base_path:t.config.base_path
-                    ~container_root:t.container_root
                 @ Keeper_sandbox_runtime.docker_workspace_state_mount_args
                     ~base_path:t.config.base_path
-                    ~container_root:t.container_root
                 @ secret_projection.docker_args
                 @ github_identity_args
                 @ identity_mounts

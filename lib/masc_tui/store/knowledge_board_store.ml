@@ -671,7 +671,7 @@ let selected_pulse_thread t =
   let ts = hottest_signal_threads t in
   List.nth_opt ts (Text_util.clamp_index (List.length ts) t.Knowledge_state.pulse_thread_index)
 
-let move_pulse_thread ?viewport_rows:_ ~delta t =
+let move_pulse_thread ~delta t =
   let len = List.length (hottest_signal_threads t) in
   let pulse_thread_index = Text_util.clamp_index len (t.Knowledge_state.pulse_thread_index + delta) in
   { t with Knowledge_state.pulse_thread_index }

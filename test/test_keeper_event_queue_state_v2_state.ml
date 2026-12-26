@@ -41,7 +41,7 @@ let test_fresh_state_prefers_normal_before_low () =
   let normal = stimulus "normal-item" 1000.0 in
   let state = State.with_pending (queue [ low; normal ]) State.empty in
   let selected =
-    select_ready ~now:100_000.0 ~ready:(fun _ -> true) state
+    select_ready ~ready:(fun _ -> true) state
     |> require_some "pending selection"
   in
   Alcotest.(check string)
@@ -59,7 +59,7 @@ let test_normal_ack_alternates_to_low_without_aging_wait () =
   let normal_b = stimulus "normal-b" 0.0 in
   let state = State.with_pending (queue [ low; normal_a; normal_b ]) State.empty in
   let first =
-    select_ready ~now:0.0 ~ready:(fun _ -> true) state
+    select_ready ~ready:(fun _ -> true) state
     |> require_some "first selection"
   in
   Alcotest.(check string) "first turn picks Normal" "normal-a" first.source.post_id;
@@ -85,7 +85,7 @@ let test_normal_ack_alternates_to_low_without_aging_wait () =
     |> require_ok "reload state after Normal completion"
   in
   let second =
-    select_ready ~now:0.0 ~ready:(fun _ -> true) reloaded
+    select_ready ~ready:(fun _ -> true) reloaded
     |> require_some "second selection after Normal completion"
   in
   Alcotest.(check string)
@@ -97,7 +97,7 @@ let test_normal_ack_alternates_to_low_without_aging_wait () =
     |> require_ok "ack Low turn"
   in
   let third =
-    select_ready ~now:0.0 ~ready:(fun _ -> true) after_low
+    select_ready ~ready:(fun _ -> true) after_low
     |> require_some "third selection after Low ack"
   in
   Alcotest.(check string)
@@ -116,7 +116,7 @@ let test_low_alternation_never_preempts_immediate () =
     { (stimulus "immediate-item" 5000.0) with urgency = Queue.Immediate }
   in
   let state = State.with_pending (queue [ normal; low ]) State.empty in
-  let first_normal = select ~now:0.0 state in
+  let first_normal = select state in
   let after_normal =
     State.ack_pending ~selection:first_normal state
     |> require_ok "ack Normal to arm Low preference"
@@ -125,7 +125,7 @@ let test_low_alternation_never_preempts_immediate () =
     State.with_pending (queue [ low; immediate; normal ]) after_normal
   in
   let selected_immediate =
-    select_ready ~now:0.0 ~ready:(fun _ -> true) with_immediate
+    select_ready ~ready:(fun _ -> true) with_immediate
     |> require_some "Immediate selection"
   in
   Alcotest.(check string)
@@ -137,7 +137,7 @@ let test_low_alternation_never_preempts_immediate () =
     |> require_ok "ack Immediate"
   in
   let next_non_immediate =
-    select_ready ~now:0.0 ~ready:(fun _ -> true) after_immediate
+    select_ready ~ready:(fun _ -> true) after_immediate
     |> require_some "post-Immediate selection"
   in
   Alcotest.(check string)
@@ -153,7 +153,7 @@ let test_multiple_low_entries_keep_fifo_and_defer_order () =
   let low_b = { (stimulus "low-b" 100.0) with urgency = Queue.Low } in
   let state = State.with_pending (queue [ low_a; low_b ]) State.empty in
   let first =
-    select_ready ~now:0.0 ~ready:(fun _ -> true) state
+    select_ready ~ready:(fun _ -> true) state
     |> require_some "first pending selection"
   in
   Alcotest.(check string) "earlier-arrived Low is picked first" "low-a" first.source.post_id;
@@ -161,7 +161,7 @@ let test_multiple_low_entries_keep_fifo_and_defer_order () =
     State.defer_pending_batch ~selections:[ first ] state |> require_ok "defer first Low"
   in
   let after_defer =
-    select_ready ~now:0.0 ~ready:(fun _ -> true) deferred
+    select_ready ~ready:(fun _ -> true) deferred
     |> require_some "selection after defer"
   in
   Alcotest.(check string)
@@ -172,7 +172,7 @@ let test_multiple_low_entries_keep_fifo_and_defer_order () =
     State.ack_pending ~selection:after_defer deferred |> require_ok "ack low-b"
   in
   let second =
-    select_ready ~now:0.0 ~ready:(fun _ -> true) acked
+    select_ready ~ready:(fun _ -> true) acked
     |> require_some "remaining Low selection"
   in
   Alcotest.(check string) "deferred low-a is picked next" "low-a" second.source.post_id
@@ -559,7 +559,6 @@ let test_a_cancellation_the_snapshot_would_refuse_is_not_accepted () =
     { source
     ; source_incarnation =
         (select_ready
-           ~now:(Unix.gettimeofday ())
            ~ready:(Queue.stimulus_identity_equal source)
            initial
          |> require_some "select cancellation source")
@@ -603,7 +602,6 @@ let test_schedule_occurrences_reports_only_schedule_sources () =
     { source = cancelled
     ; source_incarnation =
         (select_ready
-           ~now:(Unix.gettimeofday ())
            ~ready:(Queue.stimulus_identity_equal cancelled)
            initial
          |> require_some "select cancelled occurrence")
@@ -642,7 +640,6 @@ let test_schedule_occurrences_reports_only_schedule_sources () =
     (schedule_occurrence_summaries projected_cancel);
   let completed_selection =
     select_ready
-      ~now:(Unix.gettimeofday ())
       ~ready:(Queue.stimulus_identity_equal completed)
       projected_cancel
     |> require_some "select completed occurrence"
@@ -707,7 +704,6 @@ let test_projected_disposition_ledger_replays_older_operation () =
     { source = cancelled_source
     ; source_incarnation =
         (select_ready
-           ~now:(Unix.gettimeofday ())
            ~ready:(Queue.stimulus_identity_equal cancelled_source)
            initial
          |> require_some "select cancellation source")
@@ -739,7 +735,6 @@ let test_projected_disposition_ledger_replays_older_operation () =
     { source = transferred_source
     ; source_incarnation =
         (select_ready
-           ~now:(Unix.gettimeofday ())
            ~ready:(Queue.stimulus_identity_equal transferred_source)
            projected_cancel
          |> require_some "select transfer source")

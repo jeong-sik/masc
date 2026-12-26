@@ -286,7 +286,7 @@ let keeper_next_action_path ~(health_state : keeper_health) ~quiet_reason =
          the workspace switch changes with a restart. *)
       | Some (Proactive_disabled | Never_started) | None -> Direct_message)
 
-let keeper_diagnostic_summary ~meta ~(health_state : keeper_health) ~quiet_reason =
+let keeper_diagnostic_summary ~(health_state : keeper_health) ~quiet_reason =
   match health_state with
   | KH_offline ->
       "Keeper is not in a healthy reply state. Probe or recover before relying on automation."
@@ -388,7 +388,7 @@ let keeper_diagnostic_json
       ("next_action_path",
        `String (keeper_next_action_path_to_string next_action_path));
       ("recoverable", `Bool (keeper_recoverable ~health_state ~next_action_path));
-      ("summary", `String (keeper_diagnostic_summary ~meta ~health_state ~quiet_reason));
+      ("summary", `String (keeper_diagnostic_summary ~health_state ~quiet_reason));
       ("last_reply_status", last_reply_status);
       ("last_reply_at", last_reply_at);
       ("last_reply_preview", last_reply_preview);

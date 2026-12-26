@@ -297,7 +297,7 @@ let carried_front_seed turn = Keeper_turn_front.read turn.front
    librarian-call-only-proposes §11.3). An Agent Core request is recorded where
    its body is built. This is called for a range that was sent: a resumed Claude
    Code session sends none. *)
-let record_start turn front ~transmitted_bytes:_ ~sends_from =
+let record_start turn front ~sends_from =
   let keeper_name = turn.keeper_name in
   Host.warn_if_sent_on_unknown_start ~keeper_name front;
   Option.iter
@@ -310,8 +310,8 @@ let record_start turn front ~transmitted_bytes:_ ~sends_from =
 ;;
 
 (* Codex and Claude Code cut every start from the history. *)
-let record_history_start turn front ~transmitted_bytes ~place =
-  record_start turn front ~transmitted_bytes ~sends_from:(Keeper_request_start.From_message place)
+let record_history_start turn front ~transmitted_bytes:_ ~place =
+  record_start turn front ~sends_from:(Keeper_request_start.From_message place)
 ;;
 
 let account_request turn candidate =

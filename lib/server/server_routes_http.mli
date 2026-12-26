@@ -20,8 +20,6 @@ include module type of Server_routes_http_keeper_stream
 module Http = Http_server_eio
 
 val make_routes :
-  port:int ->
-  host:string ->
   sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   Http.Router.t
@@ -31,8 +29,6 @@ val make_routes :
     [Channel_gate_connector] before wiring routes. *)
 
 val add_routes_with_transport :
-  port:int ->
-  host:string ->
   sw:Eio.Switch.t ->
   transport_sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
@@ -42,8 +38,6 @@ val add_routes_with_transport :
     router. *)
 
 val make_routes_with_transport :
-  port:int ->
-  host:string ->
   sw:Eio.Switch.t ->
   transport_sw:Eio.Switch.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

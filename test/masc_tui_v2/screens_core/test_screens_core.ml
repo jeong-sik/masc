@@ -2305,7 +2305,7 @@ let test_memory_activity_journal_window () =
     in
     let grid = Cell_grid.create ~cols:80 ~rows in
     Memory_explorer.render_keeper_memory ~grid ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:rows)
-      ~theme:Theme.default ~bp:Layout.Compact ~model:{ model with knowledge } ~keeper
+      ~theme:Theme.default ~model:{ model with knowledge } ~keeper
       ~focused:true ~diff_scroll:0;
     grid_all_text grid
   in

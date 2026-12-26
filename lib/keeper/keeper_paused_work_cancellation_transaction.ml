@@ -151,7 +151,7 @@ let run config ~keeper_name commit =
       ~keeper_name
   with
   | Error _ as error -> error
-  | Ok durable_meta ->
+  | Ok _ ->
     (match
        validate_registry_owner ~base_path ~keeper_name
      with

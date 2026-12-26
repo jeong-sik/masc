@@ -461,7 +461,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   (* Advancing wall clock via Msg.Tick past 24h refreshes BOTH Fleet_roster.total_turns_24h
      AND the cached scorecard (m.fleet.shell.scorecard_24h.turns_24h). *)
   let m1 =
-    { m0 with fleet = f_wall } |> Pulse_scorecard.sync_effective_scorecard ~now:t0
+    { m0 with fleet = f_wall } |> Pulse_scorecard.sync_effective_scorecard
   in
   let scorecard_turns (m : Model.t) =
     match Observed.to_option m.fleet.shell with

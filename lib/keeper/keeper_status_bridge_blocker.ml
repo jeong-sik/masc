@@ -236,7 +236,7 @@ let runtime_blocker_surface_of_failure_reason
      the code and dropping the reason is what made the status bridge's
      [runtime_exhausted] arm unreachable: every exhaustion arrived labelled
      "provider_runtime_error" (#30447). *)
-  | Keeper_registry.Provider_runtime_error { reason = Some reason; code; detail; _ } ->
+  | Keeper_registry.Provider_runtime_error { reason = Some _; code; detail; _ } ->
     Some
       { blocker_class = Blocked_by_runtime_exhaustion
       ; summary = lazy (

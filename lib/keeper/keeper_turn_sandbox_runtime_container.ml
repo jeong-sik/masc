@@ -41,7 +41,6 @@ let exec_prefix (t : t) ~container_cwd ~stdin =
   @ [ "--user"; Printf.sprintf "%d:%d" t.uid t.gid; "-w"; container_cwd ]
   @ Keeper_sandbox_runtime.docker_sandbox_env_args
       ~base_path:t.config.base_path
-      ~container_root:t.container_root
 ;;
 
 let docker_exec_only (t : t) =

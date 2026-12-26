@@ -205,7 +205,7 @@ let rewritten_in_place ~previous ~current ~from =
   if previous_count > Array.length current
   then None
   else (
-    let rec scan index ((rewritten, last_index, previous_bytes, current_bytes) as acc) =
+    let rec scan index ((rewritten, _, previous_bytes, current_bytes) as acc) =
       if index = previous_count
       then acc
       else if String.equal previous.(index).sha256 current.(index).sha256

@@ -132,7 +132,6 @@ let handle_request
         ~execute_tool_eio
         ~maybe_emit_resource_notifications:
           Mcp_server_eio_protocol.maybe_emit_resource_notifications
-        ~broadcast_tools_list_changed:Mcp_server_eio_protocol.broadcast_tools_list_changed
         ~sw
         ~clock
         ~profile

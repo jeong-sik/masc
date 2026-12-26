@@ -520,7 +520,7 @@ let test_a_provider_error_names_the_runtime_that_returned_it () =
         { status = 402; retry_after = None; message = "Insufficient Balance" })
   in
   let raw_error = Agent_core.Error.to_string err in
-  let terminal = Keeper_turn_terminal.of_failure ~raw_error err in
+  let terminal = Keeper_turn_terminal.of_failure err in
   let runtime_id = "deepseek.deepseek-v4-flash" in
   match
     Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
@@ -551,7 +551,7 @@ let test_fenced_empty_turn_is_recorded_with_its_marker () =
   let fence = empty_turn_fence ~scope () in
   let err = Keeper_internal_error.core_error_of_masc_internal_error fence in
   let raw_error = Agent_core.Error.to_string err in
-  let terminal = Keeper_turn_terminal.of_failure ~raw_error err in
+  let terminal = Keeper_turn_terminal.of_failure err in
   let detail =
     Keeper_types_profile.short_preview
       (match Keeper_internal_error.fenced_attempt_summary fence with
@@ -623,7 +623,7 @@ let test_fenced_non_empty_turn_keeps_no_marker () =
          ; cause })
   in
   let raw_error = Agent_core.Error.to_string err in
-  let terminal = Keeper_turn_terminal.of_failure ~raw_error err in
+  let terminal = Keeper_turn_terminal.of_failure err in
   (match
      Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
        ~core_error:err terminal ~raw_error ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
@@ -657,7 +657,7 @@ let test_fenced_empty_turn_with_a_possible_effect_keeps_no_marker () =
       let name = kind ^ " " ^ label effect_disposition in
       let err = Keeper_internal_error.core_error_of_masc_internal_error fence in
       let raw_error = Agent_core.Error.to_string err in
-      let terminal = Keeper_turn_terminal.of_failure ~raw_error err in
+      let terminal = Keeper_turn_terminal.of_failure err in
       match
         Keeper_unified_turn_types.registry_failure_reason_of_terminal_reason
           ~core_error:err terminal ~raw_error ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate

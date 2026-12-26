@@ -302,11 +302,6 @@ let test_reference_integrity () = with_fixture @@ fun artifact call ->
   |> failed "invalid_skill_validation_request"
 ;;
 
-(* Drafts were composition drafts. With compositions retired (#54361) the tool
-   takes only [artifact]: [Keeper_skill_validate.resolve_source] ignores
-   [draft_context] and the input parser requires [artifact], so a
-   [draft_sha256]-only request is refused before any draft lookup. Keep the
-   artifact half, which still pins [artifact_not_found] and its failure class. *)
 let test_absent_artifact_failure_class () =
   with_fixture @@ fun _artifact call ->
   let sha256 = String.make 64 '0' in
@@ -352,24 +347,6 @@ let test_repeated_failure_cached () = with_fixture @@ fun artifact call ->
   check bool "second failure reuses the parse" true (cached_flag (snd second))
 ;;
 
-(* Same bytes across runs: the repeat cache must reuse its own parse. This case
-   used to pair an allowed surface with a denying one through a composition
-   node tool, but node tools were retired with compositions (#54361), so the
-   deny half has no subject here. *)
-let shared_surface_source =
-  instruction_about "proposed" "Shared bytes across two surfaces"
-;;
-
-let test_cache_allows_on_default_surface () = with_fixture @@ fun artifact call ->
-  let exported = artifact shared_surface_source in
-  let first = call (args exported) in
-  let second = call (args exported) in
-  valid "instruction" ~source:shared_surface_source exported first;
-  valid "instruction" ~source:shared_surface_source exported second;
-  check bool "allowed surface parses first" false (cached_flag (snd first));
-  check bool "allowed surface reuses its parse" true (cached_flag (snd second))
-;;
-
 let () =
   Mirage_crypto_rng_unix.use_default ();
   run "Keeper Skill validation"
@@ -386,5 +363,4 @@ let () =
       ; test_case "damaged artifact is a runtime failure" `Quick test_unreadable_artifact
       ; test_case "repeated success reuses the parse" `Quick test_repeated_success_cached
       ; test_case "repeated failure reuses the parse" `Quick test_repeated_failure_cached
-      ; test_case "repeat cache allows on the default surface" `Quick test_cache_allows_on_default_surface
       ] ]

@@ -311,7 +311,6 @@ let test_observed_delivery_preserves_grant_without_replaying_wake () =
            select_queue_entry
              ~base_path
              ~keeper_name
-             ~now:(Unix.gettimeofday ())
              ~ready:(fun _ -> true)
          with
        | Ok (Some selection) -> selection
@@ -423,7 +422,6 @@ let test_cancelled_delivery_preserves_grant_without_replaying_wake () =
          select_queue_entry
            ~base_path
            ~keeper_name
-           ~now:(Unix.gettimeofday ())
            ~ready:(fun _ -> true)
          |> function
          | Ok (Some selection) -> selection

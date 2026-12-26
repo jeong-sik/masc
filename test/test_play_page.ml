@@ -323,7 +323,7 @@ let test_the_guide_over_h2 () =
             | Error error -> fail (Server_request_authority.trust_policy_error_to_string error)
           in
           let gateway =
-            Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy
+            Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy
           in
           (* Every answer comes at once, far inside the 90 s flush bound. *)
           let handler h2_reqd =

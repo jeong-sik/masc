@@ -39,7 +39,7 @@ let is_change (delivery : Masc.Sse.delivery) =
 (* Calls [f] with the stream of an observer session of the workspace, as a
    terminal reader holds one. The invalidation reaches observer sessions, not
    external subscribers. Only changes made after the call are delivered. *)
-let observing ~(config : Masc.Workspace.config) f =
+let observing f =
   let session_id = Printf.sprintf "schedules-announce-%d" (Unix.getpid ()) in
   let auth = Masc_test_deps.gate_principal "schedules-announce" in
   ignore (Masc.Session.McpSessionStore.get_or_create ~id:session_id ());
@@ -111,7 +111,7 @@ let insert config schedule_id =
 let test_each_write_is_announced_and_read () =
   with_workspace (fun clock config ->
     check (list string) "the list starts empty" [] (listed_ids config);
-    observing ~config (fun stream ->
+    observing (fun stream ->
       let read () = listed_ids config in
       let heard = ref [] in
       let notices_before = Server_schedule_invalidation.notices () in
@@ -140,7 +140,7 @@ let test_a_tick_is_announced_after_its_record () =
     Fun.protect ~finally:Schedule_runner_status.reset_for_test (fun () ->
       check string "no tick has run yet"
         (word Schedule_contract_values.Runner_not_started) (runner_word config);
-      observing ~config (fun stream ->
+      observing (fun stream ->
         let heard = ref [] in
         ignore
           (Server_bootstrap_maintenance.run_schedule_runner_tick ~clock:Unix.gettimeofday
@@ -165,7 +165,7 @@ let test_a_tick_that_changes_nothing_is_not_announced () =
       let first = tick Server_bootstrap_maintenance.initial_schedule_runner_state in
       (* Lets a store write of the first tick be announced before listening. *)
       Eio.Time.sleep clock 0.05;
-      observing ~config (fun stream ->
+      observing (fun stream ->
         let heard = ref [] in
         ignore (tick first : Server_bootstrap_maintenance.schedule_runner_state);
         (* Lets a store write of this tick be announced too. *)
@@ -184,7 +184,7 @@ let test_a_tick_read_while_it_ran_is_announced () =
       in
       let first = tick Server_bootstrap_maintenance.initial_schedule_runner_state in
       Eio.Time.sleep clock 0.05;
-      observing ~config (fun stream ->
+      observing (fun stream ->
         let read () = runner_word config in
         let heard = ref [] in
         let finished = ref false in

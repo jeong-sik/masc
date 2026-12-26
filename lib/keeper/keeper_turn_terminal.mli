@@ -53,8 +53,7 @@ val of_disposition
   -> t
 
 val of_failure
-  :  raw_error:string
-  -> Agent_core.Error.t
+  :  Agent_core.Error.t
   -> t
 
 val to_json : t -> Yojson.Safe.t

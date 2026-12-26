@@ -114,8 +114,7 @@ type t = {
 
 (** Generate a permanent UUID. [agent_name] is intentionally not encoded in
     the identifier; it remains display metadata. *)
-let generate_uuid ~agent_name:_ =
-  Random_id.uuid_v7 ()
+let generate_uuid () = Random_id.uuid_v7 ()
 
 (** {1 Identity Creation} *)
 
@@ -174,7 +173,7 @@ let from_mcp_params params =
   let capabilities = Json_util.get_string_list params "_capabilities" in
   let now = Time_compat.now () in
   {
-    uuid = generate_uuid ~agent_name;
+    uuid = generate_uuid ();
     session_key;
     agent_name;
     agent_name_origin;

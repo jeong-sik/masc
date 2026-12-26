@@ -96,7 +96,7 @@ type tool_usage_summary = {
 
 (** {1 Read side} *)
 
-val read_all_events : ?fs:'a -> config -> event_record list
+val read_all_events : config -> event_record list
 
 val event_to_json : event -> Yojson.Safe.t
 (** Project [event] to its JSONL row shape (with the current
@@ -104,7 +104,7 @@ val event_to_json : event -> Yojson.Safe.t
     Exposed for the telemetry coverage test that asserts JSON
     payload shape directly. *)
 
-val summarize_tool_usage : ?fs:'a -> config -> tool_usage_summary
+val summarize_tool_usage : config -> tool_usage_summary
 
 val tool_usage_fields :
   tool_usage_summary -> string -> (string * Yojson.Safe.t) list
@@ -112,7 +112,6 @@ val tool_usage_fields :
 (** {1 Convenience emitters} *)
 
 val track_agent_session_bound :
-  ?fs:'a ->
   config ->
   agent_id:string ->
   ?capabilities:string list ->
@@ -120,10 +119,9 @@ val track_agent_session_bound :
   unit
 
 val track_task_started :
-  ?fs:'a -> config -> task_id:string -> agent_id:string -> unit
+  config -> task_id:string -> agent_id:string -> unit
 
 val track_task_completed :
-  ?fs:'a ->
   ?duration_ms:int ->
   config ->
   task_id:string ->
@@ -131,7 +129,6 @@ val track_task_completed :
   unit
 
 val track_tool_called :
-  ?fs:'a ->
   config ->
   tool_name:string ->
   success:bool ->

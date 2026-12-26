@@ -108,8 +108,8 @@ let relax_strict_tool_choice_for_keeper = function
     Some Agent_core.Types.Auto
   | (Some (Agent_core.Types.Auto | Agent_core.Types.None_) | None) as other -> other
 
-let project_model_input ~base_path ~gate_replay_evidence messages =
-  Keeper_gate_replay.project_model_inputs ~base_path gate_replay_evidence messages
+let project_model_input ~gate_replay_evidence messages =
+  Keeper_gate_replay.project_model_inputs gate_replay_evidence messages
 ;;
 
 (* Sandbox path boundary.
@@ -243,14 +243,11 @@ let assemble_hooks
       ?preview
       ?observation_token
       ~(ctx : ctx)
-      ~(session : Keeper_types.session_context)
       ~(turn_system : Keeper_turn_system.t)
       ~(model_message : Keeper_gate_replay.model_message)
       ~(dynamic_context : string)
-      ~(history_messages : Agent_core.Types.message list)
       ~(prompt_metrics : Keeper_agent_prompt_metrics.prompt_metrics)
       ~(shared_context : Agent_core.Context.t)
-      ~(start_turn_count : int)
       ~(runtime_id_string : string)
       ~(config_root : string)
       ~(runtime_config_path : string option)
@@ -290,7 +287,6 @@ let assemble_hooks
   let deferred_tool_names = ctx.deferred_tool_names in
   let initial_schema_filter, initial_turn_lane =
     compute_tool_surface
-      ~turn:(start_turn_count + 1)
       ~current_tool_choice:None
       ()
   in
@@ -593,7 +589,6 @@ let assemble_hooks
                      { stage = Before_turn_params
                      ; detail = "context assembly has no resolved runtime attempt owner" }
                  | Some checkpoint_owner ->
-                let hook_t0 = Time_compat.now () in
                 acc.current_turn <- turn;
                 (* Reset the in-turn FSM before this hook writes the next agent-core
                    turn's runtime, policy, and prompt phases. *)
@@ -668,7 +663,6 @@ let assemble_hooks
                     ~agent_cell:turn_agent_cell ~built:built_tools in
                 let schema_filter, computed_turn_lane =
                   compute_tool_surface
-                    ~turn
                     ~current_tool_choice:current_params.tool_choice
                     ()
                 in
@@ -966,8 +960,7 @@ let assemble_hooks
                   ~network_mode:meta.network_mode
                   ~runtime_profile:runtime_id_string
                   ();
-                (ignore hook_t0;
-                 Keeper_registry.set_turn_decision_stage
+                (Keeper_registry.set_turn_decision_stage
                    ~observation_token
                    ~base_path:config.base_path
                    meta.name
@@ -1116,7 +1109,6 @@ let assemble_hooks
          representation. Fetching their bytes here would undo externalization
          and make one large result expand every later provider request. *)
       project_model_input
-        ~base_path:ctx.config.base_path
         ~gate_replay_evidence
         messages
     in

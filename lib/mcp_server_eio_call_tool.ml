@@ -513,8 +513,7 @@ let resolve_managed_agent_call ?mcp_session_id request =
       operation, Mcp_actor_injection.name_arguments ~agent_name:caller translated)
 
 (** Handle tools/call JSON-RPC method *)
-let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
-    ~broadcast_tools_list_changed ?(wire_result = fun () -> None)
+let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications ?(wire_result = fun () -> None)
     ?(protocol = Mcp_transport_protocol.Legacy_protocol)
     ~sw ~clock ?(profile = Full) ?mcp_session_id ~bearer state id request =
   (* The active workspace is an admission fact for this call: every
@@ -756,23 +755,22 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
     Keeper_tool_descriptor_resolution.canonical_tool_name name
   in
   (* Track tool call in telemetry *)
-  (match state.Mcp_server.fs with
-   | Some fs ->
-       (try Telemetry_eio.track_tool_called ~fs config
-              ~tool_name:telemetry_tool_name ~agent_id:agent_name ~success
-              ~duration_ms
-              ~source:(Tool_registry.string_of_source source)
-              ?session_id:telemetry_session_id
-              ?operation_id:telemetry_operation_id
-              ?worker_run_id:telemetry_worker_run_id
-              ?execution_id:(Option.map Ids.Execution_id.to_string execution_id)
-              ?failure_class:telemetry_failure_class
-              ?error_kind:telemetry_error_kind
-              ?error_message:error_detail
-              ()
-        with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
-          Mcp_server_eio_helpers.log_mcp_exn ~label:"telemetry tracking failed" exn)
-   | None -> ());
+  (try
+     Telemetry_eio.track_tool_called config
+       ~tool_name:telemetry_tool_name ~agent_id:agent_name ~success
+       ~duration_ms
+       ~source:(Tool_registry.string_of_source source)
+       ?session_id:telemetry_session_id
+       ?operation_id:telemetry_operation_id
+       ?worker_run_id:telemetry_worker_run_id
+       ?execution_id:(Option.map Ids.Execution_id.to_string execution_id)
+       ?failure_class:telemetry_failure_class
+       ?error_kind:telemetry_error_kind
+       ?error_message:error_detail
+       ()
+   with
+   | Eio.Cancel.Cancelled _ as e -> raise e
+   | exn -> Mcp_server_eio_helpers.log_mcp_exn ~label:"telemetry tracking failed" exn);
 
   (* Otel_metric_store: record errors for failed tool calls *)
   if not success then
@@ -788,7 +786,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
   in
   let called_assignment_id_opt =
     match assignment_id_opt with
-    | Some aid ->
+    | Some _ ->
         let args_hash =
           Agent_core_sha256.hex (Yojson.Safe.to_string arguments)
         in

@@ -1688,7 +1688,7 @@ let test_host_rejection_keeps_execution_identity_and_outcome () =
   let since_seq = (Log.Ring.bounds ()).total - 1 in
   let capture = Runtime_observation.create_attempt_capture
     ~runtime_id:"official.test" ~keeper_name:"test-keeper" ~turn_id:73 () in
-  Runtime_observation.record_attempt_terminal capture ~model_id:"test-model"
+  Runtime_observation.record_attempt_terminal capture
     ~latency_ms:(Some 12) ~error:None;
   let execution = Runtime_observation.runtime_observation_of_capture
     ~selected_model:(Some "test-model") ~attempt_details_source:"official_client_fixture"

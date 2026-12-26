@@ -161,12 +161,10 @@ let gate_causal_initial
 (* This part is common to the official-client and Agent Core surfaces of one
    frozen turn. Names do not require schema/description materialization. *)
 let base_model_tool_names
-      ?(transient_drafts = true)
       ~skill_catalog
       ~model_visible_descriptors
       ()
   =
-  ignore transient_drafts;
   let descriptor_names =
     List.concat_map Keeper_tool_descriptor.keeper_model_names model_visible_descriptors in
   let instruction_names =
@@ -197,13 +195,12 @@ let holds_each_projected_name_once ~projected actual =
 
 let expected_model_tool_names
       ?(deferred_names = [])
-      ?(transient_drafts = true)
       ~skill_catalog
       ~identity_names
       ~model_visible_descriptors
       ()
   =
-  let base_names = base_model_tool_names ~transient_drafts
+  let base_names = base_model_tool_names
       ~skill_catalog ~model_visible_descriptors () in
   projected_names ~deferred_names ~base_names ~identity_names ()
   |> List.sort_uniq String.compare
@@ -277,7 +274,6 @@ let prepare_agent_setup
           Keeper_publication_recovery_availability.turn_context)
       ~(turn_ctx_cell : Keeper_tool_call_log.turn_ctx_cell)
       ~(ctx_work : working_context)
-      ~(session : Keeper_types.session_context)
       ~(turn_system : Keeper_turn_system.t)
       ~(user_message : string)
       ~(input_speaker : Keeper_input_speaker.t)
@@ -285,7 +281,6 @@ let prepare_agent_setup
       ~(history_messages : Agent_core.Types.message list)
       ~(shared_context : Agent_core.Context.t)
       ~(accepted_receipt_waits : string list)
-      ~(start_turn_count : int)
       ~(keeper_turn_id : int)
       ~(approval_admission : Keeper_approval_origin.admission)
       ~(principal : Keeper_turn_principal.principal)
@@ -835,7 +830,6 @@ let prepare_agent_setup
     ()
   in
   let compute_tool_surface
-        ~turn:_
         ~current_tool_choice
         ()
     : string list * turn_lane
@@ -916,9 +910,7 @@ let prepare_agent_setup
     ?observation_token
     ?dynamic_context_for_tools
     ?repetition_execution
-    ~ctx ~session ~turn_system ~model_message ~dynamic_context
-    ~history_messages ~prompt_metrics ~shared_context
-    ~start_turn_count
+    ~ctx ~turn_system ~model_message ~dynamic_context ~prompt_metrics ~shared_context
     ~runtime_id_string
     ~config_root ~runtime_config_path
     ~trajectory

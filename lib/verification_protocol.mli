@@ -42,7 +42,6 @@ val delete_verification_request :
     success (idempotent). *)
 
 val notify_submit_for_verification :
-  config:Workspace.config ->
   task:Masc_domain.task ->
   assignee:string ->
   verification_id:string ->

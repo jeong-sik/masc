@@ -11,7 +11,7 @@ let test_generate_session_key () =
   check bool "key length >= 32" true (String.length key1 >= 32)
 
 let test_generate_uuid_is_uuid_v7 () =
-  let uuid = Client_identity.generate_uuid ~agent_name:"display-only" in
+  let uuid = Client_identity.generate_uuid () in
   check int "canonical length" 36 (String.length uuid);
   check char "version 7" '7' uuid.[14];
   match Uuidm.of_string uuid with

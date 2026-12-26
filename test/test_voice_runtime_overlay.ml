@@ -827,15 +827,10 @@ let test_agent_speak_invalid_config_surfaces_load_failure () =
   with_voice_config_file broken_config_json (fun () ->
     Eio_main.run
     @@ fun env ->
-    Eio.Switch.run
-    @@ fun sw ->
-    let net = Eio.Stdenv.net env in
     let clock = Eio.Stdenv.clock env in
     (match
        Masc.Voice_bridge.agent_speak
-         ~sw
          ~clock
-         ~net
          ~account_request
          ~agent_id:"voice-config-test"
          ~message:"invalid config must surface"
@@ -864,15 +859,10 @@ let test_agent_speak_unconfigured_is_explicitly_disabled () =
   remove_voice_config_file ();
   Eio_main.run
   @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let net = Eio.Stdenv.net env in
   let clock = Eio.Stdenv.clock env in
   match
     Masc.Voice_bridge.agent_speak
-      ~sw
       ~clock
-      ~net
       ~account_request
       ~agent_id:"voice-config-test"
       ~message:"unconfigured voice is explicitly disabled"
@@ -892,15 +882,10 @@ let test_agent_speak_endpoint_failover_surfaces_each_attempt () =
     with_env "MASC_VOICE_TEST_UNSET_KEY" None (fun () ->
       Eio_main.run
       @@ fun env ->
-      Eio.Switch.run
-      @@ fun sw ->
-      let net = Eio.Stdenv.net env in
       let clock = Eio.Stdenv.clock env in
       match
         Masc.Voice_bridge.agent_speak
-          ~sw
           ~clock
-          ~net
           ~account_request
           ~agent_id:"voice-config-test"
           ~message:"failover attempts stay visible"
@@ -975,8 +960,6 @@ let write_local_playback_config () =
 let test_playback_open_fallback_reports_handoff () =
   Eio_main.run
   @@ fun _env ->
-  Eio.Switch.run
-  @@ fun sw ->
   write_local_playback_config ();
   let bin_dir = Filename.concat voice_test_base "fake-playback-bin" in
   mkdir_if_missing bin_dir;
@@ -991,7 +974,6 @@ let test_playback_open_fallback_reports_handoff () =
   with_env "PATH" (Some bin_dir) (fun () ->
     match
       Voice_bridge_core.run_local_playback
-        ~sw
         ~agent_id:"alpha"
         ~message:"open fallback regression"
         ~audio_file
@@ -1007,8 +989,6 @@ let test_playback_open_fallback_reports_handoff () =
 let test_playback_short_success_is_terminal () =
   Eio_main.run
   @@ fun _env ->
-  Eio.Switch.run
-  @@ fun sw ->
   write_local_playback_config ();
   let bin_dir = Filename.concat voice_test_base "early-playback-bin" in
   mkdir_if_missing bin_dir;
@@ -1026,7 +1006,6 @@ let test_playback_short_success_is_terminal () =
   with_env "PATH" (Some bin_dir) (fun () ->
     match
       Voice_bridge_core.run_local_playback
-        ~sw
         ~agent_id:"alpha"
         ~message:"early blocking-player exit regression"
         ~audio_file

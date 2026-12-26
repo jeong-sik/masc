@@ -296,15 +296,9 @@ let docker_nofile_args () =
   [ "--ulimit"; Printf.sprintf "nofile=%d:%d" limit limit ]
 ;;
 
-let container_masc_runtime_base ~container_root:_ = "/tmp/masc-runtime"
-
-let container_masc_dir ~container_root =
-  Filename.concat (container_masc_runtime_base ~container_root) Common.masc_dirname
-;;
-
-let container_masc_config_dir ~container_root =
-  Filename.concat (container_masc_dir ~container_root) "config"
-;;
+(* Outside the container's own root, which is a bind-mounted playground. *)
+let container_masc_dir = Filename.concat "/tmp/masc-runtime" Common.masc_dirname
+let container_masc_config_dir = Filename.concat container_masc_dir "config"
 
 let docker_user_env_args () =
   [ "--env"
@@ -333,23 +327,19 @@ let docker_config_host_root ~base_path =
   Config_dir_resolver.config_root_path_for_base_path ~base_path
 ;;
 
-let docker_config_container_root ~container_root =
-  container_masc_config_dir ~container_root
-;;
-
 let docker_config_available host_config_root =
   Fs_compat.is_directory host_config_root
 ;;
 
-let config_mount ~base_path ~container_root =
+let config_mount ~base_path =
   let host_config_root = docker_config_host_root ~base_path in
   if not (docker_config_available host_config_root)
   then None
-  else Some (host_config_root, docker_config_container_root ~container_root)
+  else Some (host_config_root, container_masc_config_dir)
 ;;
 
-let docker_config_mount_args ~base_path ~container_root =
-  match config_mount ~base_path ~container_root with
+let docker_config_mount_args ~base_path =
+  match config_mount ~base_path with
   | None -> []
   | Some (source, destination) ->
     [ "-v"
@@ -422,27 +412,26 @@ let unique_preserving_order values =
   loop [] [] values
 ;;
 
-let docker_workspace_state_mount_specs ~base_path ~container_root =
+let docker_workspace_state_mount_specs ~base_path =
   (* The board, task and goal stores the workspace reads, mounted at the same
      place under the container's root. *)
   let host_masc_root = Common.masc_dir_from_base_path ~base_path in
   (* [container_root] is itself a bind-mounted playground. Mounting workspace-state
      files inside it creates nested bind targets that Docker Desktop can resolve
      through /run/host_virtiofs and reject as outside the container rootfs. *)
-  let container_masc_root = container_masc_dir ~container_root in
   docker_workspace_state_mounts
   |> List.concat_map (fun (_warrant, kind, rel_path) ->
     let host_path = Filename.concat host_masc_root rel_path in
     if not (workspace_state_path_available kind host_path)
     then []
     else
-      [ Printf.sprintf "%s:%s:ro" host_path (Filename.concat container_masc_root rel_path)
+      [ Printf.sprintf "%s:%s:ro" host_path (Filename.concat container_masc_dir rel_path)
       ])
   |> unique_preserving_order
 ;;
 
-let docker_workspace_state_mount_args ~base_path ~container_root =
-  docker_workspace_state_mount_specs ~base_path ~container_root
+let docker_workspace_state_mount_args ~base_path =
+  docker_workspace_state_mount_specs ~base_path
   |> List.concat_map (fun spec -> [ "-v"; spec ])
 ;;
 
@@ -450,9 +439,9 @@ let docker_workspace_state_mount_args ~base_path ~container_root =
    cannot reach a path can otherwise only report the failure; this says what it
    does have, and a trace of the turn carries the same answer. Projection, not
    authority -- the mounts above decide, this reports. *)
-let docker_mounted_stores_env_args ~base_path ~container_root =
+let docker_mounted_stores_env_args ~base_path =
   let warranted =
-    docker_workspace_state_mount_specs ~base_path ~container_root
+    docker_workspace_state_mount_specs ~base_path
     |> List.length
   in
   if warranted = 0
@@ -468,10 +457,10 @@ let docker_mounted_stores_env_args ~base_path ~container_root =
   end
 ;;
 
-let docker_sandbox_env_args ~base_path ~container_root =
+let docker_sandbox_env_args ~base_path =
   docker_user_env_args ()
   @ docker_git_credential_env_args ()
-  @ docker_mounted_stores_env_args ~base_path ~container_root
+  @ docker_mounted_stores_env_args ~base_path
 ;;
 
 let docker_identity_dir ~host_root = Filename.concat host_root ".docker-identity"

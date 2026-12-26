@@ -584,7 +584,7 @@ let test_store_is_apart_from_microvm_mounts () =
            ~backend:Keeper_microvm_backend.Apple_container ~network_mode:runtime.network_mode)
       ~environment:[]
       ~config_mount:
-        (Keeper_sandbox_runtime_setup.config_mount ~base_path ~container_root:runtime.container_root)
+        (Keeper_sandbox_runtime_setup.config_mount ~base_path)
       ~stable_labels:[]
   in
   match plan with

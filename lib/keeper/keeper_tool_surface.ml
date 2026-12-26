@@ -472,10 +472,6 @@ let keeper_sandbox_stop_body ~keeper_caller ~(config : Workspace.config) args : 
 let handle_keeper_sandbox_stop ~keeper_caller ctx args : tool_result =
   keeper_sandbox_stop_body ~keeper_caller ~config:ctx.config args
 
-(** Keeper tools are scoped to the caller's current base_path.
-    Do not retarget requests across other base_path registries. *)
-let resolve_ctx ctx ~name:_ = ctx
-
 (* ctx-free body for keeper_dispatch_ref path. *)
 let keeper_reset_body ?judged_keeper ~(config : Workspace.config) args : tool_result =
   match resolve_keeper_meta_config ?judged_keeper ~config args with
@@ -749,7 +745,6 @@ let handle_keeper_clear ?judged_keeper ctx args : tool_result =
   keeper_clear_body ?judged_keeper ~config:ctx.config args
 
 let dispatch ?invocation_ref ?judged_keeper ~keeper_caller ctx ~name ~args : tool_result option =
-  let ctx = resolve_ctx ctx ~name in
   (* Routing reads Tool_name.Keeper_name, so a constructor added there is a
      compile error here rather than a tool that is advertised and answers
      nothing. Unknown names keep returning None. *)
@@ -829,7 +824,6 @@ let dispatch ?invocation_ref ?judged_keeper ~keeper_caller ctx ~name ~args : too
 
 let dispatch_keeper_msg ~submitted_by ?continuation_channel ctx ~message : tool_result =
   let name = Keeper_tool_name.(to_string Keeper_msg) in
-  let ctx = resolve_ctx ctx ~name in
   tool_result_with_tool_name
     ~tool_name:name
     (handle_keeper_msg

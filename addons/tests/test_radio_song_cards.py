@@ -17,24 +17,16 @@ from song_notes import NotesShelf, Song, look_up  # noqa: E402
 from models import SegmentKind, SegmentStatus, TrackSource  # noqa: E402
 from search import TrackSearcher  # noqa: E402
 from worker import RadioWorker  # noqa: E402
-# Kept as modules, so that this file does not run their tests again.
-import test_radio_script_desk as desk  # noqa: E402
+from radio_script_desk_case import EDITOR, ScriptDeskCase  # noqa: E402
+# Kept as a module, so that this file does not run its tests again.
 import test_radio_song_notes as notes  # noqa: E402
 
 LANGUAGES = ("ko", "en")
 
 
-class SongCardTests(unittest.IsolatedAsyncioTestCase):
-    open_worker = desk.CopyTests.open_worker
-    event = desk.CopyTests.event
-    call = desk.CopyTests.call
-    review = desk.CopyTests.review
-    draft = desk.CopyTests.draft
-    review_invitation = desk.CopyTests.review_invitation
-    reserve_invitation = desk.CopyTests.reserve_invitation
-
+class SongCardTests(ScriptDeskCase):
     async def asyncSetUp(self):
-        await desk.CopyTests.asyncSetUp(self)
+        await super().asyncSetUp()
         self.worker = RadioWorker(self.store, self.cfg_live, TrackSearcher(self.store, allow_youtube=False), self.air)
         self.other = self.track
         self.track = self.store.upsert_track(
@@ -123,7 +115,7 @@ class SongCardTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_reviewer_checks_a_song_against_its_notes(self):
         self.collect()
         ref = await self.draft()
-        page = await self.call(desk.EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
+        page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
         self.assertEqual(page["song_notes"]["song_article"]["title"], "Town Called Malice")
         # The performer's own article comes along only when the song has none.
         self.assertNotIn("article", page["song_notes"]["performer"])
@@ -132,7 +124,7 @@ class SongCardTests(unittest.IsolatedAsyncioTestCase):
         self.services.song_languages = {}
         self.shelf.forget(self.now)
         self.collect()
-        page = await self.call(desk.EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
+        page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
         self.assertNotIn("song_article", page["song_notes"])
         self.assertEqual(page["song_notes"]["performer"]["article"]["title"], "The Jam")
 
@@ -140,7 +132,7 @@ class SongCardTests(unittest.IsolatedAsyncioTestCase):
         self.collect()
         self.aired(self.track, self.now - 60)
         ref = await self.draft(track_id=None, text="방금 그 노래는 고향 이야기였어요.")
-        page = await self.call(desk.EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
+        page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
         self.assertEqual([one["title"] for one in page["recent_songs"]], ["Town Called Malice"])
         self.assertNotIn("song_notes", page)
 
@@ -148,9 +140,9 @@ class SongCardTests(unittest.IsolatedAsyncioTestCase):
         ref = await self.draft()
         self.shelf.path.write_bytes(b"not a database")
         with self.assertLogs("radio.song_cards", "WARNING"):
-            page = await self.call(desk.EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
+            page = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=self.event(ref))
         self.assertEqual(page["song_notes"], {"state": CardState.NOT_LOOKED_UP})
-        await self.review(desk.EDITOR, decision="approve", feedback="좋아요.", **ref)
+        await self.review(EDITOR, decision="approve", feedback="좋아요.", **ref)
 
     async def test_only_the_last_two_songs_of_the_hour_that_were_heard_count(self):
         self.collect()

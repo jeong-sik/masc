@@ -1,5 +1,4 @@
-/* The counter: his portrait hangs on a wall of the same oxblood wood the
-   painting shows, the receipt drawer sits under it, his story beside it. */
+/* The counter has a framed portrait, the receipt drawer and the seller's story. */
 .kp-shopkeeper { container-type: inline-size; }
 
 .kp-shopkeeper-counter {
@@ -39,6 +38,15 @@ figure.kp-shopkeeper-wall { padding-block-end: var(--sp-4); }
 button.kp-shopkeeper-wall { cursor: pointer; }
 button.kp-shopkeeper-wall:focus-visible { outline: 2px solid var(--brass-1); outline-offset: 2px; }
 
+:root[data-dashboard-look] .kp-shopkeeper-wall {
+  --frame-cord: var(--fg-3);
+  --frame-pin: var(--brass-1);
+  background: var(--look-paper, none), var(--bg-1);
+  border-color: var(--line-2);
+  box-shadow: var(--look-shadow, none);
+  color: var(--fg-1);
+}
+
 .kp-shopkeeper-frame {
   position: relative;
   display: block;
@@ -58,9 +66,9 @@ button.kp-shopkeeper-wall:focus-visible { outline: 2px solid var(--brass-1); out
   /* The cord runs on behind the frame to the hooks on its back. */
   block-size: calc(1.35rem + 22%);
   background:
-    radial-gradient(circle at 50% .2rem, #f1d48e 0 .12rem, #9c7432 .2rem, transparent .26rem),
-    linear-gradient(to bottom right, transparent calc(50% - .5px), #7d6038 50%, transparent calc(50% + .5px)) 0 0 / 50% 100% no-repeat,
-    linear-gradient(to bottom left, transparent calc(50% - .5px), #7d6038 50%, transparent calc(50% + .5px)) 100% 0 / 50% 100% no-repeat;
+    radial-gradient(circle at 50% .2rem, var(--frame-pin, #f1d48e) 0 .12rem, var(--frame-cord, #9c7432) .2rem, transparent .26rem),
+    linear-gradient(to bottom right, transparent calc(50% - .5px), var(--frame-cord, #7d6038) 50%, transparent calc(50% + .5px)) 0 0 / 50% 100% no-repeat,
+    linear-gradient(to bottom left, transparent calc(50% - .5px), var(--frame-cord, #7d6038) 50%, transparent calc(50% + .5px)) 100% 0 / 50% 100% no-repeat;
 }
 
 .kp-shopkeeper-frame img {
@@ -71,7 +79,11 @@ button.kp-shopkeeper-wall:focus-visible { outline: 2px solid var(--brass-1); out
   mask-image: radial-gradient(48.6% 50% at 49.6% 50%, #000 97%, transparent 100%);
 }
 
-button.kp-shopkeeper-wall:hover .kp-shopkeeper-frame { transform: rotate(-1.5deg); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="on"]) button.kp-shopkeeper-wall:hover .kp-shopkeeper-frame {
+    transform: rotate(-1.5deg);
+  }
+}
 
 .kp-shopkeeper-drawer {
   align-self: end;
@@ -101,6 +113,18 @@ button.kp-shopkeeper-wall:hover .kp-shopkeeper-frame { transform: rotate(-1.5deg
 
 button.kp-shopkeeper-wall:hover .kp-shopkeeper-drawer { color: #f4d996; }
 
+:root[data-dashboard-look] .kp-shopkeeper-wall .kp-shopkeeper-drawer {
+  background: var(--look-panel, none), var(--bg-2);
+  border-color: var(--line-2);
+  color: var(--fg-1);
+}
+
+:root[data-dashboard-look] .kp-shopkeeper-drawer::before { border-color: var(--brass-1); }
+
+:root[data-dashboard-look] .kp-shopkeeper-wall:is(:hover, [aria-expanded="true"]) .kp-shopkeeper-drawer {
+  background-image: var(--look-active, none);
+}
+
 .kp-shopkeeper-profile {
   display: grid;
   gap: var(--sp-2);
@@ -117,7 +141,7 @@ button.kp-shopkeeper-wall:hover .kp-shopkeeper-drawer { color: #f4d996; }
 .kp-shopkeeper-profile h4 {
   margin: 0;
   color: var(--fg-1);
-  font: 600 var(--fs-20) / 1.25 Georgia, var(--font-sans);
+  font: 600 var(--fs-20) / 1.25 var(--look-heading, Georgia, var(--font-sans));
 }
 
 .kp-shopkeeper-profile p {
@@ -152,6 +176,18 @@ button.kp-shopkeeper-wall:hover .kp-shopkeeper-drawer { color: #f4d996; }
   overflow-wrap: anywhere;
 }
 
+/* The printed artwork uses multiply. In dark themes use the light text colour
+   for the sheet and the dark panel colour for ink, so its lines stay visible. */
+:root[data-dashboard-look] .kp-shop-receipt-paper {
+  --receipt-ink: light-dark(var(--fg-1), var(--bg-1));
+  --receipt-stock: light-dark(var(--bg-1), var(--fg-1));
+  --receipt-rule: color-mix(in oklch, var(--receipt-ink) 53%, var(--receipt-stock));
+  background: var(--look-panel, none), var(--receipt-stock);
+  color: var(--receipt-ink);
+  border-color: var(--receipt-rule);
+  box-shadow: var(--look-shadow, none);
+}
+
 .kp-shop-receipt-paper header,
 .kp-shop-receipt-sale {
   display: flex;
@@ -164,7 +200,7 @@ button.kp-shopkeeper-wall:hover .kp-shopkeeper-drawer { color: #f4d996; }
 .kp-shop-receipt-paper h4 {
   margin: 0;
   color: inherit;
-  font: 600 1.35rem / 1.25 Georgia, var(--font-sans);
+  font: 600 1.35rem / 1.25 var(--look-heading, Georgia, var(--font-sans));
 }
 
 .kp-shop-receipt-paper header > span { font-size: .75rem; }
@@ -177,7 +213,7 @@ button.kp-shopkeeper-wall:hover .kp-shopkeeper-drawer { color: #f4d996; }
 
 .kp-shop-receipt-sale {
   padding-block: var(--sp-2);
-  border-block: 1px dashed #988264;
+  border-block: 1px dashed var(--receipt-rule, #988264);
   font-size: .95rem;
 }
 
@@ -217,5 +253,5 @@ button.kp-shopkeeper-wall:hover .kp-shopkeeper-drawer { color: #f4d996; }
 .kp-shop-receipt-print figcaption {
   margin-block-start: var(--sp-2);
   font: .8rem / 1.55 Georgia, var(--font-sans);
-  color: #584735;
+  color: var(--receipt-ink, #584735);
 }

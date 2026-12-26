@@ -775,6 +775,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       priority = 2;
       status = Wire_tasks.Todo;
       goal_link = Wire_tasks.Unlinked;
+      contract = None;
       created_at = Some "2026-11-24T00:00:00Z";
       updated_at = Some "2026-11-24T00:00:00Z";
       unanswered_rejection = None;

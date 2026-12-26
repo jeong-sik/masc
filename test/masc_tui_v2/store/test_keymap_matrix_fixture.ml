@@ -141,6 +141,7 @@ let mk_task ~id ~title ~goal_id : Wire_tasks.task =
       (match goal_id with
        | Some g -> Wire_tasks.Linked g
        | None -> Wire_tasks.Unlinked);
+    contract = None;
     created_at = Some "2026-11-22T00:00:00Z";
     updated_at = Some "2026-11-22T01:00:00Z";
     unanswered_rejection = None;

@@ -420,6 +420,24 @@ let name_installation ~instance_id : Lane_addon_retained_binding.configuration_o
   | Some owner -> owner.Lane_addon_retained_binding.id
   | None -> instance_id
 let installation_name (e : entry) = name_installation ~instance_id:e.instance_id e.configuration
+
+(* A stopped worker may have only its saved binding. Its events and stderr
+   must still be retrievable by the name it started under. *)
+let log_details ~configuration ~instance_id ~package_id ~run_id ~event ~outcome =
+  `Assoc [
+    "event", `String event;
+    "outcome", `String outcome;
+    "installation_id", `String (name_installation ~instance_id configuration);
+    "instance_id", `String instance_id;
+    "package_id", `String package_id;
+    "run_id", `String run_id ]
+
+let log_event (e : entry) level ~event ~outcome message =
+  Log.LaneAddon.emit level
+    ~details:(log_details ~configuration:e.configuration ~instance_id:e.instance_id
+                ~package_id:e.package.id ~run_id:e.run_id ~event ~outcome)
+    (Printf.sprintf "%s instance %s: %s" e.package.id e.instance_id message)
+
 let unready_of (e : entry) reason = {
   Lane_addon_unready.installation = installation_name e;
   instance_id = e.instance_id; package_id = e.package.id; declared_tools = e.package.exported_tools;

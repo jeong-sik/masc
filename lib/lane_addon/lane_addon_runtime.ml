@@ -13,18 +13,20 @@ let register_delivery_handler handler = delivery_handler := Some handler
 let find m args = let* id = Lane_addon_json.text args "instance_id" in
   match Hashtbl.find_opt m.Lane_addon_instance.entries id with Some e -> Ok e | None -> Error "unknown active instance"
 
-let log_manual_attach_refused ~manifest_path ~run_id error =
+(* No worker was installed. The request and failure text can include private
+   paths or binding values, which stay in the caller's error. *)
+let log_manual_attach_refused ~run_id error =
   let level, outcome, reason = match error with
-    | Lane_addon_operation.Request_rejected reason | Lane_addon_operation.Policy_rejected reason -> Log.Warn, "rejected", reason
-    | Lane_addon_operation.Runtime_failed reason | Lane_addon_operation.Authorization_unread reason -> Log.Error, "failed", reason in
-  let optional = function Some text -> `String text | None -> `Null in
+    | Lane_addon_operation.Request_rejected _ -> Log.Warn, "rejected", "invalid request"
+    | Lane_addon_operation.Policy_rejected _ -> Log.Warn, "rejected", "access denied"
+    | Lane_addon_operation.Runtime_failed _ -> Log.Error, "failed", "runtime failure"
+    | Lane_addon_operation.Authorization_unread _ -> Log.Error, "failed", "access could not be checked" in
   Log.LaneAddon.emit level
     ~details:(`Assoc [
       "event", `String "attach";
       "outcome", `String outcome;
       "installation_id", `Null;
-      "manifest_path", optional manifest_path;
-      "run_id", optional run_id;
+      "run_id", Json_encode.string_opt run_id;
       "reason", `String reason ])
     (Printf.sprintf "manual Attach %s: %s" outcome reason)
 
@@ -32,15 +34,8 @@ let log_manual_attach_refused ~manifest_path ~run_id error =
    later on the worker fiber, so the line says it was asked for, not that it
    finished. Scheduled and source-driven observations do not come this way. *)
 let log_observe_requested (e : Lane_addon_instance.entry) =
-  Log.LaneAddon.emit Log.Info
-    ~details:(`Assoc [
-      "event", `String "observe";
-      "outcome", `String "requested";
-      "installation_id", Lane_addon_instance.installation_field e.Lane_addon_instance.configuration;
-      "instance_id", `String e.Lane_addon_instance.instance_id;
-      "package_id", `String e.Lane_addon_instance.package.id;
-      "run_id", `String e.Lane_addon_instance.run_id ])
-    (Printf.sprintf "observe requested for %s instance %s" e.Lane_addon_instance.package.id e.Lane_addon_instance.instance_id)
+  Lane_addon_instance.log_event e Log.Info ~event:"observe" ~outcome:"requested"
+    "observation requested"
 
 let attach_visibility_multi_account m ~access ~keeper_caller binding =
   let* sources =
@@ -333,8 +328,8 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
       (match attached with
        | Ok _ -> ()
        | Error error ->
-           let given name = match List.assoc_opt name args with Some (`String text) -> Some text | Some _ | None -> None in
-           log_manual_attach_refused ~manifest_path:(given "manifest_path") ~run_id:(given "run_id") error);
+           let run_id = Result.to_option (Lane_addon_json.text args "run_id") in
+           log_manual_attach_refused ~run_id error);
       attached)
   | Lane_addon_operation.Observe -> unattributed (
       let* e = Lane_addon_operation.request_result (find m args) in

@@ -199,7 +199,7 @@ let publish ~origin ~config ~keeper_name ~keeper_turn_id ~input ~output
   let error_text, diagnostics =
     match result with
     | Tool_result.Completed _ | Deferred _ -> None, []
-    | Failed failure ->
+    | Failed _ ->
       let detail = match origin with
         | Raised -> output
         | Execution | Validation -> failure_detail output
@@ -207,13 +207,7 @@ let publish ~origin ~config ~keeper_name ~keeper_turn_id ~input ~output
       report "failure" (fun () ->
         Otel_metric_store.inc_counter
           Keeper_metrics.(to_string ToolsAgent_coreFailures)
-          ~labels:[ "tool", tool_name; "site", site ] ();
-        match origin with
-        | Validation -> ()
-        | Raised -> Log.Keeper.error "tool %s failed: %s" tool_name detail
-        | Execution ->
-          Log.Keeper.emit (Tool_result.log_level_of_failure_class failure.class_)
-            (Printf.sprintf "tool %s returned error result: %s" tool_name detail));
+          ~labels:[ "tool", tool_name; "site", site ] ());
       let key = match origin with
         | Execution -> "error_preview"
         | Raised | Validation -> "error"

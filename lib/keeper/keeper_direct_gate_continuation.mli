@@ -45,7 +45,11 @@ type yield_source =
 val suspend : source:(yield_source, string) result -> ?runtime_lane:Keeper_walk_order.deferred_runtime_lane -> config:Workspace.config -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t -> session_dir:string -> session_id:string ->
   approval_ids:string list -> unit -> (bool, string) result
-val reconcile : config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> (unit, string) result
+(** [Owner_stopping]: the Owner no longer takes commands because the server or
+    the Keeper is stopping. The Gate state is durable, so the next start
+    reconciles it. *)
+type reconcile_error = Owner_stopping | Not_reconciled of string
+val reconcile : config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta -> (unit, reconcile_error) result
 (** Give each waiting request the answer to its approvals, whether or not it can
     still go on. A failure stays with its own request: the others are settled,
     and the failures come back together. *)

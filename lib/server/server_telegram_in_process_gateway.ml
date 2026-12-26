@@ -177,7 +177,9 @@ let start_for_host_if_enabled (host : host_runtime) =
     (match Env_config_telegram.bot_token_opt () with
      | None ->
        State.record_not_configured ();
-       Log.Server.warn "TELEGRAM_BOT_TOKEN is unset; in-process Telegram gateway not started";
+       (* A fresh workspace has every connector on, so a missing token only
+          means that nobody has set this one up. *)
+       Log.Server.info "TELEGRAM_BOT_TOKEN is unset; in-process Telegram gateway not started";
        Ok ()
      | Some _ ->
        start_supervised_gateway host;

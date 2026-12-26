@@ -19,7 +19,7 @@ let volume_entry ~volume =
 
 let inspect_json ~volume = `List [ volume_entry ~volume ]
 
-let inspect ~volume = Ok (inspect_json ~volume)
+let inspect ~volume = Ok (Some (inspect_json ~volume))
 let damaged = Fs.Errors_recorded { count = 1; first = None; last = None }
 
 (* This is the same sweep entrypoint used by [start]. Its injected effects
@@ -176,20 +176,21 @@ let test_inspect_from_list_batches_and_handles_missing_and_fallback () =
   in
   check int "lazy list_volumes not called before first inspect" 0 !list_calls;
   (match batch ~volume:"vol-a" with
-   | Ok json ->
+   | Ok (Some json) ->
      (match Fs.image_of_inspect json with
       | Ok image -> check string "vol-a image source" "/images/vol-a.img" image.source
       | Error err -> fail (Fs.inspect_failure_to_string err))
+   | Ok None -> fail "a listed volume reads as absent"
    | Error detail -> fail detail);
   (match batch ~volume:"vol-b" with
-   | Ok json ->
+   | Ok (Some json) ->
      (match Fs.image_of_inspect json with
       | Ok image -> check string "vol-b image source" "/images/vol-b.img" image.source
       | Error err -> fail (Fs.inspect_failure_to_string err))
+   | Ok None -> fail "a listed volume reads as absent"
    | Error detail -> fail detail);
-  (match batch ~volume:"vol-missing" with
-   | Error detail -> check string "missing volume error" "volume not found: vol-missing" detail
-   | Ok _ -> fail "expected missing volume error");
+  check bool "a volume missing from a complete listing is absent" true
+    (batch ~volume:"vol-missing" = Ok None);
   check int "single list_volumes call across 3 inspects" 1 !list_calls;
   check int "zero fallback calls for complete listing" 0 !fallback_calls;
   (* Empty listing proves absence without fallback. *)
@@ -201,9 +202,8 @@ let test_inspect_from_list_batches_and_handles_missing_and_fallback () =
         incr empty_fallback;
         Error "unexpected")
   in
-  (match empty_batch ~volume:"vol-absent" with
-   | Error detail -> check string "empty list missing error" "volume not found: vol-absent" detail
-   | Ok _ -> fail "expected missing error on empty list");
+  check bool "every volume is absent from an empty listing" true
+    (empty_batch ~volume:"vol-absent" = Ok None);
   check int "zero fallback on empty list" 0 !empty_fallback;
   (* Incomplete or corrupt listings (nameless entry, duplicate keys, id/name
      mismatch) fall back cleanly rather than hiding volumes. *)
@@ -217,7 +217,8 @@ let test_inspect_from_list_batches_and_handles_missing_and_fallback () =
           Ok (inspect_json ~volume))
     in
     (match b ~volume:"vol-a" with
-     | Ok _ -> ()
+     | Ok (Some _) -> ()
+     | Ok None -> fail (label ^ ": an incomplete listing proves no absence")
      | Error detail -> fail (label ^ ": " ^ detail));
     check int (label ^ " uses fallback") 1 !fb
   in
@@ -260,11 +261,12 @@ let test_inspect_from_list_batches_and_handles_missing_and_fallback () =
       ~fallback_inspect:(fun ~volume:_ -> fail "unexpected fallback on duplicate")
   in
   (match dup_batch ~volume:"vol-dup" with
-   | Ok json ->
+   | Ok (Some json) ->
      (match Fs.image_of_inspect json with
       | Error (Fs.Entries { count = 2 }) -> ()
       | Error err -> fail ("unexpected error: " ^ Fs.inspect_failure_to_string err)
       | Ok _ -> fail "expected duplicate entry rejection")
+   | Ok None -> fail "a volume listed twice reads as absent"
    | Error detail -> fail detail);
   (* Non-array JSON caches once and yields [Not_an_array] without fallback. *)
   let non_array_calls = ref 0 in
@@ -277,11 +279,12 @@ let test_inspect_from_list_batches_and_handles_missing_and_fallback () =
   List.iter
     (fun volume ->
        match non_array_batch ~volume with
-       | Ok json ->
+       | Ok (Some json) ->
          (match Fs.image_of_inspect json with
           | Error Fs.Not_an_array -> ()
           | Error err -> fail ("unexpected error: " ^ Fs.inspect_failure_to_string err)
           | Ok _ -> fail "expected Not_an_array")
+       | Ok None -> fail "output that is no listing proves no absence"
        | Error detail -> fail detail)
     [ "v1"; "v2" ];
   check int "non-array list called once" 1 !non_array_calls;
@@ -321,7 +324,8 @@ let test_inspect_from_list_batches_and_handles_missing_and_fallback () =
    | exception Eio.Cancel.Cancelled _ -> ()
    | Ok _ | Error _ -> fail "expected Cancelled to propagate");
   (match cancel_batch ~volume:"vol-after-cancel" with
-   | Ok _ -> ()
+   | Ok (Some _) -> ()
+   | Ok None -> fail "a listed volume reads as absent after a cancelled listing"
    | Error detail -> fail ("retry after cancel failed: " ^ detail));
   check int "list_volumes retried after cancellation" 2 !cancel_calls;
   (* Steady-state second sweep uses Watch.latest cache and calls list_volumes 0 times. *)

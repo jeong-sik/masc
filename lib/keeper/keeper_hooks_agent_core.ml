@@ -791,10 +791,20 @@ let make_hooks
                |> Yojson.Safe.to_string
                |> one_line_preview_for_log)
         in
-        (match outcome with
-         | Tool_result.Error -> Log.Keeper.error
-         | Tool_result.Ok | Tool_result.Unknown -> Log.Keeper.info)
-          "%s"
+        let disposition = Keeper_tool_call_log.consume_disposition ~invocation () in
+        (* The one line a finished call leaves, so a failure takes the level of
+           the class the dispatch boundary gave it. A failure that boundary did
+           not classify stays an Error. *)
+        let line_level =
+          match outcome, disposition with
+          | Tool_result.Error, Some (Tool_result.Failed class_) ->
+            Tool_result.log_level_of_failure_class class_
+          | ( Tool_result.Error
+            , (Some (Tool_result.Completed () | Tool_result.Deferred ()) | None) ) ->
+            Log.Error
+          | (Tool_result.Ok | Tool_result.Unknown), _ -> Log.Info
+        in
+        Log.Keeper.emit line_level
           (tool_call_log_line ~keeper_name:(!meta_ref).name
              ({ tool = tool_name
               ; source = Keeper_tool_definition_source.resolve tool_name
@@ -943,8 +953,7 @@ let make_hooks
                 value crossed from the masc dispatch boundary; without it the
                 row cannot tell a policy rejection from a runtime failure, and
                 cannot represent [Deferred] at all. *)
-             ?disposition:
-               (Keeper_tool_call_log.consume_disposition ~invocation ())
+             ?disposition
              ?file_change_evidence
              ?file_target
              ?board_action_evidence
@@ -1135,22 +1144,9 @@ let make_hooks
             ; (label_callback, callback_label_on_tool_error)
             ]
           ();
-        (* One tool failure used to leave three operator-facing lines. On
-           2026-08-21 all 184 of them carried, for the same call and the same
-           public tool name, the richer [keeper:<k> tool_call tool=... params=...
-           input_shape=... outcome=error out_len=... error_preview=...] line
-           emitted above at Error, and 174 also carried [tool <internal> returned
-           error result: ...] from [Keeper_tools_agent_core] — which derives its
-           level from the typed failure class, so an expected policy rejection is
-           not an Error there. This arm has only opaque text and no failure
-           class, so it can neither honour that contract nor add anything the
-           other two lack; it hardcoded Error and made a rejection read as a
-           fault while double-counting every failure. Its sibling
-           [post_tool_use_failure] was demoted for the same reason and left this
-           one behind. What keeps this failure on the record is the pair of
-           durable JSONL lines above, not the counter: [Otel_metric_store] is
-           process memory with no reachable exporter here, so it answers
-           nothing after a restart. *)
+        (* The call's own line, written by [post_tool_use] above, has the
+           arguments and the level of the failure class. This arm has only
+           opaque text, so a second operator-facing line would add nothing. *)
         Log.Keeper.debug ~keeper_name "tool_error: %s" tool_name;
         Agent_core.Hooks.Continue
       | (Agent_core.Hooks.BeforeTurn _ | Agent_core.Hooks.BeforeTurnParams _ | Agent_core.Hooks.AfterTurn _ | Agent_core.Hooks.AfterRestoredTurn _ | Agent_core.Hooks.PreToolUse _ | Agent_core.Hooks.PostToolUse _ | Agent_core.Hooks.PostToolUseFailure _ | Agent_core.Hooks.OnStop _ | Agent_core.Hooks.OnError _) as _event -> Agent_core.Hooks.Continue);
@@ -1172,12 +1168,8 @@ let make_hooks
              ~tool_use_id:
                (Some (Agent_core.Tool_contract.Invocation.tool_use_id invocation))
              ~tool_name);
-        (* The richer counterpart
-             "tool <name> returned error result (n/max): <detail>"
-           is already emitted at ERROR by keeper_tools_agent_core before this
-           hook runs. Emitting a second ERROR here with the same error
-           content produces paired duplicate lines per tool failure —
-           keep a debug trace for hook-chain readers only. *)
+        (* An executed call's failure is on the line [post_tool_use] wrote
+           before this hook runs; this is a trace for hook-chain readers. *)
         Log.Keeper.debug ~keeper_name:meta.name "tool_use_failure: %s" tool_name;
         (* A call whose handler produced no result: [post_tool_use] never
            fires for it, so this row is its only record. *)

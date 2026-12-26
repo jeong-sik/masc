@@ -77,9 +77,11 @@ let submit_request_spec ~(config : Workspace.config) ~(task : Masc_domain.task)
   ; evidence_fields
   }
 
-let warn_contract_gap (task : Masc_domain.task) ~verification_id ~submitted_reference_count =
-  let report ~contract_present detail =
-    Log.Task.emit Log.Warn
+(* A contract is optional when a Task is created, so a Task without one is an
+   ordinary submission. A contract that asks for nothing is a mistake. *)
+let log_contract_gap (task : Masc_domain.task) ~verification_id ~submitted_reference_count =
+  let report level ~contract_present detail =
+    Log.Task.emit level
       ~details:(`Assoc
         [ "event", `String "verification_contract_gap"
         ; "task_id", `String task.id
@@ -93,12 +95,12 @@ let warn_contract_gap (task : Masc_domain.task) ~verification_id ~submitted_refe
          task.id detail submitted_reference_count)
   in
   match task.contract with
-  | None -> report ~contract_present:false "has no completion contract"
+  | None -> report Log.Info ~contract_present:false "has no completion contract"
   | Some c
     when c.completion_contract = []
          && c.required_evidence = []
          && c.verify_gate_evidence = [] ->
-    report ~contract_present:true "has no completion criteria or required evidence"
+    report Log.Warn ~contract_present:true "has no completion criteria or required evidence"
   | Some _ -> ()
 
 let artifact_reader config assignee =
@@ -117,7 +119,7 @@ let artifact_reader config assignee =
 let write_submit_request ~(config : Workspace.config) ~assignee ~verification_id
     ~(claim : Masc_domain.verification_claim) ~evidence ~(task : Masc_domain.task) =
   let spec = submit_request_spec ~config ~task ~assignee ~verification_id ~claim in
-  warn_contract_gap task ~verification_id ~submitted_reference_count:(List.length evidence);
+  log_contract_gap task ~verification_id ~submitted_reference_count:(List.length evidence);
   let evidence_snapshot =
     `List
       (List.map Workspace_verification_store.submitted_evidence_item_to_yojson evidence)

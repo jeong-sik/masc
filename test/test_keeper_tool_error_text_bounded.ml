@@ -1,7 +1,7 @@
 (** The AGENT_CORE tool-error path must bound its payload before fanning it out.
 
     [Keeper_tools_agent_core_handler_telemetry.failure_detail] bounds the
-    raw result for the SSE broadcast, error log and decision log. [raw_result] is whatever the tool
+    raw result for the SSE broadcast and decision log. [raw_result] is whatever the tool
     wrote, so a tool that dumps a file returns the whole file.
 
     Measured on the live fleet 2026-08-06: a single [tool_execute] error

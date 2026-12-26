@@ -248,6 +248,9 @@ let execution_evidence_to_json = function
   | Uncaptured_failure error ->
     `Assoc ["status", `String "uncaptured_failure"; "error_message", `String error]
 
+(* The adapter or the pipeline warns when an execution fails, and the turn's own
+   line names the attempts when none answered. The two rows below tie an outcome
+   to its observation, so they are INFO, like the execution terminal above. *)
 let observe_uncaptured_failure ~runtime_id ?keeper_name ?turn_id ~error () =
   let observation_id = Agent_core.Event_bus.fresh_id () in
   let execution_evidence = Uncaptured_failure error in
@@ -256,22 +259,22 @@ let observe_uncaptured_failure ~runtime_id ?keeper_name ?turn_id ~error () =
   let details = `Assoc
     (identity_fields Observation_gap ~observation_id ~runtime_id
      @ ["execution_evidence", execution_evidence_to_json execution_evidence]) in
-  Log.Telemetry.emit Log.Warn ?keeper_name ?turn_id ~details
+  Log.Telemetry.emit Log.Info ?keeper_name ?turn_id ~details
     (Printf.sprintf "runtime failure without execution capture: observation=%s" observation_id);
   { observation with execution_evidence }
 
 let record_host_acceptance ?keeper_name ?turn_id
     (observation : runtime_observation) acceptance =
-  let outcome, level = match acceptance with
-    | Accepted -> "accepted", Log.Info
-    | Rejected _ -> "rejected", Log.Warn in
+  let outcome = match acceptance with
+    | Accepted -> "accepted"
+    | Rejected _ -> "rejected" in
   let error = match acceptance with Accepted -> None | Rejected detail -> Some detail in
   let details = `Assoc
     (identity_fields Host_acceptance ~observation_id:observation.observation_id
        ~runtime_id:observation.runtime_id
      @ [ "outcome", `String outcome
        ; "error_message", Json_encode.string_opt error ]) in
-  Log.Telemetry.emit level ?keeper_name ?turn_id ~details
+  Log.Telemetry.emit Log.Info ?keeper_name ?turn_id ~details
     (Printf.sprintf "runtime host acceptance: observation=%s outcome=%s"
        observation.observation_id outcome);
   { observation with host_acceptance = Some acceptance }

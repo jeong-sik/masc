@@ -240,7 +240,11 @@ let wait_for_approval turn ~decided ~result =
     turn.on_continuation_committed ();
     (match Gate.reconcile ~config:turn.config ~meta:turn.start.meta with
      | Ok () -> ()
-     | Error detail -> Log.Keeper.warn "direct Gate reconciliation: %s" detail);
+     | Error Gate.Owner_stopping ->
+       Log.Keeper.debug ~keeper_name
+         "direct Gate reconciliation left to the next start: the Owner is stopping"
+     | Error (Gate.Not_reconciled detail) ->
+       Log.Keeper.warn ~keeper_name "direct Gate reconciliation: %s" detail);
     Error
       (ends
          (Outcome.answered ~text:(words_before_waiting result) ~turn_ref:turn.start.turn_ref

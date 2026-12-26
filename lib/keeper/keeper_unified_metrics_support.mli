@@ -37,7 +37,6 @@ val record_keeper_total_cost_usd :
 
 val record_keeper_idle_seconds : keeper_name:string -> idle_seconds:int -> unit
 val turn_latency_bucket : int -> string
-val long_turn_warn_threshold_ms : int
 val record_turn_latency_bucket : keeper:string -> latency_ms:int -> unit
 
 val record_turn_latency_by_model_bucket :

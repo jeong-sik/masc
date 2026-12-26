@@ -2145,7 +2145,9 @@ let start_for_host_if_enabled (host : host_runtime) =
     | Env_config_discord.Enabled ->
       (match bot_token_opt () with
        | None ->
-         Log.Server.warn
+         (* A fresh workspace has every connector on, so a missing token only
+            means that nobody has set this one up. *)
+         Log.Server.info
            "DISCORD_BOT_TOKEN is unset; in-process Discord gateway not started";
          Ok ()
        | Some token ->

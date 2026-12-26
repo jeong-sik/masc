@@ -304,9 +304,6 @@ val publication_error_to_string : publication_error -> string
 val resolver_snapshot_error_to_string
   :  Agent_core.Exact_output.resolver_snapshot_error
   -> string
-val binding_component_to_string
-  :  Agent_core.Exact_output.resolver_binding_component
-  -> string
 val lane_resolution_error_to_string : lane_resolution_error -> string
 
 module For_testing : sig

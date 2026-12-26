@@ -123,15 +123,15 @@ let inspect_from_list ~list_volumes ~fallback_inspect =
   fun ~volume ->
     match load () with
     | List_failed detail -> Error detail
-    | List_non_array json -> Ok json
+    | List_non_array json -> Ok (Some json)
     | Listed { by_name; complete } ->
       if not complete
-      then fallback_inspect ~volume
+      then Result.map Option.some (fallback_inspect ~volume)
       else (
         match Hashtbl.find_opt by_name volume with
-        | Some [ entry ] -> Ok (`List [ entry ])
-        | Some ((_ :: _ :: _) as entries) -> Ok (`List (List.rev entries))
-        | Some [] | None -> Error (Printf.sprintf "volume not found: %s" volume))
+        | Some [ entry ] -> Ok (Some (`List [ entry ]))
+        | Some ((_ :: _ :: _) as entries) -> Ok (Some (`List (List.rev entries)))
+        | Some [] | None -> Ok None)
 ;;
 
 let read_image ~path = Systhread_host.run ~label:__FUNCTION__ (fun () -> Fs.read_image ~path)
@@ -284,7 +284,11 @@ let report ~notices ~post ~keeper_name ~(volume : Watch.volume)
      | Some
          { Watch.result =
              ( Ok { state = Fs.Clean; _ }
-             | Error (Watch.Inspect_refused _ | Watch.Inspect_unparsed _ | Watch.Image_unreadable _) )
+             | Error
+                 ( Watch.Volume_absent
+                 | Watch.Inspect_refused _
+                 | Watch.Inspect_unparsed _
+                 | Watch.Image_unreadable _ ) )
          ; _
          }
      | None -> ())
@@ -294,13 +298,21 @@ let report ~notices ~post ~keeper_name ~(volume : Watch.volume)
      | Some
          { Watch.result =
              ( Ok { state = Fs.Clean | Fs.Errors_recorded _; _ }
-             | Error (Watch.Inspect_refused _ | Watch.Inspect_unparsed _ | Watch.Image_unreadable _) )
+             | Error
+                 ( Watch.Volume_absent
+                 | Watch.Inspect_refused _
+                 | Watch.Inspect_unparsed _
+                 | Watch.Image_unreadable _ ) )
          ; _
          }
      | None ->
-       Log.Server.warn
-         "keeper volume filesystem unread keeper=%s volume=%s: %s"
-         keeper_name volume.name (Watch.failure_to_string failure))
+       (match failure with
+        | Watch.Volume_absent ->
+          Log.Server.info "keeper volume absent keeper=%s volume=%s" keeper_name volume.name
+        | Watch.Inspect_refused _ | Watch.Inspect_unparsed _ | Watch.Image_unreadable _ ->
+          Log.Server.warn
+            "keeper volume filesystem unread keeper=%s volume=%s: %s"
+            keeper_name volume.name (Watch.failure_to_string failure)))
 ;;
 
 let observe_volume ~notices ~now ~inspect ~read_image ~post

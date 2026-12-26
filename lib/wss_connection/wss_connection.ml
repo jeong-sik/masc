@@ -303,7 +303,7 @@ let run_session ~sw ~heard ~setup =
 
 (* Runs on the connection's session switch, so [close] stops it. It stops
    after the event it adds: the reader that takes it stops reading, and the
-   gateway closes this connection when it opens the next one.
+   gateway closes this connection when it handles that event.
    [send_ping] serializes into Faraday, which raises on a closed serializer.
    An exception left to escape this fiber would fail the session switch and,
    through it, the gateway's switch, so it is reported like a driver error. *)

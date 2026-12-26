@@ -299,16 +299,6 @@ let warn_rejected_exact_output_slots ~turned_off_ids ~gaps registry =
        Runtime_schema.exact_body_timeout_s_key)
 ;;
 
-let warn_rejected_exact_output_bindings registry =
-  List.iter
-    (fun (binding : Agent_core.Exact_output.rejected_target_binding) ->
-       Log.Server.warn
-         "exact_output: target %S excluded from the frozen resolver because its %s binding is missing; lane admission will decide whether required targets remain"
-         binding.target_ref
-         (Runtime_exact_output_registry.binding_component_to_string binding.component))
-    (Runtime_exact_output_registry.rejected_target_bindings registry)
-;;
-
 let warn_lane_without_a_target registry ~(lane : Runtime_config_load.exact_lane) ~feature =
   let lane_id = Standalone_lane.to_id lane in
   match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
@@ -333,7 +323,6 @@ let warn_lane_without_a_target registry ~(lane : Runtime_config_load.exact_lane)
    named where an operator reads the boot report. [gaps] are the ones the
    registry was built from. *)
 let report_exact_output_registry ~turned_off_ids ~gaps registry =
-  warn_rejected_exact_output_bindings registry;
   warn_rejected_exact_output_slots ~turned_off_ids ~gaps registry;
   Runtime_verifier_lane.report_verifier_exact_lane_admission ();
   warn_lane_without_a_target registry ~lane:Runtime_config_load.Librarian ~feature:"librarian";

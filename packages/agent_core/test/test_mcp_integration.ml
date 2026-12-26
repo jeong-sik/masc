@@ -246,7 +246,7 @@ let test_channel_preserves_full_results_and_flow_ownership () =
           (result.is_error = Some is_error);
         Alcotest.(check bool) "structured content is preserved" true
           (result.structured_content = Some arguments))
-      ["first response", false; "second\000response", true];
+      ["first response", false; String.make 300_000 'x', false; "second\000response", true];
     Mcp.Channel.close channel;
     (match Mcp.Channel.call_tool_full channel ~name:"echo" ~arguments:(`Assoc []) with
      | Error _ -> () | Ok _ -> Alcotest.fail "closed channel accepted a call");

@@ -14,6 +14,7 @@
   masc.runtime_verification_contract
   masc.apple_keychain
   masc.watched_work
+  masc.wire_line
   masc.egress_host
   (re_export masc.build_version)
   mtime

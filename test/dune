@@ -4570,6 +4570,7 @@
 (include stanzas/test_h2_request_fibers.inc)
 (include stanzas/test_dashboard_asset_worker.inc)
 
+(include stanzas/test_wire_line.inc)
 (include stanzas/test_h2_response_window.inc)
 (include stanzas/test_h2_response_resources.inc)
 (include stanzas/test_h2_listener_response_resources.inc)

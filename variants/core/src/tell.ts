@@ -2,9 +2,9 @@
 // lines that its author needs to read. What is wrong comes first, and each line
 // says where. The add-on writes the same lines, with its own verdicts.
 import { cssName } from './css.ts'
-import { nameOf } from './frames.ts'
+import { lengthOf, nameOf } from './frames.ts'
 import type { Bound, Reading } from './protocol.ts'
-import type { Stray } from './stray.ts'
+import { partOf, type Stray } from './stray.ts'
 import { local, type Made, swapped } from './studio.ts'
 import { verdictOf } from './verdict.ts'
 
@@ -26,17 +26,19 @@ export const lackingIn = ({ unnamed, missing, parts, misplaced, refused }: Made)
 ]
 
 function sayStray({ property, value, at, times, nearest }: Stray): string {
-  const hint = nearest ? `; var(${cssName(nearest.name)}) ${nearest.same ? 'looks the same' : 'is the nearest'}` : ''
+  const hint = nearest ? `; ${partOf(`var(${cssName(nearest.name)})`, nearest.share)} ${nearest.same ? 'looks the same' : 'is the nearest'}` : ''
   return `${property}: ${value} (${at}${times > 1 ? `, ${times}x` : ''})${hint}`
 }
 
 /** What is worth knowing and breaks nothing. */
 export const notesOn = ({ shown, bounds, fonts, stray, unfetched, lacking, stilled }: Made): string[] => [
   ...(stilled.length ? [`nothing runs in a drawing, so this was left out: ${some(stilled).join(', ')}`] : []),
-  ...shown.flatMap(({ seen: { frame, facts, whole } }) => (!frame.fixed && facts.height > whole.height ? [`the page is ${facts.height}px long at ${nameOf(frame)}, and only its first ${whole.height}px were drawn`] : [])),
+  ...shown.map(({ seen: { frame, facts, whole } }) => ({ frame, long: lengthOf(frame, facts.height), drawn: whole.height })).filter(({ long, drawn }) => long > drawn)
+    .map(({ frame, long, drawn }) => `the page is ${long}px long at ${nameOf(frame)}, and only its first ${drawn}px were drawn`),
   ...group('fonts', [
-    ...fonts.filter(swapped).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
-    ...fonts.filter(local).filter(f => !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
+    ...fonts.filter(f => !f.named).map(f => `no style gives some words a font; this browser sets them in "${f.drew}", and another can take a different one`),
+    ...fonts.filter(f => f.named && swapped(f)).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
+    ...fonts.filter(f => f.named && local(f) && !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
     ...unfetched.map(({ family, why }) => `"${family}" could not be fetched: ${why}`),
     ...lacking.map(({ family, letters }) => `"${family}" has no ${[...letters].join(', ')}; another font draws ${[...letters].length > 1 ? 'them' : 'it'}`),
   ]),

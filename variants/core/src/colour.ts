@@ -2,6 +2,8 @@
 
 export interface Colour { readonly l: number; readonly c: number; readonly h: number; readonly a: number }
 export type Rgb = readonly [number, number, number]
+/** A colour in hexadecimal digits, as `fromHex` reads it. */
+export type Hex = `#${string}`
 
 const TURN = 360
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n))

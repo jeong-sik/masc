@@ -1,6 +1,6 @@
 // Draws a sheet and tells its author what came of it.
 import type { Browser } from './eyes/browser.ts'
-import { draw, type Drawing, type Frame, type Region, type Seen } from './eyes/look.ts'
+import { draw, type Drawing, type Frame, type Region, type Seen, TALLEST } from './eyes/look.ts'
 import { type Asset, compose, type Composed, type Cut, face } from './compose.ts'
 import { toCss } from './css.ts'
 import { toWoff2 } from './cut.ts'
@@ -32,6 +32,8 @@ export interface Font {
   readonly drew: string
   /** Its letters are inside the page, so it looks the same everywhere. */
   readonly carried: boolean
+  /** Somebody wrote its name. Any other is what a browser takes for words that no style gives a font. */
+  readonly named: boolean
 }
 
 export interface Shown { readonly seen: Seen; readonly picture: Buffer; readonly glance: Buffer }
@@ -63,6 +65,10 @@ export interface Hand {
   /** An element of a sheet at its own size or larger, by a selector, or the whole of it. None when it is not drawn there. */
   look(job: Job, frame: Frame, where: string | undefined, scale: number): Promise<Sized | undefined>
 }
+
+// A page for a phone is looked at larger than it is, so its picture has more pixels than the page.
+const NARROW = 480, FINE = 2
+const fineness = ({ frame, whole }: Seen): number => (frame.width > NARROW ? 1 : Math.max(1, Math.min(FINE, TALLEST / whole.height)))
 
 const rules = (cuts: readonly Cut[], packed: boolean) => cuts.map(c => face(c, packed ? toWoff2(c.data) : undefined)).join('\n')
 /** The axes that a sheet moves by their own names. */
@@ -105,15 +111,15 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
   return {
     make: job => drawn(job,
       async (drawing, seen): Promise<Shown> => {
-        const picture = await drawing.picture(), { width, height } = seen.whole, { columns, scale } = folded(width, height)
+        const fine = fineness(seen), picture = await drawing.picture(undefined, fine), { width, height } = seen.whole, { columns, scale } = folded(width, height)
         // Only a page that is cut into columns has to be put together again.
-        return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale < 1 ? await drawing.picture(undefined, scale) : picture }
+        return { seen, picture, glance: columns > 1 ? (await fold(browser, { picture, width, height })).picture : scale === fine ? picture : await drawing.picture(undefined, scale) }
       },
       async (drawing, { leaving, parts, misplaced, stilled, missing }, shown, { cuts, unfetched, lacking }): Promise<Made> => {
-        const values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase()))
+        const values: Values = job.foundation?.values ?? new Map(), carried = new Set(cuts.map(c => c.family.toLowerCase())), names = written(job).toLowerCase()
         return {
           // A family draws the letters that it has, which can be the fewer ones on a page.
-          fonts: (await drawing.fonts()).map(({ asked, drew }) => { const own = drew.find(d => same(asked, d)); return { asked, drew: own ?? drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && own !== undefined } }),
+          fonts: (await drawing.fonts()).map(({ asked, drew }) => { const own = drew.find(d => same(asked, d)); return { asked, drew: own ?? drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && own !== undefined, named: SYSTEM.test(asked) || names.includes(asked.toLowerCase()) } }),
           stray: strays(await drawing.styles(), values),
           page: leaving(rules(cuts, true)),
           shown, parts, misplaced, stilled, missing, unfetched, lacking,

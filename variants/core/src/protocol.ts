@@ -168,8 +168,10 @@ export type Ask = Question['ask']
 
 export interface Shown {
   readonly frame: string
+  /** In pixels of the page. */
   readonly width: number
   readonly height: number
+  /** Of a narrow frame it has more pixels than the page, up to two for each. */
   readonly picture: Sha
   /** The picture cut into columns, at a size that a model reads. */
   readonly glance: Sha

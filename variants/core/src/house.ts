@@ -10,7 +10,7 @@ import { verdictOf } from './verdict.ts'
 
 const same = ({ say, like, meant }: Measured) => JSON.stringify([like ?? say, meant])
 
-export const house = (seen: readonly Seen[]): Bound[] => CHECKS.map(({ check, text, low, high }) => {
+export const house = (seen: readonly Pick<Seen, 'frame' | 'measured'>[]): Bound[] => CHECKS.map(({ check, text, low, high }) => {
   const all = seen.flatMap(({ frame, measured }) => measured.filter(m => m.check === check).map(m => ({ m, frame: nameOf(frame) }))), ends = { ...(low ? { low } : {}), ...(high ? { high } : {}) }
   const worse = (a: Pick<Reading, 'value'>, b: Pick<Reading, 'value'>) => (low ? toNumber(a.value) - toNumber(b.value) : toNumber(b.value) - toNumber(a.value))
   const readings = [...Map.groupBy(all, ({ m }) => same(m)).values()].map((here): Reading => {

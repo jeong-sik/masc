@@ -1,8 +1,10 @@
 // What a drawing turned out to be, read from the laid-out page. Nothing of its
 // own runs there, and no timer does: it only reads.
+import type { Hex } from '../colour.ts'
 import { type Boxes, readBoxes } from './boxes.ts'
 import { inside, type Meant } from './inside.ts'
 import { type Meeting, readMeetings } from './meetings.ts'
+import { type Pattern, patternOf } from './nodes.ts'
 import { type Block, type Line, readWords, type Words } from './words.ts'
 
 export type { Box, Control, Figure } from './boxes.ts'
@@ -15,7 +17,9 @@ export interface Facts extends Boxes {
   readonly height: number
   /** How far the page runs past the right edge of the screen. */
   readonly spill: number
-  readonly page: string
+  /** The colour that everything stands on, and what lies over that colour. */
+  readonly page: Hex
+  readonly behind: Pattern | undefined
   readonly lines: readonly Line[]
   readonly meetings: readonly Meeting[]
   /** By the place that a fault names. */
@@ -28,11 +32,12 @@ export interface Facts extends Boxes {
 export function readPage(mark: string): Facts {
   const tools = inside(mark), words = readWords(tools), { points, meetings } = readMeetings(words), { root, width } = tools
   return {
-    width, height: Math.ceil(root.scrollHeight), page: tools.hex(tools.ground),
+    width, height: Math.ceil(root.scrollHeight), page: tools.hex(tools.under(document.body) ?? tools.ground),
+    behind: [document.body, root].map(e => patternOf(tools.style(e).backgroundImage)).find(Boolean),
     // A page that cannot be scrolled sideways cuts off what runs past its edge.
     spill: tools.stays ? 0 : Math.max(0, root.scrollWidth - width),
     lines: words.lines.map((l, i) => ({ ...l, ...points[i]! })), meetings, blocks: words.blocks, families: words.families,
     ...readBoxes(tools), meant: tools.meant,
   }
 }
-readPage.uses = [inside, readWords, readMeetings, readBoxes]
+readPage.uses = [inside, readWords, readMeetings, readBoxes, patternOf]

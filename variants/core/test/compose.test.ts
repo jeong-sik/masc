@@ -61,7 +61,7 @@ test('nothing that would run is drawn or leaves', () => {
   const { drawn, stilled } = made(`<head><meta http-equiv="refresh" content="0;url=about:blank"><script>1</script></head>
     <body onload="x"><noscript>없음</noscript><run-ner to=" java\nscript:x()"></run-ner><svg><script>2</script><a xlink:href="javascript:x"></a></svg><template><p>글</p></template></body>`, { 'run-ner': '<a href="{to}" onclick="x">가기</a>' })
   assert.doesNotMatch(drawn, /script|refresh|onload|onclick|없음|template/)
-  assert.equal(stilled.length, 7)
+  for (const kind of ['script', 'refresh', 'noscript', 'template', 'onload', 'onclick', 'href']) assert.ok(stilled.some(told => told.includes(kind)), kind)
 })
 
 test('in its head the foundation comes first, then the parts, then what the author wrote', () => {

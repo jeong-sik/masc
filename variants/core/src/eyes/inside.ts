@@ -1,5 +1,6 @@
 // What the functions that read a page share. It runs inside the page: `run`
 // sends it there as text together with the functions that name it in `uses`.
+import type { Hex } from '../colour.ts'
 
 export type Paint = readonly [red: number, green: number, blue: number, alpha: number]
 /** In page coordinates, in CSS pixels. */
@@ -31,7 +32,7 @@ export function inside(mark: string) {
     const a = top[3], one = (i: 0 | 1 | 2) => top[i] * a + under[i] * (1 - a)
     return [one(0), one(1), one(2), 1]
   }
-  const hex = (c: Paint) => `#${[c[0], c[1], c[2]].map(v => Math.round(v).toString(16).padStart(2, '0')).join('')}`
+  const hex = (c: Paint): Hex => `#${[c[0], c[1], c[2]].map(v => Math.round(v).toString(16).padStart(2, '0')).join('')}`
 
   const styles = new Map<Element, CSSStyleDeclaration>()
   const style = (e: Element) => { let s = styles.get(e); if (!s) { s = getComputedStyle(e); styles.set(e, s) } return s }

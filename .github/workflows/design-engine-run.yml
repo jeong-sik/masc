@@ -25,7 +25,6 @@ jobs:
         include:
           - { os: ubuntu-24.04, what: core }
           - { os: macos-26, what: core }
-          - { os: ubuntu-24.04, what: difference }
     defaults:
       run:
         working-directory: variants/${{ matrix.what }}

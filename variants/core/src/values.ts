@@ -2,9 +2,14 @@
 // one after what it needs.
 import { type Colour, clear, contrast, mix } from './colour.ts'
 import { type Expression, namesIn, Refusal, refuse, type Span, type Unit, type Value } from './expression.ts'
-import { type Foundation, type Problem, type Read, SCREEN } from './foundation.ts'
+import { type Facet, type Foundation, type Problem, type Read, SCREEN } from './foundation.ts'
 
-export interface Settled { readonly light: Value; readonly dark: Value | undefined }
+export interface Settled {
+  readonly light: Value
+  readonly dark: Value | undefined
+  /** The heading that it stands under. */
+  readonly facet: Facet | undefined
+}
 export type Values = ReadonlyMap<string, Settled>
 
 function combine(op: '+' | '-' | '*' | '/', a: Value, b: Value): Value {
@@ -84,7 +89,7 @@ export function settle(foundation: Foundation, names: readonly string[]): Read<V
       const follows = namesIn(d.value).some(n => values.get(n)?.dark)
       const dark = d.dark ? compute(d.dark, from('dark')) : follows ? compute(d.value, from('dark')) : undefined
       if (dark && dark.kind !== light.kind) refuse('the light and the dark value are of different kinds')
-      values.set(name, { light, dark })
+      values.set(name, { light, dark, facet: d.facet })
     } catch (problem) {
       if (!(problem instanceof Refusal)) throw problem
       problems.push({ line: d.line, why: problem.message })

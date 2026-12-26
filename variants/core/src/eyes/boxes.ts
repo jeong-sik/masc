@@ -8,14 +8,9 @@ export interface Box {
   readonly fill: string | null
   /** The plain colour around it, or null over a picture or gradient. */
   readonly on: string | null
-  readonly gradient: boolean
   readonly border: readonly [number, number, number, number]
-  /** The colour of the first of its sides that is drawn. */
-  readonly edge: string | null
   readonly radius: number
   readonly shadow: boolean
-  readonly blur: boolean
-  readonly chars: number
   /** It runs along with the words, as a marker pen does. */
   readonly inline: boolean
   /** How many framed boxes it sits in. */
@@ -44,9 +39,7 @@ export interface Row { readonly at: string; readonly marks: readonly string[]; r
 
 export interface Boxes {
   readonly boxes: readonly Box[]
-  readonly rows: readonly { readonly at: string; readonly n: number; readonly framed: number; readonly w: number }[]
   readonly runs: readonly Row[]
-  readonly gaps: readonly number[]
   readonly controls: readonly Control[]
   readonly figures: readonly Figure[]
   readonly pictures: readonly { readonly at: string; readonly broken: boolean; readonly named: boolean }[]
@@ -59,9 +52,9 @@ export interface Boxes {
 }
 
 export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, hidden, ground, under, kids: inOrder, placeOf }: Inside): Boxes {
-  const boxes: Box[] = [], framedAt = new Map<Element, number>(), rows: { at: string; n: number; framed: number; w: number }[] = [], runs: Row[] = []
+  const boxes: Box[] = [], framedAt = new Map<Element, number>(), runs: Row[] = []
   const controls: Control[] = [], figures: Figure[] = [], pictures: { at: string; broken: boolean; named: boolean }[] = [], floating: Rect[] = []
-  const gaps: number[] = [], moves = new Set<number>(), spilling: string[] = [], sideways: { at: string; by: number }[] = []
+  const moves = new Set<number>(), spilling: string[] = [], sideways: { at: string; by: number }[] = []
   const FAINT = 0.05
   const seconds = (list: string) => list.split(',').map(t => (t.trim().endsWith('ms') ? parseFloat(t) : parseFloat(t) * 1000))
   const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
@@ -84,17 +77,16 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
     if (r.width < 1 || r.height < 1) continue
     const fill = paint(s.backgroundColor), tag = e.localName
     const place = () => ({ at: placeOf(e), x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height) })
-    const border = [sideOf(s, 'Top'), sideOf(s, 'Right'), sideOf(s, 'Bottom'), sideOf(s, 'Left')] as const, side = SIDES[border.findIndex(Boolean)]
+    const border = [sideOf(s, 'Top'), sideOf(s, 'Right'), sideOf(s, 'Bottom'), sideOf(s, 'Left')] as const
     const shadow = s.boxShadow !== 'none', gradient = s.backgroundImage.includes('gradient(')
     const framed = border.filter(Boolean).length >= 3 || shadow || (fill[3] > FAINT && parseFloat(s.borderTopLeftRadius) > 0)
     const above = e.parentElement ? framedAt.get(e.parentElement) ?? 0 : 0
     framedAt.set(e, above + (framed && r.width > 120 && r.height > 48 ? 1 : 0))
-    if (fill[3] > 0.02 || gradient || shadow || side) {
+    if (fill[3] > 0.02 || gradient || shadow || border.some(Boolean)) {
       const around = under(e.parentElement)
       boxes.push({
-        ...place(), fill: fill[3] > 0.02 ? hex(over(fill, around ?? ground)) : null, on: around && hex(around), gradient, border, inline: s.display === 'inline',
-        edge: side ? hex(over(paint(s[`border${side}Color`]), around ?? ground)) : null, radius: Math.min(parseFloat(s.borderTopLeftRadius) || 0, r.height / 2),
-        shadow, blur: (s.backdropFilter || 'none') !== 'none', chars: (e.textContent ?? '').trim().length, depth: above,
+        ...place(), fill: fill[3] > 0.02 ? hex(over(fill, around ?? ground)) : null, on: around && hex(around), border, inline: s.display === 'inline',
+        radius: Math.min(parseFloat(s.borderTopLeftRadius) || 0, r.height / 2), shadow, depth: above,
       })
       if ((s.position === 'fixed' || s.position === 'sticky') && fill[3] > FAINT) floating.push({ left: r.left + scrollX, top: r.top + scrollY, right: r.right + scrollX, bottom: r.bottom + scrollY })
     }
@@ -112,7 +104,7 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
     }
     if (r.right > width + 1 && spilling.length < 5 && !(e.parentElement && e.parentElement.getBoundingClientRect().right > width + 1) && r.right + scrollX <= root.scrollWidth + 1) spilling.push(placeOf(e))
 
-    // Siblings of one width side by side, and the space between siblings.
+    // The spaces between siblings.
     const kids = [...inOrder(e)].filter(k => shown(k)).map(k => ({ k, r: k.getBoundingClientRect() })).filter(k => k.r.width > 0 && k.r.height > 0)
     interface Step { down: boolean; gap: number }
     const steps = kids.slice(1).map((next, i): Step | undefined => {
@@ -120,7 +112,6 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
       if (down >= -0.5 && b.left < a.right && a.left < b.right) return { down: true, gap: tenth(down) }
       return along >= -0.5 && b.top < a.bottom && a.top < b.bottom ? { down: false, gap: tenth(along) } : undefined
     })
-    for (const step of steps) if (step && step.gap >= 1) gaps.push(step.gap)
     const alike = (a: Element, b: Element) => tag !== 'svg' && a.localName === b.localName && (a.classList[0] === b.classList[0] || /^(ul|ol|dl)$/.test(tag))
     for (let i = 0; i < steps.length;) {
       const first = steps[i]!
@@ -130,15 +121,6 @@ export function readBoxes({ root, width, tenth, paint, over, hex, style, shown, 
       if (end - i >= FEWEST) runs.push({ at: placeOf(e), marks: kids.slice(i, end + 1).map(k => placeOf(k.k)), down: first!.down, gaps: steps.slice(i, end).map(x => x!.gap) })
       i = Math.max(end, i + 1)
     }
-    const first = kids[0]
-    const FEWEST = 3, MOST = 6, NARROWEST = 80
-    if (first && kids.length >= FEWEST && kids.length <= MOST && first.r.width > NARROWEST && kids.every(k => Math.abs(k.r.top - first.r.top) < 3 && Math.abs(k.r.width - first.r.width) < 3)) {
-      const framedKids = kids.filter(({ k }) => {
-        const t = style(k), sides = SIDES.filter(d => t[`border${d}Style`] !== 'none' && parseFloat(t[`border${d}Width`]) > 0).length
-        return paint(t.backgroundColor)[3] > FAINT || sides >= 3 || t.boxShadow !== 'none'
-      }).length
-      rows.push({ at: placeOf(e), n: kids.length, framed: framedKids, w: tenth(first.r.width) })
-    }
   }
-  return { boxes, rows, runs, gaps, controls, figures, pictures, sideways, floating, moves: [...moves], spilling }
+  return { boxes, runs, controls, figures, pictures, sideways, floating, moves: [...moves], spilling }
 }

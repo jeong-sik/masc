@@ -101,27 +101,19 @@ val paused_status : string
 (** The [status] the operator snapshot gives a paused Keeper, in place of its
     {!surface_status}. *)
 
+val keeper_health_state :
+  meta:keeper_meta ->
+  lifecycle:Keeper_registry.Lifecycle_reading.t option ->
+  keeper_health
+(** The health that {!keeper_diagnostic_json} publishes for the same reading. *)
+
 val keeper_health_to_string : keeper_health -> string
 (** Wire spelling of a health reading. *)
 
-val keeper_health_of_string_opt : string -> keeper_health option
-(** Strict inverse of {!keeper_health_to_string}; [None] outside the published
-    vocabulary. Callers that must resolve a value anyway go through
-    {!keeper_diagnostic_health}, which resolves to [KH_unknown] with a warning. *)
+val keeper_surface_status : keeper_health -> string
 
-val keeper_diagnostic_health :
-  diagnostic:Yojson.Safe.t -> source:string -> keeper_health
-(** Health as the diagnostic reports it.
-
-    An unreadable [health_state] (missing, or a word outside the closed
-    set) resolves to [KH_unknown] with a warning, distinct from the known
-    [KH_offline] reading: the reader could not tell, and that stays visible
-    instead of masquerading as offline. [source] names the caller in that
-    warning. *)
-
-val keeper_surface_status :
-  diagnostic:Yojson.Safe.t ->
-  string
+val keeper_recoverable : keeper_health -> bool
+(** Whether [keeper_recover] may restart a Keeper of this health. *)
 
 (** Derive pipeline stage directly from phase.
     Deterministic mapping, no 30s recency heuristic. *)

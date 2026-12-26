@@ -25,9 +25,7 @@ type refusal =
     ; observations : Yojson.Safe.t list
     }
   | Owner_exited of { run : run_identity }
-  | Authority_moved of { detail : string }
-
-type stage = Before_dispatch | Execution
+  | Authority_moved of Yojson.Safe.t
 
 type phase =
   | Captured
@@ -38,7 +36,7 @@ type phase =
   | Commit_unknown of Lane_addon_request_progress.commit * Yojson.Safe.t
   | Finished of Lane_addon_request_progress.commit
   | Conflicted of Lane_addon_request_progress.commit * Yojson.Safe.t
-  | Rejected of { stage : stage; refusal : refusal }
+  | Rejected of refusal
   | Subdividing of refusal * Lane_addon_request_progress.successor
   | Subdivided of refusal * Lane_addon_request_progress.successor
 
@@ -72,10 +70,6 @@ let observation_of = function
   | Progress.Waiting json -> Waiting json
   | Progress.Outcome_unknown json -> Outcome_unknown json
   | Progress.Absent json -> Absent json
-
-let stage_of = function
-  | Progress.Before_dispatch -> Before_dispatch
-  | Progress.Execution -> Execution
 
 (* RFC-0489 §2.2 and §2.6 — the two evidence shapes layer 3 writes into an
    [Execution] refusal. [Run_ended] is what [evidence_json] puts down for a run
@@ -119,13 +113,13 @@ let ended_run evidence =
         | Some _ | None -> None))
   | _ -> None
 
-(* Refusals are re-labeled, not rewritten: the exact evidence bytes move into
-   the typed wrapper (or into [detail] for the before-dispatch change) so the
-   worker's existing validation reads the same structure as before. The one
-   decode is the run-ended shape above, which names no receipt to authenticate. *)
+(* Refusals are re-labeled, not rewritten: the evidence moves into the typed
+   wrapper as it was stored, so the worker's existing validation reads the same
+   structure as before. The one decode is the run-ended shape above, which names
+   no receipt to authenticate. *)
 let refusal_of stage evidence =
   match stage with
-  | Progress.Before_dispatch -> Authority_moved {detail = Yojson.Safe.to_string evidence}
+  | Progress.Before_dispatch -> Authority_moved evidence
   | Progress.Execution ->
     (match ended_run evidence with
      | Some refusal -> refusal
@@ -142,8 +136,7 @@ let view (phase : Progress.phase) =
   | Progress.Commit_unknown (commit, json) -> Commit_unknown (commit, json)
   | Progress.Finished commit -> Finished commit
   | Progress.Conflicted (commit, json) -> Conflicted (commit, json)
-  | Progress.Rejected {stage; evidence} ->
-    Rejected {stage = stage_of stage; refusal = refusal_of stage evidence}
+  | Progress.Rejected {stage; evidence} -> Rejected (refusal_of stage evidence)
   | Progress.Subdividing ({stage; evidence}, successor) ->
     Subdividing (refusal_of stage evidence, successor)
   | Progress.Subdivided ({stage; evidence}, successor) ->
@@ -156,5 +149,4 @@ let evidence_json = function
       "tools", `List (List.map Verification_run_registry.tool_observation_to_yojson tools);
       "observations", `List observations]
   | Owner_exited {run} -> `Assoc ["run", run_json run]
-  | Authority_moved {detail} ->
-    (try Yojson.Safe.from_string detail with _ -> `Null)
+  | Authority_moved evidence -> evidence

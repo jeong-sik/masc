@@ -29,29 +29,12 @@ let keeper_diagnostic_for_name (ctx : 'a context) ~(name : string) =
       let lifecycle = Keeper_status_bridge.runtime_lifecycle_reading ctx.config meta in
       let now_ts = Time_compat.now () in
       Ok
-        (Keeper_status_runtime.keeper_diagnostic_json
-           ~meta
-           ~lifecycle
-           ~history_items:[]
-           ~now_ts)
-
-let keeper_diagnostic_health_state json =
-  Json_util.get_string json "health_state" |> Option.map String.lowercase_ascii
-
-let keeper_diagnostic_recoverable json =
-  Json_util.get_bool json "recoverable" |> Option.value ~default:false
-
-let keeper_recovery_outcome after_diagnostic =
-  match keeper_diagnostic_health_state after_diagnostic with
-  | Some ("healthy" | "idle") when not (keeper_diagnostic_recoverable after_diagnostic) ->
-      (true, None)
-  | Some state ->
-      ( false,
-        Some
-          (Printf.sprintf
-             "keeper remained %s after recovery attempt"
-             state) )
-  | None -> (false, Some "keeper recovery did not return a health_state")
+        ( Keeper_status_runtime.keeper_health_state ~meta ~lifecycle,
+          Keeper_status_runtime.keeper_diagnostic_json
+            ~meta
+            ~lifecycle
+            ~history_items:[]
+            ~now_ts )
 
 (** {1 Domain-specific action handlers} *)
 
@@ -101,18 +84,17 @@ let execute_keeper_probe (ctx : 'a context) keeper =
   let* status_json =
     dispatch_keeper_json ctx ~tool_name:"masc_keeper_status" ~args:status_args
   in
-  let* diagnostic = keeper_diagnostic_for_name ctx ~name in
+  let* _health, diagnostic = keeper_diagnostic_for_name ctx ~name in
   Ok (`Assoc [ ("status", status_json); ("diagnostic", diagnostic) ])
 
 let execute_keeper_recover (ctx : 'a context) keeper =
   let* (resolved_name, _meta) =
     resolve_keeper_meta_for_name ctx ~name:(Keeper_id.Keeper_name.to_string keeper)
   in
-  let* before_diagnostic = keeper_diagnostic_for_name ctx ~name:resolved_name in
-  let recoverable =
-    Json_util.get_bool before_diagnostic "recoverable" |> Option.value ~default:false
+  let* before_health, before_diagnostic =
+    keeper_diagnostic_for_name ctx ~name:resolved_name
   in
-  if not recoverable then
+  if not (Keeper_status_runtime.keeper_recoverable before_health) then
     Ok
       (`Assoc
         [
@@ -129,9 +111,17 @@ let execute_keeper_recover (ctx : 'a context) keeper =
       dispatch_keeper_json ctx ~tool_name:"masc_keeper_up"
         ~args:(`Assoc [ ("name", `String resolved_name) ])
     in
-    let* after_diagnostic = keeper_diagnostic_for_name ctx ~name:resolved_name in
-    let recovered, skipped_reason =
-      keeper_recovery_outcome after_diagnostic
+    let* after_health, after_diagnostic =
+      keeper_diagnostic_for_name ctx ~name:resolved_name
+    in
+    let recovered = not (Keeper_status_runtime.keeper_recoverable after_health) in
+    let skipped_reason =
+      if recovered then None
+      else
+        Some
+          (Printf.sprintf
+             "keeper remained %s after recovery attempt"
+             (Keeper_status_runtime.keeper_health_to_string after_health))
     in
     Ok
       (`Assoc

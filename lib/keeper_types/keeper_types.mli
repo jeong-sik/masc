@@ -15,7 +15,6 @@ type keeper_health =
   | KH_idle
   | KH_failing
   | KH_offline
-  | KH_unknown
 
 (** {1 Per-tool usage tracking} *)
 

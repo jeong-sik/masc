@@ -1523,13 +1523,11 @@ let () =
             (test_claude_panel_effort_ignores_http_catalog requested expected_effort expected_thinking))
           ["panel omission keeps native defaults", None, None, None;
            "panel explicit none disables native thinking", Some Llm_provider.Reasoning_effort.None_, None, Some "disabled";
-           "panel minimal keeps native low admission", Some Minimal, Some "low", None;
            "panel low ignores a colliding HTTP ladder", Some Low, Some "low", None;
            "panel medium ignores a colliding HTTP ladder", Some Medium, Some "medium", None;
            "panel high ignores a colliding HTTP ladder", Some High, Some "high", None;
            "panel xhigh ignores a colliding HTTP ladder", Some XHigh, Some "xhigh", None;
-           "panel max ignores a colliding HTTP ladder", Some Max, Some "max", None;
-           "panel ultra keeps native max admission", Some Ultra, Some "max", None])
+           "panel max ignores a colliding HTTP ladder", Some Max, Some "max", None])
     ; ( "panelist routing"
       , [ test_case "vendor token usage conventions" `Quick
             test_official_client_usage_preserves_vendor_cache_conventions

@@ -889,14 +889,10 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
           ; admission_timeout_s = Float.min timeout_s execution.timeout_s
           }
         in
-        let reasoning_effort =
-          Option.map Runtime_claude_command.cli_admitted_reasoning_effort
-            runtime.model.reasoning_effort
-        in
         (match
            Runtime_claude_code.run_turn
              ~dynamic_tools:[ tool ]
-             ?reasoning_effort
+             ?reasoning_effort:runtime.model.reasoning_effort
              ~on_stream_event:(function
                | Runtime_claude_stream_event.Provider_retry_observed retry ->
                  refusal_before_deadline :=

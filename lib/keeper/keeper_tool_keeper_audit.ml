@@ -48,12 +48,8 @@ let requested_names ~(config : Workspace.config) args =
 
 let status ~(config : Workspace.config) (meta : keeper_meta) =
   let lifecycle = Keeper_status_bridge.runtime_lifecycle_reading config meta in
-  let now_ts = Time_compat.now () in
-  let diagnostic =
-    Keeper_status_runtime.keeper_diagnostic_json
-      ~meta ~lifecycle ~history_items:[] ~now_ts
-  in
-  Keeper_status_runtime.keeper_surface_status ~diagnostic
+  Keeper_status_runtime.keeper_health_state ~meta ~lifecycle
+  |> Keeper_status_runtime.keeper_surface_status
 
 let item ~(config : Workspace.config) requested_name =
   let meta_result = read_meta_resolved config requested_name in

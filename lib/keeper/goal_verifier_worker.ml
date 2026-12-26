@@ -370,31 +370,15 @@ let restored_receipt retained =
   | View.Committing commit | View.Commit_unknown (commit,_) | View.Finished commit
   | View.Conflicted (commit,_) ->
     decode_judgment commit.judgment
-  | View.Rejected {stage; refusal} ->
-    (match stage, refusal with
-     | View.Execution, View.Reviewer_refused r ->
-       let* receipt, _ = decode (refusal_receipt retained r) in Ok (Some receipt)
-     | View.Before_dispatch, View.Authority_moved _ ->
-       let* _ = moved_authority retained (View.evidence_json refusal) in Ok None
-     | (View.Execution, View.Authority_moved _)
-     | (View.Before_dispatch,
-        (View.Reviewer_refused _ | View.Run_ended _ | View.Owner_exited _)) ->
-       invalid "Goal refusal evidence does not match its refusal stage"
-     (* RFC-0489 §2.2/§2.6: a run that ended without a verdict, or an original
-        whose owner exited, left no receipt to restore. Authenticate its fixed
-        run before returning None so foreign run evidence cannot pass as ours. *)
-     | View.Execution, View.Run_ended {run; _} ->
-       let* () = verify_fixed_run retained ~mismatch:"Goal run end differs from its fixed run" run in
-       Ok None
-     | View.Execution, View.Owner_exited {run} ->
-       let* () = verify_fixed_run retained ~mismatch:"Goal owner-less dispatch differs from its fixed run" run in
-       Ok None)
-  | View.Subdividing (refusal,_) | View.Subdivided (refusal,_) ->
+  | View.Rejected refusal | View.Subdividing (refusal,_) | View.Subdivided (refusal,_) ->
     (match refusal with
      | View.Reviewer_refused r ->
        let* receipt, _ = decode (refusal_receipt retained r) in Ok (Some receipt)
-     | View.Authority_moved _ ->
-       let* _ = moved_authority retained (View.evidence_json refusal) in Ok None
+     | View.Authority_moved evidence ->
+       let* _ = moved_authority retained evidence in Ok None
+     (* RFC-0489 §2.2/§2.6: a run that ended without a verdict, or an original
+        whose owner exited, left no receipt to restore. Authenticate its fixed
+        run before returning None so foreign run evidence cannot pass as ours. *)
      | View.Run_ended {run; _} ->
        let* () = verify_fixed_run retained ~mismatch:"Goal run end differs from its fixed run" run in
        Ok None
@@ -438,18 +422,18 @@ let observed_receipt retained =
       Result.map Option.some (decode (receipt_of_json retained encoded))
     | View.Captured | View.Dispatch_pending None
     | View.Dispatch_pending (Some (View.Outcome_unknown _ | View.Waiting _ | View.Absent _))
-    | View.Rejected {stage=View.Before_dispatch; _}
+    | View.Rejected (View.Authority_moved _)
     | View.Subdividing (View.Authority_moved _, _)
     | View.Subdivided (View.Authority_moved _, _) -> Ok None
     (* RFC-0489 §2.2/§2.6: a run that ended without a verdict has no receipt at
        all, so asking for one is not an error — there is nothing to restore. *)
-    | View.Rejected {stage=View.Execution; refusal=(View.Run_ended _ | View.Owner_exited _)}
+    | View.Rejected (View.Run_ended _ | View.Owner_exited _)
     | View.Subdividing ((View.Run_ended _ | View.Owner_exited _), _)
     | View.Subdivided ((View.Run_ended _ | View.Owner_exited _), _) ->
       Ok None
     | View.Judged _ | View.Committing _ | View.Commit_unknown _ | View.Finished _
     | View.Conflicted _
-    | View.Rejected {stage=View.Execution; refusal=(View.Reviewer_refused _ | View.Authority_moved _)}
+    | View.Rejected (View.Reviewer_refused _)
     | View.Subdividing (View.Reviewer_refused _, _)
     | View.Subdivided (View.Reviewer_refused _, _) ->
       invalid "Goal terminal observation lacks its original receipt"
@@ -485,7 +469,7 @@ let tool_observations retained =
          else invalid "Goal interrupted observation differs from its fixed run"
        | _ -> invalid "Goal unknown observation is malformed")
     | View.Captured | View.Admission_wait _ | View.Dispatch_pending None
-    | View.Rejected {stage=View.Before_dispatch; _}
+    | View.Rejected (View.Authority_moved _)
     | View.Subdividing (View.Authority_moved _, _)
     | View.Subdivided (View.Authority_moved _, _) -> Ok []
     | View.Dispatch_pending (Some (View.Waiting _ | View.Absent _)) ->
@@ -493,19 +477,19 @@ let tool_observations retained =
     (* RFC-0489 §2.2: a run that ended without a verdict still carries the tool
        observations it actually made, and the host publishes those with its
        cancelled/raised outcome. *)
-    | View.Rejected {stage=View.Execution; refusal=View.Run_ended {run; tools; _}}
+    | View.Rejected (View.Run_ended {run; tools; _})
     | View.Subdividing (View.Run_ended {run; tools; _}, _)
     | View.Subdivided (View.Run_ended {run; tools; _}, _) ->
       if run = goal_run retained.run then Ok tools
       else invalid "Goal run end differs from its fixed run"
-    | View.Rejected {stage=View.Execution; refusal=View.Owner_exited {run}}
+    | View.Rejected (View.Owner_exited {run})
     | View.Subdividing (View.Owner_exited {run}, _)
     | View.Subdivided (View.Owner_exited {run}, _) ->
       if run = goal_run retained.run then Ok []
       else invalid "Goal owner-less dispatch differs from its fixed run"
     | View.Judged _ | View.Committing _ | View.Commit_unknown _ | View.Finished _
     | View.Conflicted _
-    | View.Rejected {stage=View.Execution; refusal=(View.Reviewer_refused _ | View.Authority_moved _)}
+    | View.Rejected (View.Reviewer_refused _)
     | View.Subdividing (View.Reviewer_refused _, _)
     | View.Subdivided (View.Reviewer_refused _, _) ->
       invalid "Goal terminal observation lacks its original receipt"
@@ -586,8 +570,8 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
       | View.Captured | View.Admission_wait _ | View.Dispatch_pending _ | View.Judged _
       | View.Committing _ | View.Commit_unknown _ | View.Finished _ | View.Conflicted _
       | View.Rejected _ -> invalid "Goal child lacks its terminal parent" in
-    (* The refusal's stage says which evidence authorizes the child: an
-       execution refusal's receipt, or what moved before dispatch. *)
+    (* The refusal says which evidence authorizes the child: the reviewer's
+       receipt, the run that ended, or what moved before dispatch. *)
     let* () = match refusal with
       | View.Reviewer_refused r ->
         let* automatic_retry = retryable_refusal parent r in
@@ -598,8 +582,8 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
          | Some grant when grant.parent_digest = parent.record.request_digest ->
            decode (Verifier_review_owner.terminal_result disposition)
          | Some _ -> invalid "Goal explicit retry names another parent")
-      | View.Authority_moved _ ->
-        let* _ = moved_authority parent (View.evidence_json refusal) in
+      | View.Authority_moved evidence ->
+        let* _ = moved_authority parent evidence in
         (match explicit_retry with
          | None -> Ok ()
          | Some _ -> invalid "Goal explicit retry cannot follow a before-dispatch refusal")
@@ -661,9 +645,7 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
         | (View.Subdividing _ | View.Subdivided _), _ -> Ok ()
         | (View.Captured | View.Admission_wait _ | View.Dispatch_pending _ | View.Judged _
           | View.Committing _ | View.Commit_unknown _ | View.Finished _ | View.Conflicted _
-          | View.Rejected
-              {stage=_; refusal=(View.Reviewer_refused _ | View.Authority_moved _
-                                 | View.Run_ended _ | View.Owner_exited _)}), _ ->
+          | View.Rejected _), _ ->
           invalid "Goal successor parent changed during restoration"
       in
       let* child = restore_child parent successor in
@@ -674,7 +656,7 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
            && existing.record.request_id = child.record.request_id
            && Yojson.Safe.equal existing.record.summary child.record.summary
          then walk child tail else invalid "Goal inventory differs from its original linked child")
-    | View.Rejected {stage=View.Execution; refusal=View.Reviewer_refused r}, [] ->
+    | View.Rejected (View.Reviewer_refused r), [] ->
       let* retryable = retryable_refusal parent r in
       if not retryable || not automatic then Ok (Some parent) else allocate parent
     (* RFC-0489 §2.7. A run that ended without a verdict is not a reviewer
@@ -683,29 +665,27 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
        the next scan; a raised exception does not, because the same input would
        raise again on every scan, so only an explicit request asks again; an
        original whose owner exited never produced a verdict at all. *)
-    | View.Rejected {stage=View.Execution; refusal=View.Run_ended {cause; run; _}}, [] ->
+    | View.Rejected (View.Run_ended {cause; run; _}), [] ->
       let* () = verify_fixed_run parent ~mismatch:"Goal run end differs from its fixed run" run in
       (match cause with
        | View.Raised -> Ok (Some parent)
        | View.Cancelled | View.Retention_failed ->
          if not automatic then Ok (Some parent) else allocate parent)
-    | View.Rejected {stage=View.Execution; refusal=View.Owner_exited {run}}, [] ->
+    | View.Rejected (View.Owner_exited {run}), [] ->
       let* () = verify_fixed_run parent ~mismatch:"Goal owner-less dispatch differs from its fixed run" run in
       if not automatic then Ok (Some parent) else allocate parent
-    | View.Rejected {stage=View.Execution; refusal=View.Authority_moved _}, [] ->
-      invalid "Goal refusal evidence does not match its refusal stage"
-    | View.Rejected {stage=View.Before_dispatch; refusal}, [] ->
+    | View.Rejected (View.Authority_moved evidence), [] ->
       (* The same question met another lookup authority
          or answer format before dispatch. Its next attempt asks it again with
          the current authority, on a wake or an explicit request alike. *)
-      let* _ = moved_authority parent (View.evidence_json refusal) in
+      let* _ = moved_authority parent evidence in
       allocate parent
     | (View.Captured | View.Admission_wait _ | View.Dispatch_pending _ | View.Judged _
       | View.Committing _ | View.Commit_unknown _ | View.Finished _ | View.Conflicted _), [] ->
       Ok (Some parent)
     | (View.Captured | View.Admission_wait _ | View.Dispatch_pending _ | View.Judged _
       | View.Committing _ | View.Commit_unknown _ | View.Finished _ | View.Conflicted _
-      | View.Rejected {stage=(View.Before_dispatch | View.Execution); _}), _::_ ->
+      | View.Rejected _), _::_ ->
       invalid "Goal child exists without the original successor intent" in
   match related with
   | [] -> Ok None
@@ -740,7 +720,7 @@ let request_retry ~authority ~store ~installation_id ~package_id ~goal_id ~reque
       let* _ = select_frontier ~automatic:false ~authority ~store ~installation_id ~package_id
         ~goal_id ~request_id ~new_run in Ok () in
     match View.view (Progress.phase (progress parent)) with
-    | View.Rejected {stage=View.Execution; refusal=View.Reviewer_refused r} ->
+    | View.Rejected (View.Reviewer_refused r) ->
       let* _ = retryable_refusal parent r in
       let* _, disposition = decode (refusal_receipt parent r) in
       let* () = decode (Verifier_review_owner.terminal_result disposition) in
@@ -748,16 +728,14 @@ let request_retry ~authority ~store ~installation_id ~package_id ~goal_id ~reque
     (* RFC-0489 §2.7. A run that ended without a verdict has no receipt to
        authenticate and is not a retryable reviewer refusal, so the explicit
        request is what makes the next attempt. *)
-    | View.Rejected {stage=View.Execution; refusal=(View.Run_ended _ | View.Owner_exited _)} ->
+    | View.Rejected (View.Run_ended _ | View.Owner_exited _) ->
       spawn parent
-    | View.Rejected {stage=View.Execution; refusal=View.Authority_moved _} ->
-      invalid "Goal refusal evidence does not match its refusal stage"
     | View.Dispatch_pending (Some (View.Outcome_unknown _)) ->
       Error (Execution_pending "The original Goal verification outcome is unknown; no new review was started. Inspect its original run.")
     | View.Dispatch_pending (None | Some (View.Waiting _ | View.Absent _)) ->
       Error (Execution_pending "The original Goal verification may still be running; no new review was started. Inspect its original run.")
     | View.Captured | View.Admission_wait _ | View.Judged _ | View.Committing _ | View.Commit_unknown _
-    | View.Finished _ | View.Conflicted _ | View.Rejected {stage=View.Before_dispatch; _}
+    | View.Finished _ | View.Conflicted _ | View.Rejected (View.Authority_moved _)
     | View.Subdividing _ | View.Subdivided _ -> Ok ())
 
 let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
@@ -789,21 +767,19 @@ let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
              evidence=View.evidence_json (View.Owner_exited {run = goal_run retained.run})}) in
         Error (Execution_pending
           "The original Goal verification was left dispatched by an execution that ended without a verdict; the next attempt asks again.")
-      | View.Rejected {stage=View.Before_dispatch; refusal} ->
+      | View.Rejected (View.Authority_moved evidence) ->
         (* Already refused before dispatch: its next attempt asks again. *)
-        let* change = moved_authority retained (View.evidence_json refusal) in
+        let* change = moved_authority retained evidence in
         Error (Authority_changed change)
       (* RFC-0489 §2.2/§2.7. An original whose last run ended without a verdict
          must not be dispatched again by an ordinary call: the next attempt is a
          new original created from that run end, and a raised run waits for an
          explicit request. *)
-      | View.Rejected {stage=View.Execution;
-                       refusal=(View.Run_ended _ | View.Owner_exited _)} ->
+      | View.Rejected (View.Run_ended _ | View.Owner_exited _) ->
         Error (Execution_pending
           "The original Goal verification run ended without a verdict; the next attempt is recorded from that run end, not by replaying this one.")
       | View.Judged _ | View.Committing _ | View.Commit_unknown _ | View.Finished _ | View.Conflicted _
-      | View.Rejected {stage=View.Execution;
-                       refusal=(View.Reviewer_refused _ | View.Authority_moved _)}
+      | View.Rejected (View.Reviewer_refused _)
       | View.Subdividing _ | View.Subdivided _ ->
         invalid "Goal review frontier changed" in
     let* () = if V.question_matches retained.original authority then Ok ()

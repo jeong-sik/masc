@@ -66,16 +66,6 @@ let vote_comment_exn ~voter ~comment_id ~direction =
   | Ok _ -> ()
   | Error e -> Alcotest.fail (Board.show_board_error e)
 
-(** {1 Scoring contract} *)
-
-let test_up_scores_one () =
-  Alcotest.(check int) "Up → +1"
-    1 (Board_dispatch.karma_score_for_direction Board.Up)
-
-let test_down_scores_zero () =
-  Alcotest.(check int) "Down → 0"
-    0 (Board_dispatch.karma_score_for_direction Board.Down)
-
 (** {1 Empty ledger} *)
 
 let test_empty_ledger () =
@@ -468,10 +458,6 @@ let test_concurrent_get_all_karma_returns_same_value env =
 
 let () =
   Alcotest.run "Board_karma_ledger" [
-    "scoring", [
-      Alcotest.test_case "Up = +1" `Quick test_up_scores_one;
-      Alcotest.test_case "Down = 0" `Quick test_down_scores_zero;
-    ];
     "ledger", [
       Alcotest.test_case "empty ledger" `Quick (with_eio test_empty_ledger);
       Alcotest.test_case "upvote produces event" `Quick

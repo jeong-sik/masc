@@ -59,13 +59,14 @@ val reobserve : store -> (Board_paths.persisted_file * board_error) list
 
 (** {1 Voting} *)
 
-val current_vote_for_post :
+val current_votes :
   store ->
-  voter:string ->
-  post_id:string ->
-  (vote_direction option, board_error) Result.t
-(** Known vote direction in this store's readable source model. An incomplete
-    or unavailable vote source returns [Io_error], not a claim of no vote. *)
+  reader:Board_access.reader -> voter:string ->
+  targets:(reaction_target_type * string) list ->
+  (vote_direction option, board_error) Result.t list
+(** The vote this voter has on each target, in the order given, from one
+    observation of the store. An incomplete or unavailable vote source returns
+    [Io_error], not a claim of no vote. *)
 
 val vote :
   store ->
@@ -91,13 +92,6 @@ val vote :
     nonwrite leaves the model unchanged. Unknown file effects and interrupted
     model publication retain their exact source evidence and require a fresh
     store; a normal error does not authorize replay. *)
-
-val current_vote_for_comment :
-  store ->
-  voter:string ->
-  comment_id:string ->
-  (vote_direction option, board_error) Result.t
-(** Same readable-source rule as {!current_vote_for_post}. *)
 
 val vote_comment :
   store ->
@@ -151,10 +145,10 @@ val set_closed :
     is refused as [Validation_error] with no write. *)
 
 val reopen :
-  ?authorize:(post -> (unit, board_error) Result.t) ->
+  authorize:(post -> (unit, board_error) Result.t) ->
   store -> post_id:string -> (unit, board_error) Result.t
 (** Clears a post's [closed] state back to open. Idempotent: reopening an
-    already-open post is [Ok ()] after any supplied authorization check.
+    already-open post is [Ok ()] after the authorization check.
     Same permission boundary as [set_closed]. *)
 
 type cleanup_conditions

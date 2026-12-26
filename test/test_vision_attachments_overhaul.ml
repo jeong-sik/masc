@@ -1312,8 +1312,7 @@ let test_board_attachments_roundtrip () =
   let post_id = Board.Post_id.of_string "p-att-test-1" |> Result.get_ok in
   let author = Board.Agent_id.of_string "alice" |> Result.get_ok in
   let make_post attachment_ids : Board.post =
-    { patchbay_work = None
-    ; id = post_id
+    { id = post_id
     ; author
     ; title = "Visual report"
     ; body = "See attached screenshot"
@@ -1353,8 +1352,7 @@ let test_board_attachments_roundtrip () =
    | None -> fail "post_of_yojson returned None for non-empty attachment_ids");
 
   let comment : Board.comment =
-    { patchbay_work = None
-    ; id = Board.Comment_id.generate ()
+    { id = Board.Comment_id.generate ()
     ; post_id
     ; parent_id = None
     ; author

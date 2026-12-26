@@ -145,19 +145,6 @@ let[@inline] with_vote store content ~voter ~id f =
 let previous store vote_key =
   Option.map fst (Hashtbl.find_opt store.vote_log vote_key)
 
-let current_vote store content ~voter ~id =
-  with_vote store content ~voter ~id @@ fun vote key ->
-  with_lock store @@ fun () ->
-  if Hashtbl.mem (content.table store) key then
-    Ok (previous store (Board_vote_key.to_string vote))
-  else Error (content.missing id)
-
-let current_vote_for_post store ~voter ~post_id =
-  current_vote store posts ~voter ~id:post_id
-
-let current_vote_for_comment store ~voter ~comment_id =
-  current_vote store comments ~voter ~id:comment_id
-
 type receipt = {
   score : int;
   vote : Board_vote_key.t;
@@ -220,14 +207,7 @@ let admitted_vote ~reader observation =
 (* A custom audience predicate can yield, raise or re-enter the store. Capture
    the immutable parents and the votes together, then authorize outside both
    locks. *)
-let current_for_reader store ~reader ~voter ~target =
-  maybe_sweep store;
-  let* lookup = Result.map Result.ok (vote_lookup ~voter target) in
-  with_persist_lock store (fun () ->
-    with_lock store (fun () -> observe_vote_locked store lookup))
-  |> admitted_vote ~reader
-
-let current_for_reader_batch store ~reader ~voter ~targets =
+let current_votes store ~reader ~voter ~targets =
   maybe_sweep store;
   match List.map (vote_lookup ~voter) targets with
   | [] -> []

@@ -17,8 +17,7 @@ let agent_id_exn s =
     are the only fields Board_sort's formulas read; everything else is a
     fixed placeholder. *)
 let make_post ~id ~created_at ~votes_up ~votes_down ~reply_count () : Board.post =
-  { patchbay_work = None
-  ; id = post_id_exn id
+  { id = post_id_exn id
   ; author = agent_id_exn "sort-test-author"
   ; title = ""
   ; body = "fixture"

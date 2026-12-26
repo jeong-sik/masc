@@ -530,7 +530,7 @@ let test_all_persistence_stays_in_captured_workspace () =
       Alcotest.(check (list string)) "comment identity reloaded" [cid]
         (List.map (fun (c : Board.comment) -> Board.Comment_id.to_string c.id) comments);
       Alcotest.(check bool) "comment vote ledger reloaded" true
-        (board_ok (Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"a-voter" ~comment_id:cid)
+        (board_ok (Masc_test_deps.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"a-voter" ~comment_id:cid)
           = Some Board.Down);
       let reactions = board_ok (Board_dispatch.list_reactions_batch
         ~reader:Masc_board_handlers.Board_access.Operator

@@ -1401,8 +1401,7 @@ let agent_id_exn s =
   | Error _ -> Alcotest.fail (Printf.sprintf "invalid agent_id fixture: %s" s)
 
 let sample_own_post : Masc.Board.post =
-  { patchbay_work = None
-  ; id = post_id_exn "own-post-1"
+  { id = post_id_exn "own-post-1"
   ; author = agent_id_exn "test-keeper"
   ; title = "My earlier review"
   ; body = "Already said this exact thing."

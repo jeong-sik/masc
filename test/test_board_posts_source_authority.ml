@@ -837,7 +837,7 @@ let test_delete_cleanup_preserves_dependents base_path _workspace =
   let fresh = reloaded base_path 0 in
   load_comments fresh 0;
   Alcotest.(check int) "fresh reload has no orphan comments" 0
-    (List.length (Board.list_comments fresh ()));
+    (Hashtbl.length fresh.comments);
   ignore (require_post (create store "next write after settled deletion"));
   ignore (reloaded base_path 1)
 

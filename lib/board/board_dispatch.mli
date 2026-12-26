@@ -137,13 +137,6 @@ type board_sse_event =
       change : post_change;
     }
 
-type content_creation = Board_work.creation = New_post of Board.post | New_comment of Board.comment
-val set_work_resolution_observer : (Board_work_ref.t -> Board_work.resolution -> unit) -> unit
-val read_work : base_path:string -> Board_work_ref.t list -> (Board_work_ref.t * (Board_work.resolution, string) result) list
-val set_work_capture : (author:string -> content:string list -> Board_types.work_origin option) -> unit
-val set_content_creation_observer : (content_creation -> unit) -> unit
-(** Observe the committed row before downstream signal or audience projection. *)
-
 val set_board_signal_hook : (addressed_board_signal -> unit) -> unit
 (** Replace the in-process hook invoked from {!create_post}, {!add_comment},
     {!toggle_reaction}, {!vote}, and {!vote_comment}. *)
@@ -355,7 +348,7 @@ val list_recent_posts_matching_author_unchecked :
 
 val list_posts_after_cursor_unchecked : float * string option -> Board.post list
 (** Internal observer range in [updated_at ASC, post_id ASC] order, exclusive
-    of the exact cursor. Like [list_posts_unchecked], includes every visibility. *)
+    of the exact cursor. Includes every visibility. *)
 
 val current_post_cursor : unit -> float * string option
 (** Atomic high-water mark for initializing a Board observation cursor: the
@@ -386,15 +379,12 @@ val set_closed :
     be non-empty and [successor] must name a decision. Both are enforced
     at the storage boundary. *)
 
-val reopen : post_id:string -> (unit, Board.board_error) Result.t
-(** Clears a post's [closed] state. Idempotent. It checks no permission; the
-    Board tool reopens through {!reopen_authorized}. *)
-
-val reopen_authorized :
+val reopen :
   authorize:(Board.post -> (unit, Board.board_error) Result.t) ->
   post_id:string ->
   (unit, Board.board_error) Result.t
-(** Reopens after checking permission on the current row under the mutation lock. *)
+(** Clears a post's [closed] state after checking permission on the current
+    row under the mutation lock. Idempotent. *)
 
 type comment_hit =
   { post : Board.post
@@ -473,25 +463,13 @@ val get_post_and_comments : reader:Board_access.reader ->
   post_id:string ->
   (Board.post * Board.comment list, Board.board_error) Result.t
 
-val list_comments : reader:Board_access.reader -> ?limit:int -> unit -> Board.comment list
-
 (** {1 Votes} *)
-
-val current_vote_for_post : reader:Board_access.reader ->
-  voter:string ->
-  post_id:string ->
-  (Board.vote_direction option, Board.board_error) Result.t
 
 val vote :
   reader:Board_access.reader -> voter:string ->
   post_id:string ->
   direction:Board.vote_direction ->
   (int, Board.board_error) Result.t
-
-val current_vote_for_comment : reader:Board_access.reader ->
-  voter:string ->
-  comment_id:string ->
-  (Board.vote_direction option, Board.board_error) Result.t
 
 val current_votes : reader:Board_access.reader ->
   voter:string ->
@@ -527,10 +505,6 @@ val list_reactions_batch : reader:Board_access.reader ->
   (((Board.reaction_target_type * string) * Board.reaction_summary list) list, Board.board_error) Result.t
 
 (** {1 Karma} *)
-
-val karma_score_for_direction : Board.vote_direction -> int
-(** Scoring contract re-export: [Up] → [+1], [Down] → [0].
-    See {!Board.karma_score_for_direction}. *)
 
 val get_karma_ledger : reader:Board_access.reader ->
   ?agent:string ->
@@ -618,19 +592,6 @@ val get_comment_parent_for_evidence_unchecked :
   comment_id:string -> (Board.post, Board.board_error) Result.t
 (** Internal projection lookup. Resolves the actual comment parent and applies
     the primary posts-source gate before returning it. *)
-
-val list_posts_unchecked :
-  ?visibility_filter:Board.visibility option ->
-  ?hearth:string ->
-  ?author_filter:string ->
-  ?exclude_author_filter:string ->
-  ?post_kind_filter:Board.post_kind ->
-  ?sort_by:sort_order ->
-  ?exclude_system:bool ->
-  ?exclude_automation:bool ->
-  ?limit:int ->
-  unit ->
-  Board.post list
 
 val read_comments_unchecked :
   post_id:string ->
